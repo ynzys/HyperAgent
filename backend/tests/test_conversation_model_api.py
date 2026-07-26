@@ -1,0 +1,116 @@
+import importlib
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+
+def test_conversation_model_profile_can_be_selected_and_changed_via_api(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("HYPERAGENT_DATA_DIR", str(tmp_path / "data"))
+    import app.main as main
+
+    main = importlib.reload(main)
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    client = TestClient(main.app)
+
+    project = client.post("/projects/open", json={"path": str(workspace)}).json()["project"]
+    first = client.post("/model-profiles", json={"name": "First", "model": "model-one"}).json()
+    second = client.post("/model-profiles", json={"name": "Second", "model": "model-two"}).json()
+
+    created = client.post(
+        f"/projects/{project['id']}/conversations",
+        json={"model_profile_id": first["id"]},
+    )
+    assert created.status_code == 200
+    conversation = created.json()
+    assert conversation["model_profile_id"] == first["id"]
+
+    updated = client.patch(
+        f"/conversations/{conversation['id']}/model-profile",
+        json={"model_profile_id": second["id"]},
+    )
+    assert updated.status_code == 200
+    assert updated.json()["model_profile_id"] == second["id"]
+
+    detail = client.get(f"/conversations/{conversation['id']}")
+    assert detail.status_code == 200
+    assert detail.json()["conversation"]["model_profile_id"] == second["id"]
+
+    cleared = client.patch(
+        f"/conversations/{conversation['id']}/model-profile",
+        json={"model_profile_id": None},
+    )
+    assert cleared.status_code == 200
+    assert cleared.json()["model_profile_id"] is None
+
+    invalid = client.post(
+        f"/projects/{project['id']}/conversations",
+        json={"model_profile_id": "missing-profile"},
+    )
+    assert invalid.status_code == 404
+
+    invalid_update = client.patch(
+        f"/conversations/{conversation['id']}/model-profile",
+        json={"model_profile_id": "missing-profile"},
+    )
+    assert invalid_update.status_code == 404
+
+
+def test_model_profile_transport_is_validated_and_used_for_model_discovery(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("HYPERAGENT_DATA_DIR", str(tmp_path / "data"))
+    import app.main as main
+
+    main = importlib.reload(main)
+    client = TestClient(main.app)
+
+    invalid_mode = client.post("/model-profiles", json={"name": "Invalid", "model": "model", "transport_mode": "not-a-mode"})
+    assert invalid_mode.status_code == 422
+
+    missing_proxy = client.post("/model-profiles", json={"name": "Missing proxy", "model": "model", "transport_mode": "proxy"})
+    assert missing_proxy.status_code == 422
+
+    credential_proxy = client.post(
+        "/model-profiles",
+        json={"name": "Credential proxy", "model": "model", "transport_mode": "proxy", "proxy_url": "http://user:password@proxy.example.test:8080"},
+    )
+    assert credential_proxy.status_code == 422
+
+    invalid_protocol = client.post("/model-profiles", json={"name": "Invalid protocol", "model": "model", "request_protocol": "not-a-protocol"})
+    assert invalid_protocol.status_code == 422
+
+    created = client.post(
+        "/model-profiles",
+        json={
+            "name": "Proxy profile",
+            "model": "model",
+            "base_url": "https://api.example.test/v1",
+            "request_protocol": "responses",
+            "transport_mode": "proxy",
+            "proxy_url": "http://proxy.example.test:8080",
+            "api_key": "test-key-not-returned",
+        },
+    )
+    assert created.status_code == 200
+    profile = created.json()
+    assert profile["transport_mode"] == "proxy"
+    assert profile["proxy_url"] == "http://proxy.example.test:8080"
+    assert profile["request_protocol"] == "responses"
+    assert "test-key-not-returned" not in created.text
+
+    received = {}
+
+    def fake_fetch(base_url, api_key, *, transport_mode, proxy_url):
+        received.update({"base_url": base_url, "api_key_configured": bool(api_key), "transport_mode": transport_mode, "proxy_url": proxy_url})
+        return ["model-a", "model-b"]
+
+    monkeypatch.setattr(main, "fetch_openai_models", fake_fetch)
+    refreshed = client.post(f"/model-profiles/{profile['id']}/models/refresh")
+
+    assert refreshed.status_code == 200
+    assert refreshed.json()["models"] == ["model-a", "model-b"]
+    assert received == {
+        "base_url": "https://api.example.test/v1",
+        "api_key_configured": True,
+        "transport_mode": "proxy",
+        "proxy_url": "http://proxy.example.test:8080",
+    }

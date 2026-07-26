@@ -1,0 +1,202 @@
+# HyperAgent：个人版 Agent 初步目标与方案
+
+> 状态：初步方案（尚未进入实现）  
+> 目标：构建运行在个人电脑上的通用 Agent，并将编码作为可按需启用的核心能力，而不是将产品做成仅面向企业代码仓库的编码 Agent。
+
+## 1. 产品定位与边界
+
+HyperAgent 是一个**本机优先的个人 Agent**：用户通过浏览器（后续可封装为桌面窗口）与它交互，Agent 在本机管理会话、技能、MCP 和指定工作区，并按需调用用户配置的大模型 API。
+
+首期不以企业编码 Agent 为目标，因此不引入以下复杂度：
+
+- 多租户、组织权限和团队管理；
+- GitHub App、OAuth 或自动创建 Pull Request；
+- 云端托管、LangSmith 运行时、企业级审计；
+- 默认启用的多 Agent 编排和大量常驻 MCP 工具；
+- 一开始就做桌面打包或移动端。
+
+模型推理可以使用远程 API，也可以以后替换为本地模型；这不改变“Agent 运行、文件操作、会话和凭证保留在本机”的原则。
+
+## 2. 核心体验
+
+用户可以创建或恢复一个会话，在需要编码时选择本地工作区：
+
+```text
+新建会话
+  -> 提出普通问题：保持轻量上下文
+  -> 提出“修改这个项目的登录页”
+  -> 选择本地工作区
+  -> 激活 coding-workspace Skill
+  -> 允许 Agent 读取项目、分析并展示改动 Diff
+  -> 用户确认后才写入文件或执行高风险命令
+  -> 关闭/刷新页面后仍可继续该会话
+```
+
+编码能力是一个 Skill / Agent Profile，而不是所有会话都携带的默认人格、工具和系统提示词。
+
+## 3. 关键设计原则
+
+### 3.1 轻量启动上下文
+
+启动时只向模型提供：
+
+- 简短系统提示词；
+- 最近对话与压缩摘要；
+- `discover_capabilities`（检索能力）；
+- `activate_skill`（激活能力）。
+
+Skill 的完整 `SKILL.md`、文件系统/终端工具、MCP 工具 schema 和长工具输出不得在普通对话中常驻。
+
+### 3.2 Skill 按需加载
+
+Skill 注册表只保存名称、简短说明、标签、所需 MCP/工具组等元数据。例如：
+
+```json
+[
+  { "id": "coding-workspace", "description": "分析、修改和测试本地项目" },
+  { "id": "web-research", "description": "检索和归纳网页资料" },
+  { "id": "caxa-design", "description": "调用 CAXA 设计工具" }
+]
+```
+
+仅当用户任务命中某个 Skill 后，运行时才加载该 Skill 的说明、权限与工具。任务完成或切换时，不将这些内容继续作为后续普通对话的常驻上下文。
+
+### 3.3 MCP 按需连接
+
+MCP 是工具协议，不等同于上下文管理。HyperAgent 需要 MCP Gateway：
+
+1. Skill 声明其需要的 MCP 服务和工具组；
+2. 命中 Skill 后才连接该服务并获取相关工具；
+3. 只将本轮所需的少量工具 schema 绑定给模型；
+4. 工具输出保存到运行记录/文件，不把大输出完整保留在提示词中。
+
+首次激活新能力可以多一个检索/加载回合，以换取更低的常驻 token 成本和更少的误调用。
+
+### 3.4 本机权限与可见性
+
+- 只能操作用户显式选择的工作区；
+- 读取可默认允许，写文件、执行命令、网络调用和发布操作需要确认；
+- UI 必须显示工具调用、命令输出、文件 Diff 与审批状态；
+- API Key 只保存在本机后端，不发送给浏览器前端。
+
+## 4. 初版技术方案
+
+```text
+React Web UI (localhost)
+  |-- 会话、流式回复、工作区、Diff、审批、设置
+  |  HTTP + SSE / WebSocket
+  v
+Python FastAPI (localhost)
+  |-- 模型适配 / Agent 运行时 / 权限控制
+  |-- Skill Registry + Lazy Loader
+  |-- MCP Gateway
+  |-- SQLite 会话与摘要
+  v
+Deep Agents + LangGraph
+  |-- 工作区文件、终端、Git 与受控工具
+  v
+用户配置的模型 API 或本地模型
+```
+
+### 后端
+
+- **Python**：Deep Agents 与 LangGraph 的 Python 生态作为 Agent 内核；
+- **FastAPI**：提供本机 API、流式响应、会话和配置管理；
+- **SQLite**：首期保存会话、摘要、设置、运行记录与授权状态；
+- **模型适配**：用 `langchain-openai` 的 `ChatOpenAI` 显式传入 `model`、`api_key`、`base_url`，以支持 OpenAI 兼容 API；非兼容 API 后续接入对应 LangChain Adapter 或 LiteLLM Proxy；
+- **工作区执行**：只针对指定目录启用文件系统、终端和 Git 工具；先本机受控执行，后续需要时再增加 Docker 沙箱。
+
+### 前端
+
+- **React + Vite + TypeScript**：先作为本机 Web UI；
+- **Tailwind + shadcn/ui**：快速实现一致的个人工具界面；
+- 后续如需 Windows 桌面版，使用 **Tauri** 将 React UI 与本机 Python 服务封装，不重写 Agent 核心。
+
+### 首版页面
+
+1. 聊天页：会话列表、流式回复、上下文/Skill 状态；
+2. 工作区页：选择项目目录、浏览改动；
+3. 审批弹窗：文件写入、终端、网络与发布操作；
+4. 设置页：模型名、`apiUrl`、API Key、启用的 Skill/MCP。
+
+## 5. 推荐代码结构
+
+```text
+HyperAgent/
+├─ backend/
+│  ├─ app/
+│  │  ├─ api.py                 # FastAPI：会话、流式聊天、配置
+│  │  ├─ agent_runtime.py       # Deep Agents 封装
+│  │  ├─ model_factory.py       # apiUrl / API Key / model -> ChatOpenAI
+│  │  ├─ session_store.py       # SQLite 会话与摘要
+│  │  ├─ skills/
+│  │  │  ├─ registry.py         # Skill 元数据与检索
+│  │  │  └─ runtime.py          # 按需加载 SKILL.md
+│  │  ├─ mcp/
+│  │  │  └─ gateway.py          # MCP 按需连接、筛选工具
+│  │  └─ workspace/
+│  │     └─ permissions.py      # 文件/终端/网络审批
+│  └─ skills/
+│     └─ coding-workspace/
+│        ├─ manifest.json
+│        └─ SKILL.md
+├─ frontend/
+│  └─ ...                       # React + Vite
+├─ data/
+│  └─ agent.db                  # 本机生成，不提交密钥
+└─ docs/
+```
+
+## 6. MVP 实施顺序与验收
+
+### 阶段 0：模型与会话技术验证
+
+- 使用一个用户配置的 OpenAI 兼容 `apiUrl` 启动 Agent；
+- 支持两轮以上连续对话；
+- 使用 SQLite 按 `thread_id` 恢复会话；
+- 记录每轮实际注入的上下文和工具清单。
+
+**验收：** 刷新/重启后可恢复会话；未进入编码任务时不存在文件、终端或 MCP 工具 schema。
+
+### 阶段 1：工作区编码能力
+
+- 用户选择本地工作区；
+- `coding-workspace` Skill 加载文件系统、终端和 Git 工具；
+- 写文件与命令执行要求 UI 审批；
+- 展示统一 Diff 和命令日志。
+
+**验收：** 能在指定项目完成一个小改动；无法读写工作区外路径；未确认的写入不落盘。
+
+### 阶段 2：Skill Registry
+
+- 实现技能元数据、能力检索与激活；
+- 至少提供 `coding-workspace` 与 `web-research` 两个 Skill；
+- Skill 内容只在激活后读取。
+
+**验收：** 启动请求不含完整 Skill 正文；切换到编码任务才出现编码工具和指令。
+
+### 阶段 3：MCP Gateway
+
+- 选择一个真实需要的 MCP 接入；
+- 由关联 Skill 声明所需工具组；
+- 只绑定任务必要工具，并记录调用。
+
+**验收：** 即使配置多个 MCP，普通对话首轮上下文仍保持很小；只有激活对应 Skill 才连接/暴露 MCP 工具。
+
+### 阶段 4：个人 UI 与桌面封装
+
+- 完成聊天、工作区、审批和设置四个页面；
+- 在浏览器中完成日常使用验证；
+- 稳定后再评估 Tauri 打包为 Windows 桌面应用。
+
+## 7. 当前不做的事项
+
+- Open SWE 式 GitHub App、组织权限、Slack/Linear 触发与自动 PR；
+- LangSmith 作为运行时、云沙箱或部署依赖；
+- 多 Agent 常驻编排；
+- 全量 MCP 工具自动注册；
+- 在未验证 Web 本机体验前开发桌面壳。
+
+## 8. 首个验收指标
+
+即使将来配置 20 个 Skill、10 个 MCP，普通聊天首轮仍只发送简短系统提示词、会话必要摘要和两个能力工具；只有进入具体任务（如编码）时，才加载该能力的 Skill、工具和 MCP schema。

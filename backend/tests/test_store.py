@@ -1,0 +1,132 @@
+from pathlib import Path
+
+from app.models import RunStatus
+from app.store import Store
+
+
+def test_project_conversation_and_run_are_persistent(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    store = Store(tmp_path / "state" / "foundation.sqlite3")
+    project = store.open_project(str(workspace))
+    conversation = store.create_conversation(project.id)
+    message, run = store.begin_run(conversation.id, "Explain this project", {"mode": "demo"})
+    assert message.content == "Explain this project"
+    assert run.status == RunStatus.QUEUED
+    binding = store.binding(conversation.id)
+    reopened = Store(tmp_path / "state" / "foundation.sqlite3").conversation_detail(conversation.id)
+    assert reopened.thread_id == binding["thread_id"]
+    assert reopened.messages[0].content == "Explain this project"
+    assert reopened.runs[0].id == run.id
+
+
+def test_second_active_run_is_rejected(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    store = Store(tmp_path / "state" / "foundation.sqlite3")
+    project = store.open_project(str(workspace))
+    conversation = store.create_conversation(project.id)
+    store.begin_run(conversation.id, "first", {})
+    try:
+        store.begin_run(conversation.id, "second", {})
+    except RuntimeError as exc:
+        assert "active run" in str(exc)
+    else:
+        raise AssertionError("expected active run protection")
+
+
+def test_conversation_model_profile_binding_is_validated_and_persistent(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    store = Store(tmp_path / "state" / "foundation.sqlite3")
+    project = store.open_project(str(workspace))
+    first = store.save_profile({"name": "First", "model": "model-one"})
+    second = store.save_profile({"name": "Second", "model": "model-two"})
+
+    conversation = store.create_conversation(project.id, first.id)
+    assert conversation.model_profile_id == first.id
+    assert store.conversation_detail(conversation.id).conversation.model_profile_id == first.id
+
+    updated = store.set_conversation_model_profile(conversation.id, second.id)
+    assert updated.model_profile_id == second.id
+    assert Store(tmp_path / "state" / "foundation.sqlite3").conversation_detail(conversation.id).conversation.model_profile_id == second.id
+
+    cleared = store.set_conversation_model_profile(conversation.id, None)
+    assert cleared.model_profile_id is None
+
+    try:
+        store.create_conversation(project.id, "missing-profile")
+    except KeyError as exc:
+        assert "Model profile not found" in str(exc)
+    else:
+        raise AssertionError("expected model profile validation")
+
+
+def test_deleting_a_profile_clears_its_conversation_model_binding(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    store = Store(tmp_path / "state" / "foundation.sqlite3")
+    project = store.open_project(str(workspace))
+    profile = store.save_profile({"name": "First", "model": "model-one"})
+    conversation = store.create_conversation(project.id, profile.id, "model-two")
+
+    store.delete_profile(profile.id)
+
+    reopened = store.conversation_summary(conversation.id)
+    assert reopened.model_profile_id is None
+    assert reopened.model_id is None
+
+
+def test_invalid_model_env_name_is_sanitized_and_incomplete_runs_are_interrupted(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    store = Store(tmp_path / "state" / "foundation.sqlite3")
+    project = store.open_project(str(workspace))
+    conversation = store.create_conversation(project.id)
+    _, run = store.begin_run(conversation.id, "first", {})
+    assistant = store.create_assistant_message(run.id)
+    store.append_message(assistant.id, "Partial reply")
+    profile = store.save_profile({"name": "Test", "model": "test", "api_key_env": "sk-should-not-be-stored", "is_default": True})
+
+    assert profile.api_key_env == "sk-should-not-be-stored"
+    assert store.sanitize_model_profile_env_names() == 1
+    assert store.default_profile().api_key_env == "OPENAI_API_KEY"
+    assert store.interrupt_incomplete_runs() == 1
+    assert store.run(run.id).status == RunStatus.INTERRUPTED
+    assert store.events_for_run(run.id)[0][0] == "error"
+    recovered_assistant = store.message(assistant.id)
+    assert recovered_assistant.state == "complete"
+    assert recovered_assistant.content == "Partial reply\n\nThe local Runtime restarted before this Run completed."
+
+
+def test_terminal_streaming_assistant_is_recovered_with_its_failure(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    store = Store(tmp_path / "state" / "foundation.sqlite3")
+    project = store.open_project(str(workspace))
+    conversation = store.create_conversation(project.id)
+    _, run = store.begin_run(conversation.id, "first", {})
+    assistant = store.create_assistant_message(run.id)
+    store.mark_run(run.id, RunStatus.FAILED, error=("model_not_configured", "Set OPENAI_API_KEY to run Test."))
+
+    assert store.finalize_terminal_streaming_messages() == 1
+
+    recovered = store.message(assistant.id)
+    assert recovered.state == "complete"
+    assert recovered.content == "Unable to continue: Set OPENAI_API_KEY to run Test."
+
+
+def test_legacy_model_key_references_are_redacted_from_runs_and_messages(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    store = Store(tmp_path / "state" / "foundation.sqlite3")
+    project = store.open_project(str(workspace))
+    conversation = store.create_conversation(project.id)
+    _, run = store.begin_run(conversation.id, "first", {})
+    assistant = store.create_assistant_message(run.id)
+    store.mark_run(run.id, RunStatus.FAILED, error=("model_not_configured", "Set sk-test-secret to run Test."))
+    store.finalize_terminal_streaming_messages()
+
+    assert store.redact_legacy_model_key_references() == 2
+    assert store.run(run.id).error_message == "Set OPENAI_API_KEY to run Test."
+    assert "sk-test-secret" not in store.message(assistant.id).content

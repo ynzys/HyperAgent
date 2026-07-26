@@ -1,0 +1,94 @@
+import asyncio
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+from langchain_core.messages import AIMessage
+
+import app.runtime as runtime
+from app.models import ModelProfile
+from app.runtime import DeepAgentsAdapter, RunRequest
+
+
+class _ToolBindingFakeModel(GenericFakeChatModel):
+    """Minimal fake that accepts the tools Deep Agents binds before streaming."""
+
+    def bind_tools(self, tools: Any, **kwargs: Any):
+        return self
+
+
+def test_assistant_text_supports_responses_content_blocks():
+    assert runtime.assistant_text(SimpleNamespace(text="plain", content=[])) == "plain"
+    assert runtime.assistant_text(
+        SimpleNamespace(content=[{"type": "text", "text": "Response"}, {"type": "tool_call", "name": "read_file"}, {"type": "text", "text": " text"}])
+    ) == "Response text"
+
+
+def test_sqlite_checkpointer_supports_sync_context(tmp_path: Path):
+    from langgraph.checkpoint.sqlite import SqliteSaver
+
+    with SqliteSaver.from_conn_string(str(tmp_path / "langgraph.sqlite3")) as checkpointer:
+        assert checkpointer is not None
+
+
+@pytest.mark.parametrize(
+    ("request_protocol", "uses_responses_api"),
+    [("chat_completions", False), ("responses", True)],
+)
+def test_deep_agents_adapter_streams_with_sync_sqlite_checkpointer(tmp_path: Path, monkeypatch, request_protocol, uses_responses_api):
+    import langchain_openai
+
+    model_kwargs: dict[str, Any] = {}
+    transport_calls: list[dict[str, Any]] = []
+    scoped_client = object()
+
+    def build_model(**kwargs: Any) -> _ToolBindingFakeModel:
+        model_kwargs.update(kwargs)
+        return _ToolBindingFakeModel(messages=iter([AIMessage(content="streamed reply")]))
+
+    @contextmanager
+    def fake_model_http_client(transport_mode, proxy_url, *, timeout):
+        transport_calls.append({"transport_mode": transport_mode, "proxy_url": proxy_url, "timeout": timeout})
+        yield scoped_client
+
+    monkeypatch.setattr(langchain_openai, "ChatOpenAI", build_model)
+    monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
+    now = datetime.now(timezone.utc)
+    profile = ModelProfile(
+        id="profile-1",
+        name="Test profile",
+        model="test-model",
+        api_key_env="HYPERAGENT_TEST_API_KEY",
+        api_key_configured=True,
+        request_protocol=request_protocol,
+        transport_mode="proxy",
+        proxy_url="https://proxy.example.test:8443",
+        created_at=now,
+        updated_at=now,
+    )
+    request = RunRequest(
+        run_id="run-1",
+        thread_id="thread-1",
+        project_path=tmp_path,
+        prompt="hello",
+        profile=profile,
+    )
+
+    async def stream_events():
+        adapter = DeepAgentsAdapter(tmp_path / "runtime")
+        return [event async for event in adapter.start(request)]
+
+    events = asyncio.run(stream_events())
+
+    assert events[0].kind == "runtime"
+    assert events[-1].kind == "completed"
+    assert all(event.kind != "error" for event in events)
+    assert "streamed reply" in "".join(event.payload.get("text", "") for event in events)
+    assert transport_calls == [{"transport_mode": "proxy", "proxy_url": "https://proxy.example.test:8443", "timeout": 120.0}]
+    assert model_kwargs["http_client"] is scoped_client
+    assert model_kwargs["use_responses_api"] is uses_responses_api

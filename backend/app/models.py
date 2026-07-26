@@ -1,0 +1,205 @@
+from __future__ import annotations
+
+from datetime import datetime
+from enum import StrEnum
+from typing import Any
+from urllib.parse import urlsplit
+
+from pydantic import BaseModel, Field, model_validator
+
+
+class ProjectState(StrEnum):
+    UNTRUSTED = "untrusted"
+    TRUSTED = "trusted"
+    MISSING = "missing"
+
+
+class ConversationState(StrEnum):
+    ACTIVE = "active"
+    ARCHIVED = "archived"
+
+
+class RunStatus(StrEnum):
+    QUEUED = "queued"
+    RESOLVING = "resolving"
+    RUNNING = "running"
+    WAITING_APPROVAL = "waiting_approval"
+    RESUMING = "resuming"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+    INTERRUPTED = "interrupted"
+
+
+class MessageRole(StrEnum):
+    USER = "user"
+    ASSISTANT = "assistant"
+    SYSTEM = "system"
+
+
+class ApprovalStatus(StrEnum):
+    PENDING = "pending"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+
+
+class TransportMode(StrEnum):
+    """How a model profile reaches its OpenAI-compatible API."""
+
+    SYSTEM = "system"
+    DIRECT = "direct"
+    PROXY = "proxy"
+
+
+class RequestProtocol(StrEnum):
+    """The OpenAI-compatible request surface used for model invocations."""
+
+    CHAT_COMPLETIONS = "chat_completions"
+    RESPONSES = "responses"
+
+
+def normalize_request_protocol(value: RequestProtocol | str | None) -> RequestProtocol:
+    try:
+        return RequestProtocol(value or RequestProtocol.CHAT_COMPLETIONS)
+    except ValueError as exc:
+        allowed = ", ".join(item.value for item in RequestProtocol)
+        raise ValueError(f"Request protocol must be one of: {allowed}") from exc
+
+
+def normalize_transport_settings(
+    transport_mode: TransportMode | str | None,
+    proxy_url: str | None,
+) -> tuple[TransportMode, str]:
+    """Validate transport settings and discard a proxy outside proxy mode.
+
+    Proxy credentials do not belong in the local profile database. A future
+    credential reference can be added independently if authenticated proxies
+    become a product requirement.
+    """
+
+    try:
+        mode = TransportMode(transport_mode or TransportMode.SYSTEM)
+    except ValueError as exc:
+        allowed = ", ".join(item.value for item in TransportMode)
+        raise ValueError(f"Transport mode must be one of: {allowed}") from exc
+
+    normalized_proxy_url = (proxy_url or "").strip()
+    if mode is not TransportMode.PROXY:
+        return mode, ""
+
+    if not normalized_proxy_url:
+        raise ValueError("A proxy URL is required when transport mode is proxy")
+
+    try:
+        parsed = urlsplit(normalized_proxy_url)
+        has_credentials = parsed.username is not None or parsed.password is not None
+    except ValueError as exc:
+        raise ValueError("Proxy URL must be a valid HTTP(S) URL") from exc
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise ValueError("Proxy URL must be a valid HTTP(S) URL")
+    if has_credentials:
+        raise ValueError("Proxy URL must not include a username or password")
+    return mode, normalized_proxy_url
+
+
+class Project(BaseModel):
+    id: str
+    canonical_path: str
+    display_name: str
+    trust_state: ProjectState
+    created_at: datetime
+    last_opened_at: datetime
+
+
+class ConversationSummary(BaseModel):
+    id: str
+    project_id: str
+    title: str
+    lifecycle_state: ConversationState
+    model_profile_id: str | None = None
+    model_id: str | None = None
+    updated_at: datetime
+    active_run_status: RunStatus | None = None
+
+
+class Message(BaseModel):
+    id: str
+    conversation_id: str
+    run_id: str | None = None
+    role: MessageRole
+    content: str
+    state: str
+    created_at: datetime
+    completed_at: datetime | None = None
+
+
+class Run(BaseModel):
+    id: str
+    conversation_id: str
+    trigger_message_id: str
+    sequence: int
+    status: RunStatus
+    model_snapshot: dict[str, Any] = Field(default_factory=dict)
+    capability_snapshot: dict[str, Any] = Field(default_factory=dict)
+    error_code: str | None = None
+    error_message: str | None = None
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+
+
+class Approval(BaseModel):
+    id: str
+    run_id: str
+    status: ApprovalStatus
+    action_kind: str
+    action_payload: dict[str, Any]
+    decision: str | None = None
+    requested_at: datetime
+    decided_at: datetime | None = None
+
+
+class Artifact(BaseModel):
+    id: str
+    run_id: str
+    kind: str
+    display_name: str
+    locator: str
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime
+
+
+class ConversationDetail(BaseModel):
+    conversation: ConversationSummary
+    thread_id: str
+    messages: list[Message]
+    runs: list[Run]
+    approvals: list[Approval]
+    artifacts: list[Artifact]
+
+
+class ModelProfile(BaseModel):
+    id: str
+    name: str
+    provider: str = "openai_compatible"
+    base_url: str = ""
+    model: str
+    api_key_env: str = ""
+    temperature: float = 0.2
+    request_protocol: RequestProtocol = RequestProtocol.CHAT_COMPLETIONS
+    transport_mode: TransportMode = TransportMode.SYSTEM
+    proxy_url: str = ""
+    is_default: bool = False
+    api_key_configured: bool = False
+    created_at: datetime
+    updated_at: datetime
+
+    @model_validator(mode="after")
+    def validate_transport_settings(self) -> "ModelProfile":
+        self.request_protocol = normalize_request_protocol(self.request_protocol)
+        self.transport_mode, self.proxy_url = normalize_transport_settings(self.transport_mode, self.proxy_url)
+        return self
+
+
+class RuntimeEvent(BaseModel):
+    kind: str
+    payload: dict[str, Any] = Field(default_factory=dict)

@@ -1,0 +1,560 @@
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+import uuid
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Iterator
+
+from .models import (
+    Approval,
+    ApprovalStatus,
+    Artifact,
+    ConversationDetail,
+    ConversationState,
+    ConversationSummary,
+    Message,
+    MessageRole,
+    ModelProfile,
+    Project,
+    ProjectState,
+    Run,
+    RunStatus,
+    RequestProtocol,
+    TransportMode,
+    normalize_request_protocol,
+    normalize_transport_settings,
+)
+
+
+def now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def uid() -> str:
+    return str(uuid.uuid4())
+
+
+def dt(value: str | None) -> datetime | None:
+    return datetime.fromisoformat(value) if value else None
+
+
+class Store:
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.conn = sqlite3.connect(path, check_same_thread=False)
+        self.conn.row_factory = sqlite3.Row
+        self.conn.execute("PRAGMA foreign_keys = ON")
+        self.conn.execute("PRAGMA journal_mode = WAL")
+        self.conn.execute("PRAGMA busy_timeout = 5000")
+        self.migrate()
+
+    def migrate(self) -> None:
+        self.conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS projects (
+              id TEXT PRIMARY KEY, canonical_path TEXT UNIQUE NOT NULL, display_name TEXT NOT NULL,
+              trust_state TEXT NOT NULL, created_at TEXT NOT NULL, last_opened_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS model_profiles (
+              id TEXT PRIMARY KEY, name TEXT NOT NULL, provider TEXT NOT NULL, base_url TEXT NOT NULL,
+              model TEXT NOT NULL, api_key_env TEXT NOT NULL, temperature REAL NOT NULL,
+              request_protocol TEXT NOT NULL DEFAULT 'chat_completions' CHECK (request_protocol IN ('chat_completions', 'responses')),
+              transport_mode TEXT NOT NULL DEFAULT 'system' CHECK (transport_mode IN ('system', 'direct', 'proxy')),
+              proxy_url TEXT NOT NULL DEFAULT '',
+              is_default INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS model_catalog (
+              base_url TEXT NOT NULL, model_id TEXT NOT NULL, discovered_at TEXT NOT NULL,
+              PRIMARY KEY (base_url, model_id)
+            );
+            CREATE TABLE IF NOT EXISTS conversations (
+              id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id), title TEXT NOT NULL,
+              lifecycle_state TEXT NOT NULL, model_profile_id TEXT REFERENCES model_profiles(id),
+              model_id TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, archived_at TEXT
+            );
+            CREATE TABLE IF NOT EXISTS runtime_bindings (
+              conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
+              runtime_kind TEXT NOT NULL, thread_id TEXT UNIQUE NOT NULL, runtime_version TEXT NOT NULL,
+              config_fingerprint TEXT NOT NULL, updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS messages (
+              id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id),
+              run_id TEXT, role TEXT NOT NULL, content TEXT NOT NULL, state TEXT NOT NULL,
+              created_at TEXT NOT NULL, completed_at TEXT
+            );
+            CREATE TABLE IF NOT EXISTS runs (
+              id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id),
+              trigger_message_id TEXT NOT NULL REFERENCES messages(id), sequence INTEGER NOT NULL,
+              status TEXT NOT NULL, model_snapshot_json TEXT NOT NULL, capability_snapshot_json TEXT NOT NULL,
+              error_code TEXT, error_message TEXT, started_at TEXT, finished_at TEXT,
+              UNIQUE(conversation_id, sequence)
+            );
+            CREATE TABLE IF NOT EXISTS events (
+              id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id), sequence INTEGER NOT NULL,
+              kind TEXT NOT NULL, payload_json TEXT NOT NULL, occurred_at TEXT NOT NULL,
+              UNIQUE(run_id, sequence)
+            );
+            CREATE TABLE IF NOT EXISTS approvals (
+              id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id), status TEXT NOT NULL,
+              action_kind TEXT NOT NULL, action_payload_json TEXT NOT NULL, decision TEXT,
+              requested_at TEXT NOT NULL, decided_at TEXT
+            );
+            CREATE TABLE IF NOT EXISTS artifacts (
+              id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id), kind TEXT NOT NULL,
+              display_name TEXT NOT NULL, locator TEXT NOT NULL, metadata_json TEXT NOT NULL,
+              created_at TEXT NOT NULL
+            );
+            """
+        )
+        profile_columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(model_profiles)")}
+        if "request_protocol" not in profile_columns:
+            self.conn.execute("ALTER TABLE model_profiles ADD COLUMN request_protocol TEXT NOT NULL DEFAULT 'chat_completions'")
+        if "transport_mode" not in profile_columns:
+            self.conn.execute("ALTER TABLE model_profiles ADD COLUMN transport_mode TEXT NOT NULL DEFAULT 'system'")
+        if "proxy_url" not in profile_columns:
+            self.conn.execute("ALTER TABLE model_profiles ADD COLUMN proxy_url TEXT NOT NULL DEFAULT ''")
+        self._migrate_model_profile_request_protocols()
+        self._migrate_model_profile_transport_settings()
+
+        conversation_columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(conversations)")}
+        if "model_id" not in conversation_columns:
+            self.conn.execute("ALTER TABLE conversations ADD COLUMN model_id TEXT")
+        self.conn.commit()
+
+    def _migrate_model_profile_transport_settings(self) -> None:
+        """Normalize legacy rows before Pydantic reads them back from SQLite."""
+        rows = self.conn.execute("SELECT id, transport_mode, proxy_url FROM model_profiles").fetchall()
+        updates: list[tuple[str, str, str]] = []
+        for row in rows:
+            try:
+                mode, proxy_url = normalize_transport_settings(row["transport_mode"], row["proxy_url"])
+            except ValueError:
+                # Older databases have no transport settings. Treat malformed
+                # future/experimental rows as the secure default rather than
+                # retaining a possibly credential-bearing proxy URL.
+                mode, proxy_url = TransportMode.SYSTEM, ""
+            if mode != row["transport_mode"] or proxy_url != row["proxy_url"]:
+                updates.append((mode.value, proxy_url, row["id"]))
+        if updates:
+            self.conn.executemany(
+                "UPDATE model_profiles SET transport_mode = ?, proxy_url = ?, updated_at = ? WHERE id = ?",
+                [(mode, proxy_url, now(), profile_id) for mode, proxy_url, profile_id in updates],
+            )
+
+    def _migrate_model_profile_request_protocols(self) -> None:
+        """Keep legacy and malformed profiles on the stable Chat Completions default."""
+        rows = self.conn.execute("SELECT id, request_protocol FROM model_profiles").fetchall()
+        updates: list[tuple[str, str]] = []
+        for row in rows:
+            try:
+                protocol = normalize_request_protocol(row["request_protocol"])
+            except ValueError:
+                protocol = RequestProtocol.CHAT_COMPLETIONS
+            if protocol != row["request_protocol"]:
+                updates.append((protocol.value, row["id"]))
+        if updates:
+            self.conn.executemany(
+                "UPDATE model_profiles SET request_protocol = ?, updated_at = ? WHERE id = ?",
+                [(protocol, now(), profile_id) for protocol, profile_id in updates],
+            )
+
+    @contextmanager
+    def transaction(self) -> Iterator[sqlite3.Connection]:
+        try:
+            yield self.conn
+            self.conn.commit()
+        except Exception:
+            self.conn.rollback()
+            raise
+
+    def open_project(self, path: str) -> Project:
+        resolved = Path(path).expanduser().resolve()
+        if not resolved.is_dir():
+            raise ValueError("Project path must be an existing directory")
+        timestamp = now()
+        row = self.conn.execute("SELECT * FROM projects WHERE canonical_path = ?", (str(resolved),)).fetchone()
+        with self.transaction() as conn:
+            if row:
+                conn.execute("UPDATE projects SET last_opened_at = ? WHERE id = ?", (timestamp, row["id"]))
+                row = conn.execute("SELECT * FROM projects WHERE id = ?", (row["id"],)).fetchone()
+            else:
+                project_id = uid()
+                conn.execute(
+                    "INSERT INTO projects VALUES (?, ?, ?, ?, ?, ?)",
+                    (project_id, str(resolved), resolved.name or str(resolved), ProjectState.TRUSTED, timestamp, timestamp),
+                )
+                row = conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
+        return self._project(row)
+
+    def project(self, project_id: str) -> Project:
+        row = self.conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
+        if not row:
+            raise KeyError("Project not found")
+        return self._project(row)
+
+    def projects(self) -> list[Project]:
+        return [self._project(r) for r in self.conn.execute("SELECT * FROM projects ORDER BY last_opened_at DESC")]
+
+    def conversations(self, project_id: str) -> list[ConversationSummary]:
+        rows = self.conn.execute(
+            """SELECT c.*, (SELECT status FROM runs r WHERE r.conversation_id = c.id
+               AND r.status IN ('queued','resolving','running','waiting_approval','resuming') ORDER BY sequence DESC LIMIT 1) active_run_status
+               FROM conversations c WHERE project_id = ? AND lifecycle_state = 'active' ORDER BY updated_at DESC""",
+            (project_id,),
+        )
+        return [self._conversation(r) for r in rows]
+
+    def create_conversation(self, project_id: str, model_profile_id: str | None = None, model_id: str | None = None) -> ConversationSummary:
+        self.project(project_id)
+        if model_profile_id is not None:
+            self._profile_or_raise(model_profile_id)
+        if model_id is not None and model_profile_id is None:
+            raise ValueError("A model ID requires a model profile")
+        timestamp, conversation_id = now(), uid()
+        with self.transaction() as conn:
+            conn.execute(
+                """INSERT INTO conversations
+                   (id, project_id, title, lifecycle_state, model_profile_id, model_id, created_at, updated_at, archived_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)""",
+                (conversation_id, project_id, "New conversation", ConversationState.ACTIVE, model_profile_id, model_id, timestamp, timestamp),
+            )
+            conn.execute(
+                "INSERT INTO runtime_bindings VALUES (?, 'deepagents', ?, '0.1', '', ?)",
+                (conversation_id, uid(), timestamp),
+            )
+        return self.conversation_summary(conversation_id)
+
+    def set_conversation_model_profile(self, conversation_id: str, model_profile_id: str | None, model_id: str | None = None) -> ConversationSummary:
+        """Bind future Runs to a profile and optional concrete model ID.
+
+        A Run stores its own model snapshot, so changing this value never
+        changes the model associated with an already-created Run.
+        """
+        self.conversation_summary(conversation_id)
+        if model_profile_id is not None:
+            self._profile_or_raise(model_profile_id)
+        if model_id is not None and model_profile_id is None:
+            raise ValueError("A model ID requires a model profile")
+        with self.transaction() as conn:
+            conn.execute(
+                "UPDATE conversations SET model_profile_id = ?, model_id = ?, updated_at = ? WHERE id = ?",
+                (model_profile_id, model_id, now(), conversation_id),
+            )
+        return self.conversation_summary(conversation_id)
+
+    def conversation_summary(self, conversation_id: str) -> ConversationSummary:
+        row = self.conn.execute(
+            """SELECT c.*, (SELECT status FROM runs r WHERE r.conversation_id = c.id
+               AND r.status IN ('queued','resolving','running','waiting_approval','resuming') ORDER BY sequence DESC LIMIT 1) active_run_status
+               FROM conversations c WHERE c.id = ?""", (conversation_id,)
+        ).fetchone()
+        if not row:
+            raise KeyError("Conversation not found")
+        return self._conversation(row)
+
+    def conversation_detail(self, conversation_id: str) -> ConversationDetail:
+        conversation = self.conversation_summary(conversation_id)
+        thread = self.conn.execute("SELECT thread_id FROM runtime_bindings WHERE conversation_id = ?", (conversation_id,)).fetchone()
+        messages = [self._message(r) for r in self.conn.execute("SELECT * FROM messages WHERE conversation_id = ? ORDER BY created_at", (conversation_id,))]
+        runs = [self._run(r) for r in self.conn.execute("SELECT * FROM runs WHERE conversation_id = ? ORDER BY sequence DESC", (conversation_id,))]
+        approvals = [self._approval(r) for r in self.conn.execute("SELECT * FROM approvals WHERE run_id IN (SELECT id FROM runs WHERE conversation_id = ?) ORDER BY requested_at DESC", (conversation_id,))]
+        artifacts = [self._artifact(r) for r in self.conn.execute("SELECT * FROM artifacts WHERE run_id IN (SELECT id FROM runs WHERE conversation_id = ?) ORDER BY created_at DESC", (conversation_id,))]
+        return ConversationDetail(conversation=conversation, thread_id=thread["thread_id"], messages=messages, runs=runs, approvals=approvals, artifacts=artifacts)
+
+    def begin_run(self, conversation_id: str, content: str, model_snapshot: dict[str, Any]) -> tuple[Message, Run]:
+        if self.conversation_summary(conversation_id).active_run_status:
+            raise RuntimeError("Conversation already has an active run")
+        timestamp, message_id, run_id = now(), uid(), uid()
+        with self.transaction() as conn:
+            sequence = conn.execute("SELECT COALESCE(MAX(sequence), 0) + 1 FROM runs WHERE conversation_id = ?", (conversation_id,)).fetchone()[0]
+            conn.execute("INSERT INTO messages VALUES (?, ?, NULL, ?, ?, 'complete', ?, ?)", (message_id, conversation_id, MessageRole.USER, content, timestamp, timestamp))
+            conn.execute(
+                "INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?, '{}', NULL, NULL, NULL, NULL)",
+                (run_id, conversation_id, message_id, sequence, RunStatus.QUEUED, json.dumps(model_snapshot)),
+            )
+            conn.execute("UPDATE conversations SET updated_at = ? WHERE id = ?", (timestamp, conversation_id))
+        return self.message(message_id), self.run(run_id)
+
+    def mark_run(self, run_id: str, status: RunStatus, *, error: tuple[str, str] | None = None) -> Run:
+        timestamp = now()
+        terminal = status in {RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED, RunStatus.INTERRUPTED}
+        with self.transaction() as conn:
+            conn.execute(
+                "UPDATE runs SET status = ?, started_at = COALESCE(started_at, ?), finished_at = CASE WHEN ? THEN ? ELSE finished_at END, error_code = ?, error_message = ? WHERE id = ?",
+                (status, timestamp, terminal, timestamp, error[0] if error else None, error[1] if error else None, run_id),
+            )
+        return self.run(run_id)
+
+    def add_event(self, run_id: str, kind: str, payload: dict[str, Any]) -> None:
+        with self.transaction() as conn:
+            sequence = conn.execute("SELECT COALESCE(MAX(sequence), 0) + 1 FROM events WHERE run_id = ?", (run_id,)).fetchone()[0]
+            conn.execute("INSERT INTO events VALUES (?, ?, ?, ?, ?, ?)", (uid(), run_id, sequence, kind, json.dumps(payload), now()))
+
+    def events_for_run(self, run_id: str) -> list[tuple[str, dict[str, Any]]]:
+        rows = self.conn.execute("SELECT kind, payload_json FROM events WHERE run_id = ? ORDER BY sequence", (run_id,))
+        return [(row["kind"], json.loads(row["payload_json"])) for row in rows]
+
+    def interrupt_incomplete_runs(self) -> int:
+        active = (RunStatus.QUEUED, RunStatus.RESOLVING, RunStatus.RUNNING, RunStatus.WAITING_APPROVAL, RunStatus.RESUMING)
+        placeholders = ", ".join("?" for _ in active)
+        message = "The local Runtime restarted before this Run completed."
+        with self.transaction() as conn:
+            rows = conn.execute(f"SELECT id FROM runs WHERE status IN ({placeholders})", tuple(active)).fetchall()
+            timestamp = now()
+            conn.execute(
+                f"UPDATE runs SET status = ?, finished_at = ?, error_code = ?, error_message = ? WHERE status IN ({placeholders})",
+                (RunStatus.INTERRUPTED, timestamp, "runtime_restarted", message, *active),
+            )
+            conn.execute(
+                """UPDATE messages
+                   SET content = CASE WHEN content = '' THEN ? ELSE content || ? END,
+                       state = 'complete', completed_at = ?
+                   WHERE role = ? AND state = 'streaming'
+                     AND run_id IN (SELECT id FROM runs WHERE status = ?)""",
+                (message, f"\n\n{message}", timestamp, MessageRole.ASSISTANT, RunStatus.INTERRUPTED),
+            )
+        for row in rows:
+            self.add_event(row["id"], "error", {"code": "runtime_restarted", "message": message})
+        return len(rows)
+
+    def finalize_terminal_streaming_messages(self) -> int:
+        """Recover messages left streaming after a previous Runtime stopped."""
+        terminal = (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED, RunStatus.INTERRUPTED)
+        placeholders = ", ".join("?" for _ in terminal)
+        rows = self.conn.execute(
+            f"""SELECT messages.id, messages.content, runs.status, runs.error_message
+                FROM messages JOIN runs ON runs.id = messages.run_id
+                WHERE messages.role = ? AND messages.state = 'streaming'
+                  AND runs.status IN ({placeholders})""",
+            (MessageRole.ASSISTANT, *terminal),
+        ).fetchall()
+        timestamp = now()
+        updates: list[tuple[str, str, str]] = []
+        for row in rows:
+            if row["status"] == RunStatus.FAILED:
+                suffix = f"Unable to continue: {row['error_message'] or 'The Run failed before it completed.'}"
+            elif row["status"] == RunStatus.CANCELLED:
+                suffix = "The Run was cancelled before it completed."
+            elif row["status"] == RunStatus.INTERRUPTED:
+                suffix = "The local Runtime restarted before this Run completed."
+            else:
+                suffix = "The Run completed without a final assistant message."
+            content = row["content"] or suffix
+            if row["content"]:
+                content = f"{content}\n\n{suffix}"
+            updates.append((content, timestamp, row["id"]))
+        if updates:
+            with self.transaction() as conn:
+                conn.executemany("UPDATE messages SET content = ?, state = 'complete', completed_at = ? WHERE id = ?", updates)
+        return len(updates)
+
+    def create_assistant_message(self, run_id: str) -> Message:
+        run = self.run(run_id)
+        message_id, timestamp = uid(), now()
+        with self.transaction() as conn:
+            conn.execute("INSERT INTO messages VALUES (?, ?, ?, ?, '', 'streaming', ?, NULL)", (message_id, run.conversation_id, run_id, MessageRole.ASSISTANT, timestamp))
+        return self.message(message_id)
+
+    def append_message(self, message_id: str, text: str, complete: bool = False) -> Message:
+        with self.transaction() as conn:
+            conn.execute("UPDATE messages SET content = content || ?, state = ?, completed_at = CASE WHEN ? THEN ? ELSE completed_at END WHERE id = ?", (text, 'complete' if complete else 'streaming', complete, now(), message_id))
+        return self.message(message_id)
+
+    def create_approval(self, run_id: str, action_kind: str, payload: dict[str, Any]) -> Approval:
+        approval_id, timestamp = uid(), now()
+        with self.transaction() as conn:
+            conn.execute("INSERT INTO approvals VALUES (?, ?, ?, ?, ?, NULL, ?, NULL)", (approval_id, run_id, ApprovalStatus.PENDING, action_kind, json.dumps(payload), timestamp))
+        return self.approval(approval_id)
+
+    def decide_approval(self, approval_id: str, approved: bool) -> Approval:
+        with self.transaction() as conn:
+            conn.execute("UPDATE approvals SET status = ?, decision = ?, decided_at = ? WHERE id = ? AND status = 'pending'", (ApprovalStatus.APPROVED if approved else ApprovalStatus.REJECTED, 'approved' if approved else 'rejected', now(), approval_id))
+        return self.approval(approval_id)
+
+    def approval(self, approval_id: str) -> Approval:
+        row = self.conn.execute("SELECT * FROM approvals WHERE id = ?", (approval_id,)).fetchone()
+        if not row:
+            raise KeyError("Approval not found")
+        return self._approval(row)
+
+    def run(self, run_id: str) -> Run:
+        row = self.conn.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
+        if not row:
+            raise KeyError("Run not found")
+        return self._run(row)
+
+    def message(self, message_id: str) -> Message:
+        row = self.conn.execute("SELECT * FROM messages WHERE id = ?", (message_id,)).fetchone()
+        if not row:
+            raise KeyError("Message not found")
+        return self._message(row)
+
+    def model_profiles(self) -> list[ModelProfile]:
+        return [self._profile(r) for r in self.conn.execute("SELECT * FROM model_profiles ORDER BY is_default DESC, name")]
+
+    def sanitize_model_profile_env_names(self) -> int:
+        """Remove accidentally persisted key values from an env-var-name field."""
+        rows = self.conn.execute("SELECT id, api_key_env FROM model_profiles").fetchall()
+        invalid_ids = [row["id"] for row in rows if row["api_key_env"] and (not row["api_key_env"].replace("_", "a").isalnum() or row["api_key_env"][0].isdigit())]
+        if not invalid_ids:
+            return 0
+        with self.transaction() as conn:
+            conn.executemany("UPDATE model_profiles SET api_key_env = ?, updated_at = ? WHERE id = ?", [("OPENAI_API_KEY", now(), profile_id) for profile_id in invalid_ids])
+        return len(invalid_ids)
+
+    def redact_legacy_model_key_references(self) -> int:
+        """Remove a key value from old missing-environment error messages."""
+        pattern = re.compile(r"(Set\s+)[^\s]+(\s+to\s+run)")
+        updates: list[tuple[str, str, str]] = []
+        for table, column in (("runs", "error_message"), ("messages", "content")):
+            rows = self.conn.execute(f"SELECT id, {column} FROM {table} WHERE {column} IS NOT NULL").fetchall()
+            for row in rows:
+                redacted = pattern.sub(r"\1OPENAI_API_KEY\2", row[column])
+                if redacted != row[column]:
+                    updates.append((table, row["id"], redacted))
+        if updates:
+            with self.transaction() as conn:
+                for table, row_id, redacted in updates:
+                    column = "error_message" if table == "runs" else "content"
+                    conn.execute(f"UPDATE {table} SET {column} = ? WHERE id = ?", (redacted, row_id))
+        return len(updates)
+
+    def save_profile(self, data: dict[str, Any]) -> ModelProfile:
+        profile_id, timestamp = data.get("id") or uid(), now()
+        existing = self.conn.execute(
+            "SELECT api_key_env, request_protocol, transport_mode, proxy_url FROM model_profiles WHERE id = ?",
+            (profile_id,),
+        ).fetchone()
+        api_key_env = data.get("api_key_env") or (existing["api_key_env"] if existing else f"HYPERAGENT_MODEL_{profile_id.replace('-', '_').upper()}_API_KEY")
+        transport_mode, proxy_url = normalize_transport_settings(
+            data["transport_mode"] if "transport_mode" in data else (existing["transport_mode"] if existing else TransportMode.SYSTEM),
+            data["proxy_url"] if "proxy_url" in data else (existing["proxy_url"] if existing else ""),
+        )
+        request_protocol = normalize_request_protocol(
+            data["request_protocol"] if "request_protocol" in data else (existing["request_protocol"] if existing else RequestProtocol.CHAT_COMPLETIONS)
+        )
+        with self.transaction() as conn:
+            if data.get("is_default"):
+                conn.execute("UPDATE model_profiles SET is_default = 0")
+            conn.execute(
+                """INSERT INTO model_profiles
+                   (id, name, provider, base_url, model, api_key_env, temperature, request_protocol, transport_mode, proxy_url, is_default, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET name=excluded.name, provider=excluded.provider, base_url=excluded.base_url,
+                model=excluded.model, api_key_env=excluded.api_key_env, temperature=excluded.temperature,
+                request_protocol=excluded.request_protocol, transport_mode=excluded.transport_mode, proxy_url=excluded.proxy_url,
+                is_default=excluded.is_default, updated_at=excluded.updated_at""",
+                (
+                    profile_id,
+                    data["name"],
+                    data.get("provider", "openai_compatible"),
+                    data.get("base_url", ""),
+                    data["model"],
+                    api_key_env,
+                    data.get("temperature", 0.2),
+                    request_protocol.value,
+                    transport_mode.value,
+                    proxy_url,
+                    bool(data.get("is_default")),
+                    timestamp,
+                    timestamp,
+                ),
+            )
+        row = self.conn.execute("SELECT * FROM model_profiles WHERE id = ?", (profile_id,)).fetchone()
+        return self._profile(row)
+
+    def default_profile(self) -> ModelProfile | None:
+        row = self.conn.execute("SELECT * FROM model_profiles ORDER BY is_default DESC, updated_at DESC LIMIT 1").fetchone()
+        return self._profile(row) if row else None
+
+    def set_default_profile(self, profile_id: str) -> ModelProfile:
+        self._profile_or_raise(profile_id)
+        with self.transaction() as conn:
+            conn.execute("UPDATE model_profiles SET is_default = 0")
+            conn.execute("UPDATE model_profiles SET is_default = 1, updated_at = ? WHERE id = ?", (now(), profile_id))
+        return self._profile_or_raise(profile_id)
+
+    def delete_profile(self, profile_id: str) -> ModelProfile:
+        profile = self._profile_or_raise(profile_id)
+        with self.transaction() as conn:
+            conn.execute("UPDATE conversations SET model_profile_id = NULL, model_id = NULL WHERE model_profile_id = ?", (profile_id,))
+            conn.execute("DELETE FROM model_profiles WHERE id = ?", (profile_id,))
+            if profile.is_default:
+                replacement = conn.execute("SELECT id FROM model_profiles ORDER BY updated_at DESC LIMIT 1").fetchone()
+                if replacement:
+                    conn.execute("UPDATE model_profiles SET is_default = 1 WHERE id = ?", (replacement["id"],))
+        return profile
+
+    def api_key_env_is_referenced(self, api_key_env: str) -> bool:
+        row = self.conn.execute("SELECT 1 FROM model_profiles WHERE api_key_env = ? LIMIT 1", (api_key_env,)).fetchone()
+        return row is not None
+
+    def models_for_base_url(self, base_url: str) -> list[str]:
+        return [row["model_id"] for row in self.conn.execute("SELECT model_id FROM model_catalog WHERE base_url = ? ORDER BY model_id", (base_url,))]
+
+    def replace_models_for_base_url(self, base_url: str, model_ids: list[str]) -> list[str]:
+        timestamp = now()
+        unique_model_ids = sorted(set(model_ids))
+        with self.transaction() as conn:
+            conn.execute("DELETE FROM model_catalog WHERE base_url = ?", (base_url,))
+            conn.executemany("INSERT INTO model_catalog VALUES (?, ?, ?)", [(base_url, model_id, timestamp) for model_id in unique_model_ids])
+        return self.models_for_base_url(base_url)
+
+    def _profile_or_raise(self, profile_id: str) -> ModelProfile:
+        row = self.conn.execute("SELECT * FROM model_profiles WHERE id = ?", (profile_id,)).fetchone()
+        if not row:
+            raise KeyError("Model profile not found")
+        return self._profile(row)
+
+    def binding(self, conversation_id: str) -> sqlite3.Row:
+        row = self.conn.execute("SELECT * FROM runtime_bindings WHERE conversation_id = ?", (conversation_id,)).fetchone()
+        if not row:
+            raise KeyError("Runtime binding not found")
+        return row
+
+    @staticmethod
+    def _project(r: sqlite3.Row) -> Project:
+        return Project(id=r["id"], canonical_path=r["canonical_path"], display_name=r["display_name"], trust_state=r["trust_state"], created_at=dt(r["created_at"]), last_opened_at=dt(r["last_opened_at"]))
+
+    @staticmethod
+    def _conversation(r: sqlite3.Row) -> ConversationSummary:
+        return ConversationSummary(id=r["id"], project_id=r["project_id"], title=r["title"], lifecycle_state=r["lifecycle_state"], model_profile_id=r["model_profile_id"], model_id=r["model_id"], updated_at=dt(r["updated_at"]), active_run_status=r["active_run_status"])
+
+    @staticmethod
+    def _message(r: sqlite3.Row) -> Message:
+        return Message(id=r["id"], conversation_id=r["conversation_id"], run_id=r["run_id"], role=r["role"], content=r["content"], state=r["state"], created_at=dt(r["created_at"]), completed_at=dt(r["completed_at"]))
+
+    @staticmethod
+    def _run(r: sqlite3.Row) -> Run:
+        return Run(id=r["id"], conversation_id=r["conversation_id"], trigger_message_id=r["trigger_message_id"], sequence=r["sequence"], status=r["status"], model_snapshot=json.loads(r["model_snapshot_json"]), capability_snapshot=json.loads(r["capability_snapshot_json"]), error_code=r["error_code"], error_message=r["error_message"], started_at=dt(r["started_at"]), finished_at=dt(r["finished_at"]))
+
+    @staticmethod
+    def _approval(r: sqlite3.Row) -> Approval:
+        return Approval(id=r["id"], run_id=r["run_id"], status=r["status"], action_kind=r["action_kind"], action_payload=json.loads(r["action_payload_json"]), decision=r["decision"], requested_at=dt(r["requested_at"]), decided_at=dt(r["decided_at"]))
+
+    @staticmethod
+    def _artifact(r: sqlite3.Row) -> Artifact:
+        return Artifact(id=r["id"], run_id=r["run_id"], kind=r["kind"], display_name=r["display_name"], locator=r["locator"], metadata=json.loads(r["metadata_json"]), created_at=dt(r["created_at"]))
+
+    @staticmethod
+    def _profile(r: sqlite3.Row) -> ModelProfile:
+        return ModelProfile(
+            id=r["id"],
+            name=r["name"],
+            provider=r["provider"],
+            base_url=r["base_url"],
+            model=r["model"],
+            api_key_env=r["api_key_env"],
+            temperature=r["temperature"],
+            request_protocol=r["request_protocol"],
+            transport_mode=r["transport_mode"],
+            proxy_url=r["proxy_url"],
+            is_default=bool(r["is_default"]),
+            created_at=dt(r["created_at"]),
+            updated_at=dt(r["updated_at"]),
+        )

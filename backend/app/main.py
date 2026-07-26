@@ -1,0 +1,275 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from .env_store import LocalEnvStore
+from .model_catalog import fetch_openai_models, normalize_base_url
+from .models import RequestProtocol, TransportMode, normalize_transport_settings
+from .service import RuntimeService
+from .store import Store
+
+DATA_ROOT = Path(os.environ.get("HYPERAGENT_DATA_DIR", Path.home() / ".hyperagent"))
+STATE_ROOT = DATA_ROOT / "hyperagent"
+store = Store(STATE_ROOT / "foundation.sqlite3")
+local_env = LocalEnvStore(STATE_ROOT / ".env")
+local_env.load_into_process()
+service = RuntimeService(store)
+
+app = FastAPI(title="HyperAgent Runtime")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://127.0.0.1:7173", "http://localhost:7173"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+class OpenProjectRequest(BaseModel):
+    path: str
+
+
+class SendMessageRequest(BaseModel):
+    content: str = Field(min_length=1, max_length=100_000)
+
+
+class CreateConversationRequest(BaseModel):
+    model_profile_id: str | None = None
+    model_id: str | None = None
+
+
+class ConversationModelProfileRequest(BaseModel):
+    model_profile_id: str | None
+    model_id: str | None = None
+
+
+class ProfileRequest(BaseModel):
+    id: str | None = None
+    name: str
+    provider: str = "openai_compatible"
+    base_url: str = ""
+    model: str = ""
+    api_key_env: str = ""
+    api_key: str | None = Field(default=None, min_length=1, max_length=10_000, exclude=True)
+    clear_api_key: bool = False
+    temperature: float = 0.2
+    request_protocol: RequestProtocol = RequestProtocol.CHAT_COMPLETIONS
+    transport_mode: TransportMode = TransportMode.SYSTEM
+    proxy_url: str = ""
+    is_default: bool = False
+
+    @field_validator("api_key_env")
+    @classmethod
+    def validate_api_key_env(cls, value: str) -> str:
+        value = value.strip()
+        if value and not value.replace("_", "a").isalnum() or value[:1].isdigit():
+            raise ValueError("API key environment variable must be an environment-variable name, such as OPENAI_API_KEY")
+        return value
+
+    @model_validator(mode="after")
+    def validate_transport_settings(self) -> "ProfileRequest":
+        self.transport_mode, self.proxy_url = normalize_transport_settings(self.transport_mode, self.proxy_url)
+        return self
+
+
+@app.get("/health")
+def health():
+    return {"ok": True, "data_root": str(DATA_ROOT)}
+
+
+@app.get("/projects")
+def list_projects():
+    return store.projects()
+
+
+@app.post("/projects/open")
+def open_project(body: OpenProjectRequest):
+    try:
+        project = store.open_project(body.path)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {"project": project, "conversations": store.conversations(project.id)}
+
+
+@app.post("/projects/choose-folder")
+def choose_project_folder():
+    """Open the native folder picker on the machine running this Runtime."""
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+
+        root = tk.Tk()
+        root.withdraw()
+        root.attributes("-topmost", True)
+        try:
+            selected_path = filedialog.askdirectory(parent=root, title="Select HyperAgent project folder")
+        finally:
+            root.destroy()
+    except Exception as exc:
+        raise HTTPException(501, "The local folder picker is unavailable in this Runtime") from exc
+
+    if not selected_path:
+        return {"cancelled": True}
+
+    try:
+        project = store.open_project(selected_path)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {"cancelled": False, "project": project, "conversations": store.conversations(project.id)}
+
+
+@app.get("/projects/{project_id}")
+def get_project(project_id: str):
+    try:
+        return {"project": store.project(project_id), "conversations": store.conversations(project_id)}
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@app.get("/projects/{project_id}/tree")
+def project_tree(project_id: str, path: str = "", depth: int = 1):
+    try:
+        root = Path(store.project(project_id).canonical_path)
+        target = (root / path).resolve()
+        target.relative_to(root)
+    except (KeyError, ValueError) as exc:
+        raise HTTPException(404, "Project or path not found") from exc
+    if not target.exists() or not target.is_dir():
+        raise HTTPException(400, "Path is not a directory")
+    items: list[dict[str, Any]] = []
+    for entry in sorted(target.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower()))[:250]:
+        items.append({"name": entry.name, "path": entry.relative_to(root).as_posix(), "kind": "directory" if entry.is_dir() else "file"})
+    return {"path": path, "items": items}
+
+
+@app.post("/projects/{project_id}/conversations")
+def create_conversation(project_id: str, body: CreateConversationRequest | None = None):
+    try:
+        return store.create_conversation(project_id, body.model_profile_id if body else None, body.model_id if body else None)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.get("/conversations/{conversation_id}")
+def get_conversation(conversation_id: str):
+    try:
+        return store.conversation_detail(conversation_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@app.patch("/conversations/{conversation_id}/model-profile")
+def update_conversation_model_profile(conversation_id: str, body: ConversationModelProfileRequest):
+    try:
+        return store.set_conversation_model_profile(conversation_id, body.model_profile_id, body.model_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/conversations/{conversation_id}/messages")
+async def send_message(conversation_id: str, body: SendMessageRequest):
+    try:
+        message, run = service.start(conversation_id, body.content)
+        return {"message": message, "run": run}
+    except (KeyError, RuntimeError) as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@app.get("/runs/{run_id}/events")
+async def run_events(run_id: str):
+    async def source():
+        async for event in service.events(run_id):
+            yield f"event: {event.kind}\ndata: {json.dumps(event.model_dump())}\n\n"
+        yield "event: end\ndata: {}\n\n"
+    return StreamingResponse(source(), media_type="text/event-stream")
+
+
+@app.post("/runs/{run_id}/cancel")
+def cancel_run(run_id: str):
+    service.cancel(run_id)
+    return {"ok": True}
+
+
+@app.get("/model-profiles")
+def profiles():
+    return [profile.model_copy(update={"api_key_configured": local_env.configured(profile.api_key_env)}) for profile in store.model_profiles()]
+
+
+@app.post("/model-profiles")
+def save_profile(body: ProfileRequest):
+    try:
+        profile = store.save_profile(body.model_dump(exclude={"api_key", "clear_api_key"}))
+        if body.clear_api_key:
+            local_env.remove(profile.api_key_env)
+        elif body.api_key:
+            local_env.set(profile.api_key_env, body.api_key)
+        return profile.model_copy(update={"api_key_configured": local_env.configured(profile.api_key_env)})
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.get("/model-profiles/{profile_id}/models")
+def profile_models(profile_id: str):
+    try:
+        profile = store._profile_or_raise(profile_id)
+        return {"base_url": profile.base_url, "models": store.models_for_base_url(normalize_base_url(profile.base_url))}
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@app.post("/model-profiles/{profile_id}/models/refresh")
+def refresh_profile_models(profile_id: str):
+    try:
+        profile = store._profile_or_raise(profile_id)
+        base_url = normalize_base_url(profile.base_url)
+        api_key = os.environ.get(profile.api_key_env, "")
+        if not base_url:
+            raise ValueError("Set an API URL before loading models")
+        if not api_key:
+            raise ValueError("Save an API key before loading models")
+        models = store.replace_models_for_base_url(
+            base_url,
+            fetch_openai_models(
+                base_url,
+                api_key,
+                transport_mode=profile.transport_mode,
+                proxy_url=profile.proxy_url,
+            ),
+        )
+        return {"base_url": base_url, "models": models}
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/model-profiles/{profile_id}/default")
+def set_default_profile(profile_id: str):
+    try:
+        profile = store.set_default_profile(profile_id)
+        return profile.model_copy(update={"api_key_configured": local_env.configured(profile.api_key_env)})
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@app.delete("/model-profiles/{profile_id}")
+def delete_profile(profile_id: str):
+    try:
+        profile = store.delete_profile(profile_id)
+        if not store.api_key_env_is_referenced(profile.api_key_env):
+            local_env.remove(profile.api_key_env)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    return {"ok": True}

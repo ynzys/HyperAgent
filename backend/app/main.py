@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 from pathlib import Path
 from typing import Any
@@ -13,9 +14,11 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .env_store import LocalEnvStore
 from .model_catalog import fetch_openai_models, normalize_base_url
-from .models import RequestProtocol, TransportMode, normalize_transport_settings
-from .service import RuntimeService
+from .models import ConversationState, RequestProtocol, TransportMode, normalize_transport_settings
+from .service import CheckpointCleanupError, RuntimeService
 from .store import Store
+
+logger = logging.getLogger("hyperagent.api")
 
 DATA_ROOT = Path(os.environ.get("HYPERAGENT_DATA_DIR", Path.home() / ".hyperagent"))
 STATE_ROOT = DATA_ROOT / "hyperagent"
@@ -49,6 +52,20 @@ class CreateConversationRequest(BaseModel):
 class ConversationModelProfileRequest(BaseModel):
     model_profile_id: str | None
     model_id: str | None = None
+
+
+class ConversationTitleRequest(BaseModel):
+    title: str
+
+    @field_validator("title")
+    @classmethod
+    def validate_title(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Conversation title must not be empty")
+        if len(normalized) > 120:
+            raise ValueError("Conversation title must be at most 120 characters")
+        return normalized
 
 
 class ProfileRequest(BaseModel):
@@ -127,9 +144,18 @@ def choose_project_folder():
 
 
 @app.get("/projects/{project_id}")
-def get_project(project_id: str):
+def get_project(project_id: str, state: ConversationState = ConversationState.ACTIVE):
     try:
-        return {"project": store.project(project_id), "conversations": store.conversations(project_id)}
+        return {"project": store.project(project_id), "conversations": store.conversations(project_id, state)}
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@app.get("/projects/{project_id}/conversations")
+def list_conversations(project_id: str, state: ConversationState = ConversationState.ACTIVE):
+    try:
+        store.project(project_id)
+        return store.conversations(project_id, state)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
 
@@ -168,20 +194,63 @@ def get_conversation(conversation_id: str):
         raise HTTPException(404, str(exc)) from exc
 
 
-@app.patch("/conversations/{conversation_id}/model-profile")
-def update_conversation_model_profile(conversation_id: str, body: ConversationModelProfileRequest):
+@app.patch("/conversations/{conversation_id}")
+async def update_conversation_title(conversation_id: str, body: ConversationTitleRequest):
     try:
-        return store.set_conversation_model_profile(conversation_id, body.model_profile_id, body.model_id)
+        return await service.rename_conversation(conversation_id, body.title)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@app.patch("/conversations/{conversation_id}/model-profile")
+async def update_conversation_model_profile(conversation_id: str, body: ConversationModelProfileRequest):
+    try:
+        return await service.set_conversation_model_profile(conversation_id, body.model_profile_id, body.model_id)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@app.post("/conversations/{conversation_id}/archive")
+async def archive_conversation(conversation_id: str):
+    try:
+        return await service.archive_conversation(conversation_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@app.post("/conversations/{conversation_id}/restore")
+async def restore_conversation(conversation_id: str):
+    try:
+        return await service.restore_conversation(conversation_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@app.delete("/conversations/{conversation_id}")
+async def delete_conversation(conversation_id: str):
+    try:
+        await service.delete_conversation(conversation_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except CheckpointCleanupError as exc:
+        raise HTTPException(500, "Unable to clear the conversation runtime state; the conversation was not deleted.") from exc
+    return {"ok": True}
 
 
 @app.post("/conversations/{conversation_id}/messages")
 async def send_message(conversation_id: str, body: SendMessageRequest):
     try:
-        message, run = service.start(conversation_id, body.content)
+        message, run = await service.start(conversation_id, body.content)
         return {"message": message, "run": run}
     except (KeyError, RuntimeError) as exc:
         raise HTTPException(409, str(exc)) from exc
@@ -197,9 +266,14 @@ async def run_events(run_id: str):
 
 
 @app.post("/runs/{run_id}/cancel")
-def cancel_run(run_id: str):
-    service.cancel(run_id)
-    return {"ok": True}
+async def cancel_run(run_id: str):
+    try:
+        run = await service.cancel(run_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return {"run": run}
 
 
 @app.get("/model-profiles")

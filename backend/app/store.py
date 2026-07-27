@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import sqlite3
 import uuid
@@ -28,6 +29,8 @@ from .models import (
     normalize_request_protocol,
     normalize_transport_settings,
 )
+
+logger = logging.getLogger("hyperagent.store")
 
 
 def now() -> str:
@@ -200,12 +203,17 @@ class Store:
     def projects(self) -> list[Project]:
         return [self._project(r) for r in self.conn.execute("SELECT * FROM projects ORDER BY last_opened_at DESC")]
 
-    def conversations(self, project_id: str) -> list[ConversationSummary]:
+    def conversations(
+        self,
+        project_id: str,
+        lifecycle_state: ConversationState = ConversationState.ACTIVE,
+    ) -> list[ConversationSummary]:
+        lifecycle_state = ConversationState(lifecycle_state)
         rows = self.conn.execute(
             """SELECT c.*, (SELECT status FROM runs r WHERE r.conversation_id = c.id
                AND r.status IN ('queued','resolving','running','waiting_approval','resuming') ORDER BY sequence DESC LIMIT 1) active_run_status
-               FROM conversations c WHERE project_id = ? AND lifecycle_state = 'active' ORDER BY updated_at DESC""",
-            (project_id,),
+               FROM conversations c WHERE project_id = ? AND lifecycle_state = ? ORDER BY updated_at DESC""",
+            (project_id, lifecycle_state.value),
         )
         return [self._conversation(r) for r in rows]
 
@@ -229,18 +237,77 @@ class Store:
             )
         return self.conversation_summary(conversation_id)
 
+    def rename_conversation(self, conversation_id: str, title: str) -> ConversationSummary:
+        normalized_title = title.strip()
+        if not normalized_title:
+            raise ValueError("Conversation title must not be empty")
+        if len(normalized_title) > 120:
+            raise ValueError("Conversation title must be at most 120 characters")
+        with self.transaction() as conn:
+            updated = conn.execute(
+                "UPDATE conversations SET title = ?, updated_at = ? WHERE id = ?",
+                (normalized_title, now(), conversation_id),
+            )
+            if updated.rowcount == 0:
+                raise KeyError("Conversation not found")
+        return self.conversation_summary(conversation_id)
+
+    def archive_conversation(self, conversation_id: str) -> ConversationSummary:
+        timestamp = now()
+        with self.transaction() as conn:
+            self._require_no_active_run(conn, conversation_id)
+            conn.execute(
+                "UPDATE conversations SET lifecycle_state = ?, archived_at = ?, updated_at = ? WHERE id = ?",
+                (ConversationState.ARCHIVED, timestamp, timestamp, conversation_id),
+            )
+        return self.conversation_summary(conversation_id)
+
+    def restore_conversation(self, conversation_id: str) -> ConversationSummary:
+        with self.transaction() as conn:
+            self._require_no_active_run(conn, conversation_id)
+            conn.execute(
+                "UPDATE conversations SET lifecycle_state = ?, archived_at = NULL, updated_at = ? WHERE id = ?",
+                (ConversationState.ACTIVE, now(), conversation_id),
+            )
+        return self.conversation_summary(conversation_id)
+
+    def delete_conversation(self, conversation_id: str) -> None:
+        """Permanently remove Foundation records after Runtime state was cleared.
+
+        Runtime checkpoint deletion deliberately belongs to RuntimeService because
+        it lives in a separate SQLite database. Callers must clear that state
+        before invoking this method so a checkpoint failure leaves Foundation
+        history intact.
+        """
+
+        with self.transaction() as conn:
+            self._require_no_active_run(conn, conversation_id)
+            conn.execute("DELETE FROM events WHERE run_id IN (SELECT id FROM runs WHERE conversation_id = ?)", (conversation_id,))
+            conn.execute("DELETE FROM approvals WHERE run_id IN (SELECT id FROM runs WHERE conversation_id = ?)", (conversation_id,))
+            conn.execute("DELETE FROM artifacts WHERE run_id IN (SELECT id FROM runs WHERE conversation_id = ?)", (conversation_id,))
+            conn.execute("DELETE FROM runs WHERE conversation_id = ?", (conversation_id,))
+            conn.execute("DELETE FROM messages WHERE conversation_id = ?", (conversation_id,))
+            conn.execute("DELETE FROM runtime_bindings WHERE conversation_id = ?", (conversation_id,))
+            conn.execute("DELETE FROM conversations WHERE id = ?", (conversation_id,))
+
     def set_conversation_model_profile(self, conversation_id: str, model_profile_id: str | None, model_id: str | None = None) -> ConversationSummary:
         """Bind future Runs to a profile and optional concrete model ID.
 
         A Run stores its own model snapshot, so changing this value never
         changes the model associated with an already-created Run.
         """
-        self.conversation_summary(conversation_id)
         if model_profile_id is not None:
             self._profile_or_raise(model_profile_id)
         if model_id is not None and model_profile_id is None:
             raise ValueError("A model ID requires a model profile")
         with self.transaction() as conn:
+            conversation = conn.execute(
+                "SELECT lifecycle_state FROM conversations WHERE id = ?", (conversation_id,)
+            ).fetchone()
+            if not conversation:
+                raise KeyError("Conversation not found")
+            if conversation["lifecycle_state"] != ConversationState.ACTIVE.value:
+                raise RuntimeError("Archived conversations cannot change their model")
             conn.execute(
                 "UPDATE conversations SET model_profile_id = ?, model_id = ?, updated_at = ? WHERE id = ?",
                 (model_profile_id, model_id, now(), conversation_id),
@@ -267,7 +334,10 @@ class Store:
         return ConversationDetail(conversation=conversation, thread_id=thread["thread_id"], messages=messages, runs=runs, approvals=approvals, artifacts=artifacts)
 
     def begin_run(self, conversation_id: str, content: str, model_snapshot: dict[str, Any]) -> tuple[Message, Run]:
-        if self.conversation_summary(conversation_id).active_run_status:
+        conversation = self.conversation_summary(conversation_id)
+        if conversation.lifecycle_state != ConversationState.ACTIVE:
+            raise RuntimeError("Archived conversations cannot start a Run")
+        if conversation.active_run_status:
             raise RuntimeError("Conversation already has an active run")
         timestamp, message_id, run_id = now(), uid(), uid()
         with self.transaction() as conn:
@@ -305,6 +375,8 @@ class Store:
         message = "The local Runtime restarted before this Run completed."
         with self.transaction() as conn:
             rows = conn.execute(f"SELECT id FROM runs WHERE status IN ({placeholders})", tuple(active)).fetchall()
+            if rows:
+                logger.warning("Interrupting %d incomplete runs from previous Runtime session", len(rows))
             timestamp = now()
             conn.execute(
                 f"UPDATE runs SET status = ?, finished_at = ?, error_code = ?, error_message = ? WHERE status IN ({placeholders})",
@@ -352,6 +424,28 @@ class Store:
             with self.transaction() as conn:
                 conn.executemany("UPDATE messages SET content = ?, state = 'complete', completed_at = ? WHERE id = ?", updates)
         return len(updates)
+
+    def finalize_cancelled_assistant_message(self, run_id: str) -> Message | None:
+        """Persist the partial reply from a cancelled Run as a completed message."""
+
+        note = "The Run was cancelled before it completed."
+        with self.transaction() as conn:
+            row = conn.execute(
+                """SELECT id, content FROM messages
+                   WHERE run_id = ? AND role = ? AND state = 'streaming'
+                   ORDER BY created_at DESC LIMIT 1""",
+                (run_id, MessageRole.ASSISTANT),
+            ).fetchone()
+            if not row:
+                return None
+            content = row["content"] or note
+            if row["content"]:
+                content = f"{row['content']}\n\n{note}"
+            conn.execute(
+                "UPDATE messages SET content = ?, state = 'complete', completed_at = ? WHERE id = ?",
+                (content, now(), row["id"]),
+            )
+        return self.message(row["id"])
 
     def create_assistant_message(self, run_id: str) -> Message:
         run = self.run(run_id)
@@ -425,6 +519,8 @@ class Store:
         return len(updates)
 
     def save_profile(self, data: dict[str, Any]) -> ModelProfile:
+        if not data.get("model", "").strip():
+            raise ValueError("A model ID is required")
         profile_id, timestamp = data.get("id") or uid(), now()
         existing = self.conn.execute(
             "SELECT api_key_env, request_protocol, transport_mode, proxy_url FROM model_profiles WHERE id = ?",
@@ -516,6 +612,19 @@ class Store:
         if not row:
             raise KeyError("Runtime binding not found")
         return row
+
+    @staticmethod
+    def _require_no_active_run(conn: sqlite3.Connection, conversation_id: str) -> None:
+        row = conn.execute("SELECT 1 FROM conversations WHERE id = ?", (conversation_id,)).fetchone()
+        if not row:
+            raise KeyError("Conversation not found")
+        active = conn.execute(
+            """SELECT 1 FROM runs WHERE conversation_id = ?
+               AND status IN ('queued', 'resolving', 'running', 'waiting_approval', 'resuming') LIMIT 1""",
+            (conversation_id,),
+        ).fetchone()
+        if active:
+            raise RuntimeError("Conversation has an active Run")
 
     @staticmethod
     def _project(r: sqlite3.Row) -> Project:

@@ -1,0 +1,83 @@
+"""Tests for model validation and normalization utilities."""
+
+import pytest
+from app.models import (
+    RequestProtocol,
+    TransportMode,
+    normalize_request_protocol,
+    normalize_transport_settings,
+)
+
+
+class TestNormalizeRequestProtocol:
+    def test_valid_explicit_value(self):
+        assert normalize_request_protocol("chat_completions") is RequestProtocol.CHAT_COMPLETIONS
+        assert normalize_request_protocol("responses") is RequestProtocol.RESPONSES
+
+    def test_none_defaults_to_chat_completions(self):
+        assert normalize_request_protocol(None) is RequestProtocol.CHAT_COMPLETIONS
+
+    def test_empty_string_defaults_to_chat_completions(self):
+        assert normalize_request_protocol("") is RequestProtocol.CHAT_COMPLETIONS
+
+    def test_invalid_value_raises(self):
+        with pytest.raises(ValueError, match="Request protocol must be one of"):
+            normalize_request_protocol("invalid_protocol")
+
+    def test_accepts_enum_instance(self):
+        assert normalize_request_protocol(RequestProtocol.CHAT_COMPLETIONS) is RequestProtocol.CHAT_COMPLETIONS
+
+
+class TestNormalizeTransportSettings:
+    def test_system_mode_discards_proxy(self):
+        mode, url = normalize_transport_settings("system", "http://proxy:8080")
+        assert mode is TransportMode.SYSTEM
+        assert url == ""
+
+    def test_system_mode_with_empty_proxy(self):
+        mode, url = normalize_transport_settings("system", "")
+        assert mode is TransportMode.SYSTEM
+        assert url == ""
+
+    def test_direct_mode_discards_proxy(self):
+        mode, url = normalize_transport_settings("direct", "http://proxy:8080")
+        assert mode is TransportMode.DIRECT
+        assert url == ""
+
+    def test_proxy_mode_keeps_valid_url(self):
+        mode, url = normalize_transport_settings("proxy", "http://127.0.0.1:7890")
+        assert mode is TransportMode.PROXY
+        assert url == "http://127.0.0.1:7890"
+
+    def test_proxy_mode_strips_whitespace(self):
+        mode, url = normalize_transport_settings("proxy", "  http://proxy:7890  ")
+        assert url == "http://proxy:7890"
+
+    def test_proxy_mode_requires_url(self):
+        with pytest.raises(ValueError, match="A proxy URL is required"):
+            normalize_transport_settings("proxy", "")
+
+    def test_proxy_mode_rejects_credentials_in_url(self):
+        with pytest.raises(ValueError, match="Proxy URL must not include"):
+            normalize_transport_settings("proxy", "http://user:pass@proxy:8080")
+
+    def test_proxy_mode_rejects_non_http_scheme(self):
+        with pytest.raises(ValueError, match="Proxy URL must be a valid HTTP"):
+            normalize_transport_settings("proxy", "ftp://proxy:21")
+
+    def test_proxy_mode_rejects_url_without_host(self):
+        with pytest.raises(ValueError, match="Proxy URL must be a valid HTTP"):
+            normalize_transport_settings("proxy", "not-a-url")
+
+    def test_invalid_transport_mode_raises(self):
+        with pytest.raises(ValueError, match="Transport mode must be one of"):
+            normalize_transport_settings("invalid_mode", "")
+
+    def test_none_defaults_to_system(self):
+        mode, _url = normalize_transport_settings(None, "")
+        assert mode is TransportMode.SYSTEM
+
+    def test_accepts_enum_instance(self):
+        mode, url = normalize_transport_settings(TransportMode.PROXY, "http://proxy:8080")
+        assert mode is TransportMode.PROXY
+        assert url == "http://proxy:8080"

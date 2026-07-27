@@ -1,0 +1,26 @@
+.tree-row {
+  width: 100%;
+  height: 27px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  text-align: left;
+  font-size: 12px;
+}
+
+.tree-row:hover {
+  background: var(--surface-hover);
+  color: var(--text-strong);
+}
+
+.tree-arrow {
+  width: 11px;
+  color: var(--text-subtle);
+  font-family: ui-monospace, monospace;
+}
+
+.folder { color: var(--text-control); }
+.file { color: var(--text-secondary); }

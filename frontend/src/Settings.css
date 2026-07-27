@@ -1,0 +1,229 @@
+.settings {
+  width: min(490px, 100%);
+  padding: 22px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: 0 18px 60px var(--shadow);
+}
+
+.settings header,
+.settings footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.settings h2 {
+  margin: 4px 0 0;
+  font-size: 20px;
+}
+
+.settings header > button,
+.settings footer > button,
+.profile-actions button,
+.profile-list-head button {
+  padding: 7px;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.profile-settings {
+  width: min(860px, 100%);
+  padding: 0;
+  overflow: hidden;
+}
+
+.profile-settings > header {
+  padding: 20px 22px 17px;
+  border-bottom: 1px solid var(--border);
+}
+
+.profile-layout {
+  min-height: 430px;
+  display: grid;
+  grid-template-columns: 235px minmax(0, 1fr);
+}
+
+.profile-list {
+  padding: 11px 8px;
+  border-right: 1px solid var(--border);
+  background: var(--surface-rail);
+}
+
+.profile-list-head {
+  height: 30px;
+  padding: 0 7px 7px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: .08em;
+}
+
+.profile-list-head button {
+  color: var(--text-link);
+  font-size: 20px;
+  line-height: 16px;
+}
+
+.profile-item {
+  width: 100%;
+  padding: 10px;
+  display: grid;
+  gap: 4px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-secondary);
+  text-align: left;
+}
+
+.profile-item:hover { background: var(--surface-hover); }
+
+.profile-item.selected {
+  border-color: var(--border-selected);
+  background: var(--surface-selected);
+  color: var(--text-strong);
+}
+
+.profile-item-name {
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.profile-item-meta {
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+.profile-empty {
+  padding: 12px 8px;
+  color: var(--text-subtle);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.profile-form {
+  padding: 22px;
+  display: grid;
+  align-content: start;
+  gap: 13px;
+}
+
+.form-heading {
+  margin-bottom: 3px;
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+}
+
+.form-heading h3 {
+  margin: 4px 0 0;
+  font-size: 16px;
+  font-weight: 620;
+}
+
+.profile-actions {
+  display: flex;
+  gap: 2px;
+}
+
+.profile-actions button {
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.profile-actions .danger-text { color: var(--danger-text-secondary); }
+
+.profile-form label {
+  display: grid;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.profile-form input,
+.profile-form select {
+  width: 100%;
+  padding: 9px;
+  border: 1px solid var(--border-input);
+  outline: none;
+  background: var(--canvas);
+  color: var(--text-strong);
+}
+
+.profile-form input:focus,
+.profile-form select:focus { border-color: var(--accent-muted); }
+
+.model-field {
+  display: flex;
+  align-items: end;
+  gap: 9px;
+}
+
+.model-field label { flex: 1; }
+
+.model-field > button {
+  height: 36px;
+  flex: 0 0 auto;
+  padding: 0 10px;
+  border: 1px solid var(--border-selected);
+  border-radius: 3px;
+  background: var(--surface-elevated);
+  color: var(--text-link);
+  font-size: 11px;
+}
+
+.catalog-count {
+  margin-top: -5px;
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+.form-error {
+  padding: 8px 10px;
+  border-left: 2px solid var(--danger-accent);
+  background: var(--danger-surface-strong);
+  color: var(--danger-text);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.secret-note {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.profile-form footer {
+  margin-top: 7px;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+@media (max-width: 570px) {
+  .profile-settings { min-height: 100vh; }
+  .profile-layout { grid-template-columns: 1fr; }
+
+  .profile-list {
+    max-height: 155px;
+    overflow: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .profile-form { padding: 18px; }
+
+  .model-field {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .model-field > button { height: 34px; }
+}

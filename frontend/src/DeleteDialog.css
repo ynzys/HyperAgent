@@ -1,0 +1,40 @@
+.conversation-confirmation {
+  width: min(410px, 100%);
+  padding: 22px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: 0 18px 60px var(--shadow);
+}
+
+.confirmation-heading h2 {
+  margin: 4px 0 0;
+  color: var(--text-strong);
+  font-size: 18px;
+}
+
+.conversation-confirmation p {
+  margin: 18px 0 22px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.conversation-confirmation strong {
+  color: var(--text-strong);
+  font-weight: 650;
+}
+
+.conversation-confirmation footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.conversation-confirmation footer > button:not(.danger) {
+  padding: 7px 10px;
+  border: 1px solid var(--border-control);
+  border-radius: 3px;
+  background: var(--surface-control);
+  color: var(--text-secondary);
+  font-size: 12px;
+}

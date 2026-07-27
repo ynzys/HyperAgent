@@ -1,0 +1,153 @@
+.conversation-row {
+  width: 100%;
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 26px;
+  align-items: start;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.conversation-row:hover { background: var(--surface-hover-alt); }
+
+.conversation-row.selected {
+  border-color: var(--border-selected);
+  background: var(--surface-selected);
+  color: var(--text-strong);
+}
+
+.conversation-select {
+  min-width: 0;
+  padding: 5px;
+  display: grid;
+  gap: 4px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+
+.conversation-select:hover { color: var(--text-strong); }
+
+.conversation-title {
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conversation-meta {
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+.conversation-menu-wrap { position: relative; }
+
+.conversation-menu-trigger {
+  width: 24px;
+  height: 25px;
+  padding: 0 0 4px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 15px;
+  line-height: 1;
+}
+
+.conversation-menu-trigger:hover,
+.conversation-menu-trigger[aria-expanded="true"] {
+  background: var(--surface-hover);
+  color: var(--text-strong);
+}
+
+.conversation-menu {
+  width: 176px;
+  position: absolute;
+  z-index: 3;
+  top: 29px;
+  right: 0;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface-elevated);
+  box-shadow: 0 10px 26px var(--shadow);
+}
+
+.conversation-menu button {
+  width: 100%;
+  min-height: 28px;
+  padding: 5px 7px;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
+  color: var(--text-secondary);
+  text-align: left;
+  font-size: 11px;
+}
+
+.conversation-menu button:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text-strong);
+}
+
+.conversation-menu .danger-text { color: var(--danger-text-secondary); }
+
+.conversation-menu-note {
+  margin: 4px 4px 2px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  font-size: 10px;
+  line-height: 1.35;
+}
+
+.conversation-rename {
+  min-width: 0;
+  display: grid;
+  gap: 5px;
+  padding: 4px;
+}
+
+.conversation-rename input {
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--border-input);
+  border-radius: 3px;
+  outline: none;
+  background: var(--surface-control);
+  color: var(--text-strong);
+  font-size: 11px;
+}
+
+.conversation-rename input:focus { border-color: var(--accent-muted); }
+
+.conversation-rename-actions {
+  display: flex;
+  gap: 5px;
+}
+
+.conversation-rename-actions button {
+  padding: 3px 5px;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
+  color: var(--text-link);
+  font-size: 10px;
+}
+
+.conversation-rename-actions button:hover:not(:disabled) { background: var(--surface-hover); }
+
+.conversation-empty {
+  padding: 18px 8px;
+  color: var(--text-subtle);
+  font-size: 11px;
+  line-height: 1.5;
+}

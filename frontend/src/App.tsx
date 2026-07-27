@@ -1,16 +1,18 @@
 import { FormEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { api, Conversation, ConversationState, Detail, Message, Profile, Project, RequestProtocol, Run, TransportMode, TreeItem } from "./api";
+import { api, Conversation, ConversationState, Detail, Message, Profile, Project, Run, TreeItem } from "./api";
+import { ConversationRow } from "./ConversationRow";
+import { DeleteConversationDialog, PendingDeletion } from "./DeleteDialog";
+import { Settings } from "./Settings";
+import { MessageView } from "./MessageView";
+import { TreeNode } from "./TreeNode";
 
 const welcome = "Open a local project to create a conversation. HyperAgent keeps each conversation, Run, approval, and Deep Agents thread binding inside that project context.";
-const API_KEY_MASK = "********";
 const THEME_STORAGE_KEY = "hyperagent-theme";
 const ACTIVE_RUN_STATUSES = new Set(["queued", "resolving", "running", "waiting_approval", "resuming"]);
 
 type Theme = "dark" | "light";
-type PendingDeletion = Pick<Conversation, "id" | "title">;
 
 function compactPath(path: string) { return path.replace(/\\/g, "/"); }
-function time(value: string) { return new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(new Date(value)); }
 function activeRunId(runs: Run[]) { return runs.find((run) => ACTIVE_RUN_STATUSES.has(run.status))?.id || null; }
 
 export function App() {
@@ -519,183 +521,4 @@ export function App() {
     {pendingDeletion && <DeleteConversationDialog conversation={pendingDeletion} deleting={conversationActionId === pendingDeletion.id} onCancel={() => setPendingDeletion(null)} onConfirm={deleteConversation} />}
     {showSettings && <Settings profiles={profiles} onClose={() => setShowSettings(false)} onSaved={refreshProfiles} />}
   </main>;
-}
-
-type ConversationRowProps = {
-  item: Conversation;
-  selected: boolean;
-  runActive: boolean;
-  menuOpen: boolean;
-  renaming: boolean;
-  renameValue: string;
-  busy: boolean;
-  onSelect: (conversationId: string) => Promise<void>;
-  onToggleMenu: (conversationId: string) => void;
-  onBeginRename: (item: Conversation) => void;
-  onRename: (event: FormEvent, conversationId: string) => Promise<void>;
-  onRenameValueChange: (value: string) => void;
-  onCancelRename: () => void;
-  onArchive: (item: Conversation) => Promise<void>;
-  onRestore: (item: Conversation) => Promise<void>;
-  onDelete: (item: Conversation) => void;
-};
-
-function ConversationRow({ item, selected, runActive, menuOpen, renaming, renameValue, busy, onSelect, onToggleMenu, onBeginRename, onRename, onRenameValueChange, onCancelRename, onArchive, onRestore, onDelete }: ConversationRowProps) {
-  const archived = item.lifecycle_state === "archived";
-  const runIsActive = runActive;
-  const blockedActionMessage = "Cancel the active Run before archiving or deleting this conversation.";
-
-  return <div className={`conversation-row ${selected ? "selected" : ""} ${renaming ? "renaming" : ""}`}>
-    {renaming ? <form className="conversation-rename" onSubmit={(event) => void onRename(event, item.id)}><input aria-label="Conversation name" autoFocus value={renameValue} onChange={(event) => onRenameValueChange(event.target.value)} disabled={busy} /><div className="conversation-rename-actions"><button type="submit" disabled={busy}>Save</button><button type="button" onClick={onCancelRename} disabled={busy}>Cancel</button></div></form> : <button type="button" className="conversation-select" onClick={() => void onSelect(item.id)}><span className="conversation-title">{item.title}</span><span className="conversation-meta">{runIsActive ? "Running" : archived ? "Archived" : time(item.updated_at)}</span></button>}
-    <div className="conversation-menu-wrap">
-      <button type="button" className="conversation-menu-trigger" aria-label={`Conversation actions for ${item.title}`} aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => onToggleMenu(item.id)} disabled={busy}>...</button>
-      {menuOpen && <div className="conversation-menu" role="menu" aria-label={`Actions for ${item.title}`}>
-        <button type="button" role="menuitem" onClick={() => onBeginRename(item)} disabled={busy}>Rename</button>
-        {archived ? <button type="button" role="menuitem" onClick={() => void onRestore(item)} disabled={busy}>Restore</button> : <button type="button" role="menuitem" onClick={() => void onArchive(item)} disabled={busy || runIsActive} title={runIsActive ? blockedActionMessage : undefined}>Archive</button>}
-        <button type="button" role="menuitem" className="danger-text" onClick={() => onDelete(item)} disabled={busy || runIsActive} title={runIsActive ? blockedActionMessage : undefined}>Delete</button>
-        {runIsActive && <p className="conversation-menu-note">Cancel the active Run before archiving or deleting.</p>}
-      </div>}
-    </div>
-  </div>;
-}
-
-function DeleteConversationDialog({ conversation, deleting, onCancel, onConfirm }: { conversation: PendingDeletion; deleting: boolean; onCancel: () => void; onConfirm: () => Promise<void> }) {
-  return <div className="modal-backdrop" role="presentation"><section className="conversation-confirmation" role="alertdialog" aria-modal="true" aria-labelledby="delete-conversation-title"><div className="confirmation-heading"><span className="eyebrow">CONVERSATION</span><h2 id="delete-conversation-title">Delete conversation?</h2></div><p><strong>{conversation.title}</strong> and its local conversation history will be permanently removed.</p><footer><button type="button" onClick={onCancel} disabled={deleting}>Cancel</button><button type="button" className="danger" onClick={() => void onConfirm()} disabled={deleting}>{deleting ? "Deleting..." : "Delete"}</button></footer></section></div>;
-}
-
-function TreeNode({ item, depth, expanded, children, onToggle }: { item: TreeItem; depth: number; expanded: Set<string>; children: Record<string, TreeItem[]>; onToggle: (item: TreeItem) => void }) {
-  const isDirectory = item.kind === "directory";
-  const isOpen = expanded.has(item.path);
-  return <div><button className="tree-row" style={{ paddingLeft: 12 + depth * 16 }} onClick={() => isDirectory && onToggle(item)}><span className="tree-arrow">{isDirectory ? (isOpen ? "v" : ">") : ""}</span><span className={isDirectory ? "folder" : "file"}>{item.name}</span></button>{isDirectory && isOpen && (children[item.path] || []).map((child) => <TreeNode key={child.path} item={child} depth={depth + 1} expanded={expanded} children={children} onToggle={onToggle} />)}</div>;
-}
-
-function MessageView({ message }: { message: Message }) {
-  return <article className={`message ${message.role}`}><div className="message-role">{message.role === "assistant" ? "HYPERAGENT" : "YOU"}</div><div className="message-content">{message.content || (message.state === "streaming" ? <span className="typing">Thinking</span> : null)}</div></article>;
-}
-
-function Settings({ profiles, onClose, onSaved }: { profiles: Profile[]; onClose: () => void; onSaved: () => Promise<void> }) {
-  const [selectedId, setSelectedId] = useState<string | null>(profiles.find((profile) => profile.is_default)?.id || profiles[0]?.id || null);
-  const selected = profiles.find((profile) => profile.id === selectedId);
-  const [name, setName] = useState("");
-  const [baseUrl, setBaseUrl] = useState("");
-  const [model, setModel] = useState("");
-  const [apiKey, setApiKey] = useState("");
-  const [apiKeyMasked, setApiKeyMasked] = useState(false);
-  const [requestProtocol, setRequestProtocol] = useState<RequestProtocol>("chat_completions");
-  const [transportMode, setTransportMode] = useState<TransportMode>("system");
-  const [proxyUrl, setProxyUrl] = useState("");
-  const [catalog, setCatalog] = useState<string[]>([]);
-  const [saving, setSaving] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    setName(selected?.name || "OpenAI-compatible");
-    setBaseUrl(selected?.base_url || "");
-    setModel(selected?.model || "");
-    const hasSavedApiKey = Boolean(selected?.api_key_configured);
-    setApiKey(hasSavedApiKey ? API_KEY_MASK : "");
-    setApiKeyMasked(hasSavedApiKey);
-    setRequestProtocol(selected?.request_protocol || "chat_completions");
-    setTransportMode(selected?.transport_mode || "system");
-    setProxyUrl(selected?.proxy_url || "");
-    setError(null);
-    if (selected) void api.profileModels(selected.id).then((result) => setCatalog(result.models)).catch(() => setCatalog([]));
-    else setCatalog([]);
-  }, [selectedId, selected?.api_key_configured]);
-
-  function createProfile() {
-    setSelectedId(null);
-    setCatalog([]);
-    setName("OpenAI-compatible");
-    setBaseUrl("");
-    setModel("");
-    setApiKey("");
-    setApiKeyMasked(false);
-    setRequestProtocol("chat_completions");
-    setTransportMode("system");
-    setProxyUrl("");
-    setError(null);
-  }
-
-  async function refreshModels(profileId: string, syncParentCatalog = true) {
-    setRefreshing(true);
-    setError(null);
-    try {
-      const result = await api.refreshProfileModels(profileId);
-      setCatalog(result.models);
-      if (!model && result.models[0]) setModel(result.models[0]);
-      if (syncParentCatalog) await onSaved();
-      return result.models;
-    } catch (reason) {
-      setError((reason as Error).message);
-      return [];
-    } finally {
-      setRefreshing(false);
-    }
-  }
-
-  async function save(event: FormEvent) {
-    event.preventDefault();
-    setSaving(true);
-    setError(null);
-    try {
-      const savedProxyUrl = transportMode === "proxy" ? proxyUrl.trim() : "";
-      const replacementApiKey = apiKeyMasked ? undefined : apiKey || undefined;
-      let saved = await api.saveProfile({ id: selected?.id, name: name.trim() || "OpenAI-compatible", model: model.trim(), base_url: baseUrl.trim(), api_key: replacementApiKey, temperature: 0.2, request_protocol: requestProtocol, transport_mode: transportMode, proxy_url: savedProxyUrl, is_default: selected?.is_default || profiles.length === 0 });
-      setSelectedId(saved.id);
-      setApiKey(saved.api_key_configured ? API_KEY_MASK : "");
-      setApiKeyMasked(Boolean(saved.api_key_configured));
-      if (saved.api_key_configured && saved.base_url) {
-        const models = await refreshModels(saved.id, false);
-        if (!saved.model && models[0]) {
-          saved = await api.saveProfile({ id: saved.id, name: saved.name, model: models[0], base_url: saved.base_url, api_key_env: saved.api_key_env, temperature: saved.temperature, request_protocol: requestProtocol, transport_mode: transportMode, proxy_url: savedProxyUrl, is_default: saved.is_default });
-          setModel(saved.model);
-        }
-      }
-      await onSaved();
-    } catch (reason) {
-      setError((reason as Error).message);
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  async function setDefault(profile: Profile) {
-    try {
-      await api.setDefaultProfile(profile.id);
-      await onSaved();
-    } catch (reason) {
-      setError((reason as Error).message);
-    }
-  }
-
-  async function removeProfile(profile: Profile) {
-    try {
-      await api.deleteProfile(profile.id);
-      const remaining = profiles.filter((item) => item.id !== profile.id);
-      setSelectedId(remaining[0]?.id || null);
-      await onSaved();
-    } catch (reason) {
-      setError((reason as Error).message);
-    }
-  }
-
-  function beginApiKeyEdit() {
-    if (apiKeyMasked) {
-      setApiKey("");
-      setApiKeyMasked(false);
-    }
-  }
-
-  function restoreApiKeyMask() {
-    if (!apiKey && selected?.api_key_configured) {
-      setApiKey(API_KEY_MASK);
-      setApiKeyMasked(true);
-    }
-  }
-
-  const modelControl = catalog.length ? <select value={model} onChange={(event) => setModel(event.target.value)}><option value="" disabled>Select a model</option>{!catalog.includes(model) && model && <option value={model}>{model}</option>}{catalog.map((modelId) => <option key={modelId} value={modelId}>{modelId}</option>)}</select> : <input value={model} onChange={(event) => setModel(event.target.value)} placeholder="Save the connection, then refresh models" />;
-
-  return <div className="modal-backdrop"><section className="settings profile-settings" aria-label="Model settings"><header><div><span className="eyebrow">RUNTIME</span><h2>Model configurations</h2></div><button onClick={onClose}>Close</button></header><div className="profile-layout"><aside className="profile-list"><div className="profile-list-head"><span>CONNECTIONS</span><button type="button" onClick={createProfile} title="Add model configuration">+</button></div>{profiles.length ? profiles.map((profile) => <button type="button" key={profile.id} className={`profile-item ${selectedId === profile.id ? "selected" : ""}`} onClick={() => setSelectedId(profile.id)}><span className="profile-item-name">{profile.name}</span><span className="profile-item-meta">{profile.api_key_configured ? "Key saved" : "Key needed"}{profile.is_default ? " / Default" : ""}</span></button>) : <div className="profile-empty">Add an OpenAI-compatible endpoint.</div>}</aside><form className="profile-form" onSubmit={save}><div className="form-heading"><div><span className="eyebrow">OPENAI COMPATIBLE</span><h3>{selected ? "Edit connection" : "New connection"}</h3></div>{selected && <div className="profile-actions"><button type="button" onClick={() => void setDefault(selected)} disabled={selected.is_default}>Set default</button><button type="button" className="danger-text" onClick={() => void removeProfile(selected)}>Remove</button></div>}</div><label>Connection name<input required value={name} onChange={(event) => setName(event.target.value)} placeholder="DeepSeek" /></label><label>API URL<input required type="url" value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://api.example.com/v1" /></label><label>API key<input type={apiKeyMasked ? "text" : "password"} autoComplete="new-password" value={apiKey} onFocus={beginApiKeyEdit} onBlur={restoreApiKeyMask} onChange={(event) => { setApiKey(event.target.value); setApiKeyMasked(false); }} placeholder={selected?.api_key_configured ? "Enter a replacement to change it." : "Paste API key"} /></label><label>Request protocol<select value={requestProtocol} onChange={(event) => setRequestProtocol(event.target.value as RequestProtocol)}><option value="chat_completions">Chat Completions</option><option value="responses">Responses</option></select></label><label>Connection route<select value={transportMode} onChange={(event) => setTransportMode(event.target.value as TransportMode)}><option value="system">System proxy</option><option value="direct">Direct connection</option><option value="proxy">Custom proxy</option></select></label>{transportMode === "proxy" && <label>Proxy URL<input required type="url" value={proxyUrl} onChange={(event) => setProxyUrl(event.target.value)} placeholder="http://127.0.0.1:7890" /></label>}<div className="model-field"><label>Model{modelControl}</label><button type="button" onClick={() => selected && void refreshModels(selected.id)} disabled={!selected || refreshing || !selected.api_key_configured}>{refreshing ? "Loading..." : "Refresh models"}</button></div>{catalog.length > 0 && <div className="catalog-count">{catalog.length} models cached for this API URL</div>}{error && <div className="form-error" role="alert">{error}</div>}<p className="secret-note">The API key is written only to the local Runtime `.env` file. It is never saved in SQLite or returned to this page.</p><footer><button type="button" onClick={onClose}>Close</button><button className="primary" disabled={saving}>{saving ? "Saving..." : "Save configuration"}</button></footer></form></div></section></div>;
 }

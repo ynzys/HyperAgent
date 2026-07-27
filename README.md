@@ -44,4 +44,7 @@ cd frontend
 npm run build
 ```
 
-The source design is in [docs/HyperAgent-最小核心模型与首个App-Demo设计.md](docs/HyperAgent-最小核心模型与首个App-Demo设计.md).
+## Documentation
+
+- [Core model and first App Demo design](docs/HyperAgent-最小核心模型与首个App-Demo设计.md)
+- [Concepts and frequently asked questions](docs/HyperAgent-概念与常见问题.md)

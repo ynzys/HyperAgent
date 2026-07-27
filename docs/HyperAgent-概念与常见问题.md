@@ -1,0 +1,190 @@
+# HyperAgent 概念与常见问题
+
+> 状态：持续维护的知识文档。
+> 用途：记录设计与实现过程中的常见疑问；本文优先解释边界和机制，不替代代码、测试或正式设计稿。
+
+## 1. 先建立一个正确的心智模型
+
+```text
+Project = 一个已显式打开的本地工作目录，以及它在 HyperAgent 中的稳定身份
+Conversation = Project 下的一条独立聊天历史
+Run = 用户发送一条消息后触发的一次完整 Agent 执行
+thread_id = 该 Conversation 在 LangGraph 中恢复 checkpoint 的键
+backend = Agent 文件与命令工具实际使用的执行环境
+```
+
+```mermaid
+flowchart LR
+    P["Project<br/>canonical_path"] --> C1["Conversation A<br/>project_id"]
+    P --> C2["Conversation B<br/>project_id"]
+    C1 --> B1["RuntimeBinding<br/>thread_id A"]
+    C2 --> B2["RuntimeBinding<br/>thread_id B"]
+    P --> M["Project Memory<br/>planned shared knowledge"]
+    B1 --> G["LangGraph checkpoint"]
+    B2 --> G
+```
+
+`Project` 是工作上下文的所有者；`Conversation` 是用户看到的聊天单元；`thread_id` 只服务于单条会话的恢复。三者不能混为一谈。
+
+## 2. Project 与 Conversation 如何关联？
+
+### 当前实现
+
+1. 用户选择目录时，Runtime 规范化为绝对路径，按 `canonical_path` 查找或创建 `Project`。
+2. 新建聊天时，创建 `Conversation(project_id=...)`。
+3. 同时为该 Conversation 创建一条 `RuntimeBinding`，其中保存唯一的 `thread_id`。
+4. 该 Project 下的会话列表只查询相同的 `project_id`。
+
+因此，一个目录可以有多个会话；同一个会话不能同时属于两个 Project。重新打开相同的规范化路径，会找回相同的 Project 与其会话列表。
+
+相关实现：`backend/app/store.py` 中的 `open_project()`、`create_conversation()` 与 `conversations()`。
+
+## 3. Agent 如何自动知道当前工程目录？
+
+它不是让模型猜目录，也不是从 `thread_id` 推导目录。每次 Run 都由 HyperAgent 显式传入：
+
+```text
+conversation_id
+  -> conversation.project_id
+  -> Project.canonical_path
+  -> RunRequest.project_path
+  -> LocalShellBackend(root_dir=project_path)
+```
+
+伪代码如下：
+
+```python
+conversation = store.conversation_summary(run.conversation_id)
+project = store.project(conversation.project_id)
+binding = store.binding(conversation.id)
+
+request = RunRequest(
+    thread_id=binding["thread_id"],
+    project_path=Path(project.canonical_path),
+    prompt=content,
+)
+```
+
+Runtime 再建立：
+
+```python
+backend = LocalShellBackend(root_dir=request.project_path)
+agent = create_deep_agent(backend=backend, checkpointer=checkpointer)
+```
+
+所以，同一 Project 下的新会话自动得到相同的工作目录；不同 Project 的 Run 会获得不同的目录。当前模型提示只说明它正在处理选定的 Project，真正的目录上下文由工具后端提供。
+
+相关实现：`backend/app/service.py` 的 `_execute()` 与 `backend/app/runtime.py` 的 `DeepAgentsAdapter.start()`。
+
+## 4. `thread_id` 是什么？它知道目录吗？
+
+不知道。
+
+`thread_id` 是 LangGraph checkpoint 的键，用于让同一 Conversation 在下一次 Run 恢复自己的 Agent 状态和历史。它不包含目录路径，也不能反查 Project；这种关联由 HyperAgent 的 SQLite 数据模型保存：
+
+```text
+Conversation.id -> Conversation.project_id -> Project.canonical_path
+Conversation.id -> RuntimeBinding.thread_id
+```
+
+这也是为什么新会话必须创建新的 `thread_id`，而不是复用旧会话的状态。
+
+## 5. `backend=` 参数是什么意思？
+
+这里的 `backend` 不是 FastAPI 服务端，而是 Deep Agents 的“工具执行环境”对象。它决定：
+
+- 文件读写、目录列举和搜索面向哪个文件系统；
+- Shell 命令以哪个目录作为工作目录；
+- 路径如何映射，是否使用虚拟根；
+- 未来是否改为 Docker、远程沙箱或内存文件系统。
+
+Deep Agents 的 `create_deep_agent()` 原生接收 `backend=`；当前使用的 `LocalShellBackend` 原生接收 `root_dir=`。`project_path` 是 HyperAgent 的产品层参数名，映射到该 `root_dir`。
+
+```python
+backend = LocalShellBackend(root_dir=project_path, virtual_mode=True)
+agent = create_deep_agent(model=model, backend=backend)
+```
+
+注意：`virtual_mode=True` 能将内置文件工具视为以项目目录为根，但它不是完整的操作系统级 Shell 沙箱。危险命令拦截、用户审批和未来的容器隔离仍属于 HyperAgent 的责任。
+
+## 6. Conversation、Run 与模型调用是一回事吗？
+
+不是。
+
+| 名称 | 含义 |
+| --- | --- |
+| Conversation | 用户可打开、命名、归档的一条聊天历史 |
+| Run | 一条用户消息触发的一次 Agent 工作过程 |
+| 模型调用 | Run 内部的一次或多次 LLM 请求 |
+| `thread_id` | Conversation 的 checkpoint 恢复键 |
+
+一次 Run 可能调用模型多次，也可能调用文件、Shell、Skill 或 MCP 工具；因此不能将 Run 等同于一次模型请求。
+
+## 7. 新会话会自动继承旧会话的内容吗？
+
+### 当前实现：不会自动继承聊天语义
+
+同一 Project 的多个 Conversation 共享真实工程目录，因此都能看到同一份文件、Git 状态和后续 Artifact；但它们拥有不同的 `thread_id`，不会把旧会话完整聊天记录自动塞进新会话。
+
+这是有意设计：避免一个旧任务的长上下文、错误假设或敏感内容污染新任务。
+
+### 后续设计：Project 级记忆
+
+跨会话共享应由独立的 `ProjectMemory` 层完成，而不是共享或合并 `thread_id`。建议它保存经过筛选的项目事实、决策、约定、已知风险和任务摘要，并保留来源：
+
+```text
+ProjectMemory
+  project_id
+  kind: fact | decision | convention | task_summary | risk
+  content
+  source_conversation_id / source_run_id / artifact_id
+  status: candidate | approved | obsolete
+  related_paths / revision
+```
+
+新会话发起 Run 时，由 SDK 按 Project、当前任务和相关文件检索少量记忆，生成一个简短的项目上下文包后再交给 Agent。不要将整个项目全部聊天记录注入模型。
+
+## 8. 应把哪些东西当作“记忆”？
+
+| 类型 | 所属范围 | 是否应跨会话共享 |
+| --- | --- | --- |
+| 聊天原文、Agent checkpoint | Conversation | 否，默认隔离 |
+| 项目技术决策、编码约定、风险、待办摘要 | ProjectMemory | 是，按检索注入 |
+| 文件内容、Git 状态、当前 Diff | 用户真实工程目录 | 是，但每次以实时读取为准 |
+| API key、Token | 本地 Secret Store | 否，绝不作为模型记忆 |
+
+项目记忆不能替代真实文件状态。例如“接口在 `src/api.ts`”这类记忆必须带路径与版本/时间信息；实际 Run 仍应读取当前文件再作判断。
+
+## 9. Deep Agents、LangGraph 与 HyperAgent 分别负责什么？
+
+| 层 | 责任 |
+| --- | --- |
+| Deep Agents | Agent harness、文件/命令工具接入、子 Agent、上下文压缩等原语 |
+| LangGraph | 执行状态、stream、checkpoint、interrupt 恢复 |
+| HyperAgent SDK/Runtime | Project、Conversation、Run、审批、Artifact、模型配置、持久化、工作目录与安全策略 |
+| HyperAgent App | 文件树、会话列表、聊天界面、配置界面与用户审批体验 |
+
+因此 Deep Agents 不是完整的 Codex 式产品 SDK；HyperAgent 的产品数据模型和工作区治理仍由我们定义。
+
+## 10. 当前已实现与待建设项
+
+| 能力 | 状态 |
+| --- | --- |
+| Project 路径持久化、Project 下创建会话 | 已实现 |
+| Conversation 到独立 `thread_id` 的绑定 | 已实现 |
+| 每次 Run 注入 `project_path` 并构造 `LocalShellBackend` | 已实现 |
+| 消息、Run、事件、审批、Artifact 的 SQLite 持久化 | 已实现 |
+| 同一 Conversation 重启后用相同 `thread_id` 继续 | 已实现 |
+| Project 级共享语义记忆、自动提炼与检索注入 | 待建设 |
+| 跨会话选择性引用、记忆审核与失效管理 | 待建设 |
+| OS 级命令沙箱 | 待建设 |
+
+## 11. 相关文档
+
+- [最小核心模型与首个 App Demo 设计](HyperAgent-最小核心模型与首个App-Demo设计.md)
+- [Deep Agents 技术与能力图](DeepAgents-技术与能力图.md)
+- [HyperAgent Foundation 与 HyperDesktop 协同设计](HyperAgent-Foundation与HyperDesktop协同设计.md)
+
+## 12. 维护约定
+
+新的疑问优先以“问题 + 简短结论 + 当前实现/未来设计标识”的方式追加到本文；若结论改变，应更新本文并链接到对应设计稿、代码或测试，而不是保留相互矛盾的旧答案。

@@ -1,7 +1,9 @@
-import { FormEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { api, Conversation, ConversationState, Detail, Message, Profile, Project, Run, TreeItem } from "./api";
+import { useEffect, useLayoutEffect, useMemo, useReducer, useRef } from "react";
+import { api, ConversationState, Detail, Profile, Project, TreeItem } from "./api";
+import type { Conversation, Message, Run } from "./api";
 import { ConversationRow } from "./ConversationRow";
-import { DeleteConversationDialog, PendingDeletion } from "./DeleteDialog";
+import { DeleteConversationDialog } from "./DeleteDialog";
+import type { PendingDeletion } from "./DeleteDialog";
 import { Settings } from "./Settings";
 import { MessageView } from "./MessageView";
 import { TreeNode } from "./TreeNode";
@@ -15,394 +17,474 @@ type Theme = "dark" | "light";
 function compactPath(path: string) { return path.replace(/\\/g, "/"); }
 function activeRunId(runs: Run[]) { return runs.find((run) => ACTIVE_RUN_STATUSES.has(run.status))?.id || null; }
 
-export function App() {
-  const [projects, setProjects] = useState<Project[]>([]);
-  const [project, setProject] = useState<Project | null>(null);
-  const [conversations, setConversations] = useState<Conversation[]>([]);
-  const [conversation, setConversation] = useState<Detail | null>(null);
-  const [tree, setTree] = useState<TreeItem[]>([]);
-  const [expanded, setExpanded] = useState<Set<string>>(new Set());
-  const [children, setChildren] = useState<Record<string, TreeItem[]>>({});
-  const [draft, setDraft] = useState("");
-  const [runningConversationIds, setRunningConversationIds] = useState<Set<string>>(() => new Set());
-  const [activeRunIdsByConversation, setActiveRunIdsByConversation] = useState<Record<string, string>>({});
-  const [cancellingRunIds, setCancellingRunIds] = useState<Set<string>>(() => new Set());
-  const [selectedConversationId, setSelectedConversationId] = useState<string | null>(null);
-  const [isLoadingConversation, setIsLoadingConversation] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [profiles, setProfiles] = useState<Profile[]>([]);
-  const [catalogs, setCatalogs] = useState<Record<string, string[]>>({});
-  const [showSettings, setShowSettings] = useState(false);
-  const [isChoosingFolder, setIsChoosingFolder] = useState(false);
-  const [isChangingModel, setIsChangingModel] = useState(false);
-  const [conversationState, setConversationState] = useState<ConversationState>("active");
-  const [isLoadingConversations, setIsLoadingConversations] = useState(false);
-  const [openConversationMenuId, setOpenConversationMenuId] = useState<string | null>(null);
-  const [renamingConversationId, setRenamingConversationId] = useState<string | null>(null);
-  const [renameValue, setRenameValue] = useState("");
-  const [conversationActionId, setConversationActionId] = useState<string | null>(null);
-  const [pendingDeletion, setPendingDeletion] = useState<PendingDeletion | null>(null);
-  const [theme, setTheme] = useState<Theme>(() => {
-    if (typeof window === "undefined") return "dark";
-    try {
-      return window.localStorage.getItem(THEME_STORAGE_KEY) === "light" ? "light" : "dark";
-    } catch {
-      return "dark";
+// ── State ──────────────────────────────────────────────────────────────────
+
+type State = {
+  projects: Project[];
+  project: Project | null;
+  conversations: Conversation[];
+  conversation: Detail | null;
+  tree: TreeItem[];
+  expanded: Set<string>;
+  children: Record<string, TreeItem[]>;
+  draft: string;
+  runningConversationIds: Set<string>;
+  activeRunIdsByConversation: Record<string, string>;
+  cancellingRunIds: Set<string>;
+  selectedConversationId: string | null;
+  isLoadingConversation: boolean;
+  notice: string | null;
+  profiles: Profile[];
+  catalogs: Record<string, string[]>;
+  showSettings: boolean;
+  isChoosingFolder: boolean;
+  isChangingModel: boolean;
+  conversationListState: ConversationState;
+  isLoadingConversations: boolean;
+  openConversationMenuId: string | null;
+  renamingConversationId: string | null;
+  renameValue: string;
+  conversationActionId: string | null;
+  pendingDeletion: PendingDeletion | null;
+  theme: Theme;
+};
+
+const initialConversationIds = new Set<string>();
+const initialCancellingIds = new Set<string>();
+
+function initialState(): State {
+  return {
+    projects: [],
+    project: null,
+    conversations: [],
+    conversation: null,
+    tree: [],
+    expanded: new Set(),
+    children: {},
+    draft: "",
+    runningConversationIds: initialConversationIds,
+    activeRunIdsByConversation: {},
+    cancellingRunIds: initialCancellingIds,
+    selectedConversationId: null,
+    isLoadingConversation: false,
+    notice: null,
+    profiles: [],
+    catalogs: {},
+    showSettings: false,
+    isChoosingFolder: false,
+    isChangingModel: false,
+    conversationListState: "active" as ConversationState,
+    isLoadingConversations: false,
+    openConversationMenuId: null,
+    renamingConversationId: null,
+    renameValue: "",
+    conversationActionId: null,
+    pendingDeletion: null,
+    theme: (() => {
+      if (typeof window === "undefined") return "dark" as Theme;
+      try { return window.localStorage.getItem(THEME_STORAGE_KEY) === "light" ? "light" as Theme : "dark" as Theme; }
+      catch { return "dark" as Theme; }
+    })(),
+  };
+}
+
+// ── Actions ─────────────────────────────────────────────────────────────────
+
+type Action =
+  | { type: "SET"; key: keyof State; value: State[keyof State] }
+  | { type: "SET_CONVERSATION"; value: Detail | null; transform?: (current: Detail) => Detail }
+  | { type: "SET_CONVERSATIONS"; value: Conversation[] | ((prev: Conversation[]) => Conversation[]) }
+  | { type: "SET_EXPANDED"; value: Set<string> }
+  | { type: "SET_CHILDREN"; value: Record<string, TreeItem[]> }
+  | { type: "SET_DRAFT"; value: string }
+  | { type: "SET_CATALOGS"; value: Record<string, string[]> }
+  | { type: "MARK_CONVERSATION_RUN"; conversationId: string; active: boolean; runId?: string | null }
+  | { type: "CLEAR_SELECTED_CONVERSATION"; conversationId: string }
+  | { type: "SET_THEME"; value: Theme }
+  | { type: "RESET_WORKSPACE"; project: Project; conversations: Conversation[]; treeRoot: TreeItem[] };
+
+function reducer(state: State, action: Action): State {
+  switch (action.type) {
+    case "SET":
+      return { ...state, [action.key]: action.value };
+
+    case "SET_CONVERSATION":
+      if (action.transform && state.conversation) {
+        return { ...state, conversation: action.transform(state.conversation) };
+      }
+      return { ...state, conversation: action.value };
+
+    case "SET_CONVERSATIONS": {
+      const next = typeof action.value === "function" ? action.value(state.conversations) : action.value;
+      return { ...state, conversations: next };
     }
-  });
+
+    case "SET_EXPANDED":
+      return { ...state, expanded: action.value };
+
+    case "SET_CHILDREN":
+      return { ...state, children: action.value };
+
+    case "SET_DRAFT":
+      return { ...state, draft: action.value };
+
+    case "SET_CATALOGS":
+      return { ...state, catalogs: action.value };
+
+    case "MARK_CONVERSATION_RUN": {
+      const { conversationId, active, runId } = action;
+      let nextRunning = state.runningConversationIds;
+      let nextActive = state.activeRunIdsByConversation;
+      let nextCancelling = state.cancellingRunIds;
+
+      if (state.runningConversationIds.has(conversationId) !== active) {
+        nextRunning = new Set(state.runningConversationIds);
+        if (active) nextRunning.add(conversationId);
+        else nextRunning.delete(conversationId);
+      }
+      if (active && runId) {
+        nextActive = { ...state.activeRunIdsByConversation, [conversationId]: runId };
+      } else if (!active) {
+        nextActive = { ...state.activeRunIdsByConversation };
+        delete nextActive[conversationId];
+      }
+      if (!active && runId && state.cancellingRunIds.has(runId)) {
+        nextCancelling = new Set(state.cancellingRunIds);
+        nextCancelling.delete(runId);
+      }
+      return { ...state, runningConversationIds: nextRunning, activeRunIdsByConversation: nextActive, cancellingRunIds: nextCancelling };
+    }
+
+    case "CLEAR_SELECTED_CONVERSATION":
+      if (state.selectedConversationId !== action.conversationId) return state;
+      return { ...state, selectedConversationId: null, isLoadingConversation: false, conversation: null, draft: "" };
+
+    case "SET_THEME":
+      return { ...state, theme: action.value };
+
+    case "RESET_WORKSPACE":
+      return {
+        ...state,
+        project: action.project,
+        conversations: action.conversations,
+        conversationListState: "active" as ConversationState,
+        openConversationMenuId: null,
+        renamingConversationId: null,
+        tree: action.treeRoot,
+        children: {},
+        expanded: new Set(),
+        selectedConversationId: null,
+        isLoadingConversation: false,
+        conversation: null,
+      };
+
+    default:
+      return state;
+  }
+}
+
+// ── Component ───────────────────────────────────────────────────────────────
+
+export function App() {
+  const [state, dispatch] = useReducer(reducer, null, initialState);
+
   const transcriptRef = useRef<HTMLDivElement>(null);
   const shouldFollowTranscriptRef = useRef(true);
   const selectedConversationIdRef = useRef<string | null>(null);
   const selectionRequestIdRef = useRef(0);
   const conversationStateRef = useRef<ConversationState>("active");
-  const transcriptTail = conversation?.messages.at(-1);
-  const isArchivedConversation = conversation?.conversation.lifecycle_state === "archived";
-  const selectedConversationActiveRunId = conversation && conversation.conversation.id === selectedConversationId
-    ? activeRunIdsByConversation[conversation.conversation.id] || activeRunId(conversation.runs)
+
+  const transcriptTail = state.conversation?.messages.at(-1);
+  const isArchivedConversation = state.conversation?.conversation.lifecycle_state === "archived";
+  const selectedConversationActiveRunId = state.conversation && state.conversation.conversation.id === state.selectedConversationId
+    ? state.activeRunIdsByConversation[state.conversation.conversation.id] || activeRunId(state.conversation.runs)
     : null;
   const isSelectedConversationRunning = Boolean(
-    conversation
-      && conversation.conversation.id === selectedConversationId
-      && (selectedConversationActiveRunId || conversation.conversation.active_run_status || runningConversationIds.has(conversation.conversation.id)),
+    state.conversation
+      && state.conversation.conversation.id === state.selectedConversationId
+      && (selectedConversationActiveRunId || state.conversation.conversation.active_run_status || state.runningConversationIds.has(state.conversation.conversation.id)),
   );
-  const isCancellingSelectedRun = Boolean(selectedConversationActiveRunId && cancellingRunIds.has(selectedConversationActiveRunId));
+  const isCancellingSelectedRun = Boolean(selectedConversationActiveRunId && state.cancellingRunIds.has(selectedConversationActiveRunId));
 
   function updateTranscriptFollowState(transcript: HTMLDivElement) {
     shouldFollowTranscriptRef.current = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight <= 48;
   }
 
-  function updateConversationState(nextState: ConversationState) {
+  function updateConversationListState(nextState: ConversationState) {
     conversationStateRef.current = nextState;
-    setConversationState(nextState);
-  }
-
-  function markConversationRun(conversationId: string, active: boolean, runId?: string | null) {
-    setRunningConversationIds((current) => {
-      if (current.has(conversationId) === active) return current;
-      const next = new Set(current);
-      if (active) next.add(conversationId);
-      else next.delete(conversationId);
-      return next;
-    });
-    setActiveRunIdsByConversation((current) => {
-      if (active && runId) return { ...current, [conversationId]: runId };
-      if (active) return current;
-      const next = { ...current };
-      delete next[conversationId];
-      return next;
-    });
-    if (!active && runId) {
-      setCancellingRunIds((current) => {
-        if (!current.has(runId)) return current;
-        const next = new Set(current);
-        next.delete(runId);
-        return next;
-      });
-    }
-  }
-
-  function clearSelectedConversation(conversationId: string) {
-    if (selectedConversationIdRef.current !== conversationId) return;
-    selectionRequestIdRef.current += 1;
-    selectedConversationIdRef.current = null;
-    setSelectedConversationId(null);
-    setIsLoadingConversation(false);
-    setConversation(null);
-    setDraft("");
+    dispatch({ type: "SET", key: "conversationListState", value: nextState });
   }
 
   function applyConversationUpdate(updated: Conversation) {
-    setConversations((items) => items.map((item) => item.id === updated.id ? { ...item, ...updated } : item));
-    setConversation((current) => current?.conversation.id === updated.id
-      ? { ...current, conversation: { ...current.conversation, ...updated } }
-      : current);
+    dispatch({ type: "SET_CONVERSATIONS", value: (items) => items.map((item) => item.id === updated.id ? { ...item, ...updated } : item) });
+    dispatch({ type: "SET_CONVERSATION", value: null, transform: (current) => current.conversation.id === updated.id ? { ...current, conversation: { ...current.conversation, ...updated } } : current });
   }
 
   useEffect(() => { void bootstrap(); }, []);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
-    } catch {
-      // The interface remains usable if browser storage is unavailable.
-    }
-  }, [theme]);
+    try { window.localStorage.setItem(THEME_STORAGE_KEY, state.theme); }
+    catch { /* localStorage unavailable */ }
+  }, [state.theme]);
 
   useLayoutEffect(() => {
-    if (!conversation || !shouldFollowTranscriptRef.current) return;
+    if (!state.conversation || !shouldFollowTranscriptRef.current) return;
     const frame = window.requestAnimationFrame(() => {
       const transcript = transcriptRef.current;
       if (transcript) transcript.scrollTop = transcript.scrollHeight;
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [conversation?.conversation.id, conversation?.messages.length, transcriptTail?.content, isSelectedConversationRunning]);
+  }, [state.conversation?.conversation.id, state.conversation?.messages.length, transcriptTail?.content, isSelectedConversationRunning]);
+
+  // ── Data loading ─────────────────────────────────────────────────────────
 
   async function bootstrap() {
     try {
       const [savedProjects, savedProfiles] = await Promise.all([api.projects(), api.profiles()]);
-      setProjects(savedProjects);
-      setProfiles(savedProfiles);
+      dispatch({ type: "SET", key: "projects", value: savedProjects });
+      dispatch({ type: "SET", key: "profiles", value: savedProfiles });
       void loadCatalogs(savedProfiles);
       if (savedProjects[0]) await activateProject(savedProjects[0]);
     } catch (error) {
-      setNotice(`Local runtime unavailable: ${(error as Error).message}`);
+      dispatch({ type: "SET", key: "notice", value: `Local runtime unavailable: ${(error as Error).message}` });
     }
   }
 
   async function loadCatalogs(nextProfiles: Profile[]) {
     const entries = await Promise.all(nextProfiles.map(async (profile) => {
-      try {
-        return [profile.id, (await api.profileModels(profile.id)).models] as const;
-      } catch {
-        return [profile.id, []] as const;
-      }
+      try { return [profile.id, (await api.profileModels(profile.id)).models] as const; }
+      catch { return [profile.id, []] as const; }
     }));
-    setCatalogs(Object.fromEntries(entries));
+    dispatch({ type: "SET_CATALOGS", value: Object.fromEntries(entries) });
   }
 
   async function refreshProfiles() {
     const nextProfiles = await api.profiles();
-    setProfiles(nextProfiles);
+    dispatch({ type: "SET", key: "profiles", value: nextProfiles });
     await loadCatalogs(nextProfiles);
   }
 
+  // ── Workspace ─────────────────────────────────────────────────────────────
+
   async function activateProject(next: Project, initialConversations?: Conversation[]) {
     const data = initialConversations ? { project: next, conversations: initialConversations } : await api.project(next.id);
-    setProject(data.project);
-    setConversations(data.conversations);
-    updateConversationState("active");
-    setOpenConversationMenuId(null);
-    setRenamingConversationId(null);
     const root = await api.tree(next.id);
-    setTree(root.items);
-    setChildren({});
-    setExpanded(new Set());
     selectionRequestIdRef.current += 1;
     selectedConversationIdRef.current = null;
-    setSelectedConversationId(null);
-    setIsLoadingConversation(false);
-    setConversation(null);
+    dispatch({ type: "RESET_WORKSPACE", project: data.project, conversations: data.conversations, treeRoot: root.items });
   }
 
   async function openProject() {
-    setIsChoosingFolder(true);
-    setNotice(null);
+    dispatch({ type: "SET", key: "isChoosingFolder", value: true });
+    dispatch({ type: "SET", key: "notice", value: null });
     try {
       const data = await api.chooseProjectFolder();
       if (data.cancelled || !data.project || !data.conversations) return;
-      setProjects(await api.projects());
+      dispatch({ type: "SET", key: "projects", value: await api.projects() });
       await activateProject(data.project, data.conversations);
     } catch (error) {
-      setNotice((error as Error).message);
+      dispatch({ type: "SET", key: "notice", value: (error as Error).message });
     } finally {
-      setIsChoosingFolder(false);
+      dispatch({ type: "SET", key: "isChoosingFolder", value: false });
     }
   }
 
-  async function createConversation() {
-    if (!project) return;
-    const defaultProfile = profiles.find((profile) => profile.is_default) || profiles[0];
-    const model = defaultProfile?.model || catalogs[defaultProfile?.id || ""]?.[0] || null;
+  async function toggleFolder(item: TreeItem) {
+    if (!state.project || item.kind !== "directory") return;
+    const next = new Set(state.expanded);
+    if (next.has(item.path)) { next.delete(item.path); dispatch({ type: "SET_EXPANDED", value: next }); return; }
     try {
-      const next = await api.createConversation(project.id, defaultProfile ? { model_profile_id: defaultProfile.id, model_id: model } : undefined);
-      updateConversationState("active");
-      setConversations(await api.conversations(project.id, "active"));
+      const result = state.children[item.path] ? { items: state.children[item.path] } : await api.tree(state.project.id, item.path);
+      dispatch({ type: "SET_CHILDREN", value: { ...state.children, [item.path]: result.items } });
+      next.add(item.path);
+      dispatch({ type: "SET_EXPANDED", value: next });
+    } catch (error) {
+      dispatch({ type: "SET", key: "notice", value: (error as Error).message });
+    }
+  }
+
+  // ── Conversation list ─────────────────────────────────────────────────────
+
+  async function refreshConversationList(projectId: string, stateFilter = conversationStateRef.current) {
+    const items = await api.conversations(projectId, stateFilter);
+    if (state.project?.id === projectId && conversationStateRef.current === stateFilter) dispatch({ type: "SET_CONVERSATIONS", value: items });
+    return items;
+  }
+
+  async function changeConversationListState(nextState: ConversationState) {
+    if (nextState === state.conversationListState || !state.project) return;
+    const previousState = state.conversationListState;
+    updateConversationListState(nextState);
+    dispatch({ type: "SET", key: "openConversationMenuId", value: null });
+    dispatch({ type: "SET", key: "renamingConversationId", value: null });
+    dispatch({ type: "SET", key: "isLoadingConversations", value: true });
+    try {
+      await refreshConversationList(state.project.id, nextState);
+    } catch (error) {
+      updateConversationListState(previousState);
+      dispatch({ type: "SET", key: "notice", value: (error as Error).message });
+    } finally {
+      dispatch({ type: "SET", key: "isLoadingConversations", value: false });
+    }
+  }
+
+  // ── Conversation detail ───────────────────────────────────────────────────
+
+  async function createConversation() {
+    if (!state.project) return;
+    const defaultProfile = state.profiles.find((p) => p.is_default) || state.profiles[0];
+    const model = defaultProfile?.model || state.catalogs[defaultProfile?.id || ""]?.[0] || null;
+    try {
+      const next = await api.createConversation(state.project.id, defaultProfile ? { model_profile_id: defaultProfile.id, model_id: model } : undefined);
+      updateConversationListState("active");
+      dispatch({ type: "SET_CONVERSATIONS", value: await api.conversations(state.project.id, "active") });
       await selectConversation(next.id);
     } catch (error) {
-      setNotice((error as Error).message);
+      dispatch({ type: "SET", key: "notice", value: (error as Error).message });
     }
   }
 
   async function selectConversation(id: string) {
     const selectionRequestId = ++selectionRequestIdRef.current;
-    const previousConversation = conversation;
+    const previousConversation = state.conversation;
     const previousConversationId = selectedConversationIdRef.current;
     try {
       shouldFollowTranscriptRef.current = true;
       selectedConversationIdRef.current = id;
-      setSelectedConversationId(id);
-      setIsLoadingConversation(true);
-      setConversation(null);
-      setDraft("");
-      setOpenConversationMenuId(null);
-      setRenamingConversationId(null);
+      dispatch({ type: "SET", key: "selectedConversationId", value: id });
+      dispatch({ type: "SET", key: "isLoadingConversation", value: true });
+      dispatch({ type: "SET_CONVERSATION", value: null });
+      dispatch({ type: "SET_DRAFT", value: "" });
+      dispatch({ type: "SET", key: "openConversationMenuId", value: null });
+      dispatch({ type: "SET", key: "renamingConversationId", value: null });
       const detail = await api.conversation(id);
       if (selectionRequestIdRef.current !== selectionRequestId || selectedConversationIdRef.current !== id) return;
-      setConversation(detail);
+      dispatch({ type: "SET_CONVERSATION", value: detail });
       const detailActiveRunId = activeRunId(detail.runs);
-      if (detailActiveRunId) markConversationRun(id, true, detailActiveRunId);
-      else if (!detail.conversation.active_run_status) markConversationRun(id, false);
-      setIsLoadingConversation(false);
-      setConversations((items) => items.map((item) => item.id === id ? { ...item, ...detail.conversation } : item));
+      if (detailActiveRunId) dispatch({ type: "MARK_CONVERSATION_RUN", conversationId: id, active: true, runId: detailActiveRunId });
+      else if (!detail.conversation.active_run_status) dispatch({ type: "MARK_CONVERSATION_RUN", conversationId: id, active: false });
+      dispatch({ type: "SET", key: "isLoadingConversation", value: false });
+      dispatch({ type: "SET_CONVERSATIONS", value: (items) => items.map((item) => item.id === id ? { ...item, ...detail.conversation } : item) });
     } catch (error) {
       if (selectionRequestIdRef.current === selectionRequestId && selectedConversationIdRef.current === id) {
         selectedConversationIdRef.current = previousConversationId;
-        setSelectedConversationId(previousConversationId);
-        setConversation(previousConversation);
-        setIsLoadingConversation(false);
+        dispatch({ type: "SET", key: "selectedConversationId", value: previousConversationId });
+        dispatch({ type: "SET_CONVERSATION", value: previousConversation });
+        dispatch({ type: "SET", key: "isLoadingConversation", value: false });
       }
-      setNotice((error as Error).message);
+      dispatch({ type: "SET", key: "notice", value: (error as Error).message });
     }
   }
 
-  async function refreshConversationList(projectId: string, state = conversationStateRef.current) {
-    const items = await api.conversations(projectId, state);
-    if (project?.id === projectId && conversationStateRef.current === state) setConversations(items);
-    return items;
-  }
-
-  async function changeConversationState(nextState: ConversationState) {
-    if (nextState === conversationState || !project) return;
-    const previousState = conversationState;
-    updateConversationState(nextState);
-    setOpenConversationMenuId(null);
-    setRenamingConversationId(null);
-    setIsLoadingConversations(true);
-    try {
-      await refreshConversationList(project.id, nextState);
-    } catch (error) {
-      updateConversationState(previousState);
-      setNotice((error as Error).message);
-    } finally {
-      setIsLoadingConversations(false);
-    }
-  }
+  // ── Conversation actions ──────────────────────────────────────────────────
 
   function beginRename(item: Conversation) {
-    setOpenConversationMenuId(null);
-    setRenamingConversationId(item.id);
-    setRenameValue(item.title);
+    dispatch({ type: "SET", key: "openConversationMenuId", value: null });
+    dispatch({ type: "SET", key: "renamingConversationId", value: item.id });
+    dispatch({ type: "SET", key: "renameValue", value: item.title });
   }
 
   function cancelRename() {
-    setRenamingConversationId(null);
-    setRenameValue("");
+    dispatch({ type: "SET", key: "renamingConversationId", value: null });
+    dispatch({ type: "SET_DRAFT", value: "" });
   }
 
-  async function renameConversation(event: FormEvent, conversationId: string) {
-    event.preventDefault();
-    const title = renameValue.trim();
-    if (!title) {
-      setNotice("Enter a conversation name.");
-      return;
-    }
-    setConversationActionId(conversationId);
+  async function renameConversation(e: React.FormEvent, conversationId: string) {
+    e.preventDefault();
+    const title = state.renameValue.trim();
+    if (!title) { dispatch({ type: "SET", key: "notice", value: "Enter a conversation name." }); return; }
+    dispatch({ type: "SET", key: "conversationActionId", value: conversationId });
     try {
       applyConversationUpdate(await api.renameConversation(conversationId, title));
       cancelRename();
     } catch (error) {
-      setNotice((error as Error).message);
+      dispatch({ type: "SET", key: "notice", value: (error as Error).message });
     } finally {
-      setConversationActionId(null);
+      dispatch({ type: "SET", key: "conversationActionId", value: null });
     }
   }
 
   async function archiveConversation(item: Conversation) {
-    if (item.active_run_status) {
-      setNotice("Cancel the active Run before archiving this conversation.");
-      return;
-    }
-    setOpenConversationMenuId(null);
-    setConversationActionId(item.id);
+    if (item.active_run_status) { dispatch({ type: "SET", key: "notice", value: "Cancel the active Run before archiving this conversation." }); return; }
+    dispatch({ type: "SET", key: "openConversationMenuId", value: null });
+    dispatch({ type: "SET", key: "conversationActionId", value: item.id });
     try {
       await api.archiveConversation(item.id);
-      clearSelectedConversation(item.id);
-      if (project) await refreshConversationList(project.id);
+      dispatch({ type: "CLEAR_SELECTED_CONVERSATION", conversationId: item.id });
+      if (state.project) await refreshConversationList(state.project.id);
     } catch (error) {
-      setNotice((error as Error).message);
+      dispatch({ type: "SET", key: "notice", value: (error as Error).message });
     } finally {
-      setConversationActionId(null);
+      dispatch({ type: "SET", key: "conversationActionId", value: null });
     }
   }
 
   async function restoreConversation(item: Conversation) {
-    setOpenConversationMenuId(null);
-    setConversationActionId(item.id);
+    dispatch({ type: "SET", key: "openConversationMenuId", value: null });
+    dispatch({ type: "SET", key: "conversationActionId", value: item.id });
     try {
       applyConversationUpdate(await api.restoreConversation(item.id));
-      updateConversationState("active");
-      if (project) await refreshConversationList(project.id, "active");
+      updateConversationListState("active");
+      if (state.project) await refreshConversationList(state.project.id, "active");
     } catch (error) {
-      setNotice((error as Error).message);
+      dispatch({ type: "SET", key: "notice", value: (error as Error).message });
     } finally {
-      setConversationActionId(null);
+      dispatch({ type: "SET", key: "conversationActionId", value: null });
     }
   }
 
   function requestConversationDeletion(item: Conversation) {
-    if (item.active_run_status) {
-      setNotice("Cancel the active Run before deleting this conversation.");
-      return;
-    }
-    setOpenConversationMenuId(null);
-    setPendingDeletion({ id: item.id, title: item.title });
+    if (item.active_run_status) { dispatch({ type: "SET", key: "notice", value: "Cancel the active Run before deleting this conversation." }); return; }
+    dispatch({ type: "SET", key: "openConversationMenuId", value: null });
+    dispatch({ type: "SET", key: "pendingDeletion", value: { id: item.id, title: item.title } });
   }
 
   async function deleteConversation() {
-    if (!pendingDeletion) return;
-    const target = pendingDeletion;
-    setConversationActionId(target.id);
+    if (!state.pendingDeletion) return;
+    const target = state.pendingDeletion;
+    dispatch({ type: "SET", key: "conversationActionId", value: target.id });
     try {
       await api.deleteConversation(target.id);
-      clearSelectedConversation(target.id);
-      setPendingDeletion(null);
-      if (project) await refreshConversationList(project.id);
+      dispatch({ type: "CLEAR_SELECTED_CONVERSATION", conversationId: target.id });
+      dispatch({ type: "SET", key: "pendingDeletion", value: null });
+      if (state.project) await refreshConversationList(state.project.id);
     } catch (error) {
-      setNotice((error as Error).message);
+      dispatch({ type: "SET", key: "notice", value: (error as Error).message });
     } finally {
-      setConversationActionId(null);
+      dispatch({ type: "SET", key: "conversationActionId", value: null });
     }
   }
 
-  async function toggleFolder(item: TreeItem) {
-    if (!project || item.kind !== "directory") return;
-    const next = new Set(expanded);
-    if (next.has(item.path)) {
-      next.delete(item.path);
-      setExpanded(next);
-      return;
-    }
-    try {
-      const result = children[item.path] ? { items: children[item.path] } : await api.tree(project.id, item.path);
-      setChildren((old) => ({ ...old, [item.path]: result.items }));
-      next.add(item.path);
-      setExpanded(next);
-    } catch (error) {
-      setNotice((error as Error).message);
-    }
-  }
+  // ── Run — send / cancel ───────────────────────────────────────────────────
 
-  async function send(event: FormEvent) {
-    event.preventDefault();
-    if (!conversation || !draft.trim() || isLoadingConversation || isSelectedConversationRunning || isArchivedConversation) return;
-    const conversationId = conversation.conversation.id;
-    const content = draft.trim();
+  async function send(e: React.FormEvent) {
+    e.preventDefault();
+    if (!state.conversation || !state.draft.trim() || state.isLoadingConversation || isSelectedConversationRunning || isArchivedConversation) return;
+    const conversationId = state.conversation.conversation.id;
+    const content = state.draft.trim();
     shouldFollowTranscriptRef.current = true;
-    setDraft("");
-    markConversationRun(conversationId, true);
+    dispatch({ type: "SET_DRAFT", value: "" });
+    dispatch({ type: "MARK_CONVERSATION_RUN", conversationId, active: true });
     const optimistic: Message = { id: `temp-${Date.now()}`, role: "user", content, state: "complete", created_at: new Date().toISOString() };
-    setConversation((current) => current?.conversation.id === conversationId ? { ...current, messages: [...current.messages, optimistic] } : current);
+    dispatch({ type: "SET_CONVERSATION", value: null, transform: (current) => current.conversation.id === conversationId ? { ...current, messages: [...current.messages, optimistic] } : current });
     try {
       const result = await api.send(conversationId, content);
-      markConversationRun(conversationId, true, result.run.id);
-      setConversations((items) => items.map((item) => item.id === conversationId ? { ...item, active_run_status: result.run.status } : item));
-      setConversation((current) => current?.conversation.id === conversationId
-        ? { ...current, conversation: { ...current.conversation, active_run_status: result.run.status } }
-        : current);
+      dispatch({ type: "MARK_CONVERSATION_RUN", conversationId, active: true, runId: result.run.id });
+      dispatch({ type: "SET_CONVERSATIONS", value: (items) => items.map((item) => item.id === conversationId ? { ...item, active_run_status: result.run.status } : item) });
+      dispatch({ type: "SET_CONVERSATION", value: null, transform: (current) => current.conversation.id === conversationId ? { ...current, conversation: { ...current.conversation, active_run_status: result.run.status } } : current });
       let finished = false;
       const finishRun = async () => {
-        if (finished) return;
-        finished = true;
+        if (finished) return; finished = true;
         stream.close();
-        markConversationRun(conversationId, false, result.run.id);
+        dispatch({ type: "MARK_CONVERSATION_RUN", conversationId, active: false, runId: result.run.id });
         const refreshed = await api.conversation(conversationId);
-        if (selectedConversationIdRef.current === conversationId) setConversation(refreshed);
+        if (selectedConversationIdRef.current === conversationId) dispatch({ type: "SET_CONVERSATION", value: refreshed });
         await refreshConversationList(refreshed.conversation.project_id);
       };
-      const stream = api.events(result.run.id, async (kind, payload) => {
+      const stream = api.events(result.run.id, (kind, payload) => {
         if (kind === "assistant_delta") {
-          setConversation((current) => {
-            if (selectedConversationIdRef.current !== conversationId || current?.conversation.id !== conversationId) return current;
+          dispatch({ type: "SET_CONVERSATION", value: null, transform: (current) => {
+            if (selectedConversationIdRef.current !== conversationId || current.conversation.id !== conversationId) return current;
             const messages = [...current.messages];
             const last = messages.at(-1);
             if (last?.role === "assistant" && last.state === "streaming") {
@@ -411,72 +493,70 @@ export function App() {
               messages.push({ id: `stream-${result.run.id}`, role: "assistant", content: payload.payload.text, state: "streaming", created_at: new Date().toISOString() });
             }
             return { ...current, messages };
-          });
+          }});
         }
         if (["completed", "error", "cancelled", "end"].includes(kind)) {
-          if (kind === "end") await finishRun();
-          if (kind === "error") setNotice(payload.payload.message);
+          if (kind === "end") void finishRun();
+          if (kind === "error") dispatch({ type: "SET", key: "notice", value: payload.payload.message });
         }
       });
     } catch (error) {
-      markConversationRun(conversationId, false);
-      setNotice((error as Error).message);
+      dispatch({ type: "MARK_CONVERSATION_RUN", conversationId, active: false });
+      dispatch({ type: "SET", key: "notice", value: (error as Error).message });
     }
   }
 
   async function cancel() {
-    if (!conversation || !selectedConversationActiveRunId || isCancellingSelectedRun) return;
+    if (!state.conversation || !selectedConversationActiveRunId || isCancellingSelectedRun) return;
     const runId = selectedConversationActiveRunId;
-    setCancellingRunIds((current) => new Set(current).add(runId));
+    dispatch({ type: "SET", key: "cancellingRunIds", value: new Set(state.cancellingRunIds).add(runId) });
     try {
       await api.cancel(runId);
     } catch (error) {
-      setNotice((error as Error).message);
-      setCancellingRunIds((current) => {
-        const next = new Set(current);
-        next.delete(runId);
-        return next;
-      });
+      dispatch({ type: "SET", key: "notice", value: (error as Error).message });
+      dispatch({ type: "SET", key: "cancellingRunIds", value: (() => { const next = new Set(state.cancellingRunIds); next.delete(runId); return next; })() });
     }
   }
 
-  const activeModel = useMemo(() => profiles.find((profile) => profile.is_default) || profiles[0], [profiles]);
+  // ── Model ─────────────────────────────────────────────────────────────────
+
+  const activeModel = useMemo(() => state.profiles.find((p) => p.is_default) || state.profiles[0], [state.profiles]);
   const selectedProfile = useMemo(() => {
-    const boundProfileId = conversation?.conversation.model_profile_id;
-    return profiles.find((profile) => profile.id === boundProfileId) || activeModel;
-  }, [profiles, activeModel, conversation?.conversation.model_profile_id]);
+    const boundProfileId = state.conversation?.conversation.model_profile_id;
+    return state.profiles.find((p) => p.id === boundProfileId) || activeModel;
+  }, [state.profiles, activeModel, state.conversation?.conversation.model_profile_id]);
   const selectedProfileId = selectedProfile?.id || "";
   const availableModelIds = useMemo(() => {
     if (!selectedProfile) return [];
-    const bound = conversation?.conversation;
-    const modelIds = [selectedProfile.model, ...(catalogs[selectedProfile.id] || [])];
-    if (bound?.model_profile_id === selectedProfile.id && bound.model_id) modelIds.unshift(bound.model_id);
-    return [...new Set(modelIds.filter(Boolean))];
-  }, [selectedProfile, catalogs, conversation?.conversation.model_profile_id, conversation?.conversation.model_id]);
-  const isBoundToSelectedProfile = Boolean(conversation?.conversation.model_profile_id && conversation.conversation.model_profile_id === selectedProfile?.id);
+    const bound = state.conversation?.conversation;
+    const ids = [selectedProfile.model, ...(state.catalogs[selectedProfile.id] || [])];
+    if (bound?.model_profile_id === selectedProfile.id && bound.model_id) ids.unshift(bound.model_id);
+    return [...new Set(ids.filter(Boolean))];
+  }, [selectedProfile, state.catalogs, state.conversation?.conversation.model_profile_id, state.conversation?.conversation.model_id]);
+  const isBoundToSelectedProfile = Boolean(state.conversation?.conversation.model_profile_id && state.conversation.conversation.model_profile_id === selectedProfile?.id);
   const selectedModelId = isBoundToSelectedProfile
-    ? conversation?.conversation.model_id || selectedProfile?.model || availableModelIds[0] || ""
+    ? state.conversation?.conversation.model_id || selectedProfile?.model || availableModelIds[0] || ""
     : selectedProfile?.model || availableModelIds[0] || "";
 
   async function updateConversationModel(profileId: string, modelId: string | null) {
-    if (!conversation || isLoadingConversation || isSelectedConversationRunning) return;
-    setIsChangingModel(true);
-    setNotice(null);
+    if (!state.conversation || state.isLoadingConversation || isSelectedConversationRunning) return;
+    dispatch({ type: "SET", key: "isChangingModel", value: true });
+    dispatch({ type: "SET", key: "notice", value: null });
     try {
-      const updated = await api.setConversationModel(conversation.conversation.id, { model_profile_id: profileId, model_id: modelId });
-      setConversation((current) => current ? { ...current, conversation: { ...current.conversation, ...updated } } : current);
-      setConversations((items) => items.map((item) => item.id === updated.id ? { ...item, ...updated } : item));
+      const updated = await api.setConversationModel(state.conversation.conversation.id, { model_profile_id: profileId, model_id: modelId });
+      dispatch({ type: "SET_CONVERSATION", value: null, transform: (current) => current ? { ...current, conversation: { ...current.conversation, ...updated } } : current });
+      dispatch({ type: "SET_CONVERSATIONS", value: (items) => items.map((item) => item.id === updated.id ? { ...item, ...updated } : item) });
     } catch (error) {
-      setNotice((error as Error).message);
+      dispatch({ type: "SET", key: "notice", value: (error as Error).message });
     } finally {
-      setIsChangingModel(false);
+      dispatch({ type: "SET", key: "isChangingModel", value: false });
     }
   }
 
   async function changeConversationProfile(profileId: string) {
-    const profile = profiles.find((item) => item.id === profileId);
+    const profile = state.profiles.find((p) => p.id === profileId);
     if (!profile) return;
-    await updateConversationModel(profile.id, profile.model || catalogs[profile.id]?.[0] || null);
+    await updateConversationModel(profile.id, profile.model || state.catalogs[profile.id]?.[0] || null);
   }
 
   async function changeConversationModel(modelId: string) {
@@ -484,41 +564,43 @@ export function App() {
     await updateConversationModel(selectedProfile.id, modelId);
   }
 
-  return <main className="shell" data-theme={theme}>
+  // ── Render ────────────────────────────────────────────────────────────────
+
+  return <main className="shell" data-theme={state.theme}>
     <aside className="project-rail">
       <div className="brand"><span className="brand-mark">H</span><span>HyperAgent</span><span className="beta">LOCAL</span></div>
-      <div className="rail-head"><span>PROJECT</span><button disabled={isChoosingFolder} onClick={openProject}>{isChoosingFolder ? "Opening..." : "Choose folder"}</button></div>
-      {project ? <>
-        <div className="project-name" title={project.canonical_path}>{project.display_name}</div>
-        <div className="project-path">{compactPath(project.canonical_path)}</div>
-        <nav className="tree">{tree.map((item) => <TreeNode key={item.path} item={item} depth={0} expanded={expanded} children={children} onToggle={toggleFolder} />)}</nav>
+      <div className="rail-head"><span>PROJECT</span><button disabled={state.isChoosingFolder} onClick={openProject}>{state.isChoosingFolder ? "Opening..." : "Choose folder"}</button></div>
+      {state.project ? <>
+        <div className="project-name" title={state.project.canonical_path}>{state.project.display_name}</div>
+        <div className="project-path">{compactPath(state.project.canonical_path)}</div>
+        <nav className="tree">{state.tree.map((item) => <TreeNode key={item.path} item={item} depth={0} expanded={state.expanded} children={state.children} onToggle={toggleFolder} />)}</nav>
       </> : <div className="empty-rail">Select a local folder to establish the working context.</div>}
     </aside>
     <aside className="conversation-rail">
-      <div className="rail-head"><span>CONVERSATIONS</span><button disabled={!project || isLoadingConversations} onClick={createConversation}>New chat</button></div>
-      {project && <><div className="workspace-label">{project.display_name}</div><div className="conversation-toolbar"><label className="conversation-state-filter"><span>SHOW</span><select aria-label="Conversation state" value={conversationState} onChange={(event) => void changeConversationState(event.target.value as ConversationState)} disabled={isLoadingConversations}><option value="active">Active</option><option value="archived">Archived</option></select></label></div></>}
-      <div className="conversation-list" aria-busy={isLoadingConversations}>{conversations.length ? conversations.map((item) => <ConversationRow key={item.id} item={item} selected={selectedConversationId === item.id} runActive={Boolean(item.active_run_status) || runningConversationIds.has(item.id)} menuOpen={openConversationMenuId === item.id} renaming={renamingConversationId === item.id} renameValue={renameValue} busy={conversationActionId === item.id} onSelect={selectConversation} onToggleMenu={(id) => setOpenConversationMenuId((current) => current === id ? null : id)} onBeginRename={beginRename} onRename={renameConversation} onRenameValueChange={setRenameValue} onCancelRename={cancelRename} onArchive={archiveConversation} onRestore={restoreConversation} onDelete={requestConversationDeletion} />) : <div className="conversation-empty">{project ? `No ${conversationState} conversations.` : "Choose a project to view conversations."}</div>}</div>
-      <div className="rail-footer"><div className="rail-footer-actions"><button onClick={() => setShowSettings(true)}>Model settings</button><button type="button" className="theme-toggle" onClick={() => setTheme((current) => current === "dark" ? "light" : "dark")} aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`} aria-pressed={theme === "light"} title={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}><span aria-hidden="true">{theme === "dark" ? "\u2600" : "\u263E"}</span></button></div><span>{activeModel ? activeModel.name : "Demo mode"}</span></div>
+      <div className="rail-head"><span>CONVERSATIONS</span><button disabled={!state.project || state.isLoadingConversations} onClick={createConversation}>New chat</button></div>
+      {state.project && <><div className="workspace-label">{state.project.display_name}</div><div className="conversation-toolbar"><label className="conversation-state-filter"><span>SHOW</span><select aria-label="Conversation state" value={state.conversationListState} onChange={(e) => void changeConversationListState(e.target.value as ConversationState)} disabled={state.isLoadingConversations}><option value="active">Active</option><option value="archived">Archived</option></select></label></div></>}
+      <div className="conversation-list" aria-busy={state.isLoadingConversations}>{state.conversations.length ? state.conversations.map((item) => <ConversationRow key={item.id} item={item} selected={state.selectedConversationId === item.id} runActive={Boolean(item.active_run_status) || state.runningConversationIds.has(item.id)} menuOpen={state.openConversationMenuId === item.id} renaming={state.renamingConversationId === item.id} renameValue={state.renameValue} busy={state.conversationActionId === item.id} onSelect={selectConversation} onToggleMenu={(id) => dispatch({ type: "SET", key: "openConversationMenuId", value: state.openConversationMenuId === id ? null : id })} onBeginRename={beginRename} onRename={renameConversation} onRenameValueChange={(v) => dispatch({ type: "SET", key: "renameValue", value: v })} onCancelRename={cancelRename} onArchive={archiveConversation} onRestore={restoreConversation} onDelete={requestConversationDeletion} />) : <div className="conversation-empty">{state.project ? `No ${state.conversationListState} conversations.` : "Choose a project to view conversations."}</div>}</div>
+      <div className="rail-footer"><div className="rail-footer-actions"><button onClick={() => dispatch({ type: "SET", key: "showSettings", value: true })}>Model settings</button><button type="button" className="theme-toggle" onClick={() => dispatch({ type: "SET_THEME", value: state.theme === "dark" ? "light" : "dark" })} aria-label={`Switch to ${state.theme === "dark" ? "light" : "dark"} theme`} aria-pressed={state.theme === "light"} title={`Switch to ${state.theme === "dark" ? "light" : "dark"} theme`}><span aria-hidden="true">{state.theme === "dark" ? "☀" : "☾"}</span></button></div><span>{activeModel ? activeModel.name : "Demo mode"}</span></div>
     </aside>
     <section className="workbench">
       <header className="conversation-header">
-        <div><span className="eyebrow">{project ? project.display_name : "LOCAL WORKSPACE"}</span><h1>{conversation?.conversation.title || "Workspace conversations"}</h1></div>
+        <div><span className="eyebrow">{state.project ? state.project.display_name : "LOCAL WORKSPACE"}</span><h1>{state.conversation?.conversation.title || "Workspace conversations"}</h1></div>
         <div className="header-actions">
-          {conversation && <div className="conversation-model">
-            <label className="conversation-model-field"><span>API PROFILE</span><select aria-label="Conversation API profile" value={selectedProfileId} onChange={(event) => void changeConversationProfile(event.target.value)} disabled={isLoadingConversation || isSelectedConversationRunning || isArchivedConversation || isChangingModel || !profiles.length}><option value="">{profiles.length ? "Choose an API profile" : "Demo mode"}</option>{profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}</select></label>
-            <label className="conversation-model-field"><span>MODEL ID</span><select aria-label="Conversation model ID" value={selectedModelId} onChange={(event) => void changeConversationModel(event.target.value)} disabled={isLoadingConversation || isSelectedConversationRunning || isArchivedConversation || isChangingModel || !selectedProfile || !availableModelIds.length}><option value="">{availableModelIds.length ? "Choose a model" : "No models configured"}</option>{availableModelIds.map((modelId) => <option key={modelId} value={modelId}>{modelId}</option>)}</select></label>
+          {state.conversation && <div className="conversation-model">
+            <label className="conversation-model-field"><span>API PROFILE</span><select aria-label="Conversation API profile" value={selectedProfileId} onChange={(e) => void changeConversationProfile(e.target.value)} disabled={state.isLoadingConversation || isSelectedConversationRunning || isArchivedConversation || state.isChangingModel || !state.profiles.length}><option value="">{state.profiles.length ? "Choose an API profile" : "Demo mode"}</option>{state.profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}</select></label>
+            <label className="conversation-model-field"><span>MODEL ID</span><select aria-label="Conversation model ID" value={selectedModelId} onChange={(e) => void changeConversationModel(e.target.value)} disabled={state.isLoadingConversation || isSelectedConversationRunning || isArchivedConversation || state.isChangingModel || !selectedProfile || !availableModelIds.length}><option value="">{availableModelIds.length ? "Choose a model" : "No models configured"}</option>{availableModelIds.map((modelId) => <option key={modelId} value={modelId}>{modelId}</option>)}</select></label>
           </div>}
-          <button type="button" className="theme-toggle mobile-theme-toggle" onClick={() => setTheme((current) => current === "dark" ? "light" : "dark")} aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`} aria-pressed={theme === "light"} title={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}><span aria-hidden="true">{theme === "dark" ? "\u2600" : "\u263E"}</span></button>
+          <button type="button" className="theme-toggle mobile-theme-toggle" onClick={() => dispatch({ type: "SET_THEME", value: state.theme === "dark" ? "light" : "dark" })} aria-label={`Switch to ${state.theme === "dark" ? "light" : "dark"} theme`} aria-pressed={state.theme === "light"} title={`Switch to ${state.theme === "dark" ? "light" : "dark"} theme`}><span aria-hidden="true">{state.theme === "dark" ? "☀" : "☾"}</span></button>
         </div>
       </header>
-      {isLoadingConversation ? <section className="empty-stage" role="status"><div className="empty-index">...</div><h2>Loading conversation...</h2></section> : !conversation ? <section className="empty-stage"><div className="empty-index">01</div><h2>Start in a project.</h2><p>{project ? "Create a conversation to bind its history and runtime state to this working directory." : welcome}</p>{project && <button className="primary" onClick={createConversation}>New conversation</button>}</section> : <>
+      {state.isLoadingConversation ? <section className="empty-stage" role="status"><div className="empty-index">...</div><h2>Loading conversation...</h2></section> : !state.conversation ? <section className="empty-stage"><div className="empty-index">01</div><h2>Start in a project.</h2><p>{state.project ? "Create a conversation to bind its history and runtime state to this working directory." : welcome}</p>{state.project && <button className="primary" onClick={createConversation}>New conversation</button>}</section> : <>
         {isArchivedConversation && <div className="archived-conversation-notice" role="status">This conversation is archived. Restore it from its menu before sending messages or changing its model.</div>}
-        <div className="transcript" ref={transcriptRef} onScroll={(event) => updateTranscriptFollowState(event.currentTarget)}>{conversation.messages.length ? conversation.messages.map((message) => <MessageView key={message.id} message={message} />) : <div className="start-copy">This conversation is ready. Its Deep Agents thread has been created but no model request has been made.</div>}{isSelectedConversationRunning && <div className="run-strip"><span className="pulse" /> Run active. Events are being persisted locally.</div>}</div>
-        <form className="composer" onSubmit={send}><div className="composer-input-wrap"><textarea value={draft} onChange={(event) => setDraft(event.target.value)} placeholder={isArchivedConversation ? "Restore this conversation to continue" : isSelectedConversationRunning ? "Wait for the current Run to finish" : "Ask about this project..."} disabled={isSelectedConversationRunning || isArchivedConversation} rows={2} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} />{isSelectedConversationRunning ? <button type="button" className="composer-btn stop" onClick={cancel} disabled={!selectedConversationActiveRunId || isCancellingSelectedRun} title={isCancellingSelectedRun ? "Stopping..." : "Stop run"} aria-label="Stop run"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="12" cy="12" r="10"/><rect x="8" y="8" width="8" height="8" rx="1" fill="currentColor" stroke="none"/></svg></button> : <button type="submit" className="composer-btn send" disabled={!draft.trim() || isArchivedConversation} title="Send message" aria-label="Send message"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="8"/><polyline points="9 11 12 8 15 11"/></svg></button>}</div></form>
+        <div className="transcript" ref={transcriptRef} onScroll={(e) => updateTranscriptFollowState(e.currentTarget)}>{state.conversation.messages.length ? state.conversation.messages.map((message) => <MessageView key={message.id} message={message} />) : <div className="start-copy">This conversation is ready. Its Deep Agents thread has been created but no model request has been made.</div>}{isSelectedConversationRunning && <div className="run-strip"><span className="pulse" /> Run active. Events are being persisted locally.</div>}</div>
+        <form className="composer" onSubmit={send}><div className="composer-input-wrap"><textarea value={state.draft} onChange={(e) => dispatch({ type: "SET_DRAFT", value: e.target.value })} placeholder={isArchivedConversation ? "Restore this conversation to continue" : isSelectedConversationRunning ? "Wait for the current Run to finish" : "Ask about this project..."} disabled={isSelectedConversationRunning || isArchivedConversation} rows={2} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } }} />{isSelectedConversationRunning ? <button type="button" className="composer-btn stop" onClick={cancel} disabled={!selectedConversationActiveRunId || isCancellingSelectedRun} title={isCancellingSelectedRun ? "Stopping..." : "Stop run"} aria-label="Stop run"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="12" cy="12" r="10"/><rect x="8" y="8" width="8" height="8" rx="1" fill="currentColor" stroke="none"/></svg></button> : <button type="submit" className="composer-btn send" disabled={!state.draft.trim() || isArchivedConversation} title="Send message" aria-label="Send message"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="8"/><polyline points="9 11 12 8 15 11"/></svg></button>}</div></form>
       </>}
     </section>
-    {notice && <div className="notice" role="alert"><span>{notice}</span><button onClick={() => setNotice(null)}>Dismiss</button></div>}
-    {pendingDeletion && <DeleteConversationDialog conversation={pendingDeletion} deleting={conversationActionId === pendingDeletion.id} onCancel={() => setPendingDeletion(null)} onConfirm={deleteConversation} />}
-    {showSettings && <Settings profiles={profiles} onClose={() => setShowSettings(false)} onSaved={refreshProfiles} />}
+    {state.notice && <div className="notice" role="alert"><span>{state.notice}</span><button onClick={() => dispatch({ type: "SET", key: "notice", value: null })}>Dismiss</button></div>}
+    {state.pendingDeletion && <DeleteConversationDialog conversation={state.pendingDeletion} deleting={state.conversationActionId === state.pendingDeletion.id} onCancel={() => dispatch({ type: "SET", key: "pendingDeletion", value: null })} onConfirm={deleteConversation} />}
+    {state.showSettings && <Settings profiles={state.profiles} onClose={() => dispatch({ type: "SET", key: "showSettings", value: false })} onSaved={refreshProfiles} />}
   </main>;
 }

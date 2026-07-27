@@ -4,6 +4,7 @@ import json
 import logging
 import re
 import sqlite3
+import threading
 import uuid
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -49,12 +50,25 @@ class Store:
     def __init__(self, path: Path) -> None:
         self.path = path
         path.parent.mkdir(parents=True, exist_ok=True)
-        self.conn = sqlite3.connect(path, check_same_thread=False)
-        self.conn.row_factory = sqlite3.Row
-        self.conn.execute("PRAGMA foreign_keys = ON")
-        self.conn.execute("PRAGMA journal_mode = WAL")
-        self.conn.execute("PRAGMA busy_timeout = 5000")
+        self._connections = threading.local()
+        self._connections.conn = self._connect()
         self.migrate()
+
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(self.path)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("PRAGMA journal_mode = WAL")
+        conn.execute("PRAGMA busy_timeout = 5000")
+        return conn
+
+    @property
+    def conn(self) -> sqlite3.Connection:
+        conn = getattr(self._connections, "conn", None)
+        if conn is None:
+            conn = self._connect()
+            self._connections.conn = conn
+        return conn
 
     def migrate(self) -> None:
         self.conn.executescript(
@@ -168,11 +182,13 @@ class Store:
 
     @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:
+        conn = self.conn
         try:
-            yield self.conn
-            self.conn.commit()
+            conn.execute("BEGIN IMMEDIATE")
+            yield conn
+            conn.commit()
         except Exception:
-            self.conn.rollback()
+            conn.rollback()
             raise
 
     def open_project(self, path: str) -> Project:
@@ -436,6 +452,13 @@ class Store:
         rows = self.conn.execute("SELECT kind, payload_json FROM events WHERE run_id = ? ORDER BY sequence", (run_id,))
         return [(row["kind"], json.loads(row["payload_json"])) for row in rows]
 
+    def events_after(self, run_id: str, sequence: int) -> list[tuple[int, str, dict[str, Any]]]:
+        rows = self.conn.execute(
+            "SELECT sequence, kind, payload_json FROM events WHERE run_id = ? AND sequence > ? ORDER BY sequence",
+            (run_id, sequence),
+        )
+        return [(row["sequence"], row["kind"], json.loads(row["payload_json"])) for row in rows]
+
     def interrupt_incomplete_runs(self) -> int:
         active = (RunStatus.QUEUED, RunStatus.RESOLVING, RunStatus.RUNNING, RunStatus.WAITING_APPROVAL, RunStatus.RESUMING)
         placeholders = ", ".join("?" for _ in active)
@@ -645,6 +668,14 @@ class Store:
     def delete_profile(self, profile_id: str) -> ModelProfile:
         profile = self._profile_or_raise(profile_id)
         with self.transaction() as conn:
+            active = conn.execute(
+                """SELECT 1 FROM runs WHERE status IN ('queued', 'resolving', 'running', 'waiting_approval', 'resuming')
+                   AND (json_extract(model_snapshot_json, '$.profile.id') = ?
+                        OR json_extract(model_snapshot_json, '$.profile_id') = ?) LIMIT 1""",
+                (profile_id, profile_id),
+            ).fetchone()
+            if active:
+                raise RuntimeError("Model profile is still required by an active Run")
             conn.execute("UPDATE conversations SET model_profile_id = NULL, model_id = NULL WHERE model_profile_id = ?", (profile_id,))
             conn.execute("DELETE FROM model_profiles WHERE id = ?", (profile_id,))
             if profile.is_default:

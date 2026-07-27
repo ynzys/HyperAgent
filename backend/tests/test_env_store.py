@@ -17,6 +17,15 @@ def test_set_and_configured(tmp_path: Path):
     assert os.environ.get("OPENAI_API_KEY") == "sk-test-123"
 
 
+def test_value_returns_only_credentials_owned_by_the_local_store(tmp_path: Path, monkeypatch):
+    store = LocalEnvStore(tmp_path / ".env")
+    store.set("TEST_API_KEY", "stored-key")
+    monkeypatch.setenv("PROCESS_ONLY_KEY", "process-key")
+
+    assert store.value("TEST_API_KEY") == "stored-key"
+    assert store.value("PROCESS_ONLY_KEY") == ""
+
+
 def test_remove_clears_value_and_env(tmp_path: Path):
     store = LocalEnvStore(tmp_path / ".env")
     store.set("OPENAI_API_KEY", "sk-test-123")

@@ -13,8 +13,8 @@ ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 class LocalEnvStore:
     """Small, Runtime-owned .env store for model credentials.
 
-    It deliberately exposes only presence to the API layer. Values are never
-    stored in SQLite or serialized in a response.
+    Values are never stored in SQLite. A local-only API may explicitly request
+    a value for this personal Runtime's settings screen.
     """
 
     def __init__(self, path: Path) -> None:
@@ -27,6 +27,11 @@ class LocalEnvStore:
 
     def configured(self, name: str) -> bool:
         return bool(os.environ.get(name) or self.values.get(name))
+
+    def value(self, name: str) -> str:
+        """Return a credential stored by this Runtime, never a process-only value."""
+        self._validate_name(name)
+        return self.values.get(name, "")
 
     def set(self, name: str, value: str) -> None:
         self._validate_name(name)

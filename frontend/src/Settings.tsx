@@ -1,8 +1,13 @@
 import { FormEvent, useEffect, useState } from "react";
+import { Eye, EyeOff } from "lucide-react";
 import { api, Profile, RequestProtocol, TransportMode } from "./api";
 import "./Settings.css";
 
-const API_KEY_MASK = "********";
+const API_KEY_MASK_LENGTH_FALLBACK = 8;
+
+function apiKeyMask(length?: number) {
+  return "*".repeat(Math.max(length || API_KEY_MASK_LENGTH_FALLBACK, 1));
+}
 
 type SettingsProps = {
   profiles: Profile[];
@@ -20,6 +25,7 @@ export function Settings({ profiles, onClose, onSaved }: SettingsProps) {
   const [model, setModel] = useState("");
   const [apiKey, setApiKey] = useState("");
   const [apiKeyMasked, setApiKeyMasked] = useState(false);
+  const [apiKeyVisible, setApiKeyVisible] = useState(false);
   const [requestProtocol, setRequestProtocol] = useState<RequestProtocol>("chat_completions");
   const [transportMode, setTransportMode] = useState<TransportMode>("system");
   const [proxyUrl, setProxyUrl] = useState("");
@@ -33,8 +39,9 @@ export function Settings({ profiles, onClose, onSaved }: SettingsProps) {
     setBaseUrl(selected?.base_url || "");
     setModel(selected?.model || "");
     const hasSavedApiKey = Boolean(selected?.api_key_configured);
-    setApiKey(hasSavedApiKey ? API_KEY_MASK : "");
+    setApiKey(hasSavedApiKey ? apiKeyMask(selected?.api_key_length) : "");
     setApiKeyMasked(hasSavedApiKey);
+    setApiKeyVisible(false);
     setRequestProtocol(selected?.request_protocol || "chat_completions");
     setTransportMode(selected?.transport_mode || "system");
     setProxyUrl(selected?.proxy_url || "");
@@ -51,20 +58,39 @@ export function Settings({ profiles, onClose, onSaved }: SettingsProps) {
     setModel("");
     setApiKey("");
     setApiKeyMasked(false);
+    setApiKeyVisible(false);
     setRequestProtocol("chat_completions");
     setTransportMode("system");
     setProxyUrl("");
     setError(null);
   }
 
-  async function refreshModels(profileId: string, syncParentCatalog = true) {
+  function clearNewProfileDiscovery() {
+    if (!selected) {
+      setCatalog([]);
+      setModel("");
+    }
+  }
+
+  async function refreshModels() {
     setRefreshing(true);
     setError(null);
     try {
-      const result = await api.refreshProfileModels(profileId);
+      const result = selected
+        ? await api.refreshProfileModels(selected.id)
+        : await api.previewProfileModels({
+            name: name.trim() || "OpenAI-compatible",
+            model: model.trim(),
+            base_url: baseUrl.trim(),
+            api_key: apiKey || undefined,
+            temperature: 0.2,
+            request_protocol: requestProtocol,
+            transport_mode: transportMode,
+            proxy_url: transportMode === "proxy" ? proxyUrl.trim() : "",
+          });
       setCatalog(result.models);
       if (!model && result.models[0]) setModel(result.models[0]);
-      if (syncParentCatalog) await onSaved();
+      if (selected) await onSaved();
       return result.models;
     } catch (reason) {
       setError((reason as Error).message);
@@ -81,7 +107,7 @@ export function Settings({ profiles, onClose, onSaved }: SettingsProps) {
     try {
       const savedProxyUrl = transportMode === "proxy" ? proxyUrl.trim() : "";
       const replacementApiKey = apiKeyMasked ? undefined : apiKey || undefined;
-      let saved = await api.saveProfile({
+      const saved = await api.saveProfile({
         id: selected?.id,
         name: name.trim() || "OpenAI-compatible",
         model: model.trim(),
@@ -94,26 +120,9 @@ export function Settings({ profiles, onClose, onSaved }: SettingsProps) {
         is_default: selected?.is_default || profiles.length === 0,
       });
       setSelectedId(saved.id);
-      setApiKey(saved.api_key_configured ? API_KEY_MASK : "");
+      setApiKey(saved.api_key_configured ? apiKeyMask(saved.api_key_length) : "");
       setApiKeyMasked(Boolean(saved.api_key_configured));
-      if (saved.api_key_configured && saved.base_url) {
-        const models = await refreshModels(saved.id, false);
-        if (!saved.model && models[0]) {
-          saved = await api.saveProfile({
-            id: saved.id,
-            name: saved.name,
-            model: models[0],
-            base_url: saved.base_url,
-            api_key_env: saved.api_key_env,
-            temperature: saved.temperature,
-            request_protocol: requestProtocol,
-            transport_mode: transportMode,
-            proxy_url: savedProxyUrl,
-            is_default: saved.is_default,
-          });
-          setModel(saved.model);
-        }
-      }
+      setApiKeyVisible(false);
       await onSaved();
     } catch (reason) {
       setError((reason as Error).message);
@@ -146,19 +155,38 @@ export function Settings({ profiles, onClose, onSaved }: SettingsProps) {
     if (apiKeyMasked) {
       setApiKey("");
       setApiKeyMasked(false);
+      setApiKeyVisible(false);
     }
   }
 
   function restoreApiKeyMask() {
     if (!apiKey && selected?.api_key_configured) {
-      setApiKey(API_KEY_MASK);
+      setApiKey(apiKeyMask(selected.api_key_length));
       setApiKeyMasked(true);
     }
   }
 
+  async function toggleApiKeyVisible() {
+    if (apiKeyVisible) {
+      setApiKeyVisible(false);
+      return;
+    }
+    if (apiKeyMasked && selected) {
+      setError(null);
+      try {
+        const result = await api.profileApiKey(selected.id);
+        setApiKey(result.api_key);
+      } catch (reason) {
+        setError((reason as Error).message);
+        return;
+      }
+    }
+    setApiKeyVisible(true);
+  }
+
   const modelControl = catalog.length
     ? <select value={model} onChange={(event) => setModel(event.target.value)}><option value="" disabled>Select a model</option>{!catalog.includes(model) && model && <option value={model}>{model}</option>}{catalog.map((modelId) => <option key={modelId} value={modelId}>{modelId}</option>)}</select>
-    : <input value={model} onChange={(event) => setModel(event.target.value)} placeholder="Save the connection, then refresh models" />;
+    : <input value={model} onChange={(event) => setModel(event.target.value)} placeholder={selected ? "Enter a model ID" : "Refresh models before saving"} readOnly={!selected} />;
 
   return (
     <div className="modal-backdrop">
@@ -204,21 +232,21 @@ export function Settings({ profiles, onClose, onSaved }: SettingsProps) {
               )}
             </div>
             <label>Connection name<input required value={name} onChange={(event) => setName(event.target.value)} placeholder="DeepSeek" /></label>
-            <label>API URL<input required type="url" value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://api.example.com/v1" /></label>
-            <label>API key<input type={apiKeyMasked ? "text" : "password"} autoComplete="new-password" value={apiKey} onFocus={beginApiKeyEdit} onBlur={restoreApiKeyMask} onChange={(event) => { setApiKey(event.target.value); setApiKeyMasked(false); }} placeholder={selected?.api_key_configured ? "Enter a replacement to change it." : "Paste API key"} /></label>
+            <label>API URL<input required type="url" value={baseUrl} onChange={(event) => { setBaseUrl(event.target.value); clearNewProfileDiscovery(); }} placeholder="https://api.example.com/v1" /></label>
+            <label>API key<div className="api-key-control"><input type={apiKeyVisible ? "text" : "password"} autoComplete="new-password" value={apiKey} onFocus={beginApiKeyEdit} onBlur={restoreApiKeyMask} onChange={(event) => { setApiKey(event.target.value); setApiKeyMasked(false); clearNewProfileDiscovery(); }} placeholder={selected?.api_key_configured ? "Enter a replacement to change it." : "Paste API key"} /><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void toggleApiKeyVisible()} title={apiKeyVisible ? "Hide API key" : "Show API key"} aria-label={apiKeyVisible ? "Hide API key" : "Show API key"}>{apiKeyVisible ? <EyeOff size={16} /> : <Eye size={16} />}</button></div></label>
             <label>Request protocol<select value={requestProtocol} onChange={(event) => setRequestProtocol(event.target.value as RequestProtocol)}><option value="chat_completions">Chat Completions</option><option value="responses">Responses</option></select></label>
-            <label>Connection route<select value={transportMode} onChange={(event) => setTransportMode(event.target.value as TransportMode)}><option value="system">System proxy</option><option value="direct">Direct connection</option><option value="proxy">Custom proxy</option></select></label>
-            {transportMode === "proxy" && <label>Proxy URL<input required type="url" value={proxyUrl} onChange={(event) => setProxyUrl(event.target.value)} placeholder="http://127.0.0.1:7890" /></label>}
+            <label>Connection route<select value={transportMode} onChange={(event) => { setTransportMode(event.target.value as TransportMode); clearNewProfileDiscovery(); }}><option value="system">System proxy</option><option value="direct">Direct connection</option><option value="proxy">Custom proxy</option></select></label>
+            {transportMode === "proxy" && <label>Proxy URL<input required type="url" value={proxyUrl} onChange={(event) => { setProxyUrl(event.target.value); clearNewProfileDiscovery(); }} placeholder="http://127.0.0.1:7890" /></label>}
             <div className="model-field">
-              <label>Model{modelControl}</label>
-              <button type="button" onClick={() => selected && void refreshModels(selected.id)} disabled={!selected || refreshing || !selected.api_key_configured}>{refreshing ? "Loading..." : "Refresh models"}</button>
+              <label>Model list (selected is default){modelControl}</label>
+              <button type="button" onClick={() => void refreshModels()} disabled={refreshing || (selected ? !selected.api_key_configured : (!baseUrl.trim() || !apiKey.trim()))}>{refreshing ? "Loading..." : "Refresh models"}</button>
             </div>
             {catalog.length > 0 && <div className="catalog-count">{catalog.length} models cached for this API URL</div>}
             {error && <div className="form-error" role="alert">{error}</div>}
-            <p className="secret-note">The API key is written only to the local Runtime `.env` file. It is never saved in SQLite or returned to this page.</p>
+            <p className="secret-note">The API key is written only to the local Runtime `.env` file and never saved in SQLite.</p>
             <footer>
               <button type="button" onClick={onClose}>Close</button>
-              <button className="primary" disabled={saving}>{saving ? "Saving..." : "Save configuration"}</button>
+              <button className="primary" disabled={saving || (!selected && (!catalog.length || !model.trim()))}>{saving ? "Saving..." : "Save configuration"}</button>
             </footer>
           </form>
         </div>

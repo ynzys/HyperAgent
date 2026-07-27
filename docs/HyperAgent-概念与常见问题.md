@@ -48,7 +48,7 @@ conversation_id
   -> conversation.project_id
   -> Project.canonical_path
   -> RunRequest.project_path
-  -> LocalShellBackend(root_dir=project_path)
+  -> BaseChat StateBackend（当前不加载工作区工具）
 ```
 
 伪代码如下：
@@ -65,14 +65,14 @@ request = RunRequest(
 )
 ```
 
-Runtime 再建立：
+当前 BaseChat Runtime 再建立：
 
 ```python
-backend = LocalShellBackend(root_dir=request.project_path)
-agent = create_deep_agent(backend=backend, checkpointer=checkpointer)
+backend = StateBackend()
+agent = create_deep_agent(backend=backend, checkpointer=checkpointer, middleware=[no_tools_policy])
 ```
 
-所以，同一 Project 下的新会话自动得到相同的工作目录；不同 Project 的 Run 会获得不同的目录。当前模型提示只说明它正在处理选定的 Project，真正的目录上下文由工具后端提供。
+所以，同一 Project 下的新会话保留相同的项目绑定；不同 Project 的 Run 保留不同的项目路径。当前模型只知道这是 BaseChat，不能读取、执行或改动该目录；真正的目录工具上下文留待后续能力启用。
 
 相关实现：`backend/app/service.py` 的 `_execute()` 与 `backend/app/runtime.py` 的 `DeepAgentsAdapter.start()`。
 
@@ -91,21 +91,21 @@ Conversation.id -> RuntimeBinding.thread_id
 
 ## 5. `backend=` 参数是什么意思？
 
-这里的 `backend` 不是 FastAPI 服务端，而是 Deep Agents 的“工具执行环境”对象。它决定：
+这里的 `backend` 不是 FastAPI 服务端，而是 Deep Agents 的“工具执行环境”对象。后续启用工具时，它会决定：
 
 - 文件读写、目录列举和搜索面向哪个文件系统；
 - Shell 命令以哪个目录作为工作目录；
 - 路径如何映射，是否使用虚拟根；
 - 未来是否改为 Docker、远程沙箱或内存文件系统。
 
-Deep Agents 的 `create_deep_agent()` 原生接收 `backend=`；当前使用的 `LocalShellBackend` 原生接收 `root_dir=`。`project_path` 是 HyperAgent 的产品层参数名，映射到该 `root_dir`。
+Deep Agents 的 `create_deep_agent()` 原生接收 `backend=`；当前 BaseChat 使用 `StateBackend` 并在模型调用前移除工具 schema。`project_path` 已被保存到 RunRequest，供后续受控工作区能力使用，而不是当前 BaseChat 的工具根目录。
 
 ```python
-backend = LocalShellBackend(root_dir=project_path, virtual_mode=True)
-agent = create_deep_agent(model=model, backend=backend)
+backend = StateBackend()
+agent = create_deep_agent(model=model, backend=backend, middleware=[no_tools_policy])
 ```
 
-注意：`virtual_mode=True` 能将内置文件工具视为以项目目录为根，但它不是完整的操作系统级 Shell 沙箱。危险命令拦截、用户审批和未来的容器隔离仍属于 HyperAgent 的责任。
+未来若引入 `LocalShellBackend(root_dir=project_path, virtual_mode=True)`，它也不等于操作系统级 Shell 沙箱；危险命令拦截、用户审批和容器隔离仍属于 HyperAgent 的责任。
 
 ## 6. Conversation、Run 与模型调用是一回事吗？
 
@@ -181,7 +181,7 @@ ProjectMemory
 | 前端组件拆分（Settings / ConversationRow / DeleteDialog / TreeNode / MessageView） | 已实现 |
 | useReducer 集中状态管理 | 已实现 |
 | 后端结构化日志（logging） | 已实现 |
-| 后端测试覆盖 62 个（models / env_store / store / runtime / conversation / cancellation） | 已实现 |
+| 后端测试覆盖（models / env_store / store / runtime / conversation / cancellation） | 已实现 |
 | 前端测试框架（vitest + happy-dom + testing-library） | 已就位 |
 | BaseChat 模式（无文件/shell/MCP/subagent 工具） | 已实现 |
 | 离线 Demo 模式（无需 API key 即可演示生命周期） | 已实现 |

@@ -6,7 +6,7 @@ import threading
 from collections.abc import AsyncIterator
 from pathlib import Path
 
-from .models import RunStatus, RuntimeEvent
+from .models import ModelProfile, RunStatus, RuntimeEvent
 from .runtime import DeepAgentsAdapter, RunRequest
 from .store import Store
 
@@ -36,7 +36,6 @@ class RuntimeService:
         self.store.interrupt_incomplete_runs()
         self.store.finalize_terminal_streaming_messages()
         self.adapter = DeepAgentsAdapter(store.path.parent / "runtime")
-        self._streams: dict[str, asyncio.Queue[RuntimeEvent | None]] = {}
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._cancel_events: dict[str, threading.Event] = {}
         self._locks: dict[str, asyncio.Lock] = {}
@@ -71,32 +70,33 @@ class RuntimeService:
         return profile
 
     def _profile_for_run(self, run):
-        profile_id = run.model_snapshot.get("profile_id")
+        snapshot = run.model_snapshot
+        profile_snapshot = snapshot.get("profile")
+        if profile_snapshot:
+            return ModelProfile.model_validate(profile_snapshot)
+
+        # Runs created before the complete profile snapshot was introduced can
+        # still use the profile that existed when they were queued.
+        profile_id = snapshot.get("profile_id")
         profile = next((item for item in self.store.model_profiles() if item.id == profile_id), None)
-        if profile and run.model_snapshot.get("model"):
-            return profile.model_copy(update={"model": run.model_snapshot["model"]})
+        if profile and snapshot.get("model"):
+            return profile.model_copy(update={"model": snapshot["model"]})
         return profile
 
     @staticmethod
     def _snapshot(profile):
         return (
             {
-                "profile_id": profile.id,
-                "model": profile.model,
-                "provider": profile.provider,
-                "base_url": profile.base_url,
-                "request_protocol": profile.request_protocol.value,
-                "transport_mode": profile.transport_mode,
-                # A Run must retain its routing policy without persisting a
-                # proxy URL, which could otherwise carry sensitive data.
-                "proxy_configured": profile.transport_mode == "proxy" and bool(profile.proxy_url),
+                # API keys remain in LocalEnvStore. The remaining profile data
+                # is required to execute an already-accepted queued Run even if
+                # the user later edits or removes that profile.
+                "profile": profile.model_dump(mode="json", exclude={"api_key_configured", "is_default"}),
             }
             if profile
             else {"mode": "demo"}
         )
 
     def _launch_run(self, run) -> None:
-        queue: asyncio.Queue[RuntimeEvent | None] = asyncio.Queue()
         cancel_event = threading.Event()
         inputs = self.store.run_input_messages(run.id)
         if not inputs:
@@ -106,10 +106,9 @@ class RuntimeService:
             "Treat later messages as clarifications and answer them together.\n\n"
             + "\n\n".join(f"Message {index}:\n{message.content}" for index, message in enumerate(inputs, start=1))
         )
-        self._streams[run.id] = queue
         self._cancel_events[run.id] = cancel_event
         task = asyncio.create_task(
-            self._execute(run.id, prompt, self._profile_for_run(run), queue, cancel_event)
+            self._execute(run.id, prompt, self._profile_for_run(run), cancel_event)
         )
         self._tasks[run.id] = task
         task.add_done_callback(lambda completed: self._on_execute_done(run.id, completed))
@@ -164,7 +163,7 @@ class RuntimeService:
                 raise CheckpointCleanupError("Unable to clear the conversation runtime state") from exc
             self.store.delete_conversation(conversation_id)
 
-    def _record_cancellation(self, run_id: str, queue: asyncio.Queue[RuntimeEvent | None] | None) -> bool:
+    def _record_cancellation(self, run_id: str) -> bool:
         """Make a cancellation terminal exactly once, including a pre-start race."""
 
         run = self.store.run(run_id)
@@ -174,16 +173,13 @@ class RuntimeService:
         self.store.finalize_cancelled_assistant_message(run_id)
         event = RuntimeEvent(kind="cancelled")
         self.store.add_event(run_id, event.kind, event.payload)
-        if queue is not None:
-            queue.put_nowait(event)
         return True
 
     def _on_execute_done(self, run_id: str, task: asyncio.Task[None]) -> None:
         self._tasks.pop(run_id, None)
         self._cancel_events.pop(run_id, None)
-        queue = self._streams.get(run_id)
-        if task.cancelled() and self._record_cancellation(run_id, queue) and queue is not None:
-            queue.put_nowait(None)
+        if task.cancelled():
+            self._record_cancellation(run_id)
         asyncio.get_running_loop().create_task(self._start_next_queued_run(self.store.run(run_id).conversation_id))
 
     async def _execute(
@@ -191,7 +187,6 @@ class RuntimeService:
         run_id: str,
         content: str,
         profile,
-        queue: asyncio.Queue[RuntimeEvent | None],
         cancel_event: threading.Event,
     ) -> None:
         run = self.store.run(run_id)
@@ -223,9 +218,8 @@ class RuntimeService:
                     elif event.kind == "completed":
                         self.store.append_message(assistant.id, "", complete=True)
                         self.store.mark_run(run_id, RunStatus.SUCCEEDED)
-                    queue.put_nowait(event)
             except asyncio.CancelledError:
-                self._record_cancellation(run_id, queue)
+                self._record_cancellation(run_id)
                 raise
             except Exception as exc:
                 logger.exception("Run %s failed", run_id)
@@ -234,37 +228,18 @@ class RuntimeService:
                 self.store.add_event(run_id, event.kind, event.payload)
                 if assistant:
                     self.store.append_message(assistant.id, f"Unable to continue: {event.payload['message']}", complete=True)
-                queue.put_nowait(event)
-            finally:
-                queue.put_nowait(None)
 
     async def events(self, run_id: str) -> AsyncIterator[RuntimeEvent]:
-        persisted = self.store.events_for_run(run_id)
-        for kind, payload in persisted:
-            yield RuntimeEvent(kind=kind, payload=payload)
-
-        # A client can subscribe after the Run is persisted but before its
-        # predecessor's completion callback launches it. Keep that SSE
-        # connection open rather than making the client reconnect in a loop.
-        replayed = len(persisted)
+        next_sequence = 0
         while True:
-            queue = self._streams.get(run_id)
-            if queue is None:
-                current = self.store.events_for_run(run_id)
-                for kind, payload in current[replayed:]:
-                    yield RuntimeEvent(kind=kind, payload=payload)
-                    replayed += 1
-                if self.store.run(run_id).status not in _ACTIVE_RUN_STATUSES:
-                    return
-                await asyncio.sleep(0.01)
-                continue
-            event = await queue.get()
-            if event is None:
-                break
-            if replayed:
-                replayed -= 1
-                continue
-            yield event
+            for sequence, kind, payload in self.store.events_after(run_id, next_sequence):
+                next_sequence = sequence
+                yield RuntimeEvent(kind=kind, payload=payload)
+            if self.store.run(run_id).status not in _ACTIVE_RUN_STATUSES:
+                return
+            # Events are persisted before this loop observes them. Polling the
+            # durable log gives every SSE subscriber an independent cursor.
+            await asyncio.sleep(0.05)
 
     async def cancel(self, run_id: str):
         run = self.store.run(run_id)
@@ -286,9 +261,7 @@ class RuntimeService:
             except asyncio.CancelledError:
                 pass
 
-        queue = self._streams.get(run_id)
-        if self._record_cancellation(run_id, queue) and queue is not None:
-            queue.put_nowait(None)
+        self._record_cancellation(run_id)
         run = self.store.run(run_id)
         if run.status != RunStatus.CANCELLED:
             raise RuntimeError("Run finished before it could be cancelled")

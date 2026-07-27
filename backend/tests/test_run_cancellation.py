@@ -2,6 +2,7 @@ import asyncio
 import importlib
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.models import RunStatus, RuntimeEvent
@@ -33,9 +34,11 @@ class SequencedAdapter:
         self.first_started = asyncio.Event()
         self.release_first = asyncio.Event()
         self.prompts: list[str] = []
+        self.profiles = []
 
     async def start(self, request):
         self.prompts.append(request.prompt)
+        self.profiles.append(request.profile)
         if request.prompt == "first":
             self.first_started.set()
             await self.release_first.wait()
@@ -162,6 +165,77 @@ def test_events_wait_for_a_queued_run_to_start(tmp_path: Path):
 
         adapter.release_first.set()
         assert await asyncio.wait_for(events_task, timeout=1) == ["assistant_delta", "completed"]
+
+    asyncio.run(scenario())
+
+
+def test_multiple_event_subscribers_receive_the_same_persisted_stream(tmp_path: Path):
+    async def scenario() -> None:
+        service, _store, conversation_id = runtime_service(tmp_path)
+        adapter = SequencedAdapter()
+        service.adapter = adapter
+
+        _message, run, _queued = await service.start(conversation_id, "first")
+        await adapter.first_started.wait()
+        first = asyncio.create_task(_collect_event_kinds(service.events(run.id)))
+        second = asyncio.create_task(_collect_event_kinds(service.events(run.id)))
+
+        await asyncio.sleep(0.1)
+        adapter.release_first.set()
+
+        assert await asyncio.wait_for(first, timeout=1) == ["assistant_delta", "completed"]
+        assert await asyncio.wait_for(second, timeout=1) == ["assistant_delta", "completed"]
+
+    asyncio.run(scenario())
+
+
+def test_queued_run_keeps_its_profile_after_profile_changes(tmp_path: Path):
+    async def scenario() -> None:
+        service, store, conversation_id = runtime_service(tmp_path)
+        profile = store.save_profile(
+            {
+                "name": "Original",
+                "model": "original-model",
+                "base_url": "https://original.example.test/v1",
+                "temperature": 0.7,
+                "request_protocol": "responses",
+                "transport_mode": "proxy",
+                "proxy_url": "http://proxy.example.test:8080",
+            }
+        )
+        store.set_conversation_model_profile(conversation_id, profile.id, "bound-model")
+        adapter = SequencedAdapter()
+        service.adapter = adapter
+
+        _first_message, _first_run, _first_queued = await service.start(conversation_id, "first")
+        await adapter.first_started.wait()
+        _second_message, second_run, second_queued = await service.start(conversation_id, "second")
+        assert second_queued
+
+        store.save_profile(
+            {
+                "id": profile.id,
+                "name": "Changed",
+                "model": "changed-model",
+                "base_url": "https://changed.example.test/v1",
+                "temperature": 0.1,
+                "request_protocol": "chat_completions",
+                "transport_mode": "direct",
+            }
+        )
+        with pytest.raises(RuntimeError, match="active Run"):
+            store.delete_profile(profile.id)
+
+        adapter.release_first.set()
+        await wait_for(lambda: store.run(second_run.id).status == RunStatus.SUCCEEDED)
+
+        queued_profile = adapter.profiles[1]
+        assert queued_profile.name == "Original"
+        assert queued_profile.model == "bound-model"
+        assert queued_profile.base_url == "https://original.example.test/v1"
+        assert queued_profile.temperature == 0.7
+        assert queued_profile.request_protocol.value == "responses"
+        assert queued_profile.proxy_url == "http://proxy.example.test:8080"
 
     asyncio.run(scenario())
 

@@ -1,3 +1,5 @@
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from app.models import RunStatus
@@ -102,6 +104,28 @@ def test_deleting_a_profile_clears_its_conversation_model_binding(tmp_path: Path
     reopened = store.conversation_summary(conversation.id)
     assert reopened.model_profile_id is None
     assert reopened.model_id is None
+
+
+def test_concurrent_event_writes_use_independent_connections_and_ordered_transactions(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    store = Store(tmp_path / "state" / "foundation.sqlite3")
+    project = store.open_project(str(workspace))
+    conversation = store.create_conversation(project.id)
+    _message, run = store.begin_run(conversation.id, "first", {"mode": "demo"})
+    writers = 8
+    barrier = threading.Barrier(writers)
+
+    def write_event(index: int) -> None:
+        barrier.wait()
+        store.add_event(run.id, "runtime", {"index": index})
+
+    with ThreadPoolExecutor(max_workers=writers) as executor:
+        list(executor.map(write_event, range(writers)))
+
+    events = store.events_after(run.id, 0)
+    assert [sequence for sequence, _kind, _payload in events] == list(range(1, writers + 1))
+    assert {payload["index"] for _sequence, _kind, payload in events} == set(range(writers))
 
 
 def test_invalid_model_env_name_is_sanitized_and_incomplete_runs_are_interrupted(tmp_path: Path):

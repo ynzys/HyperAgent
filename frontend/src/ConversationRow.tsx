@@ -32,13 +32,13 @@ export function ConversationRow({
 }: ConversationRowProps) {
   const archived = item.lifecycle_state === "archived";
   const runIsActive = runActive;
-  const blockedActionMessage = "Cancel the active Run before archiving or deleting this conversation.";
+  const blockedActionMessage = "Cancel the active Run before archiving or deleting this chat.";
 
   return (
     <div className={`conversation-row ${selected ? "selected" : ""} ${renaming ? "renaming" : ""}`}>
       {renaming
         ? <form className="conversation-rename" onSubmit={(event) => void onRename(event, item.id)}>
-            <input aria-label="Conversation name" autoFocus value={renameValue} onChange={(event) => onRenameValueChange(event.target.value)} disabled={busy} />
+            <input aria-label="Chat name" autoFocus value={renameValue} onChange={(event) => onRenameValueChange(event.target.value)} disabled={busy} />
             <div className="conversation-rename-actions">
               <button type="submit" disabled={busy}>Save</button>
               <button type="button" onClick={onCancelRename} disabled={busy}>Cancel</button>
@@ -49,7 +49,7 @@ export function ConversationRow({
             <span className="conversation-meta">{runIsActive ? "Running" : archived ? "Archived" : time(item.updated_at)}</span>
           </button>}
       <div className="conversation-menu-wrap">
-        <button type="button" className="conversation-menu-trigger" aria-label={`Conversation actions for ${item.title}`} aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => onToggleMenu(item.id)} disabled={busy}>...</button>
+        <button type="button" className="conversation-menu-trigger" aria-label={`Chat actions for ${item.title}`} aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => onToggleMenu(item.id)} disabled={busy}>...</button>
         {menuOpen && <div className="conversation-menu" role="menu" aria-label={`Actions for ${item.title}`}>
           <button type="button" role="menuitem" onClick={() => onBeginRename(item)} disabled={busy}>Rename</button>
           {archived

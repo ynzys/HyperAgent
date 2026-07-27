@@ -95,6 +95,7 @@ def test_model_profile_transport_is_validated_and_used_for_model_discovery(tmp_p
     assert profile["transport_mode"] == "proxy"
     assert profile["proxy_url"] == "http://proxy.example.test:8080"
     assert profile["request_protocol"] == "responses"
+    assert profile["api_key_length"] == len("test-key-not-returned")
     assert "test-key-not-returned" not in created.text
 
     received = {}
@@ -114,3 +115,54 @@ def test_model_profile_transport_is_validated_and_used_for_model_discovery(tmp_p
         "transport_mode": "proxy",
         "proxy_url": "http://proxy.example.test:8080",
     }
+
+
+def test_unsaved_profile_can_discover_models_without_persisting_profile_or_api_key(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("HYPERAGENT_DATA_DIR", str(tmp_path / "data"))
+    import app.main as main
+
+    main = importlib.reload(main)
+    client = TestClient(main.app)
+    received = {}
+
+    def fake_fetch(base_url, api_key, *, transport_mode, proxy_url):
+        received.update({"base_url": base_url, "api_key": api_key, "transport_mode": transport_mode, "proxy_url": proxy_url})
+        return ["model-a", "model-b"]
+
+    monkeypatch.setattr(main, "fetch_openai_models", fake_fetch)
+    preview = client.post(
+        "/model-profiles/models/preview",
+        json={
+            "name": "Unsaved local model",
+            "base_url": "https://api.example.test/v1",
+            "api_key": "preview-key-not-persisted",
+            "transport_mode": "direct",
+        },
+    )
+
+    assert preview.status_code == 200
+    assert preview.json() == {"base_url": "https://api.example.test/v1", "models": ["model-a", "model-b"]}
+    assert "preview-key-not-persisted" not in preview.text
+    assert client.get("/model-profiles").json() == []
+    assert received == {
+        "base_url": "https://api.example.test/v1",
+        "api_key": "preview-key-not-persisted",
+        "transport_mode": "direct",
+        "proxy_url": "",
+    }
+
+
+def test_saved_profile_key_is_revealed_only_by_its_explicit_local_endpoint(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("HYPERAGENT_DATA_DIR", str(tmp_path / "data"))
+    import app.main as main
+
+    main = importlib.reload(main)
+    client = TestClient(main.app)
+    profile = client.post("/model-profiles", json={"name": "Personal", "model": "model", "api_key": "local-only-key"}).json()
+
+    assert "local-only-key" not in client.get("/model-profiles").text
+    assert client.get("/model-profiles").json()[0]["api_key_length"] == len("local-only-key")
+    reveal = client.get(f"/model-profiles/{profile['id']}/api-key")
+    assert reveal.status_code == 200
+    assert reveal.json() == {"api_key": "local-only-key"}
+    assert client.get("/model-profiles/missing/api-key").status_code == 404

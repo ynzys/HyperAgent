@@ -160,6 +160,33 @@
 .profile-form input:focus,
 .profile-form select:focus { border-color: var(--accent-muted); }
 
+.api-key-control {
+  position: relative;
+}
+
+.api-key-control input {
+  padding-right: 58px;
+}
+
+.api-key-control button {
+  position: absolute;
+  top: 50%;
+  right: 7px;
+  width: 28px;
+  height: 28px;
+  padding: 5px;
+  transform: translateY(-50%);
+  border: 0;
+  background: transparent;
+  color: var(--text-link);
+  line-height: 0;
+}
+
+.api-key-control button:disabled {
+  color: var(--text-muted);
+  cursor: not-allowed;
+}
+
 .model-field {
   display: flex;
   align-items: end;

@@ -278,7 +278,15 @@ async def cancel_run(run_id: str):
 
 @app.get("/model-profiles")
 def profiles():
-    return [profile.model_copy(update={"api_key_configured": local_env.configured(profile.api_key_env)}) for profile in store.model_profiles()]
+    return [profile_response(profile) for profile in store.model_profiles()]
+
+
+def profile_response(profile):
+    stored_api_key = local_env.value(profile.api_key_env)
+    return profile.model_dump(mode="json") | {
+        "api_key_configured": local_env.configured(profile.api_key_env),
+        "api_key_length": len(stored_api_key),
+    }
 
 
 @app.post("/model-profiles")
@@ -289,7 +297,39 @@ def save_profile(body: ProfileRequest):
             local_env.remove(profile.api_key_env)
         elif body.api_key:
             local_env.set(profile.api_key_env, body.api_key)
-        return profile.model_copy(update={"api_key_configured": local_env.configured(profile.api_key_env)})
+        return profile_response(profile)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.get("/model-profiles/{profile_id}/api-key")
+def profile_api_key(profile_id: str):
+    try:
+        profile = store._profile_or_raise(profile_id)
+        return {"api_key": local_env.value(profile.api_key_env)}
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@app.post("/model-profiles/models/preview")
+def preview_profile_models(body: ProfileRequest):
+    """Discover models for a not-yet-saved connection without retaining its key."""
+    try:
+        base_url = normalize_base_url(body.base_url)
+        if not base_url:
+            raise ValueError("Set an API URL before loading models")
+        if not body.api_key:
+            raise ValueError("Enter an API key before loading models")
+        models = store.replace_models_for_base_url(
+            base_url,
+            fetch_openai_models(
+                base_url,
+                body.api_key,
+                transport_mode=body.transport_mode,
+                proxy_url=body.proxy_url,
+            ),
+        )
+        return {"base_url": base_url, "models": models}
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
 
@@ -333,7 +373,7 @@ def refresh_profile_models(profile_id: str):
 def set_default_profile(profile_id: str):
     try:
         profile = store.set_default_profile(profile_id)
-        return profile.model_copy(update={"api_key_configured": local_env.configured(profile.api_key_env)})
+        return profile_response(profile)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
 
@@ -346,4 +386,6 @@ def delete_profile(profile_id: str):
             local_env.remove(profile.api_key_env)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from exc
     return {"ok": True}

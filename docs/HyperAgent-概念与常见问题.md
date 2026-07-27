@@ -172,11 +172,23 @@ ProjectMemory
 | --- | --- |
 | Project 路径持久化、Project 下创建会话 | 已实现 |
 | Conversation 到独立 `thread_id` 的绑定 | 已实现 |
-| 每次 Run 注入 `project_path` 并构造 `LocalShellBackend` | 已实现 |
+| 每次 Run 注入 `project_path` | 已实现（当前 BaseChat 模式不加载工具 backend） |
 | 消息、Run、事件、审批、Artifact 的 SQLite 持久化 | 已实现 |
 | 同一 Conversation 重启后用相同 `thread_id` 继续 | 已实现 |
+| 多模型配置（OpenAI 兼容 API）含 transport_mode / request_protocol | 已实现 |
+| 会话归档 / 恢复 / 永久删除（含 LangGraph checkpoint 清理） | 已实现 |
+| Run 取消（含取消过渡态） | 已实现 |
+| 前端组件拆分（Settings / ConversationRow / DeleteDialog / TreeNode / MessageView） | 已实现 |
+| useReducer 集中状态管理 | 已实现 |
+| 后端结构化日志（logging） | 已实现 |
+| 后端测试覆盖 62 个（models / env_store / store / runtime / conversation / cancellation） | 已实现 |
+| 前端测试框架（vitest + happy-dom + testing-library） | 已就位 |
+| BaseChat 模式（无文件/shell/MCP/subagent 工具） | 已实现 |
+| 离线 Demo 模式（无需 API key 即可演示生命周期） | 已实现 |
 | Project 级共享语义记忆、自动提炼与检索注入 | 待建设 |
-| 跨会话选择性引用、记忆审核与失效管理 | 待建设 |
+| Capability / Skill 按需加载与懒装配 | 待建设 |
+| MCP Gateway 按需连接 | 待建设 |
+| Approval UI（Diff 审批卡片） | 待建设 |
 | OS 级命令沙箱 | 待建设 |
 
 ## 11. 相关文档

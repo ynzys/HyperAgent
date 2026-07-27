@@ -1,6 +1,6 @@
 # HyperAgent Foundation 与 HyperDesktop 协同设计
 
-> 状态：设计提案，待进入实现；本文不包含脚手架或业务代码。  
+> 状态：设计提案，S0-S2 切片（存储骨架 / 项目与会话 / 真实聊天）已实现；S3-S6 待实施。当前工程布局为 `backend/` + `frontend/` 单体，尚未拆分为 `sdk/` + `apps/`。  
 > 目标：让 **HyperDesktop** 成为 Foundation SDK 的第一个真实消费者，并以它的真实用户路径决定 SDK 的最小、稳定边界。
 
 ## 1. 本次决策
@@ -268,7 +268,7 @@ Adapter 接收的 `run_context` 包含规范消息、已解析能力、脱敏模
 4. 将批准/拒绝重新映射为 graph resume，处理 cancel 与恢复；
 5. 记录实际暴露的工具、Skill、MCP、Profile 版本，供 Foundation 写入 `CapabilitySnapshot`。
 
-普通聊天必须使用显式的 `BaseChat` harness/profile：关闭 general-purpose subagent，并排除文件、shell 等不该出现的内置工具。不能只靠“不传 `tools=`”实现裸聊天，因为 DeepAgents 的 `create_deep_agent()` 默认带文件工具，`tools=` 只是追加工具。
+普通聊天必须使用显式的 `BaseChat` runtime profile：不创建本机 shell backend，并在模型调用前排除所有工具 schema（包括内置 filesystem 和 `task`）。不能只靠“不传 `tools=`”实现裸聊天，因为 DeepAgents 的 `create_deep_agent()` 默认带文件工具，`tools=` 只是追加工具。
 
 同样，不能把 `SkillsMiddleware` 当成能力热插拔器。它只把 Skill metadata 和路径放进 prompt/state，完整 `SKILL.md` 再由模型通过文件工具读取；Skill → MCP → tool → 权限 → subagent 的装配应在 Foundation Run 边界完成，由 adapter 根据 `ResolvedCapabilitySet` 构建。
 

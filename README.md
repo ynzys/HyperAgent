@@ -12,7 +12,7 @@ The current implementation proves the first vertical slice:
 - the UI shows a project file tree, project-scoped conversation list, transcript, multi-endpoint model settings, and streaming Run state;
 - browser clients use FastAPI/SSE only and never open the SQLite database or retain API keys.
 
-Without a configured model profile the app deliberately uses a local lifecycle demo stream. This makes Project/Conversation/Run persistence testable without an API key. With a profile and its environment-variable key configured, `DeepAgentsAdapter` constructs `ChatOpenAI`, `LocalShellBackend`, and `create_deep_agent(...)` per Run.
+Without a configured model profile the app deliberately uses a local lifecycle demo stream. This makes Project/Conversation/Run persistence testable without an API key. With a profile and its environment-variable key configured, the base-chat Runtime constructs `ChatOpenAI` and a no-tool `create_deep_agent(...)` graph backed by `StateBackend`; filesystem, shell, MCP, and subagent schemas are removed before each model call.
 
 ## Run locally
 
@@ -39,12 +39,17 @@ In **Model settings**, add one or more OpenAI-compatible API URLs, paste each co
 ## Verification
 
 ```powershell
-backend/.venv/Scripts/python.exe -m pytest backend/tests -q
+backend/.venv/Scripts/python.exe -m pytest backend/tests -q    # 62 tests
 cd frontend
-npm run build
+npm install        # installs vitest + testing-library
+npm run build      # type-check + production build
+npm test           # frontend tests (vitest)
 ```
 
 ## Documentation
 
+- [Concepts and frequently asked questions](docs/HyperAgent-概念与常见问题.md) — includes current implementation status
 - [Core model and first App Demo design](docs/HyperAgent-最小核心模型与首个App-Demo设计.md)
-- [Concepts and frequently asked questions](docs/HyperAgent-概念与常见问题.md)
+- [Foundation and HyperDesktop collaborative design](docs/HyperAgent-Foundation与HyperDesktop协同设计.md)
+- [Personal Agent initial goals and plan](docs/个人版Agent-初步目标与方案.md)
+- [Deep Agents technology and capability map](docs/DeepAgents-技术与能力图.md)

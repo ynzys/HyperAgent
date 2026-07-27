@@ -20,19 +20,45 @@ def test_project_conversation_and_run_are_persistent(tmp_path: Path):
     assert reopened.runs[0].id == run.id
 
 
-def test_second_active_run_is_rejected(tmp_path: Path):
+def test_second_run_is_persisted_as_queued(tmp_path: Path):
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     store = Store(tmp_path / "state" / "foundation.sqlite3")
     project = store.open_project(str(workspace))
     conversation = store.create_conversation(project.id)
-    store.begin_run(conversation.id, "first", {})
-    try:
-        store.begin_run(conversation.id, "second", {})
-    except RuntimeError as exc:
-        assert "active run" in str(exc)
-    else:
-        raise AssertionError("expected active run protection")
+    first_message, first_run = store.begin_run(conversation.id, "first", {})
+    second_message, second_run = store.begin_run(conversation.id, "second", {})
+
+    assert (first_message.content, second_message.content) == ("first", "second")
+    assert (first_run.sequence, second_run.sequence) == (1, 2)
+    assert store.next_queued_run(conversation.id).id == first_run.id
+
+
+def test_conversation_detail_orders_historical_runs_as_complete_turns(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    store = Store(tmp_path / "state" / "foundation.sqlite3")
+    project = store.open_project(str(workspace))
+    conversation = store.create_conversation(project.id)
+    first_message, first_run = store.begin_run(conversation.id, "first", {})
+    second_message, second_run = store.begin_run(conversation.id, "second", {})
+    third_message, third_run = store.begin_run(conversation.id, "third", {})
+
+    for run, reply in ((first_run, "reply: first"), (second_run, "reply: second"), (third_run, "reply: third")):
+        assistant = store.create_assistant_message(run.id)
+        store.append_message(assistant.id, reply, complete=True)
+        store.mark_run(run.id, RunStatus.SUCCEEDED)
+
+    detail = store.conversation_detail(conversation.id)
+
+    assert [message.content for message in detail.messages] == [
+        first_message.content,
+        "reply: first",
+        second_message.content,
+        "reply: second",
+        third_message.content,
+        "reply: third",
+    ]
 
 
 def test_conversation_model_profile_binding_is_validated_and_persistent(tmp_path: Path):

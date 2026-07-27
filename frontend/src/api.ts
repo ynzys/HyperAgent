@@ -1,9 +1,10 @@
 const API = "http://127.0.0.1:8765";
 
 export type Project = { id: string; canonical_path: string; display_name: string; trust_state: string };
-export type Conversation = { id: string; project_id: string; title: string; model_profile_id?: string | null; model_id?: string | null; updated_at: string; active_run_status?: string | null };
-export type Message = { id: string; role: "user" | "assistant" | "system"; content: string; state: string; created_at: string };
-export type Run = { id: string; status: string; sequence: number; error_message?: string | null };
+export type ConversationState = "active" | "archived";
+export type Conversation = { id: string; project_id: string; title: string; lifecycle_state: ConversationState; model_profile_id?: string | null; model_id?: string | null; updated_at: string; active_run_status?: string | null };
+export type Message = { id: string; run_id?: string | null; role: "user" | "assistant" | "system"; content: string; state: string; created_at: string };
+export type Run = { id: string; trigger_message_id: string; status: string; sequence: number; error_message?: string | null };
 export type Detail = { conversation: Conversation; thread_id: string; messages: Message[]; runs: Run[]; approvals: unknown[]; artifacts: unknown[] };
 export type TreeItem = { name: string; path: string; kind: "directory" | "file" };
 export type TransportMode = "system" | "direct" | "proxy";
@@ -12,6 +13,7 @@ export type Profile = { id: string; name: string; provider: string; model: strin
 export type ProfileInput = Partial<Profile> & { name: string; model: string; api_key?: string; clear_api_key?: boolean };
 export type ChooseProjectResult = { cancelled: boolean; project?: Project; conversations?: Conversation[] };
 export type ModelCatalog = { base_url: string; models: string[] };
+export type SendResult = { message: Message; run: Run; queued: boolean };
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API}${path}`, init);
@@ -19,16 +21,33 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json();
 }
 
+async function sendMessage(conversationId: string, content: string): Promise<SendResult> {
+  const result = await request<Partial<SendResult>>(`/conversations/${conversationId}/messages`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ content }),
+  });
+  if (!result.message?.id || !result.run?.id || typeof result.queued !== "boolean") {
+    throw new Error("The local Runtime returned an outdated message response. Restart the backend and try again.");
+  }
+  return result as SendResult;
+}
+
 export const api = {
   projects: () => request<Project[]>("/projects"),
   chooseProjectFolder: () => request<ChooseProjectResult>("/projects/choose-folder", { method: "POST" }),
   openProject: (path: string) => request<{ project: Project; conversations: Conversation[] }>("/projects/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) }),
   project: (id: string) => request<{ project: Project; conversations: Conversation[] }>(`/projects/${id}`),
+  conversations: (projectId: string, state: ConversationState) => request<Conversation[]>(`/projects/${projectId}/conversations?state=${encodeURIComponent(state)}`),
   tree: (id: string, path = "") => request<{ path: string; items: TreeItem[] }>(`/projects/${id}/tree?path=${encodeURIComponent(path)}`),
   createConversation: (projectId: string, model?: { model_profile_id: string; model_id?: string | null }) => request<Conversation>(`/projects/${projectId}/conversations`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(model || {}) }),
   conversation: (id: string) => request<Detail>(`/conversations/${id}`),
+  renameConversation: (id: string, title: string) => request<Conversation>(`/conversations/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title }) }),
+  archiveConversation: (id: string) => request<Conversation>(`/conversations/${id}/archive`, { method: "POST" }),
+  restoreConversation: (id: string) => request<Conversation>(`/conversations/${id}/restore`, { method: "POST" }),
+  deleteConversation: (id: string) => request<{ ok: boolean }>(`/conversations/${id}`, { method: "DELETE" }),
   setConversationModel: (id: string, model: { model_profile_id: string | null; model_id?: string | null }) => request<Conversation>(`/conversations/${id}/model-profile`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(model) }),
-  send: (id: string, content: string) => request<{ run: Run }>(`/conversations/${id}/messages`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content }) }),
+  send: sendMessage,
   cancel: (id: string) => request(`/runs/${id}/cancel`, { method: "POST" }),
   profiles: () => request<Profile[]>("/model-profiles"),
   saveProfile: (profile: ProfileInput) => request<Profile>("/model-profiles", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(profile) }),

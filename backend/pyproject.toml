@@ -4,7 +4,8 @@ version = "0.1.0"
 description = "Local-first HyperAgent SDK and demo runtime"
 requires-python = ">=3.11"
 dependencies = [
-  "fastapi>=0.115",
+  "fastapi>=0.115,<1",
+  "starlette>=0.46,<1",
   "uvicorn[standard]>=0.30",
   "pydantic>=2.8",
   "langchain-openai>=0.3",

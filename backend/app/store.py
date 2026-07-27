@@ -211,7 +211,8 @@ class Store:
         lifecycle_state = ConversationState(lifecycle_state)
         rows = self.conn.execute(
             """SELECT c.*, (SELECT status FROM runs r WHERE r.conversation_id = c.id
-               AND r.status IN ('queued','resolving','running','waiting_approval','resuming') ORDER BY sequence DESC LIMIT 1) active_run_status
+               AND r.status IN ('queued','resolving','running','waiting_approval','resuming')
+               ORDER BY CASE WHEN r.status = 'queued' THEN 1 ELSE 0 END, sequence ASC LIMIT 1) active_run_status
                FROM conversations c WHERE project_id = ? AND lifecycle_state = ? ORDER BY updated_at DESC""",
             (project_id, lifecycle_state.value),
         )
@@ -317,7 +318,8 @@ class Store:
     def conversation_summary(self, conversation_id: str) -> ConversationSummary:
         row = self.conn.execute(
             """SELECT c.*, (SELECT status FROM runs r WHERE r.conversation_id = c.id
-               AND r.status IN ('queued','resolving','running','waiting_approval','resuming') ORDER BY sequence DESC LIMIT 1) active_run_status
+               AND r.status IN ('queued','resolving','running','waiting_approval','resuming')
+               ORDER BY CASE WHEN r.status = 'queued' THEN 1 ELSE 0 END, sequence ASC LIMIT 1) active_run_status
                FROM conversations c WHERE c.id = ?""", (conversation_id,)
         ).fetchone()
         if not row:
@@ -327,7 +329,20 @@ class Store:
     def conversation_detail(self, conversation_id: str) -> ConversationDetail:
         conversation = self.conversation_summary(conversation_id)
         thread = self.conn.execute("SELECT thread_id FROM runtime_bindings WHERE conversation_id = ?", (conversation_id,)).fetchone()
-        messages = [self._message(r) for r in self.conn.execute("SELECT * FROM messages WHERE conversation_id = ? ORDER BY created_at", (conversation_id,))]
+        messages = [
+            self._message(row)
+            for row in self.conn.execute(
+                """SELECT messages.*
+                   FROM messages
+                   LEFT JOIN runs AS direct_run ON direct_run.id = messages.run_id
+                   LEFT JOIN runs AS triggered_run ON triggered_run.trigger_message_id = messages.id
+                   WHERE messages.conversation_id = ?
+                   ORDER BY COALESCE(direct_run.sequence, triggered_run.sequence, 1000000000),
+                            CASE WHEN messages.role = 'assistant' THEN 1 ELSE 0 END,
+                            messages.created_at, messages.id""",
+                (conversation_id,),
+            )
+        ]
         runs = [self._run(r) for r in self.conn.execute("SELECT * FROM runs WHERE conversation_id = ? ORDER BY sequence DESC", (conversation_id,))]
         approvals = [self._approval(r) for r in self.conn.execute("SELECT * FROM approvals WHERE run_id IN (SELECT id FROM runs WHERE conversation_id = ?) ORDER BY requested_at DESC", (conversation_id,))]
         artifacts = [self._artifact(r) for r in self.conn.execute("SELECT * FROM artifacts WHERE run_id IN (SELECT id FROM runs WHERE conversation_id = ?) ORDER BY created_at DESC", (conversation_id,))]
@@ -337,18 +352,70 @@ class Store:
         conversation = self.conversation_summary(conversation_id)
         if conversation.lifecycle_state != ConversationState.ACTIVE:
             raise RuntimeError("Archived conversations cannot start a Run")
-        if conversation.active_run_status:
-            raise RuntimeError("Conversation already has an active run")
         timestamp, message_id, run_id = now(), uid(), uid()
         with self.transaction() as conn:
             sequence = conn.execute("SELECT COALESCE(MAX(sequence), 0) + 1 FROM runs WHERE conversation_id = ?", (conversation_id,)).fetchone()[0]
-            conn.execute("INSERT INTO messages VALUES (?, ?, NULL, ?, ?, 'complete', ?, ?)", (message_id, conversation_id, MessageRole.USER, content, timestamp, timestamp))
+            conn.execute("INSERT INTO messages VALUES (?, ?, ?, ?, ?, 'complete', ?, ?)", (message_id, conversation_id, run_id, MessageRole.USER, content, timestamp, timestamp))
             conn.execute(
                 "INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?, '{}', NULL, NULL, NULL, NULL)",
                 (run_id, conversation_id, message_id, sequence, RunStatus.QUEUED, json.dumps(model_snapshot)),
             )
             conn.execute("UPDATE conversations SET updated_at = ? WHERE id = ?", (timestamp, conversation_id))
         return self.message(message_id), self.run(run_id)
+
+    def append_queued_run_input(self, run_id: str, content: str) -> Message:
+        """Add a supplementary user message to an unstarted queued Run."""
+
+        run = self.run(run_id)
+        if run.status != RunStatus.QUEUED:
+            raise RuntimeError("Supplementary messages can only join a queued Run")
+        conversation = self.conversation_summary(run.conversation_id)
+        if conversation.lifecycle_state != ConversationState.ACTIVE:
+            raise RuntimeError("Archived conversations cannot receive messages")
+
+        message_id, timestamp = uid(), now()
+        with self.transaction() as conn:
+            conn.execute(
+                "INSERT INTO messages VALUES (?, ?, ?, ?, ?, 'complete', ?, ?)",
+                (message_id, run.conversation_id, run_id, MessageRole.USER, content, timestamp, timestamp),
+            )
+            conn.execute("UPDATE conversations SET updated_at = ? WHERE id = ?", (timestamp, run.conversation_id))
+        return self.message(message_id)
+
+    def run_input_messages(self, run_id: str) -> list[Message]:
+        """Return all user inputs for a Run, including single-message legacy Runs."""
+
+        rows = self.conn.execute(
+            """SELECT messages.*
+               FROM messages JOIN runs ON runs.id = ?
+               WHERE messages.role = ?
+                 AND (messages.run_id = runs.id OR messages.id = runs.trigger_message_id)
+               ORDER BY messages.created_at, messages.id""",
+            (run_id, MessageRole.USER),
+        )
+        return [self._message(row) for row in rows]
+
+    def next_queued_run(self, conversation_id: str) -> Run | None:
+        row = self.conn.execute(
+            "SELECT * FROM runs WHERE conversation_id = ? AND status = ? ORDER BY sequence ASC LIMIT 1",
+            (conversation_id, RunStatus.QUEUED),
+        ).fetchone()
+        return self._run(row) if row else None
+
+    def queued_runs(self, conversation_id: str) -> list[Run]:
+        rows = self.conn.execute(
+            "SELECT * FROM runs WHERE conversation_id = ? AND status = ? ORDER BY sequence ASC",
+            (conversation_id, RunStatus.QUEUED),
+        )
+        return [self._run(row) for row in rows]
+
+    def has_executing_run(self, conversation_id: str) -> bool:
+        row = self.conn.execute(
+            """SELECT 1 FROM runs WHERE conversation_id = ?
+               AND status IN ('resolving', 'running', 'waiting_approval', 'resuming') LIMIT 1""",
+            (conversation_id,),
+        ).fetchone()
+        return row is not None
 
     def mark_run(self, run_id: str, status: RunStatus, *, error: tuple[str, str] | None = None) -> Run:
         timestamp = now()

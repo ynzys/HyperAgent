@@ -46,38 +46,88 @@ class RuntimeService:
         return self._lifecycle_locks.setdefault(conversation_id, asyncio.Lock())
 
     async def start(self, conversation_id: str, content: str):
-        """Create a Run atomically with respect to archive and permanent delete."""
+        """Persist a Run and start it when it reaches the front of the queue."""
 
         async with self._lifecycle_lock(conversation_id):
+            queued_run = next((run for run in self.store.queued_runs(conversation_id) if run.id not in self._tasks), None)
+            if queued_run:
+                user_message = self.store.append_queued_run_input(queued_run.id, content)
+                logger.info("Message joined queued Run %s for conversation %s", queued_run.id, conversation_id)
+                return user_message, queued_run, True
+
             conversation = self.store.conversation_summary(conversation_id)
-            profile = next((p for p in self.store.model_profiles() if p.id == conversation.model_profile_id), None) or self.store.default_profile()
-            if profile and conversation.model_id:
-                profile = profile.model_copy(update={"model": conversation.model_id})
-            snapshot = (
-                {
-                    "profile_id": profile.id,
-                    "model": profile.model,
-                    "provider": profile.provider,
-                    "base_url": profile.base_url,
-                    "request_protocol": profile.request_protocol.value,
-                    "transport_mode": profile.transport_mode,
-                    # A Run must retain its routing policy without persisting a
-                    # proxy URL, which could otherwise carry sensitive data.
-                    "proxy_configured": profile.transport_mode == "proxy" and bool(profile.proxy_url),
-                }
-                if profile
-                else {"mode": "demo"}
-            )
+            profile = self._profile_for_conversation(conversation)
+            snapshot = self._snapshot(profile)
             user_message, run = self.store.begin_run(conversation_id, content, snapshot)
-            logger.info("Run %s started for conversation %s model=%s", run.id, conversation_id, snapshot.get("model", "demo"))
-            queue: asyncio.Queue[RuntimeEvent | None] = asyncio.Queue()
-            cancel_event = threading.Event()
-            self._streams[run.id] = queue
-            self._cancel_events[run.id] = cancel_event
-            task = asyncio.create_task(self._execute(run.id, user_message.content, profile, queue, cancel_event))
-            self._tasks[run.id] = task
-            task.add_done_callback(lambda completed: self._on_execute_done(run.id, completed))
-            return user_message, run
+            started_run = self._start_next_queued_run_locked(conversation_id)
+            queued = started_run is None or started_run.id != run.id
+            logger.info("Run %s %s for conversation %s", run.id, "queued" if queued else "started", conversation_id)
+            return user_message, run, queued
+
+    def _profile_for_conversation(self, conversation):
+        profile = next((p for p in self.store.model_profiles() if p.id == conversation.model_profile_id), None) or self.store.default_profile()
+        if profile and conversation.model_id:
+            return profile.model_copy(update={"model": conversation.model_id})
+        return profile
+
+    def _profile_for_run(self, run):
+        profile_id = run.model_snapshot.get("profile_id")
+        profile = next((item for item in self.store.model_profiles() if item.id == profile_id), None)
+        if profile and run.model_snapshot.get("model"):
+            return profile.model_copy(update={"model": run.model_snapshot["model"]})
+        return profile
+
+    @staticmethod
+    def _snapshot(profile):
+        return (
+            {
+                "profile_id": profile.id,
+                "model": profile.model,
+                "provider": profile.provider,
+                "base_url": profile.base_url,
+                "request_protocol": profile.request_protocol.value,
+                "transport_mode": profile.transport_mode,
+                # A Run must retain its routing policy without persisting a
+                # proxy URL, which could otherwise carry sensitive data.
+                "proxy_configured": profile.transport_mode == "proxy" and bool(profile.proxy_url),
+            }
+            if profile
+            else {"mode": "demo"}
+        )
+
+    def _launch_run(self, run) -> None:
+        queue: asyncio.Queue[RuntimeEvent | None] = asyncio.Queue()
+        cancel_event = threading.Event()
+        inputs = self.store.run_input_messages(run.id)
+        if not inputs:
+            raise RuntimeError(f"Run {run.id} has no user input messages")
+        prompt = inputs[0].content if len(inputs) == 1 else (
+            "The following messages were sent consecutively as additions to one request. "
+            "Treat later messages as clarifications and answer them together.\n\n"
+            + "\n\n".join(f"Message {index}:\n{message.content}" for index, message in enumerate(inputs, start=1))
+        )
+        self._streams[run.id] = queue
+        self._cancel_events[run.id] = cancel_event
+        task = asyncio.create_task(
+            self._execute(run.id, prompt, self._profile_for_run(run), queue, cancel_event)
+        )
+        self._tasks[run.id] = task
+        task.add_done_callback(lambda completed: self._on_execute_done(run.id, completed))
+
+    def _start_next_queued_run_locked(self, conversation_id: str):
+        if self.store.has_executing_run(conversation_id) or any(
+            not task.done() and self.store.run(run_id).conversation_id == conversation_id
+            for run_id, task in self._tasks.items()
+        ):
+            return None
+        run = self.store.next_queued_run(conversation_id)
+        if run:
+            self._launch_run(run)
+        return run
+
+    async def _start_next_queued_run(self, conversation_id: str) -> None:
+        async with self._lifecycle_lock(conversation_id):
+            self._start_next_queued_run_locked(conversation_id)
 
     async def rename_conversation(self, conversation_id: str, title: str):
         async with self._lifecycle_lock(conversation_id):
@@ -134,6 +184,7 @@ class RuntimeService:
         queue = self._streams.get(run_id)
         if task.cancelled() and self._record_cancellation(run_id, queue) and queue is not None:
             queue.put_nowait(None)
+        asyncio.get_running_loop().create_task(self._start_next_queued_run(self.store.run(run_id).conversation_id))
 
     async def _execute(
         self,
@@ -191,11 +242,22 @@ class RuntimeService:
         persisted = self.store.events_for_run(run_id)
         for kind, payload in persisted:
             yield RuntimeEvent(kind=kind, payload=payload)
-        queue = self._streams.get(run_id)
-        if queue is None:
-            return
+
+        # A client can subscribe after the Run is persisted but before its
+        # predecessor's completion callback launches it. Keep that SSE
+        # connection open rather than making the client reconnect in a loop.
         replayed = len(persisted)
         while True:
+            queue = self._streams.get(run_id)
+            if queue is None:
+                current = self.store.events_for_run(run_id)
+                for kind, payload in current[replayed:]:
+                    yield RuntimeEvent(kind=kind, payload=payload)
+                    replayed += 1
+                if self.store.run(run_id).status not in _ACTIVE_RUN_STATUSES:
+                    return
+                await asyncio.sleep(0.01)
+                continue
             event = await queue.get()
             if event is None:
                 break

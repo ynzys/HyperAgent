@@ -250,8 +250,8 @@ async def delete_conversation(conversation_id: str):
 @app.post("/conversations/{conversation_id}/messages")
 async def send_message(conversation_id: str, body: SendMessageRequest):
     try:
-        message, run = await service.start(conversation_id, body.content)
-        return {"message": message, "run": run}
+        message, run, queued = await service.start(conversation_id, body.content)
+        return {"message": message, "run": run, "queued": queued}
     except (KeyError, RuntimeError) as exc:
         raise HTTPException(409, str(exc)) from exc
 

@@ -17,7 +17,10 @@ from app.runtime import DeepAgentsAdapter, RunRequest
 class _ToolBindingFakeModel(GenericFakeChatModel):
     """Minimal fake that accepts the tools Deep Agents binds before streaming."""
 
+    bound_tool_names: list[str] = []
+
     def bind_tools(self, tools: Any, **kwargs: Any):
+        self.bound_tool_names = [getattr(tool, "name", tool.get("name") if isinstance(tool, dict) else "") for tool in tools]
         return self
 
 
@@ -26,6 +29,23 @@ def test_assistant_text_supports_responses_content_blocks():
     assert runtime.assistant_text(
         SimpleNamespace(content=[{"type": "text", "text": "Response"}, {"type": "tool_call", "name": "read_file"}, {"type": "text", "text": " text"}])
     ) == "Response text"
+
+
+def test_base_chat_stream_guard_replaces_textual_dsml_tool_calls():
+    guard = runtime.BaseChatStreamGuard()
+
+    assert guard.feed("<｜｜DS") == []
+    assert guard.feed("ML｜｜tool_calls><｜｜DSML｜｜invoke name=\"write_file\">") == [runtime._BASE_CHAT_TOOL_MESSAGE]
+    assert guard.finish() == []
+
+
+def test_base_chat_stream_guard_keeps_normal_streaming_text():
+    guard = runtime.BaseChatStreamGuard()
+    text = "A normal assistant response should remain visible to the user."
+
+    visible = [*guard.feed(text[:24]), *guard.feed(text[24:]), *guard.finish()]
+
+    assert "".join(visible) == text
 
 
 def test_sqlite_checkpointer_supports_sync_context(tmp_path: Path):
@@ -43,12 +63,15 @@ def test_deep_agents_adapter_streams_with_sync_sqlite_checkpointer(tmp_path: Pat
     import langchain_openai
 
     model_kwargs: dict[str, Any] = {}
+    built_models: list[_ToolBindingFakeModel] = []
     transport_calls: list[dict[str, Any]] = []
     scoped_client = object()
 
     def build_model(**kwargs: Any) -> _ToolBindingFakeModel:
         model_kwargs.update(kwargs)
-        return _ToolBindingFakeModel(messages=iter([AIMessage(content="streamed reply")]))
+        model = _ToolBindingFakeModel(messages=iter([AIMessage(content="streamed reply")]))
+        built_models.append(model)
+        return model
 
     @contextmanager
     def fake_model_http_client(transport_mode, proxy_url, *, timeout):
@@ -92,3 +115,4 @@ def test_deep_agents_adapter_streams_with_sync_sqlite_checkpointer(tmp_path: Pat
     assert transport_calls == [{"transport_mode": "proxy", "proxy_url": "https://proxy.example.test:8443", "timeout": 120.0}]
     assert model_kwargs["http_client"] is scoped_client
     assert model_kwargs["use_responses_api"] is uses_responses_api
+    assert built_models[0].bound_tool_names == []

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useReducer, useRef } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useReducer, useRef } from "react";
 import { api, ConversationState, Detail, Profile, Project, TreeItem } from "./api";
 import type { Conversation, Message, Run } from "./api";
 import { ConversationRow } from "./ConversationRow";
@@ -11,11 +11,16 @@ import { TreeNode } from "./TreeNode";
 const welcome = "Open a local project to create a conversation. HyperAgent keeps each conversation, Run, approval, and Deep Agents thread binding inside that project context.";
 const THEME_STORAGE_KEY = "hyperagent-theme";
 const ACTIVE_RUN_STATUSES = new Set(["queued", "resolving", "running", "waiting_approval", "resuming"]);
+const EXECUTING_RUN_STATUSES = new Set(["resolving", "running", "waiting_approval", "resuming"]);
 
 type Theme = "dark" | "light";
 
 function compactPath(path: string) { return path.replace(/\\/g, "/"); }
-function activeRunId(runs: Run[]) { return runs.find((run) => ACTIVE_RUN_STATUSES.has(run.status))?.id || null; }
+function activeRun(runs: Run[]) { return runs.find((run) => EXECUTING_RUN_STATUSES.has(run.status)) || runs.find((run) => ACTIVE_RUN_STATUSES.has(run.status)) || null; }
+function activeRunId(runs: Run[]) { return activeRun(runs)?.id || null; }
+function runAnchorMessageId(run: Run, messages: Message[]) {
+  return messages.filter((message) => message.role === "user" && message.run_id === run.id).at(-1)?.id || run.trigger_message_id;
+}
 
 // ── State ──────────────────────────────────────────────────────────────────
 
@@ -193,12 +198,21 @@ export function App() {
   const selectedConversationIdRef = useRef<string | null>(null);
   const selectionRequestIdRef = useRef(0);
   const conversationStateRef = useRef<ConversationState>("active");
+  const watchedRunIdsRef = useRef(new Set<string>());
 
   const transcriptTail = state.conversation?.messages.at(-1);
   const isArchivedConversation = state.conversation?.conversation.lifecycle_state === "archived";
   const selectedConversationActiveRunId = state.conversation && state.conversation.conversation.id === state.selectedConversationId
     ? state.activeRunIdsByConversation[state.conversation.conversation.id] || activeRunId(state.conversation.runs)
     : null;
+  const currentRun = state.conversation && selectedConversationActiveRunId
+    ? state.conversation.runs.find((run) => run.id === selectedConversationActiveRunId) || activeRun(state.conversation.runs)
+    : null;
+  const queuedMessageCount = state.conversation?.messages.filter((message) => (
+    message.role === "user" && state.conversation?.runs.some((run) => (
+      run.status === "queued" && (message.run_id === run.id || message.id === run.trigger_message_id)
+    ))
+  )).length || 0;
   const isSelectedConversationRunning = Boolean(
     state.conversation
       && state.conversation.conversation.id === state.selectedConversationId
@@ -457,49 +471,77 @@ export function App() {
 
   // ── Run — send / cancel ───────────────────────────────────────────────────
 
+  function applyAssistantDelta(conversationId: string, runId: string, text: string) {
+    dispatch({ type: "SET_CONVERSATION", value: null, transform: (current) => {
+      if (selectedConversationIdRef.current !== conversationId || current.conversation.id !== conversationId) return current;
+      const messages = [...current.messages];
+      const assistantIndex = messages.reduce(
+        (latest, message, index) => message.role === "assistant" && message.run_id === runId ? index : latest,
+        -1,
+      );
+      if (assistantIndex >= 0) {
+        messages[assistantIndex] = { ...messages[assistantIndex], content: messages[assistantIndex].content + text };
+      } else {
+        const run = current.runs.find((item) => item.id === runId);
+        const anchorIndex = run ? messages.findIndex((message) => message.id === runAnchorMessageId(run, messages)) : messages.length - 1;
+        messages.splice(anchorIndex + 1, 0, { id: `stream-${runId}`, run_id: runId, role: "assistant", content: text, state: "streaming", created_at: new Date().toISOString() });
+      }
+      return { ...current, messages };
+    }});
+  }
+
+  function watchRun(conversationId: string, runId: string) {
+    if (watchedRunIdsRef.current.has(runId)) return;
+    watchedRunIdsRef.current.add(runId);
+    dispatch({ type: "MARK_CONVERSATION_RUN", conversationId, active: true, runId });
+    let finished = false;
+    const finishRun = async () => {
+      if (finished) return;
+      finished = true;
+      stream.close();
+      watchedRunIdsRef.current.delete(runId);
+      const refreshed = await api.conversation(conversationId);
+      if (selectedConversationIdRef.current === conversationId) dispatch({ type: "SET_CONVERSATION", value: refreshed });
+      await refreshConversationList(refreshed.conversation.project_id);
+      const nextRun = activeRun(refreshed.runs);
+      if (nextRun && nextRun.id !== runId) {
+        watchRun(conversationId, nextRun.id);
+      } else {
+        dispatch({ type: "MARK_CONVERSATION_RUN", conversationId, active: false, runId });
+      }
+    };
+    const stream = api.events(runId, (kind, payload) => {
+      if (kind === "assistant_delta") applyAssistantDelta(conversationId, runId, payload.payload.text);
+      if (kind === "error") dispatch({ type: "SET", key: "notice", value: payload.payload.message });
+      if (["completed", "error", "cancelled", "end"].includes(kind)) {
+        if (kind === "end") void finishRun();
+      }
+    });
+  }
+
   async function send(e: React.FormEvent) {
     e.preventDefault();
-    if (!state.conversation || !state.draft.trim() || state.isLoadingConversation || isSelectedConversationRunning || isArchivedConversation) return;
+    if (!state.conversation || !state.draft.trim() || state.isLoadingConversation || isArchivedConversation) return;
     const conversationId = state.conversation.conversation.id;
     const content = state.draft.trim();
     shouldFollowTranscriptRef.current = true;
     dispatch({ type: "SET_DRAFT", value: "" });
-    dispatch({ type: "MARK_CONVERSATION_RUN", conversationId, active: true });
     const optimistic: Message = { id: `temp-${Date.now()}`, role: "user", content, state: "complete", created_at: new Date().toISOString() };
     dispatch({ type: "SET_CONVERSATION", value: null, transform: (current) => current.conversation.id === conversationId ? { ...current, messages: [...current.messages, optimistic] } : current });
     try {
       const result = await api.send(conversationId, content);
-      dispatch({ type: "MARK_CONVERSATION_RUN", conversationId, active: true, runId: result.run.id });
-      dispatch({ type: "SET_CONVERSATIONS", value: (items) => items.map((item) => item.id === conversationId ? { ...item, active_run_status: result.run.status } : item) });
-      dispatch({ type: "SET_CONVERSATION", value: null, transform: (current) => current.conversation.id === conversationId ? { ...current, conversation: { ...current.conversation, active_run_status: result.run.status } } : current });
-      let finished = false;
-      const finishRun = async () => {
-        if (finished) return; finished = true;
-        stream.close();
-        dispatch({ type: "MARK_CONVERSATION_RUN", conversationId, active: false, runId: result.run.id });
-        const refreshed = await api.conversation(conversationId);
-        if (selectedConversationIdRef.current === conversationId) dispatch({ type: "SET_CONVERSATION", value: refreshed });
-        await refreshConversationList(refreshed.conversation.project_id);
-      };
-      const stream = api.events(result.run.id, (kind, payload) => {
-        if (kind === "assistant_delta") {
-          dispatch({ type: "SET_CONVERSATION", value: null, transform: (current) => {
-            if (selectedConversationIdRef.current !== conversationId || current.conversation.id !== conversationId) return current;
-            const messages = [...current.messages];
-            const last = messages.at(-1);
-            if (last?.role === "assistant" && last.state === "streaming") {
-              messages[messages.length - 1] = { ...last, content: last.content + payload.payload.text };
-            } else {
-              messages.push({ id: `stream-${result.run.id}`, role: "assistant", content: payload.payload.text, state: "streaming", created_at: new Date().toISOString() });
-            }
-            return { ...current, messages };
-          }});
-        }
-        if (["completed", "error", "cancelled", "end"].includes(kind)) {
-          if (kind === "end") void finishRun();
-          if (kind === "error") dispatch({ type: "SET", key: "notice", value: payload.payload.message });
-        }
-      });
+      const runResult = result.run;
+      if (!result.message?.id || !runResult?.id) {
+        throw new Error("The local Runtime returned an invalid message response. Restart the backend and try again.");
+      }
+      dispatch({ type: "SET_CONVERSATION", value: null, transform: (current) => current.conversation.id === conversationId ? {
+        ...current,
+        messages: current.messages.map((message) => message.id === optimistic.id ? result.message : message),
+        runs: current.runs.some((run) => run.id === runResult.id) ? current.runs : [runResult, ...current.runs],
+      } : current });
+      dispatch({ type: "SET_CONVERSATIONS", value: (items) => items.map((item) => item.id === conversationId ? { ...item, active_run_status: runResult.status } : item) });
+      dispatch({ type: "SET_CONVERSATION", value: null, transform: (current) => current.conversation.id === conversationId ? { ...current, conversation: { ...current.conversation, active_run_status: runResult.status } } : current });
+      if (!result.queued) watchRun(conversationId, runResult.id);
     } catch (error) {
       dispatch({ type: "MARK_CONVERSATION_RUN", conversationId, active: false });
       dispatch({ type: "SET", key: "notice", value: (error as Error).message });
@@ -595,8 +637,8 @@ export function App() {
       </header>
       {state.isLoadingConversation ? <section className="empty-stage" role="status"><div className="empty-index">...</div><h2>Loading conversation...</h2></section> : !state.conversation ? <section className="empty-stage"><div className="empty-index">01</div><h2>Start in a project.</h2><p>{state.project ? "Create a conversation to bind its history and runtime state to this working directory." : welcome}</p>{state.project && <button className="primary" onClick={createConversation}>New conversation</button>}</section> : <>
         {isArchivedConversation && <div className="archived-conversation-notice" role="status">This conversation is archived. Restore it from its menu before sending messages or changing its model.</div>}
-        <div className="transcript" ref={transcriptRef} onScroll={(e) => updateTranscriptFollowState(e.currentTarget)}>{state.conversation.messages.length ? state.conversation.messages.map((message) => <MessageView key={message.id} message={message} />) : <div className="start-copy">This conversation is ready. Its Deep Agents thread has been created but no model request has been made.</div>}{isSelectedConversationRunning && <div className="run-strip"><span className="pulse" /> Run active. Events are being persisted locally.</div>}</div>
-        <form className="composer" onSubmit={send}><div className="composer-input-wrap"><textarea value={state.draft} onChange={(e) => dispatch({ type: "SET_DRAFT", value: e.target.value })} placeholder={isArchivedConversation ? "Restore this conversation to continue" : isSelectedConversationRunning ? "Wait for the current Run to finish" : "Ask about this project..."} disabled={isSelectedConversationRunning || isArchivedConversation} rows={2} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } }} />{isSelectedConversationRunning ? (isCancellingSelectedRun ? <span className="composer-btn cancelling">Stopping…</span> : <button type="button" className="composer-btn stop" onClick={cancel} disabled={!selectedConversationActiveRunId} title="Stop run" aria-label="Stop run"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="12" cy="12" r="10"/><rect x="8" y="8" width="8" height="8" rx="1" fill="currentColor" stroke="none"/></svg></button>) : <button type="submit" className="composer-btn send" disabled={!state.draft.trim() || isArchivedConversation} title="Send message" aria-label="Send message"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="8"/><polyline points="9 11 12 8 15 11"/></svg></button>}</div></form>
+        <div className="transcript" ref={transcriptRef} onScroll={(e) => updateTranscriptFollowState(e.currentTarget)}>{state.conversation.messages.length ? state.conversation.messages.map((message) => <Fragment key={message.id}><MessageView message={message} />{currentRun && runAnchorMessageId(currentRun, state.conversation!.messages) === message.id && <div className="run-strip"><span className="pulse" /> Run active. Events are being persisted locally.</div>}</Fragment>) : <div className="start-copy">This conversation is ready. Its Deep Agents thread has been created but no model request has been made.</div>}{currentRun && !state.conversation.messages.some((message) => message.id === runAnchorMessageId(currentRun, state.conversation!.messages)) && <div className="run-strip"><span className="pulse" /> Run active. Events are being persisted locally.</div>}</div>
+        <form className="composer" onSubmit={send}><div className="queue-status" role="status">Queue: {queuedMessageCount}{queuedMessageCount === 1 ? " message" : " messages"}</div><div className="composer-input-wrap"><textarea value={state.draft} onChange={(e) => dispatch({ type: "SET_DRAFT", value: e.target.value })} placeholder={isArchivedConversation ? "Restore this conversation to continue" : isSelectedConversationRunning ? "Run active — type to queue a reply" : "Ask about this project..."} disabled={isArchivedConversation} rows={2} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } }} />{isSelectedConversationRunning ? (isCancellingSelectedRun ? <span className="composer-btn cancelling">Stopping…</span> : <button type="button" className="composer-btn stop" onClick={cancel} disabled={!selectedConversationActiveRunId} title="Stop run" aria-label="Stop run"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="12" cy="12" r="10"/><rect x="8" y="8" width="8" height="8" rx="1" fill="currentColor" stroke="none"/></svg></button>) : <button type="submit" className="composer-btn send" disabled={!state.draft.trim() || isArchivedConversation} title="Send message" aria-label="Send message"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="8"/><polyline points="9 11 12 8 15 11"/></svg></button>}</div></form>
       </>}
     </section>
     {state.notice && <div className="notice" role="alert"><span>{state.notice}</span><button onClick={() => dispatch({ type: "SET", key: "notice", value: null })}>Dismiss</button></div>}

@@ -10,6 +10,7 @@ def test_project_conversation_and_run_are_persistent(tmp_path: Path):
     store = Store(tmp_path / "state" / "foundation.sqlite3")
     project = store.open_project(str(workspace))
     conversation = store.create_conversation(project.id)
+    assert conversation.title == "New chat"
     message, run = store.begin_run(conversation.id, "Explain this project", {"mode": "demo"})
     assert message.content == "Explain this project"
     assert run.status == RunStatus.QUEUED

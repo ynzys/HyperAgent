@@ -230,7 +230,7 @@ class Store:
                 """INSERT INTO conversations
                    (id, project_id, title, lifecycle_state, model_profile_id, model_id, created_at, updated_at, archived_at)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)""",
-                (conversation_id, project_id, "New conversation", ConversationState.ACTIVE, model_profile_id, model_id, timestamp, timestamp),
+                (conversation_id, project_id, "New chat", ConversationState.ACTIVE, model_profile_id, model_id, timestamp, timestamp),
             )
             conn.execute(
                 "INSERT INTO runtime_bindings VALUES (?, 'deepagents', ?, '0.1', '', ?)",

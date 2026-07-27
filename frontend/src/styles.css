@@ -628,6 +628,16 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   color: var(--danger-accent);
 }
 
+.composer-btn.cancelling {
+  width: auto;
+  display: flex;
+  align-items: center;
+  color: var(--text-muted);
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: default;
+}
+
 .notice {
   position: fixed;
   right: 20px;

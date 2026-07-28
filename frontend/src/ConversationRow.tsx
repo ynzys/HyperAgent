@@ -1,5 +1,5 @@
 import { FormEvent } from "react";
-import { MoreHorizontal, Pin } from "lucide-react";
+import { Archive, ArchiveRestore, MoreHorizontal, Pencil, Pin, Trash2 } from "lucide-react";
 import { Conversation } from "./api";
 import "./ConversationRow.css";
 
@@ -38,7 +38,7 @@ export function ConversationRow({
   const blockedActionMessage = "Cancel the active Run before archiving or deleting this chat.";
 
   return (
-    <div className={`conversation-row ${selected ? "selected" : ""} ${renaming ? "renaming" : ""}`} onContextMenu={(event) => { event.preventDefault(); if (!renaming) onOpenMenu(item.id); }}>
+    <div className={`conversation-row ${selected ? "selected" : ""} ${renaming ? "renaming" : ""}`}>
       {renaming
         ? <form className="conversation-rename" onSubmit={(event) => void onRename(event, item.id)}>
             <input aria-label="Chat name" autoFocus value={renameValue} onChange={(event) => onRenameValueChange(event.target.value)} disabled={busy} />
@@ -54,12 +54,12 @@ export function ConversationRow({
       <div className="conversation-menu-wrap" data-action-menu="conversation">
         <button type="button" className="conversation-menu-trigger" aria-label={`Chat actions for ${item.title}`} aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => onToggleMenu(item.id)} disabled={busy}><MoreHorizontal size={16} /></button>
         {menuOpen && <div className="conversation-menu" role="menu" aria-label={`Actions for ${item.title}`}>
-          <button type="button" role="menuitem" onClick={() => onBeginRename(item)} disabled={busy}>Rename</button>
-          <button type="button" role="menuitem" onClick={() => onPinToTop(item)} disabled={busy}><Pin size={13} /> Pin to top</button>
+          <button type="button" role="menuitem" onClick={() => onPinToTop(item)} disabled={busy}><Pin size={14} /> Pin to top</button>
+          <button type="button" role="menuitem" onClick={() => onBeginRename(item)} disabled={busy}><Pencil size={14} /> Rename</button>
           {archived
-            ? <button type="button" role="menuitem" onClick={() => void onRestore(item)} disabled={busy}>Restore</button>
-            : <button type="button" role="menuitem" onClick={() => void onArchive(item)} disabled={busy || runIsActive} title={runIsActive ? blockedActionMessage : undefined}>Archive</button>}
-          <button type="button" role="menuitem" className="danger-text" onClick={() => onDelete(item)} disabled={busy || runIsActive} title={runIsActive ? blockedActionMessage : undefined}>Delete</button>
+            ? <button type="button" role="menuitem" onClick={() => void onRestore(item)} disabled={busy}><ArchiveRestore size={14} /> Restore</button>
+            : <button type="button" role="menuitem" onClick={() => void onArchive(item)} disabled={busy || runIsActive} title={runIsActive ? blockedActionMessage : undefined}><Archive size={14} /> Archive</button>}
+          <button type="button" role="menuitem" className="danger-text" onClick={() => onDelete(item)} disabled={busy || runIsActive} title={runIsActive ? blockedActionMessage : undefined}><Trash2 size={14} /> Delete</button>
           {runIsActive && <p className="conversation-menu-note">Cancel the active Run before archiving or deleting.</p>}
         </div>}
       </div>

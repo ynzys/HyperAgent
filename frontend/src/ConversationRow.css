@@ -69,16 +69,17 @@
 }
 
 .conversation-menu {
-  width: 176px;
   position: absolute;
   z-index: 3;
-  top: 29px;
-  right: 0;
+  top: calc(100% - 3px);
+  right: 2px;
+  min-width: 110px;
   padding: 4px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
+  display: grid;
+  border: 1px solid var(--border-control);
+  border-radius: 3px;
   background: var(--surface-elevated);
-  box-shadow: 0 10px 26px var(--shadow);
+  box-shadow: 0 8px 20px var(--shadow);
 }
 
 .conversation-menu button {
@@ -97,8 +98,7 @@
 }
 
 .conversation-menu button:hover:not(:disabled) {
-  background: var(--surface-hover);
-  color: var(--text-strong);
+  background: var(--surface-hover-alt);
 }
 
 .conversation-menu .danger-text { color: var(--danger-text-secondary); }

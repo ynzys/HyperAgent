@@ -1,4 +1,4 @@
-import { type FormEvent, type MouseEventHandler, type ReactNode } from "react";
+import { type FormEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { closestCenter, DndContext, DragEndEvent, DragOverlay, DragStartEvent, PointerSensor, useSensor, useSensors } from "@dnd-kit/core";
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
@@ -11,17 +11,16 @@ type ProjectSortableRowProps = {
   item: Project;
   selected: boolean;
   disabled: boolean;
-  onContextMenu: MouseEventHandler<HTMLDivElement>;
   children: ReactNode;
   details?: ReactNode;
 };
 
-function ProjectSortableRow({ item, selected, disabled, onContextMenu, children, details }: ProjectSortableRowProps) {
+function ProjectSortableRow({ item, selected, disabled, children, details }: ProjectSortableRowProps) {
   const { attributes, isDragging, listeners, setActivatorNodeRef, setNodeRef, transform, transition } = useSortable({ id: item.id, disabled });
   const style = { transform: CSS.Transform.toString(transform), transition };
 
   return <div ref={setNodeRef} style={style} className={`project-sortable${isDragging ? " dragging" : ""}`}>
-    <div className={`project-row${selected ? " selected" : ""}`} onContextMenu={onContextMenu}>
+    <div className={`project-row${selected ? " selected" : ""}`}>
       <button type="button" ref={setActivatorNodeRef} className="project-drag-handle" disabled={disabled} {...attributes} {...listeners} title="Drag to reorder" aria-label={`Drag ${item.display_name} to reorder`}><GripVertical size={14} /></button>
       {children}
     </div>
@@ -141,7 +140,6 @@ export function WorkspaceProjectList({
           item={item}
           selected={project?.id === item.id}
           disabled={Boolean(projectActionId)}
-          onContextMenu={(event) => { event.preventDefault(); onProjectMenuChange(item.id); }}
           details={expandedProjectIds.has(item.id) ? <div className="project-chat-group" aria-busy={loadingConversationProjectIds.has(item.id)}>
             {loadingConversationProjectIds.has(item.id) ? <div className="conversation-empty">Loading chats...</div> : chats.length ? <DndContext sensors={conversationSortSensors} collisionDetection={closestCenter} onDragStart={(event) => onConversationSortStart(item.id, event)} onDragCancel={onConversationSortCancel} onDragEnd={(event) => onConversationSortEnd(item.id, conversationListState, event)}>
               <SortableContext items={chats.map((chat) => chat.id)} strategy={verticalListSortingStrategy}>
@@ -161,8 +159,8 @@ export function WorkspaceProjectList({
             <button type="button" className="project-select" disabled={item.archived || item.removed || projectActionId === item.id} onClick={() => void onActivateProject(item)} title={item.canonical_path}><span>{item.display_name}</span></button>
             <button type="button" className="project-new-chat" disabled={item.archived || item.removed || projectActionId === item.id} onClick={() => void onCreateConversation(item.id)} title="New chat" aria-label={`New chat in ${item.display_name}`}><Plus size={14} /></button>
           </div>
-          <button type="button" className="project-menu-trigger" data-action-menu="project" disabled={projectActionId === item.id} onClick={() => onProjectMenuChange(openProjectMenuId === item.id ? null : item.id)} onContextMenu={(event) => { event.preventDefault(); onProjectMenuChange(item.id); }} title="Project actions" aria-label={`Project actions for ${item.display_name}`} aria-haspopup="menu" aria-expanded={openProjectMenuId === item.id}><MoreHorizontal size={16} /></button>
-          {openProjectMenuId === item.id && <div className="project-menu" data-action-menu="project" role="menu" aria-label={`Actions for ${item.display_name}`}>{item.removed ? <><button type="button" role="menuitem" onClick={() => void onRestoreProjectToList(item)}><ArchiveRestore size={14} /> Restore to list</button><button type="button" role="menuitem" onClick={() => void onDeleteProject(item)}><Trash2 size={14} /> Delete data</button></> : item.archived ? <><button type="button" role="menuitem" onClick={() => void onRestoreProject(item)}><ArchiveRestore size={14} /> Restore</button><button type="button" role="menuitem" onClick={() => void onDeleteProject(item)}><Trash2 size={14} /> Delete data</button></> : <><button type="button" role="menuitem" onClick={() => void onOpenProjectDirectory(item)}><FolderOpen size={14} /> Open folder</button><button type="button" role="menuitem" disabled={projects[0]?.id === item.id} onClick={() => onPinProjectToTop(item)}><Pin size={14} /> Pin to top</button><button type="button" role="menuitem" onClick={() => onBeginProjectRename(item)}><Pencil size={14} /> Rename</button><button type="button" role="menuitem" onClick={() => void onArchiveProject(item)}><Archive size={14} /> Archive</button><button type="button" role="menuitem" onClick={() => void onRemoveProject(item)}><ListMinus size={14} /> Remove</button><button type="button" role="menuitem" onClick={() => void onDeleteProject(item)}><Trash2 size={14} /> Delete data</button></>}</div>}
+          <button type="button" className="project-menu-trigger" data-action-menu="project" disabled={projectActionId === item.id} onClick={() => onProjectMenuChange(openProjectMenuId === item.id ? null : item.id)} title="Project actions" aria-label={`Project actions for ${item.display_name}`} aria-haspopup="menu" aria-expanded={openProjectMenuId === item.id}><MoreHorizontal size={16} /></button>
+          {openProjectMenuId === item.id && <div className="project-menu" data-action-menu="project" role="menu" aria-label={`Actions for ${item.display_name}`}>{item.removed ? <><button type="button" role="menuitem" onClick={() => void onRestoreProjectToList(item)}><ArchiveRestore size={14} /> Restore to list</button><button type="button" role="menuitem" className="danger-text" onClick={() => void onDeleteProject(item)}><Trash2 size={14} /> Delete data</button></> : item.archived ? <><button type="button" role="menuitem" onClick={() => void onRestoreProject(item)}><ArchiveRestore size={14} /> Restore</button><button type="button" role="menuitem" className="danger-text" onClick={() => void onDeleteProject(item)}><Trash2 size={14} /> Delete data</button></> : <><button type="button" role="menuitem" disabled={projects[0]?.id === item.id} onClick={() => onPinProjectToTop(item)}><Pin size={14} /> Pin to top</button><button type="button" role="menuitem" onClick={() => void onOpenProjectDirectory(item)}><FolderOpen size={14} /> Open folder</button><button type="button" role="menuitem" onClick={() => onBeginProjectRename(item)}><Pencil size={14} /> Rename</button><button type="button" role="menuitem" onClick={() => void onArchiveProject(item)}><Archive size={14} /> Archive</button><button type="button" role="menuitem" onClick={() => void onRemoveProject(item)}><ListMinus size={14} /> Remove</button><button type="button" role="menuitem" className="danger-text" onClick={() => void onDeleteProject(item)}><Trash2 size={14} /> Delete data</button></>}</div>}
         </ProjectSortableRow>;
       })}</SortableContext> : <div className="project-empty">{projectListState === "archived" ? "No archived projects." : projectListState === "removed" ? "No removed projects." : "Open a local folder to add a project."}</div>}
     </nav>

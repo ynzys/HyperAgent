@@ -480,6 +480,7 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 }
 
 .project-menu button:hover { background: var(--surface-hover-alt); }
+.project-menu .danger-text { color: var(--danger-text-secondary); }
 
 .project-rename {
   margin: 2px 0;

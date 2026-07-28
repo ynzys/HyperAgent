@@ -7,6 +7,7 @@ import os
 import re
 import sys
 import threading
+import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,6 +21,10 @@ from .models import ModelProfile, RequestProtocol, RuntimeEvent
 
 _BASE_CHAT_TOOL_MARKUP = re.compile(r"<[|｜]{1,2}DSML[|｜]{1,2}", re.IGNORECASE)
 _BASE_CHAT_TOOL_MESSAGE = "This conversation is in BaseChat mode, so local file operations are not enabled."
+
+
+class RuntimeDependencyError(Exception):
+    """The optional Deep Agents runtime dependencies are unavailable."""
 
 
 class BaseChatStreamGuard:
@@ -137,6 +142,38 @@ class DeepAgentsAdapter:
             with SqliteSaver.from_conn_string(str(checkpoint_path)) as checkpointer:
                 checkpointer.delete_thread(thread_id)
 
+    def _load_runtime_dependencies(self) -> tuple[Any, Any, Any, Any, Any]:
+        """Import optional runtime dependencies from the worker thread.
+
+        These imports load a substantial part of LangChain and LangGraph on
+        their first use. Keeping them out of the asyncio event loop lets the
+        message endpoint return and the UI show the Run state immediately.
+        """
+
+        try:
+            from deepagents import create_deep_agent
+            from deepagents.backends import StateBackend
+        except ImportError:
+            # When developing from this monorepo, deepagents may be a local
+            # source tree rather than an installed package.
+            source_package = Path(__file__).resolve().parents[2] / "deepagents" / "libs" / "deepagents"
+            if not source_package.is_dir():
+                raise RuntimeDependencyError("Deep Agents runtime is not installed.") from None
+            if str(source_package) not in sys.path:
+                sys.path.insert(0, str(source_package))
+            sys.modules.pop("deepagents", None)
+            from deepagents import create_deep_agent
+            from deepagents.backends import StateBackend
+
+        try:
+            from langchain.agents.middleware.types import AgentMiddleware
+            from langchain_openai import ChatOpenAI
+            from langgraph.checkpoint.sqlite import SqliteSaver
+        except ImportError as exc:
+            raise RuntimeDependencyError(f"Deep Agents runtime is not installed: {exc}") from exc
+
+        return create_deep_agent, StateBackend, ChatOpenAI, AgentMiddleware, SqliteSaver
+
     async def start(self, request: RunRequest) -> AsyncIterator[RuntimeEvent]:
         if request.profile is None:
             async for event in self._demo_stream(request):
@@ -148,37 +185,23 @@ class DeepAgentsAdapter:
             yield RuntimeEvent(kind="error", payload={"code": "model_not_configured", "message": f"Set {request.profile.api_key_env or 'an API key environment variable'} to run {request.profile.name}."})
             return
 
-        try:
-            from deepagents import create_deep_agent
-            from deepagents.backends import StateBackend
-        except ImportError:
-            # When developing from this monorepo, deepagents may be a local
-            # source tree rather than an installed package.
-            source_package = Path(__file__).resolve().parents[2] / "deepagents" / "libs" / "deepagents"
-            if source_package.is_dir():
-                if str(source_package) not in sys.path:
-                    sys.path.insert(0, str(source_package))
-                sys.modules.pop("deepagents", None)
-                from deepagents import create_deep_agent
-                from deepagents.backends import StateBackend
-            else:
-                raise
-        try:
-            from langchain_openai import ChatOpenAI
-            from langchain.agents.middleware.types import AgentMiddleware
-            from langgraph.checkpoint.sqlite import SqliteSaver
-        except ImportError as exc:
-            yield RuntimeEvent(kind="error", payload={"code": "deepagents_unavailable", "message": f"Deep Agents runtime is not installed: {exc}"})
-            return
+        started_at = time.perf_counter()
+        timing_logs_enabled = os.environ.get("HYPERAGENT_TIMING_LOGS") == "1"
 
+        def log_timing(stage: str, **fields: object) -> None:
+            if not timing_logs_enabled:
+                return
+            details = " ".join(f"{name}={value}" for name, value in fields.items())
+            logger.warning(
+                "run_timing run_id=%s stage=%s elapsed_ms=%.1f%s",
+                request.run_id,
+                stage,
+                (time.perf_counter() - started_at) * 1000,
+                f" {details}" if details else "",
+            )
+
+        log_timing("runtime_state_emitted")
         yield RuntimeEvent(kind="runtime", payload={"phase": "building", "adapter": "base-chat"})
-        backend = StateBackend()
-
-        class BaseChatToolPolicyMiddleware(AgentMiddleware):
-            """Keep the default conversational runtime free of agent tools."""
-
-            def wrap_model_call(self, model_request, handler):
-                return handler(model_request.override(tools=[]))
 
         try:
             checkpoint_path = self.runtime_dir / "langgraph.sqlite3"
@@ -192,6 +215,28 @@ class DeepAgentsAdapter:
                 try:
                     if request.cancel_event and request.cancel_event.is_set():
                         return
+                    log_timing("worker_started")
+                    try:
+                        create_deep_agent, StateBackend, ChatOpenAI, AgentMiddleware, SqliteSaver = self._load_runtime_dependencies()
+                    except RuntimeDependencyError as exc:
+                        publish("runtime_event", RuntimeEvent(kind="error", payload={"code": "deepagents_unavailable", "message": str(exc)}))
+                        return
+                    log_timing("dependencies_loaded")
+
+                    backend = StateBackend()
+
+                    class BaseChatToolPolicyMiddleware(AgentMiddleware):
+                        """Keep the default conversational runtime free of agent tools."""
+
+                        def wrap_model_call(self, model_request, handler):
+                            return handler(model_request.override(tools=[]))
+
+                    def request_started(_request: Any) -> None:
+                        log_timing("model_http_request_started")
+
+                    def response_headers_received(response: Any) -> None:
+                        log_timing("model_http_response_headers", status=response.status_code)
+
                     with self._thread_lock(request.thread_id):
                         if request.cancel_event and request.cancel_event.is_set():
                             return
@@ -199,6 +244,7 @@ class DeepAgentsAdapter:
                             request.profile.transport_mode,
                             request.profile.proxy_url,
                             timeout=120.0,
+                            event_hooks={"request": [request_started], "response": [response_headers_received]},
                         ) as http_client:
                             self._register_active_client(request.run_id, http_client)
                             try:
@@ -226,6 +272,8 @@ class DeepAgentsAdapter:
                                             "Do not claim to inspect project files, execute commands, or change local data."
                                         ),
                                     )
+                                    log_timing("agent_ready")
+                                    first_chunk_received = False
                                     for chunk in agent.stream(
                                         {"messages": [{"role": "user", "content": request.prompt}]},
                                         config={"configurable": {"thread_id": request.thread_id}},
@@ -233,6 +281,9 @@ class DeepAgentsAdapter:
                                     ):
                                         if request.cancel_event and request.cancel_event.is_set():
                                             return
+                                        if not first_chunk_received:
+                                            first_chunk_received = True
+                                            log_timing("model_first_stream_chunk")
                                         publish("chunk", chunk)
                             finally:
                                 self._release_active_client(request.run_id, http_client)
@@ -254,6 +305,10 @@ class DeepAgentsAdapter:
                         if text:
                             for safe_text in stream_guard.feed(text):
                                 yield RuntimeEvent(kind="assistant_delta", payload={"text": safe_text, "metadata": metadata})
+                    elif kind == "runtime_event":
+                        yield payload
+                        if payload.kind == "error":
+                            return
                     elif kind == "error":
                         await worker
                         raise payload

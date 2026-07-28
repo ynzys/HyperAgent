@@ -1,4 +1,5 @@
 import asyncio
+import threading
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -55,6 +56,54 @@ def test_sqlite_checkpointer_supports_sync_context(tmp_path: Path):
         assert checkpointer is not None
 
 
+def test_deep_agents_adapter_reports_runtime_before_dependency_loading(tmp_path: Path, monkeypatch):
+    """A cold optional-dependency import must never block the asyncio event loop."""
+
+    dependency_load_started = threading.Event()
+    release_dependency_load = threading.Event()
+
+    def slow_dependency_load():
+        dependency_load_started.set()
+        release_dependency_load.wait(timeout=1)
+        raise runtime.RuntimeDependencyError("test dependency delay")
+
+    now = datetime.now(timezone.utc)
+    profile = ModelProfile(
+        id="profile-1",
+        name="Test profile",
+        model="test-model",
+        api_key_env="HYPERAGENT_TEST_API_KEY",
+        api_key_configured=True,
+        created_at=now,
+        updated_at=now,
+    )
+    request = RunRequest(
+        run_id="run-1",
+        thread_id="thread-1",
+        project_path=tmp_path,
+        prompt="hello",
+        profile=profile,
+    )
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
+
+    async def stream_events():
+        adapter = DeepAgentsAdapter(tmp_path / "runtime")
+        monkeypatch.setattr(adapter, "_load_runtime_dependencies", slow_dependency_load)
+        events = adapter.start(request)
+        first = await anext(events)
+        next_event = asyncio.create_task(anext(events))
+        assert await asyncio.to_thread(dependency_load_started.wait, 0.5)
+        assert not next_event.done()
+        release_dependency_load.set()
+        return first, await next_event
+
+    first, second = asyncio.run(stream_events())
+
+    assert first.kind == "runtime"
+    assert second.kind == "error"
+    assert second.payload["code"] == "deepagents_unavailable"
+
+
 @pytest.mark.parametrize(
     ("request_protocol", "uses_responses_api"),
     [("chat_completions", False), ("responses", True)],
@@ -74,8 +123,11 @@ def test_deep_agents_adapter_streams_with_sync_sqlite_checkpointer(tmp_path: Pat
         return model
 
     @contextmanager
-    def fake_model_http_client(transport_mode, proxy_url, *, timeout):
+    def fake_model_http_client(transport_mode, proxy_url, *, timeout, event_hooks=None):
         transport_calls.append({"transport_mode": transport_mode, "proxy_url": proxy_url, "timeout": timeout})
+        assert event_hooks is not None
+        assert set(event_hooks) == {"request", "response"}
+        assert all(len(callbacks) == 1 for callbacks in event_hooks.values())
         yield scoped_client
 
     monkeypatch.setattr(langchain_openai, "ChatOpenAI", build_model)

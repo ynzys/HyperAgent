@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 import json
 
@@ -19,6 +19,7 @@ def model_http_client(
     proxy_url: str | None = None,
     *,
     timeout: httpx.TimeoutTypes | None = None,
+    event_hooks: dict[str, list[Callable[..., object]]] | None = None,
 ) -> Iterator[httpx.Client]:
     """Create one scoped client for an OpenAI-compatible operation.
 
@@ -30,6 +31,8 @@ def model_http_client(
     kwargs: dict[str, object] = {}
     if timeout is not None:
         kwargs["timeout"] = timeout
+    if event_hooks is not None:
+        kwargs["event_hooks"] = event_hooks
     if mode is TransportMode.SYSTEM:
         kwargs["trust_env"] = True
     elif mode is TransportMode.DIRECT:

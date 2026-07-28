@@ -276,7 +276,8 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   background: var(--surface-selected);
 }
 
-.project-row:has(.project-menu) { z-index: 3; }
+.project-sortable:has(.project-menu),
+.project-sortable:has(.conversation-menu) { z-index: 4; }
 
 .project-sortable.dragging { opacity: 0.18; }
 
@@ -656,6 +657,12 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   text-align: left;
 }
 
+.settings-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .theme-toggle {
   width: 30px;
   height: 30px;
@@ -675,15 +682,7 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   color: var(--text-link-hover) !important;
 }
 
-.theme-toggle > span {
-  display: block;
-  line-height: 1;
-}
-
-.theme-toggle[aria-pressed="true"] > span {
-  transform: scale(1.16);
-  font-weight: 700;
-}
+.theme-toggle > svg { stroke-width: 1.8; }
 
 .theme-toggle:focus-visible {
   outline: 2px solid var(--accent);
@@ -1048,6 +1047,11 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 
 .composer-btn.stop {
   color: var(--accent);
+}
+
+.composer-btn.stop svg rect {
+  fill: currentColor;
+  stroke: none;
 }
 
 .composer-btn.stop:not(:disabled):hover {

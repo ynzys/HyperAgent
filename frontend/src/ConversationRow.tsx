@@ -1,5 +1,5 @@
 import { FormEvent } from "react";
-import { Pin } from "lucide-react";
+import { MoreHorizontal, Pin } from "lucide-react";
 import { Conversation } from "./api";
 import "./ConversationRow.css";
 
@@ -52,7 +52,7 @@ export function ConversationRow({
             <span className="conversation-meta">{runIsActive ? "Running" : archived ? "Archived" : time(item.updated_at)}</span>
           </button>}
       <div className="conversation-menu-wrap" data-action-menu="conversation">
-        <button type="button" className="conversation-menu-trigger" aria-label={`Chat actions for ${item.title}`} aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => onToggleMenu(item.id)} disabled={busy}>...</button>
+        <button type="button" className="conversation-menu-trigger" aria-label={`Chat actions for ${item.title}`} aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => onToggleMenu(item.id)} disabled={busy}><MoreHorizontal size={16} /></button>
         {menuOpen && <div className="conversation-menu" role="menu" aria-label={`Actions for ${item.title}`}>
           <button type="button" role="menuitem" onClick={() => onBeginRename(item)} disabled={busy}>Rename</button>
           <button type="button" role="menuitem" onClick={() => onPinToTop(item)} disabled={busy}><Pin size={13} /> Pin to top</button>

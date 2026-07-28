@@ -12,6 +12,7 @@ export type ConversationRowProps = {
   busy: boolean;
   onSelect: (conversationId: string) => Promise<void>;
   onToggleMenu: (conversationId: string) => void;
+  onOpenMenu: (conversationId: string) => void;
   onBeginRename: (item: Conversation) => void;
   onRename: (event: FormEvent, conversationId: string) => Promise<void>;
   onRenameValueChange: (value: string) => void;
@@ -27,7 +28,7 @@ function time(value: string) {
 
 export function ConversationRow({
   item, selected, runActive, menuOpen, renaming, renameValue, busy,
-  onSelect, onToggleMenu, onBeginRename, onRename, onRenameValueChange,
+  onSelect, onToggleMenu, onOpenMenu, onBeginRename, onRename, onRenameValueChange,
   onCancelRename, onArchive, onRestore, onDelete,
 }: ConversationRowProps) {
   const archived = item.lifecycle_state === "archived";
@@ -35,7 +36,7 @@ export function ConversationRow({
   const blockedActionMessage = "Cancel the active Run before archiving or deleting this chat.";
 
   return (
-    <div className={`conversation-row ${selected ? "selected" : ""} ${renaming ? "renaming" : ""}`}>
+    <div className={`conversation-row ${selected ? "selected" : ""} ${renaming ? "renaming" : ""}`} onContextMenu={(event) => { event.preventDefault(); if (!renaming) onOpenMenu(item.id); }}>
       {renaming
         ? <form className="conversation-rename" onSubmit={(event) => void onRename(event, item.id)}>
             <input aria-label="Chat name" autoFocus value={renameValue} onChange={(event) => onRenameValueChange(event.target.value)} disabled={busy} />
@@ -48,7 +49,7 @@ export function ConversationRow({
             <span className="conversation-title">{item.title}</span>
             <span className="conversation-meta">{runIsActive ? "Running" : archived ? "Archived" : time(item.updated_at)}</span>
           </button>}
-      <div className="conversation-menu-wrap">
+      <div className="conversation-menu-wrap" data-action-menu="conversation">
         <button type="button" className="conversation-menu-trigger" aria-label={`Chat actions for ${item.title}`} aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => onToggleMenu(item.id)} disabled={busy}>...</button>
         {menuOpen && <div className="conversation-menu" role="menu" aria-label={`Actions for ${item.title}`}>
           <button type="button" role="menuitem" onClick={() => onBeginRename(item)} disabled={busy}>Rename</button>

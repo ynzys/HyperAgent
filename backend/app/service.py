@@ -4,6 +4,7 @@ import asyncio
 import logging
 import threading
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from .models import ModelProfile, RunStatus, RuntimeEvent
@@ -43,6 +44,17 @@ class RuntimeService:
 
     def _lifecycle_lock(self, conversation_id: str) -> asyncio.Lock:
         return self._lifecycle_locks.setdefault(conversation_id, asyncio.Lock())
+
+    @asynccontextmanager
+    async def _project_conversation_locks(self, project_id: str):
+        locks = [self._lifecycle_lock(conversation_id) for conversation_id in self.store.project_conversation_ids(project_id)]
+        for lock in locks:
+            await lock.acquire()
+        try:
+            yield
+        finally:
+            for lock in reversed(locks):
+                lock.release()
 
     async def start(self, conversation_id: str, content: str):
         """Persist a Run and start it when it reaches the front of the queue."""
@@ -162,6 +174,23 @@ class RuntimeService:
             except Exception as exc:
                 raise CheckpointCleanupError("Unable to clear the conversation runtime state") from exc
             self.store.delete_conversation(conversation_id)
+
+    async def remove_project(self, project_id: str):
+        async with self._project_conversation_locks(project_id):
+            return self.store.remove_project(project_id)
+
+    async def delete_project(self, project_id: str) -> None:
+        """Delete Foundation and LangGraph records without touching the workspace directory."""
+
+        async with self._project_conversation_locks(project_id):
+            thread_ids = self.store.project_thread_ids(project_id)
+            self.store.require_no_active_project_run(project_id)
+            try:
+                for thread_id in thread_ids:
+                    await asyncio.to_thread(self.adapter.delete_thread, thread_id)
+            except Exception as exc:
+                raise CheckpointCleanupError("Unable to clear the project runtime state") from exc
+            self.store.delete_project(project_id)
 
     def _record_cancellation(self, run_id: str) -> bool:
         """Make a cancellation terminal exactly once, including a pre-start race."""

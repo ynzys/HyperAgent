@@ -1,11 +1,12 @@
 const API = "http://127.0.0.1:8765";
 
-export type Project = { id: string; canonical_path: string; display_name: string; trust_state: string };
+export type Project = { id: string; canonical_path: string; display_name: string; trust_state: string; archived: boolean; removed: boolean };
+export type ProjectListState = "active" | "archived" | "removed";
 export type ConversationState = "active" | "archived";
 export type Conversation = { id: string; project_id: string; title: string; lifecycle_state: ConversationState; model_profile_id?: string | null; model_id?: string | null; updated_at: string; active_run_status?: string | null };
 export type Message = { id: string; run_id?: string | null; role: "user" | "assistant" | "system"; content: string; state: string; created_at: string };
 export type Run = { id: string; trigger_message_id: string; status: string; sequence: number; error_message?: string | null };
-export type Detail = { conversation: Conversation; thread_id: string; messages: Message[]; runs: Run[]; approvals: unknown[]; artifacts: unknown[] };
+export type Detail = { conversation: Conversation; messages: Message[]; runs: Run[]; approvals: unknown[]; artifacts: unknown[] };
 export type TreeItem = { name: string; path: string; kind: "directory" | "file" };
 export type TransportMode = "system" | "direct" | "proxy";
 export type RequestProtocol = "chat_completions" | "responses";
@@ -21,6 +22,23 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json();
 }
 
+async function chooseProjectFolder(): Promise<ChooseProjectResult> {
+  if (!("__TAURI_INTERNALS__" in window)) {
+    return request<ChooseProjectResult>("/projects/choose-folder", { method: "POST" });
+  }
+
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const selectedPath = await open({ directory: true, multiple: false, title: "Select HyperAgent project folder" });
+  if (!selectedPath || Array.isArray(selectedPath)) return { cancelled: true };
+
+  const result = await request<{ project: Project; conversations: Conversation[] }>("/projects/open", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path: selectedPath }),
+  });
+  return { cancelled: false, ...result };
+}
+
 async function sendMessage(conversationId: string, content: string): Promise<SendResult> {
   const result = await request<Partial<SendResult>>(`/conversations/${conversationId}/messages`, {
     method: "POST",
@@ -34,10 +52,18 @@ async function sendMessage(conversationId: string, content: string): Promise<Sen
 }
 
 export const api = {
-  projects: () => request<Project[]>("/projects"),
-  chooseProjectFolder: () => request<ChooseProjectResult>("/projects/choose-folder", { method: "POST" }),
+  projects: (state: ProjectListState = "active") => request<Project[]>(`/projects?state=${state}`),
+  reorderProjects: (state: ProjectListState, projectIds: string[]) => request<Project[]>("/projects/order", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state, project_ids: projectIds }) }),
+  chooseProjectFolder,
   openProject: (path: string) => request<{ project: Project; conversations: Conversation[] }>("/projects/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) }),
   project: (id: string) => request<{ project: Project; conversations: Conversation[] }>(`/projects/${id}`),
+  renameProject: (id: string, displayName: string) => request<Project>(`/projects/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ display_name: displayName }) }),
+  archiveProject: (id: string) => request<Project>(`/projects/${id}/archive`, { method: "POST" }),
+  restoreProject: (id: string) => request<Project>(`/projects/${id}/restore`, { method: "POST" }),
+  removeProject: (id: string) => request<Project>(`/projects/${id}/remove`, { method: "POST" }),
+  restoreProjectToList: (id: string) => request<Project>(`/projects/${id}/restore-to-list`, { method: "POST" }),
+  openProjectDirectory: (id: string) => request<{ ok: boolean }>(`/projects/${id}/open-directory`, { method: "POST" }),
+  deleteProject: (id: string) => request<{ ok: boolean }>(`/projects/${id}`, { method: "DELETE" }),
   conversations: (projectId: string, state: ConversationState) => request<Conversation[]>(`/projects/${projectId}/conversations?state=${encodeURIComponent(state)}`),
   tree: (id: string, path = "") => request<{ path: string; items: TreeItem[] }>(`/projects/${id}/tree?path=${encodeURIComponent(path)}`),
   createConversation: (projectId: string, model?: { model_profile_id: string; model_id?: string | null }) => request<Conversation>(`/projects/${projectId}/conversations`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(model || {}) }),

@@ -34,6 +34,14 @@ npm run dev -- --host 127.0.0.1
 
 Open [http://127.0.0.1:7173](http://127.0.0.1:7173). The **Choose folder** control opens the Windows folder picker on the same machine as the local Runtime. A browser cannot browse arbitrary local folders on its own.
 
+To run the development desktop shell, leave the Runtime command above running, then run this from `frontend/`:
+
+```powershell
+npm run tauri dev
+```
+
+The command reuses an existing Vite server on port `7173`, or starts one when needed. The Tauri window uses the native Windows folder dialog and then calls the existing local `/projects/open` API. It is a development shell only: no Python sidecar, installer, code signing, or automatic updates are included.
+
 In **Model settings**, add one or more OpenAI-compatible API URLs, paste each corresponding API key, and select a default configuration. New connections first refresh their `/models` catalog and select a model before saving; existing connections can be saved directly. Keys are written only to the local Runtime file `%USERPROFILE%\.hyperagent\hyperagent\.env`; SQLite stores only profile metadata and a key-configured flag. The local settings screen can explicitly reveal a saved key, while normal profile responses do not contain it. Providers without `/models` support still allow a model ID to be entered manually.
 
 ## Verification

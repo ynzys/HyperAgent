@@ -1,5 +1,9 @@
-import { Fragment, useEffect, useLayoutEffect, useMemo, useReducer, useRef } from "react";
-import { api, ConversationState, Detail, Profile, Project, TreeItem } from "./api";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useReducer, useRef, type MouseEventHandler, type ReactNode } from "react";
+import { closestCenter, DndContext, DragEndEvent, DragOverlay, DragStartEvent, PointerSensor, useSensor, useSensors } from "@dnd-kit/core";
+import { arrayMove, SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import { Archive, ArchiveRestore, Check, FolderOpen, FolderPlus, GripVertical, ListMinus, MoreHorizontal, Pencil, Pin, Trash2, X } from "lucide-react";
+import { api, ConversationState, Detail, Profile, Project, ProjectListState, TreeItem } from "./api";
 import type { Conversation, Message, Run } from "./api";
 import { ConversationRow } from "./ConversationRow";
 import { DeleteConversationDialog } from "./DeleteDialog";
@@ -14,12 +18,32 @@ const ACTIVE_RUN_STATUSES = new Set(["queued", "resolving", "running", "waiting_
 const EXECUTING_RUN_STATUSES = new Set(["resolving", "running", "waiting_approval", "resuming"]);
 
 type Theme = "dark" | "light";
-
-function compactPath(path: string) { return path.replace(/\\/g, "/"); }
 function activeRun(runs: Run[]) { return runs.find((run) => EXECUTING_RUN_STATUSES.has(run.status)) || runs.find((run) => ACTIVE_RUN_STATUSES.has(run.status)) || null; }
 function activeRunId(runs: Run[]) { return activeRun(runs)?.id || null; }
 function runAnchorMessageId(run: Run, messages: Message[]) {
   return messages.filter((message) => message.role === "user" && message.run_id === run.id).at(-1)?.id || run.trigger_message_id;
+}
+
+type ProjectSortableRowProps = {
+  item: Project;
+  selected: boolean;
+  disabled: boolean;
+  onContextMenu: MouseEventHandler<HTMLDivElement>;
+  children: ReactNode;
+};
+
+function ProjectSortableRow({ item, selected, disabled, onContextMenu, children }: ProjectSortableRowProps) {
+  const { attributes, isDragging, listeners, setActivatorNodeRef, setNodeRef, transform, transition } = useSortable({ id: item.id, disabled });
+  const style = { transform: CSS.Transform.toString(transform), transition };
+
+  return <div ref={setNodeRef} style={style} className={`project-row${selected ? " selected" : ""}${isDragging ? " dragging" : ""}`} onContextMenu={onContextMenu}>
+    <button type="button" ref={setActivatorNodeRef} className="project-drag-handle" disabled={disabled} {...attributes} {...listeners} title="Drag to reorder" aria-label={`Drag ${item.display_name} to reorder`}><GripVertical size={14} /></button>
+    {children}
+  </div>;
+}
+
+function ProjectDragOverlay({ item }: { item: Project }) {
+  return <div className="project-drag-overlay"><GripVertical size={14} /><strong>{item.display_name}</strong></div>;
 }
 
 // ── State ──────────────────────────────────────────────────────────────────
@@ -43,6 +67,12 @@ type State = {
   catalogs: Record<string, string[]>;
   showSettings: boolean;
   isChoosingFolder: boolean;
+  projectListState: ProjectListState;
+  isLoadingProjects: boolean;
+  openProjectMenuId: string | null;
+  renamingProjectId: string | null;
+  projectRenameValue: string;
+  projectActionId: string | null;
   isChangingModel: boolean;
   conversationListState: ConversationState;
   isLoadingConversations: boolean;
@@ -77,6 +107,12 @@ function initialState(): State {
     catalogs: {},
     showSettings: false,
     isChoosingFolder: false,
+    projectListState: "active",
+    isLoadingProjects: false,
+    openProjectMenuId: null,
+    renamingProjectId: null,
+    projectRenameValue: "",
+    projectActionId: null,
     isChangingModel: false,
     conversationListState: "active" as ConversationState,
     isLoadingConversations: false,
@@ -106,6 +142,7 @@ type Action =
   | { type: "MARK_CONVERSATION_RUN"; conversationId: string; active: boolean; runId?: string | null }
   | { type: "CLEAR_SELECTED_CONVERSATION"; conversationId: string }
   | { type: "SET_THEME"; value: Theme }
+  | { type: "CLEAR_WORKSPACE" }
   | { type: "RESET_WORKSPACE"; project: Project; conversations: Conversation[]; treeRoot: TreeItem[] };
 
 function reducer(state: State, action: Action): State {
@@ -167,6 +204,9 @@ function reducer(state: State, action: Action): State {
     case "SET_THEME":
       return { ...state, theme: action.value };
 
+    case "CLEAR_WORKSPACE":
+      return { ...state, project: null, conversations: [], conversation: null, tree: [], children: {}, expanded: new Set(), selectedConversationId: null, isLoadingConversation: false, draft: "" };
+
     case "RESET_WORKSPACE":
       return {
         ...state,
@@ -175,6 +215,8 @@ function reducer(state: State, action: Action): State {
         conversationListState: "active" as ConversationState,
         openConversationMenuId: null,
         renamingConversationId: null,
+        openProjectMenuId: null,
+        renamingProjectId: null,
         tree: action.treeRoot,
         children: {},
         expanded: new Set(),
@@ -199,6 +241,8 @@ export function App() {
   const selectionRequestIdRef = useRef(0);
   const conversationStateRef = useRef<ConversationState>("active");
   const watchedRunIdsRef = useRef(new Set<string>());
+  const [activeProjectDragId, setActiveProjectDragId] = useReducer((_: string | null, value: string | null) => value, null);
+  const projectSortSensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
 
   const transcriptTail = state.conversation?.messages.at(-1);
   const isArchivedConversation = state.conversation?.conversation.lifecycle_state === "archived";
@@ -235,6 +279,16 @@ export function App() {
   }
 
   useEffect(() => { void bootstrap(); }, []);
+
+  useEffect(() => {
+    const closeMenus = (event: globalThis.PointerEvent) => {
+      const menuType = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-action-menu]")?.dataset.actionMenu : undefined;
+      if (menuType !== "project") dispatch({ type: "SET", key: "openProjectMenuId", value: null });
+      if (menuType !== "conversation") dispatch({ type: "SET", key: "openConversationMenuId", value: null });
+    };
+    document.addEventListener("pointerdown", closeMenus);
+    return () => document.removeEventListener("pointerdown", closeMenus);
+  }, []);
 
   useEffect(() => {
     try { window.localStorage.setItem(THEME_STORAGE_KEY, state.theme); }
@@ -294,6 +348,7 @@ export function App() {
     try {
       const data = await api.chooseProjectFolder();
       if (data.cancelled || !data.project || !data.conversations) return;
+      dispatch({ type: "SET", key: "projectListState", value: "active" });
       dispatch({ type: "SET", key: "projects", value: await api.projects() });
       await activateProject(data.project, data.conversations);
     } catch (error) {
@@ -301,6 +356,183 @@ export function App() {
     } finally {
       dispatch({ type: "SET", key: "isChoosingFolder", value: false });
     }
+  }
+
+  async function changeProjectListState(nextState: ProjectListState) {
+    if (nextState === state.projectListState) return;
+    dispatch({ type: "SET", key: "projectListState", value: nextState });
+    dispatch({ type: "SET", key: "openProjectMenuId", value: null });
+    dispatch({ type: "SET", key: "renamingProjectId", value: null });
+    dispatch({ type: "SET", key: "isLoadingProjects", value: true });
+    try {
+      dispatch({ type: "SET", key: "projects", value: await api.projects(nextState) });
+    } catch (error) {
+      dispatch({ type: "SET", key: "notice", value: (error as Error).message });
+    } finally {
+      dispatch({ type: "SET", key: "isLoadingProjects", value: false });
+    }
+  }
+
+  function beginProjectRename(item: Project) {
+    dispatch({ type: "SET", key: "openProjectMenuId", value: null });
+    dispatch({ type: "SET", key: "renamingProjectId", value: item.id });
+    dispatch({ type: "SET", key: "projectRenameValue", value: item.display_name });
+  }
+
+  function cancelProjectRename() {
+    dispatch({ type: "SET", key: "renamingProjectId", value: null });
+    dispatch({ type: "SET", key: "projectRenameValue", value: "" });
+  }
+
+  async function renameProject(e: React.FormEvent, projectId: string) {
+    e.preventDefault();
+    const displayName = state.projectRenameValue.trim();
+    if (!displayName) { dispatch({ type: "SET", key: "notice", value: "Enter a project name." }); return; }
+    dispatch({ type: "SET", key: "projectActionId", value: projectId });
+    try {
+      const updated = await api.renameProject(projectId, displayName);
+      dispatch({ type: "SET", key: "projects", value: state.projects.map((item) => item.id === updated.id ? updated : item) });
+      if (state.project?.id === updated.id) dispatch({ type: "SET", key: "project", value: updated });
+      cancelProjectRename();
+    } catch (error) {
+      dispatch({ type: "SET", key: "notice", value: (error as Error).message });
+    } finally {
+      dispatch({ type: "SET", key: "projectActionId", value: null });
+    }
+  }
+
+  async function archiveProject(item: Project) {
+    if (!window.confirm(`Archive ${item.display_name}? Its chats and files will remain available if you restore it.`)) return;
+    dispatch({ type: "SET", key: "openProjectMenuId", value: null });
+    dispatch({ type: "SET", key: "projectActionId", value: item.id });
+    try {
+      await api.archiveProject(item.id);
+      const activeProjects = await api.projects("active");
+      dispatch({ type: "SET", key: "projects", value: activeProjects });
+      if (state.project?.id === item.id) {
+        if (activeProjects[0]) await activateProject(activeProjects[0]);
+        else dispatch({ type: "CLEAR_WORKSPACE" });
+      }
+    } catch (error) {
+      dispatch({ type: "SET", key: "notice", value: (error as Error).message });
+    } finally {
+      dispatch({ type: "SET", key: "projectActionId", value: null });
+    }
+  }
+
+  async function restoreProject(item: Project) {
+    dispatch({ type: "SET", key: "projectActionId", value: item.id });
+    try {
+      const restored = await api.restoreProject(item.id);
+      dispatch({ type: "SET", key: "projectListState", value: "active" });
+      dispatch({ type: "SET", key: "projects", value: await api.projects("active") });
+      await activateProject(restored);
+    } catch (error) {
+      dispatch({ type: "SET", key: "notice", value: (error as Error).message });
+    } finally {
+      dispatch({ type: "SET", key: "projectActionId", value: null });
+    }
+  }
+
+  async function removeProject(item: Project) {
+    if (!window.confirm(`Remove ${item.display_name} from the project list? Its chats and local data will be kept.`)) return;
+    dispatch({ type: "SET", key: "openProjectMenuId", value: null });
+    dispatch({ type: "SET", key: "projectActionId", value: item.id });
+    try {
+      await api.removeProject(item.id);
+      const activeProjects = await api.projects("active");
+      dispatch({ type: "SET", key: "projects", value: activeProjects });
+      if (state.project?.id === item.id) {
+        if (activeProjects[0]) await activateProject(activeProjects[0]);
+        else dispatch({ type: "CLEAR_WORKSPACE" });
+      }
+    } catch (error) {
+      dispatch({ type: "SET", key: "notice", value: (error as Error).message });
+    } finally {
+      dispatch({ type: "SET", key: "projectActionId", value: null });
+    }
+  }
+
+  async function restoreProjectToList(item: Project) {
+    dispatch({ type: "SET", key: "projectActionId", value: item.id });
+    try {
+      const restored = await api.restoreProjectToList(item.id);
+      dispatch({ type: "SET", key: "projectListState", value: "active" });
+      dispatch({ type: "SET", key: "projects", value: await api.projects("active") });
+      await activateProject(restored);
+    } catch (error) {
+      dispatch({ type: "SET", key: "notice", value: (error as Error).message });
+    } finally {
+      dispatch({ type: "SET", key: "projectActionId", value: null });
+    }
+  }
+
+  async function deleteProject(item: Project) {
+    if (!window.confirm(`Delete all HyperAgent data for ${item.display_name}? Chats, runs, approvals, artifacts, and runtime history will be permanently removed. The local folder will not be changed.`)) return;
+    dispatch({ type: "SET", key: "openProjectMenuId", value: null });
+    dispatch({ type: "SET", key: "projectActionId", value: item.id });
+    try {
+      await api.deleteProject(item.id);
+      const listedProjects = await api.projects(state.projectListState);
+      dispatch({ type: "SET", key: "projects", value: listedProjects });
+      if (state.project?.id === item.id) {
+        const activeProjects = state.projectListState === "active" ? listedProjects : await api.projects("active");
+        if (activeProjects[0]) await activateProject(activeProjects[0]);
+        else dispatch({ type: "CLEAR_WORKSPACE" });
+      }
+    } catch (error) {
+      dispatch({ type: "SET", key: "notice", value: (error as Error).message });
+    } finally {
+      dispatch({ type: "SET", key: "projectActionId", value: null });
+    }
+  }
+
+  async function persistProjectOrder(previousOrder: Project[], nextOrder: Project[]) {
+    if (!previousOrder || !nextOrder || previousOrder === nextOrder) return;
+    try {
+      const savedProjects = await api.reorderProjects(state.projectListState, nextOrder.map((item) => item.id));
+      dispatch({ type: "SET", key: "projects", value: savedProjects });
+    } catch (error) {
+      dispatch({ type: "SET", key: "projects", value: previousOrder });
+      dispatch({ type: "SET", key: "notice", value: `Unable to save project order: ${(error as Error).message}` });
+    }
+  }
+
+  function pinProjectToTop(item: Project) {
+    const sourceIndex = state.projects.findIndex((project) => project.id === item.id);
+    if (sourceIndex <= 0) {
+      dispatch({ type: "SET", key: "openProjectMenuId", value: null });
+      return;
+    }
+    const nextOrder = arrayMove(state.projects, sourceIndex, 0);
+    dispatch({ type: "SET", key: "openProjectMenuId", value: null });
+    dispatch({ type: "SET", key: "projects", value: nextOrder });
+    void persistProjectOrder(state.projects, nextOrder);
+  }
+
+  async function openProjectDirectory(item: Project) {
+    dispatch({ type: "SET", key: "openProjectMenuId", value: null });
+    try {
+      await api.openProjectDirectory(item.id);
+    } catch (error) {
+      dispatch({ type: "SET", key: "notice", value: (error as Error).message });
+    }
+  }
+
+  function beginProjectSort(event: DragStartEvent) {
+    setActiveProjectDragId(String(event.active.id));
+  }
+
+  function finishProjectSort(event: DragEndEvent) {
+    setActiveProjectDragId(null);
+    const overId = event.over?.id;
+    if (!overId || event.active.id === overId) return;
+    const sourceIndex = state.projects.findIndex((item) => item.id === event.active.id);
+    const targetIndex = state.projects.findIndex((item) => item.id === overId);
+    if (sourceIndex < 0 || targetIndex < 0) return;
+    const nextOrder = arrayMove(state.projects, sourceIndex, targetIndex);
+    dispatch({ type: "SET", key: "projects", value: nextOrder });
+    void persistProjectOrder(state.projects, nextOrder);
   }
 
   async function toggleFolder(item: TreeItem) {
@@ -608,20 +840,42 @@ export function App() {
 
   // ── Render ────────────────────────────────────────────────────────────────
 
-  return <main className="shell" data-theme={state.theme}>
+  return <main className="shell" data-theme={state.theme} onContextMenu={(event) => event.preventDefault()}>
     <aside className="project-rail">
       <div className="brand"><span className="brand-mark">H</span><span>HyperAgent</span><span className="beta">LOCAL</span></div>
-      <div className="rail-head"><span>PROJECT</span><button disabled={state.isChoosingFolder} onClick={openProject}>{state.isChoosingFolder ? "Opening..." : "Choose folder"}</button></div>
-      {state.project ? <>
-        <div className="project-name" title={state.project.canonical_path}>{state.project.display_name}</div>
-        <div className="project-path">{compactPath(state.project.canonical_path)}</div>
-        <nav className="tree">{state.tree.map((item) => <TreeNode key={item.path} item={item} depth={0} expanded={state.expanded} children={state.children} onToggle={toggleFolder} />)}</nav>
-      </> : <div className="empty-rail">Select a local folder to establish the working context.</div>}
+      <div className="rail-head"><span>PROJECTS</span><button type="button" disabled={state.isChoosingFolder} onClick={openProject} title="Open local folder" aria-label="Open local folder">{state.isChoosingFolder ? "Opening..." : <FolderPlus size={16} />}</button></div>
+      <div className="project-filter" role="tablist" aria-label="Project state"><button type="button" className={state.projectListState === "active" ? "active" : ""} onClick={() => void changeProjectListState("active")} aria-selected={state.projectListState === "active"}>Active</button><button type="button" className={state.projectListState === "archived" ? "active" : ""} onClick={() => void changeProjectListState("archived")} aria-selected={state.projectListState === "archived"}>Archived</button><button type="button" className={state.projectListState === "removed" ? "active" : ""} onClick={() => void changeProjectListState("removed")} aria-selected={state.projectListState === "removed"}>Removed</button></div>
+      <DndContext sensors={projectSortSensors} collisionDetection={closestCenter} onDragStart={beginProjectSort} onDragCancel={() => setActiveProjectDragId(null)} onDragEnd={finishProjectSort}>
+        <nav className="project-list" aria-busy={state.isLoadingProjects}>
+        {state.projects.length ? <SortableContext items={state.projects.map((item) => item.id)} strategy={verticalListSortingStrategy}>{state.projects.map((item) => {
+          if (state.renamingProjectId === item.id) {
+            return <form key={item.id} className="project-rename" onSubmit={(event) => void renameProject(event, item.id)}>
+              <input value={state.projectRenameValue} onChange={(event) => dispatch({ type: "SET", key: "projectRenameValue", value: event.target.value })} autoFocus aria-label="Project name" />
+              <button type="submit" disabled={state.projectActionId === item.id} title="Save project name" aria-label="Save project name"><Check size={14} /></button>
+              <button type="button" onClick={cancelProjectRename} title="Cancel rename" aria-label="Cancel rename"><X size={14} /></button>
+            </form>;
+          }
+          return <ProjectSortableRow
+            key={item.id}
+            item={item}
+            selected={state.project?.id === item.id}
+            disabled={Boolean(state.projectActionId)}
+            onContextMenu={(event) => { event.preventDefault(); dispatch({ type: "SET", key: "openProjectMenuId", value: item.id }); }}
+          >
+            <button type="button" className="project-select" disabled={item.archived || item.removed || state.projectActionId === item.id} onClick={() => void activateProject(item)} title={item.canonical_path}><span>{item.display_name}</span></button>
+            <button type="button" className="project-menu-trigger" data-action-menu="project" disabled={state.projectActionId === item.id} onClick={() => dispatch({ type: "SET", key: "openProjectMenuId", value: state.openProjectMenuId === item.id ? null : item.id })} onContextMenu={(event) => { event.preventDefault(); dispatch({ type: "SET", key: "openProjectMenuId", value: item.id }); }} title="Project actions" aria-label={`Project actions for ${item.display_name}`}><MoreHorizontal size={16} /></button>
+            {state.openProjectMenuId === item.id && <div className="project-menu" data-action-menu="project">{item.removed ? <><button type="button" onClick={() => void restoreProjectToList(item)}><ArchiveRestore size={14} /> Restore to list</button><button type="button" onClick={() => void deleteProject(item)}><Trash2 size={14} /> Delete data</button></> : item.archived ? <><button type="button" onClick={() => void restoreProject(item)}><ArchiveRestore size={14} /> Restore</button><button type="button" onClick={() => void deleteProject(item)}><Trash2 size={14} /> Delete data</button></> : <><button type="button" onClick={() => void openProjectDirectory(item)}><FolderOpen size={14} /> Open folder</button><button type="button" disabled={state.projects[0]?.id === item.id} onClick={() => pinProjectToTop(item)}><Pin size={14} /> Pin to top</button><button type="button" onClick={() => beginProjectRename(item)}><Pencil size={14} /> Rename</button><button type="button" onClick={() => void archiveProject(item)}><Archive size={14} /> Archive</button><button type="button" onClick={() => void removeProject(item)}><ListMinus size={14} /> Remove</button><button type="button" onClick={() => void deleteProject(item)}><Trash2 size={14} /> Delete data</button></>}</div>}
+          </ProjectSortableRow>;
+        })}</SortableContext> : <div className="project-empty">{state.projectListState === "archived" ? "No archived projects." : state.projectListState === "removed" ? "No removed projects." : "Open a local folder to add a project."}</div>}
+        </nav>
+        <DragOverlay>{activeProjectDragId ? <ProjectDragOverlay item={state.projects.find((item) => item.id === activeProjectDragId)!} /> : null}</DragOverlay>
+      </DndContext>
+      {state.project ? <section className="project-explorer"><div className="explorer-head"><span>FILES</span><strong title={state.project.canonical_path}>{state.project.display_name}</strong></div><nav className="tree">{state.tree.map((item) => <TreeNode key={item.path} item={item} depth={0} expanded={state.expanded} children={state.children} onToggle={toggleFolder} />)}</nav></section> : <div className="empty-rail">Select a project to establish the working context.</div>}
     </aside>
     <aside className="conversation-rail">
       <div className="rail-head"><span>CHATS</span><button disabled={!state.project || state.isLoadingConversations} onClick={createConversation}>New chat</button></div>
       {state.project && <><div className="workspace-label">{state.project.display_name}</div><div className="conversation-toolbar"><label className="conversation-state-filter"><span>SHOW</span><select aria-label="Chat state" value={state.conversationListState} onChange={(e) => void changeConversationListState(e.target.value as ConversationState)} disabled={state.isLoadingConversations}><option value="active">Active</option><option value="archived">Archived</option></select></label></div></>}
-      <div className="conversation-list" aria-busy={state.isLoadingConversations}>{state.conversations.length ? state.conversations.map((item) => <ConversationRow key={item.id} item={item} selected={state.selectedConversationId === item.id} runActive={Boolean(item.active_run_status) || state.runningConversationIds.has(item.id)} menuOpen={state.openConversationMenuId === item.id} renaming={state.renamingConversationId === item.id} renameValue={state.renameValue} busy={state.conversationActionId === item.id} onSelect={selectConversation} onToggleMenu={(id) => dispatch({ type: "SET", key: "openConversationMenuId", value: state.openConversationMenuId === id ? null : id })} onBeginRename={beginRename} onRename={renameConversation} onRenameValueChange={(v) => dispatch({ type: "SET", key: "renameValue", value: v })} onCancelRename={cancelRename} onArchive={archiveConversation} onRestore={restoreConversation} onDelete={requestConversationDeletion} />) : <div className="conversation-empty">{state.project ? `No ${state.conversationListState} chats.` : "Choose a project to view chats."}</div>}</div>
+      <div className="conversation-list" aria-busy={state.isLoadingConversations}>{state.conversations.length ? state.conversations.map((item) => <ConversationRow key={item.id} item={item} selected={state.selectedConversationId === item.id} runActive={Boolean(item.active_run_status) || state.runningConversationIds.has(item.id)} menuOpen={state.openConversationMenuId === item.id} renaming={state.renamingConversationId === item.id} renameValue={state.renameValue} busy={state.conversationActionId === item.id} onSelect={selectConversation} onToggleMenu={(id) => dispatch({ type: "SET", key: "openConversationMenuId", value: state.openConversationMenuId === id ? null : id })} onOpenMenu={(id) => dispatch({ type: "SET", key: "openConversationMenuId", value: id })} onBeginRename={beginRename} onRename={renameConversation} onRenameValueChange={(v) => dispatch({ type: "SET", key: "renameValue", value: v })} onCancelRename={cancelRename} onArchive={archiveConversation} onRestore={restoreConversation} onDelete={requestConversationDeletion} />) : <div className="conversation-empty">{state.project ? `No ${state.conversationListState} chats.` : "Choose a project to view chats."}</div>}</div>
       <div className="rail-footer"><div className="rail-footer-actions"><button onClick={() => dispatch({ type: "SET", key: "showSettings", value: true })}>Model settings</button><button type="button" className="theme-toggle" onClick={() => dispatch({ type: "SET_THEME", value: state.theme === "dark" ? "light" : "dark" })} aria-label={`Switch to ${state.theme === "dark" ? "light" : "dark"} theme`} aria-pressed={state.theme === "light"} title={`Switch to ${state.theme === "dark" ? "light" : "dark"} theme`}><span aria-hidden="true">{state.theme === "dark" ? "☀" : "☾"}</span></button></div><span>{activeModel ? activeModel.name : "Demo mode"}</span></div>
     </aside>
     <section className="workbench">

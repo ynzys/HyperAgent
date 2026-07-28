@@ -75,7 +75,8 @@ class Store:
             """
             CREATE TABLE IF NOT EXISTS projects (
               id TEXT PRIMARY KEY, canonical_path TEXT UNIQUE NOT NULL, display_name TEXT NOT NULL,
-              trust_state TEXT NOT NULL, created_at TEXT NOT NULL, last_opened_at TEXT NOT NULL
+              trust_state TEXT NOT NULL, created_at TEXT NOT NULL, last_opened_at TEXT NOT NULL,
+              archived_at TEXT, removed_at TEXT, list_order INTEGER NOT NULL DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS model_profiles (
               id TEXT PRIMARY KEY, name TEXT NOT NULL, provider TEXT NOT NULL, base_url TEXT NOT NULL,
@@ -138,6 +139,16 @@ class Store:
         self._migrate_model_profile_request_protocols()
         self._migrate_model_profile_transport_settings()
 
+        project_columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(projects)")}
+        if "archived_at" not in project_columns:
+            self.conn.execute("ALTER TABLE projects ADD COLUMN archived_at TEXT")
+        if "removed_at" not in project_columns:
+            self.conn.execute("ALTER TABLE projects ADD COLUMN removed_at TEXT")
+        if "list_order" not in project_columns:
+            self.conn.execute("ALTER TABLE projects ADD COLUMN list_order INTEGER NOT NULL DEFAULT 0")
+            rows = self.conn.execute("SELECT id FROM projects ORDER BY last_opened_at DESC, id").fetchall()
+            self.conn.executemany("UPDATE projects SET list_order = ? WHERE id = ?", enumerate(row["id"] for row in rows))
+
         conversation_columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(conversations)")}
         if "model_id" not in conversation_columns:
             self.conn.execute("ALTER TABLE conversations ADD COLUMN model_id TEXT")
@@ -199,13 +210,15 @@ class Store:
         row = self.conn.execute("SELECT * FROM projects WHERE canonical_path = ?", (str(resolved),)).fetchone()
         with self.transaction() as conn:
             if row:
-                conn.execute("UPDATE projects SET last_opened_at = ? WHERE id = ?", (timestamp, row["id"]))
+                conn.execute("UPDATE projects SET last_opened_at = ?, archived_at = NULL, removed_at = NULL WHERE id = ?", (timestamp, row["id"]))
                 row = conn.execute("SELECT * FROM projects WHERE id = ?", (row["id"],)).fetchone()
             else:
                 project_id = uid()
                 conn.execute(
-                    "INSERT INTO projects VALUES (?, ?, ?, ?, ?, ?)",
-                    (project_id, str(resolved), resolved.name or str(resolved), ProjectState.TRUSTED, timestamp, timestamp),
+                    """INSERT INTO projects
+                       (id, canonical_path, display_name, trust_state, created_at, last_opened_at, archived_at, removed_at, list_order)
+                       VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?)""",
+                    (project_id, str(resolved), resolved.name or str(resolved), ProjectState.TRUSTED, timestamp, timestamp, self._next_project_order(conn)),
                 )
                 row = conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
         return self._project(row)
@@ -216,8 +229,123 @@ class Store:
             raise KeyError("Project not found")
         return self._project(row)
 
-    def projects(self) -> list[Project]:
-        return [self._project(r) for r in self.conn.execute("SELECT * FROM projects ORDER BY last_opened_at DESC")]
+    def projects(self, state: str = "active") -> list[Project]:
+        predicates = {
+            "active": "archived_at IS NULL AND removed_at IS NULL",
+            "archived": "archived_at IS NOT NULL AND removed_at IS NULL",
+            "removed": "removed_at IS NOT NULL",
+        }
+        if state not in predicates:
+            raise ValueError("Project state must be active, archived, or removed")
+        predicate = predicates[state]
+        return [self._project(r) for r in self.conn.execute(f"SELECT * FROM projects WHERE {predicate} ORDER BY list_order, id")]
+
+    def reorder_projects(self, state: str, project_ids: list[str]) -> list[Project]:
+        predicates = {
+            "active": "archived_at IS NULL AND removed_at IS NULL",
+            "archived": "archived_at IS NOT NULL AND removed_at IS NULL",
+            "removed": "removed_at IS NOT NULL",
+        }
+        if state not in predicates:
+            raise ValueError("Project state must be active, archived, or removed")
+        if len(project_ids) != len(set(project_ids)):
+            raise ValueError("Project order must not contain duplicate project IDs")
+
+        with self.transaction() as conn:
+            rows = conn.execute(f"SELECT id FROM projects WHERE {predicates[state]} ORDER BY list_order, id").fetchall()
+            visible_ids = [row["id"] for row in rows]
+            if set(project_ids) != set(visible_ids) or len(project_ids) != len(visible_ids):
+                raise ValueError("Project order must include every project in the selected list exactly once")
+            conn.executemany("UPDATE projects SET list_order = ? WHERE id = ?", enumerate(project_ids))
+        return self.projects(state)
+
+    def _next_project_order(self, conn: sqlite3.Connection) -> int:
+        row = conn.execute("SELECT COALESCE(MAX(list_order), -1) + 1 AS next_order FROM projects").fetchone()
+        return int(row["next_order"])
+
+    def rename_project(self, project_id: str, display_name: str) -> Project:
+        normalized = display_name.strip()
+        if not normalized:
+            raise ValueError("Project name must not be empty")
+        if len(normalized) > 120:
+            raise ValueError("Project name must be at most 120 characters")
+        with self.transaction() as conn:
+            updated = conn.execute("UPDATE projects SET display_name = ? WHERE id = ?", (normalized, project_id))
+            if updated.rowcount == 0:
+                raise KeyError("Project not found")
+        return self.project(project_id)
+
+    def archive_project(self, project_id: str) -> Project:
+        with self.transaction() as conn:
+            updated = conn.execute("UPDATE projects SET archived_at = ? WHERE id = ? AND removed_at IS NULL", (now(), project_id))
+            if updated.rowcount == 0:
+                self._project_or_raise(conn, project_id)
+                raise RuntimeError("Removed projects cannot be archived")
+        return self.project(project_id)
+
+    def restore_project(self, project_id: str) -> Project:
+        with self.transaction() as conn:
+            updated = conn.execute("UPDATE projects SET archived_at = NULL, last_opened_at = ? WHERE id = ? AND removed_at IS NULL", (now(), project_id))
+            if updated.rowcount == 0:
+                self._project_or_raise(conn, project_id)
+                raise RuntimeError("Removed projects cannot be restored from archive")
+        return self.project(project_id)
+
+    def remove_project(self, project_id: str) -> Project:
+        with self.transaction() as conn:
+            self._require_no_active_project_run(conn, project_id)
+            updated = conn.execute(
+                "UPDATE projects SET removed_at = ? WHERE id = ? AND archived_at IS NULL",
+                (now(), project_id),
+            )
+            if updated.rowcount == 0:
+                self._project_or_raise(conn, project_id)
+                raise RuntimeError("Archived projects cannot be removed")
+        return self.project(project_id)
+
+    def restore_project_to_list(self, project_id: str) -> Project:
+        with self.transaction() as conn:
+            updated = conn.execute(
+                "UPDATE projects SET removed_at = NULL, last_opened_at = ? WHERE id = ? AND archived_at IS NULL",
+                (now(), project_id),
+            )
+            if updated.rowcount == 0:
+                self._project_or_raise(conn, project_id)
+                raise RuntimeError("Only removed active projects can be restored to the list")
+        return self.project(project_id)
+
+    def project_conversation_ids(self, project_id: str) -> list[str]:
+        self.project(project_id)
+        return [row["id"] for row in self.conn.execute("SELECT id FROM conversations WHERE project_id = ? ORDER BY id", (project_id,))]
+
+    def project_thread_ids(self, project_id: str) -> list[str]:
+        self.project(project_id)
+        return [
+            row["thread_id"]
+            for row in self.conn.execute(
+                """SELECT rb.thread_id FROM runtime_bindings rb
+                   JOIN conversations c ON c.id = rb.conversation_id
+                   WHERE c.project_id = ? ORDER BY rb.thread_id""",
+                (project_id,),
+            )
+        ]
+
+    def require_no_active_project_run(self, project_id: str) -> None:
+        with self.transaction() as conn:
+            self._require_no_active_project_run(conn, project_id)
+
+    def delete_project(self, project_id: str) -> None:
+        with self.transaction() as conn:
+            self._require_no_active_project_run(conn, project_id)
+            project_runs = "SELECT id FROM runs WHERE conversation_id IN (SELECT id FROM conversations WHERE project_id = ?)"
+            conn.execute(f"DELETE FROM events WHERE run_id IN ({project_runs})", (project_id,))
+            conn.execute(f"DELETE FROM approvals WHERE run_id IN ({project_runs})", (project_id,))
+            conn.execute(f"DELETE FROM artifacts WHERE run_id IN ({project_runs})", (project_id,))
+            conn.execute("DELETE FROM runtime_bindings WHERE conversation_id IN (SELECT id FROM conversations WHERE project_id = ?)", (project_id,))
+            conn.execute("DELETE FROM runs WHERE conversation_id IN (SELECT id FROM conversations WHERE project_id = ?)", (project_id,))
+            conn.execute("DELETE FROM messages WHERE conversation_id IN (SELECT id FROM conversations WHERE project_id = ?)", (project_id,))
+            conn.execute("DELETE FROM conversations WHERE project_id = ?", (project_id,))
+            conn.execute("DELETE FROM projects WHERE id = ?", (project_id,))
 
     def conversations(
         self,
@@ -235,7 +363,11 @@ class Store:
         return [self._conversation(r) for r in rows]
 
     def create_conversation(self, project_id: str, model_profile_id: str | None = None, model_id: str | None = None) -> ConversationSummary:
-        self.project(project_id)
+        project = self.project(project_id)
+        if project.archived:
+            raise RuntimeError("Archived projects cannot create conversations")
+        if project.removed:
+            raise RuntimeError("Removed projects cannot create conversations")
         if model_profile_id is not None:
             self._profile_or_raise(model_profile_id)
         if model_id is not None and model_profile_id is None:
@@ -344,7 +476,6 @@ class Store:
 
     def conversation_detail(self, conversation_id: str) -> ConversationDetail:
         conversation = self.conversation_summary(conversation_id)
-        thread = self.conn.execute("SELECT thread_id FROM runtime_bindings WHERE conversation_id = ?", (conversation_id,)).fetchone()
         messages = [
             self._message(row)
             for row in self.conn.execute(
@@ -362,12 +493,17 @@ class Store:
         runs = [self._run(r) for r in self.conn.execute("SELECT * FROM runs WHERE conversation_id = ? ORDER BY sequence DESC", (conversation_id,))]
         approvals = [self._approval(r) for r in self.conn.execute("SELECT * FROM approvals WHERE run_id IN (SELECT id FROM runs WHERE conversation_id = ?) ORDER BY requested_at DESC", (conversation_id,))]
         artifacts = [self._artifact(r) for r in self.conn.execute("SELECT * FROM artifacts WHERE run_id IN (SELECT id FROM runs WHERE conversation_id = ?) ORDER BY created_at DESC", (conversation_id,))]
-        return ConversationDetail(conversation=conversation, thread_id=thread["thread_id"], messages=messages, runs=runs, approvals=approvals, artifacts=artifacts)
+        return ConversationDetail(conversation=conversation, messages=messages, runs=runs, approvals=approvals, artifacts=artifacts)
 
     def begin_run(self, conversation_id: str, content: str, model_snapshot: dict[str, Any]) -> tuple[Message, Run]:
         conversation = self.conversation_summary(conversation_id)
         if conversation.lifecycle_state != ConversationState.ACTIVE:
             raise RuntimeError("Archived conversations cannot start a Run")
+        project = self.project(conversation.project_id)
+        if project.archived:
+            raise RuntimeError("Archived projects cannot start a Run")
+        if project.removed:
+            raise RuntimeError("Removed projects cannot start a Run")
         timestamp, message_id, run_id = now(), uid(), uid()
         with self.transaction() as conn:
             sequence = conn.execute("SELECT COALESCE(MAX(sequence), 0) + 1 FROM runs WHERE conversation_id = ?", (conversation_id,)).fetchone()[0]
@@ -725,8 +861,28 @@ class Store:
             raise RuntimeError("Conversation has an active Run")
 
     @staticmethod
+    def _project_or_raise(conn: sqlite3.Connection, project_id: str) -> sqlite3.Row:
+        row = conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
+        if not row:
+            raise KeyError("Project not found")
+        return row
+
+    @classmethod
+    def _require_no_active_project_run(cls, conn: sqlite3.Connection, project_id: str) -> None:
+        cls._project_or_raise(conn, project_id)
+        active = conn.execute(
+            """SELECT 1 FROM runs r
+               JOIN conversations c ON c.id = r.conversation_id
+               WHERE c.project_id = ?
+               AND r.status IN ('queued', 'resolving', 'running', 'waiting_approval', 'resuming') LIMIT 1""",
+            (project_id,),
+        ).fetchone()
+        if active:
+            raise RuntimeError("Project has an active Run")
+
+    @staticmethod
     def _project(r: sqlite3.Row) -> Project:
-        return Project(id=r["id"], canonical_path=r["canonical_path"], display_name=r["display_name"], trust_state=r["trust_state"], created_at=dt(r["created_at"]), last_opened_at=dt(r["last_opened_at"]))
+        return Project(id=r["id"], canonical_path=r["canonical_path"], display_name=r["display_name"], trust_state=r["trust_state"], archived=bool(r["archived_at"]), removed=bool(r["removed_at"]), created_at=dt(r["created_at"]), last_opened_at=dt(r["last_opened_at"]))
 
     @staticmethod
     def _conversation(r: sqlite3.Row) -> ConversationSummary:

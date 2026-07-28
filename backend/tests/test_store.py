@@ -18,7 +18,8 @@ def test_project_conversation_and_run_are_persistent(tmp_path: Path):
     assert run.status == RunStatus.QUEUED
     binding = store.binding(conversation.id)
     reopened = Store(tmp_path / "state" / "foundation.sqlite3").conversation_detail(conversation.id)
-    assert reopened.thread_id == binding["thread_id"]
+    assert binding["thread_id"]
+    assert "thread_id" not in reopened.model_dump()
     assert reopened.messages[0].content == "Explain this project"
     assert reopened.runs[0].id == run.id
 

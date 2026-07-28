@@ -107,6 +107,8 @@ class Project(BaseModel):
     canonical_path: str
     display_name: str
     trust_state: ProjectState
+    archived: bool = False
+    removed: bool = False
     created_at: datetime
     last_opened_at: datetime
 
@@ -170,7 +172,6 @@ class Artifact(BaseModel):
 
 class ConversationDetail(BaseModel):
     conversation: ConversationSummary
-    thread_id: str
     messages: list[Message]
     runs: list[Run]
     approvals: list[Approval]

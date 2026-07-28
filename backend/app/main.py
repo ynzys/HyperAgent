@@ -4,6 +4,8 @@ import asyncio
 import json
 import logging
 import os
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +40,30 @@ app.add_middleware(
 
 class OpenProjectRequest(BaseModel):
     path: str
+
+
+class ProjectTitleRequest(BaseModel):
+    display_name: str = Field(min_length=1, max_length=120)
+
+    @field_validator("display_name")
+    @classmethod
+    def validate_display_name(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Project name must not be empty")
+        return normalized
+
+
+class ProjectOrderRequest(BaseModel):
+    state: str
+    project_ids: list[str]
+
+    @field_validator("state")
+    @classmethod
+    def validate_project_state(cls, value: str) -> str:
+        if value not in {"active", "archived", "removed"}:
+            raise ValueError("Project state must be active, archived, or removed")
+        return value
 
 
 class SendMessageRequest(BaseModel):
@@ -103,8 +129,19 @@ def health():
 
 
 @app.get("/projects")
-def list_projects():
-    return store.projects()
+def list_projects(state: str | None = None, archived: bool = False):
+    try:
+        return store.projects(state=state or ("archived" if archived else "active"))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.put("/projects/order")
+def reorder_projects(body: ProjectOrderRequest):
+    try:
+        return store.reorder_projects(body.state, body.project_ids)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
 
 
 @app.post("/projects/open")
@@ -141,6 +178,87 @@ def choose_project_folder():
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     return {"cancelled": False, "project": project, "conversations": store.conversations(project.id)}
+
+
+@app.patch("/projects/{project_id}")
+def rename_project(project_id: str, body: ProjectTitleRequest):
+    try:
+        return store.rename_project(project_id, body.display_name)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/projects/{project_id}/archive")
+def archive_project(project_id: str):
+    try:
+        return store.archive_project(project_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@app.post("/projects/{project_id}/restore")
+def restore_project(project_id: str):
+    try:
+        return store.restore_project(project_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@app.post("/projects/{project_id}/remove")
+async def remove_project(project_id: str):
+    try:
+        return await service.remove_project(project_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@app.post("/projects/{project_id}/restore-to-list")
+def restore_project_to_list(project_id: str):
+    try:
+        return store.restore_project_to_list(project_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@app.post("/projects/{project_id}/open-directory")
+def open_project_directory(project_id: str):
+    try:
+        project_path = Path(store.project(project_id).canonical_path)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    if not project_path.is_dir():
+        raise HTTPException(409, "The project directory is no longer available")
+
+    command = ["explorer.exe", str(project_path)] if sys.platform == "win32" else ["open", str(project_path)] if sys.platform == "darwin" else ["xdg-open", str(project_path)]
+    try:
+        subprocess.Popen(command)
+    except OSError as exc:
+        logger.warning("Unable to open project directory %s", project_path, exc_info=exc)
+        raise HTTPException(503, "Unable to open the project directory") from exc
+    return {"ok": True}
+
+
+@app.delete("/projects/{project_id}")
+async def delete_project(project_id: str):
+    try:
+        await service.delete_project(project_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except CheckpointCleanupError as exc:
+        raise HTTPException(500, "Unable to clear the project runtime state; the project was not deleted.") from exc
+    return {"ok": True}
 
 
 @app.get("/projects/{project_id}")
@@ -184,6 +302,8 @@ def create_conversation(project_id: str, body: CreateConversationRequest | None 
         raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 @app.get("/conversations/{conversation_id}")

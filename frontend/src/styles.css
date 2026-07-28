@@ -803,39 +803,6 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   gap: 13px;
 }
 
-.conversation-model {
-  min-width: 345px;
-  display: grid;
-  grid-template-columns: minmax(138px, 1fr) minmax(165px, 1.2fr);
-  gap: 8px;
-}
-
-.conversation-model-field {
-  min-width: 0;
-  display: grid;
-  gap: 3px;
-  color: var(--text-muted);
-  font-size: 9px;
-  font-weight: 750;
-  letter-spacing: .08em;
-}
-
-.conversation-model-field select {
-  width: 100%;
-  min-width: 0;
-  height: 30px;
-  padding: 0 8px;
-  border: 1px solid var(--border-control);
-  border-radius: 3px;
-  outline: none;
-  background: var(--surface-control);
-  color: var(--text-control);
-  font-size: 11px;
-  letter-spacing: 0;
-}
-
-.conversation-model-field select:focus { border-color: var(--accent-muted); }
-
 .settings-trigger {
   height: 30px;
   padding: 0 10px;
@@ -1005,7 +972,7 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .composer textarea {
   min-height: 48px;
   flex: 1;
-  padding: 13px 44px 13px 13px;
+  padding: 13px 216px 13px 13px;
   resize: none;
   border: 1px solid var(--border-input);
   border-radius: 4px;
@@ -1030,6 +997,137 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   background: transparent;
   cursor: pointer;
   transition: background .15s, color .15s;
+}
+
+.model-picker {
+  position: absolute;
+  right: 44px;
+  bottom: 8px;
+}
+
+.model-picker-trigger {
+  max-width: 164px;
+  height: 32px;
+  padding: 0 7px;
+  display: inline-grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11px;
+  text-align: left;
+}
+
+.model-picker-trigger:hover:not(:disabled),
+.model-picker-trigger[aria-expanded="true"] {
+  border-color: var(--border-control);
+  background: var(--surface-hover-alt);
+  color: var(--text-strong);
+}
+
+.model-picker-trigger span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.model-picker-menu {
+  width: min(318px, calc(100vw - 40px));
+  position: absolute;
+  z-index: 30;
+  right: 0;
+  bottom: calc(100% + 8px);
+  padding: 5px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface-elevated);
+  box-shadow: 0 14px 34px var(--shadow);
+}
+
+.model-picker-menu-head {
+  min-height: 32px;
+  padding: 0 4px;
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) 22px;
+  align-items: center;
+  gap: 6px;
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.model-picker-menu-head strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.model-picker-back,
+.model-picker-close {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.model-picker-back:hover,
+.model-picker-close:hover { background: var(--surface-hover); color: var(--text-strong); }
+
+.model-picker-list {
+  max-height: 326px;
+  padding: 3px 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+.model-picker-list::-webkit-scrollbar { width: 8px; }
+.model-picker-list::-webkit-scrollbar-track { background: transparent; }
+.model-picker-list::-webkit-scrollbar-thumb {
+  border: 2px solid var(--surface-elevated);
+  border-radius: 8px;
+  background: var(--scroll-thumb);
+}
+
+.model-picker-list button {
+  width: 100%;
+  min-height: 32px;
+  padding: 6px 8px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  text-align: left;
+}
+
+.model-picker-list button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.model-picker-list button:hover:not(:disabled),
+.model-picker-list button.selected { background: var(--surface-hover); color: var(--text-strong); }
+
+.model-picker-empty {
+  margin: 0;
+  padding: 12px 8px;
+  color: var(--text-muted);
+  font-size: 11px;
 }
 
 .composer-btn:disabled {
@@ -1168,11 +1266,6 @@ button:disabled { cursor: not-allowed; opacity: .45; }
     gap: 7px;
     flex-wrap: wrap;
     justify-content: flex-end;
-  }
-
-  .conversation-model {
-    min-width: min(100%, 180px);
-    grid-template-columns: 1fr;
   }
 
   .modal-backdrop { padding: 0; }

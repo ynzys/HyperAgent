@@ -1,5 +1,7 @@
 import { FormEvent, useEffect, useState } from "react";
 import { CircleArrowUp, CircleStop } from "lucide-react";
+import type { Profile } from "./api";
+import { ModelPicker } from "./ModelPicker";
 
 type ComposerProps = {
   conversationId: string;
@@ -8,11 +10,17 @@ type ComposerProps = {
   runActive: boolean;
   cancelling: boolean;
   canStop: boolean;
+  profiles: Profile[];
+  modelIdsByProfile: Record<string, string[]>;
+  selectedProfileId: string;
+  selectedModelId: string;
+  modelSelectionDisabled: boolean;
   onSend: (content: string) => Promise<void>;
   onCancel: () => void;
+  onModelSelect: (profileId: string, modelId: string) => Promise<void>;
 };
 
-export function Composer({ conversationId, queueCount, archived, runActive, cancelling, canStop, onSend, onCancel }: ComposerProps) {
+export function Composer({ conversationId, queueCount, archived, runActive, cancelling, canStop, profiles, modelIdsByProfile, selectedProfileId, selectedModelId, modelSelectionDisabled, onSend, onCancel, onModelSelect }: ComposerProps) {
   const [draft, setDraft] = useState("");
 
   useEffect(() => { setDraft(""); }, [conversationId]);
@@ -29,6 +37,7 @@ export function Composer({ conversationId, queueCount, archived, runActive, canc
     <div className="queue-status" role="status">Queue: {queueCount}{queueCount === 1 ? " message" : " messages"}</div>
     <div className="composer-input-wrap">
       <textarea value={draft} onChange={(event) => setDraft(event.target.value)} placeholder={archived ? "Restore this chat to continue" : runActive ? "Run active - type to queue a reply" : "Ask about this project..."} disabled={archived} rows={2} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} />
+      <ModelPicker conversationId={conversationId} profiles={profiles} modelIdsByProfile={modelIdsByProfile} selectedProfileId={selectedProfileId} selectedModelId={selectedModelId} disabled={modelSelectionDisabled} onSelect={onModelSelect} />
       {runActive
         ? (cancelling ? <span className="composer-btn cancelling">Stopping...</span> : <button type="button" className="composer-btn stop" onClick={onCancel} disabled={!canStop} title="Stop run" aria-label="Stop run"><CircleStop size={28} strokeWidth={1.5} /></button>)
         : <button type="submit" className="composer-btn send" disabled={!draft.trim() || archived} title="Send message" aria-label="Send message"><CircleArrowUp size={28} strokeWidth={1.5} /></button>}

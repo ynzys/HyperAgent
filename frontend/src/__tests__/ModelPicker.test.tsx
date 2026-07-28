@@ -1,0 +1,24 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { ModelPicker } from "../ModelPicker";
+import type { Profile } from "../api";
+
+const profiles: Profile[] = [
+  { id: "deepseek", name: "DeepSeek V4", provider: "openai", model: "deepseek-v4-flash", base_url: "http://localhost", api_key_env: "KEY", temperature: 1, is_default: true, api_key_configured: true },
+  { id: "qwen", name: "Qwen", provider: "openai", model: "qwen-2.5-coder", base_url: "http://localhost", api_key_env: "KEY", temperature: 1, is_default: false, api_key_configured: true },
+];
+
+describe("ModelPicker", () => {
+  it("waits for a model choice before persisting a selected API profile", async () => {
+    const onSelect = vi.fn().mockResolvedValue(undefined);
+    render(<ModelPicker conversationId="conversation-1" profiles={profiles} modelIdsByProfile={{ deepseek: ["deepseek-v4-flash"], qwen: ["qwen-2.5-coder", "qwen-3"] }} selectedProfileId="deepseek" selectedModelId="deepseek-v4-flash" disabled={false} onSelect={onSelect} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "deepseek-v4-flash" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Qwen" }));
+
+    expect(onSelect).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("menuitem", { name: "qwen-3" }));
+
+    await waitFor(() => expect(onSelect).toHaveBeenCalledWith("qwen", "qwen-3"));
+  });
+});

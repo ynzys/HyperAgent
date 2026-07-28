@@ -962,13 +962,15 @@ export function App() {
     return state.profiles.find((p) => p.id === boundProfileId) || activeModel;
   }, [state.profiles, activeModel, state.conversation?.conversation.model_profile_id]);
   const selectedProfileId = selectedProfile?.id || "";
-  const availableModelIds = useMemo(() => {
-    if (!selectedProfile) return [];
+  const modelIdsByProfile = useMemo(() => {
     const bound = state.conversation?.conversation;
-    const ids = [selectedProfile.model, ...(state.catalogs[selectedProfile.id] || [])];
-    if (bound?.model_profile_id === selectedProfile.id && bound.model_id) ids.unshift(bound.model_id);
-    return [...new Set(ids.filter(Boolean))];
-  }, [selectedProfile, state.catalogs, state.conversation?.conversation.model_profile_id, state.conversation?.conversation.model_id]);
+    return Object.fromEntries(state.profiles.map((profile) => {
+      const ids = [profile.model, ...(state.catalogs[profile.id] || [])];
+      if (bound?.model_profile_id === profile.id && bound.model_id) ids.unshift(bound.model_id);
+      return [profile.id, [...new Set(ids.filter(Boolean))]];
+    }));
+  }, [state.profiles, state.catalogs, state.conversation?.conversation.model_profile_id, state.conversation?.conversation.model_id]);
+  const availableModelIds = selectedProfile ? modelIdsByProfile[selectedProfile.id] || [] : [];
   const isBoundToSelectedProfile = Boolean(state.conversation?.conversation.model_profile_id && state.conversation.conversation.model_profile_id === selectedProfile?.id);
   const selectedModelId = isBoundToSelectedProfile
     ? state.conversation?.conversation.model_id || selectedProfile?.model || availableModelIds[0] || ""
@@ -987,17 +989,6 @@ export function App() {
     } finally {
       dispatch({ type: "SET", key: "isChangingModel", value: false });
     }
-  }
-
-  async function changeConversationProfile(profileId: string) {
-    const profile = state.profiles.find((p) => p.id === profileId);
-    if (!profile) return;
-    await updateConversationModel(profile.id, profile.model || state.catalogs[profile.id]?.[0] || null);
-  }
-
-  async function changeConversationModel(modelId: string) {
-    if (!selectedProfile || !modelId) return;
-    await updateConversationModel(selectedProfile.id, modelId);
   }
 
   // ── Render ────────────────────────────────────────────────────────────────
@@ -1075,10 +1066,6 @@ export function App() {
       <header className="conversation-header">
         <div><span className="eyebrow">{state.project ? state.project.display_name : "LOCAL WORKSPACE"}</span><h1>{state.conversation?.conversation.title || "Workspace chats"}</h1></div>
         <div className="header-actions">
-          {state.conversation && <div className="conversation-model">
-            <label className="conversation-model-field"><span>API PROFILE</span><select aria-label="Chat API profile" value={selectedProfileId} onChange={(e) => void changeConversationProfile(e.target.value)} disabled={state.isLoadingConversation || isSelectedConversationRunning || isArchivedConversation || state.isChangingModel || !state.profiles.length}><option value="">{state.profiles.length ? "Choose an API profile" : "Demo mode"}</option>{state.profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}</select></label>
-            <label className="conversation-model-field"><span>MODEL ID</span><select aria-label="Chat model ID" value={selectedModelId} onChange={(e) => void changeConversationModel(e.target.value)} disabled={state.isLoadingConversation || isSelectedConversationRunning || isArchivedConversation || state.isChangingModel || !selectedProfile || !availableModelIds.length}><option value="">{availableModelIds.length ? "Choose a model" : "No models configured"}</option>{availableModelIds.map((modelId) => <option key={modelId} value={modelId}>{modelId}</option>)}</select></label>
-          </div>}
           <button type="button" className="preview-toggle" onClick={() => void togglePreview()} title={state.previewOpen ? "Close preview" : "Open preview"} aria-label={state.previewOpen ? "Close preview" : "Open preview"} aria-pressed={state.previewOpen}>{state.previewOpen ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}</button>
           <button type="button" className="theme-toggle mobile-theme-toggle" onClick={toggleTheme} aria-label={`Switch to ${resolvedTheme === "dark" ? "light" : "dark"} theme`} aria-pressed={resolvedTheme === "light"} title={`Switch to ${resolvedTheme === "dark" ? "light" : "dark"} theme`}>{state.theme === "system" ? <Monitor size={16} /> : resolvedTheme === "dark" ? <Sun size={16} /> : <Moon size={16} />}</button>
         </div>
@@ -1086,7 +1073,7 @@ export function App() {
       {state.isLoadingConversation ? <section className="empty-stage" role="status"><div className="empty-index">...</div><h2>Loading chat...</h2></section> : !state.conversation ? <section className="empty-stage"><div className="empty-index">01</div><h2>Start in a project.</h2><p>{state.project ? "Create a chat to bind its history and runtime state to this working directory." : welcome}</p>{state.project && <button className="primary" onClick={() => void createConversation()}>New chat</button>}</section> : <>
         {isArchivedConversation && <div className="archived-conversation-notice" role="status">This chat is archived. Restore it from its menu before sending messages or changing its model.</div>}
         <div className="transcript" ref={transcriptRef} onScroll={(e) => updateTranscriptFollowState(e.currentTarget)}>{state.conversation.messages.length ? state.conversation.messages.map((message) => <Fragment key={message.id}><MessageView message={message} />{currentRun && runAnchorMessageId(currentRun, state.conversation!.messages) === message.id && <div className="run-strip"><span className="pulse" /> Run active. Events are being persisted locally.</div>}</Fragment>) : <div className="start-copy">This chat is ready. Its Deep Agents thread has been created but no model request has been made.</div>}{currentRun && !state.conversation.messages.some((message) => message.id === runAnchorMessageId(currentRun, state.conversation!.messages)) && <div className="run-strip"><span className="pulse" /> Run active. Events are being persisted locally.</div>}</div>
-        <Composer conversationId={state.conversation.conversation.id} queueCount={queuedMessageCount} archived={isArchivedConversation} runActive={isSelectedConversationRunning} cancelling={isCancellingSelectedRun} canStop={Boolean(selectedConversationActiveRunId)} onSend={send} onCancel={() => void cancel()} />
+        <Composer conversationId={state.conversation.conversation.id} queueCount={queuedMessageCount} archived={isArchivedConversation} runActive={isSelectedConversationRunning} cancelling={isCancellingSelectedRun} canStop={Boolean(selectedConversationActiveRunId)} profiles={state.profiles} modelIdsByProfile={modelIdsByProfile} selectedProfileId={selectedProfileId} selectedModelId={selectedModelId} modelSelectionDisabled={state.isLoadingConversation || isSelectedConversationRunning || isArchivedConversation || state.isChangingModel} onSend={send} onCancel={() => void cancel()} onModelSelect={updateConversationModel} />
       </>}
     </section>
     {state.previewOpen && <aside className="preview-rail">

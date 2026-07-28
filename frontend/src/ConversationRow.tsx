@@ -1,4 +1,5 @@
 import { FormEvent } from "react";
+import { Pin } from "lucide-react";
 import { Conversation } from "./api";
 import "./ConversationRow.css";
 
@@ -20,6 +21,7 @@ export type ConversationRowProps = {
   onArchive: (item: Conversation) => Promise<void>;
   onRestore: (item: Conversation) => Promise<void>;
   onDelete: (item: Conversation) => void;
+  onPinToTop: (item: Conversation) => void;
 };
 
 function time(value: string) {
@@ -29,7 +31,7 @@ function time(value: string) {
 export function ConversationRow({
   item, selected, runActive, menuOpen, renaming, renameValue, busy,
   onSelect, onToggleMenu, onOpenMenu, onBeginRename, onRename, onRenameValueChange,
-  onCancelRename, onArchive, onRestore, onDelete,
+  onCancelRename, onArchive, onRestore, onDelete, onPinToTop,
 }: ConversationRowProps) {
   const archived = item.lifecycle_state === "archived";
   const runIsActive = runActive;
@@ -53,6 +55,7 @@ export function ConversationRow({
         <button type="button" className="conversation-menu-trigger" aria-label={`Chat actions for ${item.title}`} aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => onToggleMenu(item.id)} disabled={busy}>...</button>
         {menuOpen && <div className="conversation-menu" role="menu" aria-label={`Actions for ${item.title}`}>
           <button type="button" role="menuitem" onClick={() => onBeginRename(item)} disabled={busy}>Rename</button>
+          <button type="button" role="menuitem" onClick={() => onPinToTop(item)} disabled={busy}><Pin size={13} /> Pin to top</button>
           {archived
             ? <button type="button" role="menuitem" onClick={() => void onRestore(item)} disabled={busy}>Restore</button>
             : <button type="button" role="menuitem" onClick={() => void onArchive(item)} disabled={busy || runIsActive} title={runIsActive ? blockedActionMessage : undefined}>Archive</button>}

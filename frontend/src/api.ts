@@ -65,6 +65,7 @@ export const api = {
   openProjectDirectory: (id: string) => request<{ ok: boolean }>(`/projects/${id}/open-directory`, { method: "POST" }),
   deleteProject: (id: string) => request<{ ok: boolean }>(`/projects/${id}`, { method: "DELETE" }),
   conversations: (projectId: string, state: ConversationState) => request<Conversation[]>(`/projects/${projectId}/conversations?state=${encodeURIComponent(state)}`),
+  reorderConversations: (projectId: string, state: ConversationState, conversationIds: string[]) => request<Conversation[]>(`/projects/${projectId}/conversations/order`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state, conversation_ids: conversationIds }) }),
   tree: (id: string, path = "") => request<{ path: string; items: TreeItem[] }>(`/projects/${id}/tree?path=${encodeURIComponent(path)}`),
   createConversation: (projectId: string, model?: { model_profile_id: string; model_id?: string | null }) => request<Conversation>(`/projects/${projectId}/conversations`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(model || {}) }),
   conversation: (id: string) => request<Detail>(`/conversations/${id}`),

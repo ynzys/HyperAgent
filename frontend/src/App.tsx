@@ -1,8 +1,9 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useReducer, useRef, type MouseEventHandler, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { closestCenter, DndContext, DragEndEvent, DragOverlay, DragStartEvent, PointerSensor, useSensor, useSensors } from "@dnd-kit/core";
 import { arrayMove, SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Archive, ArchiveRestore, Check, FolderOpen, FolderPlus, GripVertical, ListMinus, MoreHorizontal, Pencil, Pin, Trash2, X } from "lucide-react";
+import { Archive, ArchiveRestore, Check, ChevronDown, ChevronRight, FolderOpen, FolderPlus, GripVertical, ListMinus, MoreHorizontal, PanelRightClose, PanelRightOpen, Pencil, Pin, Plus, Trash2, X } from "lucide-react";
 import { api, ConversationState, Detail, Profile, Project, ProjectListState, TreeItem } from "./api";
 import type { Conversation, Message, Run } from "./api";
 import { ConversationRow } from "./ConversationRow";
@@ -30,20 +31,44 @@ type ProjectSortableRowProps = {
   disabled: boolean;
   onContextMenu: MouseEventHandler<HTMLDivElement>;
   children: ReactNode;
+  details?: ReactNode;
 };
 
-function ProjectSortableRow({ item, selected, disabled, onContextMenu, children }: ProjectSortableRowProps) {
+function ProjectSortableRow({ item, selected, disabled, onContextMenu, children, details }: ProjectSortableRowProps) {
   const { attributes, isDragging, listeners, setActivatorNodeRef, setNodeRef, transform, transition } = useSortable({ id: item.id, disabled });
   const style = { transform: CSS.Transform.toString(transform), transition };
 
-  return <div ref={setNodeRef} style={style} className={`project-row${selected ? " selected" : ""}${isDragging ? " dragging" : ""}`} onContextMenu={onContextMenu}>
-    <button type="button" ref={setActivatorNodeRef} className="project-drag-handle" disabled={disabled} {...attributes} {...listeners} title="Drag to reorder" aria-label={`Drag ${item.display_name} to reorder`}><GripVertical size={14} /></button>
-    {children}
+  return <div ref={setNodeRef} style={style} className={`project-sortable${isDragging ? " dragging" : ""}`}>
+    <div className={`project-row${selected ? " selected" : ""}`} onContextMenu={onContextMenu}>
+      <button type="button" ref={setActivatorNodeRef} className="project-drag-handle" disabled={disabled} {...attributes} {...listeners} title="Drag to reorder" aria-label={`Drag ${item.display_name} to reorder`}><GripVertical size={14} /></button>
+      {children}
+    </div>
+    {details}
   </div>;
 }
 
 function ProjectDragOverlay({ item }: { item: Project }) {
   return <div className="project-drag-overlay"><GripVertical size={14} /><strong>{item.display_name}</strong></div>;
+}
+
+type ConversationSortableRowProps = {
+  item: Conversation;
+  disabled: boolean;
+  children: ReactNode;
+};
+
+function ConversationSortableRow({ item, disabled, children }: ConversationSortableRowProps) {
+  const { attributes, isDragging, listeners, setActivatorNodeRef, setNodeRef, transform, transition } = useSortable({ id: item.id, disabled });
+  const style = { transform: CSS.Transform.toString(transform), transition };
+
+  return <div ref={setNodeRef} style={style} className={`chat-sortable${isDragging ? " dragging" : ""}`}>
+    <button type="button" ref={setActivatorNodeRef} className="chat-drag-handle" disabled={disabled} {...attributes} {...listeners} title="Drag to reorder" aria-label={`Drag ${item.title} to reorder`}><GripVertical size={13} /></button>
+    {children}
+  </div>;
+}
+
+function ConversationDragOverlay({ item }: { item: Conversation }) {
+  return <div className="conversation-drag-overlay"><GripVertical size={13} /><strong>{item.title}</strong></div>;
 }
 
 // ── State ──────────────────────────────────────────────────────────────────
@@ -52,6 +77,9 @@ type State = {
   projects: Project[];
   project: Project | null;
   conversations: Conversation[];
+  conversationLists: Record<string, Partial<Record<ConversationState, Conversation[]>>>;
+  expandedProjectIds: Set<string>;
+  loadingConversationProjectIds: Set<string>;
   conversation: Detail | null;
   tree: TreeItem[];
   expanded: Set<string>;
@@ -76,6 +104,7 @@ type State = {
   isChangingModel: boolean;
   conversationListState: ConversationState;
   isLoadingConversations: boolean;
+  previewOpen: boolean;
   openConversationMenuId: string | null;
   renamingConversationId: string | null;
   renameValue: string;
@@ -92,6 +121,9 @@ function initialState(): State {
     projects: [],
     project: null,
     conversations: [],
+    conversationLists: {},
+    expandedProjectIds: new Set(),
+    loadingConversationProjectIds: new Set(),
     conversation: null,
     tree: [],
     expanded: new Set(),
@@ -116,6 +148,7 @@ function initialState(): State {
     isChangingModel: false,
     conversationListState: "active" as ConversationState,
     isLoadingConversations: false,
+    previewOpen: false,
     openConversationMenuId: null,
     renamingConversationId: null,
     renameValue: "",
@@ -135,6 +168,10 @@ type Action =
   | { type: "SET"; key: keyof State; value: State[keyof State] }
   | { type: "SET_CONVERSATION"; value: Detail | null; transform?: (current: Detail) => Detail }
   | { type: "SET_CONVERSATIONS"; value: Conversation[] | ((prev: Conversation[]) => Conversation[]) }
+  | { type: "SET_PROJECT_CONVERSATIONS"; projectId: string; stateFilter: ConversationState; items: Conversation[] }
+  | { type: "PATCH_CACHED_CONVERSATION"; value: Conversation }
+  | { type: "SET_EXPANDED_PROJECTS"; value: Set<string> }
+  | { type: "SET_LOADING_CONVERSATION_PROJECTS"; value: Set<string> }
   | { type: "SET_EXPANDED"; value: Set<string> }
   | { type: "SET_CHILDREN"; value: Record<string, TreeItem[]> }
   | { type: "SET_DRAFT"; value: string }
@@ -160,6 +197,34 @@ function reducer(state: State, action: Action): State {
       const next = typeof action.value === "function" ? action.value(state.conversations) : action.value;
       return { ...state, conversations: next };
     }
+
+    case "SET_PROJECT_CONVERSATIONS": {
+      const conversationLists = {
+        ...state.conversationLists,
+        [action.projectId]: { ...state.conversationLists[action.projectId], [action.stateFilter]: action.items },
+      };
+      const conversations = state.project?.id === action.projectId && state.conversationListState === action.stateFilter
+        ? action.items
+        : state.conversations;
+      return { ...state, conversationLists, conversations };
+    }
+
+    case "PATCH_CACHED_CONVERSATION": {
+      const conversationLists = Object.fromEntries(Object.entries(state.conversationLists).map(([projectId, lists]) => [
+        projectId,
+        Object.fromEntries(Object.entries(lists).map(([stateFilter, items]) => [
+          stateFilter,
+          items?.map((item) => item.id === action.value.id ? { ...item, ...action.value } : item),
+        ])),
+      ]));
+      return { ...state, conversationLists };
+    }
+
+    case "SET_EXPANDED_PROJECTS":
+      return { ...state, expandedProjectIds: action.value };
+
+    case "SET_LOADING_CONVERSATION_PROJECTS":
+      return { ...state, loadingConversationProjectIds: action.value };
 
     case "SET_EXPANDED":
       return { ...state, expanded: action.value };
@@ -205,14 +270,13 @@ function reducer(state: State, action: Action): State {
       return { ...state, theme: action.value };
 
     case "CLEAR_WORKSPACE":
-      return { ...state, project: null, conversations: [], conversation: null, tree: [], children: {}, expanded: new Set(), selectedConversationId: null, isLoadingConversation: false, draft: "" };
+      return { ...state, project: null, conversations: [], conversation: null, tree: [], children: {}, expanded: new Set(), expandedProjectIds: new Set(), selectedConversationId: null, isLoadingConversation: false, draft: "" };
 
     case "RESET_WORKSPACE":
       return {
         ...state,
         project: action.project,
         conversations: action.conversations,
-        conversationListState: "active" as ConversationState,
         openConversationMenuId: null,
         renamingConversationId: null,
         openProjectMenuId: null,
@@ -223,6 +287,10 @@ function reducer(state: State, action: Action): State {
         selectedConversationId: null,
         isLoadingConversation: false,
         conversation: null,
+        conversationLists: {
+          ...state.conversationLists,
+          [action.project.id]: { ...state.conversationLists[action.project.id], [state.conversationListState]: action.conversations },
+        },
       };
 
     default:
@@ -236,13 +304,16 @@ export function App() {
   const [state, dispatch] = useReducer(reducer, null, initialState);
 
   const transcriptRef = useRef<HTMLDivElement>(null);
+  const conversationDragOverlayRootRef = useRef<HTMLDivElement>(null);
   const shouldFollowTranscriptRef = useRef(true);
   const selectedConversationIdRef = useRef<string | null>(null);
   const selectionRequestIdRef = useRef(0);
   const conversationStateRef = useRef<ConversationState>("active");
   const watchedRunIdsRef = useRef(new Set<string>());
   const [activeProjectDragId, setActiveProjectDragId] = useReducer((_: string | null, value: string | null) => value, null);
+  const [activeConversationDrag, setActiveConversationDrag] = useReducer((_: { projectId: string; conversationId: string } | null, value: { projectId: string; conversationId: string } | null) => value, null);
   const projectSortSensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
+  const conversationSortSensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
 
   const transcriptTail = state.conversation?.messages.at(-1);
   const isArchivedConversation = state.conversation?.conversation.lifecycle_state === "archived";
@@ -275,6 +346,7 @@ export function App() {
 
   function applyConversationUpdate(updated: Conversation) {
     dispatch({ type: "SET_CONVERSATIONS", value: (items) => items.map((item) => item.id === updated.id ? { ...item, ...updated } : item) });
+    dispatch({ type: "PATCH_CACHED_CONVERSATION", value: updated });
     dispatch({ type: "SET_CONVERSATION", value: null, transform: (current) => current.conversation.id === updated.id ? { ...current, conversation: { ...current.conversation, ...updated } } : current });
   }
 
@@ -312,7 +384,7 @@ export function App() {
       dispatch({ type: "SET", key: "projects", value: savedProjects });
       dispatch({ type: "SET", key: "profiles", value: savedProfiles });
       void loadCatalogs(savedProfiles);
-      if (savedProjects[0]) await activateProject(savedProjects[0]);
+      if (savedProjects[0]) await expandProject(savedProjects[0], true);
     } catch (error) {
       dispatch({ type: "SET", key: "notice", value: `Local runtime unavailable: ${(error as Error).message}` });
     }
@@ -335,11 +407,19 @@ export function App() {
   // ── Workspace ─────────────────────────────────────────────────────────────
 
   async function activateProject(next: Project, initialConversations?: Conversation[]) {
-    const data = initialConversations ? { project: next, conversations: initialConversations } : await api.project(next.id);
-    const root = await api.tree(next.id);
+    const conversations = initialConversations || state.conversationLists[next.id]?.[conversationStateRef.current] || [];
+    const existingTree = state.project?.id === next.id ? state.tree : [];
     selectionRequestIdRef.current += 1;
     selectedConversationIdRef.current = null;
-    dispatch({ type: "RESET_WORKSPACE", project: data.project, conversations: data.conversations, treeRoot: root.items });
+    dispatch({ type: "RESET_WORKSPACE", project: next, conversations, treeRoot: existingTree });
+    if (state.previewOpen && (!existingTree.length || state.project?.id !== next.id)) {
+      try {
+        const root = await api.tree(next.id);
+        dispatch({ type: "SET", key: "tree", value: root.items });
+      } catch (error) {
+        dispatch({ type: "SET", key: "notice", value: (error as Error).message });
+      }
+    }
   }
 
   async function openProject() {
@@ -350,7 +430,7 @@ export function App() {
       if (data.cancelled || !data.project || !data.conversations) return;
       dispatch({ type: "SET", key: "projectListState", value: "active" });
       dispatch({ type: "SET", key: "projects", value: await api.projects() });
-      await activateProject(data.project, data.conversations);
+      await expandProject(data.project, true, data.conversations);
     } catch (error) {
       dispatch({ type: "SET", key: "notice", value: (error as Error).message });
     } finally {
@@ -535,6 +615,52 @@ export function App() {
     void persistProjectOrder(state.projects, nextOrder);
   }
 
+  async function persistConversationOrder(
+    projectId: string,
+    stateFilter: ConversationState,
+    previousOrder: Conversation[],
+    nextOrder: Conversation[],
+  ) {
+    try {
+      const saved = await api.reorderConversations(projectId, stateFilter, nextOrder.map((item) => item.id));
+      dispatch({ type: "SET_PROJECT_CONVERSATIONS", projectId, stateFilter, items: saved });
+    } catch (error) {
+      dispatch({ type: "SET_PROJECT_CONVERSATIONS", projectId, stateFilter, items: previousOrder });
+      dispatch({ type: "SET", key: "notice", value: `Unable to save chat order: ${(error as Error).message}` });
+    }
+  }
+
+  function pinConversationToTop(item: Conversation) {
+    const stateFilter = item.lifecycle_state;
+    const currentOrder = state.conversationLists[item.project_id]?.[stateFilter] || [];
+    const sourceIndex = currentOrder.findIndex((conversation) => conversation.id === item.id);
+    if (sourceIndex <= 0) {
+      dispatch({ type: "SET", key: "openConversationMenuId", value: null });
+      return;
+    }
+    const nextOrder = arrayMove(currentOrder, sourceIndex, 0);
+    dispatch({ type: "SET", key: "openConversationMenuId", value: null });
+    dispatch({ type: "SET_PROJECT_CONVERSATIONS", projectId: item.project_id, stateFilter, items: nextOrder });
+    void persistConversationOrder(item.project_id, stateFilter, currentOrder, nextOrder);
+  }
+
+  function beginConversationSort(projectId: string, event: DragStartEvent) {
+    setActiveConversationDrag({ projectId, conversationId: String(event.active.id) });
+  }
+
+  function finishConversationSort(projectId: string, stateFilter: ConversationState, event: DragEndEvent) {
+    setActiveConversationDrag(null);
+    const overId = event.over?.id;
+    if (!overId || event.active.id === overId) return;
+    const currentOrder = state.conversationLists[projectId]?.[stateFilter] || [];
+    const sourceIndex = currentOrder.findIndex((item) => item.id === event.active.id);
+    const targetIndex = currentOrder.findIndex((item) => item.id === overId);
+    if (sourceIndex < 0 || targetIndex < 0) return;
+    const nextOrder = arrayMove(currentOrder, sourceIndex, targetIndex);
+    dispatch({ type: "SET_PROJECT_CONVERSATIONS", projectId, stateFilter, items: nextOrder });
+    void persistConversationOrder(projectId, stateFilter, currentOrder, nextOrder);
+  }
+
   async function toggleFolder(item: TreeItem) {
     if (!state.project || item.kind !== "directory") return;
     const next = new Set(state.expanded);
@@ -549,23 +675,72 @@ export function App() {
     }
   }
 
+  async function togglePreview() {
+    const nextOpen = !state.previewOpen;
+    dispatch({ type: "SET", key: "previewOpen", value: nextOpen });
+    if (!nextOpen || !state.project || state.tree.length) return;
+    try {
+      const root = await api.tree(state.project.id);
+      dispatch({ type: "SET", key: "tree", value: root.items });
+    } catch (error) {
+      dispatch({ type: "SET", key: "notice", value: (error as Error).message });
+    }
+  }
+
   // ── Conversation list ─────────────────────────────────────────────────────
 
   async function refreshConversationList(projectId: string, stateFilter = conversationStateRef.current) {
     const items = await api.conversations(projectId, stateFilter);
-    if (state.project?.id === projectId && conversationStateRef.current === stateFilter) dispatch({ type: "SET_CONVERSATIONS", value: items });
+    dispatch({ type: "SET_PROJECT_CONVERSATIONS", projectId, stateFilter, items });
     return items;
   }
 
+  async function loadProjectConversations(projectId: string, stateFilter = conversationStateRef.current, force = false) {
+    const cached = state.conversationLists[projectId]?.[stateFilter];
+    if (!force && cached) return cached;
+    const loading = new Set(state.loadingConversationProjectIds);
+    loading.add(projectId);
+    dispatch({ type: "SET_LOADING_CONVERSATION_PROJECTS", value: loading });
+    try {
+      return await refreshConversationList(projectId, stateFilter);
+    } finally {
+      const nextLoading = new Set(loading);
+      nextLoading.delete(projectId);
+      dispatch({ type: "SET_LOADING_CONVERSATION_PROJECTS", value: nextLoading });
+    }
+  }
+
+  async function expandProject(item: Project, force = false, initialConversations?: Conversation[]) {
+    const expanded = new Set(state.expandedProjectIds);
+    const wasExpanded = expanded.has(item.id);
+    if (wasExpanded && !force) {
+      expanded.delete(item.id);
+      dispatch({ type: "SET_EXPANDED_PROJECTS", value: expanded });
+      return;
+    }
+    expanded.add(item.id);
+    dispatch({ type: "SET_EXPANDED_PROJECTS", value: expanded });
+    if (state.project?.id !== item.id) await activateProject(item, initialConversations);
+    if (initialConversations) {
+      dispatch({ type: "SET_PROJECT_CONVERSATIONS", projectId: item.id, stateFilter: "active", items: initialConversations });
+      return;
+    }
+    try {
+      await loadProjectConversations(item.id);
+    } catch (error) {
+      dispatch({ type: "SET", key: "notice", value: (error as Error).message });
+    }
+  }
+
   async function changeConversationListState(nextState: ConversationState) {
-    if (nextState === state.conversationListState || !state.project) return;
+    if (nextState === state.conversationListState) return;
     const previousState = state.conversationListState;
     updateConversationListState(nextState);
     dispatch({ type: "SET", key: "openConversationMenuId", value: null });
     dispatch({ type: "SET", key: "renamingConversationId", value: null });
     dispatch({ type: "SET", key: "isLoadingConversations", value: true });
     try {
-      await refreshConversationList(state.project.id, nextState);
+      await Promise.all([...state.expandedProjectIds].map((projectId) => loadProjectConversations(projectId, nextState)));
     } catch (error) {
       updateConversationListState(previousState);
       dispatch({ type: "SET", key: "notice", value: (error as Error).message });
@@ -576,21 +751,24 @@ export function App() {
 
   // ── Conversation detail ───────────────────────────────────────────────────
 
-  async function createConversation() {
-    if (!state.project) return;
+  async function createConversation(projectId = state.project?.id) {
+    if (!projectId) return;
     const defaultProfile = state.profiles.find((p) => p.is_default) || state.profiles[0];
     const model = defaultProfile?.model || state.catalogs[defaultProfile?.id || ""]?.[0] || null;
     try {
-      const next = await api.createConversation(state.project.id, defaultProfile ? { model_profile_id: defaultProfile.id, model_id: model } : undefined);
+      const next = await api.createConversation(projectId, defaultProfile ? { model_profile_id: defaultProfile.id, model_id: model } : undefined);
       updateConversationListState("active");
-      dispatch({ type: "SET_CONVERSATIONS", value: await api.conversations(state.project.id, "active") });
-      await selectConversation(next.id);
+      const project = state.projects.find((item) => item.id === projectId) || state.project;
+      if (project) await expandProject(project, true);
+      await refreshConversationList(projectId, "active");
+      await selectConversation(next.id, project || undefined);
     } catch (error) {
       dispatch({ type: "SET", key: "notice", value: (error as Error).message });
     }
   }
 
-  async function selectConversation(id: string) {
+  async function selectConversation(id: string, owner?: Project) {
+    if (owner && state.project?.id !== owner.id) await activateProject(owner);
     const selectionRequestId = ++selectionRequestIdRef.current;
     const previousConversation = state.conversation;
     const previousConversationId = selectedConversationIdRef.current;
@@ -840,13 +1018,15 @@ export function App() {
 
   // ── Render ────────────────────────────────────────────────────────────────
 
-  return <main className="shell" data-theme={state.theme} onContextMenu={(event) => event.preventDefault()}>
-    <aside className="project-rail">
+  return <main className={`shell${state.previewOpen ? " preview-open" : ""}`} data-theme={state.theme} onContextMenu={(event) => event.preventDefault()}>
+    <div ref={conversationDragOverlayRootRef} className="conversation-drag-overlay-root" />
+    <aside className="navigation-rail">
       <div className="brand"><span className="brand-mark">H</span><span>HyperAgent</span><span className="beta">LOCAL</span></div>
       <div className="rail-head"><span>PROJECTS</span><button type="button" disabled={state.isChoosingFolder} onClick={openProject} title="Open local folder" aria-label="Open local folder">{state.isChoosingFolder ? "Opening..." : <FolderPlus size={16} />}</button></div>
       <div className="project-filter" role="tablist" aria-label="Project state"><button type="button" className={state.projectListState === "active" ? "active" : ""} onClick={() => void changeProjectListState("active")} aria-selected={state.projectListState === "active"}>Active</button><button type="button" className={state.projectListState === "archived" ? "active" : ""} onClick={() => void changeProjectListState("archived")} aria-selected={state.projectListState === "archived"}>Archived</button><button type="button" className={state.projectListState === "removed" ? "active" : ""} onClick={() => void changeProjectListState("removed")} aria-selected={state.projectListState === "removed"}>Removed</button></div>
+      <div className="chat-navigation-head"><span>CHATS</span><label className="conversation-state-filter"><select aria-label="Chat state" value={state.conversationListState} onChange={(e) => void changeConversationListState(e.target.value as ConversationState)} disabled={state.isLoadingConversations}><option value="active">Active</option><option value="archived">Archived</option></select></label></div>
       <DndContext sensors={projectSortSensors} collisionDetection={closestCenter} onDragStart={beginProjectSort} onDragCancel={() => setActiveProjectDragId(null)} onDragEnd={finishProjectSort}>
-        <nav className="project-list" aria-busy={state.isLoadingProjects}>
+        <nav className="project-list project-chat-list" aria-busy={state.isLoadingProjects}>
         {state.projects.length ? <SortableContext items={state.projects.map((item) => item.id)} strategy={verticalListSortingStrategy}>{state.projects.map((item) => {
           if (state.renamingProjectId === item.id) {
             return <form key={item.id} className="project-rename" onSubmit={(event) => void renameProject(event, item.id)}>
@@ -855,14 +1035,35 @@ export function App() {
               <button type="button" onClick={cancelProjectRename} title="Cancel rename" aria-label="Cancel rename"><X size={14} /></button>
             </form>;
           }
+          const chats = state.conversationLists[item.id]?.[state.conversationListState] || [];
+          const activeDraggedChat = activeConversationDrag?.projectId === item.id
+            ? chats.find((chat) => chat.id === activeConversationDrag.conversationId)
+            : undefined;
           return <ProjectSortableRow
             key={item.id}
             item={item}
             selected={state.project?.id === item.id}
             disabled={Boolean(state.projectActionId)}
             onContextMenu={(event) => { event.preventDefault(); dispatch({ type: "SET", key: "openProjectMenuId", value: item.id }); }}
+            details={state.expandedProjectIds.has(item.id) ? <div className="project-chat-group" aria-busy={state.loadingConversationProjectIds.has(item.id)}>
+              {state.loadingConversationProjectIds.has(item.id) ? <div className="conversation-empty">Loading chats...</div> : chats.length ? <DndContext sensors={conversationSortSensors} collisionDetection={closestCenter} onDragStart={(event) => beginConversationSort(item.id, event)} onDragCancel={() => setActiveConversationDrag(null)} onDragEnd={(event) => finishConversationSort(item.id, state.conversationListState, event)}>
+                <SortableContext items={chats.map((chat) => chat.id)} strategy={verticalListSortingStrategy}>
+                  {chats.map((chat) => <ConversationSortableRow key={chat.id} item={chat} disabled={Boolean(state.conversationActionId)}>
+                    <ConversationRow item={chat} selected={state.selectedConversationId === chat.id} runActive={Boolean(chat.active_run_status) || state.runningConversationIds.has(chat.id)} menuOpen={state.openConversationMenuId === chat.id} renaming={state.renamingConversationId === chat.id} renameValue={state.renameValue} busy={state.conversationActionId === chat.id} onSelect={(conversationId) => selectConversation(conversationId, item)} onToggleMenu={(id) => dispatch({ type: "SET", key: "openConversationMenuId", value: state.openConversationMenuId === id ? null : id })} onOpenMenu={(id) => dispatch({ type: "SET", key: "openConversationMenuId", value: id })} onBeginRename={beginRename} onRename={renameConversation} onRenameValueChange={(v) => dispatch({ type: "SET", key: "renameValue", value: v })} onCancelRename={cancelRename} onArchive={archiveConversation} onRestore={restoreConversation} onDelete={requestConversationDeletion} onPinToTop={pinConversationToTop} />
+                  </ConversationSortableRow>)}
+                </SortableContext>
+                {activeDraggedChat && conversationDragOverlayRootRef.current && createPortal(
+                  <DragOverlay><ConversationDragOverlay item={activeDraggedChat} /></DragOverlay>,
+                  conversationDragOverlayRootRef.current,
+                )}
+              </DndContext> : <div className="conversation-empty">No {state.conversationListState} chats.</div>}
+            </div> : undefined}
           >
-            <button type="button" className="project-select" disabled={item.archived || item.removed || state.projectActionId === item.id} onClick={() => void activateProject(item)} title={item.canonical_path}><span>{item.display_name}</span></button>
+            <div className="project-main">
+              <button type="button" className="project-expand" disabled={item.removed || state.projectActionId === item.id} onClick={() => void expandProject(item)} title={state.expandedProjectIds.has(item.id) ? "Collapse chats" : "Expand chats"} aria-label={`${state.expandedProjectIds.has(item.id) ? "Collapse" : "Expand"} chats for ${item.display_name}`}>{state.expandedProjectIds.has(item.id) ? <ChevronDown size={15} /> : <ChevronRight size={15} />}</button>
+              <button type="button" className="project-select" disabled={item.archived || item.removed || state.projectActionId === item.id} onClick={() => void activateProject(item)} title={item.canonical_path}><span>{item.display_name}</span></button>
+              <button type="button" className="project-new-chat" disabled={item.archived || item.removed || state.projectActionId === item.id} onClick={() => void createConversation(item.id)} title="New chat" aria-label={`New chat in ${item.display_name}`}><Plus size={14} /></button>
+            </div>
             <button type="button" className="project-menu-trigger" data-action-menu="project" disabled={state.projectActionId === item.id} onClick={() => dispatch({ type: "SET", key: "openProjectMenuId", value: state.openProjectMenuId === item.id ? null : item.id })} onContextMenu={(event) => { event.preventDefault(); dispatch({ type: "SET", key: "openProjectMenuId", value: item.id }); }} title="Project actions" aria-label={`Project actions for ${item.display_name}`}><MoreHorizontal size={16} /></button>
             {state.openProjectMenuId === item.id && <div className="project-menu" data-action-menu="project">{item.removed ? <><button type="button" onClick={() => void restoreProjectToList(item)}><ArchiveRestore size={14} /> Restore to list</button><button type="button" onClick={() => void deleteProject(item)}><Trash2 size={14} /> Delete data</button></> : item.archived ? <><button type="button" onClick={() => void restoreProject(item)}><ArchiveRestore size={14} /> Restore</button><button type="button" onClick={() => void deleteProject(item)}><Trash2 size={14} /> Delete data</button></> : <><button type="button" onClick={() => void openProjectDirectory(item)}><FolderOpen size={14} /> Open folder</button><button type="button" disabled={state.projects[0]?.id === item.id} onClick={() => pinProjectToTop(item)}><Pin size={14} /> Pin to top</button><button type="button" onClick={() => beginProjectRename(item)}><Pencil size={14} /> Rename</button><button type="button" onClick={() => void archiveProject(item)}><Archive size={14} /> Archive</button><button type="button" onClick={() => void removeProject(item)}><ListMinus size={14} /> Remove</button><button type="button" onClick={() => void deleteProject(item)}><Trash2 size={14} /> Delete data</button></>}</div>}
           </ProjectSortableRow>;
@@ -870,12 +1071,6 @@ export function App() {
         </nav>
         <DragOverlay>{activeProjectDragId ? <ProjectDragOverlay item={state.projects.find((item) => item.id === activeProjectDragId)!} /> : null}</DragOverlay>
       </DndContext>
-      {state.project ? <section className="project-explorer"><div className="explorer-head"><span>FILES</span><strong title={state.project.canonical_path}>{state.project.display_name}</strong></div><nav className="tree">{state.tree.map((item) => <TreeNode key={item.path} item={item} depth={0} expanded={state.expanded} children={state.children} onToggle={toggleFolder} />)}</nav></section> : <div className="empty-rail">Select a project to establish the working context.</div>}
-    </aside>
-    <aside className="conversation-rail">
-      <div className="rail-head"><span>CHATS</span><button disabled={!state.project || state.isLoadingConversations} onClick={createConversation}>New chat</button></div>
-      {state.project && <><div className="workspace-label">{state.project.display_name}</div><div className="conversation-toolbar"><label className="conversation-state-filter"><span>SHOW</span><select aria-label="Chat state" value={state.conversationListState} onChange={(e) => void changeConversationListState(e.target.value as ConversationState)} disabled={state.isLoadingConversations}><option value="active">Active</option><option value="archived">Archived</option></select></label></div></>}
-      <div className="conversation-list" aria-busy={state.isLoadingConversations}>{state.conversations.length ? state.conversations.map((item) => <ConversationRow key={item.id} item={item} selected={state.selectedConversationId === item.id} runActive={Boolean(item.active_run_status) || state.runningConversationIds.has(item.id)} menuOpen={state.openConversationMenuId === item.id} renaming={state.renamingConversationId === item.id} renameValue={state.renameValue} busy={state.conversationActionId === item.id} onSelect={selectConversation} onToggleMenu={(id) => dispatch({ type: "SET", key: "openConversationMenuId", value: state.openConversationMenuId === id ? null : id })} onOpenMenu={(id) => dispatch({ type: "SET", key: "openConversationMenuId", value: id })} onBeginRename={beginRename} onRename={renameConversation} onRenameValueChange={(v) => dispatch({ type: "SET", key: "renameValue", value: v })} onCancelRename={cancelRename} onArchive={archiveConversation} onRestore={restoreConversation} onDelete={requestConversationDeletion} />) : <div className="conversation-empty">{state.project ? `No ${state.conversationListState} chats.` : "Choose a project to view chats."}</div>}</div>
       <div className="rail-footer"><div className="rail-footer-actions"><button onClick={() => dispatch({ type: "SET", key: "showSettings", value: true })}>Model settings</button><button type="button" className="theme-toggle" onClick={() => dispatch({ type: "SET_THEME", value: state.theme === "dark" ? "light" : "dark" })} aria-label={`Switch to ${state.theme === "dark" ? "light" : "dark"} theme`} aria-pressed={state.theme === "light"} title={`Switch to ${state.theme === "dark" ? "light" : "dark"} theme`}><span aria-hidden="true">{state.theme === "dark" ? "☀" : "☾"}</span></button></div><span>{activeModel ? activeModel.name : "Demo mode"}</span></div>
     </aside>
     <section className="workbench">
@@ -886,15 +1081,20 @@ export function App() {
             <label className="conversation-model-field"><span>API PROFILE</span><select aria-label="Chat API profile" value={selectedProfileId} onChange={(e) => void changeConversationProfile(e.target.value)} disabled={state.isLoadingConversation || isSelectedConversationRunning || isArchivedConversation || state.isChangingModel || !state.profiles.length}><option value="">{state.profiles.length ? "Choose an API profile" : "Demo mode"}</option>{state.profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}</select></label>
             <label className="conversation-model-field"><span>MODEL ID</span><select aria-label="Chat model ID" value={selectedModelId} onChange={(e) => void changeConversationModel(e.target.value)} disabled={state.isLoadingConversation || isSelectedConversationRunning || isArchivedConversation || state.isChangingModel || !selectedProfile || !availableModelIds.length}><option value="">{availableModelIds.length ? "Choose a model" : "No models configured"}</option>{availableModelIds.map((modelId) => <option key={modelId} value={modelId}>{modelId}</option>)}</select></label>
           </div>}
+          <button type="button" className="preview-toggle" onClick={() => void togglePreview()} title={state.previewOpen ? "Close preview" : "Open preview"} aria-label={state.previewOpen ? "Close preview" : "Open preview"} aria-pressed={state.previewOpen}>{state.previewOpen ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}</button>
           <button type="button" className="theme-toggle mobile-theme-toggle" onClick={() => dispatch({ type: "SET_THEME", value: state.theme === "dark" ? "light" : "dark" })} aria-label={`Switch to ${state.theme === "dark" ? "light" : "dark"} theme`} aria-pressed={state.theme === "light"} title={`Switch to ${state.theme === "dark" ? "light" : "dark"} theme`}><span aria-hidden="true">{state.theme === "dark" ? "☀" : "☾"}</span></button>
         </div>
       </header>
-      {state.isLoadingConversation ? <section className="empty-stage" role="status"><div className="empty-index">...</div><h2>Loading chat...</h2></section> : !state.conversation ? <section className="empty-stage"><div className="empty-index">01</div><h2>Start in a project.</h2><p>{state.project ? "Create a chat to bind its history and runtime state to this working directory." : welcome}</p>{state.project && <button className="primary" onClick={createConversation}>New chat</button>}</section> : <>
+      {state.isLoadingConversation ? <section className="empty-stage" role="status"><div className="empty-index">...</div><h2>Loading chat...</h2></section> : !state.conversation ? <section className="empty-stage"><div className="empty-index">01</div><h2>Start in a project.</h2><p>{state.project ? "Create a chat to bind its history and runtime state to this working directory." : welcome}</p>{state.project && <button className="primary" onClick={() => void createConversation()}>New chat</button>}</section> : <>
         {isArchivedConversation && <div className="archived-conversation-notice" role="status">This chat is archived. Restore it from its menu before sending messages or changing its model.</div>}
         <div className="transcript" ref={transcriptRef} onScroll={(e) => updateTranscriptFollowState(e.currentTarget)}>{state.conversation.messages.length ? state.conversation.messages.map((message) => <Fragment key={message.id}><MessageView message={message} />{currentRun && runAnchorMessageId(currentRun, state.conversation!.messages) === message.id && <div className="run-strip"><span className="pulse" /> Run active. Events are being persisted locally.</div>}</Fragment>) : <div className="start-copy">This chat is ready. Its Deep Agents thread has been created but no model request has been made.</div>}{currentRun && !state.conversation.messages.some((message) => message.id === runAnchorMessageId(currentRun, state.conversation!.messages)) && <div className="run-strip"><span className="pulse" /> Run active. Events are being persisted locally.</div>}</div>
         <form className="composer" onSubmit={send}><div className="queue-status" role="status">Queue: {queuedMessageCount}{queuedMessageCount === 1 ? " message" : " messages"}</div><div className="composer-input-wrap"><textarea value={state.draft} onChange={(e) => dispatch({ type: "SET_DRAFT", value: e.target.value })} placeholder={isArchivedConversation ? "Restore this chat to continue" : isSelectedConversationRunning ? "Run active — type to queue a reply" : "Ask about this project..."} disabled={isArchivedConversation} rows={2} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } }} />{isSelectedConversationRunning ? (isCancellingSelectedRun ? <span className="composer-btn cancelling">Stopping…</span> : <button type="button" className="composer-btn stop" onClick={cancel} disabled={!selectedConversationActiveRunId} title="Stop run" aria-label="Stop run"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="12" cy="12" r="10"/><rect x="8" y="8" width="8" height="8" rx="1" fill="currentColor" stroke="none"/></svg></button>) : <button type="submit" className="composer-btn send" disabled={!state.draft.trim() || isArchivedConversation} title="Send message" aria-label="Send message"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="8"/><polyline points="9 11 12 8 15 11"/></svg></button>}</div></form>
       </>}
     </section>
+    {state.previewOpen && <aside className="preview-rail">
+      <div className="preview-head"><div><span>PREVIEW</span><strong title={state.project?.canonical_path}>{state.project?.display_name || "No project selected"}</strong></div><button type="button" onClick={() => void togglePreview()} title="Close preview" aria-label="Close preview"><PanelRightClose size={16} /></button></div>
+      {state.project ? <><nav className="tree preview-tree">{state.tree.map((item) => <TreeNode key={item.path} item={item} depth={0} expanded={state.expanded} children={state.children} onToggle={toggleFolder} />)}</nav><div className="preview-empty">Select a file to inspect it here.</div></> : <div className="empty-rail">Select a project to browse its files.</div>}
+    </aside>}
     {state.notice && <div className="notice" role="alert"><span>{state.notice}</span><button onClick={() => dispatch({ type: "SET", key: "notice", value: null })}>Dismiss</button></div>}
     {state.pendingDeletion && <DeleteConversationDialog conversation={state.pendingDeletion} deleting={state.conversationActionId === state.pendingDeletion.id} onCancel={() => dispatch({ type: "SET", key: "pendingDeletion", value: null })} onConfirm={deleteConversation} />}
     {state.showSettings && <Settings profiles={state.profiles} onClose={() => dispatch({ type: "SET", key: "showSettings", value: false })} onSaved={refreshProfiles} />}

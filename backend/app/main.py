@@ -94,6 +94,11 @@ class ConversationTitleRequest(BaseModel):
         return normalized
 
 
+class ConversationOrderRequest(BaseModel):
+    state: ConversationState
+    conversation_ids: list[str]
+
+
 class ProfileRequest(BaseModel):
     id: str | None = None
     name: str
@@ -276,6 +281,16 @@ def list_conversations(project_id: str, state: ConversationState = ConversationS
         return store.conversations(project_id, state)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
+
+
+@app.put("/projects/{project_id}/conversations/order")
+def reorder_conversations(project_id: str, body: ConversationOrderRequest):
+    try:
+        return store.reorder_conversations(project_id, body.state, body.conversation_ids)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
 
 
 @app.get("/projects/{project_id}/tree")

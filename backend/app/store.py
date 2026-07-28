@@ -93,7 +93,8 @@ class Store:
             CREATE TABLE IF NOT EXISTS conversations (
               id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id), title TEXT NOT NULL,
               lifecycle_state TEXT NOT NULL, model_profile_id TEXT REFERENCES model_profiles(id),
-              model_id TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, archived_at TEXT
+              model_id TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, archived_at TEXT,
+              list_order INTEGER NOT NULL DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS runtime_bindings (
               conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
@@ -152,6 +153,19 @@ class Store:
         conversation_columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(conversations)")}
         if "model_id" not in conversation_columns:
             self.conn.execute("ALTER TABLE conversations ADD COLUMN model_id TEXT")
+        if "list_order" not in conversation_columns:
+            self.conn.execute("ALTER TABLE conversations ADD COLUMN list_order INTEGER NOT NULL DEFAULT 0")
+            rows = self.conn.execute(
+                "SELECT id, project_id, lifecycle_state FROM conversations ORDER BY project_id, lifecycle_state, updated_at DESC, id"
+            ).fetchall()
+            orders: dict[tuple[str, str], int] = {}
+            updates: list[tuple[int, str]] = []
+            for row in rows:
+                key = (row["project_id"], row["lifecycle_state"])
+                order = orders.get(key, 0)
+                updates.append((order, row["id"]))
+                orders[key] = order + 1
+            self.conn.executemany("UPDATE conversations SET list_order = ? WHERE id = ?", updates)
         self.conn.commit()
 
     def _migrate_model_profile_transport_settings(self) -> None:
@@ -357,7 +371,7 @@ class Store:
             """SELECT c.*, (SELECT status FROM runs r WHERE r.conversation_id = c.id
                AND r.status IN ('queued','resolving','running','waiting_approval','resuming')
                ORDER BY CASE WHEN r.status = 'queued' THEN 1 ELSE 0 END, sequence ASC LIMIT 1) active_run_status
-               FROM conversations c WHERE project_id = ? AND lifecycle_state = ? ORDER BY updated_at DESC""",
+               FROM conversations c WHERE project_id = ? AND lifecycle_state = ? ORDER BY list_order, id""",
             (project_id, lifecycle_state.value),
         )
         return [self._conversation(r) for r in rows]
@@ -376,15 +390,45 @@ class Store:
         with self.transaction() as conn:
             conn.execute(
                 """INSERT INTO conversations
-                   (id, project_id, title, lifecycle_state, model_profile_id, model_id, created_at, updated_at, archived_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)""",
-                (conversation_id, project_id, "New chat", ConversationState.ACTIVE, model_profile_id, model_id, timestamp, timestamp),
+                   (id, project_id, title, lifecycle_state, model_profile_id, model_id, created_at, updated_at, archived_at, list_order)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)""",
+                (conversation_id, project_id, "New chat", ConversationState.ACTIVE, model_profile_id, model_id, timestamp, timestamp, self._next_conversation_order(conn, project_id)),
             )
             conn.execute(
                 "INSERT INTO runtime_bindings VALUES (?, 'deepagents', ?, '0.1', '', ?)",
                 (conversation_id, uid(), timestamp),
             )
         return self.conversation_summary(conversation_id)
+
+    def reorder_conversations(
+        self,
+        project_id: str,
+        lifecycle_state: ConversationState,
+        conversation_ids: list[str],
+    ) -> list[ConversationSummary]:
+        lifecycle_state = ConversationState(lifecycle_state)
+        if len(conversation_ids) != len(set(conversation_ids)):
+            raise ValueError("Conversation order must not contain duplicate chat IDs")
+
+        with self.transaction() as conn:
+            self._project_or_raise(conn, project_id)
+            rows = conn.execute(
+                "SELECT id FROM conversations WHERE project_id = ? AND lifecycle_state = ? ORDER BY list_order, id",
+                (project_id, lifecycle_state.value),
+            ).fetchall()
+            visible_ids = [row["id"] for row in rows]
+            if set(conversation_ids) != set(visible_ids) or len(conversation_ids) != len(visible_ids):
+                raise ValueError("Conversation order must include every chat in the selected list exactly once")
+            conn.executemany("UPDATE conversations SET list_order = ? WHERE id = ?", enumerate(conversation_ids))
+        return self.conversations(project_id, lifecycle_state)
+
+    @staticmethod
+    def _next_conversation_order(conn: sqlite3.Connection, project_id: str) -> int:
+        row = conn.execute(
+            "SELECT COALESCE(MAX(list_order), -1) + 1 AS next_order FROM conversations WHERE project_id = ?",
+            (project_id,),
+        ).fetchone()
+        return int(row["next_order"])
 
     def rename_conversation(self, conversation_id: str, title: str) -> ConversationSummary:
         normalized_title = title.strip()

@@ -2,6 +2,8 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import pytest
+
 from app.models import RunStatus
 from app.store import Store
 
@@ -22,6 +24,29 @@ def test_project_conversation_and_run_are_persistent(tmp_path: Path):
     assert "thread_id" not in reopened.model_dump()
     assert reopened.messages[0].content == "Explain this project"
     assert reopened.runs[0].id == run.id
+
+
+def test_conversation_list_order_is_persistent_and_scoped_to_lifecycle_state(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    store = Store(tmp_path / "state" / "foundation.sqlite3")
+    project = store.open_project(str(workspace))
+    first, second, third = [store.create_conversation(project.id) for _ in range(3)]
+
+    ordered = store.reorder_conversations(project.id, "active", [third.id, first.id, second.id])
+    assert [conversation.id for conversation in ordered] == [third.id, first.id, second.id]
+
+    store.archive_conversation(first.id)
+    active = store.reorder_conversations(project.id, "active", [second.id, third.id])
+    archived = store.reorder_conversations(project.id, "archived", [first.id])
+    reopened = Store(tmp_path / "state" / "foundation.sqlite3")
+
+    assert [conversation.id for conversation in active] == [second.id, third.id]
+    assert [conversation.id for conversation in archived] == [first.id]
+    assert [conversation.id for conversation in reopened.conversations(project.id)] == [second.id, third.id]
+    assert [conversation.id for conversation in reopened.conversations(project.id, "archived")] == [first.id]
+    with pytest.raises(ValueError, match="every chat"):
+        store.reorder_conversations(project.id, "active", [second.id])
 
 
 def test_second_run_is_persisted_as_queued(tmp_path: Path):

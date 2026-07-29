@@ -13,7 +13,7 @@ from langchain_core.messages import AIMessage
 
 import app.runtime as runtime
 from app.models import ModelCapability, ModelProfile
-from app.runtime import DeepAgentsAdapter, ManualCompactionResult, RunRequest
+from app.runtime import DeepAgentsAdapter, EffectiveThreadContext, ManualCompactionResult, RunRequest
 
 
 class _ToolBindingFakeModel(GenericFakeChatModel):
@@ -72,6 +72,46 @@ def test_sqlite_checkpointer_supports_sync_context(tmp_path: Path):
         assert checkpointer is not None
 
 
+def test_effective_context_uses_the_incremental_cache_without_replaying_messages(tmp_path: Path, monkeypatch):
+    from langgraph.checkpoint.sqlite import SqliteSaver
+
+    adapter = DeepAgentsAdapter(tmp_path / "runtime")
+    thread_id = "thread-1"
+    checkpoint_id = "checkpoint-after-normal-run"
+    (adapter.runtime_dir / "langgraph.sqlite3").touch()
+    previous = EffectiveThreadContext(
+        messages=(),
+        message_texts=("Existing summary", "Recent reply"),
+        summarized_message_count=4,
+        event_fingerprint=(4, "Existing summary"),
+    )
+    adapter._cache_appended_effective_context(thread_id, checkpoint_id, previous, "Next question", "Next reply")
+
+    class FakeCheckpointer:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def get_tuple(self, _config):
+            return SimpleNamespace(
+                config={"configurable": {"checkpoint_id": checkpoint_id}},
+                checkpoint={"channel_values": {}},
+                parent_config=None,
+            )
+
+        def get_delta_channel_history(self, *_args, **_kwargs):
+            raise AssertionError("a cache hit must not replay the full messages channel")
+
+    monkeypatch.setattr(SqliteSaver, "from_conn_string", staticmethod(lambda _path: FakeCheckpointer()))
+
+    context = adapter.effective_context(thread_id)
+
+    assert context is not None
+    assert context.message_texts == ("Existing summary", "Recent reply", "Next question", "Next reply")
+
+
 def test_deep_agents_adapter_reports_runtime_before_dependency_loading(tmp_path: Path, monkeypatch):
     """A cold optional-dependency import must never block the asyncio event loop."""
 
@@ -118,6 +158,54 @@ def test_deep_agents_adapter_reports_runtime_before_dependency_loading(tmp_path:
     assert first.kind == "runtime"
     assert second.kind == "error"
     assert second.payload["code"] == "deepagents_unavailable"
+
+
+def test_deep_agents_adapter_allows_a_stream_consumer_to_detach_during_dependency_loading(tmp_path: Path, monkeypatch):
+    dependency_load_started = threading.Event()
+    release_dependency_load = threading.Event()
+    dependency_load_finished = threading.Event()
+
+    def slow_dependency_load():
+        dependency_load_started.set()
+        release_dependency_load.wait(timeout=1)
+        dependency_load_finished.set()
+        raise runtime.RuntimeDependencyError("test detached consumer")
+
+    now = datetime.now(timezone.utc)
+    profile = ModelProfile(
+        id="profile-1",
+        name="Test profile",
+        model="test-model",
+        api_key_env="HYPERAGENT_TEST_API_KEY",
+        api_key_configured=True,
+        created_at=now,
+        updated_at=now,
+    )
+    request = RunRequest(
+        run_id="run-1",
+        thread_id="thread-1",
+        project_path=tmp_path,
+        prompt="hello",
+        profile=profile,
+    )
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
+
+    async def detach_stream():
+        adapter = DeepAgentsAdapter(tmp_path / "runtime")
+        monkeypatch.setattr(adapter, "_load_runtime_dependencies", slow_dependency_load)
+        events = adapter.start(request)
+        assert (await anext(events)).kind == "runtime"
+        next_event = asyncio.create_task(anext(events))
+        assert await asyncio.to_thread(dependency_load_started.wait, 0.5)
+        next_event.cancel()
+        try:
+            await next_event
+        except asyncio.CancelledError:
+            pass
+        release_dependency_load.set()
+        assert await asyncio.to_thread(dependency_load_finished.wait, 0.5)
+
+    asyncio.run(detach_stream())
 
 
 @pytest.mark.parametrize(

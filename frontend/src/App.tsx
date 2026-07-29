@@ -15,12 +15,12 @@ import { appReducer, createInitialState, THEME_STORAGE_KEY } from "./app-state";
 import { useWorkspaceNavigation } from "./useWorkspaceNavigation";
 import { LatestOrderWriteQueue } from "./order-write-queue";
 import { activeRun, activeRunId, runAnchorMessageId, useRunLifecycle } from "./useRunLifecycle";
+import { useManualCompaction } from "./useManualCompaction";
 
 const welcome = "Open a local project to create a chat. HyperAgent keeps each chat, Run, approval, and Deep Agents thread binding inside that project context.";
 export function App() {
   const [state, dispatch] = useReducer(appReducer, null, createInitialState);
   const [systemTheme, setSystemTheme] = useState<"dark" | "light">(() => typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
-  const [isCompacting, setIsCompacting] = useState(false);
 
   const transcriptRef = useRef<HTMLDivElement>(null);
   const conversationDragOverlayRootRef = useRef<HTMLDivElement>(null);
@@ -309,6 +309,13 @@ export function App() {
     selectedConversationActiveRunId,
     isCancellingSelectedRun,
   });
+  const { compactConversation, isCompacting } = useManualCompaction({
+    state,
+    dispatch,
+    selectedConversationIdRef,
+    runActive: isSelectedConversationRunning,
+    archived: Boolean(isArchivedConversation),
+  });
 
   const activeModel = useMemo(() => state.profiles.find((profile) => profile.is_default) || state.profiles[0], [state.profiles]);
   const selectedProfile = useMemo(() => {
@@ -334,44 +341,6 @@ export function App() {
   const contextCapabilityKey = modelCapabilityVersionKey(selectedProfileId, selectedModelId, selectedModelCapability);
   const contextTail = state.conversation?.messages.at(-1);
   const contextRevision = `${state.conversation?.messages.length || 0}:${contextTail?.id || ""}:${contextTail?.state || ""}:${contextTail?.content.length || 0}:${currentRun?.status || ""}`;
-
-  async function compactConversation() {
-    const conversationId = state.conversation?.conversation.id;
-    if (!conversationId || isSelectedConversationRunning || isArchivedConversation) return;
-    setIsCompacting(true);
-    dispatch({ type: "SET", key: "notice", value: null });
-    try {
-      const result = await api.compactConversation(conversationId);
-      if (!result.compacted) {
-        dispatch({ type: "SET", key: "notice", value: "Nothing to compact yet. More history is required." });
-        return;
-      }
-      const detail = await api.conversation(conversationId);
-      if (selectedConversationIdRef.current === conversationId) {
-        const messages = [...detail.messages];
-        let summaryIndex = -1;
-        for (let index = messages.length - 1; index >= 0; index -= 1) {
-          const message = messages[index];
-          if (message.role === "assistant" && !message.run_id && message.content.startsWith("Conversation summary\n\n")) {
-            summaryIndex = index;
-            break;
-          }
-        }
-        messages.splice(summaryIndex >= 0 ? summaryIndex : messages.length, 0, {
-          id: `context-compacted-manual-${Date.now()}`,
-          role: "system",
-          content: "Context compacted manually. Full chat history is retained.",
-          state: "complete",
-          created_at: new Date().toISOString(),
-        });
-        dispatch({ type: "SET_CONVERSATION", value: { ...detail, messages } });
-      }
-    } catch (error) {
-      dispatch({ type: "SET", key: "notice", value: (error as Error).message });
-    } finally {
-      setIsCompacting(false);
-    }
-  }
 
   async function updateConversationModel(profileId: string, modelId: string | null) {
     if (!state.conversation || state.isLoadingConversation || isSelectedConversationRunning) return;

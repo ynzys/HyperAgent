@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import threading
 from collections.abc import AsyncIterator
@@ -11,7 +12,7 @@ from .context_usage import estimate_context_usage
 from pydantic import ValidationError
 
 from .models import ContextSettings, ContextUsage, ModelCapability, ModelProfile, RunStatus, RuntimeEvent
-from .runtime import DeepAgentsAdapter, ManualCompactionResult, RunRequest
+from .runtime import DeepAgentsAdapter, ManualCompactionResult, RunRequest, compaction_summary_text
 from .store import Store
 
 logger = logging.getLogger("hyperagent.service")
@@ -39,14 +40,70 @@ class RuntimeService:
         self.store.redact_legacy_model_key_references()
         self.store.interrupt_incomplete_runs()
         self.store.finalize_terminal_streaming_messages()
+        self.store.prune_terminal_assistant_deltas()
         self.adapter = DeepAgentsAdapter(store.path.parent / "runtime")
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._cancel_events: dict[str, threading.Event] = {}
         self._locks: dict[str, asyncio.Lock] = {}
         self._lifecycle_locks: dict[str, asyncio.Lock] = {}
+        self._reconcile_checkpoint_compactions()
 
     def _lifecycle_lock(self, conversation_id: str) -> asyncio.Lock:
         return self._lifecycle_locks.setdefault(conversation_id, asyncio.Lock())
+
+    def _discard_conversation_locks(self, conversation_id: str) -> None:
+        """Drop idle per-conversation locks after its persistent state is gone."""
+
+        self._locks.pop(conversation_id, None)
+        self._lifecycle_locks.pop(conversation_id, None)
+
+    @staticmethod
+    def _compaction_key(thread_id: str, fingerprint: tuple[int, str]) -> str:
+        raw = f"{thread_id}\0{fingerprint[0]}\0{fingerprint[1]}".encode("utf-8")
+        return hashlib.sha256(raw).hexdigest()
+
+    def _record_checkpoint_compaction(
+        self,
+        conversation_id: str,
+        thread_id: str,
+        *,
+        source: str,
+        summary: str | None = None,
+        run_id: str | None = None,
+        show_manual_notice: bool = False,
+    ) -> bool:
+        """Make one checkpoint compaction visible in the Foundation transcript."""
+
+        effective_context = getattr(self.adapter, "effective_context", None)
+        context = effective_context(thread_id) if callable(effective_context) else None
+        resolved_summary = (summary or (compaction_summary_text(context.messages[0]) if context else "")).strip()
+        if not resolved_summary:
+            return False
+        if context:
+            event_key = self._compaction_key(thread_id, context.event_fingerprint)
+        else:
+            # Test and minimal adapters can report a completed compaction
+            # without exposing LangGraph's checkpoint-inspection API.
+            fallback = f"{thread_id}\0{source}\0{run_id or ''}\0{resolved_summary}".encode("utf-8")
+            event_key = hashlib.sha256(fallback).hexdigest()
+        self.store.record_compaction(
+            conversation_id,
+            event_key=event_key,
+            source=source,
+            summary=resolved_summary,
+            run_id=run_id,
+            show_manual_notice=show_manual_notice,
+        )
+        return True
+
+    def _reconcile_checkpoint_compactions(self) -> None:
+        """Recover a checkpoint that committed before its transcript write completed."""
+
+        for conversation_id, thread_id in self.store.conversation_runtime_bindings():
+            try:
+                self._record_checkpoint_compaction(conversation_id, thread_id, source="recovered")
+            except Exception:
+                logger.exception("Unable to reconcile context compaction for conversation %s", conversation_id)
 
     @asynccontextmanager
     async def _project_conversation_locks(self, project_id: str):
@@ -63,6 +120,12 @@ class RuntimeService:
         """Persist a Run and start it when it reaches the front of the queue."""
 
         async with self._lifecycle_lock(conversation_id):
+            self._record_checkpoint_compaction(
+                conversation_id,
+                self.store.binding(conversation_id)["thread_id"],
+                source="recovered",
+            )
+            self.store.prune_terminal_assistant_deltas()
             queued_run = next((run for run in self.store.queued_runs(conversation_id) if run.id not in self._tasks), None)
             if queued_run:
                 user_message = self.store.append_queued_run_input(queued_run.id, content)
@@ -93,6 +156,8 @@ class RuntimeService:
         capability = self.store.model_capability_for_profile(profile.id, profile.model) if profile else None
         binding = self.store.binding(conversation_id)
         effective_context = self.adapter.effective_context(binding["thread_id"])
+        if not detail.conversation.active_run_status:
+            self._record_checkpoint_compaction(conversation_id, binding["thread_id"], source="recovered")
         history = effective_context.messages if effective_context else [
             message for message in detail.messages if message.role.value in {"user", "assistant"}
         ]
@@ -129,11 +194,13 @@ class RuntimeService:
                 )
             )
             if result.compacted:
-                if result.summary:
-                    self.store.create_conversation_assistant_message(
-                        conversation_id,
-                        f"Conversation summary\n\n{result.summary}",
-                    )
+                self._record_checkpoint_compaction(
+                    conversation_id,
+                    binding["thread_id"],
+                    source="manual",
+                    summary=result.summary,
+                    show_manual_notice=True,
+                )
             return result
 
     def _profile_for_run(self, run):
@@ -241,7 +308,8 @@ class RuntimeService:
     async def delete_conversation(self, conversation_id: str) -> None:
         """Clear SDK and LangGraph state without racing a new Run start."""
 
-        async with self._lifecycle_lock(conversation_id):
+        lifecycle_lock = self._lifecycle_lock(conversation_id)
+        async with lifecycle_lock:
             conversation = self.store.conversation_summary(conversation_id)
             if conversation.active_run_status:
                 raise RuntimeError("Conversation has an active Run")
@@ -254,6 +322,7 @@ class RuntimeService:
             except Exception as exc:
                 raise CheckpointCleanupError("Unable to clear the conversation runtime state") from exc
             self.store.delete_conversation(conversation_id)
+        self._discard_conversation_locks(conversation_id)
 
     async def remove_project(self, project_id: str):
         async with self._project_conversation_locks(project_id):
@@ -262,6 +331,7 @@ class RuntimeService:
     async def delete_project(self, project_id: str) -> None:
         """Delete Foundation and LangGraph records without touching the workspace directory."""
 
+        conversation_ids = self.store.project_conversation_ids(project_id)
         async with self._project_conversation_locks(project_id):
             thread_ids = self.store.project_thread_ids(project_id)
             self.store.require_no_active_project_run(project_id)
@@ -271,6 +341,8 @@ class RuntimeService:
             except Exception as exc:
                 raise CheckpointCleanupError("Unable to clear the project runtime state") from exc
             self.store.delete_project(project_id)
+        for conversation_id in conversation_ids:
+            self._discard_conversation_locks(conversation_id)
 
     def _record_cancellation(self, run_id: str) -> bool:
         """Make a cancellation terminal exactly once, including a pre-start race."""
@@ -304,6 +376,8 @@ class RuntimeService:
         lock = self._locks.setdefault(run.conversation_id, asyncio.Lock())
         async with lock:
             assistant = None
+            pending_compaction_summary: str | None = None
+            compaction_detected = False
             try:
                 self.store.mark_run(run_id, RunStatus.RESOLVING)
                 conversation = self.store.conversation_summary(run.conversation_id)
@@ -327,18 +401,24 @@ class RuntimeService:
                             assistant = self.store.create_assistant_message(run_id)
                         assistant = self.store.append_message(assistant.id, event.payload["text"])
                     elif event.kind == "context_compacted":
+                        compaction_detected = True
                         continue
                     elif event.kind == "context_summary":
-                        self.store.create_completed_assistant_message(
-                            run_id,
-                            f"Conversation summary\n\n{event.payload['summary']}",
-                        )
+                        pending_compaction_summary = event.payload["summary"]
                     elif event.kind == "error":
                         self.store.mark_run(run_id, RunStatus.FAILED, error=(event.payload["code"], event.payload["message"]))
                         if assistant is None:
                             assistant = self.store.create_assistant_message(run_id)
                         self.store.append_message(assistant.id, f"Unable to continue: {event.payload['message']}", complete=True)
                     elif event.kind == "completed":
+                        if compaction_detected or pending_compaction_summary:
+                            self._record_checkpoint_compaction(
+                                run.conversation_id,
+                                binding["thread_id"],
+                                source="automatic",
+                                summary=pending_compaction_summary,
+                                run_id=run_id,
+                            )
                         if assistant is None:
                             assistant = self.store.create_assistant_message(run_id)
                         self.store.append_message(assistant.id, "", complete=True)

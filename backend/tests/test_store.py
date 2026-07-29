@@ -1,5 +1,6 @@
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -181,6 +182,22 @@ def test_concurrent_event_writes_use_independent_connections_and_ordered_transac
     events = store.events_after(run.id, 0)
     assert [sequence for sequence, _kind, _payload in events] == list(range(1, writers + 1))
     assert {payload["index"] for _sequence, _kind, payload in events} == set(range(writers))
+
+
+def test_terminal_assistant_deltas_are_pruned_without_losing_run_lifecycle_events(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    store = Store(tmp_path / "state" / "foundation.sqlite3")
+    project = store.open_project(str(workspace))
+    conversation = store.create_conversation(project.id)
+    _message, run = store.begin_run(conversation.id, "first", {"mode": "demo"})
+    store.add_event(run.id, "runtime", {"phase": "building"})
+    store.add_event(run.id, "assistant_delta", {"text": "transient stream data"})
+    store.add_event(run.id, "completed", {})
+    store.mark_run(run.id, RunStatus.SUCCEEDED)
+
+    assert store.prune_terminal_assistant_deltas(max_age=timedelta(0)) == 1
+    assert [kind for kind, _payload in store.events_for_run(run.id)] == ["runtime", "completed"]
 
 
 def test_invalid_model_env_name_is_sanitized_and_incomplete_runs_are_interrupted(tmp_path: Path):

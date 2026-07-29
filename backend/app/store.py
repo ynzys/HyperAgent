@@ -7,7 +7,7 @@ import sqlite3
 import threading
 import uuid
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -131,6 +131,12 @@ class Store:
               id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id), sequence INTEGER NOT NULL,
               kind TEXT NOT NULL, payload_json TEXT NOT NULL, occurred_at TEXT NOT NULL,
               UNIQUE(run_id, sequence)
+            );
+            CREATE TABLE IF NOT EXISTS compactions (
+              conversation_id TEXT NOT NULL REFERENCES conversations(id), event_key TEXT NOT NULL,
+              source TEXT NOT NULL, run_id TEXT REFERENCES runs(id), summary TEXT NOT NULL,
+              summary_message_id TEXT NOT NULL, notice_message_id TEXT, created_at TEXT NOT NULL,
+              PRIMARY KEY (conversation_id, event_key)
             );
             CREATE TABLE IF NOT EXISTS approvals (
               id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id), status TEXT NOT NULL,
@@ -417,6 +423,7 @@ class Store:
         with self.transaction() as conn:
             self._require_no_active_project_run(conn, project_id)
             project_runs = "SELECT id FROM runs WHERE conversation_id IN (SELECT id FROM conversations WHERE project_id = ?)"
+            conn.execute("DELETE FROM compactions WHERE conversation_id IN (SELECT id FROM conversations WHERE project_id = ?)", (project_id,))
             conn.execute(f"DELETE FROM events WHERE run_id IN ({project_runs})", (project_id,))
             conn.execute(f"DELETE FROM approvals WHERE run_id IN ({project_runs})", (project_id,))
             conn.execute(f"DELETE FROM artifacts WHERE run_id IN ({project_runs})", (project_id,))
@@ -540,6 +547,7 @@ class Store:
 
         with self.transaction() as conn:
             self._require_no_active_run(conn, conversation_id)
+            conn.execute("DELETE FROM compactions WHERE conversation_id = ?", (conversation_id,))
             conn.execute("DELETE FROM events WHERE run_id IN (SELECT id FROM runs WHERE conversation_id = ?)", (conversation_id,))
             conn.execute("DELETE FROM approvals WHERE run_id IN (SELECT id FROM runs WHERE conversation_id = ?)", (conversation_id,))
             conn.execute("DELETE FROM artifacts WHERE run_id IN (SELECT id FROM runs WHERE conversation_id = ?)", (conversation_id,))
@@ -607,11 +615,12 @@ class Store:
                                ),
                                1000000000
                              ),
-                             CASE
-                               WHEN direct_run.id IS NULL AND triggered_run.id IS NULL THEN -1
-                               WHEN messages.role = 'assistant' THEN 1
-                               ELSE 0
-                             END,
+                              CASE
+                                WHEN direct_run.id IS NULL AND triggered_run.id IS NULL AND messages.role = 'system' THEN -1
+                                WHEN direct_run.id IS NULL AND triggered_run.id IS NULL THEN 0
+                                WHEN messages.role = 'assistant' THEN 1
+                                ELSE 0
+                              END,
                              messages.created_at, messages.id""",
                 (conversation_id,),
             )
@@ -723,6 +732,24 @@ class Store:
         with self.transaction() as conn:
             sequence = conn.execute("SELECT COALESCE(MAX(sequence), 0) + 1 FROM events WHERE run_id = ?", (run_id,)).fetchone()[0]
             conn.execute("INSERT INTO events VALUES (?, ?, ?, ?, ?, ?)", (uid(), run_id, sequence, kind, json.dumps(payload), now()))
+
+    def prune_terminal_assistant_deltas(self, *, max_age: timedelta = timedelta(days=1)) -> int:
+        """Bound the durable streaming log after clients can no longer resume it."""
+
+        cutoff = (datetime.now(UTC) - max_age).isoformat()
+        terminal = (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED, RunStatus.INTERRUPTED)
+        placeholders = ", ".join("?" for _ in terminal)
+        with self.transaction() as conn:
+            cursor = conn.execute(
+                f"""DELETE FROM events
+                    WHERE kind = 'assistant_delta'
+                      AND run_id IN (
+                        SELECT id FROM runs
+                        WHERE status IN ({placeholders}) AND finished_at IS NOT NULL AND finished_at < ?
+                      )""",
+                (*terminal, cutoff),
+            )
+        return cursor.rowcount
 
     def events_for_run(self, run_id: str) -> list[tuple[str, dict[str, Any]]]:
         rows = self.conn.execute("SELECT kind, payload_json FROM events WHERE run_id = ? ORDER BY sequence", (run_id,))
@@ -862,6 +889,96 @@ class Store:
             )
         return self.message(message_id)
 
+    def has_compaction(self, conversation_id: str, event_key: str) -> bool:
+        return self.conn.execute(
+            "SELECT 1 FROM compactions WHERE conversation_id = ? AND event_key = ?",
+            (conversation_id, event_key),
+        ).fetchone() is not None
+
+    def record_compaction(
+        self,
+        conversation_id: str,
+        *,
+        event_key: str,
+        source: str,
+        summary: str,
+        run_id: str | None = None,
+        show_manual_notice: bool = False,
+    ) -> Message:
+        """Persist one checkpoint compaction and its transcript representation atomically."""
+
+        if not summary.strip():
+            raise ValueError("Compaction summary must not be empty")
+
+        with self.transaction() as conn:
+            existing = conn.execute(
+                "SELECT summary_message_id FROM compactions WHERE conversation_id = ? AND event_key = ?",
+                (conversation_id, event_key),
+            ).fetchone()
+            if existing:
+                return self.message(existing["summary_message_id"])
+
+            recorded_at = now()
+            transcript_timestamp = recorded_at
+            if run_id:
+                trigger = conn.execute(
+                    """SELECT messages.created_at FROM runs
+                       JOIN messages ON messages.id = runs.trigger_message_id
+                       WHERE runs.id = ?""",
+                    (run_id,),
+                ).fetchone()
+                if trigger:
+                    # The summary was generated while this Run was processing
+                    # its input. Keep it ahead of the streamed assistant reply
+                    # even though the durable write is finalized at completion.
+                    transcript_timestamp = trigger["created_at"]
+            notice_message_id = None
+            if show_manual_notice:
+                notice_message_id = uid()
+                conn.execute(
+                    "INSERT INTO messages VALUES (?, ?, NULL, ?, ?, 'complete', ?, ?)",
+                    (
+                        notice_message_id,
+                        conversation_id,
+                        MessageRole.SYSTEM,
+                        "Context compacted manually. Full chat history is retained.",
+                        transcript_timestamp,
+                        transcript_timestamp,
+                    ),
+                )
+
+            summary_message_id = uid()
+            conn.execute(
+                "INSERT INTO messages VALUES (?, ?, ?, ?, ?, 'complete', ?, ?)",
+                (
+                    summary_message_id,
+                    conversation_id,
+                    run_id,
+                    MessageRole.ASSISTANT,
+                    f"Conversation summary\n\n{summary.strip()}",
+                    transcript_timestamp,
+                    transcript_timestamp,
+                ),
+            )
+            conn.execute(
+                "INSERT INTO compactions VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    conversation_id,
+                    event_key,
+                    source,
+                    run_id,
+                    summary.strip(),
+                    summary_message_id,
+                    notice_message_id,
+                    recorded_at,
+                ),
+            )
+        return self.message(summary_message_id)
+
+    def conversation_runtime_bindings(self) -> list[tuple[str, str]]:
+        rows = self.conn.execute("SELECT conversation_id, thread_id FROM runtime_bindings").fetchall()
+        return [(row["conversation_id"], row["thread_id"]) for row in rows]
+
     def create_completed_assistant_message(self, run_id: str, content: str) -> Message:
         """Persist an assistant transcript entry emitted by a completed Run event."""
 
@@ -878,6 +995,7 @@ class Store:
         """Remove obsolete permanent compaction notices from the former transcript flow."""
 
         with self.transaction() as conn:
+            conn.execute("UPDATE compactions SET notice_message_id = NULL WHERE conversation_id = ?", (conversation_id,))
             conn.execute(
                 "DELETE FROM messages WHERE conversation_id = ? AND role = ? AND content IN (?, ?)",
                 (

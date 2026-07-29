@@ -1,12 +1,14 @@
 import asyncio
 import importlib
+import sqlite3
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app.models import RunStatus, RuntimeEvent
-from app.runtime import ManualCompactionResult
+from app.runtime import EffectiveThreadContext, ManualCompactionResult
 from app.service import RuntimeService
 from app.store import Store
 
@@ -67,6 +69,25 @@ class ManualCompactingAdapter:
         yield RuntimeEvent(kind="completed")
 
 
+class CheckpointCompactionAdapter:
+    def effective_context(self, _thread_id: str) -> EffectiveThreadContext:
+        summary = SimpleNamespace(content="<summary>Recovered checkpoint summary.</summary>")
+        return EffectiveThreadContext(
+            messages=(summary,),
+            message_texts=(summary.content,),
+            summarized_message_count=2,
+            event_fingerprint=(2, summary.content),
+        )
+
+
+class ThreadDeletingAdapter:
+    def __init__(self) -> None:
+        self.deleted_thread_ids: list[str] = []
+
+    def delete_thread(self, thread_id: str) -> None:
+        self.deleted_thread_ids.append(thread_id)
+
+
 async def wait_for(predicate) -> None:
     for _ in range(50):
         if predicate():
@@ -105,8 +126,12 @@ def test_manual_compaction_persists_a_summary_and_clears_a_legacy_notice_after_t
             if message.role == "system" and message.content == "Context compacted manually. Full chat history is retained."
         ]
         summaries = [message for message in messages if message.role == "assistant" and message.run_id is None]
-        assert notices == []
+        assert len(notices) == 1
         assert [message.content for message in summaries] == ["Conversation summary\n\nA concise record of the earlier discussion."]
+        reopened = Store(store.path).conversation_detail(conversation_id)
+        assert [message.content for message in reopened.messages if message.role == "system"] == [
+            "Context compacted manually. Full chat history is retained."
+        ]
 
         store.create_conversation_system_message(conversation_id, "Context compacted manually. Full chat history is retained.")
         legacy_run = store.begin_run(conversation_id, "legacy auto notice", {"mode": "demo"})[1]
@@ -125,6 +150,52 @@ def test_manual_compaction_persists_a_summary_and_clears_a_legacy_notice_after_t
             }
         ]
         assert notices_after_run == []
+
+    asyncio.run(scenario())
+
+
+def test_checkpoint_compaction_is_reconciled_after_a_foundation_write_failure(tmp_path: Path, monkeypatch):
+    service, store, conversation_id = runtime_service(tmp_path)
+    service.adapter = CheckpointCompactionAdapter()
+    original_record_compaction = store.record_compaction
+
+    def fail_record_compaction(*_args, **_kwargs):
+        raise sqlite3.OperationalError("Foundation SQLite is temporarily unavailable")
+
+    monkeypatch.setattr(store, "record_compaction", fail_record_compaction)
+    with pytest.raises(sqlite3.OperationalError, match="temporarily unavailable"):
+        service._record_checkpoint_compaction(
+            conversation_id,
+            store.binding(conversation_id)["thread_id"],
+            source="recovered",
+        )
+
+    monkeypatch.setattr(store, "record_compaction", original_record_compaction)
+    service._reconcile_checkpoint_compactions()
+    service._reconcile_checkpoint_compactions()
+
+    summaries = [
+        message.content
+        for message in store.conversation_detail(conversation_id).messages
+        if message.role == "assistant"
+    ]
+    assert summaries == ["Conversation summary\n\nRecovered checkpoint summary."]
+
+
+def test_deleting_a_conversation_releases_its_runtime_locks(tmp_path: Path):
+    async def scenario() -> None:
+        service, store, conversation_id = runtime_service(tmp_path)
+        adapter = ThreadDeletingAdapter()
+        service.adapter = adapter
+        thread_id = store.binding(conversation_id)["thread_id"]
+        service._locks[conversation_id] = asyncio.Lock()
+        service._lifecycle_lock(conversation_id)
+
+        await service.delete_conversation(conversation_id)
+
+        assert adapter.deleted_thread_ids == [thread_id]
+        assert conversation_id not in service._locks
+        assert conversation_id not in service._lifecycle_locks
 
     asyncio.run(scenario())
 

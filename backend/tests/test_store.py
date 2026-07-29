@@ -120,6 +120,65 @@ def test_conversation_detail_keeps_a_manual_summary_at_its_write_position(tmp_pa
     ]
 
 
+def test_conversation_detail_keeps_each_manual_notice_with_its_summary(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    store = Store(tmp_path / "state" / "foundation.sqlite3")
+    project = store.open_project(str(workspace))
+    conversation = store.create_conversation(project.id)
+
+    store.record_compaction(
+        conversation.id,
+        event_key="manual-1",
+        source="manual",
+        summary="First compacted context.",
+        show_manual_notice=True,
+    )
+    store.record_compaction(
+        conversation.id,
+        event_key="manual-2",
+        source="manual",
+        summary="Second compacted context.",
+        show_manual_notice=True,
+    )
+
+    detail = store.conversation_detail(conversation.id)
+
+    assert [message.content for message in detail.messages] == [
+        "Context compacted manually. Full chat history is retained.",
+        "Conversation summary\n\nFirst compacted context.",
+        "Context compacted manually. Full chat history is retained.",
+        "Conversation summary\n\nSecond compacted context.",
+    ]
+
+
+def test_legacy_compactions_gain_quality_diagnostic_columns_on_open(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    database = tmp_path / "foundation.sqlite3"
+    store = Store(database)
+    project = store.open_project(str(workspace))
+    conversation = store.create_conversation(project.id)
+    store.record_compaction(
+        conversation.id,
+        event_key="existing-compaction",
+        source="manual",
+        summary="Existing summary.",
+    )
+
+    for column in ("auto_compact_threshold", "context_window", "model_id", "summary_issue", "summary_status"):
+        store.conn.execute(f"ALTER TABLE compactions DROP COLUMN {column}")
+    store.conn.commit()
+
+    reopened = Store(database)
+    columns = {row["name"] for row in reopened.conn.execute("PRAGMA table_info(compactions)")}
+    assert {"summary_status", "summary_issue", "model_id", "context_window", "auto_compact_threshold"} <= columns
+    row = reopened.conn.execute(
+        "SELECT summary_status, summary_issue, model_id, context_window, auto_compact_threshold FROM compactions"
+    ).fetchone()
+    assert tuple(row) == ("valid", None, None, None, None)
+
+
 def test_conversation_model_profile_binding_is_validated_and_persistent(tmp_path: Path):
     workspace = tmp_path / "workspace"
     workspace.mkdir()

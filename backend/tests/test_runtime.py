@@ -492,22 +492,28 @@ def test_manual_compaction_uses_the_sdk_summarizer_and_skips_the_reply_model(tmp
     assert result == ManualCompactionResult(compacted=True, summarized_message_count=2, summary="Summary")
     assert captured["inputs"] == {"messages": []}
     assert captured["stream_mode"] == "updates"
-    assert captured["command"].goto == "end"
-    assert captured["command"].update["_summarization_event"]["cutoff_index"] == 2
+    assert captured["command"]["jump_to"] == "end"
+    assert captured["command"]["_summarization_event"]["cutoff_index"] == 2
     assert captured["summarization"]["trigger"] == ("fraction", 0.72)
 
 
 def test_manual_compaction_commits_a_real_deep_agents_checkpoint_event(tmp_path: Path, monkeypatch):
     import langchain_openai
 
+    model_generations = {"count": 0}
     responses = iter([
         AIMessage(content="First reply with enough detail to become old context."),
         AIMessage(content="Second reply with enough detail to become old context."),
         AIMessage(content="Concise summary of the earlier conversation."),
     ])
 
-    def build_model(**_kwargs: Any) -> _ToolBindingFakeModel:
-        return _ToolBindingFakeModel(messages=repeat(next(responses, AIMessage(content="Fallback reply."))))
+    class CountingToolBindingFakeModel(_ToolBindingFakeModel):
+        def _generate(self, *args: Any, **kwargs: Any):
+            model_generations["count"] += 1
+            return super()._generate(*args, **kwargs)
+
+    def build_model(**_kwargs: Any) -> CountingToolBindingFakeModel:
+        return CountingToolBindingFakeModel(messages=repeat(next(responses, AIMessage(content="Fallback reply."))))
 
     @contextmanager
     def fake_model_http_client(*_args: Any, **_kwargs: Any):
@@ -548,7 +554,8 @@ def test_manual_compaction_commits_a_real_deep_agents_checkpoint_event(tmp_path:
             )
             events = [event async for event in adapter.start(request)]
             assert events[-1].kind == "completed", events[-1].payload
-        return await adapter.compact(
+        model_generations["count"] = 0
+        result = await adapter.compact(
             RunRequest(
                 run_id="manual-compact-thread-1",
                 thread_id="thread-1",
@@ -558,12 +565,14 @@ def test_manual_compaction_commits_a_real_deep_agents_checkpoint_event(tmp_path:
                 capability=capability,
             )
         )
+        return result, model_generations["count"]
 
-    result = asyncio.run(scenario())
+    result, compaction_model_generations = asyncio.run(scenario())
 
     assert result.compacted is True
     assert result.summarized_message_count > 0
     assert result.summary == "Concise summary of the earlier conversation."
+    assert compaction_model_generations == 1
     effective = adapter.effective_context("thread-1")
     assert effective is not None
     assert effective.messages

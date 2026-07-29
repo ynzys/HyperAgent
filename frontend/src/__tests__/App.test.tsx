@@ -73,17 +73,29 @@ describe("App transcript scrolling", () => {
   });
 
   it("compacts the selected chat from the composer shortcut", async () => {
+    const scrollTo = vi.fn();
+    Object.defineProperties(HTMLDivElement.prototype, {
+      scrollHeight: { configurable: true, get: () => 900 },
+      clientHeight: { configurable: true, get: () => 400 },
+      scrollTop: { configurable: true, get: () => 0, set: scrollTo },
+    });
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+      callback(0);
+      return 1;
+    });
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
     const compactedDetail: Detail = {
       ...detail,
       messages: [
         ...detail.messages,
+        { id: "compact-notice-1", role: "system", content: "Context compacted manually. Full chat history is retained.", state: "complete", created_at: "2026-07-29T00:01:00Z" },
         { id: "compact-summary-1", role: "assistant", content: "Conversation summary\n\nA concise record of the earlier discussion.", state: "complete", created_at: "2026-07-29T00:01:00Z" },
       ],
     };
     vi.spyOn(api, "projects").mockResolvedValue([project]);
     vi.spyOn(api, "profiles").mockResolvedValue([]);
     vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
-    vi.spyOn(api, "conversation").mockResolvedValue(compactedDetail);
+    vi.spyOn(api, "conversation").mockResolvedValueOnce(detail).mockResolvedValueOnce(compactedDetail);
     const compactConversation = vi.spyOn(api, "compactConversation").mockResolvedValue({ compacted: true, summarized_message_count: 2 });
 
     render(<App />);
@@ -91,10 +103,14 @@ describe("App transcript scrolling", () => {
     if (projectExpander.getAttribute("aria-label")?.startsWith("Expand")) fireEvent.click(projectExpander);
     fireEvent.click((await screen.findByText("Existing chat")).closest("button")!);
     await screen.findByText("Existing response");
+    scrollTo.mockClear();
+    fireEvent.scroll(document.querySelector<HTMLDivElement>(".transcript")!);
 
     fireEvent.click(screen.getByRole("button", { name: "Compact context" }));
 
     await waitFor(() => expect(compactConversation).toHaveBeenCalledWith(conversation.id));
     await waitFor(() => expect(api.conversation).toHaveBeenCalledWith(conversation.id));
+    expect(await screen.findByText("Context compacted manually. Full chat history is retained.")).toBeInTheDocument();
+    await waitFor(() => expect(scrollTo).toHaveBeenCalledWith(900));
   });
 });

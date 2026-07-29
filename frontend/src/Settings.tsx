@@ -303,7 +303,7 @@ export function Settings({ profiles, theme, resolvedTheme, onClose, onThemeChang
             {selected && !catalogLoading && <ModelCapabilityEditor profileId={selected.id} profileName={selected.name} defaultModelId={model} modelIds={capabilityModelIds} capabilities={catalog?.capabilities || []} onCapabilitySaved={applyCapability} onSaved={onSaved} />}
             {error && <div className="form-error" role="alert">{error}</div>}
             <p className="secret-note">The API key is written only to the local Runtime `.env` file and never saved in SQLite.</p>
-            <footer><button type="button" onClick={onClose}>Back to app</button><button className="primary" disabled={saving || (!selected && (!catalogModelIds.length || !model.trim()))}>{saving ? "Saving..." : "Save configuration"}</button></footer>
+            <footer className="settings-save-footer"><button className="primary" disabled={saving || (!selected && (!catalogModelIds.length || !model.trim()))}>{saving ? "Saving..." : "Save configuration"}</button></footer>
           </form>
         </div>
       </section> : section === "context" ? <section className="settings-page context-settings-page">
@@ -311,7 +311,7 @@ export function Settings({ profiles, theme, resolvedTheme, onClose, onThemeChang
         <form className="context-settings-form" onSubmit={saveContextSettings}>
           <label>Auto compact threshold (%)<input type="number" min="1" max="99" step="1" inputMode="numeric" value={autoCompactThreshold} onChange={(event) => setAutoCompactThreshold(event.target.value)} disabled={contextSettingsLoading} /><small>Default: 85%. Compaction is calculated from each model's own context window.</small></label>
           {contextSettingsError && <div className="form-error" role="alert">{contextSettingsError}</div>}
-          <footer><button className="primary" disabled={contextSettingsLoading || contextSettingsSaving}>{contextSettingsSaving ? "Saving..." : "Save context settings"}</button></footer>
+          <footer className="settings-save-footer"><button className="primary" disabled={contextSettingsLoading || contextSettingsSaving}>{contextSettingsSaving ? "Saving..." : "Save context settings"}</button></footer>
         </form>
       </section> : <section className="settings-page appearance-page">
         <header className="settings-page-header"><div><span className="eyebrow">PREFERENCES</span><h1>Appearance</h1><p>Choose how HyperAgent appears on this device.</p></div></header>

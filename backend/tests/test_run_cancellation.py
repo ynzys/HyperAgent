@@ -57,6 +57,14 @@ class CompactingAdapter:
         yield RuntimeEvent(kind="completed")
 
 
+class DegradedCompactingAdapter:
+    async def start(self, _request):
+        yield RuntimeEvent(kind="context_compacted", payload={"message": "Context compacted automatically. Full chat history is retained."})
+        yield RuntimeEvent(kind="context_summary", payload={"summary": "Previous conversation was too long to summarize."})
+        yield RuntimeEvent(kind="assistant_delta", payload={"text": "reply after a degraded compaction"})
+        yield RuntimeEvent(kind="completed")
+
+
 class ManualCompactingAdapter:
     def __init__(self) -> None:
         self.requests = []
@@ -64,6 +72,14 @@ class ManualCompactingAdapter:
     async def compact(self, request):
         self.requests.append(request)
         return ManualCompactionResult(compacted=True, summarized_message_count=3, summary="A concise record of the earlier discussion.")
+
+    async def start(self, _request):
+        yield RuntimeEvent(kind="completed")
+
+
+class EmptySummaryManualCompactingAdapter:
+    async def compact(self, _request):
+        return ManualCompactionResult(compacted=True, summarized_message_count=3, summary=None)
 
     async def start(self, _request):
         yield RuntimeEvent(kind="completed")
@@ -325,6 +341,67 @@ def test_automatic_compaction_persists_its_summary_but_not_a_system_notice(tmp_p
     asyncio.run(scenario())
 
 
+def test_degraded_automatic_compaction_preserves_the_raw_summary_and_diagnostic_metadata(tmp_path: Path):
+    async def scenario() -> None:
+        service, store, conversation_id = runtime_service(tmp_path)
+        profile = store.save_profile({"name": "Diagnostic", "model": "diagnostic-model"})
+        store.set_conversation_model_profile(conversation_id, profile.id, "diagnostic-model")
+        store.save_model_capability(profile.id, "diagnostic-model", context_window=64_000)
+        store.save_context_settings(0.8)
+        service.adapter = DegradedCompactingAdapter()
+
+        _message, run, _queued = await service.start(conversation_id, "compact this chat")
+        await wait_for(lambda: store.run(run.id).status is RunStatus.SUCCEEDED)
+
+        detail = store.conversation_detail(conversation_id)
+        assert [message.content for message in detail.messages] == [
+            "compact this chat",
+            "Context compacted automatically, but the summary needs review. Full chat history is retained.",
+            "Conversation summary\n\nPrevious conversation was too long to summarize.",
+            "reply after a degraded compaction",
+        ]
+        row = store.conn.execute(
+            """SELECT source, summary, summary_status, summary_issue, model_id, context_window, auto_compact_threshold
+               FROM compactions WHERE conversation_id = ?""",
+            (conversation_id,),
+        ).fetchone()
+        assert tuple(row) == (
+            "automatic",
+            "Previous conversation was too long to summarize.",
+            "degraded",
+            "model_reported_unavailable",
+            "diagnostic-model",
+            64_000,
+            0.8,
+        )
+
+    asyncio.run(scenario())
+
+
+def test_failed_manual_compaction_preserves_its_diagnostic_after_the_next_run(tmp_path: Path):
+    async def scenario() -> None:
+        service, store, conversation_id = runtime_service(tmp_path)
+        service.adapter = EmptySummaryManualCompactingAdapter()
+
+        result = await service.compact(conversation_id)
+        assert result.compacted is True
+        detail = store.conversation_detail(conversation_id)
+        assert [message.content for message in detail.messages] == [
+            "Context compacted manually, but no usable summary was produced. Full chat history is retained.",
+            "Conversation summary unavailable\n\nNo usable summary was produced.",
+        ]
+        row = store.conn.execute(
+            "SELECT summary, summary_status, summary_issue FROM compactions WHERE conversation_id = ?",
+            (conversation_id,),
+        ).fetchone()
+        assert tuple(row) == ("", "failed", "missing_summary")
+
+        _message, run, _queued = await service.start(conversation_id, "continue after the failed compaction")
+        await wait_for(lambda: store.run(run.id).status is RunStatus.SUCCEEDED)
+        system_messages = [message.content for message in store.conversation_detail(conversation_id).messages if message.role == "system"]
+        assert system_messages == ["Context compacted manually, but no usable summary was produced. Full chat history is retained."]
+
+    asyncio.run(scenario())
 def test_events_wait_for_a_queued_run_to_start(tmp_path: Path):
     async def scenario() -> None:
         service, _store, conversation_id = runtime_service(tmp_path)

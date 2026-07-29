@@ -313,6 +313,7 @@ export function App() {
     state,
     dispatch,
     selectedConversationIdRef,
+    shouldFollowTranscriptRef,
     runActive: isSelectedConversationRunning,
     archived: Boolean(isArchivedConversation),
   });

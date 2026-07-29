@@ -8,6 +8,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+from .compaction_quality import assess_compaction_summary
 from .context_usage import estimate_context_usage
 from pydantic import ValidationError
 
@@ -71,14 +72,20 @@ class RuntimeService:
         summary: str | None = None,
         run_id: str | None = None,
         show_manual_notice: bool = False,
+        record_missing_summary: bool = False,
+        profile: ModelProfile | None = None,
+        capability: ModelCapability | None = None,
+        auto_compact_threshold: float | None = None,
     ) -> bool:
         """Make one checkpoint compaction visible in the Foundation transcript."""
 
         effective_context = getattr(self.adapter, "effective_context", None)
         context = effective_context(thread_id) if callable(effective_context) else None
-        resolved_summary = (summary or (compaction_summary_text(context.messages[0]) if context else "")).strip()
-        if not resolved_summary:
+        checkpoint_summary = compaction_summary_text(context.messages[0]) if context else ""
+        resolved_summary = (summary or checkpoint_summary).strip()
+        if not resolved_summary and not record_missing_summary:
             return False
+        assessment = assess_compaction_summary(resolved_summary)
         if context:
             event_key = self._compaction_key(thread_id, context.event_fingerprint)
         else:
@@ -86,13 +93,39 @@ class RuntimeService:
             # without exposing LangGraph's checkpoint-inspection API.
             fallback = f"{thread_id}\0{source}\0{run_id or ''}\0{resolved_summary}".encode("utf-8")
             event_key = hashlib.sha256(fallback).hexdigest()
+        if profile is None:
+            if run_id:
+                run = self.store.run(run_id)
+                profile = self._profile_for_run(run)
+                capability = capability or self._capability_for_run(run)
+                auto_compact_threshold = auto_compact_threshold if auto_compact_threshold is not None else self._auto_compact_threshold_for_run(run)
+            else:
+                conversation = self.store.conversation_summary(conversation_id)
+                profile = self._profile_for_conversation(conversation)
+        if capability is None and profile is not None:
+            capability = self.store.model_capability_for_profile(profile.id, profile.model)
+        if auto_compact_threshold is None:
+            auto_compact_threshold = self.store.context_settings().auto_compact_threshold
+
+        notice_content = None
+        if assessment.status != "valid":
+            source_label = {"manual": "manually", "automatic": "automatically"}.get(source)
+            completed = f"Context compacted {source_label}" if source_label else "Context compaction completed"
+            detail = "the summary needs review" if assessment.status == "degraded" else "no usable summary was produced"
+            notice_content = f"{completed}, but {detail}. Full chat history is retained."
         self.store.record_compaction(
             conversation_id,
             event_key=event_key,
             source=source,
-            summary=resolved_summary,
+            summary=assessment.summary,
             run_id=run_id,
-            show_manual_notice=show_manual_notice,
+            show_manual_notice=show_manual_notice and assessment.status == "valid",
+            notice_content=notice_content,
+            summary_status=assessment.status,
+            summary_issue=assessment.issue,
+            model_id=profile.model if profile else None,
+            context_window=capability.context_window if capability else None,
+            auto_compact_threshold=auto_compact_threshold,
         )
         return True
 
@@ -182,6 +215,7 @@ class RuntimeService:
             profile = self._profile_for_conversation(conversation)
             capability = self.store.model_capability_for_profile(profile.id, profile.model) if profile else None
             binding = self.store.binding(conversation_id)
+            auto_compact_threshold = self.store.context_settings().auto_compact_threshold
             result = await self.adapter.compact(
                 RunRequest(
                     run_id=f"manual-compact-{conversation_id}",
@@ -190,7 +224,7 @@ class RuntimeService:
                     prompt="",
                     profile=profile,
                     capability=capability,
-                    auto_compact_threshold=self.store.context_settings().auto_compact_threshold,
+                    auto_compact_threshold=auto_compact_threshold,
                 )
             )
             if result.compacted:
@@ -200,6 +234,10 @@ class RuntimeService:
                     source="manual",
                     summary=result.summary,
                     show_manual_notice=True,
+                    record_missing_summary=True,
+                    profile=profile,
+                    capability=capability,
+                    auto_compact_threshold=auto_compact_threshold,
                 )
             return result
 
@@ -418,6 +456,10 @@ class RuntimeService:
                                 source="automatic",
                                 summary=pending_compaction_summary,
                                 run_id=run_id,
+                                record_missing_summary=True,
+                                profile=profile,
+                                capability=capability,
+                                auto_compact_threshold=auto_compact_threshold,
                             )
                         if assistant is None:
                             assistant = self.store.create_assistant_message(run_id)

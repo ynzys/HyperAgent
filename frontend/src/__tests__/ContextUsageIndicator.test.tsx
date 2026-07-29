@@ -9,7 +9,7 @@ describe("ContextUsageIndicator", () => {
     vi.useRealTimers();
   });
 
-  it("shows an estimated usage ratio and its breakdown after the debounce", async () => {
+  it("shows usage details in the compact icon tooltip and compacts on click", async () => {
     vi.useFakeTimers();
     vi.spyOn(api, "contextUsage").mockResolvedValue({
       estimated_prompt_tokens: 24000,
@@ -23,16 +23,17 @@ describe("ContextUsageIndicator", () => {
       is_estimate: true,
     });
 
-    render(<ContextUsageIndicator conversationId="conversation-1" draft="Draft message" conversationRevision="message-1" modelSelectionKey="profile-1:model-1" />);
+    const onCompact = vi.fn();
+    render(<ContextUsageIndicator conversationId="conversation-1" draft="Draft message" conversationRevision="message-1" modelSelectionKey="profile-1:model-1" canCompact compacting={false} onCompact={onCompact} />);
     await act(async () => { await vi.advanceTimersByTimeAsync(300); });
 
-    const trigger = screen.getByRole("button", { name: "Est. 24k / 32k context | 75%" });
+    const trigger = screen.getByRole("button", { name: "Compact context" });
     expect(trigger).toHaveClass("context-usage-trigger");
     expect(trigger.closest(".context-usage")).not.toHaveClass("threshold-reached");
+    expect(trigger.closest(".context-usage")).toHaveAttribute("data-tooltip", "Est. 24k / 32k context | 75%\nAuto compact: 80%\nClick to compact context");
 
     fireEvent.click(trigger);
-    expect(screen.getByRole("region", { name: "Estimated context usage" })).toHaveTextContent("History");
-    expect(screen.queryByText(/threshold reached/i)).not.toBeInTheDocument();
+    expect(onCompact).toHaveBeenCalledOnce();
   });
 
   it("uses the global compaction threshold as the only warning condition", async () => {
@@ -50,14 +51,12 @@ describe("ContextUsageIndicator", () => {
       is_estimate: true,
     });
 
-    render(<ContextUsageIndicator conversationId="conversation-1" draft="" conversationRevision="message-1" modelSelectionKey="profile-1:model-1" />);
+    render(<ContextUsageIndicator conversationId="conversation-1" draft="" conversationRevision="message-1" modelSelectionKey="profile-1:model-1" canCompact compacting={false} onCompact={vi.fn()} />);
     await act(async () => { await vi.advanceTimersByTimeAsync(300); });
 
-    const trigger = screen.getByRole("button", { name: "Est. 24k / 32k context | 75%" });
+    const trigger = screen.getByRole("button", { name: "Compact context" });
     expect(trigger.closest(".context-usage")).toHaveClass("threshold-reached");
-    fireEvent.click(trigger);
-    expect(screen.getByText("Automatic compaction threshold reached (75%).")).toBeInTheDocument();
-    expect(screen.getByText("Effective history")).toBeInTheDocument();
+    expect(trigger.closest(".context-usage")).toHaveAttribute("data-tooltip", "Est. 24k / 32k context | 75%\nAuto compact: 75%\nClick to compact context");
   });
 
   it("does not manufacture a percentage when the context limit is unknown", async () => {
@@ -71,10 +70,10 @@ describe("ContextUsageIndicator", () => {
       is_estimate: true,
     });
 
-    render(<ContextUsageIndicator conversationId="conversation-1" draft="" conversationRevision="message-1" modelSelectionKey="profile-1:model-1" />);
+    render(<ContextUsageIndicator conversationId="conversation-1" draft="" conversationRevision="message-1" modelSelectionKey="profile-1:model-1" canCompact compacting={false} onCompact={vi.fn()} />);
     await act(async () => { await vi.advanceTimersByTimeAsync(300); });
 
-    expect(screen.getByRole("button", { name: "Est. 8k | Context limit unknown" })).toBeInTheDocument();
-    expect(screen.queryByText(/%/)).not.toBeInTheDocument();
+    const trigger = screen.getByRole("button", { name: "Compact context" });
+    expect(trigger.closest(".context-usage")).toHaveAttribute("data-tooltip", "Est. 8k | Context limit unknown\nAuto compact: 85%\nClick to compact context");
   });
 });

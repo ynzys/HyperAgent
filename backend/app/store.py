@@ -136,6 +136,8 @@ class Store:
               conversation_id TEXT NOT NULL REFERENCES conversations(id), event_key TEXT NOT NULL,
               source TEXT NOT NULL, run_id TEXT REFERENCES runs(id), summary TEXT NOT NULL,
               summary_message_id TEXT NOT NULL, notice_message_id TEXT, created_at TEXT NOT NULL,
+              summary_status TEXT NOT NULL DEFAULT 'valid', summary_issue TEXT,
+              model_id TEXT, context_window INTEGER, auto_compact_threshold REAL,
               PRIMARY KEY (conversation_id, event_key)
             );
             CREATE TABLE IF NOT EXISTS approvals (
@@ -168,6 +170,18 @@ class Store:
                VALUES (1, ?, ?)""",
             (DEFAULT_AUTO_COMPACT_THRESHOLD, now()),
         )
+
+        compaction_columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(compactions)")}
+        if "summary_status" not in compaction_columns:
+            self.conn.execute("ALTER TABLE compactions ADD COLUMN summary_status TEXT NOT NULL DEFAULT 'valid'")
+        if "summary_issue" not in compaction_columns:
+            self.conn.execute("ALTER TABLE compactions ADD COLUMN summary_issue TEXT")
+        if "model_id" not in compaction_columns:
+            self.conn.execute("ALTER TABLE compactions ADD COLUMN model_id TEXT")
+        if "context_window" not in compaction_columns:
+            self.conn.execute("ALTER TABLE compactions ADD COLUMN context_window INTEGER")
+        if "auto_compact_threshold" not in compaction_columns:
+            self.conn.execute("ALTER TABLE compactions ADD COLUMN auto_compact_threshold REAL")
 
         project_columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(projects)")}
         if "archived_at" not in project_columns:
@@ -600,6 +614,9 @@ class Store:
                    FROM messages
                    LEFT JOIN runs AS direct_run ON direct_run.id = messages.run_id
                    LEFT JOIN runs AS triggered_run ON triggered_run.trigger_message_id = messages.id
+                   LEFT JOIN compactions AS compaction_notice
+                     ON compaction_notice.conversation_id = messages.conversation_id
+                    AND compaction_notice.notice_message_id = messages.id
                    WHERE messages.conversation_id = ?
                    ORDER BY COALESCE(
                                direct_run.sequence,
@@ -615,13 +632,14 @@ class Store:
                                ),
                                1000000000
                              ),
-                              CASE
-                                WHEN direct_run.id IS NULL AND triggered_run.id IS NULL AND messages.role = 'system' THEN -1
-                                WHEN direct_run.id IS NULL AND triggered_run.id IS NULL THEN 0
-                                WHEN messages.role = 'assistant' THEN 1
-                                ELSE 0
-                              END,
-                             messages.created_at, messages.id""",
+                             messages.created_at,
+                             CASE
+                               WHEN compaction_notice.run_id IS NOT NULL THEN 0.5
+                               WHEN messages.role = 'system' THEN -1
+                               WHEN messages.role = 'assistant' THEN 1
+                               ELSE 0
+                             END,
+                             messages.id""",
                 (conversation_id,),
             )
         ]
@@ -904,11 +922,22 @@ class Store:
         summary: str,
         run_id: str | None = None,
         show_manual_notice: bool = False,
+        notice_content: str | None = None,
+        summary_status: str = "valid",
+        summary_issue: str | None = None,
+        model_id: str | None = None,
+        context_window: int | None = None,
+        auto_compact_threshold: float | None = None,
     ) -> Message:
         """Persist one checkpoint compaction and its transcript representation atomically."""
 
-        if not summary.strip():
-            raise ValueError("Compaction summary must not be empty")
+        if summary_status not in {"valid", "degraded", "failed"}:
+            raise ValueError("Compaction summary status is invalid")
+        summary_text = summary.strip()
+        if summary_status == "valid" and not summary_text:
+            raise ValueError("A valid compaction summary must not be empty")
+        if summary_status == "failed" and not summary_issue:
+            raise ValueError("A failed compaction summary requires a diagnostic issue")
 
         with self.transaction() as conn:
             existing = conn.execute(
@@ -932,22 +961,31 @@ class Store:
                     # its input. Keep it ahead of the streamed assistant reply
                     # even though the durable write is finalized at completion.
                     transcript_timestamp = trigger["created_at"]
+            effective_notice_content = notice_content
+            if effective_notice_content is None and show_manual_notice:
+                effective_notice_content = "Context compacted manually. Full chat history is retained."
             notice_message_id = None
-            if show_manual_notice:
+            if effective_notice_content:
                 notice_message_id = uid()
                 conn.execute(
-                    "INSERT INTO messages VALUES (?, ?, NULL, ?, ?, 'complete', ?, ?)",
+                    "INSERT INTO messages VALUES (?, ?, ?, ?, ?, 'complete', ?, ?)",
                     (
                         notice_message_id,
                         conversation_id,
+                        run_id,
                         MessageRole.SYSTEM,
-                        "Context compacted manually. Full chat history is retained.",
+                        effective_notice_content,
                         transcript_timestamp,
                         transcript_timestamp,
                     ),
                 )
 
             summary_message_id = uid()
+            transcript_summary = (
+                "Conversation summary unavailable\n\nNo usable summary was produced."
+                if summary_status == "failed"
+                else f"Conversation summary\n\n{summary_text}"
+            )
             conn.execute(
                 "INSERT INTO messages VALUES (?, ?, ?, ?, ?, 'complete', ?, ?)",
                 (
@@ -955,22 +993,31 @@ class Store:
                     conversation_id,
                     run_id,
                     MessageRole.ASSISTANT,
-                    f"Conversation summary\n\n{summary.strip()}",
+                    transcript_summary,
                     transcript_timestamp,
                     transcript_timestamp,
                 ),
             )
             conn.execute(
-                "INSERT INTO compactions VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                """INSERT INTO compactions (
+                     conversation_id, event_key, source, run_id, summary, summary_message_id,
+                     notice_message_id, created_at, summary_status, summary_issue, model_id,
+                     context_window, auto_compact_threshold
+                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     conversation_id,
                     event_key,
                     source,
                     run_id,
-                    summary.strip(),
+                    summary_text,
                     summary_message_id,
                     notice_message_id,
                     recorded_at,
+                    summary_status,
+                    summary_issue,
+                    model_id,
+                    context_window,
+                    auto_compact_threshold,
                 ),
             )
         return self.message(summary_message_id)
@@ -995,7 +1042,11 @@ class Store:
         """Remove obsolete permanent compaction notices from the former transcript flow."""
 
         with self.transaction() as conn:
-            conn.execute("UPDATE compactions SET notice_message_id = NULL WHERE conversation_id = ?", (conversation_id,))
+            conn.execute(
+                """UPDATE compactions SET notice_message_id = NULL
+                   WHERE conversation_id = ? AND source = 'manual' AND summary_status = 'valid'""",
+                (conversation_id,),
+            )
             conn.execute(
                 "DELETE FROM messages WHERE conversation_id = ? AND role = ? AND content IN (?, ?)",
                 (

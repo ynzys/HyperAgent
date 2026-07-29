@@ -683,7 +683,6 @@ class DeepAgentsAdapter:
             try:
                 create_deep_agent, StateBackend, ChatOpenAI, AgentMiddleware, SummarizationMiddleware, SqliteSaver = self._load_runtime_dependencies()
                 from langchain.agents.middleware.types import hook_config
-                from langgraph.types import Command
             except RuntimeDependencyError as exc:
                 raise RuntimeError(str(exc)) from exc
 
@@ -714,7 +713,7 @@ class DeepAgentsAdapter:
                             cutoff_index = summarization._determine_cutoff_index(effective_messages)
                             if cutoff_index <= 0:
                                 result = ManualCompactionResult(compacted=False)
-                                return Command(goto="end")
+                                return {"jump_to": "end"}
 
                             messages_to_summarize, _preserved_messages = summarization._partition_messages(effective_messages, cutoff_index)
                             offloaded_messages, _failed_media = summarization._offload_inline_media(backend, messages_to_summarize)
@@ -727,16 +726,14 @@ class DeepAgentsAdapter:
                                 summarized_message_count=state_cutoff,
                                 summary=summary,
                             )
-                            return Command(
-                                update={
-                                    "_summarization_event": {
-                                        "cutoff_index": state_cutoff,
-                                        "summary_message": summary_message,
-                                        "file_path": file_path,
-                                    }
+                            return {
+                                "_summarization_event": {
+                                    "cutoff_index": state_cutoff,
+                                    "summary_message": summary_message,
+                                    "file_path": file_path,
                                 },
-                                goto="end",
-                            )
+                                "jump_to": "end",
+                            }
 
                     with SqliteSaver.from_conn_string(str(checkpoint_path)) as checkpointer:
                         agent = create_deep_agent(

@@ -95,6 +95,6 @@ export function ModelCapabilityEditor({ profileId, profileName, defaultModelId, 
       <label>Context window (tokens)<input type="number" min="1" step="1" inputMode="numeric" value={contextWindow} onChange={(event) => setContextWindow(event.target.value)} placeholder="e.g. 32768" /><small>Leave blank when this model's limit is unknown.</small></label>
     </div>
     {error && <div className="form-error" role="alert">{error}</div>}
-    <footer><button type="button" className="primary" onClick={() => void saveCapability()} disabled={saving || !modelId}>{saving ? "Saving..." : "Save model capability"}</button></footer>
+    <footer className="settings-save-footer"><button type="button" className="primary" onClick={() => void saveCapability()} disabled={saving || !modelId}>{saving ? "Saving..." : "Save model capability"}</button></footer>
   </section>;
 }

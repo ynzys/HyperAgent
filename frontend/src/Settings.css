@@ -13,8 +13,7 @@
 
 .settings-back,
 .profile-actions button,
-.profile-list-head button,
-.profile-form footer > button {
+.profile-list-head button {
   padding: 7px;
   border: 0;
   background: transparent;
@@ -353,11 +352,13 @@
   line-height: 1.5;
 }
 
-.profile-form footer {
-  margin-top: 7px;
+.settings-save-footer {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
+}
+
+.profile-form > .settings-save-footer {
+  margin-top: 7px;
 }
 
 .appearance-page { max-width: 860px; }
@@ -396,8 +397,6 @@
   font-size: 10px;
   line-height: 1.4;
 }
-
-.context-settings-form footer { display: flex; justify-content: flex-end; }
 
 .appearance-section h2 {
   margin: 0 0 13px;

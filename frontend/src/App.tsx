@@ -300,6 +300,11 @@ export function App() {
     shouldFollowTranscriptRef.current = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight <= 48;
   }
 
+  function closeSettings() {
+    shouldFollowTranscriptRef.current = true;
+    dispatch({ type: "SET", key: "showSettings", value: false });
+  }
+
   function updateConversationListState(nextState: ConversationState) {
     conversationStateRef.current = nextState;
     dispatch({ type: "SET", key: "conversationListState", value: nextState });
@@ -351,13 +356,13 @@ export function App() {
   }, []);
 
   useLayoutEffect(() => {
-    if (!state.conversation || !shouldFollowTranscriptRef.current) return;
+    if (state.showSettings || !state.conversation || !shouldFollowTranscriptRef.current) return;
     const frame = window.requestAnimationFrame(() => {
       const transcript = transcriptRef.current;
       if (transcript) transcript.scrollTop = transcript.scrollHeight;
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [state.conversation?.conversation.id, state.conversation?.messages.length, transcriptTail?.content, isSelectedConversationRunning]);
+  }, [state.showSettings, state.conversation?.conversation.id, state.conversation?.messages.length, transcriptTail?.content, isSelectedConversationRunning]);
 
   // ── Data loading ─────────────────────────────────────────────────────────
 
@@ -1004,7 +1009,7 @@ export function App() {
       profiles={state.profiles}
       theme={state.theme}
       resolvedTheme={resolvedTheme}
-      onClose={() => dispatch({ type: "SET", key: "showSettings", value: false })}
+      onClose={closeSettings}
       onThemeChange={(theme) => dispatch({ type: "SET_THEME", value: theme })}
       onSaved={refreshProfiles}
     />;

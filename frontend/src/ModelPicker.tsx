@@ -86,7 +86,7 @@ export function ModelPicker({ conversationId, profiles, modelIdsByProfile, selec
           {profile.id === selectedProfileId && <Check size={16} />}
         </button>)}
       </div> : <div className="model-picker-list" role="menu">
-        {pendingModels.length ? pendingModels.map((modelId) => <button key={modelId} type="button" role="menuitem" className={pendingProfileId === selectedProfileId && modelId === selectedModelId ? "selected" : ""} onClick={() => void selectModel(modelId)} disabled={submitting}>
+        {pendingModels.length ? pendingModels.map((modelId) => <button key={modelId} type="button" role="menuitem" className={pendingProfileId === selectedProfileId && modelId === selectedModelId ? "selected" : ""} onClick={() => void selectModel(modelId)} disabled={submitting} title={modelId}>
           <span>{modelId}</span>
           {pendingProfileId === selectedProfileId && modelId === selectedModelId && <Check size={16} />}
         </button>) : <p className="model-picker-empty">No models configured.</p>}

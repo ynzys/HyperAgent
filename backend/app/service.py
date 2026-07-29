@@ -7,7 +7,10 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from .models import ModelProfile, RunStatus, RuntimeEvent
+from .context_usage import estimate_context_usage
+from pydantic import ValidationError
+
+from .models import ContextSettings, ContextUsage, ModelCapability, ModelProfile, RunStatus, RuntimeEvent
 from .runtime import DeepAgentsAdapter, RunRequest
 from .store import Store
 
@@ -69,7 +72,8 @@ class RuntimeService:
             conversation = self.store.conversation_summary(conversation_id)
             profile = self._profile_for_conversation(conversation)
             snapshot = self._snapshot(profile)
-            user_message, run = self.store.begin_run(conversation_id, content, snapshot)
+            capability_snapshot = self._capability_snapshot(profile)
+            user_message, run = self.store.begin_run(conversation_id, content, snapshot, capability_snapshot)
             started_run = self._start_next_queued_run_locked(conversation_id)
             queued = started_run is None or started_run.id != run.id
             logger.info("Run %s %s for conversation %s", run.id, "queued" if queued else "started", conversation_id)
@@ -80,6 +84,18 @@ class RuntimeService:
         if profile and conversation.model_id:
             return profile.model_copy(update={"model": conversation.model_id})
         return profile
+
+    def context_usage(self, conversation_id: str, draft: str) -> ContextUsage:
+        """Estimate the current BaseChat prompt without invoking a model provider."""
+
+        detail = self.store.conversation_detail(conversation_id)
+        profile = self._profile_for_conversation(detail.conversation)
+        capability = self.store.model_capability_for_profile(profile.id, profile.model) if profile else None
+        return estimate_context_usage(
+            detail.messages,
+            draft,
+            context_window=capability.context_window if capability else None,
+        )
 
     def _profile_for_run(self, run):
         snapshot = run.model_snapshot
@@ -95,18 +111,43 @@ class RuntimeService:
             return profile.model_copy(update={"model": snapshot["model"]})
         return profile
 
-    @staticmethod
-    def _snapshot(profile):
-        return (
-            {
-                # API keys remain in LocalEnvStore. The remaining profile data
-                # is required to execute an already-accepted queued Run even if
-                # the user later edits or removes that profile.
-                "profile": profile.model_dump(mode="json", exclude={"api_key_configured", "is_default"}),
-            }
-            if profile
-            else {"mode": "demo"}
-        )
+    def _snapshot(self, profile):
+        snapshot = {"context_settings": self.store.context_settings().model_dump(mode="json")}
+        if profile:
+            # API keys remain in LocalEnvStore. The remaining profile data is
+            # required to execute an already-accepted queued Run even if the
+            # user later edits or removes that profile.
+            snapshot["profile"] = profile.model_dump(mode="json", exclude={"api_key_configured", "is_default"})
+        else:
+            snapshot["mode"] = "demo"
+        return snapshot
+
+    def _capability_snapshot(self, profile):
+        if profile is None:
+            return {}
+        capability = self.store.model_capability_for_profile(profile.id, profile.model)
+        return {"model_capability": capability.model_dump(mode="json")}
+
+    def _capability_for_run(self, run) -> ModelCapability | None:
+        snapshot = run.capability_snapshot.get("model_capability")
+        if isinstance(snapshot, dict):
+            try:
+                return ModelCapability.model_validate(snapshot)
+            except ValidationError:
+                logger.warning("Run %s has an invalid model capability snapshot; using the current catalog", run.id)
+
+        # Runs created before capability snapshots use today's catalog record.
+        profile = self._profile_for_run(run)
+        return self.store.model_capability_for_profile(profile.id, profile.model) if profile else None
+
+    def _auto_compact_threshold_for_run(self, run) -> float:
+        snapshot = run.model_snapshot.get("context_settings")
+        if isinstance(snapshot, dict):
+            try:
+                return ContextSettings.model_validate(snapshot).auto_compact_threshold
+            except ValidationError:
+                logger.warning("Run %s has invalid context settings; using the current settings", run.id)
+        return self.store.context_settings().auto_compact_threshold
 
     def _launch_run(self, run) -> None:
         cancel_event = threading.Event()
@@ -120,7 +161,7 @@ class RuntimeService:
         )
         self._cancel_events[run.id] = cancel_event
         task = asyncio.create_task(
-            self._execute(run.id, prompt, self._profile_for_run(run), cancel_event)
+            self._execute(run.id, prompt, self._profile_for_run(run), self._capability_for_run(run), cancel_event)
         )
         self._tasks[run.id] = task
         task.add_done_callback(lambda completed: self._on_execute_done(run.id, completed))
@@ -216,9 +257,11 @@ class RuntimeService:
         run_id: str,
         content: str,
         profile,
+        capability: ModelCapability | None,
         cancel_event: threading.Event,
     ) -> None:
         run = self.store.run(run_id)
+        auto_compact_threshold = self._auto_compact_threshold_for_run(run)
         lock = self._locks.setdefault(run.conversation_id, asyncio.Lock())
         async with lock:
             assistant = None
@@ -235,6 +278,8 @@ class RuntimeService:
                     project_path=Path(project.canonical_path),
                     prompt=content,
                     profile=profile,
+                    capability=capability,
+                    auto_compact_threshold=auto_compact_threshold,
                     cancel_event=cancel_event,
                 )
                 async for event in self.adapter.start(request):

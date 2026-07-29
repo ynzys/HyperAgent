@@ -2,10 +2,14 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import StrEnum
+from math import isfinite
 from typing import Any
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+
+DEFAULT_AUTO_COMPACT_THRESHOLD = 0.85
 
 
 class ProjectState(StrEnum):
@@ -58,12 +62,44 @@ class RequestProtocol(StrEnum):
     RESPONSES = "responses"
 
 
+class ModelCapabilitySource(StrEnum):
+    """Where the local model-capability record came from."""
+
+    UNKNOWN = "unknown"
+    PROVIDER = "provider"
+    MANUAL = "manual"
+
+
 def normalize_request_protocol(value: RequestProtocol | str | None) -> RequestProtocol:
     try:
         return RequestProtocol(value or RequestProtocol.CHAT_COMPLETIONS)
     except ValueError as exc:
         allowed = ", ".join(item.value for item in RequestProtocol)
         raise ValueError(f"Request protocol must be one of: {allowed}") from exc
+
+
+def normalize_auto_compact_threshold(value: float | int) -> float:
+    """Validate the global prompt-usage ratio that triggers auto-compaction."""
+
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError("Auto compact threshold must be a number between 0 and 1")
+    threshold = float(value)
+    if not isfinite(threshold) or not 0 < threshold < 1:
+        raise ValueError("Auto compact threshold must be greater than 0 and less than 1")
+    return threshold
+
+
+class ContextSettings(BaseModel):
+    """Global policy used to decide when conversation context should compact."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    auto_compact_threshold: float = DEFAULT_AUTO_COMPACT_THRESHOLD
+
+    @field_validator("auto_compact_threshold", mode="before")
+    @classmethod
+    def validate_auto_compact_threshold(cls, value: float | int) -> float:
+        return normalize_auto_compact_threshold(value)
 
 
 def normalize_transport_settings(
@@ -199,6 +235,30 @@ class ModelProfile(BaseModel):
         self.request_protocol = normalize_request_protocol(self.request_protocol)
         self.transport_mode, self.proxy_url = normalize_transport_settings(self.transport_mode, self.proxy_url)
         return self
+
+
+class ModelCapability(BaseModel):
+    """Known context capacity for one saved API Profile and model ID."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    profile_id: str
+    model_id: str
+    context_window: int | None = Field(default=None, ge=1)
+    source: ModelCapabilitySource = ModelCapabilitySource.UNKNOWN
+    discovered_at: datetime
+    updated_at: datetime
+
+
+class ContextUsage(BaseModel):
+    estimated_prompt_tokens: int
+    history_tokens: int
+    draft_tokens: int
+    system_tokens: int
+    context_window: int | None = None
+    remaining_tokens: int | None = None
+    usage_ratio: float | None = None
+    is_estimate: bool = True
 
 
 class RuntimeEvent(BaseModel):

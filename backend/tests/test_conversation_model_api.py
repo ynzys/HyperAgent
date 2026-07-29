@@ -104,7 +104,7 @@ def test_model_profile_transport_is_validated_and_used_for_model_discovery(tmp_p
         received.update({"base_url": base_url, "api_key_configured": bool(api_key), "transport_mode": transport_mode, "proxy_url": proxy_url})
         return ["model-a", "model-b"]
 
-    monkeypatch.setattr(main, "fetch_openai_models", fake_fetch)
+    monkeypatch.setattr(main, "fetch_openai_model_catalog", fake_fetch)
     refreshed = client.post(f"/model-profiles/{profile['id']}/models/refresh")
 
     assert refreshed.status_code == 200
@@ -117,19 +117,28 @@ def test_model_profile_transport_is_validated_and_used_for_model_discovery(tmp_p
     }
 
 
-def test_unsaved_profile_can_discover_models_without_persisting_profile_or_api_key(tmp_path: Path, monkeypatch):
+def test_unsaved_profile_preview_does_not_persist_a_catalog_or_change_saved_profiles(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("HYPERAGENT_DATA_DIR", str(tmp_path / "data"))
     import app.main as main
 
     main = importlib.reload(main)
     client = TestClient(main.app)
     received = {}
+    saved = client.post(
+        "/model-profiles",
+        json={"name": "Saved connection", "base_url": "https://api.example.test/v1", "model": "saved-model"},
+    ).json()
+    assert client.put(
+        f"/model-profiles/{saved['id']}/model-capabilities",
+        json={"model_id": "saved-model", "context_window": 32_768},
+    ).status_code == 200
+    before_preview = client.get(f"/model-profiles/{saved['id']}/models").json()
 
     def fake_fetch(base_url, api_key, *, transport_mode, proxy_url):
         received.update({"base_url": base_url, "api_key": api_key, "transport_mode": transport_mode, "proxy_url": proxy_url})
         return ["model-a", "model-b"]
 
-    monkeypatch.setattr(main, "fetch_openai_models", fake_fetch)
+    monkeypatch.setattr(main, "fetch_openai_model_catalog", fake_fetch)
     preview = client.post(
         "/model-profiles/models/preview",
         json={
@@ -141,9 +150,14 @@ def test_unsaved_profile_can_discover_models_without_persisting_profile_or_api_k
     )
 
     assert preview.status_code == 200
-    assert preview.json() == {"base_url": "https://api.example.test/v1", "models": ["model-a", "model-b"]}
+    preview_catalog = preview.json()
+    assert preview_catalog["base_url"] == "https://api.example.test/v1"
+    assert preview_catalog["models"] == ["model-a", "model-b"]
+    assert [item["model_id"] for item in preview_catalog["capabilities"]] == ["model-a", "model-b"]
     assert "preview-key-not-persisted" not in preview.text
-    assert client.get("/model-profiles").json() == []
+    assert [profile["id"] for profile in client.get("/model-profiles").json()] == [saved["id"]]
+    assert client.get(f"/model-profiles/{saved['id']}/models").json() == before_preview
+    assert main.store.conn.execute("SELECT COUNT(*) FROM model_catalog").fetchone()[0] == 1
     assert received == {
         "base_url": "https://api.example.test/v1",
         "api_key": "preview-key-not-persisted",

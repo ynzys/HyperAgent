@@ -6,7 +6,7 @@ import pytest
 
 from app.env_store import LocalEnvStore
 from app import model_catalog
-from app.model_catalog import fetch_openai_models, model_http_client
+from app.model_catalog import DiscoveredModel, fetch_openai_model_catalog, fetch_openai_models, model_http_client
 from app.models import RequestProtocol, TransportMode
 from app.store import Store
 
@@ -28,12 +28,41 @@ def test_local_env_store_persists_key_without_exposing_it(tmp_path: Path, monkey
     assert not reloaded.configured(env_name)
 
 
-def test_model_catalog_is_cached_per_api_url(tmp_path: Path):
+def test_model_catalog_is_cached_per_profile(tmp_path: Path):
     store = Store(tmp_path / "foundation.sqlite3")
-    endpoint = "https://example.test/v1"
+    profile = store.save_profile({"name": "Configured", "base_url": "https://example.test/v1", "model": "model-a"})
 
-    assert store.replace_models_for_base_url(endpoint, ["model-b", "model-a", "model-a"]) == ["model-a", "model-b"]
-    assert store.replace_models_for_base_url(endpoint, ["model-c"]) == ["model-c"]
+    assert store.replace_models_for_profile(profile.id, ["model-b", "model-a", "model-a"]) == ["model-a", "model-b"]
+    assert store.replace_models_for_profile(profile.id, ["model-c"]) == ["model-c"]
+
+
+def test_manual_model_capability_survives_a_provider_catalog_refresh(tmp_path: Path):
+    store = Store(tmp_path / "foundation.sqlite3")
+    profile = store.save_profile({"name": "Configured", "base_url": "https://example.test/v1", "model": "model-a"})
+    store.save_model_capability(
+        profile.id,
+        "model-a",
+        context_window=32_768,
+    )
+
+    store.replace_models_for_profile(
+        profile.id,
+        [DiscoveredModel(model_id="model-a", context_window=128_000)],
+    )
+
+    capability = store.model_capability_for_profile(profile.id, "model-a")
+    assert capability.source == "manual"
+    assert capability.context_window == 32_768
+
+
+def test_deleting_profile_cascades_its_model_capabilities(tmp_path: Path):
+    store = Store(tmp_path / "foundation.sqlite3")
+    profile = store.save_profile({"name": "Configured", "model": "model-a"})
+    store.save_model_capability(profile.id, "model-a", context_window=32_768)
+
+    store.delete_profile(profile.id)
+
+    assert store.conn.execute("SELECT COUNT(*) FROM model_catalog WHERE profile_id = ?", (profile.id,)).fetchone()[0] == 0
 
 
 def test_openai_compatible_model_discovery_uses_scoped_proxy_and_bearer_key(monkeypatch):
@@ -74,6 +103,42 @@ def test_openai_compatible_model_discovery_uses_scoped_proxy_and_bearer_key(monk
     assert received == {"endpoint": "https://api.example.test/v1/models", "authorization": "Bearer test-key"}
     assert clients[0].kwargs == {"timeout": 15.0, "proxy": "http://proxy.example.test:3128", "trust_env": False}
     assert clients[0].closed
+
+
+def test_openai_compatible_discovery_uses_only_explicit_context_window_extensions(monkeypatch):
+    class _FakeResponse:
+        def raise_for_status(self) -> None:
+            return
+
+        def json(self):
+            return {
+                "data": [
+                    {"id": "plain-model"},
+                    {"id": "advertised-model", "context_length": 65_536, "max_completion_tokens": 8_192},
+                ]
+            }
+
+    class _FakeHttpClient:
+        def __init__(self, **_kwargs):
+            return
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return
+
+        def get(self, *_args, **_kwargs):
+            return _FakeResponse()
+
+    monkeypatch.setattr(model_catalog.httpx, "Client", _FakeHttpClient)
+
+    discovered = fetch_openai_model_catalog("https://api.example.test/v1", "test-key")
+
+    assert discovered == [
+        DiscoveredModel(model_id="advertised-model", context_window=65_536),
+        DiscoveredModel(model_id="plain-model"),
+    ]
 
 
 @pytest.mark.parametrize(

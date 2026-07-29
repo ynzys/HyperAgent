@@ -281,6 +281,56 @@
   font-size: 11px;
 }
 
+.model-capability-editor {
+  margin-top: 5px;
+  padding-top: 19px;
+  display: grid;
+  gap: 13px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.model-capability-heading {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.model-capability-heading h3 {
+  margin: 4px 0 0;
+  color: var(--text-strong);
+  font-size: 14px;
+  font-weight: 620;
+}
+
+.model-capability-heading p {
+  margin: 5px 0 0;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.model-capability-source {
+  max-width: 40%;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.model-capability-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.model-capability-editor small {
+  color: var(--text-muted);
+  font-size: 10px;
+  line-height: 1.35;
+}
+
 .catalog-count {
   margin-top: -5px;
   color: var(--text-muted);
@@ -305,11 +355,49 @@
 
 .profile-form footer {
   margin-top: 7px;
+  display: flex;
   justify-content: flex-end;
   gap: 8px;
 }
 
 .appearance-page { max-width: 860px; }
+
+.context-settings-page { max-width: 720px; }
+
+.context-settings-form {
+  max-width: 430px;
+  padding: 18px 0;
+  display: grid;
+  gap: 14px;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+.context-settings-form label {
+  display: grid;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.context-settings-form input {
+  width: 100%;
+  padding: 9px;
+  border: 1px solid var(--border-input);
+  outline: none;
+  background: var(--canvas);
+  color: var(--text-strong);
+}
+
+.context-settings-form input:focus { border-color: var(--accent-muted); }
+
+.context-settings-form small {
+  color: var(--text-muted);
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.context-settings-form footer { display: flex; justify-content: flex-end; }
 
 .appearance-section h2 {
   margin: 0 0 13px;
@@ -373,7 +461,7 @@
 
   .settings-navigation-list {
     margin-top: 7px;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
   .settings-page { padding: 28px 18px; }
@@ -393,6 +481,11 @@
     align-items: stretch;
     flex-direction: column;
   }
+
+  .model-capability-grid { grid-template-columns: 1fr; }
+
+  .model-capability-heading { align-items: stretch; flex-direction: column; gap: 5px; }
+  .model-capability-source { max-width: 100%; }
 
   .model-field > button { height: 34px; }
 }

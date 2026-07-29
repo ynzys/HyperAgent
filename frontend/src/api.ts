@@ -13,8 +13,29 @@ export type RequestProtocol = "chat_completions" | "responses";
 export type Profile = { id: string; name: string; provider: string; model: string; base_url: string; api_key_env: string; temperature: number; request_protocol?: RequestProtocol; transport_mode?: TransportMode; proxy_url?: string; is_default: boolean; api_key_configured: boolean; api_key_length?: number };
 export type ProfileInput = Partial<Profile> & { name: string; model: string; api_key?: string; clear_api_key?: boolean };
 export type ChooseProjectResult = { cancelled: boolean; project?: Project; conversations?: Conversation[] };
-export type ModelCatalog = { base_url: string; models: string[] };
+export type ModelCapability = {
+  model_id: string;
+  context_window: number | null;
+  source: string;
+  updated_at?: string;
+};
+export type ModelCapabilityInput = {
+  model_id: string;
+  context_window?: number | null;
+};
+export type ModelCatalog = { base_url: string; models: string[]; capabilities: ModelCapability[] };
+export type ContextSettings = { auto_compact_threshold: number };
 export type SendResult = { message: Message; run: Run; queued: boolean };
+export type ContextUsage = {
+  estimated_prompt_tokens?: number;
+  history_tokens?: number;
+  draft_tokens?: number;
+  system_tokens?: number;
+  context_window?: number | null;
+  remaining_tokens?: number | null;
+  usage_ratio?: number | null;
+  is_estimate?: boolean;
+};
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API}${path}`, init);
@@ -74,6 +95,7 @@ export const api = {
   restoreConversation: (id: string) => request<Conversation>(`/conversations/${id}/restore`, { method: "POST" }),
   deleteConversation: (id: string) => request<{ ok: boolean }>(`/conversations/${id}`, { method: "DELETE" }),
   setConversationModel: (id: string, model: { model_profile_id: string | null; model_id?: string | null }) => request<Conversation>(`/conversations/${id}/model-profile`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(model) }),
+  contextUsage: (id: string, draft = "", signal?: AbortSignal) => request<ContextUsage>(`/conversations/${id}/context-usage`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(draft ? { draft } : {}), signal }),
   send: sendMessage,
   cancel: (id: string) => request(`/runs/${id}/cancel`, { method: "POST" }),
   profiles: () => request<Profile[]>("/model-profiles"),
@@ -84,6 +106,9 @@ export const api = {
   profileModels: (id: string) => request<ModelCatalog>(`/model-profiles/${id}/models`),
   previewProfileModels: (profile: ProfileInput) => request<ModelCatalog>("/model-profiles/models/preview", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(profile) }),
   refreshProfileModels: (id: string) => request<ModelCatalog>(`/model-profiles/${id}/models/refresh`, { method: "POST" }),
+  saveModelCapability: (id: string, capability: ModelCapabilityInput) => request<ModelCapability>(`/model-profiles/${id}/model-capabilities`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(capability) }),
+  contextSettings: () => request<ContextSettings>("/context-settings"),
+  saveContextSettings: (settings: ContextSettings) => request<ContextSettings>("/context-settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settings) }),
   events: (runId: string, handler: (kind: string, payload: any) => void) => {
     const stream = new EventSource(`${API}/runs/${runId}/events`);
     for (const kind of ["runtime", "assistant_delta", "completed", "error", "cancelled", "end"]) {

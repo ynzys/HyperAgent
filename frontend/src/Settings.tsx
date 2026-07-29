@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useState } from "react";
-import { ArrowLeft, Eye, EyeOff, Monitor, Moon, Palette, Settings2, Sun } from "lucide-react";
-import { api, Profile, RequestProtocol, TransportMode } from "./api";
+import { ArrowLeft, Eye, EyeOff, Gauge, Monitor, Moon, Palette, Settings2, Sun } from "lucide-react";
+import { api, ModelCatalog, Profile, RequestProtocol, TransportMode } from "./api";
+import { ModelCapabilityEditor } from "./ModelCapabilityEditor";
 import "./Settings.css";
 
 const API_KEY_MASK_LENGTH_FALLBACK = 8;
@@ -21,7 +22,7 @@ type SettingsProps = {
 export type ThemePreference = "dark" | "light" | "system";
 
 export function Settings({ profiles, theme, resolvedTheme, onClose, onThemeChange, onSaved }: SettingsProps) {
-  const [section, setSection] = useState<"models" | "appearance">("models");
+  const [section, setSection] = useState<"models" | "context" | "appearance">("models");
   const [selectedId, setSelectedId] = useState<string | null>(
     profiles.find((profile) => profile.is_default)?.id || profiles[0]?.id || null,
   );
@@ -35,10 +36,15 @@ export function Settings({ profiles, theme, resolvedTheme, onClose, onThemeChang
   const [requestProtocol, setRequestProtocol] = useState<RequestProtocol>("chat_completions");
   const [transportMode, setTransportMode] = useState<TransportMode>("system");
   const [proxyUrl, setProxyUrl] = useState("");
-  const [catalog, setCatalog] = useState<string[]>([]);
+  const [catalog, setCatalog] = useState<ModelCatalog | null>(null);
+  const [catalogLoading, setCatalogLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [autoCompactThreshold, setAutoCompactThreshold] = useState("85");
+  const [contextSettingsLoading, setContextSettingsLoading] = useState(false);
+  const [contextSettingsSaving, setContextSettingsSaving] = useState(false);
+  const [contextSettingsError, setContextSettingsError] = useState<string | null>(null);
 
   useEffect(() => {
     setName(selected?.name || "OpenAI-compatible");
@@ -52,13 +58,43 @@ export function Settings({ profiles, theme, resolvedTheme, onClose, onThemeChang
     setTransportMode(selected?.transport_mode || "system");
     setProxyUrl(selected?.proxy_url || "");
     setError(null);
-    if (selected) void api.profileModels(selected.id).then((result) => setCatalog(result.models)).catch(() => setCatalog([]));
-    else setCatalog([]);
-  }, [selectedId, selected?.api_key_configured]);
+    let disposed = false;
+    if (selected) {
+      setCatalogLoading(true);
+      void api.profileModels(selected.id)
+        .then((result) => { if (!disposed) setCatalog(result); })
+        .catch(() => { if (!disposed) setCatalog(null); })
+        .finally(() => { if (!disposed) setCatalogLoading(false); });
+    } else {
+      setCatalog(null);
+      setCatalogLoading(false);
+    }
+    return () => { disposed = true; };
+  }, [selectedId, selected?.api_key_configured, selected?.api_key_length, selected?.base_url, selected?.model, selected?.name, selected?.proxy_url, selected?.request_protocol, selected?.transport_mode]);
+
+  useEffect(() => {
+    if (section !== "context") return;
+    let disposed = false;
+    setContextSettingsLoading(true);
+    void api.contextSettings()
+      .then((settings) => {
+        if (disposed) return;
+        setAutoCompactThreshold(String(Math.round(settings.auto_compact_threshold * 100)));
+        setContextSettingsError(null);
+      })
+      .catch((reason) => {
+        if (!disposed) setContextSettingsError((reason as Error).message);
+      })
+      .finally(() => {
+        if (!disposed) setContextSettingsLoading(false);
+      });
+    return () => { disposed = true; };
+  }, [section]);
 
   function createProfile() {
     setSelectedId(null);
-    setCatalog([]);
+    setCatalog(null);
+    setCatalogLoading(false);
     setName("OpenAI-compatible");
     setBaseUrl("");
     setModel("");
@@ -71,9 +107,16 @@ export function Settings({ profiles, theme, resolvedTheme, onClose, onThemeChang
     setError(null);
   }
 
+  function selectProfile(profileId: string) {
+    if (profileId === selectedId) return;
+    setCatalog(null);
+    setCatalogLoading(true);
+    setSelectedId(profileId);
+  }
+
   function clearNewProfileDiscovery() {
     if (!selected) {
-      setCatalog([]);
+      setCatalog(null);
       setModel("");
     }
   }
@@ -94,7 +137,7 @@ export function Settings({ profiles, theme, resolvedTheme, onClose, onThemeChang
             transport_mode: transportMode,
             proxy_url: transportMode === "proxy" ? proxyUrl.trim() : "",
           });
-      setCatalog(result.models);
+      setCatalog(result);
       if (!model && result.models[0]) setModel(result.models[0]);
       if (selected) await onSaved();
       return result.models;
@@ -108,8 +151,8 @@ export function Settings({ profiles, theme, resolvedTheme, onClose, onThemeChang
 
   async function save(event: FormEvent) {
     event.preventDefault();
-    setSaving(true);
     setError(null);
+    setSaving(true);
     try {
       const savedProxyUrl = transportMode === "proxy" ? proxyUrl.trim() : "";
       const replacementApiKey = apiKeyMasked ? undefined : apiKey || undefined;
@@ -190,17 +233,50 @@ export function Settings({ profiles, theme, resolvedTheme, onClose, onThemeChang
     setApiKeyVisible(true);
   }
 
-  const modelControl = catalog.length
-    ? <select value={model} onChange={(event) => setModel(event.target.value)}><option value="" disabled>Select a model</option>{!catalog.includes(model) && model && <option value={model}>{model}</option>}{catalog.map((modelId) => <option key={modelId} value={modelId}>{modelId}</option>)}</select>
+  async function saveContextSettings(event: FormEvent) {
+    event.preventDefault();
+    const percentage = Number(autoCompactThreshold.trim());
+    if (!Number.isFinite(percentage) || percentage <= 0 || percentage >= 100) {
+      setContextSettingsError("Enter a threshold greater than 0% and less than 100%.");
+      return;
+    }
+
+    setContextSettingsSaving(true);
+    setContextSettingsError(null);
+    try {
+      const saved = await api.saveContextSettings({ auto_compact_threshold: percentage / 100 });
+      setAutoCompactThreshold(String(Math.round(saved.auto_compact_threshold * 100)));
+    } catch (reason) {
+      setContextSettingsError((reason as Error).message);
+    } finally {
+      setContextSettingsSaving(false);
+    }
+  }
+
+  const catalogModelIds = catalog?.models || [];
+  const capabilityModelIds = [...new Set([model, ...catalogModelIds, ...(catalog?.capabilities || []).map((capability) => capability.model_id)].filter(Boolean))];
+  function applyCapability(savedCapability: NonNullable<ModelCatalog["capabilities"]>[number]) {
+    setCatalog((current) => {
+      if (!current) return current;
+      return {
+        ...current,
+        models: current.models.includes(savedCapability.model_id) ? current.models : [...current.models, savedCapability.model_id],
+        capabilities: [...current.capabilities.filter((capability) => capability.model_id !== savedCapability.model_id), savedCapability],
+      };
+    });
+  }
+  const modelControl = catalogModelIds.length
+    ? <select value={model} onChange={(event) => setModel(event.target.value)}><option value="" disabled>Select a model</option>{!catalogModelIds.includes(model) && model && <option value={model}>{model}</option>}{catalogModelIds.map((modelId) => <option key={modelId} value={modelId}>{modelId}</option>)}</select>
     : <input value={model} onChange={(event) => setModel(event.target.value)} placeholder={selected ? "Enter a model ID" : "Refresh models before saving"} readOnly={!selected} />;
 
   return <main className="shell settings-shell" data-theme={resolvedTheme}>
     <aside className="settings-navigation">
       <button type="button" className="settings-back" onClick={onClose}><ArrowLeft size={16} /> Back to app</button>
-      <span className="settings-navigation-label">SETTINGS</span>
-      <nav className="settings-navigation-list" aria-label="Settings sections">
-        <button type="button" className={section === "models" ? "selected" : ""} onClick={() => setSection("models")} aria-current={section === "models" ? "page" : undefined}><Settings2 size={16} /><span>Model configurations</span></button>
-        <button type="button" className={section === "appearance" ? "selected" : ""} onClick={() => setSection("appearance")} aria-current={section === "appearance" ? "page" : undefined}><Palette size={16} /><span>Appearance</span></button>
+        <span className="settings-navigation-label">SETTINGS</span>
+        <nav className="settings-navigation-list" aria-label="Settings sections">
+          <button type="button" className={section === "models" ? "selected" : ""} onClick={() => setSection("models")} aria-current={section === "models" ? "page" : undefined}><Settings2 size={16} /><span>Model configurations</span></button>
+          <button type="button" className={section === "context" ? "selected" : ""} onClick={() => setSection("context")} aria-current={section === "context" ? "page" : undefined}><Gauge size={16} /><span>Context</span></button>
+          <button type="button" className={section === "appearance" ? "selected" : ""} onClick={() => setSection("appearance")} aria-current={section === "appearance" ? "page" : undefined}><Palette size={16} /><span>Appearance</span></button>
       </nav>
       <span className="settings-navigation-foot">LOCAL PREFERENCES</span>
     </aside>
@@ -211,7 +287,7 @@ export function Settings({ profiles, theme, resolvedTheme, onClose, onThemeChang
           <aside className="profile-list">
             <div className="profile-list-head"><span>CONNECTIONS</span><button type="button" onClick={createProfile} title="Add model configuration" aria-label="Add model configuration">+</button></div>
             {profiles.length
-              ? profiles.map((profile) => <button type="button" key={profile.id} className={`profile-item ${selectedId === profile.id ? "selected" : ""}`} onClick={() => setSelectedId(profile.id)}><span className="profile-item-name">{profile.name}</span><span className="profile-item-meta">{profile.api_key_configured ? "Key saved" : "Key needed"}{profile.is_default ? " / Default" : ""}</span></button>)
+              ? profiles.map((profile) => <button type="button" key={profile.id} className={`profile-item ${selectedId === profile.id ? "selected" : ""}`} onClick={() => selectProfile(profile.id)}><span className="profile-item-name">{profile.name}</span><span className="profile-item-meta">{profile.api_key_configured ? "Key saved" : "Key needed"}{profile.is_default ? " / Default" : ""}</span></button>)
               : <div className="profile-empty">Add an OpenAI-compatible endpoint.</div>}
           </aside>
           <form className="profile-form" onSubmit={save}>
@@ -223,12 +299,20 @@ export function Settings({ profiles, theme, resolvedTheme, onClose, onThemeChang
             <label>Connection route<select value={transportMode} onChange={(event) => { setTransportMode(event.target.value as TransportMode); clearNewProfileDiscovery(); }}><option value="system">System proxy</option><option value="direct">Direct connection</option><option value="proxy">Custom proxy</option></select></label>
             {transportMode === "proxy" && <label>Proxy URL<input required type="url" value={proxyUrl} onChange={(event) => { setProxyUrl(event.target.value); clearNewProfileDiscovery(); }} placeholder="http://127.0.0.1:7890" /></label>}
             <div className="model-field"><label>Model list (selected is default){modelControl}</label><button type="button" onClick={() => void refreshModels()} disabled={refreshing || (selected ? !selected.api_key_configured : (!baseUrl.trim() || !apiKey.trim()))}>{refreshing ? "Loading..." : "Refresh models"}</button></div>
-            {catalog.length > 0 && <div className="catalog-count">{catalog.length} models cached for this API URL</div>}
+            {catalogModelIds.length > 0 && <div className="catalog-count">{catalogModelIds.length} models cached for this profile</div>}
+            {selected && !catalogLoading && <ModelCapabilityEditor profileId={selected.id} profileName={selected.name} defaultModelId={model} modelIds={capabilityModelIds} capabilities={catalog?.capabilities || []} onCapabilitySaved={applyCapability} onSaved={onSaved} />}
             {error && <div className="form-error" role="alert">{error}</div>}
             <p className="secret-note">The API key is written only to the local Runtime `.env` file and never saved in SQLite.</p>
-            <footer><button type="button" onClick={onClose}>Back to app</button><button className="primary" disabled={saving || (!selected && (!catalog.length || !model.trim()))}>{saving ? "Saving..." : "Save configuration"}</button></footer>
+            <footer><button type="button" onClick={onClose}>Back to app</button><button className="primary" disabled={saving || (!selected && (!catalogModelIds.length || !model.trim()))}>{saving ? "Saving..." : "Save configuration"}</button></footer>
           </form>
         </div>
+      </section> : section === "context" ? <section className="settings-page context-settings-page">
+        <header className="settings-page-header"><div><span className="eyebrow">RUNTIME</span><h1>Context</h1><p>Configure automatic compaction for every model with a known context window.</p></div></header>
+        <form className="context-settings-form" onSubmit={saveContextSettings}>
+          <label>Auto compact threshold (%)<input type="number" min="1" max="99" step="1" inputMode="numeric" value={autoCompactThreshold} onChange={(event) => setAutoCompactThreshold(event.target.value)} disabled={contextSettingsLoading} /><small>Default: 85%. Compaction is calculated from each model's own context window.</small></label>
+          {contextSettingsError && <div className="form-error" role="alert">{contextSettingsError}</div>}
+          <footer><button className="primary" disabled={contextSettingsLoading || contextSettingsSaving}>{contextSettingsSaving ? "Saving..." : "Save context settings"}</button></footer>
+        </form>
       </section> : <section className="settings-page appearance-page">
         <header className="settings-page-header"><div><span className="eyebrow">PREFERENCES</span><h1>Appearance</h1><p>Choose how HyperAgent appears on this device.</p></div></header>
         <section className="appearance-section" aria-labelledby="theme-heading"><h2 id="theme-heading">Theme</h2><div className="appearance-options" role="radiogroup" aria-label="Theme preference">

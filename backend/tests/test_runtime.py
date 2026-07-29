@@ -11,7 +11,7 @@ from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
 
 import app.runtime as runtime
-from app.models import ModelProfile
+from app.models import ModelCapability, ModelProfile
 from app.runtime import DeepAgentsAdapter, RunRequest
 
 
@@ -19,6 +19,7 @@ class _ToolBindingFakeModel(GenericFakeChatModel):
     """Minimal fake that accepts the tools Deep Agents binds before streaming."""
 
     bound_tool_names: list[str] = []
+    profile: dict[str, int] | None = None
 
     def bind_tools(self, tools: Any, **kwargs: Any):
         self.bound_tool_names = [getattr(tool, "name", tool.get("name") if isinstance(tool, dict) else "") for tool in tools]
@@ -30,6 +31,20 @@ def test_assistant_text_supports_responses_content_blocks():
     assert runtime.assistant_text(
         SimpleNamespace(content=[{"type": "text", "text": "Response"}, {"type": "tool_call", "name": "read_file"}, {"type": "text", "text": " text"}])
     ) == "Response text"
+
+
+def test_capability_model_profile_uses_the_context_window_directly():
+    now = datetime.now(timezone.utc)
+    capability = ModelCapability(
+        profile_id="profile-1",
+        model_id="test-model",
+        context_window=10_000,
+        source="manual",
+        discovered_at=now,
+        updated_at=now,
+    )
+
+    assert runtime.capability_model_profile(capability) == {"max_input_tokens": 10_000}
 
 
 def test_base_chat_stream_guard_replaces_textual_dsml_tool_calls():
@@ -152,6 +167,14 @@ def test_deep_agents_adapter_streams_with_sync_sqlite_checkpointer(tmp_path: Pat
         project_path=tmp_path,
         prompt="hello",
         profile=profile,
+        capability=ModelCapability(
+            profile_id="profile-1",
+            model_id="test-model",
+            context_window=10_000,
+            source="manual",
+            discovered_at=now,
+            updated_at=now,
+        ),
     )
 
     async def stream_events():
@@ -167,4 +190,124 @@ def test_deep_agents_adapter_streams_with_sync_sqlite_checkpointer(tmp_path: Pat
     assert transport_calls == [{"transport_mode": "proxy", "proxy_url": "https://proxy.example.test:8443", "timeout": 120.0}]
     assert model_kwargs["http_client"] is scoped_client
     assert model_kwargs["use_responses_api"] is uses_responses_api
+    assert "max_tokens" not in model_kwargs
+    assert "max_completion_tokens" not in model_kwargs
+    assert built_models[0].profile == {"max_input_tokens": 10_000}
     assert built_models[0].bound_tool_names == []
+
+
+@pytest.mark.parametrize(
+    ("context_window", "expected_profile", "expects_compaction"),
+    [
+        (10_000, {"max_input_tokens": 10_000}, True),
+        (None, {}, False),
+    ],
+)
+def test_deep_agents_adapter_uses_global_compaction_only_when_context_is_known(
+    tmp_path: Path,
+    monkeypatch,
+    context_window: int | None,
+    expected_profile: dict[str, int],
+    expects_compaction: bool,
+):
+    captured: dict[str, Any] = {}
+
+    class FakeAgentMiddleware:
+        pass
+
+    class FakeSummarizationMiddleware:
+        name = "SummarizationMiddleware"
+
+        def __init__(self, **kwargs: Any):
+            captured["summarization"] = kwargs
+
+    class FakeStateBackend:
+        pass
+
+    class FakeAgent:
+        def stream(self, *_args: Any, **_kwargs: Any):
+            yield AIMessage(content="streamed reply"), {}
+
+    def fake_create_deep_agent(**kwargs: Any):
+        captured["middleware"] = kwargs["middleware"]
+        return FakeAgent()
+
+    @contextmanager
+    def fake_model_http_client(*_args: Any, **_kwargs: Any):
+        yield object()
+
+    @contextmanager
+    def fake_checkpointer(*_args: Any, **_kwargs: Any):
+        yield object()
+
+    class FakeChatOpenAI:
+        profile: dict[str, int] | None = None
+
+        def __init__(self, **_kwargs: Any):
+            self.profile = None
+            captured["model"] = self
+
+    now = datetime.now(timezone.utc)
+    capability = ModelCapability(
+        profile_id="profile-1",
+        model_id="test-model",
+        context_window=context_window,
+        source="manual",
+        discovered_at=now,
+        updated_at=now,
+    )
+    profile = ModelProfile(
+        id="profile-1",
+        name="Test profile",
+        model="test-model",
+        api_key_env="HYPERAGENT_TEST_API_KEY",
+        api_key_configured=True,
+        created_at=now,
+        updated_at=now,
+    )
+    request = RunRequest(
+        run_id="run-1",
+        thread_id="thread-1",
+        project_path=tmp_path,
+        prompt="hello",
+        profile=profile,
+        capability=capability,
+        auto_compact_threshold=0.72,
+    )
+    adapter = DeepAgentsAdapter(tmp_path / "runtime")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
+    monkeypatch.setattr(
+        adapter,
+        "_load_runtime_dependencies",
+        lambda: (
+            fake_create_deep_agent,
+            FakeStateBackend,
+            FakeChatOpenAI,
+            FakeAgentMiddleware,
+            FakeSummarizationMiddleware,
+            SimpleNamespace(from_conn_string=fake_checkpointer),
+        ),
+    )
+
+    events = asyncio.run(_collect_events(adapter, request))
+
+    assert events[-1].kind == "completed"
+    assert captured["model"].profile == expected_profile
+    assert len(captured["middleware"]) == (2 if expects_compaction else 1)
+    if expects_compaction:
+        summarization = captured["summarization"]
+        assert summarization["model"] is captured["model"]
+        assert isinstance(summarization["backend"], FakeStateBackend)
+        assert summarization["trigger"] == ("fraction", 0.72)
+        assert summarization["keep"] == ("fraction", 0.10)
+        assert summarization["truncate_args_settings"] == {
+            "trigger": ("fraction", 0.72),
+            "keep": ("fraction", 0.10),
+        }
+    else:
+        assert "summarization" not in captured
+
+
+async def _collect_events(adapter: DeepAgentsAdapter, request: RunRequest):
+    return [event async for event in adapter.start(request)]

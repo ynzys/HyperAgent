@@ -2,8 +2,11 @@
 
 import pytest
 from app.models import (
+    ContextSettings,
+    DEFAULT_AUTO_COMPACT_THRESHOLD,
     RequestProtocol,
     TransportMode,
+    normalize_auto_compact_threshold,
     normalize_request_protocol,
     normalize_transport_settings,
 )
@@ -81,3 +84,17 @@ class TestNormalizeTransportSettings:
         mode, url = normalize_transport_settings(TransportMode.PROXY, "http://proxy:8080")
         assert mode is TransportMode.PROXY
         assert url == "http://proxy:8080"
+
+
+class TestContextSettings:
+    def test_defaults_to_the_auto_compact_threshold(self):
+        assert ContextSettings().auto_compact_threshold == DEFAULT_AUTO_COMPACT_THRESHOLD
+
+    def test_normalizes_a_valid_threshold(self):
+        assert normalize_auto_compact_threshold(0.9) == 0.9
+        assert ContextSettings(auto_compact_threshold=0.75).auto_compact_threshold == 0.75
+
+    @pytest.mark.parametrize("value", [0, 1, -0.1, 1.1, True, "0.85"])
+    def test_rejects_invalid_thresholds(self, value):
+        with pytest.raises(ValueError):
+            ContextSettings(auto_compact_threshold=value)

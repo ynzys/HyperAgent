@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useState } from "react";
 import { CircleArrowUp, CircleStop } from "lucide-react";
 import type { Profile } from "./api";
+import { ContextUsageIndicator } from "./ContextUsageIndicator";
 import { ModelPicker } from "./ModelPicker";
 
 type ComposerProps = {
@@ -14,14 +15,17 @@ type ComposerProps = {
   modelIdsByProfile: Record<string, string[]>;
   selectedProfileId: string;
   selectedModelId: string;
+  contextCapabilityKey: string;
   modelSelectionDisabled: boolean;
+  conversationRevision: string;
   onSend: (content: string) => Promise<void>;
   onCancel: () => void;
   onModelSelect: (profileId: string, modelId: string) => Promise<void>;
 };
 
-export function Composer({ conversationId, queueCount, archived, runActive, cancelling, canStop, profiles, modelIdsByProfile, selectedProfileId, selectedModelId, modelSelectionDisabled, onSend, onCancel, onModelSelect }: ComposerProps) {
+export function Composer({ conversationId, queueCount, archived, runActive, cancelling, canStop, profiles, modelIdsByProfile, selectedProfileId, selectedModelId, contextCapabilityKey, modelSelectionDisabled, conversationRevision, onSend, onCancel, onModelSelect }: ComposerProps) {
   const [draft, setDraft] = useState("");
+  const contextModelKey = `${selectedProfileId}:${selectedModelId}:${contextCapabilityKey}`;
 
   useEffect(() => { setDraft(""); }, [conversationId]);
 
@@ -34,7 +38,10 @@ export function Composer({ conversationId, queueCount, archived, runActive, canc
   }
 
   return <form className="composer" onSubmit={submit}>
-    <div className="queue-status" role="status">Queue: {queueCount}{queueCount === 1 ? " message" : " messages"}</div>
+    <div className="composer-status-row">
+      <div className="queue-status" role="status">Queue: {queueCount}{queueCount === 1 ? " message" : " messages"}</div>
+      <ContextUsageIndicator conversationId={conversationId} draft={draft} conversationRevision={conversationRevision} modelSelectionKey={contextModelKey} />
+    </div>
     <div className="composer-input-wrap">
       <textarea value={draft} onChange={(event) => setDraft(event.target.value)} placeholder={archived ? "Restore this chat to continue" : runActive ? "Run active - type to queue a reply" : "Ask about this project..."} disabled={archived} rows={2} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} />
       <ModelPicker conversationId={conversationId} profiles={profiles} modelIdsByProfile={modelIdsByProfile} selectedProfileId={selectedProfileId} selectedModelId={selectedModelId} disabled={modelSelectionDisabled} onSelect={onModelSelect} />

@@ -16,11 +16,17 @@ from typing import Any
 logger = logging.getLogger("hyperagent.runtime")
 
 from .model_catalog import model_http_client
-from .models import ModelProfile, RequestProtocol, RuntimeEvent
+from .models import DEFAULT_AUTO_COMPACT_THRESHOLD, ModelCapability, ModelProfile, RequestProtocol, RuntimeEvent
 
 
 _BASE_CHAT_TOOL_MARKUP = re.compile(r"<[|｜]{1,2}DSML[|｜]{1,2}", re.IGNORECASE)
 _BASE_CHAT_TOOL_MESSAGE = "This conversation is in BaseChat mode, so local file operations are not enabled."
+_AUTO_COMPACT_KEEP_FRACTION = 0.10
+BASE_CHAT_SYSTEM_PROMPT = (
+    "You are HyperAgent in base chat mode. Answer from the conversation only. "
+    "This Run has no filesystem, shell, web, MCP, or subagent tools. "
+    "Do not claim to inspect project files, execute commands, or change local data."
+)
 
 
 class RuntimeDependencyError(Exception):
@@ -66,6 +72,8 @@ class RunRequest:
     project_path: Path
     prompt: str
     profile: ModelProfile | None
+    capability: ModelCapability | None = None
+    auto_compact_threshold: float = DEFAULT_AUTO_COMPACT_THRESHOLD
     cancel_event: threading.Event | None = None
 
 
@@ -85,6 +93,18 @@ def assistant_text(message: Any) -> str:
             if isinstance(block, dict) and isinstance(block.get("text"), str)
         )
     return ""
+
+
+def capability_model_profile(capability: ModelCapability | None) -> dict[str, int]:
+    """Expose the model context window to local middleware without request caps."""
+
+    if capability is None:
+        return {}
+
+    profile: dict[str, int] = {}
+    if capability.context_window is not None:
+        profile["max_input_tokens"] = capability.context_window
+    return profile
 
 
 class DeepAgentsAdapter:
@@ -142,7 +162,7 @@ class DeepAgentsAdapter:
             with SqliteSaver.from_conn_string(str(checkpoint_path)) as checkpointer:
                 checkpointer.delete_thread(thread_id)
 
-    def _load_runtime_dependencies(self) -> tuple[Any, Any, Any, Any, Any]:
+    def _load_runtime_dependencies(self) -> tuple[Any, Any, Any, Any, Any, Any]:
         """Import optional runtime dependencies from the worker thread.
 
         These imports load a substantial part of LangChain and LangGraph on
@@ -153,6 +173,7 @@ class DeepAgentsAdapter:
         try:
             from deepagents import create_deep_agent
             from deepagents.backends import StateBackend
+            from deepagents.middleware.summarization import SummarizationMiddleware
         except ImportError:
             # When developing from this monorepo, deepagents may be a local
             # source tree rather than an installed package.
@@ -164,6 +185,7 @@ class DeepAgentsAdapter:
             sys.modules.pop("deepagents", None)
             from deepagents import create_deep_agent
             from deepagents.backends import StateBackend
+            from deepagents.middleware.summarization import SummarizationMiddleware
 
         try:
             from langchain.agents.middleware.types import AgentMiddleware
@@ -172,7 +194,7 @@ class DeepAgentsAdapter:
         except ImportError as exc:
             raise RuntimeDependencyError(f"Deep Agents runtime is not installed: {exc}") from exc
 
-        return create_deep_agent, StateBackend, ChatOpenAI, AgentMiddleware, SqliteSaver
+        return create_deep_agent, StateBackend, ChatOpenAI, AgentMiddleware, SummarizationMiddleware, SqliteSaver
 
     async def start(self, request: RunRequest) -> AsyncIterator[RuntimeEvent]:
         if request.profile is None:
@@ -217,7 +239,7 @@ class DeepAgentsAdapter:
                         return
                     log_timing("worker_started")
                     try:
-                        create_deep_agent, StateBackend, ChatOpenAI, AgentMiddleware, SqliteSaver = self._load_runtime_dependencies()
+                        create_deep_agent, StateBackend, ChatOpenAI, AgentMiddleware, SummarizationMiddleware, SqliteSaver = self._load_runtime_dependencies()
                     except RuntimeDependencyError as exc:
                         publish("runtime_event", RuntimeEvent(kind="error", payload={"code": "deepagents_unavailable", "message": str(exc)}))
                         return
@@ -260,17 +282,28 @@ class DeepAgentsAdapter:
                                 }
                                 model_options["use_responses_api"] = request.profile.request_protocol is RequestProtocol.RESPONSES
                                 model = ChatOpenAI(**model_options)
+                                model.profile = {**(getattr(model, "profile", None) or {}), **capability_model_profile(request.capability)}
+                                middleware: list[Any] = [BaseChatToolPolicyMiddleware()]
+                                if request.capability and request.capability.context_window is not None:
+                                    middleware.append(
+                                        SummarizationMiddleware(
+                                            model=model,
+                                            backend=backend,
+                                            trigger=("fraction", request.auto_compact_threshold),
+                                            keep=("fraction", _AUTO_COMPACT_KEEP_FRACTION),
+                                            truncate_args_settings={
+                                                "trigger": ("fraction", request.auto_compact_threshold),
+                                                "keep": ("fraction", _AUTO_COMPACT_KEEP_FRACTION),
+                                            },
+                                        )
+                                    )
                                 with SqliteSaver.from_conn_string(str(checkpoint_path)) as checkpointer:
                                     agent = create_deep_agent(
                                         model=model,
                                         backend=backend,
                                         checkpointer=checkpointer,
-                                        middleware=[BaseChatToolPolicyMiddleware()],
-                                        system_prompt=(
-                                            "You are HyperAgent in base chat mode. Answer from the conversation only. "
-                                            "This Run has no filesystem, shell, web, MCP, or subagent tools. "
-                                            "Do not claim to inspect project files, execute commands, or change local data."
-                                        ),
+                                        middleware=middleware,
+                                        system_prompt=BASE_CHAT_SYSTEM_PROMPT,
                                     )
                                     log_timing("agent_ready")
                                     first_chunk_received = False

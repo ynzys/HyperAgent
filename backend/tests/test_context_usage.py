@@ -1,0 +1,280 @@
+import importlib
+import sqlite3
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.context_usage import estimate_context_usage
+from app.models import DEFAULT_AUTO_COMPACT_THRESHOLD, Message, MessageRole, RunStatus
+from app.service import RuntimeService
+from app.store import Store
+
+
+def test_context_usage_uses_the_full_context_window_as_input_budget():
+    timestamp = datetime.now(timezone.utc)
+    usage = estimate_context_usage(
+        [
+            Message(
+                id="message-1",
+                conversation_id="conversation-1",
+                role=MessageRole.USER,
+                content="Earlier message",
+                state="complete",
+                created_at=timestamp,
+            )
+        ],
+        "Current draft",
+        context_window=10_000,
+    )
+
+    assert usage.remaining_tokens == 10_000 - usage.estimated_prompt_tokens
+    assert "output_token_reserve" not in usage.model_dump()
+    assert "max_output_tokens" not in usage.model_dump()
+
+
+def test_model_capabilities_are_scoped_to_profile_and_model(tmp_path: Path):
+    store = Store(tmp_path / "foundation.sqlite3")
+    endpoint = "https://example.test/v1"
+    first = store.save_profile({"name": "First", "base_url": endpoint, "model": "model-a"})
+    second = store.save_profile({"name": "Second", "base_url": endpoint, "model": "model-a"})
+
+    saved = store.save_model_capability(first.id, "model-a", context_window=32_768)
+    same_model_on_second_profile = store.model_capability_for_profile(second.id, "model-a")
+    other_model = store.model_capability_for_profile(first.id, "model-b")
+
+    assert saved.context_window == 32_768
+    assert saved.source == "manual"
+    assert same_model_on_second_profile.context_window is None
+    assert other_model.context_window is None
+    assert "output_token_reserve" not in saved.model_dump()
+    assert "max_output_tokens" not in saved.model_dump()
+
+
+def test_startup_rebuilds_the_legacy_three_column_catalog(tmp_path: Path):
+    path = tmp_path / "foundation.sqlite3"
+    connection = sqlite3.connect(path)
+    connection.executescript(
+        """
+        CREATE TABLE model_profiles (
+          id TEXT PRIMARY KEY, name TEXT NOT NULL, provider TEXT NOT NULL, base_url TEXT NOT NULL,
+          model TEXT NOT NULL, api_key_env TEXT NOT NULL, temperature REAL NOT NULL,
+          request_protocol TEXT NOT NULL, transport_mode TEXT NOT NULL, proxy_url TEXT NOT NULL,
+          context_window INTEGER, output_token_reserve INTEGER NOT NULL DEFAULT 4096,
+          is_default INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+        );
+        CREATE TABLE model_catalog (
+          base_url TEXT NOT NULL, model_id TEXT NOT NULL, discovered_at TEXT NOT NULL,
+          PRIMARY KEY (base_url, model_id)
+        );
+        INSERT INTO model_profiles VALUES
+          ('legacy', 'Legacy', 'openai_compatible', 'https://legacy.example.test/v1/', 'legacy-model', 'LEGACY_KEY', 0.2,
+           'chat_completions', 'system', '', 32768, 2048, 1, '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00');
+        INSERT INTO model_catalog VALUES
+          ('https://legacy.example.test/v1', 'legacy-model', '2026-01-01T00:00:00+00:00');
+        """
+    )
+    connection.commit()
+    connection.close()
+
+    store = Store(path)
+    profile_columns = {row["name"] for row in store.conn.execute("PRAGMA table_info(model_profiles)")}
+    catalog_columns = {row["name"] for row in store.conn.execute("PRAGMA table_info(model_catalog)")}
+
+    assert {"context_window", "output_token_reserve"}.isdisjoint(profile_columns)
+    assert catalog_columns == {"profile_id", "model_id", "context_window", "capability_source", "discovered_at", "updated_at"}
+    assert store.conn.execute("SELECT COUNT(*) FROM model_catalog").fetchone()[0] == 0
+    assert [row["name"] for row in store.conn.execute("PRAGMA table_info(model_catalog)") if row["pk"]] == ["profile_id", "model_id"]
+    assert any(
+        row["table"] == "model_profiles" and row["from"] == "profile_id" and row["on_delete"] == "CASCADE"
+        for row in store.conn.execute("PRAGMA foreign_key_list(model_catalog)")
+    )
+
+
+def test_context_settings_are_singleton_and_validated(tmp_path: Path):
+    store = Store(tmp_path / "foundation.sqlite3")
+
+    assert store.context_settings().auto_compact_threshold == DEFAULT_AUTO_COMPACT_THRESHOLD
+    updated = store.save_context_settings(0.9)
+
+    assert updated.auto_compact_threshold == 0.9
+    assert store.context_settings().auto_compact_threshold == 0.9
+    assert store.conn.execute("SELECT COUNT(*) FROM context_settings").fetchone()[0] == 1
+    with pytest.raises(ValueError, match="greater than 0"):
+        store.save_context_settings(0)
+    with pytest.raises(ValueError, match="between 0 and 1"):
+        store.save_context_settings(True)
+
+
+def test_run_snapshot_freezes_context_settings(tmp_path: Path):
+    store = Store(tmp_path / "foundation.sqlite3")
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    endpoint = "https://example.test/v1"
+    profile = store.save_profile({"name": "Configured", "base_url": endpoint, "model": "model-a"})
+    store.save_model_capability(profile.id, "model-a", context_window=32_768)
+    store.save_context_settings(0.9)
+    service = RuntimeService(store)
+    conversation = store.create_conversation(store.open_project(str(workspace)).id, profile.id, "model-a")
+    _message, run = store.begin_run(
+        conversation.id,
+        "queued input",
+        service._snapshot(profile),
+        service._capability_snapshot(profile),
+    )
+    store.save_context_settings(0.75)
+
+    assert run.model_snapshot["context_settings"] == {"auto_compact_threshold": 0.9}
+    assert service._auto_compact_threshold_for_run(run) == 0.9
+    assert service._auto_compact_threshold_for_run(run.model_copy(update={"model_snapshot": {}})) == 0.75
+    assert store.context_settings().auto_compact_threshold == 0.75
+
+
+def test_retired_context_fields_are_rejected_by_public_requests(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("HYPERAGENT_DATA_DIR", str(tmp_path / "data"))
+    import app.main as main
+
+    main = importlib.reload(main)
+    client = TestClient(main.app)
+    retired_profile = client.post(
+        "/model-profiles",
+        json={"name": "Retired", "model": "model-a", "output_token_reserve": 4_096},
+    )
+    profile = client.post("/model-profiles", json={"name": "Configured", "model": "model-a"}).json()
+    retired_capability = client.put(
+        f"/model-profiles/{profile['id']}/model-capabilities",
+        json={"model_id": "model-a", "context_window": 10_000, "max_output_tokens": 2_048},
+    )
+
+    assert retired_profile.status_code == 422
+    assert retired_capability.status_code == 422
+
+
+def test_context_settings_api_reads_updates_and_validates_the_singleton(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("HYPERAGENT_DATA_DIR", str(tmp_path / "data"))
+    import app.main as main
+
+    main = importlib.reload(main)
+    client = TestClient(main.app)
+
+    assert client.get("/context-settings").json() == {"auto_compact_threshold": DEFAULT_AUTO_COMPACT_THRESHOLD}
+    assert client.put("/context-settings", json={"auto_compact_threshold": 0.9}).json() == {
+        "auto_compact_threshold": 0.9
+    }
+    assert client.put("/context-settings", json={"auto_compact_threshold": 1}).status_code == 422
+    assert client.put(
+        "/context-settings",
+        json={"auto_compact_threshold": 0.9, "output_token_reserve": 4_096},
+    ).status_code == 422
+
+
+def test_context_usage_api_uses_the_active_conversation_model_context_window(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("HYPERAGENT_DATA_DIR", str(tmp_path / "data"))
+    import app.main as main
+
+    main = importlib.reload(main)
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    client = TestClient(main.app)
+
+    project = client.post("/projects/open", json={"path": str(workspace)}).json()["project"]
+    profile = client.post(
+        "/model-profiles",
+        json={"name": "Configured", "base_url": "https://models.example.test/v1", "model": "model-a"},
+    ).json()
+    configured = client.put(
+        f"/model-profiles/{profile['id']}/model-capabilities",
+        json={"model_id": "model-a", "context_window": 10_000},
+    )
+    assert configured.status_code == 200
+    assert configured.json()["source"] == "manual"
+    assert "output_token_reserve" not in configured.json()
+
+    conversation = client.post(
+        f"/projects/{project['id']}/conversations",
+        json={"model_profile_id": profile["id"], "model_id": "model-a"},
+    ).json()
+    _message, run = main.store.begin_run(conversation["id"], "A prior user message", {"mode": "demo"})
+    assistant = main.store.create_assistant_message(run.id)
+    main.store.append_message(assistant.id, "A prior assistant reply", complete=True)
+    main.store.mark_run(run.id, RunStatus.SUCCEEDED)
+
+    response = client.post(f"/conversations/{conversation['id']}/context-usage", json={"draft": "A current draft"})
+
+    assert response.status_code == 200
+    usage = response.json()
+    assert usage["is_estimate"] is True
+    assert usage["context_window"] == 10_000
+    assert usage["remaining_tokens"] == 10_000 - usage["estimated_prompt_tokens"]
+    assert "output_token_reserve" not in usage
+    assert "max_output_tokens" not in usage
+
+    catalog = client.get(f"/model-profiles/{profile['id']}/models").json()
+    assert catalog["models"] == ["model-a"]
+    assert "output_token_reserve" not in catalog["capabilities"][0]
+    assert "max_output_tokens" not in catalog["capabilities"][0]
+
+
+def test_context_usage_is_isolated_between_profiles_sharing_a_base_url(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("HYPERAGENT_DATA_DIR", str(tmp_path / "data"))
+    import app.main as main
+
+    main = importlib.reload(main)
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    client = TestClient(main.app)
+    project = client.post("/projects/open", json={"path": str(workspace)}).json()["project"]
+    first = client.post(
+        "/model-profiles",
+        json={"name": "First", "base_url": "https://models.example.test/v1", "model": "model-a"},
+    ).json()
+    second = client.post(
+        "/model-profiles",
+        json={"name": "Second", "base_url": "https://models.example.test/v1", "model": "model-a"},
+    ).json()
+    assert client.put(
+        f"/model-profiles/{first['id']}/model-capabilities",
+        json={"model_id": "model-a", "context_window": 10_000},
+    ).status_code == 200
+
+    first_conversation = client.post(
+        f"/projects/{project['id']}/conversations",
+        json={"model_profile_id": first['id'], "model_id": "model-a"},
+    ).json()
+    second_conversation = client.post(
+        f"/projects/{project['id']}/conversations",
+        json={"model_profile_id": second['id'], "model_id": "model-a"},
+    ).json()
+
+    first_usage = client.post(f"/conversations/{first_conversation['id']}/context-usage", json={}).json()
+    second_usage = client.post(f"/conversations/{second_conversation['id']}/context-usage", json={}).json()
+
+    assert first_usage["context_window"] == 10_000
+    assert second_usage["context_window"] is None
+    assert client.get(f"/model-profiles/{first['id']}/models").json()["models"] == ["model-a"]
+    assert client.get(f"/model-profiles/{second['id']}/models").json()["models"] == []
+
+
+def test_context_usage_reports_unknown_when_the_selected_model_has_no_capability(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("HYPERAGENT_DATA_DIR", str(tmp_path / "data"))
+    import app.main as main
+
+    main = importlib.reload(main)
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    client = TestClient(main.app)
+    project = client.post("/projects/open", json={"path": str(workspace)}).json()["project"]
+    profile = client.post("/model-profiles", json={"name": "Unknown", "model": "model"}).json()
+    conversation = client.post(
+        f"/projects/{project['id']}/conversations",
+        json={"model_profile_id": profile["id"]},
+    ).json()
+
+    unknown = client.post(f"/conversations/{conversation['id']}/context-usage", json={}).json()
+
+    assert unknown["context_window"] is None
+    assert unknown["remaining_tokens"] is None
+    assert unknown["usage_ratio"] is None
+    assert "output_token_reserve" not in unknown
+    assert "max_output_tokens" not in unknown

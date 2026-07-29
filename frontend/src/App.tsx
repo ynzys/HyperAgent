@@ -2,7 +2,7 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useS
 import { DragEndEvent, DragStartEvent } from "@dnd-kit/core";
 import { arrayMove } from "@dnd-kit/sortable";
 import { Monitor, Moon, PanelRightClose, PanelRightOpen, Sun } from "lucide-react";
-import { api, ConversationState, Detail, Profile, Project, ProjectListState, TreeItem } from "./api";
+import { api, ConversationState, Detail, ModelCatalog, Profile, Project, ProjectListState, TreeItem } from "./api";
 import type { Conversation, Message, Run } from "./api";
 import { DeleteConversationDialog } from "./DeleteDialog";
 import type { PendingDeletion } from "./DeleteDialog";
@@ -11,6 +11,7 @@ import { MessageView } from "./MessageView";
 import { forEachWithConcurrency } from "./async-pool";
 import { Composer } from "./Composer";
 import { LatestOrderWriteQueue } from "./order-write-queue";
+import { modelCapabilityVersionKey } from "./model-capability-key";
 import { TreeNode } from "./TreeNode";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
 import { WorkspaceProjectList } from "./WorkspaceProjectList";
@@ -47,7 +48,7 @@ type State = {
   isLoadingConversation: boolean;
   notice: string | null;
   profiles: Profile[];
-  catalogs: Record<string, string[]>;
+  catalogs: Record<string, ModelCatalog>;
   showSettings: boolean;
   isChoosingFolder: boolean;
   projectListState: ProjectListState;
@@ -130,7 +131,7 @@ type Action =
   | { type: "SET_LOADING_CONVERSATION_PROJECTS"; value: Set<string> }
   | { type: "SET_EXPANDED"; value: Set<string> }
   | { type: "SET_CHILDREN"; value: Record<string, TreeItem[]> }
-  | { type: "SET_CATALOGS"; value: Record<string, string[]> }
+  | { type: "SET_CATALOGS"; value: Record<string, ModelCatalog> }
   | { type: "MARK_CONVERSATION_RUN"; conversationId: string; active: boolean; runId?: string | null }
   | { type: "CLEAR_SELECTED_CONVERSATION"; conversationId: string }
   | { type: "SET_THEME"; value: ThemePreference }
@@ -374,8 +375,8 @@ export function App() {
 
   async function loadCatalogs(nextProfiles: Profile[]) {
     const entries = await Promise.all(nextProfiles.map(async (profile) => {
-      try { return [profile.id, (await api.profileModels(profile.id)).models] as const; }
-      catch { return [profile.id, []] as const; }
+      try { return [profile.id, await api.profileModels(profile.id)] as const; }
+      catch { return [profile.id, { base_url: profile.base_url, models: [], capabilities: [] }] as const; }
     }));
     dispatch({ type: "SET_CATALOGS", value: Object.fromEntries(entries) });
   }
@@ -742,7 +743,7 @@ export function App() {
   async function createConversation(projectId = state.project?.id) {
     if (!projectId) return;
     const defaultProfile = state.profiles.find((p) => p.is_default) || state.profiles[0];
-    const model = defaultProfile?.model || state.catalogs[defaultProfile?.id || ""]?.[0] || null;
+    const model = defaultProfile?.model || state.catalogs[defaultProfile?.id || ""]?.models[0] || null;
     try {
       const next = await api.createConversation(projectId, defaultProfile ? { model_profile_id: defaultProfile.id, model_id: model } : undefined);
       updateConversationListState("active");
@@ -965,7 +966,8 @@ export function App() {
   const modelIdsByProfile = useMemo(() => {
     const bound = state.conversation?.conversation;
     return Object.fromEntries(state.profiles.map((profile) => {
-      const ids = [profile.model, ...(state.catalogs[profile.id] || [])];
+      const catalog = state.catalogs[profile.id];
+      const ids = [profile.model, ...(catalog?.models || []), ...(catalog?.capabilities?.map((capability) => capability.model_id) || [])];
       if (bound?.model_profile_id === profile.id && bound.model_id) ids.unshift(bound.model_id);
       return [profile.id, [...new Set(ids.filter(Boolean))]];
     }));
@@ -975,6 +977,10 @@ export function App() {
   const selectedModelId = isBoundToSelectedProfile
     ? state.conversation?.conversation.model_id || selectedProfile?.model || availableModelIds[0] || ""
     : selectedProfile?.model || availableModelIds[0] || "";
+  const selectedModelCapability = state.catalogs[selectedProfileId]?.capabilities?.find((capability) => capability.model_id === selectedModelId);
+  const contextCapabilityKey = modelCapabilityVersionKey(selectedProfileId, selectedModelId, selectedModelCapability);
+  const contextTail = state.conversation?.messages.at(-1);
+  const contextRevision = `${state.conversation?.messages.length || 0}:${contextTail?.id || ""}:${contextTail?.state || ""}:${contextTail?.content.length || 0}:${currentRun?.status || ""}`;
 
   async function updateConversationModel(profileId: string, modelId: string | null) {
     if (!state.conversation || state.isLoadingConversation || isSelectedConversationRunning) return;
@@ -1073,7 +1079,7 @@ export function App() {
       {state.isLoadingConversation ? <section className="empty-stage" role="status"><div className="empty-index">...</div><h2>Loading chat...</h2></section> : !state.conversation ? <section className="empty-stage"><div className="empty-index">01</div><h2>Start in a project.</h2><p>{state.project ? "Create a chat to bind its history and runtime state to this working directory." : welcome}</p>{state.project && <button className="primary" onClick={() => void createConversation()}>New chat</button>}</section> : <>
         {isArchivedConversation && <div className="archived-conversation-notice" role="status">This chat is archived. Restore it from its menu before sending messages or changing its model.</div>}
         <div className="transcript" ref={transcriptRef} onScroll={(e) => updateTranscriptFollowState(e.currentTarget)}>{state.conversation.messages.length ? state.conversation.messages.map((message) => <Fragment key={message.id}><MessageView message={message} />{currentRun && runAnchorMessageId(currentRun, state.conversation!.messages) === message.id && <div className="run-strip"><span className="pulse" /> Run active. Events are being persisted locally.</div>}</Fragment>) : <div className="start-copy">This chat is ready. Its Deep Agents thread has been created but no model request has been made.</div>}{currentRun && !state.conversation.messages.some((message) => message.id === runAnchorMessageId(currentRun, state.conversation!.messages)) && <div className="run-strip"><span className="pulse" /> Run active. Events are being persisted locally.</div>}</div>
-        <Composer conversationId={state.conversation.conversation.id} queueCount={queuedMessageCount} archived={isArchivedConversation} runActive={isSelectedConversationRunning} cancelling={isCancellingSelectedRun} canStop={Boolean(selectedConversationActiveRunId)} profiles={state.profiles} modelIdsByProfile={modelIdsByProfile} selectedProfileId={selectedProfileId} selectedModelId={selectedModelId} modelSelectionDisabled={state.isLoadingConversation || isSelectedConversationRunning || isArchivedConversation || state.isChangingModel} onSend={send} onCancel={() => void cancel()} onModelSelect={updateConversationModel} />
+        <Composer conversationId={state.conversation.conversation.id} queueCount={queuedMessageCount} archived={isArchivedConversation} runActive={isSelectedConversationRunning} cancelling={isCancellingSelectedRun} canStop={Boolean(selectedConversationActiveRunId)} profiles={state.profiles} modelIdsByProfile={modelIdsByProfile} selectedProfileId={selectedProfileId} selectedModelId={selectedModelId} contextCapabilityKey={contextCapabilityKey} modelSelectionDisabled={state.isLoadingConversation || isSelectedConversationRunning || isArchivedConversation || state.isChangingModel} conversationRevision={contextRevision} onSend={send} onCancel={() => void cancel()} onModelSelect={updateConversationModel} />
       </>}
     </section>
     {state.previewOpen && <aside className="preview-rail">

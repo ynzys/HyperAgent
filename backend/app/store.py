@@ -18,8 +18,12 @@ from .models import (
     ConversationDetail,
     ConversationState,
     ConversationSummary,
+    ContextSettings,
+    DEFAULT_AUTO_COMPACT_THRESHOLD,
     Message,
     MessageRole,
+    ModelCapability,
+    ModelCapabilitySource,
     ModelProfile,
     Project,
     ProjectState,
@@ -30,6 +34,7 @@ from .models import (
     normalize_request_protocol,
     normalize_transport_settings,
 )
+from .model_catalog import DiscoveredModel
 
 logger = logging.getLogger("hyperagent.store")
 
@@ -87,8 +92,17 @@ class Store:
               is_default INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS model_catalog (
-              base_url TEXT NOT NULL, model_id TEXT NOT NULL, discovered_at TEXT NOT NULL,
-              PRIMARY KEY (base_url, model_id)
+              profile_id TEXT NOT NULL REFERENCES model_profiles(id) ON DELETE CASCADE,
+              model_id TEXT NOT NULL,
+              context_window INTEGER,
+              capability_source TEXT NOT NULL DEFAULT 'unknown',
+              discovered_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+              PRIMARY KEY (profile_id, model_id)
+            );
+            CREATE TABLE IF NOT EXISTS context_settings (
+              singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+              auto_compact_threshold REAL NOT NULL,
+              updated_at TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS conversations (
               id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id), title TEXT NOT NULL,
@@ -130,6 +144,9 @@ class Store:
             );
             """
         )
+        self._drop_column_if_present("model_profiles", "context_window")
+        self._drop_column_if_present("model_profiles", "output_token_reserve")
+
         profile_columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(model_profiles)")}
         if "request_protocol" not in profile_columns:
             self.conn.execute("ALTER TABLE model_profiles ADD COLUMN request_protocol TEXT NOT NULL DEFAULT 'chat_completions'")
@@ -139,6 +156,12 @@ class Store:
             self.conn.execute("ALTER TABLE model_profiles ADD COLUMN proxy_url TEXT NOT NULL DEFAULT ''")
         self._migrate_model_profile_request_protocols()
         self._migrate_model_profile_transport_settings()
+        self._migrate_model_catalog()
+        self.conn.execute(
+            """INSERT OR IGNORE INTO context_settings (singleton, auto_compact_threshold, updated_at)
+               VALUES (1, ?, ?)""",
+            (DEFAULT_AUTO_COMPACT_THRESHOLD, now()),
+        )
 
         project_columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(projects)")}
         if "archived_at" not in project_columns:
@@ -167,6 +190,48 @@ class Store:
                 orders[key] = order + 1
             self.conn.executemany("UPDATE conversations SET list_order = ? WHERE id = ?", updates)
         self.conn.commit()
+
+    def _drop_column_if_present(self, table: str, column: str) -> None:
+        columns = {row["name"] for row in self.conn.execute(f"PRAGMA table_info({table})")}
+        if column in columns:
+            self.conn.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
+
+    def _migrate_model_catalog(self) -> None:
+        """Discard development-era URL-scoped catalogs in favor of profile-scoped records."""
+
+        columns = list(self.conn.execute("PRAGMA table_info(model_catalog)"))
+        column_names = {row["name"] for row in columns}
+        primary_key = [row["name"] for row in sorted((row for row in columns if row["pk"]), key=lambda row: row["pk"])]
+        foreign_keys = list(self.conn.execute("PRAGMA foreign_key_list(model_catalog)"))
+        has_profile_cascade = any(
+            row["table"] == "model_profiles"
+            and row["from"] == "profile_id"
+            and row["on_delete"].upper() == "CASCADE"
+            for row in foreign_keys
+        )
+        expected_columns = {
+            "profile_id",
+            "model_id",
+            "context_window",
+            "capability_source",
+            "discovered_at",
+            "updated_at",
+        }
+        if column_names == expected_columns and primary_key == ["profile_id", "model_id"] and has_profile_cascade:
+            return
+
+        self.conn.execute("DROP TABLE model_catalog")
+        self.conn.execute(
+            """CREATE TABLE model_catalog (
+                 profile_id TEXT NOT NULL REFERENCES model_profiles(id) ON DELETE CASCADE,
+                 model_id TEXT NOT NULL,
+                 context_window INTEGER,
+                 capability_source TEXT NOT NULL DEFAULT 'unknown',
+                 discovered_at TEXT NOT NULL,
+                 updated_at TEXT NOT NULL,
+                 PRIMARY KEY (profile_id, model_id)
+               )"""
+        )
 
     def _migrate_model_profile_transport_settings(self) -> None:
         """Normalize legacy rows before Pydantic reads them back from SQLite."""
@@ -539,7 +604,13 @@ class Store:
         artifacts = [self._artifact(r) for r in self.conn.execute("SELECT * FROM artifacts WHERE run_id IN (SELECT id FROM runs WHERE conversation_id = ?) ORDER BY created_at DESC", (conversation_id,))]
         return ConversationDetail(conversation=conversation, messages=messages, runs=runs, approvals=approvals, artifacts=artifacts)
 
-    def begin_run(self, conversation_id: str, content: str, model_snapshot: dict[str, Any]) -> tuple[Message, Run]:
+    def begin_run(
+        self,
+        conversation_id: str,
+        content: str,
+        model_snapshot: dict[str, Any],
+        capability_snapshot: dict[str, Any] | None = None,
+    ) -> tuple[Message, Run]:
         conversation = self.conversation_summary(conversation_id)
         if conversation.lifecycle_state != ConversationState.ACTIVE:
             raise RuntimeError("Archived conversations cannot start a Run")
@@ -553,8 +624,16 @@ class Store:
             sequence = conn.execute("SELECT COALESCE(MAX(sequence), 0) + 1 FROM runs WHERE conversation_id = ?", (conversation_id,)).fetchone()[0]
             conn.execute("INSERT INTO messages VALUES (?, ?, ?, ?, ?, 'complete', ?, ?)", (message_id, conversation_id, run_id, MessageRole.USER, content, timestamp, timestamp))
             conn.execute(
-                "INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?, '{}', NULL, NULL, NULL, NULL)",
-                (run_id, conversation_id, message_id, sequence, RunStatus.QUEUED, json.dumps(model_snapshot)),
+                "INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL)",
+                (
+                    run_id,
+                    conversation_id,
+                    message_id,
+                    sequence,
+                    RunStatus.QUEUED,
+                    json.dumps(model_snapshot),
+                    json.dumps(capability_snapshot or {}),
+                ),
             )
             conn.execute("UPDATE conversations SET updated_at = ? WHERE id = ?", (timestamp, conversation_id))
         return self.message(message_id), self.run(run_id)
@@ -793,7 +872,8 @@ class Store:
             raise ValueError("A model ID is required")
         profile_id, timestamp = data.get("id") or uid(), now()
         existing = self.conn.execute(
-            "SELECT api_key_env, request_protocol, transport_mode, proxy_url FROM model_profiles WHERE id = ?",
+            """SELECT api_key_env, request_protocol, transport_mode, proxy_url
+               FROM model_profiles WHERE id = ?""",
             (profile_id,),
         ).fetchone()
         api_key_env = data.get("api_key_env") or (existing["api_key_env"] if existing else f"HYPERAGENT_MODEL_{profile_id.replace('-', '_').upper()}_API_KEY")
@@ -868,16 +948,153 @@ class Store:
         row = self.conn.execute("SELECT 1 FROM model_profiles WHERE api_key_env = ? LIMIT 1", (api_key_env,)).fetchone()
         return row is not None
 
-    def models_for_base_url(self, base_url: str) -> list[str]:
-        return [row["model_id"] for row in self.conn.execute("SELECT model_id FROM model_catalog WHERE base_url = ? ORDER BY model_id", (base_url,))]
+    def model_capabilities_for_profile(self, profile_id: str) -> list[ModelCapability]:
+        self._profile_or_raise(profile_id)
+        rows = self.conn.execute(
+            "SELECT * FROM model_catalog WHERE profile_id = ? ORDER BY model_id",
+            (profile_id,),
+        )
+        return [self._model_capability(row) for row in rows]
 
-    def replace_models_for_base_url(self, base_url: str, model_ids: list[str]) -> list[str]:
-        timestamp = now()
-        unique_model_ids = sorted(set(model_ids))
+    def models_for_profile(self, profile_id: str) -> list[str]:
+        return [capability.model_id for capability in self.model_capabilities_for_profile(profile_id)]
+
+    def context_settings(self) -> ContextSettings:
+        row = self.conn.execute(
+            "SELECT auto_compact_threshold FROM context_settings WHERE singleton = 1"
+        ).fetchone()
+        if not row:
+            raise RuntimeError("Context settings are unavailable")
+        return ContextSettings(auto_compact_threshold=row["auto_compact_threshold"])
+
+    def save_context_settings(self, auto_compact_threshold: float | int) -> ContextSettings:
+        settings = ContextSettings(auto_compact_threshold=auto_compact_threshold)
         with self.transaction() as conn:
-            conn.execute("DELETE FROM model_catalog WHERE base_url = ?", (base_url,))
-            conn.executemany("INSERT INTO model_catalog VALUES (?, ?, ?)", [(base_url, model_id, timestamp) for model_id in unique_model_ids])
-        return self.models_for_base_url(base_url)
+            conn.execute(
+                """INSERT INTO context_settings (singleton, auto_compact_threshold, updated_at)
+                   VALUES (1, ?, ?)
+                   ON CONFLICT(singleton) DO UPDATE SET
+                     auto_compact_threshold = excluded.auto_compact_threshold,
+                     updated_at = excluded.updated_at""",
+                (settings.auto_compact_threshold, now()),
+            )
+        return settings
+
+    def model_capability_for_profile(self, profile_id: str, model_id: str) -> ModelCapability:
+        self._profile_or_raise(profile_id)
+        row = self.conn.execute(
+            "SELECT * FROM model_catalog WHERE profile_id = ? AND model_id = ?",
+            (profile_id, model_id),
+        ).fetchone()
+        if row:
+            return self._model_capability(row)
+        timestamp = now()
+        return ModelCapability(
+            profile_id=profile_id,
+            model_id=model_id,
+            source=ModelCapabilitySource.UNKNOWN,
+            discovered_at=timestamp,
+            updated_at=timestamp,
+        )
+
+    def replace_models_for_profile(self, profile_id: str, models: list[str | DiscoveredModel]) -> list[str]:
+        """Refresh discovery without discarding manually configured model limits."""
+
+        self._profile_or_raise(profile_id)
+        discovered_by_id: dict[str, DiscoveredModel] = {}
+        for item in models:
+            discovered = DiscoveredModel(item) if isinstance(item, str) else item
+            model_id = discovered.model_id.strip()
+            if not model_id:
+                continue
+            existing = discovered_by_id.get(model_id)
+            discovered_by_id[model_id] = DiscoveredModel(
+                model_id=model_id,
+                context_window=discovered.context_window if discovered.context_window is not None else (existing.context_window if existing else None),
+            )
+
+        timestamp = now()
+        with self.transaction() as conn:
+            model_ids = sorted(discovered_by_id)
+            manual_source = ModelCapabilitySource.MANUAL.value
+            if model_ids:
+                placeholders = ", ".join("?" for _ in model_ids)
+                conn.execute(
+                    f"""DELETE FROM model_catalog
+                        WHERE profile_id = ? AND capability_source != ?
+                        AND model_id NOT IN ({placeholders})""",
+                    (profile_id, manual_source, *model_ids),
+                )
+            else:
+                conn.execute(
+                    "DELETE FROM model_catalog WHERE profile_id = ? AND capability_source != ?",
+                    (profile_id, manual_source),
+                )
+
+            for discovered in discovered_by_id.values():
+                source = (
+                    ModelCapabilitySource.PROVIDER.value
+                    if discovered.context_window is not None
+                    else ModelCapabilitySource.UNKNOWN.value
+                )
+                conn.execute(
+                    """INSERT INTO model_catalog
+                       (profile_id, model_id, context_window, capability_source, discovered_at, updated_at)
+                       VALUES (?, ?, ?, ?, ?, ?)
+                       ON CONFLICT(profile_id, model_id) DO UPDATE SET
+                         context_window = CASE WHEN model_catalog.capability_source = ? THEN model_catalog.context_window ELSE excluded.context_window END,
+                         capability_source = CASE WHEN model_catalog.capability_source = ? THEN model_catalog.capability_source ELSE excluded.capability_source END,
+                         discovered_at = excluded.discovered_at,
+                         updated_at = CASE WHEN model_catalog.capability_source = ? THEN model_catalog.updated_at ELSE excluded.updated_at END""",
+                    (
+                        profile_id,
+                        discovered.model_id,
+                        discovered.context_window,
+                        source,
+                        timestamp,
+                        timestamp,
+                        manual_source,
+                        manual_source,
+                        manual_source,
+                    ),
+                )
+        return self.models_for_profile(profile_id)
+
+    def save_model_capability(
+        self,
+        profile_id: str,
+        model_id: str,
+        *,
+        context_window: int | None,
+    ) -> ModelCapability:
+        self._profile_or_raise(profile_id)
+        normalized_model_id = model_id.strip()
+        if not normalized_model_id:
+            raise ValueError("A model ID is required")
+        timestamp = now()
+        existing = self.conn.execute(
+            "SELECT discovered_at FROM model_catalog WHERE profile_id = ? AND model_id = ?",
+            (profile_id, normalized_model_id),
+        ).fetchone()
+        with self.transaction() as conn:
+            conn.execute(
+                """INSERT INTO model_catalog
+                   (profile_id, model_id, context_window, capability_source, discovered_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(profile_id, model_id) DO UPDATE SET
+                     context_window = excluded.context_window,
+                     capability_source = excluded.capability_source,
+                     updated_at = excluded.updated_at""",
+                (
+                    profile_id,
+                    normalized_model_id,
+                    context_window,
+                    ModelCapabilitySource.MANUAL.value,
+                    existing["discovered_at"] if existing else timestamp,
+                    timestamp,
+                ),
+            )
+        return self.model_capability_for_profile(profile_id, normalized_model_id)
 
     def _profile_or_raise(self, profile_id: str) -> ModelProfile:
         row = self.conn.execute("SELECT * FROM model_profiles WHERE id = ?", (profile_id,)).fetchone()
@@ -939,6 +1156,17 @@ class Store:
     @staticmethod
     def _run(r: sqlite3.Row) -> Run:
         return Run(id=r["id"], conversation_id=r["conversation_id"], trigger_message_id=r["trigger_message_id"], sequence=r["sequence"], status=r["status"], model_snapshot=json.loads(r["model_snapshot_json"]), capability_snapshot=json.loads(r["capability_snapshot_json"]), error_code=r["error_code"], error_message=r["error_message"], started_at=dt(r["started_at"]), finished_at=dt(r["finished_at"]))
+
+    @staticmethod
+    def _model_capability(r: sqlite3.Row) -> ModelCapability:
+        return ModelCapability(
+            profile_id=r["profile_id"],
+            model_id=r["model_id"],
+            context_window=r["context_window"],
+            source=r["capability_source"],
+            discovered_at=dt(r["discovered_at"]),
+            updated_at=dt(r["updated_at"]),
+        )
 
     @staticmethod
     def _approval(r: sqlite3.Row) -> Approval:

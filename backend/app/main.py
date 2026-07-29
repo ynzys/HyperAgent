@@ -12,11 +12,17 @@ from typing import Any
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .env_store import LocalEnvStore
-from .model_catalog import fetch_openai_models, normalize_base_url
-from .models import ConversationState, RequestProtocol, TransportMode, normalize_transport_settings
+from .model_catalog import DiscoveredModel, fetch_openai_model_catalog, normalize_base_url
+from .models import (
+    ConversationState,
+    RequestProtocol,
+    TransportMode,
+    normalize_auto_compact_threshold,
+    normalize_transport_settings,
+)
 from .service import CheckpointCleanupError, RuntimeService
 from .store import Store
 
@@ -70,6 +76,21 @@ class SendMessageRequest(BaseModel):
     content: str = Field(min_length=1, max_length=100_000)
 
 
+class ContextUsageRequest(BaseModel):
+    draft: str = Field(default="", max_length=100_000)
+
+
+class ContextSettingsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    auto_compact_threshold: float
+
+    @field_validator("auto_compact_threshold", mode="before")
+    @classmethod
+    def validate_auto_compact_threshold(cls, value: float | int) -> float:
+        return normalize_auto_compact_threshold(value)
+
+
 class CreateConversationRequest(BaseModel):
     model_profile_id: str | None = None
     model_id: str | None = None
@@ -100,6 +121,8 @@ class ConversationOrderRequest(BaseModel):
 
 
 class ProfileRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     id: str | None = None
     name: str
     provider: str = "openai_compatible"
@@ -128,9 +151,33 @@ class ProfileRequest(BaseModel):
         return self
 
 
+class ModelCapabilityRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    model_id: str = Field(min_length=1, max_length=512)
+    context_window: int | None = Field(default=None, ge=1)
+
+    @field_validator("model_id")
+    @classmethod
+    def validate_model_id(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("A model ID is required")
+        return normalized
+
 @app.get("/health")
 def health():
     return {"ok": True, "data_root": str(DATA_ROOT)}
+
+
+@app.get("/context-settings")
+def get_context_settings():
+    return store.context_settings().model_dump(mode="json")
+
+
+@app.put("/context-settings")
+def save_context_settings(body: ContextSettingsRequest):
+    return store.save_context_settings(body.auto_compact_threshold).model_dump(mode="json")
 
 
 @app.get("/projects")
@@ -329,6 +376,14 @@ def get_conversation(conversation_id: str):
         raise HTTPException(404, str(exc)) from exc
 
 
+@app.post("/conversations/{conversation_id}/context-usage")
+def get_context_usage(conversation_id: str, body: ContextUsageRequest):
+    try:
+        return service.context_usage(conversation_id, body.draft)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
 @app.patch("/conversations/{conversation_id}")
 async def update_conversation_title(conversation_id: str, body: ConversationTitleRequest):
     try:
@@ -424,10 +479,49 @@ def profile_response(profile):
     }
 
 
+def model_catalog_response(profile):
+    capabilities = store.model_capabilities_for_profile(profile.id)
+    return {
+        "base_url": normalize_base_url(profile.base_url),
+        "models": [capability.model_id for capability in capabilities],
+        "capabilities": [capability.model_dump(mode="json") for capability in capabilities],
+    }
+
+
+def preview_model_catalog_response(base_url: str, models: list[str | DiscoveredModel]):
+    """Return discovery data without assigning it to a saved Profile."""
+
+    discovered_by_id: dict[str, DiscoveredModel] = {}
+    for item in models:
+        model = DiscoveredModel(item) if isinstance(item, str) else item
+        model_id = model.model_id.strip()
+        if not model_id:
+            continue
+        existing = discovered_by_id.get(model_id)
+        discovered_by_id[model_id] = DiscoveredModel(
+            model_id=model_id,
+            context_window=model.context_window if model.context_window is not None else (existing.context_window if existing else None),
+        )
+    discovered_models = [discovered_by_id[model_id] for model_id in sorted(discovered_by_id)]
+    return {
+        "base_url": normalize_base_url(base_url),
+        "models": [model.model_id for model in discovered_models],
+        "capabilities": [
+            {
+                "model_id": model.model_id,
+                "context_window": model.context_window,
+                "source": "provider" if model.context_window is not None else "unknown",
+            }
+            for model in discovered_models
+        ],
+    }
+
+
 @app.post("/model-profiles")
 def save_profile(body: ProfileRequest):
     try:
-        profile = store.save_profile(body.model_dump(exclude={"api_key", "clear_api_key"}))
+        profile_data = body.model_dump(exclude={"api_key", "clear_api_key"})
+        profile = store.save_profile(profile_data)
         if body.clear_api_key:
             local_env.remove(profile.api_key_env)
         elif body.api_key:
@@ -448,23 +542,20 @@ def profile_api_key(profile_id: str):
 
 @app.post("/model-profiles/models/preview")
 def preview_profile_models(body: ProfileRequest):
-    """Discover models for a not-yet-saved connection without retaining its key."""
+    """Discover models for a not-yet-saved connection without persisting a catalog."""
     try:
         base_url = normalize_base_url(body.base_url)
         if not base_url:
             raise ValueError("Set an API URL before loading models")
         if not body.api_key:
             raise ValueError("Enter an API key before loading models")
-        models = store.replace_models_for_base_url(
+        models = fetch_openai_model_catalog(
             base_url,
-            fetch_openai_models(
-                base_url,
-                body.api_key,
-                transport_mode=body.transport_mode,
-                proxy_url=body.proxy_url,
-            ),
+            body.api_key,
+            transport_mode=body.transport_mode,
+            proxy_url=body.proxy_url,
         )
-        return {"base_url": base_url, "models": models}
+        return preview_model_catalog_response(base_url, models)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
 
@@ -473,7 +564,7 @@ def preview_profile_models(body: ProfileRequest):
 def profile_models(profile_id: str):
     try:
         profile = store._profile_or_raise(profile_id)
-        return {"base_url": profile.base_url, "models": store.models_for_base_url(normalize_base_url(profile.base_url))}
+        return model_catalog_response(profile)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
 
@@ -488,16 +579,32 @@ def refresh_profile_models(profile_id: str):
             raise ValueError("Set an API URL before loading models")
         if not api_key:
             raise ValueError("Save an API key before loading models")
-        models = store.replace_models_for_base_url(
-            base_url,
-            fetch_openai_models(
+        store.replace_models_for_profile(
+            profile.id,
+            fetch_openai_model_catalog(
                 base_url,
                 api_key,
                 transport_mode=profile.transport_mode,
                 proxy_url=profile.proxy_url,
             ),
         )
-        return {"base_url": base_url, "models": models}
+        return model_catalog_response(profile)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.put("/model-profiles/{profile_id}/model-capabilities")
+def save_model_capability(profile_id: str, body: ModelCapabilityRequest):
+    try:
+        profile = store._profile_or_raise(profile_id)
+        capability = store.save_model_capability(
+            profile.id,
+            body.model_id,
+            context_window=body.context_window,
+        )
+        return capability.model_dump(mode="json")
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:

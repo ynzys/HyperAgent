@@ -59,6 +59,8 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   --accent-muted: #99b96c;
   --accent-text: #142011;
   --positive: #c8ed75;
+  --context-warning: #e4b468;
+  --context-warning-surface: #352d20;
   --danger-surface: #3a2822;
   --danger-surface-strong: #2f201d;
   --danger-text: #f1c1af;
@@ -109,6 +111,8 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   --accent-muted: #52752e;
   --accent-text: #ffffff;
   --positive: #47751f;
+  --context-warning: #9a5d08;
+  --context-warning-surface: #fff3dd;
   --danger-surface: #fff4f0;
   --danger-surface-strong: #ffede7;
   --danger-text: #893727;
@@ -967,6 +971,14 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   padding: 16px 0 22px;
 }
 
+.composer-status-row {
+  min-height: 22px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+
 .composer-input-wrap {
   position: relative;
   display: flex;
@@ -1178,6 +1190,125 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   line-height: 1.25;
 }
 
+.context-usage {
+  position: relative;
+  min-width: 0;
+  padding: 0 2px 7px;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.25;
+}
+
+.context-usage.loading,
+.context-usage.unavailable {
+  margin-left: auto;
+  color: var(--text-subtle);
+  white-space: nowrap;
+}
+
+.context-usage-trigger {
+  max-width: min(360px, calc(100vw - 72px));
+  min-height: 18px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: inherit;
+  line-height: inherit;
+  text-align: right;
+}
+
+.context-usage-trigger:hover,
+.context-usage-trigger[aria-expanded="true"] { color: var(--text-control); }
+.context-usage-trigger:focus-visible { outline: 2px solid var(--accent-muted); outline-offset: 3px; }
+.context-usage-trigger > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.context-usage-trigger > svg:last-child { flex: 0 0 auto; }
+
+.context-usage.warning { color: var(--context-warning); }
+.context-usage.high,
+.context-usage.critical { color: var(--danger-text-secondary); }
+
+.context-usage-popover {
+  position: absolute;
+  z-index: 31;
+  right: 0;
+  bottom: calc(100% + 7px);
+  width: min(320px, calc(100vw - 48px));
+  padding: 10px;
+  border: 1px solid var(--border-control);
+  border-radius: 4px;
+  background: var(--surface-elevated);
+  box-shadow: 0 12px 28px var(--shadow);
+  color: var(--text-secondary);
+  text-align: left;
+}
+
+.context-usage-popover header {
+  min-height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--text-control);
+  font-size: 11px;
+}
+
+.context-usage-popover header span {
+  color: var(--text-muted);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+
+.context-usage-popover dl {
+  margin: 8px 0 0;
+  display: grid;
+  gap: 4px;
+}
+
+.context-usage-popover dl > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.context-usage-popover dt { color: var(--text-muted); }
+.context-usage-popover dd { margin: 0; color: var(--text-control); font-variant-numeric: tabular-nums; }
+
+.context-usage-warning {
+  margin: 8px 0 0;
+  padding: 6px 7px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  border-left: 2px solid currentColor;
+  background: var(--context-warning-surface);
+  color: var(--context-warning);
+  font-size: 10px;
+  line-height: 1.35;
+}
+
+.context-usage-warning.high,
+.context-usage-warning.critical {
+  background: var(--danger-surface-strong);
+  color: var(--danger-text-secondary);
+}
+
+.context-usage-note {
+  margin: 9px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+  color: var(--text-subtle);
+  font-size: 10px;
+  line-height: 1.4;
+}
+
 .notice {
   position: fixed;
   right: 20px;
@@ -1272,6 +1403,9 @@ button:disabled { cursor: not-allowed; opacity: .45; }
     flex-wrap: wrap;
     justify-content: flex-end;
   }
+
+  .composer-status-row { align-items: flex-end; }
+  .context-usage { margin-left: auto; }
 
   .modal-backdrop { padding: 0; }
 }

@@ -9,6 +9,16 @@ const profiles: Profile[] = [
 ];
 
 describe("ModelPicker", () => {
+  it("shows the full selected and menu model IDs on hover", () => {
+    const longModelId = "minicpm5-1b-claude-opus-fable5-thinking@long-provider-name";
+    render(<ModelPicker conversationId="conversation-1" profiles={profiles} modelIdsByProfile={{ deepseek: [longModelId] }} selectedProfileId="deepseek" selectedModelId={longModelId} disabled={false} onSelect={vi.fn().mockResolvedValue(undefined)} />);
+
+    expect(screen.getByRole("button", { name: longModelId })).toHaveAttribute("title", longModelId);
+    fireEvent.click(screen.getByRole("button", { name: longModelId }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "DeepSeek V4" }));
+    expect(screen.getByRole("menuitem", { name: longModelId })).toHaveAttribute("title", longModelId);
+  });
+
   it("waits for a model choice before persisting a selected API profile", async () => {
     const onSelect = vi.fn().mockResolvedValue(undefined);
     render(<ModelPicker conversationId="conversation-1" profiles={profiles} modelIdsByProfile={{ deepseek: ["deepseek-v4-flash"], qwen: ["qwen-2.5-coder", "qwen-3"] }} selectedProfileId="deepseek" selectedModelId="deepseek-v4-flash" disabled={false} onSelect={onSelect} />);

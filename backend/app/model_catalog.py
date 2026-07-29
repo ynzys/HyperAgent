@@ -2,11 +2,20 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 import json
 
 import httpx
 
 from .models import TransportMode, normalize_transport_settings
+
+
+@dataclass(frozen=True)
+class DiscoveredModel:
+    """Best-effort metadata returned by an OpenAI-compatible model endpoint."""
+
+    model_id: str
+    context_window: int | None = None
 
 
 def normalize_base_url(value: str) -> str:
@@ -45,14 +54,22 @@ def model_http_client(
         yield client
 
 
-def fetch_openai_models(
+def _positive_integer(item: dict[str, object], names: tuple[str, ...]) -> int | None:
+    for name in names:
+        value = item.get(name)
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+            return value
+    return None
+
+
+def fetch_openai_model_catalog(
     base_url: str,
     api_key: str,
     *,
     transport_mode: TransportMode | str | None = TransportMode.SYSTEM,
     proxy_url: str | None = None,
-) -> list[str]:
-    """Fetch the OpenAI-compatible /models resource and return model IDs."""
+) -> list[DiscoveredModel]:
+    """Fetch model IDs plus any explicitly advertised context-window metadata."""
 
     endpoint = f"{normalize_base_url(base_url)}/models"
     try:
@@ -70,8 +87,49 @@ def fetch_openai_models(
         raise ValueError("Model discovery returned an invalid response") from exc
 
     items = payload.get("data", []) if isinstance(payload, dict) else []
-    model_ids = [item.get("id") if isinstance(item, dict) else item for item in items]
-    models = sorted({model_id.strip() for model_id in model_ids if isinstance(model_id, str) and model_id.strip()})
+    discovered: dict[str, DiscoveredModel] = {}
+    for item in items:
+        if isinstance(item, str):
+            model_id = item.strip()
+            item = {}
+        elif isinstance(item, dict):
+            raw_model_id = item.get("id")
+            model_id = raw_model_id.strip() if isinstance(raw_model_id, str) else ""
+        else:
+            continue
+        if not model_id:
+            continue
+        candidate = DiscoveredModel(
+            model_id=model_id,
+            context_window=_positive_integer(item, ("context_window", "context_length", "max_context_length", "max_model_len")),
+        )
+        existing = discovered.get(model_id)
+        discovered[model_id] = DiscoveredModel(
+            model_id=model_id,
+            context_window=candidate.context_window if candidate.context_window is not None else (existing.context_window if existing else None),
+        )
+
+    models = [discovered[model_id] for model_id in sorted(discovered)]
     if not models:
         raise ValueError("Model discovery returned no model IDs. You can still enter a model name manually.")
     return models
+
+
+def fetch_openai_models(
+    base_url: str,
+    api_key: str,
+    *,
+    transport_mode: TransportMode | str | None = TransportMode.SYSTEM,
+    proxy_url: str | None = None,
+) -> list[str]:
+    """Compatibility helper for callers that only need the model IDs."""
+
+    return [
+        model.model_id
+        for model in fetch_openai_model_catalog(
+            base_url,
+            api_key,
+            transport_mode=transport_mode,
+            proxy_url=proxy_url,
+        )
+    ]

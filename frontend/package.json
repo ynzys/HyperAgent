@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "test": "vitest run",
+    "smoke:tauri": "node scripts/tauri-smoke.mjs",
     "tauri": "tauri"
   },
   "dependencies": {
@@ -30,6 +31,7 @@
     "@types/react": "latest",
     "@types/react-dom": "latest",
     "happy-dom": "^20.11.1",
+    "playwright": "^1.58.2",
     "vitest": "^4.1.10"
   }
 }

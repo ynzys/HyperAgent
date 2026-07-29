@@ -258,6 +258,8 @@ class ContextUsage(BaseModel):
     context_window: int | None = None
     remaining_tokens: int | None = None
     usage_ratio: float | None = None
+    auto_compact_threshold: float
+    is_compacted: bool = False
     is_estimate: bool = True
 
 

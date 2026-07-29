@@ -9,8 +9,6 @@ type ContextUsageIndicatorProps = {
   modelSelectionKey: string;
 };
 
-type WarningLevel = "warning" | "high" | "critical";
-
 function tokenCount(value?: number | null) {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
 }
@@ -29,17 +27,13 @@ function formatTokens(value?: number | null) {
 function usageRatio(usage: ContextUsage, contextWindow: number | null, promptTokens: number | null) {
   if (!contextWindow) return null;
   if (typeof usage.usage_ratio === "number" && Number.isFinite(usage.usage_ratio) && usage.usage_ratio >= 0) {
-    return Math.min(usage.usage_ratio, 1);
+    return usage.usage_ratio;
   }
-  return promptTokens === null ? null : Math.max(0, Math.min(promptTokens / contextWindow, 1));
+  return promptTokens === null ? null : Math.max(0, promptTokens / contextWindow);
 }
 
-function warningFor(ratio: number | null): { level: WarningLevel; label: string } | null {
-  if (ratio === null) return null;
-  if (ratio >= 0.95) return { level: "critical", label: "Context is almost full" };
-  if (ratio >= 0.85) return { level: "high", label: "Context is nearly full" };
-  if (ratio >= 0.7) return { level: "warning", label: "Context limit approaching" };
-  return null;
+function compactThreshold(value?: number | null) {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 && value < 1 ? value : null;
 }
 
 export function ContextUsageIndicator({ conversationId, draft, conversationRevision, modelSelectionKey }: ContextUsageIndicatorProps) {
@@ -99,7 +93,8 @@ export function ContextUsageIndicator({ conversationId, draft, conversationRevis
   const promptTokens = tokenCount(usage?.estimated_prompt_tokens);
   const contextWindow = tokenWindow(usage?.context_window);
   const ratio = usage ? usageRatio(usage, contextWindow, promptTokens) : null;
-  const warning = warningFor(ratio);
+  const threshold = compactThreshold(usage?.auto_compact_threshold);
+  const thresholdReached = ratio !== null && threshold !== null && ratio >= threshold;
   const ratioText = ratio === null ? null : `${Math.round(ratio * 100)}%`;
   const compactLabel = contextWindow
     ? `Est. ${formatTokens(promptTokens)} / ${formatTokens(contextWindow)} context${ratioText ? ` | ${ratioText}` : ""}`
@@ -114,7 +109,7 @@ export function ContextUsageIndicator({ conversationId, draft, conversationRevis
     return <div className="context-usage loading" role="status" aria-live="polite">{loading ? "Estimating context..." : "Context estimate unavailable"}</div>;
   }
 
-  return <div className={`context-usage${warning ? ` ${warning.level}` : ""}`} ref={rootRef}>
+  return <div className={`context-usage${thresholdReached ? " threshold-reached" : ""}`} ref={rootRef}>
     <button
       type="button"
       className="context-usage-trigger"
@@ -123,22 +118,23 @@ export function ContextUsageIndicator({ conversationId, draft, conversationRevis
       aria-controls={detailId}
       title="Estimated prompt context for this chat"
     >
-      {warning && <AlertTriangle size={14} aria-hidden="true" />}
+      {thresholdReached && <AlertTriangle size={14} aria-hidden="true" />}
       <span>{compactLabel}</span>
       <ChevronDown size={14} aria-hidden="true" />
     </button>
     {expanded && <section className="context-usage-popover" id={detailId} aria-label="Estimated context usage">
       <header><strong>Estimated context</strong><span>Estimate</span></header>
-      {warning && <p className={`context-usage-warning ${warning.level}`}><AlertTriangle size={14} aria-hidden="true" />{warning.label}</p>}
+      {thresholdReached && <p className="context-usage-warning"><AlertTriangle size={14} aria-hidden="true" />Automatic compaction threshold reached ({Math.round(threshold * 100)}%).</p>}
       <dl>
         <div><dt>Prompt</dt><dd>{formatTokens(promptTokens)}</dd></div>
-        <div><dt>History</dt><dd>{formatTokens(usage.history_tokens)}</dd></div>
+        <div><dt>{usage.is_compacted ? "Effective history" : "History"}</dt><dd>{formatTokens(usage.history_tokens)}</dd></div>
         <div><dt>System</dt><dd>{formatTokens(usage.system_tokens)}</dd></div>
         <div><dt>Current draft</dt><dd>{formatTokens(usage.draft_tokens)}</dd></div>
         <div><dt>Context limit</dt><dd>{contextWindow ? formatTokens(contextWindow) : "Unknown"}</dd></div>
+        {threshold && <div><dt>Auto compact</dt><dd>{Math.round(threshold * 100)}%</dd></div>}
         {contextWindow && <div><dt>Remaining</dt><dd>{formatTokens(usage.remaining_tokens)}</dd></div>}
       </dl>
-      <p className="context-usage-note">Calculated by the local Runtime from this chat's prompt inputs.</p>
+      <p className="context-usage-note">{usage.is_compacted ? "Calculated from the summary and retained messages. Full chat history remains visible." : "Calculated by the local Runtime from this chat's prompt inputs."}</p>
     </section>}
   </div>;
 }

@@ -5,6 +5,7 @@ import importlib.util
 import logging
 import os
 import re
+import sqlite3
 import sys
 import threading
 import time
@@ -77,6 +78,25 @@ class RunRequest:
     cancel_event: threading.Event | None = None
 
 
+@dataclass(frozen=True)
+class EffectiveThreadContext:
+    """The checkpoint-backed message list that the next model request will use."""
+
+    messages: tuple[Any, ...]
+    message_texts: tuple[str, ...]
+    summarized_message_count: int
+    event_fingerprint: tuple[int, str]
+
+
+@dataclass(frozen=True)
+class ManualCompactionResult:
+    """Outcome of a user-initiated context compaction."""
+
+    compacted: bool
+    summarized_message_count: int = 0
+    summary: str | None = None
+
+
 def assistant_text(message: Any) -> str:
     """Return text from either legacy string content or Responses content blocks."""
     text = getattr(message, "text", None)
@@ -93,6 +113,19 @@ def assistant_text(message: Any) -> str:
             if isinstance(block, dict) and isinstance(block.get("text"), str)
         )
     return ""
+
+
+def compaction_summary_text(message: Any) -> str:
+    """Extract the model-written summary from Deep Agents' private wrapper message."""
+
+    content = assistant_text(message)
+    match = re.search(r"<summary>\s*(.*?)\s*</summary>", content, re.DOTALL)
+    if match:
+        return match.group(1).strip()
+    prefix = "Here is a summary of the conversation to date:"
+    if content.startswith(prefix):
+        return content[len(prefix):].strip()
+    return content.strip()
 
 
 def capability_model_profile(capability: ModelCapability | None) -> dict[str, int]:
@@ -117,6 +150,8 @@ class DeepAgentsAdapter:
         self._thread_locks_guard = threading.Lock()
         self._active_clients: dict[str, Any] = {}
         self._active_clients_guard = threading.Lock()
+        self._effective_context_cache: dict[str, tuple[str, EffectiveThreadContext | None]] = {}
+        self._effective_context_cache_guard = threading.Lock()
 
     def _thread_lock(self, thread_id: str) -> threading.Lock:
         with self._thread_locks_guard:
@@ -161,6 +196,94 @@ class DeepAgentsAdapter:
 
             with SqliteSaver.from_conn_string(str(checkpoint_path)) as checkpointer:
                 checkpointer.delete_thread(thread_id)
+        with self._effective_context_cache_guard:
+            self._effective_context_cache.pop(thread_id, None)
+
+    @staticmethod
+    def _checkpoint_channel_value(checkpointer: Any, checkpoint_tuple: Any, channel: str) -> Any:
+        """Read the latest value of a non-delta channel from its checkpoint ancestry."""
+
+        current = checkpoint_tuple
+        while current is not None:
+            values = current.checkpoint.get("channel_values", {})
+            if channel in values:
+                return values[channel]
+            current = checkpointer.get_tuple(current.parent_config) if current.parent_config else None
+        return None
+
+    def effective_context(self, thread_id: str) -> EffectiveThreadContext | None:
+        """Reconstruct the post-compaction context without creating a model request.
+
+        Deep Agents keeps the complete message history in LangGraph and stores
+        compaction as a private event. LangGraph's delta-channel replay API
+        reconstructs the real retained tail, so the UI can measure the same
+        summary-plus-tail context that will be sent on the next Run.
+        """
+
+        checkpoint_path = self.runtime_dir / "langgraph.sqlite3"
+        if not checkpoint_path.exists():
+            return None
+
+        try:
+            from langgraph.channels.delta import DeltaChannel
+            from langgraph.checkpoint.sqlite import SqliteSaver
+
+            config = {"configurable": {"thread_id": thread_id}}
+            with SqliteSaver.from_conn_string(str(checkpoint_path)) as checkpointer:
+                checkpoint_tuple = checkpointer.get_tuple(config)
+                if checkpoint_tuple is None:
+                    return None
+                checkpoint_id = checkpoint_tuple.config["configurable"]["checkpoint_id"]
+                with self._effective_context_cache_guard:
+                    cached = self._effective_context_cache.get(thread_id)
+                    if cached and cached[0] == checkpoint_id:
+                        return cached[1]
+
+                event = self._checkpoint_channel_value(checkpointer, checkpoint_tuple, "_summarization_event")
+                if not isinstance(event, dict):
+                    context = None
+                else:
+                    cutoff = event.get("cutoff_index")
+                    summary_message = event.get("summary_message")
+                    if isinstance(cutoff, bool) or not isinstance(cutoff, int) or summary_message is None:
+                        context = None
+                    else:
+                        try:
+                            from deepagents._messages_reducer import _messages_delta_reducer
+                        except ImportError:
+                            source_package = Path(__file__).resolve().parents[2] / "deepagents" / "libs" / "deepagents"
+                            if not source_package.is_dir():
+                                raise
+                            if str(source_package) not in sys.path:
+                                sys.path.insert(0, str(source_package))
+                            from deepagents._messages_reducer import _messages_delta_reducer
+
+                        history = checkpointer.get_delta_channel_history(
+                            config=checkpoint_tuple.config,
+                            channels=["messages"],
+                        )["messages"]
+                        messages_channel = DeltaChannel(_messages_delta_reducer, list)
+                        messages_channel = messages_channel.from_checkpoint(history.get("seed"))
+                        messages_channel.replay_writes(history["writes"])
+                        messages = messages_channel.get()
+                        if cutoff < 0 or cutoff > len(messages):
+                            context = None
+                        else:
+                            summary_text = assistant_text(summary_message)
+                            effective_messages = [summary_message, *messages[cutoff:]]
+                            context = EffectiveThreadContext(
+                                messages=tuple(effective_messages),
+                                message_texts=tuple(assistant_text(message) for message in effective_messages),
+                                summarized_message_count=cutoff,
+                                event_fingerprint=(cutoff, summary_text),
+                            )
+        except (ImportError, KeyError, OSError, RuntimeError, sqlite3.Error, ValueError) as exc:
+            logger.warning("Unable to reconstruct effective context for thread %s: %s", thread_id, exc)
+            return None
+
+        with self._effective_context_cache_guard:
+            self._effective_context_cache[thread_id] = (checkpoint_id, context)
+        return context
 
     def _load_runtime_dependencies(self) -> tuple[Any, Any, Any, Any, Any, Any]:
         """Import optional runtime dependencies from the worker thread.
@@ -238,6 +361,7 @@ class DeepAgentsAdapter:
                     if request.cancel_event and request.cancel_event.is_set():
                         return
                     log_timing("worker_started")
+                    previous_context = self.effective_context(request.thread_id)
                     try:
                         create_deep_agent, StateBackend, ChatOpenAI, AgentMiddleware, SummarizationMiddleware, SqliteSaver = self._load_runtime_dependencies()
                     except RuntimeDependencyError as exc:
@@ -307,6 +431,22 @@ class DeepAgentsAdapter:
                                     )
                                     log_timing("agent_ready")
                                     first_chunk_received = False
+                                    summary_parts: list[str] = []
+                                    compaction_notice_published = False
+                                    summary_published = False
+
+                                    def publish_summary() -> None:
+                                        nonlocal summary_published
+                                        if summary_published:
+                                            return
+                                        summary = "".join(summary_parts).strip()
+                                        if summary:
+                                            publish(
+                                                "runtime_event",
+                                                RuntimeEvent(kind="context_summary", payload={"summary": summary}),
+                                            )
+                                        summary_published = True
+
                                     for chunk in agent.stream(
                                         {"messages": [{"role": "user", "content": request.prompt}]},
                                         config={"configurable": {"thread_id": request.thread_id}},
@@ -317,7 +457,40 @@ class DeepAgentsAdapter:
                                         if not first_chunk_received:
                                             first_chunk_received = True
                                             log_timing("model_first_stream_chunk")
+                                        message, metadata = chunk
+                                        if isinstance(metadata, dict) and metadata.get("lc_source") == "summarization":
+                                            if not compaction_notice_published:
+                                                publish(
+                                                    "runtime_event",
+                                                    RuntimeEvent(
+                                                        kind="context_compacted",
+                                                        payload={"message": "Context compacted automatically. Full chat history is retained."},
+                                                    ),
+                                                )
+                                                compaction_notice_published = True
+                                            summary_parts.append(assistant_text(message))
+                                            continue
+                                        publish_summary()
                                         publish("chunk", chunk)
+                                    publish_summary()
+                                current_context = self.effective_context(request.thread_id)
+                                if (
+                                    current_context
+                                    and not compaction_notice_published
+                                    and current_context.event_fingerprint != (previous_context.event_fingerprint if previous_context else None)
+                                ):
+                                    publish(
+                                        "runtime_event",
+                                        RuntimeEvent(
+                                            kind="context_compacted",
+                                            payload={
+                                                "message": "Context compacted automatically. Full chat history is retained.",
+                                            },
+                                        ),
+                                    )
+                                    summary = compaction_summary_text(current_context.messages[0])
+                                    if summary:
+                                        publish("runtime_event", RuntimeEvent(kind="context_summary", payload={"summary": summary}))
                             finally:
                                 self._release_active_client(request.run_id, http_client)
                 except Exception as exc:
@@ -356,6 +529,119 @@ class DeepAgentsAdapter:
             yield RuntimeEvent(kind="completed")
         except Exception as exc:
             yield RuntimeEvent(kind="error", payload={"code": "runtime_error", "message": str(exc)})
+
+    async def compact(self, request: RunRequest) -> ManualCompactionResult:
+        """Run Deep Agents' summarizer once without creating a chat response."""
+
+        if request.profile is None:
+            raise RuntimeError("Select a configured model before compacting context")
+        if request.capability is None or request.capability.context_window is None:
+            raise RuntimeError("Set a context window for this chat's model before compacting context")
+
+        api_key = os.environ.get(request.profile.api_key_env, "") if request.profile.api_key_env else ""
+        if not api_key:
+            raise RuntimeError(f"Set {request.profile.api_key_env or 'an API key environment variable'} before compacting context")
+
+        def compact_sync() -> ManualCompactionResult:
+            try:
+                create_deep_agent, StateBackend, ChatOpenAI, AgentMiddleware, SummarizationMiddleware, SqliteSaver = self._load_runtime_dependencies()
+                from langchain.agents.middleware.types import hook_config
+                from langgraph.types import Command
+            except RuntimeDependencyError as exc:
+                raise RuntimeError(str(exc)) from exc
+
+            checkpoint_path = self.runtime_dir / "langgraph.sqlite3"
+            result: ManualCompactionResult | None = None
+
+            class BaseChatToolPolicyMiddleware(AgentMiddleware):
+                """Keep the manual compaction graph free of model-visible tools."""
+
+                def wrap_model_call(self, model_request, handler):
+                    return handler(model_request.override(tools=[]))
+
+            with self._thread_lock(request.thread_id):
+                with model_http_client(request.profile.transport_mode, request.profile.proxy_url, timeout=120.0) as http_client:
+                    model_options: dict[str, Any] = {
+                        "model": request.profile.model,
+                        "api_key": api_key,
+                        "base_url": request.profile.base_url or None,
+                        "temperature": request.profile.temperature,
+                        "http_client": http_client,
+                        "timeout": 120.0,
+                    }
+                    model_options["use_responses_api"] = request.profile.request_protocol is RequestProtocol.RESPONSES
+                    model = ChatOpenAI(**model_options)
+                    model.profile = {**(getattr(model, "profile", None) or {}), **capability_model_profile(request.capability)}
+                    backend = StateBackend()
+                    summarization = SummarizationMiddleware(
+                        model=model,
+                        backend=backend,
+                        trigger=("fraction", request.auto_compact_threshold),
+                        keep=("fraction", _AUTO_COMPACT_KEEP_FRACTION),
+                        truncate_args_settings={
+                            "trigger": ("fraction", request.auto_compact_threshold),
+                            "keep": ("fraction", _AUTO_COMPACT_KEEP_FRACTION),
+                        },
+                    )
+
+                    class ManualCompactionMiddleware(AgentMiddleware):
+                        """End the graph immediately after using the SDK summarizer."""
+
+                        @hook_config(can_jump_to=["end"])
+                        def before_model(self, state, runtime):
+                            nonlocal result
+                            messages = list(state.get("messages", []))
+                            previous_event = state.get("_summarization_event")
+                            effective_messages = summarization._apply_event_to_messages(messages, previous_event)
+                            cutoff_index = summarization._determine_cutoff_index(effective_messages)
+                            if cutoff_index <= 0:
+                                result = ManualCompactionResult(compacted=False)
+                                return Command(goto="end")
+
+                            messages_to_summarize, _preserved_messages = summarization._partition_messages(effective_messages, cutoff_index)
+                            offloaded_messages, _failed_media = summarization._offload_inline_media(backend, messages_to_summarize)
+                            file_path = summarization._offload_to_backend(backend, offloaded_messages)
+                            summary = summarization._create_summary(offloaded_messages)
+                            state_cutoff = summarization._compute_state_cutoff(previous_event, cutoff_index)
+                            summary_message = summarization._build_new_messages_with_path(summary, file_path)[0]
+                            result = ManualCompactionResult(
+                                compacted=True,
+                                summarized_message_count=state_cutoff,
+                                summary=summary,
+                            )
+                            return Command(
+                                update={
+                                    "_summarization_event": {
+                                        "cutoff_index": state_cutoff,
+                                        "summary_message": summary_message,
+                                        "file_path": file_path,
+                                    }
+                                },
+                                goto="end",
+                            )
+
+                    with SqliteSaver.from_conn_string(str(checkpoint_path)) as checkpointer:
+                        agent = create_deep_agent(
+                            model=model,
+                            backend=backend,
+                            checkpointer=checkpointer,
+                            middleware=[BaseChatToolPolicyMiddleware(), summarization, ManualCompactionMiddleware()],
+                            system_prompt=BASE_CHAT_SYSTEM_PROMPT,
+                        )
+                        for _ in agent.stream(
+                            {"messages": []},
+                            config={"configurable": {"thread_id": request.thread_id}},
+                            stream_mode="updates",
+                        ):
+                            pass
+
+            if result is None:
+                raise RuntimeError("The runtime did not complete the manual compaction")
+            with self._effective_context_cache_guard:
+                self._effective_context_cache.pop(request.thread_id, None)
+            return result
+
+        return await asyncio.to_thread(compact_sync)
 
     async def _demo_stream(self, request: RunRequest) -> AsyncIterator[RuntimeEvent]:
         """Offline mode makes the SDK lifecycle demonstrable before model setup."""

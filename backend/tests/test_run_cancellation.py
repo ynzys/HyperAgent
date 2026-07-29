@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.models import RunStatus, RuntimeEvent
+from app.runtime import ManualCompactionResult
 from app.service import RuntimeService
 from app.store import Store
 
@@ -46,6 +47,26 @@ class SequencedAdapter:
         yield RuntimeEvent(kind="completed")
 
 
+class CompactingAdapter:
+    async def start(self, _request):
+        yield RuntimeEvent(kind="context_compacted", payload={"message": "Context compacted automatically. Full chat history is retained."})
+        yield RuntimeEvent(kind="context_summary", payload={"summary": "The earlier conversation in one concise summary."})
+        yield RuntimeEvent(kind="assistant_delta", payload={"text": "reply after compaction"})
+        yield RuntimeEvent(kind="completed")
+
+
+class ManualCompactingAdapter:
+    def __init__(self) -> None:
+        self.requests = []
+
+    async def compact(self, request):
+        self.requests.append(request)
+        return ManualCompactionResult(compacted=True, summarized_message_count=3, summary="A concise record of the earlier discussion.")
+
+    async def start(self, _request):
+        yield RuntimeEvent(kind="completed")
+
+
 async def wait_for(predicate) -> None:
     for _ in range(50):
         if predicate():
@@ -61,6 +82,66 @@ def runtime_service(tmp_path: Path) -> tuple[RuntimeService, Store, str]:
     project = store.open_project(str(workspace))
     conversation = store.create_conversation(project.id)
     return RuntimeService(store), store, conversation.id
+
+
+def test_manual_compaction_persists_a_summary_and_clears_a_legacy_notice_after_the_next_run(tmp_path: Path):
+    async def scenario() -> None:
+        service, store, conversation_id = runtime_service(tmp_path)
+        adapter = ManualCompactingAdapter()
+        service.adapter = adapter
+
+        result = await service.compact(conversation_id)
+
+        assert result == ManualCompactionResult(
+            compacted=True,
+            summarized_message_count=3,
+            summary="A concise record of the earlier discussion.",
+        )
+        assert adapter.requests[0].thread_id == store.binding(conversation_id)["thread_id"]
+        messages = store.conversation_detail(conversation_id).messages
+        notices = [
+            message
+            for message in messages
+            if message.role == "system" and message.content == "Context compacted manually. Full chat history is retained."
+        ]
+        summaries = [message for message in messages if message.role == "assistant" and message.run_id is None]
+        assert notices == []
+        assert [message.content for message in summaries] == ["Conversation summary\n\nA concise record of the earlier discussion."]
+
+        store.create_conversation_system_message(conversation_id, "Context compacted manually. Full chat history is retained.")
+        legacy_run = store.begin_run(conversation_id, "legacy auto notice", {"mode": "demo"})[1]
+        store.create_system_message(legacy_run.id, "Context compacted. Full chat history is retained.")
+        store.mark_run(legacy_run.id, RunStatus.SUCCEEDED)
+        _message, run, queued = await service.start(conversation_id, "Continue the discussion")
+        assert queued is False
+        await wait_for(lambda: store.run(run.id).status is RunStatus.SUCCEEDED)
+
+        notices_after_run = [
+            message
+            for message in store.conversation_detail(conversation_id).messages
+            if message.role == "system" and message.content in {
+                "Context compacted manually. Full chat history is retained.",
+                "Context compacted. Full chat history is retained.",
+            }
+        ]
+        assert notices_after_run == []
+
+    asyncio.run(scenario())
+
+
+def test_manual_compaction_rejects_a_conversation_with_an_active_run(tmp_path: Path):
+    async def scenario() -> None:
+        service, store, conversation_id = runtime_service(tmp_path)
+        adapter = ManualCompactingAdapter()
+        service.adapter = adapter
+        store.begin_run(conversation_id, "active input", {"mode": "demo"})
+
+        with pytest.raises(RuntimeError, match="active Run"):
+            await service.compact(conversation_id)
+
+        assert adapter.requests == []
+
+    asyncio.run(scenario())
 
 
 def test_cancelled_run_completes_partial_reply_and_stream(tmp_path: Path):
@@ -144,6 +225,31 @@ def test_second_message_is_persisted_and_runs_after_the_active_run(tmp_path: Pat
         assert [message.content for message in detail.messages] == ["first", "reply: first", "second", "third", f"reply: {merged_prompt}"]
         assert [event.kind async for event in service.events(first_run.id)] == ["assistant_delta", "completed"]
         assert [event.kind async for event in service.events(second_run.id)] == ["assistant_delta", "completed"]
+
+    asyncio.run(scenario())
+
+
+def test_automatic_compaction_persists_its_summary_but_not_a_system_notice(tmp_path: Path):
+    async def scenario() -> None:
+        service, store, conversation_id = runtime_service(tmp_path)
+        service.adapter = CompactingAdapter()
+
+        _message, run, _queued = await service.start(conversation_id, "compact this chat")
+        await wait_for(lambda: store.run(run.id).status == RunStatus.SUCCEEDED)
+        _next_message, next_run, _next_queued = await service.start(conversation_id, "continue after compaction")
+        await wait_for(lambda: store.run(next_run.id).status == RunStatus.SUCCEEDED)
+
+        detail = store.conversation_detail(conversation_id)
+        assert not [message for message in detail.messages if message.role == "system"]
+        assert [message.content for message in detail.messages] == [
+            "compact this chat",
+            "Conversation summary\n\nThe earlier conversation in one concise summary.",
+            "reply after compaction",
+            "continue after compaction",
+            "Conversation summary\n\nThe earlier conversation in one concise summary.",
+            "reply after compaction",
+        ]
+        assert [event.kind async for event in service.events(run.id)] == ["context_compacted", "context_summary", "assistant_delta", "completed"]
 
     asyncio.run(scenario())
 

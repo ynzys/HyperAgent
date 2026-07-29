@@ -988,7 +988,7 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .composer textarea {
   min-height: 48px;
   flex: 1;
-  padding: 13px 216px 13px 13px;
+  padding: 13px 258px 13px 13px;
   resize: none;
   border: 1px solid var(--border-input);
   border-radius: 4px;
@@ -1017,7 +1017,7 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 
 .model-picker {
   position: absolute;
-  right: 44px;
+  right: 82px;
   bottom: 8px;
 }
 
@@ -1155,6 +1155,23 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   color: var(--text-muted);
 }
 
+.composer-btn.compact {
+  right: 44px;
+  border-radius: 4px;
+  color: var(--text-muted);
+}
+
+.composer-btn.compact:not(:disabled):hover {
+  background: var(--surface-hover);
+  color: var(--text-strong);
+}
+
+.icon-spin { animation: icon-spin .9s linear infinite; }
+
+@keyframes icon-spin {
+  to { transform: rotate(360deg); }
+}
+
 .composer-btn.send:not(:disabled):hover {
   color: var(--accent);
 }
@@ -1228,9 +1245,7 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .context-usage-trigger > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .context-usage-trigger > svg:last-child { flex: 0 0 auto; }
 
-.context-usage.warning { color: var(--context-warning); }
-.context-usage.high,
-.context-usage.critical { color: var(--danger-text-secondary); }
+.context-usage.threshold-reached { color: var(--context-warning); }
 
 .context-usage-popover {
   position: absolute;
@@ -1292,12 +1307,6 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   color: var(--context-warning);
   font-size: 10px;
   line-height: 1.35;
-}
-
-.context-usage-warning.high,
-.context-usage-warning.critical {
-  background: var(--danger-surface-strong);
-  color: var(--danger-text-secondary);
 }
 
 .context-usage-note {

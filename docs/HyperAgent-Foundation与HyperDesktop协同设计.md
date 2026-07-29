@@ -1,5 +1,7 @@
 # HyperAgent Foundation 与 HyperDesktop 协同设计
 
+> 状态说明（2026-07-29）：本文描述目标架构，不是当前物理存储实现。当前 `model_profiles`、`model_catalog` 与 `context_settings` 仍和业务表共处 `foundation.sqlite3`；主题存于 WebView `localStorage`。当前事实与迁移边界见 [当前实现与持久化边界](HyperAgent-当前实现与持久化边界.md)。
+
 > 状态：设计提案，S0-S2 切片（存储骨架 / 项目与会话 / 真实聊天）已实现；S3-S6 待实施。当前工程布局为 `backend/` + `frontend/` 单体，尚未拆分为 `sdk/` + `apps/`。  
 > 目标：让 **HyperDesktop** 成为 Foundation SDK 的第一个真实消费者，并以它的真实用户路径决定 SDK 的最小、稳定边界。
 

@@ -90,6 +90,35 @@ def test_conversation_detail_orders_historical_runs_as_complete_turns(tmp_path: 
     ]
 
 
+def test_conversation_detail_keeps_a_manual_summary_at_its_write_position(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    store = Store(tmp_path / "state" / "foundation.sqlite3")
+    project = store.open_project(str(workspace))
+    conversation = store.create_conversation(project.id)
+
+    first_message, first_run = store.begin_run(conversation.id, "first", {})
+    first_reply = store.create_assistant_message(first_run.id)
+    store.append_message(first_reply.id, "reply: first", complete=True)
+    store.mark_run(first_run.id, RunStatus.SUCCEEDED)
+    store.create_conversation_assistant_message(conversation.id, "Conversation summary\n\nEarlier discussion.")
+
+    second_message, second_run = store.begin_run(conversation.id, "second", {})
+    second_reply = store.create_assistant_message(second_run.id)
+    store.append_message(second_reply.id, "reply: second", complete=True)
+    store.mark_run(second_run.id, RunStatus.SUCCEEDED)
+
+    detail = store.conversation_detail(conversation.id)
+
+    assert [message.content for message in detail.messages] == [
+        first_message.content,
+        "reply: first",
+        "Conversation summary\n\nEarlier discussion.",
+        second_message.content,
+        "reply: second",
+    ]
+
+
 def test_conversation_model_profile_binding_is_validated_and_persistent(tmp_path: Path):
     workspace = tmp_path / "workspace"
     workspace.mkdir()

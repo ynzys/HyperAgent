@@ -5,6 +5,8 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.messages.utils import count_tokens_approximately
 
 from app.context_usage import estimate_context_usage
 from app.models import DEFAULT_AUTO_COMPACT_THRESHOLD, Message, MessageRole, RunStatus
@@ -27,11 +29,60 @@ def test_context_usage_uses_the_full_context_window_as_input_budget():
         ],
         "Current draft",
         context_window=10_000,
+        auto_compact_threshold=0.85,
     )
 
     assert usage.remaining_tokens == 10_000 - usage.estimated_prompt_tokens
     assert "output_token_reserve" not in usage.model_dump()
     assert "max_output_tokens" not in usage.model_dump()
+    assert usage.auto_compact_threshold == 0.85
+
+
+def test_context_usage_reports_the_effective_compacted_history():
+    timestamp = datetime.now(timezone.utc)
+    usage = estimate_context_usage(
+        [
+            "Here is a summary of the conversation to date: retained facts.",
+            Message(
+                id="message-2",
+                conversation_id="conversation-1",
+                role=MessageRole.ASSISTANT,
+                content="The recent assistant reply remains in the next prompt.",
+                state="complete",
+                created_at=timestamp,
+            ),
+        ],
+        "Current draft",
+        context_window=10_000,
+        auto_compact_threshold=0.72,
+        is_compacted=True,
+    )
+
+    assert usage.is_compacted is True
+    assert usage.auto_compact_threshold == 0.72
+    assert usage.history_tokens < 1_000
+
+
+def test_context_usage_uses_the_same_counter_as_runtime_compaction():
+    messages = [
+        HumanMessage(content="\u4e2d\u6587\u5386\u53f2\u4fe1\u606f" * 200),
+        AIMessage(content="\u6700\u8fd1\u7684\u52a9\u624b\u56de\u590d" * 120),
+    ]
+    draft = "\u672c\u6b21\u7528\u6237\u8f93\u5165" * 40
+
+    usage = estimate_context_usage(
+        messages,
+        draft,
+        context_window=20_000,
+        auto_compact_threshold=0.85,
+    )
+
+    expected = count_tokens_approximately([
+        SystemMessage(content="You are HyperAgent in base chat mode. Answer from the conversation only. This Run has no filesystem, shell, web, MCP, or subagent tools. Do not claim to inspect project files, execute commands, or change local data."),
+        *messages,
+        HumanMessage(content=draft),
+    ])
+    assert usage.estimated_prompt_tokens == expected
 
 
 def test_model_capabilities_are_scoped_to_profile_and_model(tmp_path: Path):
@@ -207,6 +258,8 @@ def test_context_usage_api_uses_the_active_conversation_model_context_window(tmp
     assert usage["is_estimate"] is True
     assert usage["context_window"] == 10_000
     assert usage["remaining_tokens"] == 10_000 - usage["estimated_prompt_tokens"]
+    assert usage["auto_compact_threshold"] == DEFAULT_AUTO_COMPACT_THRESHOLD
+    assert usage["is_compacted"] is False
     assert "output_token_reserve" not in usage
     assert "max_output_tokens" not in usage
 

@@ -1,4 +1,5 @@
-const API = "http://127.0.0.1:8765";
+const API = import.meta.env.VITE_HYPERAGENT_API_URL || "http://127.0.0.1:8765";
+const SMOKE_PROJECT_PATH = import.meta.env.VITE_HYPERAGENT_SMOKE_PROJECT_PATH?.trim();
 
 export type Project = { id: string; canonical_path: string; display_name: string; trust_state: string; archived: boolean; removed: boolean };
 export type ProjectListState = "active" | "archived" | "removed";
@@ -34,8 +35,11 @@ export type ContextUsage = {
   context_window?: number | null;
   remaining_tokens?: number | null;
   usage_ratio?: number | null;
+  auto_compact_threshold?: number | null;
+  is_compacted?: boolean;
   is_estimate?: boolean;
 };
+export type CompactionResult = { compacted: boolean; summarized_message_count: number };
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API}${path}`, init);
@@ -44,6 +48,15 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 async function chooseProjectFolder(): Promise<ChooseProjectResult> {
+  if (SMOKE_PROJECT_PATH) {
+    const result = await request<{ project: Project; conversations: Conversation[] }>("/projects/open", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: SMOKE_PROJECT_PATH }),
+    });
+    return { cancelled: false, ...result };
+  }
+
   if (!("__TAURI_INTERNALS__" in window)) {
     return request<ChooseProjectResult>("/projects/choose-folder", { method: "POST" });
   }
@@ -96,6 +109,7 @@ export const api = {
   deleteConversation: (id: string) => request<{ ok: boolean }>(`/conversations/${id}`, { method: "DELETE" }),
   setConversationModel: (id: string, model: { model_profile_id: string | null; model_id?: string | null }) => request<Conversation>(`/conversations/${id}/model-profile`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(model) }),
   contextUsage: (id: string, draft = "", signal?: AbortSignal) => request<ContextUsage>(`/conversations/${id}/context-usage`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(draft ? { draft } : {}), signal }),
+  compactConversation: (id: string) => request<CompactionResult>(`/conversations/${id}/compact`, { method: "POST" }),
   send: sendMessage,
   cancel: (id: string) => request(`/runs/${id}/cancel`, { method: "POST" }),
   profiles: () => request<Profile[]>("/model-profiles"),
@@ -111,7 +125,7 @@ export const api = {
   saveContextSettings: (settings: ContextSettings) => request<ContextSettings>("/context-settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settings) }),
   events: (runId: string, handler: (kind: string, payload: any) => void) => {
     const stream = new EventSource(`${API}/runs/${runId}/events`);
-    for (const kind of ["runtime", "assistant_delta", "completed", "error", "cancelled", "end"]) {
+    for (const kind of ["runtime", "assistant_delta", "context_compacted", "context_summary", "completed", "error", "cancelled", "end"]) {
       stream.addEventListener(kind, (event) => handler(kind, JSON.parse((event as MessageEvent).data)));
     }
     stream.onerror = () => {

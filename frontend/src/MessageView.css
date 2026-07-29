@@ -19,6 +19,20 @@
 
 .message.user .message-content { color: var(--text); }
 
+.message.system {
+  margin: 0 0 22px;
+  padding: 7px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  background: var(--surface-quiet);
+}
+
+.message.system .message-content {
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
 .typing::after {
   width: 6px;
   height: 12px;

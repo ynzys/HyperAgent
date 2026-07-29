@@ -41,6 +41,16 @@ describe("MessageView", () => {
     expect(screen.getByText("Thinking")).toBeInTheDocument();
   });
 
+  it("renders a system transcript event without attributing it to a participant", () => {
+    const message = { id: "event-1", role: "system" as const, content: "Context compacted. Full chat history is retained.", state: "complete", created_at: new Date().toISOString() };
+
+    render(<MessageView message={message} />);
+
+    expect(screen.getByText("Context compacted. Full chat history is retained.")).toBeInTheDocument();
+    expect(screen.queryByText("YOU")).not.toBeInTheDocument();
+    expect(screen.queryByText("HYPERAGENT")).not.toBeInTheDocument();
+  });
+
   it("applies correct CSS classes for roles", () => {
     const userMsg = { id: "4", role: "user" as const, content: "a", state: "complete", created_at: new Date().toISOString() };
     const assistantMsg = { id: "5", role: "assistant" as const, content: "b", state: "complete", created_at: new Date().toISOString() };

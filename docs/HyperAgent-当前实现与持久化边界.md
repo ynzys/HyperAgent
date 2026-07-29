@@ -1,0 +1,87 @@
+# HyperAgent 当前实现与持久化边界
+
+> 状态：实现事实快照。审查基线为 `bd2189d5b9bbe7317e52f14d48428c12cff0b370`（2026-07-29）。
+>
+> 用途：说明当前可运行系统的边界。其他设计文档描述目标架构或后续提案；两者冲突时，以本文件和代码为准。
+
+## 1. 当前运行拓扑
+
+```mermaid
+flowchart LR
+    UI["React UI\nBrowser or Tauri WebView"] --> API["FastAPI + SSE\n127.0.0.1:8765"]
+    API --> Store["Store\nfoundation.sqlite3"]
+    API --> Service["RuntimeService"]
+    Service --> Adapter["DeepAgents adapter"]
+    Adapter --> Graph["LangGraph / Deep Agents"]
+    Graph --> Checkpoint["runtime/langgraph.sqlite3"]
+    UI --> Theme["WebView localStorage\nhyperagent-theme"]
+    API --> Secrets[".env\nmodel API keys"]
+```
+
+React 只通过本机 HTTP/SSE API 访问数据。它不读取 SQLite，不持有 API key，也不接触 LangGraph 的内部 `thread_id`。
+
+开发时后端监听 `127.0.0.1:8765`，前端/Tauri 开发服务使用 `127.0.0.1:7173`。Tauri 当前是开发壳：原生目录选择复用现有 API，尚未包含 Python sidecar、安装包、签名或自动更新。
+
+## 2. 本机持久化
+
+当前数据根为 `%USERPROFILE%\.hyperagent\hyperagent`。物理上有两个 SQLite 文件，另有两类非 SQLite 本机数据。
+
+| 位置 | 所有者与内容 | 当前结论 |
+|---|---|---|
+| `foundation.sqlite3` | 业务记录及当前运行/模型配置 | 当前唯一的业务 SQLite；Foundation 与 HyperDesktop 仍是逻辑分层，尚未物理拆库。 |
+| `runtime/langgraph.sqlite3` | LangGraph 的 `checkpoints`、`writes` 等运行时状态 | LangGraph 管理的内部文件，不作为 App 查询合同。 |
+| `.env` | Model Profile 引用的 API key | 只由本机 Runtime 读写；SQLite 不保存明文 key。 |
+| WebView `localStorage` | `hyperagent-theme` | `dark`、`light`、`system` 三种外观偏好；默认 `dark`。 |
+
+### 2.1 `foundation.sqlite3` 表与逻辑边界
+
+| 逻辑责任 | 表 | 说明 |
+|---|---|---|
+| 项目与会话领域 | `projects`、`conversations`、`messages`、`runs`、`events`、`approvals`、`artifacts` | 运行、事件、审批和可见产物的业务记录。 |
+| 运行时内部绑定 | `runtime_bindings` | 将 `conversation_id` 映射到内部 LangGraph `thread_id`；该值不会返回 UI API。 |
+| 当前运行/模型配置 | `model_profiles`、`model_catalog`、`context_settings` | Profile、每个 Profile 下的模型能力、全局自动压缩阈值。它们由 `Store` 持久化并参与 Runtime，但尚未被验证为独立 App 或第二个 SDK 消费者可复用的稳定 schema。 |
+
+因此，当前不是“只有一个数据库”：业务侧有 `foundation.sqlite3`，LangGraph 另有运行时 SQLite。也不是“Foundation 和 App 已物理分库”：当前仅有逻辑责任边界。
+
+## 3. 已冻结的对外行为
+
+### 项目、会话与删除
+
+- Project 仍包含 `canonical_path`，用于本机目录打开、目录树和运行时工作目录。这是 v0 HyperDesktop 的本机语义，已冻结到 S6 迁移，不应扩展为新的通用 Foundation 合同。
+- Archive 仅改变归档状态；Remove 仅从默认列表隐藏，数据可通过“恢复到列表”返回；Delete 会删除项目、会话及其关联业务记录，并清理对应 LangGraph checkpoint。
+- Delete 不会删除用户的原始项目目录或目录内文件。
+- Conversation 的 `thread_id` 仅留在 `runtime_bindings` 与 Runtime Adapter 内部，`GET /conversations/{id}` 不返回该字段。
+
+### 模型与上下文
+
+- API key 存在 `.env`，Profile 只保存名称、URL、默认模型、协议、路由方式和 key 的环境变量名等元数据。
+- `model_catalog` 的主键是 `(profile_id, model_id)`。同一 API URL 下的不同 Profile 不共享手工填写的 `context_window`。
+- `context_window` 是模型能力元数据，可未知。未知时 UI 只显示估算 token，不给出伪精确的剩余容量或百分比。
+- `context_settings.auto_compact_threshold` 是全局设置，默认 `0.85`。它不是每个模型的参数；一个 Run 入队时会把当时的阈值快照写入 `model_snapshot_json`，使排队 Run 不会被稍后设置修改。
+- Composer 的上下文统计是本地保守估算，包含 BaseChat 系统提示、历史消息和当前草稿。它不是 Provider 返回的精确 token 账单。
+- `output_token_reserve` 与 Provider max output 均已从请求、响应、模型 Profile 和数据库列中移除，不再参与运行时决策。
+
+## 4. 本轮交付状态
+
+| 范围 | 状态 | 已验证行为 |
+|---|---|---|
+| 桌面开发壳 | 已完成 | Tauri 开发窗口、原生目录选择、与浏览器复用同一 HTTP/SSE API。 |
+| 项目与会话导航 | 已完成 | 嵌套会话、归档筛选、移除/恢复、删除、置顶与拖拽排序。 |
+| 工作区布局 | 已完成 | 左侧项目与会话，中央聊天，右侧可收起资源预览。 |
+| 设置 | 已完成 | 模型配置、上下文阈值、外观设置；左下角保留快速主题切换。 |
+| 模型选择与上下文显示 | 已完成 | Composer 模型菜单、Profile/模型能力编辑、模型 ID 溢出 hover、上下文估算。 |
+| 前端应用协调层 | 已完成本轮拆分 | `App` 仅负责页面装配与跨域 wiring；纯状态、项目导航和 Run 生命周期分别位于 `app-state`、`useWorkspaceNavigation`、`useRunLifecycle`。 |
+| 运行时复用/预热 | 暂缓 | 仍按 Run 构建 Agent、checkpointer 与 HTTP client；只完成了首轮运行状态反馈。 |
+| `canonical_path` 迁移 | 暂缓至 S6 | 尚未引入 `WorkspaceRef` 或 `WorkspaceBackend`。 |
+| 可分发桌面应用 | 暂缓 | 不含 sidecar、安装包、签名或自动更新。 |
+
+## 5. 审查结论与后续守门
+
+本轮基线审查没有发现 P0/P1 的数据删除、跨 Profile 配置串用或公开 `thread_id` 泄漏问题；后端和前端已有对应的持久化、迁移、运行时和 UI 回归测试。
+
+仍应在后续功能开始前保持以下约束：
+
+1. 不把 `canonical_path` 扩展到新的通用 SDK/API 合同；其迁移与第二消费者检查统一放在 S6。
+2. 不把 LangGraph checkpoint 表当作 App 数据模型，也不向 UI 返回 `thread_id`。
+3. 运行时 Registry/池化必须作为独立设计项；它不改变持久化模型，且不能把被取消 Run 的资源提前归还到池中。
+4. 保持页面装配与领域副作用分离：新的项目导航改动进入 `useWorkspaceNavigation`，Run/SSE 改动进入 `useRunLifecycle`，纯状态改动进入 `app-state`；不要重新把这些职责收回 `App`。

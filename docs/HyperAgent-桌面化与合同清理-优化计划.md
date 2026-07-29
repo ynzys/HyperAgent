@@ -1,6 +1,8 @@
 # HyperAgent 桌面化与合同清理 优化计划
 
-> 状态：分析与计划提案（2026-07-28）。当前工程处于 S2（真实聊天）已实现，S3–S6 待实施；布局仍为 `backend/` + `frontend/` 单体。
+> 状态：历史计划，已于 2026-07-29 对齐。原始阶段描述停留在 S2，不能再作为当前实现状态。
+>
+> 当前实际状态：合同清理中的 `thread_id` 对外泄漏已移除；`canonical_path` 仍作为 v0 本机 Project 语义冻结至 S6；Tauri 开发壳、原生目录选择、项目/会话管理、右侧预览区、设置页、模型能力和上下文统计均已完成。运行时 Registry/池化、`WorkspaceRef` 迁移和可分发桌面包仍未实施。实现事实见 [当前实现与持久化边界](HyperAgent-当前实现与持久化边界.md)。
 > 本文是一次围绕「Web UI 去留、桌面化、未来 Web/协同」的探查结论与可执行计划，不改变既有设计文档的路线，只补充「现在做什么、什么推迟、推迟到哪个节点」。
 
 ## 1. 本次探查的问题链
@@ -43,9 +45,9 @@
 
 ## 3. 跑道剩余评估（backend/app/store.py + service.py）
 
-### 3.1 已漏到公开合同的（贵，需处理）
+### 3.1 已完成的公开合同清理
 
-- **`thread_id` 泄漏（既有债，违反设计原则）**：`conversation_detail` 将 `thread_id` 放入 `ConversationDetail`（`store.py:365`、`models.py:173`），经 `/conversations/{id}` 透传到前端 `Detail` 类型（`api.ts:8`）。设计文档明确「API 永远不应把 LangGraph 的 `thread_id` 泄漏给 App」（协同设计.md:185）。与 Web 无关，现在就是债。
+- **`thread_id` 泄漏（已清理）**：`ConversationDetail` 与前端 `Detail` 已不再包含 `thread_id`。内部绑定仍保留在 `runtime_bindings`，由 Runtime Adapter 使用；`backend/tests/test_store.py` 断言详情响应不含该字段。
 - **`canonical_path` 在当前 `Project` 模型**（`store.py:729`）：它是 v0 HyperDesktop 的本机兼容数据，不得再被当作目标 Foundation 的公开模型。现有本机 App API 与 SQLite 可暂时保留该字段，以避免在单一消费者阶段触发 Project 路径链路的高风险迁移；从现在起冻结，不新增跨层或未来 SDK 消费者。它作为**文件系统概念**被真正触碰仅三四处：`open_project`（`store.py:195-196`）、`project_tree`（`main.py:166`）、`_execute` 传给 adapter（`service.py:206`）。
 
 ### 3.2 被正确封装的本地假设（该推迟，勿动）
@@ -57,11 +59,11 @@
 
 ### 3.3 判断
 
-当前有两类债：`thread_id` 是必须立刻删除的公开合同泄漏；`canonical_path` 是必须立刻冻结、但应在 S6 迁移的 v0 应用语义。后者的存储与运行时改造现在不做，避免在 Project 路径链路上引入结构性风险。
+历史上有两类债：`thread_id` 已完成从公开详情合同删除；`canonical_path` 已冻结为 v0 应用语义，并在 S6 统一迁移。后者的存储与运行时改造现在不做，避免在 Project 路径链路上引入结构性风险。
 
 ## 4. 优化计划
 
-### 4.1 立即执行：清理 `thread_id` 合同泄漏（本次唯一动手项）
+### 4.1 已完成：清理 `thread_id` 合同泄漏
 
 **影响排查结论（引用级全链路）：** GitNexus 评估为 MEDIUM：`ConversationDetail` 有 12 个直接导入/构造关联，`conversation_detail()` 有 5 个直接调用者，但没有受影响执行流；已逐一确认仅 `test_store.py:21` 读取 `.thread_id`，前端没有字段访问。
 
@@ -83,7 +85,7 @@
 - 现有 `open_project`、目录树和运行时 adapter 保持不变；这不是一次 `WorkspaceBackend` 预实现。
 - S6 再做一次有迁移的收口：`Project` 保留领域中立元数据，新增 workspace 引用；本机实现为 `LocalWorkspace(canonical_path)`，再将目录树与运行时根目录解析移到 `WorkspaceBackend`。
 
-### 4.3 近期并行：Tauri dev 壳
+### 4.3 已完成：Tauri dev 壳
 
 目标：把 UI 从浏览器搬进桌面壳，并在桌面路径上使用原生目录选择。浏览器开发回退暂保留后端 tkinter 目录选择，待浏览器入口退出主验收路径后再删除。**不含**打包/签名/自动更新/Python bundling。
 
@@ -99,17 +101,17 @@
 
 | 时点 | 交付 | 退出条件 |
 |---|---|---|
-| 当前（S2 后） | 删除公开 `thread_id`；冻结 `canonical_path` 的应用边界 | 详情 API 无 runtime key；无新增路径合同 |
-| S3 | Run 回放、失败/取消/恢复 | UI 仅依赖规范事件即可重放完成 Run |
+| 当前 | 公开 `thread_id` 清理、`canonical_path` 冻结、Tauri dev 壳、项目/会话工作台、设置与上下文统计 | 详情 API 无 runtime key；浏览器与 Tauri 复用本机 HTTP/SSE API；原始目录不被删除 |
+| S3 | Run 回放、失败/取消/恢复 | 尚未以“只依赖规范事件重放完成 Run”为标准关闭 |
 | S4 | Approval 状态机与拒绝语义 | 刷新后审批仍可恢复，拒绝无副作用 |
-| S3-S5 并行 | Tauri dev 壳和原生目录选择 | 与浏览器复用同一 UI/API；不含分发和 Python 打包 |
+| 已完成并行项 | Tauri dev 壳和原生目录选择 | 与浏览器复用同一 UI/API；不含分发和 Python 打包 |
 | S5 | 按需能力、一个真实 MCP/tool provider | 普通聊天无额外工具，Run 能力可追溯 |
 | S6 | `WorkspaceRef` / `WorkspaceBackend` 迁移、提取和第二消费者检查 | Foundation `Project` 无本地路径；第二类 App 只经公开合同工作 |
 | S6 后 | Python sidecar、安装包、签名、更新 | 由稳定的桌面生命周期和发布需求驱动 |
 
 ### 4.5 守门原则（贯穿 S3–S6，几乎免费）
 
-1. 公开合同保持**领域中立**：不出现 `thread_id`、本地路径、`tenant_id` 假设。
+1. 未来 Foundation 公开合同保持**领域中立**：不出现 `thread_id`、本地路径、`tenant_id` 假设。当前本机 App API 的 `canonical_path` 是已冻结的 v0 例外，不得再扩展。
 2. 本地专属逻辑留在**实现层与 adapter**，勿爬进 Core 公开面。
 3. 尽量长时间保持 **Foundation 单一消费者**，以维持「改核心 + 改消费者」可原子完成的窗口。
 

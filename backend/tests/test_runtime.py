@@ -2,6 +2,7 @@ import asyncio
 import threading
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from itertools import repeat
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -12,7 +13,7 @@ from langchain_core.messages import AIMessage
 
 import app.runtime as runtime
 from app.models import ModelCapability, ModelProfile
-from app.runtime import DeepAgentsAdapter, RunRequest
+from app.runtime import DeepAgentsAdapter, ManualCompactionResult, RunRequest
 
 
 class _ToolBindingFakeModel(GenericFakeChatModel):
@@ -194,6 +195,291 @@ def test_deep_agents_adapter_streams_with_sync_sqlite_checkpointer(tmp_path: Pat
     assert "max_completion_tokens" not in model_kwargs
     assert built_models[0].profile == {"max_input_tokens": 10_000}
     assert built_models[0].bound_tool_names == []
+
+
+def test_deep_agents_adapter_emits_a_separate_summary_and_filters_summary_chunks(tmp_path: Path, monkeypatch):
+    class FakeAgentMiddleware:
+        pass
+
+    class FakeStateBackend:
+        pass
+
+    class FakeSummarizationMiddleware:
+        def __init__(self, **_kwargs: Any):
+            pass
+
+    class FakeChatOpenAI:
+        def __init__(self, **_kwargs: Any):
+            self.profile = None
+
+    class FakeAgent:
+        def stream(self, _inputs, *, config, stream_mode):
+            assert config["configurable"]["thread_id"] == "thread-1"
+            assert stream_mode == "messages"
+            return iter([
+                (SimpleNamespace(content="INTERNAL "), {"lc_source": "summarization"}),
+                (SimpleNamespace(content="SUMMARY"), {"lc_source": "summarization"}),
+                (SimpleNamespace(content="NORMAL ANSWER"), {}),
+            ])
+
+    def fake_create_deep_agent(**_kwargs: Any):
+        return FakeAgent()
+
+    @contextmanager
+    def fake_model_http_client(*_args: Any, **_kwargs: Any):
+        yield object()
+
+    @contextmanager
+    def fake_checkpointer(*_args: Any, **_kwargs: Any):
+        yield object()
+
+    now = datetime.now(timezone.utc)
+    adapter = DeepAgentsAdapter(tmp_path / "runtime")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
+    monkeypatch.setattr(
+        adapter,
+        "_load_runtime_dependencies",
+        lambda: (
+            fake_create_deep_agent,
+            FakeStateBackend,
+            FakeChatOpenAI,
+            FakeAgentMiddleware,
+            FakeSummarizationMiddleware,
+            SimpleNamespace(from_conn_string=fake_checkpointer),
+        ),
+    )
+
+    request = RunRequest(
+        run_id="run-1",
+        thread_id="thread-1",
+        project_path=tmp_path,
+        prompt="hello",
+        profile=ModelProfile(
+            id="profile-1",
+            name="Test profile",
+            model="test-model",
+            api_key_env="HYPERAGENT_TEST_API_KEY",
+            api_key_configured=True,
+            created_at=now,
+            updated_at=now,
+        ),
+        capability=ModelCapability(
+            profile_id="profile-1",
+            model_id="test-model",
+            context_window=10_000,
+            source="manual",
+            discovered_at=now,
+            updated_at=now,
+        ),
+    )
+
+    events = asyncio.run(_collect_runtime_events(adapter, request))
+
+    assert [event.kind for event in events] == ["runtime", "context_compacted", "context_summary", "assistant_delta", "completed"]
+    assert events[1].payload["message"] == "Context compacted automatically. Full chat history is retained."
+    assert events[2].payload["summary"] == "INTERNAL SUMMARY"
+    assert events[3].payload["text"] == "NORMAL ANSWER"
+
+
+async def _collect_runtime_events(adapter: DeepAgentsAdapter, request: RunRequest):
+    return [event async for event in adapter.start(request)]
+
+
+def test_manual_compaction_uses_the_sdk_summarizer_and_skips_the_reply_model(tmp_path: Path, monkeypatch):
+    captured: dict[str, Any] = {}
+
+    class FakeAgentMiddleware:
+        pass
+
+    class FakeStateBackend:
+        pass
+
+    class FakeSummarizationMiddleware:
+        def __init__(self, **kwargs: Any):
+            captured["summarization"] = kwargs
+
+        @staticmethod
+        def _apply_event_to_messages(messages, _event):
+            return messages
+
+        @staticmethod
+        def _determine_cutoff_index(_messages):
+            return 2
+
+        @staticmethod
+        def _partition_messages(messages, _cutoff):
+            return messages[:2], messages[2:]
+
+        @staticmethod
+        def _offload_inline_media(_backend, messages):
+            return messages, 0
+
+        @staticmethod
+        def _offload_to_backend(_backend, _messages):
+            return "/conversation_history/thread-1.md"
+
+        @staticmethod
+        def _create_summary(_messages):
+            return "Summary"
+
+        @staticmethod
+        def _compute_state_cutoff(_event, cutoff):
+            return cutoff
+
+        @staticmethod
+        def _build_new_messages_with_path(summary, _path):
+            return [SimpleNamespace(content=summary)]
+
+    class FakeChatOpenAI:
+        def __init__(self, **kwargs: Any):
+            self.profile = None
+            captured["model"] = self
+            captured["model_kwargs"] = kwargs
+
+    class FakeAgent:
+        def stream(self, inputs, *, config, stream_mode):
+            captured["inputs"] = inputs
+            captured["config"] = config
+            captured["stream_mode"] = stream_mode
+            command = captured["middleware"][-1].before_model({"messages": ["old", "new", "keep"]}, object())
+            captured["command"] = command
+            return iter(())
+
+    def fake_create_deep_agent(**kwargs: Any):
+        captured["middleware"] = kwargs["middleware"]
+        return FakeAgent()
+
+    @contextmanager
+    def fake_model_http_client(*_args: Any, **_kwargs: Any):
+        yield object()
+
+    @contextmanager
+    def fake_checkpointer(*_args: Any, **_kwargs: Any):
+        yield object()
+
+    now = datetime.now(timezone.utc)
+    request = RunRequest(
+        run_id="manual-compact-thread-1",
+        thread_id="thread-1",
+        project_path=tmp_path,
+        prompt="",
+        profile=ModelProfile(
+            id="profile-1",
+            name="Test profile",
+            model="test-model",
+            api_key_env="HYPERAGENT_TEST_API_KEY",
+            api_key_configured=True,
+            created_at=now,
+            updated_at=now,
+        ),
+        capability=ModelCapability(
+            profile_id="profile-1",
+            model_id="test-model",
+            context_window=10_000,
+            source="manual",
+            discovered_at=now,
+            updated_at=now,
+        ),
+        auto_compact_threshold=0.72,
+    )
+    adapter = DeepAgentsAdapter(tmp_path / "runtime")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
+    monkeypatch.setattr(
+        adapter,
+        "_load_runtime_dependencies",
+        lambda: (
+            fake_create_deep_agent,
+            FakeStateBackend,
+            FakeChatOpenAI,
+            FakeAgentMiddleware,
+            FakeSummarizationMiddleware,
+            SimpleNamespace(from_conn_string=fake_checkpointer),
+        ),
+    )
+
+    result = asyncio.run(adapter.compact(request))
+
+    assert result == ManualCompactionResult(compacted=True, summarized_message_count=2, summary="Summary")
+    assert captured["inputs"] == {"messages": []}
+    assert captured["stream_mode"] == "updates"
+    assert captured["command"].goto == "end"
+    assert captured["command"].update["_summarization_event"]["cutoff_index"] == 2
+    assert captured["summarization"]["trigger"] == ("fraction", 0.72)
+
+
+def test_manual_compaction_commits_a_real_deep_agents_checkpoint_event(tmp_path: Path, monkeypatch):
+    import langchain_openai
+
+    responses = iter([
+        AIMessage(content="First reply with enough detail to become old context."),
+        AIMessage(content="Second reply with enough detail to become old context."),
+        AIMessage(content="Concise summary of the earlier conversation."),
+    ])
+
+    def build_model(**_kwargs: Any) -> _ToolBindingFakeModel:
+        return _ToolBindingFakeModel(messages=repeat(next(responses, AIMessage(content="Fallback reply."))))
+
+    @contextmanager
+    def fake_model_http_client(*_args: Any, **_kwargs: Any):
+        yield object()
+
+    now = datetime.now(timezone.utc)
+    profile = ModelProfile(
+        id="profile-1",
+        name="Test profile",
+        model="test-model",
+        api_key_env="HYPERAGENT_TEST_API_KEY",
+        api_key_configured=True,
+        created_at=now,
+        updated_at=now,
+    )
+    capability = ModelCapability(
+        profile_id="profile-1",
+        model_id="test-model",
+        context_window=1_000,
+        source="manual",
+        discovered_at=now,
+        updated_at=now,
+    )
+    adapter = DeepAgentsAdapter(tmp_path / "runtime")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setattr(langchain_openai, "ChatOpenAI", build_model)
+    monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
+
+    async def scenario():
+        for index in range(2):
+            request = RunRequest(
+                run_id=f"run-{index}",
+                thread_id="thread-1",
+                project_path=tmp_path,
+                prompt="Earlier user context " * 80,
+                profile=profile,
+                capability=capability,
+            )
+            events = [event async for event in adapter.start(request)]
+            assert events[-1].kind == "completed", events[-1].payload
+        return await adapter.compact(
+            RunRequest(
+                run_id="manual-compact-thread-1",
+                thread_id="thread-1",
+                project_path=tmp_path,
+                prompt="",
+                profile=profile,
+                capability=capability,
+            )
+        )
+
+    result = asyncio.run(scenario())
+
+    assert result.compacted is True
+    assert result.summarized_message_count > 0
+    assert result.summary == "Concise summary of the earlier conversation."
+    effective = adapter.effective_context("thread-1")
+    assert effective is not None
+    assert effective.messages
+    assert "summary" in effective.message_texts[0].lower()
 
 
 @pytest.mark.parametrize(

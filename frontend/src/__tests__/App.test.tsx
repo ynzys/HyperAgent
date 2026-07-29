@@ -71,4 +71,30 @@ describe("App transcript scrolling", () => {
 
     await waitFor(() => expect(scrollTo).toHaveBeenCalledWith(900));
   });
+
+  it("compacts the selected chat from the composer shortcut", async () => {
+    const compactedDetail: Detail = {
+      ...detail,
+      messages: [
+        ...detail.messages,
+        { id: "compact-summary-1", role: "assistant", content: "Conversation summary\n\nA concise record of the earlier discussion.", state: "complete", created_at: "2026-07-29T00:01:00Z" },
+      ],
+    };
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
+    vi.spyOn(api, "conversation").mockResolvedValue(compactedDetail);
+    const compactConversation = vi.spyOn(api, "compactConversation").mockResolvedValue({ compacted: true, summarized_message_count: 2 });
+
+    render(<App />);
+    const projectExpander = await screen.findByLabelText(/(Expand|Collapse) chats for Demo/);
+    if (projectExpander.getAttribute("aria-label")?.startsWith("Expand")) fireEvent.click(projectExpander);
+    fireEvent.click((await screen.findByText("Existing chat")).closest("button")!);
+    await screen.findByText("Existing response");
+
+    fireEvent.click(screen.getByRole("button", { name: "Compact context" }));
+
+    await waitFor(() => expect(compactConversation).toHaveBeenCalledWith(conversation.id));
+    await waitFor(() => expect(api.conversation).toHaveBeenCalledWith(conversation.id));
+  });
 });

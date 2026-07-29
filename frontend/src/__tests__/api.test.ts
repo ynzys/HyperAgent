@@ -83,3 +83,43 @@ describe("api.contextUsage", () => {
     );
   });
 });
+
+describe("api.compactConversation", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("posts a manual compaction request for the selected chat", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ compacted: true, summarized_message_count: 12 }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(api.compactConversation("conversation-1")).resolves.toEqual({ compacted: true, summarized_message_count: 12 });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8765/conversations/conversation-1/compact",
+      expect.objectContaining({ method: "POST" }),
+    );
+  });
+});
+
+describe("api.chooseProjectFolder", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
+  it("uses the build-time smoke workspace instead of opening a native dialog", async () => {
+    vi.stubEnv("VITE_HYPERAGENT_SMOKE_PROJECT_PATH", "C:/workspace/smoke");
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      project: { id: "project-1", canonical_path: "C:/workspace/smoke", display_name: "smoke", trust_state: "trusted", archived: false, removed: false },
+      conversations: [],
+    }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    vi.resetModules();
+    const { api: smokeApi } = await import("../api");
+
+    await expect(smokeApi.chooseProjectFolder()).resolves.toMatchObject({ cancelled: false, project: { id: "project-1" } });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8765/projects/open",
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ path: "C:/workspace/smoke" }) }),
+    );
+  });
+});

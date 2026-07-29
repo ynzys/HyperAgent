@@ -1,0 +1,224 @@
+import type { ConversationState, Detail, ModelCatalog, Profile, Project, ProjectListState, TreeItem } from "./api";
+import type { Conversation } from "./api";
+import type { PendingDeletion } from "./DeleteDialog";
+import type { ThemePreference } from "./Settings";
+
+export const THEME_STORAGE_KEY = "hyperagent-theme";
+
+export type AppState = {
+  projects: Project[];
+  project: Project | null;
+  conversations: Conversation[];
+  conversationLists: Record<string, Partial<Record<ConversationState, Conversation[]>>>;
+  expandedProjectIds: Set<string>;
+  loadingConversationProjectIds: Set<string>;
+  conversation: Detail | null;
+  tree: TreeItem[];
+  expanded: Set<string>;
+  children: Record<string, TreeItem[]>;
+  runningConversationIds: Set<string>;
+  activeRunIdsByConversation: Record<string, string>;
+  cancellingRunIds: Set<string>;
+  selectedConversationId: string | null;
+  isLoadingConversation: boolean;
+  notice: string | null;
+  profiles: Profile[];
+  catalogs: Record<string, ModelCatalog>;
+  showSettings: boolean;
+  isChoosingFolder: boolean;
+  projectListState: ProjectListState;
+  isLoadingProjects: boolean;
+  openProjectMenuId: string | null;
+  renamingProjectId: string | null;
+  projectRenameValue: string;
+  projectActionId: string | null;
+  isChangingModel: boolean;
+  conversationListState: ConversationState;
+  isLoadingConversations: boolean;
+  previewOpen: boolean;
+  openConversationMenuId: string | null;
+  renamingConversationId: string | null;
+  renameValue: string;
+  conversationActionId: string | null;
+  pendingDeletion: PendingDeletion | null;
+  theme: ThemePreference;
+};
+
+export type AppAction =
+  | { type: "SET"; key: keyof AppState; value: AppState[keyof AppState] }
+  | { type: "SET_CONVERSATION"; value: Detail | null; transform?: (current: Detail) => Detail }
+  | { type: "SET_CONVERSATIONS"; value: Conversation[] | ((prev: Conversation[]) => Conversation[]) }
+  | { type: "SET_PROJECT_CONVERSATIONS"; projectId: string; stateFilter: ConversationState; items: Conversation[] }
+  | { type: "PATCH_CACHED_CONVERSATION"; value: Conversation }
+  | { type: "SET_EXPANDED_PROJECTS"; value: Set<string> }
+  | { type: "SET_LOADING_CONVERSATION_PROJECTS"; value: Set<string> }
+  | { type: "SET_EXPANDED"; value: Set<string> }
+  | { type: "SET_CHILDREN"; value: Record<string, TreeItem[]> }
+  | { type: "SET_CATALOGS"; value: Record<string, ModelCatalog> }
+  | { type: "MARK_CONVERSATION_RUN"; conversationId: string; active: boolean; runId?: string | null }
+  | { type: "CLEAR_SELECTED_CONVERSATION"; conversationId: string }
+  | { type: "SET_THEME"; value: ThemePreference }
+  | { type: "CLEAR_WORKSPACE" }
+  | { type: "RESET_WORKSPACE"; project: Project; conversations: Conversation[]; treeRoot: TreeItem[] };
+
+export function createInitialState(): AppState {
+  return {
+    projects: [],
+    project: null,
+    conversations: [],
+    conversationLists: {},
+    expandedProjectIds: new Set(),
+    loadingConversationProjectIds: new Set(),
+    conversation: null,
+    tree: [],
+    expanded: new Set(),
+    children: {},
+    runningConversationIds: new Set(),
+    activeRunIdsByConversation: {},
+    cancellingRunIds: new Set(),
+    selectedConversationId: null,
+    isLoadingConversation: false,
+    notice: null,
+    profiles: [],
+    catalogs: {},
+    showSettings: false,
+    isChoosingFolder: false,
+    projectListState: "active",
+    isLoadingProjects: false,
+    openProjectMenuId: null,
+    renamingProjectId: null,
+    projectRenameValue: "",
+    projectActionId: null,
+    isChangingModel: false,
+    conversationListState: "active",
+    isLoadingConversations: false,
+    previewOpen: false,
+    openConversationMenuId: null,
+    renamingConversationId: null,
+    renameValue: "",
+    conversationActionId: null,
+    pendingDeletion: null,
+    theme: (() => {
+      if (typeof window === "undefined") return "dark" as ThemePreference;
+      try {
+        const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+        return saved === "light" || saved === "system" ? saved as ThemePreference : "dark" as ThemePreference;
+      } catch {
+        return "dark" as ThemePreference;
+      }
+    })(),
+  };
+}
+
+export function appReducer(state: AppState, action: AppAction): AppState {
+  switch (action.type) {
+    case "SET":
+      return { ...state, [action.key]: action.value };
+
+    case "SET_CONVERSATION":
+      if (action.transform && state.conversation) {
+        return { ...state, conversation: action.transform(state.conversation) };
+      }
+      return { ...state, conversation: action.value };
+
+    case "SET_CONVERSATIONS": {
+      const next = typeof action.value === "function" ? action.value(state.conversations) : action.value;
+      return { ...state, conversations: next };
+    }
+
+    case "SET_PROJECT_CONVERSATIONS": {
+      const conversationLists = {
+        ...state.conversationLists,
+        [action.projectId]: { ...state.conversationLists[action.projectId], [action.stateFilter]: action.items },
+      };
+      const conversations = state.project?.id === action.projectId && state.conversationListState === action.stateFilter
+        ? action.items
+        : state.conversations;
+      return { ...state, conversationLists, conversations };
+    }
+
+    case "PATCH_CACHED_CONVERSATION": {
+      const conversationLists = Object.fromEntries(Object.entries(state.conversationLists).map(([projectId, lists]) => [
+        projectId,
+        Object.fromEntries(Object.entries(lists).map(([stateFilter, items]) => [
+          stateFilter,
+          items?.map((item) => item.id === action.value.id ? { ...item, ...action.value } : item),
+        ])),
+      ]));
+      return { ...state, conversationLists };
+    }
+
+    case "SET_EXPANDED_PROJECTS":
+      return { ...state, expandedProjectIds: action.value };
+
+    case "SET_LOADING_CONVERSATION_PROJECTS":
+      return { ...state, loadingConversationProjectIds: action.value };
+
+    case "SET_EXPANDED":
+      return { ...state, expanded: action.value };
+
+    case "SET_CHILDREN":
+      return { ...state, children: action.value };
+
+    case "SET_CATALOGS":
+      return { ...state, catalogs: action.value };
+
+    case "MARK_CONVERSATION_RUN": {
+      const { conversationId, active, runId } = action;
+      let nextRunning = state.runningConversationIds;
+      let nextActive = state.activeRunIdsByConversation;
+      let nextCancelling = state.cancellingRunIds;
+
+      if (state.runningConversationIds.has(conversationId) !== active) {
+        nextRunning = new Set(state.runningConversationIds);
+        if (active) nextRunning.add(conversationId);
+        else nextRunning.delete(conversationId);
+      }
+      if (active && runId) {
+        nextActive = { ...state.activeRunIdsByConversation, [conversationId]: runId };
+      } else if (!active) {
+        nextActive = { ...state.activeRunIdsByConversation };
+        delete nextActive[conversationId];
+      }
+      if (!active && runId && state.cancellingRunIds.has(runId)) {
+        nextCancelling = new Set(state.cancellingRunIds);
+        nextCancelling.delete(runId);
+      }
+      return { ...state, runningConversationIds: nextRunning, activeRunIdsByConversation: nextActive, cancellingRunIds: nextCancelling };
+    }
+
+    case "CLEAR_SELECTED_CONVERSATION":
+      if (state.selectedConversationId !== action.conversationId) return state;
+      return { ...state, selectedConversationId: null, isLoadingConversation: false, conversation: null };
+
+    case "SET_THEME":
+      return { ...state, theme: action.value };
+
+    case "CLEAR_WORKSPACE":
+      return { ...state, project: null, conversations: [], conversation: null, tree: [], children: {}, expanded: new Set(), selectedConversationId: null, isLoadingConversation: false };
+
+    case "RESET_WORKSPACE":
+      return {
+        ...state,
+        project: action.project,
+        conversations: action.conversations,
+        openConversationMenuId: null,
+        renamingConversationId: null,
+        openProjectMenuId: null,
+        renamingProjectId: null,
+        tree: action.treeRoot,
+        children: {},
+        expanded: new Set(),
+        selectedConversationId: null,
+        isLoadingConversation: false,
+        conversation: null,
+        conversationLists: {
+          ...state.conversationLists,
+          [action.project.id]: { ...state.conversationLists[action.project.id], [state.conversationListState]: action.conversations },
+        },
+      };
+
+    default:
+      return state;
+  }
+}

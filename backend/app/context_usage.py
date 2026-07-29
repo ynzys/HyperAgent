@@ -1,61 +1,51 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from math import ceil
+from typing import Any
 
-from .models import ContextUsage, Message
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
+from langchain_core.messages.utils import count_tokens_approximately
+
+from .models import ContextUsage, Message, MessageRole
 from .runtime import BASE_CHAT_SYSTEM_PROMPT
 
 
-_MESSAGE_OVERHEAD_TOKENS = 4
+def _runtime_message(message: Message | BaseMessage | str) -> BaseMessage:
+    """Normalize persisted and checkpoint messages for the runtime token counter."""
+
+    if isinstance(message, BaseMessage):
+        return message
+    if isinstance(message, str):
+        return HumanMessage(content=message)
+    if message.role is MessageRole.ASSISTANT:
+        return AIMessage(content=message.content)
+    if message.role is MessageRole.SYSTEM:
+        return SystemMessage(content=message.content)
+    return HumanMessage(content=message.content)
 
 
-def _is_cjk(character: str) -> bool:
-    codepoint = ord(character)
-    return (
-        0x3400 <= codepoint <= 0x4DBF
-        or 0x4E00 <= codepoint <= 0x9FFF
-        or 0xF900 <= codepoint <= 0xFAFF
-        or 0x3040 <= codepoint <= 0x30FF
-        or 0xAC00 <= codepoint <= 0xD7AF
-    )
-
-
-def estimate_text_tokens(text: str) -> int:
-    """Estimate tokens conservatively without making model-specific claims."""
-
-    if not text:
-        return 0
-
-    ascii_characters = 0
-    cjk_characters = 0
-    other_characters = 0
-    for character in text:
-        if _is_cjk(character):
-            cjk_characters += 1
-        elif ord(character) < 128:
-            ascii_characters += 1
-        else:
-            other_characters += 1
-    return cjk_characters + ceil(ascii_characters / 3) + other_characters * 2
-
-
-def _estimate_message_tokens(content: str) -> int:
-    return _MESSAGE_OVERHEAD_TOKENS + estimate_text_tokens(content)
+def _count(messages: Sequence[Message | BaseMessage | str]) -> int:
+    return count_tokens_approximately(_runtime_message(message) for message in messages)
 
 
 def estimate_context_usage(
-    messages: Sequence[Message],
+    messages: Sequence[Message | BaseMessage | str],
     draft: str,
     *,
     context_window: int | None,
+    auto_compact_threshold: float,
+    is_compacted: bool = False,
 ) -> ContextUsage:
     """Build one model-agnostic, explicitly estimated BaseChat input budget."""
 
-    history_tokens = sum(_estimate_message_tokens(message.content) for message in messages)
-    draft_tokens = _estimate_message_tokens(draft) if draft else 0
-    system_tokens = _estimate_message_tokens(BASE_CHAT_SYSTEM_PROMPT)
-    estimated_prompt_tokens = history_tokens + draft_tokens + system_tokens
+    history_tokens = _count(messages)
+    draft_tokens = _count([HumanMessage(content=draft)]) if draft else 0
+    system_tokens = _count([SystemMessage(content=BASE_CHAT_SYSTEM_PROMPT)])
+    estimated_prompt_tokens = _count([
+        SystemMessage(content=BASE_CHAT_SYSTEM_PROMPT),
+        *(_runtime_message(message) for message in messages),
+        *([HumanMessage(content=draft)] if draft else []),
+    ])
 
     if context_window is None:
         remaining_tokens = None
@@ -72,5 +62,7 @@ def estimate_context_usage(
         context_window=context_window,
         remaining_tokens=remaining_tokens,
         usage_ratio=usage_ratio,
+        auto_compact_threshold=auto_compact_threshold,
+        is_compacted=is_compacted,
         is_estimate=True,
     )

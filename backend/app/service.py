@@ -11,7 +11,7 @@ from .context_usage import estimate_context_usage
 from pydantic import ValidationError
 
 from .models import ContextSettings, ContextUsage, ModelCapability, ModelProfile, RunStatus, RuntimeEvent
-from .runtime import DeepAgentsAdapter, RunRequest
+from .runtime import DeepAgentsAdapter, ManualCompactionResult, RunRequest
 from .store import Store
 
 logger = logging.getLogger("hyperagent.service")
@@ -91,11 +91,50 @@ class RuntimeService:
         detail = self.store.conversation_detail(conversation_id)
         profile = self._profile_for_conversation(detail.conversation)
         capability = self.store.model_capability_for_profile(profile.id, profile.model) if profile else None
+        binding = self.store.binding(conversation_id)
+        effective_context = self.adapter.effective_context(binding["thread_id"])
+        history = effective_context.messages if effective_context else [
+            message for message in detail.messages if message.role.value in {"user", "assistant"}
+        ]
         return estimate_context_usage(
-            detail.messages,
+            history,
             draft,
             context_window=capability.context_window if capability else None,
+            auto_compact_threshold=self.store.context_settings().auto_compact_threshold,
+            is_compacted=effective_context is not None,
         )
+
+    async def compact(self, conversation_id: str) -> ManualCompactionResult:
+        """Compact one idle conversation without creating a user-facing Run."""
+
+        async with self._lifecycle_lock(conversation_id):
+            conversation = self.store.conversation_summary(conversation_id)
+            if conversation.lifecycle_state.value != "active":
+                raise RuntimeError("Archived conversations cannot compact context")
+            if conversation.active_run_status:
+                raise RuntimeError("Wait for the active Run to finish before compacting context")
+
+            profile = self._profile_for_conversation(conversation)
+            capability = self.store.model_capability_for_profile(profile.id, profile.model) if profile else None
+            binding = self.store.binding(conversation_id)
+            result = await self.adapter.compact(
+                RunRequest(
+                    run_id=f"manual-compact-{conversation_id}",
+                    thread_id=binding["thread_id"],
+                    project_path=Path(self.store.project(conversation.project_id).canonical_path),
+                    prompt="",
+                    profile=profile,
+                    capability=capability,
+                    auto_compact_threshold=self.store.context_settings().auto_compact_threshold,
+                )
+            )
+            if result.compacted:
+                if result.summary:
+                    self.store.create_conversation_assistant_message(
+                        conversation_id,
+                        f"Conversation summary\n\n{result.summary}",
+                    )
+            return result
 
     def _profile_for_run(self, run):
         snapshot = run.model_snapshot
@@ -271,7 +310,6 @@ class RuntimeService:
                 project = self.store.project(conversation.project_id)
                 binding = self.store.binding(conversation.id)
                 self.store.mark_run(run_id, RunStatus.RUNNING)
-                assistant = self.store.create_assistant_message(run_id)
                 request = RunRequest(
                     run_id=run_id,
                     thread_id=binding["thread_id"],
@@ -285,11 +323,24 @@ class RuntimeService:
                 async for event in self.adapter.start(request):
                     self.store.add_event(run_id, event.kind, event.payload)
                     if event.kind == "assistant_delta":
+                        if assistant is None:
+                            assistant = self.store.create_assistant_message(run_id)
                         assistant = self.store.append_message(assistant.id, event.payload["text"])
+                    elif event.kind == "context_compacted":
+                        continue
+                    elif event.kind == "context_summary":
+                        self.store.create_completed_assistant_message(
+                            run_id,
+                            f"Conversation summary\n\n{event.payload['summary']}",
+                        )
                     elif event.kind == "error":
                         self.store.mark_run(run_id, RunStatus.FAILED, error=(event.payload["code"], event.payload["message"]))
+                        if assistant is None:
+                            assistant = self.store.create_assistant_message(run_id)
                         self.store.append_message(assistant.id, f"Unable to continue: {event.payload['message']}", complete=True)
                     elif event.kind == "completed":
+                        if assistant is None:
+                            assistant = self.store.create_assistant_message(run_id)
                         self.store.append_message(assistant.id, "", complete=True)
                         self.store.mark_run(run_id, RunStatus.SUCCEEDED)
             except asyncio.CancelledError:
@@ -300,8 +351,11 @@ class RuntimeService:
                 self.store.mark_run(run_id, RunStatus.FAILED, error=("service_error", str(exc)))
                 event = RuntimeEvent(kind="error", payload={"code": "service_error", "message": str(exc)})
                 self.store.add_event(run_id, event.kind, event.payload)
-                if assistant:
-                    self.store.append_message(assistant.id, f"Unable to continue: {event.payload['message']}", complete=True)
+                if assistant is None:
+                    assistant = self.store.create_assistant_message(run_id)
+                self.store.append_message(assistant.id, f"Unable to continue: {event.payload['message']}", complete=True)
+            finally:
+                self.store.clear_manual_compaction_notices(run.conversation_id)
 
     async def events(self, run_id: str) -> AsyncIterator[RuntimeEvent]:
         next_sequence = 0

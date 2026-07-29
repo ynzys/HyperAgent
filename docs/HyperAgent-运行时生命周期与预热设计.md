@@ -1,0 +1,261 @@
+# HyperAgent 运行时生命周期、预热与复用设计
+
+> 状态：暂缓的设计提案。实现前基线为 `a1d8f7829746b5c98979d1e8d2c067d17f385acb`；截至 `bd2189d5b9bbe7317e52f14d48428c12cff0b370` 尚未实现 Runtime Registry 或 Agent 池化。
+> 范围：DeepAgents/LangGraph 运行时的冷启动、资源复用、取消、并发隔离与观测。
+> 非范围：不改变 Project / Conversation / Message / Run 的持久化模型；不迁移 `canonical_path`；不新增 Foundation 数据表；不自动发起模型请求进行预热。
+
+## 1. 结论
+
+应该先完成运行时生命周期治理和测量，再决定是否启用 Agent/Lane 复用；无论是否启用，均不应该做“一个全局 Agent 对象供所有会话并发使用”的简单池化。
+
+若 R0 的计时结果确认 graph 建立或本地建连仍是主要耗时，建议引入一个**进程内、非持久化的 Runtime Registry**。它按不可变运行配置缓存数量受限的 **Runtime Lane**：每条 Lane 独占一个已编译的 Agent 图、模型实例、HTTP 连接池和 checkpoint saver；每个 Run 只租用一条 Lane，结束后归还。取消会污染并淘汰当前 Lane，而不会关闭其他 Run 的连接。
+
+这解决了两类不同的问题：
+
+1. 首次运行的 Python 依赖加载、Agent 图装配、SQLite saver 初始化和 TCP/TLS 建连可以预热或复用。
+2. 运行期取消、同一会话串行、不同会话并发和资源释放有明确所有权，不再依赖“关闭一个共享 client”这种会误伤并发请求的方式。
+
+它和持久化**有关联但不耦合**：Conversation 到 LangGraph `thread_id` 的绑定、Foundation SQLite 的 Message/Run/Event、以及 checkpoint SQLite 继续维持现有职责；Registry 只活在后端进程内，重启后丢失缓存但不会丢失会话或 checkpoint。
+
+## 2. 现状与问题定位
+
+当前 `DeepAgentsAdapter.start()` 对每个 Run 都执行以下工作：
+
+```text
+Run
+  -> worker thread
+  -> optional dependency import
+  -> StateBackend()
+  -> httpx.Client()
+  -> ChatOpenAI(...)
+  -> SqliteSaver.from_conn_string(...)
+  -> create_deep_agent(...)
+  -> agent.stream(thread_id=...)
+```
+
+已提交的基线将首次依赖导入移入 worker，并在其之前发出 `runtime/building` 事件。因此 UI 不必等待 import 才能显示 Run 正在启动，但模型首个 token 的实际耗时仍可能包含后续所有初始化步骤。
+
+第二轮通常显著更快，主要是 Python 模块已经驻留在解释器内；这不表示“每轮重新创建 Agent、checkpointer 和 HTTP client”是理想结构。当前还存在三个应在复用设计中一并解决的边界：
+
+1. 每轮关闭 `httpx.Client`，无法复用 HTTP keep-alive、TCP/TLS 与 SDK client 初始化成本。
+2. 每轮新建 `SqliteSaver`，会重复打开 SQLite 连接与 saver setup。
+3. `asyncio.Task.cancel()` 不能强杀 `asyncio.to_thread()` 内的同步 `agent.stream()`。当前只能额外关闭该 Run 的 HTTP client 以尽力中断；旧 worker 在实际退出前仍可能持有同一 `thread_id` 的锁。
+
+第三点比性能更重要。任何资源池都不能在外层 asyncio task 被取消时立刻把它持有的 Agent/HTTP/checkpointer 放回空闲池。
+
+## 3. 正确的状态边界
+
+```mermaid
+flowchart TB
+    F["Foundation 持久态\nProject / Conversation / Message / Run / Event"]
+    C["LangGraph checkpoint SQLite\nthread_id 对应的 graph state"]
+    S["RuntimeService\n队列、Run 状态、Conversation 串行"]
+    R["Runtime Registry\n进程内 LRU / TTL / 单飞创建"]
+    L["Runtime Lane\n已编译 graph + model + HTTP clients + saver"]
+    X["Run Lease\nrun_id / cancel token / telemetry / worker completion"]
+    P["模型服务"]
+
+    S --> F
+    S --> R
+    R --> L
+    S --> X
+    X --> L
+    L --> C
+    L --> P
+```
+
+| 层 | 生命周期 | 负责什么 | 不负责什么 |
+| --- | --- | --- | --- |
+| Foundation 数据 | 跨进程持久 | 会话、消息、Run、事件、内部 runtime binding | 内存 Agent、连接池、线程 |
+| checkpoint 数据 | 跨进程持久 | 同一 `thread_id` 的图状态、interrupt/resume | UI 聊天记录的规范来源 |
+| Runtime Registry | 后端进程 | 复用、容量、TTL、淘汰、预热、关闭 | 业务状态与历史 |
+| Runtime Lane | 缓存期间 | 一个可独占执行的 runtime 资源束 | 用户可见会话归属 |
+| Run Lease | 单次 Run | 取消、事件、观测、worker 真正退出 | 下次会话的长期状态 |
+
+`thread_id` 是调用 graph 时传入的私有配置，不得成为 Agent 缓存键，也不得由 UI 消费。一个 Conversation 的下一轮可以拿到不同的空闲 Lane；只要携带相同 `thread_id`，checkpoint 仍会恢复同一图状态。
+
+## 4. Runtime Key 与缓存边界
+
+只有运行语义完全相同的 Lane 才可复用。建议使用不可变的 `RuntimeKey`：
+
+```text
+adapter_kind + adapter_version
+runtime_mode
+capability / policy fingerprint
+provider + base_url + model + request_protocol + temperature
+transport_mode + proxy configuration
+credential_fingerprint (进程内 HMAC，不保存、不记录、不返回)
+```
+
+规则如下：
+
+- 不包含 Conversation、`thread_id`、Message、Run ID 或 UI 状态。
+- 当前 BaseChat 不包含 Project 路径。未来带工作区、文件权限或 MCP 的能力，必须将其**实际影响 graph 行为的能力/权限/工作区策略**纳入 key；不能把不安全的 Agent 跨项目复用。
+- API key 绝不能出现在 key、日志、事件或 SQLite 中。用进程启动时生成的随机密钥对当前 key 做 HMAC，只用于区分内存对象；进程重启后自然失效。
+- Profile 保存、删除、模型切换或凭证变更会让新 Run 得到新 key。旧 Lane 只允许已租用的 Run 完成，空闲后立即退役。
+- 所有 cache 以 LRU + 空闲 TTL 限制。例如初始值为全局最多 4 条 Lane、单个 key 最多 2 条、空闲 10 分钟过期；这些是可配置默认值，不是持久化配置承诺。
+
+这不是“按会话常驻 Agent”。会话数增长不应线性增加内存和 TCP 连接；缓存规模只随当前活跃的运行配置有限增长。
+
+## 5. Runtime Lane 的所有权
+
+每一条 Lane 必须独占下列资源：
+
+```text
+RuntimeLane
+  - compiled Agent graph
+  - StateBackend / middleware instances
+  - SqliteSaver + its SQLite connection
+  - ChatOpenAI + OpenAI sync/async root clients
+  - sync httpx.Client and async httpx.AsyncClient
+  - lane-local request telemetry hook
+  - state: creating | idle | leased | poisoned | retiring | closed
+```
+
+选择“每 Lane 一个 saver”而不是所有 Lane 共享一个全局 `SqliteSaver`：上游同步 SQLite saver 明确定位为轻量同步使用，虽然内部有锁和 `check_same_thread=False`，但不适合作为无边界的多线程共享热点。Lane 独占连接可以复用 setup 成本，也把并发边界保持在小而可测的容量内。不同 Lane 访问同一 checkpoint SQLite 时仍受 WAL、现有 Conversation 锁和 SQLite 写入协调保护。
+
+`ChatOpenAI` 构造时会建立同步与异步 OpenAI client；即使当前使用同步 `agent.stream()`，Lane 也必须显式拥有并在关闭时释放两类 client/transport，不能只保存一个同步 `httpx.Client` 而让隐式异步 client 无人管理。
+
+## 6. 租用、执行与取消协议
+
+```mermaid
+sequenceDiagram
+    participant RS as RuntimeService
+    participant RR as RuntimeRegistry
+    participant RL as RuntimeLane
+    participant W as Worker thread
+    participant M as Model API
+
+    RS->>RR: acquire(RuntimeKey, run_id)
+    RR->>RL: 独占 lease，或单飞创建
+    RS->>W: 以 lease 执行 graph.stream(thread_id)
+    W->>M: streaming request
+    M-->>W: chunks
+    W-->>RS: normalized events
+    RS->>RR: release(lease) after worker completion
+
+    Note over RS,RL: Cancel: mark Run cancelled -> signal cancel -> poison current lane
+    RS->>RL: close only this lane's transport
+    W-->>RS: worker-exited acknowledgement
+    RS->>RR: retire poisoned lane; never return it to idle
+```
+
+关键不变量：
+
+1. 每个 Lane 同时至多服务一个 Run。不是为了把所有会话串行化，而是为了让 graph、client、saver 和取消的所有权可证明。
+2. `RunLease` 直到**同步 worker 的 finally 已执行**才释放。外层 asyncio task 的取消不是 worker 退出信号。
+3. 取消时立即持久化用户可见的取消状态和事件；但被取消的 Lane 进入 `poisoned`，关闭其 transport，绝不复用。
+4. 同一 Conversation 的下一 Run 必须等待旧 worker 真正释放该 `thread_id` 的执行锁。RuntimeService 不能只看外层 task 是否完成。
+5. 不同 Conversation 可租用不同 Lane 并行运行。达到容量上限时，新的 Run 显示明确的 `waiting_for_runtime` 阶段，而不是伪装为已在模型侧运行。
+6. 后端关闭时先停止接收新 Run，再等待/取消活跃 lease，最后关闭 idle/retiring Lane。关闭顺序可避免 SQLite 或 HTTP client 在 worker 仍使用时被抢先关闭。
+
+这套协议也意味着 `cancel_run(run_id)` 需要从“找到一个 client 并关闭”演进为“找到 RunLease，发出取消并隔离该 Lane”。这是运行时实现细节，不是 Foundation 持久化合同变化。
+
+## 7. 预热策略
+
+预热的目标是准备本机资源，不是模拟用户请求。
+
+### 可自动预热
+
+1. `RuntimeDependencies`：DeepAgents、LangChain、LangGraph、provider adapter 的一次性 import，采用 worker 内单飞加载。
+2. 当前默认或刚保存的可用 Model Profile：创建一条 BaseChat Lane，完成 graph 编译、saver setup 和 HTTP client 构造。
+
+### 不应自动预热
+
+- 不发送“hello”或其他隐藏模型请求。它会产生费用、污染供应商会话/审计，并且不能可靠代表用户实际模型冷启动。
+- 不连接未激活的 MCP，不读取完整 Skill，不创建工作区/shell backend。
+- 不因打开历史 Conversation 就为每个 `thread_id` 建立一个 Agent。
+
+如果用户需要验证 API URL/密钥，继续使用显式的模型预览或连接测试动作；它和运行时预热是两个不同的产品操作。
+
+## 8. 观测与判定
+
+已经具备的 `HYPERAGENT_TIMING_LOGS=1` 应扩展为稳定的、脱敏的阶段指标：
+
+```text
+run_accepted
+runtime_status_emitted
+dependency_ready
+lane_acquire_started / lane_cache_hit / lane_created
+checkpointer_ready
+agent_ready
+model_http_request_started
+model_http_response_headers
+model_first_stream_chunk
+worker_exited
+lane_released / lane_retired
+```
+
+每条记录仅包含 `run_id`、阶段、耗时、cache hit/miss、runtime mode 和非秘密的配置摘要。不得记录 API key、Authorization header、完整 URL query、prompt 或模型输出。
+
+在实现缓存前后，至少比较以下四组数据：
+
+| 场景 | 用来回答的问题 |
+| --- | --- |
+| 后端重启后的首轮 | Python import / graph 建立 / provider 首次连接占多少 |
+| 同 profile 的第二轮 | 本地运行时 warm 后还剩多少 provider 等待 |
+| 切换 profile 或模型后的首轮 | RuntimeKey 的隔离是否正确 |
+| 取消一个 Run 与另一 Conversation 同时运行 | 取消是否隔离、Lane 是否被错误复用 |
+
+如果 `model_http_request_started -> response_headers` 或 `response_headers -> first_stream_chunk` 仍占主要时间，瓶颈在服务端队列、模型 prefill 或网络，不应把它误归因于 HyperAgent 运行时。反之，如果 `dependency_ready -> agent_ready` 仍高，Lane 复用有明确收益。
+
+## 9. 分阶段实施
+
+### R0：测量与当前基线
+
+- 保留已提交的“先发 runtime 状态、worker 内导入、阶段日志”改动。
+- 用真实 Profile 分别测量冷启动和热启动，不先猜测模型服务慢。
+- 验收：用户发送后立即看到 Run 状态；日志可区分本地准备、请求发出、收到响应头和首个 chunk。
+
+### R1：依赖宿主与 worker 退出语义
+
+- 引入 `RuntimeDependencies` 单飞加载与显式 prewarm，不发送模型请求。
+- 抽出 `RunWorkerHandle`，让同步 worker 的实际退出成为可 await 的生命周期事件。
+- 修正取消后同 Conversation 的调度条件：只有 worker 已退出才允许后继 Run 获得执行权。
+- 验收：取消后不出现旧 worker 与新 Run 交叉占用同一 `thread_id`；依赖加载不会阻塞 FastAPI 事件循环。
+
+### R2：受测量门控的 BaseChat Runtime Registry
+
+- 只有 R0 证明 `dependency_ready -> agent_ready`、本地建连或 saver setup 在热态仍明显占比，且 R1 的取消/退出测试通过后，才为当前无工具的 BaseChat 建立 Lane cache；暂不让带工作区、MCP、审批的复杂 capability 进入复用范围。
+- Lane 一次性构造 graph、model、sync/async transport 和 saver；以 lease 管理独占使用、TTL/LRU 与关闭。
+- 取消、异常、client 已关闭、worker 超时都让 Lane 退役而非归还。
+- 验收：同配置第二次 Run 命中 Lane；模型/凭证变更不会复用旧 Lane；取消一条 Run 不影响另一条。
+
+### R3：能力化扩展与容量策略
+
+- 只有在并发、取消、工具隔离测试通过后，才为稳定的 `ResolvedCapabilitySet` 定义可复用 RuntimeKey。
+- 工作区、权限、Skill/MCP 装配需进 key 或明确按 Run 新建，不允许为了命中 cache 而越过隔离边界。
+- 按真实桌面使用量调整全局容量、每 key 容量和 TTL；不做无上限“Agent 池”。
+
+## 10. 不做的方案
+
+| 方案 | 为什么不采用 |
+| --- | --- |
+| 每个 Conversation 永久常驻一个 Agent | 内存、连接和凭证驻留会随历史会话无界增长；会话状态本应在 checkpoint 中恢复。 |
+| 一个全局共享 `httpx.Client` | 当前取消靠关闭 client；共享后会误伤其他并发 Run。 |
+| 一个全局共享 Agent，不做独占租用 | 无法证明 middleware、model client、checkpointer 与取消在并发下无共享可变状态。 |
+| 将 Agent/Lane 写入 Foundation SQLite | 进程对象不可迁移，且把运行期优化错误地变成产品数据模型。 |
+| 自动发模型请求以“热模型” | 有费用和副作用，且不能区分服务端冷启动与本机冷启动。 |
+| 现在就把所有 S5 capability 放进缓存 | 工具、workspace、MCP、审批的隔离合同尚未验证，过早复用风险大于收益。 |
+
+## 11. 与 BaseChat 图结构的关系
+
+本设计不强迫立即替换 DeepAgents。当前 BaseChat 继续使用现有 adapter，先解决资源所有权、取消和复用边界。
+
+不过 `create_deep_agent()` 会装配文件系统、子 Agent、摘要等完整 middleware 栈；当前 BaseChat 通过 middleware 在模型调用前清空工具 schema，功能上阻止工具暴露，但图装配仍有成本。是否为 BaseChat 使用一个更轻量的图 factory，是一个**独立的后续决策**：必须先用“无工具 schema、无本机文件/命令能力、checkpoint 可恢复”的回归测试证明等价，不能把它作为掩盖池化/取消问题的捷径。
+
+## 12. 实施前的验收清单
+
+1. 没有新增或修改 Foundation 业务表、公开 API 字段、Conversation/Run 持久化语义。
+2. 同一 Conversation 始终至多一个真实同步 worker 占用其 `thread_id`。
+3. 一个 Run 的取消只关闭其 Lane，不影响其他 Lane。
+4. API key 不会出现在日志、RuntimeKey、事件、错误对象或持久化数据中。
+5. Lane 命中前后可从观测数据量化本地收益；不能把 provider 首 token 慢误判为本地问题。
+6. 后端重启后缓存可以丢失，但历史会话、Run、Message 与 checkpoint 能正常恢复。
+7. 每个 Lane 在淘汰、异常、取消和应用退出时都能关闭 sync/async client 与 SQLite 连接。
+
+## 13. 推荐决策
+
+现在应先实施 R1，并用 R0 数据决定是否进入只覆盖 BaseChat 的 R2。R2 有明确的本机复用价值，但不是在证据不足时必须上的“Agent 池”；它不应提前把工作区、MCP、审批或 `canonical_path` 迁移带入问题域。
+
+因此答案是：**池化在测量证明本地初始化为主要瓶颈时有意义；正确对象是可回收的 Runtime Lane，而不是会话级 Agent。无论是否启用缓存，R1 的进程内运行时生命周期治理都与持久化模型无关。**

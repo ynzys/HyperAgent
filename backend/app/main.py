@@ -38,7 +38,7 @@ service = RuntimeService(store)
 app = FastAPI(title="HyperAgent Runtime")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://127.0.0.1:7173", "http://localhost:7173"],
+    allow_origins=["http://127.0.0.1:7173", "http://localhost:7173", "http://tauri.localhost"],
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -382,6 +382,20 @@ def get_context_usage(conversation_id: str, body: ContextUsageRequest):
         return service.context_usage(conversation_id, body.draft)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
+
+
+@app.post("/conversations/{conversation_id}/compact")
+async def compact_conversation(conversation_id: str):
+    try:
+        result = await service.compact(conversation_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return {
+        "compacted": result.compacted,
+        "summarized_message_count": result.summarized_message_count,
+    }
 
 
 @app.patch("/conversations/{conversation_id}")

@@ -1,18 +1,20 @@
 # HyperAgent
 
-Local-first agent SDK/Runtime and its first project-scoped desktop web demo.
+Local-first agent runtime and its first project-scoped desktop application.
 
-## Current demo
+## Current implementation
 
-The current implementation proves the first vertical slice:
+The current application is a local personal workflow, not a hosted multi-user service.
 
-  - a chat can only be created inside a local Project directory;
-- the SDK persists `Project`, `Conversation`, `RuntimeBinding`, `Message`, `Run`, `Event`, `Approval`, and `Artifact` records in SQLite;
-- a Conversation owns a stable Deep Agents/LangGraph `thread_id`, while the Project path remains SDK-owned data;
-  - the UI shows a project file tree, project-scoped chat list, transcript, multi-endpoint model settings, and streaming Run state;
-- browser clients use FastAPI/SSE only and never open the SQLite database or retain API keys.
+- Projects are registered from existing local directories. The project list supports active, archived, and removed states; removal hides the project without deleting its data, while deletion clears HyperAgent data and LangGraph checkpoints but never deletes the source directory.
+- Conversations belong to one Project. Their active and archived lists can be reordered independently, and each Conversation has an internal LangGraph thread binding that is never returned to the UI API.
+- The desktop workbench combines project and chat navigation on the left, the transcript and composer in the center, and an optional file preview panel on the right.
+- Model profiles are OpenAI-compatible local connections. A Profile owns its cached model catalog; each `(profile, model)` capability can optionally record a context window.
+- Context usage shown in the composer is a conservative local estimate. Its context window is model-specific; the automatic-compaction threshold is a global setting, defaulting to 85%, and is snapshotted when a Run is queued.
+- Appearance is a local WebView preference (`dark`, `light`, or `system`), stored in browser/WebView local storage rather than SQLite.
+- Browser and Tauri clients use the local FastAPI/SSE API. They do not open SQLite and do not retain model API keys.
 
-Without a configured model profile the app deliberately uses a local lifecycle demo stream. This makes Project/Conversation/Run persistence testable without an API key. With a profile and its environment-variable key configured, the base-chat Runtime constructs `ChatOpenAI` and a no-tool `create_deep_agent(...)` graph backed by `StateBackend`; filesystem, shell, MCP, and subagent schemas are removed before each model call.
+The complete factual storage and contract boundary is documented in [Current implementation and persistence boundary](docs/HyperAgent-当前实现与持久化边界.md).
 
 ## Run locally
 
@@ -29,35 +31,34 @@ In another terminal:
 ```powershell
 cd frontend
 npm install
-npm run dev -- --host 127.0.0.1
+npm run dev -- --host 127.0.0.1 --port 7173
 ```
 
-Open [http://127.0.0.1:7173](http://127.0.0.1:7173). The **Choose folder** control opens the Windows folder picker on the same machine as the local Runtime. A browser cannot browse arbitrary local folders on its own.
-
-To run the development desktop shell, leave the Runtime command above running, then run this from `frontend/`:
+Open [http://127.0.0.1:7173](http://127.0.0.1:7173). Browser development uses the local Runtime's folder-picker fallback. To run the development desktop shell, keep the Runtime running and execute from `frontend/`:
 
 ```powershell
 npm run tauri dev
 ```
 
-The command reuses an existing Vite server on port `7173`, or starts one when needed. The Tauri window uses the native Windows folder dialog and then calls the existing local `/projects/open` API. It is a development shell only: no Python sidecar, installer, code signing, or automatic updates are included.
+The Tauri development shell uses the native Windows folder dialog and the same local HTTP/SSE contract. It is not yet a distributable application: Python sidecar packaging, installer creation, signing, automatic updates, and cross-platform packaging remain deferred.
 
-In **Model settings**, add one or more OpenAI-compatible API URLs, paste each corresponding API key, and select a default configuration. New connections first refresh their `/models` catalog and select a model before saving; existing connections can be saved directly. Keys are written only to the local Runtime file `%USERPROFILE%\.hyperagent\hyperagent\.env`; SQLite stores only profile metadata and a key-configured flag. The local settings screen can explicitly reveal a saved key, while normal profile responses do not contain it. Providers without `/models` support still allow a model ID to be entered manually.
+In Model settings, add an OpenAI-compatible API URL, choose or enter a model ID, and save its API key. The key is written only to `%USERPROFILE%\.hyperagent\hyperagent\.env`; SQLite retains profile metadata and key-configured state, not the key itself. A saved key may be explicitly revealed in the local settings UI.
 
 ## Verification
 
 ```powershell
 backend/.venv/Scripts/python.exe -m pytest backend/tests -q
 cd frontend
-npm install        # installs vitest + testing-library
-npm run build      # type-check + production build
-npm test           # frontend tests (vitest)
+npm run build
+npm test
 ```
 
 ## Documentation
 
-- [Concepts and frequently asked questions](docs/HyperAgent-概念与常见问题.md) — includes current implementation status
-- [Core model and first App Demo design](docs/HyperAgent-最小核心模型与首个App-Demo设计.md)
+- [Current implementation and persistence boundary](docs/HyperAgent-当前实现与持久化边界.md)
+- [Desktopization and contract-cleanup plan](docs/HyperAgent-桌面化与合同清理-优化计划.md)
 - [Foundation and HyperDesktop collaborative design](docs/HyperAgent-Foundation与HyperDesktop协同设计.md)
-- [Personal Agent initial goals and plan](docs/个人版Agent-初步目标与方案.md)
+- [Runtime lifecycle and reuse design (deferred proposal)](docs/HyperAgent-运行时生命周期与预热设计.md)
+- [Concepts and frequently asked questions](docs/HyperAgent-概念与常见问题.md)
+- [Core model and first App Demo design](docs/HyperAgent-最小核心模型与首个App-Demo设计.md)
 - [Deep Agents technology and capability map](docs/DeepAgents-技术与能力图.md)

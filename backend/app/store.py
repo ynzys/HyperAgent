@@ -593,9 +593,26 @@ class Store:
                    LEFT JOIN runs AS direct_run ON direct_run.id = messages.run_id
                    LEFT JOIN runs AS triggered_run ON triggered_run.trigger_message_id = messages.id
                    WHERE messages.conversation_id = ?
-                   ORDER BY COALESCE(direct_run.sequence, triggered_run.sequence, 1000000000),
-                            CASE WHEN messages.role = 'assistant' THEN 1 ELSE 0 END,
-                            messages.created_at, messages.id""",
+                   ORDER BY COALESCE(
+                               direct_run.sequence,
+                               triggered_run.sequence,
+                               (
+                                   SELECT next_run.sequence
+                                   FROM messages AS next_message
+                                   JOIN runs AS next_run ON next_run.trigger_message_id = next_message.id
+                                   WHERE next_message.conversation_id = messages.conversation_id
+                                     AND next_message.rowid > messages.rowid
+                                   ORDER BY next_message.rowid
+                                   LIMIT 1
+                               ),
+                               1000000000
+                             ),
+                             CASE
+                               WHEN direct_run.id IS NULL AND triggered_run.id IS NULL THEN -1
+                               WHEN messages.role = 'assistant' THEN 1
+                               ELSE 0
+                             END,
+                             messages.created_at, messages.id""",
                 (conversation_id,),
             )
         ]
@@ -802,6 +819,74 @@ class Store:
         with self.transaction() as conn:
             conn.execute("INSERT INTO messages VALUES (?, ?, ?, ?, '', 'streaming', ?, NULL)", (message_id, run.conversation_id, run_id, MessageRole.ASSISTANT, timestamp))
         return self.message(message_id)
+
+    def create_system_message(self, run_id: str, content: str) -> Message:
+        """Persist one neutral transcript event generated while a Run executes."""
+
+        run = self.run(run_id)
+        with self.transaction() as conn:
+            existing = conn.execute(
+                "SELECT id FROM messages WHERE run_id = ? AND role = ? AND content = ? ORDER BY created_at DESC LIMIT 1",
+                (run_id, MessageRole.SYSTEM, content),
+            ).fetchone()
+            if existing:
+                return self.message(existing["id"])
+            message_id, timestamp = uid(), now()
+            conn.execute(
+                "INSERT INTO messages VALUES (?, ?, ?, ?, ?, 'complete', ?, ?)",
+                (message_id, run.conversation_id, run_id, MessageRole.SYSTEM, content, timestamp, timestamp),
+            )
+        return self.message(message_id)
+
+    def create_conversation_system_message(self, conversation_id: str, content: str) -> Message:
+        """Persist a neutral transcript event that is not part of a Run."""
+
+        self.conversation_summary(conversation_id)
+        message_id, timestamp = uid(), now()
+        with self.transaction() as conn:
+            conn.execute(
+                "INSERT INTO messages VALUES (?, ?, NULL, ?, ?, 'complete', ?, ?)",
+                (message_id, conversation_id, MessageRole.SYSTEM, content, timestamp, timestamp),
+            )
+        return self.message(message_id)
+
+    def create_conversation_assistant_message(self, conversation_id: str, content: str) -> Message:
+        """Persist a completed assistant message that is not associated with a Run."""
+
+        self.conversation_summary(conversation_id)
+        message_id, timestamp = uid(), now()
+        with self.transaction() as conn:
+            conn.execute(
+                "INSERT INTO messages VALUES (?, ?, NULL, ?, ?, 'complete', ?, ?)",
+                (message_id, conversation_id, MessageRole.ASSISTANT, content, timestamp, timestamp),
+            )
+        return self.message(message_id)
+
+    def create_completed_assistant_message(self, run_id: str, content: str) -> Message:
+        """Persist an assistant transcript entry emitted by a completed Run event."""
+
+        run = self.run(run_id)
+        message_id, timestamp = uid(), now()
+        with self.transaction() as conn:
+            conn.execute(
+                "INSERT INTO messages VALUES (?, ?, ?, ?, ?, 'complete', ?, ?)",
+                (message_id, run.conversation_id, run_id, MessageRole.ASSISTANT, content, timestamp, timestamp),
+            )
+        return self.message(message_id)
+
+    def clear_manual_compaction_notices(self, conversation_id: str) -> None:
+        """Remove obsolete permanent compaction notices from the former transcript flow."""
+
+        with self.transaction() as conn:
+            conn.execute(
+                "DELETE FROM messages WHERE conversation_id = ? AND role = ? AND content IN (?, ?)",
+                (
+                    conversation_id,
+                    MessageRole.SYSTEM,
+                    "Context compacted manually. Full chat history is retained.",
+                    "Context compacted. Full chat history is retained.",
+                ),
+            )
 
     def append_message(self, message_id: str, text: str, complete: bool = False) -> Message:
         with self.transaction() as conn:

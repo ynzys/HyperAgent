@@ -85,16 +85,16 @@ export function ModelCapabilityEditor({ profileId, profileName, defaultModelId, 
       </div>
       <span className="model-capability-source" title={`Capability source: ${source}`}>Endpoint: {profileName}</span>
     </div>
-    <label>Capability model
-      <select value={modelId} onChange={(event) => setModelId(event.target.value)} disabled={!modelIds.length}>
-        {!modelIds.length && <option value="">No models configured</option>}
-        {modelIds.map((id) => <option key={id} value={id}>{id}</option>)}
-      </select>
-    </label>
-    <div className="model-capability-grid">
+    <div className="model-capability-controls">
+      <label>Capability model
+        <select value={modelId} onChange={(event) => setModelId(event.target.value)} disabled={!modelIds.length}>
+          {!modelIds.length && <option value="">No models configured</option>}
+          {modelIds.map((id) => <option key={id} value={id}>{id}</option>)}
+        </select>
+      </label>
       <label>Context window (tokens)<input type="number" min="1" step="1" inputMode="numeric" value={contextWindow} onChange={(event) => setContextWindow(event.target.value)} placeholder="e.g. 32768" /><small>Leave blank when this model's limit is unknown.</small></label>
+      <button type="button" className="primary" onClick={() => void saveCapability()} disabled={saving || !modelId}>{saving ? "Saving..." : "Save model capability"}</button>
     </div>
     {error && <div className="form-error" role="alert">{error}</div>}
-    <footer className="settings-save-footer"><button type="button" className="primary" onClick={() => void saveCapability()} disabled={saving || !modelId}>{saving ? "Saving..." : "Save model capability"}</button></footer>
   </section>;
 }

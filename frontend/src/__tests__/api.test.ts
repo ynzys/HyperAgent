@@ -69,6 +69,26 @@ describe("api.contextSettings", () => {
   });
 });
 
+describe("api.applicationSettings", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("reads and writes the global default Web address", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ default_web_url: "https://www.baidu.com" }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ default_web_url: "https://example.com" }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(api.applicationSettings()).resolves.toEqual({ default_web_url: "https://www.baidu.com" });
+    await expect(api.saveApplicationSettings({ default_web_url: "https://example.com" })).resolves.toEqual({ default_web_url: "https://example.com" });
+    expect(fetchMock).toHaveBeenNthCalledWith(1, "http://127.0.0.1:8765/application-settings", undefined);
+    expect(fetchMock).toHaveBeenNthCalledWith(2, "http://127.0.0.1:8765/application-settings", expect.objectContaining({
+      method: "PUT",
+      body: JSON.stringify({ default_web_url: "https://example.com" }),
+    }));
+  });
+});
+
 describe("api.contextUsage", () => {
   afterEach(() => vi.unstubAllGlobals());
 

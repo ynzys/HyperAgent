@@ -7,11 +7,11 @@ import { Settings } from "./Settings";
 import { MessageView } from "./MessageView";
 import { Composer } from "./Composer";
 import { modelCapabilityVersionKey } from "./model-capability-key";
-import { TreeNode } from "./TreeNode";
+import { PreviewRail } from "./preview/PreviewRail";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
 import { WorkspaceProjectList } from "./WorkspaceProjectList";
 import { shouldSuppressWorkspaceContextMenu } from "./workspace-context-menu";
-import { appReducer, createInitialState, THEME_STORAGE_KEY } from "./app-state";
+import { appReducer, createInitialState, previewWorkspaceKey, THEME_STORAGE_KEY } from "./app-state";
 import { useWorkspaceNavigation } from "./useWorkspaceNavigation";
 import { LatestOrderWriteQueue } from "./order-write-queue";
 import { activeRun, activeRunId, runAnchorMessageId, useRunLifecycle } from "./useRunLifecycle";
@@ -36,6 +36,8 @@ export function App() {
   const projectOrderQueuesRef = useRef(new Map<ProjectListState, LatestOrderWriteQueue<Project[]>>());
   const conversationOrderQueuesRef = useRef(new Map<string, LatestOrderWriteQueue<Conversation[]>>());
   const resolvedTheme = state.theme === "system" ? systemTheme : state.theme;
+  const activePreviewWorkspaceKey = previewWorkspaceKey(state.project?.id, state.selectedConversationId);
+  const previewOpen = Boolean(activePreviewWorkspaceKey && state.previewOpenByWorkspace[activePreviewWorkspaceKey]);
 
   const workspace = useWorkspaceNavigation({
     state,
@@ -369,7 +371,7 @@ export function App() {
     />;
   }
 
-  return <main className={`shell${state.previewOpen ? " preview-open" : ""}`} data-theme={resolvedTheme} onContextMenu={(event) => { if (shouldSuppressWorkspaceContextMenu(event.target)) event.preventDefault(); }}>
+  return <main className={`shell${previewOpen ? " preview-open" : ""}`} data-theme={resolvedTheme} onContextMenu={(event) => { if (shouldSuppressWorkspaceContextMenu(event.target)) event.preventDefault(); }}>
     <div ref={conversationDragOverlayRootRef} className="conversation-drag-overlay-root" />
     <WorkspaceSidebar projectListState={state.projectListState} isChoosingFolder={state.isChoosingFolder} isLoadingConversations={state.isLoadingConversations} conversationListState={state.conversationListState} theme={state.theme} resolvedTheme={resolvedTheme} onOpenProject={() => void workspace.openProject()} onProjectListStateChange={(nextState) => void workspace.changeProjectListState(nextState)} onConversationListStateChange={(nextState) => void workspace.changeConversationListState(nextState)} onOpenSettings={() => dispatch({ type: "SET", key: "showSettings", value: true })} onToggleTheme={toggleTheme}>
       <WorkspaceProjectList
@@ -431,7 +433,7 @@ export function App() {
       <header className="conversation-header">
         <div><span className="eyebrow">{state.project ? state.project.display_name : "LOCAL WORKSPACE"}</span><h1>{state.conversation?.conversation.title || "Workspace chats"}</h1></div>
         <div className="header-actions">
-          <button type="button" className="preview-toggle" onClick={() => void workspace.togglePreview()} title={state.previewOpen ? "Close preview" : "Open preview"} aria-label={state.previewOpen ? "Close preview" : "Open preview"} aria-pressed={state.previewOpen}>{state.previewOpen ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}</button>
+          <button type="button" className="preview-toggle" onClick={() => void workspace.togglePreview()} title={previewOpen ? "Close preview" : "Open preview"} aria-label={previewOpen ? "Close preview" : "Open preview"} aria-pressed={previewOpen}>{previewOpen ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}</button>
           <button type="button" className="theme-toggle mobile-theme-toggle" onClick={toggleTheme} aria-label={`Switch to ${resolvedTheme === "dark" ? "light" : "dark"} theme`} aria-pressed={resolvedTheme === "light"} title={`Switch to ${resolvedTheme === "dark" ? "light" : "dark"} theme`}>{state.theme === "system" ? <Monitor size={16} /> : resolvedTheme === "dark" ? <Sun size={16} /> : <Moon size={16} />}</button>
         </div>
       </header>
@@ -441,10 +443,13 @@ export function App() {
         <Composer conversationId={state.conversation.conversation.id} queueCount={queuedMessageCount} archived={isArchivedConversation} runActive={isSelectedConversationRunning} compacting={isCompacting} cancelling={isCancellingSelectedRun} canStop={Boolean(selectedConversationActiveRunId)} profiles={state.profiles} modelIdsByProfile={modelIdsByProfile} selectedProfileId={selectedProfileId} selectedModelId={selectedModelId} contextCapabilityKey={contextCapabilityKey} modelSelectionDisabled={state.isLoadingConversation || isSelectedConversationRunning || isArchivedConversation || state.isChangingModel || isCompacting} conversationRevision={contextRevision} onSend={send} onCompact={compactConversation} onCancel={() => void cancel()} onModelSelect={updateConversationModel} />
       </>}
     </section>
-    {state.previewOpen && <aside className="preview-rail">
-      <div className="preview-head"><div><span>PREVIEW</span><strong title={state.project?.canonical_path}>{state.project?.display_name || "No project selected"}</strong></div><button type="button" onClick={() => void workspace.togglePreview()} title="Close preview" aria-label="Close preview"><PanelRightClose size={16} /></button></div>
-      {state.project ? <><nav className="tree preview-tree">{state.tree.map((item) => <TreeNode key={item.path} item={item} depth={0} expanded={state.expanded} children={state.children} onToggle={workspace.toggleFolder} />)}</nav><div className="preview-empty">Select a file to inspect it here.</div></> : <div className="empty-rail">Select a project to browse its files.</div>}
-    </aside>}
+    <PreviewRail
+      project={state.project}
+      workspaceKey={activePreviewWorkspaceKey}
+      open={previewOpen}
+      onClose={() => void workspace.togglePreview()}
+      onNotice={(message) => dispatch({ type: "SET", key: "notice", value: message })}
+    />
     {state.notice && <div className="notice" role="alert"><span>{state.notice}</span><button onClick={() => dispatch({ type: "SET", key: "notice", value: null })}>Dismiss</button></div>}
     {state.pendingDeletion && <DeleteConversationDialog conversation={state.pendingDeletion} deleting={state.conversationActionId === state.pendingDeletion.id} onCancel={() => dispatch({ type: "SET", key: "pendingDeletion", value: null })} onConfirm={deleteConversation} />}
   </main>;

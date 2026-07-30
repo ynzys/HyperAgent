@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useState } from "react";
-import { ArrowLeft, Eye, EyeOff, Gauge, Monitor, Moon, Palette, Settings2, Sun } from "lucide-react";
+import { ArrowLeft, Eye, EyeOff, Gauge, Globe, Monitor, Moon, Palette, Settings2, Sun } from "lucide-react";
 import { api, ModelCatalog, Profile, RequestProtocol, TransportMode } from "./api";
 import { ModelCapabilityEditor } from "./ModelCapabilityEditor";
 import "./Settings.css";
@@ -22,7 +22,7 @@ type SettingsProps = {
 export type ThemePreference = "dark" | "light" | "system";
 
 export function Settings({ profiles, theme, resolvedTheme, onClose, onThemeChange, onSaved }: SettingsProps) {
-  const [section, setSection] = useState<"models" | "context" | "appearance">("models");
+  const [section, setSection] = useState<"models" | "context" | "web" | "appearance">("models");
   const [selectedId, setSelectedId] = useState<string | null>(
     profiles.find((profile) => profile.is_default)?.id || profiles[0]?.id || null,
   );
@@ -45,6 +45,10 @@ export function Settings({ profiles, theme, resolvedTheme, onClose, onThemeChang
   const [contextSettingsLoading, setContextSettingsLoading] = useState(false);
   const [contextSettingsSaving, setContextSettingsSaving] = useState(false);
   const [contextSettingsError, setContextSettingsError] = useState<string | null>(null);
+  const [defaultWebUrl, setDefaultWebUrl] = useState("https://www.baidu.com");
+  const [applicationSettingsLoading, setApplicationSettingsLoading] = useState(false);
+  const [applicationSettingsSaving, setApplicationSettingsSaving] = useState(false);
+  const [applicationSettingsError, setApplicationSettingsError] = useState<string | null>(null);
 
   useEffect(() => {
     setName(selected?.name || "OpenAI-compatible");
@@ -88,6 +92,21 @@ export function Settings({ profiles, theme, resolvedTheme, onClose, onThemeChang
       .finally(() => {
         if (!disposed) setContextSettingsLoading(false);
       });
+    return () => { disposed = true; };
+  }, [section]);
+
+  useEffect(() => {
+    if (section !== "web") return;
+    let disposed = false;
+    setApplicationSettingsLoading(true);
+    void api.applicationSettings()
+      .then((settings) => {
+        if (disposed) return;
+        setDefaultWebUrl(settings.default_web_url);
+        setApplicationSettingsError(null);
+      })
+      .catch((reason) => { if (!disposed) setApplicationSettingsError((reason as Error).message); })
+      .finally(() => { if (!disposed) setApplicationSettingsLoading(false); });
     return () => { disposed = true; };
   }, [section]);
 
@@ -253,6 +272,20 @@ export function Settings({ profiles, theme, resolvedTheme, onClose, onThemeChang
     }
   }
 
+  async function saveApplicationSettings(event: FormEvent) {
+    event.preventDefault();
+    setApplicationSettingsSaving(true);
+    setApplicationSettingsError(null);
+    try {
+      const saved = await api.saveApplicationSettings({ default_web_url: defaultWebUrl.trim() });
+      setDefaultWebUrl(saved.default_web_url);
+    } catch (reason) {
+      setApplicationSettingsError((reason as Error).message);
+    } finally {
+      setApplicationSettingsSaving(false);
+    }
+  }
+
   const catalogModelIds = catalog?.models || [];
   const capabilityModelIds = [...new Set([model, ...catalogModelIds, ...(catalog?.capabilities || []).map((capability) => capability.model_id)].filter(Boolean))];
   function applyCapability(savedCapability: NonNullable<ModelCatalog["capabilities"]>[number]) {
@@ -276,6 +309,7 @@ export function Settings({ profiles, theme, resolvedTheme, onClose, onThemeChang
         <nav className="settings-navigation-list" aria-label="Settings sections">
           <button type="button" className={section === "models" ? "selected" : ""} onClick={() => setSection("models")} aria-current={section === "models" ? "page" : undefined}><Settings2 size={16} /><span>Model configurations</span></button>
           <button type="button" className={section === "context" ? "selected" : ""} onClick={() => setSection("context")} aria-current={section === "context" ? "page" : undefined}><Gauge size={16} /><span>Context</span></button>
+          <button type="button" className={section === "web" ? "selected" : ""} onClick={() => setSection("web")} aria-current={section === "web" ? "page" : undefined}><Globe size={16} /><span>Web browser</span></button>
           <button type="button" className={section === "appearance" ? "selected" : ""} onClick={() => setSection("appearance")} aria-current={section === "appearance" ? "page" : undefined}><Palette size={16} /><span>Appearance</span></button>
       </nav>
       <span className="settings-navigation-foot">LOCAL PREFERENCES</span>
@@ -312,6 +346,13 @@ export function Settings({ profiles, theme, resolvedTheme, onClose, onThemeChang
           <label>Auto compact threshold (%)<input type="number" min="1" max="99" step="1" inputMode="numeric" value={autoCompactThreshold} onChange={(event) => setAutoCompactThreshold(event.target.value)} disabled={contextSettingsLoading} /><small>Default: 85%. Compaction is calculated from each model's own context window.</small></label>
           {contextSettingsError && <div className="form-error" role="alert">{contextSettingsError}</div>}
           <footer className="settings-save-footer"><button className="primary" disabled={contextSettingsLoading || contextSettingsSaving}>{contextSettingsSaving ? "Saving..." : "Save context settings"}</button></footer>
+        </form>
+      </section> : section === "web" ? <section className="settings-page context-settings-page">
+        <header className="settings-page-header"><div><span className="eyebrow">PREFERENCES</span><h1>Web browser</h1><p>Choose the address opened by each new Web tab.</p></div></header>
+        <form className="context-settings-form" onSubmit={saveApplicationSettings}>
+          <label>Default web address<input aria-label="Default web address" required type="url" value={defaultWebUrl} onChange={(event) => setDefaultWebUrl(event.target.value)} disabled={applicationSettingsLoading} placeholder="https://www.baidu.com" /><small>Default: https://www.baidu.com. Only HTTP and HTTPS addresses are supported.</small></label>
+          {applicationSettingsError && <div className="form-error" role="alert">{applicationSettingsError}</div>}
+          <footer className="settings-save-footer"><button className="primary" disabled={applicationSettingsLoading || applicationSettingsSaving}>{applicationSettingsSaving ? "Saving..." : "Save web settings"}</button></footer>
         </form>
       </section> : <section className="settings-page appearance-page">
         <header className="settings-page-header"><div><span className="eyebrow">PREFERENCES</span><h1>Appearance</h1><p>Choose how HyperAgent appears on this device.</p></div></header>

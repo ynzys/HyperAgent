@@ -77,4 +77,19 @@ describe("Settings model capabilities", () => {
 
     await waitFor(() => expect(saveContextSettings).toHaveBeenCalledWith({ auto_compact_threshold: 0.8 }));
   });
+
+  it("saves the global default address for new Web tabs", async () => {
+    vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
+    vi.spyOn(api, "applicationSettings").mockResolvedValue({ default_web_url: "https://www.baidu.com" });
+    const saveApplicationSettings = vi.spyOn(api, "saveApplicationSettings").mockResolvedValue({ default_web_url: "https://example.com" });
+    renderSettings();
+
+    fireEvent.click(screen.getByRole("button", { name: "Web browser" }));
+    const address = await screen.findByLabelText("Default web address");
+    expect(address).toHaveValue("https://www.baidu.com");
+    fireEvent.change(address, { target: { value: "https://example.com" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save web settings" }));
+
+    await waitFor(() => expect(saveApplicationSettings).toHaveBeenCalledWith({ default_web_url: "https://example.com" }));
+  });
 });

@@ -3,15 +3,19 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import mimetypes
 import os
+import shutil
 import subprocess
 import sys
+import webbrowser
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .env_store import LocalEnvStore
@@ -21,6 +25,7 @@ from .models import (
     RequestProtocol,
     TransportMode,
     normalize_auto_compact_threshold,
+    normalize_default_web_url,
     normalize_transport_settings,
 )
 from .service import CheckpointCleanupError, RuntimeService
@@ -34,6 +39,12 @@ store = Store(STATE_ROOT / "foundation.sqlite3")
 local_env = LocalEnvStore(STATE_ROOT / ".env")
 local_env.load_into_process()
 service = RuntimeService(store)
+MAX_INLINE_RESOURCE_BYTES = 2 * 1024 * 1024
+TEXT_RESOURCE_SUFFIXES = {
+    ".md", ".mdx", ".txt", ".rst", ".py", ".ts", ".tsx", ".js", ".jsx", ".json", ".yaml", ".yml",
+    ".toml", ".ini", ".cfg", ".conf", ".css", ".scss", ".html", ".htm", ".xml", ".csv", ".sql", ".sh",
+    ".ps1", ".rs", ".go", ".java", ".c", ".h", ".cpp", ".hpp", ".log", ".env", ".gitignore",
+}
 
 app = FastAPI(title="HyperAgent Runtime")
 app.add_middleware(
@@ -46,6 +57,42 @@ app.add_middleware(
 
 class OpenProjectRequest(BaseModel):
     path: str
+
+
+class ResourceContentRequest(BaseModel):
+    path: str = Field(min_length=1, max_length=2_000)
+    content: str = Field(max_length=MAX_INLINE_RESOURCE_BYTES)
+    expected_revision: str | None = Field(default=None, max_length=120)
+
+
+class ResourceOpenRequest(BaseModel):
+    path: str = Field(min_length=1, max_length=2_000)
+
+
+class ResourceRenameRequest(BaseModel):
+    path: str = Field(min_length=1, max_length=2_000)
+    new_name: str = Field(min_length=1, max_length=255)
+
+    @field_validator("new_name")
+    @classmethod
+    def validate_new_name(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized or normalized in {".", ".."} or "/" in normalized or "\\" in normalized:
+            raise ValueError("Resource name must be a single non-empty file or folder name")
+        return normalized
+
+
+class ExternalUrlRequest(BaseModel):
+    url: str = Field(min_length=1, max_length=8_192)
+
+    @field_validator("url")
+    @classmethod
+    def validate_external_url(cls, value: str) -> str:
+        normalized = value.strip()
+        parsed = urlsplit(normalized)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise ValueError("Only absolute http or https URLs can be opened externally")
+        return normalized
 
 
 class ProjectTitleRequest(BaseModel):
@@ -89,6 +136,17 @@ class ContextSettingsRequest(BaseModel):
     @classmethod
     def validate_auto_compact_threshold(cls, value: float | int) -> float:
         return normalize_auto_compact_threshold(value)
+
+
+class ApplicationSettingsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    default_web_url: str
+
+    @field_validator("default_web_url")
+    @classmethod
+    def validate_default_web_url(cls, value: str) -> str:
+        return normalize_default_web_url(value)
 
 
 class CreateConversationRequest(BaseModel):
@@ -178,6 +236,16 @@ def get_context_settings():
 @app.put("/context-settings")
 def save_context_settings(body: ContextSettingsRequest):
     return store.save_context_settings(body.auto_compact_threshold).model_dump(mode="json")
+
+
+@app.get("/application-settings")
+def get_application_settings():
+    return store.application_settings().model_dump(mode="json")
+
+
+@app.put("/application-settings")
+def save_application_settings(body: ApplicationSettingsRequest):
+    return store.save_application_settings(body.default_web_url).model_dump(mode="json")
 
 
 @app.get("/projects")
@@ -354,6 +422,182 @@ def project_tree(project_id: str, path: str = "", depth: int = 1):
     for entry in sorted(target.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower()))[:250]:
         items.append({"name": entry.name, "path": entry.relative_to(root).as_posix(), "kind": "directory" if entry.is_dir() else "file"})
     return {"path": path, "items": items}
+
+
+def project_resource_path(project_id: str, path: str) -> tuple[Path, Path]:
+    """Resolve a project-relative resource without allowing filesystem escape."""
+
+    try:
+        root = Path(store.project(project_id).canonical_path).resolve()
+        target = (root / path).resolve()
+        target.relative_to(root)
+    except (KeyError, ValueError) as exc:
+        raise HTTPException(404, "Project or path not found") from exc
+    if not target.exists():
+        raise HTTPException(404, "Resource not found")
+    return root, target
+
+
+def resource_revision(path: Path) -> str:
+    stat = path.stat()
+    return f"{stat.st_mtime_ns}:{stat.st_size}"
+
+
+def is_text_resource(path: Path, media_type: str | None) -> bool:
+    return path.suffix.lower() in TEXT_RESOURCE_SUFFIXES or bool(media_type and (media_type.startswith("text/") or media_type in {"application/json", "application/xml", "application/javascript"}))
+
+
+def open_external_path(path: Path) -> None:
+    if sys.platform == "win32":
+        startfile = getattr(os, "startfile", None)
+        if startfile is None:
+            raise OSError("Windows shell integration is unavailable")
+        startfile(str(path))
+        return
+    command = ["open", str(path)] if sys.platform == "darwin" else ["xdg-open", str(path)]
+    subprocess.Popen(command)
+
+
+def open_external_url(url: str) -> None:
+    if sys.platform == "win32":
+        startfile = getattr(os, "startfile", None)
+        if startfile is None:
+            raise OSError("Windows shell integration is unavailable")
+        startfile(url)
+        return
+    if not webbrowser.open(url, new=2):
+        raise OSError("Unable to open the URL with the system browser")
+
+
+@app.get("/projects/{project_id}/resources/content")
+def resource_content(project_id: str, path: str):
+    root, target = project_resource_path(project_id, path)
+    if not target.is_file():
+        raise HTTPException(400, "Path is not a file")
+    media_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+    if not is_text_resource(target, media_type):
+        raise HTTPException(415, "This resource is not a supported text file")
+    if target.stat().st_size > MAX_INLINE_RESOURCE_BYTES:
+        raise HTTPException(413, "Text files larger than 2 MB must be opened externally")
+    try:
+        content = target.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise HTTPException(415, "Only UTF-8 text files can be edited in HyperAgent") from exc
+    return {
+        "path": target.relative_to(root).as_posix(),
+        "name": target.name,
+        "media_type": media_type,
+        "content": content,
+        "revision": resource_revision(target),
+    }
+
+
+@app.put("/projects/{project_id}/resources/content")
+def save_resource_content(project_id: str, body: ResourceContentRequest):
+    root, target = project_resource_path(project_id, body.path)
+    if not target.is_file():
+        raise HTTPException(400, "Path is not a file")
+    media_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+    if not is_text_resource(target, media_type):
+        raise HTTPException(415, "This resource is not a supported text file")
+    if target.stat().st_size > MAX_INLINE_RESOURCE_BYTES:
+        raise HTTPException(413, "Text files larger than 2 MB must be opened externally")
+    current_revision = resource_revision(target)
+    if body.expected_revision and body.expected_revision != current_revision:
+        raise HTTPException(409, "The file changed outside HyperAgent. Reload it before saving.")
+    target.write_text(body.content, encoding="utf-8")
+    return {"path": target.relative_to(root).as_posix(), "revision": resource_revision(target)}
+
+
+@app.get("/projects/{project_id}/resources/blob")
+def resource_blob(project_id: str, path: str):
+    _, target = project_resource_path(project_id, path)
+    if not target.is_file():
+        raise HTTPException(400, "Path is not a file")
+    return FileResponse(target, media_type=mimetypes.guess_type(target.name)[0] or "application/octet-stream")
+
+
+@app.get("/projects/{project_id}/resources/preview/{path:path}")
+def resource_preview(project_id: str, path: str):
+    """Serve a project resource from its directory so HTML relative URLs resolve correctly."""
+
+    _, target = project_resource_path(project_id, path)
+    if not target.is_file():
+        raise HTTPException(400, "Path is not a file")
+    return FileResponse(target, media_type=mimetypes.guess_type(target.name)[0] or "application/octet-stream")
+
+
+@app.post("/projects/{project_id}/resources/rename")
+def rename_resource(project_id: str, body: ResourceRenameRequest):
+    root, target = project_resource_path(project_id, body.path)
+    if target == root:
+        raise HTTPException(400, "The project root cannot be renamed as a resource")
+    destination = (target.parent / body.new_name).resolve()
+    try:
+        destination.relative_to(root)
+    except ValueError as exc:
+        raise HTTPException(400, "The renamed resource must stay inside the project") from exc
+    if destination.exists():
+        raise HTTPException(409, "A resource with that name already exists")
+    try:
+        target.rename(destination)
+    except OSError as exc:
+        logger.warning("Unable to rename resource %s", target, exc_info=exc)
+        raise HTTPException(503, "Unable to rename the resource") from exc
+    return {"name": destination.name, "path": destination.relative_to(root).as_posix(), "kind": "directory" if destination.is_dir() else "file"}
+
+
+@app.delete("/projects/{project_id}/resources")
+def delete_resource(project_id: str, path: str = Query(min_length=1, max_length=2_000)):
+    root, target = project_resource_path(project_id, path)
+    if target == root:
+        raise HTTPException(400, "The project root cannot be deleted as a resource")
+    try:
+        if target.is_dir():
+            shutil.rmtree(target)
+        else:
+            target.unlink()
+    except OSError as exc:
+        logger.warning("Unable to delete resource %s", target, exc_info=exc)
+        raise HTTPException(503, "Unable to delete the resource") from exc
+    return {"ok": True}
+
+
+@app.post("/projects/{project_id}/resources/open")
+def open_resource_externally(project_id: str, body: ResourceOpenRequest):
+    _, target = project_resource_path(project_id, body.path)
+    try:
+        open_external_path(target)
+    except OSError as exc:
+        logger.warning("Unable to open resource externally %s", target, exc_info=exc)
+        raise HTTPException(503, "Unable to open the resource externally") from exc
+    return {"ok": True}
+
+
+@app.post("/external/open")
+def open_url_externally(body: ExternalUrlRequest):
+    try:
+        open_external_url(body.url)
+    except OSError as exc:
+        logger.warning("Unable to open URL externally %s", body.url, exc_info=exc)
+        raise HTTPException(503, "Unable to open the URL externally") from exc
+    return {"ok": True}
+
+
+@app.post("/projects/{project_id}/resources/reveal")
+def reveal_resource_externally(project_id: str, body: ResourceOpenRequest):
+    _, target = project_resource_path(project_id, body.path)
+    try:
+        if sys.platform == "win32":
+            subprocess.Popen(["explorer.exe", str(target)] if target.is_dir() else ["explorer.exe", "/select,", str(target)])
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", "-R", str(target)])
+        else:
+            subprocess.Popen(["xdg-open", str(target if target.is_dir() else target.parent)])
+    except OSError as exc:
+        logger.warning("Unable to reveal resource %s", target, exc_info=exc)
+        raise HTTPException(503, "Unable to reveal the resource") from exc
+    return {"ok": True}
 
 
 @app.post("/projects/{project_id}/conversations")

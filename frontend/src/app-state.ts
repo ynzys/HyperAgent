@@ -1,9 +1,13 @@
-import type { ConversationState, Detail, ModelCatalog, Profile, Project, ProjectListState, TreeItem } from "./api";
+import type { ConversationState, Detail, ModelCatalog, Profile, Project, ProjectListState } from "./api";
 import type { Conversation } from "./api";
 import type { PendingDeletion } from "./DeleteDialog";
 import type { ThemePreference } from "./Settings";
 
 export const THEME_STORAGE_KEY = "hyperagent-theme";
+
+export function previewWorkspaceKey(projectId: string | null | undefined, conversationId: string | null | undefined) {
+  return projectId ? `${projectId}:${conversationId || ""}` : null;
+}
 
 export type AppState = {
   projects: Project[];
@@ -13,9 +17,6 @@ export type AppState = {
   expandedProjectIds: Set<string>;
   loadingConversationProjectIds: Set<string>;
   conversation: Detail | null;
-  tree: TreeItem[];
-  expanded: Set<string>;
-  children: Record<string, TreeItem[]>;
   runningConversationIds: Set<string>;
   activeRunIdsByConversation: Record<string, string>;
   cancellingRunIds: Set<string>;
@@ -35,7 +36,7 @@ export type AppState = {
   isChangingModel: boolean;
   conversationListState: ConversationState;
   isLoadingConversations: boolean;
-  previewOpen: boolean;
+  previewOpenByWorkspace: Record<string, boolean>;
   openConversationMenuId: string | null;
   renamingConversationId: string | null;
   renameValue: string;
@@ -52,14 +53,13 @@ export type AppAction =
   | { type: "PATCH_CACHED_CONVERSATION"; value: Conversation }
   | { type: "SET_EXPANDED_PROJECTS"; value: Set<string> }
   | { type: "SET_LOADING_CONVERSATION_PROJECTS"; value: Set<string> }
-  | { type: "SET_EXPANDED"; value: Set<string> }
-  | { type: "SET_CHILDREN"; value: Record<string, TreeItem[]> }
   | { type: "SET_CATALOGS"; value: Record<string, ModelCatalog> }
   | { type: "MARK_CONVERSATION_RUN"; conversationId: string; active: boolean; runId?: string | null }
   | { type: "CLEAR_SELECTED_CONVERSATION"; conversationId: string }
   | { type: "SET_THEME"; value: ThemePreference }
+  | { type: "SET_PREVIEW_OPEN"; workspaceKey: string; value: boolean }
   | { type: "CLEAR_WORKSPACE" }
-  | { type: "RESET_WORKSPACE"; project: Project; conversations: Conversation[]; treeRoot: TreeItem[] };
+  | { type: "RESET_WORKSPACE"; project: Project; conversations: Conversation[] };
 
 export function createInitialState(): AppState {
   return {
@@ -70,9 +70,6 @@ export function createInitialState(): AppState {
     expandedProjectIds: new Set(),
     loadingConversationProjectIds: new Set(),
     conversation: null,
-    tree: [],
-    expanded: new Set(),
-    children: {},
     runningConversationIds: new Set(),
     activeRunIdsByConversation: {},
     cancellingRunIds: new Set(),
@@ -92,7 +89,7 @@ export function createInitialState(): AppState {
     isChangingModel: false,
     conversationListState: "active",
     isLoadingConversations: false,
-    previewOpen: false,
+    previewOpenByWorkspace: {},
     openConversationMenuId: null,
     renamingConversationId: null,
     renameValue: "",
@@ -154,12 +151,6 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     case "SET_LOADING_CONVERSATION_PROJECTS":
       return { ...state, loadingConversationProjectIds: action.value };
 
-    case "SET_EXPANDED":
-      return { ...state, expanded: action.value };
-
-    case "SET_CHILDREN":
-      return { ...state, children: action.value };
-
     case "SET_CATALOGS":
       return { ...state, catalogs: action.value };
 
@@ -194,8 +185,14 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     case "SET_THEME":
       return { ...state, theme: action.value };
 
+    case "SET_PREVIEW_OPEN":
+      return {
+        ...state,
+        previewOpenByWorkspace: { ...state.previewOpenByWorkspace, [action.workspaceKey]: action.value },
+      };
+
     case "CLEAR_WORKSPACE":
-      return { ...state, project: null, conversations: [], conversation: null, tree: [], children: {}, expanded: new Set(), selectedConversationId: null, isLoadingConversation: false };
+      return { ...state, project: null, conversations: [], conversation: null, selectedConversationId: null, isLoadingConversation: false };
 
     case "RESET_WORKSPACE":
       return {
@@ -206,9 +203,6 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         renamingConversationId: null,
         openProjectMenuId: null,
         renamingProjectId: null,
-        tree: action.treeRoot,
-        children: {},
-        expanded: new Set(),
         selectedConversationId: null,
         isLoadingConversation: false,
         conversation: null,

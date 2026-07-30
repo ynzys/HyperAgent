@@ -318,10 +318,20 @@
   white-space: nowrap;
 }
 
-.model-capability-grid {
+.model-capability-controls {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(220px, 1fr) minmax(180px, 0.5fr) auto;
+  align-items: start;
   gap: 12px;
+}
+
+.model-capability-controls > .primary {
+  margin-top: 24px;
+  white-space: nowrap;
+}
+
+.model-capability-controls :is(select, input) {
+  height: 37px;
 }
 
 .model-capability-editor small {
@@ -481,7 +491,8 @@
     flex-direction: column;
   }
 
-  .model-capability-grid { grid-template-columns: 1fr; }
+  .model-capability-controls { grid-template-columns: 1fr; }
+  .model-capability-controls > .primary { margin-top: 0; }
 
   .model-capability-heading { align-items: stretch; flex-direction: column; gap: 5px; }
   .model-capability-source { max-width: 100%; }

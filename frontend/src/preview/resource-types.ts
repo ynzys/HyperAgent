@@ -1,0 +1,28 @@
+export type ResourceTab = {
+  id: string;
+  kind: "file" | "web";
+  path: string;
+  name: string;
+  url?: string;
+};
+
+export type ResourceKind = "markdown" | "html" | "text" | "image" | "audio" | "video" | "pdf" | "office" | "unknown";
+
+const suffixes = (path: string) => path.toLowerCase().split(".").pop() || "";
+
+export function resourceKind(path: string): ResourceKind {
+  const suffix = suffixes(path);
+  if (["md", "mdx"].includes(suffix)) return "markdown";
+  if (["html", "htm"].includes(suffix)) return "html";
+  if (["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico"].includes(suffix)) return "image";
+  if (["mp3", "wav", "ogg", "m4a", "flac", "aac"].includes(suffix)) return "audio";
+  if (["mp4", "webm", "mov", "mkv", "avi"].includes(suffix)) return "video";
+  if (suffix === "pdf") return "pdf";
+  if (["doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp"].includes(suffix)) return "office";
+  if (["txt", "py", "ts", "tsx", "js", "jsx", "json", "yaml", "yml", "toml", "ini", "cfg", "conf", "css", "scss", "xml", "csv", "sql", "sh", "ps1", "rs", "go", "java", "c", "h", "cpp", "hpp", "log", "env", "gitignore"].includes(suffix)) return "text";
+  return "unknown";
+}
+
+export function isEditableResource(kind: ResourceKind) {
+  return kind === "markdown" || kind === "html" || kind === "text";
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { appReducer, createInitialState } from "../app-state";
+import { appReducer, createInitialState, previewWorkspaceKey } from "../app-state";
 import type { Conversation, Project } from "../api";
 
 const firstProject: Project = {
@@ -87,12 +87,41 @@ describe("appReducer", () => {
       type: "RESET_WORKSPACE",
       project: secondProject,
       conversations: [],
-      treeRoot: [],
     });
 
     expect(reset.project).toEqual(secondProject);
     expect(reset.selectedConversationId).toBeNull();
     expect(reset.conversation).toBeNull();
     expect(reset.isLoadingConversation).toBe(false);
+  });
+
+  it("keeps the project fallback and chat preview visibility in separate workspaces", () => {
+    const projectWorkspaceKey = previewWorkspaceKey(firstProject.id, null)!;
+    const chatWorkspaceKey = previewWorkspaceKey(firstProject.id, conversation.id)!;
+    const projectOpen = appReducer({ ...createInitialState(), project: firstProject }, {
+      type: "SET_PREVIEW_OPEN",
+      workspaceKey: projectWorkspaceKey,
+      value: true,
+    });
+    const chatClosed = appReducer(projectOpen, {
+      type: "SET_PREVIEW_OPEN",
+      workspaceKey: chatWorkspaceKey,
+      value: false,
+    });
+    const second = appReducer(chatClosed, {
+      type: "RESET_WORKSPACE",
+      project: secondProject,
+      conversations: [],
+    });
+    const firstAgain = appReducer(second, {
+      type: "RESET_WORKSPACE",
+      project: firstProject,
+      conversations: [],
+    });
+
+    expect(second.previewOpenByWorkspace[projectWorkspaceKey]).toBe(true);
+    expect(second.previewOpenByWorkspace[chatWorkspaceKey]).toBe(false);
+    expect(firstAgain.previewOpenByWorkspace[projectWorkspaceKey]).toBe(true);
+    expect(firstAgain.previewOpenByWorkspace[chatWorkspaceKey]).toBe(false);
   });
 });

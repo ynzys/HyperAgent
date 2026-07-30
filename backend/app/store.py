@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from .models import (
+    ApplicationSettings,
     Approval,
     ApprovalStatus,
     Artifact,
@@ -20,6 +21,7 @@ from .models import (
     ConversationSummary,
     ContextSettings,
     DEFAULT_AUTO_COMPACT_THRESHOLD,
+    DEFAULT_WEB_HOME_URL,
     Message,
     MessageRole,
     ModelCapability,
@@ -104,6 +106,11 @@ class Store:
               auto_compact_threshold REAL NOT NULL,
               updated_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS application_settings (
+              singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+              default_web_url TEXT NOT NULL,
+              updated_at TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS conversations (
               id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id), title TEXT NOT NULL,
               lifecycle_state TEXT NOT NULL, model_profile_id TEXT REFERENCES model_profiles(id),
@@ -169,6 +176,11 @@ class Store:
             """INSERT OR IGNORE INTO context_settings (singleton, auto_compact_threshold, updated_at)
                VALUES (1, ?, ?)""",
             (DEFAULT_AUTO_COMPACT_THRESHOLD, now()),
+        )
+        self.conn.execute(
+            """INSERT OR IGNORE INTO application_settings (singleton, default_web_url, updated_at)
+               VALUES (1, ?, ?)""",
+            (DEFAULT_WEB_HOME_URL, now()),
         )
 
         compaction_columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(compactions)")}
@@ -1231,6 +1243,27 @@ class Store:
                      auto_compact_threshold = excluded.auto_compact_threshold,
                      updated_at = excluded.updated_at""",
                 (settings.auto_compact_threshold, now()),
+            )
+        return settings
+
+    def application_settings(self) -> ApplicationSettings:
+        row = self.conn.execute(
+            "SELECT default_web_url FROM application_settings WHERE singleton = 1"
+        ).fetchone()
+        if not row:
+            raise RuntimeError("Application settings are unavailable")
+        return ApplicationSettings(default_web_url=row["default_web_url"])
+
+    def save_application_settings(self, default_web_url: str) -> ApplicationSettings:
+        settings = ApplicationSettings(default_web_url=default_web_url)
+        with self.transaction() as conn:
+            conn.execute(
+                """INSERT INTO application_settings (singleton, default_web_url, updated_at)
+                   VALUES (1, ?, ?)
+                   ON CONFLICT(singleton) DO UPDATE SET
+                     default_web_url = excluded.default_web_url,
+                     updated_at = excluded.updated_at""",
+                (settings.default_web_url, now()),
             )
         return settings
 

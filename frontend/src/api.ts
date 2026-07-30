@@ -9,6 +9,7 @@ export type Message = { id: string; run_id?: string | null; role: "user" | "assi
 export type Run = { id: string; trigger_message_id: string; status: string; sequence: number; error_message?: string | null };
 export type Detail = { conversation: Conversation; messages: Message[]; runs: Run[]; approvals: unknown[]; artifacts: unknown[] };
 export type TreeItem = { name: string; path: string; kind: "directory" | "file" };
+export type ResourceContent = { path: string; name: string; media_type: string; content: string; revision: string };
 export type TransportMode = "system" | "direct" | "proxy";
 export type RequestProtocol = "chat_completions" | "responses";
 export type Profile = { id: string; name: string; provider: string; model: string; base_url: string; api_key_env: string; temperature: number; request_protocol?: RequestProtocol; transport_mode?: TransportMode; proxy_url?: string; is_default: boolean; api_key_configured: boolean; api_key_length?: number };
@@ -26,6 +27,7 @@ export type ModelCapabilityInput = {
 };
 export type ModelCatalog = { base_url: string; models: string[]; capabilities: ModelCapability[] };
 export type ContextSettings = { auto_compact_threshold: number };
+export type ApplicationSettings = { default_web_url: string };
 export type SendResult = { message: Message; run: Run; queued: boolean };
 export type ContextUsage = {
   estimated_prompt_tokens?: number;
@@ -101,6 +103,15 @@ export const api = {
   conversations: (projectId: string, state: ConversationState) => request<Conversation[]>(`/projects/${projectId}/conversations?state=${encodeURIComponent(state)}`),
   reorderConversations: (projectId: string, state: ConversationState, conversationIds: string[]) => request<Conversation[]>(`/projects/${projectId}/conversations/order`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state, conversation_ids: conversationIds }) }),
   tree: (id: string, path = "") => request<{ path: string; items: TreeItem[] }>(`/projects/${id}/tree?path=${encodeURIComponent(path)}`),
+  resourceContent: (projectId: string, path: string) => request<ResourceContent>(`/projects/${projectId}/resources/content?path=${encodeURIComponent(path)}`),
+  saveResourceContent: (projectId: string, path: string, content: string, expectedRevision: string | null) => request<{ path: string; revision: string }>(`/projects/${projectId}/resources/content`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path, content, expected_revision: expectedRevision }) }),
+  resourceBlobUrl: (projectId: string, path: string) => `${API}/projects/${projectId}/resources/blob?path=${encodeURIComponent(path)}`,
+  resourcePreviewUrl: (projectId: string, path: string) => `${API}/projects/${projectId}/resources/preview/${path.split("/").map(encodeURIComponent).join("/")}`,
+  renameResource: (projectId: string, path: string, newName: string) => request<TreeItem>(`/projects/${projectId}/resources/rename`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path, new_name: newName }) }),
+  deleteResource: (projectId: string, path: string) => request<{ ok: boolean }>(`/projects/${projectId}/resources?path=${encodeURIComponent(path)}`, { method: "DELETE" }),
+  openResourceExternally: (projectId: string, path: string) => request<{ ok: boolean }>(`/projects/${projectId}/resources/open`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) }),
+  openExternalUrl: (url: string) => request<{ ok: boolean }>("/external/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url }) }),
+  revealResource: (projectId: string, path: string) => request<{ ok: boolean }>(`/projects/${projectId}/resources/reveal`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) }),
   createConversation: (projectId: string, model?: { model_profile_id: string; model_id?: string | null }) => request<Conversation>(`/projects/${projectId}/conversations`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(model || {}) }),
   conversation: (id: string) => request<Detail>(`/conversations/${id}`),
   renameConversation: (id: string, title: string) => request<Conversation>(`/conversations/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title }) }),
@@ -123,6 +134,8 @@ export const api = {
   saveModelCapability: (id: string, capability: ModelCapabilityInput) => request<ModelCapability>(`/model-profiles/${id}/model-capabilities`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(capability) }),
   contextSettings: () => request<ContextSettings>("/context-settings"),
   saveContextSettings: (settings: ContextSettings) => request<ContextSettings>("/context-settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settings) }),
+  applicationSettings: () => request<ApplicationSettings>("/application-settings"),
+  saveApplicationSettings: (settings: ApplicationSettings) => request<ApplicationSettings>("/application-settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settings) }),
   events: (runId: string, handler: (kind: string, payload: any) => void) => {
     const stream = new EventSource(`${API}/runs/${runId}/events`);
     for (const kind of ["runtime", "assistant_delta", "context_compacted", "context_summary", "completed", "error", "cancelled", "end"]) {

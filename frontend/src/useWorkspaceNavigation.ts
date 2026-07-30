@@ -1,10 +1,10 @@
 import type { Dispatch, FormEvent, MutableRefObject } from "react";
 import { arrayMove } from "@dnd-kit/sortable";
 import type { DragEndEvent, DragStartEvent } from "@dnd-kit/core";
-import { api, type Conversation, type ConversationState, type Project, type ProjectListState, type TreeItem } from "./api";
+import { api, type Conversation, type ConversationState, type Project, type ProjectListState } from "./api";
 import { forEachWithConcurrency } from "./async-pool";
 import { LatestOrderWriteQueue } from "./order-write-queue";
-import type { AppAction, AppState } from "./app-state";
+import { previewWorkspaceKey, type AppAction, type AppState } from "./app-state";
 
 export type ActiveConversationDrag = { projectId: string; conversationId: string } | null;
 
@@ -47,18 +47,9 @@ export function useWorkspaceNavigation({
 
   async function activateProject(next: Project, initialConversations?: Conversation[]) {
     const conversations = initialConversations || state.conversationLists[next.id]?.[conversationStateRef.current] || [];
-    const existingTree = state.project?.id === next.id ? state.tree : [];
     selectionRequestIdRef.current += 1;
     selectedConversationIdRef.current = null;
-    dispatch({ type: "RESET_WORKSPACE", project: next, conversations, treeRoot: existingTree });
-    if (state.previewOpen && (!existingTree.length || state.project?.id !== next.id)) {
-      try {
-        const root = await api.tree(next.id);
-        dispatch({ type: "SET", key: "tree", value: root.items });
-      } catch (error) {
-        dispatch({ type: "SET", key: "notice", value: (error as Error).message });
-      }
-    }
+    dispatch({ type: "RESET_WORKSPACE", project: next, conversations });
   }
 
   async function openProject() {
@@ -305,34 +296,11 @@ export function useWorkspaceNavigation({
     persistConversationOrder(projectId, stateFilter, nextOrder);
   }
 
-  async function toggleFolder(item: TreeItem) {
-    if (!state.project || item.kind !== "directory") return;
-    const next = new Set(state.expanded);
-    if (next.has(item.path)) {
-      next.delete(item.path);
-      dispatch({ type: "SET_EXPANDED", value: next });
-      return;
-    }
-    try {
-      const result = state.children[item.path] ? { items: state.children[item.path] } : await api.tree(state.project.id, item.path);
-      dispatch({ type: "SET_CHILDREN", value: { ...state.children, [item.path]: result.items } });
-      next.add(item.path);
-      dispatch({ type: "SET_EXPANDED", value: next });
-    } catch (error) {
-      dispatch({ type: "SET", key: "notice", value: (error as Error).message });
-    }
-  }
-
-  async function togglePreview() {
-    const nextOpen = !state.previewOpen;
-    dispatch({ type: "SET", key: "previewOpen", value: nextOpen });
-    if (!nextOpen || !state.project || state.tree.length) return;
-    try {
-      const root = await api.tree(state.project.id);
-      dispatch({ type: "SET", key: "tree", value: root.items });
-    } catch (error) {
-      dispatch({ type: "SET", key: "notice", value: (error as Error).message });
-    }
+  function togglePreview() {
+    if (!state.project) return;
+    const workspaceKey = previewWorkspaceKey(state.project.id, state.selectedConversationId);
+    if (!workspaceKey) return;
+    dispatch({ type: "SET_PREVIEW_OPEN", workspaceKey, value: !state.previewOpenByWorkspace[workspaceKey] });
   }
 
   async function refreshConversationList(projectId: string, stateFilter = conversationStateRef.current) {
@@ -418,7 +386,6 @@ export function useWorkspaceNavigation({
     renameProject,
     restoreProject,
     restoreProjectToList,
-    toggleFolder,
     togglePreview,
     updateConversationListState,
     updateProjectListState,

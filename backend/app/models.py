@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 
 DEFAULT_AUTO_COMPACT_THRESHOLD = 0.85
+DEFAULT_WEB_HOME_URL = "https://www.baidu.com"
 
 
 class ProjectState(StrEnum):
@@ -100,6 +101,30 @@ class ContextSettings(BaseModel):
     @classmethod
     def validate_auto_compact_threshold(cls, value: float | int) -> float:
         return normalize_auto_compact_threshold(value)
+
+
+def normalize_default_web_url(value: str) -> str:
+    normalized = value.strip()
+    try:
+        parsed = urlsplit(normalized)
+    except ValueError as exc:
+        raise ValueError("Default web address must be a valid HTTP(S) URL") from exc
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise ValueError("Default web address must be a valid HTTP(S) URL")
+    return normalized
+
+
+class ApplicationSettings(BaseModel):
+    """Global UI preferences that do not affect Agent execution."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    default_web_url: str = DEFAULT_WEB_HOME_URL
+
+    @field_validator("default_web_url", mode="before")
+    @classmethod
+    def validate_default_web_url(cls, value: str) -> str:
+        return normalize_default_web_url(value)
 
 
 def normalize_transport_settings(

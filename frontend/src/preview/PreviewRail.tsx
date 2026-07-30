@@ -1,0 +1,381 @@
+import { useEffect, useMemo, useState } from "react";
+import { ArrowRight, ChevronsLeft, ChevronsRight, Copy, ExternalLink, Eye, EyeOff, File, FileAudio, FileImage, FileText, FileVideo, FolderOpen, Globe, PanelRightClose, PanelRightOpen, Pencil, Plus, RefreshCw, RotateCcw, Save, X, ZoomIn, ZoomOut } from "lucide-react";
+import { api, type Project, type TreeItem } from "../api";
+import { ResourceContentView, WebContentView } from "./ResourceContentView";
+import { ResourceContextMenu } from "./ResourceContextMenu";
+import { ResourceTree } from "./ResourceTree";
+import { isEditableResource, resourceKind, type ResourceTab } from "./resource-types";
+import "./PreviewRail.css";
+
+type CachedContent = { content: string; revision: string | null; loading: boolean; error: string | null; dirty: boolean };
+type PreviewRailProps = { project: Project | null; workspaceKey?: string | null; open: boolean; onClose: () => void; onNotice: (message: string) => void };
+type ResourceMenuState = { item: TreeItem; position: { x: number; y: number } };
+type ProjectPreviewWorkspace = {
+  projectId: string;
+  tree: TreeItem[];
+  treeLoaded: boolean;
+  children: Record<string, TreeItem[]>;
+  expanded: Set<string>;
+  tabs: ResourceTab[];
+  activeId: string | null;
+  contents: Record<string, CachedContent>;
+  editing: boolean;
+  explorerVisible: boolean;
+  webExplorerVisible: boolean;
+  showHiddenFiles: boolean;
+  webDrafts: Record<string, string>;
+  webFrameKeys: Record<string, number>;
+  webZooms: Record<string, number>;
+};
+
+const tabId = (path: string) => `file:${path}`;
+
+function resourcePathContains(path: string, ancestor: string) {
+  return path === ancestor || path.startsWith(`${ancestor}/`);
+}
+
+function remapResourcePath(path: string, source: string, destination: string) {
+  return resourcePathContains(path, source) ? `${destination}${path.slice(source.length)}` : path;
+}
+
+function createProjectPreviewWorkspace(projectId = ""): ProjectPreviewWorkspace {
+  return {
+    projectId,
+    tree: [],
+    treeLoaded: false,
+    children: {},
+    expanded: new Set(),
+    tabs: [],
+    activeId: null,
+    contents: {},
+    editing: false,
+    explorerVisible: true,
+    webExplorerVisible: false,
+    showHiddenFiles: false,
+    webDrafts: {},
+    webFrameKeys: {},
+    webZooms: {},
+  };
+}
+
+function resourceTabIcon(tab: ResourceTab) {
+  if (tab.kind === "web") return <Globe size={14} />;
+  switch (resourceKind(tab.path)) {
+    case "image": return <FileImage size={14} />;
+    case "audio": return <FileAudio size={14} />;
+    case "video": return <FileVideo size={14} />;
+    case "html":
+    case "text":
+    case "markdown": return <File size={14} />;
+    case "pdf":
+    case "office": return <FileText size={14} />;
+    default: return <File size={14} />;
+  }
+}
+
+export function PreviewRail({ project, workspaceKey, open, onClose, onNotice }: PreviewRailProps) {
+  const [workspaces, setWorkspaces] = useState<Record<string, ProjectPreviewWorkspace>>({});
+  const [resourceMenu, setResourceMenu] = useState<ResourceMenuState | null>(null);
+  const projectId = project?.id || null;
+  const activeWorkspaceKey = workspaceKey || (projectId ? `${projectId}:` : null);
+  const workspace = projectId && activeWorkspaceKey ? workspaces[activeWorkspaceKey] || createProjectPreviewWorkspace(projectId) : createProjectPreviewWorkspace();
+  const { tree, children, expanded, tabs, activeId, contents, editing } = workspace;
+  const webZooms = workspace.webZooms || {};
+
+  function updateWorkspace(targetWorkspaceKey: string, targetProjectId: string, update: (current: ProjectPreviewWorkspace) => ProjectPreviewWorkspace) {
+    setWorkspaces((current) => ({
+      ...current,
+      [targetWorkspaceKey]: update(current[targetWorkspaceKey] || createProjectPreviewWorkspace(targetProjectId)),
+    }));
+  }
+
+  function updateCurrentWorkspace(update: (current: ProjectPreviewWorkspace) => ProjectPreviewWorkspace) {
+    if (!activeWorkspaceKey || !projectId) return;
+    updateWorkspace(activeWorkspaceKey, projectId, update);
+  }
+
+  const activeTab = tabs.find((tab) => tab.id === activeId) || null;
+  const explorerVisible = activeTab?.kind === "web" ? workspace.webExplorerVisible : workspace.explorerVisible;
+  const activeKind = activeTab?.kind === "file" ? resourceKind(activeTab.path) : null;
+  const activePage = Boolean(activeTab && (activeTab.kind === "web" || (activeKind === "html" && !editing)));
+  const activePageZoom = activeTab ? webZooms[activeTab.id] || 1 : 1;
+  const activeContent = activeTab?.kind === "file" ? contents[activeTab.path] : undefined;
+  const breadcrumb = useMemo(() => activeTab?.kind === "file" ? activeTab.path.split("/") : [], [activeTab]);
+
+  useEffect(() => {
+    if (!open || !project || !activeWorkspaceKey || workspace.treeLoaded) return;
+    void refreshRoot(project.id, activeWorkspaceKey);
+  }, [open, project?.id, activeWorkspaceKey, workspace.treeLoaded]);
+
+  useEffect(() => setResourceMenu(null), [projectId, activeWorkspaceKey]);
+
+  useEffect(() => {
+    if (!project || !activeWorkspaceKey || !activeTab || activeTab.kind !== "file") return;
+    const activePath = activeTab.path;
+    const kind = resourceKind(activeTab.path);
+    if (!["markdown", "html", "text"].includes(kind) || contents[activePath]) return;
+    updateWorkspace(activeWorkspaceKey, project.id, (current) => ({ ...current, contents: { ...current.contents, [activePath]: { content: "", revision: null, loading: true, error: null, dirty: false } } }));
+    void api.resourceContent(project.id, activePath)
+      .then((result) => updateWorkspace(activeWorkspaceKey, project.id, (current) => ({ ...current, contents: { ...current.contents, [activePath]: { content: result.content, revision: result.revision, loading: false, error: null, dirty: false } } })))
+      .catch((error) => updateWorkspace(activeWorkspaceKey, project.id, (current) => ({ ...current, contents: { ...current.contents, [activePath]: { content: "", revision: null, loading: false, error: (error as Error).message, dirty: false } } })));
+  }, [activeTab?.id, project?.id, activeWorkspaceKey]);
+
+  async function refreshRoot(targetProjectId = project?.id, targetWorkspaceKey = activeWorkspaceKey) {
+    if (!targetProjectId || !targetWorkspaceKey) return;
+    try {
+      const result = await api.tree(targetProjectId);
+      updateWorkspace(targetWorkspaceKey, targetProjectId, (current) => ({ ...current, tree: result.items, treeLoaded: true }));
+    } catch (error) {
+      onNotice((error as Error).message);
+    }
+  }
+
+  async function toggleDirectory(item: TreeItem) {
+    if (!project) return;
+    const next = new Set(expanded);
+    if (next.has(item.path)) {
+      next.delete(item.path);
+      updateCurrentWorkspace((current) => ({ ...current, expanded: next }));
+      return;
+    }
+    try {
+      const result = children[item.path] ? { items: children[item.path] } : await api.tree(project.id, item.path);
+      next.add(item.path);
+      updateCurrentWorkspace((current) => ({
+        ...current,
+        children: children[item.path] ? current.children : { ...current.children, [item.path]: result.items },
+        expanded: next,
+      }));
+    } catch (error) {
+      onNotice((error as Error).message);
+    }
+  }
+
+  function openFile(item: TreeItem) {
+    if (!project) return;
+    if (["office", "unknown"].includes(resourceKind(item.path))) {
+      void openResourceExternally(project.id, item.path);
+      return;
+    }
+    const id = tabId(item.path);
+    updateCurrentWorkspace((current) => ({
+      ...current,
+      tabs: current.tabs.some((tab) => tab.id === id) ? current.tabs : [...current.tabs, { id, kind: "file", path: item.path, name: item.name }],
+      activeId: id,
+      editing: false,
+    }));
+  }
+
+  async function openWeb() {
+    if (!project) return;
+    let url = "https://www.baidu.com";
+    try {
+      url = (await api.applicationSettings()).default_web_url;
+    } catch (error) {
+      onNotice((error as Error).message);
+    }
+    let name = "Web";
+    try {
+      name = new URL(url).hostname || "Web";
+    } catch {
+      // The API validates persisted addresses; retain a safe fallback name.
+    }
+    const id = `web:${crypto.randomUUID()}`;
+    updateCurrentWorkspace((current) => ({ ...current, tabs: [...current.tabs, { id, kind: "web", path: "", name, url }], activeId: id, editing: false, webExplorerVisible: false, webDrafts: { ...current.webDrafts, [id]: url } }));
+  }
+
+  function closeTab(id: string) {
+    const tab = tabs.find((item) => item.id === id);
+    if (tab?.kind === "file" && contents[tab.path]?.dirty && !window.confirm(`Discard unsaved changes to ${tab.name}?`)) return;
+    if (!project) return;
+    updateCurrentWorkspace((current) => {
+      const index = current.tabs.findIndex((item) => item.id === id);
+      const next = current.tabs.filter((item) => item.id !== id);
+      const { [id]: _draft, ...webDrafts } = current.webDrafts;
+      const { [id]: _frameKey, ...webFrameKeys } = current.webFrameKeys;
+      const { [id]: _zoom, ...webZooms } = current.webZooms || {};
+      return { ...current, tabs: next, activeId: current.activeId === id ? next[index]?.id || next[index - 1]?.id || null : current.activeId, editing: current.activeId === id ? false : current.editing, webDrafts, webFrameKeys, webZooms };
+    });
+  }
+
+  function updateContent(targetWorkspaceKey: string, targetProjectId: string, path: string, value: string) {
+    updateWorkspace(targetWorkspaceKey, targetProjectId, (current) => {
+      const existing = current.contents[path];
+      return existing ? { ...current, contents: { ...current.contents, [path]: { ...existing, content: value, dirty: true } } } : current;
+    });
+  }
+
+  async function saveActiveContent() {
+    if (!project || !activeTab || activeTab.kind !== "file" || !activeContent?.dirty) return;
+    try {
+      const result = await api.saveResourceContent(project.id, activeTab.path, activeContent.content, activeContent.revision);
+      updateCurrentWorkspace((current) => {
+        const currentContent = current.contents[activeTab.path];
+        if (!currentContent || currentContent.content !== activeContent.content) return current;
+        return { ...current, contents: { ...current.contents, [activeTab.path]: { ...currentContent, revision: result.revision, dirty: false } } };
+      });
+    } catch (error) {
+      onNotice((error as Error).message);
+    }
+  }
+
+  async function copyActivePath() {
+    if (!activeTab || activeTab.kind !== "file") return;
+    try {
+      await navigator.clipboard.writeText(activeTab.path);
+    } catch {
+      onNotice("Unable to copy the relative path");
+    }
+  }
+
+  async function copyResourcePath(path: string) {
+    if (!project) return;
+    const separator = project.canonical_path.includes("\\") ? "\\" : "/";
+    const absolutePath = `${project.canonical_path.replace(/[\\/]+$/, "")}${separator}${path.replaceAll("/", separator)}`;
+    try {
+      await navigator.clipboard.writeText(absolutePath);
+      setResourceMenu(null);
+    } catch {
+      onNotice("Unable to copy the resource path");
+    }
+  }
+
+  async function openResourceExternally(targetProjectId: string, path: string, reveal = false) {
+    try {
+      if (reveal) await api.revealResource(targetProjectId, path);
+      else await api.openResourceExternally(targetProjectId, path);
+    } catch (error) {
+      onNotice((error as Error).message);
+    }
+  }
+
+  async function renameResource(item: TreeItem) {
+    if (!project) return;
+    setResourceMenu(null);
+    const newName = window.prompt(`Rename ${item.name}`, item.name)?.trim();
+    if (!newName || newName === item.name) return;
+    try {
+      const renamed = await api.renameResource(project.id, item.path, newName);
+      updateCurrentWorkspace((current) => {
+        const tabs = current.tabs.map((tab) => tab.kind === "file" ? { ...tab, path: remapResourcePath(tab.path, item.path, renamed.path), name: resourcePathContains(tab.path, item.path) && tab.path === item.path ? renamed.name : tab.name, id: tabId(remapResourcePath(tab.path, item.path, renamed.path)) } : tab);
+        const contents = Object.fromEntries(Object.entries(current.contents).map(([path, content]) => [remapResourcePath(path, item.path, renamed.path), content]));
+        const activeId = current.activeId?.startsWith("file:") ? tabId(remapResourcePath(current.activeId.slice(5), item.path, renamed.path)) : current.activeId;
+        return { ...current, tabs, activeId, contents, tree: [], treeLoaded: false, children: {}, expanded: new Set() };
+      });
+      void refreshRoot(project.id);
+    } catch (error) {
+      onNotice((error as Error).message);
+    }
+  }
+
+  async function deleteResource(item: TreeItem) {
+    if (!project || !window.confirm(`Delete ${item.kind === "directory" ? "folder" : "file"} "${item.name}"? This cannot be undone.`)) return;
+    setResourceMenu(null);
+    try {
+      await api.deleteResource(project.id, item.path);
+      updateCurrentWorkspace((current) => {
+        const removedTabIds = new Set(current.tabs.filter((tab) => tab.kind === "file" && resourcePathContains(tab.path, item.path)).map((tab) => tab.id));
+        const tabs = current.tabs.filter((tab) => !removedTabIds.has(tab.id));
+        const contents = Object.fromEntries(Object.entries(current.contents).filter(([path]) => !resourcePathContains(path, item.path)));
+        const webFrameKeys = Object.fromEntries(Object.entries(current.webFrameKeys).filter(([id]) => !removedTabIds.has(id)));
+        const webZooms = Object.fromEntries(Object.entries(current.webZooms || {}).filter(([id]) => !removedTabIds.has(id)));
+        return { ...current, tabs, activeId: current.activeId && removedTabIds.has(current.activeId) ? tabs[0]?.id || null : current.activeId, editing: current.activeId && removedTabIds.has(current.activeId) ? false : current.editing, contents, webFrameKeys, webZooms, tree: [], treeLoaded: false, children: {}, expanded: new Set() };
+      });
+      void refreshRoot(project.id);
+    } catch (error) {
+      onNotice((error as Error).message);
+    }
+  }
+
+  async function openActiveExternally() {
+    if (!activeTab) return;
+    if (activeTab.kind === "web") {
+      if (!activeTab.url) return;
+      try {
+        await api.openExternalUrl(activeTab.url);
+      } catch (error) {
+        onNotice((error as Error).message);
+      }
+      return;
+    }
+    if (project) await openResourceExternally(project.id, activeTab.path);
+  }
+
+  function updateWebDraft(tabId: string, url: string) {
+    if (!project) return;
+    updateCurrentWorkspace((current) => ({ ...current, webDrafts: { ...current.webDrafts, [tabId]: url } }));
+  }
+
+  function navigateWeb(tabId: string, url: string) {
+    let name = "Web";
+    try {
+      name = new URL(url).hostname || "Web";
+    } catch {
+      // Preserve a useful tab name while the address is incomplete.
+    }
+    updateCurrentWorkspace((current) => ({
+      ...current,
+      tabs: current.tabs.map((tab) => tab.id === tabId ? { ...tab, url, name } : tab),
+      webDrafts: { ...current.webDrafts, [tabId]: url },
+      webFrameKeys: { ...current.webFrameKeys, [tabId]: (current.webFrameKeys[tabId] || 0) + 1 },
+    }));
+  }
+
+  function refreshWeb(tabId: string) {
+    updateCurrentWorkspace((current) => ({ ...current, webFrameKeys: { ...current.webFrameKeys, [tabId]: (current.webFrameKeys[tabId] || 0) + 1 } }));
+  }
+
+  function setWebZoom(tabId: string, zoom: number) {
+    const nextZoom = Math.round(Math.min(2, Math.max(0.5, zoom)) * 100) / 100;
+    updateCurrentWorkspace((current) => ({ ...current, webZooms: { ...(current.webZooms || {}), [tabId]: nextZoom } }));
+  }
+
+  const persistentTabContents = Object.entries(workspaces).flatMap(([ownerWorkspaceKey, ownerWorkspace]) => ownerWorkspace.tabs.map((tab) => {
+    const active = ownerWorkspaceKey === activeWorkspaceKey && tab.id === ownerWorkspace.activeId;
+    const ownerKind = tab.kind === "file" ? resourceKind(tab.path) : null;
+    const ownerContent = tab.kind === "file" ? ownerWorkspace.contents[tab.path] : undefined;
+    return <div className={`resource-tab-content${active ? "" : " resource-content-hidden"}`} key={`${ownerWorkspaceKey}:${tab.id}`} aria-hidden={!active}>
+      {tab.kind === "web"
+        ? <WebContentView tabId={tab.id} title={tab.name} url={tab.url || ""} active={active} reloadKey={ownerWorkspace.webFrameKeys[tab.id] || 0} zoom={ownerWorkspace.webZooms?.[tab.id] || 1} sandbox="allow-forms allow-popups allow-scripts" />
+        : ownerKind === "html" && !(active && ownerWorkspace.editing)
+          ? <WebContentView tabId={tab.id} title={tab.name} url={api.resourcePreviewUrl(ownerWorkspace.projectId, tab.path)} active={active} reloadKey={ownerWorkspace.webFrameKeys[tab.id] || 0} zoom={ownerWorkspace.webZooms?.[tab.id] || 1} sandbox="allow-forms allow-popups allow-scripts" />
+        : <ResourceContentView projectId={ownerWorkspace.projectId} tab={tab} content={ownerContent?.content || ""} loading={Boolean(ownerContent?.loading)} error={ownerContent?.error || null} editing={active && ownerWorkspace.editing} onContentChange={(value) => updateContent(ownerWorkspaceKey, ownerWorkspace.projectId, tab.path, value)} onOpenExternal={() => void openResourceExternally(ownerWorkspace.projectId, tab.path)} />}
+    </div>;
+  }));
+
+  const activeFileActions = activeTab?.kind === "file" ? <>
+    <button type="button" onClick={() => updateCurrentWorkspace((current) => ({ ...current, editing: !current.editing }))} disabled={!activeKind || !isEditableResource(activeKind)} title={editing ? "View rendered content" : "Edit source"} aria-label={editing ? "View rendered content" : "Edit source"}>{editing ? <Eye size={15} /> : <Pencil size={15} />}</button>
+    {activeContent?.dirty && <button type="button" onClick={() => void saveActiveContent()} title="Save file" aria-label="Save file"><Save size={15} /></button>}
+    <button type="button" onClick={() => void copyActivePath()} title="Copy relative path" aria-label="Copy relative path"><Copy size={15} /></button>
+  </> : null;
+
+  const activePageActions = activePage && project && activeTab ? <>
+    <button type="button" onClick={() => setWebZoom(activeTab.id, activePageZoom - 0.1)} disabled={activePageZoom <= 0.5} title={`Zoom out (${Math.round(activePageZoom * 100)}%)`} aria-label="Zoom out"><ZoomOut size={15} /></button>
+    <button type="button" onClick={() => setWebZoom(activeTab.id, 1)} disabled={activePageZoom === 1} title="Reset zoom to 100%" aria-label="Reset zoom"><RotateCcw size={15} /></button>
+    <button type="button" onClick={() => setWebZoom(activeTab.id, activePageZoom + 0.1)} disabled={activePageZoom >= 2} title={`Zoom in (${Math.round(activePageZoom * 100)}%)`} aria-label="Zoom in"><ZoomIn size={15} /></button>
+    {activeTab.kind === "file" && <button type="button" onClick={() => refreshWeb(activeTab.id)} title="Reload preview" aria-label="Reload preview"><RefreshCw size={15} /></button>}
+  </> : null;
+
+  return <aside className={`preview-rail${open ? " open" : ""}${explorerVisible ? "" : " explorer-hidden"}`} aria-label="Resource workspace" onPointerDownCapture={(event) => {
+    if (!resourceMenu || (event.target instanceof Element && event.target.closest(".resource-context-menu"))) return;
+    setResourceMenu(null);
+  }}>
+    <div className="resource-tabs" role="tablist" aria-label="Open resources">
+      {tabs.map((tab) => <div className={`resource-tab${tab.id === activeId ? " active" : ""}`} key={tab.id}><button type="button" role="tab" aria-selected={tab.id === activeId} onClick={() => updateCurrentWorkspace((current) => ({ ...current, activeId: tab.id, editing: tab.id === current.activeId ? current.editing : false }))} title={tab.name}>{resourceTabIcon(tab)}<span>{tab.name}</span></button><button type="button" className="resource-tab-close" onClick={() => closeTab(tab.id)} title={`Close ${tab.name}`} aria-label={`Close ${tab.name}`}><X size={13} /></button></div>)}
+      <button type="button" className="resource-tab-add" onClick={() => void openWeb()} title="Open web page" aria-label="Open web page"><Plus size={16} /></button>
+      <button type="button" className="resource-rail-close" onClick={onClose} title="Close resource workspace" aria-label="Close resource workspace"><PanelRightClose size={16} /></button>
+    </div>
+    <div className="resource-context-bar">
+      {activeTab?.kind === "web" ? <form className="resource-web-toolbar" onSubmit={(event) => { event.preventDefault(); navigateWeb(activeTab.id, (workspace.webDrafts[activeTab.id] ?? activeTab.url ?? "").trim()); }}><button className="resource-web-control" type="button" onClick={() => refreshWeb(activeTab.id)} disabled={!activeTab.url} title="Refresh page" aria-label="Refresh page"><RefreshCw size={15} /></button><input aria-label="Web address" value={workspace.webDrafts[activeTab.id] ?? activeTab.url ?? ""} onChange={(event) => updateWebDraft(activeTab.id, event.target.value)} placeholder="https://example.com" /><button className="resource-web-control" type="submit" title="Go to address" aria-label="Go to address"><ArrowRight size={15} /></button></form> : activeTab?.kind === "file" ? <div className="resource-breadcrumb">{[project?.display_name, ...breadcrumb].filter(Boolean).map((part, index) => <span key={`${part}-${index}`}>{index ? <b>/</b> : null}{part}</span>)}</div> : <div className="resource-breadcrumb">Files</div>}
+      <div className="resource-actions">
+        {activeFileActions}
+        {activePageActions}
+        <button type="button" onClick={() => void openActiveExternally()} disabled={!activeTab} title="Open externally" aria-label="Open externally"><ExternalLink size={15} /></button>
+        {activeTab?.kind === "file" && <button type="button" onClick={() => project && void openResourceExternally(project.id, activeTab.path, true)} title="Reveal in file explorer" aria-label="Reveal in file explorer"><FolderOpen size={16} /></button>}
+        <button type="button" onClick={() => updateCurrentWorkspace((current) => activeTab?.kind === "web" ? { ...current, webExplorerVisible: !current.webExplorerVisible } : { ...current, explorerVisible: !current.explorerVisible })} title={explorerVisible ? "Hide file explorer" : "Show file explorer"} aria-label={explorerVisible ? "Hide file explorer" : "Show file explorer"}>{explorerVisible ? <ChevronsRight size={16} /> : <ChevronsLeft size={16} />}</button>
+      </div>
+    </div>
+    <div className="resource-body"><main className="resource-canvas">{persistentTabContents}{!activeTab && <ResourceContentView projectId="" tab={null} content="" loading={false} error={null} editing={false} onContentChange={() => undefined} onOpenExternal={() => undefined} />}{resourceMenu && <div className="resource-context-menu-canvas-dismiss" aria-hidden="true" onPointerDown={() => setResourceMenu(null)} onContextMenu={(event) => { event.preventDefault(); setResourceMenu(null); }} />}</main>{explorerVisible && <section className="resource-explorer"><header><strong><FolderOpen size={15} /> Files</strong><span className="resource-explorer-actions"><button type="button" onClick={() => updateCurrentWorkspace((current) => ({ ...current, showHiddenFiles: !current.showHiddenFiles }))} title={workspace.showHiddenFiles ? "Hide hidden files" : "Show hidden files"} aria-label={workspace.showHiddenFiles ? "Hide hidden files" : "Show hidden files"}>{workspace.showHiddenFiles ? <Eye size={15} /> : <EyeOff size={15} />}</button><button type="button" onClick={() => void refreshRoot()} title="Refresh files" aria-label="Refresh files"><RefreshCw size={15} /></button></span></header><nav>{project ? <ResourceTree items={tree} expanded={expanded} children={children} selectedPath={activeTab?.kind === "file" ? activeTab.path : null} showHiddenFiles={workspace.showHiddenFiles} onToggleDirectory={(item) => void toggleDirectory(item)} onOpenFile={openFile} onContextMenu={(item, position) => setResourceMenu({ item, position })} /> : <div className="resource-explorer-empty">Select a project to browse local files.</div>}</nav></section>}</div>
+    {resourceMenu && <ResourceContextMenu item={resourceMenu.item} position={resourceMenu.position} onClose={() => setResourceMenu(null)} onRename={() => void renameResource(resourceMenu.item)} onCopyPath={() => void copyResourcePath(resourceMenu.item.path)} onDelete={() => void deleteResource(resourceMenu.item)} onOpenExternally={() => { setResourceMenu(null); if (project) void openResourceExternally(project.id, resourceMenu.item.path, resourceMenu.item.kind === "directory"); }} />}
+  </aside>;
+}

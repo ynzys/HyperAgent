@@ -8,6 +8,8 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
+import threading
 import webbrowser
 from pathlib import Path
 from typing import Any
@@ -40,6 +42,8 @@ local_env = LocalEnvStore(STATE_ROOT / ".env")
 local_env.load_into_process()
 service = RuntimeService(store)
 MAX_INLINE_RESOURCE_BYTES = 2 * 1024 * 1024
+RESOURCE_TREE_PAGE_SIZE = 250
+resource_write_lock = threading.Lock()
 TEXT_RESOURCE_SUFFIXES = {
     ".md", ".mdx", ".txt", ".rst", ".py", ".ts", ".tsx", ".js", ".jsx", ".json", ".yaml", ".yml",
     ".toml", ".ini", ".cfg", ".conf", ".css", ".scss", ".html", ".htm", ".xml", ".csv", ".sql", ".sh",
@@ -63,6 +67,13 @@ class ResourceContentRequest(BaseModel):
     path: str = Field(min_length=1, max_length=2_000)
     content: str = Field(max_length=MAX_INLINE_RESOURCE_BYTES)
     expected_revision: str | None = Field(default=None, max_length=120)
+
+    @field_validator("content")
+    @classmethod
+    def validate_content_byte_size(cls, value: str) -> str:
+        if len(value.encode("utf-8")) > MAX_INLINE_RESOURCE_BYTES:
+            raise ValueError("Text content must not exceed 2 MB when encoded as UTF-8")
+        return value
 
 
 class ResourceOpenRequest(BaseModel):
@@ -409,7 +420,11 @@ def reorder_conversations(project_id: str, body: ConversationOrderRequest):
 
 
 @app.get("/projects/{project_id}/tree")
-def project_tree(project_id: str, path: str = "", depth: int = 1):
+def project_tree(
+    project_id: str,
+    path: str = Query(default="", max_length=2_000),
+    offset: int = Query(default=0, ge=0),
+):
     try:
         root = Path(store.project(project_id).canonical_path)
         target = (root / path).resolve()
@@ -418,10 +433,13 @@ def project_tree(project_id: str, path: str = "", depth: int = 1):
         raise HTTPException(404, "Project or path not found") from exc
     if not target.exists() or not target.is_dir():
         raise HTTPException(400, "Path is not a directory")
+    entries = sorted(target.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower()))
+    page = entries[offset:offset + RESOURCE_TREE_PAGE_SIZE]
     items: list[dict[str, Any]] = []
-    for entry in sorted(target.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower()))[:250]:
+    for entry in page:
         items.append({"name": entry.name, "path": entry.relative_to(root).as_posix(), "kind": "directory" if entry.is_dir() else "file"})
-    return {"path": path, "items": items}
+    next_offset = offset + len(page)
+    return {"path": path, "items": items, "next_offset": next_offset if next_offset < len(entries) else None}
 
 
 def project_resource_path(project_id: str, path: str) -> tuple[Path, Path]:
@@ -494,19 +512,32 @@ def resource_content(project_id: str, path: str):
 
 @app.put("/projects/{project_id}/resources/content")
 def save_resource_content(project_id: str, body: ResourceContentRequest):
-    root, target = project_resource_path(project_id, body.path)
-    if not target.is_file():
-        raise HTTPException(400, "Path is not a file")
-    media_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
-    if not is_text_resource(target, media_type):
-        raise HTTPException(415, "This resource is not a supported text file")
-    if target.stat().st_size > MAX_INLINE_RESOURCE_BYTES:
-        raise HTTPException(413, "Text files larger than 2 MB must be opened externally")
-    current_revision = resource_revision(target)
-    if body.expected_revision and body.expected_revision != current_revision:
-        raise HTTPException(409, "The file changed outside HyperAgent. Reload it before saving.")
-    target.write_text(body.content, encoding="utf-8")
-    return {"path": target.relative_to(root).as_posix(), "revision": resource_revision(target)}
+    with resource_write_lock:
+        root, target = project_resource_path(project_id, body.path)
+        if not target.is_file():
+            raise HTTPException(400, "Path is not a file")
+        media_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+        if not is_text_resource(target, media_type):
+            raise HTTPException(415, "This resource is not a supported text file")
+        if target.stat().st_size > MAX_INLINE_RESOURCE_BYTES:
+            raise HTTPException(413, "Text files larger than 2 MB must be opened externally")
+        current_revision = resource_revision(target)
+        if body.expected_revision and body.expected_revision != current_revision:
+            raise HTTPException(409, "The file changed outside HyperAgent. Reload it before saving.")
+
+        descriptor, temporary_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent)
+        temporary_path = Path(temporary_name)
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as temporary_file:
+                temporary_file.write(body.content)
+                temporary_file.flush()
+                os.fsync(temporary_file.fileno())
+            shutil.copymode(target, temporary_path)
+            os.replace(temporary_path, target)
+        finally:
+            temporary_path.unlink(missing_ok=True)
+
+        return {"path": target.relative_to(root).as_posix(), "revision": resource_revision(target)}
 
 
 @app.get("/projects/{project_id}/resources/blob")
@@ -524,7 +555,12 @@ def resource_preview(project_id: str, path: str):
     _, target = project_resource_path(project_id, path)
     if not target.is_file():
         raise HTTPException(400, "Path is not a file")
-    return FileResponse(target, media_type=mimetypes.guess_type(target.name)[0] or "application/octet-stream")
+    media_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+    headers = {
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "sandbox allow-scripts allow-forms allow-popups; base-uri 'self'; object-src 'none'",
+    }
+    return FileResponse(target, media_type=media_type, headers=headers)
 
 
 @app.post("/projects/{project_id}/resources/rename")

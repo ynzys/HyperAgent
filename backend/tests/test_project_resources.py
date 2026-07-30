@@ -87,11 +87,46 @@ def test_resource_preview_serves_html_and_its_relative_assets(tmp_path: Path, mo
 
     assert page.status_code == 200
     assert page.headers["content-type"].startswith("text/html")
+    assert "sandbox" in page.headers["content-security-policy"]
+    assert page.headers["x-content-type-options"] == "nosniff"
     assert 'href="assets/site.css"' in page.text
     assert stylesheet.status_code == 200
     assert stylesheet.headers["content-type"].startswith("text/css")
     assert stylesheet.text == "h1 { color: green; }"
     assert escaped.status_code == 404
+
+
+def test_resource_content_rejects_utf8_payloads_larger_than_two_megabytes(tmp_path: Path, monkeypatch):
+    client = resource_client(tmp_path, monkeypatch)
+    workspace = tmp_path / "workspace"
+    project = create_project(client, workspace)
+    document = workspace / "notes.md"
+    document.write_text("# Original", encoding="utf-8")
+
+    response = client.put(
+        f"/projects/{project['id']}/resources/content",
+        json={"path": "notes.md", "content": "😀" * (2 * 1024 * 1024 // 4 + 1)},
+    )
+
+    assert response.status_code == 422
+    assert document.read_text(encoding="utf-8") == "# Original"
+
+
+def test_project_tree_exposes_a_next_offset_for_large_directories(tmp_path: Path, monkeypatch):
+    client = resource_client(tmp_path, monkeypatch)
+    workspace = tmp_path / "workspace"
+    project = create_project(client, workspace)
+    for index in range(251):
+        (workspace / f"file-{index:03d}.txt").write_text("content", encoding="utf-8")
+
+    first_page = client.get(f"/projects/{project['id']}/tree")
+    second_page = client.get(f"/projects/{project['id']}/tree", params={"offset": 250})
+
+    assert first_page.status_code == 200
+    assert len(first_page.json()["items"]) == 250
+    assert first_page.json()["next_offset"] == 250
+    assert second_page.json()["items"] == [{"name": "file-250.txt", "path": "file-250.txt", "kind": "file"}]
+    assert second_page.json()["next_offset"] is None
 
 
 def test_resource_rename_and_delete_stay_within_the_project(tmp_path: Path, monkeypatch):

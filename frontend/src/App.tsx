@@ -447,7 +447,6 @@ export function App() {
       project={state.project}
       workspaceKey={activePreviewWorkspaceKey}
       open={previewOpen}
-      onClose={() => void workspace.togglePreview()}
       onNotice={(message) => dispatch({ type: "SET", key: "notice", value: message })}
     />
     {state.notice && <div className="notice" role="alert"><span>{state.notice}</span><button onClick={() => dispatch({ type: "SET", key: "notice", value: null })}>Dismiss</button></div>}

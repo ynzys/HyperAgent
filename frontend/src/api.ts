@@ -9,6 +9,7 @@ export type Message = { id: string; run_id?: string | null; role: "user" | "assi
 export type Run = { id: string; trigger_message_id: string; status: string; sequence: number; error_message?: string | null };
 export type Detail = { conversation: Conversation; messages: Message[]; runs: Run[]; approvals: unknown[]; artifacts: unknown[] };
 export type TreeItem = { name: string; path: string; kind: "directory" | "file" };
+export type TreePage = { path: string; items: TreeItem[]; next_offset?: number | null };
 export type ResourceContent = { path: string; name: string; media_type: string; content: string; revision: string };
 export type TransportMode = "system" | "direct" | "proxy";
 export type RequestProtocol = "chat_completions" | "responses";
@@ -102,7 +103,7 @@ export const api = {
   deleteProject: (id: string) => request<{ ok: boolean }>(`/projects/${id}`, { method: "DELETE" }),
   conversations: (projectId: string, state: ConversationState) => request<Conversation[]>(`/projects/${projectId}/conversations?state=${encodeURIComponent(state)}`),
   reorderConversations: (projectId: string, state: ConversationState, conversationIds: string[]) => request<Conversation[]>(`/projects/${projectId}/conversations/order`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state, conversation_ids: conversationIds }) }),
-  tree: (id: string, path = "") => request<{ path: string; items: TreeItem[] }>(`/projects/${id}/tree?path=${encodeURIComponent(path)}`),
+  tree: (id: string, path = "", offset = 0) => request<TreePage>(`/projects/${id}/tree?path=${encodeURIComponent(path)}&offset=${offset}`),
   resourceContent: (projectId: string, path: string) => request<ResourceContent>(`/projects/${projectId}/resources/content?path=${encodeURIComponent(path)}`),
   saveResourceContent: (projectId: string, path: string, content: string, expectedRevision: string | null) => request<{ path: string; revision: string }>(`/projects/${projectId}/resources/content`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path, content, expected_revision: expectedRevision }) }),
   resourceBlobUrl: (projectId: string, path: string) => `${API}/projects/${projectId}/resources/blob?path=${encodeURIComponent(path)}`,

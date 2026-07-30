@@ -41,6 +41,22 @@ describe("PreviewRail", () => {
     expect(screen.queryByRole("tab", { name: "notes.md" })).not.toBeInTheDocument();
   });
 
+  it("saves an edited text file with Ctrl+S", async () => {
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [{ name: "notes.md", path: "notes.md", kind: "file" }] });
+    vi.spyOn(api, "resourceContent").mockResolvedValue({ path: "notes.md", name: "notes.md", media_type: "text/markdown", content: "# Notes", revision: "1" });
+    const saveResourceContent = vi.spyOn(api, "saveResourceContent").mockResolvedValue({ path: "notes.md", revision: "2" });
+
+    render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "notes.md" }));
+    await screen.findByRole("tab", { name: "notes.md" });
+    fireEvent.click(screen.getByRole("button", { name: "Edit source" }));
+    const editor = await screen.findByRole("textbox", { name: "Edit notes.md" });
+    fireEvent.change(editor, { target: { value: "# Updated" } });
+    fireEvent.keyDown(document, { key: "s", ctrlKey: true });
+
+    await waitFor(() => expect(saveResourceContent).toHaveBeenCalledWith(project.id, "notes.md", "# Updated", "1"));
+  });
+
   it("opens unsupported Office and binary files externally instead of creating preview tabs", async () => {
     vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [{ name: "report.docx", path: "report.docx", kind: "file" }, { name: "archive.bin", path: "archive.bin", kind: "file" }] });
     const openExternally = vi.spyOn(api, "openResourceExternally").mockResolvedValue({ ok: true });
@@ -225,6 +241,70 @@ describe("PreviewRail", () => {
     view.rerender(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
     expect(document.querySelector<HTMLIFrameElement>("iframe[title=\"Web\"]")).toBe(frame);
     expect(frame?.closest(".resource-tab-content")).not.toHaveClass("resource-content-hidden");
+  });
+
+  it("keeps an opened page mounted when the preview rail is closed", async () => {
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
+    vi.spyOn(api, "applicationSettings").mockResolvedValue({ default_web_url: "about:blank" });
+
+    const view = render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Open web page" }));
+    await screen.findByRole("tab", { name: "Web" });
+    const frame = document.querySelector<HTMLIFrameElement>("iframe[title=\"Web\"]");
+    expect(frame).toBeInTheDocument();
+
+    view.rerender(<PreviewRail project={project} open={false} onClose={vi.fn()} onNotice={vi.fn()} />);
+    expect(document.querySelector<HTMLIFrameElement>("iframe[title=\"Web\"]")).toBe(frame);
+
+    view.rerender(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
+    expect(document.querySelector<HTMLIFrameElement>("iframe[title=\"Web\"]")).toBe(frame);
+  });
+
+  it("rejects non-HTTP addresses before assigning them to the web frame", async () => {
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
+    vi.spyOn(api, "applicationSettings").mockResolvedValue({ default_web_url: "about:blank" });
+    const onNotice = vi.fn();
+
+    render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={onNotice} />);
+    fireEvent.click(screen.getByRole("button", { name: "Open web page" }));
+    const address = await screen.findByRole("textbox", { name: "Web address" });
+    fireEvent.change(address, { target: { value: "javascript:alert(1)" } });
+    fireEvent.submit(address.closest("form")!);
+
+    expect(onNotice).toHaveBeenCalledWith("Enter a complete HTTP or HTTPS address");
+    expect(document.querySelector<HTMLIFrameElement>("iframe[title=\"Web\"]")?.src).toContain("about:blank");
+  });
+
+  it("clears cached directory children when refreshing the file tree", async () => {
+    let rootLoads = 0;
+    vi.spyOn(api, "tree").mockImplementation(async (_projectId, path = "") => {
+      if (!path) {
+        rootLoads += 1;
+        return { path: "", items: [{ name: "docs", path: "docs", kind: "directory" }] };
+      }
+      return { path: "docs", items: [{ name: rootLoads === 1 ? "old.md" : "fresh.md", path: rootLoads === 1 ? "docs/old.md" : "docs/fresh.md", kind: "file" }] };
+    });
+
+    render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
+    const directory = await screen.findByRole("button", { name: "docs" });
+    fireEvent.click(directory);
+    expect(await screen.findByRole("button", { name: "old.md" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Refresh files" }));
+    await waitFor(() => expect(api.tree).toHaveBeenCalledTimes(3));
+    fireEvent.click(screen.getByRole("button", { name: "docs" }));
+    expect(await screen.findByRole("button", { name: "fresh.md" })).toBeInTheDocument();
+  });
+
+  it("loads subsequent pages for a large directory", async () => {
+    vi.spyOn(api, "tree").mockImplementation(async (_projectId, _path = "", offset = 0) => offset === 0
+      ? { path: "", items: [{ name: "first.md", path: "first.md", kind: "file" }], next_offset: 1 }
+      : { path: "", items: [{ name: "second.md", path: "second.md", kind: "file" }], next_offset: null });
+
+    render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
+    expect(await screen.findByRole("button", { name: "first.md" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Load more files" }));
+    expect(await screen.findByRole("button", { name: "second.md" })).toBeInTheDocument();
   });
 
   it("keeps an independent preview workspace for each project", async () => {

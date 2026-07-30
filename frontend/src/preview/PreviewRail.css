@@ -28,7 +28,7 @@
 .resource-tabs {
   min-height: 40px;
   gap: 2px;
-  padding: 3px 7px 0;
+  padding: 3px 46px 0 7px;
   overflow-x: auto;
   border-bottom: 1px solid var(--border-subtle);
 }
@@ -53,7 +53,6 @@
 .resource-tab > button:first-child span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .resource-tab-close,
 .resource-tab-add,
-.resource-rail-close,
 .resource-actions button,
 .resource-explorer header button {
   width: 27px;
@@ -69,7 +68,6 @@
 
 .resource-tab-close:hover,
 .resource-tab-add:hover,
-.resource-rail-close:hover,
 .resource-actions button:not(:disabled):hover,
 .resource-explorer header button:hover { background: var(--surface-hover); color: var(--text-strong); }
 .resource-tab-close { width: 23px; height: 23px; margin-right: 2px; opacity: 0; transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease; }
@@ -77,7 +75,6 @@
 .resource-tab:hover .resource-tab-close,
 .resource-tab-close:focus-visible { opacity: 1; }
 .resource-tab-add { flex: 0 0 auto; }
-.resource-rail-close { margin-left: auto; flex: 0 0 auto; }
 
 .resource-context-bar {
   min-height: 41px;
@@ -116,6 +113,8 @@
 .resource-tree-row:hover { background: var(--surface-hover); color: var(--text-strong); }
 .resource-tree-row.selected { background: var(--surface-hover); color: var(--text-strong); }
 .resource-tree-icon { flex: 0 0 auto; display: grid; color: var(--text-muted); }
+.resource-tree-load-more { width: 100%; min-height: 28px; padding: 0 10px; border: 0; background: transparent; color: var(--text-muted); font-size: 11px; text-align: left; }
+.resource-tree-load-more:hover { background: var(--surface-hover); color: var(--text-strong); }
 .resource-context-menu { position: fixed; z-index: 40; width: 182px; padding: 4px; border: 1px solid var(--border-control); border-radius: 4px; background: var(--surface-rail); box-shadow: 0 8px 20px rgb(0 0 0 / .18); }
 .resource-context-menu-canvas-dismiss { position: absolute; z-index: 30; inset: 0; background: transparent; }
 .resource-context-menu button { width: 100%; min-height: 28px; display: flex; align-items: center; gap: 7px; padding: 0 7px; border: 0; border-radius: 3px; background: transparent; color: var(--text-secondary); font-size: 11px; text-align: left; }

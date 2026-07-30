@@ -690,6 +690,10 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .mobile-theme-toggle { display: none; }
 
 .preview-toggle {
+  position: fixed;
+  top: 13px;
+  right: 14px;
+  z-index: 60;
   width: 30px;
   height: 30px;
   padding: 0;
@@ -706,8 +710,6 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   background: var(--surface-hover);
   color: var(--text-strong);
 }
-
-.shell.preview-open .preview-toggle { display: none; }
 
 .shell.preview-open { grid-template-columns: 280px minmax(0, 1fr) minmax(400px, 40vw); }
 
@@ -1244,8 +1246,8 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 @media (max-width: 860px) {
   .shell { grid-template-columns: 190px minmax(0, 1fr); }
   .shell.preview-open { grid-template-columns: 190px minmax(0, 1fr); }
-  .shell.preview-open .preview-toggle { display: grid; }
   .mobile-theme-toggle { display: inline-grid; }
+  .header-actions { padding-right: 42px; }
   .conversation-header { padding: 0 18px; }
   .transcript,
   .composer,

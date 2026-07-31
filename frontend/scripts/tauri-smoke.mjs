@@ -145,6 +145,14 @@ try {
   await page.keyboard.press("Control+R");
   await nativePreview.getByRole("heading", { name: "Native preview smoke" }).waitFor({ timeout: 20_000 });
   if (await waitForNativePreview(browser, previewUrl) !== nativePreview) throw new Error("Ctrl+R reloaded the application shell or rebuilt its native preview");
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("heading", { name: "Model configurations" }).waitFor({ timeout: 20_000 });
+  const settingsBounds = await page.locator(".settings-shell").boundingBox();
+  if (!settingsBounds || Math.abs(settingsBounds.y) > 1) throw new Error("Settings did not replace the visible application workspace");
+  if (await waitForNativePreview(browser, previewUrl) !== nativePreview) throw new Error("Settings disposed the native preview");
+  await page.locator(".settings-back").click();
+  await nativePreview.getByRole("heading", { name: "Native preview smoke" }).waitFor({ timeout: 20_000 });
+  if (await waitForNativePreview(browser, previewUrl) !== nativePreview) throw new Error("Returning from Settings rebuilt the native preview");
   const nextPreviewUrl = `http://localhost:${apiPort}/projects/${project.id}/resources/preview/next.html`;
   await nativePreview.getByRole("link", { name: "Open next page" }).click();
   const nextPreview = await waitForNativePreview(browser, nextPreviewUrl);

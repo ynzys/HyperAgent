@@ -1,4 +1,8 @@
-use std::{collections::HashMap, sync::Mutex};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+    time::Instant,
+};
 
 use serde::Serialize;
 use tauri::{
@@ -7,6 +11,27 @@ use tauri::{
 };
 
 const PREVIEW_WEBVIEW_PREFIX: &str = "preview-";
+const PARKED_PREVIEW_COORDINATE: f64 = -10_000.0;
+
+#[cfg(target_os = "windows")]
+fn configure_webview2_loopback_resolution() {
+    const ENV_KEY: &str = "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS";
+    const HOST_RESOLVER_RULE: &str = "--host-resolver-rules=\"MAP localhost 127.0.0.1\"";
+
+    let existing = std::env::var(ENV_KEY).unwrap_or_default();
+    if existing.contains("--host-resolver-rules") {
+        return;
+    }
+    let arguments = if existing.trim().is_empty() {
+        HOST_RESOLVER_RULE.to_string()
+    } else {
+        format!("{existing} {HOST_RESOLVER_RULE}")
+    };
+    std::env::set_var(ENV_KEY, arguments);
+}
+
+#[cfg(not(target_os = "windows"))]
+fn configure_webview2_loopback_resolution() {}
 const PREVIEW_LINK_INTERCEPTOR: &str = r#"
 (() => {
   document.addEventListener("click", (event) => {
@@ -27,7 +52,14 @@ const PREVIEW_LINK_INTERCEPTOR: &str = r#"
 "#;
 
 #[derive(Default)]
-struct PreviewWebviewRegistry(Mutex<HashMap<String, tauri::Webview>>);
+struct PreviewWebviewRegistry(Mutex<PreviewWebviewState>);
+
+#[derive(Default)]
+struct PreviewWebviewState {
+    webviews: HashMap<String, tauri::Webview>,
+    active_label: Option<String>,
+    latest_layout_epoch: u64,
+}
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -71,11 +103,11 @@ fn preview_webview(
     label: &str,
 ) -> Result<tauri::Webview, String> {
     validate_preview_label(label)?;
-    let mut webviews = registry
+    let mut state = registry
         .0
         .lock()
         .map_err(|_| "Preview webview registry is unavailable".to_string())?;
-    if let Some(webview) = webviews.get(label) {
+    if let Some(webview) = state.webviews.get(label) {
         return Ok(webview.clone());
     }
 
@@ -88,7 +120,7 @@ fn preview_webview(
         .into_iter()
         .find(|candidate| candidate.label() == label)
         .ok_or_else(|| "Preview webview is no longer available".to_string())?;
-    webviews.insert(label.to_string(), webview.clone());
+    state.webviews.insert(label.to_string(), webview.clone());
     Ok(webview)
 }
 
@@ -101,11 +133,11 @@ async fn preview_webview_create(
 ) -> Result<(), String> {
     validate_preview_label(&label)?;
     let url = parse_preview_url(&url)?;
-    let mut webviews = registry
+    let mut state = registry
         .0
         .lock()
         .map_err(|_| "Preview webview registry is unavailable".to_string())?;
-    if webviews.contains_key(&label) {
+    if state.webviews.contains_key(&label) {
         return Ok(());
     }
     let main_window = app
@@ -116,7 +148,7 @@ async fn preview_webview_create(
         .into_iter()
         .find(|candidate| candidate.label() == label)
     {
-        webviews.insert(label, webview);
+        state.webviews.insert(label, webview);
         return Ok(());
     }
     let navigation_app = app.clone();
@@ -125,11 +157,29 @@ async fn preview_webview_create(
     let popup_label = label.clone();
     let title_app = app.clone();
     let title_label = label.clone();
+    let page_load_started = Arc::new(Mutex::new(None::<Instant>));
+    let page_load_started_callback = page_load_started.clone();
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(url))
         .initialization_script(PREVIEW_LINK_INTERCEPTOR)
         .on_navigation(|target| matches!(target.scheme(), "http" | "https"))
         .on_page_load(move |_, payload| {
-            if matches!(payload.event(), PageLoadEvent::Finished) {
+            if matches!(payload.event(), PageLoadEvent::Started) {
+                if let Ok(mut started) = page_load_started_callback.lock() {
+                    *started = Some(Instant::now());
+                }
+            } else if matches!(payload.event(), PageLoadEvent::Finished) {
+                let elapsed_ms = page_load_started_callback
+                    .lock()
+                    .ok()
+                    .and_then(|mut started| started.take())
+                    .map(|started| started.elapsed().as_millis())
+                    .unwrap_or_default();
+                log::info!(
+                    "Preview webview page load finished: label={}, url={}, elapsed_ms={}",
+                    navigation_label,
+                    payload.url(),
+                    elapsed_ms
+                );
                 let _ = navigation_app.emit_to(
                     "main",
                     "preview-webview-navigation",
@@ -166,17 +216,17 @@ async fn preview_webview_create(
     let webview = main_window
         .add_child(
             builder,
-            LogicalPosition::new(0.0, 0.0),
+            LogicalPosition::new(PARKED_PREVIEW_COORDINATE, PARKED_PREVIEW_COORDINATE),
             LogicalSize::new(1.0, 1.0),
         )
         .map_err(|error| error.to_string())?;
-    webviews.insert(label, webview.clone());
-    webview.hide().map_err(|error| error.to_string())
+    state.webviews.insert(label, webview);
+    Ok(())
 }
 
 #[tauri::command]
 async fn preview_webview_layout(
-    app: AppHandle,
+    _app: AppHandle,
     registry: State<'_, PreviewWebviewRegistry>,
     label: String,
     x: f64,
@@ -185,6 +235,7 @@ async fn preview_webview_layout(
     height: f64,
     visible: bool,
     zoom: f64,
+    epoch: u64,
 ) -> Result<(), String> {
     if !x.is_finite()
         || !y.is_finite()
@@ -197,18 +248,64 @@ async fn preview_webview_layout(
     {
         return Err("Invalid preview webview layout".into());
     }
-    let webview = preview_webview(&app, &registry, &label)?;
-    webview
-        .set_position(LogicalPosition::new(x, y))
-        .map_err(|error| error.to_string())?;
-    webview
-        .set_size(LogicalSize::new(width, height))
-        .map_err(|error| error.to_string())?;
-    webview.set_zoom(zoom).map_err(|error| error.to_string())?;
-    if visible {
-        webview.show().map_err(|error| error.to_string())
+    validate_preview_label(&label)?;
+    let mut state = registry
+        .0
+        .lock()
+        .map_err(|_| "Preview webview registry is unavailable".to_string())?;
+    if epoch < state.latest_layout_epoch {
+        return Ok(());
+    }
+    state.latest_layout_epoch = epoch;
+    let webview = state
+        .webviews
+        .get(&label)
+        .cloned()
+        .ok_or_else(|| "Preview webview is no longer available".to_string())?;
+
+    let previous_active = if visible {
+        state
+            .active_label
+            .replace(label.clone())
+            .filter(|active_label| active_label != &label)
+            .and_then(|active_label| state.webviews.get(&active_label).cloned())
     } else {
-        webview.hide().map_err(|error| error.to_string())
+        if state.active_label.as_deref() == Some(label.as_str()) {
+            state.active_label = None;
+        }
+        None
+    };
+
+    if let Some(previous_active) = previous_active {
+        previous_active
+            .set_position(LogicalPosition::new(
+                PARKED_PREVIEW_COORDINATE,
+                PARKED_PREVIEW_COORDINATE,
+            ))
+            .map_err(|error| error.to_string())?;
+        previous_active
+            .set_size(LogicalSize::new(1.0, 1.0))
+            .map_err(|error| error.to_string())?;
+    }
+
+    if visible {
+        webview
+            .set_position(LogicalPosition::new(x, y))
+            .map_err(|error| error.to_string())?;
+        webview
+            .set_size(LogicalSize::new(width, height))
+            .map_err(|error| error.to_string())?;
+        webview.set_zoom(zoom).map_err(|error| error.to_string())
+    } else {
+        webview
+            .set_position(LogicalPosition::new(
+                PARKED_PREVIEW_COORDINATE,
+                PARKED_PREVIEW_COORDINATE,
+            ))
+            .map_err(|error| error.to_string())?;
+        webview
+            .set_size(LogicalSize::new(1.0, 1.0))
+            .map_err(|error| error.to_string())
     }
 }
 
@@ -241,11 +338,17 @@ async fn preview_webview_close_all(
     registry: State<'_, PreviewWebviewRegistry>,
 ) -> Result<(), String> {
     let webviews = {
-        let mut webviews = registry
+        let mut state = registry
             .0
             .lock()
             .map_err(|_| "Preview webview registry is unavailable".to_string())?;
-        webviews.drain().map(|(_, webview)| webview).collect::<Vec<_>>()
+        state.active_label = None;
+        state.latest_layout_epoch = 0;
+        state
+            .webviews
+            .drain()
+            .map(|(_, webview)| webview)
+            .collect::<Vec<_>>()
     };
     for webview in webviews {
         webview.close().map_err(|error| error.to_string())?;
@@ -259,19 +362,23 @@ async fn preview_webview_close(
     label: String,
 ) -> Result<(), String> {
     validate_preview_label(&label)?;
-    let mut webviews = registry
+    let mut state = registry
         .0
         .lock()
         .map_err(|_| "Preview webview registry is unavailable".to_string())?;
-    if let Some(webview) = webviews.get(&label) {
+    if let Some(webview) = state.webviews.get(&label) {
         webview.close().map_err(|error| error.to_string())?;
-        webviews.remove(&label);
+        state.webviews.remove(&label);
+        if state.active_label.as_deref() == Some(label.as_str()) {
+            state.active_label = None;
+        }
     }
     Ok(())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    configure_webview2_loopback_resolution();
     tauri::Builder::default()
         .manage(PreviewWebviewRegistry::default())
         .plugin(tauri_plugin_dialog::init())

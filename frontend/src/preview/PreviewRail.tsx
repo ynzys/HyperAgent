@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, ChevronsLeft, ChevronsRight, Copy, ExternalLink, Eye, EyeOff, File, FileAudio, FileImage, FileText, FileVideo, FolderOpen, Globe, PanelRightOpen, Pencil, Plus, RefreshCw, RotateCcw, Save, X, ZoomIn, ZoomOut } from "lucide-react";
 import { api, type Project, type TreeItem } from "../api";
 import { ResourceContentView, WebContentView } from "./ResourceContentView";
@@ -96,6 +96,7 @@ function resourceTabIcon(tab: ResourceTab) {
 export function PreviewRail({ project, workspaceKey, open, occluded = false, onNotice }: PreviewRailProps) {
   const [workspaces, setWorkspaces] = useState<Record<string, ProjectPreviewWorkspace>>({});
   const [resourceMenu, setResourceMenu] = useState<ResourceMenuState | null>(null);
+  const nativeLayoutEpochRef = useRef({ scope: "", value: 0 });
   const projectId = project?.id || null;
   const activeWorkspaceKey = workspaceKey || (projectId ? `${projectId}:` : null);
   const workspace = projectId && activeWorkspaceKey ? workspaces[activeWorkspaceKey] || createProjectPreviewWorkspace(projectId) : createProjectPreviewWorkspace();
@@ -121,6 +122,19 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onN
   const activePageZoom = activeTab ? webZooms[activeTab.id] || 1 : 1;
   const activeContent = activeTab?.kind === "file" ? contents[activeTab.path] : undefined;
   const breadcrumb = useMemo(() => activeTab?.kind === "file" ? activeTab.path.split("/") : [], [activeTab]);
+  const nativeLayoutScope = [
+    activeWorkspaceKey || "",
+    activeId || "",
+    activeTab?.kind || "",
+    editing ? "editing" : "viewing",
+    open ? "open" : "closed",
+    occluded ? "occluded" : "clear",
+    resourceMenu ? "menu" : "clear-menu",
+  ].join(":");
+  if (nativeLayoutEpochRef.current.scope !== nativeLayoutScope) {
+    nativeLayoutEpochRef.current = { scope: nativeLayoutScope, value: nativeLayoutEpochRef.current.value + 1 };
+  }
+  const nativeLayoutEpoch = nativeLayoutEpochRef.current.value;
 
   useEffect(() => {
     if (!open || !project || !activeWorkspaceKey || workspace.treeLoaded) return;
@@ -436,9 +450,9 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onN
     const ownerContent = tab.kind === "file" ? ownerWorkspace.contents[tab.path] : undefined;
     return <div className={`resource-tab-content${active ? "" : " resource-content-hidden"}`} key={`${ownerWorkspaceKey}:${tab.id}`} aria-hidden={!active}>
       {tab.kind === "web"
-        ? <WebContentView tabId={tab.id} previewKey={`${ownerWorkspaceKey}:${tab.id}`} title={tab.name} url={tab.url || ""} active={active} visible={active && open && !occluded && !resourceMenu} reloadKey={ownerWorkspace.webFrameKeys[tab.id] || 0} zoom={ownerWorkspace.webZooms?.[tab.id] || 1} sandbox="allow-forms allow-popups allow-scripts" onWebNavigation={(url) => reflectWebNavigation(ownerWorkspaceKey, ownerWorkspace.projectId, tab.id, url)} onWebOpenRequest={openWebAtUrl} onWebTitleChange={(title) => reflectWebTitle(ownerWorkspaceKey, ownerWorkspace.projectId, tab.id, title)} onNativeError={onNotice} />
+        ? <WebContentView tabId={tab.id} previewKey={`${ownerWorkspaceKey}:${tab.id}`} title={tab.name} url={tab.url || ""} active={active} visible={active && open && !occluded && !resourceMenu} layoutEpoch={nativeLayoutEpoch} reloadKey={ownerWorkspace.webFrameKeys[tab.id] || 0} zoom={ownerWorkspace.webZooms?.[tab.id] || 1} sandbox="allow-forms allow-popups allow-scripts" onWebNavigation={(url) => reflectWebNavigation(ownerWorkspaceKey, ownerWorkspace.projectId, tab.id, url)} onWebOpenRequest={openWebAtUrl} onWebTitleChange={(title) => reflectWebTitle(ownerWorkspaceKey, ownerWorkspace.projectId, tab.id, title)} onNativeError={onNotice} />
         : ownerKind === "html"
-          ? <><WebContentView tabId={tab.id} previewKey={`${ownerWorkspaceKey}:${tab.id}`} title={tab.name} url={api.resourcePreviewUrl(ownerWorkspace.projectId, tab.path)} active={active && !ownerWorkspace.editing} visible={active && !ownerWorkspace.editing && open && !occluded && !resourceMenu} reloadKey={ownerWorkspace.webFrameKeys[tab.id] || 0} zoom={ownerWorkspace.webZooms?.[tab.id] || 1} sandbox="allow-forms allow-popups allow-scripts" onWebNavigation={(url) => reflectWebNavigation(ownerWorkspaceKey, ownerWorkspace.projectId, tab.id, url)} onWebOpenRequest={openWebAtUrl} onNativeError={onNotice} />{active && ownerWorkspace.editing && <ResourceContentView projectId={ownerWorkspace.projectId} tab={tab} content={ownerContent?.content || ""} loading={Boolean(ownerContent?.loading)} error={ownerContent?.error || null} editing onContentChange={(value) => updateContent(ownerWorkspaceKey, ownerWorkspace.projectId, tab.path, value)} onOpenExternal={() => void openResourceExternally(ownerWorkspace.projectId, tab.path)} onWebOpenRequest={openWebAtUrl} />}</>
+          ? <><WebContentView tabId={tab.id} previewKey={`${ownerWorkspaceKey}:${tab.id}`} title={tab.name} url={api.resourcePreviewUrl(ownerWorkspace.projectId, tab.path)} active={active && !ownerWorkspace.editing} visible={active && !ownerWorkspace.editing && open && !occluded && !resourceMenu} layoutEpoch={nativeLayoutEpoch} reloadKey={ownerWorkspace.webFrameKeys[tab.id] || 0} zoom={ownerWorkspace.webZooms?.[tab.id] || 1} sandbox="allow-forms allow-popups allow-scripts" onWebNavigation={(url) => reflectWebNavigation(ownerWorkspaceKey, ownerWorkspace.projectId, tab.id, url)} onWebOpenRequest={openWebAtUrl} onNativeError={onNotice} />{active && ownerWorkspace.editing && <ResourceContentView projectId={ownerWorkspace.projectId} tab={tab} content={ownerContent?.content || ""} loading={Boolean(ownerContent?.loading)} error={ownerContent?.error || null} editing onContentChange={(value) => updateContent(ownerWorkspaceKey, ownerWorkspace.projectId, tab.path, value)} onOpenExternal={() => void openResourceExternally(ownerWorkspace.projectId, tab.path)} onWebOpenRequest={openWebAtUrl} />}</>
           : <ResourceContentView projectId={ownerWorkspace.projectId} tab={tab} content={ownerContent?.content || ""} loading={Boolean(ownerContent?.loading)} error={ownerContent?.error || null} editing={active && ownerWorkspace.editing} onContentChange={(value) => updateContent(ownerWorkspaceKey, ownerWorkspace.projectId, tab.path, value)} onOpenExternal={() => void openResourceExternally(ownerWorkspace.projectId, tab.path)} onWebOpenRequest={openWebAtUrl} />}
     </div>;
   }));

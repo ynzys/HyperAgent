@@ -81,6 +81,8 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   color-scheme: dark;
 }
 
+.shell.shell-hidden { display: none; }
+
 .shell[data-theme="light"] {
   --canvas: #f5f7f4;
   --surface-rail: #eef2ed;

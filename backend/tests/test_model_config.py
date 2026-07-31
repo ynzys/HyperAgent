@@ -1,8 +1,10 @@
+import importlib
 import os
 import sqlite3
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
 from app.env_store import LocalEnvStore
 from app import model_catalog
@@ -34,6 +36,39 @@ def test_model_catalog_is_cached_per_profile(tmp_path: Path):
 
     assert store.replace_models_for_profile(profile.id, ["model-b", "model-a", "model-a"]) == ["model-a", "model-b"]
     assert store.replace_models_for_profile(profile.id, ["model-c"]) == ["model-c"]
+
+
+def test_saving_a_profile_persists_its_previewed_model_catalog(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("HYPERAGENT_DATA_DIR", str(tmp_path / "data"))
+    import app.main as main
+
+    main = importlib.reload(main)
+    client = TestClient(main.app)
+    saved = client.post(
+        "/model-profiles",
+        json={
+            "name": "Configured",
+            "base_url": "https://models.example.test/v1",
+            "model": "model-a",
+            "discovered_models": [
+                {"model_id": "model-b", "context_window": 128_000},
+                {"model_id": "model-a", "context_window": None},
+            ],
+        },
+    )
+
+    assert saved.status_code == 200
+    profile_id = saved.json()["id"]
+    reloaded = importlib.reload(main)
+    catalog = TestClient(reloaded.app).get(f"/model-profiles/{profile_id}/models")
+
+    assert catalog.status_code == 200
+    assert catalog.json()["models"] == ["model-a", "model-b"]
+    capabilities = {item["model_id"]: item for item in catalog.json()["capabilities"]}
+    assert capabilities["model-a"]["context_window"] is None
+    assert capabilities["model-a"]["source"] == "unknown"
+    assert capabilities["model-b"]["context_window"] == 128_000
+    assert capabilities["model-b"]["source"] == "provider"
 
 
 def test_manual_model_capability_survives_a_provider_catalog_refresh(tmp_path: Path):

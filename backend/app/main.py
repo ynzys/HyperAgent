@@ -211,6 +211,21 @@ class ConversationOrderRequest(BaseModel):
     conversation_ids: list[str]
 
 
+class DiscoveredModelRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    model_id: str = Field(min_length=1, max_length=512)
+    context_window: int | None = Field(default=None, ge=1)
+
+    @field_validator("model_id")
+    @classmethod
+    def validate_model_id(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("A discovered model ID is required")
+        return normalized
+
+
 class ProfileRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -227,6 +242,7 @@ class ProfileRequest(BaseModel):
     transport_mode: TransportMode = TransportMode.SYSTEM
     proxy_url: str = ""
     is_default: bool = False
+    discovered_models: list[DiscoveredModelRequest] = Field(default_factory=list, max_length=1_000)
 
     @field_validator("api_key_env")
     @classmethod
@@ -836,12 +852,20 @@ def preview_model_catalog_response(base_url: str, models: list[str | DiscoveredM
 @app.post("/model-profiles")
 def save_profile(body: ProfileRequest):
     try:
-        profile_data = body.model_dump(exclude={"api_key", "clear_api_key"})
+        profile_data = body.model_dump(exclude={"api_key", "clear_api_key", "discovered_models"})
         profile = store.save_profile(profile_data)
         if body.clear_api_key:
             local_env.remove(profile.api_key_env)
         elif body.api_key:
             local_env.set(profile.api_key_env, body.api_key)
+        if body.discovered_models:
+            store.replace_models_for_profile(
+                profile.id,
+                [
+                    DiscoveredModel(model_id=item.model_id, context_window=item.context_window)
+                    for item in body.discovered_models
+                ],
+            )
         return profile_response(profile)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc

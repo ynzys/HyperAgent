@@ -175,6 +175,12 @@ export function Settings({ profiles, theme, resolvedTheme, onClose, onThemeChang
     try {
       const savedProxyUrl = transportMode === "proxy" ? proxyUrl.trim() : "";
       const replacementApiKey = apiKeyMasked ? undefined : apiKey || undefined;
+      const discoveredModels = selected || !catalog?.models.length
+        ? undefined
+        : catalog.models.map((modelId) => ({
+            model_id: modelId,
+            context_window: catalog.capabilities.find((capability) => capability.model_id === modelId)?.context_window ?? null,
+          }));
       const saved = await api.saveProfile({
         id: selected?.id,
         name: name.trim() || "OpenAI-compatible",
@@ -186,6 +192,7 @@ export function Settings({ profiles, theme, resolvedTheme, onClose, onThemeChang
         transport_mode: transportMode,
         proxy_url: savedProxyUrl,
         is_default: selected?.is_default || profiles.length === 0,
+        ...(discoveredModels ? { discovered_models: discoveredModels } : {}),
       });
       setSelectedId(saved.id);
       setApiKey(saved.api_key_configured ? apiKeyMask(saved.api_key_length) : "");

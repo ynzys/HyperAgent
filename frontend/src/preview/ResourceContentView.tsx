@@ -26,6 +26,7 @@ type WebContentViewProps = {
   url: string;
   active: boolean;
   visible: boolean;
+  layoutEpoch: number;
   reloadKey: number;
   zoom: number;
   sandbox: string;
@@ -44,7 +45,7 @@ function previewWebviewLabel(previewKey: string) {
   return `preview-${Array.from(encoded, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
 }
 
-export function WebContentView({ tabId, previewKey, title, url, active, visible, reloadKey, zoom, sandbox, onWebNavigation, onWebOpenRequest, onWebTitleChange, onNativeError }: WebContentViewProps) {
+export function WebContentView({ tabId, previewKey, title, url, active, visible, layoutEpoch, reloadKey, zoom, sandbox, onWebNavigation, onWebOpenRequest, onWebTitleChange, onNativeError }: WebContentViewProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const navigationCallbackRef = useRef(onWebNavigation);
   const openRequestCallbackRef = useRef(onWebOpenRequest);
@@ -53,12 +54,24 @@ export function WebContentView({ tabId, previewKey, title, url, active, visible,
   const requestedUrlRef = useRef(url);
   const appliedReloadRef = useRef(reloadKey);
   const nativeStateRef = useRef<NativePreviewState>({ label: null, creating: false, created: false });
+  const recoveryAttemptsRef = useRef(0);
   const usingNativeWebview = isTauri();
   const nativeLabel = useMemo(() => previewWebviewLabel(previewKey), [previewKey]);
   const [nativeReady, setNativeReady] = useState(false);
   const [nativeError, setNativeError] = useState<string | null>(null);
+  const [recoveryKey, setRecoveryKey] = useState(0);
   const frameScale = `${zoom}`;
   const frameSize = `${100 / zoom}%`;
+
+  function recoverUnavailableNativeWebview(message: string) {
+    if (!/preview webview is no longer available/i.test(message) || recoveryAttemptsRef.current >= 2) return false;
+    recoveryAttemptsRef.current += 1;
+    nativeStateRef.current = { label: null, creating: false, created: false };
+    setNativeReady(false);
+    setNativeError(null);
+    setRecoveryKey((current) => current + 1);
+    return true;
+  }
 
   useEffect(() => {
     navigationCallbackRef.current = onWebNavigation;
@@ -82,6 +95,7 @@ export function WebContentView({ tabId, previewKey, title, url, active, visible,
           return;
         }
         nativeStateRef.current = { label: nativeLabel, creating: false, created: true };
+        recoveryAttemptsRef.current = 0;
         requestedUrlRef.current = url;
         appliedReloadRef.current = reloadKey;
         setNativeReady(true);
@@ -93,7 +107,7 @@ export function WebContentView({ tabId, previewKey, title, url, active, visible,
         setNativeError(message);
         errorCallbackRef.current?.(`Unable to start the native web preview: ${message}`);
       });
-  }, [nativeLabel, reloadKey, url, usingNativeWebview]);
+  }, [nativeLabel, recoveryKey, url, usingNativeWebview]);
 
   useEffect(() => {
     if (!usingNativeWebview) return;
@@ -106,7 +120,7 @@ export function WebContentView({ tabId, previewKey, title, url, active, visible,
   }, [nativeLabel, usingNativeWebview]);
 
   useEffect(() => {
-    if (!usingNativeWebview || !nativeReady) return;
+    if (!usingNativeWebview) return;
     let unlistenNavigation: (() => void) | undefined;
     let unlistenPopup: (() => void) | undefined;
     let unlistenTitle: (() => void) | undefined;
@@ -136,13 +150,14 @@ export function WebContentView({ tabId, previewKey, title, url, active, visible,
       unlistenPopup?.();
       unlistenTitle?.();
     };
-  }, [nativeLabel, nativeReady, usingNativeWebview]);
+  }, [nativeLabel, usingNativeWebview]);
 
   useEffect(() => {
     if (!usingNativeWebview || !nativeReady || !url || requestedUrlRef.current === url) return;
     requestedUrlRef.current = url;
     void invoke("preview_webview_navigate", { label: nativeLabel, url }).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : String(error);
+      if (recoverUnavailableNativeWebview(message)) return;
       setNativeError(message);
       errorCallbackRef.current?.(`Unable to navigate the native web preview: ${message}`);
     });
@@ -153,6 +168,7 @@ export function WebContentView({ tabId, previewKey, title, url, active, visible,
     appliedReloadRef.current = reloadKey;
     void invoke("preview_webview_reload", { label: nativeLabel }).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : String(error);
+      if (recoverUnavailableNativeWebview(message)) return;
       setNativeError(message);
       errorCallbackRef.current?.(`Unable to reload the native web preview: ${message}`);
     });
@@ -175,12 +191,14 @@ export function WebContentView({ tabId, previewKey, title, url, active, visible,
         height: Math.max(bounds.height, 1),
         visible: shouldShow,
         zoom,
+        epoch: layoutEpoch,
       };
       const signature = JSON.stringify(layout);
       if (signature === previousLayout) return;
       previousLayout = signature;
       void invoke("preview_webview_layout", layout).catch((error: unknown) => {
         const message = error instanceof Error ? error.message : String(error);
+        if (recoverUnavailableNativeWebview(message)) return;
         setNativeError(message);
         errorCallbackRef.current?.(`Unable to position the native web preview: ${message}`);
       });
@@ -192,13 +210,13 @@ export function WebContentView({ tabId, previewKey, title, url, active, visible,
     const observer = new ResizeObserver(scheduleLayout);
     observer.observe(host);
     window.addEventListener("resize", scheduleLayout);
-    scheduleLayout();
+    syncLayout();
     return () => {
       cancelAnimationFrame(animationFrame);
       observer.disconnect();
       window.removeEventListener("resize", scheduleLayout);
     };
-  }, [nativeLabel, nativeReady, usingNativeWebview, visible, zoom]);
+  }, [layoutEpoch, nativeLabel, nativeReady, usingNativeWebview, visible, zoom]);
 
   const fallbackFrame = url
     ? <iframe key={`${tabId}:${reloadKey}`} title={title} src={url} sandbox={sandbox} style={{ width: frameSize, height: frameSize, transform: `scale(${frameScale})` }} />

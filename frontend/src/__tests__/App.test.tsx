@@ -72,6 +72,38 @@ describe("App transcript scrolling", () => {
     await waitFor(() => expect(scrollTo).toHaveBeenCalledWith(900));
   });
 
+  it("keeps the active Web preview mounted while Settings is open", async () => {
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
+    vi.spyOn(api, "conversation").mockResolvedValue(detail);
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
+    vi.spyOn(api, "applicationSettings").mockResolvedValue({ default_web_url: "about:blank" });
+
+    render(<App />);
+    const projectExpander = await screen.findByLabelText(/(Expand|Collapse) chats for Demo/);
+    if (projectExpander.getAttribute("aria-label")?.startsWith("Expand")) fireEvent.click(projectExpander);
+    fireEvent.click((await screen.findByText("Existing chat")).closest("button")!);
+    await screen.findByText("Existing response");
+
+    fireEvent.click(screen.getByRole("button", { name: "Open preview" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open web page" }));
+    const webTab = await screen.findByRole("tab", { name: "Web" });
+    const frame = await waitFor(() => {
+      const element = document.querySelector<HTMLIFrameElement>('iframe[title="Web"]');
+      expect(element).toBeInTheDocument();
+      return element!;
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    await screen.findByRole("heading", { name: "Model configurations" });
+    fireEvent.click(document.querySelector<HTMLButtonElement>(".settings-back")!);
+
+    expect(await screen.findByRole("tab", { name: "Web" })).toBe(webTab);
+    expect(webTab).toHaveAttribute("aria-selected", "true");
+    expect(document.querySelector<HTMLIFrameElement>('iframe[title="Web"]')).toBe(frame);
+  });
+
   it("compacts the selected chat from the composer shortcut", async () => {
     const scrollTo = vi.fn();
     Object.defineProperties(HTMLDivElement.prototype, {

@@ -39,7 +39,7 @@ export function App() {
   const resolvedTheme = state.theme === "system" ? systemTheme : state.theme;
   const activePreviewWorkspaceKey = previewWorkspaceKey(state.project?.id, state.selectedConversationId);
   const previewOpen = Boolean(activePreviewWorkspaceKey && state.previewOpenByWorkspace[activePreviewWorkspaceKey]);
-  const previewOccluded = Boolean(state.notice || state.pendingDeletion || activeProjectDragId || activeConversationDrag);
+  const previewOccluded = Boolean(state.showSettings || state.notice || state.pendingDeletion || activeProjectDragId || activeConversationDrag);
 
   const workspace = useWorkspaceNavigation({
     state,
@@ -378,18 +378,8 @@ export function App() {
     }
   }
 
-  if (state.showSettings) {
-    return <Settings
-      profiles={state.profiles}
-      theme={state.theme}
-      resolvedTheme={resolvedTheme}
-      onClose={closeSettings}
-      onThemeChange={(theme) => dispatch({ type: "SET_THEME", value: theme })}
-      onSaved={refreshProfiles}
-    />;
-  }
-
-  return <main className={`shell${previewOpen ? " preview-open" : ""}`} data-theme={resolvedTheme} onContextMenu={(event) => { if (shouldSuppressWorkspaceContextMenu(event.target)) event.preventDefault(); }}>
+  return <>
+    <main className={`shell${previewOpen ? " preview-open" : ""}${state.showSettings ? " shell-hidden" : ""}`} data-theme={resolvedTheme} hidden={state.showSettings} aria-hidden={state.showSettings || undefined} onContextMenu={(event) => { if (shouldSuppressWorkspaceContextMenu(event.target)) event.preventDefault(); }}>
     <div ref={conversationDragOverlayRootRef} className="conversation-drag-overlay-root" />
     <WorkspaceSidebar projectListState={state.projectListState} isChoosingFolder={state.isChoosingFolder} isLoadingConversations={state.isLoadingConversations} conversationListState={state.conversationListState} theme={state.theme} resolvedTheme={resolvedTheme} onOpenProject={() => void workspace.openProject()} onProjectListStateChange={(nextState) => void workspace.changeProjectListState(nextState)} onConversationListStateChange={(nextState) => void workspace.changeConversationListState(nextState)} onOpenSettings={() => dispatch({ type: "SET", key: "showSettings", value: true })} onToggleTheme={toggleTheme}>
       <WorkspaceProjectList
@@ -470,5 +460,14 @@ export function App() {
     />
     {state.notice && <div className="notice" role="alert"><span>{state.notice}</span><button onClick={() => dispatch({ type: "SET", key: "notice", value: null })}>Dismiss</button></div>}
     {state.pendingDeletion && <DeleteConversationDialog conversation={state.pendingDeletion} deleting={state.conversationActionId === state.pendingDeletion.id} onCancel={() => dispatch({ type: "SET", key: "pendingDeletion", value: null })} onConfirm={deleteConversation} />}
-  </main>;
+    </main>
+    {state.showSettings && <Settings
+      profiles={state.profiles}
+      theme={state.theme}
+      resolvedTheme={resolvedTheme}
+      onClose={closeSettings}
+      onThemeChange={(theme) => dispatch({ type: "SET_THEME", value: theme })}
+      onSaved={refreshProfiles}
+    />}
+  </>;
 }

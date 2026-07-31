@@ -61,6 +61,42 @@ describe("Settings model capabilities", () => {
     const request = saveProfile.mock.calls[0][0];
     expect(request).not.toHaveProperty("context_window");
     expect(request).not.toHaveProperty("output_token_reserve");
+    expect(request).not.toHaveProperty("discovered_models");
+  });
+
+  it("persists a new profile's previewed model catalog when saving", async () => {
+    const previewCatalog: ModelCatalog = {
+      base_url: "https://models.example.test/v1",
+      models: ["model-a", "model-b"],
+      capabilities: [
+        { model_id: "model-a", context_window: null, source: "unknown" },
+        { model_id: "model-b", context_window: 128_000, source: "provider" },
+      ],
+    };
+    const saved = { ...profile, id: "new-profile", model: "model-a", base_url: previewCatalog.base_url };
+    const previewProfileModels = vi.spyOn(api, "previewProfileModels").mockResolvedValue(previewCatalog);
+    const saveProfile = vi.spyOn(api, "saveProfile").mockResolvedValue(saved);
+    const refreshProfileModels = vi.spyOn(api, "refreshProfileModels");
+    const onSaved = vi.fn().mockResolvedValue(undefined);
+    render(<Settings profiles={[]} theme="dark" resolvedTheme="dark" onClose={vi.fn()} onThemeChange={vi.fn()} onSaved={onSaved} />);
+
+    fireEvent.change(screen.getByLabelText("Connection name"), { target: { value: "New connection" } });
+    fireEvent.change(screen.getByLabelText("API URL"), { target: { value: previewCatalog.base_url } });
+    fireEvent.change(screen.getByPlaceholderText("Paste API key"), { target: { value: "test-key" } });
+    fireEvent.click(screen.getByRole("button", { name: "Refresh models" }));
+    await waitFor(() => expect(previewProfileModels).toHaveBeenCalled());
+
+    fireEvent.click(screen.getByRole("button", { name: "Save configuration" }));
+    await waitFor(() => expect(saveProfile).toHaveBeenCalledWith(expect.objectContaining({
+      model: "model-a",
+      discovered_models: [
+        { model_id: "model-a", context_window: null },
+        { model_id: "model-b", context_window: 128_000 },
+      ],
+    })));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    expect(refreshProfileModels).not.toHaveBeenCalled();
+    expect(saveProfile.mock.invocationCallOrder[0]).toBeLessThan(onSaved.mock.invocationCallOrder[0]);
   });
 
   it("keeps automatic compaction as a global setting", async () => {

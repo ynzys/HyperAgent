@@ -18,7 +18,13 @@ export type ResourceContent = { path: string; name: string; media_type: string; 
 export type TransportMode = "system" | "direct" | "proxy";
 export type RequestProtocol = "chat_completions" | "responses";
 export type Profile = { id: string; name: string; provider: string; model: string; base_url: string; api_key_env: string; temperature: number; request_protocol?: RequestProtocol; transport_mode?: TransportMode; proxy_url?: string; is_default: boolean; api_key_configured: boolean; api_key_length?: number };
-export type ProfileInput = Partial<Profile> & { name: string; model: string; api_key?: string; clear_api_key?: boolean };
+export type ProfileInput = Partial<Profile> & {
+  name: string;
+  model: string;
+  api_key?: string;
+  clear_api_key?: boolean;
+  discovered_models?: Array<Pick<ModelCapability, "model_id" | "context_window">>;
+};
 export type ChooseProjectResult = { cancelled: boolean; project?: Project; conversations?: Conversation[] };
 export type ModelCapability = {
   model_id: string;

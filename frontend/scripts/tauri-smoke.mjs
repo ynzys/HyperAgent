@@ -88,6 +88,7 @@ try {
   await mkdir(workspace);
   await writeFile(path.join(workspace, "index.html"), "<!doctype html><title>Native preview smoke</title><h1>Native preview smoke</h1><a href=\"next.html\">Open next page</a>", "utf8");
   await writeFile(path.join(workspace, "next.html"), "<!doctype html><title>Native preview next</title><h1>Native preview next</h1>", "utf8");
+  await writeFile(path.join(workspace, "links.md"), "[Open Markdown web link](https://example.com/markdown-preview)", "utf8");
   backend = start(python, ["-m", "uvicorn", "app.main:app", "--app-dir", "backend", "--host", "127.0.0.1", "--port", String(apiPort)], {
     cwd: repositoryDir,
     env: { ...process.env, HYPERAGENT_DATA_DIR: path.join(dataRoot, "data") },
@@ -150,6 +151,15 @@ try {
   if (nextPreview === nativePreview) throw new Error("Local links reused the originating native preview");
   await nextPreview.getByRole("heading", { name: "Native preview next" }).waitFor({ timeout: 20_000 });
   if (nativePreview.url() !== previewUrl) throw new Error("Local link navigation changed the originating preview URL");
+  await page.getByRole("tab", { name: "index.html", exact: true }).click();
+  await nativePreview.getByRole("heading", { name: "Native preview smoke" }).waitFor({ timeout: 20_000 });
+
+  await page.getByRole("button", { name: "links.md", exact: true }).click();
+  const shellUrl = page.url();
+  await page.getByRole("link", { name: "Open Markdown web link" }).click();
+  const markdownPreview = await waitForNativePreview(browser, "https://example.com/markdown-preview");
+  if (markdownPreview === nativePreview || markdownPreview === nextPreview) throw new Error("Markdown links did not open a separate native preview");
+  if (page.url() !== shellUrl) throw new Error("Markdown link navigation replaced the application shell");
   await page.getByRole("tab", { name: "index.html", exact: true }).click();
   await nativePreview.getByRole("heading", { name: "Native preview smoke" }).waitFor({ timeout: 20_000 });
 

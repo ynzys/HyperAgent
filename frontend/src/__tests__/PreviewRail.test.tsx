@@ -235,6 +235,27 @@ describe("PreviewRail", () => {
     expect(address).toHaveValue("https://example.com/start");
   });
 
+  it("opens Markdown web links in a new web tab instead of navigating the application", async () => {
+    nativePreview.enabled = true;
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [{ name: "notes.md", path: "notes.md", kind: "file" }] });
+    vi.spyOn(api, "resourceContent").mockResolvedValue({
+      path: "notes.md",
+      name: "notes.md",
+      media_type: "text/markdown",
+      content: "[Open documentation](https://example.com/docs)",
+      revision: "1",
+    });
+
+    render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "notes.md" }));
+    fireEvent.click(await screen.findByRole("link", { name: "Open documentation" }));
+
+    const webTab = await screen.findByRole("tab", { name: "example.com" });
+    expect(webTab).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "notes.md" })).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Web address" })).toHaveValue("https://example.com/docs");
+  });
+
   it("creates a native webview after an empty address is filled", async () => {
     nativePreview.enabled = true;
     vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });

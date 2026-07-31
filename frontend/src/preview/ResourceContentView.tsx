@@ -16,6 +16,7 @@ type ResourceContentViewProps = {
   editing: boolean;
   onContentChange: (value: string) => void;
   onOpenExternal: () => void;
+  onWebOpenRequest?: (url: string) => void;
 };
 
 type WebContentViewProps = {
@@ -210,7 +211,7 @@ export function WebContentView({ tabId, previewKey, title, url, active, visible,
   return <div ref={hostRef} className={`resource-web resource-native-web${active ? "" : " resource-content-hidden"}`} aria-hidden={!active}>{nativeError && <div className="resource-empty"><FileWarning size={24} /><strong>Native preview unavailable</strong><span>{nativeError}</span></div>}</div>;
 }
 
-export function ResourceContentView({ projectId, tab, content, loading, error, editing, onContentChange, onOpenExternal }: ResourceContentViewProps) {
+export function ResourceContentView({ projectId, tab, content, loading, error, editing, onContentChange, onOpenExternal, onWebOpenRequest }: ResourceContentViewProps) {
   if (!tab) return <div className="resource-empty"><Globe2 size={24} /><strong>Select a local file</strong><span>Opened files and web pages stay available as tabs here.</span></div>;
   if (tab.kind === "web") return null;
   const kind = resourceKind(tab.path);
@@ -223,6 +224,18 @@ export function ResourceContentView({ projectId, tab, content, loading, error, e
   if (loading) return <div className="resource-empty">Loading file...</div>;
   if (error) return <div className="resource-empty"><FileWarning size={24} /><strong>Unable to load this file</strong><span>{error}</span></div>;
   if (editing) return <textarea className="resource-editor" aria-label={`Edit ${tab.name}`} value={content} onChange={(event) => onContentChange(event.target.value)} spellCheck={false} />;
-  if (kind === "markdown") return <article className="resource-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]}>{content}</ReactMarkdown></article>;
+  if (kind === "markdown") return <article className="resource-markdown" onClickCapture={(event) => {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (!(event.target instanceof Element)) return;
+    const link = event.target.closest<HTMLAnchorElement>("a[href]");
+    if (!link) return;
+    event.preventDefault();
+    try {
+      const url = new URL(link.href);
+      if (url.protocol === "http:" || url.protocol === "https:") onWebOpenRequest?.(url.toString());
+    } catch {
+      // Markdown links must never navigate the application shell.
+    }
+  }}><ReactMarkdown remarkPlugins={[remarkGfm]}>{content}</ReactMarkdown></article>;
   return <pre className="resource-text"><code>{content}</code></pre>;
 }

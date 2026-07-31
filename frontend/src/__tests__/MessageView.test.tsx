@@ -29,6 +29,26 @@ describe("MessageView", () => {
     expect(screen.getByText("HYPERAGENT")).toBeInTheDocument();
   });
 
+  it("unwraps the transport envelope from an assistant response", () => {
+    const message = {
+      id: "envelope",
+      role: "assistant" as const,
+      content: JSON.stringify({
+        steps: [
+          { kind: "output", value: "已完成预览区导航修复。" },
+          { kind: "tool_calls", calls: [] },
+        ],
+      }),
+      state: "complete",
+      created_at: new Date().toISOString(),
+    };
+
+    render(<MessageView message={message} />);
+
+    expect(screen.getByText("已完成预览区导航修复。")) .toBeInTheDocument();
+    expect(screen.queryByText(/\{"steps"/)).not.toBeInTheDocument();
+  });
+
   it("shows typing indicator when streaming with no content", () => {
     const message = {
       id: "3",

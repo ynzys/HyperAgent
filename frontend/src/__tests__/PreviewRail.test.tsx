@@ -1,5 +1,28 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+const nativePreview = vi.hoisted(() => {
+  const listeners = new Map<string, Set<(event: { payload: unknown }) => void>>();
+  return {
+    enabled: false,
+    listeners,
+    invoke: vi.fn().mockResolvedValue(undefined),
+    listen: vi.fn((eventName: string, handler: (event: { payload: unknown }) => void) => {
+      const handlers = listeners.get(eventName) || new Set();
+      handlers.add(handler);
+      listeners.set(eventName, handlers);
+      return Promise.resolve(() => handlers.delete(handler));
+    }),
+  };
+});
+
+vi.mock("@tauri-apps/api/core", () => ({
+  isTauri: () => nativePreview.enabled,
+  invoke: nativePreview.invoke,
+}));
+
+vi.mock("@tauri-apps/api/event", () => ({ listen: nativePreview.listen }));
+
 import { api, type Project } from "../api";
 import { PreviewRail } from "../preview/PreviewRail";
 
@@ -20,7 +43,13 @@ const secondProject: Project = {
 };
 
 describe("PreviewRail", () => {
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    nativePreview.enabled = false;
+    nativePreview.invoke.mockClear();
+    nativePreview.listen.mockClear();
+    nativePreview.listeners.clear();
+    vi.restoreAllMocks();
+  });
 
   it("opens one tab per file and routes its active actions to the resource API", async () => {
     vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [{ name: "notes.md", path: "notes.md", kind: "file" }] });
@@ -108,7 +137,7 @@ describe("PreviewRail", () => {
     expect(screen.queryByRole("menu", { name: "Actions for notes.md" })).not.toBeInTheDocument();
   });
 
-  it("opens local HTML from its project preview URL with scripts sandboxed", async () => {
+  it("keeps the fallback local HTML preview mounted while editing its source", async () => {
     vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [{ name: "site/index.html", path: "site/index.html", kind: "file" }] });
     vi.spyOn(api, "resourceContent").mockResolvedValue({ path: "site/index.html", name: "index.html", media_type: "text/html", content: "<h1>Preview</h1>", revision: "1" });
     const previewUrl = vi.spyOn(api, "resourcePreviewUrl").mockReturnValue("about:blank#site-index");
@@ -131,10 +160,11 @@ describe("PreviewRail", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Edit source" }));
     expect(screen.getByRole("textbox", { name: "Edit site/index.html" })).toBeInTheDocument();
+    expect(document.querySelector<HTMLIFrameElement>('iframe[title="site/index.html"]')).toBe(frame);
     expect(screen.queryByRole("button", { name: "Reload preview" })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "View rendered content" }));
-    expect(document.querySelector<HTMLIFrameElement>('iframe[title="site/index.html"]')).toBeInTheDocument();
+    expect(document.querySelector<HTMLIFrameElement>('iframe[title="site/index.html"]')).toBe(frame);
   });
 
   it("opens web URLs through the desktop external-open endpoint", async () => {
@@ -152,6 +182,95 @@ describe("PreviewRail", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open externally" }));
 
     await waitFor(() => expect(openExternalUrl).toHaveBeenCalledWith("about:blank"));
+  });
+
+  it("keeps native web navigation in the originating tab without a second navigation", async () => {
+    nativePreview.enabled = true;
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
+    vi.spyOn(api, "applicationSettings").mockResolvedValue({ default_web_url: "https://example.com/start" });
+
+    render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Open web page" }));
+    const address = await screen.findByRole("textbox", { name: "Web address" });
+    const createCall = await waitFor(() => {
+      const call = nativePreview.invoke.mock.calls.find(([command]) => command === "preview_webview_create");
+      expect(call).toBeDefined();
+      return call!;
+    });
+    const label = (createCall[1] as { label: string }).label;
+    await waitFor(() => expect(nativePreview.listeners.get("preview-webview-navigation")?.size).toBe(1));
+    for (const handler of nativePreview.listeners.get("preview-webview-navigation") || []) {
+      handler({ payload: { label, url: "https://example.com/next" } });
+    }
+    await waitFor(() => expect(address).toHaveValue("https://example.com/next"));
+    expect(nativePreview.invoke.mock.calls.filter(([command]) => command === "preview_webview_navigate")).toHaveLength(0);
+    expect(document.querySelector('iframe[title="example.com"]')).not.toBeInTheDocument();
+  });
+
+  it("opens native page link requests in a new web tab", async () => {
+    nativePreview.enabled = true;
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
+    vi.spyOn(api, "applicationSettings").mockResolvedValue({ default_web_url: "https://example.com/start" });
+
+    render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Open web page" }));
+    const address = await screen.findByRole("textbox", { name: "Web address" });
+    const createCall = await waitFor(() => {
+      const call = nativePreview.invoke.mock.calls.find(([command]) => command === "preview_webview_create");
+      expect(call).toBeDefined();
+      return call!;
+    });
+    const label = (createCall[1] as { label: string }).label;
+    await waitFor(() => expect(nativePreview.listeners.get("preview-webview-open-request")?.size).toBe(1));
+
+    for (const handler of nativePreview.listeners.get("preview-webview-open-request") || []) {
+      handler({ payload: { label, url: "https://example.com/next" } });
+    }
+
+    await waitFor(() => expect(nativePreview.invoke).toHaveBeenCalledWith("preview_webview_create", expect.objectContaining({ url: "https://example.com/next" })));
+    expect(screen.getAllByRole("tab", { name: "example.com" })).toHaveLength(2);
+    expect(address).toHaveValue("https://example.com/next");
+
+    fireEvent.click(screen.getAllByRole("tab", { name: "example.com" })[0]);
+    expect(address).toHaveValue("https://example.com/start");
+  });
+
+  it("creates a native webview after an empty address is filled", async () => {
+    nativePreview.enabled = true;
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
+    vi.spyOn(api, "applicationSettings").mockResolvedValue({ default_web_url: "" });
+
+    render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Open web page" }));
+    const address = await screen.findByRole("textbox", { name: "Web address" });
+    fireEvent.change(address, { target: { value: "https://example.com/filled" } });
+    fireEvent.submit(address.closest("form")!);
+
+    await waitFor(() => expect(nativePreview.invoke).toHaveBeenCalledWith("preview_webview_create", expect.objectContaining({ url: "https://example.com/filled" })));
+  });
+
+  it("keeps native webviews resident while the preview yields to overlays", async () => {
+    nativePreview.enabled = true;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ x: 480, y: 160, width: 320, height: 420 } as DOMRect);
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
+    vi.spyOn(api, "applicationSettings").mockResolvedValue({ default_web_url: "https://example.com/start" });
+
+    const view = render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Open web page" }));
+    await waitFor(() => expect(nativePreview.invoke).toHaveBeenCalledWith("preview_webview_create", expect.any(Object)));
+    await waitFor(() => expect(nativePreview.invoke).toHaveBeenCalledWith("preview_webview_layout", expect.objectContaining({ visible: true })));
+    const closeCountBeforeHiding = nativePreview.invoke.mock.calls.filter(([command]) => command === "preview_webview_close").length;
+
+    view.rerender(<PreviewRail project={project} open={false} onClose={vi.fn()} onNotice={vi.fn()} />);
+    await waitFor(() => expect(nativePreview.invoke).toHaveBeenCalledWith("preview_webview_layout", expect.objectContaining({ visible: false })));
+    expect(nativePreview.invoke.mock.calls.filter(([command]) => command === "preview_webview_close")).toHaveLength(closeCountBeforeHiding);
+
+    view.rerender(<PreviewRail project={project} open occluded onClose={vi.fn()} onNotice={vi.fn()} />);
+    expect(nativePreview.invoke.mock.calls.filter(([command]) => command === "preview_webview_create")).toHaveLength(1);
+
+    view.rerender(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
+    await waitFor(() => expect(nativePreview.invoke).toHaveBeenCalledWith("preview_webview_layout", expect.objectContaining({ visible: true })));
+    expect(nativePreview.invoke.mock.calls.filter(([command]) => command === "preview_webview_create")).toHaveLength(1);
   });
 
   it("zooms the active web tab without affecting its address or other tabs", async () => {

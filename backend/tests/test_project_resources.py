@@ -81,19 +81,36 @@ def test_resource_preview_serves_html_and_its_relative_assets(tmp_path: Path, mo
     outside = tmp_path / "outside.css"
     outside.write_text("body { display: none; }", encoding="utf-8")
 
-    page = client.get(f"/projects/{project['id']}/resources/preview/site/index.html")
-    stylesheet = client.get(f"/projects/{project['id']}/resources/preview/site/assets/site.css")
-    escaped = client.get(f"/projects/{project['id']}/resources/preview/%2E%2E/outside.css")
+    preview_headers = {"host": "localhost"}
+    page = client.get(f"/projects/{project['id']}/resources/preview/site/index.html", headers=preview_headers)
+    stylesheet = client.get(f"/projects/{project['id']}/resources/preview/site/assets/site.css", headers=preview_headers)
+    escaped = client.get(f"/projects/{project['id']}/resources/preview/%2E%2E/outside.css", headers=preview_headers)
 
     assert page.status_code == 200
     assert page.headers["content-type"].startswith("text/html")
-    assert "sandbox" in page.headers["content-security-policy"]
+    assert "sandbox" not in page.headers["content-security-policy"]
     assert page.headers["x-content-type-options"] == "nosniff"
     assert 'href="assets/site.css"' in page.text
     assert stylesheet.status_code == 200
     assert stylesheet.headers["content-type"].startswith("text/css")
     assert stylesheet.text == "h1 { color: green; }"
     assert escaped.status_code == 404
+
+
+def test_localhost_preview_origin_exposes_only_project_preview_resources(tmp_path: Path, monkeypatch):
+    client = resource_client(tmp_path, monkeypatch)
+    workspace = tmp_path / "workspace"
+    project = create_project(client, workspace)
+    (workspace / "index.html").write_text("<h1>Preview</h1>", encoding="utf-8")
+    preview_headers = {"host": "localhost"}
+
+    preview = client.get(f"/projects/{project['id']}/resources/preview/index.html", headers=preview_headers)
+    runtime_api = client.get("/application-settings", headers=preview_headers)
+    resource_api = client.get(f"/projects/{project['id']}/resources/content", params={"path": "index.html"}, headers=preview_headers)
+
+    assert preview.status_code == 200
+    assert runtime_api.status_code == 404
+    assert resource_api.status_code == 404
 
 
 def test_resource_content_rejects_utf8_payloads_larger_than_two_megabytes(tmp_path: Path, monkeypatch):

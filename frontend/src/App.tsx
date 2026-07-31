@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Monitor, Moon, PanelRightClose, PanelRightOpen, Sun } from "lucide-react";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { api, type Conversation, type Detail, type ModelCatalog, type Profile, type Project, type ProjectListState } from "./api";
 import { DeleteConversationDialog } from "./DeleteDialog";
 import type { PendingDeletion } from "./DeleteDialog";
@@ -38,6 +39,7 @@ export function App() {
   const resolvedTheme = state.theme === "system" ? systemTheme : state.theme;
   const activePreviewWorkspaceKey = previewWorkspaceKey(state.project?.id, state.selectedConversationId);
   const previewOpen = Boolean(activePreviewWorkspaceKey && state.previewOpenByWorkspace[activePreviewWorkspaceKey]);
+  const previewOccluded = Boolean(state.notice || state.pendingDeletion || activeProjectDragId || activeConversationDrag);
 
   const workspace = useWorkspaceNavigation({
     state,
@@ -110,6 +112,22 @@ export function App() {
     return () => {
       document.removeEventListener("pointerdown", closeMenus);
       document.removeEventListener("keydown", closeMenusOnEscape);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    const preventShellReload = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "r") event.preventDefault();
+    };
+    const closeNativePreviews = () => {
+      void invoke("preview_webview_close_all").catch(() => undefined);
+    };
+    document.addEventListener("keydown", preventShellReload, true);
+    window.addEventListener("pagehide", closeNativePreviews);
+    return () => {
+      document.removeEventListener("keydown", preventShellReload, true);
+      window.removeEventListener("pagehide", closeNativePreviews);
     };
   }, []);
 
@@ -447,6 +465,7 @@ export function App() {
       project={state.project}
       workspaceKey={activePreviewWorkspaceKey}
       open={previewOpen}
+      occluded={previewOccluded}
       onNotice={(message) => dispatch({ type: "SET", key: "notice", value: message })}
     />
     {state.notice && <div className="notice" role="alert"><span>{state.notice}</span><button onClick={() => dispatch({ type: "SET", key: "notice", value: null })}>Dismiss</button></div>}

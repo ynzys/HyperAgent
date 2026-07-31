@@ -1,5 +1,5 @@
 import { createServer } from "node:net";
-import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
@@ -9,7 +9,7 @@ import { chromium } from "playwright";
 const frontendDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const repositoryDir = path.resolve(frontendDir, "..");
 const python = path.join(repositoryDir, "backend", ".venv", "Scripts", "python.exe");
-const appExecutable = path.join(frontendDir, "src-tauri", "target", "debug", "app.exe");
+const appExecutable = process.env.HYPERAGENT_TAURI_APP_EXECUTABLE || path.join(frontendDir, "src-tauri", "target", "debug", "app.exe");
 
 function reservePort() {
   return new Promise((resolve, reject) => {
@@ -45,6 +45,24 @@ async function waitFor(url, label) {
   throw new Error(`Timed out waiting for ${label}: ${lastError?.message || "unknown error"}`);
 }
 
+async function waitForNativePreview(browser, url) {
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline) {
+    const page = browser.contexts().flatMap((context) => context.pages()).find((candidate) => candidate.url() === url);
+    if (page) return page;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  throw new Error(`Timed out waiting for native preview ${url}`);
+}
+
+async function invokeNativePreview(page, command, args) {
+  return page.evaluate(async ({ command, args }) => {
+    const invoke = window.__TAURI_INTERNALS__?.invoke;
+    if (typeof invoke !== "function") throw new Error("Tauri IPC bridge is unavailable");
+    return invoke(command, args);
+  }, { command, args });
+}
+
 async function stop(child) {
   if (!child || child.exitCode !== null || child.signalCode !== null) return;
   child.kill();
@@ -68,6 +86,8 @@ let browser;
 
 try {
   await mkdir(workspace);
+  await writeFile(path.join(workspace, "index.html"), "<!doctype html><title>Native preview smoke</title><h1>Native preview smoke</h1><a href=\"next.html\">Open next page</a>", "utf8");
+  await writeFile(path.join(workspace, "next.html"), "<!doctype html><title>Native preview next</title><h1>Native preview next</h1>", "utf8");
   backend = start(python, ["-m", "uvicorn", "app.main:app", "--app-dir", "backend", "--host", "127.0.0.1", "--port", String(apiPort)], {
     cwd: repositoryDir,
     env: { ...process.env, HYPERAGENT_DATA_DIR: path.join(dataRoot, "data") },
@@ -92,7 +112,11 @@ try {
 
   desktop = start(appExecutable, [], {
     cwd: frontendDir,
-    env: { ...smokeEnv, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${debugPort}` },
+    env: {
+      ...smokeEnv,
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${debugPort}`,
+      WEBVIEW2_USER_DATA_FOLDER: path.join(dataRoot, "webview2"),
+    },
   });
   await waitFor(`http://127.0.0.1:${debugPort}/json/version`, "Tauri WebView2 debugging endpoint");
   browser = await chromium.connectOverCDP(`http://127.0.0.1:${debugPort}`);
@@ -107,6 +131,43 @@ try {
   await composer.fill("Native smoke test");
   await composer.press("Enter");
   await page.getByText(/conversation, Run, and runtime binding have been persisted/).waitFor({ timeout: 20_000 });
+
+  const projects = await (await fetch(`http://127.0.0.1:${apiPort}/projects`)).json();
+  const project = projects.find((item) => item.canonical_path === workspace);
+  if (!project) throw new Error("Smoke workspace was not registered as a project");
+  const previewUrl = `http://localhost:${apiPort}/projects/${project.id}/resources/preview/index.html`;
+
+  await page.getByRole("button", { name: "Open preview" }).click();
+  await page.getByRole("button", { name: "index.html", exact: true }).click();
+  const nativePreview = await waitForNativePreview(browser, previewUrl);
+  await nativePreview.getByRole("heading", { name: "Native preview smoke" }).waitFor({ timeout: 20_000 });
+  await page.keyboard.press("Control+R");
+  await nativePreview.getByRole("heading", { name: "Native preview smoke" }).waitFor({ timeout: 20_000 });
+  if (await waitForNativePreview(browser, previewUrl) !== nativePreview) throw new Error("Ctrl+R reloaded the application shell or rebuilt its native preview");
+  const nextPreviewUrl = `http://localhost:${apiPort}/projects/${project.id}/resources/preview/next.html`;
+  await nativePreview.getByRole("link", { name: "Open next page" }).click();
+  const nextPreview = await waitForNativePreview(browser, nextPreviewUrl);
+  if (nextPreview === nativePreview) throw new Error("Local links reused the originating native preview");
+  await nextPreview.getByRole("heading", { name: "Native preview next" }).waitFor({ timeout: 20_000 });
+  if (nativePreview.url() !== previewUrl) throw new Error("Local link navigation changed the originating preview URL");
+  await page.getByRole("tab", { name: "index.html", exact: true }).click();
+  await nativePreview.getByRole("heading", { name: "Native preview smoke" }).waitFor({ timeout: 20_000 });
+
+  const idempotencyLabel = "preview-idempotency-smoke";
+  await invokeNativePreview(page, "preview_webview_create", { label: idempotencyLabel, url: nextPreviewUrl });
+  await invokeNativePreview(page, "preview_webview_create", { label: idempotencyLabel, url: nextPreviewUrl });
+  await invokeNativePreview(page, "preview_webview_close", { label: idempotencyLabel });
+
+  await page.getByRole("button", { name: "Edit source" }).click();
+  await page.getByRole("textbox", { name: "Edit index.html" }).waitFor();
+  await page.getByRole("button", { name: "View rendered content" }).click();
+  if (await waitForNativePreview(browser, previewUrl) !== nativePreview) throw new Error("Editing rebuilt the native preview instead of reusing it");
+
+  await page.getByRole("button", { name: "Close preview" }).click();
+  if (await waitForNativePreview(browser, previewUrl) !== nativePreview) throw new Error("Closing the preview rail disposed its native preview");
+  await page.getByRole("button", { name: "Open preview" }).click();
+  if (await waitForNativePreview(browser, previewUrl) !== nativePreview) throw new Error("Reopening the preview rail rebuilt its native preview");
+
   await page.reload();
   await projectButton.waitFor();
 

@@ -1,4 +1,7 @@
 import { ExternalLink, FileWarning, Globe2 } from "lucide-react";
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { api } from "../api";
@@ -17,18 +20,194 @@ type ResourceContentViewProps = {
 
 type WebContentViewProps = {
   tabId: string;
+  previewKey: string;
   title: string;
   url: string;
   active: boolean;
+  visible: boolean;
   reloadKey: number;
   zoom: number;
   sandbox: string;
+  onWebNavigation?: (url: string) => void;
+  onWebOpenRequest?: (url: string) => void;
+  onWebTitleChange?: (title: string) => void;
+  onNativeError?: (message: string) => void;
 };
 
-export function WebContentView({ tabId, title, url, active, reloadKey, zoom, sandbox }: WebContentViewProps) {
+type NativePreviewEvent = { label: string; url: string };
+type NativePreviewTitleEvent = { label: string; title: string };
+type NativePreviewState = { label: string | null; creating: boolean; created: boolean };
+
+function previewWebviewLabel(previewKey: string) {
+  const encoded = new TextEncoder().encode(previewKey);
+  return `preview-${Array.from(encoded, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+}
+
+export function WebContentView({ tabId, previewKey, title, url, active, visible, reloadKey, zoom, sandbox, onWebNavigation, onWebOpenRequest, onWebTitleChange, onNativeError }: WebContentViewProps) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const navigationCallbackRef = useRef(onWebNavigation);
+  const openRequestCallbackRef = useRef(onWebOpenRequest);
+  const titleCallbackRef = useRef(onWebTitleChange);
+  const errorCallbackRef = useRef(onNativeError);
+  const requestedUrlRef = useRef(url);
+  const appliedReloadRef = useRef(reloadKey);
+  const nativeStateRef = useRef<NativePreviewState>({ label: null, creating: false, created: false });
+  const usingNativeWebview = isTauri();
+  const nativeLabel = useMemo(() => previewWebviewLabel(previewKey), [previewKey]);
+  const [nativeReady, setNativeReady] = useState(false);
+  const [nativeError, setNativeError] = useState<string | null>(null);
   const frameScale = `${zoom}`;
   const frameSize = `${100 / zoom}%`;
-  return <div className={`resource-web${active ? "" : " resource-content-hidden"}`} aria-hidden={!active}>{url ? <iframe key={`${tabId}:${reloadKey}`} title={title} src={url} sandbox={sandbox} style={{ width: frameSize, height: frameSize, transform: `scale(${frameScale})` }} /> : <div className="resource-empty"><Globe2 size={24} /><strong>Enter a web address</strong><span>Some sites block embedded pages. Use Open externally when needed.</span></div>}</div>;
+
+  useEffect(() => {
+    navigationCallbackRef.current = onWebNavigation;
+    openRequestCallbackRef.current = onWebOpenRequest;
+    titleCallbackRef.current = onWebTitleChange;
+    errorCallbackRef.current = onNativeError;
+  }, [onNativeError, onWebNavigation, onWebOpenRequest, onWebTitleChange]);
+
+  useEffect(() => {
+    if (!usingNativeWebview || !url) return;
+    const currentState = nativeStateRef.current;
+    if (currentState.label === nativeLabel && (currentState.creating || currentState.created)) return;
+    nativeStateRef.current = { label: nativeLabel, creating: true, created: false };
+    setNativeReady(false);
+    setNativeError(null);
+
+    void invoke("preview_webview_create", { label: nativeLabel, url })
+      .then(async () => {
+        if (nativeStateRef.current.label !== nativeLabel) {
+          await invoke("preview_webview_close", { label: nativeLabel }).catch(() => undefined);
+          return;
+        }
+        nativeStateRef.current = { label: nativeLabel, creating: false, created: true };
+        requestedUrlRef.current = url;
+        appliedReloadRef.current = reloadKey;
+        setNativeReady(true);
+      })
+      .catch((error: unknown) => {
+        if (nativeStateRef.current.label !== nativeLabel) return;
+        nativeStateRef.current = { label: null, creating: false, created: false };
+        const message = error instanceof Error ? error.message : String(error);
+        setNativeError(message);
+        errorCallbackRef.current?.(`Unable to start the native web preview: ${message}`);
+      });
+  }, [nativeLabel, reloadKey, url, usingNativeWebview]);
+
+  useEffect(() => {
+    if (!usingNativeWebview) return;
+    return () => {
+      if (nativeStateRef.current.label !== nativeLabel) return;
+      nativeStateRef.current = { label: null, creating: false, created: false };
+      setNativeReady(false);
+      void invoke("preview_webview_close", { label: nativeLabel }).catch(() => undefined);
+    };
+  }, [nativeLabel, usingNativeWebview]);
+
+  useEffect(() => {
+    if (!usingNativeWebview || !nativeReady) return;
+    let unlistenNavigation: (() => void) | undefined;
+    let unlistenPopup: (() => void) | undefined;
+    let unlistenTitle: (() => void) | undefined;
+
+    void Promise.all([
+      listen<NativePreviewEvent>("preview-webview-navigation", (event) => {
+        if (event.payload.label !== nativeLabel) return;
+        requestedUrlRef.current = event.payload.url;
+        navigationCallbackRef.current?.(event.payload.url);
+      }),
+      listen<NativePreviewEvent>("preview-webview-open-request", (event) => {
+        if (event.payload.label !== nativeLabel) return;
+        openRequestCallbackRef.current?.(event.payload.url);
+      }),
+      listen<NativePreviewTitleEvent>("preview-webview-title", (event) => {
+        if (event.payload.label !== nativeLabel) return;
+        titleCallbackRef.current?.(event.payload.title);
+      }),
+    ]).then(([navigation, popup, titleListener]) => {
+      unlistenNavigation = navigation;
+      unlistenPopup = popup;
+      unlistenTitle = titleListener;
+    });
+
+    return () => {
+      unlistenNavigation?.();
+      unlistenPopup?.();
+      unlistenTitle?.();
+    };
+  }, [nativeLabel, nativeReady, usingNativeWebview]);
+
+  useEffect(() => {
+    if (!usingNativeWebview || !nativeReady || !url || requestedUrlRef.current === url) return;
+    requestedUrlRef.current = url;
+    void invoke("preview_webview_navigate", { label: nativeLabel, url }).catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
+      setNativeError(message);
+      errorCallbackRef.current?.(`Unable to navigate the native web preview: ${message}`);
+    });
+  }, [nativeLabel, nativeReady, url, usingNativeWebview]);
+
+  useEffect(() => {
+    if (!usingNativeWebview || !nativeReady || appliedReloadRef.current === reloadKey) return;
+    appliedReloadRef.current = reloadKey;
+    void invoke("preview_webview_reload", { label: nativeLabel }).catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
+      setNativeError(message);
+      errorCallbackRef.current?.(`Unable to reload the native web preview: ${message}`);
+    });
+  }, [nativeLabel, nativeReady, reloadKey, usingNativeWebview]);
+
+  useLayoutEffect(() => {
+    if (!usingNativeWebview || !nativeReady) return;
+    const host = hostRef.current;
+    if (!host) return;
+    let animationFrame = 0;
+    let previousLayout = "";
+    const syncLayout = () => {
+      const bounds = host.getBoundingClientRect();
+      const shouldShow = visible && bounds.width > 0 && bounds.height > 0;
+      const layout = {
+        label: nativeLabel,
+        x: bounds.x,
+        y: bounds.y,
+        width: Math.max(bounds.width, 1),
+        height: Math.max(bounds.height, 1),
+        visible: shouldShow,
+        zoom,
+      };
+      const signature = JSON.stringify(layout);
+      if (signature === previousLayout) return;
+      previousLayout = signature;
+      void invoke("preview_webview_layout", layout).catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        setNativeError(message);
+        errorCallbackRef.current?.(`Unable to position the native web preview: ${message}`);
+      });
+    };
+    const scheduleLayout = () => {
+      cancelAnimationFrame(animationFrame);
+      animationFrame = requestAnimationFrame(syncLayout);
+    };
+    const observer = new ResizeObserver(scheduleLayout);
+    observer.observe(host);
+    window.addEventListener("resize", scheduleLayout);
+    scheduleLayout();
+    return () => {
+      cancelAnimationFrame(animationFrame);
+      observer.disconnect();
+      window.removeEventListener("resize", scheduleLayout);
+    };
+  }, [nativeLabel, nativeReady, usingNativeWebview, visible, zoom]);
+
+  const fallbackFrame = url
+    ? <iframe key={`${tabId}:${reloadKey}`} title={title} src={url} sandbox={sandbox} style={{ width: frameSize, height: frameSize, transform: `scale(${frameScale})` }} />
+    : <div className="resource-empty"><Globe2 size={24} /><strong>Enter a web address</strong><span>Enter an HTTP or HTTPS address to open it here.</span></div>;
+
+  if (!usingNativeWebview) {
+    return <div className={`resource-web${active ? "" : " resource-content-hidden"}`} aria-hidden={!active}>{fallbackFrame}</div>;
+  }
+
+  return <div ref={hostRef} className={`resource-web resource-native-web${active ? "" : " resource-content-hidden"}`} aria-hidden={!active}>{nativeError && <div className="resource-empty"><FileWarning size={24} /><strong>Native preview unavailable</strong><span>{nativeError}</span></div>}</div>;
 }
 
 export function ResourceContentView({ projectId, tab, content, loading, error, editing, onContentChange, onOpenExternal }: ResourceContentViewProps) {

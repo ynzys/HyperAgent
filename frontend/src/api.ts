@@ -1,5 +1,9 @@
 const API = import.meta.env.VITE_HYPERAGENT_API_URL || "http://127.0.0.1:8765";
 const SMOKE_PROJECT_PATH = import.meta.env.VITE_HYPERAGENT_SMOKE_PROJECT_PATH?.trim();
+const PREVIEW_API = new URL(API);
+
+// Project HTML runs on localhost, a separate origin from the Runtime API on 127.0.0.1.
+if (PREVIEW_API.hostname === "127.0.0.1") PREVIEW_API.hostname = "localhost";
 
 export type Project = { id: string; canonical_path: string; display_name: string; trust_state: string; archived: boolean; removed: boolean };
 export type ProjectListState = "active" | "archived" | "removed";
@@ -107,7 +111,7 @@ export const api = {
   resourceContent: (projectId: string, path: string) => request<ResourceContent>(`/projects/${projectId}/resources/content?path=${encodeURIComponent(path)}`),
   saveResourceContent: (projectId: string, path: string, content: string, expectedRevision: string | null) => request<{ path: string; revision: string }>(`/projects/${projectId}/resources/content`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path, content, expected_revision: expectedRevision }) }),
   resourceBlobUrl: (projectId: string, path: string) => `${API}/projects/${projectId}/resources/blob?path=${encodeURIComponent(path)}`,
-  resourcePreviewUrl: (projectId: string, path: string) => `${API}/projects/${projectId}/resources/preview/${path.split("/").map(encodeURIComponent).join("/")}`,
+  resourcePreviewUrl: (projectId: string, path: string) => `${PREVIEW_API.origin}/projects/${projectId}/resources/preview/${path.split("/").map(encodeURIComponent).join("/")}`,
   renameResource: (projectId: string, path: string, newName: string) => request<TreeItem>(`/projects/${projectId}/resources/rename`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path, new_name: newName }) }),
   deleteResource: (projectId: string, path: string) => request<{ ok: boolean }>(`/projects/${projectId}/resources?path=${encodeURIComponent(path)}`, { method: "DELETE" }),
   openResourceExternally: (projectId: string, path: string) => request<{ ok: boolean }>(`/projects/${projectId}/resources/open`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) }),

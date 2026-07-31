@@ -8,7 +8,7 @@ import { isEditableResource, resourceKind, type ResourceTab } from "./resource-t
 import "./PreviewRail.css";
 
 type CachedContent = { content: string; revision: string | null; loading: boolean; error: string | null; dirty: boolean };
-type PreviewRailProps = { project: Project | null; workspaceKey?: string | null; open: boolean; onClose?: () => void; onNotice: (message: string) => void };
+type PreviewRailProps = { project: Project | null; workspaceKey?: string | null; open: boolean; occluded?: boolean; onClose?: () => void; onNotice: (message: string) => void };
 type ResourceMenuState = { item: TreeItem; position: { x: number; y: number } };
 type ProjectPreviewWorkspace = {
   projectId: string;
@@ -71,6 +71,13 @@ function normalizeWebNavigationUrl(value: string) {
   }
 }
 
+function displayWebAddress(url: string) {
+  const normalized = normalizeWebNavigationUrl(url);
+  if (!normalized) return url;
+  const parsed = new URL(normalized);
+  return parsed.pathname === "/" && !parsed.search && !parsed.hash ? parsed.origin : normalized;
+}
+
 function resourceTabIcon(tab: ResourceTab) {
   if (tab.kind === "web") return <Globe size={14} />;
   switch (resourceKind(tab.path)) {
@@ -86,7 +93,7 @@ function resourceTabIcon(tab: ResourceTab) {
   }
 }
 
-export function PreviewRail({ project, workspaceKey, open, onNotice }: PreviewRailProps) {
+export function PreviewRail({ project, workspaceKey, open, occluded = false, onNotice }: PreviewRailProps) {
   const [workspaces, setWorkspaces] = useState<Record<string, ProjectPreviewWorkspace>>({});
   const [resourceMenu, setResourceMenu] = useState<ResourceMenuState | null>(null);
   const projectId = project?.id || null;
@@ -197,6 +204,28 @@ export function PreviewRail({ project, workspaceKey, open, onNotice }: PreviewRa
     }));
   }
 
+  function openWebAtUrl(url: string, allowInitialUrl = false) {
+    if (!project) return;
+    const normalizedUrl = normalizeWebNavigationUrl(url);
+    const tabUrl = normalizedUrl || (allowInitialUrl ? url.trim() : "");
+    if (!tabUrl && !allowInitialUrl) return;
+    let name = "Web";
+    try {
+      name = new URL(tabUrl).hostname || "Web";
+    } catch {
+      // The native bridge only emits normalized HTTP(S) addresses.
+    }
+    const id = `web:${crypto.randomUUID()}`;
+    updateCurrentWorkspace((current) => ({
+      ...current,
+      tabs: [...current.tabs, { id, kind: "web", path: "", name, url: tabUrl }],
+      activeId: id,
+      editing: false,
+      webExplorerVisible: false,
+      webDrafts: { ...current.webDrafts, [id]: displayWebAddress(tabUrl) },
+    }));
+  }
+
   async function openWeb() {
     if (!project) return;
     let url = "https://www.baidu.com";
@@ -205,14 +234,7 @@ export function PreviewRail({ project, workspaceKey, open, onNotice }: PreviewRa
     } catch (error) {
       onNotice((error as Error).message);
     }
-    let name = "Web";
-    try {
-      name = new URL(url).hostname || "Web";
-    } catch {
-      // The API validates persisted addresses; retain a safe fallback name.
-    }
-    const id = `web:${crypto.randomUUID()}`;
-    updateCurrentWorkspace((current) => ({ ...current, tabs: [...current.tabs, { id, kind: "web", path: "", name, url }], activeId: id, editing: false, webExplorerVisible: false, webDrafts: { ...current.webDrafts, [id]: url } }));
+    openWebAtUrl(url, true);
   }
 
   function closeTab(id: string) {
@@ -364,9 +386,39 @@ export function PreviewRail({ project, workspaceKey, open, onNotice }: PreviewRa
     updateCurrentWorkspace((current) => ({
       ...current,
       tabs: current.tabs.map((tab) => tab.id === tabId ? { ...tab, url: normalizedUrl, name } : tab),
-      webDrafts: { ...current.webDrafts, [tabId]: normalizedUrl },
-      webFrameKeys: { ...current.webFrameKeys, [tabId]: (current.webFrameKeys[tabId] || 0) + 1 },
+      webDrafts: { ...current.webDrafts, [tabId]: displayWebAddress(normalizedUrl) },
     }));
+  }
+
+  function reflectWebNavigation(targetWorkspaceKey: string, targetProjectId: string, tabId: string, url: string) {
+    const normalizedUrl = normalizeWebNavigationUrl(url);
+    if (!normalizedUrl) return;
+    let name = "Web";
+    try {
+      name = new URL(normalizedUrl).hostname || "Web";
+    } catch {
+      // The bridge only sends normalized HTTP(S) addresses.
+    }
+    updateWorkspace(targetWorkspaceKey, targetProjectId, (current) => {
+      const tab = current.tabs.find((item) => item.id === tabId);
+      if (!tab) return current;
+      if (tab.kind !== "web" || tab.url === normalizedUrl) return current;
+      return {
+        ...current,
+        tabs: current.tabs.map((item) => item.id === tabId ? { ...item, url: normalizedUrl, name } : item),
+        webDrafts: { ...current.webDrafts, [tabId]: displayWebAddress(normalizedUrl) },
+      };
+    });
+  }
+
+  function reflectWebTitle(targetWorkspaceKey: string, targetProjectId: string, tabId: string, title: string) {
+    const normalizedTitle = title.trim();
+    if (!normalizedTitle) return;
+    updateWorkspace(targetWorkspaceKey, targetProjectId, (current) => {
+      const tab = current.tabs.find((item) => item.id === tabId);
+      if (!tab || tab.kind !== "web" || tab.name === normalizedTitle) return current;
+      return { ...current, tabs: current.tabs.map((item) => item.id === tabId ? { ...item, name: normalizedTitle } : item) };
+    });
   }
 
   function refreshWeb(tabId: string) {
@@ -384,9 +436,9 @@ export function PreviewRail({ project, workspaceKey, open, onNotice }: PreviewRa
     const ownerContent = tab.kind === "file" ? ownerWorkspace.contents[tab.path] : undefined;
     return <div className={`resource-tab-content${active ? "" : " resource-content-hidden"}`} key={`${ownerWorkspaceKey}:${tab.id}`} aria-hidden={!active}>
       {tab.kind === "web"
-        ? <WebContentView tabId={tab.id} title={tab.name} url={tab.url || ""} active={active} reloadKey={ownerWorkspace.webFrameKeys[tab.id] || 0} zoom={ownerWorkspace.webZooms?.[tab.id] || 1} sandbox="allow-forms allow-popups allow-scripts" />
-        : ownerKind === "html" && !(active && ownerWorkspace.editing)
-          ? <WebContentView tabId={tab.id} title={tab.name} url={api.resourcePreviewUrl(ownerWorkspace.projectId, tab.path)} active={active} reloadKey={ownerWorkspace.webFrameKeys[tab.id] || 0} zoom={ownerWorkspace.webZooms?.[tab.id] || 1} sandbox="allow-forms allow-popups allow-scripts" />
+        ? <WebContentView tabId={tab.id} previewKey={`${ownerWorkspaceKey}:${tab.id}`} title={tab.name} url={tab.url || ""} active={active} visible={active && open && !occluded && !resourceMenu} reloadKey={ownerWorkspace.webFrameKeys[tab.id] || 0} zoom={ownerWorkspace.webZooms?.[tab.id] || 1} sandbox="allow-forms allow-popups allow-scripts" onWebNavigation={(url) => reflectWebNavigation(ownerWorkspaceKey, ownerWorkspace.projectId, tab.id, url)} onWebOpenRequest={openWebAtUrl} onWebTitleChange={(title) => reflectWebTitle(ownerWorkspaceKey, ownerWorkspace.projectId, tab.id, title)} onNativeError={onNotice} />
+        : ownerKind === "html"
+          ? <><WebContentView tabId={tab.id} previewKey={`${ownerWorkspaceKey}:${tab.id}`} title={tab.name} url={api.resourcePreviewUrl(ownerWorkspace.projectId, tab.path)} active={active && !ownerWorkspace.editing} visible={active && !ownerWorkspace.editing && open && !occluded && !resourceMenu} reloadKey={ownerWorkspace.webFrameKeys[tab.id] || 0} zoom={ownerWorkspace.webZooms?.[tab.id] || 1} sandbox="allow-forms allow-popups allow-scripts" onWebNavigation={(url) => reflectWebNavigation(ownerWorkspaceKey, ownerWorkspace.projectId, tab.id, url)} onWebOpenRequest={openWebAtUrl} onNativeError={onNotice} />{active && ownerWorkspace.editing && <ResourceContentView projectId={ownerWorkspace.projectId} tab={tab} content={ownerContent?.content || ""} loading={Boolean(ownerContent?.loading)} error={ownerContent?.error || null} editing onContentChange={(value) => updateContent(ownerWorkspaceKey, ownerWorkspace.projectId, tab.path, value)} onOpenExternal={() => void openResourceExternally(ownerWorkspace.projectId, tab.path)} />}</>
           : <ResourceContentView projectId={ownerWorkspace.projectId} tab={tab} content={ownerContent?.content || ""} loading={Boolean(ownerContent?.loading)} error={ownerContent?.error || null} editing={active && ownerWorkspace.editing} onContentChange={(value) => updateContent(ownerWorkspaceKey, ownerWorkspace.projectId, tab.path, value)} onOpenExternal={() => void openResourceExternally(ownerWorkspace.projectId, tab.path)} />}
     </div>;
   }));

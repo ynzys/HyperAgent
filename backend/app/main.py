@@ -15,9 +15,9 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .env_store import LocalEnvStore
@@ -57,6 +57,28 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+def is_preview_resource_request(request: Request) -> bool:
+    parts = request.url.path.split("/")
+    return (
+        request.method in {"GET", "HEAD"}
+        and len(parts) >= 6
+        and parts[1] == "projects"
+        and bool(parts[2])
+        and parts[3] == "resources"
+        and parts[4] == "preview"
+        and bool(parts[5])
+    )
+
+
+@app.middleware("http")
+async def restrict_local_preview_origin(request: Request, call_next):
+    """Keep native project previews on an origin with no Runtime API surface."""
+
+    if request.url.hostname == "localhost" and not is_preview_resource_request(request):
+        return JSONResponse(status_code=404, content={"detail": "Not found"})
+    return await call_next(request)
 
 
 class OpenProjectRequest(BaseModel):
@@ -558,7 +580,7 @@ def resource_preview(project_id: str, path: str):
     media_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
     headers = {
         "X-Content-Type-Options": "nosniff",
-        "Content-Security-Policy": "sandbox allow-scripts allow-forms allow-popups; base-uri 'self'; object-src 'none'",
+        "Content-Security-Policy": "base-uri 'self'; object-src 'none'",
     }
     return FileResponse(target, media_type=media_type, headers=headers)
 

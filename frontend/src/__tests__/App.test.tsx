@@ -170,6 +170,30 @@ describe("App transcript scrolling", () => {
     expect(JSON.parse(window.localStorage.getItem("hyperagent-shell-layout-v1") || "{}")).toMatchObject({ sidebarWidth: 400, previewWidth: 500 });
   });
 
+  it("maximizes the preview over the conversation area and restores it", async () => {
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
+
+    render(<App />);
+    await screen.findByText("HyperAgent");
+    fireEvent.click(screen.getByRole("button", { name: "Open preview" }));
+    const shell = document.querySelector<HTMLElement>(".shell")!;
+
+    fireEvent.click(screen.getByRole("button", { name: "Maximize preview" }));
+
+    expect(shell).toHaveClass("preview-maximized");
+    expect(screen.getByRole("button", { name: "Restore preview size" })).toBeInTheDocument();
+    expect(screen.queryByRole("separator", { name: "Resize preview" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Restore preview size" }));
+
+    expect(shell).not.toHaveClass("preview-maximized");
+    expect(screen.getByRole("button", { name: "Maximize preview" })).toBeInTheDocument();
+    expect(screen.getByRole("separator", { name: "Resize preview" })).toBeInTheDocument();
+  });
+
   it("compacts the selected chat from the composer shortcut", async () => {
     const scrollTo = vi.fn();
     Object.defineProperties(HTMLDivElement.prototype, {

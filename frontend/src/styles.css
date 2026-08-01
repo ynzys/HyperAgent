@@ -717,10 +717,10 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 
 .mobile-theme-toggle { display: none; }
 
-.preview-toggle {
+.preview-toggle,
+.preview-maximize-toggle {
   position: fixed;
   top: 13px;
-  right: 14px;
   z-index: 60;
   width: 30px;
   height: 30px;
@@ -733,7 +733,11 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   color: var(--text-muted);
 }
 
-.preview-toggle:hover {
+.preview-toggle { right: 14px; }
+.preview-maximize-toggle { right: 50px; }
+
+.preview-toggle:hover,
+.preview-maximize-toggle:hover {
   border-color: var(--border-control);
   background: var(--surface-hover);
   color: var(--text-strong);
@@ -741,6 +745,10 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 
 .shell.preview-open {
   grid-template-columns: var(--sidebar-width) minmax(0, 1fr) var(--preview-width);
+}
+
+.shell.preview-open.preview-maximized {
+  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
 }
 
 .pane-resizer {

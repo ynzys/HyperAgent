@@ -1,5 +1,5 @@
 import { Fragment, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
-import { Monitor, Moon, PanelLeftOpen, PanelRightClose, PanelRightOpen, Sun } from "lucide-react";
+import { Maximize2, Minimize2, Monitor, Moon, PanelLeftOpen, PanelRightClose, PanelRightOpen, Sun } from "lucide-react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { api, type Conversation, type Detail, type ModelCatalog, type Profile, type Project, type ProjectListState } from "./api";
 import { DeleteConversationDialog } from "./DeleteDialog";
@@ -75,6 +75,7 @@ export function App() {
   const [systemTheme, setSystemTheme] = useState<"dark" | "light">(() => typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
   const [viewportWidth, setViewportWidth] = useState(() => typeof window === "undefined" ? DESKTOP_LAYOUT_FALLBACK_WIDTH : window.innerWidth);
   const [layoutPrefs, setLayoutPrefs] = useState<ShellLayoutPrefs>(readLayoutPrefs);
+  const [previewMaximized, setPreviewMaximized] = useState(false);
 
   const transcriptRef = useRef<HTMLDivElement>(null);
   const conversationDragOverlayRootRef = useRef<HTMLDivElement>(null);
@@ -139,6 +140,11 @@ export function App() {
 
   function toggleSidebarCollapse() {
     setLayoutPrefs((current) => ({ ...current, sidebarCollapsed: !current.sidebarCollapsed }));
+  }
+
+  function togglePreviewMaximized() {
+    if (!previewOpen) return;
+    setPreviewMaximized((current) => !current);
   }
 
   function beginPaneResize(target: PaneResizeTarget) {
@@ -265,6 +271,10 @@ export function App() {
       return next.sidebarWidth === current.sidebarWidth && next.previewWidth === current.previewWidth && next.sidebarCollapsed === current.sidebarCollapsed ? current : next;
     });
   }, [previewOpen, viewportWidth]);
+
+  useEffect(() => {
+    if (!previewOpen && previewMaximized) setPreviewMaximized(false);
+  }, [previewMaximized, previewOpen]);
 
   useEffect(() => {
     try {
@@ -510,7 +520,7 @@ export function App() {
   }
 
   return <>
-    <main className={`shell${previewOpen ? " preview-open" : ""}${shellLayout.sidebarCollapsed ? " sidebar-collapsed" : ""}${state.showSettings ? " shell-hidden" : ""}`} style={shellStyle} data-theme={resolvedTheme} hidden={state.showSettings} aria-hidden={state.showSettings || undefined} onContextMenu={(event) => { if (shouldSuppressWorkspaceContextMenu(event.target)) event.preventDefault(); }}>
+    <main className={`shell${previewOpen ? " preview-open" : ""}${previewMaximized ? " preview-maximized" : ""}${shellLayout.sidebarCollapsed ? " sidebar-collapsed" : ""}${state.showSettings ? " shell-hidden" : ""}`} style={shellStyle} data-theme={resolvedTheme} hidden={state.showSettings} aria-hidden={state.showSettings || undefined} onContextMenu={(event) => { if (shouldSuppressWorkspaceContextMenu(event.target)) event.preventDefault(); }}>
     <div ref={conversationDragOverlayRootRef} className="conversation-drag-overlay-root" />
     {!shellLayout.sidebarCollapsed && <WorkspaceSidebar projectListState={state.projectListState} isChoosingFolder={state.isChoosingFolder} isLoadingConversations={state.isLoadingConversations} conversationListState={state.conversationListState} theme={state.theme} resolvedTheme={resolvedTheme} onOpenProject={() => void workspace.openProject()} onProjectListStateChange={(nextState) => void workspace.changeProjectListState(nextState)} onConversationListStateChange={(nextState) => void workspace.changeConversationListState(nextState)} onOpenSettings={() => dispatch({ type: "SET", key: "showSettings", value: true })} onToggleTheme={toggleTheme} onCollapse={toggleSidebarCollapse}>
       <WorkspaceProjectList
@@ -575,6 +585,7 @@ export function App() {
         {shellLayout.sidebarCollapsed && <button type="button" className="sidebar-expand-button" onClick={toggleSidebarCollapse} title="Expand sidebar" aria-label="Expand sidebar"><PanelLeftOpen size={17} /></button>}
         <div className="conversation-title"><span className="eyebrow">{state.project ? state.project.display_name : "LOCAL WORKSPACE"}</span><h1>{state.conversation?.conversation.title || "Workspace chats"}</h1></div>
         <div className="header-actions">
+          {previewOpen && <button type="button" className="preview-maximize-toggle" onClick={togglePreviewMaximized} title={previewMaximized ? "Restore preview size" : "Maximize preview"} aria-label={previewMaximized ? "Restore preview size" : "Maximize preview"} aria-pressed={previewMaximized}>{previewMaximized ? <Minimize2 size={16} /> : <Maximize2 size={16} />}</button>}
           <button type="button" className="preview-toggle" onClick={() => void workspace.togglePreview()} title={previewOpen ? "Close preview" : "Open preview"} aria-label={previewOpen ? "Close preview" : "Open preview"} aria-pressed={previewOpen}>{previewOpen ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}</button>
           <button type="button" className="theme-toggle mobile-theme-toggle" onClick={toggleTheme} aria-label={`Switch to ${resolvedTheme === "dark" ? "light" : "dark"} theme`} aria-pressed={resolvedTheme === "light"} title={`Switch to ${resolvedTheme === "dark" ? "light" : "dark"} theme`}>{state.theme === "system" ? <Monitor size={16} /> : resolvedTheme === "dark" ? <Sun size={16} /> : <Moon size={16} />}</button>
         </div>
@@ -592,7 +603,7 @@ export function App() {
       occluded={previewOccluded}
       onNotice={(message) => dispatch({ type: "SET", key: "notice", value: message })}
     />
-    {previewOpen && <div className="pane-resizer preview-resizer" role="separator" aria-orientation="vertical" aria-label="Resize preview" tabIndex={0} onPointerDown={beginPaneResize("preview")} onKeyDown={handlePaneResizeKey("preview")} />}
+    {previewOpen && !previewMaximized && <div className="pane-resizer preview-resizer" role="separator" aria-orientation="vertical" aria-label="Resize preview" tabIndex={0} onPointerDown={beginPaneResize("preview")} onKeyDown={handlePaneResizeKey("preview")} />}
     {state.notice && <div className="notice" role="alert"><span>{state.notice}</span><button onClick={() => dispatch({ type: "SET", key: "notice", value: null })}>Dismiss</button></div>}
     {state.pendingDeletion && <DeleteConversationDialog conversation={state.pendingDeletion} deleting={state.conversationActionId === state.pendingDeletion.id} onCancel={() => dispatch({ type: "SET", key: "pendingDeletion", value: null })} onConfirm={deleteConversation} />}
     </main>

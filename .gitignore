@@ -12,6 +12,8 @@ frontend/tsconfig.tsbuildinfo
 /test-tmp/
 /test-tmp-final/
 /test-tmp-responses/
+/output/
+/.playwright-cli/
 /deepagents/
 /deepagentsjs/
 .gitnexus

@@ -106,11 +106,32 @@ def test_localhost_preview_origin_exposes_only_project_preview_resources(tmp_pat
 
     preview = client.get(f"/projects/{project['id']}/resources/preview/index.html", headers=preview_headers)
     runtime_api = client.get("/application-settings", headers=preview_headers)
+    runtime_token = client.get("/runtime/request-token", headers=preview_headers)
     resource_api = client.get(f"/projects/{project['id']}/resources/content", params={"path": "index.html"}, headers=preview_headers)
 
     assert preview.status_code == 200
     assert runtime_api.status_code == 404
+    assert runtime_token.status_code == 404
     assert resource_api.status_code == 404
+
+
+def test_runtime_origin_writes_require_the_instance_request_token(tmp_path: Path, monkeypatch):
+    client = resource_client(tmp_path, monkeypatch)
+    runtime_headers = {"host": "127.0.0.1"}
+
+    rejected = client.put("/application-settings", headers=runtime_headers, json={"default_web_url": "https://example.com/rejected"})
+    token = client.get("/runtime/request-token", headers=runtime_headers)
+    accepted = client.put(
+        "/application-settings",
+        headers={**runtime_headers, "x-hyperagent-request-token": token.json()["token"]},
+        json={"default_web_url": "https://example.com/accepted"},
+    )
+
+    assert rejected.status_code == 403
+    assert token.status_code == 200
+    assert token.headers["cache-control"] == "no-store"
+    assert accepted.status_code == 200
+    assert accepted.json() == {"default_web_url": "https://example.com/accepted"}
 
 
 def test_resource_content_rejects_utf8_payloads_larger_than_two_megabytes(tmp_path: Path, monkeypatch):

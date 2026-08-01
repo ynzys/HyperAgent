@@ -5,6 +5,7 @@ import json
 import logging
 import mimetypes
 import os
+import secrets
 import shutil
 import subprocess
 import sys
@@ -58,6 +59,10 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+RUNTIME_API_HOST = "127.0.0.1"
+RUNTIME_WRITE_TOKEN_HEADER = "X-HyperAgent-Request-Token"
+RUNTIME_WRITE_TOKEN = secrets.token_urlsafe(32)
+
 
 def is_preview_resource_request(request: Request) -> bool:
     parts = request.url.path.split("/")
@@ -78,6 +83,17 @@ async def restrict_local_preview_origin(request: Request, call_next):
 
     if request.url.hostname == "localhost" and not is_preview_resource_request(request):
         return JSONResponse(status_code=404, content={"detail": "Not found"})
+    return await call_next(request)
+
+
+@app.middleware("http")
+async def require_runtime_write_token(request: Request, call_next):
+    """Reject browser-originated Runtime mutations without this app instance's token."""
+
+    if request.url.hostname == RUNTIME_API_HOST and request.method not in {"GET", "HEAD", "OPTIONS"}:
+        provided_token = request.headers.get(RUNTIME_WRITE_TOKEN_HEADER, "")
+        if not secrets.compare_digest(provided_token, RUNTIME_WRITE_TOKEN):
+            return JSONResponse(status_code=403, content={"detail": "Runtime request token is required"})
     return await call_next(request)
 
 
@@ -275,6 +291,11 @@ class ModelCapabilityRequest(BaseModel):
 @app.get("/health")
 def health():
     return {"ok": True, "data_root": str(DATA_ROOT)}
+
+
+@app.get("/runtime/request-token")
+def runtime_request_token():
+    return JSONResponse({"token": RUNTIME_WRITE_TOKEN}, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/context-settings")

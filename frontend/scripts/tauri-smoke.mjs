@@ -142,6 +142,23 @@ try {
   await page.getByRole("button", { name: "index.html", exact: true }).click();
   const nativePreview = await waitForNativePreview(browser, previewUrl);
   await nativePreview.getByRole("heading", { name: "Native preview smoke" }).waitFor({ timeout: 20_000 });
+  const previewIsolation = await nativePreview.evaluate(async ({ apiPort }) => {
+    const runtimeToken = await fetch(`http://127.0.0.1:${apiPort}/runtime/request-token`)
+      .then(() => ({ readable: true }))
+      .catch((error) => ({ readable: false, error: error instanceof Error ? error.message : String(error) }));
+    const invoke = window.__TAURI_INTERNALS__?.invoke;
+    if (typeof invoke !== "function") return { runtimeToken, tauriCommand: "unavailable" };
+    try {
+      await invoke("preview_webview_close", { label: "main" });
+      return { runtimeToken, tauriCommand: "resolved" };
+    } catch (error) {
+      return { runtimeToken, tauriCommand: error instanceof Error ? error.message : String(error) };
+    }
+  }, { apiPort });
+  if (previewIsolation.runtimeToken.readable) throw new Error("Local project preview could read the Runtime request token");
+  if (previewIsolation.tauriCommand === "resolved" || /Invalid preview webview label/i.test(previewIsolation.tauriCommand)) {
+    throw new Error("Local project preview can invoke a Tauri command reserved for the main webview");
+  }
   await page.keyboard.press("Control+R");
   await nativePreview.getByRole("heading", { name: "Native preview smoke" }).waitFor({ timeout: 20_000 });
   if (await waitForNativePreview(browser, previewUrl) !== nativePreview) throw new Error("Ctrl+R reloaded the application shell or rebuilt its native preview");

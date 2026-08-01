@@ -54,8 +54,37 @@ export type ContextUsage = {
 };
 export type CompactionResult = { compacted: boolean; summarized_message_count: number };
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${API}${path}`, init);
+const RUNTIME_WRITE_TOKEN_HEADER = "X-HyperAgent-Request-Token";
+const WRITE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+let runtimeWriteToken: string | null = null;
+let runtimeWriteTokenRequest: Promise<string> | null = null;
+
+async function getRuntimeWriteToken() {
+  if (runtimeWriteToken) return runtimeWriteToken;
+  if (!runtimeWriteTokenRequest) {
+    runtimeWriteTokenRequest = fetch(`${API}/runtime/request-token`)
+      .then(async (response) => {
+        if (!response.ok) throw new Error((await response.json().catch(() => ({ detail: response.statusText }))).detail || response.statusText);
+        const body = await response.json() as { token?: unknown };
+        if (typeof body.token !== "string" || !body.token) throw new Error("Local Runtime returned an invalid request token");
+        runtimeWriteToken = body.token;
+        return body.token;
+      })
+      .finally(() => { runtimeWriteTokenRequest = null; });
+  }
+  return runtimeWriteTokenRequest;
+}
+
+async function request<T>(path: string, init?: RequestInit, retried = false): Promise<T> {
+  const method = (init?.method || "GET").toUpperCase();
+  const needsWriteToken = WRITE_METHODS.has(method);
+  const headers = new Headers(init?.headers);
+  if (needsWriteToken) headers.set(RUNTIME_WRITE_TOKEN_HEADER, await getRuntimeWriteToken());
+  const response = await fetch(`${API}${path}`, needsWriteToken ? { ...init, headers } : init);
+  if (response.status === 403 && needsWriteToken && !retried) {
+    runtimeWriteToken = null;
+    return request<T>(path, init, true);
+  }
   if (!response.ok) throw new Error((await response.json().catch(() => ({ detail: response.statusText }))).detail || response.statusText);
   return response.json();
 }

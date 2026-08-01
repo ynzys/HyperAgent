@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { api, type Conversation, type Detail, type Project } from "../api";
 
@@ -20,6 +20,23 @@ const conversation: Conversation = {
   updated_at: "2026-07-29T00:00:00Z",
 };
 
+const secondProject: Project = {
+  id: "project-2",
+  canonical_path: "C:/workspace/second",
+  display_name: "Second",
+  trust_state: "trusted",
+  archived: false,
+  removed: false,
+};
+
+const secondConversation: Conversation = {
+  id: "conversation-2",
+  project_id: secondProject.id,
+  title: "Second chat",
+  lifecycle_state: "active",
+  updated_at: "2026-07-29T01:00:00Z",
+};
+
 const detail: Detail = {
   conversation,
   messages: [{ id: "message-1", role: "assistant", content: "Existing response", state: "completed", created_at: "2026-07-29T00:00:00Z" }],
@@ -33,9 +50,14 @@ describe("App transcript scrolling", () => {
   const clientHeight = Object.getOwnPropertyDescriptor(HTMLDivElement.prototype, "clientHeight");
   const scrollTop = Object.getOwnPropertyDescriptor(HTMLDivElement.prototype, "scrollTop");
 
+  beforeEach(() => {
+    vi.spyOn(api, "contextUsage").mockResolvedValue({});
+  });
+
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+    window.localStorage.clear();
     if (scrollHeight) Object.defineProperty(HTMLDivElement.prototype, "scrollHeight", scrollHeight);
     if (clientHeight) Object.defineProperty(HTMLDivElement.prototype, "clientHeight", clientHeight);
     if (scrollTop) Object.defineProperty(HTMLDivElement.prototype, "scrollTop", scrollTop);
@@ -104,6 +126,50 @@ describe("App transcript scrolling", () => {
     expect(document.querySelector<HTMLIFrameElement>('iframe[title="Web"]')).toBe(frame);
   });
 
+  it("collapses the left sidebar into a conversation-header reopen control", async () => {
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
+
+    render(<App />);
+    await screen.findByText("HyperAgent");
+
+    fireEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }));
+
+    expect(document.querySelector(".navigation-rail")).not.toBeInTheDocument();
+    const expand = screen.getByRole("button", { name: "Expand sidebar" });
+    expect(expand.closest(".conversation-header")).toBeInTheDocument();
+
+    fireEvent.click(expand);
+    expect(await screen.findByRole("button", { name: "Collapse sidebar" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Expand sidebar" })).not.toBeInTheDocument();
+  });
+
+  it("persists resized shell pane widths", async () => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1600 });
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
+
+    render(<App />);
+    await screen.findByText("HyperAgent");
+    const shell = document.querySelector<HTMLElement>(".shell")!;
+
+    fireEvent.pointerDown(screen.getByRole("separator", { name: "Resize sidebar" }), { button: 0, clientX: 300, pointerId: 1 });
+    fireEvent.pointerMove(document, { clientX: 380, pointerId: 1 });
+    fireEvent.pointerUp(document, { pointerId: 1 });
+
+    await waitFor(() => expect(shell.style.getPropertyValue("--sidebar-width")).toBe("400px"));
+    fireEvent.click(screen.getByRole("button", { name: "Open preview" }));
+    fireEvent.pointerDown(screen.getByRole("separator", { name: "Resize preview" }), { button: 0, clientX: 1200, pointerId: 2 });
+    fireEvent.pointerMove(document, { clientX: 1120, pointerId: 2 });
+    fireEvent.pointerUp(document, { pointerId: 2 });
+
+    await waitFor(() => expect(shell.style.getPropertyValue("--preview-width")).toBe("500px"));
+    expect(JSON.parse(window.localStorage.getItem("hyperagent-shell-layout-v1") || "{}")).toMatchObject({ sidebarWidth: 400, previewWidth: 500 });
+  });
+
   it("compacts the selected chat from the composer shortcut", async () => {
     const scrollTo = vi.fn();
     Object.defineProperties(HTMLDivElement.prototype, {
@@ -144,5 +210,24 @@ describe("App transcript scrolling", () => {
     await waitFor(() => expect(api.conversation).toHaveBeenCalledWith(conversation.id));
     expect(await screen.findByText("Context compacted manually. Full chat history is retained.")).toBeInTheDocument();
     await waitFor(() => expect(scrollTo).toHaveBeenCalledWith(900));
+  });
+
+  it("loads a project's chats when the project is selected before it is expanded", async () => {
+    vi.spyOn(api, "projects").mockResolvedValue([project, secondProject]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    const conversations = vi.spyOn(api, "conversations").mockImplementation(async (projectId) => (
+      projectId === secondProject.id ? [secondConversation] : [conversation]
+    ));
+
+    render(<App />);
+    await screen.findByText("Existing chat");
+
+    fireEvent.click(screen.getByRole("button", { name: "Second" }));
+    await waitFor(() => expect(conversations).toHaveBeenCalledWith(secondProject.id, "active"));
+
+    fireEvent.click(screen.getByLabelText("Expand chats for Second"));
+
+    expect(await screen.findByText("Second chat")).toBeInTheDocument();
+    expect(screen.queryByText("No active chats.")).not.toBeInTheDocument();
   });
 });

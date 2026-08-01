@@ -6,6 +6,7 @@
   flex-direction: column;
   border-left: 1px solid var(--border-subtle);
   background: var(--surface-rail-alt);
+  grid-column: 3;
 }
 
 .preview-rail.open { display: flex; }
@@ -157,7 +158,6 @@
 .resource-web .resource-empty { min-height: 0; }
 
 @media (max-width: 1100px) {
-  .shell.preview-open { grid-template-columns: 230px minmax(0, 1fr) minmax(360px, 42vw); }
   .resource-explorer { width: 170px; }
 }
 

@@ -45,11 +45,19 @@ export function useWorkspaceNavigation({
     dispatch({ type: "SET", key: "projectListState", value: nextState });
   }
 
-  async function activateProject(next: Project, initialConversations?: Conversation[]) {
-    const conversations = initialConversations || state.conversationLists[next.id]?.[conversationStateRef.current] || [];
+  async function activateProject(next: Project, initialConversations?: Conversation[], loadIfMissing = true) {
+    const stateFilter = conversationStateRef.current;
+    const cached = state.conversationLists[next.id]?.[stateFilter];
+    const conversations = initialConversations ?? cached ?? [];
     selectionRequestIdRef.current += 1;
     selectedConversationIdRef.current = null;
     dispatch({ type: "RESET_WORKSPACE", project: next, conversations });
+    if (!loadIfMissing || initialConversations || (cached && cached.length > 0)) return;
+    try {
+      await loadProjectConversations(next.id, stateFilter, true);
+    } catch (error) {
+      dispatch({ type: "SET", key: "notice", value: (error as Error).message });
+    }
   }
 
   async function openProject() {
@@ -334,7 +342,7 @@ export function useWorkspaceNavigation({
     }
     expanded.add(item.id);
     dispatch({ type: "SET_EXPANDED_PROJECTS", value: expanded });
-    if (state.project?.id !== item.id) await activateProject(item, initialConversations);
+    if (state.project?.id !== item.id) await activateProject(item, initialConversations, false);
     if (initialConversations) {
       dispatch({ type: "SET_PROJECT_CONVERSATIONS", projectId: item.id, stateFilter: "active", items: initialConversations });
       return;

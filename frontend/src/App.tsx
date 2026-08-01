@@ -1,5 +1,5 @@
-import { Fragment, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
-import { Monitor, Moon, PanelRightClose, PanelRightOpen, Sun } from "lucide-react";
+import { Fragment, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import { Monitor, Moon, PanelLeftOpen, PanelRightClose, PanelRightOpen, Sun } from "lucide-react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { api, type Conversation, type Detail, type ModelCatalog, type Profile, type Project, type ProjectListState } from "./api";
 import { DeleteConversationDialog } from "./DeleteDialog";
@@ -18,10 +18,63 @@ import { LatestOrderWriteQueue } from "./order-write-queue";
 import { activeRun, activeRunId, runAnchorMessageId, useRunLifecycle } from "./useRunLifecycle";
 import { useManualCompaction } from "./useManualCompaction";
 
+const LAYOUT_STORAGE_KEY = "hyperagent-shell-layout-v1";
+const DEFAULT_SIDEBAR_WIDTH = 280;
+const DEFAULT_PREVIEW_WIDTH = 420;
+const PANE_RESIZER_WIDTH = 8;
+const DESKTOP_LAYOUT_FALLBACK_WIDTH = 1440;
+
+type ShellLayoutPrefs = {
+  sidebarWidth: number;
+  previewWidth: number;
+  sidebarCollapsed: boolean;
+};
+
+type PaneResizeTarget = "sidebar" | "preview";
+
+function clamp(value: number, min: number, max: number) {
+  return Math.min(Math.max(value, min), Math.max(min, max));
+}
+
+function layoutMinimums(viewportWidth: number) {
+  return {
+    sidebar: Math.max(220, Math.round(viewportWidth * 0.2)),
+    workbench: Math.max(320, Math.round(viewportWidth * 0.2)),
+    preview: Math.max(320, Math.round(viewportWidth * 0.2)),
+  };
+}
+
+function readLayoutPrefs(): ShellLayoutPrefs {
+  if (typeof window === "undefined") return { sidebarWidth: DEFAULT_SIDEBAR_WIDTH, previewWidth: DEFAULT_PREVIEW_WIDTH, sidebarCollapsed: false };
+  try {
+    const saved = window.localStorage.getItem(LAYOUT_STORAGE_KEY);
+    if (!saved) return { sidebarWidth: DEFAULT_SIDEBAR_WIDTH, previewWidth: DEFAULT_PREVIEW_WIDTH, sidebarCollapsed: false };
+    const parsed = JSON.parse(saved) as Partial<ShellLayoutPrefs>;
+    return {
+      sidebarWidth: Number.isFinite(parsed.sidebarWidth) ? Number(parsed.sidebarWidth) : DEFAULT_SIDEBAR_WIDTH,
+      previewWidth: Number.isFinite(parsed.previewWidth) ? Number(parsed.previewWidth) : DEFAULT_PREVIEW_WIDTH,
+      sidebarCollapsed: Boolean(parsed.sidebarCollapsed),
+    };
+  } catch {
+    return { sidebarWidth: DEFAULT_SIDEBAR_WIDTH, previewWidth: DEFAULT_PREVIEW_WIDTH, sidebarCollapsed: false };
+  }
+}
+
+function clampLayoutPrefs(prefs: ShellLayoutPrefs, viewportWidth: number, previewOpen: boolean): ShellLayoutPrefs {
+  const minimums = layoutMinimums(viewportWidth);
+  const sidebarMax = viewportWidth - minimums.workbench - (previewOpen ? minimums.preview : 0);
+  const sidebarWidth = prefs.sidebarCollapsed ? prefs.sidebarWidth : clamp(prefs.sidebarWidth, minimums.sidebar, sidebarMax);
+  const previewMax = viewportWidth - (prefs.sidebarCollapsed ? 0 : sidebarWidth) - minimums.workbench;
+  const previewWidth = previewOpen ? clamp(prefs.previewWidth, minimums.preview, previewMax) : Math.max(prefs.previewWidth, minimums.preview);
+  return { ...prefs, sidebarWidth, previewWidth };
+}
+
 const welcome = "Open a local project to create a chat. HyperAgent keeps each chat, Run, approval, and Deep Agents thread binding inside that project context.";
 export function App() {
   const [state, dispatch] = useReducer(appReducer, null, createInitialState);
   const [systemTheme, setSystemTheme] = useState<"dark" | "light">(() => typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+  const [viewportWidth, setViewportWidth] = useState(() => typeof window === "undefined" ? DESKTOP_LAYOUT_FALLBACK_WIDTH : window.innerWidth);
+  const [layoutPrefs, setLayoutPrefs] = useState<ShellLayoutPrefs>(readLayoutPrefs);
 
   const transcriptRef = useRef<HTMLDivElement>(null);
   const conversationDragOverlayRootRef = useRef<HTMLDivElement>(null);
@@ -78,9 +131,61 @@ export function App() {
       && (selectedConversationActiveRunId || state.conversation.conversation.active_run_status || state.runningConversationIds.has(state.conversation.conversation.id)),
   );
   const isCancellingSelectedRun = Boolean(selectedConversationActiveRunId && state.cancellingRunIds.has(selectedConversationActiveRunId));
+  const shellLayout = useMemo(() => clampLayoutPrefs(layoutPrefs, viewportWidth, previewOpen), [layoutPrefs, previewOpen, viewportWidth]);
 
   function updateTranscriptFollowState(transcript: HTMLDivElement) {
     shouldFollowTranscriptRef.current = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight <= 48;
+  }
+
+  function toggleSidebarCollapse() {
+    setLayoutPrefs((current) => ({ ...current, sidebarCollapsed: !current.sidebarCollapsed }));
+  }
+
+  function beginPaneResize(target: PaneResizeTarget) {
+    return (event: ReactPointerEvent<HTMLElement>) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      const startX = event.clientX;
+      const startLayout = shellLayout;
+      const separator = event.currentTarget;
+      try {
+        separator.setPointerCapture(event.pointerId);
+      } catch {
+        // Pointer capture is best-effort.
+      }
+      const finish = () => {
+        document.removeEventListener("pointermove", move);
+        document.removeEventListener("pointerup", finish);
+        document.removeEventListener("pointercancel", finish);
+        try {
+          separator.releasePointerCapture(event.pointerId);
+        } catch {
+          // Pointer capture is best-effort.
+        }
+      };
+      const move = (moveEvent: PointerEvent) => {
+        const delta = moveEvent.clientX - startX;
+        const nextLayout = target === "sidebar"
+          ? { ...startLayout, sidebarWidth: startLayout.sidebarWidth + delta }
+          : { ...startLayout, previewWidth: startLayout.previewWidth - delta };
+        setLayoutPrefs(clampLayoutPrefs(nextLayout, window.innerWidth, previewOpen));
+      };
+      document.addEventListener("pointermove", move);
+      document.addEventListener("pointerup", finish, { once: true });
+      document.addEventListener("pointercancel", finish, { once: true });
+    };
+  }
+
+  function handlePaneResizeKey(target: PaneResizeTarget) {
+    return (event: ReactKeyboardEvent<HTMLElement>) => {
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      event.preventDefault();
+      const delta = event.shiftKey ? 40 : 16;
+      const nextLayout = target === "sidebar"
+        ? { ...shellLayout, sidebarWidth: shellLayout.sidebarWidth + (event.key === "ArrowLeft" ? -delta : delta) }
+        : { ...shellLayout, previewWidth: shellLayout.previewWidth + (event.key === "ArrowLeft" ? delta : -delta) };
+      setLayoutPrefs(clampLayoutPrefs(nextLayout, viewportWidth, previewOpen));
+    };
   }
 
   function closeSettings() {
@@ -146,6 +251,28 @@ export function App() {
     media.addEventListener("change", update);
     return () => media.removeEventListener("change", update);
   }, []);
+
+  useEffect(() => {
+    const update = () => setViewportWidth(window.innerWidth);
+    update();
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, []);
+
+  useEffect(() => {
+    setLayoutPrefs((current) => {
+      const next = clampLayoutPrefs(current, viewportWidth, previewOpen);
+      return next.sidebarWidth === current.sidebarWidth && next.previewWidth === current.previewWidth && next.sidebarCollapsed === current.sidebarCollapsed ? current : next;
+    });
+  }, [previewOpen, viewportWidth]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify(layoutPrefs));
+    } catch {
+      // localStorage is unavailable in some test or private contexts.
+    }
+  }, [layoutPrefs]);
 
   useLayoutEffect(() => {
     if (state.showSettings || !state.conversation || !shouldFollowTranscriptRef.current) return;
@@ -362,6 +489,10 @@ export function App() {
   const contextCapabilityKey = modelCapabilityVersionKey(selectedProfileId, selectedModelId, selectedModelCapability);
   const contextTail = state.conversation?.messages.at(-1);
   const contextRevision = `${state.conversation?.messages.length || 0}:${contextTail?.id || ""}:${contextTail?.state || ""}:${contextTail?.content.length || 0}:${currentRun?.status || ""}`;
+  const shellStyle = {
+    "--sidebar-width": `${shellLayout.sidebarCollapsed ? 0 : shellLayout.sidebarWidth}px`,
+    "--preview-width": `${previewOpen ? shellLayout.previewWidth : 0}px`,
+  } as CSSProperties;
 
   async function updateConversationModel(profileId: string, modelId: string | null) {
     if (!state.conversation || state.isLoadingConversation || isSelectedConversationRunning) return;
@@ -379,9 +510,9 @@ export function App() {
   }
 
   return <>
-    <main className={`shell${previewOpen ? " preview-open" : ""}${state.showSettings ? " shell-hidden" : ""}`} data-theme={resolvedTheme} hidden={state.showSettings} aria-hidden={state.showSettings || undefined} onContextMenu={(event) => { if (shouldSuppressWorkspaceContextMenu(event.target)) event.preventDefault(); }}>
+    <main className={`shell${previewOpen ? " preview-open" : ""}${shellLayout.sidebarCollapsed ? " sidebar-collapsed" : ""}${state.showSettings ? " shell-hidden" : ""}`} style={shellStyle} data-theme={resolvedTheme} hidden={state.showSettings} aria-hidden={state.showSettings || undefined} onContextMenu={(event) => { if (shouldSuppressWorkspaceContextMenu(event.target)) event.preventDefault(); }}>
     <div ref={conversationDragOverlayRootRef} className="conversation-drag-overlay-root" />
-    <WorkspaceSidebar projectListState={state.projectListState} isChoosingFolder={state.isChoosingFolder} isLoadingConversations={state.isLoadingConversations} conversationListState={state.conversationListState} theme={state.theme} resolvedTheme={resolvedTheme} onOpenProject={() => void workspace.openProject()} onProjectListStateChange={(nextState) => void workspace.changeProjectListState(nextState)} onConversationListStateChange={(nextState) => void workspace.changeConversationListState(nextState)} onOpenSettings={() => dispatch({ type: "SET", key: "showSettings", value: true })} onToggleTheme={toggleTheme}>
+    {!shellLayout.sidebarCollapsed && <WorkspaceSidebar projectListState={state.projectListState} isChoosingFolder={state.isChoosingFolder} isLoadingConversations={state.isLoadingConversations} conversationListState={state.conversationListState} theme={state.theme} resolvedTheme={resolvedTheme} onOpenProject={() => void workspace.openProject()} onProjectListStateChange={(nextState) => void workspace.changeProjectListState(nextState)} onConversationListStateChange={(nextState) => void workspace.changeConversationListState(nextState)} onOpenSettings={() => dispatch({ type: "SET", key: "showSettings", value: true })} onToggleTheme={toggleTheme} onCollapse={toggleSidebarCollapse}>
       <WorkspaceProjectList
         projects={state.projects}
         project={state.project}
@@ -437,9 +568,12 @@ export function App() {
         onPinConversationToTop={workspace.pinConversationToTop}
       />
     </WorkspaceSidebar>
+    }
+    {!shellLayout.sidebarCollapsed && <div className="pane-resizer sidebar-resizer" role="separator" aria-orientation="vertical" aria-label="Resize sidebar" tabIndex={0} onPointerDown={beginPaneResize("sidebar")} onKeyDown={handlePaneResizeKey("sidebar")} />}
     <section className="workbench">
-      <header className="conversation-header">
-        <div><span className="eyebrow">{state.project ? state.project.display_name : "LOCAL WORKSPACE"}</span><h1>{state.conversation?.conversation.title || "Workspace chats"}</h1></div>
+      <header className={`conversation-header${shellLayout.sidebarCollapsed ? " sidebar-collapsed" : ""}`}>
+        {shellLayout.sidebarCollapsed && <button type="button" className="sidebar-expand-button" onClick={toggleSidebarCollapse} title="Expand sidebar" aria-label="Expand sidebar"><PanelLeftOpen size={17} /></button>}
+        <div className="conversation-title"><span className="eyebrow">{state.project ? state.project.display_name : "LOCAL WORKSPACE"}</span><h1>{state.conversation?.conversation.title || "Workspace chats"}</h1></div>
         <div className="header-actions">
           <button type="button" className="preview-toggle" onClick={() => void workspace.togglePreview()} title={previewOpen ? "Close preview" : "Open preview"} aria-label={previewOpen ? "Close preview" : "Open preview"} aria-pressed={previewOpen}>{previewOpen ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}</button>
           <button type="button" className="theme-toggle mobile-theme-toggle" onClick={toggleTheme} aria-label={`Switch to ${resolvedTheme === "dark" ? "light" : "dark"} theme`} aria-pressed={resolvedTheme === "light"} title={`Switch to ${resolvedTheme === "dark" ? "light" : "dark"} theme`}>{state.theme === "system" ? <Monitor size={16} /> : resolvedTheme === "dark" ? <Sun size={16} /> : <Moon size={16} />}</button>
@@ -458,6 +592,7 @@ export function App() {
       occluded={previewOccluded}
       onNotice={(message) => dispatch({ type: "SET", key: "notice", value: message })}
     />
+    {previewOpen && <div className="pane-resizer preview-resizer" role="separator" aria-orientation="vertical" aria-label="Resize preview" tabIndex={0} onPointerDown={beginPaneResize("preview")} onKeyDown={handlePaneResizeKey("preview")} />}
     {state.notice && <div className="notice" role="alert"><span>{state.notice}</span><button onClick={() => dispatch({ type: "SET", key: "notice", value: null })}>Dismiss</button></div>}
     {state.pendingDeletion && <DeleteConversationDialog conversation={state.pendingDeletion} deleting={state.conversationActionId === state.pendingDeletion.id} onCancel={() => dispatch({ type: "SET", key: "pendingDeletion", value: null })} onConfirm={deleteConversation} />}
     </main>

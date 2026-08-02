@@ -529,7 +529,7 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onN
         {activeFileActions}
         {activePageActions}
         {activeImageActions}
-        <button type="button" onClick={() => void openActiveExternally()} disabled={!activeTab} title="Open externally" aria-label="Open externally"><ExternalLink size={15} /></button>
+        {activeTab && <button type="button" onClick={() => void openActiveExternally()} title="Open externally" aria-label="Open externally"><ExternalLink size={15} /></button>}
         {activeTab?.kind === "file" && <button type="button" onClick={() => project && void openResourceExternally(project.id, activeTab.path, true)} title="Reveal in file explorer" aria-label="Reveal in file explorer"><FolderOpen size={16} /></button>}
         <button type="button" onClick={() => updateCurrentWorkspace((current) => activeTab?.kind === "web" ? { ...current, webExplorerVisible: !current.webExplorerVisible } : { ...current, explorerVisible: !current.explorerVisible })} title={explorerVisible ? "Hide file explorer" : "Show file explorer"} aria-label={explorerVisible ? "Hide file explorer" : "Show file explorer"}>{explorerVisible ? <ChevronsRight size={16} /> : <ChevronsLeft size={16} />}</button>
       </div>

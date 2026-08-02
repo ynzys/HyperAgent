@@ -12,7 +12,7 @@ import { PreviewRail } from "./preview/PreviewRail";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
 import { WorkspaceProjectList } from "./WorkspaceProjectList";
 import { shouldSuppressWorkspaceContextMenu } from "./workspace-context-menu";
-import { appReducer, createInitialState, previewWorkspaceKey, THEME_STORAGE_KEY } from "./app-state";
+import { appReducer, createInitialState, previewWorkspaceKey, THEME_STORAGE_KEY, ACCENT_STORAGE_KEY } from "./app-state";
 import { useWorkspaceNavigation } from "./useWorkspaceNavigation";
 import { LatestOrderWriteQueue } from "./order-write-queue";
 import { activeRun, activeRunId, runAnchorMessageId, useRunLifecycle } from "./useRunLifecycle";
@@ -249,6 +249,14 @@ export function App() {
       // localStorage is unavailable in some test or private contexts.
     }
   }, [state.theme]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(ACCENT_STORAGE_KEY, state.accent);
+    } catch {
+      // localStorage is unavailable in some test or private contexts.
+    }
+  }, [state.accent]);
 
   useEffect(() => {
     const media = window.matchMedia("(prefers-color-scheme: light)");
@@ -520,7 +528,7 @@ export function App() {
   }
 
   return <>
-    <main className={`shell${previewOpen ? " preview-open" : ""}${previewMaximized ? " preview-maximized" : ""}${shellLayout.sidebarCollapsed ? " sidebar-collapsed" : ""}${state.showSettings ? " shell-hidden" : ""}`} style={shellStyle} data-theme={resolvedTheme} hidden={state.showSettings} aria-hidden={state.showSettings || undefined} onContextMenu={(event) => { if (shouldSuppressWorkspaceContextMenu(event.target)) event.preventDefault(); }}>
+    <main className={`shell${previewOpen ? " preview-open" : ""}${previewMaximized ? " preview-maximized" : ""}${shellLayout.sidebarCollapsed ? " sidebar-collapsed" : ""}${state.showSettings ? " shell-hidden" : ""}`} style={shellStyle} data-theme={resolvedTheme} data-accent={state.accent} hidden={state.showSettings} aria-hidden={state.showSettings || undefined} onContextMenu={(event) => { if (shouldSuppressWorkspaceContextMenu(event.target)) event.preventDefault(); }}>
     <div ref={conversationDragOverlayRootRef} className="conversation-drag-overlay-root" />
     {!shellLayout.sidebarCollapsed && <WorkspaceSidebar projectListState={state.projectListState} isChoosingFolder={state.isChoosingFolder} isLoadingConversations={state.isLoadingConversations} conversationListState={state.conversationListState} theme={state.theme} resolvedTheme={resolvedTheme} onOpenProject={() => void workspace.openProject()} onProjectListStateChange={(nextState) => void workspace.changeProjectListState(nextState)} onConversationListStateChange={(nextState) => void workspace.changeConversationListState(nextState)} onOpenSettings={() => dispatch({ type: "SET", key: "showSettings", value: true })} onToggleTheme={toggleTheme} onCollapse={toggleSidebarCollapse}>
       <WorkspaceProjectList
@@ -611,8 +619,10 @@ export function App() {
       profiles={state.profiles}
       theme={state.theme}
       resolvedTheme={resolvedTheme}
+      accent={state.accent}
       onClose={closeSettings}
       onThemeChange={(theme) => dispatch({ type: "SET_THEME", value: theme })}
+      onAccentChange={(accent) => dispatch({ type: "SET_ACCENT", value: accent })}
       onSaved={refreshProfiles}
     />}
   </>;

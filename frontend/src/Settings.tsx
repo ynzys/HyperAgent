@@ -14,14 +14,17 @@ type SettingsProps = {
   profiles: Profile[];
   theme: ThemePreference;
   resolvedTheme: Exclude<ThemePreference, "system">;
+  accent: AccentPreference;
   onClose: () => void;
   onThemeChange: (theme: ThemePreference) => void;
+  onAccentChange: (accent: AccentPreference) => void;
   onSaved: () => Promise<void>;
 };
 
 export type ThemePreference = "dark" | "light" | "system";
+export type AccentPreference = "mono" | "neutral" | "teal" | "green" | "rose" | "purple" | "coral" | "warm";
 
-export function Settings({ profiles, theme, resolvedTheme, onClose, onThemeChange, onSaved }: SettingsProps) {
+export function Settings({ profiles, theme, resolvedTheme, accent, onClose, onThemeChange, onAccentChange, onSaved }: SettingsProps) {
   const [section, setSection] = useState<"models" | "context" | "web" | "appearance">("models");
   const [selectedId, setSelectedId] = useState<string | null>(
     profiles.find((profile) => profile.is_default)?.id || profiles[0]?.id || null,
@@ -366,7 +369,7 @@ export function Settings({ profiles, theme, resolvedTheme, onClose, onThemeChang
     ? <select value={model} onChange={(event) => setModel(event.target.value)}><option value="" disabled>Select a model</option>{!catalogModelIds.includes(model) && model && <option value={model}>{model}</option>}{catalogModelIds.map((modelId) => <option key={modelId} value={modelId}>{modelId}</option>)}</select>
     : <input value={model} onChange={(event) => setModel(event.target.value)} placeholder={selected ? "输入模型 ID" : "拉取或手动添加模型后再保存"} readOnly={!selected} />;
 
-  return <main className="shell settings-shell" data-theme={resolvedTheme}>
+  return <main className="shell settings-shell" data-theme={resolvedTheme} data-accent={accent}>
     <aside className="settings-navigation">
       <button type="button" className="settings-back" onClick={onClose}><ArrowLeft size={16} /> Back to app</button>
         <span className="settings-navigation-label">SETTINGS</span>
@@ -426,6 +429,43 @@ export function Settings({ profiles, theme, resolvedTheme, onClose, onThemeChang
           <button type="button" className={theme === "dark" ? "selected" : ""} onClick={() => onThemeChange("dark")} role="radio" aria-checked={theme === "dark"}><Moon size={18} /><span>Dark<small>Use the dark workspace</small></span></button>
           <button type="button" className={theme === "light" ? "selected" : ""} onClick={() => onThemeChange("light")} role="radio" aria-checked={theme === "light"}><Sun size={18} /><span>Light<small>Use the light workspace</small></span></button>
         </div></section>
+        <section className="appearance-section accent-section" aria-labelledby="accent-heading">
+          <h2 id="accent-heading">Accent color</h2>
+          <div className="accent-swatches" role="radiogroup" aria-label="Accent color">
+            <button type="button" className={`accent-swatch${accent === "mono" ? " selected" : ""}`} onClick={() => onAccentChange("mono")} role="radio" aria-checked={accent === "mono"}>
+              <span className="accent-dot" style={{ background: "#9ca3af" }} />
+              <span className="accent-swatch-label">Mono<small>Grayscale · Default</small></span>
+            </button>
+            <button type="button" className={`accent-swatch${accent === "neutral" ? " selected" : ""}`} onClick={() => onAccentChange("neutral")} role="radio" aria-checked={accent === "neutral"}>
+              <span className="accent-dot" style={{ background: "#5b8de8" }} />
+              <span className="accent-swatch-label">Neutral<small>Blue</small></span>
+            </button>
+            <button type="button" className={`accent-swatch${accent === "teal" ? " selected" : ""}`} onClick={() => onAccentChange("teal")} role="radio" aria-checked={accent === "teal"}>
+              <span className="accent-dot" style={{ background: "#2dd4bf" }} />
+              <span className="accent-swatch-label">Teal<small>Cyan</small></span>
+            </button>
+            <button type="button" className={`accent-swatch${accent === "green" ? " selected" : ""}`} onClick={() => onAccentChange("green")} role="radio" aria-checked={accent === "green"}>
+              <span className="accent-dot" style={{ background: "#b6e85b" }} />
+              <span className="accent-swatch-label">Green<small>Original</small></span>
+            </button>
+            <button type="button" className={`accent-swatch${accent === "rose" ? " selected" : ""}`} onClick={() => onAccentChange("rose")} role="radio" aria-checked={accent === "rose"}>
+              <span className="accent-dot" style={{ background: "#fb7185" }} />
+              <span className="accent-swatch-label">Rose<small>Pink</small></span>
+            </button>
+            <button type="button" className={`accent-swatch${accent === "purple" ? " selected" : ""}`} onClick={() => onAccentChange("purple")} role="radio" aria-checked={accent === "purple"}>
+              <span className="accent-dot" style={{ background: "#a78bfa" }} />
+              <span className="accent-swatch-label">Purple<small>Violet</small></span>
+            </button>
+            <button type="button" className={`accent-swatch${accent === "coral" ? " selected" : ""}`} onClick={() => onAccentChange("coral")} role="radio" aria-checked={accent === "coral"}>
+              <span className="accent-dot" style={{ background: "#f97316" }} />
+              <span className="accent-swatch-label">Coral<small>Orange</small></span>
+            </button>
+            <button type="button" className={`accent-swatch${accent === "warm" ? " selected" : ""}`} onClick={() => onAccentChange("warm")} role="radio" aria-checked={accent === "warm"}>
+              <span className="accent-dot" style={{ background: "#f59e0b" }} />
+              <span className="accent-swatch-label">Warm<small>Amber</small></span>
+            </button>
+          </div>
+        </section>
       </section>}
     </section>
   </main>;

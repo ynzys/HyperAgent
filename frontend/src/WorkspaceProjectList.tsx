@@ -156,7 +156,7 @@ export function WorkspaceProjectList({
         >
           <div className="project-main">
             <button type="button" className="project-expand" disabled={item.removed || projectActionId === item.id} onClick={() => void onExpandProject(item)} title={expandedProjectIds.has(item.id) ? "Collapse chats" : "Expand chats"} aria-label={`${expandedProjectIds.has(item.id) ? "Collapse" : "Expand"} chats for ${item.display_name}`}>{expandedProjectIds.has(item.id) ? <ChevronDown size={15} /> : <ChevronRight size={15} />}</button>
-            <button type="button" className="project-select" disabled={item.archived || item.removed || projectActionId === item.id} onClick={() => void onActivateProject(item)} title={item.canonical_path}><span>{item.display_name}</span></button>
+            <button type="button" className="project-select" disabled={item.archived || item.removed || projectActionId === item.id} onClick={() => void onExpandProject(item)} title={item.canonical_path}><span>{item.display_name}</span></button>
             <button type="button" className="project-new-chat" disabled={item.archived || item.removed || projectActionId === item.id} onClick={() => void onCreateConversation(item.id)} title="New chat" aria-label={`New chat in ${item.display_name}`}><Plus size={14} /></button>
           </div>
           <button type="button" className="project-menu-trigger" data-action-menu="project" disabled={projectActionId === item.id} onClick={() => onProjectMenuChange(openProjectMenuId === item.id ? null : item.id)} title="Project actions" aria-label={`Project actions for ${item.display_name}`} aria-haspopup="menu" aria-expanded={openProjectMenuId === item.id}><MoreHorizontal size={16} /></button>

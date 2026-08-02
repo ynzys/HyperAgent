@@ -31,7 +31,7 @@ describe("Settings model capabilities", () => {
   afterEach(() => vi.restoreAllMocks());
 
   function renderSettings() {
-    return render(<Settings profiles={[profile]} theme="dark" resolvedTheme="dark" onClose={vi.fn()} onThemeChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} />);
+    return render(<Settings profiles={[profile]} theme="dark" resolvedTheme="dark" accent="neutral" onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} />);
   }
 
   it("saves limits through the selected model capability endpoint instead of the connection profile", async () => {
@@ -78,7 +78,7 @@ describe("Settings model capabilities", () => {
     const saveProfile = vi.spyOn(api, "saveProfile").mockResolvedValue(saved);
     const refreshProfileModels = vi.spyOn(api, "refreshProfileModels");
     const onSaved = vi.fn().mockResolvedValue(undefined);
-    render(<Settings profiles={[]} theme="dark" resolvedTheme="dark" onClose={vi.fn()} onThemeChange={vi.fn()} onSaved={onSaved} />);
+    render(<Settings profiles={[]} theme="dark" resolvedTheme="dark" accent="neutral" onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={onSaved} />);
 
     fireEvent.change(screen.getByLabelText("Connection name"), { target: { value: "New connection" } });
     fireEvent.change(screen.getByLabelText("API URL"), { target: { value: previewCatalog.base_url } });
@@ -103,7 +103,7 @@ describe("Settings model capabilities", () => {
     vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
     const saveModelCapability = vi.spyOn(api, "saveModelCapability").mockResolvedValue({ model_id: "manual-model", context_window: null, source: "manual" });
     const onSaved = vi.fn().mockResolvedValue(undefined);
-    render(<Settings profiles={[profile]} theme="dark" resolvedTheme="dark" onClose={vi.fn()} onThemeChange={vi.fn()} onSaved={onSaved} />);
+    render(<Settings profiles={[profile]} theme="dark" resolvedTheme="dark" accent="neutral" onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={onSaved} />);
 
     fireEvent.change(await screen.findByLabelText("手动添加模型"), { target: { value: "manual-model" } });
     fireEvent.click(screen.getByRole("button", { name: "添加" }));
@@ -118,7 +118,7 @@ describe("Settings model capabilities", () => {
     vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
     const deleteModelCapability = vi.spyOn(api, "deleteModelCapability").mockResolvedValue({ ...catalog, models: ["model-2"], capabilities: [] });
     const onSaved = vi.fn().mockResolvedValue(undefined);
-    render(<Settings profiles={[profile]} theme="dark" resolvedTheme="dark" onClose={vi.fn()} onThemeChange={vi.fn()} onSaved={onSaved} />);
+    render(<Settings profiles={[profile]} theme="dark" resolvedTheme="dark" accent="neutral" onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={onSaved} />);
 
     await screen.findByRole("button", { name: "删除此模型" });
     fireEvent.click(screen.getByRole("button", { name: "删除此模型" }));

@@ -236,7 +236,7 @@ describe("App transcript scrolling", () => {
     await waitFor(() => expect(scrollTo).toHaveBeenCalledWith(900));
   });
 
-  it("loads a project's chats when the project is selected before it is expanded", async () => {
+  it("expands and collapses a project's chats when its name is clicked", async () => {
     vi.spyOn(api, "projects").mockResolvedValue([project, secondProject]);
     vi.spyOn(api, "profiles").mockResolvedValue([]);
     const conversations = vi.spyOn(api, "conversations").mockImplementation(async (projectId) => (
@@ -249,9 +249,12 @@ describe("App transcript scrolling", () => {
     fireEvent.click(screen.getByRole("button", { name: "Second" }));
     await waitFor(() => expect(conversations).toHaveBeenCalledWith(secondProject.id, "active"));
 
-    fireEvent.click(screen.getByLabelText("Expand chats for Second"));
-
     expect(await screen.findByText("Second chat")).toBeInTheDocument();
     expect(screen.queryByText("No active chats.")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Second" }));
+
+    expect(screen.getByLabelText("Expand chats for Second")).toBeInTheDocument();
+    expect(screen.queryByText("Second chat")).not.toBeInTheDocument();
   });
 });

@@ -8,7 +8,7 @@
   letter-spacing: .1em;
 }
 
-.message.user .message-role { color: var(--text-muted); }
+.message.user .message-role { color: var(--accent-muted); }
 
 .message-content {
   color: var(--text-strong);

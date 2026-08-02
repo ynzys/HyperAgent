@@ -1,9 +1,10 @@
 import type { ConversationState, Detail, ModelCatalog, Profile, Project, ProjectListState } from "./api";
 import type { Conversation } from "./api";
 import type { PendingDeletion } from "./DeleteDialog";
-import type { ThemePreference } from "./Settings";
+import type { AccentPreference, ThemePreference } from "./Settings";
 
 export const THEME_STORAGE_KEY = "hyperagent-theme";
+export const ACCENT_STORAGE_KEY = "hyperagent-accent";
 
 export function previewWorkspaceKey(projectId: string | null | undefined, conversationId: string | null | undefined) {
   return projectId ? `${projectId}:${conversationId || ""}` : null;
@@ -43,6 +44,7 @@ export type AppState = {
   conversationActionId: string | null;
   pendingDeletion: PendingDeletion | null;
   theme: ThemePreference;
+  accent: AccentPreference;
 };
 
 export type AppAction =
@@ -57,6 +59,7 @@ export type AppAction =
   | { type: "MARK_CONVERSATION_RUN"; conversationId: string; active: boolean; runId?: string | null }
   | { type: "CLEAR_SELECTED_CONVERSATION"; conversationId: string }
   | { type: "SET_THEME"; value: ThemePreference }
+  | { type: "SET_ACCENT"; value: AccentPreference }
   | { type: "SET_PREVIEW_OPEN"; workspaceKey: string; value: boolean }
   | { type: "CLEAR_WORKSPACE" }
   | { type: "RESET_WORKSPACE"; project: Project; conversations: Conversation[] };
@@ -102,6 +105,16 @@ export function createInitialState(): AppState {
         return saved === "light" || saved === "system" ? saved as ThemePreference : "dark" as ThemePreference;
       } catch {
         return "dark" as ThemePreference;
+      }
+    })(),
+    accent: (() => {
+      if (typeof window === "undefined") return "neutral" as AccentPreference;
+      try {
+        const saved = window.localStorage.getItem(ACCENT_STORAGE_KEY);
+        const valid: string[] = ["mono", "teal", "green", "rose", "purple", "coral", "warm"];
+        return valid.includes(saved ?? "") ? saved as AccentPreference : "mono" as AccentPreference;
+      } catch {
+        return "neutral" as AccentPreference;
       }
     })(),
   };
@@ -184,6 +197,9 @@ export function appReducer(state: AppState, action: AppAction): AppState {
 
     case "SET_THEME":
       return { ...state, theme: action.value };
+
+    case "SET_ACCENT":
+      return { ...state, accent: action.value };
 
     case "SET_PREVIEW_OPEN":
       return {

@@ -315,13 +315,14 @@ function ImageContentView({ src, alt, fit, zoom, onZoomRequest }: ImageContentVi
     setPanning(false);
   }, []);
 
-  const viewerClass = `resource-media resource-image-viewer${fit ? " fit" : " zoomed"}${pannable ? " pannable" : ""}${panning ? " panning" : ""}`;
+  const viewerClass = `resource-media resource-image-viewer${fit ? " fit" : " zoomed"}`;
+  const scrollClass = `resource-image-scroll${pannable ? " pannable" : ""}${panning ? " panning" : ""}`;
 
-  return <div ref={viewportRef} className={viewerClass} onWheel={zoomImageWithWheel} onPointerDown={startPan} onPointerMove={movePan} onPointerUp={endPan} onPointerCancel={endPan}><div className="resource-image-stage" style={stageStyle}><img src={src} alt={alt} draggable={false} style={imageStyle} onLoad={(event) => {
+  return <div className={viewerClass} onWheel={zoomImageWithWheel}><div ref={viewportRef} className={scrollClass} onPointerDown={startPan} onPointerMove={movePan} onPointerUp={endPan} onPointerCancel={endPan}><div className="resource-image-stage" style={stageStyle}><img src={src} alt={alt} draggable={false} style={imageStyle} onLoad={(event) => {
     const { naturalWidth, naturalHeight } = event.currentTarget;
     if (!naturalWidth || !naturalHeight) return;
     setNaturalSize((current) => current?.width === naturalWidth && current.height === naturalHeight ? current : { width: naturalWidth, height: naturalHeight });
-  }} /></div><div className="resource-image-zoom-badge" aria-label="Image zoom">{Math.round(effectiveZoom * 100)}%</div></div>;
+  }} /></div></div><div className="resource-image-zoom-badge" aria-label="Image zoom">{Math.round(effectiveZoom * 100)}%</div></div>;
 }
 
 export function ResourceContentView({ projectId, tab, content, loading, error, editing, imageFit = true, imageZoom = 1, onContentChange, onImageZoom, onOpenExternal, onWebOpenRequest }: ResourceContentViewProps) {

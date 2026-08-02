@@ -126,9 +126,11 @@ export function WebContentView({ tabId, previewKey, title, url, active, visible,
 
   useEffect(() => {
     if (!usingNativeWebview) return;
-    let unlistenNavigation: (() => void) | undefined;
-    let unlistenPopup: (() => void) | undefined;
-    let unlistenTitle: (() => void) | undefined;
+    // Use a cancelled flag so async unlisten calls made before the Promise resolves
+    // are still executed — necessary because React StrictMode runs effects twice and
+    // cleanup fires synchronously before Promise.all resolves.
+    let cancelled = false;
+    const unlisteners: (() => void)[] = [];
 
     void Promise.all([
       listen<NativePreviewEvent>("preview-webview-navigation", (event) => {
@@ -145,15 +147,19 @@ export function WebContentView({ tabId, previewKey, title, url, active, visible,
         titleCallbackRef.current?.(event.payload.title);
       }),
     ]).then(([navigation, popup, titleListener]) => {
-      unlistenNavigation = navigation;
-      unlistenPopup = popup;
-      unlistenTitle = titleListener;
+      if (cancelled) {
+        // Cleanup already ran — remove listeners immediately.
+        navigation();
+        popup();
+        titleListener();
+        return;
+      }
+      unlisteners.push(navigation, popup, titleListener);
     });
 
     return () => {
-      unlistenNavigation?.();
-      unlistenPopup?.();
-      unlistenTitle?.();
+      cancelled = true;
+      unlisteners.forEach((fn) => fn());
     };
   }, [nativeLabel, usingNativeWebview]);
 

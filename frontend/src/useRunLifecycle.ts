@@ -1,4 +1,4 @@
-import type { Dispatch, MutableRefObject } from "react";
+import { useEffect, useRef, type Dispatch, type MutableRefObject } from "react";
 import { api, type Message, type Run } from "./api";
 import type { AppAction, AppState } from "./app-state";
 
@@ -97,6 +97,19 @@ export function useRunLifecycle({
     }});
   }
 
+  const activeStreamsRef = useRef(new Map<string, EventSource>());
+
+  // Close any still-open SSE stream when the component unmounts. Streams normally
+  // self-close on the "end" event, but a Run that outlives the window would leak
+  // its connection otherwise. This is also the pattern later SSE consumers copy.
+  useEffect(() => {
+    const streams = activeStreamsRef.current;
+    return () => {
+      for (const stream of streams.values()) stream.close();
+      streams.clear();
+    };
+  }, []);
+
   function watchRun(conversationId: string, runId: string) {
     if (watchedRunIdsRef.current.has(runId)) return;
     watchedRunIdsRef.current.add(runId);
@@ -106,6 +119,7 @@ export function useRunLifecycle({
       if (finished) return;
       finished = true;
       stream.close();
+      activeStreamsRef.current.delete(runId);
       watchedRunIdsRef.current.delete(runId);
       const refreshed = await api.conversation(conversationId);
       if (selectedConversationIdRef.current === conversationId) dispatch({ type: "SET_CONVERSATION", value: refreshed });
@@ -122,8 +136,9 @@ export function useRunLifecycle({
       if (kind === "context_compacted") applySystemEvent(conversationId, runId, payload.payload.message);
       if (kind === "context_summary") applyCompactionSummary(conversationId, runId, payload.payload.summary);
       if (kind === "error") dispatch({ type: "SET", key: "notice", value: payload.payload.message });
-      if (["completed", "error", "cancelled", "end"].includes(kind) && kind === "end") void finishRun();
+      if (kind === "end") void finishRun();
     });
+    activeStreamsRef.current.set(runId, stream);
   }
 
   async function send(content: string) {

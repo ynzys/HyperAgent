@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Bot, Check, ChevronDown, ChevronLeft, X } from "lucide-react";
 import type { Profile } from "./api";
+import { usePopupClose } from "./usePopupClose";
 
 type ModelPickerProps = {
   conversationId: string;
@@ -29,21 +30,7 @@ export function ModelPicker({ conversationId, profiles, modelIdsByProfile, selec
     setPendingProfileId(selectedProfileId);
   }, [conversationId, selectedProfileId]);
 
-  useEffect(() => {
-    if (!open) return;
-    const closeOnOutsidePress = (event: PointerEvent) => {
-      if (event.target instanceof Node && !rootRef.current?.contains(event.target)) setOpen(false);
-    };
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("pointerdown", closeOnOutsidePress);
-    document.addEventListener("keydown", closeOnEscape);
-    return () => {
-      document.removeEventListener("pointerdown", closeOnOutsidePress);
-      document.removeEventListener("keydown", closeOnEscape);
-    };
-  }, [open]);
+  usePopupClose(rootRef, () => setOpen(false), { active: open });
 
   function openPicker() {
     setPendingProfileId(selectedProfileId || profiles[0]?.id || "");

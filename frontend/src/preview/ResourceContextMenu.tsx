@@ -1,6 +1,7 @@
-import { useEffect, useRef } from "react";
+import { useRef } from "react";
 import { Copy, ExternalLink, FolderOpen, Pencil, Trash2 } from "lucide-react";
 import type { TreeItem } from "../api";
+import { usePopupClose } from "../usePopupClose";
 
 type ResourceContextMenuProps = {
   item: TreeItem;
@@ -18,20 +19,7 @@ export function ResourceContextMenu({ item, position, onClose, onRename, onCopyP
   const left = Math.max(8, Math.min(position.x, window.innerWidth - 190));
   const top = Math.max(8, Math.min(position.y, window.innerHeight - 138));
 
-  useEffect(() => {
-    function closeOnPointerDown(event: PointerEvent) {
-      if (!menuRef.current?.contains(event.target as Node)) onClose();
-    }
-    function closeOnEscape(event: KeyboardEvent) {
-      if (event.key === "Escape") onClose();
-    }
-    document.addEventListener("pointerdown", closeOnPointerDown, true);
-    document.addEventListener("keydown", closeOnEscape);
-    return () => {
-      document.removeEventListener("pointerdown", closeOnPointerDown, true);
-      document.removeEventListener("keydown", closeOnEscape);
-    };
-  }, [onClose]);
+  usePopupClose(menuRef, onClose, { capture: true });
 
   return <div ref={menuRef} className="resource-context-menu" role="menu" aria-label={`Actions for ${item.name}`} style={{ left, top }} onContextMenu={(event) => { event.preventDefault(); onClose(); }}>
     <button type="button" role="menuitem" onClick={onRename}><Pencil size={14} /> Rename</button>

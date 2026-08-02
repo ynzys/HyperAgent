@@ -35,6 +35,9 @@ const tabId = (path: string) => `file:${path}`;
 const IMAGE_ZOOM_STEP = 0.05;
 const IMAGE_ZOOM_MIN = 0.25;
 const IMAGE_ZOOM_MAX = 3;
+// Cap retained preview workspaces so switching across many project/conversation
+// pairs cannot grow this map without bound. The active workspace is never evicted.
+const MAX_WORKSPACES = 12;
 
 function resourcePathContains(path: string, ancestor: string) {
   return path === ancestor || path.startsWith(`${ancestor}/`);
@@ -113,10 +116,21 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onN
   const imageZooms = workspace.imageZooms || {};
 
   function updateWorkspace(targetWorkspaceKey: string, targetProjectId: string, update: (current: ProjectPreviewWorkspace) => ProjectPreviewWorkspace) {
-    setWorkspaces((current) => ({
-      ...current,
-      [targetWorkspaceKey]: update(current[targetWorkspaceKey] || createProjectPreviewWorkspace(targetProjectId)),
-    }));
+    setWorkspaces((current) => {
+      // Re-insert the touched key last so object order tracks recency.
+      const { [targetWorkspaceKey]: existing, ...rest } = current;
+      const next: Record<string, ProjectPreviewWorkspace> = {
+        ...rest,
+        [targetWorkspaceKey]: update(existing || createProjectPreviewWorkspace(targetProjectId)),
+      };
+      const keys = Object.keys(next);
+      if (keys.length > MAX_WORKSPACES) {
+        for (const key of keys.slice(0, keys.length - MAX_WORKSPACES)) {
+          if (key !== activeWorkspaceKey && key !== targetWorkspaceKey) delete next[key];
+        }
+      }
+      return next;
+    });
   }
 
   function updateCurrentWorkspace(update: (current: ProjectPreviewWorkspace) => ProjectPreviewWorkspace) {

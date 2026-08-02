@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowRight, ChevronsLeft, ChevronsRight, Copy, ExternalLink, Eye, EyeOff, File, FileAudio, FileImage, FileText, FileVideo, FolderOpen, Globe, Maximize2, PanelRightOpen, Pencil, Plus, RefreshCw, RotateCcw, Save, X, ZoomIn, ZoomOut } from "lucide-react";
+import { ArrowRight, ChevronsLeft, ChevronsRight, Copy, ExternalLink, Eye, EyeOff, File, FileAudio, FileImage, FileText, FileVideo, FolderOpen, Globe, Pencil, Plus, RefreshCw, RotateCcw, Save, X, ZoomIn, ZoomOut } from "lucide-react";
 import { api, type Project, type TreeItem } from "../api";
 import { ResourceContentView, WebContentView } from "./ResourceContentView";
 import { ResourceContextMenu } from "./ResourceContextMenu";
@@ -512,7 +512,7 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onN
   const activeImageActions = activeImage && project && activeTab ? <>
     <button type="button" onClick={() => setImageZoom(activeTab.id, activeImageFit ? 1 - IMAGE_ZOOM_STEP : activeImageZoom - IMAGE_ZOOM_STEP)} disabled={!activeImageFit && activeImageZoom <= IMAGE_ZOOM_MIN} title={`Zoom out (${activeImageFit ? "fit" : `${Math.round(activeImageZoom * 100)}%`})`} aria-label="Zoom out"><ZoomOut size={15} /></button>
     <button type="button" onClick={() => setImageZoom(activeTab.id, activeImageFit ? 1 + IMAGE_ZOOM_STEP : activeImageZoom + IMAGE_ZOOM_STEP)} disabled={!activeImageFit && activeImageZoom >= IMAGE_ZOOM_MAX} title={`Zoom in (${activeImageFit ? "fit" : `${Math.round(activeImageZoom * 100)}%`})`} aria-label="Zoom in"><ZoomIn size={15} /></button>
-    <button type="button" onClick={() => fitImageToView(activeTab.id)} disabled={activeImageFit} title="Fit image to view" aria-label="Fit image to view"><Maximize2 size={15} /></button>
+    <button type="button" onClick={() => fitImageToView(activeTab.id)} disabled={activeImageFit} title="Fit image to view" aria-label="Fit image to view"><RotateCcw size={15} /></button>
   </> : null;
 
   return <aside className={`preview-rail${open ? " open" : ""}${explorerVisible ? "" : " explorer-hidden"}`} aria-label="Resource workspace" onPointerDownCapture={(event) => {

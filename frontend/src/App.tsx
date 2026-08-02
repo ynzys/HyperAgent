@@ -1,5 +1,5 @@
 import { Fragment, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
-import { Maximize2, Minimize2, Monitor, Moon, PanelLeftOpen, PanelRightClose, PanelRightOpen, Sun } from "lucide-react";
+import { Minimize2, Monitor, Moon, PanelLeftOpen, PanelRightClose, PanelRightOpen, Scan, Sun } from "lucide-react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { api, type Conversation, type Detail, type ModelCatalog, type Profile, type Project, type ProjectListState } from "./api";
 import { DeleteConversationDialog } from "./DeleteDialog";
@@ -593,7 +593,7 @@ export function App() {
         {shellLayout.sidebarCollapsed && <button type="button" className="sidebar-expand-button" onClick={toggleSidebarCollapse} title="Expand sidebar" aria-label="Expand sidebar"><PanelLeftOpen size={17} /></button>}
         <div className="conversation-title"><span className="eyebrow">{state.project ? state.project.display_name : "LOCAL WORKSPACE"}</span><h1>{state.conversation?.conversation.title || "Workspace chats"}</h1></div>
         <div className="header-actions">
-          {previewOpen && <button type="button" className="preview-maximize-toggle" onClick={togglePreviewMaximized} title={previewMaximized ? "Restore preview size" : "Maximize preview"} aria-label={previewMaximized ? "Restore preview size" : "Maximize preview"} aria-pressed={previewMaximized}>{previewMaximized ? <Minimize2 size={16} /> : <Maximize2 size={16} />}</button>}
+          {previewOpen && <button type="button" className="preview-maximize-toggle" onClick={togglePreviewMaximized} title={previewMaximized ? "Restore preview size" : "Maximize preview"} aria-label={previewMaximized ? "Restore preview size" : "Maximize preview"} aria-pressed={previewMaximized}>{previewMaximized ? <Minimize2 size={16} /> : <Scan size={16} />}</button>}
           <button type="button" className="preview-toggle" onClick={() => void workspace.togglePreview()} title={previewOpen ? "Close preview" : "Open preview"} aria-label={previewOpen ? "Close preview" : "Open preview"} aria-pressed={previewOpen}>{previewOpen ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}</button>
           <button type="button" className="theme-toggle mobile-theme-toggle" onClick={toggleTheme} aria-label={`Switch to ${resolvedTheme === "dark" ? "light" : "dark"} theme`} aria-pressed={resolvedTheme === "light"} title={`Switch to ${resolvedTheme === "dark" ? "light" : "dark"} theme`}>{state.theme === "system" ? <Monitor size={16} /> : resolvedTheme === "dark" ? <Sun size={16} /> : <Moon size={16} />}</button>
         </div>

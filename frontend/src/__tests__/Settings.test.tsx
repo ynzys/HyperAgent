@@ -83,7 +83,7 @@ describe("Settings model capabilities", () => {
     fireEvent.change(screen.getByLabelText("Connection name"), { target: { value: "New connection" } });
     fireEvent.change(screen.getByLabelText("API URL"), { target: { value: previewCatalog.base_url } });
     fireEvent.change(screen.getByPlaceholderText("Paste API key"), { target: { value: "test-key" } });
-    fireEvent.click(screen.getByRole("button", { name: "Refresh models" }));
+    fireEvent.click(screen.getByRole("button", { name: "刷新拉取" }));
     await waitFor(() => expect(previewProfileModels).toHaveBeenCalled());
 
     fireEvent.click(screen.getByRole("button", { name: "Save configuration" }));
@@ -97,6 +97,34 @@ describe("Settings model capabilities", () => {
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
     expect(refreshProfileModels).not.toHaveBeenCalled();
     expect(saveProfile.mock.invocationCallOrder[0]).toBeLessThan(onSaved.mock.invocationCallOrder[0]);
+  });
+
+  it("adds a manually entered model to a saved profile even when discovery is unavailable", async () => {
+    vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
+    const saveModelCapability = vi.spyOn(api, "saveModelCapability").mockResolvedValue({ model_id: "manual-model", context_window: null, source: "manual" });
+    const onSaved = vi.fn().mockResolvedValue(undefined);
+    render(<Settings profiles={[profile]} theme="dark" resolvedTheme="dark" onClose={vi.fn()} onThemeChange={vi.fn()} onSaved={onSaved} />);
+
+    fireEvent.change(await screen.findByLabelText("手动添加模型"), { target: { value: "manual-model" } });
+    fireEvent.click(screen.getByRole("button", { name: "添加" }));
+
+    await waitFor(() => expect(saveModelCapability).toHaveBeenCalledWith("profile-1", { model_id: "manual-model", context_window: null }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    const select = await screen.findByDisplayValue("manual-model");
+    expect(select).toBeInTheDocument();
+  });
+
+  it("removes the selected model and auto-selects another one", async () => {
+    vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
+    const deleteModelCapability = vi.spyOn(api, "deleteModelCapability").mockResolvedValue({ ...catalog, models: ["model-2"], capabilities: [] });
+    const onSaved = vi.fn().mockResolvedValue(undefined);
+    render(<Settings profiles={[profile]} theme="dark" resolvedTheme="dark" onClose={vi.fn()} onThemeChange={vi.fn()} onSaved={onSaved} />);
+
+    await screen.findByRole("button", { name: "删除此模型" });
+    fireEvent.click(screen.getByRole("button", { name: "删除此模型" }));
+
+    await waitFor(() => expect(deleteModelCapability).toHaveBeenCalledWith("profile-1", "model-1"));
+    await waitFor(() => expect(screen.getByLabelText("模型列表（选中项为默认）")).toHaveValue("model-2"));
   });
 
   it("keeps automatic compaction as a global setting", async () => {

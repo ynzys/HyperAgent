@@ -1383,6 +1383,20 @@ class Store:
             )
         return self.model_capability_for_profile(profile_id, normalized_model_id)
 
+    def delete_model_capability(self, profile_id: str, model_id: str) -> list[str]:
+        """Remove one model from a profile's catalog. Idempotent for unknown IDs."""
+
+        self._profile_or_raise(profile_id)
+        normalized_model_id = model_id.strip()
+        if not normalized_model_id:
+            raise ValueError("A model ID is required")
+        with self.transaction() as conn:
+            conn.execute(
+                "DELETE FROM model_catalog WHERE profile_id = ? AND model_id = ?",
+                (profile_id, normalized_model_id),
+            )
+        return self.models_for_profile(profile_id)
+
     def _profile_or_raise(self, profile_id: str) -> ModelProfile:
         row = self.conn.execute("SELECT * FROM model_profiles WHERE id = ?", (profile_id,)).fetchone()
         if not row:

@@ -172,6 +172,7 @@ export const api = {
   previewProfileModels: (profile: ProfileInput) => request<ModelCatalog>("/model-profiles/models/preview", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(profile) }),
   refreshProfileModels: (id: string) => request<ModelCatalog>(`/model-profiles/${id}/models/refresh`, { method: "POST" }),
   saveModelCapability: (id: string, capability: ModelCapabilityInput) => request<ModelCapability>(`/model-profiles/${id}/model-capabilities`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(capability) }),
+  deleteModelCapability: (id: string, modelId: string) => request<ModelCatalog>(`/model-profiles/${id}/model-capabilities?model_id=${encodeURIComponent(modelId)}`, { method: "DELETE" }),
   contextSettings: () => request<ContextSettings>("/context-settings"),
   saveContextSettings: (settings: ContextSettings) => request<ContextSettings>("/context-settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settings) }),
   applicationSettings: () => request<ApplicationSettings>("/application-settings"),

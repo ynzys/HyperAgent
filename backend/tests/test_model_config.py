@@ -90,6 +90,17 @@ def test_manual_model_capability_survives_a_provider_catalog_refresh(tmp_path: P
     assert capability.context_window == 32_768
 
 
+def test_deleting_one_model_leaves_the_rest_and_is_idempotent(tmp_path: Path):
+    store = Store(tmp_path / "foundation.sqlite3")
+    profile = store.save_profile({"name": "Configured", "model": "model-a"})
+    store.replace_models_for_profile(profile.id, ["model-a", "model-b"])
+
+    assert store.delete_model_capability(profile.id, "model-a") == ["model-b"]
+    # Deleting an unknown or already-removed ID is a no-op, not an error.
+    assert store.delete_model_capability(profile.id, "model-a") == ["model-b"]
+    assert store.models_for_profile(profile.id) == ["model-b"]
+
+
 def test_deleting_profile_cascades_its_model_capabilities(tmp_path: Path):
     store = Store(tmp_path / "foundation.sqlite3")
     profile = store.save_profile({"name": "Configured", "model": "model-a"})

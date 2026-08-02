@@ -75,6 +75,26 @@ describe("api.saveModelCapability", () => {
   });
 });
 
+describe("api.deleteModelCapability", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("removes one model and URL-encodes the model ID", async () => {
+    const catalog = { base_url: "http://127.0.0.1:1234/v1", models: ["gpt-4o"], capabilities: [] };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(runtimeTokenResponse())
+      .mockResolvedValueOnce(new Response(JSON.stringify(catalog), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(api.deleteModelCapability("profile-1", "meta-llama/Llama-3")).resolves.toEqual(catalog);
+    expect(fetchMock).toHaveBeenNthCalledWith(1, "http://127.0.0.1:8765/runtime/request-token");
+    expect(fetchMock).toHaveBeenNthCalledWith(2,
+      "http://127.0.0.1:8765/model-profiles/profile-1/model-capabilities?model_id=meta-llama%2FLlama-3",
+      expect.objectContaining({ method: "DELETE" }),
+    );
+    expectRuntimeToken(fetchMock.mock.calls[1][1]);
+  });
+});
+
 describe("api.contextSettings", () => {
   afterEach(() => vi.unstubAllGlobals());
 

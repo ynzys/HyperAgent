@@ -40,6 +40,8 @@ export function Settings({ profiles, theme, resolvedTheme, onClose, onThemeChang
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [newModelId, setNewModelId] = useState("");
+  const [addingModel, setAddingModel] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [autoCompactThreshold, setAutoCompactThreshold] = useState("85");
   const [contextSettingsLoading, setContextSettingsLoading] = useState(false);
@@ -61,6 +63,7 @@ export function Settings({ profiles, theme, resolvedTheme, onClose, onThemeChang
     setRequestProtocol(selected?.request_protocol || "chat_completions");
     setTransportMode(selected?.transport_mode || "system");
     setProxyUrl(selected?.proxy_url || "");
+    setNewModelId("");
     setError(null);
     let disposed = false;
     if (selected) {
@@ -123,6 +126,7 @@ export function Settings({ profiles, theme, resolvedTheme, onClose, onThemeChang
     setRequestProtocol("chat_completions");
     setTransportMode("system");
     setProxyUrl("");
+    setNewModelId("");
     setError(null);
   }
 
@@ -305,9 +309,62 @@ export function Settings({ profiles, theme, resolvedTheme, onClose, onThemeChang
       };
     });
   }
+  async function addModelId() {
+    const modelId = newModelId.trim();
+    setError(null);
+    if (!modelId) {
+      setError("请先填写要添加的模型 ID。");
+      return;
+    }
+    if (catalogModelIds.includes(modelId)) {
+      setError("该模型 ID 已在列表中。");
+      setNewModelId("");
+      setModel(modelId);
+      return;
+    }
+    if (selected) {
+      try {
+        const saved = await api.saveModelCapability(selected.id, { model_id: modelId, context_window: null });
+        applyCapability(saved);
+        await onSaved();
+      } catch (reason) {
+        setError((reason as Error).message);
+        return;
+      }
+    } else {
+      setCatalog((current) => {
+        const base = current || { base_url: baseUrl.trim(), models: [], capabilities: [] };
+        if (base.models.includes(modelId)) return base;
+        return { ...base, models: [...base.models, modelId], capabilities: [...base.capabilities, { model_id: modelId, context_window: null, source: "manual" }] };
+      });
+    }
+    setNewModelId("");
+    setModel(modelId);
+  }
+  async function removeModelId(modelId: string) {
+    if (!modelId) return;
+    setError(null);
+    const nextModel = catalogModelIds.find((id) => id !== modelId) || "";
+    if (selected) {
+      try {
+        const updated = await api.deleteModelCapability(selected.id, modelId);
+        setCatalog(updated);
+        await onSaved();
+      } catch (reason) {
+        setError((reason as Error).message);
+        return;
+      }
+    } else {
+      setCatalog((current) => {
+        if (!current) return current;
+        return { ...current, models: current.models.filter((id) => id !== modelId), capabilities: current.capabilities.filter((capability) => capability.model_id !== modelId) };
+      });
+    }
+    if (model === modelId) setModel(nextModel);
+  }
   const modelControl = catalogModelIds.length
     ? <select value={model} onChange={(event) => setModel(event.target.value)}><option value="" disabled>Select a model</option>{!catalogModelIds.includes(model) && model && <option value={model}>{model}</option>}{catalogModelIds.map((modelId) => <option key={modelId} value={modelId}>{modelId}</option>)}</select>
-    : <input value={model} onChange={(event) => setModel(event.target.value)} placeholder={selected ? "Enter a model ID" : "Refresh models before saving"} readOnly={!selected} />;
+    : <input value={model} onChange={(event) => setModel(event.target.value)} placeholder={selected ? "输入模型 ID" : "拉取或手动添加模型后再保存"} readOnly={!selected} />;
 
   return <main className="shell settings-shell" data-theme={resolvedTheme}>
     <aside className="settings-navigation">
@@ -339,8 +396,9 @@ export function Settings({ profiles, theme, resolvedTheme, onClose, onThemeChang
             <label>Request protocol<select value={requestProtocol} onChange={(event) => setRequestProtocol(event.target.value as RequestProtocol)}><option value="chat_completions">Chat Completions</option><option value="responses">Responses</option></select></label>
             <label>Connection route<select value={transportMode} onChange={(event) => { setTransportMode(event.target.value as TransportMode); clearNewProfileDiscovery(); }}><option value="system">System proxy</option><option value="direct">Direct connection</option><option value="proxy">Custom proxy</option></select></label>
             {transportMode === "proxy" && <label>Proxy URL<input required type="url" value={proxyUrl} onChange={(event) => { setProxyUrl(event.target.value); clearNewProfileDiscovery(); }} placeholder="http://127.0.0.1:7890" /></label>}
-            <div className="model-field"><label>Model list (selected is default){modelControl}</label><button type="button" onClick={() => void refreshModels()} disabled={refreshing || (selected ? !selected.api_key_configured : (!baseUrl.trim() || !apiKey.trim()))}>{refreshing ? "Loading..." : "Refresh models"}</button></div>
-            {catalogModelIds.length > 0 && <div className="catalog-count">{catalogModelIds.length} models cached for this profile</div>}
+            <div className="model-field"><label>模型列表（选中项为默认）{modelControl}</label>{catalogModelIds.includes(model) && <button type="button" className="model-remove" onClick={() => void removeModelId(model)} title="从列表中删除此模型" aria-label="删除此模型">删除</button>}<button type="button" onClick={() => void refreshModels()} disabled={refreshing || (selected ? !selected.api_key_configured : (!baseUrl.trim() || !apiKey.trim()))}>{refreshing ? "拉取中…" : "刷新拉取"}</button></div>
+            <div className="model-add-field"><label>手动添加模型<input value={newModelId} onChange={(event) => setNewModelId(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void addModelId(); } }} placeholder="输入模型 ID，例如 gpt-4o" /></label><button type="button" onClick={() => void addModelId()} disabled={!newModelId.trim()}>添加</button></div>
+            {catalogModelIds.length > 0 && <div className="catalog-count">该配置已缓存 {catalogModelIds.length} 个模型</div>}
             {selected && !catalogLoading && <ModelCapabilityEditor profileId={selected.id} profileName={selected.name} defaultModelId={model} modelIds={capabilityModelIds} capabilities={catalog?.capabilities || []} onCapabilitySaved={applyCapability} onSaved={onSaved} />}
             {error && <div className="form-error" role="alert">{error}</div>}
             <p className="secret-note">The API key is written only to the local Runtime `.env` file and never saved in SQLite.</p>

@@ -972,6 +972,18 @@ def save_model_capability(profile_id: str, body: ModelCapabilityRequest):
         raise HTTPException(400, str(exc)) from exc
 
 
+@app.delete("/model-profiles/{profile_id}/model-capabilities")
+def delete_model_capability(profile_id: str, model_id: str):
+    try:
+        profile = store._profile_or_raise(profile_id)
+        store.delete_model_capability(profile.id, model_id)
+        return model_catalog_response(profile)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
 @app.post("/model-profiles/{profile_id}/default")
 def set_default_profile(profile_id: str):
     try:

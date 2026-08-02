@@ -176,9 +176,10 @@ ProjectMemory
 | 每次 Run 注入 `project_path` | 已实现（当前 BaseChat 模式不加载工具 backend） |
 | 消息、Run、事件、审批、Artifact 的 SQLite 持久化 | 已实现 |
 | 同一 Conversation 重启后用相同 `thread_id` 继续 | 已实现 |
-| 多模型配置（OpenAI 兼容 API）含 transport_mode / request_protocol | 已实现 |
+| 多模型配置（OpenAI 兼容 API）含 transport_mode / request_protocol / 手动模型 ID 增删 | 已实现 |
 | 会话归档 / 恢复 / 永久删除（含 LangGraph checkpoint 清理） | 已实现 |
 | Run 取消（含取消过渡态） | 已实现 |
+| 右侧预览区图片浏览（缩放/拖拽平移/fit 模式/缩放徽章固定可见区）| 已实现 |
 | 前端组件拆分（Settings / ConversationRow / DeleteDialog / TreeNode / MessageView） | 已实现 |
 | useReducer 集中状态管理 | 已实现 |
 | 后端结构化日志（logging） | 已实现 |

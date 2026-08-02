@@ -100,6 +100,38 @@ describe("PreviewRail", () => {
     expect(screen.queryByRole("tab", { name: "archive.bin" })).not.toBeInTheDocument();
   });
 
+  it("zooms image previews and returns them to fit mode", async () => {
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [{ name: "photo.png", path: "photo.png", kind: "file" }] });
+
+    render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "photo.png" }));
+    await screen.findByRole("tab", { name: "photo.png" });
+    const viewer = screen.getByAltText("photo.png").closest(".resource-image-viewer") as HTMLElement;
+    const stage = viewer.querySelector<HTMLElement>(".resource-image-stage")!;
+
+    expect(viewer).toHaveClass("fit");
+    expect(screen.getByRole("button", { name: "Fit image to view" })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+    expect(viewer).toHaveClass("zoomed");
+    expect(stage.style.getPropertyValue("--image-zoom")).toBe("1.05");
+    expect(screen.getByLabelText("Image zoom")).toHaveTextContent("105%");
+    expect(screen.getByRole("button", { name: "Fit image to view" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Reset zoom" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Fit image to view" }));
+    expect(viewer).toHaveClass("fit");
+
+    fireEvent.click(screen.getByRole("button", { name: "Zoom out" }));
+    expect(viewer).toHaveClass("zoomed");
+    expect(stage.style.getPropertyValue("--image-zoom")).toBe("0.95");
+    expect(screen.getByLabelText("Image zoom")).toHaveTextContent("95%");
+
+    fireEvent.wheel(viewer, { deltaY: -100 });
+    expect(stage.style.getPropertyValue("--image-zoom")).toBe("1");
+    expect(screen.getByLabelText("Image zoom")).toHaveTextContent("100%");
+  });
+
   it("shows resource-specific commands from the file tree context menu", async () => {
     vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [{ name: "docs", path: "docs", kind: "directory" }, { name: "notes.md", path: "notes.md", kind: "file" }] });
     const openExternally = vi.spyOn(api, "openResourceExternally").mockResolvedValue({ ok: true });

@@ -1,7 +1,7 @@
 import { ExternalLink, FileWarning, Globe2 } from "lucide-react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { api } from "../api";
@@ -14,7 +14,10 @@ type ResourceContentViewProps = {
   loading: boolean;
   error: string | null;
   editing: boolean;
+  imageFit?: boolean;
+  imageZoom?: number;
   onContentChange: (value: string) => void;
+  onImageZoom?: (zoom: number) => void;
   onOpenExternal: () => void;
   onWebOpenRequest?: (url: string) => void;
 };
@@ -39,6 +42,8 @@ type WebContentViewProps = {
 type NativePreviewEvent = { label: string; url: string };
 type NativePreviewTitleEvent = { label: string; title: string };
 type NativePreviewState = { label: string | null; creating: boolean; created: boolean };
+type ImageContentViewProps = { src: string; alt: string; fit: boolean; zoom: number; onZoomRequest?: (zoom: number) => void };
+type Size = { width: number; height: number };
 
 function previewWebviewLabel(previewKey: string) {
   const encoded = new TextEncoder().encode(previewKey);
@@ -229,12 +234,104 @@ export function WebContentView({ tabId, previewKey, title, url, active, visible,
   return <div ref={hostRef} className={`resource-web resource-native-web${active ? "" : " resource-content-hidden"}`} aria-hidden={!active}>{nativeError && <div className="resource-empty"><FileWarning size={24} /><strong>Native preview unavailable</strong><span>{nativeError}</span></div>}</div>;
 }
 
-export function ResourceContentView({ projectId, tab, content, loading, error, editing, onContentChange, onOpenExternal, onWebOpenRequest }: ResourceContentViewProps) {
+type PanState = { pointerId: number; originX: number; originY: number; scrollLeft: number; scrollTop: number };
+
+function ImageContentView({ src, alt, fit, zoom, onZoomRequest }: ImageContentViewProps) {
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const panStateRef = useRef<PanState | null>(null);
+  const [viewportSize, setViewportSize] = useState<Size>({ width: 0, height: 0 });
+  const [naturalSize, setNaturalSize] = useState<Size | null>(null);
+  const [panning, setPanning] = useState(false);
+  const effectiveZoom = fit ? 1 : zoom;
+  const imageStyle = useMemo<CSSProperties | undefined>(() => {
+    if (!naturalSize || !viewportSize.width || !viewportSize.height) return undefined;
+    const fitScale = Math.min(viewportSize.width / naturalSize.width, viewportSize.height / naturalSize.height, 1);
+    return {
+      width: Math.max(1, Math.round(naturalSize.width * fitScale * effectiveZoom)),
+      height: Math.max(1, Math.round(naturalSize.height * fitScale * effectiveZoom)),
+    };
+  }, [effectiveZoom, naturalSize, viewportSize.height, viewportSize.width]);
+  const stageStyle = useMemo<CSSProperties>(() => {
+    const imageWidth = typeof imageStyle?.width === "number" ? imageStyle.width : 0;
+    const imageHeight = typeof imageStyle?.height === "number" ? imageStyle.height : 0;
+    return {
+      "--image-zoom": `${effectiveZoom}`,
+      width: Math.max(viewportSize.width, imageWidth),
+      height: Math.max(viewportSize.height, imageHeight),
+    } as CSSProperties;
+  }, [effectiveZoom, imageStyle?.height, imageStyle?.width, viewportSize.height, viewportSize.width]);
+
+  useLayoutEffect(() => {
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    const updateViewportSize = () => setViewportSize({ width: viewport.clientWidth, height: viewport.clientHeight });
+    const observer = new ResizeObserver(updateViewportSize);
+    observer.observe(viewport);
+    updateViewportSize();
+    return () => observer.disconnect();
+  }, []);
+
+  const imageWidth = typeof imageStyle?.width === "number" ? imageStyle.width : 0;
+  const imageHeight = typeof imageStyle?.height === "number" ? imageStyle.height : 0;
+  const pannable = imageWidth > viewportSize.width + 1 || imageHeight > viewportSize.height + 1;
+
+  function zoomImageWithWheel(event: ReactWheelEvent<HTMLDivElement>) {
+    if (!onZoomRequest) return;
+    event.preventDefault();
+    const direction = event.deltaY < 0 ? 1 : -1;
+    const baseZoom = fit ? 1 : zoom;
+    onZoomRequest(baseZoom + direction * 0.05);
+  }
+
+  const startPan = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    const viewport = viewportRef.current;
+    if (!viewport || event.button !== 0 || !pannable) return;
+    viewport.setPointerCapture(event.pointerId);
+    panStateRef.current = {
+      pointerId: event.pointerId,
+      originX: event.clientX,
+      originY: event.clientY,
+      scrollLeft: viewport.scrollLeft,
+      scrollTop: viewport.scrollTop,
+    };
+    setPanning(true);
+  }, [pannable]);
+
+  const movePan = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    const viewport = viewportRef.current;
+    const pan = panStateRef.current;
+    if (!viewport || !pan || pan.pointerId !== event.pointerId) return;
+    event.preventDefault();
+    viewport.scrollLeft = pan.scrollLeft - (event.clientX - pan.originX);
+    viewport.scrollTop = pan.scrollTop - (event.clientY - pan.originY);
+  }, []);
+
+  const endPan = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    const viewport = viewportRef.current;
+    const pan = panStateRef.current;
+    if (!pan || pan.pointerId !== event.pointerId) return;
+    viewport?.releasePointerCapture(event.pointerId);
+    panStateRef.current = null;
+    setPanning(false);
+  }, []);
+
+  const viewerClass = `resource-media resource-image-viewer${fit ? " fit" : " zoomed"}${pannable ? " pannable" : ""}${panning ? " panning" : ""}`;
+
+  return <div ref={viewportRef} className={viewerClass} onWheel={zoomImageWithWheel} onPointerDown={startPan} onPointerMove={movePan} onPointerUp={endPan} onPointerCancel={endPan}><div className="resource-image-stage" style={stageStyle}><img src={src} alt={alt} draggable={false} style={imageStyle} onLoad={(event) => {
+    const { naturalWidth, naturalHeight } = event.currentTarget;
+    if (!naturalWidth || !naturalHeight) return;
+    setNaturalSize((current) => current?.width === naturalWidth && current.height === naturalHeight ? current : { width: naturalWidth, height: naturalHeight });
+  }} /></div><div className="resource-image-zoom-badge" aria-label="Image zoom">{Math.round(effectiveZoom * 100)}%</div></div>;
+}
+
+export function ResourceContentView({ projectId, tab, content, loading, error, editing, imageFit = true, imageZoom = 1, onContentChange, onImageZoom, onOpenExternal, onWebOpenRequest }: ResourceContentViewProps) {
   if (!tab) return <div className="resource-empty"><Globe2 size={24} /><strong>Select a local file</strong><span>Opened files and web pages stay available as tabs here.</span></div>;
   if (tab.kind === "web") return null;
   const kind = resourceKind(tab.path);
   const blobUrl = api.resourceBlobUrl(projectId, tab.path);
-  if (kind === "image") return <div className="resource-media"><img src={blobUrl} alt={tab.name} /></div>;
+  if (kind === "image") {
+    return <ImageContentView src={blobUrl} alt={tab.name} fit={imageFit} zoom={imageZoom} onZoomRequest={onImageZoom} />;
+  }
   if (kind === "audio") return <div className="resource-media"><audio controls src={blobUrl}>Audio preview is unavailable.</audio></div>;
   if (kind === "video") return <div className="resource-media"><video controls src={blobUrl}>Video preview is unavailable.</video></div>;
   if (kind === "pdf") return <iframe className="resource-pdf" title={tab.name} src={blobUrl} />;

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowRight, ChevronsLeft, ChevronsRight, Copy, ExternalLink, Eye, EyeOff, File, FileAudio, FileImage, FileText, FileVideo, FolderOpen, Globe, PanelRightOpen, Pencil, Plus, RefreshCw, RotateCcw, Save, X, ZoomIn, ZoomOut } from "lucide-react";
+import { ArrowRight, ChevronsLeft, ChevronsRight, Copy, ExternalLink, Eye, EyeOff, File, FileAudio, FileImage, FileText, FileVideo, FolderOpen, Globe, Maximize2, PanelRightOpen, Pencil, Plus, RefreshCw, RotateCcw, Save, X, ZoomIn, ZoomOut } from "lucide-react";
 import { api, type Project, type TreeItem } from "../api";
 import { ResourceContentView, WebContentView } from "./ResourceContentView";
 import { ResourceContextMenu } from "./ResourceContextMenu";
@@ -27,9 +27,14 @@ type ProjectPreviewWorkspace = {
   webDrafts: Record<string, string>;
   webFrameKeys: Record<string, number>;
   webZooms: Record<string, number>;
+  imageFits: Record<string, boolean>;
+  imageZooms: Record<string, number>;
 };
 
 const tabId = (path: string) => `file:${path}`;
+const IMAGE_ZOOM_STEP = 0.05;
+const IMAGE_ZOOM_MIN = 0.25;
+const IMAGE_ZOOM_MAX = 3;
 
 function resourcePathContains(path: string, ancestor: string) {
   return path === ancestor || path.startsWith(`${ancestor}/`);
@@ -57,6 +62,8 @@ function createProjectPreviewWorkspace(projectId = ""): ProjectPreviewWorkspace 
     webDrafts: {},
     webFrameKeys: {},
     webZooms: {},
+    imageFits: {},
+    imageZooms: {},
   };
 }
 
@@ -102,6 +109,8 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onN
   const workspace = projectId && activeWorkspaceKey ? workspaces[activeWorkspaceKey] || createProjectPreviewWorkspace(projectId) : createProjectPreviewWorkspace();
   const { tree, children, expanded, tabs, activeId, contents, editing } = workspace;
   const webZooms = workspace.webZooms || {};
+  const imageFits = workspace.imageFits || {};
+  const imageZooms = workspace.imageZooms || {};
 
   function updateWorkspace(targetWorkspaceKey: string, targetProjectId: string, update: (current: ProjectPreviewWorkspace) => ProjectPreviewWorkspace) {
     setWorkspaces((current) => ({
@@ -119,7 +128,10 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onN
   const explorerVisible = activeTab?.kind === "web" ? workspace.webExplorerVisible : workspace.explorerVisible;
   const activeKind = activeTab?.kind === "file" ? resourceKind(activeTab.path) : null;
   const activePage = Boolean(activeTab && (activeTab.kind === "web" || (activeKind === "html" && !editing)));
+  const activeImage = Boolean(activeTab?.kind === "file" && activeKind === "image");
   const activePageZoom = activeTab ? webZooms[activeTab.id] || 1 : 1;
+  const activeImageFit = activeTab ? imageFits[activeTab.id] ?? true : true;
+  const activeImageZoom = activeTab ? imageZooms[activeTab.id] || 1 : 1;
   const activeContent = activeTab?.kind === "file" ? contents[activeTab.path] : undefined;
   const breadcrumb = useMemo(() => activeTab?.kind === "file" ? activeTab.path.split("/") : [], [activeTab]);
   const nativeLayoutScope = [
@@ -261,7 +273,9 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onN
       const { [id]: _draft, ...webDrafts } = current.webDrafts;
       const { [id]: _frameKey, ...webFrameKeys } = current.webFrameKeys;
       const { [id]: _zoom, ...webZooms } = current.webZooms || {};
-      return { ...current, tabs: next, activeId: current.activeId === id ? next[index]?.id || next[index - 1]?.id || null : current.activeId, editing: current.activeId === id ? false : current.editing, webDrafts, webFrameKeys, webZooms };
+      const { [id]: _imageFit, ...imageFits } = current.imageFits || {};
+      const { [id]: _imageZoom, ...imageZooms } = current.imageZooms || {};
+      return { ...current, tabs: next, activeId: current.activeId === id ? next[index]?.id || next[index - 1]?.id || null : current.activeId, editing: current.activeId === id ? false : current.editing, webDrafts, webFrameKeys, webZooms, imageFits, imageZooms };
     });
   }
 
@@ -339,7 +353,7 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onN
         const contents = Object.fromEntries(Object.entries(current.contents).map(([path, content]) => [remapResourcePath(path, item.path, renamed.path), content]));
         const remapTabState = <T,>(values: Record<string, T>) => Object.fromEntries(Object.entries(values).map(([id, value]) => [id.startsWith("file:") ? tabId(remapResourcePath(id.slice(5), item.path, renamed.path)) : id, value]));
         const activeId = current.activeId?.startsWith("file:") ? tabId(remapResourcePath(current.activeId.slice(5), item.path, renamed.path)) : current.activeId;
-        return { ...current, tabs, activeId, contents, webFrameKeys: remapTabState(current.webFrameKeys), webZooms: remapTabState(current.webZooms), tree: [], treeLoaded: false, children: {}, nextOffsets: {}, expanded: new Set() };
+        return { ...current, tabs, activeId, contents, webFrameKeys: remapTabState(current.webFrameKeys), webZooms: remapTabState(current.webZooms), imageFits: remapTabState(current.imageFits || {}), imageZooms: remapTabState(current.imageZooms || {}), tree: [], treeLoaded: false, children: {}, nextOffsets: {}, expanded: new Set() };
       });
       void refreshRoot(project.id);
     } catch (error) {
@@ -358,7 +372,9 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onN
         const contents = Object.fromEntries(Object.entries(current.contents).filter(([path]) => !resourcePathContains(path, item.path)));
         const webFrameKeys = Object.fromEntries(Object.entries(current.webFrameKeys).filter(([id]) => !removedTabIds.has(id)));
         const webZooms = Object.fromEntries(Object.entries(current.webZooms || {}).filter(([id]) => !removedTabIds.has(id)));
-        return { ...current, tabs, activeId: current.activeId && removedTabIds.has(current.activeId) ? tabs[0]?.id || null : current.activeId, editing: current.activeId && removedTabIds.has(current.activeId) ? false : current.editing, contents, webFrameKeys, webZooms, tree: [], treeLoaded: false, children: {}, nextOffsets: {}, expanded: new Set() };
+        const imageFits = Object.fromEntries(Object.entries(current.imageFits || {}).filter(([id]) => !removedTabIds.has(id)));
+        const imageZooms = Object.fromEntries(Object.entries(current.imageZooms || {}).filter(([id]) => !removedTabIds.has(id)));
+        return { ...current, tabs, activeId: current.activeId && removedTabIds.has(current.activeId) ? tabs[0]?.id || null : current.activeId, editing: current.activeId && removedTabIds.has(current.activeId) ? false : current.editing, contents, webFrameKeys, webZooms, imageFits, imageZooms, tree: [], treeLoaded: false, children: {}, nextOffsets: {}, expanded: new Set() };
       });
       void refreshRoot(project.id);
     } catch (error) {
@@ -444,6 +460,15 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onN
     updateCurrentWorkspace((current) => ({ ...current, webZooms: { ...(current.webZooms || {}), [tabId]: nextZoom } }));
   }
 
+  function setImageZoom(tabId: string, zoom: number) {
+    const nextZoom = Math.round(Math.min(IMAGE_ZOOM_MAX, Math.max(IMAGE_ZOOM_MIN, zoom)) * 100) / 100;
+    updateCurrentWorkspace((current) => ({ ...current, imageFits: { ...(current.imageFits || {}), [tabId]: false }, imageZooms: { ...(current.imageZooms || {}), [tabId]: nextZoom } }));
+  }
+
+  function fitImageToView(tabId: string) {
+    updateCurrentWorkspace((current) => ({ ...current, imageFits: { ...(current.imageFits || {}), [tabId]: true } }));
+  }
+
   const persistentTabContents = Object.entries(workspaces).flatMap(([ownerWorkspaceKey, ownerWorkspace]) => ownerWorkspace.tabs.map((tab) => {
     const active = ownerWorkspaceKey === activeWorkspaceKey && tab.id === ownerWorkspace.activeId;
     const ownerKind = tab.kind === "file" ? resourceKind(tab.path) : null;
@@ -453,7 +478,7 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onN
         ? <WebContentView tabId={tab.id} previewKey={`${ownerWorkspaceKey}:${tab.id}`} title={tab.name} url={tab.url || ""} active={active} visible={active && open && !occluded && !resourceMenu} layoutEpoch={nativeLayoutEpoch} reloadKey={ownerWorkspace.webFrameKeys[tab.id] || 0} zoom={ownerWorkspace.webZooms?.[tab.id] || 1} sandbox="allow-forms allow-popups allow-scripts" onWebNavigation={(url) => reflectWebNavigation(ownerWorkspaceKey, ownerWorkspace.projectId, tab.id, url)} onWebOpenRequest={openWebAtUrl} onWebTitleChange={(title) => reflectWebTitle(ownerWorkspaceKey, ownerWorkspace.projectId, tab.id, title)} onNativeError={onNotice} />
         : ownerKind === "html"
           ? <><WebContentView tabId={tab.id} previewKey={`${ownerWorkspaceKey}:${tab.id}`} title={tab.name} url={api.resourcePreviewUrl(ownerWorkspace.projectId, tab.path)} active={active && !ownerWorkspace.editing} visible={active && !ownerWorkspace.editing && open && !occluded && !resourceMenu} layoutEpoch={nativeLayoutEpoch} reloadKey={ownerWorkspace.webFrameKeys[tab.id] || 0} zoom={ownerWorkspace.webZooms?.[tab.id] || 1} sandbox="allow-forms allow-popups allow-scripts" onWebNavigation={(url) => reflectWebNavigation(ownerWorkspaceKey, ownerWorkspace.projectId, tab.id, url)} onWebOpenRequest={openWebAtUrl} onNativeError={onNotice} />{active && ownerWorkspace.editing && <ResourceContentView projectId={ownerWorkspace.projectId} tab={tab} content={ownerContent?.content || ""} loading={Boolean(ownerContent?.loading)} error={ownerContent?.error || null} editing onContentChange={(value) => updateContent(ownerWorkspaceKey, ownerWorkspace.projectId, tab.path, value)} onOpenExternal={() => void openResourceExternally(ownerWorkspace.projectId, tab.path)} onWebOpenRequest={openWebAtUrl} />}</>
-          : <ResourceContentView projectId={ownerWorkspace.projectId} tab={tab} content={ownerContent?.content || ""} loading={Boolean(ownerContent?.loading)} error={ownerContent?.error || null} editing={active && ownerWorkspace.editing} onContentChange={(value) => updateContent(ownerWorkspaceKey, ownerWorkspace.projectId, tab.path, value)} onOpenExternal={() => void openResourceExternally(ownerWorkspace.projectId, tab.path)} onWebOpenRequest={openWebAtUrl} />}
+          : <ResourceContentView projectId={ownerWorkspace.projectId} tab={tab} content={ownerContent?.content || ""} loading={Boolean(ownerContent?.loading)} error={ownerContent?.error || null} editing={active && ownerWorkspace.editing} imageFit={ownerWorkspace.imageFits?.[tab.id] ?? true} imageZoom={ownerWorkspace.imageZooms?.[tab.id] || 1} onContentChange={(value) => updateContent(ownerWorkspaceKey, ownerWorkspace.projectId, tab.path, value)} onImageZoom={(zoom) => updateWorkspace(ownerWorkspaceKey, ownerWorkspace.projectId, (current) => ({ ...current, imageFits: { ...(current.imageFits || {}), [tab.id]: false }, imageZooms: { ...(current.imageZooms || {}), [tab.id]: Math.round(Math.min(IMAGE_ZOOM_MAX, Math.max(IMAGE_ZOOM_MIN, zoom)) * 100) / 100 } }))} onOpenExternal={() => void openResourceExternally(ownerWorkspace.projectId, tab.path)} onWebOpenRequest={openWebAtUrl} />}
     </div>;
   }));
 
@@ -470,6 +495,12 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onN
     {activeTab.kind === "file" && <button type="button" onClick={() => refreshWeb(activeTab.id)} title="Reload preview" aria-label="Reload preview"><RefreshCw size={15} /></button>}
   </> : null;
 
+  const activeImageActions = activeImage && project && activeTab ? <>
+    <button type="button" onClick={() => setImageZoom(activeTab.id, activeImageFit ? 1 - IMAGE_ZOOM_STEP : activeImageZoom - IMAGE_ZOOM_STEP)} disabled={!activeImageFit && activeImageZoom <= IMAGE_ZOOM_MIN} title={`Zoom out (${activeImageFit ? "fit" : `${Math.round(activeImageZoom * 100)}%`})`} aria-label="Zoom out"><ZoomOut size={15} /></button>
+    <button type="button" onClick={() => setImageZoom(activeTab.id, activeImageFit ? 1 + IMAGE_ZOOM_STEP : activeImageZoom + IMAGE_ZOOM_STEP)} disabled={!activeImageFit && activeImageZoom >= IMAGE_ZOOM_MAX} title={`Zoom in (${activeImageFit ? "fit" : `${Math.round(activeImageZoom * 100)}%`})`} aria-label="Zoom in"><ZoomIn size={15} /></button>
+    <button type="button" onClick={() => fitImageToView(activeTab.id)} disabled={activeImageFit} title="Fit image to view" aria-label="Fit image to view"><Maximize2 size={15} /></button>
+  </> : null;
+
   return <aside className={`preview-rail${open ? " open" : ""}${explorerVisible ? "" : " explorer-hidden"}`} aria-label="Resource workspace" onPointerDownCapture={(event) => {
     if (!resourceMenu || (event.target instanceof Element && event.target.closest(".resource-context-menu"))) return;
     setResourceMenu(null);
@@ -483,6 +514,7 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onN
       <div className="resource-actions">
         {activeFileActions}
         {activePageActions}
+        {activeImageActions}
         <button type="button" onClick={() => void openActiveExternally()} disabled={!activeTab} title="Open externally" aria-label="Open externally"><ExternalLink size={15} /></button>
         {activeTab?.kind === "file" && <button type="button" onClick={() => project && void openResourceExternally(project.id, activeTab.path, true)} title="Reveal in file explorer" aria-label="Reveal in file explorer"><FolderOpen size={16} /></button>}
         <button type="button" onClick={() => updateCurrentWorkspace((current) => activeTab?.kind === "web" ? { ...current, webExplorerVisible: !current.webExplorerVisible } : { ...current, explorerVisible: !current.explorerVisible })} title={explorerVisible ? "Hide file explorer" : "Show file explorer"} aria-label={explorerVisible ? "Hide file explorer" : "Show file explorer"}>{explorerVisible ? <ChevronsRight size={16} /> : <ChevronsLeft size={16} />}</button>

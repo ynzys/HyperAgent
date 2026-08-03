@@ -1,3 +1,4 @@
+import { Bot, User } from "lucide-react";
 import { Message } from "./api";
 import "./MessageView.css";
 
@@ -22,10 +23,14 @@ export function MessageView({ message }: { message: Message }) {
     return <article className="message system" role="status"><div className="message-content">{message.content}</div></article>;
   }
 
-  const content = message.role === "assistant" ? visibleAssistantContent(message.content) : message.content;
+  const assistant = message.role === "assistant";
+  const content = assistant ? visibleAssistantContent(message.content) : message.content;
   return (
     <article className={`message ${message.role}`}>
-      <div className="message-role">{message.role === "assistant" ? "HYPERAGENT" : "YOU"}</div>
+      <div className="message-role">
+        {assistant ? <Bot size={15} strokeWidth={1.8} aria-hidden="true" /> : <User size={15} strokeWidth={1.8} aria-hidden="true" />}
+        <span className="message-role-label">{assistant ? "HYPERAGENT" : "YOU"}</span>
+      </div>
       <div className="message-content">
         {content || (message.state === "streaming" ? <span className="typing">Thinking</span> : null)}
       </div>

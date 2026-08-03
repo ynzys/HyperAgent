@@ -2,13 +2,25 @@
 
 .message-role {
   padding-bottom: 7px;
+  display: flex;
+  align-items: center;
   color: var(--accent-muted);
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: .1em;
 }
 
-.message.user .message-role { color: var(--accent-muted); }
+.message.user .message-role {
+  justify-content: flex-end;
+  color: var(--text-muted);
+}
+
+/* The role text stays in the DOM so screen readers still announce the speaker. */
+.message-role-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 
 .message-content {
   color: var(--text-strong);
@@ -17,7 +29,14 @@
   line-height: 1.72;
 }
 
-.message.user .message-content { color: var(--text); }
+/* User turns sit on the right as bare text; lines stay left-aligned inside the block. */
+.message.user .message-content {
+  width: fit-content;
+  max-width: 76%;
+  margin-left: auto;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
 
 .message.system {
   margin: 0 0 22px;

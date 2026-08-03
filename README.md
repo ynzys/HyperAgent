@@ -56,6 +56,7 @@ npm test
 ## Documentation
 
 - [Current implementation and persistence boundary](docs/HyperAgent-当前实现与持久化边界.md)
+- [General Agent capability runtime detailed design](docs/HyperAgent-通用Agent能力运行时详细设计.md)
 - [Desktopization and contract-cleanup plan](docs/HyperAgent-桌面化与合同清理-优化计划.md)
 - [Foundation and HyperDesktop collaborative design](docs/HyperAgent-Foundation与HyperDesktop协同设计.md)
 - [Runtime lifecycle and reuse design (deferred proposal)](docs/HyperAgent-运行时生命周期与预热设计.md)

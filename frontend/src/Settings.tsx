@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useState } from "react";
-import { ArrowLeft, Eye, EyeOff, Gauge, Globe, Monitor, Moon, Palette, Settings2, Sun } from "lucide-react";
-import { api, ModelCatalog, Profile, RequestProtocol, TransportMode } from "./api";
+import { ArrowLeft, Eye, EyeOff, Gauge, Globe, Monitor, Moon, Palette, Settings2, ShieldCheck, Sun } from "lucide-react";
+import { api, ModelCatalog, PermissionDecision, PermissionPolicy, Profile, Project, ProjectPermissionPreset, RequestProtocol, TransportMode, WorkspaceScope } from "./api";
 import { ModelCapabilityEditor } from "./ModelCapabilityEditor";
 import "./Settings.css";
 
@@ -12,6 +12,7 @@ function apiKeyMask(length?: number) {
 
 type SettingsProps = {
   profiles: Profile[];
+  project?: Project | null;
   theme: ThemePreference;
   resolvedTheme: Exclude<ThemePreference, "system">;
   accent: AccentPreference;
@@ -24,8 +25,14 @@ type SettingsProps = {
 export type ThemePreference = "dark" | "light" | "system";
 export type AccentPreference = "mono" | "neutral" | "teal" | "green" | "rose" | "purple" | "coral" | "warm";
 
-export function Settings({ profiles, theme, resolvedTheme, accent, onClose, onThemeChange, onAccentChange, onSaved }: SettingsProps) {
-  const [section, setSection] = useState<"models" | "context" | "web" | "appearance">("models");
+const PERMISSION_PRESETS: Array<{ id: ProjectPermissionPreset; title: string; detail: string }> = [
+  { id: "controlled", title: "Controlled access", detail: "Ask before project changes and external access." },
+  { id: "project_full", title: "Project full access", detail: "Allow reads and writes inside this project." },
+  { id: "full_access", title: "Full access", detail: "Allow host files, shell, and network. High risk." },
+];
+
+export function Settings({ profiles, project = null, theme, resolvedTheme, accent, onClose, onThemeChange, onAccentChange, onSaved }: SettingsProps) {
+  const [section, setSection] = useState<"models" | "context" | "web" | "permissions" | "appearance">("models");
   const [selectedId, setSelectedId] = useState<string | null>(
     profiles.find((profile) => profile.is_default)?.id || profiles[0]?.id || null,
   );
@@ -54,6 +61,11 @@ export function Settings({ profiles, theme, resolvedTheme, accent, onClose, onTh
   const [applicationSettingsLoading, setApplicationSettingsLoading] = useState(false);
   const [applicationSettingsSaving, setApplicationSettingsSaving] = useState(false);
   const [applicationSettingsError, setApplicationSettingsError] = useState<string | null>(null);
+  const [defaultPermissionPreset, setDefaultPermissionPreset] = useState<ProjectPermissionPreset>("controlled");
+  const [permissionPolicy, setPermissionPolicy] = useState<PermissionPolicy | null>(null);
+  const [permissionPolicyLoading, setPermissionPolicyLoading] = useState(false);
+  const [permissionPolicySaving, setPermissionPolicySaving] = useState(false);
+  const [permissionPolicyError, setPermissionPolicyError] = useState<string | null>(null);
 
   useEffect(() => {
     setName(selected?.name || "OpenAI-compatible");
@@ -102,19 +114,35 @@ export function Settings({ profiles, theme, resolvedTheme, accent, onClose, onTh
   }, [section]);
 
   useEffect(() => {
-    if (section !== "web") return;
+    if (section !== "web" && section !== "permissions") return;
     let disposed = false;
     setApplicationSettingsLoading(true);
     void api.applicationSettings()
       .then((settings) => {
         if (disposed) return;
         setDefaultWebUrl(settings.default_web_url);
+        setDefaultPermissionPreset(settings.default_project_permission_preset || "controlled");
         setApplicationSettingsError(null);
       })
       .catch((reason) => { if (!disposed) setApplicationSettingsError((reason as Error).message); })
       .finally(() => { if (!disposed) setApplicationSettingsLoading(false); });
     return () => { disposed = true; };
   }, [section]);
+
+  useEffect(() => {
+    if (section !== "permissions" || !project) {
+      setPermissionPolicy(null);
+      setPermissionPolicyError(null);
+      return;
+    }
+    let disposed = false;
+    setPermissionPolicyLoading(true);
+    void api.projectPermissionPolicy(project.id)
+      .then((policy) => { if (!disposed) { setPermissionPolicy(policy); setPermissionPolicyError(null); } })
+      .catch((reason) => { if (!disposed) setPermissionPolicyError((reason as Error).message); })
+      .finally(() => { if (!disposed) setPermissionPolicyLoading(false); });
+    return () => { disposed = true; };
+  }, [project?.id, section]);
 
   function createProfile() {
     setSelectedId(null);
@@ -300,6 +328,41 @@ export function Settings({ profiles, theme, resolvedTheme, accent, onClose, onTh
     }
   }
 
+  async function saveDefaultPermissionSettings(event: FormEvent) {
+    event.preventDefault();
+    setApplicationSettingsSaving(true);
+    setApplicationSettingsError(null);
+    try {
+      const saved = await api.saveApplicationSettings({
+        default_web_url: defaultWebUrl.trim(),
+        default_project_permission_preset: defaultPermissionPreset,
+      });
+      setDefaultPermissionPreset(saved.default_project_permission_preset || defaultPermissionPreset);
+    } catch (reason) {
+      setApplicationSettingsError((reason as Error).message);
+    } finally {
+      setApplicationSettingsSaving(false);
+    }
+  }
+
+  async function savePermissionPolicy(event: FormEvent) {
+    event.preventDefault();
+    if (!project || !permissionPolicy) return;
+    setPermissionPolicySaving(true);
+    setPermissionPolicyError(null);
+    try {
+      setPermissionPolicy(await api.saveProjectPermissionPolicy(project.id, permissionPolicy));
+    } catch (reason) {
+      setPermissionPolicyError((reason as Error).message);
+    } finally {
+      setPermissionPolicySaving(false);
+    }
+  }
+
+  function updatePermissionPolicy<K extends keyof PermissionPolicy>(key: K, value: PermissionPolicy[K]) {
+    setPermissionPolicy((current) => current ? { ...current, [key]: value } : current);
+  }
+
   const catalogModelIds = catalog?.models || [];
   const capabilityModelIds = [...new Set([model, ...catalogModelIds, ...(catalog?.capabilities || []).map((capability) => capability.model_id)].filter(Boolean))];
   function applyCapability(savedCapability: NonNullable<ModelCatalog["capabilities"]>[number]) {
@@ -377,6 +440,7 @@ export function Settings({ profiles, theme, resolvedTheme, accent, onClose, onTh
           <button type="button" className={section === "models" ? "selected" : ""} onClick={() => setSection("models")} aria-current={section === "models" ? "page" : undefined}><Settings2 size={16} /><span>Model configurations</span></button>
           <button type="button" className={section === "context" ? "selected" : ""} onClick={() => setSection("context")} aria-current={section === "context" ? "page" : undefined}><Gauge size={16} /><span>Context</span></button>
           <button type="button" className={section === "web" ? "selected" : ""} onClick={() => setSection("web")} aria-current={section === "web" ? "page" : undefined}><Globe size={16} /><span>Web browser</span></button>
+          <button type="button" className={section === "permissions" ? "selected" : ""} onClick={() => setSection("permissions")} aria-current={section === "permissions" ? "page" : undefined}><ShieldCheck size={16} /><span>Permissions</span></button>
           <button type="button" className={section === "appearance" ? "selected" : ""} onClick={() => setSection("appearance")} aria-current={section === "appearance" ? "page" : undefined}><Palette size={16} /><span>Appearance</span></button>
       </nav>
       <span className="settings-navigation-foot">LOCAL PREFERENCES</span>
@@ -422,6 +486,34 @@ export function Settings({ profiles, theme, resolvedTheme, accent, onClose, onTh
           {applicationSettingsError && <div className="form-error" role="alert">{applicationSettingsError}</div>}
           <footer className="settings-save-footer"><button className="primary" disabled={applicationSettingsLoading || applicationSettingsSaving}>{applicationSettingsSaving ? "Saving..." : "Save web settings"}</button></footer>
         </form>
+      </section> : section === "permissions" ? <section className="settings-page permissions-page">
+        <header className="settings-page-header"><div><span className="eyebrow">ACCESS CONTROL</span><h1>Permissions</h1><p>Control what each project may expose to Agent runs. Changes apply to new runs.</p></div></header>
+        <section className="permission-section" aria-labelledby="permission-default-heading">
+          <div className="permission-section-heading"><div><h2 id="permission-default-heading">Default for new projects</h2><p>Choose the starting policy when a folder is opened for the first time.</p></div></div>
+          <div className="permission-presets" role="radiogroup" aria-label="Default project permission">
+            {PERMISSION_PRESETS.map((preset) => <button type="button" key={preset.id} className={`permission-preset${defaultPermissionPreset === preset.id ? " selected" : ""}`} onClick={() => setDefaultPermissionPreset(preset.id)} role="radio" aria-checked={defaultPermissionPreset === preset.id}>
+              <span className="permission-preset-title">{preset.title}</span><small>{preset.detail}</small>
+            </button>)}
+          </div>
+          {applicationSettingsError && <div className="form-error" role="alert">{applicationSettingsError}</div>}
+          <footer className="settings-save-footer"><button className="primary" type="button" onClick={(event) => void saveDefaultPermissionSettings(event)} disabled={applicationSettingsLoading || applicationSettingsSaving}>{applicationSettingsSaving ? "Saving..." : "Save default policy"}</button></footer>
+        </section>
+        <section className="permission-section" aria-labelledby="permission-project-heading">
+          <div className="permission-section-heading"><div><h2 id="permission-project-heading">Current project</h2><p>{project ? <><strong>{project.display_name}</strong><span className="permission-project-path">{project.canonical_path}</span></> : "Open a project to configure its permissions."}</p></div></div>
+          {permissionPolicyLoading && <p className="permission-status">Loading project policy...</p>}
+          {!permissionPolicyLoading && project && permissionPolicy && <form className="permission-policy-form" onSubmit={savePermissionPolicy}>
+            <div className="permission-policy-row"><label htmlFor="permission-scope">File access scope</label><select id="permission-scope" value={permissionPolicy.workspace_scope} onChange={(event) => updatePermissionPolicy("workspace_scope", event.target.value as WorkspaceScope)}><option value="project">Current project only</option><option value="host">All local files</option></select></div>
+            <div className="permission-policy-row"><label htmlFor="permission-read">Read project files</label><select id="permission-read" value={permissionPolicy.workspace_read} onChange={(event) => updatePermissionPolicy("workspace_read", event.target.value as PermissionDecision)}><option value="allow">Allow</option><option value="approval">Ask for approval</option><option value="deny">Block</option></select></div>
+            <div className="permission-policy-row"><label htmlFor="permission-write">Modify project files</label><select id="permission-write" value={permissionPolicy.workspace_write} onChange={(event) => updatePermissionPolicy("workspace_write", event.target.value as PermissionDecision)}><option value="allow">Allow</option><option value="approval">Ask for approval</option><option value="deny">Block</option></select></div>
+            <div className="permission-policy-row"><label htmlFor="permission-shell">Shell commands</label><select id="permission-shell" value={permissionPolicy.shell_execute} onChange={(event) => updatePermissionPolicy("shell_execute", event.target.value as PermissionDecision)}><option value="allow">Allow</option><option value="approval">Ask for approval</option><option value="deny">Block</option></select></div>
+            <div className="permission-policy-row"><label htmlFor="permission-network">Network requests</label><select id="permission-network" value={permissionPolicy.network_request} onChange={(event) => updatePermissionPolicy("network_request", event.target.value as PermissionDecision)}><option value="allow">Allow</option><option value="approval">Ask for approval</option><option value="deny">Block</option></select></div>
+            <div className="permission-policy-row"><label htmlFor="permission-mcp">MCP tools</label><select id="permission-mcp" value={permissionPolicy.mcp_invoke} onChange={(event) => updatePermissionPolicy("mcp_invoke", event.target.value as PermissionDecision)}><option value="allow">Allow</option><option value="approval">Ask for approval</option><option value="deny">Block</option></select></div>
+            <p className="permission-warning">Full local access includes files outside the project. Shell access may execute commands with your Windows account.</p>
+            {permissionPolicyError && <div className="form-error" role="alert">{permissionPolicyError}</div>}
+            <footer className="settings-save-footer"><button className="primary" disabled={permissionPolicySaving}>{permissionPolicySaving ? "Saving..." : "Save project policy"}</button></footer>
+          </form>}
+          {!permissionPolicyLoading && !project && <p className="permission-status">Project permissions become available after opening a project.</p>}
+        </section>
       </section> : <section className="settings-page appearance-page">
         <header className="settings-page-header"><div><span className="eyebrow">PREFERENCES</span><h1>Appearance</h1><p>Choose how HyperAgent appears on this device.</p></div></header>
         <section className="appearance-section" aria-labelledby="theme-heading"><h2 id="theme-heading">Theme</h2><div className="appearance-options" role="radiogroup" aria-label="Theme preference">

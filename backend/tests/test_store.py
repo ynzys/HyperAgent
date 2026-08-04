@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from app.models import RunStatus
+from app.models import PermissionDecision, ProjectPermissionPreset, RunStatus, WorkspaceScope
 from app.store import Store
 
 
@@ -27,6 +27,36 @@ def test_project_conversation_and_run_are_persistent(tmp_path: Path):
     assert reopened.runs[0].id == run.id
 
 
+def test_project_permission_policies_are_scoped_and_persistent(tmp_path: Path):
+    first_workspace = tmp_path / "first"
+    second_workspace = tmp_path / "second"
+    first_workspace.mkdir()
+    second_workspace.mkdir()
+    database = tmp_path / "state" / "foundation.sqlite3"
+    store = Store(database)
+
+    first = store.open_project(str(first_workspace))
+    assert store.project_permission_policy(first.id).workspace_read == PermissionDecision.APPROVAL
+    assert store.project_permission_policy(first.id).workspace_scope == WorkspaceScope.PROJECT
+
+    store.save_application_settings("https://www.baidu.com", ProjectPermissionPreset.PROJECT_FULL)
+    second = store.open_project(str(second_workspace))
+    assert store.project_permission_policy(second.id).workspace_read == PermissionDecision.ALLOW
+    assert store.project_permission_policy(second.id).workspace_write == PermissionDecision.ALLOW
+    assert store.project_permission_policy(second.id).shell_execute == PermissionDecision.DENY
+    assert store.project_permission_policy(first.id).workspace_read == PermissionDecision.APPROVAL
+
+    updated = store.project_permission_policy(first.id).model_copy(update={
+        "workspace_scope": WorkspaceScope.HOST,
+        "shell_execute": PermissionDecision.APPROVAL,
+    })
+    store.save_project_permission_policy(first.id, updated)
+    reopened = Store(database)
+    restored = reopened.project_permission_policy(first.id)
+    assert restored.workspace_scope == WorkspaceScope.HOST
+    assert restored.shell_execute == PermissionDecision.APPROVAL
+
+
 def test_additive_run_and_event_columns_do_not_break_writes_after_a_code_rollback(tmp_path: Path):
     workspace = tmp_path / "workspace"
     workspace.mkdir()
@@ -40,7 +70,7 @@ def test_additive_run_and_event_columns_do_not_break_writes_after_a_code_rollbac
         ALTER TABLE runs ADD COLUMN runtime_session_id TEXT;
         ALTER TABLE runs ADD COLUMN parent_run_id TEXT;
         ALTER TABLE runs ADD COLUMN capability_snapshot_id TEXT;
-        ALTER TABLE runs ADD COLUMN permission_policy_json TEXT;
+        ALTER TABLE runs ADD COLUMN tool_registry_revision TEXT;
         ALTER TABLE events ADD COLUMN schema_version INTEGER NOT NULL DEFAULT 1;
         ALTER TABLE events ADD COLUMN dedupe_key TEXT;
         """
@@ -52,7 +82,7 @@ def test_additive_run_and_event_columns_do_not_break_writes_after_a_code_rollbac
     reopened.add_event(run.id, "runtime", {"status": "started"})
 
     run_row = reopened.conn.execute(
-        "SELECT runtime_session_id, parent_run_id, capability_snapshot_id, permission_policy_json FROM runs WHERE id = ?",
+        "SELECT runtime_session_id, parent_run_id, capability_snapshot_id, tool_registry_revision FROM runs WHERE id = ?",
         (run.id,),
     ).fetchone()
     event_row = reopened.conn.execute("SELECT schema_version, dedupe_key FROM events WHERE run_id = ?", (run.id,)).fetchone()

@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Settings } from "../Settings";
-import { api, type ModelCatalog, type ModelCapability, type Profile } from "../api";
+import { api, type ModelCatalog, type ModelCapability, type PermissionPolicy, type Profile, type Project } from "../api";
 
 const profile: Profile = {
   id: "profile-1",
@@ -25,6 +25,24 @@ const catalog: ModelCatalog = {
   base_url: profile.base_url,
   models: [profile.model, "model-2"],
   capabilities: [capability],
+};
+
+const project: Project = {
+  id: "project-1",
+  canonical_path: "C:/workspace/demo",
+  display_name: "demo",
+  trust_state: "trusted",
+  archived: false,
+  removed: false,
+};
+
+const controlledPolicy: PermissionPolicy = {
+  workspace_scope: "project",
+  workspace_read: "approval",
+  workspace_write: "approval",
+  shell_execute: "deny",
+  network_request: "approval",
+  mcp_invoke: "deny",
 };
 
 describe("Settings model capabilities", () => {
@@ -155,5 +173,23 @@ describe("Settings model capabilities", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save web settings" }));
 
     await waitFor(() => expect(saveApplicationSettings).toHaveBeenCalledWith({ default_web_url: "https://example.com" }));
+  });
+
+  it("saves the default preset and current project's detailed policy", async () => {
+    vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
+    vi.spyOn(api, "applicationSettings").mockResolvedValue({ default_web_url: "https://www.baidu.com", default_project_permission_preset: "controlled" });
+    vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue(controlledPolicy);
+    const saveApplicationSettings = vi.spyOn(api, "saveApplicationSettings").mockResolvedValue({ default_web_url: "https://www.baidu.com", default_project_permission_preset: "project_full" });
+    const saveProjectPermissionPolicy = vi.spyOn(api, "saveProjectPermissionPolicy").mockResolvedValue({ ...controlledPolicy, workspace_read: "allow" });
+    render(<Settings profiles={[profile]} project={project} theme="dark" resolvedTheme="dark" accent="neutral" onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Permissions" }));
+    fireEvent.click(await screen.findByRole("radio", { name: /Project full access/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Save default policy" }));
+    await waitFor(() => expect(saveApplicationSettings).toHaveBeenCalledWith({ default_web_url: "https://www.baidu.com", default_project_permission_preset: "project_full" }));
+
+    fireEvent.change(await screen.findByLabelText("Read project files"), { target: { value: "allow" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save project policy" }));
+    await waitFor(() => expect(saveProjectPermissionPolicy).toHaveBeenCalledWith("project-1", { ...controlledPolicy, workspace_read: "allow" }));
   });
 });

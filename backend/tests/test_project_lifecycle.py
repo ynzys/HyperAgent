@@ -89,6 +89,34 @@ def test_project_directory_can_be_opened_from_a_registered_project(tmp_path: Pat
     assert client.post("/projects/missing/open-directory").status_code == 404
 
 
+def test_project_permission_policy_can_be_read_and_updated(tmp_path: Path, monkeypatch):
+    client = runtime_client(tmp_path, monkeypatch)
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    project = client.post("/projects/open", json={"path": str(workspace)}).json()["project"]
+
+    initial = client.get(f"/projects/{project['id']}/permission-policy")
+    assert initial.status_code == 200
+    assert initial.json()["workspace_scope"] == "project"
+    assert initial.json()["workspace_read"] == "approval"
+
+    updated = client.put(
+        f"/projects/{project['id']}/permission-policy",
+        json={
+            "workspace_scope": "project",
+            "workspace_read": "allow",
+            "workspace_write": "approval",
+            "shell_execute": "deny",
+            "network_request": "approval",
+            "mcp_invoke": "deny",
+        },
+    )
+    assert updated.status_code == 200
+    assert updated.json()["workspace_read"] == "allow"
+    assert client.get(f"/projects/{project['id']}/permission-policy").json()["workspace_read"] == "allow"
+    assert client.get("/projects/missing/permission-policy").status_code == 404
+
+
 def test_project_removal_is_separate_from_archiving_and_deletion_keeps_workspace(tmp_path: Path, monkeypatch):
     client = runtime_client(tmp_path, monkeypatch)
     workspace = tmp_path / "workspace"

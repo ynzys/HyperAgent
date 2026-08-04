@@ -10,8 +10,10 @@ export type ProjectListState = "active" | "archived" | "removed";
 export type ConversationState = "active" | "archived";
 export type Conversation = { id: string; project_id: string; title: string; lifecycle_state: ConversationState; model_profile_id?: string | null; model_id?: string | null; updated_at: string; active_run_status?: string | null };
 export type Message = { id: string; run_id?: string | null; role: "user" | "assistant" | "system"; content: string; state: string; created_at: string };
-export type Run = { id: string; trigger_message_id: string; status: string; sequence: number; error_message?: string | null };
-export type Detail = { conversation: Conversation; messages: Message[]; runs: Run[]; approvals: unknown[]; artifacts: unknown[] };
+export type Run = { id: string; trigger_message_id: string; status: string; sequence: number; error_message?: string | null; capability_snapshot?: Record<string, unknown>; permission_policy?: PermissionPolicy | null };
+export type ApprovalDecision = "once" | "run" | "project" | "reject";
+export type Approval = { id: string; run_id: string; status: "pending" | "approved" | "rejected"; action_kind: string; action_payload: Record<string, unknown>; decision?: string | null; requested_at: string; decided_at?: string | null };
+export type Detail = { conversation: Conversation; messages: Message[]; runs: Run[]; approvals: Approval[]; artifacts: unknown[] };
 export type TreeItem = { name: string; path: string; kind: "directory" | "file" };
 export type TreePage = { path: string; items: TreeItem[]; next_offset?: number | null };
 export type ResourceContent = { path: string; name: string; media_type: string; content: string; revision: string };
@@ -38,7 +40,18 @@ export type ModelCapabilityInput = {
 };
 export type ModelCatalog = { base_url: string; models: string[]; capabilities: ModelCapability[] };
 export type ContextSettings = { auto_compact_threshold: number };
-export type ApplicationSettings = { default_web_url: string };
+export type PermissionDecision = "allow" | "approval" | "deny";
+export type WorkspaceScope = "project" | "host";
+export type ProjectPermissionPreset = "controlled" | "project_full" | "full_access";
+export type PermissionPolicy = {
+  workspace_scope: WorkspaceScope;
+  workspace_read: PermissionDecision;
+  workspace_write: PermissionDecision;
+  shell_execute: PermissionDecision;
+  network_request: PermissionDecision;
+  mcp_invoke: PermissionDecision;
+};
+export type ApplicationSettings = { default_web_url: string; default_project_permission_preset?: ProjectPermissionPreset };
 export type SendResult = { message: Message; run: Run; queued: boolean };
 export type ContextUsage = {
   estimated_prompt_tokens?: number;
@@ -115,11 +128,11 @@ async function chooseProjectFolder(): Promise<ChooseProjectResult> {
   return { cancelled: false, ...result };
 }
 
-async function sendMessage(conversationId: string, content: string): Promise<SendResult> {
+async function sendMessage(conversationId: string, content: string, toolIds: string[] = []): Promise<SendResult> {
   const result = await request<Partial<SendResult>>(`/conversations/${conversationId}/messages`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ content }),
+    body: JSON.stringify(toolIds.length ? { content, tool_ids: toolIds } : { content }),
   });
   if (!result.message?.id || !result.run?.id || typeof result.queued !== "boolean") {
     throw new Error("The local Runtime returned an outdated message response. Restart the backend and try again.");
@@ -162,6 +175,7 @@ export const api = {
   contextUsage: (id: string, draft = "", signal?: AbortSignal) => request<ContextUsage>(`/conversations/${id}/context-usage`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(draft ? { draft } : {}), signal }),
   compactConversation: (id: string) => request<CompactionResult>(`/conversations/${id}/compact`, { method: "POST" }),
   send: sendMessage,
+  decideApproval: (id: string, decision: ApprovalDecision) => request<{ approval: Approval; run: Run }>(`/approvals/${id}/decision`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ decision }) }),
   cancel: (id: string) => request(`/runs/${id}/cancel`, { method: "POST" }),
   profiles: () => request<Profile[]>("/model-profiles"),
   saveProfile: (profile: ProfileInput) => request<Profile>("/model-profiles", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(profile) }),
@@ -177,9 +191,11 @@ export const api = {
   saveContextSettings: (settings: ContextSettings) => request<ContextSettings>("/context-settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settings) }),
   applicationSettings: () => request<ApplicationSettings>("/application-settings"),
   saveApplicationSettings: (settings: ApplicationSettings) => request<ApplicationSettings>("/application-settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settings) }),
+  projectPermissionPolicy: (id: string) => request<PermissionPolicy>(`/projects/${id}/permission-policy`),
+  saveProjectPermissionPolicy: (id: string, policy: PermissionPolicy) => request<PermissionPolicy>(`/projects/${id}/permission-policy`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(policy) }),
   events: (runId: string, handler: (kind: string, payload: any) => void) => {
     const stream = new EventSource(`${API}/runs/${runId}/events`);
-    for (const kind of ["runtime", "assistant_delta", "context_compacted", "context_summary", "completed", "error", "cancelled", "end"]) {
+    for (const kind of ["runtime", "assistant_delta", "context_compacted", "context_summary", "approval_required", "approval_approved", "approval_rejected", "tool.started", "tool.completed", "tool.failed", "completed", "error", "cancelled", "end"]) {
       stream.addEventListener(kind, (event) => handler(kind, JSON.parse((event as MessageEvent).data)));
     }
     stream.onerror = () => {

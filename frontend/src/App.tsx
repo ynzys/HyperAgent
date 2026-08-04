@@ -1,12 +1,13 @@
 import { Fragment, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Minimize2, Monitor, Moon, PanelLeftOpen, PanelRightClose, PanelRightOpen, Scan, Sun } from "lucide-react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { api, type Conversation, type Detail, type ModelCatalog, type Profile, type Project, type ProjectListState } from "./api";
+import { api, type ApprovalDecision, type Conversation, type Detail, type ModelCatalog, type Profile, type Project, type ProjectListState } from "./api";
 import { DeleteConversationDialog } from "./DeleteDialog";
 import type { PendingDeletion } from "./DeleteDialog";
 import { Settings } from "./Settings";
 import { MessageView } from "./MessageView";
 import { Composer } from "./Composer";
+import { ApprovalCard } from "./ApprovalCard";
 import { modelCapabilityVersionKey } from "./model-capability-key";
 import { PreviewRail } from "./preview/PreviewRail";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
@@ -76,6 +77,7 @@ export function App() {
   const [viewportWidth, setViewportWidth] = useState(() => typeof window === "undefined" ? DESKTOP_LAYOUT_FALLBACK_WIDTH : window.innerWidth);
   const [layoutPrefs, setLayoutPrefs] = useState<ShellLayoutPrefs>(readLayoutPrefs);
   const [previewMaximized, setPreviewMaximized] = useState(false);
+  const [decidingApprovalId, setDecidingApprovalId] = useState<string | null>(null);
 
   const transcriptRef = useRef<HTMLDivElement>(null);
   const conversationDragOverlayRootRef = useRef<HTMLDivElement>(null);
@@ -478,6 +480,21 @@ export function App() {
     archived: Boolean(isArchivedConversation),
   });
 
+  async function decideApproval(approvalId: string, decision: ApprovalDecision) {
+    if (!state.conversation) return;
+    setDecidingApprovalId(approvalId);
+    try {
+      await api.decideApproval(approvalId, decision);
+      const refreshed = await api.conversation(state.conversation.conversation.id);
+      if (selectedConversationIdRef.current === refreshed.conversation.id) dispatch({ type: "SET_CONVERSATION", value: refreshed });
+      await workspace.refreshConversationList(refreshed.conversation.project_id);
+    } catch (error) {
+      dispatch({ type: "SET", key: "notice", value: (error as Error).message });
+    } finally {
+      setDecidingApprovalId(null);
+    }
+  }
+
   const activeModel = useMemo(() => state.profiles.find((profile) => profile.is_default) || state.profiles[0], [state.profiles]);
   const selectedProfile = useMemo(() => {
     const boundProfileId = state.conversation?.conversation.model_profile_id;
@@ -595,8 +612,14 @@ export function App() {
       </header>
       {state.isLoadingConversation ? <section className="empty-stage" role="status"><div className="empty-index">...</div><h2>Loading chat...</h2></section> : !state.conversation ? <section className="empty-stage"><div className="empty-index">01</div><h2>Start in a project.</h2><p>{state.project ? "Create a chat to bind its history and runtime state to this working directory." : welcome}</p>{state.project && <button className="primary" onClick={() => void createConversation()}>New chat</button>}</section> : <>
         {isArchivedConversation && <div className="archived-conversation-notice" role="status">This chat is archived. Restore it from its menu before sending messages or changing its model.</div>}
-        <div className="transcript" ref={transcriptRef} onScroll={(event) => updateTranscriptFollowState(event.currentTarget)}>{state.conversation.messages.length ? state.conversation.messages.map((message) => <Fragment key={message.id}><MessageView message={message} />{currentRun && runAnchorMessageId(currentRun, state.conversation!.messages) === message.id && <div className="run-strip"><span className="pulse" /> Run active. Events are being persisted locally.</div>}</Fragment>) : <div className="start-copy">This chat is ready. Its Deep Agents thread has been created but no model request has been made.</div>}{currentRun && !state.conversation.messages.some((message) => message.id === runAnchorMessageId(currentRun, state.conversation!.messages)) && <div className="run-strip"><span className="pulse" /> Run active. Events are being persisted locally.</div>}</div>
-        <Composer conversationId={state.conversation.conversation.id} queueCount={queuedMessageCount} archived={isArchivedConversation} runActive={isSelectedConversationRunning} compacting={isCompacting} cancelling={isCancellingSelectedRun} canStop={Boolean(selectedConversationActiveRunId)} profiles={state.profiles} modelIdsByProfile={modelIdsByProfile} selectedProfileId={selectedProfileId} selectedModelId={selectedModelId} contextCapabilityKey={contextCapabilityKey} modelSelectionDisabled={state.isLoadingConversation || isSelectedConversationRunning || isArchivedConversation || state.isChangingModel || isCompacting} conversationRevision={contextRevision} onSend={send} onCompact={compactConversation} onCancel={() => void cancel()} onModelSelect={updateConversationModel} />
+        <div className="transcript" ref={transcriptRef} onScroll={(event) => updateTranscriptFollowState(event.currentTarget)}>
+          {state.conversation.messages.length
+            ? state.conversation.messages.map((message) => <Fragment key={message.id}><MessageView message={message} />{currentRun && runAnchorMessageId(currentRun, state.conversation!.messages) === message.id && <div className="run-strip"><span className="pulse" /> Run active. Events are being persisted locally.</div>}</Fragment>)
+            : <div className="start-copy">This chat is ready. Its Deep Agents thread has been created but no model request has been made.</div>}
+          {state.conversation.approvals.filter((approval) => approval.status === "pending").map((approval) => <ApprovalCard key={approval.id} approval={approval} deciding={decidingApprovalId === approval.id} onDecide={decideApproval} />)}
+          {currentRun && !state.conversation.messages.some((message) => message.id === runAnchorMessageId(currentRun, state.conversation!.messages)) && <div className="run-strip"><span className="pulse" /> Run active. Events are being persisted locally.</div>}
+        </div>
+        <Composer conversationId={state.conversation.conversation.id} project={state.project} queueCount={queuedMessageCount} archived={isArchivedConversation} runActive={isSelectedConversationRunning} compacting={isCompacting} cancelling={isCancellingSelectedRun} canStop={Boolean(selectedConversationActiveRunId)} profiles={state.profiles} modelIdsByProfile={modelIdsByProfile} selectedProfileId={selectedProfileId} selectedModelId={selectedModelId} contextCapabilityKey={contextCapabilityKey} modelSelectionDisabled={state.isLoadingConversation || isSelectedConversationRunning || isArchivedConversation || state.isChangingModel || isCompacting} conversationRevision={contextRevision} onSend={send} onCompact={compactConversation} onCancel={() => void cancel()} onModelSelect={updateConversationModel} />
       </>}
     </section>
     <PreviewRail
@@ -612,6 +635,7 @@ export function App() {
     </main>
     {state.showSettings && <Settings
       profiles={state.profiles}
+      project={state.project}
       theme={state.theme}
       resolvedTheme={resolvedTheme}
       accent={state.accent}

@@ -19,6 +19,7 @@ logger = logging.getLogger("hyperagent.runtime")
 
 from .model_catalog import model_http_client
 from .models import DEFAULT_AUTO_COMPACT_THRESHOLD, ModelCapability, ModelProfile, RequestProtocol, RuntimeEvent
+from .tooling import runtime_tools_for_ids
 
 
 _BASE_CHAT_TOOL_MARKUP = re.compile(r"<[|｜]{1,2}DSML[|｜]{1,2}", re.IGNORECASE)
@@ -78,6 +79,7 @@ class RunRequest:
     prompt: str
     profile: ModelProfile | None
     capability: ModelCapability | None = None
+    tool_ids: tuple[str, ...] = ()
     auto_compact_threshold: float = DEFAULT_AUTO_COMPACT_THRESHOLD
     cancel_event: threading.Event | None = None
 
@@ -152,6 +154,79 @@ def _base_chat_tool_policy(AgentMiddleware: Any) -> Any:
             return handler(model_request.override(tools=[]))
 
     return BaseChatToolPolicyMiddleware()
+
+
+def _run_tool_policy(AgentMiddleware: Any, tools: list[Any]) -> Any:
+    """Expose only HyperAgent-owned tools after Deep Agents builds its base stack."""
+
+    class RunToolPolicyMiddleware(AgentMiddleware):
+        def wrap_model_call(self, model_request, handler):
+            return handler(model_request.override(tools=tools))
+
+    return RunToolPolicyMiddleware()
+
+
+def _system_prompt_for_run(tool_ids: tuple[str, ...]) -> str:
+    if not tool_ids:
+        return BASE_CHAT_SYSTEM_PROMPT
+    return (
+        "You are HyperAgent. This Run has only these explicitly attached, read-only project workspace tools:\n"
+        "- workspace_list(path=\"\")\n"
+        "- workspace_read_file(path)\n"
+        "- workspace_search(query, path=\"\")\n"
+        "Use them only when they help answer the user. Workspace paths must be relative to the current project root. "
+        "Never call unavailable tool names such as workspace_read, read_file, ls, write_file, edit_file, delete, "
+        "glob, grep, execute, or task. Do not claim access to shell, network, MCP, subagents, or paths outside the "
+        "current project."
+    )
+
+
+def _restrict_agent_tool_node(agent: Any, allowed_tools: list[Any]) -> None:
+    """Replace Deep Agents' additive default ToolNode catalog with this Run's tools."""
+
+    # Deep Agents' ``tools=`` parameter is additive. Its public API does not
+    # offer a replacement catalog, so this SDK adaptation keeps the compiled
+    # ToolNode aligned with HyperAgent's server-authorized tool snapshot.
+    nodes = getattr(agent, "nodes", None)
+    tool_process = nodes.get("tools") if isinstance(nodes, dict) else None
+    tool_node = getattr(tool_process, "bound", None)
+    tools_by_name = getattr(tool_node, "tools_by_name", None)
+    injected_args = getattr(tool_node, "_injected_args", None)
+    if not isinstance(tools_by_name, dict) or not isinstance(injected_args, dict):
+        raise RuntimeDependencyError("Deep Agents runtime does not expose a configurable ToolNode")
+
+    allowed_by_name: dict[str, Any] = {}
+    for tool in allowed_tools:
+        name = getattr(tool, "name", None)
+        if not isinstance(name, str) or not name or name in allowed_by_name:
+            raise RuntimeDependencyError("HyperAgent received an invalid runtime tool definition")
+        allowed_by_name[name] = tool
+
+    try:
+        allowed_injected_args = {name: injected_args[name] for name in allowed_by_name}
+    except KeyError as exc:
+        raise RuntimeDependencyError("Deep Agents runtime did not register an attached HyperAgent tool") from exc
+
+    tools_by_name.clear()
+    tools_by_name.update(allowed_by_name)
+    injected_args.clear()
+    injected_args.update(allowed_injected_args)
+
+    from langchain_core.messages import ToolMessage
+
+    def reject_unknown_tool(call: dict[str, Any]) -> Any:
+        requested = call.get("name")
+        name = requested if isinstance(requested, str) and requested else "unknown"
+        call_id = call.get("id")
+        tool_call_id = call_id if isinstance(call_id, str) and call_id else "unknown"
+        return ToolMessage(
+            content=f"Tool {name} is not available in this Run.",
+            name=name,
+            tool_call_id=tool_call_id,
+            status="error",
+        )
+
+    tool_node._validate_tool_call = reject_unknown_tool
 
 
 def _chat_model_options(request: RunRequest, api_key: str, http_client: Any) -> dict[str, Any]:
@@ -515,7 +590,16 @@ class DeepAgentsAdapter:
                                     return
                                 model = ChatOpenAI(**_chat_model_options(request, api_key, http_client))
                                 model.profile = {**(getattr(model, "profile", None) or {}), **capability_model_profile(request.capability)}
-                                middleware: list[Any] = [_base_chat_tool_policy(AgentMiddleware)]
+                                runtime_tools = runtime_tools_for_ids(
+                                    request.tool_ids,
+                                    request.project_path,
+                                    lambda kind, payload: publish("runtime_event", RuntimeEvent(kind=kind, payload=payload)),
+                                )
+                                middleware: list[Any] = [
+                                    _run_tool_policy(AgentMiddleware, runtime_tools)
+                                    if runtime_tools
+                                    else _base_chat_tool_policy(AgentMiddleware)
+                                ]
                                 if request.capability and request.capability.context_window is not None:
                                     middleware.append(_summarization_middleware(
                                         SummarizationMiddleware,
@@ -526,11 +610,13 @@ class DeepAgentsAdapter:
                                 with SqliteSaver.from_conn_string(str(checkpoint_path)) as checkpointer:
                                     agent = create_deep_agent(
                                         model=model,
+                                        tools=runtime_tools,
                                         backend=backend,
                                         checkpointer=checkpointer,
                                         middleware=middleware,
-                                        system_prompt=BASE_CHAT_SYSTEM_PROMPT,
+                                        system_prompt=_system_prompt_for_run(request.tool_ids),
                                     )
+                                    _restrict_agent_tool_node(agent, runtime_tools)
                                     log_timing("agent_ready")
                                     first_chunk_received = False
                                     summary_parts: list[str] = []
@@ -610,7 +696,7 @@ class DeepAgentsAdapter:
                     publish("done")
 
             worker = asyncio.create_task(asyncio.to_thread(run_sync_agent))
-            stream_guard = BaseChatStreamGuard()
+            stream_guard = BaseChatStreamGuard() if not request.tool_ids else None
             last_metadata: Any = {}
             pending_delta = ""
             pending_metadata: Any = {}
@@ -631,7 +717,8 @@ class DeepAgentsAdapter:
                         last_metadata = metadata
                         text = assistant_text(message)
                         if text:
-                            for safe_text in stream_guard.feed(text):
+                            safe_texts = stream_guard.feed(text) if stream_guard else [text]
+                            for safe_text in safe_texts:
                                 pending_delta += safe_text
                                 pending_metadata = metadata
                                 if len(pending_delta) >= _STREAM_BATCH_CHARACTERS:
@@ -658,7 +745,8 @@ class DeepAgentsAdapter:
                 get_chunk.cancel()
                 if not worker.done():
                     worker.cancel()
-            for safe_text in stream_guard.finish():
+            trailing_text = stream_guard.finish() if stream_guard else []
+            for safe_text in trailing_text:
                 pending_delta += safe_text
                 pending_metadata = last_metadata
             if pending_delta:
@@ -743,6 +831,7 @@ class DeepAgentsAdapter:
                             middleware=[_base_chat_tool_policy(AgentMiddleware), summarization, ManualCompactionMiddleware()],
                             system_prompt=BASE_CHAT_SYSTEM_PROMPT,
                         )
+                        _restrict_agent_tool_node(agent, [])
                         for _ in agent.stream(
                             {"messages": []},
                             config={"configurable": {"thread_id": request.thread_id}},

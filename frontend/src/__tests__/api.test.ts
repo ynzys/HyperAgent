@@ -27,6 +27,20 @@ describe("api.send", () => {
 
     await expect(api.send("conversation-1", "queued message")).rejects.toThrow("Restart the backend");
   });
+
+  it("includes tool IDs only when the user explicitly attached them", async () => {
+    const sendResult = { message: { id: "message-1" }, run: { id: "run-1" }, queued: false };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(runtimeTokenResponse())
+      .mockResolvedValueOnce(new Response(JSON.stringify(sendResult), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await api.send("conversation-1", "Read the project", ["workspace.read"]);
+    expect(fetchMock).toHaveBeenNthCalledWith(2,
+      "http://127.0.0.1:8765/conversations/conversation-1/messages",
+      expect.objectContaining({ body: JSON.stringify({ content: "Read the project", tool_ids: ["workspace.read"] }) }),
+    );
+  });
 });
 
 describe("api.previewProfileModels", () => {

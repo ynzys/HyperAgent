@@ -142,23 +142,64 @@ Skill 只增加知识和依赖声明；MCP 只提供外部 Tool；Agent 只负�
 
 物理拆库必须等真实 Tool、Skill、MCP Provider 和子 Agent 都稳定后再做。
 
+### 5.4 工程级权限与批准范围
+
+`Project.trust_state` 只表达用户已选择并打开该目录，不能等同于 Agent 对该目录或主机的授权。实际权限由项目持久化的 `PermissionPolicy` 决定，并在创建 Run 时冻结到 `runs.permission_policy_json` 和能力快照中；以后修改项目设置只影响新 Run，不追溯改变正在运行或已完成的 Run。
+
+权限判定固定拆为三部分：
+
+| 维度 | 第一版取值 | 说明 |
+| --- | --- | --- |
+| 动作 | `workspace.read`、`workspace.write`、`shell.execute`、`network.request`、`mcp.invoke` | 每个 Tool 声明自身动作，未知动作默认拒绝 |
+| 资源范围 | `project`、`host`、域名 allow-list、MCP server/tool allow-list | `project` 仅限当前 `canonical_path`；范围不匹配先拒绝或请求升级 |
+| 决策策略 | `allow`、`approval`、`deny` | 服务端按 `deny > scope 不匹配 > approval > allow` 决策 |
+
+第一版的项目默认策略是“受控访问”：首次请求工程工具权限时由用户确认工程范围；获准后，工程内读取允许，工程内写入、重命名和删除请求批准，工程外路径拒绝，Shell 和 MCP 默认拒绝，网络默认请求批准。读取不应逐文件弹窗，否则工具不可用；审批应发生在首次范围授予、范围扩大和有副作用动作上。
+
+设置页面同时提供全局默认策略和当前工程覆盖。全局默认只影响新工程；实际授权按工程保存。UI 使用权限预设而不是一个含义含混的单一开关：
+
+| 预设 | 文件范围 | 写入 | Shell/网络 |
+| --- | --- | --- | --- |
+| 受控访问（默认） | 当前工程 | approval | Shell deny；网络 approval |
+| 工程内完全访问 | 当前工程 | allow | Shell/network 仍单独配置，默认不随文件权限放开 |
+| 完全访问（高风险） | 主机范围 | allow | 可明确开启 Shell/network；必须二次确认 |
+
+每次 ApprovalCard 必须展示动作、实际范围、目标路径/URL/MCP、参数摘要，以及适用时的 diff 或完整命令；其决策选项固定为“仅此一次”“本次 Run”“此工程”“拒绝”。“此工程”更新项目策略，“仅此一次”和“本次 Run”只更新当前 Run 的受控 revision。拒绝、取消或过期都不能执行工具或产生副作用。`secret.read` 始终对模型拒绝，secret 只由 Provider/Backend 使用。
+
+### 5.5 Stage 1 已实现协议（2026-08-04）
+
+首个真实能力包是 `workspace.read`。它不是一个可由浏览器指定实现的任意工具，而是后端 `ToolRegistry` 中唯一的稳定 tool ID；运行时向模型公开的实际函数为 `workspace_list`、`workspace_read_file` 与 `workspace_search`。三者始终固定在当前 Project 的 `canonical_path` 内，只接受相对路径、解析真实路径后再次校验根目录、不读取二进制文件，并限制单文件、目录和搜索结果大小。
+
+发送请求兼容性如下：普通消息仍只提交 `content`，只有用户在 Composer 中显式附加后才额外提交 `tool_ids: ["workspace.read"]`。后端重新解析 tool ID 和 Project 的 `PermissionPolicy`，客户端不能以 tool ID 取得授权。
+
+每个新 Run 都持久化当时的 `permission_policy_json`，并在 `capability_snapshot_json` 中记录 `requested_tools`、`resolved_tools`、`pending_tools` 与无敏感信息的 `permission_summary`。受控策略的读取权限为 `approval` 时，Run 进入 `waiting_approval`，在模型或文件系统尚未接触前创建 Approval 并记录 `approval_required` 事件。批准后才将工具 ID 写入 `resolved_tools` 并记录 `approval_approved`；拒绝会记录 `approval_rejected` 并取消 Run，不执行工具。
+
+当前批准范围的落地语义：
+
+- “仅此一次”和“本次 Run”都只授予当前 Run；第一版只有一个预运行的只读能力包，二者的细粒度差异留待存在单动作审批时再区分。
+- “此工程”额外把 Project 的 `workspace_read` 改为 `allow`，只影响之后新建的 Run；已经存在的 Run 继续使用自己的策略快照。
+- 工具执行本身会持久化 `tool.started`、`tool.completed` 或 `tool.failed` 事件。普通 BaseChat 与未获批准的 Run 的实际工具集仍为空。
+
+本切片明确未开放 `workspace.write`、Shell、网络、Skill、MCP 和 Subagent；更不能因为 Deep Agents 的内置文件工具存在就将其作为本地沙箱使用。运行时中最后一道 tool policy 只向模型暴露 HyperAgent 注册且本 Run 已获授权的函数。
+
 ## 6. 分阶段实施计划
 
 ### Stage 0：基线冻结（已完成）
 
 保持现有聊天、路由、Store、SSE、恢复、Tauri 开发壳和 UI 分层不变。验收基线为后端 139 个测试和前端现有测试保持通过。
 
-### Stage 1：Tool Attach Kernel + `workspace.read`（下一阶段）
+### Stage 1：工程权限策略 + Tool Attach Kernel + `workspace.read`（已完成）
 
-目标是验证“同一个 BaseChat Run 可以按需获得一个受控 Tool”。
+目标是验证“同一个 BaseChat Run 可以按需获得一个受控 Tool”，并让权限不是仅停留在前端偏好。
 
+- 为每个工程持久化 `PermissionPolicy`，为新工程保留全局默认策略；新增 Settings 的当前工程权限配置。
 - Composer 增加工具附件入口，默认不选工具，不增加模式切换。
-- 后端校验 `tool_ids`，写入 Run 快照。
+- 后端校验 `tool_ids`，按当前工程策略生成并冻结 Run 权限快照。
 - 增加最小 ToolRegistry/ToolPolicy，严格生成本次 Run 的工具集合。
-- 实现 `workspace.read`：只读、单文件、UTF-8、Project 相对路径，禁止路径逃逸。
+- 实现 `workspace.read`：只读、单文件、UTF-8、Project 相对路径，禁止路径逃逸；实际导航可由 `workspace.list/search` 原语协作，但统一归属只读权限组。
 - 记录 `tool.started`、`tool.completed`、`tool.failed`。
 
-退出条件：普通消息实际工具仍为空；显式附加后只看到 `workspace.read`；拒绝调用时不读取文件；刷新和重启后 Run 事件可回放。
+退出条件：普通消息实际工具仍为空；显式附加后只看到工程范围内的只读 Tool；策略不允许或用户拒绝时不读取文件；刷新和重启后工程策略及 Run 事件可回放。
 
 ### Stage 2：副作用 Tool + Approval
 
@@ -224,3 +265,5 @@ Skill 只增加知识和依赖声明；MCP 只提供外部 Tool；Agent 只负�
 | 日期 | 变更 |
 | --- | --- |
 | 2026-08-04 | 建立当前研发基线；确认 BaseChat 单入口；撤回过早的 Tool Kernel/Workspace mode 实现；确定从 Run 级 Tool Attach 和 `workspace.read` 开始。 |
+| 2026-08-04 | 明确工程级权限：`trust_state` 与 Agent 授权分离；默认受控访问；全局默认与工程覆盖分层；审批支持一次、本次 Run 与此工程三个范围。 |
+| 2026-08-04 | 完成 `workspace.read` 的首个端到端切片：Project 权限策略冻结到 Run，Composer 显式附加、预运行 Approval、只读工作区 ToolRegistry、工具 SSE/持久化事件与 ApprovalCard 均已落地。已验证路径逃逸拒绝、批准后绑定、项目级授权、拒绝不执行，以及普通消息不附加工具。 |

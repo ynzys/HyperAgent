@@ -12,9 +12,10 @@ from .compaction_quality import assess_compaction_summary
 from .context_usage import estimate_context_usage
 from pydantic import ValidationError
 
-from .models import ContextSettings, ContextUsage, ModelCapability, ModelProfile, RunStatus, RuntimeEvent
+from .models import ApprovalDecision, ContextSettings, ContextUsage, ModelCapability, ModelProfile, PermissionDecision, RunStatus, RuntimeEvent
 from .runtime import DeepAgentsAdapter, ManualCompactionResult, RunRequest, compaction_summary_text
 from .store import Store
+from .tooling import ToolRegistry
 
 logger = logging.getLogger("hyperagent.service")
 
@@ -32,6 +33,7 @@ _ACTIVE_RUN_STATUSES = frozenset(
         RunStatus.RESUMING,
     }
 )
+WORKSPACE_READ_APPROVAL_ACTION = "workspace.read.project-access"
 
 
 class RuntimeService:
@@ -43,6 +45,7 @@ class RuntimeService:
         self.store.finalize_terminal_streaming_messages()
         self.store.prune_terminal_assistant_deltas()
         self.adapter = DeepAgentsAdapter(store.path.parent / "runtime")
+        self.tool_registry = ToolRegistry()
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._cancel_events: dict[str, threading.Event] = {}
         self._locks: dict[str, asyncio.Lock] = {}
@@ -149,7 +152,7 @@ class RuntimeService:
             for lock in reversed(locks):
                 lock.release()
 
-    async def start(self, conversation_id: str, content: str):
+    async def start(self, conversation_id: str, content: str, tool_ids: list[str] | None = None):
         """Persist a Run and start it when it reaches the front of the queue."""
 
         async with self._lifecycle_lock(conversation_id):
@@ -159,21 +162,118 @@ class RuntimeService:
                 source="recovered",
             )
             self.store.prune_terminal_assistant_deltas()
+            conversation = self.store.conversation_summary(conversation_id)
+            project = self.store.project(conversation.project_id)
+            permission_policy = self.store.project_permission_policy(project.id)
+            resolution = self.tool_registry.resolve(tool_ids, permission_policy)
             queued_run = next((run for run in self.store.queued_runs(conversation_id) if run.id not in self._tasks), None)
             if queued_run:
+                queued_tools = tuple(queued_run.capability_snapshot.get("requested_tools", []))
+                if resolution.requested_ids and queued_tools != resolution.requested_ids:
+                    raise RuntimeError("A queued Run already has a different tool attachment. Wait for it to start before changing tools.")
                 user_message = self.store.append_queued_run_input(queued_run.id, content)
                 logger.info("Message joined queued Run %s for conversation %s", queued_run.id, conversation_id)
                 return user_message, queued_run, True
 
-            conversation = self.store.conversation_summary(conversation_id)
             profile = self._profile_for_conversation(conversation)
             snapshot = self._snapshot(profile)
             capability_snapshot = self._capability_snapshot(profile)
-            user_message, run = self.store.begin_run(conversation_id, content, snapshot, capability_snapshot)
+            capability_snapshot.update(self._tool_capability_snapshot(resolution, permission_policy))
+            user_message, run = self.store.begin_run(
+                conversation_id,
+                content,
+                snapshot,
+                capability_snapshot,
+                permission_policy,
+            )
+            if resolution.requires_approval:
+                run = self.store.mark_run(run.id, RunStatus.WAITING_APPROVAL)
+                approval = self.store.create_approval(
+                    run.id,
+                    WORKSPACE_READ_APPROVAL_ACTION,
+                    {
+                        "tool_ids": list(resolution.approval_required_ids),
+                        "project_id": project.id,
+                        "project_name": project.display_name,
+                        "path": project.canonical_path,
+                        "scope": "project",
+                    },
+                )
+                self.store.add_event(
+                    run.id,
+                    "approval_required",
+                    {"approval_id": approval.id, "action": approval.action_kind, "tool_ids": list(resolution.approval_required_ids)},
+                )
+                logger.info("Run %s is waiting for workspace read approval", run.id)
+                return user_message, run, False
             started_run = self._start_next_queued_run_locked(conversation_id)
             queued = started_run is None or started_run.id != run.id
             logger.info("Run %s %s for conversation %s", run.id, "queued" if queued else "started", conversation_id)
             return user_message, run, queued
+
+    @staticmethod
+    def _tool_capability_snapshot(resolution, permission_policy) -> dict[str, object]:
+        summary = {}
+        if resolution.requested_ids:
+            summary["workspace.read"] = permission_policy.workspace_read.value
+        return {
+            "schema_version": 1,
+            "requested_tools": list(resolution.requested_ids),
+            "resolved_tools": list(resolution.resolved_ids),
+            "pending_tools": list(resolution.approval_required_ids),
+            "skills": [],
+            "mcp_servers": [],
+            "agent_profile": None,
+            "permission_summary": summary,
+        }
+
+    async def decide_approval(self, approval_id: str, decision: ApprovalDecision):
+        """Resolve one pre-Run grant and only then expose its captured tools."""
+
+        approval = self.store.approval(approval_id)
+        run = self.store.run(approval.run_id)
+        async with self._lifecycle_lock(run.conversation_id):
+            approval = self.store.approval(approval_id)
+            run = self.store.run(approval.run_id)
+            if approval.status.value != "pending" or run.status is not RunStatus.WAITING_APPROVAL:
+                raise RuntimeError("Approval is no longer pending")
+            if approval.action_kind != WORKSPACE_READ_APPROVAL_ACTION:
+                raise RuntimeError("Unsupported approval action")
+
+            raw_tools = approval.action_payload.get("tool_ids")
+            if not isinstance(raw_tools, list) or not all(isinstance(item, str) for item in raw_tools):
+                raise RuntimeError("Approval has an invalid tool request")
+            requested_tools = tuple(raw_tools)
+
+            if decision is ApprovalDecision.REJECT:
+                decided = self.store.decide_approval(approval.id, False, decision.value)
+                self.store.mark_run(run.id, RunStatus.CANCELLED)
+                self.store.add_event(run.id, "approval_rejected", {"approval_id": decided.id, "action": decided.action_kind})
+                self._start_next_queued_run_locked(run.conversation_id)
+                return decided, self.store.run(run.id)
+
+            if decision is ApprovalDecision.PROJECT:
+                conversation = self.store.conversation_summary(run.conversation_id)
+                policy = self.store.project_permission_policy(conversation.project_id)
+                self.store.save_project_permission_policy(
+                    conversation.project_id,
+                    policy.model_copy(update={"workspace_read": PermissionDecision.ALLOW}),
+                )
+
+            snapshot = dict(run.capability_snapshot)
+            snapshot["resolved_tools"] = list(requested_tools)
+            snapshot["pending_tools"] = []
+            summary = dict(snapshot.get("permission_summary", {}))
+            for tool_id in requested_tools:
+                summary[tool_id] = f"approval:{decision.value}"
+            snapshot["permission_summary"] = summary
+            snapshot["approval"] = {"state": "approved", "scope": decision.value}
+            self.store.update_run_capability_snapshot(run.id, snapshot)
+            decided = self.store.decide_approval(approval.id, True, decision.value)
+            self.store.mark_run(run.id, RunStatus.QUEUED)
+            self.store.add_event(run.id, "approval_approved", {"approval_id": decided.id, "action": decided.action_kind, "scope": decision.value})
+            self._start_next_queued_run_locked(run.conversation_id)
+            return decided, self.store.run(run.id)
 
     def _profile_for_conversation(self, conversation):
         profile = next((p for p in self.store.model_profiles() if p.id == conversation.model_profile_id), None) or self.store.default_profile()
@@ -293,6 +393,9 @@ class RuntimeService:
                 logger.warning("Run %s has invalid context settings; using the current settings", run.id)
         return self.store.context_settings().auto_compact_threshold
 
+    def _tool_ids_for_run(self, run) -> tuple[str, ...]:
+        return self.tool_registry.resolved_ids_from_snapshot(run.capability_snapshot)
+
     def _launch_run(self, run) -> None:
         cancel_event = threading.Event()
         inputs = self.store.run_input_messages(run.id)
@@ -305,7 +408,7 @@ class RuntimeService:
         )
         self._cancel_events[run.id] = cancel_event
         task = asyncio.create_task(
-            self._execute(run.id, prompt, self._profile_for_run(run), self._capability_for_run(run), cancel_event)
+            self._execute(run.id, prompt, self._profile_for_run(run), self._capability_for_run(run), self._tool_ids_for_run(run), cancel_event)
         )
         self._tasks[run.id] = task
         task.add_done_callback(lambda completed: self._on_execute_done(run.id, completed))
@@ -407,6 +510,7 @@ class RuntimeService:
         content: str,
         profile,
         capability: ModelCapability | None,
+        tool_ids: tuple[str, ...],
         cancel_event: threading.Event,
     ) -> None:
         run = self.store.run(run_id)
@@ -429,6 +533,7 @@ class RuntimeService:
                     prompt=content,
                     profile=profile,
                     capability=capability,
+                    tool_ids=tool_ids,
                     auto_compact_threshold=auto_compact_threshold,
                     cancel_event=cancel_event,
                 )

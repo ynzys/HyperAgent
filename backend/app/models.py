@@ -19,6 +19,60 @@ class ProjectState(StrEnum):
     MISSING = "missing"
 
 
+class PermissionDecision(StrEnum):
+    ALLOW = "allow"
+    APPROVAL = "approval"
+    DENY = "deny"
+
+
+class WorkspaceScope(StrEnum):
+    PROJECT = "project"
+    HOST = "host"
+
+
+class ProjectPermissionPreset(StrEnum):
+    CONTROLLED = "controlled"
+    PROJECT_FULL = "project_full"
+    FULL_ACCESS = "full_access"
+
+
+DEFAULT_PROJECT_PERMISSION_PRESET = ProjectPermissionPreset.CONTROLLED
+
+
+class PermissionPolicy(BaseModel):
+    """Project-scoped policy evaluated by future Tool and Approval runtime code."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    workspace_scope: WorkspaceScope = WorkspaceScope.PROJECT
+    workspace_read: PermissionDecision = PermissionDecision.APPROVAL
+    workspace_write: PermissionDecision = PermissionDecision.APPROVAL
+    shell_execute: PermissionDecision = PermissionDecision.DENY
+    network_request: PermissionDecision = PermissionDecision.APPROVAL
+    mcp_invoke: PermissionDecision = PermissionDecision.DENY
+
+
+def permission_policy_for_preset(preset: ProjectPermissionPreset | str) -> PermissionPolicy:
+    """Return the complete policy behind a user-facing permission preset."""
+
+    selected = ProjectPermissionPreset(preset)
+    if selected is ProjectPermissionPreset.PROJECT_FULL:
+        return PermissionPolicy(
+            workspace_read=PermissionDecision.ALLOW,
+            workspace_write=PermissionDecision.ALLOW,
+        )
+    if selected is ProjectPermissionPreset.FULL_ACCESS:
+        return PermissionPolicy(
+            workspace_scope=WorkspaceScope.HOST,
+            workspace_read=PermissionDecision.ALLOW,
+            workspace_write=PermissionDecision.ALLOW,
+            shell_execute=PermissionDecision.ALLOW,
+            network_request=PermissionDecision.ALLOW,
+            mcp_invoke=PermissionDecision.APPROVAL,
+        )
+    return PermissionPolicy()
+
+
 class ConversationState(StrEnum):
     ACTIVE = "active"
     ARCHIVED = "archived"
@@ -46,6 +100,13 @@ class ApprovalStatus(StrEnum):
     PENDING = "pending"
     APPROVED = "approved"
     REJECTED = "rejected"
+
+
+class ApprovalDecision(StrEnum):
+    ONCE = "once"
+    RUN = "run"
+    PROJECT = "project"
+    REJECT = "reject"
 
 
 class TransportMode(StrEnum):
@@ -120,6 +181,7 @@ class ApplicationSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     default_web_url: str = DEFAULT_WEB_HOME_URL
+    default_project_permission_preset: ProjectPermissionPreset = DEFAULT_PROJECT_PERMISSION_PRESET
 
     @field_validator("default_web_url", mode="before")
     @classmethod
@@ -204,6 +266,7 @@ class Run(BaseModel):
     status: RunStatus
     model_snapshot: dict[str, Any] = Field(default_factory=dict)
     capability_snapshot: dict[str, Any] = Field(default_factory=dict)
+    permission_policy: PermissionPolicy | None = None
     error_code: str | None = None
     error_message: str | None = None
     started_at: datetime | None = None

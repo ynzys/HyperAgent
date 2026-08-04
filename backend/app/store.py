@@ -21,6 +21,7 @@ from .models import (
     ConversationSummary,
     ContextSettings,
     DEFAULT_AUTO_COMPACT_THRESHOLD,
+    DEFAULT_PROJECT_PERMISSION_PRESET,
     DEFAULT_WEB_HOME_URL,
     Message,
     MessageRole,
@@ -28,6 +29,8 @@ from .models import (
     ModelCapabilitySource,
     ModelProfile,
     Project,
+    ProjectPermissionPreset,
+    PermissionPolicy,
     ProjectState,
     Run,
     RunStatus,
@@ -35,6 +38,7 @@ from .models import (
     TransportMode,
     normalize_request_protocol,
     normalize_transport_settings,
+    permission_policy_for_preset,
 )
 from .model_catalog import DiscoveredModel
 
@@ -82,7 +86,7 @@ class Store:
             """
             CREATE TABLE IF NOT EXISTS projects (
               id TEXT PRIMARY KEY, canonical_path TEXT UNIQUE NOT NULL, display_name TEXT NOT NULL,
-              trust_state TEXT NOT NULL, created_at TEXT NOT NULL, last_opened_at TEXT NOT NULL,
+              trust_state TEXT NOT NULL, permission_policy_json TEXT NOT NULL, created_at TEXT NOT NULL, last_opened_at TEXT NOT NULL,
               archived_at TEXT, removed_at TEXT, list_order INTEGER NOT NULL DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS model_profiles (
@@ -108,7 +112,7 @@ class Store:
             );
             CREATE TABLE IF NOT EXISTS application_settings (
               singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-              default_web_url TEXT NOT NULL,
+              default_web_url TEXT NOT NULL, default_project_permission_preset TEXT NOT NULL DEFAULT 'controlled',
               updated_at TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS conversations (
@@ -131,6 +135,7 @@ class Store:
               id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id),
               trigger_message_id TEXT NOT NULL REFERENCES messages(id), sequence INTEGER NOT NULL,
               status TEXT NOT NULL, model_snapshot_json TEXT NOT NULL, capability_snapshot_json TEXT NOT NULL,
+              permission_policy_json TEXT NOT NULL DEFAULT '{}',
               error_code TEXT, error_message TEXT, started_at TEXT, finished_at TEXT,
               UNIQUE(conversation_id, sequence)
             );
@@ -172,15 +177,19 @@ class Store:
         self._migrate_model_profile_request_protocols()
         self._migrate_model_profile_transport_settings()
         self._migrate_model_catalog()
+        application_columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(application_settings)")}
+        if "default_project_permission_preset" not in application_columns:
+            self.conn.execute("ALTER TABLE application_settings ADD COLUMN default_project_permission_preset TEXT NOT NULL DEFAULT 'controlled'")
         self.conn.execute(
             """INSERT OR IGNORE INTO context_settings (singleton, auto_compact_threshold, updated_at)
                VALUES (1, ?, ?)""",
             (DEFAULT_AUTO_COMPACT_THRESHOLD, now()),
         )
         self.conn.execute(
-            """INSERT OR IGNORE INTO application_settings (singleton, default_web_url, updated_at)
-               VALUES (1, ?, ?)""",
-            (DEFAULT_WEB_HOME_URL, now()),
+            """INSERT OR IGNORE INTO application_settings
+               (singleton, default_web_url, default_project_permission_preset, updated_at)
+               VALUES (1, ?, ?, ?)""",
+            (DEFAULT_WEB_HOME_URL, DEFAULT_PROJECT_PERMISSION_PRESET, now()),
         )
 
         compaction_columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(compactions)")}
@@ -204,6 +213,17 @@ class Store:
             self.conn.execute("ALTER TABLE projects ADD COLUMN list_order INTEGER NOT NULL DEFAULT 0")
             rows = self.conn.execute("SELECT id FROM projects ORDER BY last_opened_at DESC, id").fetchall()
             self.conn.executemany("UPDATE projects SET list_order = ? WHERE id = ?", enumerate(row["id"] for row in rows))
+        if "permission_policy_json" not in project_columns:
+            self.conn.execute("ALTER TABLE projects ADD COLUMN permission_policy_json TEXT NOT NULL DEFAULT ''")
+        default_policy_json = permission_policy_for_preset(DEFAULT_PROJECT_PERMISSION_PRESET).model_dump_json()
+        self.conn.execute(
+            "UPDATE projects SET permission_policy_json = ? WHERE permission_policy_json IS NULL OR permission_policy_json = ''",
+            (default_policy_json,),
+        )
+
+        run_columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(runs)")}
+        if "permission_policy_json" not in run_columns:
+            self.conn.execute("ALTER TABLE runs ADD COLUMN permission_policy_json TEXT NOT NULL DEFAULT '{}'")
 
         conversation_columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(conversations)")}
         if "model_id" not in conversation_columns:
@@ -318,6 +338,7 @@ class Store:
         if not resolved.is_dir():
             raise ValueError("Project path must be an existing directory")
         timestamp = now()
+        default_permission_policy = permission_policy_for_preset(self.application_settings().default_project_permission_preset)
         row = self.conn.execute("SELECT * FROM projects WHERE canonical_path = ?", (str(resolved),)).fetchone()
         with self.transaction() as conn:
             if row:
@@ -327,9 +348,9 @@ class Store:
                 project_id = uid()
                 conn.execute(
                     """INSERT INTO projects
-                       (id, canonical_path, display_name, trust_state, created_at, last_opened_at, archived_at, removed_at, list_order)
-                       VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?)""",
-                    (project_id, str(resolved), resolved.name or str(resolved), ProjectState.TRUSTED, timestamp, timestamp, self._next_project_order(conn)),
+                       (id, canonical_path, display_name, trust_state, permission_policy_json, created_at, last_opened_at, archived_at, removed_at, list_order)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?)""",
+                    (project_id, str(resolved), resolved.name or str(resolved), ProjectState.TRUSTED, default_permission_policy.model_dump_json(), timestamp, timestamp, self._next_project_order(conn)),
                 )
                 row = conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
         return self._project(row)
@@ -339,6 +360,26 @@ class Store:
         if not row:
             raise KeyError("Project not found")
         return self._project(row)
+
+    def project_permission_policy(self, project_id: str) -> PermissionPolicy:
+        row = self.conn.execute("SELECT permission_policy_json FROM projects WHERE id = ?", (project_id,)).fetchone()
+        if not row:
+            raise KeyError("Project not found")
+        raw = row["permission_policy_json"]
+        if not raw:
+            return permission_policy_for_preset(DEFAULT_PROJECT_PERMISSION_PRESET)
+        return PermissionPolicy.model_validate_json(raw)
+
+    def save_project_permission_policy(self, project_id: str, policy: PermissionPolicy) -> PermissionPolicy:
+        normalized = PermissionPolicy.model_validate(policy)
+        with self.transaction() as conn:
+            updated = conn.execute(
+                "UPDATE projects SET permission_policy_json = ? WHERE id = ?",
+                (normalized.model_dump_json(), project_id),
+            ).rowcount
+            if not updated:
+                raise KeyError("Project not found")
+        return normalized
 
     def projects(self, state: str = "active") -> list[Project]:
         predicates = {
@@ -666,6 +707,7 @@ class Store:
         content: str,
         model_snapshot: dict[str, Any],
         capability_snapshot: dict[str, Any] | None = None,
+        permission_policy: PermissionPolicy | None = None,
     ) -> tuple[Message, Run]:
         conversation = self.conversation_summary(conversation_id)
         if conversation.lifecycle_state != ConversationState.ACTIVE:
@@ -682,9 +724,9 @@ class Store:
             conn.execute(
                 """INSERT INTO runs
                    (id, conversation_id, trigger_message_id, sequence, status,
-                    model_snapshot_json, capability_snapshot_json,
+                    model_snapshot_json, capability_snapshot_json, permission_policy_json,
                     error_code, error_message, started_at, finished_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL)""",
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL)""",
                 (
                     run_id,
                     conversation_id,
@@ -693,10 +735,21 @@ class Store:
                     RunStatus.QUEUED,
                     json.dumps(model_snapshot),
                     json.dumps(capability_snapshot or {}),
+                    permission_policy.model_dump_json() if permission_policy else "{}",
                 ),
             )
             conn.execute("UPDATE conversations SET updated_at = ? WHERE id = ?", (timestamp, conversation_id))
         return self.message(message_id), self.run(run_id)
+
+    def update_run_capability_snapshot(self, run_id: str, snapshot: dict[str, Any]) -> Run:
+        with self.transaction() as conn:
+            cursor = conn.execute(
+                "UPDATE runs SET capability_snapshot_json = ? WHERE id = ? AND status IN ('queued', 'waiting_approval')",
+                (json.dumps(snapshot), run_id),
+            )
+        if cursor.rowcount != 1:
+            raise RuntimeError("Run capabilities can only change before execution starts")
+        return self.run(run_id)
 
     def append_queued_run_input(self, run_id: str, content: str) -> Message:
         """Add a supplementary user message to an unstarted queued Run."""
@@ -1087,9 +1140,14 @@ class Store:
             conn.execute("INSERT INTO approvals VALUES (?, ?, ?, ?, ?, NULL, ?, NULL)", (approval_id, run_id, ApprovalStatus.PENDING, action_kind, json.dumps(payload), timestamp))
         return self.approval(approval_id)
 
-    def decide_approval(self, approval_id: str, approved: bool) -> Approval:
+    def decide_approval(self, approval_id: str, approved: bool, decision: str | None = None) -> Approval:
         with self.transaction() as conn:
-            conn.execute("UPDATE approvals SET status = ?, decision = ?, decided_at = ? WHERE id = ? AND status = 'pending'", (ApprovalStatus.APPROVED if approved else ApprovalStatus.REJECTED, 'approved' if approved else 'rejected', now(), approval_id))
+            cursor = conn.execute(
+                "UPDATE approvals SET status = ?, decision = ?, decided_at = ? WHERE id = ? AND status = 'pending'",
+                (ApprovalStatus.APPROVED if approved else ApprovalStatus.REJECTED, decision or ('approved' if approved else 'rejected'), now(), approval_id),
+            )
+        if cursor.rowcount != 1:
+            raise RuntimeError("Approval is no longer pending")
         return self.approval(approval_id)
 
     def approval(self, approval_id: str) -> Approval:
@@ -1255,22 +1313,35 @@ class Store:
 
     def application_settings(self) -> ApplicationSettings:
         row = self.conn.execute(
-            "SELECT default_web_url FROM application_settings WHERE singleton = 1"
+            "SELECT default_web_url, default_project_permission_preset FROM application_settings WHERE singleton = 1"
         ).fetchone()
         if not row:
             raise RuntimeError("Application settings are unavailable")
-        return ApplicationSettings(default_web_url=row["default_web_url"])
+        return ApplicationSettings(
+            default_web_url=row["default_web_url"],
+            default_project_permission_preset=row["default_project_permission_preset"],
+        )
 
-    def save_application_settings(self, default_web_url: str) -> ApplicationSettings:
-        settings = ApplicationSettings(default_web_url=default_web_url)
+    def save_application_settings(
+        self,
+        default_web_url: str,
+        default_project_permission_preset: ProjectPermissionPreset | str | None = None,
+    ) -> ApplicationSettings:
+        current = self.application_settings()
+        settings = ApplicationSettings(
+            default_web_url=default_web_url,
+            default_project_permission_preset=default_project_permission_preset or current.default_project_permission_preset,
+        )
         with self.transaction() as conn:
             conn.execute(
-                """INSERT INTO application_settings (singleton, default_web_url, updated_at)
-                   VALUES (1, ?, ?)
+                """INSERT INTO application_settings
+                   (singleton, default_web_url, default_project_permission_preset, updated_at)
+                   VALUES (1, ?, ?, ?)
                    ON CONFLICT(singleton) DO UPDATE SET
-                     default_web_url = excluded.default_web_url,
-                     updated_at = excluded.updated_at""",
-                (settings.default_web_url, now()),
+                      default_web_url = excluded.default_web_url,
+                      default_project_permission_preset = excluded.default_project_permission_preset,
+                      updated_at = excluded.updated_at""",
+                (settings.default_web_url, settings.default_project_permission_preset, now()),
             )
         return settings
 
@@ -1463,7 +1534,15 @@ class Store:
 
     @staticmethod
     def _run(r: sqlite3.Row) -> Run:
-        return Run(id=r["id"], conversation_id=r["conversation_id"], trigger_message_id=r["trigger_message_id"], sequence=r["sequence"], status=r["status"], model_snapshot=json.loads(r["model_snapshot_json"]), capability_snapshot=json.loads(r["capability_snapshot_json"]), error_code=r["error_code"], error_message=r["error_message"], started_at=dt(r["started_at"]), finished_at=dt(r["finished_at"]))
+        policy = None
+        raw_policy = r["permission_policy_json"] if "permission_policy_json" in r.keys() else "{}"
+        try:
+            parsed_policy = json.loads(raw_policy or "{}")
+            if parsed_policy:
+                policy = PermissionPolicy.model_validate(parsed_policy)
+        except (TypeError, ValueError):
+            logger.warning("Run %s has an invalid permission policy snapshot", r["id"])
+        return Run(id=r["id"], conversation_id=r["conversation_id"], trigger_message_id=r["trigger_message_id"], sequence=r["sequence"], status=r["status"], model_snapshot=json.loads(r["model_snapshot_json"]), capability_snapshot=json.loads(r["capability_snapshot_json"]), permission_policy=policy, error_code=r["error_code"], error_message=r["error_message"], started_at=dt(r["started_at"]), finished_at=dt(r["finished_at"]))
 
     @staticmethod
     def _model_capability(r: sqlite3.Row) -> ModelCapability:

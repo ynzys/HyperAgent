@@ -135,13 +135,18 @@ export function useRunLifecycle({
       if (kind === "assistant_delta") applyAssistantDelta(conversationId, runId, payload.payload.text);
       if (kind === "context_compacted") applySystemEvent(conversationId, runId, payload.payload.message);
       if (kind === "context_summary") applyCompactionSummary(conversationId, runId, payload.payload.summary);
+      if (kind === "approval_required") {
+        void api.conversation(conversationId).then((refreshed) => {
+          if (selectedConversationIdRef.current === conversationId) dispatch({ type: "SET_CONVERSATION", value: refreshed });
+        });
+      }
       if (kind === "error") dispatch({ type: "SET", key: "notice", value: payload.payload.message });
       if (kind === "end") void finishRun();
     });
     activeStreamsRef.current.set(runId, stream);
   }
 
-  async function send(content: string) {
+  async function send(content: string, toolIds: string[] = []) {
     if (!state.conversation || !content.trim() || state.isLoadingConversation || isArchivedConversation) return;
     const conversationId = state.conversation.conversation.id;
     const messageContent = content.trim();
@@ -149,7 +154,7 @@ export function useRunLifecycle({
     const optimistic: Message = { id: `temp-${Date.now()}`, role: "user", content: messageContent, state: "complete", created_at: new Date().toISOString() };
     dispatch({ type: "SET_CONVERSATION", value: null, transform: (current) => current.conversation.id === conversationId ? { ...current, messages: [...current.messages, optimistic] } : current });
     try {
-      const result = await api.send(conversationId, messageContent);
+      const result = await api.send(conversationId, messageContent, toolIds);
       const runResult = result.run;
       if (!result.message?.id || !runResult?.id) throw new Error("The local Runtime returned an invalid message response. Restart the backend and try again.");
       dispatch({ type: "SET_CONVERSATION", value: null, transform: (current) => current.conversation.id === conversationId ? {

@@ -24,7 +24,10 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from .env_store import LocalEnvStore
 from .model_catalog import DiscoveredModel, fetch_openai_model_catalog, normalize_base_url
 from .models import (
+    ApprovalDecision,
     ConversationState,
+    PermissionPolicy,
+    ProjectPermissionPreset,
     RequestProtocol,
     TransportMode,
     normalize_auto_compact_threshold,
@@ -169,7 +172,23 @@ class ProjectOrderRequest(BaseModel):
 
 
 class SendMessageRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     content: str = Field(min_length=1, max_length=100_000)
+    tool_ids: list[str] = Field(default_factory=list, max_length=8)
+
+    @field_validator("tool_ids")
+    @classmethod
+    def validate_tool_ids(cls, value: list[str]) -> list[str]:
+        if any(not item for item in value):
+            raise ValueError("Tool IDs must be non-empty strings")
+        return value
+
+
+class ApprovalDecisionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    decision: ApprovalDecision
 
 
 class ContextUsageRequest(BaseModel):
@@ -191,6 +210,7 @@ class ApplicationSettingsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     default_web_url: str
+    default_project_permission_preset: ProjectPermissionPreset | None = None
 
     @field_validator("default_web_url")
     @classmethod
@@ -315,7 +335,7 @@ def get_application_settings():
 
 @app.put("/application-settings")
 def save_application_settings(body: ApplicationSettingsRequest):
-    return store.save_application_settings(body.default_web_url).model_dump(mode="json")
+    return store.save_application_settings(body.default_web_url, body.default_project_permission_preset).model_dump(mode="json")
 
 
 @app.get("/projects")
@@ -324,6 +344,22 @@ def list_projects(state: str | None = None, archived: bool = False):
         return store.projects(state=state or ("archived" if archived else "active"))
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+
+
+@app.get("/projects/{project_id}/permission-policy")
+def get_project_permission_policy(project_id: str):
+    try:
+        return store.project_permission_policy(project_id).model_dump(mode="json")
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@app.put("/projects/{project_id}/permission-policy")
+def save_project_permission_policy(project_id: str, body: PermissionPolicy):
+    try:
+        return store.save_project_permission_policy(project_id, body).model_dump(mode="json")
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
 
 
 @app.put("/projects/order")
@@ -793,9 +829,20 @@ async def delete_conversation(conversation_id: str):
 @app.post("/conversations/{conversation_id}/messages")
 async def send_message(conversation_id: str, body: SendMessageRequest):
     try:
-        message, run, queued = await service.start(conversation_id, body.content)
+        message, run, queued = await service.start(conversation_id, body.content, body.tool_ids)
         return {"message": message, "run": run, "queued": queued}
-    except (KeyError, RuntimeError) as exc:
+    except (KeyError, RuntimeError, ValueError) as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@app.post("/approvals/{approval_id}/decision")
+async def decide_approval(approval_id: str, body: ApprovalDecisionRequest):
+    try:
+        approval, run = await service.decide_approval(approval_id, body.decision)
+        return {"approval": approval, "run": run}
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except RuntimeError as exc:
         raise HTTPException(409, str(exc)) from exc
 
 

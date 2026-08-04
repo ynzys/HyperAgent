@@ -27,6 +27,18 @@ class _ToolBindingFakeModel(GenericFakeChatModel):
         return self
 
 
+def _fake_compiled_agent(agent: Any) -> Any:
+    agent.nodes = {
+        "tools": SimpleNamespace(
+            bound=SimpleNamespace(
+                tools_by_name={},
+                _injected_args={},
+            )
+        )
+    }
+    return agent
+
+
 def test_assistant_text_supports_responses_content_blocks():
     assert runtime.assistant_text(SimpleNamespace(text="plain", content=[])) == "plain"
     assert runtime.assistant_text(
@@ -63,6 +75,50 @@ def test_base_chat_stream_guard_keeps_normal_streaming_text():
     visible = [*guard.feed(text[:24]), *guard.feed(text[24:]), *guard.finish()]
 
     assert "".join(visible) == text
+
+
+@pytest.mark.parametrize(
+    ("tool_ids", "expected_names"),
+    [
+        ((), []),
+        (("workspace.read",), ["workspace_list", "workspace_read_file", "workspace_search"]),
+    ],
+)
+def test_restrict_agent_tool_node_removes_deep_agents_builtin_tools(tmp_path: Path, tool_ids, expected_names):
+    adapter = DeepAgentsAdapter(tmp_path / "runtime")
+    create_deep_agent, StateBackend, _ChatOpenAI, _AgentMiddleware, _SummarizationMiddleware, _SqliteSaver = adapter._load_runtime_dependencies()
+    runtime_tools = runtime.runtime_tools_for_ids(tool_ids, tmp_path, lambda _kind, _payload: None)
+    agent = create_deep_agent(
+        model=_ToolBindingFakeModel(messages=iter(())),
+        tools=runtime_tools,
+        backend=StateBackend(),
+    )
+
+    runtime._restrict_agent_tool_node(agent, runtime_tools)
+
+    tool_node = agent.nodes["tools"].bound
+    assert list(tool_node.tools_by_name) == expected_names
+    assert list(tool_node._injected_args) == expected_names
+    unavailable = tool_node._validate_tool_call({"name": "workspace_read", "id": "call-1"})
+    assert unavailable is not None
+    assert unavailable.content == "Tool workspace_read is not available in this Run."
+    for builtin_name in ("ls", "read_file", "write_file", "edit_file", "delete", "glob", "grep", "execute", "task"):
+        assert builtin_name not in unavailable.content
+
+
+def test_restrict_agent_tool_node_fails_closed_when_sdk_shape_changes():
+    with pytest.raises(runtime.RuntimeDependencyError, match="configurable ToolNode"):
+        runtime._restrict_agent_tool_node(SimpleNamespace(nodes={}), [])
+
+
+def test_workspace_run_prompt_names_the_only_callable_tools():
+    prompt = runtime._system_prompt_for_run(("workspace.read",))
+
+    assert "workspace_list" in prompt
+    assert "workspace_read_file" in prompt
+    assert "workspace_search" in prompt
+    assert "workspace_read, read_file" in prompt
+    assert "Workspace paths must be relative to the current project root" in prompt
 
 
 def test_sqlite_checkpointer_supports_sync_context(tmp_path: Path):
@@ -209,10 +265,14 @@ def test_deep_agents_adapter_allows_a_stream_consumer_to_detach_during_dependenc
 
 
 @pytest.mark.parametrize(
-    ("request_protocol", "uses_responses_api"),
-    [("chat_completions", False), ("responses", True)],
+    ("request_protocol", "uses_responses_api", "tool_ids", "expected_tool_names"),
+    [
+        ("chat_completions", False, (), []),
+        ("responses", True, (), []),
+        ("chat_completions", False, ("workspace.read",), ["workspace_list", "workspace_read_file", "workspace_search"]),
+    ],
 )
-def test_deep_agents_adapter_streams_with_sync_sqlite_checkpointer(tmp_path: Path, monkeypatch, request_protocol, uses_responses_api):
+def test_deep_agents_adapter_streams_with_sync_sqlite_checkpointer(tmp_path: Path, monkeypatch, request_protocol, uses_responses_api, tool_ids, expected_tool_names):
     import langchain_openai
 
     model_kwargs: dict[str, Any] = {}
@@ -256,6 +316,7 @@ def test_deep_agents_adapter_streams_with_sync_sqlite_checkpointer(tmp_path: Pat
         project_path=tmp_path,
         prompt="hello",
         profile=profile,
+        tool_ids=tool_ids,
         capability=ModelCapability(
             profile_id="profile-1",
             model_id="test-model",
@@ -282,7 +343,7 @@ def test_deep_agents_adapter_streams_with_sync_sqlite_checkpointer(tmp_path: Pat
     assert "max_tokens" not in model_kwargs
     assert "max_completion_tokens" not in model_kwargs
     assert built_models[0].profile == {"max_input_tokens": 10_000}
-    assert built_models[0].bound_tool_names == []
+    assert built_models[0].bound_tool_names == expected_tool_names
 
 
 def test_deep_agents_adapter_emits_a_separate_summary_and_filters_summary_chunks(tmp_path: Path, monkeypatch):
@@ -311,7 +372,7 @@ def test_deep_agents_adapter_emits_a_separate_summary_and_filters_summary_chunks
             ])
 
     def fake_create_deep_agent(**_kwargs: Any):
-        return FakeAgent()
+        return _fake_compiled_agent(FakeAgent())
 
     @contextmanager
     def fake_model_http_client(*_args: Any, **_kwargs: Any):
@@ -436,7 +497,7 @@ def test_manual_compaction_uses_the_sdk_summarizer_and_skips_the_reply_model(tmp
 
     def fake_create_deep_agent(**kwargs: Any):
         captured["middleware"] = kwargs["middleware"]
-        return FakeAgent()
+        return _fake_compiled_agent(FakeAgent())
 
     @contextmanager
     def fake_model_http_client(*_args: Any, **_kwargs: Any):
@@ -613,7 +674,7 @@ def test_deep_agents_adapter_uses_global_compaction_only_when_context_is_known(
 
     def fake_create_deep_agent(**kwargs: Any):
         captured["middleware"] = kwargs["middleware"]
-        return FakeAgent()
+        return _fake_compiled_agent(FakeAgent())
 
     @contextmanager
     def fake_model_http_client(*_args: Any, **_kwargs: Any):

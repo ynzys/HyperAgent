@@ -6,19 +6,35 @@ function trimLeadingBlankLines(content: string) {
   return content.replace(/^(?:[ \t]*\r?\n)+/, "");
 }
 
+const THINKING_BLOCK = /<think(?:ing)?\b[^>]*>[\s\S]*?<\/think(?:ing)?>/gi;
+
+function stripThinkingBlocks(content: string) {
+  return content.replace(THINKING_BLOCK, "").trim();
+}
+
+function isToolPayload(value: unknown): boolean {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  if (Array.isArray(record.entries) && typeof record.path === "string" && typeof record.truncated === "boolean") return true;
+  if ("tool_calls" in record || "tool_call" in record || "tool_result" in record) return true;
+  if (typeof record.name === "string" && ("args" in record || "arguments" in record)) return true;
+  return false;
+}
+
 function visibleAssistantContent(content: string) {
   const candidate = content.trimStart();
-  if (!candidate.startsWith('{"steps"')) return trimLeadingBlankLines(content);
+  if (!candidate.startsWith("{")) return trimLeadingBlankLines(stripThinkingBlocks(content));
   try {
     const parsed: unknown = JSON.parse(candidate);
+    if (isToolPayload(parsed)) return "";
     if (!parsed || typeof parsed !== "object" || !Array.isArray((parsed as { steps?: unknown }).steps)) return trimLeadingBlankLines(content);
     const output = (parsed as { steps: unknown[] }).steps.find((step): step is { kind: "output"; value: string } => (
       Boolean(step) && typeof step === "object" && (step as { kind?: unknown }).kind === "output" && typeof (step as { value?: unknown }).value === "string"
     ));
-    return trimLeadingBlankLines(output?.value || "");
+    return trimLeadingBlankLines(stripThinkingBlocks(output?.value || ""));
   } catch {
     // Streaming structured envelopes are incomplete until the final chunk arrives.
-    return "";
+    return stripThinkingBlocks(content).startsWith("{") ? "" : trimLeadingBlankLines(stripThinkingBlocks(content));
   }
 }
 

@@ -34,6 +34,59 @@ BASE_CHAT_SYSTEM_PROMPT = (
     "Do not claim to inspect project files, execute commands, or change local data."
 )
 
+_THINK_OPEN = re.compile(r"<think(?:ing)?\b[^>]*>", re.IGNORECASE)
+_THINK_CLOSE = re.compile(r"</think(?:ing)?>", re.IGNORECASE)
+
+
+class AssistantResponseFilter:
+    """Keep only user-visible AI text from a mixed LangGraph message stream."""
+
+    def __init__(self) -> None:
+        self._pending = ""
+        self._thinking = False
+
+    def feed(self, message: Any) -> list[str]:
+        message_type = getattr(message, "type", None)
+        if message_type is not None and message_type not in {"ai", "AIMessage", "AIMessageChunk"}:
+            return []
+        if getattr(message, "tool_calls", None) or getattr(message, "tool_call_chunks", None):
+            return []
+        self._pending += assistant_text(message)
+        return self._drain(final=False)
+
+    def finish(self) -> list[str]:
+        return self._drain(final=True)
+
+    def _drain(self, *, final: bool) -> list[str]:
+        visible: list[str] = []
+        while self._pending:
+            if self._thinking:
+                close = _THINK_CLOSE.search(self._pending)
+                if close is None:
+                    if final:
+                        self._pending = ""
+                    break
+                self._pending = self._pending[close.end():]
+                self._thinking = False
+                continue
+            opening = _THINK_OPEN.search(self._pending)
+            if opening is not None:
+                visible.append(self._pending[:opening.start()])
+                self._pending = self._pending[opening.end():]
+                self._thinking = True
+                continue
+            if final:
+                visible.append(self._pending)
+                self._pending = ""
+                break
+            # Keep a short suffix so a marker split across stream chunks is detected.
+            keep = max(len("<thinking>"), len("</thinking>"))
+            if len(self._pending) <= keep:
+                break
+            visible.append(self._pending[:-keep])
+            self._pending = self._pending[-keep:]
+        return [text for text in visible if text]
+
 
 class RuntimeDependencyError(Exception):
     """The optional Deep Agents runtime dependencies are unavailable."""
@@ -621,6 +674,7 @@ class DeepAgentsAdapter:
                                     first_chunk_received = False
                                     summary_parts: list[str] = []
                                     response_parts: list[str] = []
+                                    response_filter = AssistantResponseFilter()
                                     compaction_notice_published = False
                                     summary_published = False
 
@@ -660,8 +714,13 @@ class DeepAgentsAdapter:
                                             summary_parts.append(assistant_text(message))
                                             continue
                                         publish_summary()
-                                        response_parts.append(assistant_text(message))
-                                        publish("chunk", chunk)
+                                        visible_parts = response_filter.feed(message)
+                                        response_parts.extend(visible_parts)
+                                        for visible_text in visible_parts:
+                                            publish("chunk", (visible_text, {}))
+                                    for visible_text in response_filter.finish():
+                                        response_parts.append(visible_text)
+                                        publish("chunk", (visible_text, {}))
                                     publish_summary()
                                 checkpoint_id, current_fingerprint = self._checkpoint_event_fingerprint(request.thread_id)
                                 previous_fingerprint = previous_context.event_fingerprint if previous_context else None
@@ -715,7 +774,7 @@ class DeepAgentsAdapter:
                     if kind == "chunk":
                         message, metadata = payload
                         last_metadata = metadata
-                        text = assistant_text(message)
+                        text = message if isinstance(message, str) else assistant_text(message)
                         if text:
                             safe_texts = stream_guard.feed(text) if stream_guard else [text]
                             for safe_text in safe_texts:

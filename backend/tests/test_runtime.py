@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, AIMessageChunk, ToolMessage
 
 import app.runtime as runtime
 from app.models import ModelCapability, ModelProfile
@@ -44,6 +44,24 @@ def test_assistant_text_supports_responses_content_blocks():
     assert runtime.assistant_text(
         SimpleNamespace(content=[{"type": "text", "text": "Response"}, {"type": "tool_call", "name": "read_file"}, {"type": "text", "text": " text"}])
     ) == "Response text"
+
+
+def test_assistant_response_filter_excludes_tools_and_thinking_blocks():
+    response_filter = runtime.AssistantResponseFilter()
+
+    assert response_filter.feed(ToolMessage(content='{"path":"","entries":[]}', tool_call_id="call-1")) == []
+    assert response_filter.feed(AIMessageChunk(content="<thi")) == []
+    assert response_filter.feed(AIMessageChunk(content="nk>private reasoning</think>Visible")) == []
+    assert response_filter.finish() == ["Visible"]
+
+
+def test_assistant_response_filter_excludes_tool_call_chunks_but_keeps_text():
+    response_filter = runtime.AssistantResponseFilter()
+
+    assert response_filter.feed(AIMessageChunk(content="", tool_call_chunks=[{"name": "workspace_search", "args": "{}"}])) == []
+    visible = response_filter.feed(AIMessageChunk(content="Visible response"))
+    visible.extend(response_filter.finish())
+    assert "".join(visible) == "Visible response"
 
 
 def test_capability_model_profile_uses_the_context_window_directly():

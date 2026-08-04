@@ -75,6 +75,35 @@ describe("MessageView", () => {
     expect(screen.getByText("Thinking")).toBeInTheDocument();
   });
 
+  it("does not render persisted workspace tool payloads", () => {
+    const message = {
+      id: "tool-result",
+      role: "assistant" as const,
+      content: JSON.stringify({ path: "", entries: [{ name: "report.pdf", path: "report.pdf", kind: "file" }], truncated: false }),
+      state: "complete",
+      created_at: new Date().toISOString(),
+    };
+
+    render(<MessageView message={message} />);
+
+    expect(screen.queryByText(/report\.pdf/)).not.toBeInTheDocument();
+  });
+
+  it("does not render thinking blocks from persisted assistant content", () => {
+    const message = {
+      id: "thinking",
+      role: "assistant" as const,
+      content: "<think>private reasoning</think>Final answer",
+      state: "complete",
+      created_at: new Date().toISOString(),
+    };
+
+    render(<MessageView message={message} />);
+
+    expect(screen.getByText("Final answer")).toBeInTheDocument();
+    expect(screen.queryByText(/private reasoning/)).not.toBeInTheDocument();
+  });
+
   it("renders a system transcript event without attributing it to a participant", () => {
     const message = { id: "event-1", role: "system" as const, content: "Context compacted. Full chat history is retained.", state: "complete", created_at: new Date().toISOString() };
 

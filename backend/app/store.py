@@ -680,7 +680,11 @@ class Store:
             sequence = conn.execute("SELECT COALESCE(MAX(sequence), 0) + 1 FROM runs WHERE conversation_id = ?", (conversation_id,)).fetchone()[0]
             conn.execute("INSERT INTO messages VALUES (?, ?, ?, ?, ?, 'complete', ?, ?)", (message_id, conversation_id, run_id, MessageRole.USER, content, timestamp, timestamp))
             conn.execute(
-                "INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL)",
+                """INSERT INTO runs
+                   (id, conversation_id, trigger_message_id, sequence, status,
+                    model_snapshot_json, capability_snapshot_json,
+                    error_code, error_message, started_at, finished_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL)""",
                 (
                     run_id,
                     conversation_id,
@@ -761,7 +765,10 @@ class Store:
     def add_event(self, run_id: str, kind: str, payload: dict[str, Any]) -> None:
         with self.transaction() as conn:
             sequence = conn.execute("SELECT COALESCE(MAX(sequence), 0) + 1 FROM events WHERE run_id = ?", (run_id,)).fetchone()[0]
-            conn.execute("INSERT INTO events VALUES (?, ?, ?, ?, ?, ?)", (uid(), run_id, sequence, kind, json.dumps(payload), now()))
+            conn.execute(
+                "INSERT INTO events (id, run_id, sequence, kind, payload_json, occurred_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (uid(), run_id, sequence, kind, json.dumps(payload), now()),
+            )
 
     def prune_terminal_assistant_deltas(self, *, max_age: timedelta = timedelta(days=1)) -> int:
         """Bound the durable streaming log after clients can no longer resume it."""

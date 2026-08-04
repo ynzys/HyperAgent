@@ -70,6 +70,16 @@ describe("PreviewRail", () => {
     expect(screen.queryByRole("tab", { name: "notes.md" })).not.toBeInTheDocument();
   });
 
+  it("opens the project root from the files toolbar", async () => {
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
+    const openProjectDirectory = vi.spyOn(api, "openProjectDirectory").mockResolvedValue({ ok: true });
+
+    render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Open project folder" }));
+
+    await waitFor(() => expect(openProjectDirectory).toHaveBeenCalledWith(project.id));
+  });
+
   it("saves an edited text file with Ctrl+S", async () => {
     vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [{ name: "notes.md", path: "notes.md", kind: "file" }] });
     vi.spyOn(api, "resourceContent").mockResolvedValue({ path: "notes.md", name: "notes.md", media_type: "text/markdown", content: "# Notes", revision: "1" });

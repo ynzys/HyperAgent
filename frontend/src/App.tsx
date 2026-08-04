@@ -228,16 +228,11 @@ export function App() {
 
   useEffect(() => {
     if (!isTauri()) return;
-    const preventShellReload = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "r") event.preventDefault();
-    };
     const closeNativePreviews = () => {
       void invoke("preview_webview_close_all").catch(() => undefined);
     };
-    document.addEventListener("keydown", preventShellReload, true);
     window.addEventListener("pagehide", closeNativePreviews);
     return () => {
-      document.removeEventListener("keydown", preventShellReload, true);
       window.removeEventListener("pagehide", closeNativePreviews);
     };
   }, []);

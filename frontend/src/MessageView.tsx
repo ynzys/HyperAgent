@@ -2,16 +2,20 @@ import { Bot, User } from "lucide-react";
 import { Message } from "./api";
 import "./MessageView.css";
 
+function trimLeadingBlankLines(content: string) {
+  return content.replace(/^(?:[ \t]*\r?\n)+/, "");
+}
+
 function visibleAssistantContent(content: string) {
   const candidate = content.trimStart();
-  if (!candidate.startsWith('{"steps"')) return content;
+  if (!candidate.startsWith('{"steps"')) return trimLeadingBlankLines(content);
   try {
     const parsed: unknown = JSON.parse(candidate);
-    if (!parsed || typeof parsed !== "object" || !Array.isArray((parsed as { steps?: unknown }).steps)) return content;
+    if (!parsed || typeof parsed !== "object" || !Array.isArray((parsed as { steps?: unknown }).steps)) return trimLeadingBlankLines(content);
     const output = (parsed as { steps: unknown[] }).steps.find((step): step is { kind: "output"; value: string } => (
       Boolean(step) && typeof step === "object" && (step as { kind?: unknown }).kind === "output" && typeof (step as { value?: unknown }).value === "string"
     ));
-    return output?.value || "";
+    return trimLeadingBlankLines(output?.value || "");
   } catch {
     // Streaming structured envelopes are incomplete until the final chunk arrives.
     return "";

@@ -27,6 +27,39 @@ def test_project_conversation_and_run_are_persistent(tmp_path: Path):
     assert reopened.runs[0].id == run.id
 
 
+def test_additive_run_and_event_columns_do_not_break_writes_after_a_code_rollback(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    database = tmp_path / "state" / "foundation.sqlite3"
+    store = Store(database)
+    project = store.open_project(str(workspace))
+    conversation = store.create_conversation(project.id)
+
+    store.conn.executescript(
+        """
+        ALTER TABLE runs ADD COLUMN runtime_session_id TEXT;
+        ALTER TABLE runs ADD COLUMN parent_run_id TEXT;
+        ALTER TABLE runs ADD COLUMN capability_snapshot_id TEXT;
+        ALTER TABLE runs ADD COLUMN permission_policy_json TEXT;
+        ALTER TABLE events ADD COLUMN schema_version INTEGER NOT NULL DEFAULT 1;
+        ALTER TABLE events ADD COLUMN dedupe_key TEXT;
+        """
+    )
+    store.conn.commit()
+
+    reopened = Store(database)
+    _message, run = reopened.begin_run(conversation.id, "continue chatting", {"mode": "demo"})
+    reopened.add_event(run.id, "runtime", {"status": "started"})
+
+    run_row = reopened.conn.execute(
+        "SELECT runtime_session_id, parent_run_id, capability_snapshot_id, permission_policy_json FROM runs WHERE id = ?",
+        (run.id,),
+    ).fetchone()
+    event_row = reopened.conn.execute("SELECT schema_version, dedupe_key FROM events WHERE run_id = ?", (run.id,)).fetchone()
+    assert tuple(run_row) == (None, None, None, None)
+    assert tuple(event_row) == (1, None)
+
+
 def test_conversation_list_order_is_persistent_and_scoped_to_lifecycle_state(tmp_path: Path):
     workspace = tmp_path / "workspace"
     workspace.mkdir()

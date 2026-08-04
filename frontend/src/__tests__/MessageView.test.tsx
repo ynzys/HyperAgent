@@ -29,6 +29,20 @@ describe("MessageView", () => {
     expect(screen.getByText("HYPERAGENT")).toBeInTheDocument();
   });
 
+  it("does not render blank lines before an assistant response", () => {
+    const message = {
+      id: "leading-blank-line",
+      role: "assistant" as const,
+      content: "\n\n明白了，测试文件读取功能。",
+      state: "complete",
+      created_at: new Date().toISOString(),
+    };
+
+    const { container } = render(<MessageView message={message} />);
+
+    expect(container.querySelector(".message-content")?.textContent).toBe("明白了，测试文件读取功能。");
+  });
+
   it("unwraps the transport envelope from an assistant response", () => {
     const message = {
       id: "envelope",

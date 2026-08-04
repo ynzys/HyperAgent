@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { api, type Conversation, type Detail, type Project } from "../api";
+import { createInitialState } from "../app-state";
 
 const project: Project = {
   id: "project-1",
@@ -168,6 +169,49 @@ describe("App transcript scrolling", () => {
 
     await waitFor(() => expect(shell.style.getPropertyValue("--preview-width")).toBe("500px"));
     expect(JSON.parse(window.localStorage.getItem("hyperagent-shell-layout-v1") || "{}")).toMatchObject({ sidebarWidth: 400, previewWidth: 500 });
+  });
+
+  it("restores the selected theme and accent from local preferences", async () => {
+    window.localStorage.setItem("hyperagent-theme", "light");
+    window.localStorage.setItem("hyperagent-accent", "neutral");
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
+
+    render(<App />);
+    await screen.findByText("HyperAgent");
+
+    const shell = document.querySelector<HTMLElement>(".shell")!;
+    expect(shell).toHaveAttribute("data-theme", "light");
+    expect(shell).toHaveAttribute("data-accent", "neutral");
+    expect(createInitialState().theme).toBe("light");
+    expect(createInitialState().accent).toBe("neutral");
+  });
+
+  it("writes appearance changes so a remounted app restores them", async () => {
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
+
+    const first = render(<App />);
+    await screen.findByText("HyperAgent");
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    await screen.findByRole("heading", { name: "Model configurations" });
+    fireEvent.click(screen.getByRole("button", { name: "Appearance" }));
+    fireEvent.click(screen.getByRole("radio", { name: /^Light/ }));
+    fireEvent.click(screen.getByRole("radio", { name: /^Neutral/ }));
+
+    await waitFor(() => {
+      expect(window.localStorage.getItem("hyperagent-theme")).toBe("light");
+      expect(window.localStorage.getItem("hyperagent-accent")).toBe("neutral");
+    });
+
+    first.unmount();
+    render(<App />);
+    await screen.findByText("HyperAgent");
+    const shell = document.querySelector<HTMLElement>(".shell")!;
+    expect(shell).toHaveAttribute("data-theme", "light");
+    expect(shell).toHaveAttribute("data-accent", "neutral");
   });
 
   it("maximizes the preview over the conversation area and restores it", async () => {

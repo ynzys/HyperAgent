@@ -111,7 +111,7 @@ export function createInitialState(): AppState {
       if (typeof window === "undefined") return "neutral" as AccentPreference;
       try {
         const saved = window.localStorage.getItem(ACCENT_STORAGE_KEY);
-        const valid: string[] = ["mono", "teal", "green", "rose", "purple", "coral", "warm"];
+        const valid: string[] = ["mono", "neutral", "teal", "green", "rose", "purple", "coral", "warm"];
         return valid.includes(saved ?? "") ? saved as AccentPreference : "mono" as AccentPreference;
       } catch {
         return "neutral" as AccentPreference;

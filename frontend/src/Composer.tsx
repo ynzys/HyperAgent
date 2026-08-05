@@ -58,8 +58,6 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
       return;
     }
     let disposed = false;
-    setProjectPermissionPolicy(null);
-    setToolPolicyError(null);
     void api.projectPermissionPolicy(project.id)
       .then((policy) => { if (!disposed) setProjectPermissionPolicy(policy); })
       .catch(() => { if (!disposed) setToolPolicyError("Unable to load the current project policy."); });
@@ -120,7 +118,7 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
 
   const selectedPermissionPreset = projectPermissionPolicy ? presetForPolicy(projectPermissionPolicy) : null;
   const toolPermissionUnavailable = !project || !projectPermissionPolicy || toolPolicySaving;
-  const toolPermissionLabel = projectPermissionPolicy ? (selectedPermissionPreset ? PERMISSION_PRESET_LABELS[selectedPermissionPreset] : "Custom") : "Chat only";
+  const toolPermissionLabel = projectPermissionPolicy ? (selectedPermissionPreset ? PERMISSION_PRESET_LABELS[selectedPermissionPreset] : "Custom") : !project ? "Chat only" : "";
 
   return <form className="composer" onSubmit={submit}>
     <div className="composer-status-row">

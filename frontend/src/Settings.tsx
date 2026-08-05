@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useState } from "react";
-import { ArrowLeft, Eye, EyeOff, Gauge, Globe, Monitor, Moon, Palette, Settings2, ShieldCheck, Sun } from "lucide-react";
+import { ArrowLeft, Check, Copy, Eye, EyeOff, Gauge, Globe, Monitor, Moon, Palette, Settings2, ShieldCheck, Sun } from "lucide-react";
 import { api, ModelCatalog, PermissionPolicy, Profile, Project, ProjectPermissionPreset, RequestProtocol, TransportMode } from "./api";
 import { ModelCapabilityEditor } from "./ModelCapabilityEditor";
 import { PERMISSION_PRESETS, presetForPolicy } from "./permissionPresets";
@@ -39,6 +39,7 @@ export function Settings({ profiles, project = null, theme, resolvedTheme, accen
   const [apiKey, setApiKey] = useState("");
   const [apiKeyMasked, setApiKeyMasked] = useState(false);
   const [apiKeyVisible, setApiKeyVisible] = useState(false);
+  const [apiKeyCopied, setApiKeyCopied] = useState(false);
   const [requestProtocol, setRequestProtocol] = useState<RequestProtocol>("chat_completions");
   const [transportMode, setTransportMode] = useState<TransportMode>("system");
   const [proxyUrl, setProxyUrl] = useState("");
@@ -272,6 +273,26 @@ export function Settings({ profiles, project = null, theme, resolvedTheme, accen
     }
   }
 
+  async function copyApiKey() {
+    if (!apiKey) return;
+    try {
+      let keyToCopy = apiKey;
+      if (apiKeyMasked && selected) {
+        try {
+          const result = await api.profileApiKey(selected.id);
+          keyToCopy = result.api_key;
+        } catch {
+          // Silently ignore fetch errors, fall back to current value
+        }
+      }
+      await navigator.clipboard.writeText(keyToCopy);
+      setApiKeyCopied(true);
+      setTimeout(() => setApiKeyCopied(false), 2000);
+    } catch {
+      // Silently ignore clipboard errors
+    }
+  }
+
   async function toggleApiKeyVisible() {
     if (apiKeyVisible) {
       setApiKeyVisible(false);
@@ -452,7 +473,7 @@ export function Settings({ profiles, project = null, theme, resolvedTheme, accen
             <div className="form-heading"><div><span className="eyebrow">OPENAI COMPATIBLE</span><h2>{selected ? "Edit connection" : "New connection"}</h2></div>{selected && <div className="profile-actions"><button type="button" onClick={() => void setDefault(selected)} disabled={selected.is_default}>Set default</button><button type="button" className="danger-text" onClick={() => void removeProfile(selected)}>Remove</button></div>}</div>
             <label>Connection name<input required value={name} onChange={(event) => setName(event.target.value)} placeholder="DeepSeek" /></label>
             <label>API URL<input required type="url" value={baseUrl} onChange={(event) => { setBaseUrl(event.target.value); clearNewProfileDiscovery(); }} placeholder="https://api.example.com/v1" /></label>
-            <label>API key<div className="api-key-control"><input type={apiKeyVisible ? "text" : "password"} autoComplete="new-password" value={apiKey} onFocus={beginApiKeyEdit} onBlur={restoreApiKeyMask} onChange={(event) => { setApiKey(event.target.value); setApiKeyMasked(false); clearNewProfileDiscovery(); }} placeholder={selected?.api_key_configured ? "Enter a replacement to change it." : "Paste API key"} /><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void toggleApiKeyVisible()} title={apiKeyVisible ? "Hide API key" : "Show API key"} aria-label={apiKeyVisible ? "Hide API key" : "Show API key"}>{apiKeyVisible ? <EyeOff size={16} /> : <Eye size={16} />}</button></div></label>
+            <label>API key<div className="api-key-control"><input type={apiKeyVisible ? "text" : "password"} autoComplete="new-password" value={apiKey} onFocus={beginApiKeyEdit} onBlur={restoreApiKeyMask} onChange={(event) => { setApiKey(event.target.value); setApiKeyMasked(false); clearNewProfileDiscovery(); }} placeholder={selected?.api_key_configured ? "Enter a replacement to change it." : "Paste API key"} /><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void copyApiKey()} title="Copy API key" aria-label="Copy API key" disabled={!apiKey}>{apiKeyCopied ? <Check size={16} /> : <Copy size={16} />}</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void toggleApiKeyVisible()} title={apiKeyVisible ? "Hide API key" : "Show API key"} aria-label={apiKeyVisible ? "Hide API key" : "Show API key"}>{apiKeyVisible ? <EyeOff size={16} /> : <Eye size={16} />}</button></div></label>
             <label>Request protocol<select value={requestProtocol} onChange={(event) => setRequestProtocol(event.target.value as RequestProtocol)}><option value="chat_completions">Chat Completions</option><option value="responses">Responses</option></select></label>
             <label>Connection route<select value={transportMode} onChange={(event) => { setTransportMode(event.target.value as TransportMode); clearNewProfileDiscovery(); }}><option value="system">System proxy</option><option value="direct">Direct connection</option><option value="proxy">Custom proxy</option></select></label>
             {transportMode === "proxy" && <label>Proxy URL<input required type="url" value={proxyUrl} onChange={(event) => { setProxyUrl(event.target.value); clearNewProfileDiscovery(); }} placeholder="http://127.0.0.1:7890" /></label>}

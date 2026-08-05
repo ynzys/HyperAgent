@@ -239,13 +239,12 @@
 }
 
 .api-key-control input {
-  padding-right: 58px;
+  padding-right: 68px;
 }
 
 .api-key-control button {
   position: absolute;
   top: 50%;
-  right: 7px;
   width: 28px;
   height: 28px;
   padding: 5px;
@@ -254,6 +253,14 @@
   background: transparent;
   color: var(--text-link);
   line-height: 0;
+}
+
+.api-key-control button:last-child {
+  right: 7px;
+}
+
+.api-key-control button:nth-last-child(2) {
+  right: 39px;
 }
 
 .api-key-control button:disabled {

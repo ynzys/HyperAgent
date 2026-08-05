@@ -21,8 +21,17 @@ from .model_catalog import model_http_client
 from .models import DEFAULT_AUTO_COMPACT_THRESHOLD, ModelCapability, ModelProfile, PermissionDecision, PermissionPolicy, RequestProtocol, RuntimeEvent, is_chat_only_permission_policy
 
 
-_BASE_CHAT_TOOL_MARKUP = re.compile(r"<[|｜]{1,2}DSML[|｜]{1,2}", re.IGNORECASE)
-_BASE_CHAT_TOOL_MESSAGE = "This conversation is in BaseChat mode, so local file operations are not enabled."
+_BASE_CHAT_TOOL_MARKUP = re.compile(
+    r"<[|｜]{1,2}DSML[|｜]{1,2}"          # Anthropic-style DSML fence
+    r"|<tool[_\-\s]?call\b"                # DeepSeek / open-source tool-call XML
+    r"|<function[_\-\s]?call\b"            # alternative function-call markup
+    r"|<function\s*=",                     # inline function=execute etc.
+    re.IGNORECASE,
+)
+_BASE_CHAT_TOOL_MESSAGE = (
+    "The current directory policy is set to **Chat only** — tools (files, shell, subagents) are not available. "
+    "Change the policy to **Controlled access** or higher from the composer menu or Settings if you need tool access."
+)
 _AUTO_COMPACT_KEEP_FRACTION = 0.10
 _STREAM_QUEUE_MAXSIZE = 128
 _STREAM_BATCH_CHARACTERS = 256

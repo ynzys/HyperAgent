@@ -115,6 +115,8 @@ export function App() {
     dispatch({ type: "SET_THEME", value: resolvedTheme === "dark" ? "light" : "dark" });
   }
 
+  const pendingApprovalCount = state.conversation?.approvals.filter((approval) => approval.status === "pending").length || 0;
+
   const transcriptTail = state.conversation?.messages.at(-1);
   const isArchivedConversation = state.conversation?.conversation.lifecycle_state === "archived";
   const selectedConversationActiveRunId = state.conversation && state.conversation.conversation.id === state.selectedConversationId
@@ -296,7 +298,7 @@ export function App() {
       if (transcript) transcript.scrollTop = transcript.scrollHeight;
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [state.showSettings, state.conversation?.conversation.id, state.conversation?.messages.length, transcriptTail?.content, isSelectedConversationRunning]);
+  }, [state.showSettings, state.conversation?.conversation.id, state.conversation?.messages.length, transcriptTail?.content, isSelectedConversationRunning, pendingApprovalCount]);
 
   async function bootstrap() {
     try {

@@ -21,12 +21,13 @@ type SettingsProps = {
   onThemeChange: (theme: ThemePreference) => void;
   onAccentChange: (accent: AccentPreference) => void;
   onSaved: () => Promise<void>;
+  onPermissionSaved: () => void;
 };
 
 export type ThemePreference = "dark" | "light" | "system";
 export type AccentPreference = "mono" | "neutral" | "teal" | "green" | "rose" | "purple" | "coral" | "warm";
 
-export function Settings({ profiles, project = null, theme, resolvedTheme, accent, onClose, onThemeChange, onAccentChange, onSaved }: SettingsProps) {
+export function Settings({ profiles, project = null, theme, resolvedTheme, accent, onClose, onThemeChange, onAccentChange, onSaved, onPermissionSaved }: SettingsProps) {
   const [section, setSection] = useState<"models" | "context" | "web" | "permissions" | "appearance">("models");
   const [selectedId, setSelectedId] = useState<string | null>(
     profiles.find((profile) => profile.is_default)?.id || profiles[0]?.id || null,
@@ -346,6 +347,7 @@ export function Settings({ profiles, project = null, theme, resolvedTheme, accen
     setPermissionPolicyError(null);
     try {
       setPermissionPolicy(await api.saveProjectPermissionPreset(project.id, preset));
+      onPermissionSaved();
     } catch (reason) {
       setPermissionPolicyError((reason as Error).message);
     } finally {

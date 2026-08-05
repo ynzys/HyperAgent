@@ -21,13 +21,14 @@ type ComposerProps = {
   contextCapabilityKey: string;
   modelSelectionDisabled: boolean;
   conversationRevision: string;
+  projectPolicyVersion: number;
   onSend: (content: string) => Promise<void>;
   onCompact: () => Promise<void>;
   onCancel: () => void;
   onModelSelect: (profileId: string, modelId: string) => Promise<void>;
 };
 
-export function Composer({ conversationId, project, queueCount, archived, runActive, compacting, cancelling, canStop, profiles, modelIdsByProfile, selectedProfileId, selectedModelId, contextCapabilityKey, modelSelectionDisabled, conversationRevision, onSend, onCompact, onCancel, onModelSelect }: ComposerProps) {
+export function Composer({ conversationId, project, queueCount, archived, runActive, compacting, cancelling, canStop, profiles, modelIdsByProfile, selectedProfileId, selectedModelId, contextCapabilityKey, modelSelectionDisabled, conversationRevision, projectPolicyVersion, onSend, onCompact, onCancel, onModelSelect }: ComposerProps) {
   const [draft, setDraft] = useState("");
   const [toolMenuOpen, setToolMenuOpen] = useState(false);
   const [projectPermissionPolicy, setProjectPermissionPolicy] = useState<PermissionPolicy | null>(null);
@@ -63,7 +64,7 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
       .then((policy) => { if (!disposed) setProjectPermissionPolicy(policy); })
       .catch(() => { if (!disposed) setToolPolicyError("Unable to load the current project policy."); });
     return () => { disposed = true; };
-  }, [project?.id]);
+  }, [project?.id, projectPolicyVersion]);
 
   useEffect(() => {
     if (!toolMenuOpen || !project || toolPolicySaving) return;

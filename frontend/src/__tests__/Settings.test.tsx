@@ -54,7 +54,7 @@ describe("Settings model capabilities", () => {
   afterEach(() => vi.restoreAllMocks());
 
   function renderSettings() {
-    return render(<Settings profiles={[profile]} theme="dark" resolvedTheme="dark" accent="neutral" onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} />);
+    return render(<Settings profiles={[profile]} theme="dark" resolvedTheme="dark" accent="neutral" onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()} />);
   }
 
   it("saves limits through the selected model capability endpoint instead of the connection profile", async () => {
@@ -101,7 +101,7 @@ describe("Settings model capabilities", () => {
     const saveProfile = vi.spyOn(api, "saveProfile").mockResolvedValue(saved);
     const refreshProfileModels = vi.spyOn(api, "refreshProfileModels");
     const onSaved = vi.fn().mockResolvedValue(undefined);
-    render(<Settings profiles={[]} theme="dark" resolvedTheme="dark" accent="neutral" onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={onSaved} />);
+    render(<Settings profiles={[]} theme="dark" resolvedTheme="dark" accent="neutral" onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={onSaved} onPermissionSaved={vi.fn()} />);
 
     fireEvent.change(screen.getByLabelText("Connection name"), { target: { value: "New connection" } });
     fireEvent.change(screen.getByLabelText("API URL"), { target: { value: previewCatalog.base_url } });
@@ -126,7 +126,7 @@ describe("Settings model capabilities", () => {
     vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
     const saveModelCapability = vi.spyOn(api, "saveModelCapability").mockResolvedValue({ model_id: "manual-model", context_window: null, source: "manual" });
     const onSaved = vi.fn().mockResolvedValue(undefined);
-    render(<Settings profiles={[profile]} theme="dark" resolvedTheme="dark" accent="neutral" onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={onSaved} />);
+    render(<Settings profiles={[profile]} theme="dark" resolvedTheme="dark" accent="neutral" onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={onSaved} onPermissionSaved={vi.fn()} />);
 
     fireEvent.change(await screen.findByLabelText("Add model manually"), { target: { value: "manual-model" } });
     fireEvent.click(screen.getByRole("button", { name: "Add" }));
@@ -141,7 +141,7 @@ describe("Settings model capabilities", () => {
     vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
     const deleteModelCapability = vi.spyOn(api, "deleteModelCapability").mockResolvedValue({ ...catalog, models: ["model-2"], capabilities: [] });
     const onSaved = vi.fn().mockResolvedValue(undefined);
-    render(<Settings profiles={[profile]} theme="dark" resolvedTheme="dark" accent="neutral" onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={onSaved} />);
+    render(<Settings profiles={[profile]} theme="dark" resolvedTheme="dark" accent="neutral" onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={onSaved} onPermissionSaved={vi.fn()} />);
 
     await screen.findByRole("button", { name: "Remove this model" });
     fireEvent.click(screen.getByRole("button", { name: "Remove this model" }));
@@ -186,7 +186,7 @@ describe("Settings model capabilities", () => {
     vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue(controlledPolicy);
     const saveApplicationSettings = vi.spyOn(api, "saveApplicationSettings").mockResolvedValue({ default_web_url: "https://www.baidu.com", default_project_permission_preset: "project_full" });
     const saveProjectPermissionPreset = vi.spyOn(api, "saveProjectPermissionPreset").mockResolvedValue(projectFullPolicy);
-    render(<Settings profiles={[profile]} project={project} theme="dark" resolvedTheme="dark" accent="neutral" onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} />);
+    render(<Settings profiles={[profile]} project={project} theme="dark" resolvedTheme="dark" accent="neutral" onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Permissions" }));
     expect(await screen.findByText("Project file tools stay rooted at this directory. Commands and subagent tasks can reach outside the project, so they ask for approval until Full access.")).toBeInTheDocument();

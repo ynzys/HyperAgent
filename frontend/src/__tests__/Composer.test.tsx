@@ -52,6 +52,7 @@ describe("Composer project tool permissions", () => {
       contextCapabilityKey=""
       modelSelectionDisabled={false}
       conversationRevision="0"
+      projectPolicyVersion={0}
       onSend={onSend}
       onCompact={vi.fn().mockResolvedValue(undefined)}
       onCancel={vi.fn()}

@@ -1058,6 +1058,7 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   outline: none;
   background: transparent;
   color: var(--text-strong);
+  font-size: 14px;
   line-height: 1.4;
 }
 
@@ -1105,7 +1106,7 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   gap: 3px;
 }
 
-.approval-card-summary strong { color: var(--text-strong); }
+.approval-card-summary strong { color: var(--text-strong); font-size: 13px; }
 
 .approval-card-summary span {
   overflow-wrap: anywhere;
@@ -1129,6 +1130,7 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   border-radius: 4px;
   color: var(--text);
   background: var(--surface);
+  font-size: 12px;
 }
 
 .approval-card-actions button:hover:not(:disabled) { border-color: var(--accent-muted); }

@@ -1,8 +1,9 @@
-import { FormEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, FormEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check, ChevronDown, CircleArrowUp, CircleStop, Hand, MessageSquareText, ShieldAlert } from "lucide-react";
-import { api, type PermissionDecision, type PermissionPolicy, type Profile, type Project } from "./api";
+import { api, type PermissionPolicy, type Profile, type Project, type ProjectPermissionPreset } from "./api";
 import { ContextUsageIndicator } from "./ContextUsageIndicator";
 import { ModelPicker } from "./ModelPicker";
+import { PERMISSION_PRESET_LABELS, PERMISSION_PRESETS, presetForPolicy } from "./permissionPresets";
 
 type ComposerProps = {
   conversationId: string;
@@ -20,7 +21,7 @@ type ComposerProps = {
   contextCapabilityKey: string;
   modelSelectionDisabled: boolean;
   conversationRevision: string;
-  onSend: (content: string, toolIds?: string[]) => Promise<void>;
+  onSend: (content: string) => Promise<void>;
   onCompact: () => Promise<void>;
   onCancel: () => void;
   onModelSelect: (profileId: string, modelId: string) => Promise<void>;
@@ -40,7 +41,7 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
     const textarea = textareaRef.current;
     if (!textarea) return;
     textarea.style.height = "0px";
-    textarea.style.height = `${Math.max(textarea.scrollHeight, 46)}px`;
+    textarea.style.height = `${Math.max(textarea.scrollHeight, 64)}px`;
   }, [draft]);
 
   useEffect(() => {
@@ -93,21 +94,20 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
     event.preventDefault();
     const content = draft.trim();
     if (!content || archived) return;
-    const toolIds = projectPermissionPolicy?.workspace_read === "deny" || !project ? [] : ["workspace.read"];
     setDraft("");
-    void onSend(content, toolIds);
+    void onSend(content);
   }
 
-  async function setWorkspaceReadPermission(workspaceRead: PermissionDecision) {
+  async function setProjectPermissionPreset(preset: ProjectPermissionPreset) {
     if (!project || !projectPermissionPolicy || toolPolicySaving) return;
-    if (workspaceRead === projectPermissionPolicy.workspace_read) {
+    if (presetForPolicy(projectPermissionPolicy) === preset) {
       setToolMenuOpen(false);
       return;
     }
     setToolPolicySaving(true);
     setToolPolicyError(null);
     try {
-      const saved = await api.saveProjectPermissionPolicy(project.id, { ...projectPermissionPolicy, workspace_read: workspaceRead });
+      const saved = await api.saveProjectPermissionPreset(project.id, preset);
       setProjectPermissionPolicy(saved);
       setToolMenuOpen(false);
     } catch (reason) {
@@ -117,9 +117,9 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
     }
   }
 
-  const workspaceReadPermission = projectPermissionPolicy?.workspace_read || "deny";
+  const selectedPermissionPreset = projectPermissionPolicy ? presetForPolicy(projectPermissionPolicy) : null;
   const toolPermissionUnavailable = !project || !projectPermissionPolicy || toolPolicySaving;
-  const workspaceReadLabel = workspaceReadPermission === "allow" ? "Full access" : workspaceReadPermission === "approval" ? "Request approval" : "Chat only";
+  const toolPermissionLabel = projectPermissionPolicy ? (selectedPermissionPreset ? PERMISSION_PRESET_LABELS[selectedPermissionPreset] : "Custom") : "Chat only";
 
   return <form className="composer" onSubmit={submit}>
     <div className="composer-status-row">
@@ -130,24 +130,16 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
       <textarea ref={textareaRef} value={draft} onChange={(event) => setDraft(event.target.value)} placeholder={archived ? "Restore this chat to continue" : runActive ? "Run active - type to queue a reply" : "Ask about this project..."} disabled={archived} rows={1} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} />
       <div className="composer-controls">
         <div className="composer-tool-menu-anchor" ref={toolMenuRef}>
-          <button type="button" className={`composer-tool-selector${workspaceReadPermission === "allow" ? " full-access" : ""}`} onClick={() => setToolMenuOpen((current) => !current)} disabled={archived} aria-label={`Project tool permission: ${workspaceReadLabel}`} aria-expanded={toolMenuOpen} aria-haspopup="menu" aria-controls="project-tool-permissions-menu"><span>{workspaceReadLabel}</span><ChevronDown size={15} aria-hidden="true" /></button>
+          <button type="button" className={`composer-tool-selector${selectedPermissionPreset === "full_access" ? " full-access" : ""}`} onClick={() => setToolMenuOpen((current) => !current)} disabled={archived} aria-label={`Project tool permission: ${toolPermissionLabel}`} aria-expanded={toolMenuOpen} aria-haspopup="menu" aria-controls="project-tool-permissions-menu"><span>{toolPermissionLabel}</span><ChevronDown size={15} aria-hidden="true" /></button>
           {toolMenuOpen && <div id="project-tool-permissions-menu" className="composer-capability-menu" role="menu" aria-label="Project tool permissions">
-            <button type="button" className={`composer-capability-option${workspaceReadPermission === "deny" ? " selected" : ""}`} role="menuitemradio" aria-checked={workspaceReadPermission === "deny"} disabled={toolPermissionUnavailable} onClick={() => void setWorkspaceReadPermission("deny")}>
-              <MessageSquareText size={19} aria-hidden="true" />
-              <span className="composer-capability-copy"><strong>Chat only</strong><small>No project tools are attached.</small></span>
-              {workspaceReadPermission === "deny" && <Check className="composer-capability-check" size={18} aria-hidden="true" />}
-            </button>
-            <div className="composer-capability-separator" />
-            <button type="button" className={`composer-capability-option${workspaceReadPermission === "approval" ? " selected" : ""}`} role="menuitemradio" aria-checked={workspaceReadPermission === "approval"} disabled={toolPermissionUnavailable} onClick={() => void setWorkspaceReadPermission("approval")}>
-              <Hand size={19} aria-hidden="true" />
-              <span className="composer-capability-copy"><strong>Request approval</strong><small>Ask before starting a Run with project tools.</small></span>
-              {workspaceReadPermission === "approval" && <Check className="composer-capability-check" size={18} aria-hidden="true" />}
-            </button>
-            <button type="button" className={`composer-capability-option full-access${workspaceReadPermission === "allow" ? " selected" : ""}`} role="menuitemradio" aria-checked={workspaceReadPermission === "allow"} disabled={toolPermissionUnavailable} onClick={() => void setWorkspaceReadPermission("allow")}>
-              <ShieldAlert size={19} aria-hidden="true" />
-              <span className="composer-capability-copy"><strong>Full access</strong><small>Allow all currently available project tools without approval.</small></span>
-              {workspaceReadPermission === "allow" && <Check className="composer-capability-check" size={18} aria-hidden="true" />}
-            </button>
+            {PERMISSION_PRESETS.map((preset, index) => <Fragment key={preset.id}>
+              {index === 1 && <div className="composer-capability-separator" />}
+              <button type="button" className={`composer-capability-option${preset.id === "full_access" ? " full-access" : ""}${selectedPermissionPreset === preset.id ? " selected" : ""}`} role="menuitemradio" aria-checked={selectedPermissionPreset === preset.id} disabled={toolPermissionUnavailable} onClick={() => void setProjectPermissionPreset(preset.id)}>
+                {preset.id === "chat_only" ? <MessageSquareText size={19} aria-hidden="true" /> : preset.id === "controlled" ? <Hand size={19} aria-hidden="true" /> : <ShieldAlert size={19} aria-hidden="true" />}
+                <span className="composer-capability-copy"><strong>{preset.title}</strong><small>{preset.detail}</small></span>
+                {selectedPermissionPreset === preset.id && <Check className="composer-capability-check" size={18} aria-hidden="true" />}
+              </button>
+            </Fragment>)}
             {toolPolicyError && <div className="composer-capability-error" role="alert">{toolPolicyError}</div>}
           </div>}
         </div>

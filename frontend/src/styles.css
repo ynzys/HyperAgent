@@ -1048,7 +1048,7 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .composer textarea {
   box-sizing: border-box;
   width: 100%;
-  min-height: 46px;
+  min-height: 64px;
   max-height: min(320px, 42vh);
   padding: 13px;
   resize: none;

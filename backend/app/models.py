@@ -21,16 +21,17 @@ class ProjectState(StrEnum):
 
 class PermissionDecision(StrEnum):
     ALLOW = "allow"
-    APPROVAL = "approval"
+    INTERRUPT = "interrupt"
     DENY = "deny"
 
 
-class WorkspaceScope(StrEnum):
-    PROJECT = "project"
-    HOST = "host"
+class ExecutionBackend(StrEnum):
+    FILESYSTEM = "filesystem"
+    LOCAL_SHELL = "local_shell"
 
 
 class ProjectPermissionPreset(StrEnum):
+    CHAT_ONLY = "chat_only"
     CONTROLLED = "controlled"
     PROJECT_FULL = "project_full"
     FULL_ACCESS = "full_access"
@@ -40,37 +41,105 @@ DEFAULT_PROJECT_PERMISSION_PRESET = ProjectPermissionPreset.CONTROLLED
 
 
 class PermissionPolicy(BaseModel):
-    """Project-scoped policy evaluated by future Tool and Approval runtime code."""
+    """Native Deep Agents tool policy snapshot for one project Run."""
 
     model_config = ConfigDict(extra="forbid")
 
-    workspace_scope: WorkspaceScope = WorkspaceScope.PROJECT
-    workspace_read: PermissionDecision = PermissionDecision.APPROVAL
-    workspace_write: PermissionDecision = PermissionDecision.APPROVAL
-    shell_execute: PermissionDecision = PermissionDecision.DENY
-    network_request: PermissionDecision = PermissionDecision.APPROVAL
-    mcp_invoke: PermissionDecision = PermissionDecision.DENY
+    execution_backend: ExecutionBackend = ExecutionBackend.FILESYSTEM
+    filesystem_read: PermissionDecision = PermissionDecision.INTERRUPT
+    filesystem_write: PermissionDecision = PermissionDecision.INTERRUPT
+    execute: PermissionDecision = PermissionDecision.DENY
+
+    @model_validator(mode="before")
+    @classmethod
+    def migrate_legacy_policy(cls, value: Any) -> Any:
+        """Accept stored pre-native policies and rewrite them on the next save."""
+
+        if not isinstance(value, dict):
+            return value
+        policy = dict(value)
+        for legacy, native in {
+            "workspace_read": "filesystem_read",
+            "workspace_write": "filesystem_write",
+            "shell_execute": "execute",
+        }.items():
+            if native not in policy and legacy in policy:
+                policy[native] = policy[legacy]
+            policy.pop(legacy, None)
+        policy.pop("workspace_scope", None)
+        policy.pop("network_request", None)
+        policy.pop("mcp_invoke", None)
+        for name in ("filesystem_read", "filesystem_write", "execute"):
+            if policy.get(name) == "approval":
+                policy[name] = PermissionDecision.INTERRUPT.value
+        return policy
 
 
 def permission_policy_for_preset(preset: ProjectPermissionPreset | str) -> PermissionPolicy:
     """Return the complete policy behind a user-facing permission preset."""
 
     selected = ProjectPermissionPreset(preset)
+    if selected is ProjectPermissionPreset.CHAT_ONLY:
+        return PermissionPolicy(
+            filesystem_read=PermissionDecision.DENY,
+            filesystem_write=PermissionDecision.DENY,
+            execute=PermissionDecision.DENY,
+        )
     if selected is ProjectPermissionPreset.PROJECT_FULL:
         return PermissionPolicy(
-            workspace_read=PermissionDecision.ALLOW,
-            workspace_write=PermissionDecision.ALLOW,
+            execution_backend=ExecutionBackend.LOCAL_SHELL,
+            filesystem_read=PermissionDecision.ALLOW,
+            filesystem_write=PermissionDecision.ALLOW,
+            execute=PermissionDecision.INTERRUPT,
         )
     if selected is ProjectPermissionPreset.FULL_ACCESS:
         return PermissionPolicy(
-            workspace_scope=WorkspaceScope.HOST,
-            workspace_read=PermissionDecision.ALLOW,
-            workspace_write=PermissionDecision.ALLOW,
-            shell_execute=PermissionDecision.ALLOW,
-            network_request=PermissionDecision.ALLOW,
-            mcp_invoke=PermissionDecision.APPROVAL,
+            execution_backend=ExecutionBackend.LOCAL_SHELL,
+            filesystem_read=PermissionDecision.ALLOW,
+            filesystem_write=PermissionDecision.ALLOW,
+            execute=PermissionDecision.ALLOW,
         )
-    return PermissionPolicy()
+    return PermissionPolicy(
+        execution_backend=ExecutionBackend.LOCAL_SHELL,
+        filesystem_read=PermissionDecision.INTERRUPT,
+        filesystem_write=PermissionDecision.INTERRUPT,
+        execute=PermissionDecision.INTERRUPT,
+    )
+
+
+def preset_for_permission_policy(policy: PermissionPolicy) -> ProjectPermissionPreset | None:
+    """Return the user-facing preset represented by a stored native policy."""
+
+    normalized = normalize_permission_policy(policy)
+    for preset in ProjectPermissionPreset:
+        if normalized == permission_policy_for_preset(preset):
+            return preset
+    return None
+
+
+def normalize_permission_policy(policy: PermissionPolicy) -> PermissionPolicy:
+    """Fold legacy explicit tool combinations into the current four-level model."""
+
+    normalized = PermissionPolicy.model_validate(policy)
+    if normalized == PermissionPolicy(
+        execution_backend=ExecutionBackend.FILESYSTEM,
+        filesystem_read=PermissionDecision.INTERRUPT,
+        filesystem_write=PermissionDecision.INTERRUPT,
+        execute=PermissionDecision.DENY,
+    ):
+        return permission_policy_for_preset(ProjectPermissionPreset.CONTROLLED)
+    if normalized == PermissionPolicy(
+        execution_backend=ExecutionBackend.FILESYSTEM,
+        filesystem_read=PermissionDecision.ALLOW,
+        filesystem_write=PermissionDecision.ALLOW,
+        execute=PermissionDecision.DENY,
+    ):
+        return permission_policy_for_preset(ProjectPermissionPreset.PROJECT_FULL)
+    return normalized
+
+
+def is_chat_only_permission_policy(policy: PermissionPolicy | None) -> bool:
+    return policy is not None and normalize_permission_policy(policy) == permission_policy_for_preset(ProjectPermissionPreset.CHAT_ONLY)
 
 
 class ConversationState(StrEnum):
@@ -103,9 +172,7 @@ class ApprovalStatus(StrEnum):
 
 
 class ApprovalDecision(StrEnum):
-    ONCE = "once"
-    RUN = "run"
-    PROJECT = "project"
+    APPROVE = "approve"
     REJECT = "reject"
 
 

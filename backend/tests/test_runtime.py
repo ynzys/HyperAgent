@@ -12,7 +12,7 @@ from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk, ToolMessage
 
 import app.runtime as runtime
-from app.models import ModelCapability, ModelProfile
+from app.models import ModelCapability, ModelProfile, PermissionDecision, PermissionPolicy, ProjectPermissionPreset, permission_policy_for_preset
 from app.runtime import DeepAgentsAdapter, EffectiveThreadContext, ManualCompactionResult, RunRequest
 
 
@@ -36,6 +36,7 @@ def _fake_compiled_agent(agent: Any) -> Any:
             )
         )
     }
+    agent.get_state = lambda _config: SimpleNamespace(interrupts=[])
     return agent
 
 
@@ -58,7 +59,7 @@ def test_assistant_response_filter_excludes_tools_and_thinking_blocks():
 def test_assistant_response_filter_excludes_tool_call_chunks_but_keeps_text():
     response_filter = runtime.AssistantResponseFilter()
 
-    assert response_filter.feed(AIMessageChunk(content="", tool_call_chunks=[{"name": "workspace_search", "args": "{}"}])) == []
+    assert response_filter.feed(AIMessageChunk(content="", tool_call_chunks=[{"name": "grep", "args": "{}"}])) == []
     visible = response_filter.feed(AIMessageChunk(content="Visible response"))
     visible.extend(response_filter.finish())
     assert "".join(visible) == "Visible response"
@@ -95,48 +96,423 @@ def test_base_chat_stream_guard_keeps_normal_streaming_text():
     assert "".join(visible) == text
 
 
-@pytest.mark.parametrize(
-    ("tool_ids", "expected_names"),
-    [
-        ((), []),
-        (("workspace.read",), ["workspace_list", "workspace_read_file", "workspace_search"]),
-    ],
-)
-def test_restrict_agent_tool_node_removes_deep_agents_builtin_tools(tmp_path: Path, tool_ids, expected_names):
-    adapter = DeepAgentsAdapter(tmp_path / "runtime")
-    create_deep_agent, StateBackend, _ChatOpenAI, _AgentMiddleware, _SummarizationMiddleware, _SqliteSaver = adapter._load_runtime_dependencies()
-    runtime_tools = runtime.runtime_tools_for_ids(tool_ids, tmp_path, lambda _kind, _payload: None)
-    agent = create_deep_agent(
-        model=_ToolBindingFakeModel(messages=iter(())),
-        tools=runtime_tools,
-        backend=StateBackend(),
+def test_native_tool_policy_hides_denied_native_tools_without_replacing_them():
+    class FakeRequest:
+        def __init__(self):
+            self.tools = [SimpleNamespace(name=name) for name in ("ls", "read_file", "write_file", "edit_file", "delete", "glob", "grep", "execute", "task")]
+
+        def override(self, *, tools):
+            self.tools = tools
+            return self
+
+    class FakeMiddleware:
+        pass
+
+    policy = PermissionPolicy(
+        filesystem_read=PermissionDecision.DENY,
+        filesystem_write=PermissionDecision.DENY,
+        execute=PermissionDecision.DENY,
+    )
+    request = FakeRequest()
+    result = runtime._native_tool_policy(FakeMiddleware, policy).wrap_model_call(request, lambda value: value)
+
+    assert [tool.name for tool in result.tools] == []
+
+
+def test_native_permissions_and_interrupts_match_deep_agents_modes():
+    policy = PermissionPolicy(
+        filesystem_read=PermissionDecision.INTERRUPT,
+        filesystem_write=PermissionDecision.DENY,
+        execute=PermissionDecision.INTERRUPT,
     )
 
-    runtime._restrict_agent_tool_node(agent, runtime_tools)
+    assert [
+        (rule.operations, rule.paths, rule.mode)
+        for rule in runtime._native_permissions(policy)
+    ] == [
+        (["read"], ["/**"], "interrupt"),
+        (["write"], ["/**"], "deny"),
+    ]
+    assert runtime._native_interrupts(policy, local_shell=False) == {"execute": True, "task": True}
+    assert runtime._native_interrupts(policy, local_shell=True) == {
+        "ls": True,
+        "read_file": True,
+        "glob": True,
+        "grep": True,
+        "execute": True,
+        "task": True,
+    }
 
-    tool_node = agent.nodes["tools"].bound
-    assert list(tool_node.tools_by_name) == expected_names
-    assert list(tool_node._injected_args) == expected_names
-    unavailable = tool_node._validate_tool_call({"name": "workspace_read", "id": "call-1"})
-    assert unavailable is not None
-    assert unavailable.content == "Tool workspace_read is not available in this Run."
-    for builtin_name in ("ls", "read_file", "write_file", "edit_file", "delete", "glob", "grep", "execute", "task"):
-        assert builtin_name not in unavailable.content
+
+@pytest.mark.parametrize(
+    ("policy", "expected_backend", "expected_permissions", "expected_interrupts"),
+    [
+        (
+            PermissionPolicy(
+                filesystem_read=PermissionDecision.INTERRUPT,
+                filesystem_write=PermissionDecision.DENY,
+                execute=PermissionDecision.DENY,
+            ),
+            "filesystem",
+            [
+                (["read"], ["/**"], "interrupt"),
+                (["write"], ["/**"], "deny"),
+            ],
+            {},
+        ),
+        (
+            PermissionPolicy(
+                execution_backend="local_shell",
+                filesystem_read=PermissionDecision.INTERRUPT,
+                filesystem_write=PermissionDecision.INTERRUPT,
+                execute=PermissionDecision.INTERRUPT,
+            ),
+            "local_shell",
+            None,
+            {
+                "ls": True,
+                "read_file": True,
+                "glob": True,
+                "grep": True,
+                "write_file": True,
+                "edit_file": True,
+                "delete": True,
+                "execute": True,
+                "task": True,
+            },
+        ),
+    ],
+)
+def test_adapter_uses_native_backends_and_interrupt_configuration(
+    tmp_path: Path,
+    monkeypatch,
+    policy: PermissionPolicy,
+    expected_backend: str,
+    expected_permissions,
+    expected_interrupts,
+):
+    captured: dict[str, Any] = {}
+
+    class FakeStateBackend:
+        pass
+
+    class FakeFilesystemBackend:
+        def __init__(self, **kwargs):
+            captured["backend"] = ("filesystem", kwargs)
+
+    class FakeLocalShellBackend:
+        def __init__(self, **kwargs):
+            captured["backend"] = ("local_shell", kwargs)
+
+    class FakeAgentMiddleware:
+        pass
+
+    class FakeSummarizationMiddleware:
+        def __init__(self, **_kwargs):
+            pass
+
+    class FakeChatOpenAI:
+        def __init__(self, **_kwargs):
+            self.profile = None
+
+    class FakeAgent:
+        def stream(self, *_args, **_kwargs):
+            return iter(())
+
+        def get_state(self, _config):
+            return SimpleNamespace(interrupts=[])
+
+    def fake_create_deep_agent(**kwargs):
+        captured["agent"] = kwargs
+        return FakeAgent()
+
+    @contextmanager
+    def fake_model_http_client(*_args, **_kwargs):
+        yield object()
+
+    @contextmanager
+    def fake_checkpointer(*_args, **_kwargs):
+        yield object()
+
+    now = datetime.now(timezone.utc)
+    request = RunRequest(
+        run_id="run-1",
+        thread_id="thread-1",
+        project_path=tmp_path,
+        prompt="inspect files",
+        profile=ModelProfile(
+            id="profile-1",
+            name="Test profile",
+            model="test-model",
+            api_key_env="HYPERAGENT_TEST_API_KEY",
+            api_key_configured=True,
+            created_at=now,
+            updated_at=now,
+        ),
+        permission_policy=policy,
+    )
+    adapter = DeepAgentsAdapter(tmp_path / "runtime")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
+    monkeypatch.setattr(
+        adapter,
+        "_load_runtime_dependencies",
+        lambda: (
+            fake_create_deep_agent,
+            FakeStateBackend,
+            FakeFilesystemBackend,
+            FakeLocalShellBackend,
+            FakeChatOpenAI,
+            FakeAgentMiddleware,
+            FakeSummarizationMiddleware,
+            {"name": "general-purpose", "description": "", "system_prompt": ""},
+            SimpleNamespace(from_conn_string=fake_checkpointer),
+        ),
+    )
+
+    events = asyncio.run(_collect_runtime_events(adapter, request))
+
+    assert events[-1].kind == "completed"
+    assert captured["backend"] == (expected_backend, {"root_dir": tmp_path, "virtual_mode": True})
+    captured_permissions = captured["agent"]["permissions"]
+    assert (None if captured_permissions is None else [
+        (rule.operations, rule.paths, rule.mode)
+        for rule in captured_permissions
+    ]) == expected_permissions
+    assert captured["agent"]["interrupt_on"] == (expected_interrupts or None)
+    assert captured["agent"]["subagents"] is not None
 
 
-def test_restrict_agent_tool_node_fails_closed_when_sdk_shape_changes():
-    with pytest.raises(runtime.RuntimeDependencyError, match="configurable ToolNode"):
-        runtime._restrict_agent_tool_node(SimpleNamespace(nodes={}), [])
+def test_chat_only_policy_uses_base_chat_without_native_tools(tmp_path: Path, monkeypatch):
+    captured: dict[str, Any] = {}
+
+    class FakeStateBackend:
+        def __init__(self):
+            captured["backend"] = "state"
+
+    class FakeAgentMiddleware:
+        pass
+
+    class FakeSummarizationMiddleware:
+        def __init__(self, **_kwargs):
+            pass
+
+    class FakeChatOpenAI:
+        def __init__(self, **_kwargs):
+            self.profile = None
+
+    class FakeAgent:
+        def stream(self, *_args, **_kwargs):
+            return iter(())
+
+        def get_state(self, _config):
+            return SimpleNamespace(interrupts=[])
+
+    def fake_create_deep_agent(**kwargs):
+        captured["agent"] = kwargs
+        return FakeAgent()
+
+    @contextmanager
+    def fake_model_http_client(*_args, **_kwargs):
+        yield object()
+
+    @contextmanager
+    def fake_checkpointer(*_args, **_kwargs):
+        yield object()
+
+    now = datetime.now(timezone.utc)
+    request = RunRequest(
+        run_id="run-1",
+        thread_id="thread-1",
+        project_path=tmp_path,
+        prompt="just chat",
+        profile=ModelProfile(
+            id="profile-1",
+            name="Test profile",
+            model="test-model",
+            api_key_env="HYPERAGENT_TEST_API_KEY",
+            api_key_configured=True,
+            created_at=now,
+            updated_at=now,
+        ),
+        permission_policy=permission_policy_for_preset(ProjectPermissionPreset.CHAT_ONLY),
+    )
+    adapter = DeepAgentsAdapter(tmp_path / "runtime")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
+    monkeypatch.setattr(
+        adapter,
+        "_load_runtime_dependencies",
+        lambda: (
+            fake_create_deep_agent,
+            FakeStateBackend,
+            object,
+            object,
+            FakeChatOpenAI,
+            FakeAgentMiddleware,
+            FakeSummarizationMiddleware,
+            {"name": "general-purpose", "description": "", "system_prompt": ""},
+            SimpleNamespace(from_conn_string=fake_checkpointer),
+        ),
+    )
+
+    events = asyncio.run(_collect_runtime_events(adapter, request))
+
+    assert events[-1].kind == "completed"
+    assert captured["backend"] == "state"
+    assert captured["agent"]["permissions"] is None
+    assert captured["agent"]["interrupt_on"] is None
+    assert captured["agent"]["subagents"] is None
+    assert captured["agent"]["system_prompt"] == runtime.BASE_CHAT_SYSTEM_PROMPT
 
 
-def test_workspace_run_prompt_names_the_only_callable_tools():
-    prompt = runtime._system_prompt_for_run(("workspace.read",))
+def test_deep_agents_filesystem_interrupt_resumes_the_real_tool_call(tmp_path: Path, monkeypatch):
+    import langchain_openai
 
-    assert "workspace_list" in prompt
-    assert "workspace_read_file" in prompt
-    assert "workspace_search" in prompt
-    assert "workspace_read, read_file" in prompt
-    assert "Workspace paths must be relative to the current project root" in prompt
+    (tmp_path / "README.md").write_text("native interrupt test", encoding="utf-8")
+    responses = iter([
+        AIMessage(
+            content="",
+            additional_kwargs={
+                "tool_calls": [{
+                    "id": "call-1",
+                    "type": "function",
+                    "function": {"name": "read_file", "arguments": '{"file_path":"/README.md"}'},
+                }],
+            },
+        ),
+        AIMessage(content="The file was read after approval."),
+    ])
+
+    def build_model(**_kwargs: Any) -> _ToolBindingFakeModel:
+        return _ToolBindingFakeModel(messages=responses)
+
+    @contextmanager
+    def fake_model_http_client(*_args: Any, **_kwargs: Any):
+        yield object()
+
+    now = datetime.now(timezone.utc)
+    profile = ModelProfile(
+        id="profile-1",
+        name="Test profile",
+        model="test-model",
+        api_key_env="HYPERAGENT_TEST_API_KEY",
+        api_key_configured=True,
+        created_at=now,
+        updated_at=now,
+    )
+    policy = PermissionPolicy(
+        filesystem_read=PermissionDecision.INTERRUPT,
+        filesystem_write=PermissionDecision.DENY,
+        execute=PermissionDecision.DENY,
+    )
+    adapter = DeepAgentsAdapter(tmp_path / "runtime")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setattr(langchain_openai, "ChatOpenAI", build_model)
+    monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
+
+    first = asyncio.run(_collect_runtime_events(adapter, RunRequest(
+        run_id="run-1",
+        thread_id="thread-1",
+        project_path=tmp_path,
+        prompt="Read the README",
+        profile=profile,
+        permission_policy=policy,
+    )))
+
+    assert [event.kind for event in first] == ["runtime", "tool_interrupt"]
+    interrupt = first[-1].payload["interrupt"]
+    assert interrupt["action_requests"][0]["name"] == "read_file"
+
+    resumed = asyncio.run(_collect_runtime_events(adapter, RunRequest(
+        run_id="run-1",
+        thread_id="thread-1",
+        project_path=tmp_path,
+        prompt="",
+        profile=profile,
+        permission_policy=policy,
+        resume={"decisions": [{"type": "approve"}]},
+    )))
+
+    assert resumed[-1].kind == "completed"
+    assert "The file was read after approval." in "".join(event.payload.get("text", "") for event in resumed)
+
+
+def test_deep_agents_local_shell_interrupt_executes_only_after_approval(tmp_path: Path, monkeypatch):
+    import langchain_openai
+
+    marker = tmp_path / "native-shell-approved.txt"
+    responses = iter([
+        AIMessage(
+            content="",
+            additional_kwargs={
+                "tool_calls": [{
+                    "id": "call-1",
+                    "type": "function",
+                    "function": {
+                        "name": "execute",
+                        "arguments": '{"command":"echo native-shell-approved > native-shell-approved.txt"}',
+                    },
+                }],
+            },
+        ),
+        AIMessage(content="The local shell command ran after approval."),
+    ])
+
+    def build_model(**_kwargs: Any) -> _ToolBindingFakeModel:
+        return _ToolBindingFakeModel(messages=responses)
+
+    @contextmanager
+    def fake_model_http_client(*_args: Any, **_kwargs: Any):
+        yield object()
+
+    now = datetime.now(timezone.utc)
+    profile = ModelProfile(
+        id="profile-1",
+        name="Test profile",
+        model="test-model",
+        api_key_env="HYPERAGENT_TEST_API_KEY",
+        api_key_configured=True,
+        created_at=now,
+        updated_at=now,
+    )
+    policy = PermissionPolicy(
+        execution_backend="local_shell",
+        filesystem_read=PermissionDecision.DENY,
+        filesystem_write=PermissionDecision.DENY,
+        execute=PermissionDecision.INTERRUPT,
+    )
+    adapter = DeepAgentsAdapter(tmp_path / "runtime")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setattr(langchain_openai, "ChatOpenAI", build_model)
+    monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
+
+    first = asyncio.run(_collect_runtime_events(adapter, RunRequest(
+        run_id="run-1",
+        thread_id="thread-1",
+        project_path=tmp_path,
+        prompt="Create the approval marker",
+        profile=profile,
+        permission_policy=policy,
+    )))
+
+    assert [event.kind for event in first] == ["runtime", "tool_interrupt"]
+    assert first[-1].payload["interrupt"]["action_requests"][0]["name"] == "execute"
+    assert not marker.exists()
+
+    resumed = asyncio.run(_collect_runtime_events(adapter, RunRequest(
+        run_id="run-1",
+        thread_id="thread-1",
+        project_path=tmp_path,
+        prompt="",
+        profile=profile,
+        permission_policy=policy,
+        resume={"decisions": [{"type": "approve"}]},
+    )))
+
+    assert resumed[-1].kind == "completed"
+    assert marker.read_text(encoding="utf-8").strip() == "native-shell-approved"
+    assert "The local shell command ran after approval." in "".join(event.payload.get("text", "") for event in resumed)
 
 
 def test_sqlite_checkpointer_supports_sync_context(tmp_path: Path):
@@ -283,14 +659,13 @@ def test_deep_agents_adapter_allows_a_stream_consumer_to_detach_during_dependenc
 
 
 @pytest.mark.parametrize(
-    ("request_protocol", "uses_responses_api", "tool_ids", "expected_tool_names"),
+    ("request_protocol", "uses_responses_api"),
     [
-        ("chat_completions", False, (), []),
-        ("responses", True, (), []),
-        ("chat_completions", False, ("workspace.read",), ["workspace_list", "workspace_read_file", "workspace_search"]),
+        ("chat_completions", False),
+        ("responses", True),
     ],
 )
-def test_deep_agents_adapter_streams_with_sync_sqlite_checkpointer(tmp_path: Path, monkeypatch, request_protocol, uses_responses_api, tool_ids, expected_tool_names):
+def test_deep_agents_adapter_streams_with_sync_sqlite_checkpointer(tmp_path: Path, monkeypatch, request_protocol, uses_responses_api):
     import langchain_openai
 
     model_kwargs: dict[str, Any] = {}
@@ -334,7 +709,6 @@ def test_deep_agents_adapter_streams_with_sync_sqlite_checkpointer(tmp_path: Pat
         project_path=tmp_path,
         prompt="hello",
         profile=profile,
-        tool_ids=tool_ids,
         capability=ModelCapability(
             profile_id="profile-1",
             model_id="test-model",
@@ -361,10 +735,10 @@ def test_deep_agents_adapter_streams_with_sync_sqlite_checkpointer(tmp_path: Pat
     assert "max_tokens" not in model_kwargs
     assert "max_completion_tokens" not in model_kwargs
     assert built_models[0].profile == {"max_input_tokens": 10_000}
-    assert built_models[0].bound_tool_names == expected_tool_names
+    assert built_models[0].bound_tool_names == []
 
 
-def test_deep_agents_adapter_emits_a_separate_summary_and_filters_summary_chunks(tmp_path: Path, monkeypatch):
+def test_deep_agents_adapter_emits_a_summary_only_for_a_new_checkpoint(tmp_path: Path, monkeypatch):
     class FakeAgentMiddleware:
         pass
 
@@ -402,17 +776,39 @@ def test_deep_agents_adapter_emits_a_separate_summary_and_filters_summary_chunks
 
     now = datetime.now(timezone.utc)
     adapter = DeepAgentsAdapter(tmp_path / "runtime")
+    previous_context = EffectiveThreadContext(
+        messages=(SimpleNamespace(content="Earlier summary"),),
+        message_texts=("Earlier summary",),
+        summarized_message_count=3,
+        event_fingerprint=(3, "Earlier summary"),
+    )
+    current_context = EffectiveThreadContext(
+        messages=(SimpleNamespace(content="Confirmed summary"),),
+        message_texts=("Confirmed summary",),
+        summarized_message_count=4,
+        event_fingerprint=(4, "Confirmed summary"),
+    )
+    contexts = iter([previous_context, current_context, current_context])
     monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
     monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
+    monkeypatch.setattr(adapter, "effective_context", lambda _thread_id: next(contexts))
+    fingerprints = iter([
+        ("checkpoint-2", current_context.event_fingerprint),
+        ("checkpoint-2", current_context.event_fingerprint),
+    ])
+    monkeypatch.setattr(adapter, "_checkpoint_event_fingerprint", lambda _thread_id: next(fingerprints))
     monkeypatch.setattr(
         adapter,
         "_load_runtime_dependencies",
         lambda: (
             fake_create_deep_agent,
             FakeStateBackend,
+            object,
+            object,
             FakeChatOpenAI,
             FakeAgentMiddleware,
             FakeSummarizationMiddleware,
+            {"name": "general-purpose"},
             SimpleNamespace(from_conn_string=fake_checkpointer),
         ),
     )
@@ -445,8 +841,12 @@ def test_deep_agents_adapter_emits_a_separate_summary_and_filters_summary_chunks
 
     assert [event.kind for event in events] == ["runtime", "context_compacted", "context_summary", "assistant_delta", "completed"]
     assert events[1].payload["message"] == "Context compacted automatically. Full chat history is retained."
-    assert events[2].payload["summary"] == "INTERNAL SUMMARY"
+    assert events[2].payload["summary"] == "Confirmed summary"
     assert events[3].payload["text"] == "NORMAL ANSWER"
+
+    replay_events = asyncio.run(_collect_runtime_events(adapter, request))
+
+    assert [event.kind for event in replay_events] == ["runtime", "assistant_delta", "completed"]
 
 
 async def _collect_runtime_events(adapter: DeepAgentsAdapter, request: RunRequest):
@@ -559,9 +959,12 @@ def test_manual_compaction_uses_the_sdk_summarizer_and_skips_the_reply_model(tmp
         lambda: (
             fake_create_deep_agent,
             FakeStateBackend,
+            object,
+            object,
             FakeChatOpenAI,
             FakeAgentMiddleware,
             FakeSummarizationMiddleware,
+            {"name": "general-purpose"},
             SimpleNamespace(from_conn_string=fake_checkpointer),
         ),
     )
@@ -745,9 +1148,12 @@ def test_deep_agents_adapter_uses_global_compaction_only_when_context_is_known(
         lambda: (
             fake_create_deep_agent,
             FakeStateBackend,
+            object,
+            object,
             FakeChatOpenAI,
             FakeAgentMiddleware,
             FakeSummarizationMiddleware,
+            {"name": "general-purpose"},
             SimpleNamespace(from_conn_string=fake_checkpointer),
         ),
     )

@@ -28,17 +28,17 @@ describe("api.send", () => {
     await expect(api.send("conversation-1", "queued message")).rejects.toThrow("Restart the backend");
   });
 
-  it("includes tool IDs only when the user explicitly attached them", async () => {
+  it("sends only the user message; native tools are selected by the agent", async () => {
     const sendResult = { message: { id: "message-1" }, run: { id: "run-1" }, queued: false };
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(runtimeTokenResponse())
       .mockResolvedValueOnce(new Response(JSON.stringify(sendResult), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
 
-    await api.send("conversation-1", "Read the project", ["workspace.read"]);
+    await api.send("conversation-1", "Read the project");
     expect(fetchMock).toHaveBeenNthCalledWith(2,
       "http://127.0.0.1:8765/conversations/conversation-1/messages",
-      expect.objectContaining({ body: JSON.stringify({ content: "Read the project", tool_ids: ["workspace.read"] }) }),
+      expect.objectContaining({ body: JSON.stringify({ content: "Read the project" }) }),
     );
   });
 });
@@ -152,6 +152,33 @@ describe("api.applicationSettings", () => {
       body: JSON.stringify({ default_web_url: "https://example.com" }),
     }));
     expectRuntimeToken(fetchMock.mock.calls[2][1]);
+  });
+});
+
+describe("api.saveProjectPermissionPreset", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("writes only the selected permission level, not native policy fields", async () => {
+    const savedPolicy = {
+      execution_backend: "local_shell",
+      filesystem_read: "allow",
+      filesystem_write: "allow",
+      execute: "interrupt",
+    };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(runtimeTokenResponse())
+      .mockResolvedValueOnce(new Response(JSON.stringify(savedPolicy), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(api.saveProjectPermissionPreset("project-1", "project_full")).resolves.toEqual(savedPolicy);
+    expect(fetchMock).toHaveBeenNthCalledWith(2,
+      "http://127.0.0.1:8765/projects/project-1/permission-policy",
+      expect.objectContaining({
+        method: "PUT",
+        body: JSON.stringify({ preset: "project_full" }),
+      }),
+    );
+    expectRuntimeToken(fetchMock.mock.calls[1][1]);
   });
 });
 

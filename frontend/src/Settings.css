@@ -429,15 +429,22 @@
   margin-top: 4px;
   overflow: hidden;
   color: var(--text-muted);
-  font-family: var(--font-mono, ui-monospace, monospace);
+  font-family: inherit;
   font-size: 10px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.permission-project-note {
+  display: block;
+  margin-top: 6px;
+  color: var(--text-muted);
+  font: inherit;
+}
+
 .permission-presets {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 9px;
 }
 
@@ -476,37 +483,9 @@
 }
 
 .permission-policy-form {
-  max-width: 620px;
   display: grid;
   gap: 0;
-  border-top: 1px solid var(--border-subtle);
 }
-
-.permission-policy-row {
-  min-height: 48px;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 220px;
-  align-items: center;
-  gap: 16px;
-  border-bottom: 1px solid var(--border-subtle);
-}
-
-.permission-policy-row label {
-  color: var(--text-secondary);
-  font-size: 11px;
-}
-
-.permission-policy-row select {
-  width: 100%;
-  min-width: 0;
-  padding: 8px;
-  border: 1px solid var(--border-input);
-  outline: none;
-  background: var(--canvas);
-  color: var(--text-strong);
-}
-
-.permission-policy-row select:focus { border-color: var(--accent-muted); }
 
 .permission-warning {
   margin: 14px 0 0;
@@ -711,5 +690,8 @@
   .model-field > button { height: 34px; }
 
   .permission-presets { grid-template-columns: 1fr; }
-  .permission-policy-row { grid-template-columns: 1fr; gap: 6px; padding: 10px 0; }
+}
+
+@media (min-width: 571px) and (max-width: 980px) {
+  .permission-presets { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

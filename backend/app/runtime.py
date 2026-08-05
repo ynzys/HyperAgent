@@ -18,8 +18,7 @@ from typing import Any
 logger = logging.getLogger("hyperagent.runtime")
 
 from .model_catalog import model_http_client
-from .models import DEFAULT_AUTO_COMPACT_THRESHOLD, ModelCapability, ModelProfile, RequestProtocol, RuntimeEvent
-from .tooling import runtime_tools_for_ids
+from .models import DEFAULT_AUTO_COMPACT_THRESHOLD, ModelCapability, ModelProfile, PermissionDecision, PermissionPolicy, RequestProtocol, RuntimeEvent, is_chat_only_permission_policy
 
 
 _BASE_CHAT_TOOL_MARKUP = re.compile(r"<[|｜]{1,2}DSML[|｜]{1,2}", re.IGNORECASE)
@@ -132,7 +131,8 @@ class RunRequest:
     prompt: str
     profile: ModelProfile | None
     capability: ModelCapability | None = None
-    tool_ids: tuple[str, ...] = ()
+    permission_policy: PermissionPolicy | None = None
+    resume: dict[str, Any] | None = None
     auto_compact_threshold: float = DEFAULT_AUTO_COMPACT_THRESHOLD
     cancel_event: threading.Event | None = None
 
@@ -209,77 +209,62 @@ def _base_chat_tool_policy(AgentMiddleware: Any) -> Any:
     return BaseChatToolPolicyMiddleware()
 
 
-def _run_tool_policy(AgentMiddleware: Any, tools: list[Any]) -> Any:
-    """Expose only HyperAgent-owned tools after Deep Agents builds its base stack."""
+def _native_tool_policy(AgentMiddleware: Any, policy: PermissionPolicy) -> Any:
+    """Filter Deep Agents' native tools without replacing their implementations."""
+
+    denied = set()
+    if policy.filesystem_read is PermissionDecision.DENY:
+        denied.update({"ls", "read_file", "glob", "grep"})
+    if policy.filesystem_write is PermissionDecision.DENY:
+        denied.update({"write_file", "edit_file", "delete"})
+    if policy.execute is PermissionDecision.DENY:
+        denied.add("execute")
+        denied.add("task")
 
     class RunToolPolicyMiddleware(AgentMiddleware):
         def wrap_model_call(self, model_request, handler):
+            tools = [tool for tool in model_request.tools if getattr(tool, "name", None) not in denied]
             return handler(model_request.override(tools=tools))
 
     return RunToolPolicyMiddleware()
 
 
-def _system_prompt_for_run(tool_ids: tuple[str, ...]) -> str:
-    if not tool_ids:
+def _system_prompt_for_run(policy: PermissionPolicy | None) -> str:
+    if policy is None or is_chat_only_permission_policy(policy):
         return BASE_CHAT_SYSTEM_PROMPT
     return (
-        "You are HyperAgent. This Run has only these explicitly attached, read-only project workspace tools:\n"
-        "- workspace_list(path=\"\")\n"
-        "- workspace_read_file(path)\n"
-        "- workspace_search(query, path=\"\")\n"
-        "Use them only when they help answer the user. Workspace paths must be relative to the current project root. "
-        "Never call unavailable tool names such as workspace_read, read_file, ls, write_file, edit_file, delete, "
-        "glob, grep, execute, or task. Do not claim access to shell, network, MCP, subagents, or paths outside the "
-        "current project."
+        "You are HyperAgent. Use the native Deep Agents tools only when they help answer the user. "
+        "Filesystem paths are relative to the selected project. Respect any tool approval interrupts."
     )
 
 
-def _restrict_agent_tool_node(agent: Any, allowed_tools: list[Any]) -> None:
-    """Replace Deep Agents' additive default ToolNode catalog with this Run's tools."""
+def _native_permissions(policy: PermissionPolicy) -> list[Any]:
+    """Create the SDK's own typed filesystem permission rules."""
 
-    # Deep Agents' ``tools=`` parameter is additive. Its public API does not
-    # offer a replacement catalog, so this SDK adaptation keeps the compiled
-    # ToolNode aligned with HyperAgent's server-authorized tool snapshot.
-    nodes = getattr(agent, "nodes", None)
-    tool_process = nodes.get("tools") if isinstance(nodes, dict) else None
-    tool_node = getattr(tool_process, "bound", None)
-    tools_by_name = getattr(tool_node, "tools_by_name", None)
-    injected_args = getattr(tool_node, "_injected_args", None)
-    if not isinstance(tools_by_name, dict) or not isinstance(injected_args, dict):
-        raise RuntimeDependencyError("Deep Agents runtime does not expose a configurable ToolNode")
+    from deepagents.middleware.filesystem import FilesystemPermission
 
-    allowed_by_name: dict[str, Any] = {}
-    for tool in allowed_tools:
-        name = getattr(tool, "name", None)
-        if not isinstance(name, str) or not name or name in allowed_by_name:
-            raise RuntimeDependencyError("HyperAgent received an invalid runtime tool definition")
-        allowed_by_name[name] = tool
+    return [
+        FilesystemPermission(operations=["read"], paths=["/**"], mode=policy.filesystem_read.value),
+        FilesystemPermission(operations=["write"], paths=["/**"], mode=policy.filesystem_write.value),
+    ]
 
-    try:
-        allowed_injected_args = {name: injected_args[name] for name in allowed_by_name}
-    except KeyError as exc:
-        raise RuntimeDependencyError("Deep Agents runtime did not register an attached HyperAgent tool") from exc
 
-    tools_by_name.clear()
-    tools_by_name.update(allowed_by_name)
-    injected_args.clear()
-    injected_args.update(allowed_injected_args)
+def _native_interrupts(policy: PermissionPolicy, *, local_shell: bool) -> dict[str, bool]:
+    """Configure Deep Agents' real tool-call interrupts for this Run."""
 
-    from langchain_core.messages import ToolMessage
-
-    def reject_unknown_tool(call: dict[str, Any]) -> Any:
-        requested = call.get("name")
-        name = requested if isinstance(requested, str) and requested else "unknown"
-        call_id = call.get("id")
-        tool_call_id = call_id if isinstance(call_id, str) and call_id else "unknown"
-        return ToolMessage(
-            content=f"Tool {name} is not available in this Run.",
-            name=name,
-            tool_call_id=tool_call_id,
-            status="error",
-        )
-
-    tool_node._validate_tool_call = reject_unknown_tool
+    interrupts: dict[str, bool] = {}
+    # FilesystemBackend translates interrupt-mode permission rules itself. The
+    # current Deep Agents release cannot apply those rules to LocalShellBackend,
+    # so its equivalent native interrupt configuration is supplied explicitly.
+    if local_shell:
+        if policy.filesystem_read is PermissionDecision.INTERRUPT:
+            interrupts.update({"ls": True, "read_file": True, "glob": True, "grep": True})
+        if policy.filesystem_write is PermissionDecision.INTERRUPT:
+            interrupts.update({"write_file": True, "edit_file": True, "delete": True})
+    if policy.execute is PermissionDecision.INTERRUPT:
+        interrupts["execute"] = True
+        interrupts["task"] = True
+    return interrupts
 
 
 def _chat_model_options(request: RunRequest, api_key: str, http_client: Any) -> dict[str, Any]:
@@ -516,7 +501,7 @@ class DeepAgentsAdapter:
             self._effective_context_cache[thread_id] = (checkpoint_id, context)
         return context
 
-    def _load_runtime_dependencies(self) -> tuple[Any, Any, Any, Any, Any, Any]:
+    def _load_runtime_dependencies(self) -> tuple[Any, Any, Any, Any, Any, Any, Any, Any, Any]:
         """Import optional runtime dependencies from the worker thread.
 
         These imports load a substantial part of LangChain and LangGraph on
@@ -526,8 +511,9 @@ class DeepAgentsAdapter:
 
         try:
             from deepagents import create_deep_agent
-            from deepagents.backends import StateBackend
+            from deepagents.backends import FilesystemBackend, LocalShellBackend, StateBackend
             from deepagents.middleware.summarization import SummarizationMiddleware
+            from deepagents.middleware.subagents import GENERAL_PURPOSE_SUBAGENT
         except ImportError:
             # When developing from this monorepo, deepagents may be a local
             # source tree rather than an installed package.
@@ -538,8 +524,9 @@ class DeepAgentsAdapter:
                 sys.path.insert(0, str(source_package))
             sys.modules.pop("deepagents", None)
             from deepagents import create_deep_agent
-            from deepagents.backends import StateBackend
+            from deepagents.backends import FilesystemBackend, LocalShellBackend, StateBackend
             from deepagents.middleware.summarization import SummarizationMiddleware
+            from deepagents.middleware.subagents import GENERAL_PURPOSE_SUBAGENT
 
         try:
             from langchain.agents.middleware.types import AgentMiddleware
@@ -548,7 +535,7 @@ class DeepAgentsAdapter:
         except ImportError as exc:
             raise RuntimeDependencyError(f"Deep Agents runtime is not installed: {exc}") from exc
 
-        return create_deep_agent, StateBackend, ChatOpenAI, AgentMiddleware, SummarizationMiddleware, SqliteSaver
+        return create_deep_agent, StateBackend, FilesystemBackend, LocalShellBackend, ChatOpenAI, AgentMiddleware, SummarizationMiddleware, GENERAL_PURPOSE_SUBAGENT, SqliteSaver
 
     async def start(self, request: RunRequest) -> AsyncIterator[RuntimeEvent]:
         if request.profile is None:
@@ -613,14 +600,23 @@ class DeepAgentsAdapter:
                         return
                     log_timing("worker_started")
                     previous_context = self.effective_context(request.thread_id)
+                    previous_fingerprint = previous_context.event_fingerprint if previous_context else None
                     try:
-                        create_deep_agent, StateBackend, ChatOpenAI, AgentMiddleware, SummarizationMiddleware, SqliteSaver = self._load_runtime_dependencies()
+                        create_deep_agent, StateBackend, FilesystemBackend, LocalShellBackend, ChatOpenAI, AgentMiddleware, SummarizationMiddleware, GeneralPurposeSubagent, SqliteSaver = self._load_runtime_dependencies()
                     except RuntimeDependencyError as exc:
                         publish("runtime_event", RuntimeEvent(kind="error", payload={"code": "deepagents_unavailable", "message": str(exc)}))
                         return
                     log_timing("dependencies_loaded")
 
-                    backend = StateBackend()
+                    policy = request.permission_policy
+                    base_chat = policy is None or is_chat_only_permission_policy(policy)
+                    local_shell = not base_chat and policy is not None and policy.execution_backend.value == "local_shell"
+                    if base_chat:
+                        backend = StateBackend()
+                    elif local_shell:
+                        backend = LocalShellBackend(root_dir=request.project_path, virtual_mode=True)
+                    else:
+                        backend = FilesystemBackend(root_dir=request.project_path, virtual_mode=True)
 
                     def request_started(_request: Any) -> None:
                         log_timing("model_http_request_started")
@@ -643,16 +639,21 @@ class DeepAgentsAdapter:
                                     return
                                 model = ChatOpenAI(**_chat_model_options(request, api_key, http_client))
                                 model.profile = {**(getattr(model, "profile", None) or {}), **capability_model_profile(request.capability)}
-                                runtime_tools = runtime_tools_for_ids(
-                                    request.tool_ids,
-                                    request.project_path,
-                                    lambda kind, payload: publish("runtime_event", RuntimeEvent(kind=kind, payload=payload)),
-                                )
                                 middleware: list[Any] = [
-                                    _run_tool_policy(AgentMiddleware, runtime_tools)
-                                    if runtime_tools
-                                    else _base_chat_tool_policy(AgentMiddleware)
+                                    _base_chat_tool_policy(AgentMiddleware)
+                                    if base_chat or policy is None
+                                    else _native_tool_policy(AgentMiddleware, policy)
                                 ]
+                                subagents = None
+                                permissions = _native_permissions(policy) if policy is not None and not base_chat and not local_shell else None
+                                interrupts = _native_interrupts(policy, local_shell=local_shell) if policy is not None and not base_chat else None
+                                if policy is not None and not base_chat:
+                                    # Override the SDK default only to apply the same native
+                                    # tool exposure and interrupt configuration to `task`.
+                                    subagent = {**GeneralPurposeSubagent, "middleware": [_native_tool_policy(AgentMiddleware, policy)]}
+                                    if interrupts:
+                                        subagent["interrupt_on"] = interrupts
+                                    subagents = [subagent]
                                 if request.capability and request.capability.context_window is not None:
                                     middleware.append(_summarization_middleware(
                                         SummarizationMiddleware,
@@ -663,36 +664,25 @@ class DeepAgentsAdapter:
                                 with SqliteSaver.from_conn_string(str(checkpoint_path)) as checkpointer:
                                     agent = create_deep_agent(
                                         model=model,
-                                        tools=runtime_tools,
                                         backend=backend,
                                         checkpointer=checkpointer,
                                         middleware=middleware,
-                                        system_prompt=_system_prompt_for_run(request.tool_ids),
+                                        subagents=subagents,
+                                        permissions=permissions,
+                                        interrupt_on=interrupts or None,
+                                        system_prompt=_system_prompt_for_run(policy),
                                     )
-                                    _restrict_agent_tool_node(agent, runtime_tools)
                                     log_timing("agent_ready")
                                     first_chunk_received = False
-                                    summary_parts: list[str] = []
                                     response_parts: list[str] = []
                                     response_filter = AssistantResponseFilter()
-                                    compaction_notice_published = False
-                                    summary_published = False
 
-                                    def publish_summary() -> None:
-                                        nonlocal summary_published
-                                        if summary_published:
-                                            return
-                                        summary = "".join(summary_parts).strip()
-                                        if summary:
-                                            publish(
-                                                "runtime_event",
-                                                RuntimeEvent(kind="context_summary", payload={"summary": summary}),
-                                            )
-                                        summary_published = True
-
+                                    from langgraph.types import Command
+                                    invocation = Command(resume=request.resume) if request.resume else {"messages": [{"role": "user", "content": request.prompt}]}
+                                    config = {"configurable": {"thread_id": request.thread_id}}
                                     for chunk in agent.stream(
-                                        {"messages": [{"role": "user", "content": request.prompt}]},
-                                        config={"configurable": {"thread_id": request.thread_id}},
+                                        invocation,
+                                        config=config,
                                         stream_mode="messages",
                                     ):
                                         if request.cancel_event and request.cancel_event.is_set():
@@ -702,18 +692,10 @@ class DeepAgentsAdapter:
                                             log_timing("model_first_stream_chunk")
                                         message, metadata = chunk
                                         if isinstance(metadata, dict) and metadata.get("lc_source") == "summarization":
-                                            if not compaction_notice_published:
-                                                publish(
-                                                    "runtime_event",
-                                                    RuntimeEvent(
-                                                        kind="context_compacted",
-                                                        payload={"message": "Context compacted automatically. Full chat history is retained."},
-                                                    ),
-                                                )
-                                                compaction_notice_published = True
-                                            summary_parts.append(assistant_text(message))
+                                            # The stream can replay an existing synthetic summary before a tool
+                                            # step. The checkpoint fingerprint below is the authoritative signal
+                                            # that a new compaction actually occurred in this Run.
                                             continue
-                                        publish_summary()
                                         visible_parts = response_filter.feed(message)
                                         response_parts.extend(visible_parts)
                                         for visible_text in visible_parts:
@@ -721,12 +703,15 @@ class DeepAgentsAdapter:
                                     for visible_text in response_filter.finish():
                                         response_parts.append(visible_text)
                                         publish("chunk", (visible_text, {}))
-                                    publish_summary()
+                                    state = agent.get_state(config)
+                                    if state.interrupts:
+                                        value = state.interrupts[0].value
+                                        publish("runtime_event", RuntimeEvent(kind="tool_interrupt", payload={"interrupt": value}))
+                                        return
                                 checkpoint_id, current_fingerprint = self._checkpoint_event_fingerprint(request.thread_id)
-                                previous_fingerprint = previous_context.event_fingerprint if previous_context else None
                                 if current_fingerprint and current_fingerprint != previous_fingerprint:
                                     current_context = self.effective_context(request.thread_id)
-                                    if current_context and not compaction_notice_published:
+                                    if current_context:
                                         publish(
                                             "runtime_event",
                                             RuntimeEvent(
@@ -755,7 +740,7 @@ class DeepAgentsAdapter:
                     publish("done")
 
             worker = asyncio.create_task(asyncio.to_thread(run_sync_agent))
-            stream_guard = BaseChatStreamGuard() if not request.tool_ids else None
+            stream_guard = BaseChatStreamGuard() if request.permission_policy is None or is_chat_only_permission_policy(request.permission_policy) else None
             last_metadata: Any = {}
             pending_delta = ""
             pending_metadata: Any = {}
@@ -788,7 +773,7 @@ class DeepAgentsAdapter:
                             yield RuntimeEvent(kind="assistant_delta", payload={"text": pending_delta, "metadata": pending_metadata})
                             pending_delta = ""
                         yield payload
-                        if payload.kind == "error":
+                        if payload.kind in {"error", "tool_interrupt"}:
                             return
                     elif kind == "error":
                         if pending_delta:
@@ -828,7 +813,7 @@ class DeepAgentsAdapter:
 
         def compact_sync() -> ManualCompactionResult:
             try:
-                create_deep_agent, StateBackend, ChatOpenAI, AgentMiddleware, SummarizationMiddleware, SqliteSaver = self._load_runtime_dependencies()
+                create_deep_agent, StateBackend, _FilesystemBackend, _LocalShellBackend, ChatOpenAI, AgentMiddleware, SummarizationMiddleware, _GeneralPurposeSubagent, SqliteSaver = self._load_runtime_dependencies()
                 from langchain.agents.middleware.types import hook_config
             except RuntimeDependencyError as exc:
                 raise RuntimeError(str(exc)) from exc
@@ -890,7 +875,6 @@ class DeepAgentsAdapter:
                             middleware=[_base_chat_tool_policy(AgentMiddleware), summarization, ManualCompactionMiddleware()],
                             system_prompt=BASE_CHAT_SYSTEM_PROMPT,
                         )
-                        _restrict_agent_tool_node(agent, [])
                         for _ in agent.stream(
                             {"messages": []},
                             config={"configurable": {"thread_id": request.thread_id}},

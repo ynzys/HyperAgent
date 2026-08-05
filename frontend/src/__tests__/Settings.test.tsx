@@ -37,12 +37,17 @@ const project: Project = {
 };
 
 const controlledPolicy: PermissionPolicy = {
-  workspace_scope: "project",
-  workspace_read: "approval",
-  workspace_write: "approval",
-  shell_execute: "deny",
-  network_request: "approval",
-  mcp_invoke: "deny",
+  execution_backend: "local_shell",
+  filesystem_read: "interrupt",
+  filesystem_write: "interrupt",
+  execute: "interrupt",
+};
+
+const projectFullPolicy: PermissionPolicy = {
+  execution_backend: "local_shell",
+  filesystem_read: "allow",
+  filesystem_write: "allow",
+  execute: "interrupt",
 };
 
 describe("Settings model capabilities", () => {
@@ -101,7 +106,7 @@ describe("Settings model capabilities", () => {
     fireEvent.change(screen.getByLabelText("Connection name"), { target: { value: "New connection" } });
     fireEvent.change(screen.getByLabelText("API URL"), { target: { value: previewCatalog.base_url } });
     fireEvent.change(screen.getByPlaceholderText("Paste API key"), { target: { value: "test-key" } });
-    fireEvent.click(screen.getByRole("button", { name: "刷新拉取" }));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     await waitFor(() => expect(previewProfileModels).toHaveBeenCalled());
 
     fireEvent.click(screen.getByRole("button", { name: "Save configuration" }));
@@ -123,8 +128,8 @@ describe("Settings model capabilities", () => {
     const onSaved = vi.fn().mockResolvedValue(undefined);
     render(<Settings profiles={[profile]} theme="dark" resolvedTheme="dark" accent="neutral" onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={onSaved} />);
 
-    fireEvent.change(await screen.findByLabelText("手动添加模型"), { target: { value: "manual-model" } });
-    fireEvent.click(screen.getByRole("button", { name: "添加" }));
+    fireEvent.change(await screen.findByLabelText("Add model manually"), { target: { value: "manual-model" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
 
     await waitFor(() => expect(saveModelCapability).toHaveBeenCalledWith("profile-1", { model_id: "manual-model", context_window: null }));
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
@@ -138,11 +143,11 @@ describe("Settings model capabilities", () => {
     const onSaved = vi.fn().mockResolvedValue(undefined);
     render(<Settings profiles={[profile]} theme="dark" resolvedTheme="dark" accent="neutral" onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={onSaved} />);
 
-    await screen.findByRole("button", { name: "删除此模型" });
-    fireEvent.click(screen.getByRole("button", { name: "删除此模型" }));
+    await screen.findByRole("button", { name: "Remove this model" });
+    fireEvent.click(screen.getByRole("button", { name: "Remove this model" }));
 
     await waitFor(() => expect(deleteModelCapability).toHaveBeenCalledWith("profile-1", "model-1"));
-    await waitFor(() => expect(screen.getByLabelText("模型列表（选中项为默认）")).toHaveValue("model-2"));
+    await waitFor(() => expect(screen.getByLabelText("Model list (selected model is the default)")).toHaveValue("model-2"));
   });
 
   it("keeps automatic compaction as a global setting", async () => {
@@ -175,21 +180,29 @@ describe("Settings model capabilities", () => {
     await waitFor(() => expect(saveApplicationSettings).toHaveBeenCalledWith({ default_web_url: "https://example.com" }));
   });
 
-  it("saves the default preset and current project's detailed policy", async () => {
+  it("saves the default preset and current project's preset without exposing native fields", async () => {
     vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
     vi.spyOn(api, "applicationSettings").mockResolvedValue({ default_web_url: "https://www.baidu.com", default_project_permission_preset: "controlled" });
     vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue(controlledPolicy);
     const saveApplicationSettings = vi.spyOn(api, "saveApplicationSettings").mockResolvedValue({ default_web_url: "https://www.baidu.com", default_project_permission_preset: "project_full" });
-    const saveProjectPermissionPolicy = vi.spyOn(api, "saveProjectPermissionPolicy").mockResolvedValue({ ...controlledPolicy, workspace_read: "allow" });
+    const saveProjectPermissionPreset = vi.spyOn(api, "saveProjectPermissionPreset").mockResolvedValue(projectFullPolicy);
     render(<Settings profiles={[profile]} project={project} theme="dark" resolvedTheme="dark" accent="neutral" onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Permissions" }));
-    fireEvent.click(await screen.findByRole("radio", { name: /Project full access/ }));
+    expect(await screen.findByText("Project file tools stay rooted at this directory. Commands and subagent tasks can reach outside the project, so they ask for approval until Full access.")).toBeInTheDocument();
+    expect(screen.getByText("Used only when a folder is registered for the first time. It does not change existing directories.")).toBeInTheDocument();
+    expect(screen.getByText("Shared by every chat in this directory. The composer menu updates this same policy.")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Execution environment")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Read files")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Modify files")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Execute")).not.toBeInTheDocument();
+
+    const projectFullChoices = await screen.findAllByRole("radio", { name: /Project full access/ });
+    fireEvent.click(projectFullChoices[0]);
     fireEvent.click(screen.getByRole("button", { name: "Save default policy" }));
     await waitFor(() => expect(saveApplicationSettings).toHaveBeenCalledWith({ default_web_url: "https://www.baidu.com", default_project_permission_preset: "project_full" }));
 
-    fireEvent.change(await screen.findByLabelText("Read project files"), { target: { value: "allow" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save project policy" }));
-    await waitFor(() => expect(saveProjectPermissionPolicy).toHaveBeenCalledWith("project-1", { ...controlledPolicy, workspace_read: "allow" }));
+    fireEvent.click(projectFullChoices[1]);
+    await waitFor(() => expect(saveProjectPermissionPreset).toHaveBeenCalledWith("project-1", "project_full"));
   });
 });

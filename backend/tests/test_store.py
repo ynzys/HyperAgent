@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from app.models import PermissionDecision, ProjectPermissionPreset, RunStatus, WorkspaceScope
+from app.models import PermissionDecision, ProjectPermissionPreset, RunStatus
 from app.store import Store
 
 
@@ -36,25 +36,21 @@ def test_project_permission_policies_are_scoped_and_persistent(tmp_path: Path):
     store = Store(database)
 
     first = store.open_project(str(first_workspace))
-    assert store.project_permission_policy(first.id).workspace_read == PermissionDecision.APPROVAL
-    assert store.project_permission_policy(first.id).workspace_scope == WorkspaceScope.PROJECT
+    assert store.project_permission_policy(first.id).filesystem_read == PermissionDecision.INTERRUPT
 
     store.save_application_settings("https://www.baidu.com", ProjectPermissionPreset.PROJECT_FULL)
     second = store.open_project(str(second_workspace))
-    assert store.project_permission_policy(second.id).workspace_read == PermissionDecision.ALLOW
-    assert store.project_permission_policy(second.id).workspace_write == PermissionDecision.ALLOW
-    assert store.project_permission_policy(second.id).shell_execute == PermissionDecision.DENY
-    assert store.project_permission_policy(first.id).workspace_read == PermissionDecision.APPROVAL
+    assert store.project_permission_policy(second.id).filesystem_read == PermissionDecision.ALLOW
+    assert store.project_permission_policy(second.id).filesystem_write == PermissionDecision.ALLOW
+    assert store.project_permission_policy(second.id).execute == PermissionDecision.INTERRUPT
+    assert store.project_permission_policy(first.id).filesystem_read == PermissionDecision.INTERRUPT
 
-    updated = store.project_permission_policy(first.id).model_copy(update={
-        "workspace_scope": WorkspaceScope.HOST,
-        "shell_execute": PermissionDecision.APPROVAL,
-    })
-    store.save_project_permission_policy(first.id, updated)
+    store.save_project_permission_preset(first.id, ProjectPermissionPreset.FULL_ACCESS)
     reopened = Store(database)
     restored = reopened.project_permission_policy(first.id)
-    assert restored.workspace_scope == WorkspaceScope.HOST
-    assert restored.shell_execute == PermissionDecision.APPROVAL
+    assert restored.filesystem_read == PermissionDecision.ALLOW
+    assert restored.filesystem_write == PermissionDecision.ALLOW
+    assert restored.execute == PermissionDecision.ALLOW
 
 
 def test_additive_run_and_event_columns_do_not_break_writes_after_a_code_rollback(tmp_path: Path):

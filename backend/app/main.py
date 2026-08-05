@@ -26,7 +26,6 @@ from .model_catalog import DiscoveredModel, fetch_openai_model_catalog, normaliz
 from .models import (
     ApprovalDecision,
     ConversationState,
-    PermissionPolicy,
     ProjectPermissionPreset,
     RequestProtocol,
     TransportMode,
@@ -175,14 +174,6 @@ class SendMessageRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     content: str = Field(min_length=1, max_length=100_000)
-    tool_ids: list[str] = Field(default_factory=list, max_length=8)
-
-    @field_validator("tool_ids")
-    @classmethod
-    def validate_tool_ids(cls, value: list[str]) -> list[str]:
-        if any(not item for item in value):
-            raise ValueError("Tool IDs must be non-empty strings")
-        return value
 
 
 class ApprovalDecisionRequest(BaseModel):
@@ -216,6 +207,12 @@ class ApplicationSettingsRequest(BaseModel):
     @classmethod
     def validate_default_web_url(cls, value: str) -> str:
         return normalize_default_web_url(value)
+
+
+class ProjectPermissionPolicyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    preset: ProjectPermissionPreset
 
 
 class CreateConversationRequest(BaseModel):
@@ -355,9 +352,9 @@ def get_project_permission_policy(project_id: str):
 
 
 @app.put("/projects/{project_id}/permission-policy")
-def save_project_permission_policy(project_id: str, body: PermissionPolicy):
+def save_project_permission_policy(project_id: str, body: ProjectPermissionPolicyRequest):
     try:
-        return store.save_project_permission_policy(project_id, body).model_dump(mode="json")
+        return store.save_project_permission_preset(project_id, body.preset).model_dump(mode="json")
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
 
@@ -829,7 +826,7 @@ async def delete_conversation(conversation_id: str):
 @app.post("/conversations/{conversation_id}/messages")
 async def send_message(conversation_id: str, body: SendMessageRequest):
     try:
-        message, run, queued = await service.start(conversation_id, body.content, body.tool_ids)
+        message, run, queued = await service.start(conversation_id, body.content)
         return {"message": message, "run": run, "queued": queued}
     except (KeyError, RuntimeError, ValueError) as exc:
         raise HTTPException(409, str(exc)) from exc

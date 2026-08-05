@@ -1,4 +1,8 @@
-# HyperAgent 通用 Agent 能力运行时详细设计
+# HyperAgent 通用 Agent 能力运行时详细设计（历史方案）
+
+> 历史状态：本文保留了 2026-08-04 之前的长期规划，特别是自定义 `ToolRegistry`、`workspace.*` 工具和客户端 `tool_ids` 的方案。它们已经不再是当前实现方向，不能作为新功能的实现依据。
+>
+> 当前实现合同见 [HyperAgent-能力扩展研发指南](HyperAgent-能力扩展研发指南.md)：HyperAgent 直接复用 Deep Agents 的原生文件、搜索、编辑、执行和 `task` 工具；权限采用 `allow` / `interrupt` / `deny`，审批只由真实工具调用的 LangGraph interrupt 触发；消息接口只提交 `content`。
 
 > 版本：v1.0-draft
 >

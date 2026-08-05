@@ -1,7 +1,8 @@
 import { FormEvent, useEffect, useState } from "react";
 import { ArrowLeft, Eye, EyeOff, Gauge, Globe, Monitor, Moon, Palette, Settings2, ShieldCheck, Sun } from "lucide-react";
-import { api, ModelCatalog, PermissionDecision, PermissionPolicy, Profile, Project, ProjectPermissionPreset, RequestProtocol, TransportMode, WorkspaceScope } from "./api";
+import { api, ModelCatalog, PermissionPolicy, Profile, Project, ProjectPermissionPreset, RequestProtocol, TransportMode } from "./api";
 import { ModelCapabilityEditor } from "./ModelCapabilityEditor";
+import { PERMISSION_PRESETS, presetForPolicy } from "./permissionPresets";
 import "./Settings.css";
 
 const API_KEY_MASK_LENGTH_FALLBACK = 8;
@@ -24,12 +25,6 @@ type SettingsProps = {
 
 export type ThemePreference = "dark" | "light" | "system";
 export type AccentPreference = "mono" | "neutral" | "teal" | "green" | "rose" | "purple" | "coral" | "warm";
-
-const PERMISSION_PRESETS: Array<{ id: ProjectPermissionPreset; title: string; detail: string }> = [
-  { id: "controlled", title: "Controlled access", detail: "Ask before project changes and external access." },
-  { id: "project_full", title: "Project full access", detail: "Allow reads and writes inside this project." },
-  { id: "full_access", title: "Full access", detail: "Allow host files, shell, and network. High risk." },
-];
 
 export function Settings({ profiles, project = null, theme, resolvedTheme, accent, onClose, onThemeChange, onAccentChange, onSaved }: SettingsProps) {
   const [section, setSection] = useState<"models" | "context" | "web" | "permissions" | "appearance">("models");
@@ -345,13 +340,12 @@ export function Settings({ profiles, project = null, theme, resolvedTheme, accen
     }
   }
 
-  async function savePermissionPolicy(event: FormEvent) {
-    event.preventDefault();
-    if (!project || !permissionPolicy) return;
+  async function saveProjectPermissionPreset(preset: ProjectPermissionPreset) {
+    if (!project) return;
     setPermissionPolicySaving(true);
     setPermissionPolicyError(null);
     try {
-      setPermissionPolicy(await api.saveProjectPermissionPolicy(project.id, permissionPolicy));
+      setPermissionPolicy(await api.saveProjectPermissionPreset(project.id, preset));
     } catch (reason) {
       setPermissionPolicyError((reason as Error).message);
     } finally {
@@ -359,12 +353,9 @@ export function Settings({ profiles, project = null, theme, resolvedTheme, accen
     }
   }
 
-  function updatePermissionPolicy<K extends keyof PermissionPolicy>(key: K, value: PermissionPolicy[K]) {
-    setPermissionPolicy((current) => current ? { ...current, [key]: value } : current);
-  }
-
   const catalogModelIds = catalog?.models || [];
   const capabilityModelIds = [...new Set([model, ...catalogModelIds, ...(catalog?.capabilities || []).map((capability) => capability.model_id)].filter(Boolean))];
+  const currentProjectPermissionPreset = permissionPolicy ? presetForPolicy(permissionPolicy) : null;
   function applyCapability(savedCapability: NonNullable<ModelCatalog["capabilities"]>[number]) {
     setCatalog((current) => {
       if (!current) return current;
@@ -379,11 +370,11 @@ export function Settings({ profiles, project = null, theme, resolvedTheme, accen
     const modelId = newModelId.trim();
     setError(null);
     if (!modelId) {
-      setError("请先填写要添加的模型 ID。");
+      setError("Enter the model ID to add.");
       return;
     }
     if (catalogModelIds.includes(modelId)) {
-      setError("该模型 ID 已在列表中。");
+      setError("This model ID is already in the list.");
       setNewModelId("");
       setModel(modelId);
       return;
@@ -430,7 +421,7 @@ export function Settings({ profiles, project = null, theme, resolvedTheme, accen
   }
   const modelControl = catalogModelIds.length
     ? <select value={model} onChange={(event) => setModel(event.target.value)}><option value="" disabled>Select a model</option>{!catalogModelIds.includes(model) && model && <option value={model}>{model}</option>}{catalogModelIds.map((modelId) => <option key={modelId} value={modelId}>{modelId}</option>)}</select>
-    : <input value={model} onChange={(event) => setModel(event.target.value)} placeholder={selected ? "输入模型 ID" : "拉取或手动添加模型后再保存"} readOnly={!selected} />;
+    : <input value={model} onChange={(event) => setModel(event.target.value)} placeholder={selected ? "Enter a model ID" : "Fetch or add a model before saving"} readOnly={!selected} />;
 
   return <main className="shell settings-shell" data-theme={resolvedTheme} data-accent={accent}>
     <aside className="settings-navigation">
@@ -463,9 +454,9 @@ export function Settings({ profiles, project = null, theme, resolvedTheme, accen
             <label>Request protocol<select value={requestProtocol} onChange={(event) => setRequestProtocol(event.target.value as RequestProtocol)}><option value="chat_completions">Chat Completions</option><option value="responses">Responses</option></select></label>
             <label>Connection route<select value={transportMode} onChange={(event) => { setTransportMode(event.target.value as TransportMode); clearNewProfileDiscovery(); }}><option value="system">System proxy</option><option value="direct">Direct connection</option><option value="proxy">Custom proxy</option></select></label>
             {transportMode === "proxy" && <label>Proxy URL<input required type="url" value={proxyUrl} onChange={(event) => { setProxyUrl(event.target.value); clearNewProfileDiscovery(); }} placeholder="http://127.0.0.1:7890" /></label>}
-            <div className="model-field"><label>模型列表（选中项为默认）{modelControl}</label>{catalogModelIds.includes(model) && <button type="button" className="model-remove" onClick={() => void removeModelId(model)} title="从列表中删除此模型" aria-label="删除此模型">删除</button>}<button type="button" onClick={() => void refreshModels()} disabled={refreshing || (selected ? !selected.api_key_configured : (!baseUrl.trim() || !apiKey.trim()))}>{refreshing ? "拉取中…" : "刷新拉取"}</button></div>
-            <div className="model-add-field"><label>手动添加模型<input value={newModelId} onChange={(event) => setNewModelId(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void addModelId(); } }} placeholder="输入模型 ID，例如 gpt-4o" /></label><button type="button" onClick={() => void addModelId()} disabled={!newModelId.trim()}>添加</button></div>
-            {catalogModelIds.length > 0 && <div className="catalog-count">该配置已缓存 {catalogModelIds.length} 个模型</div>}
+            <div className="model-field"><label>Model list (selected model is the default){modelControl}</label>{catalogModelIds.includes(model) && <button type="button" className="model-remove" onClick={() => void removeModelId(model)} title="Remove this model from the list" aria-label="Remove this model">Remove</button>}<button type="button" onClick={() => void refreshModels()} disabled={refreshing || (selected ? !selected.api_key_configured : (!baseUrl.trim() || !apiKey.trim()))}>{refreshing ? "Loading..." : "Refresh"}</button></div>
+            <div className="model-add-field"><label>Add model manually<input value={newModelId} onChange={(event) => setNewModelId(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void addModelId(); } }} placeholder="Enter model ID, e.g. gpt-4o" /></label><button type="button" onClick={() => void addModelId()} disabled={!newModelId.trim()}>Add</button></div>
+            {catalogModelIds.length > 0 && <div className="catalog-count">This configuration has {catalogModelIds.length} cached models</div>}
             {selected && !catalogLoading && <ModelCapabilityEditor profileId={selected.id} profileName={selected.name} defaultModelId={model} modelIds={capabilityModelIds} capabilities={catalog?.capabilities || []} onCapabilitySaved={applyCapability} onSaved={onSaved} />}
             {error && <div className="form-error" role="alert">{error}</div>}
             <p className="secret-note">The API key is written only to the local Runtime `.env` file and never saved in SQLite.</p>
@@ -487,9 +478,9 @@ export function Settings({ profiles, project = null, theme, resolvedTheme, accen
           <footer className="settings-save-footer"><button className="primary" disabled={applicationSettingsLoading || applicationSettingsSaving}>{applicationSettingsSaving ? "Saving..." : "Save web settings"}</button></footer>
         </form>
       </section> : section === "permissions" ? <section className="settings-page permissions-page">
-        <header className="settings-page-header"><div><span className="eyebrow">ACCESS CONTROL</span><h1>Permissions</h1><p>Control what each project may expose to Agent runs. Changes apply to new runs.</p></div></header>
+        <header className="settings-page-header"><div><span className="eyebrow">ACCESS CONTROL</span><h1>Permissions</h1><p>Choose one product-level access mode for each directory. The app maps the level to DeepAgents allow, interrupt, and deny rules.</p></div></header>
         <section className="permission-section" aria-labelledby="permission-default-heading">
-          <div className="permission-section-heading"><div><h2 id="permission-default-heading">Default for new projects</h2><p>Choose the starting policy when a folder is opened for the first time.</p></div></div>
+          <div className="permission-section-heading"><div><h2 id="permission-default-heading">Default for future directories</h2><p>Used only when a folder is registered for the first time. It does not change existing directories.</p></div></div>
           <div className="permission-presets" role="radiogroup" aria-label="Default project permission">
             {PERMISSION_PRESETS.map((preset) => <button type="button" key={preset.id} className={`permission-preset${defaultPermissionPreset === preset.id ? " selected" : ""}`} onClick={() => setDefaultPermissionPreset(preset.id)} role="radio" aria-checked={defaultPermissionPreset === preset.id}>
               <span className="permission-preset-title">{preset.title}</span><small>{preset.detail}</small>
@@ -499,19 +490,18 @@ export function Settings({ profiles, project = null, theme, resolvedTheme, accen
           <footer className="settings-save-footer"><button className="primary" type="button" onClick={(event) => void saveDefaultPermissionSettings(event)} disabled={applicationSettingsLoading || applicationSettingsSaving}>{applicationSettingsSaving ? "Saving..." : "Save default policy"}</button></footer>
         </section>
         <section className="permission-section" aria-labelledby="permission-project-heading">
-          <div className="permission-section-heading"><div><h2 id="permission-project-heading">Current project</h2><p>{project ? <><strong>{project.display_name}</strong><span className="permission-project-path">{project.canonical_path}</span></> : "Open a project to configure its permissions."}</p></div></div>
+          <div className="permission-section-heading"><div><h2 id="permission-project-heading">Current directory policy</h2><p>{project ? <><strong>{project.display_name}</strong><span className="permission-project-path">{project.canonical_path}</span><small className="permission-project-note">Shared by every chat in this directory. The composer menu updates this same policy.</small></> : "Open a project to configure its permissions."}</p></div></div>
           {permissionPolicyLoading && <p className="permission-status">Loading project policy...</p>}
-          {!permissionPolicyLoading && project && permissionPolicy && <form className="permission-policy-form" onSubmit={savePermissionPolicy}>
-            <div className="permission-policy-row"><label htmlFor="permission-scope">File access scope</label><select id="permission-scope" value={permissionPolicy.workspace_scope} onChange={(event) => updatePermissionPolicy("workspace_scope", event.target.value as WorkspaceScope)}><option value="project">Current project only</option><option value="host">All local files</option></select></div>
-            <div className="permission-policy-row"><label htmlFor="permission-read">Read project files</label><select id="permission-read" value={permissionPolicy.workspace_read} onChange={(event) => updatePermissionPolicy("workspace_read", event.target.value as PermissionDecision)}><option value="allow">Allow</option><option value="approval">Ask for approval</option><option value="deny">Block</option></select></div>
-            <div className="permission-policy-row"><label htmlFor="permission-write">Modify project files</label><select id="permission-write" value={permissionPolicy.workspace_write} onChange={(event) => updatePermissionPolicy("workspace_write", event.target.value as PermissionDecision)}><option value="allow">Allow</option><option value="approval">Ask for approval</option><option value="deny">Block</option></select></div>
-            <div className="permission-policy-row"><label htmlFor="permission-shell">Shell commands</label><select id="permission-shell" value={permissionPolicy.shell_execute} onChange={(event) => updatePermissionPolicy("shell_execute", event.target.value as PermissionDecision)}><option value="allow">Allow</option><option value="approval">Ask for approval</option><option value="deny">Block</option></select></div>
-            <div className="permission-policy-row"><label htmlFor="permission-network">Network requests</label><select id="permission-network" value={permissionPolicy.network_request} onChange={(event) => updatePermissionPolicy("network_request", event.target.value as PermissionDecision)}><option value="allow">Allow</option><option value="approval">Ask for approval</option><option value="deny">Block</option></select></div>
-            <div className="permission-policy-row"><label htmlFor="permission-mcp">MCP tools</label><select id="permission-mcp" value={permissionPolicy.mcp_invoke} onChange={(event) => updatePermissionPolicy("mcp_invoke", event.target.value as PermissionDecision)}><option value="allow">Allow</option><option value="approval">Ask for approval</option><option value="deny">Block</option></select></div>
-            <p className="permission-warning">Full local access includes files outside the project. Shell access may execute commands with your Windows account.</p>
+          {!permissionPolicyLoading && project && permissionPolicy && <div className="permission-policy-form">
+            <div className="permission-presets" role="radiogroup" aria-label="Current directory permission">
+              {PERMISSION_PRESETS.map((preset) => <button type="button" key={preset.id} className={`permission-preset${currentProjectPermissionPreset === preset.id ? " selected" : ""}`} onClick={() => void saveProjectPermissionPreset(preset.id)} role="radio" aria-checked={currentProjectPermissionPreset === preset.id} disabled={permissionPolicySaving}>
+                <span className="permission-preset-title">{preset.title}</span><small>{preset.detail}</small>
+              </button>)}
+            </div>
+            {!currentProjectPermissionPreset && <p className="permission-status">This directory has a legacy custom policy. Choose a level above to normalize it.</p>}
+            <p className="permission-warning">Project file tools stay rooted at this directory. Commands and subagent tasks can reach outside the project, so they ask for approval until Full access.</p>
             {permissionPolicyError && <div className="form-error" role="alert">{permissionPolicyError}</div>}
-            <footer className="settings-save-footer"><button className="primary" disabled={permissionPolicySaving}>{permissionPolicySaving ? "Saving..." : "Save project policy"}</button></footer>
-          </form>}
+          </div>}
           {!permissionPolicyLoading && !project && <p className="permission-status">Project permissions become available after opening a project.</p>}
         </section>
       </section> : <section className="settings-page appearance-page">

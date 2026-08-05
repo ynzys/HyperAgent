@@ -5,12 +5,13 @@ import importlib
 from pathlib import Path
 
 from fastapi.testclient import TestClient
+
 from app.models import ApprovalDecision, PermissionDecision, RunStatus, RuntimeEvent
 from app.service import RuntimeService
 from app.store import Store
 
 
-class RecordingAdapter:
+class InterruptingAdapter:
     def __init__(self) -> None:
         self.requests = []
 
@@ -19,7 +20,20 @@ class RecordingAdapter:
 
     async def start(self, request):
         self.requests.append(request)
-        yield RuntimeEvent(kind="assistant_delta", payload={"text": "Read-only workspace attached."})
+        if request.resume is None:
+            yield RuntimeEvent(
+                kind="tool_interrupt",
+                payload={
+                    "interrupt": {
+                        "action_requests": [
+                            {"name": "read_file", "args": {"file_path": "/README.md"}},
+                            {"name": "glob", "args": {"pattern": "*.py", "path": "/"}},
+                        ],
+                    },
+                },
+            )
+            return
+        yield RuntimeEvent(kind="assistant_delta", payload={"text": "Native tool decision resumed."})
         yield RuntimeEvent(kind="completed")
 
 
@@ -38,39 +52,39 @@ def tool_runtime(tmp_path: Path):
     project = store.open_project(str(workspace))
     conversation = store.create_conversation(project.id)
     service = RuntimeService(store)
-    adapter = RecordingAdapter()
+    adapter = InterruptingAdapter()
     service.adapter = adapter
     return service, store, project, conversation, adapter
 
 
-def test_controlled_workspace_read_waits_for_approval_then_binds_only_the_captured_tool(tmp_path: Path):
+def test_native_tool_interrupt_waits_for_a_real_call_then_resumes_every_action(tmp_path: Path):
     async def scenario() -> None:
-        service, store, project, conversation, adapter = tool_runtime(tmp_path)
+        service, store, _project, conversation, adapter = tool_runtime(tmp_path)
 
-        _message, run, queued = await service.start(conversation.id, "Read the project", ["workspace.read"])
+        _message, run, queued = await service.start(conversation.id, "Read the project")
         assert queued is False
-        assert run.status is RunStatus.WAITING_APPROVAL
-        assert run.capability_snapshot["requested_tools"] == ["workspace.read"]
-        assert run.capability_snapshot["resolved_tools"] == []
-        assert run.permission_policy is not None
-        assert run.permission_policy.workspace_read is PermissionDecision.APPROVAL
+        await wait_for(lambda: store.run(run.id).status is RunStatus.WAITING_APPROVAL)
+        waiting = store.run(run.id)
+        assert waiting.capability_snapshot["tool_runtime"] == {
+            "version": "native-v1",
+            "execution_backend": "local_shell",
+        }
+        assert "workspace.read" not in str(waiting.capability_snapshot)
         approval = store.conversation_detail(conversation.id).approvals[0]
-        assert [kind for kind, _payload in store.events_for_run(run.id)] == ["approval_required"]
+        assert approval.action_kind == "deepagents.tool-interrupt"
+        assert [tool["name"] for tool in approval.action_payload["tools"]] == ["read_file", "glob"]
 
-        decided, resumed = await service.decide_approval(approval.id, ApprovalDecision.RUN)
-        assert decided.decision == "run"
+        decided, resumed = await service.decide_approval(approval.id, ApprovalDecision.APPROVE)
+        assert decided.decision == "approve"
         assert resumed.status in {RunStatus.QUEUED, RunStatus.RESOLVING, RunStatus.RUNNING, RunStatus.SUCCEEDED}
         await wait_for(lambda: store.run(run.id).status is RunStatus.SUCCEEDED)
 
-        completed = store.run(run.id)
-        assert completed.capability_snapshot["resolved_tools"] == ["workspace.read"]
-        assert completed.permission_policy is not None
-        assert completed.permission_policy.workspace_read is PermissionDecision.APPROVAL
-        assert store.project_permission_policy(project.id).workspace_read is PermissionDecision.APPROVAL
-        assert adapter.requests[0].tool_ids == ("workspace.read",)
+        assert len(adapter.requests) == 2
+        assert adapter.requests[1].resume == {"decisions": [{"type": "approve"}, {"type": "approve"}]}
         assert [kind for kind, _payload in store.events_for_run(run.id)] == [
+            "tool_interrupt",
             "approval_required",
-            "approval_approved",
+            "approval_resolved",
             "assistant_delta",
             "completed",
         ]
@@ -78,37 +92,24 @@ def test_controlled_workspace_read_waits_for_approval_then_binds_only_the_captur
     asyncio.run(scenario())
 
 
-def test_project_approval_updates_only_future_project_policy_and_rejection_never_starts_a_tool_run(tmp_path: Path):
+def test_rejected_native_tool_call_resumes_the_same_run_without_changing_project_policy(tmp_path: Path):
     async def scenario() -> None:
         service, store, project, conversation, adapter = tool_runtime(tmp_path)
+        policy = store.project_permission_policy(project.id)
 
-        _message, first_run, _queued = await service.start(conversation.id, "Read the project", ["workspace.read"])
-        first_approval = store.conversation_detail(conversation.id).approvals[0]
-        await service.decide_approval(first_approval.id, ApprovalDecision.PROJECT)
-        await wait_for(lambda: store.run(first_run.id).status is RunStatus.SUCCEEDED)
-        assert store.project_permission_policy(project.id).workspace_read is PermissionDecision.ALLOW
+        _message, run, _queued = await service.start(conversation.id, "Do not read")
+        await wait_for(lambda: store.run(run.id).status is RunStatus.WAITING_APPROVAL)
+        approval = store.conversation_detail(conversation.id).approvals[0]
+        await service.decide_approval(approval.id, ApprovalDecision.REJECT)
+        await wait_for(lambda: store.run(run.id).status is RunStatus.SUCCEEDED)
 
-        _message, second_run, _queued = await service.start(conversation.id, "Read again", ["workspace.read"])
-        await wait_for(lambda: store.run(second_run.id).status is RunStatus.SUCCEEDED)
-        assert second_run.capability_snapshot["resolved_tools"] == ["workspace.read"]
-        assert len(adapter.requests) == 2
-
-        other = store.create_conversation(project.id)
-        store.save_project_permission_policy(
-            project.id,
-            store.project_permission_policy(project.id).model_copy(update={"workspace_read": PermissionDecision.APPROVAL}),
-        )
-        _message, rejected_run, _queued = await service.start(other.id, "Do not read", ["workspace.read"])
-        rejected_approval = store.conversation_detail(other.id).approvals[0]
-        await service.decide_approval(rejected_approval.id, ApprovalDecision.REJECT)
-        assert store.run(rejected_run.id).status is RunStatus.CANCELLED
-        assert len(adapter.requests) == 2
-        assert [kind for kind, _payload in store.events_for_run(rejected_run.id)] == ["approval_required", "approval_rejected"]
+        assert store.project_permission_policy(project.id) == policy
+        assert adapter.requests[1].resume == {"decisions": [{"type": "reject"}, {"type": "reject"}]}
 
     asyncio.run(scenario())
 
 
-def test_message_api_persists_a_pending_project_read_approval(tmp_path: Path, monkeypatch):
+def test_message_api_does_not_accept_client_supplied_tool_ids(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("HYPERAGENT_DATA_DIR", str(tmp_path / "data"))
     import app.main as main
 
@@ -123,10 +124,8 @@ def test_message_api_persists_a_pending_project_read_approval(tmp_path: Path, mo
         f"/conversations/{conversation['id']}/messages",
         json={"content": "Read the project", "tool_ids": ["workspace.read"]},
     )
-    assert response.status_code == 200
-    assert response.json()["run"]["status"] == "waiting_approval"
-
-    detail = client.get(f"/conversations/{conversation['id']}").json()
-    approval = detail["approvals"][0]
-    assert approval["action_payload"]["path"] == str(workspace.resolve())
-    assert client.post(f"/approvals/{approval['id']}/decision", json={"decision": "reject"}).json()["run"]["status"] == "cancelled"
+    assert response.status_code == 422
+    assert client.post(
+        f"/conversations/{conversation['id']}/messages",
+        json={"content": "Just answer normally"},
+    ).status_code == 200

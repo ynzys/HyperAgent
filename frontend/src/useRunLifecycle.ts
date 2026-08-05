@@ -18,9 +18,7 @@ export function runAnchorMessageId(run: Run, messages: Message[]) {
 }
 
 export function streamAssistantInsertionIndex(messages: Message[], runId: string, anchorIndex: number) {
-  const compactionNoticeIndex = messages.findIndex((message) => message.id === `context-compacted-${runId}`);
-  const compactionSummaryIndex = messages.findIndex((message) => message.id === `context-summary-${runId}`);
-  return Math.max(anchorIndex, compactionNoticeIndex, compactionSummaryIndex);
+  return anchorIndex;
 }
 
 type RunLifecycleOptions = {
@@ -66,37 +64,6 @@ export function useRunLifecycle({
     }});
   }
 
-  function applySystemEvent(conversationId: string, runId: string, text: string) {
-    dispatch({ type: "SET_CONVERSATION", value: null, transform: (current) => {
-      if (selectedConversationIdRef.current !== conversationId || current.conversation.id !== conversationId) return current;
-      if (current.messages.some((message) => message.id === `context-compacted-${runId}`)) return current;
-      const messages = [...current.messages];
-      const run = current.runs.find((item) => item.id === runId);
-      const anchorIndex = run ? messages.findIndex((message) => message.id === runAnchorMessageId(run, messages)) : messages.length - 1;
-      messages.splice(anchorIndex + 1, 0, { id: `context-compacted-${runId}`, run_id: runId, role: "system", content: text, state: "complete", created_at: new Date().toISOString() });
-      return { ...current, messages };
-    }});
-  }
-
-  function applyCompactionSummary(conversationId: string, runId: string, summary: string) {
-    dispatch({ type: "SET_CONVERSATION", value: null, transform: (current) => {
-      if (selectedConversationIdRef.current !== conversationId || current.conversation.id !== conversationId) return current;
-      if (current.messages.some((message) => message.id === `context-summary-${runId}`)) return current;
-      const messages = [...current.messages];
-      const noticeIndex = messages.findIndex((message) => message.id === `context-compacted-${runId}`);
-      const run = current.runs.find((item) => item.id === runId);
-      const anchorIndex = run ? messages.findIndex((message) => message.id === runAnchorMessageId(run, messages)) : messages.length - 1;
-      messages.splice((noticeIndex >= 0 ? noticeIndex : anchorIndex) + 1, 0, {
-        id: `context-summary-${runId}`,
-        role: "assistant",
-        content: `Conversation summary\n\n${summary}`,
-        state: "complete",
-        created_at: new Date().toISOString(),
-      });
-      return { ...current, messages };
-    }});
-  }
-
   const activeStreamsRef = useRef(new Map<string, EventSource>());
 
   // Close any still-open SSE stream when the component unmounts. Streams normally
@@ -133,8 +100,6 @@ export function useRunLifecycle({
     };
     const stream = api.events(runId, (kind, payload) => {
       if (kind === "assistant_delta") applyAssistantDelta(conversationId, runId, payload.payload.text);
-      if (kind === "context_compacted") applySystemEvent(conversationId, runId, payload.payload.message);
-      if (kind === "context_summary") applyCompactionSummary(conversationId, runId, payload.payload.summary);
       if (kind === "approval_required") {
         void api.conversation(conversationId).then((refreshed) => {
           if (selectedConversationIdRef.current === conversationId) dispatch({ type: "SET_CONVERSATION", value: refreshed });
@@ -146,7 +111,7 @@ export function useRunLifecycle({
     activeStreamsRef.current.set(runId, stream);
   }
 
-  async function send(content: string, toolIds: string[] = []) {
+  async function send(content: string) {
     if (!state.conversation || !content.trim() || state.isLoadingConversation || isArchivedConversation) return;
     const conversationId = state.conversation.conversation.id;
     const messageContent = content.trim();
@@ -154,7 +119,7 @@ export function useRunLifecycle({
     const optimistic: Message = { id: `temp-${Date.now()}`, role: "user", content: messageContent, state: "complete", created_at: new Date().toISOString() };
     dispatch({ type: "SET_CONVERSATION", value: null, transform: (current) => current.conversation.id === conversationId ? { ...current, messages: [...current.messages, optimistic] } : current });
     try {
-      const result = await api.send(conversationId, messageContent, toolIds);
+      const result = await api.send(conversationId, messageContent);
       const runResult = result.run;
       if (!result.message?.id || !runResult?.id) throw new Error("The local Runtime returned an invalid message response. Restart the backend and try again.");
       dispatch({ type: "SET_CONVERSATION", value: null, transform: (current) => current.conversation.id === conversationId ? {

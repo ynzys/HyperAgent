@@ -38,6 +38,7 @@ from .models import (
     TransportMode,
     normalize_request_protocol,
     normalize_transport_settings,
+    normalize_permission_policy,
     permission_policy_for_preset,
 )
 from .model_catalog import DiscoveredModel
@@ -368,10 +369,10 @@ class Store:
         raw = row["permission_policy_json"]
         if not raw:
             return permission_policy_for_preset(DEFAULT_PROJECT_PERMISSION_PRESET)
-        return PermissionPolicy.model_validate_json(raw)
+        return normalize_permission_policy(PermissionPolicy.model_validate_json(raw))
 
     def save_project_permission_policy(self, project_id: str, policy: PermissionPolicy) -> PermissionPolicy:
-        normalized = PermissionPolicy.model_validate(policy)
+        normalized = normalize_permission_policy(policy)
         with self.transaction() as conn:
             updated = conn.execute(
                 "UPDATE projects SET permission_policy_json = ? WHERE id = ?",
@@ -380,6 +381,9 @@ class Store:
             if not updated:
                 raise KeyError("Project not found")
         return normalized
+
+    def save_project_permission_preset(self, project_id: str, preset: ProjectPermissionPreset | str) -> PermissionPolicy:
+        return self.save_project_permission_policy(project_id, permission_policy_for_preset(preset))
 
     def projects(self, state: str = "active") -> list[Project]:
         predicates = {

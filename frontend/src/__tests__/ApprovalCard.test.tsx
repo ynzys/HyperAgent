@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ApprovalCard } from "../ApprovalCard";
 
 describe("ApprovalCard", () => {
-  it("sends the selected scope for a pending project read approval", () => {
+  it("approves a pending native tool interrupt", () => {
     const onDecide = vi.fn();
     render(<ApprovalCard
       deciding={false}
@@ -12,13 +12,13 @@ describe("ApprovalCard", () => {
         id: "approval-1",
         run_id: "run-1",
         status: "pending",
-        action_kind: "workspace.read.project-access",
-        action_payload: { project_name: "Demo", path: "C:/workspace/demo" },
+        action_kind: "deepagents.tool-interrupt",
+        action_payload: { tools: [{ name: "read_file", args: { file_path: "/README.md" } }] },
         requested_at: "2026-08-04T00:00:00Z",
       }}
     />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Allow this project" }));
-    expect(onDecide).toHaveBeenCalledWith("approval-1", "project");
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    expect(onDecide).toHaveBeenCalledWith("approval-1", "approve");
   });
 });

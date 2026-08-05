@@ -7,18 +7,19 @@ type ApprovalCardProps = {
 };
 
 export function ApprovalCard({ approval, deciding, onDecide }: ApprovalCardProps) {
-  const projectName = typeof approval.action_payload.project_name === "string" ? approval.action_payload.project_name : "Current project";
-  const path = typeof approval.action_payload.path === "string" ? approval.action_payload.path : null;
+  const actions = Array.isArray(approval.action_payload.tools) ? approval.action_payload.tools : [approval.action_payload.tool];
+  const names = actions
+    .map((action) => action && typeof action === "object" && typeof action.name === "string" ? action.name : null)
+    .filter((name): name is string => Boolean(name));
+  const toolLabel = names.length ? names.join(", ") : "Tool call";
 
   return <section className="approval-card" aria-label="Permission approval">
     <div className="approval-card-summary">
-      <strong>Read access requested</strong>
-      <span>{projectName}{path ? `: ${path}` : ""}</span>
+      <strong>Tool approval requested</strong>
+      <span>{toolLabel}</span>
     </div>
     <div className="approval-card-actions">
-      <button type="button" onClick={() => onDecide(approval.id, "once")} disabled={deciding}>Allow once</button>
-      <button type="button" onClick={() => onDecide(approval.id, "run")} disabled={deciding}>Allow this Run</button>
-      <button type="button" onClick={() => onDecide(approval.id, "project")} disabled={deciding}>Allow this project</button>
+      <button type="button" onClick={() => onDecide(approval.id, "approve")} disabled={deciding}>Approve</button>
       <button type="button" className="approval-reject" onClick={() => onDecide(approval.id, "reject")} disabled={deciding}>Reject</button>
     </div>
   </section>;

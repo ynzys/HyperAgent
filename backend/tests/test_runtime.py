@@ -148,38 +148,28 @@ def test_native_permissions_and_interrupts_match_deep_agents_modes():
     ("policy", "expected_backend", "expected_permissions", "expected_interrupts"),
     [
         (
-            PermissionPolicy(
-                filesystem_read=PermissionDecision.INTERRUPT,
-                filesystem_write=PermissionDecision.DENY,
-                execute=PermissionDecision.DENY,
-            ),
+            permission_policy_for_preset(ProjectPermissionPreset.CONTROLLED),
             "filesystem",
             [
                 (["read"], ["/**"], "interrupt"),
-                (["write"], ["/**"], "deny"),
+                (["write"], ["/**"], "interrupt"),
             ],
             {},
         ),
         (
-            PermissionPolicy(
-                execution_backend="local_shell",
-                filesystem_read=PermissionDecision.INTERRUPT,
-                filesystem_write=PermissionDecision.INTERRUPT,
-                execute=PermissionDecision.INTERRUPT,
-            ),
+            permission_policy_for_preset(ProjectPermissionPreset.PROJECT_FULL),
+            "filesystem",
+            [
+                (["read"], ["/**"], "allow"),
+                (["write"], ["/**"], "allow"),
+            ],
+            {},
+        ),
+        (
+            permission_policy_for_preset(ProjectPermissionPreset.FULL_ACCESS),
             "local_shell",
             None,
-            {
-                "ls": True,
-                "read_file": True,
-                "glob": True,
-                "grep": True,
-                "write_file": True,
-                "edit_file": True,
-                "delete": True,
-                "execute": True,
-                "task": True,
-            },
+            {},
         ),
     ],
 )

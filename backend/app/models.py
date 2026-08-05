@@ -58,6 +58,7 @@ class PermissionPolicy(BaseModel):
         if not isinstance(value, dict):
             return value
         policy = dict(value)
+        legacy_execute = policy.get("shell_execute")
         for legacy, native in {
             "workspace_read": "filesystem_read",
             "workspace_write": "filesystem_write",
@@ -66,6 +67,8 @@ class PermissionPolicy(BaseModel):
             if native not in policy and legacy in policy:
                 policy[native] = policy[legacy]
             policy.pop(legacy, None)
+        if legacy_execute == PermissionDecision.ALLOW.value and "execution_backend" not in policy:
+            policy["execution_backend"] = ExecutionBackend.LOCAL_SHELL.value
         policy.pop("workspace_scope", None)
         policy.pop("network_request", None)
         policy.pop("mcp_invoke", None)
@@ -87,10 +90,8 @@ def permission_policy_for_preset(preset: ProjectPermissionPreset | str) -> Permi
         )
     if selected is ProjectPermissionPreset.PROJECT_FULL:
         return PermissionPolicy(
-            execution_backend=ExecutionBackend.LOCAL_SHELL,
             filesystem_read=PermissionDecision.ALLOW,
             filesystem_write=PermissionDecision.ALLOW,
-            execute=PermissionDecision.INTERRUPT,
         )
     if selected is ProjectPermissionPreset.FULL_ACCESS:
         return PermissionPolicy(
@@ -100,10 +101,8 @@ def permission_policy_for_preset(preset: ProjectPermissionPreset | str) -> Permi
             execute=PermissionDecision.ALLOW,
         )
     return PermissionPolicy(
-        execution_backend=ExecutionBackend.LOCAL_SHELL,
         filesystem_read=PermissionDecision.INTERRUPT,
         filesystem_write=PermissionDecision.INTERRUPT,
-        execute=PermissionDecision.INTERRUPT,
     )
 
 
@@ -118,21 +117,21 @@ def preset_for_permission_policy(policy: PermissionPolicy) -> ProjectPermissionP
 
 
 def normalize_permission_policy(policy: PermissionPolicy) -> PermissionPolicy:
-    """Fold legacy explicit tool combinations into the current four-level model."""
+    """Restore interim native presets without widening their execution capability."""
 
     normalized = PermissionPolicy.model_validate(policy)
     if normalized == PermissionPolicy(
-        execution_backend=ExecutionBackend.FILESYSTEM,
+        execution_backend=ExecutionBackend.LOCAL_SHELL,
         filesystem_read=PermissionDecision.INTERRUPT,
         filesystem_write=PermissionDecision.INTERRUPT,
-        execute=PermissionDecision.DENY,
+        execute=PermissionDecision.INTERRUPT,
     ):
         return permission_policy_for_preset(ProjectPermissionPreset.CONTROLLED)
     if normalized == PermissionPolicy(
-        execution_backend=ExecutionBackend.FILESYSTEM,
+        execution_backend=ExecutionBackend.LOCAL_SHELL,
         filesystem_read=PermissionDecision.ALLOW,
         filesystem_write=PermissionDecision.ALLOW,
-        execute=PermissionDecision.DENY,
+        execute=PermissionDecision.INTERRUPT,
     ):
         return permission_policy_for_preset(ProjectPermissionPreset.PROJECT_FULL)
     return normalized

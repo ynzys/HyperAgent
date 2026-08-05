@@ -521,8 +521,8 @@ export function Settings({ profiles, project = null, theme, resolvedTheme, accen
                 <span className="permission-preset-title">{preset.title}</span><small>{preset.detail}</small>
               </button>)}
             </div>
-            {!currentProjectPermissionPreset && <p className="permission-status">This directory has a legacy custom policy. Choose a level above to normalize it.</p>}
-            <p className="permission-warning">Project file tools stay rooted at this directory. Commands and subagent tasks can reach outside the project, so they ask for approval until Full access.</p>
+            {!currentProjectPermissionPreset && <p className="permission-status">This directory uses a custom policy. Choose a level above to replace it.</p>}
+            <p className="permission-warning">Project file tools stay rooted at this directory. Only Full access enables commands and subagent tasks; they run as your Windows user and can reach outside the project.</p>
             {permissionPolicyError && <div className="form-error" role="alert">{permissionPolicyError}</div>}
           </div>}
           {!permissionPolicyLoading && !project && <p className="permission-status">Project permissions become available after opening a project.</p>}

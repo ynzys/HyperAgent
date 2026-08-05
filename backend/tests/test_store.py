@@ -1,3 +1,4 @@
+import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
@@ -5,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from app.models import PermissionDecision, ProjectPermissionPreset, RunStatus
+from app.models import ExecutionBackend, PermissionDecision, PermissionPolicy, ProjectPermissionPreset, RunStatus, permission_policy_for_preset
 from app.store import Store
 
 
@@ -42,15 +43,87 @@ def test_project_permission_policies_are_scoped_and_persistent(tmp_path: Path):
     second = store.open_project(str(second_workspace))
     assert store.project_permission_policy(second.id).filesystem_read == PermissionDecision.ALLOW
     assert store.project_permission_policy(second.id).filesystem_write == PermissionDecision.ALLOW
-    assert store.project_permission_policy(second.id).execute == PermissionDecision.INTERRUPT
+    assert store.project_permission_policy(second.id).execution_backend == ExecutionBackend.FILESYSTEM
+    assert store.project_permission_policy(second.id).execute == PermissionDecision.DENY
     assert store.project_permission_policy(first.id).filesystem_read == PermissionDecision.INTERRUPT
 
     store.save_project_permission_preset(first.id, ProjectPermissionPreset.FULL_ACCESS)
     reopened = Store(database)
     restored = reopened.project_permission_policy(first.id)
+    assert restored.execution_backend == ExecutionBackend.LOCAL_SHELL
     assert restored.filesystem_read == PermissionDecision.ALLOW
     assert restored.filesystem_write == PermissionDecision.ALLOW
     assert restored.execute == PermissionDecision.ALLOW
+
+
+def test_permission_policy_migration_restores_original_preset_boundaries(tmp_path: Path):
+    database = tmp_path / "state" / "foundation.sqlite3"
+    store = Store(database)
+    policies = [
+        (
+            {
+                "workspace_read": "approval",
+                "workspace_write": "approval",
+                "shell_execute": "deny",
+            },
+            ProjectPermissionPreset.CONTROLLED,
+        ),
+        (
+            {
+                "workspace_read": "allow",
+                "workspace_write": "allow",
+                "shell_execute": "deny",
+            },
+            ProjectPermissionPreset.PROJECT_FULL,
+        ),
+        (
+            {
+                "execution_backend": "local_shell",
+                "filesystem_read": "interrupt",
+                "filesystem_write": "interrupt",
+                "execute": "interrupt",
+            },
+            ProjectPermissionPreset.CONTROLLED,
+        ),
+        (
+            {
+                "execution_backend": "local_shell",
+                "filesystem_read": "allow",
+                "filesystem_write": "allow",
+                "execute": "interrupt",
+            },
+            ProjectPermissionPreset.PROJECT_FULL,
+        ),
+        (
+            {
+                "workspace_read": "allow",
+                "workspace_write": "allow",
+                "shell_execute": "allow",
+            },
+            ProjectPermissionPreset.FULL_ACCESS,
+        ),
+    ]
+    project_ids: list[tuple[str, ProjectPermissionPreset]] = []
+    for index, (serialized, expected_preset) in enumerate(policies):
+        workspace = tmp_path / f"workspace-{index}"
+        workspace.mkdir()
+        project = store.open_project(str(workspace))
+        with store.transaction() as conn:
+            conn.execute(
+                "UPDATE projects SET permission_policy_json = ? WHERE id = ?",
+                (json.dumps(serialized), project.id),
+            )
+        project_ids.append((project.id, expected_preset))
+
+    reopened = Store(database)
+    for project_id, expected_preset in project_ids:
+        expected = permission_policy_for_preset(expected_preset)
+        assert reopened.project_permission_policy(project_id) == expected
+        persisted = reopened.conn.execute(
+            "SELECT permission_policy_json FROM projects WHERE id = ?",
+            (project_id,),
+        ).fetchone()["permission_policy_json"]
+        assert json.loads(persisted) == expected.model_dump(mode="json")
 
 
 def test_additive_run_and_event_columns_do_not_break_writes_after_a_code_rollback(tmp_path: Path):

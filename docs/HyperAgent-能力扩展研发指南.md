@@ -99,6 +99,7 @@ Command(resume={ decisions })
 
 | 预设 | 后端 | 文件 | 执行 |
 | --- | --- | --- | --- |
+| Chat only | 无工具后端 | 不可用 | 不可用 |
 | Controlled access | `filesystem` | 读取、写入均 `interrupt` | `deny` |
 | Project full access | `filesystem` | 读取、写入均 `allow` | `deny` |
 | Full access | `local_shell` | 读取、写入均 `allow` | `allow` |

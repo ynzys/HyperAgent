@@ -37,17 +37,17 @@ const project: Project = {
 };
 
 const controlledPolicy: PermissionPolicy = {
-  execution_backend: "local_shell",
+  execution_backend: "filesystem",
   filesystem_read: "interrupt",
   filesystem_write: "interrupt",
-  execute: "interrupt",
+  execute: "deny",
 };
 
 const projectFullPolicy: PermissionPolicy = {
-  execution_backend: "local_shell",
+  execution_backend: "filesystem",
   filesystem_read: "allow",
   filesystem_write: "allow",
-  execute: "interrupt",
+  execute: "deny",
 };
 
 describe("Settings model capabilities", () => {
@@ -189,7 +189,7 @@ describe("Settings model capabilities", () => {
     render(<Settings profiles={[profile]} project={project} theme="dark" resolvedTheme="dark" accent="neutral" onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Permissions" }));
-    expect(await screen.findByText("Project file tools stay rooted at this directory. Commands and subagent tasks can reach outside the project, so they ask for approval until Full access.")).toBeInTheDocument();
+    expect(await screen.findByText("Project file tools stay rooted at this directory. Only Full access enables commands and subagent tasks; they run as your Windows user and can reach outside the project.")).toBeInTheDocument();
     expect(screen.getByText("Used only when a folder is registered for the first time. It does not change existing directories.")).toBeInTheDocument();
     expect(screen.getByText("Shared by every chat in this directory. The composer menu updates this same policy.")).toBeInTheDocument();
     expect(screen.queryByLabelText("Execution environment")).not.toBeInTheDocument();

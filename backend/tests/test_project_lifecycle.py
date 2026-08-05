@@ -97,9 +97,9 @@ def test_project_permission_policy_can_be_read_and_updated(tmp_path: Path, monke
 
     initial = client.get(f"/projects/{project['id']}/permission-policy")
     assert initial.status_code == 200
-    assert initial.json()["execution_backend"] == "local_shell"
+    assert initial.json()["execution_backend"] == "filesystem"
     assert initial.json()["filesystem_read"] == "interrupt"
-    assert initial.json()["execute"] == "interrupt"
+    assert initial.json()["execute"] == "deny"
 
     updated = client.put(
         f"/projects/{project['id']}/permission-policy",
@@ -107,8 +107,8 @@ def test_project_permission_policy_can_be_read_and_updated(tmp_path: Path, monke
     )
     assert updated.status_code == 200
     assert updated.json()["filesystem_read"] == "allow"
-    assert updated.json()["execution_backend"] == "local_shell"
-    assert updated.json()["execute"] == "interrupt"
+    assert updated.json()["execution_backend"] == "filesystem"
+    assert updated.json()["execute"] == "deny"
     assert client.get(f"/projects/{project['id']}/permission-policy").json()["filesystem_read"] == "allow"
     assert client.get("/projects/missing/permission-policy").status_code == 404
 

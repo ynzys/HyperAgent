@@ -221,6 +221,7 @@ class Store:
             "UPDATE projects SET permission_policy_json = ? WHERE permission_policy_json IS NULL OR permission_policy_json = ''",
             (default_policy_json,),
         )
+        self._migrate_project_permission_policies()
 
         run_columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(runs)")}
         if "permission_policy_json" not in run_columns:
@@ -304,6 +305,22 @@ class Store:
             self.conn.executemany(
                 "UPDATE model_profiles SET transport_mode = ?, proxy_url = ?, updated_at = ? WHERE id = ?",
                 [(mode, proxy_url, now(), profile_id) for mode, proxy_url, profile_id in updates],
+            )
+
+    def _migrate_project_permission_policies(self) -> None:
+        """Persist native policy fields while restoring the original preset boundaries."""
+
+        rows = self.conn.execute("SELECT id, permission_policy_json FROM projects").fetchall()
+        updates: list[tuple[str, str]] = []
+        for row in rows:
+            policy = normalize_permission_policy(PermissionPolicy.model_validate_json(row["permission_policy_json"]))
+            serialized = policy.model_dump_json()
+            if serialized != row["permission_policy_json"]:
+                updates.append((serialized, row["id"]))
+        if updates:
+            self.conn.executemany(
+                "UPDATE projects SET permission_policy_json = ? WHERE id = ?",
+                updates,
             )
 
     def _migrate_model_profile_request_protocols(self) -> None:

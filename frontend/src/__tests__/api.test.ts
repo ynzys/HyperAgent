@@ -160,10 +160,10 @@ describe("api.saveProjectPermissionPreset", () => {
 
   it("writes only the selected permission level, not native policy fields", async () => {
     const savedPolicy = {
-      execution_backend: "local_shell",
+      execution_backend: "filesystem",
       filesystem_read: "allow",
       filesystem_write: "allow",
-      execute: "interrupt",
+      execute: "deny",
     };
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(runtimeTokenResponse())

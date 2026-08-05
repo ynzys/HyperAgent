@@ -14,16 +14,16 @@ export const PERMISSION_PRESET_POLICIES: Record<ProjectPermissionPreset, Permiss
     execute: "deny",
   },
   controlled: {
-    execution_backend: "local_shell",
+    execution_backend: "filesystem",
     filesystem_read: "interrupt",
     filesystem_write: "interrupt",
-    execute: "interrupt",
+    execute: "deny",
   },
   project_full: {
-    execution_backend: "local_shell",
+    execution_backend: "filesystem",
     filesystem_read: "allow",
     filesystem_write: "allow",
-    execute: "interrupt",
+    execute: "deny",
   },
   full_access: {
     execution_backend: "local_shell",
@@ -35,8 +35,8 @@ export const PERMISSION_PRESET_POLICIES: Record<ProjectPermissionPreset, Permiss
 
 export const PERMISSION_PRESETS: PermissionPresetOption[] = [
   { id: "chat_only", title: "Chat only", detail: "No project tools are available." },
-  { id: "controlled", title: "Controlled access", detail: "Ask before file access, command execution, or subagent work." },
-  { id: "project_full", title: "Project full access", detail: "Allow project file tools; ask before commands and subagents." },
+  { id: "controlled", title: "Controlled access", detail: "Ask before reading or changing project files. Commands and subagents are unavailable." },
+  { id: "project_full", title: "Project full access", detail: "Allow project file tools. Commands and subagents are unavailable." },
   { id: "full_access", title: "Full access", detail: "Allow file, command, and subagent tools without approval." },
 ];
 

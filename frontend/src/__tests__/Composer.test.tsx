@@ -10,10 +10,16 @@ describe("Composer project tool permissions", () => {
     vi.spyOn(api, "contextUsage").mockResolvedValue({});
 
     const controlledPolicy: PermissionPolicy = {
-      execution_backend: "local_shell",
+      execution_backend: "filesystem",
       filesystem_read: "interrupt",
       filesystem_write: "interrupt",
-      execute: "interrupt",
+      execute: "deny",
+    };
+    const projectFullPolicy: PermissionPolicy = {
+      execution_backend: "filesystem",
+      filesystem_read: "allow",
+      filesystem_write: "allow",
+      execute: "deny",
     };
     const fullAccessPolicy: PermissionPolicy = {
       execution_backend: "local_shell",
@@ -31,7 +37,7 @@ describe("Composer project tool permissions", () => {
     let policy: PermissionPolicy = controlledPolicy;
     vi.spyOn(api, "projectPermissionPolicy").mockImplementation(async () => policy);
     const saveProjectPermissionPreset = vi.spyOn(api, "saveProjectPermissionPreset").mockImplementation(async (_projectId, preset) => {
-      policy = preset === "full_access" ? fullAccessPolicy : preset === "chat_only" ? chatOnlyPolicy : controlledPolicy;
+      policy = preset === "full_access" ? fullAccessPolicy : preset === "project_full" ? projectFullPolicy : preset === "chat_only" ? chatOnlyPolicy : controlledPolicy;
       return policy;
     });
     const onSend = vi.fn().mockResolvedValue(undefined);
@@ -65,6 +71,11 @@ describe("Composer project tool permissions", () => {
 
     fireEvent.change(composerInput, { target: { value: "Read now" } });
     fireEvent.click(await screen.findByRole("button", { name: "Project tool permission: Controlled access" }));
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: /Project full access/ }));
+    await waitFor(() => expect(saveProjectPermissionPreset).toHaveBeenLastCalledWith("project-1", "project_full"));
+    expect(screen.getByRole("button", { name: "Project tool permission: Project full access" })).not.toHaveClass("full-access");
+
+    fireEvent.click(screen.getByRole("button", { name: "Project tool permission: Project full access" }));
     fireEvent.click(await screen.findByRole("menuitemradio", { name: /Full access/ }));
     await waitFor(() => expect(saveProjectPermissionPreset).toHaveBeenLastCalledWith("project-1", "full_access"));
     expect(screen.getByRole("button", { name: "Project tool permission: Full access" })).toHaveClass("full-access");

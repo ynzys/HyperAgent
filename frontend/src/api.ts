@@ -189,7 +189,7 @@ export const api = {
   saveContextSettings: (settings: ContextSettings) => request<ContextSettings>("/context-settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settings) }),
   applicationSettings: () => request<ApplicationSettings>("/application-settings"),
   saveApplicationSettings: (settings: ApplicationSettings) => request<ApplicationSettings>("/application-settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settings) }),
-  projectPermissionPolicy: (id: string) => request<PermissionPolicy>(`/projects/${id}/permission-policy`),
+  projectPermissionPolicy: (id: string, signal?: AbortSignal) => request<PermissionPolicy>(`/projects/${id}/permission-policy`, { signal }),
   saveProjectPermissionPreset: (id: string, preset: ProjectPermissionPreset) => request<PermissionPolicy>(`/projects/${id}/permission-policy`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ preset }) }),
   events: (runId: string, handler: (kind: string, payload: any) => void) => {
     const stream = new EventSource(`${API}/runs/${runId}/events`);

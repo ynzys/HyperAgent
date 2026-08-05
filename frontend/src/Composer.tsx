@@ -32,10 +32,12 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
   const [draft, setDraft] = useState("");
   const [toolMenuOpen, setToolMenuOpen] = useState(false);
   const [projectPermissionPolicy, setProjectPermissionPolicy] = useState<PermissionPolicy | null>(null);
+  const [toolPolicyLoading, setToolPolicyLoading] = useState(false);
   const [toolPolicySaving, setToolPolicySaving] = useState(false);
   const [toolPolicyError, setToolPolicyError] = useState<string | null>(null);
   const toolMenuRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const policyRequestVersionRef = useRef(0);
   const contextModelKey = `${selectedProfileId}:${selectedModelId}:${contextCapabilityKey}`;
 
   useLayoutEffect(() => {
@@ -52,25 +54,56 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
   }, [conversationId]);
 
   useEffect(() => {
+    const requestVersion = ++policyRequestVersionRef.current;
     if (!project) {
       setProjectPermissionPolicy(null);
+      setToolPolicyLoading(false);
       setToolPolicyError(null);
       return;
     }
-    let disposed = false;
-    void api.projectPermissionPolicy(project.id)
-      .then((policy) => { if (!disposed) setProjectPermissionPolicy(policy); })
-      .catch(() => { if (!disposed) setToolPolicyError("Unable to load the current project policy."); });
-    return () => { disposed = true; };
+    const controller = new AbortController();
+    setProjectPermissionPolicy(null);
+    setToolPolicyLoading(true);
+    setToolPolicyError(null);
+    void api.projectPermissionPolicy(project.id, controller.signal)
+      .then((policy) => {
+        if (controller.signal.aborted || requestVersion !== policyRequestVersionRef.current) return;
+        setProjectPermissionPolicy(policy);
+        setToolPolicyError(null);
+      })
+      .catch(() => {
+        if (controller.signal.aborted || requestVersion !== policyRequestVersionRef.current) return;
+        setProjectPermissionPolicy(null);
+        setToolPolicyError("Unable to load the current project policy.");
+      })
+      .finally(() => {
+        if (requestVersion === policyRequestVersionRef.current) setToolPolicyLoading(false);
+      });
+    return () => { controller.abort(); };
   }, [project?.id, projectPolicyVersion]);
 
   useEffect(() => {
     if (!toolMenuOpen || !project || toolPolicySaving) return;
-    let disposed = false;
-    void api.projectPermissionPolicy(project.id)
-      .then((policy) => { if (!disposed) { setProjectPermissionPolicy(policy); setToolPolicyError(null); } })
-      .catch(() => { if (!disposed) setToolPolicyError("Unable to load the current project policy."); });
-    return () => { disposed = true; };
+    const controller = new AbortController();
+    const requestVersion = ++policyRequestVersionRef.current;
+    const hadPolicy = projectPermissionPolicy !== null;
+    setToolPolicyLoading(true);
+    setToolPolicyError(null);
+    void api.projectPermissionPolicy(project.id, controller.signal)
+      .then((policy) => {
+        if (controller.signal.aborted || requestVersion !== policyRequestVersionRef.current) return;
+        setProjectPermissionPolicy(policy);
+        setToolPolicyError(null);
+      })
+      .catch(() => {
+        if (controller.signal.aborted || requestVersion !== policyRequestVersionRef.current) return;
+        if (!hadPolicy) setProjectPermissionPolicy(null);
+        setToolPolicyError("Unable to load the current project policy.");
+      })
+      .finally(() => {
+        if (requestVersion === policyRequestVersionRef.current) setToolPolicyLoading(false);
+      });
+    return () => { controller.abort(); };
   }, [project?.id, toolMenuOpen, toolPolicySaving]);
 
   useEffect(() => {
@@ -117,8 +150,16 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
   }
 
   const selectedPermissionPreset = projectPermissionPolicy ? presetForPolicy(projectPermissionPolicy) : null;
-  const toolPermissionUnavailable = !project || !projectPermissionPolicy || toolPolicySaving;
-  const toolPermissionLabel = projectPermissionPolicy ? (selectedPermissionPreset ? PERMISSION_PRESET_LABELS[selectedPermissionPreset] : "Custom") : !project ? "Chat only" : "";
+  const toolPermissionUnavailable = !project || !projectPermissionPolicy || toolPolicyLoading || toolPolicySaving;
+  const toolPermissionLabel = !project
+    ? "No project"
+    : toolPolicyLoading || (!projectPermissionPolicy && !toolPolicyError)
+      ? "Loading permission..."
+      : projectPermissionPolicy
+        ? (selectedPermissionPreset
+          ? PERMISSION_PRESET_LABELS[selectedPermissionPreset]
+          : "Custom")
+        : "Permission unavailable";
 
   return <form className="composer" onSubmit={submit}>
     <div className="composer-status-row">
@@ -129,7 +170,7 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
       <textarea ref={textareaRef} value={draft} onChange={(event) => setDraft(event.target.value)} placeholder={archived ? "Restore this chat to continue" : runActive ? "Run active - type to queue a reply" : "Ask about this project..."} disabled={archived} rows={1} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} />
       <div className="composer-controls">
         <div className="composer-tool-menu-anchor" ref={toolMenuRef}>
-          <button type="button" className={`composer-tool-selector${selectedPermissionPreset === "full_access" ? " full-access" : ""}`} onClick={() => setToolMenuOpen((current) => !current)} disabled={archived} aria-label={`Project tool permission: ${toolPermissionLabel}`} aria-expanded={toolMenuOpen} aria-haspopup="menu" aria-controls="project-tool-permissions-menu"><span>{toolPermissionLabel}</span><ChevronDown size={15} aria-hidden="true" /></button>
+          <button type="button" className={`composer-tool-selector${selectedPermissionPreset === "full_access" ? " full-access" : ""}`} onClick={() => setToolMenuOpen((current) => !current)} disabled={archived} aria-label={`Project tool permission: ${toolPermissionLabel}`} aria-busy={toolPolicyLoading} aria-expanded={toolMenuOpen} aria-haspopup="menu" aria-controls="project-tool-permissions-menu"><span>{toolPermissionLabel}</span><ChevronDown size={15} aria-hidden="true" /></button>
           {toolMenuOpen && <div id="project-tool-permissions-menu" className="composer-capability-menu" role="menu" aria-label="Project tool permissions">
             {PERMISSION_PRESETS.map((preset, index) => <Fragment key={preset.id}>
               {index === 1 && <div className="composer-capability-separator" />}

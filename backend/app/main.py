@@ -203,12 +203,14 @@ class ContextSettingsRequest(BaseModel):
 class ApplicationSettingsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    default_web_url: str
+    default_web_url: str | None = None
     default_project_permission_preset: ProjectPermissionPreset | None = None
 
     @field_validator("default_web_url")
     @classmethod
-    def validate_default_web_url(cls, value: str) -> str:
+    def validate_default_web_url(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         return normalize_default_web_url(value)
 
 

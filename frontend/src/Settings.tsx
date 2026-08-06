@@ -351,7 +351,6 @@ export function Settings({ profiles, project = null, theme, resolvedTheme, accen
     setApplicationSettingsError(null);
     try {
       const saved = await api.saveApplicationSettings({
-        default_web_url: defaultWebUrl.trim(),
         default_project_permission_preset: defaultPermissionPreset,
       });
       setDefaultPermissionPreset(saved.default_project_permission_preset || defaultPermissionPreset);

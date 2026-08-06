@@ -200,7 +200,7 @@ describe("Settings model capabilities", () => {
     const projectFullChoices = await screen.findAllByRole("radio", { name: /Project full access/ });
     fireEvent.click(projectFullChoices[0]);
     fireEvent.click(screen.getByRole("button", { name: "Save default policy" }));
-    await waitFor(() => expect(saveApplicationSettings).toHaveBeenCalledWith({ default_web_url: "https://www.baidu.com", default_project_permission_preset: "project_full" }));
+    await waitFor(() => expect(saveApplicationSettings).toHaveBeenCalledWith({ default_project_permission_preset: "project_full" }));
 
     fireEvent.click(projectFullChoices[1]);
     await waitFor(() => expect(saveProjectPermissionPreset).toHaveBeenCalledWith("project-1", "project_full"));

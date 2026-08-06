@@ -1345,12 +1345,12 @@ class Store:
 
     def save_application_settings(
         self,
-        default_web_url: str,
+        default_web_url: str | None = None,
         default_project_permission_preset: ProjectPermissionPreset | str | None = None,
     ) -> ApplicationSettings:
         current = self.application_settings()
         settings = ApplicationSettings(
-            default_web_url=default_web_url,
+            default_web_url=default_web_url if default_web_url is not None else current.default_web_url,
             default_project_permission_preset=default_project_permission_preset or current.default_project_permission_preset,
         )
         with self.transaction() as conn:

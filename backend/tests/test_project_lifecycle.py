@@ -121,7 +121,11 @@ def test_project_permission_policy_can_be_read_and_updated(tmp_path: Path, monke
             "execute": "deny",
         },
     )
-    assert explicit_policy.status_code == 422
+    assert explicit_policy.status_code == 200
+    assert explicit_policy.json()["execution_backend"] == "local_shell"
+    assert explicit_policy.json()["filesystem_read"] == "allow"
+    assert explicit_policy.json()["filesystem_write"] == "interrupt"
+    assert explicit_policy.json()["execute"] == "deny"
 
 
 def test_project_removal_is_separate_from_archiving_and_deletion_keeps_workspace(tmp_path: Path, monkeypatch):

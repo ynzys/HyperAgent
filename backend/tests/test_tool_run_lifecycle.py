@@ -151,6 +151,7 @@ def test_pre_approval_assistant_message_is_finalized_and_replay_is_skipped(tmp_p
 
 
 def test_message_api_does_not_accept_client_supplied_tool_ids(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("HYPERAGENT_DATA_DIR", str(tmp_path / "data"))
     import app.main as main
 
     main = importlib.reload(main)

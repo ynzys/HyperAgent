@@ -356,6 +356,80 @@ def test_chat_only_policy_uses_base_chat_without_native_tools(tmp_path: Path, mo
     assert captured["agent"]["system_prompt"] == runtime.BASE_CHAT_SYSTEM_PROMPT
 
 
+def test_deep_agents_adapter_streams_only_visible_assistant_text(tmp_path: Path, monkeypatch):
+    class FakeStateBackend:
+        pass
+
+    class FakeAgentMiddleware:
+        pass
+
+    class FakeSummarizationMiddleware:
+        def __init__(self, **_kwargs):
+            pass
+
+    class FakeChatOpenAI:
+        def __init__(self, **_kwargs):
+            self.profile = None
+
+    class FakeAgent:
+        def stream(self, *_args, **_kwargs):
+            yield ToolMessage(content='{"path":"","entries":[],"truncated":false}', tool_call_id="call-1"), {}
+            yield AIMessageChunk(content="<think>private reasoning</think>"), {}
+            yield AIMessage(content="Visible reply"), {}
+
+    def fake_create_deep_agent(**_kwargs):
+        return _fake_compiled_agent(FakeAgent())
+
+    @contextmanager
+    def fake_model_http_client(*_args, **_kwargs):
+        yield object()
+
+    @contextmanager
+    def fake_checkpointer(*_args, **_kwargs):
+        yield object()
+
+    now = datetime.now(timezone.utc)
+    request = RunRequest(
+        run_id="run-1",
+        thread_id="thread-1",
+        project_path=tmp_path,
+        prompt="inspect files",
+        profile=ModelProfile(
+            id="profile-1",
+            name="Test profile",
+            model="test-model",
+            api_key_env="HYPERAGENT_TEST_API_KEY",
+            api_key_configured=True,
+            created_at=now,
+            updated_at=now,
+        ),
+        permission_policy=permission_policy_for_preset(ProjectPermissionPreset.CHAT_ONLY),
+    )
+    adapter = DeepAgentsAdapter(tmp_path / "runtime")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
+    monkeypatch.setattr(
+        adapter,
+        "_load_runtime_dependencies",
+        lambda: (
+            fake_create_deep_agent,
+            FakeStateBackend,
+            object,
+            object,
+            FakeChatOpenAI,
+            FakeAgentMiddleware,
+            FakeSummarizationMiddleware,
+            {"name": "general-purpose", "description": "", "system_prompt": ""},
+            SimpleNamespace(from_conn_string=fake_checkpointer),
+        ),
+    )
+
+    events = asyncio.run(_collect_runtime_events(adapter, request))
+
+    assert [event.kind for event in events] == ["runtime", "assistant_delta", "completed"]
+    assert events[1].payload["text"] == "Visible reply"
+
+
 def test_deep_agents_filesystem_interrupt_resumes_the_real_tool_call(tmp_path: Path, monkeypatch):
     import langchain_openai
 

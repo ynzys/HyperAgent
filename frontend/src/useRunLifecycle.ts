@@ -108,6 +108,7 @@ export function useRunLifecycle({
   function applyAssistantDelta(conversationId: string, runId: string, text: string) {
     dispatch({ type: "SET_CONVERSATION", value: null, transform: (current) => {
       if (selectedConversationIdRef.current !== conversationId || current.conversation.id !== conversationId) return current;
+      if (current.approvals.some((a) => a.run_id === runId && a.status === "pending")) return current;
       const messages = [...current.messages];
       const assistantIndex = messages.reduce(
         (latest, message, index) => message.role === "assistant" && message.run_id === runId ? index : latest,

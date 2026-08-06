@@ -12,8 +12,9 @@ from app.store import Store
 
 
 class InterruptingAdapter:
-    def __init__(self) -> None:
-        self.requests = []
+    def __init__(self, pre_interrupt_text: str | None = None) -> None:
+        self.requests: list = []
+        self.pre_interrupt_text = pre_interrupt_text
 
     def effective_context(self, _thread_id: str):
         return None
@@ -21,6 +22,8 @@ class InterruptingAdapter:
     async def start(self, request):
         self.requests.append(request)
         if request.resume is None:
+            if self.pre_interrupt_text is not None:
+                yield RuntimeEvent(kind="assistant_delta", payload={"text": self.pre_interrupt_text})
             yield RuntimeEvent(
                 kind="tool_interrupt",
                 payload={
@@ -33,6 +36,9 @@ class InterruptingAdapter:
                 },
             )
             return
+        if self.pre_interrupt_text is not None:
+            # Replay the pre-interrupt text that LangGraph would re-emit on resume
+            yield RuntimeEvent(kind="assistant_delta", payload={"text": self.pre_interrupt_text})
         yield RuntimeEvent(kind="assistant_delta", payload={"text": "Native tool decision resumed."})
         yield RuntimeEvent(kind="completed")
 
@@ -45,14 +51,14 @@ async def wait_for(predicate) -> None:
     raise AssertionError("condition was not met")
 
 
-def tool_runtime(tmp_path: Path):
+def tool_runtime(tmp_path: Path, pre_interrupt_text: str | None = None):
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     store = Store(tmp_path / "state" / "foundation.sqlite3")
     project = store.open_project(str(workspace))
     conversation = store.create_conversation(project.id)
     service = RuntimeService(store)
-    adapter = InterruptingAdapter()
+    adapter = InterruptingAdapter(pre_interrupt_text)
     service.adapter = adapter
     return service, store, project, conversation, adapter
 
@@ -111,8 +117,40 @@ def test_rejected_native_tool_call_resumes_the_same_run_without_changing_project
     asyncio.run(scenario())
 
 
+def test_pre_approval_assistant_message_is_finalized_and_replay_is_skipped(tmp_path: Path):
+    """After approve, the pre-approval assistant text must not appear twice."""
+
+    async def scenario() -> None:
+        service, store, _project, conversation, adapter = tool_runtime(tmp_path, "Let me check that file.")
+
+        _message, run, queued = await service.start(conversation.id, "Read the file")
+        assert queued is False
+        await wait_for(lambda: store.run(run.id).status is RunStatus.WAITING_APPROVAL)
+
+        detail = store.conversation_detail(conversation.id)
+        assistants = [m for m in detail.messages if m.role == "assistant"]
+        assert len(assistants) == 1
+        assert assistants[0].content == "Let me check that file."
+        assert assistants[0].state == "complete"
+
+        approval = detail.approvals[0]
+        await service.decide_approval(approval.id, ApprovalDecision.APPROVE)
+        await wait_for(lambda: store.run(run.id).status is RunStatus.SUCCEEDED)
+
+        detail = store.conversation_detail(conversation.id)
+        assistants = [m for m in detail.messages if m.role == "assistant"]
+        assert len(assistants) <= 2, "replay text must not create extra assistant messages"
+        # Exactly one complete pre-approval message + one new resume message
+        complete = [m for m in assistants if m.state == "complete"]
+        assert [m.content for m in complete] == [
+            "Let me check that file.",
+            "Native tool decision resumed.",
+        ]
+
+    asyncio.run(scenario())
+
+
 def test_message_api_does_not_accept_client_supplied_tool_ids(tmp_path: Path, monkeypatch):
-    monkeypatch.setenv("HYPERAGENT_DATA_DIR", str(tmp_path / "data"))
     import app.main as main
 
     main = importlib.reload(main)

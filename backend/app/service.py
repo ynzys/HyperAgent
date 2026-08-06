@@ -464,6 +464,14 @@ class RuntimeService:
             assistant = None
             pending_compaction_summary: str | None = None
             compaction_detected = False
+            resuming = resume is not None
+            replay_remaining = 0
+            if resuming:
+                detail = self.store.conversation_detail(run.conversation_id)
+                for m in reversed(detail.messages):
+                    if m.run_id == run_id and m.role == "assistant" and m.state == "complete":
+                        replay_remaining = len(m.content)
+                        break
             try:
                 self.store.mark_run(run_id, RunStatus.RESOLVING)
                 conversation = self.store.conversation_summary(run.conversation_id)
@@ -485,9 +493,16 @@ class RuntimeService:
                 async for event in self.adapter.start(request):
                     self.store.add_event(run_id, event.kind, event.payload)
                     if event.kind == "assistant_delta":
+                        text = event.payload["text"]
+                        if replay_remaining > 0:
+                            skip = min(replay_remaining, len(text))
+                            replay_remaining -= len(text)
+                            text = text[skip:]
+                            if not text:
+                                continue
                         if assistant is None:
                             assistant = self.store.create_assistant_message(run_id)
-                        assistant = self.store.append_message(assistant.id, event.payload["text"])
+                        assistant = self.store.append_message(assistant.id, text)
                     elif event.kind == "context_compacted":
                         compaction_detected = True
                         continue
@@ -498,6 +513,8 @@ class RuntimeService:
                         actions = interrupt.get("action_requests", []) if isinstance(interrupt, dict) else []
                         if not actions:
                             raise RuntimeError("Deep Agents returned an invalid tool approval interrupt")
+                        if assistant is not None:
+                            self.store.append_message(assistant.id, "", complete=True)
                         self.store.mark_run(run_id, RunStatus.WAITING_APPROVAL)
                         approval = self.store.create_approval(
                             run_id,

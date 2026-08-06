@@ -166,6 +166,44 @@ def test_unsaved_profile_preview_does_not_persist_a_catalog_or_change_saved_prof
     }
 
 
+def test_saved_profile_preview_uses_current_form_settings_and_falls_back_to_its_saved_key(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("HYPERAGENT_DATA_DIR", str(tmp_path / "data"))
+    import app.main as main
+
+    main = importlib.reload(main)
+    client = TestClient(main.app)
+    saved = client.post(
+        "/model-profiles",
+        json={"name": "Existing", "base_url": "https://old.example.test/v1", "model": "old-model", "api_key": "saved-key"},
+    ).json()
+    received = {}
+
+    def fake_fetch(base_url, api_key, *, transport_mode, proxy_url):
+        received.update({"base_url": base_url, "api_key": api_key, "transport_mode": transport_mode, "proxy_url": proxy_url})
+        return ["new-model"]
+
+    monkeypatch.setattr(main, "fetch_openai_model_catalog", fake_fetch)
+    preview = client.post(
+        "/model-profiles/models/preview",
+        json={
+            "id": saved["id"],
+            "name": "Existing",
+            "base_url": "https://new.example.test/v1",
+            "model": "old-model",
+            "transport_mode": "direct",
+        },
+    )
+
+    assert preview.status_code == 200
+    assert preview.json()["models"] == ["new-model"]
+    assert received == {
+        "base_url": "https://new.example.test/v1",
+        "api_key": "saved-key",
+        "transport_mode": "direct",
+        "proxy_url": "",
+    }
+
+
 def test_saved_profile_key_is_revealed_only_by_its_explicit_local_endpoint(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("HYPERAGENT_DATA_DIR", str(tmp_path / "data"))
     import app.main as main

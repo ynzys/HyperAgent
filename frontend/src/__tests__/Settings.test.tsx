@@ -99,7 +99,6 @@ describe("Settings model capabilities", () => {
     const saved = { ...profile, id: "new-profile", model: "model-a", base_url: previewCatalog.base_url };
     const previewProfileModels = vi.spyOn(api, "previewProfileModels").mockResolvedValue(previewCatalog);
     const saveProfile = vi.spyOn(api, "saveProfile").mockResolvedValue(saved);
-    const refreshProfileModels = vi.spyOn(api, "refreshProfileModels");
     const onSaved = vi.fn().mockResolvedValue(undefined);
     render(<Settings profiles={[]} theme="dark" resolvedTheme="dark" accent="neutral" onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={onSaved} onPermissionSaved={vi.fn()} />);
 
@@ -118,8 +117,48 @@ describe("Settings model capabilities", () => {
       ],
     })));
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
-    expect(refreshProfileModels).not.toHaveBeenCalled();
     expect(saveProfile.mock.invocationCallOrder[0]).toBeLessThan(onSaved.mock.invocationCallOrder[0]);
+  });
+
+  it("discovers models from the edited saved profile and persists that result without a second refresh", async () => {
+    const refreshedCatalog: ModelCatalog = {
+      base_url: "https://new-api.example.test/v1",
+      models: ["new-model"],
+      capabilities: [{ model_id: "new-model", context_window: 128_000, source: "provider" }],
+    };
+    vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
+    const previewProfileModels = vi.spyOn(api, "previewProfileModels").mockResolvedValue(refreshedCatalog);
+    const refreshProfileModels = vi.spyOn(api, "refreshProfileModels");
+    const saveProfile = vi.spyOn(api, "saveProfile").mockResolvedValue({ ...profile, base_url: refreshedCatalog.base_url, model: "new-model" });
+    renderSettings();
+
+    fireEvent.change(await screen.findByLabelText("API URL"), { target: { value: refreshedCatalog.base_url } });
+    fireEvent.change(screen.getByPlaceholderText("Enter a replacement to change it."), { target: { value: "replacement-key" } });
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+
+    await waitFor(() => expect(previewProfileModels).toHaveBeenCalledWith(expect.objectContaining({
+      id: profile.id,
+      base_url: refreshedCatalog.base_url,
+      api_key: "replacement-key",
+    })));
+    expect(refreshProfileModels).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save configuration" }));
+    await waitFor(() => expect(saveProfile).toHaveBeenCalledWith(expect.objectContaining({
+      base_url: refreshedCatalog.base_url,
+      model: "new-model",
+      discovered_models: [{ model_id: "new-model", context_window: 128_000 }],
+    })));
+  });
+
+  it("explains when the local Runtime cannot be reached", async () => {
+    vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
+    vi.spyOn(api, "previewProfileModels").mockRejectedValue(new TypeError("Failed to fetch"));
+    renderSettings();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Refresh" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Cannot reach the local HyperAgent Runtime");
   });
 
   it("adds a manually entered model to a saved profile even when discovery is unavailable", async () => {

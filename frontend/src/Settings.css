@@ -242,6 +242,11 @@
   padding-right: 68px;
 }
 
+.api-key-control input::-ms-reveal,
+.api-key-control input::-ms-clear {
+  display: none;
+}
+
 .api-key-control button {
   position: absolute;
   top: 50%;

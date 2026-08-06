@@ -11,6 +11,14 @@ function apiKeyMask(length?: number) {
   return "*".repeat(Math.max(length || API_KEY_MASK_LENGTH_FALLBACK, 1));
 }
 
+function modelDiscoveryError(reason: unknown) {
+  const message = reason instanceof Error ? reason.message : String(reason);
+  if (message === "Failed to fetch") {
+    return "Cannot reach the local HyperAgent Runtime. Wait for it to finish starting, then try again.";
+  }
+  return message;
+}
+
 type SettingsProps = {
   profiles: Profile[];
   project?: Project | null;
@@ -44,6 +52,7 @@ export function Settings({ profiles, project = null, theme, resolvedTheme, accen
   const [transportMode, setTransportMode] = useState<TransportMode>("system");
   const [proxyUrl, setProxyUrl] = useState("");
   const [catalog, setCatalog] = useState<ModelCatalog | null>(null);
+  const [catalogFromCurrentForm, setCatalogFromCurrentForm] = useState(false);
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -76,6 +85,7 @@ export function Settings({ profiles, project = null, theme, resolvedTheme, accen
     setTransportMode(selected?.transport_mode || "system");
     setProxyUrl(selected?.proxy_url || "");
     setNewModelId("");
+    setCatalogFromCurrentForm(false);
     setError(null);
     let disposed = false;
     if (selected) {
@@ -144,6 +154,7 @@ export function Settings({ profiles, project = null, theme, resolvedTheme, accen
   function createProfile() {
     setSelectedId(null);
     setCatalog(null);
+    setCatalogFromCurrentForm(false);
     setCatalogLoading(false);
     setName("OpenAI-compatible");
     setBaseUrl("");
@@ -165,7 +176,8 @@ export function Settings({ profiles, project = null, theme, resolvedTheme, accen
     setSelectedId(profileId);
   }
 
-  function clearNewProfileDiscovery() {
+  function invalidateModelDiscovery() {
+    setCatalogFromCurrentForm(false);
     if (!selected) {
       setCatalog(null);
       setModel("");
@@ -176,24 +188,23 @@ export function Settings({ profiles, project = null, theme, resolvedTheme, accen
     setRefreshing(true);
     setError(null);
     try {
-      const result = selected
-        ? await api.refreshProfileModels(selected.id)
-        : await api.previewProfileModels({
-            name: name.trim() || "OpenAI-compatible",
-            model: model.trim(),
-            base_url: baseUrl.trim(),
-            api_key: apiKey || undefined,
-            temperature: 0.2,
-            request_protocol: requestProtocol,
-            transport_mode: transportMode,
-            proxy_url: transportMode === "proxy" ? proxyUrl.trim() : "",
-          });
+      const result = await api.previewProfileModels({
+        id: selected?.id,
+        name: name.trim() || "OpenAI-compatible",
+        model: model.trim(),
+        base_url: baseUrl.trim(),
+        api_key: apiKeyMasked ? undefined : apiKey || undefined,
+        temperature: 0.2,
+        request_protocol: requestProtocol,
+        transport_mode: transportMode,
+        proxy_url: transportMode === "proxy" ? proxyUrl.trim() : "",
+      });
       setCatalog(result);
-      if (!model && result.models[0]) setModel(result.models[0]);
-      if (selected) await onSaved();
+      setCatalogFromCurrentForm(true);
+      if (result.models[0] && (!model || !result.models.includes(model))) setModel(result.models[0]);
       return result.models;
     } catch (reason) {
-      setError((reason as Error).message);
+      setError(modelDiscoveryError(reason));
       return [];
     } finally {
       setRefreshing(false);
@@ -207,7 +218,7 @@ export function Settings({ profiles, project = null, theme, resolvedTheme, accen
     try {
       const savedProxyUrl = transportMode === "proxy" ? proxyUrl.trim() : "";
       const replacementApiKey = apiKeyMasked ? undefined : apiKey || undefined;
-      const discoveredModels = selected || !catalog?.models.length
+      const discoveredModels = !catalogFromCurrentForm || !catalog?.models.length
         ? undefined
         : catalog.models.map((modelId) => ({
             model_id: modelId,
@@ -376,6 +387,7 @@ export function Settings({ profiles, project = null, theme, resolvedTheme, accen
   }
 
   const catalogModelIds = catalog?.models || [];
+  const canRefreshModels = Boolean(baseUrl.trim()) && (apiKeyMasked ? Boolean(selected?.api_key_configured) : Boolean(apiKey.trim()));
   const capabilityModelIds = [...new Set([model, ...catalogModelIds, ...(catalog?.capabilities || []).map((capability) => capability.model_id)].filter(Boolean))];
   const currentProjectPermissionPreset = permissionPolicy ? presetForPolicy(permissionPolicy) : null;
   function applyCapability(savedCapability: NonNullable<ModelCatalog["capabilities"]>[number]) {
@@ -471,12 +483,12 @@ export function Settings({ profiles, project = null, theme, resolvedTheme, accen
           <form className="profile-form" onSubmit={save}>
             <div className="form-heading"><div><span className="eyebrow">OPENAI COMPATIBLE</span><h2>{selected ? "Edit connection" : "New connection"}</h2></div>{selected && <div className="profile-actions"><button type="button" onClick={() => void setDefault(selected)} disabled={selected.is_default}>Set default</button><button type="button" className="danger-text" onClick={() => void removeProfile(selected)}>Remove</button></div>}</div>
             <label>Connection name<input required value={name} onChange={(event) => setName(event.target.value)} placeholder="DeepSeek" /></label>
-            <label>API URL<input required type="url" value={baseUrl} onChange={(event) => { setBaseUrl(event.target.value); clearNewProfileDiscovery(); }} placeholder="https://api.example.com/v1" /></label>
-            <label>API key<div className="api-key-control"><input type={apiKeyVisible ? "text" : "password"} autoComplete="new-password" value={apiKey} onFocus={beginApiKeyEdit} onBlur={restoreApiKeyMask} onChange={(event) => { setApiKey(event.target.value); setApiKeyMasked(false); clearNewProfileDiscovery(); }} placeholder={selected?.api_key_configured ? "Enter a replacement to change it." : "Paste API key"} /><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void copyApiKey()} title="Copy API key" aria-label="Copy API key" disabled={!apiKey}>{apiKeyCopied ? <Check size={16} /> : <Copy size={16} />}</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void toggleApiKeyVisible()} title={apiKeyVisible ? "Hide API key" : "Show API key"} aria-label={apiKeyVisible ? "Hide API key" : "Show API key"}>{apiKeyVisible ? <EyeOff size={16} /> : <Eye size={16} />}</button></div></label>
+            <label>API URL<input required type="url" value={baseUrl} onChange={(event) => { setBaseUrl(event.target.value); invalidateModelDiscovery(); }} placeholder="https://api.example.com/v1" /></label>
+            <label>API key<div className="api-key-control"><input type={apiKeyVisible ? "text" : "password"} autoComplete="new-password" value={apiKey} onFocus={beginApiKeyEdit} onBlur={restoreApiKeyMask} onChange={(event) => { setApiKey(event.target.value); setApiKeyMasked(false); invalidateModelDiscovery(); }} placeholder={selected?.api_key_configured ? "Enter a replacement to change it." : "Paste API key"} /><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void copyApiKey()} title="Copy API key" aria-label="Copy API key" disabled={!apiKey}>{apiKeyCopied ? <Check size={16} /> : <Copy size={16} />}</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void toggleApiKeyVisible()} title={apiKeyVisible ? "Hide API key" : "Show API key"} aria-label={apiKeyVisible ? "Hide API key" : "Show API key"}>{apiKeyVisible ? <EyeOff size={16} /> : <Eye size={16} />}</button></div></label>
             <label>Request protocol<select value={requestProtocol} onChange={(event) => setRequestProtocol(event.target.value as RequestProtocol)}><option value="chat_completions">Chat Completions</option><option value="responses">Responses</option></select></label>
-            <label>Connection route<select value={transportMode} onChange={(event) => { setTransportMode(event.target.value as TransportMode); clearNewProfileDiscovery(); }}><option value="system">System proxy</option><option value="direct">Direct connection</option><option value="proxy">Custom proxy</option></select></label>
-            {transportMode === "proxy" && <label>Proxy URL<input required type="url" value={proxyUrl} onChange={(event) => { setProxyUrl(event.target.value); clearNewProfileDiscovery(); }} placeholder="http://127.0.0.1:7890" /></label>}
-            <div className="model-field"><label>Model list (selected model is the default){modelControl}</label>{catalogModelIds.includes(model) && <button type="button" className="model-remove" onClick={() => void removeModelId(model)} title="Remove this model from the list" aria-label="Remove this model">Remove</button>}<button type="button" onClick={() => void refreshModels()} disabled={refreshing || (selected ? !selected.api_key_configured : (!baseUrl.trim() || !apiKey.trim()))}>{refreshing ? "Loading..." : "Refresh"}</button></div>
+            <label>Connection route<select value={transportMode} onChange={(event) => { setTransportMode(event.target.value as TransportMode); invalidateModelDiscovery(); }}><option value="system">System proxy</option><option value="direct">Direct connection</option><option value="proxy">Custom proxy</option></select></label>
+            {transportMode === "proxy" && <label>Proxy URL<input required type="url" value={proxyUrl} onChange={(event) => { setProxyUrl(event.target.value); invalidateModelDiscovery(); }} placeholder="http://127.0.0.1:7890" /></label>}
+            <div className="model-field"><label>Model list (selected model is the default){modelControl}</label>{catalogModelIds.includes(model) && <button type="button" className="model-remove" onClick={() => void removeModelId(model)} title="Remove this model from the list" aria-label="Remove this model">Remove</button>}<button type="button" onClick={() => void refreshModels()} disabled={refreshing || !canRefreshModels}>{refreshing ? "Loading..." : "Refresh"}</button></div>
             <div className="model-add-field"><label>Add model manually<input value={newModelId} onChange={(event) => setNewModelId(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void addModelId(); } }} placeholder="Enter model ID, e.g. gpt-4o" /></label><button type="button" onClick={() => void addModelId()} disabled={!newModelId.trim()}>Add</button></div>
             {catalogModelIds.length > 0 && <div className="catalog-count">This configuration has {catalogModelIds.length} cached models</div>}
             {selected && !catalogLoading && <ModelCapabilityEditor profileId={selected.id} profileName={selected.name} defaultModelId={model} modelIds={capabilityModelIds} capabilities={catalog?.capabilities || []} onCapabilitySaved={applyCapability} onSaved={onSaved} />}

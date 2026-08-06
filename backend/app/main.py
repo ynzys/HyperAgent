@@ -976,20 +976,26 @@ def profile_api_key(profile_id: str):
 
 @app.post("/model-profiles/models/preview")
 def preview_profile_models(body: ProfileRequest):
-    """Discover models for a not-yet-saved connection without persisting a catalog."""
+    """Discover models from the current form without persisting a catalog."""
     try:
         base_url = normalize_base_url(body.base_url)
         if not base_url:
             raise ValueError("Set an API URL before loading models")
-        if not body.api_key:
+        api_key = body.api_key
+        if not api_key and body.id:
+            profile = store._profile_or_raise(body.id)
+            api_key = local_env.value(profile.api_key_env)
+        if not api_key:
             raise ValueError("Enter an API key before loading models")
         models = fetch_openai_model_catalog(
             base_url,
-            body.api_key,
+            api_key,
             transport_mode=body.transport_mode,
             proxy_url=body.proxy_url,
         )
         return preview_model_catalog_response(base_url, models)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
 

@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
 from concurrent.futures import CancelledError as FutureCancelledError, TimeoutError as FutureTimeoutError
-import importlib.util
+from contextlib import contextmanager
 import logging
 import os
 import re
@@ -10,7 +11,6 @@ import sqlite3
 
 import threading
 import time
-from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -33,6 +33,43 @@ _BASE_CHAT_TOOL_MESSAGE = (
     "Change the policy to **Controlled access** or higher from the composer menu or Settings if you need tool access."
 )
 _AUTO_COMPACT_KEEP_FRACTION = 0.10
+
+
+@contextmanager
+def _patch_summarization_defaults(
+    auto_compact_threshold: float,
+):
+    """Temporarily override deepagents' summarization trigger/keep fractions.
+
+    deepagents 0.6.12+ hard-codes trigger=0.85/keep=0.10 in
+    ``compute_summarization_defaults``.  When the user has configured a
+    different threshold, this context manager patches that function so
+    ``create_deep_agent`` applies the user's value.
+    """
+    from deepagents.middleware import summarization as _summ_mod
+
+    _original = _summ_mod.compute_summarization_defaults
+
+    def _patched(model: Any) -> dict[str, Any]:
+        defaults = _original(model)
+        # Only override fraction-based values; fixed-count fallbacks
+        # (models without max_input_tokens) are left as-is.
+        if defaults["trigger"][0] == "fraction":
+            defaults["trigger"] = ("fraction", auto_compact_threshold)
+            defaults["keep"] = ("fraction", _AUTO_COMPACT_KEEP_FRACTION)
+            if "truncate_args_settings" in defaults:
+                ts = defaults["truncate_args_settings"]
+                ts["trigger"] = ("fraction", auto_compact_threshold)
+                ts["keep"] = ("fraction", _AUTO_COMPACT_KEEP_FRACTION)
+        return defaults
+
+    _summ_mod.compute_summarization_defaults = _patched
+    try:
+        yield
+    finally:
+        _summ_mod.compute_summarization_defaults = _original
+
+
 _STREAM_QUEUE_MAXSIZE = 128
 _STREAM_BATCH_CHARACTERS = 256
 _STREAM_BATCH_INTERVAL_SECONDS = 0.05
@@ -640,14 +677,12 @@ class DeepAgentsAdapter:
                                     if interrupts:
                                         subagent["interrupt_on"] = interrupts
                                     subagents = [subagent]
-                                if request.capability and request.capability.context_window is not None:
-                                    middleware.append(_summarization_middleware(
-                                        SummarizationMiddleware,
-                                        model=model,
-                                        backend=backend,
-                                        auto_compact_threshold=request.auto_compact_threshold,
-                                    ))
-                                with SqliteSaver.from_conn_string(str(checkpoint_path)) as checkpointer:
+                                # deepagents 0.6.12+ adds SummarizationMiddleware
+                                # internally. Patch its defaults so the
+                                # user's auto-compact threshold applies.
+                                with _patch_summarization_defaults(
+                                    request.auto_compact_threshold,
+                                ), SqliteSaver.from_conn_string(str(checkpoint_path)) as checkpointer:
                                     agent = create_deep_agent(
                                         model=model,
                                         backend=backend,
@@ -858,7 +893,7 @@ class DeepAgentsAdapter:
                             model=model,
                             backend=backend,
                             checkpointer=checkpointer,
-                            middleware=[_base_chat_tool_policy(AgentMiddleware), summarization, ManualCompactionMiddleware()],
+                            middleware=[_base_chat_tool_policy(AgentMiddleware), ManualCompactionMiddleware()],
                             system_prompt=BASE_CHAT_SYSTEM_PROMPT,
                         )
                         for _ in agent.stream(

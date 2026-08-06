@@ -1,6 +1,6 @@
 # HyperAgent 最小核心模型与首个 App Demo 设计
 
-> 状态：阶段 1（SDK 数据与只读会话）已实现；阶段 2-3 待实施。  
+> 状态：BaseChat 数据与会话已实现；工具权限管理与原生工具挂载已实现；审批链路已实现；Skill/MCP 按需加载待实施。  
 > 范围：定义 HyperAgent SDK/Runtime v0 的最小稳定合同，以及其第一个消费者 HyperAgent Desktop Demo。  
 > 核心约束：每个会话必须归属于一个本地 Project（工作目录）；Deep Agents 是可替换的执行引擎，不是产品数据模型。
 

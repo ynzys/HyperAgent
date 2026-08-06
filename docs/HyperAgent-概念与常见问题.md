@@ -186,11 +186,13 @@ ProjectMemory
 | 后端测试覆盖（models / env_store / store / runtime / conversation / cancellation） | 已实现 |
 | 前端测试框架（vitest + happy-dom + testing-library） | 已就位 |
 | BaseChat 模式（无文件/shell/MCP/subagent 工具） | 已实现 |
+| BaseChat 工具标记防护（tool-trained 模型误输出 `&lt;DSML&gt;` 等） | 已实现 |
 | 离线 Demo 模式（无需 API key 即可演示生命周期） | 已实现 |
+| 工具权限管理与原生工具挂载 | 已实现 |
+| Approval 审批链路（原生 interrupt → ApprovalCard → resume） | 已实现 |
 | Project 级共享语义记忆、自动提炼与检索注入 | 待建设 |
 | Capability / Skill 按需加载与懒装配 | 待建设 |
 | MCP Gateway 按需连接 | 待建设 |
-| Approval UI（Diff 审批卡片） | 待建设 |
 | OS 级命令沙箱 | 待建设 |
 
 ## 11. 相关文档

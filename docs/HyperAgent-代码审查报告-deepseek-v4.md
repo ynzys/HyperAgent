@@ -404,27 +404,13 @@ app = FastAPI(title="HyperAgent Runtime", lifespan=lifespan)
 
 ---
 
-### 7. `runtime.py:360-362` — 脆弱的 deepagents 导入
+### 7. `runtime.py` — 脆弱的 deepagents 导入 ✅ 已修复 (bcce8f6)
 
 **文件**：`backend/app/runtime.py`
-**行号**：360-362
 
-```python
-except ImportError:
-    source_package = Path(__file__).resolve().parents[2] / "deepagents" / "libs" / "deepagents"
-    if not source_package.is_dir():
-        raise
-    if str(source_package) not in sys.path:
-        sys.path.insert(0, str(source_package))
-    sys.modules.pop("deepagents", None)
-    from deepagents import create_deep_agent
-```
+**说明**：此问题已通过 commit `bcce8f6` 彻底解决。deepagents 现在通过 `pip install "deepagents>=0.6.12,<0.7"` 作为标准依赖引入，`runtime.py` 直接 `from deepagents import create_deep_agent`，不再包含任何 `sys.path` 操作、本地源码 fallback 或 `sys.modules.pop`。
 
-**说明**：这种动态 `sys.path` 操作可以工作，但在生产环境中脆弱。如果目录结构变化，`parents[2]` 会失效；`sys.modules.pop` 可能影响其他正在使用 deepagents 的代码。
-
-**建议**：使用 `importlib.util` 或将 monorepo 开发路径作为配置项。
-
-**影响**：低（仅在 monorepo 开发模式下使用）
+**影响**：已解决。本地 deepagents 源码已移走（备份至 `C:\workspace\develop\gitStudy\deepagents-source-backup\`）。
 
 ---
 

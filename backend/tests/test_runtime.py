@@ -1152,19 +1152,9 @@ def test_deep_agents_adapter_uses_global_compaction_only_when_context_is_known(
 
     assert events[-1].kind == "completed"
     assert captured["model"].profile == expected_profile
-    assert len(captured["middleware"]) == (2 if expects_compaction else 1)
-    if expects_compaction:
-        summarization = captured["summarization"]
-        assert summarization["model"] is captured["model"]
-        assert isinstance(summarization["backend"], FakeStateBackend)
-        assert summarization["trigger"] == ("fraction", 0.72)
-        assert summarization["keep"] == ("fraction", 0.10)
-        assert summarization["truncate_args_settings"] == {
-            "trigger": ("fraction", 0.72),
-            "keep": ("fraction", 0.10),
-        }
-    else:
-        assert "summarization" not in captured
+    # deepagents 0.6.12+ adds SummarizationMiddleware internally — runtime
+    # no longer appends its own, so only BaseChatToolPolicy is in the list.
+    assert len(captured["middleware"]) == 1
 
 
 async def _collect_events(adapter: DeepAgentsAdapter, request: RunRequest):

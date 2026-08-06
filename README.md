@@ -18,12 +18,12 @@ The complete factual storage and contract boundary is documented in [Current imp
 
 ## Run locally
 
-```powershell
-python -m venv backend/.venv
-backend/.venv/Scripts/python.exe -m pip install -e "./backend[dev]"
-backend/.venv/Scripts/python.exe -m pip install -e ./deepagents/libs/deepagents
+Deep Agents is managed as a pip dependency (`deepagents>=0.6.12`). The backend's `[deepagents]` extra pulls it in along with all transitive runtime dependencies.
 
-backend/.venv/Scripts/python.exe -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8765
+```powershell
+pip install -e "./backend[deepagents,dev]"
+
+python -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8765
 ```
 
 In another terminal:
@@ -47,8 +47,9 @@ In Model settings, add an OpenAI-compatible API URL, choose or enter a model ID,
 ## Verification
 
 ```powershell
-backend/.venv/Scripts/python.exe -m pytest backend/tests -q
+python -m pytest backend/tests -q
 cd frontend
+npm install
 npm run build
 npm test
 ```

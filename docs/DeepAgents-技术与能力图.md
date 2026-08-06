@@ -1,10 +1,11 @@
 # DeepAgents 技术与能力图
 
 > 源码快照：`langchain-ai/deepagents`，提交 `efa86c5`（当前 `main` 快照）。
+> **2026-08-05 更新**：deepagents 本地源码已从 `HyperAgent/deepagents/` 移走，备份在 `C:\workspace\develop\gitStudy\deepagents-source-backup\`。本文档中 `../deepagents/` 开头的内部链接指向该备份目录；若备份被清理，请以 PyPI 版本或上游仓库源码为准。
 >
 > 图谱依据：本地源码回读 + GitNexus 索引（28,333 个节点、91,606 条关系、1,525 个功能簇、300 条流程）。GitNexus 为导航工具；涉及能力边界的结论均以对应源码为准。索引跳过了 3 个大于 512KB 的生成/供应文件。
 >
-> 目的：建立 DeepAgents 的技术分层、能力归属和扩展边界，特别区分“核心 SDK 已提供”“Deep Agents Code 产品层提供”“应用 SDK 仍需要自行提供”。
+> 目的：建立 DeepAgents 的技术分层、能力归属和扩展边界，特别区分"核心 SDK 已提供""Deep Agents Code 产品层提供""应用 SDK 仍需要自行提供"。
 
 ## 1. 一页结论
 

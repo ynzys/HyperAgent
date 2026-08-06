@@ -395,12 +395,12 @@ HyperAgent/
 │     ├─ capabilities/           # base-chat / web-research 等第一方能力
 │     └─ composition.py          # 唯一的组装点
 │
-├─ deepagents/                    # 已克隆的上游源码参考；不是 SDK 产品源码
-│
 └─ docs/
 ```
 
-依赖方向在工程层同样固定为 `apps/* -> sdk/* -> DeepAgents`。`apps/hyperdesktop` 可以通过 workspace/editable dependency 使用 SDK 的公开包，但不能从 `deepagents/` 或 `sdk/` 私有模块直接取实现。现有 `deepagents/` 暂时保留在根目录作为研究快照；将来若要整理，可以移动到 `references/deepagents/`，但这不是当前实现步骤。
+> 2026-08-05 更新：`deepagents/` 上游源码已从仓库根目录移走（备份在 `C:\workspace\develop\gitStudy\deepagents-source-backup\`）。当前 deepagents 通过 `pip install "deepagents>=0.6.12,<0.7"` 作为外部依赖引入；`runtime.py` 直接 `from deepagents import create_deep_agent`，不再需要本地源码或 `sys.path` 操作。
+
+依赖方向在工程层同样固定为 `apps/* -> sdk/* -> DeepAgents`。`apps/hyperdesktop` 可以通过 workspace/editable dependency 使用 SDK 的公开包，但不能从 `sdk/` 私有模块直接取实现。
 
 `ui-react` 只提取已被 HyperDesktop 真实验证、没有产品语义的组件，例如 `ThreadList`、`MessageList`、`Composer`、`RunTimeline`、`ApprovalCard`、`ArtifactPanel`。个人首页、模型设置页、能力目录和产品路由留在 HyperDesktop。若一个组件尚未形成稳定的受控输入/输出，先放在 App，不要提前做“UI 组件库”。
 

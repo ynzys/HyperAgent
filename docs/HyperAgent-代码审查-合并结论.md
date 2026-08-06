@@ -46,7 +46,7 @@
 | L-3 | `useRunLifecycle.ts:125` 冗余条件 `includes(...) && kind==="end"`（死代码，行为正确）| deepseek（核实属实）| LOW | 可选（1 行） |
 | L-4 | `cancel_run` 对同步流是尽力而为中断 | opus | LOW | 否（归运行时治理阶段）|
 | L-5 | 后端 `_locks`/`_thread_locks` 等 dict 仅删除时清理 | deepseek（核实属实）| LOW | 否 |
-| INFO | `WorkspaceProjectList` 非空断言 `!`、滚动抖动、`_on_execute_done` 无引用 task、模块级 service 初始化、deepagents 动态 import 等 | 两报告 | INFO | 否 |
+| INFO | `WorkspaceProjectList` 非空断言 `!`、滚动抖动、`_on_execute_done` 无引用 task、模块级 service 初始化、~~deepagents 动态 import~~（✅ 已通过 `bcce8f6` 修复为 pip 标准导入）等 | 两报告 | INFO | 否 |
 | INFO | 冗余模式 / 文件拆分 / 双重存储（7+4+1 项）| deepseek | INFO | 否（重构 backlog）|
 
 ## 四、收尾动作

@@ -1,5 +1,5 @@
 import { useEffect, useRef, type Dispatch, type MutableRefObject } from "react";
-import { api, type Message, type Run } from "./api";
+import { api, type Approval, type Message, type Run, type RunEventStream } from "./api";
 import type { AppAction, AppState } from "./app-state";
 
 const ACTIVE_RUN_STATUSES = new Set(["queued", "resolving", "running", "waiting_approval", "resuming"]);
@@ -19,6 +19,67 @@ export function runAnchorMessageId(run: Run, messages: Message[]) {
 
 export function streamAssistantInsertionIndex(messages: Message[], runId: string, anchorIndex: number) {
   return anchorIndex;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function approvalFromEventPayload(payload: unknown, runId?: string, kind?: "approval_required" | "approval_resolved"): Approval | null {
+  if (!isRecord(payload)) return null;
+  if (isRecord(payload.approval)) {
+    const approval = payload.approval;
+    const status = approval.status;
+    if (
+      typeof approval.id !== "string"
+      || typeof approval.run_id !== "string"
+      || (status !== "pending" && status !== "approved" && status !== "rejected")
+      || typeof approval.action_kind !== "string"
+      || !isRecord(approval.action_payload)
+      || typeof approval.requested_at !== "string"
+      || (approval.decision !== undefined && approval.decision !== null && typeof approval.decision !== "string")
+      || (approval.decided_at !== undefined && approval.decided_at !== null && typeof approval.decided_at !== "string")
+    ) return null;
+    return {
+      id: approval.id,
+      run_id: approval.run_id,
+      status,
+      action_kind: approval.action_kind,
+      action_payload: approval.action_payload,
+      decision: typeof approval.decision === "string" ? approval.decision : null,
+      requested_at: approval.requested_at,
+      decided_at: typeof approval.decided_at === "string" ? approval.decided_at : null,
+    };
+  }
+  if (!runId || !kind || typeof payload.approval_id !== "string" || typeof payload.action !== "string") return null;
+  const timestamp = new Date().toISOString();
+  if (kind === "approval_required") {
+    return {
+      id: payload.approval_id,
+      run_id: runId,
+      status: "pending",
+      action_kind: payload.action,
+      action_payload: { tools: Array.isArray(payload.tools) ? payload.tools : [] },
+      requested_at: timestamp,
+    };
+  }
+  if (payload.decision !== "approve" && payload.decision !== "reject") return null;
+  return {
+    id: payload.approval_id,
+    run_id: runId,
+    status: payload.decision === "approve" ? "approved" : "rejected",
+    action_kind: payload.action,
+    action_payload: { tools: Array.isArray(payload.tools) ? payload.tools : [] },
+    decision: payload.decision,
+    requested_at: timestamp,
+    decided_at: timestamp,
+  };
+}
+
+export function upsertApproval(approvals: Approval[], approval: Approval) {
+  return approvals.some((current) => current.id === approval.id)
+    ? approvals.map((current) => current.id === approval.id ? approval : current)
+    : [approval, ...approvals];
 }
 
 type RunLifecycleOptions = {
@@ -64,7 +125,48 @@ export function useRunLifecycle({
     }});
   }
 
-  const activeStreamsRef = useRef(new Map<string, EventSource>());
+  const approvalEventVersionsRef = useRef(new Map<string, number>());
+
+  function applyApprovalUpdate(conversationId: string, approval: Approval) {
+    const nextVersion = (approvalEventVersionsRef.current.get(conversationId) || 0) + 1;
+    approvalEventVersionsRef.current.set(conversationId, nextVersion);
+    if (selectedConversationIdRef.current === conversationId) {
+      dispatch({ type: "SET_CONVERSATION", value: null, transform: (current) => {
+        if (current.conversation.id !== conversationId) return current;
+        return { ...current, approvals: upsertApproval(current.approvals, approval) };
+      }});
+    }
+    return nextVersion;
+  }
+
+  function applyApprovalEvent(conversationId: string, runId: string, kind: "approval_required" | "approval_resolved", payload: unknown) {
+    const approval = approvalFromEventPayload(payload, runId, kind);
+    if (!approval || approval.run_id !== runId) {
+      if (selectedConversationIdRef.current === conversationId) {
+        dispatch({ type: "SET", key: "notice", value: "Received an invalid approval event. Refresh the chat before deciding." });
+      }
+      return;
+    }
+    const refreshVersion = applyApprovalUpdate(conversationId, approval);
+    if (selectedConversationIdRef.current !== conversationId) return;
+    void api.conversation(conversationId)
+      .then((refreshed) => {
+        if (
+          selectedConversationIdRef.current === conversationId
+          && approvalEventVersionsRef.current.get(conversationId) === refreshVersion
+        ) dispatch({ type: "SET_CONVERSATION", value: refreshed });
+      })
+      .catch(() => {
+        if (
+          selectedConversationIdRef.current === conversationId
+          && approvalEventVersionsRef.current.get(conversationId) === refreshVersion
+        ) {
+          dispatch({ type: "SET", key: "notice", value: "The approval is ready, but the chat could not be synchronized. You can still approve or reject it." });
+        }
+      });
+  }
+
+  const activeStreamsRef = useRef(new Map<string, RunEventStream>());
 
   // Close any still-open SSE stream when the component unmounts. Streams normally
   // self-close on the "end" event, but a Run that outlives the window would leak
@@ -100,11 +202,7 @@ export function useRunLifecycle({
     };
     const stream = api.events(runId, (kind, payload) => {
       if (kind === "assistant_delta") applyAssistantDelta(conversationId, runId, payload.payload.text);
-      if (kind === "approval_required") {
-        void api.conversation(conversationId).then((refreshed) => {
-          if (selectedConversationIdRef.current === conversationId) dispatch({ type: "SET_CONVERSATION", value: refreshed });
-        });
-      }
+      if (kind === "approval_required" || kind === "approval_resolved") applyApprovalEvent(conversationId, runId, kind, payload.payload);
       if (kind === "error") dispatch({ type: "SET", key: "notice", value: payload.payload.message });
       if (kind === "end") void finishRun();
     });
@@ -148,5 +246,5 @@ export function useRunLifecycle({
     }
   }
 
-  return { cancel, send };
+  return { applyApprovalUpdate, cancel, send };
 }

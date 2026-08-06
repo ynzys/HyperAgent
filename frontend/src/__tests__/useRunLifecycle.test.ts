@@ -1,6 +1,9 @@
-import { describe, expect, it } from "vitest";
-import type { Message } from "../api";
-import { streamAssistantInsertionIndex } from "../useRunLifecycle";
+import { act, render, screen, waitFor } from "@testing-library/react";
+import { createElement, useReducer, useRef } from "react";
+import { describe, expect, it, vi } from "vitest";
+import { api, type Approval, type Detail, type Message } from "../api";
+import { appReducer, createInitialState } from "../app-state";
+import { approvalFromEventPayload, streamAssistantInsertionIndex, upsertApproval, useRunLifecycle } from "../useRunLifecycle";
 
 const runId = "run-1";
 const user: Message = { id: "user-1", run_id: runId, role: "user", content: "Continue", state: "complete", created_at: "2026-07-29T00:00:00Z" };
@@ -18,5 +21,163 @@ describe("streamAssistantInsertionIndex", () => {
 
   it("keeps a normal streaming reply directly after its user message", () => {
     expect(streamAssistantInsertionIndex([user], runId, 0)).toBe(0);
+  });
+});
+
+describe("approval SSE events", () => {
+  const approval: Approval = {
+    id: "approval-1",
+    run_id: runId,
+    status: "pending",
+    action_kind: "deepagents.tool-interrupt",
+    action_payload: { tools: [{ name: "read_file" }] },
+    requested_at: "2026-07-29T00:00:01Z",
+  };
+
+  it("accepts a complete approval record from the event payload", () => {
+    expect(approvalFromEventPayload({ approval })).toEqual({ ...approval, decision: null, decided_at: null });
+  });
+
+  it("rejects incomplete approval event payloads", () => {
+    expect(approvalFromEventPayload({ approval: { id: approval.id } })).toBeNull();
+  });
+
+  it("accepts the legacy approval-required event payload", () => {
+    const legacy = approvalFromEventPayload(
+      { approval_id: approval.id, action: approval.action_kind, tools: approval.action_payload.tools },
+      runId,
+      "approval_required",
+    );
+
+    expect(legacy).toMatchObject({
+      id: approval.id,
+      run_id: runId,
+      status: "pending",
+      action_kind: approval.action_kind,
+      action_payload: approval.action_payload,
+    });
+  });
+
+  it("upserts replayed and resolved approval events", () => {
+    const replayed = upsertApproval([approval], approval);
+    expect(replayed).toEqual([approval]);
+
+    const resolved: Approval = { ...approval, status: "approved", decision: "approve", decided_at: "2026-07-29T00:00:02Z" };
+    expect(upsertApproval(replayed, resolved)).toEqual([resolved]);
+  });
+});
+
+function ApprovalLifecycleHarness({ sendRef }: { sendRef: { current: ((content: string) => Promise<void>) | null } }) {
+  const [state, dispatch] = useReducer(appReducer, {
+    ...createInitialState(),
+    selectedConversationId: "conversation-1",
+    conversation: {
+      conversation: { id: "conversation-1", project_id: "project-1", title: "Test", lifecycle_state: "active", updated_at: "2026-07-29T00:00:00Z" },
+      messages: [],
+      runs: [],
+      approvals: [],
+      artifacts: [],
+    } satisfies Detail,
+  });
+  const selectedConversationIdRef = useRef<string | null>("conversation-1");
+  const watchedRunIdsRef = useRef(new Set<string>());
+  const shouldFollowTranscriptRef = useRef(false);
+  const { send } = useRunLifecycle({
+    state,
+    dispatch,
+    selectedConversationIdRef,
+    watchedRunIdsRef,
+    shouldFollowTranscriptRef,
+    refreshConversationList: vi.fn().mockResolvedValue(undefined),
+    isArchivedConversation: false,
+    selectedConversationActiveRunId: null,
+    isCancellingSelectedRun: false,
+  });
+  sendRef.current = send;
+
+  return createElement(
+    "div",
+    null,
+    ...(state.conversation?.approvals.map((item) => createElement("span", { key: item.id }, `${item.id}:${item.status}`)) || []),
+    state.notice && createElement("span", { role: "alert" }, state.notice),
+  );
+}
+
+describe("approval lifecycle recovery", () => {
+  it("keeps the approval available when the detail refresh fails", async () => {
+    const approval: Approval = {
+      id: "approval-1",
+      run_id: runId,
+      status: "pending",
+      action_kind: "deepagents.tool-interrupt",
+      action_payload: { tools: [{ name: "read_file" }] },
+      requested_at: "2026-07-29T00:00:01Z",
+    };
+    const sendRef: { current: ((content: string) => Promise<void>) | null } = { current: null };
+    let eventHandler: ((kind: string, payload: any) => void) | null = null;
+    vi.spyOn(api, "send").mockResolvedValue({
+      message: { id: "message-1", run_id: runId, role: "user", content: "Read the file", state: "complete", created_at: "2026-07-29T00:00:00Z" },
+      run: { id: runId, trigger_message_id: "message-1", status: "running", sequence: 1 },
+      queued: false,
+    });
+    vi.spyOn(api, "events").mockImplementation((_runId, handler) => {
+      eventHandler = handler;
+      return { close: vi.fn() };
+    });
+    vi.spyOn(api, "conversation").mockRejectedValue(new Error("offline"));
+
+    render(createElement(ApprovalLifecycleHarness, { sendRef }));
+    await act(async () => { await sendRef.current!("Read the file"); });
+    await waitFor(() => expect(eventHandler).not.toBeNull());
+    await act(async () => { eventHandler!("approval_required", { payload: { approval } }); });
+
+    expect(await screen.findByText("approval-1:pending")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("You can still approve or reject it.");
+  });
+
+  it("does not let an older detail refresh overwrite a resolved approval", async () => {
+    const approval: Approval = {
+      id: "approval-1",
+      run_id: runId,
+      status: "pending",
+      action_kind: "deepagents.tool-interrupt",
+      action_payload: { tools: [{ name: "read_file" }] },
+      requested_at: "2026-07-29T00:00:01Z",
+    };
+    const resolved: Approval = { ...approval, status: "approved", decision: "approve", decided_at: "2026-07-29T00:00:02Z" };
+    const sendRef: { current: ((content: string) => Promise<void>) | null } = { current: null };
+    let eventHandler: ((kind: string, payload: any) => void) | null = null;
+    let resolveFirstRefresh: ((detail: Detail) => void) | null = null;
+    let resolveSecondRefresh: ((detail: Detail) => void) | null = null;
+    const detail = (item: Approval): Detail => ({
+      conversation: { id: "conversation-1", project_id: "project-1", title: "Test", lifecycle_state: "active", updated_at: "2026-07-29T00:00:00Z" },
+      messages: [],
+      runs: [],
+      approvals: [item],
+      artifacts: [],
+    });
+    vi.spyOn(api, "send").mockResolvedValue({
+      message: { id: "message-1", run_id: runId, role: "user", content: "Read the file", state: "complete", created_at: "2026-07-29T00:00:00Z" },
+      run: { id: runId, trigger_message_id: "message-1", status: "running", sequence: 1 },
+      queued: false,
+    });
+    vi.spyOn(api, "events").mockImplementation((_runId, handler) => {
+      eventHandler = handler;
+      return { close: vi.fn() };
+    });
+    vi.spyOn(api, "conversation")
+      .mockImplementationOnce(() => new Promise<Detail>((resolve) => { resolveFirstRefresh = resolve; }))
+      .mockImplementationOnce(() => new Promise<Detail>((resolve) => { resolveSecondRefresh = resolve; }));
+
+    render(createElement(ApprovalLifecycleHarness, { sendRef }));
+    await act(async () => { await sendRef.current!("Read the file"); });
+    await waitFor(() => expect(eventHandler).not.toBeNull());
+    await act(async () => { eventHandler!("approval_required", { payload: { approval } }); });
+    await act(async () => { eventHandler!("approval_resolved", { payload: { approval: resolved } }); });
+    await act(async () => { resolveSecondRefresh!(detail(resolved)); });
+    expect(await screen.findByText("approval-1:approved")).toBeInTheDocument();
+
+    await act(async () => { resolveFirstRefresh!(detail(approval)); });
+    expect(screen.getByText("approval-1:approved")).toBeInTheDocument();
   });
 });

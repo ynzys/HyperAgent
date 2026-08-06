@@ -14,6 +14,7 @@ export type Run = { id: string; trigger_message_id: string; status: string; sequ
 export type ApprovalDecision = "approve" | "reject";
 export type Approval = { id: string; run_id: string; status: "pending" | "approved" | "rejected"; action_kind: string; action_payload: Record<string, unknown>; decision?: string | null; requested_at: string; decided_at?: string | null };
 export type Detail = { conversation: Conversation; messages: Message[]; runs: Run[]; approvals: Approval[]; artifacts: unknown[] };
+export type RunEventStream = Pick<EventSource, "close">;
 export type TreeItem = { name: string; path: string; kind: "directory" | "file" };
 export type TreePage = { path: string; items: TreeItem[]; next_offset?: number | null };
 export type ResourceContent = { path: string; name: string; media_type: string; content: string; revision: string };
@@ -191,7 +192,7 @@ export const api = {
   saveApplicationSettings: (settings: ApplicationSettings) => request<ApplicationSettings>("/application-settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settings) }),
   projectPermissionPolicy: (id: string, signal?: AbortSignal) => request<PermissionPolicy>(`/projects/${id}/permission-policy`, { signal }),
   saveProjectPermissionPreset: (id: string, preset: ProjectPermissionPreset) => request<PermissionPolicy>(`/projects/${id}/permission-policy`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ preset }) }),
-  events: (runId: string, handler: (kind: string, payload: any) => void) => {
+  events: (runId: string, handler: (kind: string, payload: any) => void): RunEventStream => {
     const stream = new EventSource(`${API}/runs/${runId}/events`);
     for (const kind of ["runtime", "assistant_delta", "context_compacted", "context_summary", "approval_required", "approval_resolved", "completed", "error", "cancelled", "end"]) {
       stream.addEventListener(kind, (event) => handler(kind, JSON.parse((event as MessageEvent).data)));

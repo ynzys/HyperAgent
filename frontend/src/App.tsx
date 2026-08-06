@@ -462,7 +462,7 @@ export function App() {
     }
   }
 
-  const { cancel, send } = useRunLifecycle({
+  const { applyApprovalUpdate, cancel, send } = useRunLifecycle({
     state,
     dispatch,
     selectedConversationIdRef,
@@ -484,12 +484,20 @@ export function App() {
 
   async function decideApproval(approvalId: string, decision: ApprovalDecision) {
     if (!state.conversation) return;
+    const conversationId = state.conversation.conversation.id;
+    const projectId = state.conversation.conversation.project_id;
     setDecidingApprovalId(approvalId);
     try {
-      await api.decideApproval(approvalId, decision);
-      const refreshed = await api.conversation(state.conversation.conversation.id);
-      if (selectedConversationIdRef.current === refreshed.conversation.id) dispatch({ type: "SET_CONVERSATION", value: refreshed });
-      await workspace.refreshConversationList(refreshed.conversation.project_id);
+      const result = await api.decideApproval(approvalId, decision);
+      applyApprovalUpdate(conversationId, result.approval);
+      dispatch({ type: "SET_CONVERSATION", value: null, transform: (current) => {
+        if (current.conversation.id !== conversationId) return current;
+        const runs = current.runs.some((run) => run.id === result.run.id)
+          ? current.runs.map((run) => run.id === result.run.id ? result.run : run)
+          : [result.run, ...current.runs];
+        return { ...current, runs, conversation: { ...current.conversation, active_run_status: result.run.status } };
+      }});
+      await workspace.refreshConversationList(projectId);
     } catch (error) {
       dispatch({ type: "SET", key: "notice", value: (error as Error).message });
     } finally {

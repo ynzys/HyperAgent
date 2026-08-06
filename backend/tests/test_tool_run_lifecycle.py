@@ -67,12 +67,14 @@ def test_native_tool_interrupt_waits_for_a_real_call_then_resumes_every_action(t
         waiting = store.run(run.id)
         assert waiting.capability_snapshot["tool_runtime"] == {
             "version": "native-v1",
-            "execution_backend": "local_shell",
+            "execution_backend": "filesystem",
         }
         assert "workspace.read" not in str(waiting.capability_snapshot)
         approval = store.conversation_detail(conversation.id).approvals[0]
         assert approval.action_kind == "deepagents.tool-interrupt"
         assert [tool["name"] for tool in approval.action_payload["tools"]] == ["read_file", "glob"]
+        approval_event = next(payload for kind, payload in store.events_for_run(run.id) if kind == "approval_required")
+        assert approval_event == {"approval": approval.model_dump(mode="json")}
 
         decided, resumed = await service.decide_approval(approval.id, ApprovalDecision.APPROVE)
         assert decided.decision == "approve"

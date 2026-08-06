@@ -209,7 +209,7 @@ class RuntimeService:
             self.store.update_run_capability_snapshot(run.id, snapshot)
             decided = self.store.decide_approval(approval.id, decision is ApprovalDecision.APPROVE, decision.value)
             self.store.mark_run(run.id, RunStatus.QUEUED)
-            self.store.add_event(run.id, "approval_resolved", {"approval_id": decided.id, "action": decided.action_kind, "decision": decision.value})
+            self.store.add_event(run.id, "approval_resolved", {"approval": decided.model_dump(mode="json")})
             self._start_next_queued_run_locked(run.conversation_id)
             return decided, self.store.run(run.id)
 
@@ -504,7 +504,7 @@ class RuntimeService:
                             "deepagents.tool-interrupt",
                             {"interrupt": interrupt, "tools": actions},
                         )
-                        self.store.add_event(run_id, "approval_required", {"approval_id": approval.id, "action": approval.action_kind, "tools": actions})
+                        self.store.add_event(run_id, "approval_required", {"approval": approval.model_dump(mode="json")})
                         return
                     elif event.kind == "error":
                         self.store.mark_run(run_id, RunStatus.FAILED, error=(event.payload["code"], event.payload["message"]))

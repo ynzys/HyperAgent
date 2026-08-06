@@ -7,7 +7,7 @@ import logging
 import os
 import re
 import sqlite3
-import sys
+
 import threading
 import time
 from collections.abc import AsyncIterator
@@ -473,15 +473,7 @@ class DeepAgentsAdapter:
                     if isinstance(cutoff, bool) or not isinstance(cutoff, int) or summary_message is None:
                         context = None
                     else:
-                        try:
-                            from deepagents._messages_reducer import _messages_delta_reducer
-                        except ImportError:
-                            source_package = Path(__file__).resolve().parents[2] / "deepagents" / "libs" / "deepagents"
-                            if not source_package.is_dir():
-                                raise
-                            if str(source_package) not in sys.path:
-                                sys.path.insert(0, str(source_package))
-                            from deepagents._messages_reducer import _messages_delta_reducer
+                        from deepagents._messages_reducer import _messages_delta_reducer
 
                         history = checkpointer.get_delta_channel_history(
                             config=checkpoint_tuple.config,
@@ -523,21 +515,6 @@ class DeepAgentsAdapter:
             from deepagents.backends import FilesystemBackend, LocalShellBackend, StateBackend
             from deepagents.middleware.summarization import SummarizationMiddleware
             from deepagents.middleware.subagents import GENERAL_PURPOSE_SUBAGENT
-        except ImportError:
-            # When developing from this monorepo, deepagents may be a local
-            # source tree rather than an installed package.
-            source_package = Path(__file__).resolve().parents[2] / "deepagents" / "libs" / "deepagents"
-            if not source_package.is_dir():
-                raise RuntimeDependencyError("Deep Agents runtime is not installed.") from None
-            if str(source_package) not in sys.path:
-                sys.path.insert(0, str(source_package))
-            sys.modules.pop("deepagents", None)
-            from deepagents import create_deep_agent
-            from deepagents.backends import FilesystemBackend, LocalShellBackend, StateBackend
-            from deepagents.middleware.summarization import SummarizationMiddleware
-            from deepagents.middleware.subagents import GENERAL_PURPOSE_SUBAGENT
-
-        try:
             from langchain.agents.middleware.types import AgentMiddleware
             from langchain_openai import ChatOpenAI
             from langgraph.checkpoint.sqlite import SqliteSaver

@@ -56,6 +56,7 @@ npm test
 
 ## Documentation
 
+- [Code review dimension plan](docs/HyperAgent-代码审查维度计划.md)
 - [Capability extension development guide](docs/HyperAgent-能力扩展研发指南.md)
 - [Current implementation and persistence boundary](docs/HyperAgent-当前实现与持久化边界.md)
 - [General Agent capability runtime detailed design](docs/HyperAgent-通用Agent能力运行时详细设计.md)

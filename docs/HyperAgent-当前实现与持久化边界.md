@@ -2,7 +2,7 @@
 
 > 后续能力研发的执行顺序和阶段状态见 [能力扩展研发指南](HyperAgent-能力扩展研发指南.md)；本文只记录代码已经实现的事实和持久化边界。
 
-> 状态：实现事实快照。原始审查基线为 `bd2189d5b9bbe7317e52f14d48428c12cff0b370`（2026-07-29）；第 4 节持续追踪，最近更新至 `bcce8f6`（2026-08-05）。
+> 状态：实现事实快照。原始审查基线为 `bd2189d5b9bbe7317e52f14d48428c12cff0b370`（2026-07-29）。事实优先级：当前代码 > 本文；当代码与本文冲突时以代码为准。本文最后人工复核日期为 2026-08-07（复核时 HEAD 为 `a12cde4`）。
 >
 > 用途：说明当前可运行系统的边界。其他设计文档描述目标架构或后续提案；两者冲突时，以本文件和代码为准。
 >
@@ -80,6 +80,13 @@ React 只通过本机 HTTP/SSE API 访问数据。它不读取 SQLite，不持�
 | 运行时复用/预热 | 暂缓 | 仍按 Run 构建 Agent、checkpointer 与 HTTP client；只完成了首轮运行状态反馈。 |
 | `canonical_path` 迁移 | 暂缓至 S6 | 尚未引入 `WorkspaceRef` 或 `WorkspaceBackend`。 |
 | 可分发桌面应用 | 暂缓 | 不含 sidecar、安装包、签名或自动更新。 |
+| 安全边界收拢（2026-08-07） | 已完成 | Host 白名单中间件（`HYPERAGENT_ALLOWED_HOSTS` 可配置派生，默认 `127.0.0.1:{port}`/`localhost:{port}`，非白名单 404）；写令牌对所有写方法无条件生效（不再按 hostname 放宽）；`GET /runtime/request-token` 带 Origin 校验；`GET /model-profiles/{id}/api-key` 纳入令牌保护；`store._profile_or_raise` 收敛为公共 `profile_or_raise`。 |
+| API 错误语义（2026-08-07） | 已完成 | permission-policy 部分显式字段与当前/默认策略合并、空 body 422；send_message 的 KeyError→404/ValueError→400/RuntimeError→409；run_events 建流前预检 404；SavedProfileRequest 的 model 非空校验前移到 API 层。 |
+| Run 状态恢复与 SSE 稳健（2026-08-07） | 已完成 | cancel 与 decide_approval 共用 lifecycle 锁；终态写入单调（旧恢复不能覆盖 CANCELLED/FAILED/SUCCEEDED）；SSE 事件带 `id:`、支持 `last-event-id` 头与 `after=` 续传；前端 onerror 不再即终态、finishRun try/finally、sequence 去重、ensureRunWatched 重订阅、JSON.parse/payload 防护。 |
+| 运行时正确性（2026-08-07） | 已完成 | 移除全局 monkeypatch，改为一次安装 + ContextVar 传阈值的 wrapper（并发不互染）；`service.start` 同步段经 `asyncio.to_thread` 执行，任务派发保留在事件循环。 |
+| DENY 执行期兜底（2026-08-07） | 已完成 | local_shell 后端包装为策略守卫子类：execute/filesystem read/write 的 DENY 在执行前返回拒绝结果，不触碰宿主；异步路径经协议层默认委托到 sync 覆盖同样生效。 |
+| 容量与索引（2026-08-07） | 已完成 | context usage 不走完整 detail、只读估算所需消息（`conversation_user_assistant_messages`）；预计算 `system_tokens` 模块常量 + 算术求和消除重复 tokenize（`count_tokens_approximately` 可加性）；tree 同路径 mtime 短期缓存 sorted entries（256 条上限整表清空）；SQLite 补 5 个二级索引（messages/approvals/artifacts/conversations）；SSE 空轮询退避 0.05→0.5s。 |
+| 质量门禁与可复现（2026-08-07） | 已完成 | 根级 `scripts/check.ps1`（backend pytest + frontend test/build）固化正确 cwd；README 验证命令改正；vitest setup 拦截未 mock fetch/EventSource；依赖固定为 lockfile 实际版本，typescript/vite 移入 devDependencies。 |
 
 ## 5. 审查结论与后续守门
 

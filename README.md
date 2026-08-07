@@ -44,6 +44,33 @@ The Tauri development shell uses the native Windows folder dialog and the same l
 
 In Model settings, add an OpenAI-compatible API URL, choose or enter a model ID, and save its API key. The key is written only to `%USERPROFILE%\.hyperagent\hyperagent\.env`; SQLite retains profile metadata and key-configured state, not the key itself. A saved key may be explicitly revealed in the local settings UI.
 
+### Isolated data root for development and review
+
+The default data root is `%USERPROFILE%\.hyperagent\hyperagent` (configurable via `HYPERAGENT_DATA_DIR`). Testing, smoke runs, and code review should set `HYPERAGENT_DATA_DIR` to a temporary directory so temporary data never mixes with the real local profile:
+
+```powershell
+$env:HYPERAGENT_DATA_DIR = "$env:TEMP\hyperagent-dev"
+python -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8765
+```
+
+The data root holds two SQLite files (`foundation.sqlite3` and `runtime/langgraph.sqlite3`) plus `.env`. See [Current implementation and persistence boundary](docs/HyperAgent-当前实现与持久化边界.md) for the full boundary.
+
+### v1 storage baseline and old development data
+
+HyperAgent is still pre-release. The current storage schema is treated as the v1 development baseline, and older development databases are not automatically migrated. If the Runtime fails to start with a message that the Foundation database predates the v1 baseline, rebuild the data root instead of adding compatibility code.
+
+Recommended safe reset:
+
+```powershell
+# Stop the Runtime first.
+$backup = "$env:USERPROFILE\.hyperagent\hyperagent.backup.$(Get-Date -Format yyyyMMdd-HHmmss)"
+Move-Item "$env:USERPROFILE\.hyperagent\hyperagent" $backup
+```
+
+Then start HyperAgent again; it will create a fresh `hyperagent` data root. Keep or delete the backup only after checking whether you still need anything from it. The `.env` file may contain model API keys, so do not delete or share it casually.
+
+Revealing or copying a saved API key is a sensitive local-only operation. It is served by the local Runtime only for the configured host (`127.0.0.1`/`localhost`) and requires the Runtime write token; it is not a safe capability to expose beyond a trusted local machine.
+
 ## Verification
 
 ```powershell
@@ -69,6 +96,7 @@ npm run build
 - [Code review dimension plan](docs/HyperAgent-代码审查维度计划.md)
 - [Capability extension development guide](docs/HyperAgent-能力扩展研发指南.md)
 - [Current implementation and persistence boundary](docs/HyperAgent-当前实现与持久化边界.md)
+- [Current Runtime API list](docs/HyperAgent-当前Runtime-API清单.md)
 - [General Agent capability runtime detailed design](docs/HyperAgent-通用Agent能力运行时详细设计.md)
 - [Desktopization and contract-cleanup plan](docs/HyperAgent-桌面化与合同清理-优化计划.md)
 - [Foundation and HyperDesktop collaborative design](docs/HyperAgent-Foundation与HyperDesktop协同设计.md)

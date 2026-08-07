@@ -1,0 +1,81 @@
+# HyperAgent 当前 Runtime API 清单
+
+> 事实来源：`backend/app/main.py` 路由与 `frontend/src/api.ts` 的实际消费。
+> 复核日期：2026-08-07。当前版本带 `id:` 前缀与 `last-event-id`/`after` 续传的 SSE 事件流（见 [B3 修复]）。
+>
+> 本文只列**当前可用**的 HTTP/SSE 合同，不展开未来设计 API。设计文档中的目标接口一律不算当前合同，两者冲突时以本文与代码为准。
+
+## 1. 鉴权与数据根
+
+- 写令牌：所有写方法（POST/PUT/PATCH/DELETE）需要 `X-HyperAgent-Request-Token` 头，令牌来自 `GET /runtime/request-token`。Host 白名单默认 `127.0.0.1:{port}`、`localhost:{port}`，可用 `HYPERAGENT_ALLOWED_HOSTS` 追加。
+- 数据根：`HYPERAGENT_DATA_DIR`（默认 `%USERPROFILE%\.hyperagent`）下的 `hyperagent/` 子目录。
+
+## 2. 运行与系统
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/health` | 健康检查。 |
+| GET | `/runtime/request-token` | 取写令牌（带 Origin 校验）。 |
+| GET/PUT | `/context-settings` | 全局自动压缩阈值。 |
+| GET/PUT | `/application-settings` | 默认 Web 地址与默认权限预设。 |
+
+## 3. 项目与会话
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/projects?state=` | 项目列表（active/archived/removed）。 |
+| POST | `/projects/open` | 从本地目录注册项目。 |
+| POST | `/projects/choose-folder` | 本机目录选择（浏览器 fallback）。 |
+| GET | `/projects/{id}` | 项目 + 会话列表。 |
+| PATCH | `/projects/{id}` | 重命名项目。 |
+| POST | `/projects/{id}/archive`、`/restore`、`/remove`、`/restore-to-list` | 归档/恢复/移除/恢复回列表。 |
+| POST | `/projects/{id}/open-directory` | 打开项目目录。 |
+| DELETE | `/projects/{id}` | 删除项目（保留源目录）。 |
+| PUT | `/projects/order` | 项目排序。 |
+| GET/PUT | `/projects/{id}/permission-policy` | 读取/保存项目权限策略（preset 或完整策略）。 |
+| GET | `/projects/{id}/conversations?state=` | 会话列表。 |
+| PUT | `/projects/{id}/conversations/order` | 会话排序。 |
+| POST | `/projects/{id}/conversations` | 创建会话。 |
+| GET | `/conversations/{id}` | 会话详情（消息/运行/审批/产物）。 |
+| PATCH | `/conversations/{id}` | 重命名会话。 |
+| PATCH | `/conversations/{id}/model-profile` | 切换会话模型。 |
+| POST | `/conversations/{id}/archive`、`/restore` | 归档/恢复会话。 |
+| DELETE | `/conversations/{id}` | 删除会话。 |
+
+## 4. 消息、Run 与 SSE
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/conversations/{id}/messages` | 发送消息，创建/加入 Run。 |
+| POST | `/conversations/{id}/context-usage` | 上下文估算（不调用 Provider）。 |
+| POST | `/conversations/{id}/compact` | 手动压缩上下文。 |
+| POST | `/approvals/{id}/decision` | 审批决策（approve/reject）。 |
+| POST | `/runs/{id}/cancel` | 取消 Run（尽力而为）。 |
+| GET | `/runs/{id}/events` | SSE 事件流；支持 `last-event-id` 头或 `after=` 参数续传；结束事件为 `event: end`。 |
+
+SSE 事件 kind：`runtime`、`assistant_delta`、`context_compacted`、`context_summary`、`approval_required`、`approval_resolved`、`completed`、`error`、`cancelled`、`end`。
+
+## 5. 模型与资源
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET/POST | `/model-profiles` | Profile 列表 / 新建或更新（upsert，含 key 更新/清除）。 |
+| GET | `/model-profiles/{id}/api-key` | 读明文 key（写令牌 + 本机 Host 白名单）。 |
+| DELETE | `/model-profiles/{id}` | 删除 Profile。 |
+| POST | `/model-profiles/{id}/default` | 设为默认。 |
+| POST | `/model-profiles/models/preview` | 未保存连接发现模型。 |
+| GET | `/model-profiles/{id}/models` | 已缓存模型目录。 |
+| POST | `/model-profiles/{id}/models/refresh` | 刷新模型目录。 |
+| PUT/DELETE | `/model-profiles/{id}/model-capabilities` | 保存/删除模型能力（context_window）。 |
+| GET | `/projects/{id}/tree` | 资源树（分页，offset）。 |
+| GET/PUT | `/projects/{id}/resources/content` | 读/写文本资源（revision 乐观锁）。 |
+| GET | `/projects/{id}/resources/blob` | 二进制资源字节。 |
+| GET | `/projects/{id}/resources/preview/{path}` | HTML/图片预览（独立 origin）。 |
+| POST | `/projects/{id}/resources/rename`、`/open`、`/reveal` | 资源操作。 |
+| DELETE | `/projects/{id}/resources` | 删除资源。 |
+| POST | `/external/open` | 打开外部 URL。 |
+
+## 6. 设计中 / 非当前合同
+
+- 当前可用 API 见上文第 2-5 节；`GET /runs/{id}/events` 已支持 `last-event-id` 头与 `after=` 参数续传。
+- 设计文档（如 `通用Agent能力运行时详细设计.md`）中的目标 API、typed event parser、capability/approval 扩展路由等均属未来合同，不作为当前实现依据。两者冲突时以本文与代码为准。

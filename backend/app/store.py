@@ -46,6 +46,8 @@ from .model_catalog import DiscoveredModel
 
 logger = logging.getLogger("hyperagent.store")
 
+SCHEMA_VERSION = 1
+
 
 def now() -> str:
     return datetime.now(UTC).isoformat()
@@ -64,26 +66,38 @@ class Store:
         self.path = path
         path.parent.mkdir(parents=True, exist_ok=True)
         self._connections = threading.local()
+        self._connection_lock = threading.Lock()
+        self._connections_by_thread: dict[int, sqlite3.Connection] = {}
+        self._closed_connection_ids: set[int] = set()
         self._connections.conn = self._connect()
         self.migrate()
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.path)
+        conn = sqlite3.connect(self.path, check_same_thread=False)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
         conn.execute("PRAGMA journal_mode = WAL")
         conn.execute("PRAGMA busy_timeout = 5000")
+        with self._connection_lock:
+            self._connections_by_thread[threading.get_ident()] = conn
+            self._closed_connection_ids.discard(id(conn))
         return conn
 
     @property
     def conn(self) -> sqlite3.Connection:
         conn = getattr(self._connections, "conn", None)
-        if conn is None:
+        if conn is None or id(conn) in self._closed_connection_ids:
             conn = self._connect()
             self._connections.conn = conn
         return conn
 
     def migrate(self) -> None:
+        version = self.conn.execute("PRAGMA user_version").fetchone()[0]
+        if version > SCHEMA_VERSION:
+            raise RuntimeError(
+                f"Foundation database schema version {version} is newer than this Runtime supports ({SCHEMA_VERSION})"
+            )
+
         self.conn.executescript(
             """
             CREATE TABLE IF NOT EXISTS projects (
@@ -174,22 +188,7 @@ class Store:
             );
             """
         )
-        self._drop_column_if_present("model_profiles", "context_window")
-        self._drop_column_if_present("model_profiles", "output_token_reserve")
-
-        profile_columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(model_profiles)")}
-        if "request_protocol" not in profile_columns:
-            self.conn.execute("ALTER TABLE model_profiles ADD COLUMN request_protocol TEXT NOT NULL DEFAULT 'chat_completions'")
-        if "transport_mode" not in profile_columns:
-            self.conn.execute("ALTER TABLE model_profiles ADD COLUMN transport_mode TEXT NOT NULL DEFAULT 'system'")
-        if "proxy_url" not in profile_columns:
-            self.conn.execute("ALTER TABLE model_profiles ADD COLUMN proxy_url TEXT NOT NULL DEFAULT ''")
-        self._migrate_model_profile_request_protocols()
-        self._migrate_model_profile_transport_settings()
-        self._migrate_model_catalog()
-        application_columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(application_settings)")}
-        if "default_project_permission_preset" not in application_columns:
-            self.conn.execute("ALTER TABLE application_settings ADD COLUMN default_project_permission_preset TEXT NOT NULL DEFAULT 'controlled'")
+        self._assert_baseline_schema()
         self.conn.execute(
             """INSERT OR IGNORE INTO context_settings (singleton, auto_compact_threshold, updated_at)
                VALUES (1, ?, ?)""",
@@ -201,57 +200,6 @@ class Store:
                VALUES (1, ?, ?, ?)""",
             (DEFAULT_WEB_HOME_URL, DEFAULT_PROJECT_PERMISSION_PRESET, now()),
         )
-
-        compaction_columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(compactions)")}
-        if "summary_status" not in compaction_columns:
-            self.conn.execute("ALTER TABLE compactions ADD COLUMN summary_status TEXT NOT NULL DEFAULT 'valid'")
-        if "summary_issue" not in compaction_columns:
-            self.conn.execute("ALTER TABLE compactions ADD COLUMN summary_issue TEXT")
-        if "model_id" not in compaction_columns:
-            self.conn.execute("ALTER TABLE compactions ADD COLUMN model_id TEXT")
-        if "context_window" not in compaction_columns:
-            self.conn.execute("ALTER TABLE compactions ADD COLUMN context_window INTEGER")
-        if "auto_compact_threshold" not in compaction_columns:
-            self.conn.execute("ALTER TABLE compactions ADD COLUMN auto_compact_threshold REAL")
-
-        project_columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(projects)")}
-        if "archived_at" not in project_columns:
-            self.conn.execute("ALTER TABLE projects ADD COLUMN archived_at TEXT")
-        if "removed_at" not in project_columns:
-            self.conn.execute("ALTER TABLE projects ADD COLUMN removed_at TEXT")
-        if "list_order" not in project_columns:
-            self.conn.execute("ALTER TABLE projects ADD COLUMN list_order INTEGER NOT NULL DEFAULT 0")
-            rows = self.conn.execute("SELECT id FROM projects ORDER BY last_opened_at DESC, id").fetchall()
-            self.conn.executemany("UPDATE projects SET list_order = ? WHERE id = ?", enumerate(row["id"] for row in rows))
-        if "permission_policy_json" not in project_columns:
-            self.conn.execute("ALTER TABLE projects ADD COLUMN permission_policy_json TEXT NOT NULL DEFAULT ''")
-        default_policy_json = permission_policy_for_preset(DEFAULT_PROJECT_PERMISSION_PRESET).model_dump_json()
-        self.conn.execute(
-            "UPDATE projects SET permission_policy_json = ? WHERE permission_policy_json IS NULL OR permission_policy_json = ''",
-            (default_policy_json,),
-        )
-        self._migrate_project_permission_policies()
-
-        run_columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(runs)")}
-        if "permission_policy_json" not in run_columns:
-            self.conn.execute("ALTER TABLE runs ADD COLUMN permission_policy_json TEXT NOT NULL DEFAULT '{}'")
-
-        conversation_columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(conversations)")}
-        if "model_id" not in conversation_columns:
-            self.conn.execute("ALTER TABLE conversations ADD COLUMN model_id TEXT")
-        if "list_order" not in conversation_columns:
-            self.conn.execute("ALTER TABLE conversations ADD COLUMN list_order INTEGER NOT NULL DEFAULT 0")
-            rows = self.conn.execute(
-                "SELECT id, project_id, lifecycle_state FROM conversations ORDER BY project_id, lifecycle_state, updated_at DESC, id"
-            ).fetchall()
-            orders: dict[tuple[str, str], int] = {}
-            updates: list[tuple[int, str]] = []
-            for row in rows:
-                key = (row["project_id"], row["lifecycle_state"])
-                order = orders.get(key, 0)
-                updates.append((order, row["id"]))
-                orders[key] = order + 1
-            self.conn.executemany("UPDATE conversations SET list_order = ? WHERE id = ?", updates)
         self.conn.executescript(
             """
             CREATE INDEX IF NOT EXISTS idx_messages_conversation
@@ -266,102 +214,94 @@ class Store:
               ON conversations(project_id, lifecycle_state, list_order, id);
             """
         )
+        self.conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         self.conn.commit()
 
-    def _drop_column_if_present(self, table: str, column: str) -> None:
-        columns = {row["name"] for row in self.conn.execute(f"PRAGMA table_info({table})")}
-        if column in columns:
-            self.conn.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
+    def _assert_baseline_schema(self) -> None:
+        """Fail fast when a pre-baseline development database is still in use."""
 
-    def _migrate_model_catalog(self) -> None:
-        """Discard development-era URL-scoped catalogs in favor of profile-scoped records."""
-
-        columns = list(self.conn.execute("PRAGMA table_info(model_catalog)"))
-        column_names = {row["name"] for row in columns}
-        primary_key = [row["name"] for row in sorted((row for row in columns if row["pk"]), key=lambda row: row["pk"])]
-        foreign_keys = list(self.conn.execute("PRAGMA foreign_key_list(model_catalog)"))
+        required_columns = {
+            "projects": {
+                "id", "canonical_path", "display_name", "trust_state", "permission_policy_json",
+                "created_at", "last_opened_at", "archived_at", "removed_at", "list_order",
+            },
+            "model_profiles": {
+                "id", "name", "provider", "base_url", "model", "api_key_env", "temperature",
+                "request_protocol", "transport_mode", "proxy_url", "is_default", "created_at", "updated_at",
+            },
+            "model_catalog": {
+                "profile_id", "model_id", "context_window", "capability_source", "discovered_at", "updated_at",
+            },
+            "context_settings": {"singleton", "auto_compact_threshold", "updated_at"},
+            "application_settings": {"singleton", "default_web_url", "default_project_permission_preset", "updated_at"},
+            "conversations": {
+                "id", "project_id", "title", "lifecycle_state", "model_profile_id", "model_id",
+                "created_at", "updated_at", "archived_at", "list_order",
+            },
+            "runtime_bindings": {"conversation_id", "runtime_kind", "thread_id", "runtime_version", "config_fingerprint", "updated_at"},
+            "messages": {"id", "conversation_id", "run_id", "role", "content", "state", "created_at", "completed_at"},
+            "runs": {
+                "id", "conversation_id", "trigger_message_id", "sequence", "status", "model_snapshot_json",
+                "capability_snapshot_json", "permission_policy_json", "error_code", "error_message", "started_at", "finished_at",
+            },
+            "run_capability_snapshots": {"run_id", "revision", "snapshot_json", "snapshot_hash", "created_at"},
+            "events": {"id", "run_id", "sequence", "kind", "payload_json", "occurred_at"},
+            "compactions": {
+                "conversation_id", "event_key", "source", "run_id", "summary", "summary_message_id",
+                "notice_message_id", "created_at", "summary_status", "summary_issue", "model_id",
+                "context_window", "auto_compact_threshold",
+            },
+            "approvals": {"id", "run_id", "status", "action_kind", "action_payload_json", "decision", "requested_at", "decided_at"},
+            "artifacts": {"id", "run_id", "kind", "display_name", "locator", "metadata_json", "created_at"},
+        }
+        missing: list[str] = []
+        for table, columns in required_columns.items():
+            actual = {row["name"] for row in self.conn.execute(f"PRAGMA table_info({table})")}
+            if not actual:
+                missing.append(table)
+                continue
+            missing_columns = columns - actual
+            if missing_columns:
+                missing.append(f"{table}.{','.join(sorted(missing_columns))}")
+        model_catalog_info = list(self.conn.execute("PRAGMA table_info(model_catalog)"))
+        model_catalog_pk = [
+            row["name"]
+            for row in sorted((row for row in model_catalog_info if row["pk"]), key=lambda row: row["pk"])
+        ]
+        if model_catalog_pk != ["profile_id", "model_id"]:
+            missing.append("model_catalog.PRIMARY KEY(profile_id,model_id)")
+        model_catalog_fks = list(self.conn.execute("PRAGMA foreign_key_list(model_catalog)"))
         has_profile_cascade = any(
             row["table"] == "model_profiles"
             and row["from"] == "profile_id"
             and row["on_delete"].upper() == "CASCADE"
-            for row in foreign_keys
+            for row in model_catalog_fks
         )
-        expected_columns = {
-            "profile_id",
-            "model_id",
-            "context_window",
-            "capability_source",
-            "discovered_at",
-            "updated_at",
-        }
-        if column_names == expected_columns and primary_key == ["profile_id", "model_id"] and has_profile_cascade:
-            return
+        if not has_profile_cascade:
+            missing.append("model_catalog.profile_id REFERENCES model_profiles(id) ON DELETE CASCADE")
+        if missing:
+            raise RuntimeError(
+                "Foundation database predates the v1 baseline; rebuild the HyperAgent data root. "
+                f"Missing schema entries: {'; '.join(missing)}"
+            )
 
-        self.conn.execute("DROP TABLE model_catalog")
-        self.conn.execute(
-            """CREATE TABLE model_catalog (
-                 profile_id TEXT NOT NULL REFERENCES model_profiles(id) ON DELETE CASCADE,
-                 model_id TEXT NOT NULL,
-                 context_window INTEGER,
-                 capability_source TEXT NOT NULL DEFAULT 'unknown',
-                 discovered_at TEXT NOT NULL,
-                 updated_at TEXT NOT NULL,
-                 PRIMARY KEY (profile_id, model_id)
-               )"""
-        )
-
-    def _migrate_model_profile_transport_settings(self) -> None:
-        """Normalize legacy rows before Pydantic reads them back from SQLite."""
-        rows = self.conn.execute("SELECT id, transport_mode, proxy_url FROM model_profiles").fetchall()
-        updates: list[tuple[str, str, str]] = []
-        for row in rows:
+    def close(self) -> None:
+        with self._connection_lock:
+            connections = list(self._connections_by_thread.values())
+            self._connections_by_thread.clear()
+            self._closed_connection_ids.update(id(conn) for conn in connections)
+        self._connections.conn = None
+        for conn in connections:
             try:
-                mode, proxy_url = normalize_transport_settings(row["transport_mode"], row["proxy_url"])
-            except ValueError:
-                # Older databases have no transport settings. Treat malformed
-                # future/experimental rows as the secure default rather than
-                # retaining a possibly credential-bearing proxy URL.
-                mode, proxy_url = TransportMode.SYSTEM, ""
-            if mode != row["transport_mode"] or proxy_url != row["proxy_url"]:
-                updates.append((mode.value, proxy_url, row["id"]))
-        if updates:
-            self.conn.executemany(
-                "UPDATE model_profiles SET transport_mode = ?, proxy_url = ?, updated_at = ? WHERE id = ?",
-                [(mode, proxy_url, now(), profile_id) for mode, proxy_url, profile_id in updates],
-            )
+                conn.close()
+            except sqlite3.Error:
+                logger.exception("Unable to close Foundation SQLite connection")
 
-    def _migrate_project_permission_policies(self) -> None:
-        """Persist native policy fields while restoring the original preset boundaries."""
+    def __enter__(self) -> "Store":
+        return self
 
-        rows = self.conn.execute("SELECT id, permission_policy_json FROM projects").fetchall()
-        updates: list[tuple[str, str]] = []
-        for row in rows:
-            policy = normalize_permission_policy(PermissionPolicy.model_validate_json(row["permission_policy_json"]))
-            serialized = policy.model_dump_json()
-            if serialized != row["permission_policy_json"]:
-                updates.append((serialized, row["id"]))
-        if updates:
-            self.conn.executemany(
-                "UPDATE projects SET permission_policy_json = ? WHERE id = ?",
-                updates,
-            )
-
-    def _migrate_model_profile_request_protocols(self) -> None:
-        """Keep legacy and malformed profiles on the stable Chat Completions default."""
-        rows = self.conn.execute("SELECT id, request_protocol FROM model_profiles").fetchall()
-        updates: list[tuple[str, str]] = []
-        for row in rows:
-            try:
-                protocol = normalize_request_protocol(row["request_protocol"])
-            except ValueError:
-                protocol = RequestProtocol.CHAT_COMPLETIONS
-            if protocol != row["request_protocol"]:
-                updates.append((protocol.value, row["id"]))
-        if updates:
-            self.conn.executemany(
-                "UPDATE model_profiles SET request_protocol = ?, updated_at = ? WHERE id = ?",
-                [(protocol, now(), profile_id) for protocol, profile_id in updates],
-            )
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
 
     @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:

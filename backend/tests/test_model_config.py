@@ -266,7 +266,7 @@ def test_model_profile_request_protocol_is_validated_and_persisted(tmp_path: Pat
         store.save_profile({"name": "Invalid", "model": "four", "request_protocol": "invalid"})
 
 
-def test_legacy_model_profile_table_migrates_to_system_transport(tmp_path: Path):
+def test_pre_baseline_model_profile_table_requires_rebuild(tmp_path: Path):
     path = tmp_path / "foundation.sqlite3"
     connection = sqlite3.connect(path)
     connection.executescript(
@@ -282,14 +282,8 @@ def test_legacy_model_profile_table_migrates_to_system_transport(tmp_path: Path)
     connection.commit()
     connection.close()
 
-    store = Store(path)
-    profile = store._profile_or_raise("legacy")
-
-    assert profile.transport_mode is TransportMode.SYSTEM
-    assert profile.proxy_url == ""
-    assert profile.request_protocol is RequestProtocol.CHAT_COMPLETIONS
-    columns = {row["name"] for row in store.conn.execute("PRAGMA table_info(model_profiles)")}
-    assert {"request_protocol", "transport_mode", "proxy_url"}.issubset(columns)
+    with pytest.raises(RuntimeError, match="predates the v1 baseline"):
+        Store(path)
 
 
 def test_deleting_default_profile_promotes_another_profile(tmp_path: Path):

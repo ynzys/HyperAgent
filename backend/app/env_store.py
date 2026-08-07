@@ -35,15 +35,37 @@ class LocalEnvStore:
 
     def set(self, name: str, value: str) -> None:
         self._validate_name(name)
-        self.values[name] = value
-        os.environ[name] = value
-        self._write()
+        previous_values = dict(self.values)
+        had_env_value = name in os.environ
+        previous_env_value = os.environ.get(name)
+        try:
+            self.values[name] = value
+            self._write()
+            os.environ[name] = value
+        except Exception:
+            self.values = previous_values
+            if had_env_value and previous_env_value is not None:
+                os.environ[name] = previous_env_value
+            else:
+                os.environ.pop(name, None)
+            raise
 
     def remove(self, name: str) -> None:
         self._validate_name(name)
-        self.values.pop(name, None)
-        os.environ.pop(name, None)
-        self._write()
+        previous_values = dict(self.values)
+        had_env_value = name in os.environ
+        previous_env_value = os.environ.get(name)
+        try:
+            self.values.pop(name, None)
+            self._write()
+            os.environ.pop(name, None)
+        except Exception:
+            self.values = previous_values
+            if had_env_value and previous_env_value is not None:
+                os.environ[name] = previous_env_value
+            else:
+                os.environ.pop(name, None)
+            raise
 
     def _read(self) -> dict[str, str]:
         if not self.path.exists():

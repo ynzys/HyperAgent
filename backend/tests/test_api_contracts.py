@@ -49,6 +49,19 @@ def test_conversation_detail_returns_public_run_summaries(main_app, tmp_path):
     assert_public_run_summary(response.json()["runs"][0])
 
 
+def test_app_lifespan_closes_store(main_app, monkeypatch):
+    closed: list[bool] = []
+
+    def close_store() -> None:
+        closed.append(True)
+
+    monkeypatch.setattr(main_app.store, "close", close_store)
+    with TestClient(main_app.app) as client:
+        assert client.get("/health").status_code == 200
+
+    assert closed == [True]
+
+
 def test_send_message_returns_public_run_summary(main_app, tmp_path, monkeypatch):
     conversation, run = _project_conversation_run(main_app, tmp_path)
     message = main_app.store.create_completed_assistant_message(run.id, "queued")

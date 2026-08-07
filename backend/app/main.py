@@ -14,6 +14,7 @@ import threading
 import time
 import webbrowser
 from collections import OrderedDict
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
@@ -81,7 +82,16 @@ RUNTIME_WRITE_TOKEN_HEADER = "X-HyperAgent-Request-Token"
 RUNTIME_WRITE_TOKEN = secrets.token_urlsafe(32)
 ALLOWED_ORIGINS = ["http://127.0.0.1:7173", "http://localhost:7173", "http://tauri.localhost"]
 
-app = FastAPI(title="HyperAgent Runtime")
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    try:
+        yield
+    finally:
+        store.close()
+
+
+app = FastAPI(title="HyperAgent Runtime", lifespan=lifespan)
 app.state.runtime_write_token = RUNTIME_WRITE_TOKEN
 app.add_middleware(
     CORSMiddleware,

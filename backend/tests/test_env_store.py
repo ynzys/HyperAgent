@@ -101,3 +101,35 @@ def test_writes_use_atomic_replace(tmp_path: Path):
     # File should exist and contain the key
     content = (tmp_path / ".env").read_text(encoding="utf-8")
     assert "KEY" in content
+
+
+def test_set_rolls_back_memory_and_process_env_when_write_fails(tmp_path: Path, monkeypatch):
+    store = LocalEnvStore(tmp_path / ".env")
+    monkeypatch.delenv("KEY", raising=False)
+    store.set("KEY", "old")
+
+    def fail_write() -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(store, "_write", fail_write)
+    with pytest.raises(OSError, match="disk full"):
+        store.set("KEY", "new")
+
+    assert store.values["KEY"] == "old"
+    assert os.environ["KEY"] == "old"
+
+
+def test_remove_rolls_back_memory_and_process_env_when_write_fails(tmp_path: Path, monkeypatch):
+    store = LocalEnvStore(tmp_path / ".env")
+    monkeypatch.delenv("KEY", raising=False)
+    store.set("KEY", "old")
+
+    def fail_write() -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(store, "_write", fail_write)
+    with pytest.raises(OSError, match="disk full"):
+        store.remove("KEY")
+
+    assert store.values["KEY"] == "old"
+    assert os.environ["KEY"] == "old"

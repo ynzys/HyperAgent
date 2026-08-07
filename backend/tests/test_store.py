@@ -57,74 +57,21 @@ def test_project_permission_policies_are_scoped_and_persistent(tmp_path: Path):
     assert restored.execute == PermissionDecision.ALLOW
 
 
-def test_permission_policy_migration_restores_original_preset_boundaries(tmp_path: Path):
+def test_permission_policy_baseline_persists_native_policy_shape(tmp_path: Path):
     database = tmp_path / "state" / "foundation.sqlite3"
     store = Store(database)
-    policies = [
-        (
-            {
-                "workspace_read": "approval",
-                "workspace_write": "approval",
-                "shell_execute": "deny",
-            },
-            ProjectPermissionPreset.CONTROLLED,
-        ),
-        (
-            {
-                "workspace_read": "allow",
-                "workspace_write": "allow",
-                "shell_execute": "deny",
-            },
-            ProjectPermissionPreset.PROJECT_FULL,
-        ),
-        (
-            {
-                "execution_backend": "local_shell",
-                "filesystem_read": "interrupt",
-                "filesystem_write": "interrupt",
-                "execute": "interrupt",
-            },
-            ProjectPermissionPreset.CONTROLLED,
-        ),
-        (
-            {
-                "execution_backend": "local_shell",
-                "filesystem_read": "allow",
-                "filesystem_write": "allow",
-                "execute": "interrupt",
-            },
-            ProjectPermissionPreset.PROJECT_FULL,
-        ),
-        (
-            {
-                "workspace_read": "allow",
-                "workspace_write": "allow",
-                "shell_execute": "allow",
-            },
-            ProjectPermissionPreset.FULL_ACCESS,
-        ),
-    ]
-    project_ids: list[tuple[str, ProjectPermissionPreset]] = []
-    for index, (serialized, expected_preset) in enumerate(policies):
-        workspace = tmp_path / f"workspace-{index}"
-        workspace.mkdir()
-        project = store.open_project(str(workspace))
-        with store.transaction() as conn:
-            conn.execute(
-                "UPDATE projects SET permission_policy_json = ? WHERE id = ?",
-                (json.dumps(serialized), project.id),
-            )
-        project_ids.append((project.id, expected_preset))
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    project = store.open_project(str(workspace))
 
     reopened = Store(database)
-    for project_id, expected_preset in project_ids:
-        expected = permission_policy_for_preset(expected_preset)
-        assert reopened.project_permission_policy(project_id) == expected
-        persisted = reopened.conn.execute(
-            "SELECT permission_policy_json FROM projects WHERE id = ?",
-            (project_id,),
-        ).fetchone()["permission_policy_json"]
-        assert json.loads(persisted) == expected.model_dump(mode="json")
+    expected = permission_policy_for_preset(ProjectPermissionPreset.CONTROLLED)
+    assert reopened.project_permission_policy(project.id) == expected
+    persisted = reopened.conn.execute(
+        "SELECT permission_policy_json FROM projects WHERE id = ?",
+        (project.id,),
+    ).fetchone()["permission_policy_json"]
+    assert json.loads(persisted) == expected.model_dump(mode="json")
 
 
 def test_additive_run_and_event_columns_do_not_break_writes_after_a_code_rollback(tmp_path: Path):
@@ -285,31 +232,41 @@ def test_conversation_detail_keeps_each_manual_notice_with_its_summary(tmp_path:
     ]
 
 
-def test_legacy_compactions_gain_quality_diagnostic_columns_on_open(tmp_path: Path):
-    workspace = tmp_path / "workspace"
-    workspace.mkdir()
+def test_fresh_database_is_stamped_with_the_current_schema_version(tmp_path: Path):
     database = tmp_path / "foundation.sqlite3"
     store = Store(database)
-    project = store.open_project(str(workspace))
-    conversation = store.create_conversation(project.id)
-    store.record_compaction(
-        conversation.id,
-        event_key="existing-compaction",
-        source="manual",
-        summary="Existing summary.",
-    )
 
-    for column in ("auto_compact_threshold", "context_window", "model_id", "summary_issue", "summary_status"):
-        store.conn.execute(f"ALTER TABLE compactions DROP COLUMN {column}")
-    store.conn.commit()
+    assert store.conn.execute("PRAGMA user_version").fetchone()[0] == 1
+    assert {"summary_status", "summary_issue", "model_id", "context_window", "auto_compact_threshold"} <= {
+        row["name"] for row in store.conn.execute("PRAGMA table_info(compactions)")
+    }
 
-    reopened = Store(database)
-    columns = {row["name"] for row in reopened.conn.execute("PRAGMA table_info(compactions)")}
-    assert {"summary_status", "summary_issue", "model_id", "context_window", "auto_compact_threshold"} <= columns
-    row = reopened.conn.execute(
-        "SELECT summary_status, summary_issue, model_id, context_window, auto_compact_threshold FROM compactions"
-    ).fetchone()
-    assert tuple(row) == ("valid", None, None, None, None)
+
+def test_store_close_releases_the_current_thread_connection(tmp_path: Path):
+    store = Store(tmp_path / "foundation.sqlite3")
+    connection = store.conn
+
+    store.close()
+
+    with pytest.raises(sqlite3.ProgrammingError):
+        connection.execute("SELECT 1")
+    assert store.conn.execute("SELECT 1").fetchone()[0] == 1
+
+
+def test_store_close_releases_worker_thread_connections(tmp_path: Path):
+    store = Store(tmp_path / "foundation.sqlite3")
+    main_connection = store.conn
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        worker_connection = executor.submit(lambda: store.conn).result()
+
+        store.close()
+
+        with pytest.raises(sqlite3.ProgrammingError):
+            main_connection.execute("SELECT 1")
+        with pytest.raises(sqlite3.ProgrammingError):
+            worker_connection.execute("SELECT 1")
+        assert executor.submit(lambda: store.conn.execute("SELECT 1").fetchone()[0]).result() == 1
 
 
 def test_conversation_model_profile_binding_is_validated_and_persistent(tmp_path: Path):
@@ -462,7 +419,7 @@ def test_secondary_indexes_exist_after_migration(tmp_path: Path):
     } <= indexes
 
 
-def test_legacy_conversation_list_order_is_added_before_indexes(tmp_path: Path):
+def test_pre_baseline_database_requires_rebuilding_the_data_root(tmp_path: Path):
     database = tmp_path / "state" / "foundation.sqlite3"
     database.parent.mkdir(parents=True)
     created_at = "2026-08-01T00:00:00+00:00"
@@ -495,13 +452,5 @@ def test_legacy_conversation_list_order_is_added_before_indexes(tmp_path: Path):
             ("conversation", "project", "Legacy chat", "active", None, None, created_at, created_at, None),
         )
 
-    store = Store(database)
-
-    columns = {row["name"] for row in store.conn.execute("PRAGMA table_info(conversations)")}
-    indexes = {
-        row["name"]
-        for row in store.conn.execute("SELECT name FROM sqlite_master WHERE type='index' AND name = 'idx_conversations_project'")
-    }
-    assert "list_order" in columns
-    assert indexes == {"idx_conversations_project"}
-    assert [conversation.title for conversation in store.conversations("project")] == ["Legacy chat"]
+    with pytest.raises(RuntimeError, match="predates the v1 baseline"):
+        Store(database)

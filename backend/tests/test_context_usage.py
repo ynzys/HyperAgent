@@ -103,7 +103,7 @@ def test_model_capabilities_are_scoped_to_profile_and_model(tmp_path: Path):
     assert "max_output_tokens" not in saved.model_dump()
 
 
-def test_startup_rebuilds_the_legacy_three_column_catalog(tmp_path: Path):
+def test_pre_baseline_model_catalog_requires_rebuild(tmp_path: Path):
     path = tmp_path / "foundation.sqlite3"
     connection = sqlite3.connect(path)
     connection.executescript(
@@ -129,18 +129,8 @@ def test_startup_rebuilds_the_legacy_three_column_catalog(tmp_path: Path):
     connection.commit()
     connection.close()
 
-    store = Store(path)
-    profile_columns = {row["name"] for row in store.conn.execute("PRAGMA table_info(model_profiles)")}
-    catalog_columns = {row["name"] for row in store.conn.execute("PRAGMA table_info(model_catalog)")}
-
-    assert {"context_window", "output_token_reserve"}.isdisjoint(profile_columns)
-    assert catalog_columns == {"profile_id", "model_id", "context_window", "capability_source", "discovered_at", "updated_at"}
-    assert store.conn.execute("SELECT COUNT(*) FROM model_catalog").fetchone()[0] == 0
-    assert [row["name"] for row in store.conn.execute("PRAGMA table_info(model_catalog)") if row["pk"]] == ["profile_id", "model_id"]
-    assert any(
-        row["table"] == "model_profiles" and row["from"] == "profile_id" and row["on_delete"] == "CASCADE"
-        for row in store.conn.execute("PRAGMA foreign_key_list(model_catalog)")
-    )
+    with pytest.raises(RuntimeError, match="predates the v1 baseline"):
+        Store(path)
 
 
 def test_context_settings_are_singleton_and_validated(tmp_path: Path):

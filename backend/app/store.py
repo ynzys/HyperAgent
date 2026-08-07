@@ -826,14 +826,23 @@ class Store:
         ).fetchone()
         return row is not None
 
-    def mark_run(self, run_id: str, status: RunStatus, *, error: tuple[str, str] | None = None) -> Run:
+    def mark_run(
+        self,
+        run_id: str,
+        status: RunStatus,
+        *,
+        error: tuple[str, str] | None = None,
+        from_statuses: tuple[RunStatus, ...] | None = None,
+    ) -> Run:
         timestamp = now()
         terminal = status in {RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED, RunStatus.INTERRUPTED}
+        sql = "UPDATE runs SET status = ?, started_at = COALESCE(started_at, ?), finished_at = CASE WHEN ? THEN ? ELSE finished_at END, error_code = ?, error_message = ? WHERE id = ?"
+        params: list[Any] = [status, timestamp, terminal, timestamp, error[0] if error else None, error[1] if error else None, run_id]
+        if from_statuses is not None:
+            sql += " AND status IN ({})".format(", ".join("?" for _ in from_statuses))
+            params.extend(from_statuses)
         with self.transaction() as conn:
-            conn.execute(
-                "UPDATE runs SET status = ?, started_at = COALESCE(started_at, ?), finished_at = CASE WHEN ? THEN ? ELSE finished_at END, error_code = ?, error_message = ? WHERE id = ?",
-                (status, timestamp, terminal, timestamp, error[0] if error else None, error[1] if error else None, run_id),
-            )
+            conn.execute(sql, params)
         return self.run(run_id)
 
     def add_event(self, run_id: str, kind: str, payload: dict[str, Any]) -> None:

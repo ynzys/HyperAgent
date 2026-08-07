@@ -362,8 +362,10 @@ export function App() {
       if (selectionRequestIdRef.current !== selectionRequestId || selectedConversationIdRef.current !== id) return;
       dispatch({ type: "SET_CONVERSATION", value: detail });
       const detailActiveRunId = activeRunId(detail.runs);
-      if (detailActiveRunId) dispatch({ type: "MARK_CONVERSATION_RUN", conversationId: id, active: true, runId: detailActiveRunId });
-      else if (!detail.conversation.active_run_status) dispatch({ type: "MARK_CONVERSATION_RUN", conversationId: id, active: false });
+      if (detailActiveRunId) {
+        dispatch({ type: "MARK_CONVERSATION_RUN", conversationId: id, active: true, runId: detailActiveRunId });
+        ensureRunWatched(id, detail.runs);
+      } else if (!detail.conversation.active_run_status) dispatch({ type: "MARK_CONVERSATION_RUN", conversationId: id, active: false });
       dispatch({ type: "SET", key: "isLoadingConversation", value: false });
       dispatch({ type: "SET_CONVERSATIONS", value: (items) => items.map((item) => item.id === id ? { ...item, ...detail.conversation } : item) });
     } catch (error) {
@@ -462,7 +464,7 @@ export function App() {
     }
   }
 
-  const { applyApprovalUpdate, cancel, send } = useRunLifecycle({
+  const { applyApprovalUpdate, cancel, send, ensureRunWatched } = useRunLifecycle({
     state,
     dispatch,
     selectedConversationIdRef,

@@ -168,6 +168,7 @@ export function useRunLifecycle({
   }
 
   const activeStreamsRef = useRef(new Map<string, RunEventStream>());
+  const lastEventSequenceRef = useRef(new Map<string, number>());
 
   // Close any still-open SSE stream when the component unmounts. Streams normally
   // self-close on the "end" event, but a Run that outlives the window would leak
@@ -185,29 +186,57 @@ export function useRunLifecycle({
     watchedRunIdsRef.current.add(runId);
     dispatch({ type: "MARK_CONVERSATION_RUN", conversationId, active: true, runId });
     let finished = false;
+    let rewatched = false;
     const finishRun = async () => {
       if (finished) return;
       finished = true;
       stream.close();
       activeStreamsRef.current.delete(runId);
       watchedRunIdsRef.current.delete(runId);
-      const refreshed = await api.conversation(conversationId);
-      if (selectedConversationIdRef.current === conversationId) dispatch({ type: "SET_CONVERSATION", value: refreshed });
-      await refreshConversationList(refreshed.conversation.project_id);
-      const nextRun = activeRun(refreshed.runs);
-      if (nextRun && nextRun.id !== runId) {
-        watchRun(conversationId, nextRun.id);
-      } else {
-        dispatch({ type: "MARK_CONVERSATION_RUN", conversationId, active: false, runId });
+      lastEventSequenceRef.current.delete(runId);
+      try {
+        const refreshed = await api.conversation(conversationId);
+        if (selectedConversationIdRef.current === conversationId) dispatch({ type: "SET_CONVERSATION", value: refreshed });
+        await refreshConversationList(refreshed.conversation.project_id);
+        const nextRun = activeRun(refreshed.runs);
+        if (nextRun && nextRun.id !== runId) {
+          rewatched = true;
+          watchRun(conversationId, nextRun.id);
+          return;
+        }
+      } catch (error) {
+        dispatch({ type: "SET", key: "notice", value: `The run finished, but the chat could not be refreshed: ${(error as Error).message}` });
+      } finally {
+        if (!rewatched) dispatch({ type: "MARK_CONVERSATION_RUN", conversationId, active: false, runId });
       }
     };
     const stream = api.events(runId, (kind, payload) => {
-      if (kind === "assistant_delta") applyAssistantDelta(conversationId, runId, payload.payload.text);
-      if (kind === "approval_required" || kind === "approval_resolved") applyApprovalEvent(conversationId, runId, kind, payload.payload);
-      if (kind === "error") dispatch({ type: "SET", key: "notice", value: payload.payload.message });
+      const sequence = typeof payload?.sequence === "number" ? payload.sequence : null;
+      if (sequence !== null) {
+        const last = lastEventSequenceRef.current.get(runId) ?? 0;
+        if (sequence <= last) return;
+        lastEventSequenceRef.current.set(runId, sequence);
+      }
+      if (kind === "assistant_delta") {
+        const text = payload?.payload?.text;
+        if (typeof text === "string") applyAssistantDelta(conversationId, runId, text);
+        return;
+      }
+      if (kind === "approval_required" || kind === "approval_resolved") {
+        if (payload?.payload) applyApprovalEvent(conversationId, runId, kind, payload.payload);
+        return;
+      }
+      if (kind === "error") dispatch({ type: "SET", key: "notice", value: typeof payload?.payload?.message === "string" ? payload.payload.message : "The run failed." });
       if (kind === "end") void finishRun();
     });
     activeStreamsRef.current.set(runId, stream);
+  }
+
+  function ensureRunWatched(conversationId: string, runs: Run[]) {
+    const run = activeRun(runs);
+    if (run && !watchedRunIdsRef.current.has(run.id) && !activeStreamsRef.current.has(run.id)) {
+      watchRun(conversationId, run.id);
+    }
   }
 
   async function send(content: string) {
@@ -247,5 +276,5 @@ export function useRunLifecycle({
     }
   }
 
-  return { applyApprovalUpdate, cancel, send };
+  return { applyApprovalUpdate, cancel, send, ensureRunWatched };
 }

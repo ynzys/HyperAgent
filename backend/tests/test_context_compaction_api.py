@@ -16,7 +16,7 @@ def test_run_event_endpoint_preserves_compaction_event_order(tmp_path, monkeypat
     conversation = main.store.create_conversation(project.id)
     _message, run = main.store.begin_run(conversation.id, "stream events", {"mode": "demo"})
 
-    async def events(_run_id: str):
+    async def events(_run_id: str, after_sequence: int = 0):
         yield RuntimeEvent(kind="context_compacted", payload={"message": "Context compacted automatically."})
         yield RuntimeEvent(kind="context_summary", payload={"summary": "Earlier context."})
         yield RuntimeEvent(kind="assistant_delta", payload={"text": "Current reply."})

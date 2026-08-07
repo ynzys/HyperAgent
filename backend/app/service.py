@@ -32,6 +32,8 @@ _ACTIVE_RUN_STATUSES = frozenset(
         RunStatus.RESUMING,
     }
 )
+# Terminal writes may only transition from active statuses, keeping terminal states monotonic.
+_TERMINAL_FROM_STATUSES = tuple(_ACTIVE_RUN_STATUSES)
 class RuntimeService:
     def __init__(self, store: Store) -> None:
         self.store = store
@@ -147,35 +149,44 @@ class RuntimeService:
             for lock in reversed(locks):
                 lock.release()
 
+    def _prepare_start(self, conversation_id: str, content: str):
+        """Synchronous SQLite work for start(), run off the event loop."""
+
+        self._record_checkpoint_compaction(
+            conversation_id,
+            self.store.binding(conversation_id)["thread_id"],
+            source="recovered",
+        )
+        self.store.prune_terminal_assistant_deltas()
+        conversation = self.store.conversation_summary(conversation_id)
+        project = self.store.project(conversation.project_id)
+        permission_policy = self.store.project_permission_policy(project.id)
+        queued_run = next((run for run in self.store.queued_runs(conversation_id) if run.id not in self._tasks), None)
+        if queued_run:
+            user_message = self.store.append_queued_run_input(queued_run.id, content)
+            logger.info("Message joined queued Run %s for conversation %s", queued_run.id, conversation_id)
+            return "queued_join", user_message, queued_run
+
+        profile = self._profile_for_conversation(conversation)
+        snapshot = self._snapshot(profile)
+        capability_snapshot = self._capability_snapshot(profile, permission_policy)
+        user_message, run = self.store.begin_run(
+            conversation_id,
+            content,
+            snapshot,
+            capability_snapshot,
+            permission_policy,
+        )
+        return "begin", user_message, run
+
     async def start(self, conversation_id: str, content: str):
         """Persist a Run and start it when it reaches the front of the queue."""
 
         async with self._lifecycle_lock(conversation_id):
-            self._record_checkpoint_compaction(
-                conversation_id,
-                self.store.binding(conversation_id)["thread_id"],
-                source="recovered",
-            )
-            self.store.prune_terminal_assistant_deltas()
-            conversation = self.store.conversation_summary(conversation_id)
-            project = self.store.project(conversation.project_id)
-            permission_policy = self.store.project_permission_policy(project.id)
-            queued_run = next((run for run in self.store.queued_runs(conversation_id) if run.id not in self._tasks), None)
-            if queued_run:
-                user_message = self.store.append_queued_run_input(queued_run.id, content)
-                logger.info("Message joined queued Run %s for conversation %s", queued_run.id, conversation_id)
-                return user_message, queued_run, True
+            kind, user_message, run = await asyncio.to_thread(self._prepare_start, conversation_id, content)
+            if kind == "queued_join":
+                return user_message, run, True
 
-            profile = self._profile_for_conversation(conversation)
-            snapshot = self._snapshot(profile)
-            capability_snapshot = self._capability_snapshot(profile, permission_policy)
-            user_message, run = self.store.begin_run(
-                conversation_id,
-                content,
-                snapshot,
-                capability_snapshot,
-                permission_policy,
-            )
             started_run = self._start_next_queued_run_locked(conversation_id)
             queued = started_run is None or started_run.id != run.id
             logger.info("Run %s %s for conversation %s", run.id, "queued" if queued else "started", conversation_id)
@@ -434,7 +445,9 @@ class RuntimeService:
         run = self.store.run(run_id)
         if run.status not in _ACTIVE_RUN_STATUSES:
             return False
-        self.store.mark_run(run_id, RunStatus.CANCELLED)
+        updated = self.store.mark_run(run_id, RunStatus.CANCELLED, from_statuses=_TERMINAL_FROM_STATUSES)
+        if updated.status != RunStatus.CANCELLED:
+            return False
         self.store.finalize_cancelled_assistant_message(run_id)
         event = RuntimeEvent(kind="cancelled")
         self.store.add_event(run_id, event.kind, event.payload)
@@ -524,7 +537,7 @@ class RuntimeService:
                         self.store.add_event(run_id, "approval_required", {"approval": approval.model_dump(mode="json")})
                         return
                     elif event.kind == "error":
-                        self.store.mark_run(run_id, RunStatus.FAILED, error=(event.payload["code"], event.payload["message"]))
+                        self.store.mark_run(run_id, RunStatus.FAILED, error=(event.payload["code"], event.payload["message"]), from_statuses=_TERMINAL_FROM_STATUSES)
                         if assistant is None:
                             assistant = self.store.create_assistant_message(run_id)
                         self.store.append_message(assistant.id, f"Unable to continue: {event.payload['message']}", complete=True)
@@ -544,13 +557,13 @@ class RuntimeService:
                         if assistant is None:
                             assistant = self.store.create_assistant_message(run_id)
                         self.store.append_message(assistant.id, "", complete=True)
-                        self.store.mark_run(run_id, RunStatus.SUCCEEDED)
+                        self.store.mark_run(run_id, RunStatus.SUCCEEDED, from_statuses=_TERMINAL_FROM_STATUSES)
             except asyncio.CancelledError:
                 self._record_cancellation(run_id)
                 raise
             except Exception as exc:
                 logger.exception("Run %s failed", run_id)
-                self.store.mark_run(run_id, RunStatus.FAILED, error=("service_error", str(exc)))
+                self.store.mark_run(run_id, RunStatus.FAILED, error=("service_error", str(exc)), from_statuses=_TERMINAL_FROM_STATUSES)
                 event = RuntimeEvent(kind="error", payload={"code": "service_error", "message": str(exc)})
                 self.store.add_event(run_id, event.kind, event.payload)
                 if assistant is None:
@@ -559,12 +572,12 @@ class RuntimeService:
             finally:
                 self.store.clear_manual_compaction_notices(run.conversation_id)
 
-    async def events(self, run_id: str) -> AsyncIterator[RuntimeEvent]:
-        next_sequence = 0
+    async def events(self, run_id: str, after_sequence: int = 0) -> AsyncIterator[RuntimeEvent]:
+        next_sequence = after_sequence
         while True:
             for sequence, kind, payload in self.store.events_after(run_id, next_sequence):
                 next_sequence = sequence
-                yield RuntimeEvent(kind=kind, payload=payload)
+                yield RuntimeEvent(kind=kind, payload=payload, sequence=sequence)
             if self.store.run(run_id).status not in _ACTIVE_RUN_STATUSES:
                 return
             # Events are persisted before this loop observes them. Polling the
@@ -573,26 +586,29 @@ class RuntimeService:
 
     async def cancel(self, run_id: str):
         run = self.store.run(run_id)
-        if run.status not in _ACTIVE_RUN_STATUSES:
-            raise RuntimeError("Run is no longer active and cannot be cancelled")
+        # Serialize with decide_approval/resume so a queued resume cannot race a cancellation.
+        async with self._lifecycle_lock(run.conversation_id):
+            run = self.store.run(run_id)
+            if run.status not in _ACTIVE_RUN_STATUSES:
+                raise RuntimeError("Run is no longer active and cannot be cancelled")
 
-        task = self._tasks.get(run_id)
-        cancel_event = self._cancel_events.get(run_id)
-        if cancel_event:
-            cancel_event.set()
-        if task and not task.done():
-            task.cancel()
-        cancel_adapter = getattr(self.adapter, "cancel_run", None)
-        if callable(cancel_adapter):
-            await asyncio.to_thread(cancel_adapter, run_id)
-        if task and not task.done():
-            try:
-                await task
-            except asyncio.CancelledError:
-                pass
+            task = self._tasks.get(run_id)
+            cancel_event = self._cancel_events.get(run_id)
+            if cancel_event:
+                cancel_event.set()
+            if task and not task.done():
+                task.cancel()
+            cancel_adapter = getattr(self.adapter, "cancel_run", None)
+            if callable(cancel_adapter):
+                await asyncio.to_thread(cancel_adapter, run_id)
+            if task and not task.done():
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
 
-        self._record_cancellation(run_id)
-        run = self.store.run(run_id)
-        if run.status != RunStatus.CANCELLED:
-            raise RuntimeError("Run finished before it could be cancelled")
-        return run
+            self._record_cancellation(run_id)
+            run = self.store.run(run_id)
+            if run.status != RunStatus.CANCELLED:
+                raise RuntimeError("Run finished before it could be cancelled")
+            return run

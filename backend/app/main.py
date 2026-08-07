@@ -925,15 +925,20 @@ async def decide_approval(approval_id: str, body: ApprovalDecisionRequest):
 
 
 @app.get("/runs/{run_id}/events")
-async def run_events(run_id: str):
+async def run_events(run_id: str, request: Request):
     try:
         store.run(run_id)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
+    resume_after = 0
+    last_event_id = request.headers.get("last-event-id") or request.query_params.get("after")
+    if last_event_id and last_event_id.strip().isdigit():
+        resume_after = int(last_event_id.strip())
 
     async def source():
-        async for event in service.events(run_id):
-            yield f"event: {event.kind}\ndata: {json.dumps(event.model_dump())}\n\n"
+        async for event in service.events(run_id, after_sequence=resume_after):
+            prefix = f"id: {event.sequence}\n" if event.sequence is not None else ""
+            yield f"{prefix}event: {event.kind}\ndata: {json.dumps(event.model_dump())}\n\n"
         yield "event: end\ndata: {}\n\n"
     return StreamingResponse(source(), media_type="text/event-stream")
 

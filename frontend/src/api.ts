@@ -195,11 +195,18 @@ export const api = {
   events: (runId: string, handler: (kind: string, payload: any) => void): RunEventStream => {
     const stream = new EventSource(`${API}/runs/${runId}/events`);
     for (const kind of ["runtime", "assistant_delta", "context_compacted", "context_summary", "approval_required", "approval_resolved", "completed", "error", "cancelled", "end"]) {
-      stream.addEventListener(kind, (event) => handler(kind, JSON.parse((event as MessageEvent).data)));
+      stream.addEventListener(kind, (event) => {
+        try {
+          handler(kind, JSON.parse((event as MessageEvent).data));
+        } catch {
+          // A malformed frame must not kill the subscription; the durable log resumes by sequence.
+        }
+      });
     }
     stream.onerror = () => {
-      handler("end", {});
-      stream.close();
+      // Transient failures stay CONNECTING: the browser reconnects with Last-Event-ID.
+      // Only a server-closed stream without a terminal event is treated as end.
+      if (stream.readyState === EventSource.CLOSED) handler("end", {});
     };
     return stream;
   },

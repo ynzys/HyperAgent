@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 from collections.abc import AsyncIterator
 from concurrent.futures import CancelledError as FutureCancelledError, TimeoutError as FutureTimeoutError
-from contextlib import contextmanager
 import logging
 import os
 import re
@@ -35,39 +35,50 @@ _BASE_CHAT_TOOL_MESSAGE = (
 _AUTO_COMPACT_KEEP_FRACTION = 0.10
 
 
-@contextmanager
-def _patch_summarization_defaults(
-    auto_compact_threshold: float,
-):
-    """Temporarily override deepagents' summarization trigger/keep fractions.
+_AUTO_COMPACT_THRESHOLD: contextvars.ContextVar[float | None] = contextvars.ContextVar(
+    "hyperagent_auto_compact_threshold", default=None
+)
+_summarization_override_installed = False
+
+
+def _install_summarization_override() -> None:
+    """Override deepagents' summarization defaults once per process.
 
     deepagents 0.6.12+ hard-codes trigger=0.85/keep=0.10 in
-    ``compute_summarization_defaults``.  When the user has configured a
-    different threshold, this context manager patches that function so
-    ``create_deep_agent`` applies the user's value.
+    ``compute_summarization_defaults``.  The wrapper reads the per-Run
+    threshold from a ContextVar instead of a patched-and-restored closure,
+    so concurrent Runs with different thresholds never overwrite each
+    other and there is nothing to restore.
     """
+    global _summarization_override_installed
+    if _summarization_override_installed:
+        return
     from deepagents.middleware import summarization as _summ_mod
 
+    if getattr(_summ_mod.compute_summarization_defaults, "_hyperagent_wrapped", False):
+        _summarization_override_installed = True
+        return
     _original = _summ_mod.compute_summarization_defaults
 
-    def _patched(model: Any) -> dict[str, Any]:
+    def _wrapped(model: Any) -> dict[str, Any]:
         defaults = _original(model)
+        threshold = _AUTO_COMPACT_THRESHOLD.get()
+        if threshold is None:
+            return defaults
         # Only override fraction-based values; fixed-count fallbacks
         # (models without max_input_tokens) are left as-is.
         if defaults["trigger"][0] == "fraction":
-            defaults["trigger"] = ("fraction", auto_compact_threshold)
+            defaults["trigger"] = ("fraction", threshold)
             defaults["keep"] = ("fraction", _AUTO_COMPACT_KEEP_FRACTION)
             if "truncate_args_settings" in defaults:
                 ts = defaults["truncate_args_settings"]
-                ts["trigger"] = ("fraction", auto_compact_threshold)
+                ts["trigger"] = ("fraction", threshold)
                 ts["keep"] = ("fraction", _AUTO_COMPACT_KEEP_FRACTION)
         return defaults
 
-    _summ_mod.compute_summarization_defaults = _patched
-    try:
-        yield
-    finally:
-        _summ_mod.compute_summarization_defaults = _original
+    _wrapped._hyperagent_wrapped = True  # type: ignore[attr-defined]
+    _summ_mod.compute_summarization_defaults = _wrapped
+    _summarization_override_installed = True
 
 
 _STREAM_QUEUE_MAXSIZE = 128
@@ -678,57 +689,61 @@ class DeepAgentsAdapter:
                                         subagent["interrupt_on"] = interrupts
                                     subagents = [subagent]
                                 # deepagents 0.6.12+ adds SummarizationMiddleware
-                                # internally. Patch its defaults so the
-                                # user's auto-compact threshold applies.
-                                with _patch_summarization_defaults(
-                                    request.auto_compact_threshold,
-                                ), SqliteSaver.from_conn_string(str(checkpoint_path)) as checkpointer:
-                                    agent = create_deep_agent(
-                                        model=model,
-                                        backend=backend,
-                                        checkpointer=checkpointer,
-                                        middleware=middleware,
-                                        subagents=subagents,
-                                        permissions=permissions,
-                                        interrupt_on=interrupts or None,
-                                        system_prompt=_system_prompt_for_run(policy),
-                                    )
-                                    log_timing("agent_ready")
-                                    first_chunk_received = False
-                                    response_parts: list[str] = []
-                                    response_filter = AssistantResponseFilter()
+                                # internally. The installed override reads the
+                                # per-Run threshold from a ContextVar, so this
+                                # worker's value applies without global patching.
+                                _install_summarization_override()
+                                threshold_token = _AUTO_COMPACT_THRESHOLD.set(request.auto_compact_threshold)
+                                try:
+                                    with SqliteSaver.from_conn_string(str(checkpoint_path)) as checkpointer:
+                                        agent = create_deep_agent(
+                                            model=model,
+                                            backend=backend,
+                                            checkpointer=checkpointer,
+                                            middleware=middleware,
+                                            subagents=subagents,
+                                            permissions=permissions,
+                                            interrupt_on=interrupts or None,
+                                            system_prompt=_system_prompt_for_run(policy),
+                                        )
+                                        log_timing("agent_ready")
+                                        first_chunk_received = False
+                                        response_parts: list[str] = []
+                                        response_filter = AssistantResponseFilter()
 
-                                    from langgraph.types import Command
-                                    invocation = Command(resume=request.resume) if request.resume else {"messages": [{"role": "user", "content": request.prompt}]}
-                                    config = {"configurable": {"thread_id": request.thread_id}}
-                                    for chunk in agent.stream(
-                                        invocation,
-                                        config=config,
-                                        stream_mode="messages",
-                                    ):
-                                        if request.cancel_event and request.cancel_event.is_set():
-                                            return
-                                        if not first_chunk_received:
-                                            first_chunk_received = True
-                                            log_timing("model_first_stream_chunk")
-                                        message, metadata = chunk
-                                        if isinstance(metadata, dict) and metadata.get("lc_source") == "summarization":
-                                            # The stream can replay an existing synthetic summary before a tool
-                                            # step. The checkpoint fingerprint below is the authoritative signal
-                                            # that a new compaction actually occurred in this Run.
-                                            continue
-                                        visible_parts = response_filter.feed(message)
-                                        response_parts.extend(visible_parts)
-                                        for visible_text in visible_parts:
+                                        from langgraph.types import Command
+                                        invocation = Command(resume=request.resume) if request.resume else {"messages": [{"role": "user", "content": request.prompt}]}
+                                        config = {"configurable": {"thread_id": request.thread_id}}
+                                        for chunk in agent.stream(
+                                            invocation,
+                                            config=config,
+                                            stream_mode="messages",
+                                        ):
+                                            if request.cancel_event and request.cancel_event.is_set():
+                                                return
+                                            if not first_chunk_received:
+                                                first_chunk_received = True
+                                                log_timing("model_first_stream_chunk")
+                                            message, metadata = chunk
+                                            if isinstance(metadata, dict) and metadata.get("lc_source") == "summarization":
+                                                # The stream can replay an existing synthetic summary before a tool
+                                                # step. The checkpoint fingerprint below is the authoritative signal
+                                                # that a new compaction actually occurred in this Run.
+                                                continue
+                                            visible_parts = response_filter.feed(message)
+                                            response_parts.extend(visible_parts)
+                                            for visible_text in visible_parts:
+                                                publish("chunk", (visible_text, {}))
+                                        for visible_text in response_filter.finish():
+                                            response_parts.append(visible_text)
                                             publish("chunk", (visible_text, {}))
-                                    for visible_text in response_filter.finish():
-                                        response_parts.append(visible_text)
-                                        publish("chunk", (visible_text, {}))
-                                    state = agent.get_state(config)
-                                    if state.interrupts:
-                                        value = state.interrupts[0].value
-                                        publish("runtime_event", RuntimeEvent(kind="tool_interrupt", payload={"interrupt": value}))
-                                        return
+                                        state = agent.get_state(config)
+                                        if state.interrupts:
+                                            value = state.interrupts[0].value
+                                            publish("runtime_event", RuntimeEvent(kind="tool_interrupt", payload={"interrupt": value}))
+                                            return
+                                finally:
+                                    _AUTO_COMPACT_THRESHOLD.reset(threshold_token)
                                 checkpoint_id, current_fingerprint = self._checkpoint_event_fingerprint(request.thread_id)
                                 if current_fingerprint and current_fingerprint != previous_fingerprint:
                                     current_context = self.effective_context(request.thread_id)

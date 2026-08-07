@@ -1233,3 +1233,38 @@ def test_deep_agents_adapter_uses_global_compaction_only_when_context_is_known(
 
 async def _collect_events(adapter: DeepAgentsAdapter, request: RunRequest):
     return [event async for event in adapter.start(request)]
+
+
+def test_summarization_override_applies_per_context_thresholds_without_pollution():
+    import concurrent.futures
+    import contextvars
+
+    from deepagents.middleware import summarization as summ_mod
+
+    runtime._install_summarization_override()
+    assert getattr(summ_mod.compute_summarization_defaults, "_hyperagent_wrapped", False) is True
+    model = SimpleNamespace(profile={"max_input_tokens": 100_000})
+
+    def compute_with(threshold: float):
+        def _inner():
+            threshold_token = runtime._AUTO_COMPACT_THRESHOLD.set(threshold)
+            try:
+                result = summ_mod.compute_summarization_defaults(model)
+            finally:
+                runtime._AUTO_COMPACT_THRESHOLD.reset(threshold_token)
+            assert summ_mod.compute_summarization_defaults(model)["trigger"] == ("fraction", 0.85)
+            return result
+
+        return contextvars.copy_context().run(_inner)
+
+    assert compute_with(0.5)["trigger"] == ("fraction", 0.5)
+    assert compute_with(0.95)["trigger"] == ("fraction", 0.95)
+    assert compute_with(0.5)["truncate_args_settings"]["trigger"] == ("fraction", 0.5)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(compute_with, (0.3, 0.9)))
+    assert results[0]["trigger"] == ("fraction", 0.3)
+    assert results[1]["trigger"] == ("fraction", 0.9)
+
+    # A fresh context keeps deepagents' own defaults; nothing is restored or polluted.
+    assert summ_mod.compute_summarization_defaults(model)["trigger"] == ("fraction", 0.85)

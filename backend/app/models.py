@@ -420,3 +420,4 @@ class ContextUsage(BaseModel):
 class RuntimeEvent(BaseModel):
     kind: str
     payload: dict[str, Any] = Field(default_factory=dict)
+    sequence: int | None = None

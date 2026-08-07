@@ -13,7 +13,7 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 logger = logging.getLogger("hyperagent.runtime")
 
@@ -559,7 +559,17 @@ class DeepAgentsAdapter:
         prompt: str,
         response: str,
     ) -> None:
-        """Advance a retained context cache when a Run did not compact again."""
+        """Advance a retained context cache when a Run did not compact again.
+
+        The cached context is an approximation for token estimation only: it
+        appends the assistant's *visible* text (thinking blocks already stripped
+        by the response filter), whereas the LangGraph checkpoint stores the raw
+        message. The cache is keyed by checkpoint id, so any real checkpoint
+        change (including an interrupt that returns before this helper runs)
+        causes ``effective_context`` to rebuild from the checkpoint truth. This
+        divergence is accepted as an explicit degradation; it does not affect
+        what is actually sent to the model.
+        """
 
         if not response:
             return
@@ -805,29 +815,37 @@ class DeepAgentsAdapter:
                                         from langgraph.types import Command
                                         invocation = Command(resume=request.resume) if request.resume else {"messages": [{"role": "user", "content": request.prompt}]}
                                         config = {"configurable": {"thread_id": request.thread_id}}
-                                        for chunk in agent.stream(
-                                            invocation,
-                                            config=config,
-                                            stream_mode="messages",
-                                        ):
-                                            if request.cancel_event and request.cancel_event.is_set():
-                                                return
-                                            if not first_chunk_received:
-                                                first_chunk_received = True
-                                                log_timing("model_first_stream_chunk")
-                                            message, metadata = chunk
-                                            if isinstance(metadata, dict) and metadata.get("lc_source") == "summarization":
-                                                # The stream can replay an existing synthetic summary before a tool
-                                                # step. The checkpoint fingerprint below is the authoritative signal
-                                                # that a new compaction actually occurred in this Run.
-                                                continue
-                                            visible_parts = response_filter.feed(message)
-                                            response_parts.extend(visible_parts)
-                                            for visible_text in visible_parts:
+                                        try:
+                                            for chunk in agent.stream(
+                                                invocation,
+                                                config=config,
+                                                stream_mode="messages",
+                                            ):
+                                                if request.cancel_event and request.cancel_event.is_set():
+                                                    return
+                                                if not first_chunk_received:
+                                                    first_chunk_received = True
+                                                    log_timing("model_first_stream_chunk")
+                                                message, metadata = chunk
+                                                if isinstance(metadata, dict) and metadata.get("lc_source") == "summarization":
+                                                    # The stream can replay an existing synthetic summary before a tool
+                                                    # step. The checkpoint fingerprint below is the authoritative signal
+                                                    # that a new compaction actually occurred in this Run.
+                                                    continue
+                                                visible_parts = response_filter.feed(message)
+                                                response_parts.extend(visible_parts)
+                                                for visible_text in visible_parts:
+                                                    publish("chunk", (visible_text, {}))
+                                            for visible_text in response_filter.finish():
+                                                response_parts.append(visible_text)
                                                 publish("chunk", (visible_text, {}))
-                                        for visible_text in response_filter.finish():
-                                            response_parts.append(visible_text)
-                                            publish("chunk", (visible_text, {}))
+                                        except Exception as exc:
+                                            # Flush any assistant text the filter still holds before
+                                            # reporting the worker error so the tail is not lost (R-8).
+                                            for visible_text in response_filter.finish():
+                                                response_parts.append(visible_text)
+                                                publish("chunk", (visible_text, {}))
+                                            raise
                                         state = agent.get_state(config)
                                         if state.interrupts:
                                             value = state.interrupts[0].value
@@ -871,6 +889,19 @@ class DeepAgentsAdapter:
             last_metadata: Any = {}
             pending_delta = ""
             pending_metadata: Any = {}
+
+            def flush_visible_text() -> Iterator[RuntimeEvent]:
+                """Yield any buffered assistant text, including the stream guard tail."""
+                nonlocal pending_delta, pending_metadata
+                if stream_guard:
+                    for safe_text in stream_guard.finish():
+                        pending_delta += safe_text
+                        pending_metadata = last_metadata
+                if pending_delta:
+                    yield RuntimeEvent(kind="assistant_delta", payload={"text": pending_delta, "metadata": pending_metadata})
+                    pending_delta = ""
+                    pending_metadata = last_metadata
+
             get_chunk = asyncio.create_task(chunks.get())
             try:
                 while True:
@@ -901,11 +932,17 @@ class DeepAgentsAdapter:
                             pending_delta = ""
                         yield payload
                         if payload.kind in {"error", "tool_interrupt"}:
+                            # Flush the guard tail before ending so trailing text is not lost.
+                            for event in flush_visible_text():
+                                yield event
                             return
                     elif kind == "error":
                         if pending_delta:
                             yield RuntimeEvent(kind="assistant_delta", payload={"text": pending_delta, "metadata": pending_metadata})
                             pending_delta = ""
+                        # Flush the guard tail before propagating the worker error.
+                        for event in flush_visible_text():
+                            yield event
                         await worker
                         raise payload
                     else:
@@ -924,7 +961,10 @@ class DeepAgentsAdapter:
                 yield RuntimeEvent(kind="assistant_delta", payload={"text": pending_delta, "metadata": pending_metadata})
             yield RuntimeEvent(kind="completed")
         except Exception as exc:
-            yield RuntimeEvent(kind="error", payload={"code": "runtime_error", "message": str(exc)})
+            yield RuntimeEvent(
+                kind="error",
+                payload={"code": "runtime_error", "message": str(exc), "exception_type": type(exc).__name__},
+            )
 
     async def compact(self, request: RunRequest) -> ManualCompactionResult:
         """Run Deep Agents' summarizer once without creating a chat response."""

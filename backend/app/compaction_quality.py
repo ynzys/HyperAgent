@@ -22,7 +22,8 @@ _UNAVAILABLE_SUMMARY_PATTERNS = (
         r"\b(?:the|previous)?\s*(?:conversation|context|history)\s+(?:is|was)\s+too\s+long\s+to\s+summari[sz]e\b",
         re.IGNORECASE,
     ),
-    re.compile(r"\b(?:unable|cannot|can't|could not|failed to|not able to)\b.{0,80}\bsummari[sz]e\b", re.IGNORECASE | re.DOTALL),
+    re.compile(r"\b(?:unable|cannot|can't|could not|not able to)\s+(?:to\s+)?summari[sz]e\b", re.IGNORECASE),
+    re.compile(r"\bfailed\s+to\s+(?:(?:produce|create|generate|write|make)\s+(?:a\s+)?summ(?:ary|ari[sz]e)|summari[sz]e)\b", re.IGNORECASE),
     re.compile(r"^\s*(?:no\s+summary(?:\s+available)?|(?:conversation\s+)?summary\s+unavailable|n/?a|not\s+available)\s*[.!]?\s*$", re.IGNORECASE),
 )
 

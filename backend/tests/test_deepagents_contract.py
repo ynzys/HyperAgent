@@ -1,0 +1,130 @@
+"""Version-sentinel tests for the Deep Agents private API surface.
+
+HyperAgent's runtime imports several Deep Agents internals that are not part of
+its public contract (``compute_summarization_defaults``, ``GENERAL_PURPOSE_SUBAGENT``,
+``_messages_delta_reducer``, the sandbox protocol result types, and the
+``create_deep_agent`` keyword surface). These tests pin the shapes the runtime
+actually relies on, so an upstream upgrade fails here first instead of blowing
+up at run time.
+"""
+
+import importlib.metadata
+import inspect
+
+from packaging.version import Version
+import pytest
+
+MIN_DEEPAGENTS_VERSION = "0.6.12"
+MAX_DEEPAGENTS_VERSION = "0.7"
+
+
+def test_deepagents_version_is_within_the_pinned_range():
+    version = Version(importlib.metadata.version("deepagents"))
+    assert Version(MIN_DEEPAGENTS_VERSION) <= version < Version(MAX_DEEPAGENTS_VERSION), (
+        f"deepagents {version} is outside the pinned <{MAX_DEEPAGENTS_VERSION} range; "
+        "re-verify the private API sentinels before allowing it"
+    )
+
+
+def test_compute_summarization_defaults_signature_is_stable():
+    from deepagents.middleware import summarization
+
+    params = inspect.signature(summarization.compute_summarization_defaults).parameters
+    assert "model" in params
+    # The runtime's wrapper mutates the returned dict's "trigger"/"keep" keys.
+    assert hasattr(summarization, "SummarizationDefaults")
+    annotations = getattr(summarization.SummarizationDefaults, "__annotations__", {})
+    assert {"trigger", "keep"} <= set(annotations)
+
+
+def test_summarization_middleware_constructor_accepts_model_and_backend():
+    from deepagents.middleware.summarization import SummarizationMiddleware
+
+    params = inspect.signature(SummarizationMiddleware.__init__).parameters
+    assert {"model", "backend"} <= set(params)
+
+
+def test_general_purpose_subagent_keeps_expected_shape():
+    from deepagents.middleware.subagents import GENERAL_PURPOSE_SUBAGENT
+
+    assert isinstance(GENERAL_PURPOSE_SUBAGENT, dict)
+    assert {"name", "description", "system_prompt"} <= set(GENERAL_PURPOSE_SUBAGENT)
+
+
+def test_messages_delta_reducer_is_callable():
+    from deepagents import _messages_reducer
+
+    assert callable(getattr(_messages_reducer, "_messages_delta_reducer", None))
+
+
+def test_filesystem_permission_keeps_expected_fields_and_modes():
+    from deepagents.middleware.filesystem import FilesystemPermission
+
+    fields = set(FilesystemPermission.__dataclass_fields__)
+    assert {"operations", "paths", "mode"} <= fields
+    # The runtime maps PermissionDecision values directly to these modes.
+    assert FilesystemPermission(operations=["read"], paths=["/**"], mode="allow")
+    assert FilesystemPermission(operations=["read"], paths=["/**"], mode="deny")
+    assert FilesystemPermission(operations=["read"], paths=["/**"], mode="interrupt")
+
+
+def test_create_deep_agent_keeps_the_runtime_keywords():
+    from deepagents import create_deep_agent
+
+    params = set(inspect.signature(create_deep_agent).parameters)
+    required = {
+        "model",
+        "backend",
+        "checkpointer",
+        "middleware",
+        "subagents",
+        "permissions",
+        "interrupt_on",
+        "system_prompt",
+    }
+    assert required <= params, f"create_deep_agent is missing {required - params}"
+
+
+def test_backends_expose_expected_classes_and_result_types():
+    from deepagents.backends import FilesystemBackend, LocalShellBackend, StateBackend
+
+    for cls in (FilesystemBackend, LocalShellBackend, StateBackend):
+        assert callable(cls)
+
+    from deepagents.backends.protocol import (
+        PERMISSION_DENIED,
+        EditResult,
+        ExecuteResponse,
+        FileDownloadResponse,
+        FileUploadResponse,
+        GlobResult,
+        GrepResult,
+        LsResult,
+        ReadResult,
+        WriteResult,
+        SandboxBackendProtocol,
+        execute_accepts_timeout,
+    )
+
+    # The B5 policy guard constructs these result types directly.
+    assert EditResult(error="denied")
+    assert ExecuteResponse(output="denied", exit_code=1)
+    assert GlobResult(error="denied")
+    assert GrepResult(error="denied")
+    assert LsResult(error="denied")
+    assert ReadResult(error="denied")
+    assert WriteResult(error="denied")
+    assert FileDownloadResponse(path="/x", error=PERMISSION_DENIED)
+    assert FileUploadResponse(path="/x", error=PERMISSION_DENIED)
+
+    # SandboxBackendProtocol supports execution and timeout introspection.
+    assert callable(execute_accepts_timeout)
+    assert hasattr(SandboxBackendProtocol, "execute")
+    assert hasattr(SandboxBackendProtocol, "aexecute")
+
+
+def test_local_shell_backend_signature_keeps_runtime_arguments():
+    from deepagents.backends import LocalShellBackend
+
+    params = inspect.signature(LocalShellBackend.__init__).parameters
+    assert {"root_dir", "virtual_mode"} <= set(params)

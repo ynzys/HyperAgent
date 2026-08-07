@@ -1295,3 +1295,159 @@ def test_summarization_override_applies_per_context_thresholds_without_pollution
 
     # A fresh context keeps deepagents' own defaults; nothing is restored or polluted.
     assert summ_mod.compute_summarization_defaults(model)["trigger"] == ("fraction", 0.85)
+
+
+def test_deep_agents_adapter_error_event_carries_the_exception_type(tmp_path: Path, monkeypatch):
+    """A worker exception must surface an error event whose type is identifiable (R-7)."""
+
+    class FakeAgentMiddleware:
+        pass
+
+    class FakeStateBackend:
+        pass
+
+    class FakeSummarizationMiddleware:
+        def __init__(self, **_kwargs: Any):
+            pass
+
+    class FakeChatOpenAI:
+        def __init__(self, **_kwargs: Any):
+            self.profile = None
+
+    class FakeAgent:
+        def stream(self, *_args: Any, **_kwargs: Any):
+            raise TimeoutError("provider timed out mid-stream")
+
+    def fake_create_deep_agent(**_kwargs: Any):
+        return _fake_compiled_agent(FakeAgent())
+
+    @contextmanager
+    def fake_model_http_client(*_args: Any, **_kwargs: Any):
+        yield object()
+
+    @contextmanager
+    def fake_checkpointer(*_args: Any, **_kwargs: Any):
+        yield object()
+
+    now = datetime.now(timezone.utc)
+    request = RunRequest(
+        run_id="run-1",
+        thread_id="thread-1",
+        project_path=tmp_path,
+        prompt="hello",
+        profile=ModelProfile(
+            id="profile-1",
+            name="Test profile",
+            model="test-model",
+            api_key_env="HYPERAGENT_TEST_API_KEY",
+            api_key_configured=True,
+            created_at=now,
+            updated_at=now,
+        ),
+    )
+    adapter = DeepAgentsAdapter(tmp_path / "runtime")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
+    monkeypatch.setattr(
+        adapter,
+        "_load_runtime_dependencies",
+        lambda: (
+            fake_create_deep_agent,
+            FakeStateBackend,
+            object,
+            object,
+            FakeChatOpenAI,
+            FakeAgentMiddleware,
+            FakeSummarizationMiddleware,
+            {"name": "general-purpose"},
+            SimpleNamespace(from_conn_string=fake_checkpointer),
+        ),
+    )
+
+    events = asyncio.run(_collect_runtime_events(adapter, request))
+
+    error_events = [event for event in events if event.kind == "error"]
+    assert error_events
+    assert error_events[-1].payload["code"] == "runtime_error"
+    assert error_events[-1].payload["exception_type"] == "TimeoutError"
+    assert error_events[-1].payload["message"] == "provider timed out mid-stream"
+
+
+def test_base_chat_error_flushes_trailing_guard_text(tmp_path: Path, monkeypatch):
+    """A worker error in base chat mode must not drop the stream-guard tail (R-8)."""
+
+    class FakeStateBackend:
+        pass
+
+    class FakeAgentMiddleware:
+        pass
+
+    class FakeSummarizationMiddleware:
+        def __init__(self, **_kwargs: Any):
+            pass
+
+    class FakeChatOpenAI:
+        def __init__(self, **_kwargs: Any):
+            self.profile = None
+
+    class FakeAgent:
+        def stream(self, *_args: Any, **_kwargs: Any):
+            # A short visible fragment that stays inside the guard's 16-char
+            # lookahead, then the worker blows up.
+            yield AIMessageChunk(content="hi"), {}
+            raise TimeoutError("provider timed out")
+
+    def fake_create_deep_agent(**_kwargs: Any):
+        return _fake_compiled_agent(FakeAgent())
+
+    @contextmanager
+    def fake_model_http_client(*_args: Any, **_kwargs: Any):
+        yield object()
+
+    @contextmanager
+    def fake_checkpointer(*_args: Any, **_kwargs: Any):
+        yield object()
+
+    now = datetime.now(timezone.utc)
+    # base_chat mode: permission_policy=None creates the BaseChatStreamGuard.
+    request = RunRequest(
+        run_id="run-1",
+        thread_id="thread-1",
+        project_path=tmp_path,
+        prompt="hello",
+        profile=ModelProfile(
+            id="profile-1",
+            name="Test profile",
+            model="test-model",
+            api_key_env="HYPERAGENT_TEST_API_KEY",
+            api_key_configured=True,
+            created_at=now,
+            updated_at=now,
+        ),
+    )
+    adapter = DeepAgentsAdapter(tmp_path / "runtime")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
+    monkeypatch.setattr(
+        adapter,
+        "_load_runtime_dependencies",
+        lambda: (
+            fake_create_deep_agent,
+            FakeStateBackend,
+            object,
+            object,
+            FakeChatOpenAI,
+            FakeAgentMiddleware,
+            FakeSummarizationMiddleware,
+            {"name": "general-purpose"},
+            SimpleNamespace(from_conn_string=fake_checkpointer),
+        ),
+    )
+
+    events = asyncio.run(_collect_runtime_events(adapter, request))
+
+    deltas = [event for event in events if event.kind == "assistant_delta"]
+    assert "".join(event.payload.get("text", "") for event in deltas) == "hi"
+    error_events = [event for event in events if event.kind == "error"]
+    assert error_events
+    assert error_events[-1].payload["exception_type"] == "TimeoutError"

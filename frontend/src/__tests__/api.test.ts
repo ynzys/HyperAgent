@@ -3,6 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 let api: (typeof import("../api"))["api"];
 
 const runtimeToken = "test-runtime-token";
+const project = { id: "project-1", canonical_path: "C:/workspace/smoke", display_name: "smoke", trust_state: "trusted", archived: false, removed: false };
+const conversation = { id: "conversation-1", project_id: project.id, title: "Existing chat", lifecycle_state: "active" as const, updated_at: "2026-08-07T00:00:00Z" };
+const message = { id: "message-1", run_id: "run-1", role: "user" as const, content: "", state: "complete", created_at: "2026-08-07T00:00:00Z" };
+const run = { id: "run-1", trigger_message_id: message.id, status: "completed", sequence: 1, capability_snapshot: {} };
 
 function runtimeTokenResponse() {
   return new Response(JSON.stringify({ token: runtimeToken }), { status: 200 });
@@ -40,6 +44,30 @@ describe("api.send", () => {
       "http://127.0.0.1:8765/conversations/conversation-1/messages",
       expect.objectContaining({ body: JSON.stringify({ content: "Read the project" }) }),
     );
+  });
+});
+
+describe("api response validation", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("rejects malformed project list responses before updating UI state", async () => {
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify([{ id: "project-1" }]), { status: 200 })));
+
+    await expect(api.projects()).rejects.toThrow("invalid project list response");
+  });
+
+  it("rejects malformed chat detail responses before updating UI state", async () => {
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        conversation,
+        messages: [message],
+        runs: [{ ...run, sequence: "1" }],
+        approvals: [],
+        artifacts: [],
+      }), { status: 200 })));
+
+    await expect(api.conversation(conversation.id)).rejects.toThrow("invalid chat detail runs item 1");
   });
 });
 
@@ -230,7 +258,7 @@ describe("api.chooseProjectFolder", () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(runtimeTokenResponse())
       .mockResolvedValueOnce(new Response(JSON.stringify({
-        project: { id: "project-1", canonical_path: "C:/workspace/smoke", display_name: "smoke", trust_state: "trusted", archived: false, removed: false },
+        project,
         conversations: [],
       }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);

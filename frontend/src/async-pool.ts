@@ -2,10 +2,16 @@ export async function forEachWithConcurrency<T>(items: readonly T[], limit: numb
   if (!Number.isInteger(limit) || limit < 1) throw new Error("Concurrency limit must be a positive integer");
 
   let nextIndex = 0;
+  let stopped = false;
   const worker = async () => {
-    while (nextIndex < items.length) {
+    while (!stopped && nextIndex < items.length) {
       const index = nextIndex++;
-      await task(items[index], index);
+      try {
+        await task(items[index], index);
+      } catch (error) {
+        stopped = true;
+        throw error;
+      }
     }
   };
 

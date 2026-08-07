@@ -32,4 +32,20 @@ describe("forEachWithConcurrency", () => {
     expect(maximum).toBe(2);
     expect(completed).toHaveLength(3);
   });
+
+  it("stops dispatching new tasks after one task fails", async () => {
+    const started: number[] = [];
+    const secondGate = deferred();
+    const work = forEachWithConcurrency([0, 1, 2, 3], 2, async (_item, index) => {
+      started.push(index);
+      if (index === 0) throw new Error("failed");
+      await secondGate.promise;
+    });
+
+    await Promise.resolve();
+    await expect(work).rejects.toThrow("failed");
+    secondGate.resolve();
+
+    expect(started).toEqual([0, 1]);
+  });
 });

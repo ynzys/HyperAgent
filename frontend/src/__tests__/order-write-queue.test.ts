@@ -36,7 +36,7 @@ describe("LatestOrderWriteQueue", () => {
     expect(commits).toEqual(["second"]);
   });
 
-  it("reconciles the latest list after its write fails", async () => {
+  it("reconciles the latest list after its write fails without reporting a recovered error", async () => {
     const error = new Error("offline");
     const commits: string[] = [];
     const onError = vi.fn();
@@ -50,7 +50,25 @@ describe("LatestOrderWriteQueue", () => {
     });
 
     expect(commits).toEqual(["server-order"]);
-    expect(onError).toHaveBeenCalledWith(error);
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("reports the recovery error when reconciliation also fails", async () => {
+    const originalError = new Error("offline");
+    const reconcileError = new Error("refresh failed");
+    const commits: string[] = [];
+    const onError = vi.fn();
+    const queue = new LatestOrderWriteQueue<string>();
+
+    await queue.submit({
+      write: () => Promise.reject(originalError),
+      reconcile: () => Promise.reject(reconcileError),
+      onCommit: (value) => commits.push(value),
+      onError,
+    });
+
+    expect(commits).toEqual([]);
+    expect(onError).toHaveBeenCalledWith(reconcileError);
   });
 
   it("does not apply a stale recovery after a newer order is queued", async () => {

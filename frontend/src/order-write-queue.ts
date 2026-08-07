@@ -22,12 +22,12 @@ export class LatestOrderWriteQueue<T> {
           const reconciled = await request.reconcile();
           if (version !== this.latestVersion) return;
           request.onCommit(reconciled);
+          return;
         } catch (reconcileError) {
           if (version !== this.latestVersion) return;
           request.onError(reconcileError);
           return;
         }
-        request.onError(error);
       }
     };
 

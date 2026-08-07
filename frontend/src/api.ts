@@ -70,6 +70,150 @@ const RUNTIME_WRITE_TOKEN_HEADER = "X-HyperAgent-Request-Token";
 const WRITE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 let runtimeWriteToken: string | null = null;
 let runtimeWriteTokenRequest: Promise<string> | null = null;
+type Validator<T> = (value: unknown) => T;
+
+function invalidRuntimeResponse(label: string): never {
+  throw new Error(`The local Runtime returned an invalid ${label}. Restart the backend and try again.`);
+}
+
+function expectRecord(value: unknown, label: string): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) invalidRuntimeResponse(label);
+  return value as Record<string, unknown>;
+}
+
+function expectString(record: Record<string, unknown>, key: string, label: string) {
+  const value = record[key];
+  if (typeof value !== "string" || !value) invalidRuntimeResponse(label);
+  return value;
+}
+
+function expectText(record: Record<string, unknown>, key: string, label: string) {
+  const value = record[key];
+  if (typeof value !== "string") invalidRuntimeResponse(label);
+  return value;
+}
+
+function expectBoolean(record: Record<string, unknown>, key: string, label: string) {
+  const value = record[key];
+  if (typeof value !== "boolean") invalidRuntimeResponse(label);
+  return value;
+}
+
+function expectNumber(record: Record<string, unknown>, key: string, label: string) {
+  const value = record[key];
+  if (typeof value !== "number") invalidRuntimeResponse(label);
+  return value;
+}
+
+function optionalString(record: Record<string, unknown>, key: string, label: string) {
+  const value = record[key];
+  if (value !== undefined && value !== null && typeof value !== "string") invalidRuntimeResponse(label);
+  return typeof value === "string" ? value : null;
+}
+
+function expectArray<T>(value: unknown, label: string, validate: (item: unknown, itemLabel: string) => T) {
+  if (!Array.isArray(value)) invalidRuntimeResponse(label);
+  return value.map((item, index) => validate(item, `${label} item ${index + 1}`));
+}
+
+function validateProject(value: unknown, label = "project response"): Project {
+  const record = expectRecord(value, label);
+  return {
+    id: expectString(record, "id", label),
+    canonical_path: expectString(record, "canonical_path", label),
+    display_name: expectString(record, "display_name", label),
+    trust_state: expectString(record, "trust_state", label),
+    archived: expectBoolean(record, "archived", label),
+    removed: expectBoolean(record, "removed", label),
+  };
+}
+
+function validateConversation(value: unknown, label = "chat response"): Conversation {
+  const record = expectRecord(value, label);
+  const lifecycleState = expectString(record, "lifecycle_state", label);
+  if (lifecycleState !== "active" && lifecycleState !== "archived") invalidRuntimeResponse(label);
+  return {
+    id: expectString(record, "id", label),
+    project_id: expectString(record, "project_id", label),
+    title: expectString(record, "title", label),
+    lifecycle_state: lifecycleState,
+    updated_at: expectString(record, "updated_at", label),
+    model_profile_id: optionalString(record, "model_profile_id", label),
+    model_id: optionalString(record, "model_id", label),
+    active_run_status: optionalString(record, "active_run_status", label),
+  };
+}
+
+function validateMessage(value: unknown, label = "message response"): Message {
+  const record = expectRecord(value, label);
+  const role = expectString(record, "role", label);
+  if (role !== "user" && role !== "assistant" && role !== "system") invalidRuntimeResponse(label);
+  return {
+    id: expectString(record, "id", label),
+    run_id: optionalString(record, "run_id", label),
+    role,
+    content: expectText(record, "content", label),
+    state: expectString(record, "state", label),
+    created_at: expectString(record, "created_at", label),
+  };
+}
+
+function validateRun(value: unknown, label = "run response"): Run {
+  const record = expectRecord(value, label);
+  return {
+    id: expectString(record, "id", label),
+    trigger_message_id: expectString(record, "trigger_message_id", label),
+    status: expectString(record, "status", label),
+    sequence: expectNumber(record, "sequence", label),
+    error_message: optionalString(record, "error_message", label),
+    capability_snapshot: expectRecord(record.capability_snapshot ?? {}, label),
+    permission_policy: record.permission_policy === undefined || record.permission_policy === null
+      ? null
+      : record.permission_policy as PermissionPolicy,
+  };
+}
+
+function validateApproval(value: unknown, label = "approval response"): Approval {
+  const record = expectRecord(value, label);
+  const status = expectString(record, "status", label);
+  if (status !== "pending" && status !== "approved" && status !== "rejected") invalidRuntimeResponse(label);
+  return {
+    id: expectString(record, "id", label),
+    run_id: expectString(record, "run_id", label),
+    status,
+    action_kind: expectString(record, "action_kind", label),
+    action_payload: expectRecord(record.action_payload, label),
+    decision: optionalString(record, "decision", label),
+    requested_at: expectString(record, "requested_at", label),
+    decided_at: optionalString(record, "decided_at", label),
+  };
+}
+
+function validateOpenProjectResponse(value: unknown): { project: Project; conversations: Conversation[] } {
+  const record = expectRecord(value, "open project response");
+  return {
+    project: validateProject(record.project, "open project response project"),
+    conversations: expectArray(record.conversations, "open project response chats", validateConversation),
+  };
+}
+
+function validateChooseProjectResult(value: unknown): ChooseProjectResult {
+  const record = expectRecord(value, "project folder response");
+  const cancelled = expectBoolean(record, "cancelled", "project folder response");
+  if (cancelled) return { cancelled };
+  return { cancelled, ...validateOpenProjectResponse(record) };
+}
+
+function validateDetail(value: unknown): Detail {
+  const record = expectRecord(value, "chat detail response");
+  return {
+    conversation: validateConversation(record.conversation, "chat detail conversation"),
+    messages: expectArray(record.messages, "chat detail messages", validateMessage),
+    runs: expectArray(record.runs, "chat detail runs", validateRun),
+    approvals: expectArray(record.approvals, "chat detail approvals", validateApproval),
+    artifacts: Array.isArray(record.artifacts) ? record.artifacts : invalidRuntimeResponse("chat detail artifacts"),
+  };
+}
 
 async function getRuntimeWriteToken() {
   if (runtimeWriteToken) return runtimeWriteToken;
@@ -87,7 +231,7 @@ async function getRuntimeWriteToken() {
   return runtimeWriteTokenRequest;
 }
 
-async function request<T>(path: string, init?: RequestInit, retried = false, alwaysToken = false): Promise<T> {
+async function request<T>(path: string, init?: RequestInit, retried = false, alwaysToken = false, validate?: Validator<T>): Promise<T> {
   const method = (init?.method || "GET").toUpperCase();
   const needsWriteToken = alwaysToken || WRITE_METHODS.has(method);
   const headers = new Headers(init?.headers);
@@ -95,10 +239,11 @@ async function request<T>(path: string, init?: RequestInit, retried = false, alw
   const response = await fetch(`${API}${path}`, needsWriteToken ? { ...init, headers } : init);
   if (response.status === 403 && needsWriteToken && !retried) {
     runtimeWriteToken = null;
-    return request<T>(path, init, true);
+    return request<T>(path, init, true, alwaysToken, validate);
   }
   if (!response.ok) throw new Error((await response.json().catch(() => ({ detail: response.statusText }))).detail || response.statusText);
-  return response.json();
+  const body = await response.json();
+  return validate ? validate(body) : body;
 }
 
 async function chooseProjectFolder(): Promise<ChooseProjectResult> {
@@ -107,12 +252,12 @@ async function chooseProjectFolder(): Promise<ChooseProjectResult> {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ path: SMOKE_PROJECT_PATH }),
-    });
+    }, false, false, validateOpenProjectResponse);
     return { cancelled: false, ...result };
   }
 
   if (!("__TAURI_INTERNALS__" in window)) {
-    return request<ChooseProjectResult>("/projects/choose-folder", { method: "POST" });
+    return request<ChooseProjectResult>("/projects/choose-folder", { method: "POST" }, false, false, validateChooseProjectResult);
   }
 
   const { open } = await import("@tauri-apps/plugin-dialog");
@@ -123,7 +268,7 @@ async function chooseProjectFolder(): Promise<ChooseProjectResult> {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ path: selectedPath }),
-  });
+  }, false, false, validateOpenProjectResponse);
   return { cancelled: false, ...result };
 }
 
@@ -140,20 +285,20 @@ async function sendMessage(conversationId: string, content: string): Promise<Sen
 }
 
 export const api = {
-  projects: (state: ProjectListState = "active") => request<Project[]>(`/projects?state=${state}`),
-  reorderProjects: (state: ProjectListState, projectIds: string[]) => request<Project[]>("/projects/order", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state, project_ids: projectIds }) }),
+  projects: (state: ProjectListState = "active") => request<Project[]>(`/projects?state=${state}`, undefined, false, false, (body) => expectArray(body, "project list response", validateProject)),
+  reorderProjects: (state: ProjectListState, projectIds: string[]) => request<Project[]>("/projects/order", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state, project_ids: projectIds }) }, false, false, (body) => expectArray(body, "project order response", validateProject)),
   chooseProjectFolder,
-  openProject: (path: string) => request<{ project: Project; conversations: Conversation[] }>("/projects/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) }),
-  project: (id: string) => request<{ project: Project; conversations: Conversation[] }>(`/projects/${id}`),
-  renameProject: (id: string, displayName: string) => request<Project>(`/projects/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ display_name: displayName }) }),
-  archiveProject: (id: string) => request<Project>(`/projects/${id}/archive`, { method: "POST" }),
-  restoreProject: (id: string) => request<Project>(`/projects/${id}/restore`, { method: "POST" }),
-  removeProject: (id: string) => request<Project>(`/projects/${id}/remove`, { method: "POST" }),
-  restoreProjectToList: (id: string) => request<Project>(`/projects/${id}/restore-to-list`, { method: "POST" }),
+  openProject: (path: string) => request<{ project: Project; conversations: Conversation[] }>("/projects/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) }, false, false, validateOpenProjectResponse),
+  project: (id: string) => request<{ project: Project; conversations: Conversation[] }>(`/projects/${id}`, undefined, false, false, validateOpenProjectResponse),
+  renameProject: (id: string, displayName: string) => request<Project>(`/projects/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ display_name: displayName }) }, false, false, validateProject),
+  archiveProject: (id: string) => request<Project>(`/projects/${id}/archive`, { method: "POST" }, false, false, validateProject),
+  restoreProject: (id: string) => request<Project>(`/projects/${id}/restore`, { method: "POST" }, false, false, validateProject),
+  removeProject: (id: string) => request<Project>(`/projects/${id}/remove`, { method: "POST" }, false, false, validateProject),
+  restoreProjectToList: (id: string) => request<Project>(`/projects/${id}/restore-to-list`, { method: "POST" }, false, false, validateProject),
   openProjectDirectory: (id: string) => request<{ ok: boolean }>(`/projects/${id}/open-directory`, { method: "POST" }),
   deleteProject: (id: string) => request<{ ok: boolean }>(`/projects/${id}`, { method: "DELETE" }),
-  conversations: (projectId: string, state: ConversationState) => request<Conversation[]>(`/projects/${projectId}/conversations?state=${encodeURIComponent(state)}`),
-  reorderConversations: (projectId: string, state: ConversationState, conversationIds: string[]) => request<Conversation[]>(`/projects/${projectId}/conversations/order`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state, conversation_ids: conversationIds }) }),
+  conversations: (projectId: string, state: ConversationState) => request<Conversation[]>(`/projects/${projectId}/conversations?state=${encodeURIComponent(state)}`, undefined, false, false, (body) => expectArray(body, "chat list response", validateConversation)),
+  reorderConversations: (projectId: string, state: ConversationState, conversationIds: string[]) => request<Conversation[]>(`/projects/${projectId}/conversations/order`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state, conversation_ids: conversationIds }) }, false, false, (body) => expectArray(body, "chat order response", validateConversation)),
   tree: (id: string, path = "", offset = 0) => request<TreePage>(`/projects/${id}/tree?path=${encodeURIComponent(path)}&offset=${offset}`),
   resourceContent: (projectId: string, path: string) => request<ResourceContent>(`/projects/${projectId}/resources/content?path=${encodeURIComponent(path)}`),
   saveResourceContent: (projectId: string, path: string, content: string, expectedRevision: string | null) => request<{ path: string; revision: string }>(`/projects/${projectId}/resources/content`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path, content, expected_revision: expectedRevision }) }),
@@ -164,11 +309,11 @@ export const api = {
   openResourceExternally: (projectId: string, path: string) => request<{ ok: boolean }>(`/projects/${projectId}/resources/open`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) }),
   openExternalUrl: (url: string) => request<{ ok: boolean }>("/external/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url }) }),
   revealResource: (projectId: string, path: string) => request<{ ok: boolean }>(`/projects/${projectId}/resources/reveal`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) }),
-  createConversation: (projectId: string, model?: { model_profile_id: string; model_id?: string | null }) => request<Conversation>(`/projects/${projectId}/conversations`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(model || {}) }),
-  conversation: (id: string) => request<Detail>(`/conversations/${id}`),
-  renameConversation: (id: string, title: string) => request<Conversation>(`/conversations/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title }) }),
-  archiveConversation: (id: string) => request<Conversation>(`/conversations/${id}/archive`, { method: "POST" }),
-  restoreConversation: (id: string) => request<Conversation>(`/conversations/${id}/restore`, { method: "POST" }),
+  createConversation: (projectId: string, model?: { model_profile_id: string; model_id?: string | null }) => request<Conversation>(`/projects/${projectId}/conversations`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(model || {}) }, false, false, validateConversation),
+  conversation: (id: string) => request<Detail>(`/conversations/${id}`, undefined, false, false, validateDetail),
+  renameConversation: (id: string, title: string) => request<Conversation>(`/conversations/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title }) }, false, false, validateConversation),
+  archiveConversation: (id: string) => request<Conversation>(`/conversations/${id}/archive`, { method: "POST" }, false, false, validateConversation),
+  restoreConversation: (id: string) => request<Conversation>(`/conversations/${id}/restore`, { method: "POST" }, false, false, validateConversation),
   deleteConversation: (id: string) => request<{ ok: boolean }>(`/conversations/${id}`, { method: "DELETE" }),
   setConversationModel: (id: string, model: { model_profile_id: string | null; model_id?: string | null }) => request<Conversation>(`/conversations/${id}/model-profile`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(model) }),
   contextUsage: (id: string, draft = "", signal?: AbortSignal) => request<ContextUsage>(`/conversations/${id}/context-usage`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(draft ? { draft } : {}), signal }),

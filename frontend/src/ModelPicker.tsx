@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Bot, Check, ChevronDown, ChevronLeft, X } from "lucide-react";
 import type { Profile } from "./api";
 import { usePopupClose } from "./usePopupClose";
+import { focusFirstMenuItem, handleMenuKeyDown, restoreTriggerFocus } from "./menu-focus";
 
 type ModelPickerProps = {
   conversationId: string;
@@ -19,6 +20,8 @@ export function ModelPicker({ conversationId, profiles, modelIdsByProfile, selec
   const [pendingProfileId, setPendingProfileId] = useState(selectedProfileId);
   const [submitting, setSubmitting] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const pendingProfile = profiles.find((profile) => profile.id === pendingProfileId);
   const pendingModels = pendingProfile ? modelIdsByProfile[pendingProfile.id] || [] : [];
   const isDisabled = disabled || !profiles.length || submitting;
@@ -32,10 +35,20 @@ export function ModelPicker({ conversationId, profiles, modelIdsByProfile, selec
 
   usePopupClose(rootRef, () => setOpen(false), { active: open });
 
+  useEffect(() => {
+    if (!open) return;
+    const frame = window.requestAnimationFrame(() => focusFirstMenuItem(menuRef.current));
+    return () => window.cancelAnimationFrame(frame);
+  }, [open, step]);
+
   function openPicker() {
     setPendingProfileId(selectedProfileId || profiles[0]?.id || "");
     setStep("profiles");
     setOpen(true);
+  }
+
+  function closePicker() {
+    setOpen(false);
   }
 
   async function selectModel(modelId: string) {
@@ -54,18 +67,18 @@ export function ModelPicker({ conversationId, profiles, modelIdsByProfile, selec
   }
 
   return <div className="model-picker" ref={rootRef}>
-    <button type="button" className="model-picker-trigger" onClick={openPicker} disabled={isDisabled} aria-haspopup="dialog" aria-expanded={open} title={label}>
+    <button type="button" ref={triggerRef} className="model-picker-trigger" onClick={openPicker} disabled={isDisabled} aria-haspopup="dialog" aria-expanded={open} title={label}>
       <Bot size={16} />
       <span>{label}</span>
       <ChevronDown size={15} />
     </button>
-    {open && <div className="model-picker-menu" role="dialog" aria-label="Choose chat model">
+    {open && <div ref={menuRef} className="model-picker-menu" role="dialog" aria-label="Choose chat model" onKeyDown={(event) => handleMenuKeyDown(event, menuRef.current, closePicker, triggerRef)}>
       <div className="model-picker-menu-head">
         {step === "models"
           ? <button type="button" className="model-picker-back" onClick={() => setStep("profiles")} aria-label="Choose API profile"><ChevronLeft size={16} /></button>
           : <Bot size={16} aria-hidden="true" />}
         <strong>{step === "profiles" ? "API profile" : pendingProfile?.name || "Model ID"}</strong>
-        <button type="button" className="model-picker-close" onClick={() => setOpen(false)} aria-label="Close model picker"><X size={15} /></button>
+        <button type="button" className="model-picker-close" onClick={() => { setOpen(false); restoreTriggerFocus(triggerRef); }} aria-label="Close model picker"><X size={15} /></button>
       </div>
       {step === "profiles" ? <div className="model-picker-list" role="menu">
         {profiles.map((profile) => <button key={profile.id} type="button" role="menuitem" className={profile.id === selectedProfileId ? "selected" : ""} onClick={() => { setPendingProfileId(profile.id); setStep("models"); }}>

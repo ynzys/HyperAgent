@@ -161,6 +161,10 @@ def test_project_removal_is_separate_from_archiving_and_deletion_keeps_workspace
             "INSERT INTO artifacts VALUES (?, ?, ?, ?, ?, ?, ?)",
             ("artifact-1", run.id, "test", "artifact", "local://artifact", "{}", "2026-01-01T00:00:00+00:00"),
         )
+        conn.execute(
+            "INSERT INTO run_capability_snapshots VALUES (?, ?, ?, ?, ?)",
+            (run.id, 1, '{"mode":"demo"}', "snapshot-hash", "2026-01-01T00:00:00+00:00"),
+        )
     main.store.mark_run(run.id, RunStatus.SUCCEEDED)
 
     removed = client.post(f"/projects/{project['id']}/remove")
@@ -188,6 +192,7 @@ def test_project_removal_is_separate_from_archiving_and_deletion_keeps_workspace
     assert main.store.conn.execute("SELECT COUNT(*) FROM events WHERE run_id = ?", (run.id,)).fetchone()[0] == 0
     assert main.store.conn.execute("SELECT COUNT(*) FROM approvals WHERE run_id = ?", (run.id,)).fetchone()[0] == 0
     assert main.store.conn.execute("SELECT COUNT(*) FROM artifacts WHERE run_id = ?", (run.id,)).fetchone()[0] == 0
+    assert main.store.conn.execute("SELECT COUNT(*) FROM run_capability_snapshots WHERE run_id = ?", (run.id,)).fetchone()[0] == 0
     assert main.store.conn.execute("SELECT COUNT(*) FROM runtime_bindings WHERE conversation_id = ?", (conversation["id"],)).fetchone()[0] == 0
     assert main.store.conn.execute("PRAGMA foreign_key_check").fetchall() == []
     assert workspace.is_dir()

@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { api, type Conversation, type Detail, type Project } from "../api";
@@ -36,6 +37,14 @@ const secondConversation: Conversation = {
   title: "Second chat",
   lifecycle_state: "active",
   updated_at: "2026-07-29T01:00:00Z",
+};
+
+const archivedConversation: Conversation = {
+  id: "conversation-archived",
+  project_id: project.id,
+  title: "Archived chat",
+  lifecycle_state: "archived",
+  updated_at: "2026-07-29T02:00:00Z",
 };
 
 const detail: Detail = {
@@ -306,5 +315,126 @@ describe("App transcript scrolling", () => {
 
     expect(screen.getByLabelText("Expand chats for Second")).toBeInTheDocument();
     expect(screen.queryByText("Second chat")).not.toBeInTheDocument();
+  });
+
+  it("moves focus into project menus and returns it to the trigger on Escape", async () => {
+    vi.spyOn(api, "projects").mockResolvedValue([project, secondProject]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
+
+    render(<App />);
+    const trigger = await screen.findByRole("button", { name: "Project actions for Demo" });
+    fireEvent.click(trigger);
+
+    const menu = await screen.findByRole("menu", { name: "Actions for Demo" });
+    await waitFor(() => expect(screen.getByRole("menuitem", { name: /Open folder/ })).toHaveFocus());
+
+    fireEvent.keyDown(menu, { key: "Escape" });
+
+    await waitFor(() => expect(trigger).toHaveFocus());
+    expect(screen.queryByRole("menu", { name: "Actions for Demo" })).not.toBeInTheDocument();
+  });
+
+  it("confirms project deletion in a controlled dialog", async () => {
+    const projects = vi.spyOn(api, "projects").mockResolvedValueOnce([project]).mockResolvedValueOnce([]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
+    const deleteProject = vi.spyOn(api, "deleteProject").mockResolvedValue({ ok: true });
+
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Project actions for Demo" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Delete data" }));
+
+    const dialog = await screen.findByRole("alertdialog", { name: "Delete project data?" });
+    expect(within(dialog).getByText(/The local source folder will not be changed/)).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(deleteProject).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Project actions for Demo" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Delete data" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog", { name: "Delete project data?" })).getByRole("button", { name: "Delete data" }));
+
+    await waitFor(() => expect(deleteProject).toHaveBeenCalledWith(project.id));
+    await waitFor(() => expect(projects).toHaveBeenCalledTimes(2));
+  });
+
+  it("confirms project archive and remove in controlled dialogs without native confirms", async () => {
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal("confirm", confirm);
+    vi.spyOn(api, "projects").mockResolvedValue([project, secondProject]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
+    const archiveProject = vi.spyOn(api, "archiveProject").mockResolvedValue({ ...project, archived: true });
+    const removeProject = vi.spyOn(api, "removeProject").mockResolvedValue({ ...project, removed: true });
+
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Project actions for Demo" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Archive" }));
+
+    const archiveDialog = await screen.findByRole("alertdialog", { name: "Archive project?" });
+    fireEvent.click(within(archiveDialog).getByRole("button", { name: "Cancel" }));
+    expect(archiveProject).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Project actions for Demo" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Archive" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog", { name: "Archive project?" })).getByRole("button", { name: "Archive" }));
+    await waitFor(() => expect(archiveProject).toHaveBeenCalledWith(project.id));
+
+    fireEvent.click(screen.getByRole("button", { name: "Project actions for Demo" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Remove" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog", { name: "Remove project from list?" })).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(removeProject).toHaveBeenCalledWith(project.id));
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it("refreshes the deleted chat's owning project list", async () => {
+    vi.spyOn(api, "projects").mockResolvedValue([project, secondProject]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    const conversations = vi.spyOn(api, "conversations").mockImplementation(async (projectId) => (
+      projectId === secondProject.id ? [secondConversation] : [conversation]
+    ));
+    const deleteConversation = vi.spyOn(api, "deleteConversation").mockResolvedValue({ ok: true });
+
+    render(<App />);
+    await screen.findByText("Existing chat");
+    fireEvent.click(screen.getByRole("button", { name: "Second" }));
+    await screen.findByText("Second chat");
+
+    fireEvent.click(screen.getByRole("button", { name: "Chat actions for Second chat" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog", { name: "Delete chat?" })).getByRole("button", { name: "Delete" }));
+
+    await waitFor(() => expect(deleteConversation).toHaveBeenCalledWith(secondConversation.id));
+    await waitFor(() => expect(conversations.mock.calls.filter(([projectId, stateFilter]) => (
+      projectId === secondProject.id && stateFilter === "active"
+    )).length).toBeGreaterThanOrEqual(2));
+  });
+
+  it("restores an archived chat and refreshes both archived and active lists", async () => {
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    const restoredConversation: Conversation = { ...archivedConversation, lifecycle_state: "active" };
+    let restored = false;
+    const conversations = vi.spyOn(api, "conversations").mockImplementation(async (_projectId, stateFilter) => (
+      stateFilter === "archived" ? (restored ? [] : [archivedConversation]) : [conversation, ...(restored ? [restoredConversation] : [])]
+    ));
+    const restoreConversation = vi.spyOn(api, "restoreConversation").mockImplementation(async () => {
+      restored = true;
+      return restoredConversation;
+    });
+
+    render(<App />);
+    await screen.findByText("Existing chat");
+    fireEvent.change(screen.getByLabelText("Chat state"), { target: { value: "archived" } });
+    await screen.findByText("Archived chat");
+
+    fireEvent.click(screen.getByRole("button", { name: "Chat actions for Archived chat" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Restore" }));
+
+    await waitFor(() => expect(restoreConversation).toHaveBeenCalledWith(archivedConversation.id));
+    await waitFor(() => expect(screen.getByLabelText("Chat state")).toHaveValue("active"));
+    await screen.findByText("Archived chat");
+    await waitFor(() => expect(conversations.mock.calls.some(([projectId, stateFilter]) => projectId === project.id && stateFilter === "archived")).toBe(true));
+    await waitFor(() => expect(conversations.mock.calls.some(([projectId, stateFilter]) => projectId === project.id && stateFilter === "active")).toBe(true));
   });
 });

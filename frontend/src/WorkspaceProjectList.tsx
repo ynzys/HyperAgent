@@ -1,11 +1,12 @@
-import { type FormEvent, type ReactNode } from "react";
+import { type FormEvent, type ReactNode, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
-import { closestCenter, DndContext, DragEndEvent, DragOverlay, DragStartEvent, PointerSensor, useSensor, useSensors } from "@dnd-kit/core";
-import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import { closestCenter, DndContext, DragEndEvent, DragOverlay, DragStartEvent, KeyboardSensor, PointerSensor, useSensor, useSensors } from "@dnd-kit/core";
+import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { Archive, ArchiveRestore, Check, ChevronDown, ChevronRight, FolderOpen, GripVertical, ListMinus, MoreHorizontal, Pencil, Pin, Plus, Trash2, X } from "lucide-react";
 import type { Conversation, ConversationState, Project, ProjectListState } from "./api";
 import { ConversationRow } from "./ConversationRow";
+import { focusFirstMenuItem, handleMenuKeyDown } from "./menu-focus";
 
 type ProjectSortableRowProps = {
   item: Project;
@@ -52,6 +53,73 @@ function ConversationDragOverlay({ item }: { item: Conversation }) {
   return <div className="conversation-drag-overlay"><GripVertical size={13} /><strong>{item.title}</strong></div>;
 }
 
+type ProjectActionMenuProps = {
+  item: Project;
+  projects: Project[];
+  open: boolean;
+  busy: boolean;
+  onMenuChange: (projectId: string | null) => void;
+  onRestoreProject: (item: Project) => Promise<void>;
+  onRestoreProjectToList: (item: Project) => Promise<void>;
+  onDeleteProject: (item: Project) => void;
+  onOpenProjectDirectory: (item: Project) => Promise<void>;
+  onPinProjectToTop: (item: Project) => void;
+  onArchiveProject: (item: Project) => void;
+  onRemoveProject: (item: Project) => void;
+  onBeginProjectRename: (item: Project) => void;
+};
+
+function ProjectActionMenu({
+  item, projects, open, busy, onMenuChange, onRestoreProject, onRestoreProjectToList, onDeleteProject,
+  onOpenProjectDirectory, onPinProjectToTop, onArchiveProject, onRemoveProject, onBeginProjectRename,
+}: ProjectActionMenuProps) {
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const closeMenu = () => onMenuChange(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const frame = window.requestAnimationFrame(() => focusFirstMenuItem(menuRef.current));
+    return () => window.cancelAnimationFrame(frame);
+  }, [open]);
+
+  return <>
+    <button
+      type="button"
+      ref={triggerRef}
+      className="project-menu-trigger"
+      data-action-menu="project"
+      disabled={busy}
+      onClick={() => onMenuChange(open ? null : item.id)}
+      title="Project actions"
+      aria-label={`Project actions for ${item.display_name}`}
+      aria-haspopup="menu"
+      aria-expanded={open}
+    ><MoreHorizontal size={16} /></button>
+    {open && <div
+      ref={menuRef}
+      className="project-menu"
+      data-action-menu="project"
+      role="menu"
+      aria-label={`Actions for ${item.display_name}`}
+      onKeyDown={(event) => handleMenuKeyDown(event, menuRef.current, closeMenu, triggerRef)}
+    >{item.removed ? <>
+        <button type="button" role="menuitem" onClick={() => void onRestoreProjectToList(item)}><ArchiveRestore size={14} /> Restore to list</button>
+        <button type="button" role="menuitem" className="danger-text" onClick={() => onDeleteProject(item)}><Trash2 size={14} /> Delete data</button>
+      </> : item.archived ? <>
+        <button type="button" role="menuitem" onClick={() => void onRestoreProject(item)}><ArchiveRestore size={14} /> Restore</button>
+        <button type="button" role="menuitem" className="danger-text" onClick={() => onDeleteProject(item)}><Trash2 size={14} /> Delete data</button>
+      </> : <>
+        <button type="button" role="menuitem" disabled={projects[0]?.id === item.id} onClick={() => onPinProjectToTop(item)}><Pin size={14} /> Pin to top</button>
+        <button type="button" role="menuitem" onClick={() => void onOpenProjectDirectory(item)}><FolderOpen size={14} /> Open folder</button>
+        <button type="button" role="menuitem" onClick={() => onBeginProjectRename(item)}><Pencil size={14} /> Rename</button>
+        <button type="button" role="menuitem" onClick={() => onArchiveProject(item)}><Archive size={14} /> Archive</button>
+        <button type="button" role="menuitem" onClick={() => onRemoveProject(item)}><ListMinus size={14} /> Remove</button>
+        <button type="button" role="menuitem" className="danger-text" onClick={() => onDeleteProject(item)}><Trash2 size={14} /> Delete data</button>
+      </>}</div>}
+  </>;
+}
+
 type WorkspaceProjectListProps = {
   projects: Project[];
   project: Project | null;
@@ -85,11 +153,11 @@ type WorkspaceProjectListProps = {
   onCreateConversation: (projectId: string) => Promise<void>;
   onRestoreProject: (item: Project) => Promise<void>;
   onRestoreProjectToList: (item: Project) => Promise<void>;
-  onDeleteProject: (item: Project) => Promise<void>;
+  onDeleteProject: (item: Project) => void;
   onOpenProjectDirectory: (item: Project) => Promise<void>;
   onPinProjectToTop: (item: Project) => void;
-  onArchiveProject: (item: Project) => Promise<void>;
-  onRemoveProject: (item: Project) => Promise<void>;
+  onArchiveProject: (item: Project) => void;
+  onRemoveProject: (item: Project) => void;
   onProjectSortStart: (event: DragStartEvent) => void;
   onProjectSortCancel: () => void;
   onProjectSortEnd: (event: DragEndEvent) => void;
@@ -118,8 +186,14 @@ export function WorkspaceProjectList({
   onSelectConversation, onBeginConversationRename, onRenameConversation, onConversationRenameValueChange, onCancelConversationRename,
   onArchiveConversation, onRestoreConversation, onRequestConversationDeletion, onPinConversationToTop,
 }: WorkspaceProjectListProps) {
-  const projectSortSensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
-  const conversationSortSensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
+  const projectSortSensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
+  const conversationSortSensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
 
   return <DndContext sensors={projectSortSensors} collisionDetection={closestCenter} onDragStart={onProjectSortStart} onDragCancel={onProjectSortCancel} onDragEnd={onProjectSortEnd}>
     <nav className="project-list project-chat-list" aria-busy={isLoadingProjects}>
@@ -159,8 +233,7 @@ export function WorkspaceProjectList({
             <button type="button" className="project-select" disabled={item.archived || item.removed || projectActionId === item.id} onClick={() => void onExpandProject(item)} title={item.canonical_path}><span>{item.display_name}</span></button>
             <button type="button" className="project-new-chat" disabled={item.archived || item.removed || projectActionId === item.id} onClick={() => void onCreateConversation(item.id)} title="New chat" aria-label={`New chat in ${item.display_name}`}><Plus size={14} /></button>
           </div>
-          <button type="button" className="project-menu-trigger" data-action-menu="project" disabled={projectActionId === item.id} onClick={() => onProjectMenuChange(openProjectMenuId === item.id ? null : item.id)} title="Project actions" aria-label={`Project actions for ${item.display_name}`} aria-haspopup="menu" aria-expanded={openProjectMenuId === item.id}><MoreHorizontal size={16} /></button>
-          {openProjectMenuId === item.id && <div className="project-menu" data-action-menu="project" role="menu" aria-label={`Actions for ${item.display_name}`}>{item.removed ? <><button type="button" role="menuitem" onClick={() => void onRestoreProjectToList(item)}><ArchiveRestore size={14} /> Restore to list</button><button type="button" role="menuitem" className="danger-text" onClick={() => void onDeleteProject(item)}><Trash2 size={14} /> Delete data</button></> : item.archived ? <><button type="button" role="menuitem" onClick={() => void onRestoreProject(item)}><ArchiveRestore size={14} /> Restore</button><button type="button" role="menuitem" className="danger-text" onClick={() => void onDeleteProject(item)}><Trash2 size={14} /> Delete data</button></> : <><button type="button" role="menuitem" disabled={projects[0]?.id === item.id} onClick={() => onPinProjectToTop(item)}><Pin size={14} /> Pin to top</button><button type="button" role="menuitem" onClick={() => void onOpenProjectDirectory(item)}><FolderOpen size={14} /> Open folder</button><button type="button" role="menuitem" onClick={() => onBeginProjectRename(item)}><Pencil size={14} /> Rename</button><button type="button" role="menuitem" onClick={() => void onArchiveProject(item)}><Archive size={14} /> Archive</button><button type="button" role="menuitem" onClick={() => void onRemoveProject(item)}><ListMinus size={14} /> Remove</button><button type="button" role="menuitem" className="danger-text" onClick={() => void onDeleteProject(item)}><Trash2 size={14} /> Delete data</button></>}</div>}
+          <ProjectActionMenu item={item} projects={projects} open={openProjectMenuId === item.id} busy={projectActionId === item.id} onMenuChange={onProjectMenuChange} onRestoreProject={onRestoreProject} onRestoreProjectToList={onRestoreProjectToList} onDeleteProject={onDeleteProject} onOpenProjectDirectory={onOpenProjectDirectory} onPinProjectToTop={onPinProjectToTop} onArchiveProject={onArchiveProject} onRemoveProject={onRemoveProject} onBeginProjectRename={onBeginProjectRename} />
         </ProjectSortableRow>;
       })}</SortableContext> : <div className="project-empty">{projectListState === "archived" ? "No archived projects." : projectListState === "removed" ? "No removed projects." : "Open a local folder to add a project."}</div>}
     </nav>

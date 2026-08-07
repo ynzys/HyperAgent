@@ -151,14 +151,28 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     }
 
     case "PATCH_CACHED_CONVERSATION": {
+      const updated = action.value;
       const conversationLists = Object.fromEntries(Object.entries(state.conversationLists).map(([projectId, lists]) => [
         projectId,
-        Object.fromEntries(Object.entries(lists).map(([stateFilter, items]) => [
-          stateFilter,
-          items?.map((item) => item.id === action.value.id ? { ...item, ...action.value } : item),
-        ])),
+        Object.fromEntries(Object.entries(lists).map(([stateFilter, items]) => {
+          const belongsInList = projectId === updated.project_id && stateFilter === updated.lifecycle_state;
+          return [
+            stateFilter,
+            items
+              ?.map((item) => item.id === updated.id ? { ...item, ...updated } : item)
+              .filter((item) => item.id !== updated.id || belongsInList),
+          ];
+        })),
       ]));
-      return { ...state, conversationLists };
+      const targetProjectLists = conversationLists[updated.project_id];
+      const targetItems = targetProjectLists?.[updated.lifecycle_state];
+      if (targetProjectLists && targetItems && !targetItems.some((item) => item.id === updated.id)) {
+        targetProjectLists[updated.lifecycle_state] = [updated, ...targetItems];
+      }
+      const visibleConversations = state.project
+        ? conversationLists[state.project.id]?.[state.conversationListState] || state.conversations
+        : state.conversations;
+      return { ...state, conversationLists, conversations: visibleConversations };
     }
 
     case "SET_EXPANDED_PROJECTS":

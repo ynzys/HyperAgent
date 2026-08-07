@@ -140,6 +140,14 @@ class Store:
               error_code TEXT, error_message TEXT, started_at TEXT, finished_at TEXT,
               UNIQUE(conversation_id, sequence)
             );
+            CREATE TABLE IF NOT EXISTS run_capability_snapshots (
+              run_id TEXT NOT NULL REFERENCES runs(id),
+              revision INTEGER NOT NULL,
+              snapshot_json TEXT NOT NULL,
+              snapshot_hash TEXT NOT NULL,
+              created_at TEXT NOT NULL,
+              PRIMARY KEY (run_id, revision)
+            );
             CREATE TABLE IF NOT EXISTS events (
               id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id), sequence INTEGER NOT NULL,
               kind TEXT NOT NULL, payload_json TEXT NOT NULL, occurred_at TEXT NOT NULL,
@@ -529,6 +537,7 @@ class Store:
             conn.execute(f"DELETE FROM events WHERE run_id IN ({project_runs})", (project_id,))
             conn.execute(f"DELETE FROM approvals WHERE run_id IN ({project_runs})", (project_id,))
             conn.execute(f"DELETE FROM artifacts WHERE run_id IN ({project_runs})", (project_id,))
+            conn.execute(f"DELETE FROM run_capability_snapshots WHERE run_id IN ({project_runs})", (project_id,))
             conn.execute("DELETE FROM runtime_bindings WHERE conversation_id IN (SELECT id FROM conversations WHERE project_id = ?)", (project_id,))
             conn.execute("DELETE FROM runs WHERE conversation_id IN (SELECT id FROM conversations WHERE project_id = ?)", (project_id,))
             conn.execute("DELETE FROM messages WHERE conversation_id IN (SELECT id FROM conversations WHERE project_id = ?)", (project_id,))
@@ -653,6 +662,7 @@ class Store:
             conn.execute("DELETE FROM events WHERE run_id IN (SELECT id FROM runs WHERE conversation_id = ?)", (conversation_id,))
             conn.execute("DELETE FROM approvals WHERE run_id IN (SELECT id FROM runs WHERE conversation_id = ?)", (conversation_id,))
             conn.execute("DELETE FROM artifacts WHERE run_id IN (SELECT id FROM runs WHERE conversation_id = ?)", (conversation_id,))
+            conn.execute("DELETE FROM run_capability_snapshots WHERE run_id IN (SELECT id FROM runs WHERE conversation_id = ?)", (conversation_id,))
             conn.execute("DELETE FROM runs WHERE conversation_id = ?", (conversation_id,))
             conn.execute("DELETE FROM messages WHERE conversation_id = ?", (conversation_id,))
             conn.execute("DELETE FROM runtime_bindings WHERE conversation_id = ?", (conversation_id,))

@@ -2,7 +2,7 @@ import { Fragment, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent,
 import { Minimize2, Monitor, Moon, PanelLeftOpen, PanelRightClose, PanelRightOpen, Scan, Sun } from "lucide-react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { api, type ApprovalDecision, type Conversation, type Detail, type ModelCatalog, type Profile, type Project, type ProjectListState } from "./api";
-import { DeleteConversationDialog } from "./DeleteDialog";
+import { ArchiveProjectDialog, DeleteConversationDialog, DeleteProjectDialog, RemoveProjectDialog } from "./DeleteDialog";
 import type { PendingDeletion } from "./DeleteDialog";
 import { Settings } from "./Settings";
 import { MessageView } from "./MessageView";
@@ -78,6 +78,9 @@ export function App() {
   const [layoutPrefs, setLayoutPrefs] = useState<ShellLayoutPrefs>(readLayoutPrefs);
   const [previewMaximized, setPreviewMaximized] = useState(false);
   const [decidingApprovalId, setDecidingApprovalId] = useState<string | null>(null);
+  const [pendingProjectDeletion, setPendingProjectDeletion] = useState<Project | null>(null);
+  const [pendingProjectArchive, setPendingProjectArchive] = useState<Project | null>(null);
+  const [pendingProjectRemoval, setPendingProjectRemoval] = useState<Project | null>(null);
 
   const transcriptRef = useRef<HTMLDivElement>(null);
   const conversationDragOverlayRootRef = useRef<HTMLDivElement>(null);
@@ -95,7 +98,7 @@ export function App() {
   const resolvedTheme = state.theme === "system" ? systemTheme : state.theme;
   const activePreviewWorkspaceKey = previewWorkspaceKey(state.project?.id, state.selectedConversationId);
   const previewOpen = Boolean(activePreviewWorkspaceKey && state.previewOpenByWorkspace[activePreviewWorkspaceKey]);
-  const previewOccluded = Boolean(state.showSettings || state.notice || state.pendingDeletion || activeProjectDragId || activeConversationDrag);
+  const previewOccluded = Boolean(state.showSettings || state.notice || state.pendingDeletion || pendingProjectDeletion || pendingProjectArchive || pendingProjectRemoval || activeProjectDragId || activeConversationDrag);
 
   const workspace = useWorkspaceNavigation({
     state,
@@ -417,7 +420,7 @@ export function App() {
     try {
       await api.archiveConversation(item.id);
       dispatch({ type: "CLEAR_SELECTED_CONVERSATION", conversationId: item.id });
-      if (state.project) await workspace.refreshConversationList(state.project.id);
+      await workspace.refreshConversationList(item.project_id, item.lifecycle_state);
     } catch (error) {
       dispatch({ type: "SET", key: "notice", value: (error as Error).message });
     } finally {
@@ -431,7 +434,10 @@ export function App() {
     try {
       applyConversationUpdate(await api.restoreConversation(item.id));
       workspace.updateConversationListState("active");
-      if (state.project) await workspace.refreshConversationList(state.project.id, "active");
+      await Promise.all([
+        workspace.refreshConversationList(item.project_id, item.lifecycle_state),
+        workspace.refreshConversationList(item.project_id, "active"),
+      ]);
     } catch (error) {
       dispatch({ type: "SET", key: "notice", value: (error as Error).message });
     } finally {
@@ -445,7 +451,22 @@ export function App() {
       return;
     }
     dispatch({ type: "SET", key: "openConversationMenuId", value: null });
-    dispatch({ type: "SET", key: "pendingDeletion", value: { id: item.id, title: item.title } });
+    dispatch({ type: "SET", key: "pendingDeletion", value: { id: item.id, title: item.title, project_id: item.project_id, lifecycle_state: item.lifecycle_state } });
+  }
+
+  function requestProjectDeletion(item: Project) {
+    dispatch({ type: "SET", key: "openProjectMenuId", value: null });
+    setPendingProjectDeletion(item);
+  }
+
+  function requestProjectArchive(item: Project) {
+    dispatch({ type: "SET", key: "openProjectMenuId", value: null });
+    setPendingProjectArchive(item);
+  }
+
+  function requestProjectRemoval(item: Project) {
+    dispatch({ type: "SET", key: "openProjectMenuId", value: null });
+    setPendingProjectRemoval(item);
   }
 
   async function deleteConversation() {
@@ -456,12 +477,30 @@ export function App() {
       await api.deleteConversation(target.id);
       dispatch({ type: "CLEAR_SELECTED_CONVERSATION", conversationId: target.id });
       dispatch({ type: "SET", key: "pendingDeletion", value: null });
-      if (state.project) await workspace.refreshConversationList(state.project.id);
+      await workspace.refreshConversationList(target.project_id, target.lifecycle_state);
     } catch (error) {
       dispatch({ type: "SET", key: "notice", value: (error as Error).message });
     } finally {
       dispatch({ type: "SET", key: "conversationActionId", value: null });
     }
+  }
+
+  async function deleteProject() {
+    if (!pendingProjectDeletion) return;
+    const deleted = await workspace.deleteProject(pendingProjectDeletion);
+    if (deleted) setPendingProjectDeletion(null);
+  }
+
+  async function archiveProject() {
+    if (!pendingProjectArchive) return;
+    const archived = await workspace.archiveProject(pendingProjectArchive);
+    if (archived) setPendingProjectArchive(null);
+  }
+
+  async function removeProject() {
+    if (!pendingProjectRemoval) return;
+    const removed = await workspace.removeProject(pendingProjectRemoval);
+    if (removed) setPendingProjectRemoval(null);
   }
 
   const { applyApprovalUpdate, cancel, send, ensureRunWatched } = useRunLifecycle({
@@ -588,11 +627,11 @@ export function App() {
         onCreateConversation={createConversation}
         onRestoreProject={workspace.restoreProject}
         onRestoreProjectToList={workspace.restoreProjectToList}
-        onDeleteProject={workspace.deleteProject}
+        onDeleteProject={requestProjectDeletion}
         onOpenProjectDirectory={workspace.openProjectDirectory}
         onPinProjectToTop={workspace.pinProjectToTop}
-        onArchiveProject={workspace.archiveProject}
-        onRemoveProject={workspace.removeProject}
+        onArchiveProject={requestProjectArchive}
+        onRemoveProject={requestProjectRemoval}
         onProjectSortStart={workspace.beginProjectSort}
         onProjectSortCancel={() => setActiveProjectDragId(null)}
         onProjectSortEnd={workspace.finishProjectSort}
@@ -644,6 +683,9 @@ export function App() {
     {previewOpen && !previewMaximized && <div className="pane-resizer preview-resizer" role="separator" aria-orientation="vertical" aria-label="Resize preview" tabIndex={0} onPointerDown={beginPaneResize("preview")} onKeyDown={handlePaneResizeKey("preview")} />}
     {state.notice && <div className="notice" role="alert"><span>{state.notice}</span><button onClick={() => dispatch({ type: "SET", key: "notice", value: null })}>Dismiss</button></div>}
     {state.pendingDeletion && <DeleteConversationDialog conversation={state.pendingDeletion} deleting={state.conversationActionId === state.pendingDeletion.id} onCancel={() => dispatch({ type: "SET", key: "pendingDeletion", value: null })} onConfirm={deleteConversation} />}
+    {pendingProjectArchive && <ArchiveProjectDialog project={pendingProjectArchive} archiving={state.projectActionId === pendingProjectArchive.id} onCancel={() => setPendingProjectArchive(null)} onConfirm={archiveProject} />}
+    {pendingProjectRemoval && <RemoveProjectDialog project={pendingProjectRemoval} removing={state.projectActionId === pendingProjectRemoval.id} onCancel={() => setPendingProjectRemoval(null)} onConfirm={removeProject} />}
+    {pendingProjectDeletion && <DeleteProjectDialog project={pendingProjectDeletion} deleting={state.projectActionId === pendingProjectDeletion.id} onCancel={() => setPendingProjectDeletion(null)} onConfirm={deleteProject} />}
     </main>
     {state.showSettings && <Settings
       profiles={state.profiles}

@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { ArrowLeft, Check, Copy, Eye, EyeOff, Gauge, Globe, Monitor, Moon, Palette, Settings2, ShieldCheck, Sun } from "lucide-react";
 import { api, ModelCatalog, PermissionPolicy, Profile, Project, ProjectPermissionPreset, RequestProtocol, TransportMode } from "./api";
 import { ModelCapabilityEditor } from "./ModelCapabilityEditor";
@@ -72,8 +72,12 @@ export function Settings({ profiles, project = null, theme, resolvedTheme, accen
   const [permissionPolicyLoading, setPermissionPolicyLoading] = useState(false);
   const [permissionPolicySaving, setPermissionPolicySaving] = useState(false);
   const [permissionPolicyError, setPermissionPolicyError] = useState<string | null>(null);
+  const loadedProfileIdRef = useRef<string | null | undefined>(undefined);
 
   useEffect(() => {
+    const profileId = selected?.id || null;
+    if (loadedProfileIdRef.current === profileId) return;
+    loadedProfileIdRef.current = profileId;
     setName(selected?.name || "OpenAI-compatible");
     setBaseUrl(selected?.base_url || "");
     setModel(selected?.model || "");
@@ -99,7 +103,7 @@ export function Settings({ profiles, project = null, theme, resolvedTheme, accen
       setCatalogLoading(false);
     }
     return () => { disposed = true; };
-  }, [selectedId, selected?.api_key_configured, selected?.api_key_length, selected?.base_url, selected?.model, selected?.name, selected?.proxy_url, selected?.request_protocol, selected?.transport_mode]);
+  }, [selectedId]);
 
   useEffect(() => {
     if (section !== "context") return;
@@ -153,6 +157,7 @@ export function Settings({ profiles, project = null, theme, resolvedTheme, accen
 
   function createProfile() {
     setSelectedId(null);
+    loadedProfileIdRef.current = null;
     setCatalog(null);
     setCatalogFromCurrentForm(false);
     setCatalogLoading(false);

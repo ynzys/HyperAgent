@@ -1,7 +1,8 @@
-import { FormEvent } from "react";
+import { FormEvent, useEffect, useRef } from "react";
 import { Archive, ArchiveRestore, MoreHorizontal, Pencil, Pin, Trash2 } from "lucide-react";
 import { Conversation } from "./api";
 import "./ConversationRow.css";
+import { focusFirstMenuItem, handleMenuKeyDown } from "./menu-focus";
 
 export type ConversationRowProps = {
   item: Conversation;
@@ -13,7 +14,7 @@ export type ConversationRowProps = {
   busy: boolean;
   onSelect: (conversationId: string) => Promise<void>;
   onToggleMenu: (conversationId: string) => void;
-  onOpenMenu: (conversationId: string) => void;
+  onOpenMenu: (conversationId: string | null) => void;
   onBeginRename: (item: Conversation) => void;
   onRename: (event: FormEvent, conversationId: string) => Promise<void>;
   onRenameValueChange: (value: string) => void;
@@ -36,6 +37,18 @@ export function ConversationRow({
   const archived = item.lifecycle_state === "archived";
   const runIsActive = runActive;
   const blockedActionMessage = "Cancel the active Run before archiving or deleting this chat.";
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const frame = window.requestAnimationFrame(() => focusFirstMenuItem(menuRef.current));
+    return () => window.cancelAnimationFrame(frame);
+  }, [menuOpen]);
+
+  function closeMenu() {
+    onOpenMenu(null);
+  }
 
   return (
     <div className={`conversation-row ${selected ? "selected" : ""} ${renaming ? "renaming" : ""}`}>
@@ -52,8 +65,8 @@ export function ConversationRow({
             <span className="conversation-meta">{runIsActive ? "Running" : archived ? "Archived" : time(item.updated_at)}</span>
           </button>}
       <div className="conversation-menu-wrap" data-action-menu="conversation">
-        <button type="button" className="conversation-menu-trigger" aria-label={`Chat actions for ${item.title}`} aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => onToggleMenu(item.id)} disabled={busy}><MoreHorizontal size={16} /></button>
-        {menuOpen && <div className="conversation-menu" role="menu" aria-label={`Actions for ${item.title}`}>
+        <button type="button" ref={triggerRef} className="conversation-menu-trigger" aria-label={`Chat actions for ${item.title}`} aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => onToggleMenu(item.id)} disabled={busy}><MoreHorizontal size={16} /></button>
+        {menuOpen && <div ref={menuRef} className="conversation-menu" role="menu" aria-label={`Actions for ${item.title}`} onKeyDown={(event) => handleMenuKeyDown(event, menuRef.current, closeMenu, triggerRef)}>
           <button type="button" role="menuitem" onClick={() => onPinToTop(item)} disabled={busy}><Pin size={14} /> Pin to top</button>
           <button type="button" role="menuitem" onClick={() => onBeginRename(item)} disabled={busy}><Pencil size={14} /> Rename</button>
           {archived

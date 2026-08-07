@@ -161,6 +161,18 @@ describe("Settings model capabilities", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Cannot reach the local HyperAgent Runtime");
   });
 
+  it("does not overwrite edited connection fields when the selected profile refreshes", async () => {
+    vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
+    const view = renderSettings();
+
+    const apiUrl = await screen.findByLabelText("API URL");
+    fireEvent.change(apiUrl, { target: { value: "https://edited.example.test/v1" } });
+
+    view.rerender(<Settings profiles={[{ ...profile, name: "Local model refreshed" }]} theme="dark" resolvedTheme="dark" accent="neutral" onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()} />);
+
+    expect(screen.getByLabelText("API URL")).toHaveValue("https://edited.example.test/v1");
+  });
+
   it("adds a manually entered model to a saved profile even when discovery is unavailable", async () => {
     vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
     const saveModelCapability = vi.spyOn(api, "saveModelCapability").mockResolvedValue({ model_id: "manual-model", context_window: null, source: "manual" });

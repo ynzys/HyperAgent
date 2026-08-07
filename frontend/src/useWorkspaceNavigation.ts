@@ -1,4 +1,4 @@
-import type { Dispatch, FormEvent, MutableRefObject } from "react";
+import { useEffect, useRef, type Dispatch, type FormEvent, type MutableRefObject } from "react";
 import { arrayMove } from "@dnd-kit/sortable";
 import type { DragEndEvent, DragStartEvent } from "@dnd-kit/core";
 import { api, type Conversation, type ConversationState, type Project, type ProjectListState } from "./api";
@@ -35,6 +35,11 @@ export function useWorkspaceNavigation({
   setActiveProjectDragId,
   setActiveConversationDrag,
 }: WorkspaceNavigationOptions) {
+  const stateRef = useRef(state);
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
+
   function updateConversationListState(nextState: ConversationState) {
     conversationStateRef.current = nextState;
     dispatch({ type: "SET", key: "conversationListState", value: nextState });
@@ -47,7 +52,8 @@ export function useWorkspaceNavigation({
 
   async function activateProject(next: Project, initialConversations?: Conversation[], loadIfMissing = true) {
     const stateFilter = conversationStateRef.current;
-    const cached = state.conversationLists[next.id]?.[stateFilter];
+    const current = stateRef.current;
+    const cached = current.conversationLists[next.id]?.[stateFilter];
     const conversations = initialConversations ?? cached ?? [];
     selectionRequestIdRef.current += 1;
     selectedConversationIdRef.current = null;
@@ -77,7 +83,7 @@ export function useWorkspaceNavigation({
   }
 
   async function changeProjectListState(nextState: ProjectListState) {
-    if (nextState === state.projectListState) return;
+    if (nextState === projectListStateRef.current) return;
     const requestId = ++projectListRequestIdRef.current;
     updateProjectListState(nextState);
     dispatch({ type: "SET", key: "openProjectMenuId", value: null });
@@ -114,8 +120,9 @@ export function useWorkspaceNavigation({
     dispatch({ type: "SET", key: "projectActionId", value: projectId });
     try {
       const updated = await api.renameProject(projectId, displayName);
-      dispatch({ type: "SET", key: "projects", value: state.projects.map((item) => item.id === updated.id ? updated : item) });
-      if (state.project?.id === updated.id) dispatch({ type: "SET", key: "project", value: updated });
+      const current = stateRef.current;
+      dispatch({ type: "SET", key: "projects", value: current.projects.map((item) => item.id === updated.id ? updated : item) });
+      if (current.project?.id === updated.id) dispatch({ type: "SET", key: "project", value: updated });
       cancelProjectRename();
     } catch (error) {
       dispatch({ type: "SET", key: "notice", value: (error as Error).message });
@@ -125,19 +132,20 @@ export function useWorkspaceNavigation({
   }
 
   async function archiveProject(item: Project) {
-    if (!window.confirm(`Archive ${item.display_name}? Its chats and files will remain available if you restore it.`)) return;
     dispatch({ type: "SET", key: "openProjectMenuId", value: null });
     dispatch({ type: "SET", key: "projectActionId", value: item.id });
     try {
       await api.archiveProject(item.id);
       const activeProjects = await api.projects("active");
       dispatch({ type: "SET", key: "projects", value: activeProjects });
-      if (state.project?.id === item.id) {
+      if (stateRef.current.project?.id === item.id) {
         if (activeProjects[0]) await activateProject(activeProjects[0]);
         else dispatch({ type: "CLEAR_WORKSPACE" });
       }
+      return true;
     } catch (error) {
       dispatch({ type: "SET", key: "notice", value: (error as Error).message });
+      return false;
     } finally {
       dispatch({ type: "SET", key: "projectActionId", value: null });
     }
@@ -158,19 +166,20 @@ export function useWorkspaceNavigation({
   }
 
   async function removeProject(item: Project) {
-    if (!window.confirm(`Remove ${item.display_name} from the project list? Its chats and local data will be kept.`)) return;
     dispatch({ type: "SET", key: "openProjectMenuId", value: null });
     dispatch({ type: "SET", key: "projectActionId", value: item.id });
     try {
       await api.removeProject(item.id);
       const activeProjects = await api.projects("active");
       dispatch({ type: "SET", key: "projects", value: activeProjects });
-      if (state.project?.id === item.id) {
+      if (stateRef.current.project?.id === item.id) {
         if (activeProjects[0]) await activateProject(activeProjects[0]);
         else dispatch({ type: "CLEAR_WORKSPACE" });
       }
+      return true;
     } catch (error) {
       dispatch({ type: "SET", key: "notice", value: (error as Error).message });
+      return false;
     } finally {
       dispatch({ type: "SET", key: "projectActionId", value: null });
     }
@@ -191,20 +200,22 @@ export function useWorkspaceNavigation({
   }
 
   async function deleteProject(item: Project) {
-    if (!window.confirm(`Delete all HyperAgent data for ${item.display_name}? Chats, runs, approvals, artifacts, and runtime history will be permanently removed. The local folder will not be changed.`)) return;
     dispatch({ type: "SET", key: "openProjectMenuId", value: null });
     dispatch({ type: "SET", key: "projectActionId", value: item.id });
     try {
       await api.deleteProject(item.id);
-      const listedProjects = await api.projects(state.projectListState);
+      const current = stateRef.current;
+      const listedProjects = await api.projects(current.projectListState);
       dispatch({ type: "SET", key: "projects", value: listedProjects });
-      if (state.project?.id === item.id) {
-        const activeProjects = state.projectListState === "active" ? listedProjects : await api.projects("active");
+      if (stateRef.current.project?.id === item.id) {
+        const activeProjects = stateRef.current.projectListState === "active" ? listedProjects : await api.projects("active");
         if (activeProjects[0]) await activateProject(activeProjects[0]);
         else dispatch({ type: "CLEAR_WORKSPACE" });
       }
+      return true;
     } catch (error) {
       dispatch({ type: "SET", key: "notice", value: (error as Error).message });
+      return false;
     } finally {
       dispatch({ type: "SET", key: "projectActionId", value: null });
     }
@@ -225,12 +236,13 @@ export function useWorkspaceNavigation({
   }
 
   function pinProjectToTop(item: Project) {
-    const sourceIndex = state.projects.findIndex((project) => project.id === item.id);
+    const currentProjects = stateRef.current.projects;
+    const sourceIndex = currentProjects.findIndex((project) => project.id === item.id);
     if (sourceIndex <= 0) {
       dispatch({ type: "SET", key: "openProjectMenuId", value: null });
       return;
     }
-    const nextOrder = arrayMove(state.projects, sourceIndex, 0);
+    const nextOrder = arrayMove(currentProjects, sourceIndex, 0);
     dispatch({ type: "SET", key: "openProjectMenuId", value: null });
     dispatch({ type: "SET", key: "projects", value: nextOrder });
     persistProjectOrder(nextOrder);
@@ -253,10 +265,11 @@ export function useWorkspaceNavigation({
     setActiveProjectDragId(null);
     const overId = event.over?.id;
     if (!overId || event.active.id === overId) return;
-    const sourceIndex = state.projects.findIndex((item) => item.id === event.active.id);
-    const targetIndex = state.projects.findIndex((item) => item.id === overId);
+    const currentProjects = stateRef.current.projects;
+    const sourceIndex = currentProjects.findIndex((item) => item.id === event.active.id);
+    const targetIndex = currentProjects.findIndex((item) => item.id === overId);
     if (sourceIndex < 0 || targetIndex < 0) return;
-    const nextOrder = arrayMove(state.projects, sourceIndex, targetIndex);
+    const nextOrder = arrayMove(currentProjects, sourceIndex, targetIndex);
     dispatch({ type: "SET", key: "projects", value: nextOrder });
     persistProjectOrder(nextOrder);
   }
@@ -275,7 +288,7 @@ export function useWorkspaceNavigation({
 
   function pinConversationToTop(item: Conversation) {
     const stateFilter = item.lifecycle_state;
-    const currentOrder = state.conversationLists[item.project_id]?.[stateFilter] || [];
+    const currentOrder = stateRef.current.conversationLists[item.project_id]?.[stateFilter] || [];
     const sourceIndex = currentOrder.findIndex((conversation) => conversation.id === item.id);
     if (sourceIndex <= 0) {
       dispatch({ type: "SET", key: "openConversationMenuId", value: null });
@@ -295,7 +308,7 @@ export function useWorkspaceNavigation({
     setActiveConversationDrag(null);
     const overId = event.over?.id;
     if (!overId || event.active.id === overId) return;
-    const currentOrder = state.conversationLists[projectId]?.[stateFilter] || [];
+    const currentOrder = stateRef.current.conversationLists[projectId]?.[stateFilter] || [];
     const sourceIndex = currentOrder.findIndex((item) => item.id === event.active.id);
     const targetIndex = currentOrder.findIndex((item) => item.id === overId);
     if (sourceIndex < 0 || targetIndex < 0) return;
@@ -318,22 +331,22 @@ export function useWorkspaceNavigation({
   }
 
   async function loadProjectConversations(projectId: string, stateFilter = conversationStateRef.current, force = false) {
-    const cached = state.conversationLists[projectId]?.[stateFilter];
-    if (!force && cached) return cached;
-    const loading = new Set(state.loadingConversationProjectIds);
+    const cached = stateRef.current.conversationLists[projectId]?.[stateFilter];
+    if (!force && cached && cached.length > 0) return cached;
+    const loading = new Set(stateRef.current.loadingConversationProjectIds);
     loading.add(projectId);
     dispatch({ type: "SET_LOADING_CONVERSATION_PROJECTS", value: loading });
     try {
       return await refreshConversationList(projectId, stateFilter);
     } finally {
-      const nextLoading = new Set(loading);
+      const nextLoading = new Set(stateRef.current.loadingConversationProjectIds);
       nextLoading.delete(projectId);
       dispatch({ type: "SET_LOADING_CONVERSATION_PROJECTS", value: nextLoading });
     }
   }
 
   async function expandProject(item: Project, force = false, initialConversations?: Conversation[]) {
-    const expanded = new Set(state.expandedProjectIds);
+    const expanded = new Set(stateRef.current.expandedProjectIds);
     const wasExpanded = expanded.has(item.id);
     if (wasExpanded && !force) {
       expanded.delete(item.id);
@@ -342,7 +355,7 @@ export function useWorkspaceNavigation({
     }
     expanded.add(item.id);
     dispatch({ type: "SET_EXPANDED_PROJECTS", value: expanded });
-    if (state.project?.id !== item.id) await activateProject(item, initialConversations, false);
+    if (stateRef.current.project?.id !== item.id) await activateProject(item, initialConversations, false);
     if (initialConversations) {
       dispatch({ type: "SET_PROJECT_CONVERSATIONS", projectId: item.id, stateFilter: "active", items: initialConversations });
       return;
@@ -355,14 +368,14 @@ export function useWorkspaceNavigation({
   }
 
   async function changeConversationListState(nextState: ConversationState) {
-    if (nextState === state.conversationListState) return;
-    const previousState = state.conversationListState;
+    if (nextState === conversationStateRef.current) return;
+    const previousState = conversationStateRef.current;
     updateConversationListState(nextState);
     dispatch({ type: "SET", key: "openConversationMenuId", value: null });
     dispatch({ type: "SET", key: "renamingConversationId", value: null });
     dispatch({ type: "SET", key: "isLoadingConversations", value: true });
     try {
-      await forEachWithConcurrency([...state.expandedProjectIds], 4, (projectId) => loadProjectConversations(projectId, nextState).then(() => undefined));
+      await forEachWithConcurrency([...stateRef.current.expandedProjectIds], 4, (projectId) => loadProjectConversations(projectId, nextState).then(() => undefined));
     } catch (error) {
       updateConversationListState(previousState);
       dispatch({ type: "SET", key: "notice", value: (error as Error).message });

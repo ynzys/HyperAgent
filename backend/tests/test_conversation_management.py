@@ -109,6 +109,10 @@ def test_delete_removes_foundation_history_and_target_checkpoint(tmp_path: Path,
             "INSERT INTO artifacts VALUES (?, ?, ?, ?, ?, ?, ?)",
             ("artifact-1", run.id, "test", "artifact", "local://artifact", "{}", "2026-01-01T00:00:00+00:00"),
         )
+        conn.execute(
+            "INSERT INTO run_capability_snapshots VALUES (?, ?, ?, ?, ?)",
+            (run.id, 1, '{"mode":"demo"}', "snapshot-hash", "2026-01-01T00:00:00+00:00"),
+        )
     main.store.mark_run(run.id, RunStatus.SUCCEEDED)
 
     thread_id = main.store.binding(conversation["id"])["thread_id"]
@@ -135,6 +139,7 @@ def test_delete_removes_foundation_history_and_target_checkpoint(tmp_path: Path,
     assert main.store.conn.execute("SELECT COUNT(*) FROM events WHERE run_id = ?", (run.id,)).fetchone()[0] == 0
     assert main.store.conn.execute("SELECT COUNT(*) FROM approvals WHERE run_id = ?", (run.id,)).fetchone()[0] == 0
     assert main.store.conn.execute("SELECT COUNT(*) FROM artifacts WHERE run_id = ?", (run.id,)).fetchone()[0] == 0
+    assert main.store.conn.execute("SELECT COUNT(*) FROM run_capability_snapshots WHERE run_id = ?", (run.id,)).fetchone()[0] == 0
     assert main.store.conn.execute("SELECT COUNT(*) FROM runtime_bindings WHERE conversation_id = ?", (conversation["id"],)).fetchone()[0] == 0
     assert main.store.conn.execute("PRAGMA foreign_key_check").fetchall() == []
 

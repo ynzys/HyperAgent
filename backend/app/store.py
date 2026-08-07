@@ -1502,6 +1502,9 @@ class Store:
             raise KeyError("Model profile not found")
         return self._profile(row)
 
+    def profile_or_raise(self, profile_id: str) -> ModelProfile:
+        return self._profile_or_raise(profile_id)
+
     def binding(self, conversation_id: str) -> sqlite3.Row:
         row = self.conn.execute("SELECT * FROM runtime_bindings WHERE conversation_id = ?", (conversation_id,)).fetchone()
         if not row:

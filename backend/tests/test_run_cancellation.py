@@ -513,3 +513,4 @@ def test_cancel_endpoint_rejects_missing_and_finished_runs(tmp_path: Path, monke
 
     assert client.post("/runs/missing/cancel").status_code == 404
     assert client.post(f"/runs/{run.id}/cancel").status_code == 409
+    assert client.get("/runs/missing/events").status_code == 404

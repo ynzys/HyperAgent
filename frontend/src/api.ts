@@ -87,9 +87,9 @@ async function getRuntimeWriteToken() {
   return runtimeWriteTokenRequest;
 }
 
-async function request<T>(path: string, init?: RequestInit, retried = false): Promise<T> {
+async function request<T>(path: string, init?: RequestInit, retried = false, alwaysToken = false): Promise<T> {
   const method = (init?.method || "GET").toUpperCase();
-  const needsWriteToken = WRITE_METHODS.has(method);
+  const needsWriteToken = alwaysToken || WRITE_METHODS.has(method);
   const headers = new Headers(init?.headers);
   if (needsWriteToken) headers.set(RUNTIME_WRITE_TOKEN_HEADER, await getRuntimeWriteToken());
   const response = await fetch(`${API}${path}`, needsWriteToken ? { ...init, headers } : init);
@@ -180,7 +180,7 @@ export const api = {
   saveProfile: (profile: ProfileInput) => request<Profile>("/model-profiles", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(profile) }),
   setDefaultProfile: (id: string) => request<Profile>(`/model-profiles/${id}/default`, { method: "POST" }),
   deleteProfile: (id: string) => request<{ ok: boolean }>(`/model-profiles/${id}`, { method: "DELETE" }),
-  profileApiKey: (id: string) => request<{ api_key: string }>(`/model-profiles/${id}/api-key`),
+  profileApiKey: (id: string) => request<{ api_key: string }>(`/model-profiles/${id}/api-key`, undefined, false, true),
   profileModels: (id: string) => request<ModelCatalog>(`/model-profiles/${id}/models`),
   previewProfileModels: (profile: ProfileInput) => request<ModelCatalog>("/model-profiles/models/preview", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(profile) }),
   refreshProfileModels: (id: string) => request<ModelCatalog>(`/model-profiles/${id}/models/refresh`, { method: "POST" }),

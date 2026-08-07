@@ -78,6 +78,9 @@ def test_model_profile_transport_is_validated_and_used_for_model_discovery(tmp_p
     invalid_protocol = client.post("/model-profiles", json={"name": "Invalid protocol", "model": "model", "request_protocol": "not-a-protocol"})
     assert invalid_protocol.status_code == 422
 
+    empty_model = client.post("/model-profiles", json={"name": "Empty model", "model": "   "})
+    assert empty_model.status_code == 422
+
     created = client.post(
         "/model-profiles",
         json={

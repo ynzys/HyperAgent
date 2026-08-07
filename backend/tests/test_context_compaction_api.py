@@ -10,6 +10,11 @@ def test_run_event_endpoint_preserves_compaction_event_order(tmp_path, monkeypat
     import app.main as main
 
     main = importlib.reload(main)
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    project = main.store.open_project(str(workspace))
+    conversation = main.store.create_conversation(project.id)
+    _message, run = main.store.begin_run(conversation.id, "stream events", {"mode": "demo"})
 
     async def events(_run_id: str):
         yield RuntimeEvent(kind="context_compacted", payload={"message": "Context compacted automatically."})
@@ -18,7 +23,7 @@ def test_run_event_endpoint_preserves_compaction_event_order(tmp_path, monkeypat
         yield RuntimeEvent(kind="completed")
 
     monkeypatch.setattr(main.service, "events", events)
-    response = TestClient(main.app).get("/runs/run-1/events")
+    response = TestClient(main.app).get(f"/runs/{run.id}/events")
 
     assert response.status_code == 200
     body = response.text

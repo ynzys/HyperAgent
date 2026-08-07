@@ -124,6 +124,18 @@ def test_project_permission_policy_can_be_read_and_updated(tmp_path: Path, monke
     assert explicit_policy.status_code == 200
     assert explicit_policy.json()["execution_backend"] == "local_shell"
     assert explicit_policy.json()["filesystem_read"] == "allow"
+
+    partial_policy = client.put(
+        f"/projects/{project['id']}/permission-policy",
+        json={"filesystem_read": "deny"},
+    )
+    assert partial_policy.status_code == 200
+    assert partial_policy.json()["execution_backend"] == "local_shell"
+    assert partial_policy.json()["filesystem_read"] == "deny"
+    assert partial_policy.json()["filesystem_write"] == "interrupt"
+    assert partial_policy.json()["execute"] == "deny"
+
+    assert client.put(f"/projects/{project['id']}/permission-policy", json={}).status_code == 422
     assert explicit_policy.json()["filesystem_write"] == "interrupt"
     assert explicit_policy.json()["execute"] == "deny"
 

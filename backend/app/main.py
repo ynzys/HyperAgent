@@ -56,17 +56,20 @@ TEXT_RESOURCE_SUFFIXES = {
     ".ps1", ".rs", ".go", ".java", ".c", ".h", ".cpp", ".hpp", ".log", ".env", ".gitignore",
 }
 
+RUNTIME_API_HOST = "127.0.0.1"
+RUNTIME_API_PORT = os.environ.get("HYPERAGENT_RUNTIME_PORT", "8765")
+RUNTIME_WRITE_TOKEN_HEADER = "X-HyperAgent-Request-Token"
+RUNTIME_WRITE_TOKEN = secrets.token_urlsafe(32)
+ALLOWED_ORIGINS = ["http://127.0.0.1:7173", "http://localhost:7173", "http://tauri.localhost"]
+
 app = FastAPI(title="HyperAgent Runtime")
+app.state.runtime_write_token = RUNTIME_WRITE_TOKEN
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://127.0.0.1:7173", "http://localhost:7173", "http://tauri.localhost"],
+    allow_origins=ALLOWED_ORIGINS,
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-RUNTIME_API_HOST = "127.0.0.1"
-RUNTIME_WRITE_TOKEN_HEADER = "X-HyperAgent-Request-Token"
-RUNTIME_WRITE_TOKEN = secrets.token_urlsafe(32)
 
 
 def is_preview_resource_request(request: Request) -> bool:
@@ -82,6 +85,19 @@ def is_preview_resource_request(request: Request) -> bool:
     )
 
 
+def allowed_runtime_hosts() -> set[str]:
+    """Loopback hosts plus operator-configured extras; config-driven so future access modes only change config."""
+
+    extra = [h.strip().lower() for h in os.environ.get("HYPERAGENT_ALLOWED_HOSTS", "").split(",") if h.strip()]
+    return {
+        RUNTIME_API_HOST,
+        f"{RUNTIME_API_HOST}:{RUNTIME_API_PORT}",
+        "localhost",
+        f"localhost:{RUNTIME_API_PORT}",
+        *extra,
+    }
+
+
 @app.middleware("http")
 async def restrict_local_preview_origin(request: Request, call_next):
     """Keep native project previews on an origin with no Runtime API surface."""
@@ -93,12 +109,21 @@ async def restrict_local_preview_origin(request: Request, call_next):
 
 @app.middleware("http")
 async def require_runtime_write_token(request: Request, call_next):
-    """Reject browser-originated Runtime mutations without this app instance's token."""
+    """Reject Runtime mutations without this app instance's token, regardless of Host."""
 
-    if request.url.hostname == RUNTIME_API_HOST and request.method not in {"GET", "HEAD", "OPTIONS"}:
+    if request.method not in {"GET", "HEAD", "OPTIONS"}:
         provided_token = request.headers.get(RUNTIME_WRITE_TOKEN_HEADER, "")
         if not secrets.compare_digest(provided_token, RUNTIME_WRITE_TOKEN):
             return JSONResponse(status_code=403, content={"detail": "Runtime request token is required"})
+    return await call_next(request)
+
+
+@app.middleware("http")
+async def restrict_runtime_hosts(request: Request, call_next):
+    """Drop requests addressed to unknown Host headers (DNS-rebinding defense)."""
+
+    if request.headers.get("host", "").lower() not in allowed_runtime_hosts():
+        return JSONResponse(status_code=404, content={"detail": "Not found"})
     return await call_next(request)
 
 
@@ -312,6 +337,18 @@ class ProfileRequest(BaseModel):
         return self
 
 
+class SavedProfileRequest(ProfileRequest):
+    model: str = Field(min_length=1, max_length=512)
+
+    @field_validator("model")
+    @classmethod
+    def validate_model(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("A model ID is required")
+        return normalized
+
+
 class ModelCapabilityRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -332,7 +369,10 @@ def health():
 
 
 @app.get("/runtime/request-token")
-def runtime_request_token():
+def runtime_request_token(request: Request):
+    origin = request.headers.get("origin")
+    if origin and origin not in ALLOWED_ORIGINS:
+        raise HTTPException(403, "Origin not allowed")
     return JSONResponse({"token": RUNTIME_WRITE_TOKEN}, headers={"Cache-Control": "no-store"})
 
 
@@ -377,15 +417,23 @@ def save_project_permission_policy(project_id: str, body: ProjectPermissionPolic
     try:
         if body.preset is not None:
             return store.save_project_permission_preset(project_id, body.preset).model_dump(mode="json")
-        policy = PermissionPolicy(
-            execution_backend=body.execution_backend,
-            filesystem_read=body.filesystem_read,
-            filesystem_write=body.filesystem_write,
-            execute=body.execute,
-        )
+        current = store.project_permission_policy(project_id)
+        updates = {
+            name: value
+            for name, value in {
+                "execution_backend": body.execution_backend,
+                "filesystem_read": body.filesystem_read,
+                "filesystem_write": body.filesystem_write,
+                "execute": body.execute,
+            }.items()
+            if value is not None
+        }
+        policy = PermissionPolicy.model_validate(current.model_dump(mode="python") | updates)
         return store.save_project_permission_policy(project_id, policy).model_dump(mode="json")
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
 
 
 @app.put("/projects/order")
@@ -857,7 +905,11 @@ async def send_message(conversation_id: str, body: SendMessageRequest):
     try:
         message, run, queued = await service.start(conversation_id, body.content)
         return {"message": message, "run": run, "queued": queued}
-    except (KeyError, RuntimeError, ValueError) as exc:
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except RuntimeError as exc:
         raise HTTPException(409, str(exc)) from exc
 
 
@@ -874,6 +926,11 @@ async def decide_approval(approval_id: str, body: ApprovalDecisionRequest):
 
 @app.get("/runs/{run_id}/events")
 async def run_events(run_id: str):
+    try:
+        store.run(run_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
     async def source():
         async for event in service.events(run_id):
             yield f"event: {event.kind}\ndata: {json.dumps(event.model_dump())}\n\n"
@@ -944,7 +1001,7 @@ def preview_model_catalog_response(base_url: str, models: list[str | DiscoveredM
 
 
 @app.post("/model-profiles")
-def save_profile(body: ProfileRequest):
+def save_profile(body: SavedProfileRequest):
     try:
         profile_data = body.model_dump(exclude={"api_key", "clear_api_key", "discovered_models"})
         profile = store.save_profile(profile_data)
@@ -966,9 +1023,12 @@ def save_profile(body: ProfileRequest):
 
 
 @app.get("/model-profiles/{profile_id}/api-key")
-def profile_api_key(profile_id: str):
+def profile_api_key(profile_id: str, request: Request):
+    provided_token = request.headers.get(RUNTIME_WRITE_TOKEN_HEADER, "")
+    if not secrets.compare_digest(provided_token, RUNTIME_WRITE_TOKEN):
+        raise HTTPException(403, "Runtime request token is required")
     try:
-        profile = store._profile_or_raise(profile_id)
+        profile = store.profile_or_raise(profile_id)
         return {"api_key": local_env.value(profile.api_key_env)}
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
@@ -983,7 +1043,7 @@ def preview_profile_models(body: ProfileRequest):
             raise ValueError("Set an API URL before loading models")
         api_key = body.api_key
         if not api_key and body.id:
-            profile = store._profile_or_raise(body.id)
+            profile = store.profile_or_raise(body.id)
             api_key = local_env.value(profile.api_key_env)
         if not api_key:
             raise ValueError("Enter an API key before loading models")
@@ -1003,7 +1063,7 @@ def preview_profile_models(body: ProfileRequest):
 @app.get("/model-profiles/{profile_id}/models")
 def profile_models(profile_id: str):
     try:
-        profile = store._profile_or_raise(profile_id)
+        profile = store.profile_or_raise(profile_id)
         return model_catalog_response(profile)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
@@ -1012,7 +1072,7 @@ def profile_models(profile_id: str):
 @app.post("/model-profiles/{profile_id}/models/refresh")
 def refresh_profile_models(profile_id: str):
     try:
-        profile = store._profile_or_raise(profile_id)
+        profile = store.profile_or_raise(profile_id)
         base_url = normalize_base_url(profile.base_url)
         api_key = os.environ.get(profile.api_key_env, "")
         if not base_url:
@@ -1038,7 +1098,7 @@ def refresh_profile_models(profile_id: str):
 @app.put("/model-profiles/{profile_id}/model-capabilities")
 def save_model_capability(profile_id: str, body: ModelCapabilityRequest):
     try:
-        profile = store._profile_or_raise(profile_id)
+        profile = store.profile_or_raise(profile_id)
         capability = store.save_model_capability(
             profile.id,
             body.model_id,
@@ -1054,7 +1114,7 @@ def save_model_capability(profile_id: str, body: ModelCapabilityRequest):
 @app.delete("/model-profiles/{profile_id}/model-capabilities")
 def delete_model_capability(profile_id: str, model_id: str):
     try:
-        profile = store._profile_or_raise(profile_id)
+        profile = store.profile_or_raise(profile_id)
         store.delete_model_capability(profile.id, model_id)
         return model_catalog_response(profile)
     except KeyError as exc:

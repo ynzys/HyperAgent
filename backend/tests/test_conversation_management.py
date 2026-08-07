@@ -40,6 +40,12 @@ def test_conversation_title_patch_trims_and_validates(tmp_path: Path, monkeypatc
     assert client.patch("/conversations/missing", json={"title": "Anything"}).status_code == 404
 
 
+def test_send_message_missing_conversation_returns_404(tmp_path: Path, monkeypatch):
+    client, _main = runtime_client(tmp_path, monkeypatch)
+
+    assert client.post("/conversations/missing/messages", json={"content": "hello"}).status_code == 404
+
+
 def test_archive_restore_filters_lists_and_rejects_new_runs(tmp_path: Path, monkeypatch):
     client, _main = runtime_client(tmp_path, monkeypatch)
     original_profile = client.post("/model-profiles", json={"name": "Archived original", "model": "original-model"}).json()

@@ -339,6 +339,30 @@ class Run(BaseModel):
     finished_at: datetime | None = None
 
 
+class RunSummary(BaseModel):
+    id: str
+    trigger_message_id: str
+    sequence: int
+    status: RunStatus
+    error_code: str | None = None
+    error_message: str | None = None
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+
+    @classmethod
+    def from_run(cls, run: Run) -> "RunSummary":
+        return cls(
+            id=run.id,
+            trigger_message_id=run.trigger_message_id,
+            sequence=run.sequence,
+            status=run.status,
+            error_code=run.error_code,
+            error_message=run.error_message,
+            started_at=run.started_at,
+            finished_at=run.finished_at,
+        )
+
+
 class Approval(BaseModel):
     id: str
     run_id: str
@@ -363,7 +387,7 @@ class Artifact(BaseModel):
 class ConversationDetail(BaseModel):
     conversation: ConversationSummary
     messages: list[Message]
-    runs: list[Run]
+    runs: list[RunSummary]
     approvals: list[Approval]
     artifacts: list[Artifact]
 

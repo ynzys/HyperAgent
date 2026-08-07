@@ -10,7 +10,18 @@ export type ProjectListState = "active" | "archived" | "removed";
 export type ConversationState = "active" | "archived";
 export type Conversation = { id: string; project_id: string; title: string; lifecycle_state: ConversationState; model_profile_id?: string | null; model_id?: string | null; updated_at: string; active_run_status?: string | null };
 export type Message = { id: string; run_id?: string | null; role: "user" | "assistant" | "system"; content: string; state: string; created_at: string };
-export type Run = { id: string; trigger_message_id: string; status: string; sequence: number; error_message?: string | null; capability_snapshot?: Record<string, unknown>; permission_policy?: PermissionPolicy | null };
+export type Run = {
+  id: string;
+  trigger_message_id: string;
+  status: string;
+  sequence: number;
+  error_code?: string | null;
+  error_message?: string | null;
+  started_at?: string | null;
+  finished_at?: string | null;
+  capability_snapshot?: Record<string, unknown>;
+  permission_policy?: PermissionPolicy | null;
+};
 export type ApprovalDecision = "approve" | "reject";
 export type Approval = { id: string; run_id: string; status: "pending" | "approved" | "rejected"; action_kind: string; action_payload: Record<string, unknown>; decision?: string | null; requested_at: string; decided_at?: string | null };
 export type Detail = { conversation: Conversation; messages: Message[]; runs: Run[]; approvals: Approval[]; artifacts: unknown[] };
@@ -105,6 +116,20 @@ function expectNumber(record: Record<string, unknown>, key: string, label: strin
   return value;
 }
 
+function errorMessageFromBody(body: unknown, fallback: string) {
+  const record = typeof body === "object" && body !== null && !Array.isArray(body)
+    ? body as Record<string, unknown>
+    : {};
+  const detail = record.detail;
+  if (typeof detail === "string" && detail) return detail;
+  if (typeof detail === "object" && detail !== null && !Array.isArray(detail)) {
+    const detailRecord = detail as Record<string, unknown>;
+    if (typeof detailRecord.code === "string" && detailRecord.code) return detailRecord.code;
+    if (typeof detailRecord.detail === "string" && detailRecord.detail) return detailRecord.detail;
+  }
+  return fallback;
+}
+
 function optionalString(record: Record<string, unknown>, key: string, label: string) {
   const value = record[key];
   if (value !== undefined && value !== null && typeof value !== "string") invalidRuntimeResponse(label);
@@ -165,11 +190,10 @@ function validateRun(value: unknown, label = "run response"): Run {
     trigger_message_id: expectString(record, "trigger_message_id", label),
     status: expectString(record, "status", label),
     sequence: expectNumber(record, "sequence", label),
+    error_code: optionalString(record, "error_code", label),
     error_message: optionalString(record, "error_message", label),
-    capability_snapshot: expectRecord(record.capability_snapshot ?? {}, label),
-    permission_policy: record.permission_policy === undefined || record.permission_policy === null
-      ? null
-      : record.permission_policy as PermissionPolicy,
+    started_at: optionalString(record, "started_at", label),
+    finished_at: optionalString(record, "finished_at", label),
   };
 }
 
@@ -220,7 +244,7 @@ async function getRuntimeWriteToken() {
   if (!runtimeWriteTokenRequest) {
     runtimeWriteTokenRequest = fetch(`${API}/runtime/request-token`)
       .then(async (response) => {
-        if (!response.ok) throw new Error((await response.json().catch(() => ({ detail: response.statusText }))).detail || response.statusText);
+        if (!response.ok) throw new Error(errorMessageFromBody(await response.json().catch(() => null), response.statusText));
         const body = await response.json() as { token?: unknown };
         if (typeof body.token !== "string" || !body.token) throw new Error("Local Runtime returned an invalid request token");
         runtimeWriteToken = body.token;
@@ -241,7 +265,7 @@ async function request<T>(path: string, init?: RequestInit, retried = false, alw
     runtimeWriteToken = null;
     return request<T>(path, init, true, alwaysToken, validate);
   }
-  if (!response.ok) throw new Error((await response.json().catch(() => ({ detail: response.statusText }))).detail || response.statusText);
+  if (!response.ok) throw new Error(errorMessageFromBody(await response.json().catch(() => null), response.statusText));
   const body = await response.json();
   return validate ? validate(body) : body;
 }

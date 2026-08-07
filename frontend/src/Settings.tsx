@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { ArrowLeft, Check, Copy, Eye, EyeOff, Gauge, Globe, Monitor, Moon, Palette, Settings2, ShieldCheck, Sun } from "lucide-react";
 import { api, ModelCatalog, PermissionPolicy, Profile, Project, ProjectPermissionPreset, RequestProtocol, TransportMode } from "./api";
+import type { AccentPreference, ThemePreference } from "./appearance-types";
 import { ModelCapabilityEditor } from "./ModelCapabilityEditor";
 import { PERMISSION_PRESETS, presetForPolicy } from "./permissionPresets";
 import "./Settings.css";
@@ -31,9 +32,6 @@ type SettingsProps = {
   onSaved: () => Promise<void>;
   onPermissionSaved: () => void;
 };
-
-export type ThemePreference = "dark" | "light" | "system";
-export type AccentPreference = "mono" | "neutral" | "teal" | "green" | "rose" | "purple" | "coral" | "warm";
 
 export function Settings({ profiles, project = null, theme, resolvedTheme, accent, onClose, onThemeChange, onAccentChange, onSaved, onPermissionSaved }: SettingsProps) {
   const [section, setSection] = useState<"models" | "context" | "web" | "permissions" | "appearance">("models");

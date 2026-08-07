@@ -15,7 +15,7 @@ import time
 import webbrowser
 from collections import OrderedDict
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -33,6 +33,7 @@ from .models import (
     PermissionPolicy,
     ProjectPermissionPreset,
     RequestProtocol,
+    RunSummary,
     TransportMode,
     normalize_auto_compact_threshold,
     normalize_default_web_url,
@@ -42,6 +43,17 @@ from .service import CheckpointCleanupError, RuntimeService
 from .store import Store
 
 logger = logging.getLogger("hyperagent.api")
+
+if TYPE_CHECKING:
+    from .models import Run
+
+
+def api_error(code: str, detail: str) -> dict[str, str]:
+    return {"code": code, "detail": detail}
+
+
+def run_summary_response(run: "Run") -> RunSummary:
+    return RunSummary.from_run(run)
 
 DATA_ROOT = Path(os.environ.get("HYPERAGENT_DATA_DIR", Path.home() / ".hyperagent"))
 STATE_ROOT = DATA_ROOT / "hyperagent"
@@ -847,7 +859,8 @@ def get_conversation(conversation_id: str):
     try:
         return store.conversation_detail(conversation_id)
     except KeyError as exc:
-        raise HTTPException(404, str(exc)) from exc
+        logger.warning("Unable to load conversation detail conversation_id=%s: %s", conversation_id, exc)
+        raise HTTPException(404, api_error("conversation_not_found", str(exc))) from exc
 
 
 @app.post("/conversations/{conversation_id}/context-usage")
@@ -929,24 +942,29 @@ async def delete_conversation(conversation_id: str):
 async def send_message(conversation_id: str, body: SendMessageRequest):
     try:
         message, run, queued = await service.start(conversation_id, body.content)
-        return {"message": message, "run": run, "queued": queued}
+        return {"message": message, "run": run_summary_response(run), "queued": queued}
     except KeyError as exc:
-        raise HTTPException(404, str(exc)) from exc
+        logger.warning("Unable to send message conversation_id=%s: %s", conversation_id, exc)
+        raise HTTPException(404, api_error("conversation_not_found", str(exc))) from exc
     except ValueError as exc:
-        raise HTTPException(400, str(exc)) from exc
+        logger.warning("Invalid message request conversation_id=%s: %s", conversation_id, exc)
+        raise HTTPException(400, api_error("invalid_message", str(exc))) from exc
     except RuntimeError as exc:
-        raise HTTPException(409, str(exc)) from exc
+        logger.warning("Unable to start run conversation_id=%s: %s", conversation_id, exc)
+        raise HTTPException(409, api_error("conversation_unavailable", str(exc))) from exc
 
 
 @app.post("/approvals/{approval_id}/decision")
 async def decide_approval(approval_id: str, body: ApprovalDecisionRequest):
     try:
         approval, run = await service.decide_approval(approval_id, body.decision)
-        return {"approval": approval, "run": run}
+        return {"approval": approval, "run": run_summary_response(run)}
     except KeyError as exc:
-        raise HTTPException(404, str(exc)) from exc
+        logger.warning("Unable to decide approval approval_id=%s: %s", approval_id, exc)
+        raise HTTPException(404, api_error("approval_not_found", str(exc))) from exc
     except RuntimeError as exc:
-        raise HTTPException(409, str(exc)) from exc
+        logger.warning("Unable to decide approval approval_id=%s: %s", approval_id, exc)
+        raise HTTPException(409, api_error("approval_conflict", str(exc))) from exc
 
 
 @app.get("/runs/{run_id}/events")
@@ -954,7 +972,8 @@ async def run_events(run_id: str, request: Request):
     try:
         store.run(run_id)
     except KeyError as exc:
-        raise HTTPException(404, str(exc)) from exc
+        logger.warning("Unable to open run events run_id=%s: %s", run_id, exc)
+        raise HTTPException(404, api_error("run_not_found", str(exc))) from exc
     resume_after = 0
     last_event_id = request.headers.get("last-event-id") or request.query_params.get("after")
     if last_event_id and last_event_id.strip().isdigit():
@@ -973,10 +992,12 @@ async def cancel_run(run_id: str):
     try:
         run = await service.cancel(run_id)
     except KeyError as exc:
-        raise HTTPException(404, str(exc)) from exc
+        logger.warning("Unable to cancel run run_id=%s: %s", run_id, exc)
+        raise HTTPException(404, api_error("run_not_found", str(exc))) from exc
     except RuntimeError as exc:
-        raise HTTPException(409, str(exc)) from exc
-    return {"run": run}
+        logger.warning("Unable to cancel run run_id=%s: %s", run_id, exc)
+        raise HTTPException(409, api_error("run_conflict", str(exc))) from exc
+    return {"run": run_summary_response(run)}
 
 
 @app.get("/model-profiles")

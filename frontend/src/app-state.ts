@@ -1,7 +1,7 @@
 import type { ConversationState, Detail, ModelCatalog, Profile, Project, ProjectListState } from "./api";
 import type { Conversation } from "./api";
+import type { AccentPreference, ThemePreference } from "./appearance-types";
 import type { PendingDeletion } from "./DeleteDialog";
-import type { AccentPreference, ThemePreference } from "./Settings";
 
 export const THEME_STORAGE_KEY = "hyperagent-theme";
 export const ACCENT_STORAGE_KEY = "hyperagent-accent";

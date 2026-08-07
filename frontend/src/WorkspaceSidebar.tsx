@@ -1,7 +1,7 @@
 import { type ReactNode } from "react";
 import { FolderPlus, Monitor, Moon, PanelLeftClose, Settings, Sun } from "lucide-react";
 import type { ConversationState, ProjectListState } from "./api";
-import type { ThemePreference } from "./Settings";
+import type { ThemePreference } from "./appearance-types";
 
 type WorkspaceSidebarProps = {
   projectListState: ProjectListState;

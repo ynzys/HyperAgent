@@ -201,13 +201,34 @@ class RuntimeService:
             approval = self.store.approval(approval_id)
             run = self.store.run(approval.run_id)
             if approval.status.value != "pending" or run.status is not RunStatus.WAITING_APPROVAL:
+                logger.warning(
+                    "Approval decision rejected conversation_id=%s run_id=%s approval_id=%s status=%s run_status=%s",
+                    run.conversation_id,
+                    run.id,
+                    approval.id,
+                    approval.status,
+                    run.status,
+                )
                 raise RuntimeError("Approval is no longer pending")
             if approval.action_kind != "deepagents.tool-interrupt":
+                logger.warning(
+                    "Unsupported approval action conversation_id=%s run_id=%s approval_id=%s action_kind=%s",
+                    run.conversation_id,
+                    run.id,
+                    approval.id,
+                    approval.action_kind,
+                )
                 raise RuntimeError("Unsupported approval action")
 
             interrupt = approval.action_payload.get("interrupt")
             actions = interrupt.get("action_requests") if isinstance(interrupt, dict) else None
             if not isinstance(actions, list) or not actions:
+                logger.warning(
+                    "Invalid approval interrupt conversation_id=%s run_id=%s approval_id=%s",
+                    run.conversation_id,
+                    run.id,
+                    approval.id,
+                )
                 raise RuntimeError("Approval has an invalid Deep Agents interrupt")
 
             snapshot = dict(run.capability_snapshot)
@@ -563,7 +584,7 @@ class RuntimeService:
                 self._record_cancellation(run_id)
                 raise
             except Exception as exc:
-                logger.exception("Run %s failed", run_id)
+                logger.exception("Run failed conversation_id=%s run_id=%s", run.conversation_id, run_id)
                 self.store.mark_run(run_id, RunStatus.FAILED, error=("service_error", str(exc)), from_statuses=_TERMINAL_FROM_STATUSES)
                 event = RuntimeEvent(kind="error", payload={"code": "service_error", "message": str(exc)})
                 self.store.add_event(run_id, event.kind, event.payload)

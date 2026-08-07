@@ -1,0 +1,94 @@
+import importlib
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.models import RunStatus
+
+
+@pytest.fixture()
+def main_app(tmp_path, monkeypatch):
+    monkeypatch.setenv("HYPERAGENT_DATA_DIR", str(tmp_path / "data"))
+    import app.main as main
+
+    return importlib.reload(main)
+
+
+def _project_conversation_run(main_app, tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir(exist_ok=True)
+    project = main_app.store.open_project(str(workspace))
+    conversation = main_app.store.create_conversation(project.id)
+    _message, run = main_app.store.begin_run(
+        conversation.id,
+        "go",
+        {"profile": {"id": "secret-profile"}},
+        {"tool_runtime": "internal"},
+        main_app.store.project_permission_policy(project.id),
+    )
+    main_app.store.mark_run(run.id, RunStatus.RUNNING)
+    return conversation, main_app.store.run(run.id)
+
+
+def assert_public_run_summary(payload):
+    assert payload["id"]
+    assert payload["trigger_message_id"]
+    assert "model_snapshot" not in payload
+    assert "capability_snapshot" not in payload
+    assert "permission_policy" not in payload
+    assert "conversation_id" not in payload
+
+
+def test_conversation_detail_returns_public_run_summaries(main_app, tmp_path):
+    conversation, _run = _project_conversation_run(main_app, tmp_path)
+    client = TestClient(main_app.app)
+
+    response = client.get(f"/conversations/{conversation.id}")
+
+    assert response.status_code == 200
+    assert_public_run_summary(response.json()["runs"][0])
+
+
+def test_send_message_returns_public_run_summary(main_app, tmp_path, monkeypatch):
+    conversation, run = _project_conversation_run(main_app, tmp_path)
+    message = main_app.store.create_completed_assistant_message(run.id, "queued")
+
+    async def fake_start(conversation_id, content):
+        assert conversation_id == conversation.id
+        assert content == "hello"
+        return message, run, False
+
+    monkeypatch.setattr(main_app.service, "start", fake_start)
+    client = TestClient(main_app.app)
+
+    response = client.post(f"/conversations/{conversation.id}/messages", json={"content": "hello"})
+
+    assert response.status_code == 200
+    assert_public_run_summary(response.json()["run"])
+
+
+def test_decide_approval_returns_public_run_summary(main_app, tmp_path, monkeypatch):
+    _conversation, run = _project_conversation_run(main_app, tmp_path)
+    approval = main_app.store.create_approval(run.id, "deepagents.tool-interrupt", {"interrupt": {"action_requests": [{"name": "read_file"}]}})
+
+    async def fake_decide_approval(approval_id, decision):
+        assert approval_id == approval.id
+        assert decision.value == "approve"
+        return approval, run
+
+    monkeypatch.setattr(main_app.service, "decide_approval", fake_decide_approval)
+    client = TestClient(main_app.app)
+
+    response = client.post(f"/approvals/{approval.id}/decision", json={"decision": "approve"})
+
+    assert response.status_code == 200
+    assert_public_run_summary(response.json()["run"])
+
+
+def test_run_errors_use_stable_structured_detail(main_app):
+    client = TestClient(main_app.app)
+
+    response = client.get("/runs/missing/events")
+
+    assert response.status_code == 404
+    assert response.json()["detail"]["code"] == "run_not_found"

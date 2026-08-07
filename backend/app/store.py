@@ -33,6 +33,7 @@ from .models import (
     PermissionPolicy,
     ProjectState,
     Run,
+    RunSummary,
     RunStatus,
     RequestProtocol,
     TransportMode,
@@ -741,7 +742,10 @@ class Store:
                 (conversation_id,),
             )
         ]
-        runs = [self._run(r) for r in self.conn.execute("SELECT * FROM runs WHERE conversation_id = ? ORDER BY sequence DESC", (conversation_id,))]
+        runs = [
+            RunSummary.from_run(self._run(r))
+            for r in self.conn.execute("SELECT * FROM runs WHERE conversation_id = ? ORDER BY sequence DESC", (conversation_id,))
+        ]
         approvals = [self._approval(r) for r in self.conn.execute("SELECT * FROM approvals WHERE run_id IN (SELECT id FROM runs WHERE conversation_id = ?) ORDER BY requested_at DESC", (conversation_id,))]
         artifacts = [self._artifact(r) for r in self.conn.execute("SELECT * FROM artifacts WHERE run_id IN (SELECT id FROM runs WHERE conversation_id = ?) ORDER BY created_at DESC", (conversation_id,))]
         return ConversationDetail(conversation=conversation, messages=messages, runs=runs, approvals=approvals, artifacts=artifacts)

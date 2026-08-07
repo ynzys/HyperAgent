@@ -243,6 +243,20 @@ class Store:
                 updates.append((order, row["id"]))
                 orders[key] = order + 1
             self.conn.executemany("UPDATE conversations SET list_order = ? WHERE id = ?", updates)
+        self.conn.executescript(
+            """
+            CREATE INDEX IF NOT EXISTS idx_messages_conversation
+              ON messages(conversation_id, created_at, id);
+            CREATE INDEX IF NOT EXISTS idx_messages_run
+              ON messages(run_id);
+            CREATE INDEX IF NOT EXISTS idx_approvals_run
+              ON approvals(run_id);
+            CREATE INDEX IF NOT EXISTS idx_artifacts_run
+              ON artifacts(run_id);
+            CREATE INDEX IF NOT EXISTS idx_conversations_project
+              ON conversations(project_id, lifecycle_state, list_order, id);
+            """
+        )
         self.conn.commit()
 
     def _drop_column_if_present(self, table: str, column: str) -> None:
@@ -721,6 +735,22 @@ class Store:
         approvals = [self._approval(r) for r in self.conn.execute("SELECT * FROM approvals WHERE run_id IN (SELECT id FROM runs WHERE conversation_id = ?) ORDER BY requested_at DESC", (conversation_id,))]
         artifacts = [self._artifact(r) for r in self.conn.execute("SELECT * FROM artifacts WHERE run_id IN (SELECT id FROM runs WHERE conversation_id = ?) ORDER BY created_at DESC", (conversation_id,))]
         return ConversationDetail(conversation=conversation, messages=messages, runs=runs, approvals=approvals, artifacts=artifacts)
+
+    def conversation_user_assistant_messages(self, conversation_id: str) -> list[Message]:
+        """Return only user/assistant messages for context-usage estimation.
+
+        Token counting is additive per message, so the ordering does not affect
+        the estimate. This avoids loading runs, approvals, and artifacts.
+        """
+        return [
+            self._message(row)
+            for row in self.conn.execute(
+                """SELECT * FROM messages
+                   WHERE conversation_id = ? AND role IN ('user', 'assistant')
+                   ORDER BY created_at, id""",
+                (conversation_id,),
+            )
+        ]
 
     def begin_run(
         self,

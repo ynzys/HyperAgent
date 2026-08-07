@@ -11,7 +11,9 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import webbrowser
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -49,6 +51,11 @@ local_env.load_into_process()
 service = RuntimeService(store)
 MAX_INLINE_RESOURCE_BYTES = 2 * 1024 * 1024
 RESOURCE_TREE_PAGE_SIZE = 250
+_TREE_CACHE: OrderedDict[tuple[str, str], tuple[int, float, list[Path]]] = OrderedDict()
+_TREE_CACHE_MAX = 256
+_TREE_CACHE_ENTRY_MAX = 5_000
+_TREE_CACHE_TTL_SECONDS = 10.0
+_TREE_CACHE_LOCK = threading.Lock()
 resource_write_lock = threading.Lock()
 TEXT_RESOURCE_SUFFIXES = {
     ".md", ".mdx", ".txt", ".rst", ".py", ".ts", ".tsx", ".js", ".jsx", ".json", ".yaml", ".yml",
@@ -602,7 +609,25 @@ def project_tree(
         raise HTTPException(404, "Project or path not found") from exc
     if not target.exists() or not target.is_dir():
         raise HTTPException(400, "Path is not a directory")
-    entries = sorted(target.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower()))
+    cache_key = (project_id, path)
+    mtime_ns = target.stat().st_mtime_ns
+    cached_at = time.monotonic()
+    with _TREE_CACHE_LOCK:
+        cached = _TREE_CACHE.get(cache_key)
+        if cached and cached[0] == mtime_ns and cached_at - cached[1] <= _TREE_CACHE_TTL_SECONDS:
+            entries = cached[2]
+            _TREE_CACHE.move_to_end(cache_key)
+        else:
+            entries = None
+            if cached:
+                _TREE_CACHE.pop(cache_key, None)
+    if entries is None:
+        entries = sorted(target.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower()))
+        if _TREE_CACHE_MAX > 0 and len(entries) <= _TREE_CACHE_ENTRY_MAX:
+            with _TREE_CACHE_LOCK:
+                while len(_TREE_CACHE) >= _TREE_CACHE_MAX:
+                    _TREE_CACHE.popitem(last=False)
+                _TREE_CACHE[cache_key] = (mtime_ns, cached_at, entries)
     page = entries[offset:offset + RESOURCE_TREE_PAGE_SIZE]
     items: list[dict[str, Any]] = []
     for entry in page:

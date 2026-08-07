@@ -1,4 +1,5 @@
 import json
+import sqlite3
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
@@ -444,3 +445,63 @@ def test_legacy_model_key_references_are_redacted_from_runs_and_messages(tmp_pat
     assert store.redact_legacy_model_key_references() == 2
     assert store.run(run.id).error_message == "Set OPENAI_API_KEY to run Test."
     assert "sk-test-secret" not in store.message(assistant.id).content
+
+
+def test_secondary_indexes_exist_after_migration(tmp_path: Path):
+    store = Store(tmp_path / "state" / "foundation.sqlite3")
+    indexes = {
+        row["name"]
+        for row in store.conn.execute("SELECT name FROM sqlite_master WHERE type='index' AND name LIKE 'idx_%'")
+    }
+    assert {
+        "idx_messages_conversation",
+        "idx_messages_run",
+        "idx_approvals_run",
+        "idx_artifacts_run",
+        "idx_conversations_project",
+    } <= indexes
+
+
+def test_legacy_conversation_list_order_is_added_before_indexes(tmp_path: Path):
+    database = tmp_path / "state" / "foundation.sqlite3"
+    database.parent.mkdir(parents=True)
+    created_at = "2026-08-01T00:00:00+00:00"
+    policy = permission_policy_for_preset(ProjectPermissionPreset.CONTROLLED).model_dump_json()
+    with sqlite3.connect(database) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE projects (
+              id TEXT PRIMARY KEY, canonical_path TEXT UNIQUE NOT NULL, display_name TEXT NOT NULL,
+              trust_state TEXT NOT NULL, permission_policy_json TEXT NOT NULL, created_at TEXT NOT NULL,
+              last_opened_at TEXT NOT NULL, archived_at TEXT, removed_at TEXT
+            );
+            CREATE TABLE conversations (
+              id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id), title TEXT NOT NULL,
+              lifecycle_state TEXT NOT NULL, model_profile_id TEXT, model_id TEXT,
+              created_at TEXT NOT NULL, updated_at TEXT NOT NULL, archived_at TEXT
+            );
+            """
+        )
+        conn.execute(
+            """INSERT INTO projects
+               (id, canonical_path, display_name, trust_state, permission_policy_json, created_at, last_opened_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            ("project", str(tmp_path / "workspace"), "workspace", "trusted", policy, created_at, created_at),
+        )
+        conn.execute(
+            """INSERT INTO conversations
+               (id, project_id, title, lifecycle_state, model_profile_id, model_id, created_at, updated_at, archived_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            ("conversation", "project", "Legacy chat", "active", None, None, created_at, created_at, None),
+        )
+
+    store = Store(database)
+
+    columns = {row["name"] for row in store.conn.execute("PRAGMA table_info(conversations)")}
+    indexes = {
+        row["name"]
+        for row in store.conn.execute("SELECT name FROM sqlite_master WHERE type='index' AND name = 'idx_conversations_project'")
+    }
+    assert "list_order" in columns
+    assert indexes == {"idx_conversations_project"}
+    assert [conversation.title for conversation in store.conversations("project")] == ["Legacy chat"]

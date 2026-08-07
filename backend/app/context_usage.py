@@ -28,6 +28,9 @@ def _count(messages: Sequence[Message | BaseMessage | str]) -> int:
     return count_tokens_approximately(_runtime_message(message) for message in messages)
 
 
+_BASE_CHAT_SYSTEM_TOKENS = _count([SystemMessage(content=BASE_CHAT_SYSTEM_PROMPT)])
+
+
 def estimate_context_usage(
     messages: Sequence[Message | BaseMessage | str],
     draft: str,
@@ -40,12 +43,10 @@ def estimate_context_usage(
 
     history_tokens = _count(messages)
     draft_tokens = _count([HumanMessage(content=draft)]) if draft else 0
-    system_tokens = _count([SystemMessage(content=BASE_CHAT_SYSTEM_PROMPT)])
-    estimated_prompt_tokens = _count([
-        SystemMessage(content=BASE_CHAT_SYSTEM_PROMPT),
-        *(_runtime_message(message) for message in messages),
-        *([HumanMessage(content=draft)] if draft else []),
-    ])
+    system_tokens = _BASE_CHAT_SYSTEM_TOKENS
+    # count_tokens_approximately (use_usage_metadata_scaling=False) is additive
+    # per message, so the combined count equals the sum of the parts.
+    estimated_prompt_tokens = system_tokens + history_tokens + draft_tokens
 
     if context_window is None:
         remaining_tokens = None

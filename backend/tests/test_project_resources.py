@@ -168,6 +168,45 @@ def test_project_tree_exposes_a_next_offset_for_large_directories(tmp_path: Path
     assert second_page.json()["next_offset"] is None
 
 
+def test_project_tree_cache_evicts_old_entries_without_full_clear(tmp_path: Path, monkeypatch):
+    client = resource_client(tmp_path, monkeypatch)
+    workspace = tmp_path / "workspace"
+    project = create_project(client, workspace)
+    for index in range(3):
+        directory = workspace / f"dir-{index}"
+        directory.mkdir()
+        (directory / "file.txt").write_text("content", encoding="utf-8")
+
+    import app.main as main
+
+    main._TREE_CACHE.clear()
+    monkeypatch.setattr(main, "_TREE_CACHE_MAX", 2)
+    monkeypatch.setattr(main, "_TREE_CACHE_ENTRY_MAX", 250)
+
+    for index in range(3):
+        assert client.get(f"/projects/{project['id']}/tree", params={"path": f"dir-{index}"}).status_code == 200
+
+    assert list(main._TREE_CACHE.keys()) == [(project["id"], "dir-1"), (project["id"], "dir-2")]
+
+
+def test_project_tree_cache_skips_oversized_directories(tmp_path: Path, monkeypatch):
+    client = resource_client(tmp_path, monkeypatch)
+    workspace = tmp_path / "workspace"
+    project = create_project(client, workspace)
+    for index in range(3):
+        (workspace / f"file-{index}.txt").write_text("content", encoding="utf-8")
+
+    import app.main as main
+
+    main._TREE_CACHE.clear()
+    monkeypatch.setattr(main, "_TREE_CACHE_ENTRY_MAX", 2)
+
+    response = client.get(f"/projects/{project['id']}/tree")
+
+    assert response.status_code == 200
+    assert (project["id"], "") not in main._TREE_CACHE
+
+
 def test_resource_rename_and_delete_stay_within_the_project(tmp_path: Path, monkeypatch):
     client = resource_client(tmp_path, monkeypatch)
     workspace = tmp_path / "workspace"

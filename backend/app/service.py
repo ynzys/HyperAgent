@@ -233,16 +233,17 @@ class RuntimeService:
     def context_usage(self, conversation_id: str, draft: str) -> ContextUsage:
         """Estimate the current BaseChat prompt without invoking a model provider."""
 
-        detail = self.store.conversation_detail(conversation_id)
-        profile = self._profile_for_conversation(detail.conversation)
+        conversation = self.store.conversation_summary(conversation_id)
+        profile = self._profile_for_conversation(conversation)
         capability = self.store.model_capability_for_profile(profile.id, profile.model) if profile else None
         binding = self.store.binding(conversation_id)
         effective_context = self.adapter.effective_context(binding["thread_id"])
-        if not detail.conversation.active_run_status:
+        if not conversation.active_run_status:
             self._record_checkpoint_compaction(conversation_id, binding["thread_id"], source="recovered")
-        history = effective_context.messages if effective_context else [
-            message for message in detail.messages if message.role.value in {"user", "assistant"}
-        ]
+        if effective_context:
+            history = effective_context.messages
+        else:
+            history = self.store.conversation_user_assistant_messages(conversation_id)
         return estimate_context_usage(
             history,
             draft,
@@ -572,17 +573,25 @@ class RuntimeService:
             finally:
                 self.store.clear_manual_compaction_notices(run.conversation_id)
 
+    _POLL_BACKOFF = (0.05, 0.1, 0.2, 0.5)
+
     async def events(self, run_id: str, after_sequence: int = 0) -> AsyncIterator[RuntimeEvent]:
         next_sequence = after_sequence
+        empty_polls = 0
         while True:
-            for sequence, kind, payload in self.store.events_after(run_id, next_sequence):
-                next_sequence = sequence
-                yield RuntimeEvent(kind=kind, payload=payload, sequence=sequence)
+            rows = self.store.events_after(run_id, next_sequence)
+            if rows:
+                empty_polls = 0
+                for sequence, kind, payload in rows:
+                    next_sequence = sequence
+                    yield RuntimeEvent(kind=kind, payload=payload, sequence=sequence)
+            else:
+                empty_polls += 1
             if self.store.run(run_id).status not in _ACTIVE_RUN_STATUSES:
                 return
             # Events are persisted before this loop observes them. Polling the
             # durable log gives every SSE subscriber an independent cursor.
-            await asyncio.sleep(0.05)
+            await asyncio.sleep(self._POLL_BACKOFF[min(empty_polls, len(self._POLL_BACKOFF) - 1)])
 
     async def cancel(self, run_id: str):
         run = self.store.run(run_id)

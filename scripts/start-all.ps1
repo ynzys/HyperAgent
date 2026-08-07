@@ -49,7 +49,6 @@ $viteProcess = $null
 if ($viteCheck) {
     Write-Host "  端口 7173 已被占用，复用已有前端..." -ForegroundColor Gray
 } else {
-    Set-Location "$root\frontend"
     # npm 在 Windows 上是 npm.cmd，必须用 cmd.exe 包装才能可靠启动
     $viteProcess = Start-Process -FilePath "cmd.exe" -ArgumentList "/c", "npm run dev" -WorkingDirectory "$root\frontend" -WindowStyle Hidden -PassThru
 
@@ -80,8 +79,12 @@ Write-Host "  前端已就绪 ✅" -ForegroundColor Green
 
 # 3. 启动 Tauri App（检测到 7173 已监听会自动跳过前端启动）
 Write-Host "[3/3] 启动 Tauri App..." -ForegroundColor Yellow
-Set-Location "$root\frontend"
-npm run tauri dev
+Push-Location "$root\frontend"
+try {
+    npm run tauri dev
+} finally {
+    Pop-Location
+}
 
 # Tauri dev 结束后清理
 Write-Host "`n=== 关闭中 ===" -ForegroundColor Cyan
@@ -119,4 +122,5 @@ if ($still) {
     }
 }
 Remove-Job -Name "hyperagent-backend" -ErrorAction SilentlyContinue
+Set-Location $root
 Write-Host "已停止所有服务。" -ForegroundColor Green

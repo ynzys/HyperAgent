@@ -11,6 +11,7 @@ use tauri::{
 };
 
 const PREVIEW_WEBVIEW_PREFIX: &str = "preview-";
+const MAX_PREVIEW_WEBVIEWS: usize = 16;
 const PARKED_PREVIEW_COORDINATE: f64 = -10_000.0;
 
 #[cfg(target_os = "windows")]
@@ -90,11 +91,15 @@ fn validate_preview_label(label: &str) -> Result<(), String> {
 fn parse_preview_url(value: &str) -> Result<tauri::Url, String> {
     let url = tauri::Url::parse(value)
         .map_err(|_| "Preview pages must use an absolute HTTP or HTTPS URL".to_string())?;
-    if matches!(url.scheme(), "http" | "https") && url.host_str().is_some() {
+    if is_allowed_preview_url(&url) {
         Ok(url)
     } else {
         Err("Preview pages must use an absolute HTTP or HTTPS URL".into())
     }
+}
+
+fn is_allowed_preview_url(url: &tauri::Url) -> bool {
+    matches!(url.scheme(), "http" | "https") && url.host_str().is_some()
 }
 
 fn preview_webview(
@@ -151,6 +156,9 @@ async fn preview_webview_create(
         state.webviews.insert(label, webview);
         return Ok(());
     }
+    if state.webviews.len() >= MAX_PREVIEW_WEBVIEWS {
+        return Err("Too many preview webviews are open".into());
+    }
     let navigation_app = app.clone();
     let navigation_label = label.clone();
     let popup_app = app.clone();
@@ -161,7 +169,7 @@ async fn preview_webview_create(
     let page_load_started_callback = page_load_started.clone();
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(url))
         .initialization_script(PREVIEW_LINK_INTERCEPTOR)
-        .on_navigation(|target| matches!(target.scheme(), "http" | "https"))
+        .on_navigation(is_allowed_preview_url)
         .on_page_load(move |_, payload| {
             if matches!(payload.event(), PageLoadEvent::Started) {
                 if let Ok(mut started) = page_load_started_callback.lock() {
@@ -191,7 +199,7 @@ async fn preview_webview_create(
             }
         })
         .on_new_window(move |target, _| {
-            if matches!(target.scheme(), "http" | "https") {
+            if is_allowed_preview_url(&target) {
                 let _ = popup_app.emit_to(
                     "main",
                     "preview-webview-open-request",
@@ -402,4 +410,30 @@ pub fn run() {
         })
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parsed(value: &str) -> tauri::Url {
+        tauri::Url::parse(value).expect("test URL should parse")
+    }
+
+    #[test]
+    fn preview_url_policy_allows_http_and_https_pages() {
+        assert!(is_allowed_preview_url(&parsed("https://example.com/path")));
+        assert!(is_allowed_preview_url(&parsed("http://example.com/path")));
+        assert!(is_allowed_preview_url(&parsed(
+            "http://localhost:8765/preview"
+        )));
+    }
+
+    #[test]
+    fn preview_url_policy_rejects_active_schemes() {
+        assert!(!is_allowed_preview_url(&parsed("javascript:alert(1)")));
+        assert!(!is_allowed_preview_url(&parsed(
+            "data:text/html,<script></script>"
+        )));
+    }
 }

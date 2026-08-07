@@ -144,6 +144,33 @@ def test_native_permissions_and_interrupts_match_deep_agents_modes():
     }
 
 
+def test_local_shell_backend_policy_denies_direct_backend_calls(tmp_path: Path):
+    from deepagents.backends import LocalShellBackend
+
+    (tmp_path / "secret.txt").write_text("secret", encoding="utf-8")
+    policy = PermissionPolicy(
+        execution_backend="local_shell",
+        filesystem_read=PermissionDecision.DENY,
+        filesystem_write=PermissionDecision.DENY,
+        execute=PermissionDecision.DENY,
+    )
+    backend = runtime._local_shell_backend_for_policy(LocalShellBackend, policy, root_dir=tmp_path)
+
+    assert backend.ls("/").error == "Permission denied by project policy: filesystem read is disabled for this Run."
+    assert backend.read("/secret.txt").error == "Permission denied by project policy: filesystem read is disabled for this Run."
+    assert backend.glob("*.txt").error == "Permission denied by project policy: filesystem read is disabled for this Run."
+    assert backend.grep("secret").error == "Permission denied by project policy: filesystem read is disabled for this Run."
+
+    write_result = backend.write("/created.txt", "created")
+    assert write_result.error == "Permission denied by project policy: filesystem write is disabled for this Run."
+    assert not (tmp_path / "created.txt").exists()
+
+    execute_result = backend.execute("echo executed > executed.txt")
+    assert execute_result.exit_code == 1
+    assert execute_result.output == "Permission denied by project policy: shell execute is disabled for this Run."
+    assert not (tmp_path / "executed.txt").exists()
+
+
 @pytest.mark.parametrize(
     ("policy", "expected_backend", "expected_permissions", "expected_interrupts"),
     [

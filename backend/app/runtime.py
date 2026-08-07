@@ -324,6 +324,97 @@ def _native_interrupts(policy: PermissionPolicy, *, local_shell: bool) -> dict[s
     return interrupts
 
 
+def _local_shell_backend_for_policy(LocalShellBackend: Any, policy: PermissionPolicy, *, root_dir: Path) -> Any:
+    """Create a LocalShellBackend with execution-time DENY guardrails.
+
+    Deep Agents hides denied tools from the model through middleware, but a
+    local shell backend still needs a server-side fallback because shell access
+    can bypass virtual filesystem path restrictions and because tool visibility
+    is not an execution authorization boundary.
+    """
+
+    from deepagents.backends.protocol import (
+        EditResult,
+        ExecuteResponse,
+        FileInfo,
+        FileDownloadResponse,
+        FileUploadResponse,
+        GlobResult,
+        GrepMatch,
+        GrepResult,
+        LsResult,
+        ReadResult,
+        WriteResult,
+        PERMISSION_DENIED,
+    )
+
+    def denied(operation: str) -> str:
+        return f"Permission denied by project policy: {operation} is disabled for this Run."
+
+    class PolicyGuardedLocalShellBackend(LocalShellBackend):
+        def ls(self, path: str) -> LsResult:
+            if policy.filesystem_read is PermissionDecision.DENY:
+                return LsResult(error=denied("filesystem read"), entries=None)
+            return super().ls(path)
+
+        def read(self, file_path: str, offset: int = 0, limit: int = 2000) -> ReadResult:
+            if policy.filesystem_read is PermissionDecision.DENY:
+                return ReadResult(error=denied("filesystem read"))
+            return super().read(file_path, offset=offset, limit=limit)
+
+        def glob(self, pattern: str, path: str | None = None) -> GlobResult:
+            if policy.filesystem_read is PermissionDecision.DENY:
+                return GlobResult(error=denied("filesystem read"), matches=None)
+            return super().glob(pattern, path=path)
+
+        def grep(self, pattern: str, path: str | None = None, glob: str | None = None) -> GrepResult:
+            if policy.filesystem_read is PermissionDecision.DENY:
+                return GrepResult(error=denied("filesystem read"), matches=None)
+            return super().grep(pattern, path=path, glob=glob)
+
+        def ls_info(self, path: str) -> list[FileInfo]:
+            if policy.filesystem_read is PermissionDecision.DENY:
+                return []
+            return super().ls_info(path)
+
+        def glob_info(self, pattern: str, path: str = "/") -> list[FileInfo]:
+            if policy.filesystem_read is PermissionDecision.DENY:
+                return []
+            return super().glob_info(pattern, path=path)
+
+        def grep_raw(self, pattern: str, path: str | None = None, glob: str | None = None) -> list[GrepMatch] | str:
+            if policy.filesystem_read is PermissionDecision.DENY:
+                return []
+            return super().grep_raw(pattern, path=path, glob=glob)
+
+        def download_files(self, paths: list[str]) -> list[FileDownloadResponse]:
+            if policy.filesystem_read is PermissionDecision.DENY:
+                return [FileDownloadResponse(path=path, error=PERMISSION_DENIED) for path in paths]
+            return super().download_files(paths)
+
+        def write(self, file_path: str, content: str) -> WriteResult:
+            if policy.filesystem_write is PermissionDecision.DENY:
+                return WriteResult(error=denied("filesystem write"))
+            return super().write(file_path, content)
+
+        def edit(self, file_path: str, old_string: str, new_string: str, replace_all: bool = False) -> EditResult:
+            if policy.filesystem_write is PermissionDecision.DENY:
+                return EditResult(error=denied("filesystem write"))
+            return super().edit(file_path, old_string, new_string, replace_all=replace_all)
+
+        def upload_files(self, files: list[tuple[str, bytes]]) -> list[FileUploadResponse]:
+            if policy.filesystem_write is PermissionDecision.DENY:
+                return [FileUploadResponse(path=path, error=PERMISSION_DENIED) for path, _content in files]
+            return super().upload_files(files)
+
+        def execute(self, command: str, *, timeout: int | None = None) -> ExecuteResponse:
+            if policy.execute is PermissionDecision.DENY:
+                return ExecuteResponse(output=denied("shell execute"), exit_code=1, truncated=False)
+            return super().execute(command, timeout=timeout)
+
+    return PolicyGuardedLocalShellBackend(root_dir=root_dir, virtual_mode=True)
+
+
 def _chat_model_options(request: RunRequest, api_key: str, http_client: Any) -> dict[str, Any]:
     options: dict[str, Any] = {
         "model": request.profile.model,
@@ -648,7 +739,7 @@ class DeepAgentsAdapter:
                     if base_chat:
                         backend = StateBackend()
                     elif local_shell:
-                        backend = LocalShellBackend(root_dir=request.project_path, virtual_mode=True)
+                        backend = _local_shell_backend_for_policy(LocalShellBackend, policy, root_dir=request.project_path)
                     else:
                         backend = FilesystemBackend(root_dir=request.project_path, virtual_mode=True)
 

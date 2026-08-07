@@ -53,6 +53,12 @@ describe("App transcript scrolling", () => {
 
   beforeEach(() => {
     vi.spyOn(api, "contextUsage").mockResolvedValue({});
+    vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue({
+      execution_backend: "filesystem",
+      filesystem_read: "interrupt",
+      filesystem_write: "interrupt",
+      execute: "deny",
+    });
   });
 
   afterEach(() => {

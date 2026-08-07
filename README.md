@@ -47,11 +47,21 @@ In Model settings, add an OpenAI-compatible API URL, choose or enter a model ID,
 ## Verification
 
 ```powershell
-python -m pytest backend/tests -q
+# One-command gate (backend pytest + frontend test/build):
+powershell -ExecutionPolicy Bypass -File scripts\check.ps1
+
+# Or run each layer manually:
+
+# Backend (from repo root):
+cd backend
+.venv\Scripts\python.exe -m pytest -q
+cd ..
+
+# Frontend (from repo root):
 cd frontend
 npm install
+npm test -- --run
 npm run build
-npm test
 ```
 
 ## Documentation

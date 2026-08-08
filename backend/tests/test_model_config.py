@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from app.env_store import LocalEnvStore
 from app import model_catalog
 from app.model_catalog import DiscoveredModel, fetch_openai_model_catalog, fetch_openai_models, model_http_client
-from app.models import RequestProtocol, TransportMode
+from app.models import ModelCapabilitySource, ModelProvider, RequestProtocol, TransportMode, official_base_url_for_provider
 from app.store import Store
 
 
@@ -34,8 +34,20 @@ def test_model_catalog_is_cached_per_profile(tmp_path: Path):
     store = Store(tmp_path / "foundation.sqlite3")
     profile = store.save_profile({"name": "Configured", "base_url": "https://example.test/v1", "model": "model-a"})
 
+    assert store.models_for_profile(profile.id) == ["model-a"]
     assert store.replace_models_for_profile(profile.id, ["model-b", "model-a", "model-a"]) == ["model-a", "model-b"]
     assert store.replace_models_for_profile(profile.id, ["model-c"]) == ["model-c"]
+
+
+def test_saving_a_profile_seeds_its_default_model_catalog_entry(tmp_path: Path):
+    store = Store(tmp_path / "foundation.sqlite3")
+    profile = store.save_profile({"name": "Gemini", "provider": "google_genai", "model": " gemini-3.5-pro "})
+
+    assert profile.model == "gemini-3.5-pro"
+    assert store.models_for_profile(profile.id) == ["gemini-3.5-pro"]
+    capability = store.model_capability_for_profile(profile.id, "gemini-3.5-pro")
+    assert capability.source is ModelCapabilitySource.UNKNOWN
+    assert capability.context_window is None
 
 
 def test_saving_a_profile_persists_its_previewed_model_catalog(tmp_path: Path, monkeypatch):
@@ -264,6 +276,189 @@ def test_model_profile_request_protocol_is_validated_and_persisted(tmp_path: Pat
 
     with pytest.raises(ValueError, match="Request protocol"):
         store.save_profile({"name": "Invalid", "model": "four", "request_protocol": "invalid"})
+
+
+def test_provider_native_profiles_keep_endpoint_override_and_shared_transport_fields(tmp_path: Path):
+    store = Store(tmp_path / "foundation.sqlite3")
+
+    profile = store.save_profile(
+        {
+            "name": "Claude",
+            "provider": "claude",
+            "model": "claude-sonnet-4-5",
+            "base_url": "https://api.example.test/v1",
+            "request_protocol": "responses",
+            "transport_mode": "proxy",
+            "proxy_url": "https://proxy.example.test:8443",
+        }
+    )
+
+    assert profile.provider is ModelProvider.ANTHROPIC
+    assert profile.base_url == "https://api.example.test/v1"
+    assert profile.request_protocol is RequestProtocol.CHAT_COMPLETIONS
+    assert profile.transport_mode is TransportMode.PROXY
+    assert profile.proxy_url == "https://proxy.example.test:8443"
+
+    defaulted = store.save_profile(
+        {
+            "name": "Gemini",
+            "provider": "gemini",
+            "model": "gemini-2.5-pro",
+        }
+    )
+
+    assert defaulted.provider is ModelProvider.GOOGLE_GENAI
+    assert defaulted.base_url == official_base_url_for_provider(ModelProvider.GOOGLE_GENAI)
+
+
+def test_schema_v2_migrates_provider_aliases_and_preserves_native_endpoint_overrides(tmp_path: Path):
+    path = tmp_path / "foundation.sqlite3"
+    connection = sqlite3.connect(path)
+    connection.executescript(
+        """
+        PRAGMA user_version = 1;
+        CREATE TABLE model_profiles (
+          id TEXT PRIMARY KEY, name TEXT NOT NULL, provider TEXT NOT NULL, base_url TEXT NOT NULL,
+          model TEXT NOT NULL, api_key_env TEXT NOT NULL, temperature REAL NOT NULL,
+          request_protocol TEXT NOT NULL, transport_mode TEXT NOT NULL, proxy_url TEXT NOT NULL,
+          is_default INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+        );
+        INSERT INTO model_profiles VALUES
+          ('openai', 'OpenAI', 'openai', 'https://api.example.test/v1', 'gpt', 'OPENAI_KEY', 0.2, 'responses', 'proxy', 'https://proxy.example.test:8443', 1, '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00'),
+          ('claude', 'Claude', 'claude', 'https://legacy.example.test/v1', 'claude-sonnet-4-5', 'ANTHROPIC_KEY', 0.2, 'responses', 'proxy', 'https://proxy.example.test:8443', 0, '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00'),
+          ('gemini', 'Gemini', 'gemini', 'https://legacy.example.test/v1', 'gemini-2.5-pro', 'GEMINI_KEY', 0.2, 'responses', 'direct', '', 0, '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00');
+        """
+    )
+    connection.commit()
+    connection.close()
+
+    store = Store(path)
+
+    rows = {profile.id: profile for profile in store.model_profiles()}
+    assert rows["openai"].provider is ModelProvider.OPENAI_COMPATIBLE
+    assert rows["openai"].base_url == "https://api.example.test/v1"
+    assert rows["openai"].request_protocol is RequestProtocol.RESPONSES
+    assert rows["openai"].transport_mode is TransportMode.PROXY
+    assert rows["claude"].provider is ModelProvider.ANTHROPIC
+    assert rows["claude"].base_url == "https://legacy.example.test/v1"
+    assert rows["claude"].request_protocol is RequestProtocol.CHAT_COMPLETIONS
+    assert rows["claude"].transport_mode is TransportMode.PROXY
+    assert rows["claude"].proxy_url == "https://proxy.example.test:8443"
+    assert rows["gemini"].provider is ModelProvider.GOOGLE_GENAI
+    assert rows["gemini"].base_url == "https://legacy.example.test/v1"
+    assert store.conn.execute("PRAGMA user_version").fetchone()[0] == 6
+
+
+def test_schema_v3_fills_blank_provider_native_official_base_urls(tmp_path: Path):
+    path = tmp_path / "foundation.sqlite3"
+    connection = sqlite3.connect(path)
+    connection.executescript(
+        """
+        PRAGMA user_version = 2;
+        CREATE TABLE model_profiles (
+          id TEXT PRIMARY KEY, name TEXT NOT NULL, provider TEXT NOT NULL, base_url TEXT NOT NULL,
+          model TEXT NOT NULL, api_key_env TEXT NOT NULL, temperature REAL NOT NULL,
+          request_protocol TEXT NOT NULL, transport_mode TEXT NOT NULL, proxy_url TEXT NOT NULL,
+          is_default INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+        );
+        INSERT INTO model_profiles VALUES
+          ('claude', 'Claude', 'anthropic', '', 'claude-sonnet-4-5', 'ANTHROPIC_KEY', 0.2, 'chat_completions', 'system', '', 0, '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00'),
+          ('gemini', 'Gemini', 'google_genai', '', 'gemini-2.5-pro', 'GEMINI_KEY', 0.2, 'chat_completions', 'system', '', 0, '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00'),
+          ('gateway', 'Gateway', 'google_genai', 'https://gateway.example.test/gemini', 'gemini-2.5-pro', 'GEMINI_KEY', 0.2, 'chat_completions', 'system', '', 0, '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00');
+        """
+    )
+    connection.commit()
+    connection.close()
+
+    store = Store(path)
+
+    rows = {profile.id: profile for profile in store.model_profiles()}
+    assert rows["claude"].base_url == official_base_url_for_provider(ModelProvider.ANTHROPIC)
+    assert rows["gemini"].base_url == official_base_url_for_provider(ModelProvider.GOOGLE_GENAI)
+    assert rows["gateway"].base_url == "https://gateway.example.test/gemini"
+    assert store.conn.execute("PRAGMA user_version").fetchone()[0] == 6
+
+
+def test_schema_v5_repairs_saved_default_models_into_catalog_from_v4(tmp_path: Path):
+    path = tmp_path / "foundation.sqlite3"
+    connection = sqlite3.connect(path)
+    connection.executescript(
+        """
+        PRAGMA user_version = 4;
+        CREATE TABLE model_profiles (
+          id TEXT PRIMARY KEY, name TEXT NOT NULL,
+          provider TEXT NOT NULL DEFAULT 'openai_compatible' CHECK (provider IN ('openai_compatible', 'anthropic', 'google_genai')),
+          base_url TEXT NOT NULL,
+          model TEXT NOT NULL, api_key_env TEXT NOT NULL, temperature REAL NOT NULL,
+          request_protocol TEXT NOT NULL DEFAULT 'chat_completions' CHECK (request_protocol IN ('chat_completions', 'responses')),
+          transport_mode TEXT NOT NULL DEFAULT 'system' CHECK (transport_mode IN ('system', 'direct', 'proxy')),
+          proxy_url TEXT NOT NULL DEFAULT '',
+          is_default INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+        );
+        CREATE TABLE model_catalog (
+          profile_id TEXT NOT NULL REFERENCES model_profiles(id) ON DELETE CASCADE,
+          model_id TEXT NOT NULL,
+          context_window INTEGER,
+          capability_source TEXT NOT NULL DEFAULT 'unknown',
+          discovered_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+          PRIMARY KEY (profile_id, model_id)
+        );
+        INSERT INTO model_profiles VALUES
+          ('gemini', 'Gemini', 'google_genai', 'https://generativelanguage.googleapis.com/v1beta', 'gemini-3.5-pro', 'GEMINI_KEY', 0.2, 'chat_completions', 'system', '', 1, '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00');
+        INSERT INTO model_catalog VALUES
+          ('gemini', 'gemini-2.5-pro', 1000000, 'manual', '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00');
+        """
+    )
+    connection.commit()
+    connection.close()
+
+    store = Store(path)
+
+    assert store.model_profiles()[0].base_url == official_base_url_for_provider(ModelProvider.GOOGLE_GENAI)
+    assert store.models_for_profile("gemini") == ["gemini-2.5-pro", "gemini-3.5-pro"]
+    assert store.model_capability_for_profile("gemini", "gemini-2.5-pro").source is ModelCapabilitySource.MANUAL
+    assert store.model_capability_for_profile("gemini", "gemini-3.5-pro").source is ModelCapabilitySource.UNKNOWN
+    assert store.conn.execute("PRAGMA user_version").fetchone()[0] == 6
+
+
+def test_schema_v6_migrates_legacy_gemini_official_base_url_only(tmp_path: Path):
+    path = tmp_path / "foundation.sqlite3"
+    connection = sqlite3.connect(path)
+    connection.executescript(
+        """
+        PRAGMA user_version = 5;
+        CREATE TABLE model_profiles (
+          id TEXT PRIMARY KEY, name TEXT NOT NULL,
+          provider TEXT NOT NULL DEFAULT 'openai_compatible' CHECK (provider IN ('openai_compatible', 'anthropic', 'google_genai')),
+          base_url TEXT NOT NULL,
+          model TEXT NOT NULL, api_key_env TEXT NOT NULL, temperature REAL NOT NULL,
+          request_protocol TEXT NOT NULL DEFAULT 'chat_completions' CHECK (request_protocol IN ('chat_completions', 'responses')),
+          transport_mode TEXT NOT NULL DEFAULT 'system' CHECK (transport_mode IN ('system', 'direct', 'proxy')),
+          proxy_url TEXT NOT NULL DEFAULT '',
+          is_default INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+        );
+        CREATE TABLE model_catalog (
+          profile_id TEXT NOT NULL REFERENCES model_profiles(id) ON DELETE CASCADE,
+          model_id TEXT NOT NULL,
+          context_window INTEGER,
+          capability_source TEXT NOT NULL DEFAULT 'unknown',
+          discovered_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+          PRIMARY KEY (profile_id, model_id)
+        );
+        INSERT INTO model_profiles VALUES
+          ('official', 'Gemini', 'google_genai', 'https://generativelanguage.googleapis.com/v1beta', 'gemini-2.5-pro', 'GEMINI_KEY', 0.2, 'chat_completions', 'system', '', 1, '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00'),
+          ('gateway', 'Gateway', 'google_genai', 'https://gateway.example.test/gemini/v1beta', 'gemini-2.5-pro', 'GEMINI_KEY', 0.2, 'chat_completions', 'system', '', 0, '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00');
+        """
+    )
+    connection.commit()
+    connection.close()
+
+    store = Store(path)
+
+    rows = {profile.id: profile for profile in store.model_profiles()}
+    assert rows["official"].base_url == official_base_url_for_provider(ModelProvider.GOOGLE_GENAI)
+    assert rows["gateway"].base_url == "https://gateway.example.test/gemini/v1beta"
+    assert store.conn.execute("PRAGMA user_version").fetchone()[0] == 6
 
 
 def test_pre_baseline_model_profile_table_requires_rebuild(tmp_path: Path):

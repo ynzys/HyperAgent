@@ -1,0 +1,44 @@
+# Model provider protocols
+
+## Scope
+
+HyperAgent stores a model profile as a provider protocol plus the minimum fields needed to build a Deep Agents chat model. The provider protocol is intentionally small in the first implementation:
+
+- `openai_compatible`: OpenAI API-compatible `/v1` endpoints, including OpenAI, OpenRouter, LiteLLM, and local gateways.
+- `anthropic`: Anthropic native Claude message format through LangChain/Deep Agents.
+- `google_genai`: Google Gemini through LangChain/Deep Agents.
+
+Second-layer gateways that already expose OpenAI-compatible APIs should use `openai_compatible` instead of being enumerated as separate providers.
+
+## Field ownership
+
+- All profiles keep `provider`, `base_url`, `model`, `api_key_env`, `temperature`, and default/profile metadata.
+- `base_url` is the concrete provider endpoint. For provider-native `anthropic` and `google_genai`, new profiles default to the official endpoint (`https://api.anthropic.com` or `https://generativelanguage.googleapis.com`) and users can replace it with a third-party gateway that implements the same provider-native protocol.
+- `transport_mode` and `proxy_url` are shared connection fields for every provider:
+  - `system` lets the provider SDK use the process/system proxy configuration.
+  - `direct` disables inherited proxy settings for the profile.
+  - `proxy` uses the explicit HTTP(S) proxy URL.
+- `request_protocol` remains OpenAI-compatible-only because it selects Chat Completions versus Responses. Native Anthropic/Gemini profiles always normalize this field to `chat_completions`.
+- API keys remain in the local Runtime `.env`; SQLite stores only the environment-variable name.
+
+## Runtime construction
+
+Runtime model creation has one boundary:
+
+- `openai_compatible` keeps the existing `ChatOpenAI` path so custom `base_url`, scoped proxy/direct/system transport, and `use_responses_api` continue to work.
+- Provider-native protocols use LangChain `init_chat_model(model_provider=...)`. Runtime construction may adapt a stored provider endpoint to the SDK's expected endpoint shape; for example, legacy Gemini URLs ending in `/v1beta` are stripped to `https://generativelanguage.googleapis.com` before calling `langchain-google-genai`. Gemini transport settings are passed through the adapter's `client_args`; Anthropic reuses the Runtime-owned scoped HTTP client.
+
+## Model discovery
+
+OpenAI-compatible model refresh remains supported through `/models`. Provider-native refresh is deliberately disabled in phase one because Anthropic and Gemini do not share one OpenAI-compatible discovery surface. Users can still add model IDs manually and set context windows in the existing capability editor. A later phase can add provider-specific discovery behind the same profile/catalog contract.
+
+## Migration
+
+Schema version `2` normalizes legacy provider labels:
+
+- `openai`, `openai_compat`, and `openai_compatible` become `openai_compatible`.
+- `anthropic` and `claude` become `anthropic`.
+- `google`, `gemini`, and `google_genai` become `google_genai`.
+- Unknown legacy provider labels are treated as `openai_compatible` to preserve existing OpenAI-compatible endpoint behavior.
+
+Provider-native rows keep existing endpoint overrides, fill blank endpoint values with the official endpoint, and normalize only the OpenAI-only request protocol during migration; saved transport routes remain profile-specific. Schema version `5` repairs every saved profile's default `model` into `model_catalog` so Settings can render the same catalog-backed model-list control for saved OpenAI-compatible, Anthropic, and Gemini profiles even before provider-native refresh is implemented. Schema version `6` migrates the previous official Gemini URL `https://generativelanguage.googleapis.com/v1beta` to `https://generativelanguage.googleapis.com` while preserving custom third-party gateway URLs.

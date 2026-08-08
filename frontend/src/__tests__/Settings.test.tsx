@@ -151,6 +151,113 @@ describe("Settings model capabilities", () => {
     })));
   });
 
+  it("switches provider-native protocols to manual model entry with an optional endpoint override", async () => {
+    const saveProfile = vi.spyOn(api, "saveProfile").mockResolvedValue({
+      ...profile,
+      id: "anthropic-profile",
+      name: "Claude",
+      provider: "anthropic",
+      model: "claude-sonnet-4-5",
+      base_url: "https://anthropic-gateway.example.test",
+      request_protocol: "chat_completions",
+      transport_mode: "system",
+      proxy_url: "",
+    });
+    const onSaved = vi.fn().mockResolvedValue(undefined);
+    render(<Settings profiles={[]} theme="dark" resolvedTheme="dark" accent="neutral" onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={onSaved} onPermissionSaved={vi.fn()} />);
+
+    fireEvent.change(screen.getByLabelText("Provider protocol"), { target: { value: "anthropic" } });
+
+    expect(screen.getByLabelText("API URL")).toHaveValue("https://api.anthropic.com");
+    expect(screen.queryByLabelText("Request protocol")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Connection route")).toHaveValue("system");
+    expect(screen.getByRole("button", { name: "Refresh coming soon" })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("API URL"), { target: { value: "https://anthropic-gateway.example.test" } });
+    fireEvent.change(screen.getByLabelText("Connection route"), { target: { value: "proxy" } });
+    fireEvent.change(screen.getByLabelText("Proxy URL"), { target: { value: "http://127.0.0.1:7890" } });
+    fireEvent.change(screen.getByLabelText("Model list (selected model is the default)"), { target: { value: "claude-sonnet-4-5" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save configuration" }));
+
+    await waitFor(() => expect(saveProfile).toHaveBeenCalledWith(expect.objectContaining({
+      provider: "anthropic",
+      model: "claude-sonnet-4-5",
+      base_url: "https://anthropic-gateway.example.test",
+      request_protocol: "chat_completions",
+      transport_mode: "proxy",
+      proxy_url: "http://127.0.0.1:7890",
+    })));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+  });
+
+  it("shows a saved provider-native profile's actual API URL", async () => {
+    const geminiProfile: Profile = {
+      ...profile,
+      id: "gemini-profile",
+      name: "Gemini Gateway",
+      provider: "google_genai",
+      model: "gemini-2.5-pro",
+      base_url: "https://gateway.example.test/gemini",
+    };
+    vi.spyOn(api, "profileModels").mockResolvedValue({ base_url: geminiProfile.base_url, models: [], capabilities: [] });
+
+    render(<Settings profiles={[geminiProfile]} theme="dark" resolvedTheme="dark" accent="neutral" onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()} />);
+
+    expect(await screen.findByLabelText("API URL")).toHaveValue("https://gateway.example.test/gemini");
+    const modelList = await screen.findByLabelText("Model list (selected model is the default)");
+    expect(modelList.tagName).toBe("SELECT");
+    expect(modelList).toHaveValue("gemini-2.5-pro");
+    expect(screen.getByRole("button", { name: "Remove this model" })).toBeInTheDocument();
+  });
+
+  it("uses the same saved catalog UI immediately for the initially selected provider-native profile", async () => {
+    const geminiProfile: Profile = {
+      ...profile,
+      id: "gemini-profile",
+      name: "Google-Gemini",
+      provider: "google_genai",
+      model: "gemini-3.5-pro",
+      base_url: "https://generativelanguage.googleapis.com",
+      is_default: true,
+    };
+    vi.spyOn(api, "profileModels").mockImplementation(() => new Promise(() => undefined));
+
+    render(<Settings profiles={[geminiProfile]} catalogs={{ [geminiProfile.id]: { base_url: geminiProfile.base_url, models: ["gemini-3.5-pro", "gemini-2.5-pro"], capabilities: [] } }} theme="dark" resolvedTheme="dark" accent="neutral" onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()} />);
+
+    const modelList = await screen.findByLabelText("Model list (selected model is the default)") as HTMLSelectElement;
+    expect(modelList.tagName).toBe("SELECT");
+    expect([...modelList.options].map((option) => option.value).filter(Boolean)).toEqual(["gemini-3.5-pro", "gemini-2.5-pro"]);
+    expect(screen.getByRole("button", { name: "Remove this model" })).toBeInTheDocument();
+    expect(screen.getByText("This configuration has 2 cached models")).toBeInTheDocument();
+    expect(screen.getByText("MODEL CAPABILITY")).toBeInTheDocument();
+  });
+
+  it("keeps a saved provider-native default model when adding another model from an empty catalog", async () => {
+    const geminiProfile: Profile = {
+      ...profile,
+      id: "gemini-profile",
+      name: "Google-Gemini",
+      provider: "google_genai",
+      model: "gemini-3.5-pro",
+      base_url: "https://generativelanguage.googleapis.com",
+    };
+    vi.spyOn(api, "profileModels").mockResolvedValue({ base_url: geminiProfile.base_url, models: [], capabilities: [] });
+    vi.spyOn(api, "saveModelCapability").mockResolvedValue({ model_id: "gemini-2.5-pro", context_window: null, source: "manual" });
+    const onSaved = vi.fn().mockResolvedValue(undefined);
+    render(<Settings profiles={[geminiProfile]} theme="dark" resolvedTheme="dark" accent="neutral" onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={onSaved} onPermissionSaved={vi.fn()} />);
+
+    const initialModelList = await screen.findByLabelText("Model list (selected model is the default)");
+    expect(initialModelList.tagName).toBe("SELECT");
+    expect(initialModelList).toHaveValue("gemini-3.5-pro");
+
+    fireEvent.change(screen.getByLabelText("Add model manually"), { target: { value: "gemini-2.5-pro" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    const updatedModelList = screen.getByLabelText("Model list (selected model is the default)") as HTMLSelectElement;
+    expect([...updatedModelList.options].map((option) => option.value).filter(Boolean)).toEqual(["gemini-3.5-pro", "gemini-2.5-pro"]);
+    expect(updatedModelList).toHaveValue("gemini-2.5-pro");
+  });
+
   it("explains when the local Runtime cannot be reached", async () => {
     vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
     vi.spyOn(api, "previewProfileModels").mockRejectedValue(new TypeError("Failed to fetch"));

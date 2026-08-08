@@ -120,6 +120,53 @@ def test_model_profile_transport_is_validated_and_used_for_model_discovery(tmp_p
     }
 
 
+def test_provider_native_profiles_save_but_do_not_use_openai_model_refresh(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("HYPERAGENT_DATA_DIR", str(tmp_path / "data"))
+    import app.main as main
+
+    main = importlib.reload(main)
+    client = TestClient(main.app)
+
+    created = client.post(
+        "/model-profiles",
+        json={
+            "name": "Claude",
+            "provider": "anthropic",
+            "model": "claude-sonnet-4-5",
+            "base_url": "https://api.example.test/v1",
+            "request_protocol": "responses",
+            "transport_mode": "proxy",
+            "proxy_url": "http://proxy.example.test:8080",
+            "api_key": "anthropic-key-not-returned",
+        },
+    )
+
+    assert created.status_code == 200
+    profile = created.json()
+    assert profile["provider"] == "anthropic"
+    assert profile["base_url"] == "https://api.example.test/v1"
+    assert profile["request_protocol"] == "chat_completions"
+    assert profile["transport_mode"] == "proxy"
+    assert profile["proxy_url"] == "http://proxy.example.test:8080"
+    assert "anthropic-key-not-returned" not in created.text
+
+    preview = client.post(
+        "/model-profiles/models/preview",
+        json={
+            "name": "Gemini",
+            "provider": "google_genai",
+            "model": "gemini-2.5-pro",
+            "api_key": "gemini-key",
+        },
+    )
+    assert preview.status_code == 400
+    assert "OpenAI-compatible" in preview.json()["detail"]
+
+    refreshed = client.post(f"/model-profiles/{profile['id']}/models/refresh")
+    assert refreshed.status_code == 400
+    assert "OpenAI-compatible" in refreshed.json()["detail"]
+
+
 def test_unsaved_profile_preview_does_not_persist_a_catalog_or_change_saved_profiles(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("HYPERAGENT_DATA_DIR", str(tmp_path / "data"))
     import app.main as main

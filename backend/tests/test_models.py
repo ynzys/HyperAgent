@@ -4,12 +4,29 @@ import pytest
 from app.models import (
     ContextSettings,
     DEFAULT_AUTO_COMPACT_THRESHOLD,
+    ModelProvider,
     RequestProtocol,
     TransportMode,
     normalize_auto_compact_threshold,
+    normalize_model_provider,
     normalize_request_protocol,
     normalize_transport_settings,
 )
+
+
+class TestNormalizeModelProvider:
+    def test_valid_provider_aliases(self):
+        assert normalize_model_provider("openai") is ModelProvider.OPENAI_COMPATIBLE
+        assert normalize_model_provider("openai-compatible") is ModelProvider.OPENAI_COMPATIBLE
+        assert normalize_model_provider("claude") is ModelProvider.ANTHROPIC
+        assert normalize_model_provider("gemini") is ModelProvider.GOOGLE_GENAI
+
+    def test_none_defaults_to_openai_compatible(self):
+        assert normalize_model_provider(None) is ModelProvider.OPENAI_COMPATIBLE
+
+    def test_invalid_provider_raises(self):
+        with pytest.raises(ValueError, match="Model provider must be one of"):
+            normalize_model_provider("bedrock")
 
 
 class TestNormalizeRequestProtocol:

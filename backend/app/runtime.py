@@ -4,6 +4,8 @@ import asyncio
 import contextvars
 from collections.abc import AsyncIterator
 from concurrent.futures import CancelledError as FutureCancelledError, TimeoutError as FutureTimeoutError
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
 import logging
 import os
 import re
@@ -11,14 +13,14 @@ import sqlite3
 
 import threading
 import time
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterator
+from urllib.parse import urlsplit, urlunsplit
 
 logger = logging.getLogger("hyperagent.runtime")
 
 from .model_catalog import model_http_client
-from .models import DEFAULT_AUTO_COMPACT_THRESHOLD, ModelCapability, ModelProfile, PermissionDecision, PermissionPolicy, RequestProtocol, RuntimeEvent, is_chat_only_permission_policy
+from .models import DEFAULT_AUTO_COMPACT_THRESHOLD, ModelCapability, ModelProfile, ModelProvider, PermissionDecision, PermissionPolicy, RequestProtocol, RuntimeEvent, TransportMode, is_chat_only_permission_policy
 
 
 _BASE_CHAT_TOOL_MARKUP = re.compile(
@@ -33,6 +35,7 @@ _BASE_CHAT_TOOL_MESSAGE = (
     "Change the policy to **Controlled access** or higher from the composer menu or Settings if you need tool access."
 )
 _AUTO_COMPACT_KEEP_FRACTION = 0.10
+_GOOGLE_GENAI_API_VERSION_SEGMENTS = frozenset({"v1", "v1alpha", "v1beta"})
 
 
 _AUTO_COMPACT_THRESHOLD: contextvars.ContextVar[float | None] = contextvars.ContextVar(
@@ -324,6 +327,74 @@ def _native_interrupts(policy: PermissionPolicy, *, local_shell: bool) -> dict[s
     return interrupts
 
 
+def _strip_google_genai_api_version(base_url: str) -> str:
+    """Adapt stored Gemini REST base URLs to the endpoint shape google-genai expects.
+
+    Older HyperAgent profiles, or user-entered Gemini REST URLs, may include an
+    API version such as ``/v1beta``. LangChain's Google GenAI adapter forwards
+    ``base_url`` to google-genai as an API endpoint, and that client appends its
+    own API version. Passing the versioned URL verbatim therefore produces
+    ``.../v1beta/v1beta/...`` and Gemini returns 404.
+    """
+
+    parsed = urlsplit(base_url)
+    segments = [segment for segment in parsed.path.split("/") if segment]
+    if segments and segments[-1].lower() in _GOOGLE_GENAI_API_VERSION_SEGMENTS:
+        path = "/" + "/".join(segments[:-1]) if len(segments) > 1 else ""
+        return urlunsplit((parsed.scheme, parsed.netloc, path, parsed.query, parsed.fragment)).rstrip("/")
+    return base_url.rstrip("/")
+
+
+def _provider_runtime_base_url(provider: ModelProvider, base_url: str) -> str:
+    if provider is ModelProvider.GOOGLE_GENAI:
+        return _strip_google_genai_api_version(base_url)
+    return base_url.rstrip("/")
+
+
+def _portable_text_content(content: Any) -> str | None:
+    if isinstance(content, str):
+        return content
+    if not isinstance(content, list):
+        return None
+
+    parts: list[str] = []
+    for block in content:
+        if isinstance(block, str):
+            parts.append(block)
+            continue
+        if isinstance(block, dict) and block.get("type") == "text" and isinstance(block.get("text"), str):
+            parts.append(block["text"])
+            continue
+        return None
+    return "".join(parts)
+
+
+def _portable_message(message: Any) -> Any:
+    """Remove provider-private text block metadata before cross-provider replay.
+
+    Gemini/Anthropic adapters may return text as provider-specific content
+    blocks with fields such as ``extras.signature`` or as mixed list blocks.
+    OpenAI-compatible endpoints commonly reject those blocks when LangGraph
+    replays history. If a message is text-only, store and resend it as plain
+    text while preserving tool-call messages and multimodal/non-text blocks.
+    """
+
+    if getattr(message, "tool_calls", None) or getattr(message, "tool_call_chunks", None):
+        return message
+    content = getattr(message, "content", None)
+    portable_text = _portable_text_content(content)
+    if portable_text is None or portable_text == content:
+        return message
+    model_copy = getattr(message, "model_copy", None)
+    if callable(model_copy):
+        return model_copy(update={"content": portable_text})
+    return message
+
+
+def _portable_messages(messages: list[Any]) -> list[Any]:
+    return [_portable_message(message) for message in messages]
+
+
 def _local_shell_backend_for_policy(LocalShellBackend: Any, policy: PermissionPolicy, *, root_dir: Path) -> Any:
     """Create a LocalShellBackend with execution-time DENY guardrails.
 
@@ -426,6 +497,124 @@ def _chat_model_options(request: RunRequest, api_key: str, http_client: Any) -> 
     }
     options["use_responses_api"] = request.profile.request_protocol is RequestProtocol.RESPONSES
     return options
+
+
+def _provider_chat_model_options(request: RunRequest, api_key: str) -> dict[str, Any]:
+    options: dict[str, Any] = {
+        "model": request.profile.model,
+        "model_provider": request.profile.provider.value,
+        "api_key": api_key,
+        "temperature": request.profile.temperature,
+        "timeout": 120.0,
+    }
+    if request.profile.base_url:
+        options["base_url"] = _provider_runtime_base_url(request.profile.provider, request.profile.base_url)
+    if request.profile.provider is ModelProvider.GOOGLE_GENAI:
+        if request.profile.transport_mode is TransportMode.DIRECT:
+            options["client_args"] = {"trust_env": False}
+        elif request.profile.transport_mode is TransportMode.PROXY:
+            options["client_args"] = {"proxy": request.profile.proxy_url, "trust_env": False}
+    return options
+
+
+def _init_langchain_chat_model(**kwargs: Any) -> Any:
+    try:
+        from langchain.chat_models import init_chat_model
+    except ImportError as exc:
+        raise RuntimeDependencyError(f"LangChain chat model provider support is not installed: {exc}") from exc
+    return init_chat_model(**kwargs)
+
+
+def _build_chat_model(request: RunRequest, api_key: str, ChatOpenAI: Any, http_client: Any | None = None) -> Any:
+    if request.profile.provider is ModelProvider.OPENAI_COMPATIBLE:
+        if http_client is None:
+            raise RuntimeDependencyError("OpenAI-compatible models require an HTTP client transport")
+        return ChatOpenAI(**_chat_model_options(request, api_key, http_client))
+    try:
+        model = _init_langchain_chat_model(**_provider_chat_model_options(request, api_key))
+        if request.profile.provider is ModelProvider.ANTHROPIC and http_client is not None:
+            _attach_anthropic_http_client(
+                model,
+                api_key=api_key,
+                base_url=_provider_runtime_base_url(request.profile.provider, request.profile.base_url),
+                http_client=http_client,
+            )
+        return model
+    except ImportError as exc:
+        raise RuntimeDependencyError(f"{request.profile.provider.value} support is not installed: {exc}") from exc
+    except ValueError as exc:
+        raise RuntimeDependencyError(str(exc)) from exc
+
+
+def _attach_anthropic_http_client(model: Any, *, api_key: str, base_url: str, http_client: Any) -> None:
+    """Make ChatAnthropic use the Runtime-owned transport client.
+
+    ``ChatAnthropic`` creates its own ``httpx`` client lazily. Reuse the
+    Runtime-owned scoped client so the profile's system/direct/custom proxy
+    policy is applied consistently and the client lifetime is managed by
+    ``_model_transport``.
+    """
+
+    try:
+        import anthropic
+    except ImportError as exc:
+        raise RuntimeDependencyError(f"Anthropic provider support is not installed: {exc}") from exc
+
+    client_params = dict(getattr(model, "_client_params", {}) or {})
+    client_params.update(
+        {
+            "api_key": api_key,
+            "base_url": base_url,
+            "http_client": http_client,
+        }
+    )
+    model.__dict__["_client"] = anthropic.Client(**client_params)
+
+
+def _portable_model_call_result(result: Any) -> Any:
+    if hasattr(result, "model_response") and getattr(result, "model_response", None) is not None:
+        model_response = _portable_model_call_result(result.model_response)
+        if model_response is not result.model_response:
+            return replace(result, model_response=model_response)
+        return result
+
+    if hasattr(result, "result") and isinstance(getattr(result, "result", None), list):
+        portable_result = _portable_messages(result.result)
+        if portable_result != result.result:
+            return replace(result, result=portable_result)
+        return result
+
+    return _portable_message(result)
+
+
+def _portable_history_policy(AgentMiddleware: Any) -> Any:
+    """Normalize text-only provider blocks at the model boundary."""
+
+    class PortableHistoryMiddleware(AgentMiddleware):
+        def wrap_model_call(self, model_request, handler):
+            portable_messages = _portable_messages(model_request.messages)
+            if portable_messages != model_request.messages:
+                model_request = model_request.override(messages=portable_messages)
+            return _portable_model_call_result(handler(model_request))
+
+    return PortableHistoryMiddleware()
+
+
+@contextmanager
+def _model_transport(request: RunRequest, *, event_hooks: dict[str, Any] | None = None) -> Iterator[Any | None]:
+    if request.profile.provider not in {ModelProvider.OPENAI_COMPATIBLE, ModelProvider.ANTHROPIC}:
+        # The Google GenAI adapter owns its HTTP client. Its transport policy
+        # is passed through ``client_args`` in
+        # ``_provider_chat_model_options`` above.
+        yield None
+        return
+    with model_http_client(
+        request.profile.transport_mode,
+        request.profile.proxy_url,
+        timeout=120.0,
+        event_hooks=event_hooks,
+    ) as http_client:
+        yield http_client
 
 
 def _summarization_middleware(
@@ -762,19 +951,19 @@ class DeepAgentsAdapter:
                     with self._thread_lock(request.thread_id):
                         if request.cancel_event and request.cancel_event.is_set():
                             return
-                        with model_http_client(
-                            request.profile.transport_mode,
-                            request.profile.proxy_url,
-                            timeout=120.0,
+                        with _model_transport(
+                            request,
                             event_hooks={"request": [request_started], "response": [response_headers_received]},
                         ) as http_client:
-                            self._register_active_client(request.run_id, http_client)
+                            if http_client is not None:
+                                self._register_active_client(request.run_id, http_client)
                             try:
                                 if request.cancel_event and request.cancel_event.is_set():
                                     return
-                                model = ChatOpenAI(**_chat_model_options(request, api_key, http_client))
+                                model = _build_chat_model(request, api_key, ChatOpenAI, http_client)
                                 model.profile = {**(getattr(model, "profile", None) or {}), **capability_model_profile(request.capability)}
                                 middleware: list[Any] = [
+                                    _portable_history_policy(AgentMiddleware),
                                     _base_chat_tool_policy(AgentMiddleware)
                                     if base_chat or policy is None
                                     else _native_tool_policy(AgentMiddleware, policy)
@@ -785,7 +974,13 @@ class DeepAgentsAdapter:
                                 if policy is not None and not base_chat:
                                     # Override the SDK default only to apply the same native
                                     # tool exposure and interrupt configuration to `task`.
-                                    subagent = {**GeneralPurposeSubagent, "middleware": [_native_tool_policy(AgentMiddleware, policy)]}
+                                    subagent = {
+                                        **GeneralPurposeSubagent,
+                                        "middleware": [
+                                            _portable_history_policy(AgentMiddleware),
+                                            _native_tool_policy(AgentMiddleware, policy),
+                                        ],
+                                    }
                                     if interrupts:
                                         subagent["interrupt_on"] = interrupts
                                     subagents = [subagent]
@@ -878,7 +1073,8 @@ class DeepAgentsAdapter:
                                         "".join(response_parts),
                                     )
                             finally:
-                                self._release_active_client(request.run_id, http_client)
+                                if http_client is not None:
+                                    self._release_active_client(request.run_id, http_client)
                 except Exception as exc:
                     publish("error", exc)
                 finally:
@@ -989,8 +1185,8 @@ class DeepAgentsAdapter:
             result: ManualCompactionResult | None = None
 
             with self._thread_lock(request.thread_id):
-                with model_http_client(request.profile.transport_mode, request.profile.proxy_url, timeout=120.0) as http_client:
-                    model = ChatOpenAI(**_chat_model_options(request, api_key, http_client))
+                with _model_transport(request) as http_client:
+                    model = _build_chat_model(request, api_key, ChatOpenAI, http_client)
                     model.profile = {**(getattr(model, "profile", None) or {}), **capability_model_profile(request.capability)}
                     backend = StateBackend()
                     summarization = _summarization_middleware(
@@ -1008,7 +1204,7 @@ class DeepAgentsAdapter:
                             nonlocal result
                             messages = list(state.get("messages", []))
                             previous_event = state.get("_summarization_event")
-                            effective_messages = summarization._apply_event_to_messages(messages, previous_event)
+                            effective_messages = _portable_messages(summarization._apply_event_to_messages(messages, previous_event))
                             cutoff_index = summarization._determine_cutoff_index(effective_messages)
                             if cutoff_index <= 0:
                                 result = ManualCompactionResult(compacted=False)
@@ -1039,7 +1235,11 @@ class DeepAgentsAdapter:
                             model=model,
                             backend=backend,
                             checkpointer=checkpointer,
-                            middleware=[_base_chat_tool_policy(AgentMiddleware), ManualCompactionMiddleware()],
+                            middleware=[
+                                _portable_history_policy(AgentMiddleware),
+                                _base_chat_tool_policy(AgentMiddleware),
+                                ManualCompactionMiddleware(),
+                            ],
                             system_prompt=BASE_CHAT_SYSTEM_PROMPT,
                         )
                         for _ in agent.stream(

@@ -12,7 +12,7 @@ from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk, ToolMessage
 
 import app.runtime as runtime
-from app.models import ModelCapability, ModelProfile, PermissionDecision, PermissionPolicy, ProjectPermissionPreset, permission_policy_for_preset
+from app.models import ModelCapability, ModelProfile, ModelProvider, PermissionDecision, PermissionPolicy, ProjectPermissionPreset, permission_policy_for_preset
 from app.runtime import DeepAgentsAdapter, EffectiveThreadContext, ManualCompactionResult, RunRequest
 
 
@@ -77,6 +77,233 @@ def test_capability_model_profile_uses_the_context_window_directly():
     )
 
     assert runtime.capability_model_profile(capability) == {"max_input_tokens": 10_000}
+
+
+def test_provider_native_chat_model_uses_langchain_provider_boundary(tmp_path: Path, monkeypatch):
+    captured: dict[str, Any] = {}
+    now = datetime.now(timezone.utc)
+
+    def fake_init_chat_model(**kwargs: Any):
+        captured.update(kwargs)
+        return SimpleNamespace(profile=None)
+
+    def fail_openai_model(**_kwargs: Any):
+        raise AssertionError("Provider-native models must not use ChatOpenAI directly")
+
+    monkeypatch.setattr(runtime, "_init_langchain_chat_model", fake_init_chat_model)
+    request = RunRequest(
+        run_id="run-1",
+        thread_id="thread-1",
+        project_path=tmp_path,
+        prompt="hello",
+        profile=ModelProfile(
+            id="profile-1",
+            name="Gemini",
+            provider=ModelProvider.GOOGLE_GENAI,
+            base_url="https://gateway.example.test/gemini",
+            model="gemini-2.5-pro",
+            api_key_env="HYPERAGENT_TEST_API_KEY",
+            api_key_configured=True,
+            created_at=now,
+            updated_at=now,
+        ),
+    )
+
+    model = runtime._build_chat_model(request, "test-key", fail_openai_model, http_client=None)
+
+    assert model.profile is None
+    assert captured == {
+        "model": "gemini-2.5-pro",
+        "model_provider": "google_genai",
+        "base_url": "https://gateway.example.test/gemini",
+        "api_key": "test-key",
+        "temperature": 0.2,
+        "timeout": 120.0,
+    }
+
+
+def test_anthropic_provider_reuses_scoped_direct_http_client(tmp_path: Path):
+    import httpx
+
+    now = datetime.now(timezone.utc)
+    request = RunRequest(
+        run_id="run-1",
+        thread_id="thread-1",
+        project_path=tmp_path,
+        prompt="hello",
+        profile=ModelProfile(
+            id="profile-1",
+            name="DeepSeek Anthropic",
+            provider=ModelProvider.ANTHROPIC,
+            base_url="https://api.deepseek.com/anthropic",
+            model="deepseek-v4-pro",
+            api_key_env="HYPERAGENT_TEST_API_KEY",
+            api_key_configured=True,
+            created_at=now,
+            updated_at=now,
+        ),
+    )
+
+    http_client = httpx.Client(trust_env=False)
+    try:
+        model = runtime._build_chat_model(request, "test-key", object, http_client=http_client)
+        provider_client = model.__dict__["_client"]
+        assert provider_client._client is http_client
+        assert provider_client._client._trust_env is False
+    finally:
+        http_client.close()
+
+
+def test_anthropic_model_transport_uses_profile_route_and_is_scoped(monkeypatch, tmp_path: Path):
+    captured: dict[str, Any] = {}
+
+    @contextmanager
+    def fake_model_http_client(transport_mode, proxy_url, *, timeout, event_hooks=None):
+        captured.update(
+            {
+                "transport_mode": transport_mode,
+                "proxy_url": proxy_url,
+                "timeout": timeout,
+                "event_hooks": event_hooks,
+            }
+        )
+        yield object()
+
+    monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
+    now = datetime.now(timezone.utc)
+    request = RunRequest(
+        run_id="run-1",
+        thread_id="thread-1",
+        project_path=tmp_path,
+        prompt="hello",
+        profile=ModelProfile(
+            id="profile-1",
+            name="DeepSeek Anthropic",
+            provider=ModelProvider.ANTHROPIC,
+            base_url="https://api.deepseek.com/anthropic",
+            model="deepseek-v4-pro",
+            transport_mode="direct",
+            api_key_env="HYPERAGENT_TEST_API_KEY",
+            api_key_configured=True,
+            created_at=now,
+            updated_at=now,
+        ),
+    )
+
+    with runtime._model_transport(request, event_hooks={"request": [], "response": []}) as client:
+        assert client is not None
+
+    assert captured["transport_mode"] is runtime.TransportMode.DIRECT
+    assert captured["proxy_url"] == ""
+    assert captured["timeout"] == 120.0
+    assert captured["event_hooks"] == {"request": [], "response": []}
+
+
+@pytest.mark.parametrize(
+    ("transport_mode", "proxy_url", "expected_client_args"),
+    [
+        ("direct", "", {"trust_env": False}),
+        ("proxy", "http://127.0.0.1:7890", {"proxy": "http://127.0.0.1:7890", "trust_env": False}),
+    ],
+)
+def test_google_genai_transport_is_forwarded_to_provider_sdk(
+    transport_mode: str,
+    proxy_url: str,
+    expected_client_args: dict[str, Any],
+    tmp_path: Path,
+    monkeypatch,
+):
+    captured: dict[str, Any] = {}
+    now = datetime.now(timezone.utc)
+
+    def fake_init_chat_model(**kwargs: Any):
+        captured.update(kwargs)
+        return SimpleNamespace(profile=None)
+
+    monkeypatch.setattr(runtime, "_init_langchain_chat_model", fake_init_chat_model)
+    request = RunRequest(
+        run_id="run-1",
+        thread_id="thread-1",
+        project_path=tmp_path,
+        prompt="hello",
+        profile=ModelProfile(
+            id="profile-1",
+            name="Gemini",
+            provider=ModelProvider.GOOGLE_GENAI,
+            base_url="https://generativelanguage.googleapis.com",
+            model="gemini-2.5-pro",
+            transport_mode=transport_mode,
+            proxy_url=proxy_url,
+            api_key_env="HYPERAGENT_TEST_API_KEY",
+            api_key_configured=True,
+            created_at=now,
+            updated_at=now,
+        ),
+    )
+
+    runtime._build_chat_model(request, "test-key", object, http_client=None)
+
+    assert captured["client_args"] == expected_client_args
+
+
+def test_google_genai_runtime_strips_legacy_api_version_base_url(tmp_path: Path, monkeypatch):
+    captured: dict[str, Any] = {}
+    now = datetime.now(timezone.utc)
+
+    def fake_init_chat_model(**kwargs: Any):
+        captured.update(kwargs)
+        return SimpleNamespace(profile=None)
+
+    monkeypatch.setattr(runtime, "_init_langchain_chat_model", fake_init_chat_model)
+    request = RunRequest(
+        run_id="run-1",
+        thread_id="thread-1",
+        project_path=tmp_path,
+        prompt="hello",
+        profile=ModelProfile(
+            id="profile-1",
+            name="Gemini",
+            provider=ModelProvider.GOOGLE_GENAI,
+            base_url="https://generativelanguage.googleapis.com/v1beta",
+            model="gemini-2.5-pro",
+            api_key_env="HYPERAGENT_TEST_API_KEY",
+            api_key_configured=True,
+            created_at=now,
+            updated_at=now,
+        ),
+    )
+
+    runtime._build_chat_model(request, "test-key", object, http_client=None)
+
+    assert captured["base_url"] == "https://generativelanguage.googleapis.com"
+
+
+def test_portable_history_policy_normalizes_provider_text_blocks():
+    captured: dict[str, Any] = {}
+
+    class FakeRequest:
+        def __init__(self, messages):
+            self.messages = messages
+
+        def override(self, **overrides):
+            return FakeRequest(overrides.get("messages", self.messages))
+
+    class FakeMiddleware:
+        pass
+
+    request = FakeRequest([
+        AIMessage(content=[{"type": "text", "text": "我是一个大型语言模型，由 Google 训练", "extras": {"signature": "secret"}, "index": 0}, "。"])
+    ])
+    middleware = runtime._portable_history_policy(FakeMiddleware)
+
+    def handler(model_request):
+        captured["messages"] = model_request.messages
+        return AIMessage(content=[{"type": "text", "text": "你好", "extras": {"signature": "secret"}, "index": 0}, "！"])
+
+    result = middleware.wrap_model_call(request, handler)
+
+    assert captured["messages"][0].content == "我是一个大型语言模型，由 Google 训练。"
+    assert result.content == "你好！"
 
 
 def test_base_chat_stream_guard_replaces_textual_dsml_tool_calls():
@@ -1253,9 +1480,12 @@ def test_deep_agents_adapter_uses_global_compaction_only_when_context_is_known(
 
     assert events[-1].kind == "completed"
     assert captured["model"].profile == expected_profile
-    # deepagents 0.6.12+ adds SummarizationMiddleware internally — runtime
-    # no longer appends its own, so only BaseChatToolPolicy is in the list.
-    assert len(captured["middleware"]) == 1
+    # deepagents 0.6.12+ adds SummarizationMiddleware internally. Runtime adds
+    # only request-safety middleware at this boundary.
+    assert [type(item).__name__ for item in captured["middleware"]] == [
+        "PortableHistoryMiddleware",
+        "BaseChatToolPolicyMiddleware",
+    ]
 
 
 async def _collect_events(adapter: DeepAgentsAdapter, request: RunRequest):

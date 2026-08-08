@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from app.models import ExecutionBackend, PermissionDecision, PermissionPolicy, ProjectPermissionPreset, RunStatus, permission_policy_for_preset
-from app.store import Store
+from app.store import SCHEMA_VERSION, Store
 
 
 def test_project_conversation_and_run_are_persistent(tmp_path: Path):
@@ -236,7 +236,7 @@ def test_fresh_database_is_stamped_with_the_current_schema_version(tmp_path: Pat
     database = tmp_path / "foundation.sqlite3"
     store = Store(database)
 
-    assert store.conn.execute("PRAGMA user_version").fetchone()[0] == 1
+    assert store.conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
     assert {"summary_status", "summary_issue", "model_id", "context_window", "auto_compact_threshold"} <= {
         row["name"] for row in store.conn.execute("PRAGMA table_info(compactions)")
     }

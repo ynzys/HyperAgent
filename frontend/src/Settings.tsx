@@ -1,12 +1,63 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { ArrowLeft, Check, Copy, Eye, EyeOff, Gauge, Globe, Monitor, Moon, Palette, Settings2, ShieldCheck, Sun } from "lucide-react";
-import { api, ModelCatalog, PermissionPolicy, Profile, Project, ProjectPermissionPreset, RequestProtocol, TransportMode } from "./api";
+import { api, ModelCatalog, ModelProvider, PermissionPolicy, Profile, Project, ProjectPermissionPreset, RequestProtocol, TransportMode } from "./api";
 import type { AccentPreference, ThemePreference } from "./appearance-types";
 import { ModelCapabilityEditor } from "./ModelCapabilityEditor";
 import { PERMISSION_PRESETS, presetForPolicy } from "./permissionPresets";
 import "./Settings.css";
 
 const API_KEY_MASK_LENGTH_FALLBACK = 8;
+const DEFAULT_PROVIDER: ModelProvider = "openai_compatible";
+const PROVIDER_OPTIONS: Array<{ value: ModelProvider; label: string; eyebrow: string; description: string; defaultName: string; apiKeyPlaceholder: string; modelPlaceholder: string; defaultBaseUrl: string; endpointPlaceholder: string; endpointHelp: string }> = [
+  {
+    value: "openai_compatible",
+    label: "OpenAI-compatible",
+    eyebrow: "OPENAI COMPATIBLE",
+    description: "Use OpenAI, OpenRouter, LiteLLM, local gateways, or any /v1-compatible endpoint.",
+    defaultName: "OpenAI-compatible",
+    apiKeyPlaceholder: "Paste API key",
+    modelPlaceholder: "Fetch or add a model before saving",
+    defaultBaseUrl: "",
+    endpointPlaceholder: "https://api.example.com/v1",
+    endpointHelp: "Required for OpenAI-compatible profiles. Use the provider's /v1-compatible API URL.",
+  },
+  {
+    value: "anthropic",
+    label: "Anthropic",
+    eyebrow: "ANTHROPIC",
+    description: "Use Anthropic's native Claude message format through Deep Agents/LangChain. Leave API URL empty for the official Anthropic endpoint.",
+    defaultName: "Anthropic",
+    apiKeyPlaceholder: "Paste Anthropic API key",
+    modelPlaceholder: "Enter a Claude model ID, e.g. claude-sonnet-4-5",
+    defaultBaseUrl: "https://api.anthropic.com",
+    endpointPlaceholder: "https://api.anthropic.com",
+    endpointHelp: "Official Anthropic endpoint by default. Replace this only for an Anthropic-native gateway.",
+  },
+  {
+    value: "google_genai",
+    label: "Gemini",
+    eyebrow: "GEMINI",
+    description: "Use Google's official Gemini endpoint through Deep Agents/LangChain by default. Set API URL only for a Gemini-native gateway.",
+    defaultName: "Gemini",
+    apiKeyPlaceholder: "Paste Gemini API key",
+    modelPlaceholder: "Enter a Gemini model ID, e.g. gemini-2.5-pro",
+    defaultBaseUrl: "https://generativelanguage.googleapis.com",
+    endpointPlaceholder: "https://generativelanguage.googleapis.com",
+    endpointHelp: "Official Google Gemini endpoint by default. Replace this only for a Gemini-native gateway.",
+  },
+];
+
+function providerOption(provider: ModelProvider) {
+  return PROVIDER_OPTIONS.find((option) => option.value === provider) || PROVIDER_OPTIONS[0];
+}
+
+function isOpenAICompatible(provider: ModelProvider) {
+  return provider === "openai_compatible";
+}
+
+function defaultBaseUrl(provider: ModelProvider) {
+  return providerOption(provider).defaultBaseUrl;
+}
 
 function apiKeyMask(length?: number) {
   return "*".repeat(Math.max(length || API_KEY_MASK_LENGTH_FALLBACK, 1));
@@ -20,8 +71,20 @@ function modelDiscoveryError(reason: unknown) {
   return message;
 }
 
+function catalogWithProfileDefault(profile: Profile | undefined, catalog: ModelCatalog | null | undefined): ModelCatalog | null {
+  if (!profile) return catalog || null;
+  const modelId = profile.model.trim();
+  if (!modelId) return catalog || null;
+  const base = catalog || { base_url: profile.base_url, models: [], capabilities: [] };
+  return {
+    ...base,
+    models: base.models.includes(modelId) ? base.models : [modelId, ...base.models],
+  };
+}
+
 type SettingsProps = {
   profiles: Profile[];
+  catalogs?: Record<string, ModelCatalog>;
   project?: Project | null;
   theme: ThemePreference;
   resolvedTheme: Exclude<ThemePreference, "system">;
@@ -33,12 +96,13 @@ type SettingsProps = {
   onPermissionSaved: () => void;
 };
 
-export function Settings({ profiles, project = null, theme, resolvedTheme, accent, onClose, onThemeChange, onAccentChange, onSaved, onPermissionSaved }: SettingsProps) {
+export function Settings({ profiles, catalogs = {}, project = null, theme, resolvedTheme, accent, onClose, onThemeChange, onAccentChange, onSaved, onPermissionSaved }: SettingsProps) {
   const [section, setSection] = useState<"models" | "context" | "web" | "permissions" | "appearance">("models");
   const [selectedId, setSelectedId] = useState<string | null>(
     profiles.find((profile) => profile.is_default)?.id || profiles[0]?.id || null,
   );
   const selected = profiles.find((profile) => profile.id === selectedId);
+  const [provider, setProvider] = useState<ModelProvider>(DEFAULT_PROVIDER);
   const [name, setName] = useState("");
   const [baseUrl, setBaseUrl] = useState("");
   const [model, setModel] = useState("");
@@ -76,8 +140,10 @@ export function Settings({ profiles, project = null, theme, resolvedTheme, accen
     const profileId = selected?.id || null;
     if (loadedProfileIdRef.current === profileId) return;
     loadedProfileIdRef.current = profileId;
-    setName(selected?.name || "OpenAI-compatible");
-    setBaseUrl(selected?.base_url || "");
+    const nextProvider = selected?.provider || DEFAULT_PROVIDER;
+    setProvider(nextProvider);
+    setName(selected?.name || providerOption(nextProvider).defaultName);
+    setBaseUrl(selected ? (selected.base_url || defaultBaseUrl(nextProvider)) : defaultBaseUrl(nextProvider));
     setModel(selected?.model || "");
     const hasSavedApiKey = Boolean(selected?.api_key_configured);
     setApiKey(hasSavedApiKey ? apiKeyMask(selected?.api_key_length) : "");
@@ -91,10 +157,13 @@ export function Settings({ profiles, project = null, theme, resolvedTheme, accen
     setError(null);
     let disposed = false;
     if (selected) {
+      const initialCatalog = catalogWithProfileDefault(selected, catalogs[selected.id]);
+      setCatalog(initialCatalog);
       setCatalogLoading(true);
+      const selectedProfile = selected;
       void api.profileModels(selected.id)
-        .then((result) => { if (!disposed) setCatalog(result); })
-        .catch(() => { if (!disposed) setCatalog(null); })
+        .then((result) => { if (!disposed) setCatalog(catalogWithProfileDefault(selectedProfile, result)); })
+        .catch(() => { if (!disposed && !initialCatalog) setCatalog(null); })
         .finally(() => { if (!disposed) setCatalogLoading(false); });
     } else {
       setCatalog(null);
@@ -156,11 +225,12 @@ export function Settings({ profiles, project = null, theme, resolvedTheme, accen
   function createProfile() {
     setSelectedId(null);
     loadedProfileIdRef.current = null;
+    setProvider(DEFAULT_PROVIDER);
     setCatalog(null);
     setCatalogFromCurrentForm(false);
     setCatalogLoading(false);
-    setName("OpenAI-compatible");
-    setBaseUrl("");
+    setName(providerOption(DEFAULT_PROVIDER).defaultName);
+    setBaseUrl(defaultBaseUrl(DEFAULT_PROVIDER));
     setModel("");
     setApiKey("");
     setApiKeyMasked(false);
@@ -169,6 +239,23 @@ export function Settings({ profiles, project = null, theme, resolvedTheme, accen
     setTransportMode("system");
     setProxyUrl("");
     setNewModelId("");
+    setError(null);
+  }
+
+  function changeProvider(nextProvider: ModelProvider) {
+    setProvider(nextProvider);
+    setCatalog(null);
+    setCatalogFromCurrentForm(false);
+    setCatalogLoading(false);
+    setBaseUrl(defaultBaseUrl(nextProvider));
+    setModel("");
+    setRequestProtocol("chat_completions");
+    setTransportMode("system");
+    setProxyUrl("");
+    const currentDefaultNames = new Set(PROVIDER_OPTIONS.map((option) => option.defaultName));
+    if (!name.trim() || currentDefaultNames.has(name.trim())) {
+      setName(providerOption(nextProvider).defaultName);
+    }
     setError(null);
   }
 
@@ -193,12 +280,13 @@ export function Settings({ profiles, project = null, theme, resolvedTheme, accen
     try {
       const result = await api.previewProfileModels({
         id: selected?.id,
-        name: name.trim() || "OpenAI-compatible",
+        name: name.trim() || providerOption(provider).defaultName,
+        provider,
         model: model.trim(),
         base_url: baseUrl.trim(),
         api_key: apiKeyMasked ? undefined : apiKey || undefined,
         temperature: 0.2,
-        request_protocol: requestProtocol,
+        request_protocol: isOpenAICompatible(provider) ? requestProtocol : "chat_completions",
         transport_mode: transportMode,
         proxy_url: transportMode === "proxy" ? proxyUrl.trim() : "",
       });
@@ -229,12 +317,13 @@ export function Settings({ profiles, project = null, theme, resolvedTheme, accen
           }));
       const saved = await api.saveProfile({
         id: selected?.id,
-        name: name.trim() || "OpenAI-compatible",
+        name: name.trim() || providerOption(provider).defaultName,
+        provider,
         model: model.trim(),
         base_url: baseUrl.trim(),
         api_key: replacementApiKey,
         temperature: 0.2,
-        request_protocol: requestProtocol,
+        request_protocol: isOpenAICompatible(provider) ? requestProtocol : "chat_completions",
         transport_mode: transportMode,
         proxy_url: savedProxyUrl,
         is_default: selected?.is_default || profiles.length === 0,
@@ -390,16 +479,22 @@ export function Settings({ profiles, project = null, theme, resolvedTheme, accen
   }
 
   const catalogModelIds = catalog?.models || [];
-  const canRefreshModels = Boolean(baseUrl.trim()) && (apiKeyMasked ? Boolean(selected?.api_key_configured) : Boolean(apiKey.trim()));
-  const capabilityModelIds = [...new Set([model, ...catalogModelIds, ...(catalog?.capabilities || []).map((capability) => capability.model_id)].filter(Boolean))];
+  const providerConfig = providerOption(provider);
+  const openAICompatible = isOpenAICompatible(provider);
+  const canRefreshModels = openAICompatible && Boolean(baseUrl.trim()) && (apiKeyMasked ? Boolean(selected?.api_key_configured) : Boolean(apiKey.trim()));
+  const capabilityModelIds = [...new Set([...catalogModelIds, ...(catalog?.capabilities || []).map((capability) => capability.model_id)].filter(Boolean))];
   const currentProjectPermissionPreset = permissionPolicy ? presetForPolicy(permissionPolicy) : null;
   function applyCapability(savedCapability: NonNullable<ModelCatalog["capabilities"]>[number]) {
     setCatalog((current) => {
-      if (!current) return current;
+      const base = current || {
+        base_url: baseUrl.trim(),
+        models: [selected?.model, model].map((modelId) => modelId?.trim()).filter(Boolean) as string[],
+        capabilities: [],
+      };
       return {
-        ...current,
-        models: current.models.includes(savedCapability.model_id) ? current.models : [...current.models, savedCapability.model_id],
-        capabilities: [...current.capabilities.filter((capability) => capability.model_id !== savedCapability.model_id), savedCapability],
+        ...base,
+        models: base.models.includes(savedCapability.model_id) ? base.models : [...base.models, savedCapability.model_id],
+        capabilities: [...base.capabilities.filter((capability) => capability.model_id !== savedCapability.model_id), savedCapability],
       };
     });
   }
@@ -456,9 +551,11 @@ export function Settings({ profiles, project = null, theme, resolvedTheme, accen
     }
     if (model === modelId) setModel(nextModel);
   }
-  const modelControl = catalogModelIds.length
-    ? <select value={model} onChange={(event) => setModel(event.target.value)}><option value="" disabled>Select a model</option>{!catalogModelIds.includes(model) && model && <option value={model}>{model}</option>}{catalogModelIds.map((modelId) => <option key={modelId} value={modelId}>{modelId}</option>)}</select>
-    : <input value={model} onChange={(event) => setModel(event.target.value)} placeholder={selected ? "Enter a model ID" : "Fetch or add a model before saving"} readOnly={!selected} />;
+  const useModelSelect = Boolean(selected) || catalogModelIds.length > 0;
+  const modelControl = useModelSelect
+    ? <select value={model} onChange={(event) => setModel(event.target.value)} disabled={selected ? catalogLoading && !catalogModelIds.length : false}><option value="" disabled>{catalogLoading && !catalogModelIds.length ? "Loading models..." : "Select a model"}</option>{catalogModelIds.map((modelId) => <option key={modelId} value={modelId}>{modelId}</option>)}</select>
+    : <input value={model} onChange={(event) => setModel(event.target.value)} placeholder={selected ? "Enter a model ID" : providerConfig.modelPlaceholder} readOnly={!selected && openAICompatible} />;
+  const canSaveConfiguration = Boolean(model.trim()) && (selected || !openAICompatible || catalogModelIds.length > 0);
 
   return <main className="shell settings-shell" data-theme={resolvedTheme} data-accent={accent}>
     <aside className="settings-navigation">
@@ -480,24 +577,25 @@ export function Settings({ profiles, project = null, theme, resolvedTheme, accen
           <aside className="profile-list">
             <div className="profile-list-head"><span>CONNECTIONS</span><button type="button" onClick={createProfile} title="Add model configuration" aria-label="Add model configuration">+</button></div>
             {profiles.length
-              ? profiles.map((profile) => <button type="button" key={profile.id} className={`profile-item ${selectedId === profile.id ? "selected" : ""}`} onClick={() => selectProfile(profile.id)}><span className="profile-item-name">{profile.name}</span><span className="profile-item-meta">{profile.api_key_configured ? "Key saved" : "Key needed"}{profile.is_default ? " / Default" : ""}</span></button>)
-              : <div className="profile-empty">Add an OpenAI-compatible endpoint.</div>}
+              ? profiles.map((profile) => <button type="button" key={profile.id} className={`profile-item ${selectedId === profile.id ? "selected" : ""}`} onClick={() => selectProfile(profile.id)}><span className="profile-item-name">{profile.name}</span><span className="profile-item-meta">{providerOption(profile.provider).label} / {profile.api_key_configured ? "Key saved" : "Key needed"}{profile.is_default ? " / Default" : ""}</span></button>)
+              : <div className="profile-empty">Add a model provider.</div>}
           </aside>
           <form className="profile-form" onSubmit={save}>
-            <div className="form-heading"><div><span className="eyebrow">OPENAI COMPATIBLE</span><h2>{selected ? "Edit connection" : "New connection"}</h2></div>{selected && <div className="profile-actions"><button type="button" onClick={() => void setDefault(selected)} disabled={selected.is_default}>Set default</button><button type="button" className="danger-text" onClick={() => void removeProfile(selected)}>Remove</button></div>}</div>
+            <div className="form-heading"><div><span className="eyebrow">{providerConfig.eyebrow}</span><h2>{selected ? "Edit connection" : "New connection"}</h2></div>{selected && <div className="profile-actions"><button type="button" onClick={() => void setDefault(selected)} disabled={selected.is_default}>Set default</button><button type="button" className="danger-text" onClick={() => void removeProfile(selected)}>Remove</button></div>}</div>
+            <label>Provider protocol<select aria-label="Provider protocol" value={provider} onChange={(event) => changeProvider(event.target.value as ModelProvider)}>{PROVIDER_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select><small>{providerConfig.description}</small></label>
             <label>Connection name<input required value={name} onChange={(event) => setName(event.target.value)} placeholder="DeepSeek" /></label>
-            <label>API URL<input required type="url" value={baseUrl} onChange={(event) => { setBaseUrl(event.target.value); invalidateModelDiscovery(); }} placeholder="https://api.example.com/v1" /></label>
-            <label>API key<div className="api-key-control"><input type={apiKeyVisible ? "text" : "password"} autoComplete="new-password" value={apiKey} onFocus={beginApiKeyEdit} onBlur={restoreApiKeyMask} onChange={(event) => { setApiKey(event.target.value); setApiKeyMasked(false); invalidateModelDiscovery(); }} placeholder={selected?.api_key_configured ? "Enter a replacement to change it." : "Paste API key"} /><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void copyApiKey()} title="Copy API key" aria-label="Copy API key" disabled={!apiKey}>{apiKeyCopied ? <Check size={16} /> : <Copy size={16} />}</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void toggleApiKeyVisible()} title={apiKeyVisible ? "Hide API key" : "Show API key"} aria-label={apiKeyVisible ? "Hide API key" : "Show API key"}>{apiKeyVisible ? <EyeOff size={16} /> : <Eye size={16} />}</button></div></label>
-            <label>Request protocol<select value={requestProtocol} onChange={(event) => setRequestProtocol(event.target.value as RequestProtocol)}><option value="chat_completions">Chat Completions</option><option value="responses">Responses</option></select></label>
+            <label>API URL<input aria-label="API URL" required={openAICompatible} type="url" value={baseUrl} onChange={(event) => { setBaseUrl(event.target.value); invalidateModelDiscovery(); }} placeholder={providerConfig.endpointPlaceholder} /><small>{providerConfig.endpointHelp}</small></label>
+            <label>API key<div className="api-key-control"><input type={apiKeyVisible ? "text" : "password"} autoComplete="new-password" value={apiKey} onFocus={beginApiKeyEdit} onBlur={restoreApiKeyMask} onChange={(event) => { setApiKey(event.target.value); setApiKeyMasked(false); invalidateModelDiscovery(); }} placeholder={selected?.api_key_configured ? "Enter a replacement to change it." : providerConfig.apiKeyPlaceholder} /><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void copyApiKey()} title="Copy API key" aria-label="Copy API key" disabled={!apiKey}>{apiKeyCopied ? <Check size={16} /> : <Copy size={16} />}</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void toggleApiKeyVisible()} title={apiKeyVisible ? "Hide API key" : "Show API key"} aria-label={apiKeyVisible ? "Hide API key" : "Show API key"}>{apiKeyVisible ? <EyeOff size={16} /> : <Eye size={16} />}</button></div></label>
+            {openAICompatible && <label>Request protocol<select value={requestProtocol} onChange={(event) => setRequestProtocol(event.target.value as RequestProtocol)}><option value="chat_completions">Chat Completions</option><option value="responses">Responses</option></select></label>}
             <label>Connection route<select value={transportMode} onChange={(event) => { setTransportMode(event.target.value as TransportMode); invalidateModelDiscovery(); }}><option value="system">System proxy</option><option value="direct">Direct connection</option><option value="proxy">Custom proxy</option></select></label>
             {transportMode === "proxy" && <label>Proxy URL<input required type="url" value={proxyUrl} onChange={(event) => { setProxyUrl(event.target.value); invalidateModelDiscovery(); }} placeholder="http://127.0.0.1:7890" /></label>}
-            <div className="model-field"><label>Model list (selected model is the default){modelControl}</label>{catalogModelIds.includes(model) && <button type="button" className="model-remove" onClick={() => void removeModelId(model)} title="Remove this model from the list" aria-label="Remove this model">Remove</button>}<button type="button" onClick={() => void refreshModels()} disabled={refreshing || !canRefreshModels}>{refreshing ? "Loading..." : "Refresh"}</button></div>
+            <div className="model-field"><label>Model list (selected model is the default){modelControl}</label>{catalogModelIds.includes(model) && <button type="button" className="model-remove" onClick={() => void removeModelId(model)} title="Remove this model from the list" aria-label="Remove this model">Remove</button>}{openAICompatible ? <button type="button" onClick={() => void refreshModels()} disabled={refreshing || !canRefreshModels}>{refreshing ? "Loading..." : "Refresh"}</button> : <button type="button" disabled title="Provider-native refresh will be added in the next phase">Refresh coming soon</button>}</div>
             <div className="model-add-field"><label>Add model manually<input value={newModelId} onChange={(event) => setNewModelId(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void addModelId(); } }} placeholder="Enter model ID, e.g. gpt-4o" /></label><button type="button" onClick={() => void addModelId()} disabled={!newModelId.trim()}>Add</button></div>
             {catalogModelIds.length > 0 && <div className="catalog-count">This configuration has {catalogModelIds.length} cached models</div>}
-            {selected && !catalogLoading && <ModelCapabilityEditor profileId={selected.id} profileName={selected.name} defaultModelId={model} modelIds={capabilityModelIds} capabilities={catalog?.capabilities || []} onCapabilitySaved={applyCapability} onSaved={onSaved} />}
+            {selected && (!catalogLoading || catalogModelIds.length > 0) && <ModelCapabilityEditor profileId={selected.id} profileName={selected.name} defaultModelId={model} modelIds={capabilityModelIds} capabilities={catalog?.capabilities || []} onCapabilitySaved={applyCapability} onSaved={onSaved} />}
             {error && <div className="form-error" role="alert">{error}</div>}
             <p className="secret-note">The API key is written only to the local Runtime `.env` file and never saved in SQLite.</p>
-            <footer className="settings-save-footer"><button className="primary" disabled={saving || (!selected && (!catalogModelIds.length || !model.trim()))}>{saving ? "Saving..." : "Save configuration"}</button></footer>
+            <footer className="settings-save-footer"><button className="primary" disabled={saving || !canSaveConfiguration}>{saving ? "Saving..." : "Save configuration"}</button></footer>
           </form>
         </div>
       </section> : section === "context" ? <section className="settings-page context-settings-page">

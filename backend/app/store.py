@@ -28,6 +28,7 @@ from .models import (
     ModelCapability,
     ModelCapabilitySource,
     ModelProfile,
+    ModelProvider,
     Project,
     ProjectPermissionPreset,
     PermissionPolicy,
@@ -37,16 +38,19 @@ from .models import (
     RunStatus,
     RequestProtocol,
     TransportMode,
+    normalize_model_provider,
+    normalize_profile_base_url,
     normalize_request_protocol,
     normalize_transport_settings,
     normalize_permission_policy,
+    official_base_url_for_provider,
     permission_policy_for_preset,
 )
 from .model_catalog import DiscoveredModel
 
 logger = logging.getLogger("hyperagent.store")
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 6
 
 
 def now() -> str:
@@ -106,7 +110,9 @@ class Store:
               archived_at TEXT, removed_at TEXT, list_order INTEGER NOT NULL DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS model_profiles (
-              id TEXT PRIMARY KEY, name TEXT NOT NULL, provider TEXT NOT NULL, base_url TEXT NOT NULL,
+              id TEXT PRIMARY KEY, name TEXT NOT NULL,
+              provider TEXT NOT NULL DEFAULT 'openai_compatible' CHECK (provider IN ('openai_compatible', 'anthropic', 'google_genai')),
+              base_url TEXT NOT NULL,
               model TEXT NOT NULL, api_key_env TEXT NOT NULL, temperature REAL NOT NULL,
               request_protocol TEXT NOT NULL DEFAULT 'chat_completions' CHECK (request_protocol IN ('chat_completions', 'responses')),
               transport_mode TEXT NOT NULL DEFAULT 'system' CHECK (transport_mode IN ('system', 'direct', 'proxy')),
@@ -188,6 +194,14 @@ class Store:
             );
             """
         )
+        if version < 2:
+            self._migrate_model_profiles_to_provider_registry()
+        if version < 3:
+            self._migrate_native_provider_default_base_urls()
+        if version < 5:
+            self._migrate_profile_default_models_to_catalog()
+        if version < 6:
+            self._migrate_google_genai_official_base_url_to_root()
         self._assert_baseline_schema()
         self.conn.execute(
             """INSERT OR IGNORE INTO context_settings (singleton, auto_compact_threshold, updated_at)
@@ -216,6 +230,110 @@ class Store:
         )
         self.conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         self.conn.commit()
+
+    def _migrate_model_profiles_to_provider_registry(self) -> None:
+        """Normalize legacy provider labels into the explicit provider registry."""
+
+        columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(model_profiles)")}
+        required = {"provider", "base_url", "request_protocol", "transport_mode", "proxy_url", "updated_at"}
+        if not required.issubset(columns):
+            return
+
+        timestamp = now()
+        self.conn.execute(
+            """
+            UPDATE model_profiles
+               SET provider = CASE
+                 WHEN lower(replace(trim(provider), '-', '_')) IN ('openai', 'openai_compat', 'openai_compatible') THEN 'openai_compatible'
+                 WHEN lower(replace(trim(provider), '-', '_')) IN ('anthropic', 'claude') THEN 'anthropic'
+                 WHEN lower(replace(trim(provider), '-', '_')) IN ('google', 'gemini', 'google_genai') THEN 'google_genai'
+                 ELSE 'openai_compatible'
+               END,
+               updated_at = ?
+            """,
+            (timestamp,),
+        )
+        self.conn.execute(
+            """
+            UPDATE model_profiles
+               SET request_protocol = 'chat_completions',
+                   updated_at = ?
+             WHERE provider IN ('anthropic', 'google_genai')
+            """,
+            (timestamp,),
+        )
+
+    def _migrate_native_provider_default_base_urls(self) -> None:
+        """Persist official native endpoints for rows that previously stored blanks."""
+
+        columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(model_profiles)")}
+        required = {"provider", "base_url", "updated_at"}
+        if not required.issubset(columns):
+            return
+
+        timestamp = now()
+        self.conn.execute(
+            """
+            UPDATE model_profiles
+               SET base_url = ?,
+                   updated_at = ?
+             WHERE provider = 'anthropic'
+               AND trim(base_url) = ''
+            """,
+            (official_base_url_for_provider(ModelProvider.ANTHROPIC), timestamp),
+        )
+        self.conn.execute(
+            """
+            UPDATE model_profiles
+               SET base_url = ?,
+                   updated_at = ?
+             WHERE provider = 'google_genai'
+               AND trim(base_url) = ''
+            """,
+            (official_base_url_for_provider(ModelProvider.GOOGLE_GENAI), timestamp),
+        )
+
+    def _migrate_profile_default_models_to_catalog(self) -> None:
+        """Ensure every saved profile's default model is selectable at startup."""
+
+        columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(model_profiles)")}
+        if not {"id", "model"}.issubset(columns):
+            return
+        catalog_columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(model_catalog)")}
+        required = {"profile_id", "model_id", "context_window", "capability_source", "discovered_at", "updated_at"}
+        if not required.issubset(catalog_columns):
+            return
+        timestamp = now()
+        self.conn.execute(
+            """
+            INSERT OR IGNORE INTO model_catalog
+              (profile_id, model_id, context_window, capability_source, discovered_at, updated_at)
+            SELECT id, trim(model), NULL, ?, ?, ?
+              FROM model_profiles
+             WHERE trim(model) != ''
+            """,
+            (ModelCapabilitySource.UNKNOWN.value, timestamp, timestamp),
+        )
+
+    def _migrate_google_genai_official_base_url_to_root(self) -> None:
+        """Update the old official Gemini REST-version URL to the SDK root endpoint."""
+
+        columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(model_profiles)")}
+        required = {"provider", "base_url", "updated_at"}
+        if not required.issubset(columns):
+            return
+
+        timestamp = now()
+        self.conn.execute(
+            """
+            UPDATE model_profiles
+               SET base_url = ?,
+                   updated_at = ?
+             WHERE provider = 'google_genai'
+               AND lower(rtrim(base_url, '/')) = 'https://generativelanguage.googleapis.com/v1beta'
+            """,
+            (official_base_url_for_provider(ModelProvider.GOOGLE_GENAI), timestamp),
+        )
 
     def _assert_baseline_schema(self) -> None:
         """Fail fast when a pre-baseline development database is still in use."""
@@ -1213,15 +1331,18 @@ class Store:
         return len(updates)
 
     def save_profile(self, data: dict[str, Any]) -> ModelProfile:
-        if not data.get("model", "").strip():
+        model_id = data.get("model", "").strip()
+        if not model_id:
             raise ValueError("A model ID is required")
         profile_id, timestamp = data.get("id") or uid(), now()
         existing = self.conn.execute(
-            """SELECT api_key_env, request_protocol, transport_mode, proxy_url
+            """SELECT provider, base_url, api_key_env, request_protocol, transport_mode, proxy_url
                FROM model_profiles WHERE id = ?""",
             (profile_id,),
         ).fetchone()
+        provider = normalize_model_provider(data["provider"] if "provider" in data else (existing["provider"] if existing else ModelProvider.OPENAI_COMPATIBLE))
         api_key_env = data.get("api_key_env") or (existing["api_key_env"] if existing else f"HYPERAGENT_MODEL_{profile_id.replace('-', '_').upper()}_API_KEY")
+        base_url = normalize_profile_base_url(data["base_url"] if "base_url" in data else (existing["base_url"] if existing else ""))
         transport_mode, proxy_url = normalize_transport_settings(
             data["transport_mode"] if "transport_mode" in data else (existing["transport_mode"] if existing else TransportMode.SYSTEM),
             data["proxy_url"] if "proxy_url" in data else (existing["proxy_url"] if existing else ""),
@@ -1229,6 +1350,10 @@ class Store:
         request_protocol = normalize_request_protocol(
             data["request_protocol"] if "request_protocol" in data else (existing["request_protocol"] if existing else RequestProtocol.CHAT_COMPLETIONS)
         )
+        if provider is not ModelProvider.OPENAI_COMPATIBLE:
+            if not base_url:
+                base_url = official_base_url_for_provider(provider)
+            request_protocol = RequestProtocol.CHAT_COMPLETIONS
         with self.transaction() as conn:
             if data.get("is_default"):
                 conn.execute("UPDATE model_profiles SET is_default = 0")
@@ -1243,9 +1368,9 @@ class Store:
                 (
                     profile_id,
                     data["name"],
-                    data.get("provider", "openai_compatible"),
-                    data.get("base_url", ""),
-                    data["model"],
+                    provider.value,
+                    base_url,
+                    model_id,
                     api_key_env,
                     data.get("temperature", 0.2),
                     request_protocol.value,
@@ -1256,8 +1381,26 @@ class Store:
                     timestamp,
                 ),
             )
+            self._ensure_profile_model_catalog_entry(conn, profile_id, model_id, timestamp)
         row = self.conn.execute("SELECT * FROM model_profiles WHERE id = ?", (profile_id,)).fetchone()
         return self._profile(row)
+
+    def _ensure_profile_model_catalog_entry(self, conn: sqlite3.Connection, profile_id: str, model_id: str, timestamp: str) -> None:
+        normalized_model_id = model_id.strip()
+        if not normalized_model_id:
+            return
+        conn.execute(
+            """INSERT OR IGNORE INTO model_catalog
+               (profile_id, model_id, context_window, capability_source, discovered_at, updated_at)
+               VALUES (?, ?, NULL, ?, ?, ?)""",
+            (
+                profile_id,
+                normalized_model_id,
+                ModelCapabilitySource.UNKNOWN.value,
+                timestamp,
+                timestamp,
+            ),
+        )
 
     def default_profile(self) -> ModelProfile | None:
         row = self.conn.execute("SELECT * FROM model_profiles ORDER BY is_default DESC, updated_at DESC LIMIT 1").fetchone()

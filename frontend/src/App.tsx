@@ -689,6 +689,7 @@ export function App() {
     </main>
     {state.showSettings && <Settings
       profiles={state.profiles}
+      catalogs={state.catalogs}
       project={state.project}
       theme={state.theme}
       resolvedTheme={resolvedTheme}

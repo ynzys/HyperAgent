@@ -399,6 +399,13 @@ pub fn run() {
             preview_webview_close,
         ])
         .setup(|app| {
+            #[cfg(desktop)]
+            if let Some(main_window) = app.get_webview_window("main") {
+                main_window.set_icon(tauri::image::Image::from_bytes(include_bytes!(
+                    "../icons/icon.png"
+                ))?)?;
+            }
+
             if cfg!(debug_assertions) {
                 app.handle().plugin(
                     tauri_plugin_log::Builder::default()

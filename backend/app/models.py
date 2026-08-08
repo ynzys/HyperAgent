@@ -176,11 +176,25 @@ class ApprovalDecision(StrEnum):
 
 
 class TransportMode(StrEnum):
-    """How a model profile reaches its OpenAI-compatible API."""
+    """How a model profile reaches its provider API."""
 
     SYSTEM = "system"
     DIRECT = "direct"
     PROXY = "proxy"
+
+
+class ModelProvider(StrEnum):
+    """The LangChain/Deep Agents model provider used by a saved Profile."""
+
+    OPENAI_COMPATIBLE = "openai_compatible"
+    ANTHROPIC = "anthropic"
+    GOOGLE_GENAI = "google_genai"
+
+
+OFFICIAL_PROVIDER_BASE_URLS: dict[ModelProvider, str] = {
+    ModelProvider.ANTHROPIC: "https://api.anthropic.com",
+    ModelProvider.GOOGLE_GENAI: "https://generativelanguage.googleapis.com",
+}
 
 
 class RequestProtocol(StrEnum):
@@ -196,6 +210,41 @@ class ModelCapabilitySource(StrEnum):
     UNKNOWN = "unknown"
     PROVIDER = "provider"
     MANUAL = "manual"
+
+
+def normalize_model_provider(value: ModelProvider | str | None) -> ModelProvider:
+    normalized = str(value or ModelProvider.OPENAI_COMPATIBLE).strip().lower().replace("-", "_")
+    aliases = {
+        "openai": ModelProvider.OPENAI_COMPATIBLE.value,
+        "openai_compat": ModelProvider.OPENAI_COMPATIBLE.value,
+        "openai_compatible": ModelProvider.OPENAI_COMPATIBLE.value,
+        "anthropic": ModelProvider.ANTHROPIC.value,
+        "claude": ModelProvider.ANTHROPIC.value,
+        "google": ModelProvider.GOOGLE_GENAI.value,
+        "gemini": ModelProvider.GOOGLE_GENAI.value,
+        "google_genai": ModelProvider.GOOGLE_GENAI.value,
+    }
+    try:
+        return ModelProvider(aliases.get(normalized, normalized))
+    except ValueError as exc:
+        allowed = ", ".join(item.value for item in ModelProvider)
+        raise ValueError(f"Model provider must be one of: {allowed}") from exc
+
+
+def is_openai_compatible_provider(value: ModelProvider | str | None) -> bool:
+    return normalize_model_provider(value) is ModelProvider.OPENAI_COMPATIBLE
+
+
+def normalize_profile_base_url(value: str | None) -> str:
+    """Normalize an optional model-provider endpoint override."""
+
+    return (value or "").strip().rstrip("/")
+
+
+def official_base_url_for_provider(value: ModelProvider | str | None) -> str:
+    """Return the official endpoint for provider-native protocols."""
+
+    return OFFICIAL_PROVIDER_BASE_URLS.get(normalize_model_provider(value), "")
 
 
 def normalize_request_protocol(value: RequestProtocol | str | None) -> RequestProtocol:
@@ -395,7 +444,7 @@ class ConversationDetail(BaseModel):
 class ModelProfile(BaseModel):
     id: str
     name: str
-    provider: str = "openai_compatible"
+    provider: ModelProvider = ModelProvider.OPENAI_COMPATIBLE
     base_url: str = ""
     model: str
     api_key_env: str = ""
@@ -409,9 +458,15 @@ class ModelProfile(BaseModel):
     updated_at: datetime
 
     @model_validator(mode="after")
-    def validate_transport_settings(self) -> "ModelProfile":
+    def validate_model_settings(self) -> "ModelProfile":
+        self.provider = normalize_model_provider(self.provider)
+        self.base_url = normalize_profile_base_url(self.base_url)
         self.request_protocol = normalize_request_protocol(self.request_protocol)
         self.transport_mode, self.proxy_url = normalize_transport_settings(self.transport_mode, self.proxy_url)
+        if self.provider is not ModelProvider.OPENAI_COMPATIBLE:
+            if not self.base_url:
+                self.base_url = official_base_url_for_provider(self.provider)
+            self.request_protocol = RequestProtocol.CHAT_COMPLETIONS
         return self
 
 

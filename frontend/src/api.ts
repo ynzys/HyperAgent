@@ -29,9 +29,10 @@ export type RunEventStream = Pick<EventSource, "close">;
 export type TreeItem = { name: string; path: string; kind: "directory" | "file" };
 export type TreePage = { path: string; items: TreeItem[]; next_offset?: number | null };
 export type ResourceContent = { path: string; name: string; media_type: string; content: string; revision: string };
+export type ModelProvider = "openai_compatible" | "anthropic" | "google_genai";
 export type TransportMode = "system" | "direct" | "proxy";
 export type RequestProtocol = "chat_completions" | "responses";
-export type Profile = { id: string; name: string; provider: string; model: string; base_url: string; api_key_env: string; temperature: number; request_protocol?: RequestProtocol; transport_mode?: TransportMode; proxy_url?: string; is_default: boolean; api_key_configured: boolean; api_key_length?: number };
+export type Profile = { id: string; name: string; provider: ModelProvider; model: string; base_url: string; api_key_env: string; temperature: number; request_protocol?: RequestProtocol; transport_mode?: TransportMode; proxy_url?: string; is_default: boolean; api_key_configured: boolean; api_key_length?: number };
 export type ProfileInput = Partial<Profile> & {
   name: string;
   model: string;

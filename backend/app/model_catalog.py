@@ -30,7 +30,7 @@ def model_http_client(
     timeout: httpx.TimeoutTypes | None = None,
     event_hooks: dict[str, list[Callable[..., object]]] | None = None,
 ) -> Iterator[httpx.Client]:
-    """Create one scoped client for an OpenAI-compatible operation.
+    """Create one scoped client for a provider operation.
 
     The process environment is consulted only in `system` mode. `direct` and
     `proxy` therefore cannot accidentally alter other profiles or the Runtime.

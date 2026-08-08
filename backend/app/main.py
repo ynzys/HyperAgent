@@ -30,15 +30,20 @@ from .models import (
     ApprovalDecision,
     ConversationState,
     ExecutionBackend,
+    ModelProvider,
     PermissionDecision,
     PermissionPolicy,
     ProjectPermissionPreset,
     RequestProtocol,
     RunSummary,
     TransportMode,
+    is_openai_compatible_provider,
+    normalize_profile_base_url,
     normalize_auto_compact_threshold,
     normalize_default_web_url,
+    normalize_model_provider,
     normalize_transport_settings,
+    official_base_url_for_provider,
 )
 from .service import CheckpointCleanupError, RuntimeService
 from .store import Store
@@ -339,7 +344,7 @@ class ProfileRequest(BaseModel):
 
     id: str | None = None
     name: str
-    provider: str = "openai_compatible"
+    provider: ModelProvider = ModelProvider.OPENAI_COMPATIBLE
     base_url: str = ""
     model: str = ""
     api_key_env: str = ""
@@ -352,6 +357,11 @@ class ProfileRequest(BaseModel):
     is_default: bool = False
     discovered_models: list[DiscoveredModelRequest] = Field(default_factory=list, max_length=1_000)
 
+    @field_validator("provider", mode="before")
+    @classmethod
+    def validate_provider(cls, value: ModelProvider | str | None) -> ModelProvider:
+        return normalize_model_provider(value)
+
     @field_validator("api_key_env")
     @classmethod
     def validate_api_key_env(cls, value: str) -> str:
@@ -361,8 +371,13 @@ class ProfileRequest(BaseModel):
         return value
 
     @model_validator(mode="after")
-    def validate_transport_settings(self) -> "ProfileRequest":
+    def validate_model_settings(self) -> "ProfileRequest":
+        self.base_url = normalize_profile_base_url(self.base_url)
         self.transport_mode, self.proxy_url = normalize_transport_settings(self.transport_mode, self.proxy_url)
+        if not is_openai_compatible_provider(self.provider):
+            if not self.base_url:
+                self.base_url = official_base_url_for_provider(self.provider)
+            self.request_protocol = RequestProtocol.CHAT_COMPLETIONS
         return self
 
 
@@ -1099,6 +1114,8 @@ def profile_api_key(profile_id: str, request: Request):
 def preview_profile_models(body: ProfileRequest):
     """Discover models from the current form without persisting a catalog."""
     try:
+        if body.provider is not ModelProvider.OPENAI_COMPATIBLE:
+            raise ValueError("Model refresh is available only for OpenAI-compatible profiles in this version. Add Anthropic or Gemini model IDs manually.")
         base_url = normalize_base_url(body.base_url)
         if not base_url:
             raise ValueError("Set an API URL before loading models")
@@ -1134,6 +1151,8 @@ def profile_models(profile_id: str):
 def refresh_profile_models(profile_id: str):
     try:
         profile = store.profile_or_raise(profile_id)
+        if profile.provider is not ModelProvider.OPENAI_COMPATIBLE:
+            raise ValueError("Model refresh is available only for OpenAI-compatible profiles in this version. Add Anthropic or Gemini model IDs manually.")
         base_url = normalize_base_url(profile.base_url)
         api_key = os.environ.get(profile.api_key_env, "")
         if not base_url:

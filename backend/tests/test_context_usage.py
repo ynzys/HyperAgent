@@ -296,7 +296,9 @@ def test_context_usage_is_isolated_between_profiles_sharing_a_base_url(tmp_path:
     assert first_usage["context_window"] == 10_000
     assert second_usage["context_window"] is None
     assert client.get(f"/model-profiles/{first['id']}/models").json()["models"] == ["model-a"]
-    assert client.get(f"/model-profiles/{second['id']}/models").json()["models"] == []
+    second_catalog = client.get(f"/model-profiles/{second['id']}/models").json()
+    assert second_catalog["models"] == ["model-a"]
+    assert second_catalog["capabilities"][0]["context_window"] is None
 
 
 def test_context_usage_reports_unknown_when_the_selected_model_has_no_capability(tmp_path: Path, monkeypatch):

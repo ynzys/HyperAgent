@@ -4,8 +4,8 @@ import { ModelPicker } from "../ModelPicker";
 import type { Profile } from "../api";
 
 const profiles: Profile[] = [
-  { id: "deepseek", name: "DeepSeek V4", provider: "openai", model: "deepseek-v4-flash", base_url: "http://localhost", api_key_env: "KEY", temperature: 1, is_default: true, api_key_configured: true },
-  { id: "qwen", name: "Qwen", provider: "openai", model: "qwen-2.5-coder", base_url: "http://localhost", api_key_env: "KEY", temperature: 1, is_default: false, api_key_configured: true },
+  { id: "deepseek", name: "DeepSeek V4", provider: "openai_compatible", model: "deepseek-v4-flash", base_url: "http://localhost", api_key_env: "KEY", temperature: 1, is_default: true, api_key_configured: true },
+  { id: "qwen", name: "Qwen", provider: "openai_compatible", model: "qwen-2.5-coder", base_url: "http://localhost", api_key_env: "KEY", temperature: 1, is_default: false, api_key_configured: true },
 ];
 
 describe("ModelPicker", () => {

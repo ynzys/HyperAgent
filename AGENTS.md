@@ -17,7 +17,7 @@
 
 This project is indexed by GitNexus as **HyperAgent** (1816 symbols, 9233 relationships, 154 execution flows). Use the GitNexus MCP tools to understand code, assess impact, and navigate safely.
 
-> If any GitNexus tool warns the index is stale, run `npx gitnexus analyze` in terminal first.
+> If any GitNexus tool warns the index is stale, run `npx gitnexus analyze --skip-agents-md` in terminal first.
 
 ## Always Do
 
@@ -85,16 +85,16 @@ Before completing any code modification task, verify:
 
 ## Keeping the Index Fresh
 
-After committing code changes, the GitNexus index becomes stale. Re-run analyze to update it:
+After committing code changes, the GitNexus index becomes stale. Re-run analyze to update it without rewriting AGENTS.md / CLAUDE.md:
 
 ```bash
-npx gitnexus analyze
+npx gitnexus analyze --skip-agents-md
 ```
 
 If the index previously included embeddings, preserve them by adding `--embeddings`:
 
 ```bash
-npx gitnexus analyze --embeddings
+npx gitnexus analyze --embeddings --skip-agents-md
 ```
 
 To check whether embeddings exist, inspect `.gitnexus/meta.json` — the `stats.embeddings` field shows the count (0 means no embeddings). **Running analyze without `--embeddings` will delete any previously generated embeddings.**

@@ -40,7 +40,7 @@ from .models import (
     TransportMode,
     normalize_model_provider,
     normalize_profile_base_url,
-    normalize_request_protocol,
+    normalize_request_protocol_for_provider,
     normalize_transport_settings,
     normalize_permission_policy,
     official_base_url_for_provider,
@@ -50,7 +50,7 @@ from .model_catalog import DiscoveredModel
 
 logger = logging.getLogger("hyperagent.store")
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 
 def now() -> str:
@@ -114,7 +114,7 @@ class Store:
               provider TEXT NOT NULL DEFAULT 'openai_compatible' CHECK (provider IN ('openai_compatible', 'anthropic', 'google_genai')),
               base_url TEXT NOT NULL,
               model TEXT NOT NULL, api_key_env TEXT NOT NULL, temperature REAL NOT NULL,
-              request_protocol TEXT NOT NULL DEFAULT 'chat_completions' CHECK (request_protocol IN ('chat_completions', 'responses')),
+              request_protocol TEXT NOT NULL DEFAULT 'chat_completions' CHECK (request_protocol IN ('chat_completions', 'responses', 'provider_native')),
               transport_mode TEXT NOT NULL DEFAULT 'system' CHECK (transport_mode IN ('system', 'direct', 'proxy')),
               proxy_url TEXT NOT NULL DEFAULT '',
               is_default INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
@@ -202,6 +202,8 @@ class Store:
             self._migrate_profile_default_models_to_catalog()
         if version < 6:
             self._migrate_google_genai_official_base_url_to_root()
+        if version < 7:
+            self._migrate_native_provider_request_protocol_marker()
         self._assert_baseline_schema()
         self.conn.execute(
             """INSERT OR IGNORE INTO context_settings (singleton, auto_compact_threshold, updated_at)
@@ -333,6 +335,68 @@ class Store:
                AND lower(rtrim(base_url, '/')) = 'https://generativelanguage.googleapis.com/v1beta'
             """,
             (official_base_url_for_provider(ModelProvider.GOOGLE_GENAI), timestamp),
+        )
+
+    def _migrate_native_provider_request_protocol_marker(self) -> None:
+        """Store native provider rows with an explicit non-OpenAI marker."""
+
+        columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(model_profiles)")}
+        required = {"provider", "request_protocol", "updated_at"}
+        if not required.issubset(columns):
+            return
+
+        table_sql = self.conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'model_profiles'"
+        ).fetchone()
+        if table_sql and "provider_native" not in table_sql["sql"]:
+            self.conn.commit()
+            self.conn.execute("PRAGMA foreign_keys = OFF")
+            try:
+                self.conn.execute(
+                    """
+                    CREATE TABLE model_profiles_v7 (
+                      id TEXT PRIMARY KEY, name TEXT NOT NULL,
+                      provider TEXT NOT NULL DEFAULT 'openai_compatible' CHECK (provider IN ('openai_compatible', 'anthropic', 'google_genai')),
+                      base_url TEXT NOT NULL,
+                      model TEXT NOT NULL, api_key_env TEXT NOT NULL, temperature REAL NOT NULL,
+                      request_protocol TEXT NOT NULL DEFAULT 'chat_completions' CHECK (request_protocol IN ('chat_completions', 'responses', 'provider_native')),
+                      transport_mode TEXT NOT NULL DEFAULT 'system' CHECK (transport_mode IN ('system', 'direct', 'proxy')),
+                      proxy_url TEXT NOT NULL DEFAULT '',
+                      is_default INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+                    )
+                    """
+                )
+                self.conn.execute(
+                    """
+                    INSERT INTO model_profiles_v7
+                      (id, name, provider, base_url, model, api_key_env, temperature,
+                       request_protocol, transport_mode, proxy_url, is_default, created_at, updated_at)
+                    SELECT id, name, provider, base_url, model, api_key_env, temperature,
+                           CASE
+                             WHEN provider IN ('anthropic', 'google_genai') THEN ?
+                             ELSE request_protocol
+                           END,
+                           transport_mode, proxy_url, is_default, created_at, updated_at
+                      FROM model_profiles
+                    """,
+                    (RequestProtocol.PROVIDER_NATIVE.value,),
+                )
+                self.conn.execute("DROP TABLE model_profiles")
+                self.conn.execute("ALTER TABLE model_profiles_v7 RENAME TO model_profiles")
+            finally:
+                self.conn.execute("PRAGMA foreign_keys = ON")
+                self.conn.commit()
+            return
+
+        timestamp = now()
+        self.conn.execute(
+            """
+            UPDATE model_profiles
+               SET request_protocol = ?,
+                   updated_at = ?
+             WHERE provider IN ('anthropic', 'google_genai')
+            """,
+            (RequestProtocol.PROVIDER_NATIVE.value, timestamp),
         )
 
     def _assert_baseline_schema(self) -> None:
@@ -1347,13 +1411,13 @@ class Store:
             data["transport_mode"] if "transport_mode" in data else (existing["transport_mode"] if existing else TransportMode.SYSTEM),
             data["proxy_url"] if "proxy_url" in data else (existing["proxy_url"] if existing else ""),
         )
-        request_protocol = normalize_request_protocol(
+        request_protocol = normalize_request_protocol_for_provider(
+            provider,
             data["request_protocol"] if "request_protocol" in data else (existing["request_protocol"] if existing else RequestProtocol.CHAT_COMPLETIONS)
         )
         if provider is not ModelProvider.OPENAI_COMPATIBLE:
             if not base_url:
                 base_url = official_base_url_for_provider(provider)
-            request_protocol = RequestProtocol.CHAT_COMPLETIONS
         with self.transaction() as conn:
             if data.get("is_default"):
                 conn.execute("UPDATE model_profiles SET is_default = 0")

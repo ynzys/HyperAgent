@@ -42,6 +42,7 @@ from .models import (
     normalize_auto_compact_threshold,
     normalize_default_web_url,
     normalize_model_provider,
+    normalize_request_protocol_for_provider,
     normalize_transport_settings,
     official_base_url_for_provider,
 )
@@ -374,10 +375,10 @@ class ProfileRequest(BaseModel):
     def validate_model_settings(self) -> "ProfileRequest":
         self.base_url = normalize_profile_base_url(self.base_url)
         self.transport_mode, self.proxy_url = normalize_transport_settings(self.transport_mode, self.proxy_url)
+        self.request_protocol = normalize_request_protocol_for_provider(self.provider, self.request_protocol)
         if not is_openai_compatible_provider(self.provider):
             if not self.base_url:
                 self.base_url = official_base_url_for_provider(self.provider)
-            self.request_protocol = RequestProtocol.CHAT_COMPLETIONS
         return self
 
 

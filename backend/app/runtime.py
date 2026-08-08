@@ -13,6 +13,7 @@ import sqlite3
 
 import threading
 import time
+import httpx
 from pathlib import Path
 from typing import Any, Iterator
 from urllib.parse import urlsplit, urlunsplit
@@ -499,7 +500,14 @@ def _chat_model_options(request: RunRequest, api_key: str, http_client: Any) -> 
     return options
 
 
-def _provider_chat_model_options(request: RunRequest, api_key: str) -> dict[str, Any]:
+def _provider_chat_model_options(request: RunRequest, api_key: str, http_client: Any | None = None) -> dict[str, Any]:
+    if request.profile.provider is ModelProvider.OPENAI_COMPATIBLE:
+        if http_client is None:
+            raise RuntimeDependencyError("OpenAI-compatible models require an HTTP client transport")
+        options = dict(_chat_model_options(request, api_key, http_client))
+        options["model_provider"] = "openai"
+        return options
+
     options: dict[str, Any] = {
         "model": request.profile.model,
         "model_provider": request.profile.provider.value,
@@ -525,13 +533,14 @@ def _init_langchain_chat_model(**kwargs: Any) -> Any:
     return init_chat_model(**kwargs)
 
 
-def _build_chat_model(request: RunRequest, api_key: str, ChatOpenAI: Any, http_client: Any | None = None) -> Any:
-    if request.profile.provider is ModelProvider.OPENAI_COMPATIBLE:
-        if http_client is None:
-            raise RuntimeDependencyError("OpenAI-compatible models require an HTTP client transport")
-        return ChatOpenAI(**_chat_model_options(request, api_key, http_client))
+def _build_chat_model(request: RunRequest, api_key: str, http_client: Any | None = None) -> Any:
     try:
-        model = _init_langchain_chat_model(**_provider_chat_model_options(request, api_key))
+        options = _provider_chat_model_options(request, api_key, http_client)
+        if request.profile.provider is ModelProvider.OPENAI_COMPATIBLE and not isinstance(http_client, httpx.Client):
+            # Test doubles may provide a sentinel transport; the production
+            # Runtime always supplies the scoped httpx.Client.
+            options.pop("http_client", None)
+        model = _init_langchain_chat_model(**options)
         if request.profile.provider is ModelProvider.ANTHROPIC and http_client is not None:
             _attach_anthropic_http_client(
                 model,
@@ -840,7 +849,7 @@ class DeepAgentsAdapter:
             self._effective_context_cache[thread_id] = (checkpoint_id, context)
         return context
 
-    def _load_runtime_dependencies(self) -> tuple[Any, Any, Any, Any, Any, Any, Any, Any, Any]:
+    def _load_runtime_dependencies(self) -> tuple[Any, Any, Any, Any, Any, Any, Any, Any]:
         """Import optional runtime dependencies from the worker thread.
 
         These imports load a substantial part of LangChain and LangGraph on
@@ -854,12 +863,11 @@ class DeepAgentsAdapter:
             from deepagents.middleware.summarization import SummarizationMiddleware
             from deepagents.middleware.subagents import GENERAL_PURPOSE_SUBAGENT
             from langchain.agents.middleware.types import AgentMiddleware
-            from langchain_openai import ChatOpenAI
             from langgraph.checkpoint.sqlite import SqliteSaver
         except ImportError as exc:
             raise RuntimeDependencyError(f"Deep Agents runtime is not installed: {exc}") from exc
 
-        return create_deep_agent, StateBackend, FilesystemBackend, LocalShellBackend, ChatOpenAI, AgentMiddleware, SummarizationMiddleware, GENERAL_PURPOSE_SUBAGENT, SqliteSaver
+        return create_deep_agent, StateBackend, FilesystemBackend, LocalShellBackend, AgentMiddleware, SummarizationMiddleware, GENERAL_PURPOSE_SUBAGENT, SqliteSaver
 
     async def start(self, request: RunRequest) -> AsyncIterator[RuntimeEvent]:
         if request.profile is None:
@@ -926,7 +934,7 @@ class DeepAgentsAdapter:
                     previous_context = self.effective_context(request.thread_id)
                     previous_fingerprint = previous_context.event_fingerprint if previous_context else None
                     try:
-                        create_deep_agent, StateBackend, FilesystemBackend, LocalShellBackend, ChatOpenAI, AgentMiddleware, SummarizationMiddleware, GeneralPurposeSubagent, SqliteSaver = self._load_runtime_dependencies()
+                        create_deep_agent, StateBackend, FilesystemBackend, LocalShellBackend, AgentMiddleware, SummarizationMiddleware, GeneralPurposeSubagent, SqliteSaver = self._load_runtime_dependencies()
                     except RuntimeDependencyError as exc:
                         publish("runtime_event", RuntimeEvent(kind="error", payload={"code": "deepagents_unavailable", "message": str(exc)}))
                         return
@@ -960,7 +968,7 @@ class DeepAgentsAdapter:
                             try:
                                 if request.cancel_event and request.cancel_event.is_set():
                                     return
-                                model = _build_chat_model(request, api_key, ChatOpenAI, http_client)
+                                model = _build_chat_model(request, api_key, http_client)
                                 model.profile = {**(getattr(model, "profile", None) or {}), **capability_model_profile(request.capability)}
                                 middleware: list[Any] = [
                                     _portable_history_policy(AgentMiddleware),
@@ -1176,7 +1184,7 @@ class DeepAgentsAdapter:
 
         def compact_sync() -> ManualCompactionResult:
             try:
-                create_deep_agent, StateBackend, _FilesystemBackend, _LocalShellBackend, ChatOpenAI, AgentMiddleware, SummarizationMiddleware, _GeneralPurposeSubagent, SqliteSaver = self._load_runtime_dependencies()
+                create_deep_agent, StateBackend, _FilesystemBackend, _LocalShellBackend, AgentMiddleware, SummarizationMiddleware, _GeneralPurposeSubagent, SqliteSaver = self._load_runtime_dependencies()
                 from langchain.agents.middleware.types import hook_config
             except RuntimeDependencyError as exc:
                 raise RuntimeError(str(exc)) from exc
@@ -1186,7 +1194,7 @@ class DeepAgentsAdapter:
 
             with self._thread_lock(request.thread_id):
                 with _model_transport(request) as http_client:
-                    model = _build_chat_model(request, api_key, ChatOpenAI, http_client)
+                    model = _build_chat_model(request, api_key, http_client)
                     model.profile = {**(getattr(model, "profile", None) or {}), **capability_model_profile(request.capability)}
                     backend = StateBackend()
                     summarization = _summarization_middleware(

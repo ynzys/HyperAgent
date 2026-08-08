@@ -159,7 +159,7 @@ describe("Settings model capabilities", () => {
       provider: "anthropic",
       model: "claude-sonnet-4-5",
       base_url: "https://anthropic-gateway.example.test",
-      request_protocol: "chat_completions",
+      request_protocol: "provider_native",
       transport_mode: "system",
       proxy_url: "",
     });
@@ -182,7 +182,7 @@ describe("Settings model capabilities", () => {
       provider: "anthropic",
       model: "claude-sonnet-4-5",
       base_url: "https://anthropic-gateway.example.test",
-      request_protocol: "chat_completions",
+      request_protocol: "provider_native",
       transport_mode: "proxy",
       proxy_url: "http://127.0.0.1:7890",
     })));

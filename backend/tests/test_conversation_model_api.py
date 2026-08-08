@@ -145,7 +145,7 @@ def test_provider_native_profiles_save_but_do_not_use_openai_model_refresh(tmp_p
     profile = created.json()
     assert profile["provider"] == "anthropic"
     assert profile["base_url"] == "https://api.example.test/v1"
-    assert profile["request_protocol"] == "chat_completions"
+    assert profile["request_protocol"] == "provider_native"
     assert profile["transport_mode"] == "proxy"
     assert profile["proxy_url"] == "http://proxy.example.test:8080"
     assert "anthropic-key-not-returned" not in created.text

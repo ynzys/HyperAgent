@@ -198,10 +198,15 @@ OFFICIAL_PROVIDER_BASE_URLS: dict[ModelProvider, str] = {
 
 
 class RequestProtocol(StrEnum):
-    """The OpenAI-compatible request surface used for model invocations."""
+    """The request surface used for model invocations.
+
+    ``PROVIDER_NATIVE`` is used for Anthropic/Gemini profiles. It is a
+    profile-state marker, not an OpenAI-compatible request option.
+    """
 
     CHAT_COMPLETIONS = "chat_completions"
     RESPONSES = "responses"
+    PROVIDER_NATIVE = "provider_native"
 
 
 class ModelCapabilitySource(StrEnum):
@@ -253,6 +258,19 @@ def normalize_request_protocol(value: RequestProtocol | str | None) -> RequestPr
     except ValueError as exc:
         allowed = ", ".join(item.value for item in RequestProtocol)
         raise ValueError(f"Request protocol must be one of: {allowed}") from exc
+
+
+def normalize_request_protocol_for_provider(
+    provider: ModelProvider | str | None,
+    value: RequestProtocol | str | None,
+) -> RequestProtocol:
+    normalized_provider = normalize_model_provider(provider)
+    protocol = normalize_request_protocol(value)
+    if normalized_provider is not ModelProvider.OPENAI_COMPATIBLE:
+        return RequestProtocol.PROVIDER_NATIVE
+    if protocol is RequestProtocol.PROVIDER_NATIVE:
+        raise ValueError("provider_native request protocol is only valid for provider-native profiles")
+    return protocol
 
 
 def normalize_auto_compact_threshold(value: float | int) -> float:
@@ -461,12 +479,12 @@ class ModelProfile(BaseModel):
     def validate_model_settings(self) -> "ModelProfile":
         self.provider = normalize_model_provider(self.provider)
         self.base_url = normalize_profile_base_url(self.base_url)
-        self.request_protocol = normalize_request_protocol(self.request_protocol)
+        self.request_protocol = normalize_request_protocol_for_provider(self.provider, self.request_protocol)
         self.transport_mode, self.proxy_url = normalize_transport_settings(self.transport_mode, self.proxy_url)
         if self.provider is not ModelProvider.OPENAI_COMPATIBLE:
             if not self.base_url:
                 self.base_url = official_base_url_for_provider(self.provider)
-            self.request_protocol = RequestProtocol.CHAT_COMPLETIONS
+            self.request_protocol = RequestProtocol.PROVIDER_NATIVE
         return self
 
 

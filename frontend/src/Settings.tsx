@@ -249,7 +249,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
     setCatalogLoading(false);
     setBaseUrl(defaultBaseUrl(nextProvider));
     setModel("");
-    setRequestProtocol("chat_completions");
+    setRequestProtocol(isOpenAICompatible(nextProvider) ? "chat_completions" : "provider_native");
     setTransportMode("system");
     setProxyUrl("");
     const currentDefaultNames = new Set(PROVIDER_OPTIONS.map((option) => option.defaultName));
@@ -286,7 +286,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
         base_url: baseUrl.trim(),
         api_key: apiKeyMasked ? undefined : apiKey || undefined,
         temperature: 0.2,
-        request_protocol: isOpenAICompatible(provider) ? requestProtocol : "chat_completions",
+        request_protocol: isOpenAICompatible(provider) ? requestProtocol : "provider_native",
         transport_mode: transportMode,
         proxy_url: transportMode === "proxy" ? proxyUrl.trim() : "",
       });
@@ -323,7 +323,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
         base_url: baseUrl.trim(),
         api_key: replacementApiKey,
         temperature: 0.2,
-        request_protocol: isOpenAICompatible(provider) ? requestProtocol : "chat_completions",
+        request_protocol: isOpenAICompatible(provider) ? requestProtocol : "provider_native",
         transport_mode: transportMode,
         proxy_url: savedProxyUrl,
         is_default: selected?.is_default || profiles.length === 0,

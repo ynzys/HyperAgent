@@ -10,6 +10,7 @@ from app.models import (
     normalize_auto_compact_threshold,
     normalize_model_provider,
     normalize_request_protocol,
+    normalize_request_protocol_for_provider,
     normalize_transport_settings,
 )
 
@@ -33,6 +34,7 @@ class TestNormalizeRequestProtocol:
     def test_valid_explicit_value(self):
         assert normalize_request_protocol("chat_completions") is RequestProtocol.CHAT_COMPLETIONS
         assert normalize_request_protocol("responses") is RequestProtocol.RESPONSES
+        assert normalize_request_protocol("provider_native") is RequestProtocol.PROVIDER_NATIVE
 
     def test_none_defaults_to_chat_completions(self):
         assert normalize_request_protocol(None) is RequestProtocol.CHAT_COMPLETIONS
@@ -46,6 +48,14 @@ class TestNormalizeRequestProtocol:
 
     def test_accepts_enum_instance(self):
         assert normalize_request_protocol(RequestProtocol.CHAT_COMPLETIONS) is RequestProtocol.CHAT_COMPLETIONS
+
+    def test_openai_compatible_rejects_provider_native_marker(self):
+        with pytest.raises(ValueError, match="provider_native"):
+            normalize_request_protocol_for_provider(ModelProvider.OPENAI_COMPATIBLE, "provider_native")
+
+    def test_provider_native_profiles_use_provider_native_marker(self):
+        assert normalize_request_protocol_for_provider(ModelProvider.ANTHROPIC, "responses") is RequestProtocol.PROVIDER_NATIVE
+        assert normalize_request_protocol_for_provider(ModelProvider.GOOGLE_GENAI, "chat_completions") is RequestProtocol.PROVIDER_NATIVE
 
 
 class TestNormalizeTransportSettings:

@@ -109,7 +109,7 @@ def test_provider_native_chat_model_uses_langchain_provider_boundary(tmp_path: P
         ),
     )
 
-    model = runtime._build_chat_model(request, "test-key", fail_openai_model, http_client=None)
+    model = runtime._build_chat_model(request, "test-key", http_client=None)
 
     assert model.profile is None
     assert captured == {
@@ -119,6 +119,57 @@ def test_provider_native_chat_model_uses_langchain_provider_boundary(tmp_path: P
         "api_key": "test-key",
         "temperature": 0.2,
         "timeout": 120.0,
+    }
+
+
+def test_openai_compatible_chat_model_uses_langchain_provider_boundary(tmp_path: Path, monkeypatch):
+    import httpx
+
+    captured: dict[str, Any] = {}
+    now = datetime.now(timezone.utc)
+
+    def fake_init_chat_model(**kwargs: Any):
+        captured.update(kwargs)
+        return SimpleNamespace(profile=None)
+
+    def fail_openai_model(**_kwargs: Any):
+        raise AssertionError("OpenAI-compatible models must be built through init_chat_model")
+
+    monkeypatch.setattr(runtime, "_init_langchain_chat_model", fake_init_chat_model)
+    http_client = httpx.Client(trust_env=False)
+    try:
+        request = RunRequest(
+            run_id="run-1",
+            thread_id="thread-1",
+            project_path=tmp_path,
+            prompt="hello",
+            profile=ModelProfile(
+                id="profile-1",
+                name="OpenAI-compatible",
+                provider=ModelProvider.OPENAI_COMPATIBLE,
+                base_url="https://gateway.example.test/v1",
+                model="gpt-compatible",
+                request_protocol="responses",
+                api_key_env="HYPERAGENT_TEST_API_KEY",
+                api_key_configured=True,
+                created_at=now,
+                updated_at=now,
+            ),
+        )
+
+        runtime._build_chat_model(request, "test-key", http_client=http_client)
+    finally:
+        http_client.close()
+
+    assert captured == {
+        "model": "gpt-compatible",
+        "model_provider": "openai",
+        "api_key": "test-key",
+        "base_url": "https://gateway.example.test/v1",
+        "temperature": 0.2,
+        "http_client": http_client,
+        "timeout": 120.0,
+        "use_responses_api": True,
     }
 
 
@@ -146,7 +197,7 @@ def test_anthropic_provider_reuses_scoped_direct_http_client(tmp_path: Path):
 
     http_client = httpx.Client(trust_env=False)
     try:
-        model = runtime._build_chat_model(request, "test-key", object, http_client=http_client)
+        model = runtime._build_chat_model(request, "test-key", http_client=http_client)
         provider_client = model.__dict__["_client"]
         assert provider_client._client is http_client
         assert provider_client._client._trust_env is False
@@ -241,7 +292,7 @@ def test_google_genai_transport_is_forwarded_to_provider_sdk(
         ),
     )
 
-    runtime._build_chat_model(request, "test-key", object, http_client=None)
+    runtime._build_chat_model(request, "test-key", http_client=None)
 
     assert captured["client_args"] == expected_client_args
 
@@ -273,7 +324,7 @@ def test_google_genai_runtime_strips_legacy_api_version_base_url(tmp_path: Path,
         ),
     )
 
-    runtime._build_chat_model(request, "test-key", object, http_client=None)
+    runtime._build_chat_model(request, "test-key", http_client=None)
 
     assert captured["base_url"] == "https://generativelanguage.googleapis.com"
 
@@ -506,7 +557,6 @@ def test_adapter_uses_native_backends_and_interrupt_configuration(
             FakeStateBackend,
             FakeFilesystemBackend,
             FakeLocalShellBackend,
-            FakeChatOpenAI,
             FakeAgentMiddleware,
             FakeSummarizationMiddleware,
             {"name": "general-purpose", "description": "", "system_prompt": ""},
@@ -592,7 +642,6 @@ def test_chat_only_policy_uses_base_chat_without_native_tools(tmp_path: Path, mo
             FakeStateBackend,
             object,
             object,
-            FakeChatOpenAI,
             FakeAgentMiddleware,
             FakeSummarizationMiddleware,
             {"name": "general-purpose", "description": "", "system_prompt": ""},
@@ -670,7 +719,6 @@ def test_deep_agents_adapter_streams_only_visible_assistant_text(tmp_path: Path,
             FakeStateBackend,
             object,
             object,
-            FakeChatOpenAI,
             FakeAgentMiddleware,
             FakeSummarizationMiddleware,
             {"name": "general-purpose", "description": "", "system_prompt": ""},
@@ -726,7 +774,7 @@ def test_deep_agents_filesystem_interrupt_resumes_the_real_tool_call(tmp_path: P
     )
     adapter = DeepAgentsAdapter(tmp_path / "runtime")
     monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
-    monkeypatch.setattr(langchain_openai, "ChatOpenAI", build_model)
+    monkeypatch.setattr(runtime, "_init_langchain_chat_model", build_model)
     monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
 
     first = asyncio.run(_collect_runtime_events(adapter, RunRequest(
@@ -802,7 +850,7 @@ def test_deep_agents_local_shell_interrupt_executes_only_after_approval(tmp_path
     )
     adapter = DeepAgentsAdapter(tmp_path / "runtime")
     monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
-    monkeypatch.setattr(langchain_openai, "ChatOpenAI", build_model)
+    monkeypatch.setattr(runtime, "_init_langchain_chat_model", build_model)
     monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
 
     first = asyncio.run(_collect_runtime_events(adapter, RunRequest(
@@ -984,12 +1032,12 @@ def test_deep_agents_adapter_allows_a_stream_consumer_to_detach_during_dependenc
     ],
 )
 def test_deep_agents_adapter_streams_with_sync_sqlite_checkpointer(tmp_path: Path, monkeypatch, request_protocol, uses_responses_api):
-    import langchain_openai
+    import httpx
 
     model_kwargs: dict[str, Any] = {}
     built_models: list[_ToolBindingFakeModel] = []
     transport_calls: list[dict[str, Any]] = []
-    scoped_client = object()
+    scoped_client = httpx.Client(trust_env=False)
 
     def build_model(**kwargs: Any) -> _ToolBindingFakeModel:
         model_kwargs.update(kwargs)
@@ -1005,7 +1053,7 @@ def test_deep_agents_adapter_streams_with_sync_sqlite_checkpointer(tmp_path: Pat
         assert all(len(callbacks) == 1 for callbacks in event_hooks.values())
         yield scoped_client
 
-    monkeypatch.setattr(langchain_openai, "ChatOpenAI", build_model)
+    monkeypatch.setattr(runtime, "_init_langchain_chat_model", build_model)
     monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
     monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
     now = datetime.now(timezone.utc)
@@ -1042,6 +1090,7 @@ def test_deep_agents_adapter_streams_with_sync_sqlite_checkpointer(tmp_path: Pat
         return [event async for event in adapter.start(request)]
 
     events = asyncio.run(stream_events())
+    scoped_client.close()
 
     assert events[0].kind == "runtime"
     assert events[-1].kind == "completed"
@@ -1123,7 +1172,6 @@ def test_deep_agents_adapter_emits_a_summary_only_for_a_new_checkpoint(tmp_path:
             FakeStateBackend,
             object,
             object,
-            FakeChatOpenAI,
             FakeAgentMiddleware,
             FakeSummarizationMiddleware,
             {"name": "general-purpose"},
@@ -1279,7 +1327,6 @@ def test_manual_compaction_uses_the_sdk_summarizer_and_skips_the_reply_model(tmp
             FakeStateBackend,
             object,
             object,
-            FakeChatOpenAI,
             FakeAgentMiddleware,
             FakeSummarizationMiddleware,
             {"name": "general-purpose"},
@@ -1339,7 +1386,7 @@ def test_manual_compaction_commits_a_real_deep_agents_checkpoint_event(tmp_path:
     )
     adapter = DeepAgentsAdapter(tmp_path / "runtime")
     monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
-    monkeypatch.setattr(langchain_openai, "ChatOpenAI", build_model)
+    monkeypatch.setattr(runtime, "_init_langchain_chat_model", build_model)
     monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
 
     async def scenario():
@@ -1430,6 +1477,8 @@ def test_deep_agents_adapter_uses_global_compaction_only_when_context_is_known(
             self.profile = None
             captured["model"] = self
 
+    monkeypatch.setattr(runtime, "_init_langchain_chat_model", lambda **kwargs: FakeChatOpenAI(**kwargs))
+
     now = datetime.now(timezone.utc)
     capability = ModelCapability(
         profile_id="profile-1",
@@ -1468,7 +1517,6 @@ def test_deep_agents_adapter_uses_global_compaction_only_when_context_is_known(
             FakeStateBackend,
             object,
             object,
-            FakeChatOpenAI,
             FakeAgentMiddleware,
             FakeSummarizationMiddleware,
             {"name": "general-purpose"},
@@ -1586,7 +1634,6 @@ def test_deep_agents_adapter_error_event_carries_the_exception_type(tmp_path: Pa
             FakeStateBackend,
             object,
             object,
-            FakeChatOpenAI,
             FakeAgentMiddleware,
             FakeSummarizationMiddleware,
             {"name": "general-purpose"},
@@ -1666,7 +1713,6 @@ def test_base_chat_error_flushes_trailing_guard_text(tmp_path: Path, monkeypatch
             FakeStateBackend,
             object,
             object,
-            FakeChatOpenAI,
             FakeAgentMiddleware,
             FakeSummarizationMiddleware,
             {"name": "general-purpose"},

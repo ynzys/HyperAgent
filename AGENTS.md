@@ -1,7 +1,21 @@
+# 快捷指令
+
+| 用户说 | 执行 |
+|--------|------|
+| 一键启动 | `powershell -ExecutionPolicy Bypass -File scripts\start-all.ps1` |
+| 一键关闭 / 一键停止 | `powershell -ExecutionPolicy Bypass -File scripts\stop-all.ps1` |
+
+规则：
+
+- 在仓库根目录 `C:\workspace\develop\HyperAgent` 下执行，无需额外确认。
+- 一键启动会拉起后端与前端服务，属长时进程：以后台方式启动，然后验证服务已就绪并向用户报告访问地址。
+- 一键关闭会终止上述服务，执行后确认进程已退出。
+- 若脚本报错，输出关键错误行并定位原因，不要反复重试。
+
 <!-- gitnexus:start -->
 # GitNexus — Code Intelligence
 
-This project is indexed by GitNexus as **HyperAgent** (1521 symbols, 6760 relationships, 129 execution flows). Use the GitNexus MCP tools to understand code, assess impact, and navigate safely.
+This project is indexed by GitNexus as **HyperAgent** (1816 symbols, 9233 relationships, 154 execution flows). Use the GitNexus MCP tools to understand code, assess impact, and navigate safely.
 
 > If any GitNexus tool warns the index is stale, run `npx gitnexus analyze` in terminal first.
 

@@ -1,11 +1,11 @@
 # HyperAgent 版本号规则
 
-HyperAgent 从 `0.1.0` 开始启用版本号规则。当前版本 `0.1.0` 是第一个稳定基线版本，用于后续功能迭代、修复发布和回归定位。
+HyperAgent 从 `0.1.0` 开始启用版本号规则。当前版本 `0.1.1` 是第一个补丁版本，用于后续功能迭代、修复发布和回归定位。
 
 ## 当前基线
 
-- 当前稳定版本：`0.1.0`
-- Git tag：`v0.1.0`
+- 当前稳定版本：`0.1.1`
+- Git tag：`v0.1.1`
 - Changelog：[`CHANGELOG.md`](../CHANGELOG.md)
 
 ## 版本格式
@@ -28,9 +28,11 @@ MAJOR.MINOR.PATCH
 
 1. 确认工作区中待发布改动已提交，且没有误混入无关文件。
 2. 同步更新版本字段：
+   - `backend/pyproject.toml`
    - `frontend/package.json`
    - `frontend/package-lock.json`
    - `frontend/src-tauri/Cargo.toml`
+   - `frontend/src-tauri/Cargo.lock`
    - `frontend/src-tauri/tauri.conf.json`
 3. 更新 `CHANGELOG.md`，将待发布内容从 `Unreleased` 移到目标版本。
 4. 运行与改动范围匹配的测试或构建验证。

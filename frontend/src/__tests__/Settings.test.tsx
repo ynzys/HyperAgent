@@ -151,7 +151,16 @@ describe("Settings model capabilities", () => {
     })));
   });
 
-  it("switches provider-native protocols to manual model entry with an optional endpoint override", async () => {
+  it("refreshes provider-native model catalogs before saving", async () => {
+    const previewCatalog: ModelCatalog = {
+      base_url: "https://anthropic-gateway.example.test",
+      models: ["claude-sonnet-4-5", "claude-opus-4-5"],
+      capabilities: [
+        { model_id: "claude-sonnet-4-5", context_window: null, source: "unknown" },
+        { model_id: "claude-opus-4-5", context_window: null, source: "unknown" },
+      ],
+    };
+    const previewProfileModels = vi.spyOn(api, "previewProfileModels").mockResolvedValue(previewCatalog);
     const saveProfile = vi.spyOn(api, "saveProfile").mockResolvedValue({
       ...profile,
       id: "anthropic-profile",
@@ -171,11 +180,21 @@ describe("Settings model capabilities", () => {
     expect(screen.getByLabelText("API URL")).toHaveValue("https://api.anthropic.com");
     expect(screen.queryByLabelText("Request protocol")).not.toBeInTheDocument();
     expect(screen.getByLabelText("Connection route")).toHaveValue("system");
-    expect(screen.getByRole("button", { name: "Refresh coming soon" })).toBeDisabled();
     fireEvent.change(screen.getByLabelText("API URL"), { target: { value: "https://anthropic-gateway.example.test" } });
+    fireEvent.change(screen.getByPlaceholderText("Paste Anthropic API key"), { target: { value: "anthropic-key" } });
     fireEvent.change(screen.getByLabelText("Connection route"), { target: { value: "proxy" } });
     fireEvent.change(screen.getByLabelText("Proxy URL"), { target: { value: "http://127.0.0.1:7890" } });
-    fireEvent.change(screen.getByLabelText("Model list (selected model is the default)"), { target: { value: "claude-sonnet-4-5" } });
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+
+    await waitFor(() => expect(previewProfileModels).toHaveBeenCalledWith(expect.objectContaining({
+      provider: "anthropic",
+      base_url: "https://anthropic-gateway.example.test",
+      api_key: "anthropic-key",
+      request_protocol: "provider_native",
+      transport_mode: "proxy",
+      proxy_url: "http://127.0.0.1:7890",
+    })));
+    expect(await screen.findByLabelText("Model list (selected model is the default)")).toHaveValue("claude-sonnet-4-5");
     fireEvent.click(screen.getByRole("button", { name: "Save configuration" }));
 
     await waitFor(() => expect(saveProfile).toHaveBeenCalledWith(expect.objectContaining({
@@ -185,6 +204,10 @@ describe("Settings model capabilities", () => {
       request_protocol: "provider_native",
       transport_mode: "proxy",
       proxy_url: "http://127.0.0.1:7890",
+      discovered_models: [
+        { model_id: "claude-sonnet-4-5", context_window: null },
+        { model_id: "claude-opus-4-5", context_window: null },
+      ],
     })));
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
   });

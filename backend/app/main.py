@@ -25,7 +25,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .env_store import LocalEnvStore
-from .model_catalog import DiscoveredModel, fetch_openai_model_catalog, normalize_base_url
+from .model_catalog import DiscoveredModel, fetch_provider_model_catalog, normalize_base_url
 from .models import (
     ApprovalDecision,
     ConversationState,
@@ -1115,8 +1115,6 @@ def profile_api_key(profile_id: str, request: Request):
 def preview_profile_models(body: ProfileRequest):
     """Discover models from the current form without persisting a catalog."""
     try:
-        if body.provider is not ModelProvider.OPENAI_COMPATIBLE:
-            raise ValueError("Model refresh is available only for OpenAI-compatible profiles in this version. Add Anthropic or Gemini model IDs manually.")
         base_url = normalize_base_url(body.base_url)
         if not base_url:
             raise ValueError("Set an API URL before loading models")
@@ -1126,7 +1124,8 @@ def preview_profile_models(body: ProfileRequest):
             api_key = local_env.value(profile.api_key_env)
         if not api_key:
             raise ValueError("Enter an API key before loading models")
-        models = fetch_openai_model_catalog(
+        models = fetch_provider_model_catalog(
+            body.provider,
             base_url,
             api_key,
             transport_mode=body.transport_mode,
@@ -1152,8 +1151,6 @@ def profile_models(profile_id: str):
 def refresh_profile_models(profile_id: str):
     try:
         profile = store.profile_or_raise(profile_id)
-        if profile.provider is not ModelProvider.OPENAI_COMPATIBLE:
-            raise ValueError("Model refresh is available only for OpenAI-compatible profiles in this version. Add Anthropic or Gemini model IDs manually.")
         base_url = normalize_base_url(profile.base_url)
         api_key = os.environ.get(profile.api_key_env, "")
         if not base_url:
@@ -1162,7 +1159,8 @@ def refresh_profile_models(profile_id: str):
             raise ValueError("Save an API key before loading models")
         store.replace_models_for_profile(
             profile.id,
-            fetch_openai_model_catalog(
+            fetch_provider_model_catalog(
+                profile.provider,
                 base_url,
                 api_key,
                 transport_mode=profile.transport_mode,

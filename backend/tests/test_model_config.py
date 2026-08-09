@@ -3,12 +3,21 @@ import os
 import sqlite3
 from pathlib import Path
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
 from app.env_store import LocalEnvStore
 from app import model_catalog
-from app.model_catalog import DiscoveredModel, fetch_openai_model_catalog, fetch_openai_models, model_http_client
+from app.model_catalog import (
+    DiscoveredModel,
+    fetch_anthropic_model_catalog,
+    fetch_google_genai_model_catalog,
+    fetch_openai_model_catalog,
+    fetch_openai_models,
+    fetch_provider_model_catalog,
+    model_http_client,
+)
 from app.models import ModelCapabilitySource, ModelProvider, RequestProtocol, TransportMode, official_base_url_for_provider
 from app.store import Store
 
@@ -197,6 +206,178 @@ def test_openai_compatible_discovery_uses_only_explicit_context_window_extension
         DiscoveredModel(model_id="advertised-model", context_window=65_536),
         DiscoveredModel(model_id="plain-model"),
     ]
+
+
+def test_anthropic_model_discovery_uses_native_models_endpoint(monkeypatch):
+    received: dict[str, object] = {}
+
+    class _FakeResponse:
+        def raise_for_status(self) -> None:
+            return
+
+        def json(self):
+            return {"data": [{"id": "claude-opus-4-5", "max_input_tokens": 200_000}, {"id": "claude-sonnet-4-5"}]}
+
+    class _FakeHttpClient:
+        def __init__(self, **kwargs):
+            received["client_kwargs"] = kwargs
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return
+
+        def get(self, endpoint: str, *, params: dict[str, int], headers: dict[str, str]):
+            received["endpoint"] = endpoint
+            received["params"] = params
+            received["api_key"] = headers["x-api-key"]
+            received["anthropic_version"] = headers["anthropic-version"]
+            return _FakeResponse()
+
+    monkeypatch.setattr(model_catalog.httpx, "Client", _FakeHttpClient)
+
+    discovered = fetch_anthropic_model_catalog("https://api.anthropic.com/v1/", "test-key", transport_mode="direct")
+
+    assert discovered == [
+        DiscoveredModel(model_id="claude-opus-4-5", context_window=200_000),
+        DiscoveredModel(model_id="claude-sonnet-4-5"),
+    ]
+    assert received == {
+        "client_kwargs": {"timeout": 15.0, "trust_env": False},
+        "endpoint": "https://api.anthropic.com/v1/models",
+        "params": {"limit": 1000},
+        "api_key": "test-key",
+        "anthropic_version": "2023-06-01",
+    }
+
+
+def test_anthropic_model_discovery_asks_for_manual_entry_when_models_endpoint_is_missing(monkeypatch):
+    received: list[dict[str, object]] = []
+
+    class _Anthropic404Response:
+        def __init__(self, endpoint: str):
+            request = httpx.Request("GET", endpoint)
+            self._response = httpx.Response(404, request=request)
+
+        def raise_for_status(self) -> None:
+            raise httpx.HTTPStatusError("Not Found", request=self._response.request, response=self._response)
+
+        def json(self):
+            return {}
+
+    class _FakeHttpClient:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return
+
+        def get(self, endpoint: str, *, params=None, headers: dict[str, str]):
+            received.append(
+                {
+                    "endpoint": endpoint,
+                    "params": params,
+                    "headers": dict(headers),
+                    "client_kwargs": dict(self.kwargs),
+                }
+            )
+            return _Anthropic404Response(endpoint)
+
+    monkeypatch.setattr(model_catalog.httpx, "Client", _FakeHttpClient)
+
+    with pytest.raises(ValueError, match="add the model ID manually"):
+        fetch_anthropic_model_catalog("https://api.deepseek.com/anthropic", "test-key", transport_mode="direct")
+
+    assert received == [
+        {
+            "endpoint": "https://api.deepseek.com/anthropic/v1/models",
+            "params": {"limit": 1000},
+            "headers": {
+                "x-api-key": "test-key",
+                "anthropic-version": "2023-06-01",
+                "Accept": "application/json",
+            },
+            "client_kwargs": {"timeout": 15.0, "trust_env": False},
+        }
+    ]
+
+
+def test_google_genai_model_discovery_filters_generate_content_models(monkeypatch):
+    received: dict[str, object] = {}
+
+    class _FakeResponse:
+        def raise_for_status(self) -> None:
+            return
+
+        def json(self):
+            return {
+                "models": [
+                    {
+                        "name": "models/gemini-2.5-pro",
+                        "inputTokenLimit": 1_048_576,
+                        "supportedGenerationMethods": ["generateContent", "countTokens"],
+                    },
+                    {
+                        "name": "models/text-embedding-004",
+                        "inputTokenLimit": 2_048,
+                        "supportedGenerationMethods": ["embedContent"],
+                    },
+                    {
+                        "name": "gemini-3.6-flash",
+                        "supportedGenerationMethods": ["generateContent"],
+                    },
+                ]
+            }
+
+    class _FakeHttpClient:
+        def __init__(self, **kwargs):
+            received["client_kwargs"] = kwargs
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return
+
+        def get(self, endpoint: str, *, params: dict[str, int], headers: dict[str, str]):
+            received["endpoint"] = endpoint
+            received["params"] = params
+            received["api_key"] = headers["x-goog-api-key"]
+            return _FakeResponse()
+
+    monkeypatch.setattr(model_catalog.httpx, "Client", _FakeHttpClient)
+
+    discovered = fetch_google_genai_model_catalog(
+        "https://generativelanguage.googleapis.com",
+        "gemini-key",
+        transport_mode="proxy",
+        proxy_url="http://proxy.example.test:8080",
+    )
+
+    assert discovered == [
+        DiscoveredModel(model_id="gemini-2.5-pro", context_window=1_048_576),
+        DiscoveredModel(model_id="gemini-3.6-flash"),
+    ]
+    assert received == {
+        "client_kwargs": {"timeout": 15.0, "proxy": "http://proxy.example.test:8080", "trust_env": False},
+        "endpoint": "https://generativelanguage.googleapis.com/v1beta/models",
+        "params": {"pageSize": 1000},
+        "api_key": "gemini-key",
+    }
+
+
+def test_provider_model_discovery_dispatches_by_provider(monkeypatch):
+    monkeypatch.setattr(model_catalog, "fetch_openai_model_catalog", lambda *_args, **_kwargs: [DiscoveredModel("openai-model")])
+    monkeypatch.setattr(model_catalog, "fetch_anthropic_model_catalog", lambda *_args, **_kwargs: [DiscoveredModel("claude-model")])
+    monkeypatch.setattr(model_catalog, "fetch_google_genai_model_catalog", lambda *_args, **_kwargs: [DiscoveredModel("gemini-model")])
+
+    assert fetch_provider_model_catalog("openai_compatible", "https://api.example.test/v1", "key")[0].model_id == "openai-model"
+    assert fetch_provider_model_catalog("anthropic", "https://api.anthropic.com", "key")[0].model_id == "claude-model"
+    assert fetch_provider_model_catalog("google_genai", "https://generativelanguage.googleapis.com", "key")[0].model_id == "gemini-model"
 
 
 @pytest.mark.parametrize(

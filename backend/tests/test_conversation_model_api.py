@@ -103,16 +103,17 @@ def test_model_profile_transport_is_validated_and_used_for_model_discovery(tmp_p
 
     received = {}
 
-    def fake_fetch(base_url, api_key, *, transport_mode, proxy_url):
-        received.update({"base_url": base_url, "api_key_configured": bool(api_key), "transport_mode": transport_mode, "proxy_url": proxy_url})
+    def fake_fetch(provider, base_url, api_key, *, transport_mode, proxy_url):
+        received.update({"provider": provider, "base_url": base_url, "api_key_configured": bool(api_key), "transport_mode": transport_mode, "proxy_url": proxy_url})
         return ["model-a", "model-b"]
 
-    monkeypatch.setattr(main, "fetch_openai_model_catalog", fake_fetch)
+    monkeypatch.setattr(main, "fetch_provider_model_catalog", fake_fetch)
     refreshed = client.post(f"/model-profiles/{profile['id']}/models/refresh")
 
     assert refreshed.status_code == 200
     assert refreshed.json()["models"] == ["model-a", "model-b"]
     assert received == {
+        "provider": "openai_compatible",
         "base_url": "https://api.example.test/v1",
         "api_key_configured": True,
         "transport_mode": "proxy",
@@ -120,7 +121,7 @@ def test_model_profile_transport_is_validated_and_used_for_model_discovery(tmp_p
     }
 
 
-def test_provider_native_profiles_save_but_do_not_use_openai_model_refresh(tmp_path: Path, monkeypatch):
+def test_provider_native_profiles_save_and_use_provider_model_refresh(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("HYPERAGENT_DATA_DIR", str(tmp_path / "data"))
     import app.main as main
 
@@ -150,6 +151,13 @@ def test_provider_native_profiles_save_but_do_not_use_openai_model_refresh(tmp_p
     assert profile["proxy_url"] == "http://proxy.example.test:8080"
     assert "anthropic-key-not-returned" not in created.text
 
+    received = []
+
+    def fake_fetch(provider, base_url, api_key, *, transport_mode, proxy_url):
+        received.append({"provider": provider, "base_url": base_url, "api_key": api_key, "transport_mode": transport_mode, "proxy_url": proxy_url})
+        return ["claude-sonnet-4-5"] if provider == "anthropic" else ["gemini-2.5-pro"]
+
+    monkeypatch.setattr(main, "fetch_provider_model_catalog", fake_fetch)
     preview = client.post(
         "/model-profiles/models/preview",
         json={
@@ -159,12 +167,29 @@ def test_provider_native_profiles_save_but_do_not_use_openai_model_refresh(tmp_p
             "api_key": "gemini-key",
         },
     )
-    assert preview.status_code == 400
-    assert "OpenAI-compatible" in preview.json()["detail"]
+    assert preview.status_code == 200
+    assert preview.json()["base_url"] == "https://generativelanguage.googleapis.com"
+    assert preview.json()["models"] == ["gemini-2.5-pro"]
 
     refreshed = client.post(f"/model-profiles/{profile['id']}/models/refresh")
-    assert refreshed.status_code == 400
-    assert "OpenAI-compatible" in refreshed.json()["detail"]
+    assert refreshed.status_code == 200
+    assert refreshed.json()["models"] == ["claude-sonnet-4-5"]
+    assert received == [
+        {
+            "provider": "google_genai",
+            "base_url": "https://generativelanguage.googleapis.com",
+            "api_key": "gemini-key",
+            "transport_mode": "system",
+            "proxy_url": "",
+        },
+        {
+            "provider": "anthropic",
+            "base_url": "https://api.example.test/v1",
+            "api_key": "anthropic-key-not-returned",
+            "transport_mode": "proxy",
+            "proxy_url": "http://proxy.example.test:8080",
+        },
+    ]
 
 
 def test_unsaved_profile_preview_does_not_persist_a_catalog_or_change_saved_profiles(tmp_path: Path, monkeypatch):
@@ -184,11 +209,11 @@ def test_unsaved_profile_preview_does_not_persist_a_catalog_or_change_saved_prof
     ).status_code == 200
     before_preview = client.get(f"/model-profiles/{saved['id']}/models").json()
 
-    def fake_fetch(base_url, api_key, *, transport_mode, proxy_url):
-        received.update({"base_url": base_url, "api_key": api_key, "transport_mode": transport_mode, "proxy_url": proxy_url})
+    def fake_fetch(provider, base_url, api_key, *, transport_mode, proxy_url):
+        received.update({"provider": provider, "base_url": base_url, "api_key": api_key, "transport_mode": transport_mode, "proxy_url": proxy_url})
         return ["model-a", "model-b"]
 
-    monkeypatch.setattr(main, "fetch_openai_model_catalog", fake_fetch)
+    monkeypatch.setattr(main, "fetch_provider_model_catalog", fake_fetch)
     preview = client.post(
         "/model-profiles/models/preview",
         json={
@@ -209,6 +234,7 @@ def test_unsaved_profile_preview_does_not_persist_a_catalog_or_change_saved_prof
     assert client.get(f"/model-profiles/{saved['id']}/models").json() == before_preview
     assert main.store.conn.execute("SELECT COUNT(*) FROM model_catalog").fetchone()[0] == 1
     assert received == {
+        "provider": "openai_compatible",
         "base_url": "https://api.example.test/v1",
         "api_key": "preview-key-not-persisted",
         "transport_mode": "direct",
@@ -228,11 +254,11 @@ def test_saved_profile_preview_uses_current_form_settings_and_falls_back_to_its_
     ).json()
     received = {}
 
-    def fake_fetch(base_url, api_key, *, transport_mode, proxy_url):
-        received.update({"base_url": base_url, "api_key": api_key, "transport_mode": transport_mode, "proxy_url": proxy_url})
+    def fake_fetch(provider, base_url, api_key, *, transport_mode, proxy_url):
+        received.update({"provider": provider, "base_url": base_url, "api_key": api_key, "transport_mode": transport_mode, "proxy_url": proxy_url})
         return ["new-model"]
 
-    monkeypatch.setattr(main, "fetch_openai_model_catalog", fake_fetch)
+    monkeypatch.setattr(main, "fetch_provider_model_catalog", fake_fetch)
     preview = client.post(
         "/model-profiles/models/preview",
         json={
@@ -247,6 +273,7 @@ def test_saved_profile_preview_uses_current_form_settings_and_falls_back_to_its_
     assert preview.status_code == 200
     assert preview.json()["models"] == ["new-model"]
     assert received == {
+        "provider": "openai_compatible",
         "base_url": "https://new.example.test/v1",
         "api_key": "saved-key",
         "transport_mode": "direct",

@@ -254,6 +254,28 @@ describe("Settings model capabilities", () => {
     expect(screen.getByText("MODEL CAPABILITY")).toBeInTheDocument();
   });
 
+  it("hydrates the saved provider-native profile after profiles arrive asynchronously", async () => {
+    const geminiProfile: Profile = {
+      ...profile,
+      id: "gemini-profile",
+      name: "Google-Gemini",
+      provider: "google_genai",
+      model: "gemini-3.5-pro",
+      base_url: "https://generativelanguage.googleapis.com",
+      is_default: true,
+    };
+    vi.spyOn(api, "profileModels").mockImplementation(() => new Promise(() => undefined));
+
+    const view = render(<Settings profiles={[]} theme="dark" resolvedTheme="dark" accent="neutral" onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()} />);
+    view.rerender(<Settings profiles={[geminiProfile]} catalogs={{ [geminiProfile.id]: { base_url: geminiProfile.base_url, models: ["gemini-3.5-pro", "gemini-2.5-pro"], capabilities: [] } }} theme="dark" resolvedTheme="dark" accent="neutral" onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()} />);
+
+    await waitFor(() => expect(screen.getByLabelText("API URL")).toHaveValue(geminiProfile.base_url));
+    const modelList = screen.getByLabelText("Model list (selected model is the default)") as HTMLSelectElement;
+    expect(modelList.tagName).toBe("SELECT");
+    expect([...modelList.options].map((option) => option.value).filter(Boolean)).toEqual(["gemini-3.5-pro", "gemini-2.5-pro"]);
+    expect(screen.getByRole("button", { name: "Remove this model" })).toBeInTheDocument();
+  });
+
   it("keeps a saved provider-native default model when adding another model from an empty catalog", async () => {
     const geminiProfile: Profile = {
       ...profile,

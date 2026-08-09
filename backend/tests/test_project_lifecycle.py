@@ -163,7 +163,7 @@ def test_project_removal_is_separate_from_archiving_and_deletion_keeps_workspace
         )
         conn.execute(
             "INSERT INTO run_capability_snapshots VALUES (?, ?, ?, ?, ?)",
-            (run.id, 1, '{"mode":"demo"}', "snapshot-hash", "2026-01-01T00:00:00+00:00"),
+            (run.id, 2, '{"mode":"demo"}', "snapshot-hash", "2026-01-01T00:00:00+00:00"),
         )
     main.store.mark_run(run.id, RunStatus.SUCCEEDED)
 

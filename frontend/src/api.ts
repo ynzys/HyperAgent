@@ -1,3 +1,5 @@
+import { RUN_EVENT_SOURCE_KINDS, parseRunEventFrame, type RunEvent } from "./run-events";
+
 const API = import.meta.env.VITE_HYPERAGENT_API_URL || "http://127.0.0.1:8765";
 const SMOKE_PROJECT_PATH = import.meta.env.VITE_HYPERAGENT_SMOKE_PROJECT_PATH?.trim();
 const PREVIEW_API = new URL(API);
@@ -26,6 +28,7 @@ export type ApprovalDecision = "approve" | "reject";
 export type Approval = { id: string; run_id: string; status: "pending" | "approved" | "rejected"; action_kind: string; action_payload: Record<string, unknown>; decision?: string | null; requested_at: string; decided_at?: string | null };
 export type Detail = { conversation: Conversation; messages: Message[]; runs: Run[]; approvals: Approval[]; artifacts: unknown[] };
 export type RunEventStream = Pick<EventSource, "close">;
+export type { RunEvent };
 export type TreeItem = { name: string; path: string; kind: "directory" | "file" };
 export type TreePage = { path: string; items: TreeItem[]; next_offset?: number | null };
 export type ResourceContent = { path: string; name: string; media_type: string; content: string; revision: string };
@@ -362,12 +365,13 @@ export const api = {
   saveApplicationSettings: (settings: Partial<ApplicationSettings>) => request<ApplicationSettings>("/application-settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settings) }),
   projectPermissionPolicy: (id: string, signal?: AbortSignal) => request<PermissionPolicy>(`/projects/${id}/permission-policy`, { signal }),
   saveProjectPermissionPreset: (id: string, preset: ProjectPermissionPreset) => request<PermissionPolicy>(`/projects/${id}/permission-policy`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ preset }) }),
-  events: (runId: string, handler: (kind: string, payload: any) => void): RunEventStream => {
+  events: (runId: string, handler: (event: RunEvent) => void): RunEventStream => {
     const stream = new EventSource(`${API}/runs/${runId}/events`);
-    for (const kind of ["runtime", "assistant_delta", "context_compacted", "context_summary", "approval_required", "approval_resolved", "completed", "error", "cancelled", "end"]) {
+    for (const kind of RUN_EVENT_SOURCE_KINDS) {
       stream.addEventListener(kind, (event) => {
         try {
-          handler(kind, JSON.parse((event as MessageEvent).data));
+          const parsed = parseRunEventFrame(kind, JSON.parse((event as MessageEvent).data));
+          if (parsed) handler(parsed);
         } catch {
           // A malformed frame must not kill the subscription; the durable log resumes by sequence.
         }
@@ -376,7 +380,7 @@ export const api = {
     stream.onerror = () => {
       // Transient failures stay CONNECTING: the browser reconnects with Last-Event-ID.
       // Only a server-closed stream without a terminal event is treated as end.
-      if (stream.readyState === EventSource.CLOSED) handler("end", {});
+      if (stream.readyState === EventSource.CLOSED) handler({ kind: "end", sequence: null, payload: {} });
     };
     return stream;
   },

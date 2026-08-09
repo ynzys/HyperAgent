@@ -210,24 +210,24 @@ export function useRunLifecycle({
         if (!rewatched) dispatch({ type: "MARK_CONVERSATION_RUN", conversationId, active: false, runId });
       }
     };
-    const stream = api.events(runId, (kind, payload) => {
-      const sequence = typeof payload?.sequence === "number" ? payload.sequence : null;
+    const stream = api.events(runId, (event) => {
+      const sequence = event.sequence;
       if (sequence !== null) {
         const last = lastEventSequenceRef.current.get(runId) ?? 0;
         if (sequence <= last) return;
         lastEventSequenceRef.current.set(runId, sequence);
       }
-      if (kind === "assistant_delta") {
-        const text = payload?.payload?.text;
+      if (event.kind === "assistant_delta") {
+        const text = event.payload.text;
         if (typeof text === "string") applyAssistantDelta(conversationId, runId, text);
         return;
       }
-      if (kind === "approval_required" || kind === "approval_resolved") {
-        if (payload?.payload) applyApprovalEvent(conversationId, runId, kind, payload.payload);
+      if (event.kind === "approval_required" || event.kind === "approval_resolved") {
+        applyApprovalEvent(conversationId, runId, event.kind, event.payload);
         return;
       }
-      if (kind === "error") dispatch({ type: "SET", key: "notice", value: typeof payload?.payload?.message === "string" ? payload.payload.message : "The run failed." });
-      if (kind === "end") void finishRun();
+      if (event.kind === "error") dispatch({ type: "SET", key: "notice", value: typeof event.payload.message === "string" ? event.payload.message : "The run failed." });
+      if (event.kind === "end") void finishRun();
     });
     activeStreamsRef.current.set(runId, stream);
   }

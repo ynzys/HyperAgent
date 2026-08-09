@@ -370,7 +370,7 @@ def _portable_text_content(content: Any) -> str | None:
     return "".join(parts)
 
 
-def _portable_message(message: Any) -> Any:
+def _portable_message(message: Any, *, preserve_provider_blocks: bool = False) -> Any:
     """Remove provider-private text block metadata before cross-provider replay.
 
     Gemini/Anthropic adapters may return text as provider-specific content
@@ -380,6 +380,8 @@ def _portable_message(message: Any) -> Any:
     text while preserving tool-call messages and multimodal/non-text blocks.
     """
 
+    if preserve_provider_blocks:
+        return message
     if getattr(message, "tool_calls", None) or getattr(message, "tool_call_chunks", None):
         return message
     content = getattr(message, "content", None)
@@ -392,8 +394,8 @@ def _portable_message(message: Any) -> Any:
     return message
 
 
-def _portable_messages(messages: list[Any]) -> list[Any]:
-    return [_portable_message(message) for message in messages]
+def _portable_messages(messages: list[Any], *, preserve_provider_blocks: bool = False) -> list[Any]:
+    return [_portable_message(message, preserve_provider_blocks=preserve_provider_blocks) for message in messages]
 
 
 def _local_shell_backend_for_policy(LocalShellBackend: Any, policy: PermissionPolicy, *, root_dir: Path) -> Any:
@@ -580,31 +582,37 @@ def _attach_anthropic_http_client(model: Any, *, api_key: str, base_url: str, ht
     model.__dict__["_client"] = anthropic.Client(**client_params)
 
 
-def _portable_model_call_result(result: Any) -> Any:
+def _portable_model_call_result(result: Any, *, preserve_provider_blocks: bool = False) -> Any:
     if hasattr(result, "model_response") and getattr(result, "model_response", None) is not None:
-        model_response = _portable_model_call_result(result.model_response)
+        model_response = _portable_model_call_result(result.model_response, preserve_provider_blocks=preserve_provider_blocks)
         if model_response is not result.model_response:
             return replace(result, model_response=model_response)
         return result
 
     if hasattr(result, "result") and isinstance(getattr(result, "result", None), list):
-        portable_result = _portable_messages(result.result)
+        portable_result = _portable_messages(result.result, preserve_provider_blocks=preserve_provider_blocks)
         if portable_result != result.result:
             return replace(result, result=portable_result)
         return result
 
-    return _portable_message(result)
+    return _portable_message(result, preserve_provider_blocks=preserve_provider_blocks)
 
 
-def _portable_history_policy(AgentMiddleware: Any) -> Any:
+def _portable_history_policy(AgentMiddleware: Any, *, preserve_provider_blocks: bool = False) -> Any:
     """Normalize text-only provider blocks at the model boundary."""
 
     class PortableHistoryMiddleware(AgentMiddleware):
         def wrap_model_call(self, model_request, handler):
-            portable_messages = _portable_messages(model_request.messages)
+            portable_messages = _portable_messages(
+                model_request.messages,
+                preserve_provider_blocks=preserve_provider_blocks,
+            )
             if portable_messages != model_request.messages:
                 model_request = model_request.override(messages=portable_messages)
-            return _portable_model_call_result(handler(model_request))
+            return _portable_model_call_result(
+                handler(model_request),
+                preserve_provider_blocks=preserve_provider_blocks,
+            )
 
     return PortableHistoryMiddleware()
 
@@ -970,8 +978,9 @@ class DeepAgentsAdapter:
                                     return
                                 model = _build_chat_model(request, api_key, http_client)
                                 model.profile = {**(getattr(model, "profile", None) or {}), **capability_model_profile(request.capability)}
+                                preserve_provider_blocks = request.profile.provider is ModelProvider.GOOGLE_GENAI
                                 middleware: list[Any] = [
-                                    _portable_history_policy(AgentMiddleware),
+                                    _portable_history_policy(AgentMiddleware, preserve_provider_blocks=preserve_provider_blocks),
                                     _base_chat_tool_policy(AgentMiddleware)
                                     if base_chat or policy is None
                                     else _native_tool_policy(AgentMiddleware, policy)
@@ -985,7 +994,7 @@ class DeepAgentsAdapter:
                                     subagent = {
                                         **GeneralPurposeSubagent,
                                         "middleware": [
-                                            _portable_history_policy(AgentMiddleware),
+                                            _portable_history_policy(AgentMiddleware, preserve_provider_blocks=preserve_provider_blocks),
                                             _native_tool_policy(AgentMiddleware, policy),
                                         ],
                                     }
@@ -1196,6 +1205,7 @@ class DeepAgentsAdapter:
                 with _model_transport(request) as http_client:
                     model = _build_chat_model(request, api_key, http_client)
                     model.profile = {**(getattr(model, "profile", None) or {}), **capability_model_profile(request.capability)}
+                    preserve_provider_blocks = request.profile.provider is ModelProvider.GOOGLE_GENAI
                     backend = StateBackend()
                     summarization = _summarization_middleware(
                         SummarizationMiddleware,
@@ -1212,7 +1222,10 @@ class DeepAgentsAdapter:
                             nonlocal result
                             messages = list(state.get("messages", []))
                             previous_event = state.get("_summarization_event")
-                            effective_messages = _portable_messages(summarization._apply_event_to_messages(messages, previous_event))
+                            effective_messages = _portable_messages(
+                                summarization._apply_event_to_messages(messages, previous_event),
+                                preserve_provider_blocks=preserve_provider_blocks,
+                            )
                             cutoff_index = summarization._determine_cutoff_index(effective_messages)
                             if cutoff_index <= 0:
                                 result = ManualCompactionResult(compacted=False)
@@ -1244,7 +1257,7 @@ class DeepAgentsAdapter:
                             backend=backend,
                             checkpointer=checkpointer,
                             middleware=[
-                                _portable_history_policy(AgentMiddleware),
+                                _portable_history_policy(AgentMiddleware, preserve_provider_blocks=preserve_provider_blocks),
                                 _base_chat_tool_policy(AgentMiddleware),
                                 ManualCompactionMiddleware(),
                             ],

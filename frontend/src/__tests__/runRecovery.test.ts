@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { createElement, useReducer, useRef } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { api, type Detail, type Message, type Run } from "../api";
+import { api, type Detail, type Message, type Run, type RunEvent } from "../api";
 import { appReducer, createInitialState } from "../app-state";
 import { useRunLifecycle } from "../useRunLifecycle";
 
@@ -36,7 +36,7 @@ describe("SSE stream robustness", () => {
     (globalThis as unknown as { EventSource: unknown }).EventSource = FakeEventSource;
     FakeEventSource.instances = [];
     const kinds: string[] = [];
-    api.events(runId, (kind) => { kinds.push(kind); });
+    api.events(runId, (event) => { kinds.push(event.kind); });
     const source = FakeEventSource.instances.at(-1)!;
 
     source.emit("assistant_delta", "not-json");
@@ -98,7 +98,7 @@ function Harness({ hooksRef }: { hooksRef: { current: ReturnType<typeof useRunLi
 
 describe("run recovery", () => {
   it("subscribes to an active run and skips replayed event sequences", async () => {
-    let eventHandler: ((kind: string, payload: any) => void) | null = null;
+    let eventHandler: ((event: RunEvent) => void) | null = null;
     vi.spyOn(api, "events").mockImplementation((_runId, handler) => {
       eventHandler = handler;
       return { close: vi.fn() };
@@ -111,13 +111,13 @@ describe("run recovery", () => {
     expect(eventHandler).not.toBeNull();
     expect(screen.getByTestId("active")).toHaveTextContent("true");
 
-    await act(async () => { eventHandler!("assistant_delta", { sequence: 1, payload: { text: "Hello" } }); });
-    await act(async () => { eventHandler!("assistant_delta", { sequence: 1, payload: { text: "Hello" } }); });
+    await act(async () => { eventHandler!({ kind: "assistant_delta", sequence: 1, payload: { text: "Hello" } }); });
+    await act(async () => { eventHandler!({ kind: "assistant_delta", sequence: 1, payload: { text: "Hello" } }); });
     expect(screen.getByTestId("transcript")).toHaveTextContent("Continue|Hello");
   });
 
   it("clears the active marker and notifies when the finish refresh fails", async () => {
-    let eventHandler: ((kind: string, payload: any) => void) | null = null;
+    let eventHandler: ((event: RunEvent) => void) | null = null;
     vi.spyOn(api, "events").mockImplementation((_runId, handler) => {
       eventHandler = handler;
       return { close: vi.fn() };
@@ -129,7 +129,7 @@ describe("run recovery", () => {
     await act(async () => { hooksRef.current!.ensureRunWatched(conversationId, [runningRun]); });
     expect(screen.getByTestId("active")).toHaveTextContent("true");
 
-    await act(async () => { eventHandler!("end", {}); });
+    await act(async () => { eventHandler!({ kind: "end", sequence: null, payload: {} }); });
     await waitFor(() => expect(screen.getByTestId("active")).toHaveTextContent("false"));
     expect(screen.getByRole("alert")).toHaveTextContent("could not be refreshed");
   });

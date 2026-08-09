@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { createElement, useReducer, useRef } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { api, type Approval, type Detail, type Message } from "../api";
+import { api, type Approval, type Detail, type Message, type RunEvent } from "../api";
 import { appReducer, createInitialState } from "../app-state";
 import { approvalFromEventPayload, streamAssistantInsertionIndex, upsertApproval, useRunLifecycle } from "../useRunLifecycle";
 
@@ -114,7 +114,7 @@ describe("approval lifecycle recovery", () => {
       requested_at: "2026-07-29T00:00:01Z",
     };
     const sendRef: { current: ((content: string) => Promise<void>) | null } = { current: null };
-    let eventHandler: ((kind: string, payload: any) => void) | null = null;
+    let eventHandler: ((event: RunEvent) => void) | null = null;
     vi.spyOn(api, "send").mockResolvedValue({
       message: { id: "message-1", run_id: runId, role: "user", content: "Read the file", state: "complete", created_at: "2026-07-29T00:00:00Z" },
       run: { id: runId, trigger_message_id: "message-1", status: "running", sequence: 1 },
@@ -129,7 +129,7 @@ describe("approval lifecycle recovery", () => {
     render(createElement(ApprovalLifecycleHarness, { sendRef }));
     await act(async () => { await sendRef.current!("Read the file"); });
     await waitFor(() => expect(eventHandler).not.toBeNull());
-    await act(async () => { eventHandler!("approval_required", { payload: { approval } }); });
+    await act(async () => { eventHandler!({ kind: "approval_required", sequence: 1, payload: { approval } }); });
 
     expect(await screen.findByText("approval-1:pending")).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent("You can still approve or reject it.");
@@ -146,7 +146,7 @@ describe("approval lifecycle recovery", () => {
     };
     const resolved: Approval = { ...approval, status: "approved", decision: "approve", decided_at: "2026-07-29T00:00:02Z" };
     const sendRef: { current: ((content: string) => Promise<void>) | null } = { current: null };
-    let eventHandler: ((kind: string, payload: any) => void) | null = null;
+    let eventHandler: ((event: RunEvent) => void) | null = null;
     let resolveFirstRefresh: ((detail: Detail) => void) | null = null;
     let resolveSecondRefresh: ((detail: Detail) => void) | null = null;
     const detail = (item: Approval): Detail => ({
@@ -172,8 +172,8 @@ describe("approval lifecycle recovery", () => {
     render(createElement(ApprovalLifecycleHarness, { sendRef }));
     await act(async () => { await sendRef.current!("Read the file"); });
     await waitFor(() => expect(eventHandler).not.toBeNull());
-    await act(async () => { eventHandler!("approval_required", { payload: { approval } }); });
-    await act(async () => { eventHandler!("approval_resolved", { payload: { approval: resolved } }); });
+    await act(async () => { eventHandler!({ kind: "approval_required", sequence: 1, payload: { approval } }); });
+    await act(async () => { eventHandler!({ kind: "approval_resolved", sequence: 2, payload: { approval: resolved } }); });
     await act(async () => { resolveSecondRefresh!(detail(resolved)); });
     expect(await screen.findByText("approval-1:approved")).toBeInTheDocument();
 

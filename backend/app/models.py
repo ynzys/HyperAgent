@@ -158,6 +158,21 @@ class RunStatus(StrEnum):
     INTERRUPTED = "interrupted"
 
 
+class RuntimeEventKind(StrEnum):
+    """Stable event names exposed by the Run SSE stream."""
+
+    RUNTIME = "runtime"
+    ASSISTANT_DELTA = "assistant_delta"
+    CONTEXT_COMPACTED = "context_compacted"
+    CONTEXT_SUMMARY = "context_summary"
+    TOOL_INTERRUPT = "tool_interrupt"
+    APPROVAL_REQUIRED = "approval_required"
+    APPROVAL_RESOLVED = "approval_resolved"
+    COMPLETED = "completed"
+    ERROR = "error"
+    CANCELLED = "cancelled"
+
+
 class MessageRole(StrEnum):
     USER = "user"
     ASSISTANT = "assistant"
@@ -501,6 +516,27 @@ class ModelCapability(BaseModel):
     updated_at: datetime
 
 
+class ToolRuntimeSnapshot(BaseModel):
+    """Tool execution runtime selected for one Run."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    version: str = "native-v1"
+    execution_backend: ExecutionBackend = ExecutionBackend.FILESYSTEM
+
+
+class CapabilitySnapshotV1(BaseModel):
+    """Versioned, public-safe capability summary captured at Run creation."""
+
+    model_config = ConfigDict(extra="allow")
+
+    version: str = "capability_snapshot.v1"
+    revision: int = Field(default=1, ge=1)
+    tool_runtime: ToolRuntimeSnapshot
+    model_capability: ModelCapability | None = None
+    permission_policy: PermissionPolicy | None = None
+
+
 class ContextUsage(BaseModel):
     estimated_prompt_tokens: int
     history_tokens: int
@@ -515,6 +551,18 @@ class ContextUsage(BaseModel):
 
 
 class RuntimeEvent(BaseModel):
-    kind: str
+    kind: RuntimeEventKind | str
     payload: dict[str, Any] = Field(default_factory=dict)
     sequence: int | None = None
+
+    @field_validator("kind", mode="before")
+    @classmethod
+    def normalize_known_kind(cls, value: Any) -> Any:
+        if isinstance(value, RuntimeEventKind):
+            return value
+        if isinstance(value, str):
+            try:
+                return RuntimeEventKind(value)
+            except ValueError:
+                return value
+        return value

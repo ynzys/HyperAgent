@@ -111,7 +111,7 @@ def test_delete_removes_foundation_history_and_target_checkpoint(tmp_path: Path,
         )
         conn.execute(
             "INSERT INTO run_capability_snapshots VALUES (?, ?, ?, ?, ?)",
-            (run.id, 1, '{"mode":"demo"}', "snapshot-hash", "2026-01-01T00:00:00+00:00"),
+            (run.id, 2, '{"mode":"demo"}', "snapshot-hash", "2026-01-01T00:00:00+00:00"),
         )
     main.store.mark_run(run.id, RunStatus.SUCCEEDED)
 

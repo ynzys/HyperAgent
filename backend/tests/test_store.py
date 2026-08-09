@@ -29,6 +29,38 @@ def test_project_conversation_and_run_are_persistent(tmp_path: Path):
     assert reopened.runs[0].id == run.id
 
 
+def test_run_capability_snapshot_revision_is_persisted_and_updated(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    store = Store(tmp_path / "state" / "foundation.sqlite3")
+    project = store.open_project(str(workspace))
+    conversation = store.create_conversation(project.id)
+    snapshot = {
+        "version": "capability_snapshot.v1",
+        "revision": 1,
+        "tool_runtime": {"version": "native-v1", "execution_backend": "filesystem"},
+    }
+
+    _message, run = store.begin_run(conversation.id, "Explain this project", {"mode": "demo"}, snapshot)
+
+    row = store.conn.execute(
+        "SELECT revision, snapshot_json, snapshot_hash FROM run_capability_snapshots WHERE run_id = ?",
+        (run.id,),
+    ).fetchone()
+    assert row["revision"] == 1
+    assert json.loads(row["snapshot_json"]) == snapshot
+    assert len(row["snapshot_hash"]) == 64
+
+    updated = {**snapshot, "native_resume": {"decisions": [{"type": "approve"}]}}
+    store.update_run_capability_snapshot(run.id, updated)
+    row = store.conn.execute(
+        "SELECT revision, snapshot_json FROM run_capability_snapshots WHERE run_id = ?",
+        (run.id,),
+    ).fetchone()
+    assert row["revision"] == 1
+    assert json.loads(row["snapshot_json"]) == updated
+
+
 def test_project_permission_policies_are_scoped_and_persistent(tmp_path: Path):
     first_workspace = tmp_path / "first"
     second_workspace = tmp_path / "second"

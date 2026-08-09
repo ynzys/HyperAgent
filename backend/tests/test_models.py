@@ -6,6 +6,8 @@ from app.models import (
     DEFAULT_AUTO_COMPACT_THRESHOLD,
     ModelProvider,
     RequestProtocol,
+    RuntimeEvent,
+    RuntimeEventKind,
     TransportMode,
     normalize_auto_compact_threshold,
     normalize_model_provider,
@@ -125,3 +127,16 @@ class TestContextSettings:
     def test_rejects_invalid_thresholds(self, value):
         with pytest.raises(ValueError):
             ContextSettings(auto_compact_threshold=value)
+
+
+class TestRuntimeEventKind:
+    def test_known_event_kind_validates_to_the_stable_enum(self):
+        event = RuntimeEvent(kind="assistant_delta", payload={"text": "hello"})
+
+        assert event.kind is RuntimeEventKind.ASSISTANT_DELTA
+        assert event.model_dump()["kind"] == "assistant_delta"
+
+    def test_unknown_event_kind_remains_forward_compatible(self):
+        event = RuntimeEvent(kind="future_event", payload={})
+
+        assert event.kind == "future_event"

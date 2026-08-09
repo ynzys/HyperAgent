@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import hashlib
 import sqlite3
 import threading
 import uuid
@@ -63,6 +64,10 @@ def uid() -> str:
 
 def dt(value: str | None) -> datetime | None:
     return datetime.fromisoformat(value) if value else None
+
+
+def snapshot_hash(snapshot_json: str) -> str:
+    return hashlib.sha256(snapshot_json.encode("utf-8")).hexdigest()
 
 
 class Store:
@@ -905,6 +910,8 @@ class Store:
         if project.removed:
             raise RuntimeError("Removed projects cannot start a Run")
         timestamp, message_id, run_id = now(), uid(), uid()
+        capability_snapshot_payload = capability_snapshot or {}
+        capability_snapshot_json = json.dumps(capability_snapshot_payload)
         with self.transaction() as conn:
             sequence = conn.execute("SELECT COALESCE(MAX(sequence), 0) + 1 FROM runs WHERE conversation_id = ?", (conversation_id,)).fetchone()[0]
             conn.execute("INSERT INTO messages VALUES (?, ?, ?, ?, ?, 'complete', ?, ?)", (message_id, conversation_id, run_id, MessageRole.USER, content, timestamp, timestamp))
@@ -921,12 +928,28 @@ class Store:
                     sequence,
                     RunStatus.QUEUED,
                     json.dumps(model_snapshot),
-                    json.dumps(capability_snapshot or {}),
+                    capability_snapshot_json,
                     permission_policy.model_dump_json() if permission_policy else "{}",
                 ),
             )
+            self._upsert_run_capability_snapshot(conn, run_id, capability_snapshot_payload, timestamp)
             conn.execute("UPDATE conversations SET updated_at = ? WHERE id = ?", (timestamp, conversation_id))
         return self.message(message_id), self.run(run_id)
+
+    def _upsert_run_capability_snapshot(self, conn: sqlite3.Connection, run_id: str, snapshot: dict[str, Any], timestamp: str | None = None) -> None:
+        revision = snapshot.get("revision", 1)
+        if not isinstance(revision, int) or revision < 1:
+            revision = 1
+        snapshot_json = json.dumps(snapshot, sort_keys=True)
+        conn.execute(
+            """INSERT INTO run_capability_snapshots
+               (run_id, revision, snapshot_json, snapshot_hash, created_at)
+               VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT(run_id, revision) DO UPDATE SET
+                 snapshot_json = excluded.snapshot_json,
+                 snapshot_hash = excluded.snapshot_hash""",
+            (run_id, revision, snapshot_json, snapshot_hash(snapshot_json), timestamp or now()),
+        )
 
     def update_run_capability_snapshot(self, run_id: str, snapshot: dict[str, Any]) -> Run:
         with self.transaction() as conn:
@@ -934,6 +957,8 @@ class Store:
                 "UPDATE runs SET capability_snapshot_json = ? WHERE id = ? AND status IN ('queued', 'waiting_approval')",
                 (json.dumps(snapshot), run_id),
             )
+            if cursor.rowcount == 1:
+                self._upsert_run_capability_snapshot(conn, run_id, snapshot)
         if cursor.rowcount != 1:
             raise RuntimeError("Run capabilities can only change before execution starts")
         return self.run(run_id)

@@ -357,6 +357,33 @@ def test_portable_history_policy_normalizes_provider_text_blocks():
     assert result.content == "你好！"
 
 
+def test_portable_history_policy_preserves_provider_blocks_for_google_genai():
+    captured: dict[str, Any] = {}
+
+    class FakeRequest:
+        def __init__(self, messages):
+            self.messages = messages
+
+        def override(self, **overrides):
+            return FakeRequest(overrides.get("messages", self.messages))
+
+    class FakeMiddleware:
+        pass
+
+    signed_content = [{"type": "text", "text": "hello", "extras": {"signature": "secret"}, "index": 0}]
+    request = FakeRequest([AIMessage(content=signed_content)])
+    middleware = runtime._portable_history_policy(FakeMiddleware, preserve_provider_blocks=True)
+
+    def handler(model_request):
+        captured["messages"] = model_request.messages
+        return AIMessage(content=signed_content)
+
+    result = middleware.wrap_model_call(request, handler)
+
+    assert captured["messages"][0].content == signed_content
+    assert result.content == signed_content
+
+
 def test_base_chat_stream_guard_replaces_textual_dsml_tool_calls():
     guard = runtime.BaseChatStreamGuard()
 

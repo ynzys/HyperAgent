@@ -12,7 +12,7 @@ from .compaction_quality import assess_compaction_summary
 from .context_usage import estimate_context_usage
 from pydantic import ValidationError
 
-from .models import ApprovalDecision, ContextSettings, ContextUsage, ModelCapability, ModelProfile, RunStatus, RuntimeEvent
+from .models import ApprovalDecision, CapabilitySnapshotV1, ContextSettings, ContextUsage, ModelCapability, ModelProfile, RunStatus, RuntimeEvent
 from .runtime import DeepAgentsAdapter, ManualCompactionResult, RunRequest, compaction_summary_text
 from .store import Store
 
@@ -338,17 +338,16 @@ class RuntimeService:
         return snapshot
 
     def _capability_snapshot(self, profile, permission_policy=None):
-        snapshot = {
-            "tool_runtime": {
+        capability = self.store.model_capability_for_profile(profile.id, profile.model) if profile else None
+        snapshot = CapabilitySnapshotV1(
+            tool_runtime={
                 "version": "native-v1",
-                "execution_backend": permission_policy.execution_backend.value if permission_policy else "filesystem",
-            }
-        }
-        if profile is None:
-            return snapshot
-        capability = self.store.model_capability_for_profile(profile.id, profile.model)
-        snapshot["model_capability"] = capability.model_dump(mode="json")
-        return snapshot
+                "execution_backend": permission_policy.execution_backend if permission_policy else "filesystem",
+            },
+            model_capability=capability,
+            permission_policy=permission_policy,
+        )
+        return snapshot.model_dump(mode="json", exclude_none=True)
 
     def _capability_for_run(self, run) -> ModelCapability | None:
         snapshot = run.capability_snapshot.get("model_capability")

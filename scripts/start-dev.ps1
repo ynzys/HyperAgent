@@ -2,55 +2,104 @@
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 
-Write-Host "=== HyperAgent 开发模式 ===" -ForegroundColor Cyan
+$dataRoot = if ($env:HYPERAGENT_DATA_DIR) { $env:HYPERAGENT_DATA_DIR } else { Join-Path $env:USERPROFILE ".hyperagent" }
+$stateRoot = Join-Path $dataRoot "hyperagent"
+$logRoot = if ($env:HYPERAGENT_LOG_DIR) { $env:HYPERAGENT_LOG_DIR } else { Join-Path $stateRoot "logs" }
+New-Item -ItemType Directory -Force -Path $logRoot | Out-Null
+$env:HYPERAGENT_DATA_DIR = $dataRoot
+$env:HYPERAGENT_LOG_DIR = $logRoot
+$env:HYPERAGENT_RUNTIME_PORT = "8765"
 
-# 1. 检查后端端口是否已被占用
-$portCheck = Get-NetTCPConnection -LocalPort 8765 -State Listen -ErrorAction SilentlyContinue
-$backendJob = $null
-if ($portCheck) {
-    Write-Host "[1/2] 端口 8765 已被占用，复用已有后端..." -ForegroundColor Yellow
-} else {
-    # 启动后端 (FastAPI)
-    Write-Host "[1/2] 启动后端 (port 8765)..." -ForegroundColor Yellow
-    $backendJob = Start-Job -Name "hyperagent-backend" -ArgumentList $root {
-        param($root)
-        Set-Location "$root\backend"
-        & python -m uvicorn app.main:app --host 127.0.0.1 --port 8765 --reload 2>&1
+$backendLog = Join-Path $logRoot "backend.log"
+$backendErrorLog = Join-Path $logRoot "backend.error.log"
+
+function Resolve-Executable([string]$name) {
+    $command = Get-Command $name -ErrorAction Stop
+    if ($command.Source) { return $command.Source }
+    if ($command.Path) { return $command.Path }
+    return $name
+}
+
+function Stop-ProcessTree([System.Diagnostics.Process]$process) {
+    if (-not $process -or $process.HasExited) { return }
+    & taskkill.exe /PID $process.Id /T /F *> $null
+    if (-not $process.HasExited) {
+        Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
     }
+}
 
-    # 等待后端就绪（最多 30 秒）
-    Write-Host "  等待后端启动..." -ForegroundColor Gray
-    $maxRetries = 30
-    $retry = 0
+function Show-LogTail([string]$path) {
+    if (Test-Path -LiteralPath $path) {
+        Write-Host "`n--- $path (last 30 lines) ---" -ForegroundColor DarkGray
+        Get-Content -LiteralPath $path -Tail 30 -ErrorAction SilentlyContinue
+    }
+}
+
+function Wait-ForRuntime([int]$timeoutSeconds) {
+    $deadline = (Get-Date).AddSeconds($timeoutSeconds)
     do {
-        Start-Sleep -Seconds 1
-        $retry++
         try {
-            $null = Invoke-WebRequest -Uri "http://127.0.0.1:8765/docs" -TimeoutSec 2 -UseBasicParsing -ErrorAction SilentlyContinue
-            $ready = $true
+            $response = Invoke-RestMethod -Uri "http://127.0.0.1:8765/health" -TimeoutSec 2
+            if ($response.ok -eq $true) { return $response }
         } catch {
-            $ready = $false
+            # Runtime is still starting.
         }
-    } while (-not $ready -and $retry -lt $maxRetries)
+        Start-Sleep -Milliseconds 500
+    } while ((Get-Date) -lt $deadline)
+    return $null
+}
 
-    if (-not $ready) {
-        Write-Host "  后端启动超时！请检查 backend 日志。" -ForegroundColor Red
-        Stop-Job -Name "hyperagent-backend" -ErrorAction SilentlyContinue
-        Remove-Job -Name "hyperagent-backend" -ErrorAction SilentlyContinue
-        exit 1
+Write-Host "=== HyperAgent 开发模式 ===" -ForegroundColor Cyan
+Write-Host "数据目录: $dataRoot" -ForegroundColor DarkGray
+Write-Host "日志目录: $logRoot" -ForegroundColor DarkGray
+
+$backendProcess = $null
+$ownsBackend = $false
+
+try {
+    $portCheck = Get-NetTCPConnection -LocalPort 8765 -State Listen -ErrorAction SilentlyContinue
+    if ($portCheck) {
+        Write-Host "[1/2] 端口 8765 已被占用，复用已有后端..." -ForegroundColor Yellow
+    } else {
+        Write-Host "[1/2] 启动后端 (port 8765)..." -ForegroundColor Yellow
+        $python = Resolve-Executable "python"
+        $backendProcess = Start-Process `
+            -FilePath $python `
+            -ArgumentList @("-m", "uvicorn", "app.main:app", "--app-dir", "backend", "--host", "127.0.0.1", "--port", "8765", "--reload") `
+            -WorkingDirectory $root `
+            -RedirectStandardOutput $backendLog `
+            -RedirectStandardError $backendErrorLog `
+            -WindowStyle Hidden `
+            -PassThru
+        $ownsBackend = $true
     }
-}
-Write-Host "  后端已就绪 ✅" -ForegroundColor Green
 
-# 2. 启动前端 (Vite dev server)
-Write-Host "[2/2] 启动前端 (port 7173)..." -ForegroundColor Yellow
-Set-Location "$root\frontend"
-npm run dev
+    $health = Wait-ForRuntime -timeoutSeconds 30
+    if (-not $health) {
+        Show-LogTail $backendLog
+        Show-LogTail $backendErrorLog
+        throw "HyperAgent Runtime 启动失败或超时。"
+    }
+    Write-Host "  后端已就绪 ✅" -ForegroundColor Green
 
-# 结束后清理
-Write-Host "`n=== 关闭中 ===" -ForegroundColor Cyan
-if ($backendJob -and $backendJob.State -eq "Running") {
-    Stop-Job -Name "hyperagent-backend"
+    Write-Host "[2/2] 启动前端 (port 7173)..." -ForegroundColor Yellow
+    Set-Location (Join-Path $root "frontend")
+    npm.cmd run dev
+    if ($LASTEXITCODE -ne 0) {
+        throw "Vite 退出，代码: $LASTEXITCODE"
+    }
+} catch {
+    Write-Host "启动失败: $($_.Exception.Message)" -ForegroundColor Red
+    Show-LogTail $backendLog
+    Show-LogTail $backendErrorLog
+    exit 1
+} finally {
+    Write-Host "`n=== 关闭中 ===" -ForegroundColor Cyan
+    if ($ownsBackend) {
+        Stop-ProcessTree $backendProcess
+        Write-Host "  已停止本次启动的 Runtime" -ForegroundColor Gray
+    }
+    Set-Location $root
 }
-Remove-Job -Name "hyperagent-backend" -ErrorAction SilentlyContinue
-Write-Host "已停止所有服务。" -ForegroundColor Green
+
+Write-Host "已停止本次启动的服务。" -ForegroundColor Green

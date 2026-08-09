@@ -1,5 +1,6 @@
 import { createServer } from "node:net";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { createWriteStream } from "node:fs";
+import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
@@ -22,10 +23,18 @@ function reservePort() {
   });
 }
 
-function start(command, args, options) {
+function start(command, args, { logPath, ...options } = {}) {
   const child = spawn(command, args, { windowsHide: true, stdio: ["ignore", "pipe", "pipe"], ...options });
-  child.stdout.on("data", (chunk) => process.stdout.write(chunk));
-  child.stderr.on("data", (chunk) => process.stderr.write(chunk));
+  const log = logPath ? createWriteStream(logPath, { flags: "a" }) : null;
+  child.stdout.on("data", (chunk) => {
+    process.stdout.write(chunk);
+    log?.write(chunk);
+  });
+  child.stderr.on("data", (chunk) => {
+    process.stderr.write(chunk);
+    log?.write(chunk);
+  });
+  child.once("close", () => log?.end());
   return child;
 }
 
@@ -43,6 +52,21 @@ async function waitFor(url, label) {
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
   throw new Error(`Timed out waiting for ${label}: ${lastError?.message || "unknown error"}`);
+}
+
+async function waitForStopped(url, label) {
+  const deadline = Date.now() + 10_000;
+  let lastError;
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch(url);
+      lastError = new Error(`${label} still returned ${response.status}`);
+    } catch (error) {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  throw new Error(`Timed out waiting for ${label} to stop: ${lastError?.message || "unknown error"}`);
 }
 
 async function waitForNativePreview(browser, url) {
@@ -63,6 +87,24 @@ async function invokeNativePreview(page, command, args) {
   }, { command, args });
 }
 
+async function writeShellDiagnostics(page, logRoot, apiPort, label) {
+  const diagnosticsPath = path.join(logRoot, "failure-diagnostics.txt");
+  const lines = [`failure: ${label}`];
+  if (page) {
+    lines.push(`url: ${page.url()}`);
+    lines.push(`title: ${await page.title().catch((error) => `unavailable: ${error.message}`)}`);
+    const bodyText = await page.locator("body").innerText({ timeout: 1_000 }).catch((error) => `unavailable: ${error.message}`);
+    lines.push(`body:\n${bodyText.slice(0, 4_000)}`);
+    await page.screenshot({ path: path.join(logRoot, "shell-failure.png"), fullPage: true }).catch(() => {});
+  }
+  const projectsText = await fetch(`http://127.0.0.1:${apiPort}/projects`)
+    .then(async (response) => `${response.status} ${await response.text()}`)
+    .catch((error) => `unavailable: ${error.message}`);
+  lines.push(`projects:\n${projectsText.slice(0, 4_000)}`);
+  await writeFile(diagnosticsPath, lines.join("\n\n"), "utf8");
+  console.error(`Tauri smoke diagnostics written to ${diagnosticsPath}`);
+}
+
 async function stop(child) {
   if (!child || child.exitCode !== null || child.signalCode !== null) return;
   child.kill();
@@ -78,22 +120,54 @@ async function stop(child) {
 
 const dataRoot = await mkdtemp(path.join(os.tmpdir(), "hyperagent-tauri-smoke-"));
 const workspace = path.join(dataRoot, "workspace");
+const logRoot = path.join(dataRoot, "logs");
+await mkdir(logRoot);
 const apiPort = await reservePort();
 const debugPort = await reservePort();
 let backend;
 let desktop;
 let browser;
+let smokePassed = false;
+const viteEnvPath = path.join(frontendDir, ".env.local");
+let previousViteEnv = null;
+let hadPreviousViteEnv = false;
 
 try {
   await mkdir(workspace);
   await writeFile(path.join(workspace, "index.html"), "<!doctype html><title>Native preview smoke</title><h1>Native preview smoke</h1><a href=\"next.html\">Open next page</a>", "utf8");
   await writeFile(path.join(workspace, "next.html"), "<!doctype html><title>Native preview next</title><h1>Native preview next</h1>", "utf8");
   await writeFile(path.join(workspace, "links.md"), "[Open Markdown web link](https://example.com/markdown-preview)", "utf8");
+  try {
+    previousViteEnv = await readFile(viteEnvPath, "utf8");
+    hadPreviousViteEnv = true;
+  } catch {
+    previousViteEnv = null;
+  }
+  await writeFile(
+    viteEnvPath,
+    [
+      `VITE_HYPERAGENT_API_URL=http://127.0.0.1:${apiPort}`,
+      `VITE_HYPERAGENT_SMOKE_PROJECT_PATH=${workspace.replaceAll("\\", "/")}`,
+      "",
+    ].join("\n"),
+    "utf8",
+  );
   backend = start(python, ["-m", "uvicorn", "app.main:app", "--app-dir", "backend", "--host", "127.0.0.1", "--port", String(apiPort)], {
     cwd: repositoryDir,
-    env: { ...process.env, HYPERAGENT_DATA_DIR: path.join(dataRoot, "data") },
+    env: {
+      ...process.env,
+      HYPERAGENT_DATA_DIR: path.join(dataRoot, "data"),
+      HYPERAGENT_LOG_DIR: logRoot,
+      HYPERAGENT_RUNTIME_PORT: String(apiPort),
+    },
+    logPath: path.join(logRoot, "backend.log"),
   });
   await waitFor(`http://127.0.0.1:${apiPort}/health`, "isolated Runtime");
+  const health = await (await fetch(`http://127.0.0.1:${apiPort}/health`)).json();
+  for (const key of ["data_root", "state_root", "log_root", "database", "runtime_dir"]) {
+    if (typeof health[key] !== "string" || !health[key]) throw new Error(`Runtime health is missing ${key}`);
+  }
+  await stat(path.join(logRoot, "backend.log"));
 
   const smokeEnv = {
     ...process.env,
@@ -107,6 +181,7 @@ try {
   const build = start(buildCommand, buildArgs, {
     cwd: frontendDir,
     env: smokeEnv,
+    logPath: path.join(logRoot, "tauri-build.log"),
   });
   const buildExit = await new Promise((resolve) => build.once("exit", resolve));
   if (buildExit !== 0) throw new Error(`Tauri smoke build failed with exit code ${buildExit}`);
@@ -118,15 +193,23 @@ try {
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${debugPort}`,
       WEBVIEW2_USER_DATA_FOLDER: path.join(dataRoot, "webview2"),
     },
+    logPath: path.join(logRoot, "desktop.log"),
   });
   await waitFor(`http://127.0.0.1:${debugPort}/json/version`, "Tauri WebView2 debugging endpoint");
   browser = await chromium.connectOverCDP(`http://127.0.0.1:${debugPort}`);
   const page = browser.contexts()[0]?.pages()[0];
   if (!page) throw new Error("Tauri opened without a WebView page");
+  page.on("console", (message) => console.log(`[webview:${message.type()}] ${message.text()}`));
+  page.on("pageerror", (error) => console.error(`[webview:pageerror] ${error.message}`));
 
-  await page.getByRole("button", { name: "Open local folder" }).click();
   const projectButton = page.getByRole("button", { name: "workspace", exact: true });
-  await projectButton.waitFor();
+  try {
+    await page.getByRole("button", { name: "Open local folder" }).click();
+    await projectButton.waitFor();
+  } catch (error) {
+    await writeShellDiagnostics(page, logRoot, apiPort, error instanceof Error ? error.message : String(error));
+    throw error;
+  }
   await page.getByRole("button", { name: "New chat", exact: true }).click();
   const composer = page.getByPlaceholder("Ask about this project...");
   await composer.fill("Native smoke test");
@@ -206,14 +289,29 @@ try {
   await page.reload();
   await projectButton.waitFor();
 
+  smokePassed = true;
   console.log("Tauri native smoke test passed.");
 } finally {
   await browser?.close();
   await stop(desktop);
   await stop(backend);
-  try {
-    await rm(dataRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 250 });
-  } catch (error) {
-    console.error(`Unable to remove smoke temporary data at ${dataRoot}: ${error.message}`);
+  if (hadPreviousViteEnv) {
+    await writeFile(viteEnvPath, previousViteEnv, "utf8");
+  } else {
+    await rm(viteEnvPath, { force: true });
+  }
+  if (smokePassed) {
+    try {
+      await waitForStopped(`http://127.0.0.1:${apiPort}/health`, "isolated Runtime");
+    } catch (error) {
+      console.error(error.message);
+    }
+    try {
+      await rm(dataRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 250 });
+    } catch (error) {
+      console.error(`Unable to remove smoke temporary data at ${dataRoot}: ${error.message}`);
+    }
+  } else {
+    console.error(`Tauri smoke data retained for diagnosis: ${dataRoot}`);
   }
 }

@@ -62,6 +62,19 @@ def test_app_lifespan_closes_store(main_app, monkeypatch):
     assert closed == [True]
 
 
+def test_health_reports_runtime_paths(main_app):
+    client = TestClient(main_app.app)
+
+    payload = client.get("/health").json()
+
+    assert payload["ok"] is True
+    assert payload["data_root"]
+    assert payload["state_root"]
+    assert payload["log_root"]
+    assert payload["database"].endswith("foundation.sqlite3")
+    assert payload["runtime_dir"].endswith("runtime")
+
+
 def test_send_message_returns_public_run_summary(main_app, tmp_path, monkeypatch):
     conversation, run = _project_conversation_run(main_app, tmp_path)
     message = main_app.store.create_completed_assistant_message(run.id, "queued")

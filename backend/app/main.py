@@ -64,6 +64,8 @@ def run_summary_response(run: "Run") -> RunSummary:
 
 DATA_ROOT = Path(os.environ.get("HYPERAGENT_DATA_DIR", Path.home() / ".hyperagent"))
 STATE_ROOT = DATA_ROOT / "hyperagent"
+LOG_ROOT = Path(os.environ.get("HYPERAGENT_LOG_DIR", STATE_ROOT / "logs"))
+LOG_ROOT.mkdir(parents=True, exist_ok=True)
 store = Store(STATE_ROOT / "foundation.sqlite3")
 local_env = LocalEnvStore(STATE_ROOT / ".env")
 local_env.load_into_process()
@@ -410,7 +412,14 @@ class ModelCapabilityRequest(BaseModel):
 
 @app.get("/health")
 def health():
-    return {"ok": True, "data_root": str(DATA_ROOT)}
+    return {
+        "ok": True,
+        "data_root": str(DATA_ROOT),
+        "state_root": str(STATE_ROOT),
+        "log_root": str(LOG_ROOT),
+        "database": str(store.path),
+        "runtime_dir": str(service.adapter.runtime_dir),
+    }
 
 
 @app.get("/runtime/request-token")

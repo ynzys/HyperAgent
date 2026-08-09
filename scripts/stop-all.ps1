@@ -2,6 +2,11 @@
 $ErrorActionPreference = "SilentlyContinue"
 
 Write-Host "=== HyperAgent 停止 ===" -ForegroundColor Cyan
+$stopFailed = $false
+
+function Test-PortFree([int]$port) {
+    return -not (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue)
+}
 
 # 1. 停止后端 uvicorn (port 8765)
 Write-Host "[1/3] 停止后端 (port 8765)..." -ForegroundColor Yellow
@@ -21,7 +26,12 @@ if ($uvicornProcs) {
         Stop-Process -Id $_.ProcessId -Force
     }
     Start-Sleep -Seconds 1
-    Write-Host "  后端已停止 ✅" -ForegroundColor Green
+    if (Test-PortFree 8765) {
+        Write-Host "  后端已停止 ✅" -ForegroundColor Green
+    } else {
+        Write-Host "  后端端口 8765 仍被占用" -ForegroundColor Red
+        $stopFailed = $true
+    }
 } else {
     Write-Host "  后端未在运行" -ForegroundColor DarkGray
 }
@@ -35,7 +45,15 @@ if ($tauriProcs) {
         Write-Host "  停止 PID $($_.Id) (Tauri App)" -ForegroundColor Gray
         Stop-Process -Id $_.Id -Force
     }
-    Write-Host "  Tauri App 已停止 ✅" -ForegroundColor Green
+    Start-Sleep -Milliseconds 500
+    $remainingApp = Get-Process -Name "app" -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -like "*HyperAgent*" }
+    if ($remainingApp) {
+        Write-Host "  Tauri App 仍有进程残留" -ForegroundColor Red
+        $stopFailed = $true
+    } else {
+        Write-Host "  Tauri App 已停止 ✅" -ForegroundColor Green
+    }
 } else {
     Write-Host "  Tauri App 未在运行" -ForegroundColor DarkGray
 }
@@ -59,7 +77,13 @@ if ($viteProcs) {
         Write-Host "  停止 PID $($_.ProcessId) (Vite)" -ForegroundColor Gray
         Stop-Process -Id $_.ProcessId -Force
     }
-    Write-Host "  前端已停止 ✅" -ForegroundColor Green
+    Start-Sleep -Milliseconds 500
+    if (Test-PortFree 7173) {
+        Write-Host "  前端已停止 ✅" -ForegroundColor Green
+    } else {
+        Write-Host "  前端端口 7173 仍被占用" -ForegroundColor Red
+        $stopFailed = $true
+    }
 } else {
     Write-Host "  前端未在运行" -ForegroundColor DarkGray
 }
@@ -72,6 +96,11 @@ if ($jobHosts) {
         Write-Host "  清理 job 宿主 PID $($_.ProcessId)" -ForegroundColor Gray
         Stop-Process -Id $_.ProcessId -Force
     }
+}
+
+if ($stopFailed) {
+    Write-Host "`n=== 停止未完全成功，请检查占用进程 ===" -ForegroundColor Red
+    exit 1
 }
 
 Write-Host "`n=== 所有服务已停止 ===" -ForegroundColor Green

@@ -42,7 +42,16 @@ npm run tauri dev
 
 The Tauri development shell uses the native Windows folder dialog and the same local HTTP/SSE contract. It is not yet a distributable application: Python sidecar packaging, installer creation, signing, automatic updates, and cross-platform packaging remain deferred.
 
-In Model settings, add an OpenAI-compatible API URL, choose or enter a model ID, and save its API key. The key is written only to `%USERPROFILE%\.hyperagent\hyperagent\.env`; SQLite retains profile metadata and key-configured state, not the key itself. A saved key may be explicitly revealed in the local settings UI.
+For the Windows desktop development path, the repository also provides one-command scripts from the repo root:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\start-all.ps1
+powershell -ExecutionPolicy Bypass -File scripts\stop-all.ps1
+```
+
+`start-all.ps1` starts the Runtime, Vite, and the Tauri shell, waits on `/health`, and prints the data and log directories. By default logs are written under `%USERPROFILE%\.hyperagent\hyperagent\logs`; override with `HYPERAGENT_DATA_DIR` or `HYPERAGENT_LOG_DIR` when you want separate runtime data or diagnostic folders.
+
+In Model settings, add an OpenAI-compatible, Anthropic, or Gemini API URL, choose or enter a model ID, and save its API key. The key is written only to `%USERPROFILE%\.hyperagent\hyperagent\.env`; SQLite retains profile metadata and key-configured state, not the key itself. A saved key may be explicitly revealed in the local settings UI.
 
 ### Isolated data root for development and review
 

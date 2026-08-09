@@ -6,7 +6,13 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
-- Reserve this section for changes after `v0.1.1`.
+- Reserve this section for changes after `v0.1.2`.
+
+## [0.1.2] - 2026-08-09
+
+- Add provider-native model discovery refresh for OpenAI-compatible, Anthropic, and Gemini profiles.
+- Keep Anthropic model discovery protocol-clean: use `{base_url}/v1/models` and prompt manual entry when compatible gateways do not expose a model list.
+- Preserve the existing Settings model-list behavior for provider-native profiles, including manual add/remove and cached discovered models.
 
 ## [0.1.1] - 2026-08-08
 

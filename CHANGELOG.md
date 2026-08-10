@@ -6,7 +6,13 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
-- Reserve this section for changes after `v0.1.2`.
+- Reserve this section for changes after `v0.1.3`.
+
+## [0.1.3] - 2026-08-10
+
+- Complete the second-priority hardening pass for the desktop runtime foundation.
+- Stabilize Windows desktop startup/shutdown scripts, runtime health diagnostics, log/data-root reporting, and Tauri smoke coverage.
+- Keep this release scoped to foundation hardening without changing user-facing business flows.
 
 ## [0.1.2] - 2026-08-09
 

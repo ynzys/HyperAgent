@@ -98,11 +98,16 @@ describe("runEventTimelineLabel", () => {
     expect(runEventTimelineLabel({
       kind: "approval_required",
       sequence: 4,
-      payload: { approval: { action_payload: { tools: [{ name: "execute" }] } } },
+      payload: { version: "run_event.v1", tools: [{ index: 1, name: "execute" }], status: "pending" },
     })).toBe("Approval requested: execute");
     expect(runEventTimelineLabel({
-      kind: "error",
+      kind: "approval_required",
       sequence: 5,
+      payload: { approval: { action_payload: { tools: [{ name: "read_file" }] } } },
+    })).toBe("Approval requested: read_file");
+    expect(runEventTimelineLabel({
+      kind: "error",
+      sequence: 6,
       payload: { code: "tool_rejected", message: "The tool request was rejected." },
     })).toBe("Run failed: The tool request was rejected.");
   });

@@ -19,12 +19,18 @@ function payloadString(payload: Record<string, unknown>, keys: string[]) {
   return null;
 }
 
-function approvalToolName(approval: unknown) {
-  if (!isRecord(approval) || !isRecord(approval.action_payload)) return null;
-  const tools = approval.action_payload.tools;
+function toolNamesFromList(tools: unknown) {
   if (!Array.isArray(tools) || !tools.length) return null;
   const names = tools.map((tool) => isRecord(tool) && typeof tool.name === "string" ? tool.name : null).filter(Boolean);
   return names.length ? names.join(", ") : null;
+}
+
+function approvalToolName(payload: Record<string, unknown>) {
+  const publicTools = toolNamesFromList(payload.tools);
+  if (publicTools) return publicTools;
+  const approval = payload.approval;
+  if (!isRecord(approval) || !isRecord(approval.action_payload)) return null;
+  return toolNamesFromList(approval.action_payload.tools);
 }
 
 export function runEventTimelineLabel(event: RunEvent) {
@@ -52,7 +58,7 @@ export function runEventTimelineLabel(event: RunEvent) {
       return `${tool ? `Tool failed: ${tool}` : "Tool failed"}${message ? ` — ${message}` : ""}`;
     }
     case "approval_required": {
-      const tool = approvalToolName(payload.approval);
+      const tool = approvalToolName(payload);
       return tool ? `Approval requested: ${tool}` : "Approval requested";
     }
     case "approval_resolved": {

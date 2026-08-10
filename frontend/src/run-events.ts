@@ -37,6 +37,15 @@ type SequencedRunEvent<K extends SequencedRunEventKind, P> = {
   payload: P;
 };
 
+type ToolSummary = { index?: number; name?: string } & Record<string, unknown>;
+type ApprovalRunEventPayload = {
+  version?: string;
+  approval?: unknown;
+  tools?: ToolSummary[];
+  status?: string;
+  decision?: string | null;
+} & Record<string, unknown>;
+
 export type RunEvent =
   | SequencedRunEvent<"runtime", Record<string, unknown>>
   | SequencedRunEvent<"assistant_delta", { text?: string; metadata?: unknown }>
@@ -45,8 +54,8 @@ export type RunEvent =
   | SequencedRunEvent<"tool.started", Record<string, unknown>>
   | SequencedRunEvent<"tool.completed", Record<string, unknown>>
   | SequencedRunEvent<"tool.failed", { code?: string; message?: string } & Record<string, unknown>>
-  | SequencedRunEvent<"approval_required", { approval?: unknown } & Record<string, unknown>>
-  | SequencedRunEvent<"approval_resolved", { approval?: unknown } & Record<string, unknown>>
+  | SequencedRunEvent<"approval_required", ApprovalRunEventPayload>
+  | SequencedRunEvent<"approval_resolved", ApprovalRunEventPayload>
   | SequencedRunEvent<"capability.snapshot.updated", Record<string, unknown>>
   | SequencedRunEvent<"completed", Record<string, unknown>>
   | SequencedRunEvent<"error", { code?: string; message?: string } & Record<string, unknown>>

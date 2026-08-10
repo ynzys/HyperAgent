@@ -7,6 +7,7 @@ import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 from .compaction_quality import assess_compaction_summary
 from .context_usage import estimate_context_usage
@@ -34,6 +35,39 @@ _ACTIVE_RUN_STATUSES = frozenset(
 )
 # Terminal writes may only transition from active statuses, keeping terminal states monotonic.
 _TERMINAL_FROM_STATUSES = tuple(_ACTIVE_RUN_STATUSES)
+
+
+def _tool_action_summaries(actions: list[Any]) -> list[dict[str, Any]]:
+    """Return the public tool summary used by Run event payloads.
+
+    The native Deep Agents interrupt remains stored inside the approval action
+    payload for resume fidelity.  Run events expose this smaller, stable shape
+    so the frontend does not need to depend on provider/runtime internals.
+    """
+
+    summaries: list[dict[str, Any]] = []
+    for index, action in enumerate(actions, start=1):
+        name = action.get("name") if isinstance(action, dict) else None
+        summaries.append({"index": index, "name": name if isinstance(name, str) and name else "unknown_tool"})
+    return summaries
+
+
+def _approval_event_payload(approval, actions: list[Any] | None = None) -> dict[str, Any]:
+    source_actions = actions
+    if source_actions is None:
+        payload_tools = approval.action_payload.get("tools") if isinstance(approval.action_payload, dict) else None
+        source_actions = payload_tools if isinstance(payload_tools, list) else []
+    payload: dict[str, Any] = {
+        "version": "run_event.v1",
+        "approval": approval.model_dump(mode="json"),
+        "tools": _tool_action_summaries(source_actions),
+    }
+    if approval.decision is not None:
+        payload["decision"] = approval.decision
+    payload["status"] = approval.status.value
+    return payload
+
+
 class RuntimeService:
     def __init__(self, store: Store) -> None:
         self.store = store
@@ -232,7 +266,7 @@ class RuntimeService:
                 raise RuntimeError("Approval has an invalid Deep Agents interrupt")
 
             decided = self.store.decide_approval(approval.id, decision is ApprovalDecision.APPROVE, decision.value)
-            self.store.add_event(run.id, "approval_resolved", {"approval": decided.model_dump(mode="json")})
+            self.store.add_event(run.id, "approval_resolved", _approval_event_payload(decided, actions))
             if decision is ApprovalDecision.REJECT:
                 self.store.mark_run(
                     run.id,
@@ -536,8 +570,8 @@ class RuntimeService:
                     cancel_event=cancel_event,
                 )
                 async for event in self.adapter.start(request):
-                    self.store.add_event(run_id, event.kind, event.payload)
                     if event.kind == "assistant_delta":
+                        self.store.add_event(run_id, event.kind, event.payload)
                         text = event.payload["text"]
                         if replay_remaining > 0:
                             skip = min(replay_remaining, len(text))
@@ -549,9 +583,11 @@ class RuntimeService:
                             assistant = self.store.create_assistant_message(run_id)
                         assistant = self.store.append_message(assistant.id, text)
                     elif event.kind == "context_compacted":
+                        self.store.add_event(run_id, event.kind, event.payload)
                         compaction_detected = True
                         continue
                     elif event.kind == "context_summary":
+                        self.store.add_event(run_id, event.kind, event.payload)
                         pending_compaction_summary = event.payload["summary"]
                     elif event.kind == "tool_interrupt":
                         interrupt = event.payload.get("interrupt")
@@ -566,14 +602,16 @@ class RuntimeService:
                             "deepagents.tool-interrupt",
                             {"interrupt": interrupt, "tools": actions},
                         )
-                        self.store.add_event(run_id, "approval_required", {"approval": approval.model_dump(mode="json")})
+                        self.store.add_event(run_id, "approval_required", _approval_event_payload(approval, actions))
                         return
                     elif event.kind == "error":
+                        self.store.add_event(run_id, event.kind, event.payload)
                         self.store.mark_run(run_id, RunStatus.FAILED, error=(event.payload["code"], event.payload["message"]), from_statuses=_TERMINAL_FROM_STATUSES)
                         if assistant is None:
                             assistant = self.store.create_assistant_message(run_id)
                         self.store.append_message(assistant.id, f"Unable to continue: {event.payload['message']}", complete=True)
                     elif event.kind == "completed":
+                        self.store.add_event(run_id, event.kind, event.payload)
                         if compaction_detected or pending_compaction_summary:
                             self._record_checkpoint_compaction(
                                 run.conversation_id,
@@ -590,6 +628,8 @@ class RuntimeService:
                             assistant = self.store.create_assistant_message(run_id)
                         self.store.append_message(assistant.id, "", complete=True)
                         self.store.mark_run(run_id, RunStatus.SUCCEEDED, from_statuses=_TERMINAL_FROM_STATUSES)
+                    else:
+                        self.store.add_event(run_id, event.kind, event.payload)
             except asyncio.CancelledError:
                 self._record_cancellation(run_id)
                 raise

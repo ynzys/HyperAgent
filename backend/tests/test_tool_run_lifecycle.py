@@ -80,17 +80,35 @@ def test_native_tool_interrupt_waits_for_a_real_call_then_resumes_every_action(t
         assert approval.action_kind == "deepagents.tool-interrupt"
         assert [tool["name"] for tool in approval.action_payload["tools"]] == ["read_file", "glob"]
         approval_event = next(payload for kind, payload in store.events_for_run(run.id) if kind == "approval_required")
-        assert approval_event == {"approval": approval.model_dump(mode="json")}
+        assert approval_event == {
+            "version": "run_event.v1",
+            "approval": approval.model_dump(mode="json"),
+            "tools": [
+                {"index": 1, "name": "read_file"},
+                {"index": 2, "name": "glob"},
+            ],
+            "status": "pending",
+        }
 
         decided, resumed = await service.decide_approval(approval.id, ApprovalDecision.APPROVE)
         assert decided.decision == "approve"
+        resolved_event = next(payload for kind, payload in store.events_for_run(run.id) if kind == "approval_resolved")
+        assert resolved_event == {
+            "version": "run_event.v1",
+            "approval": decided.model_dump(mode="json"),
+            "tools": [
+                {"index": 1, "name": "read_file"},
+                {"index": 2, "name": "glob"},
+            ],
+            "decision": "approve",
+            "status": "approved",
+        }
         assert resumed.status in {RunStatus.QUEUED, RunStatus.RESOLVING, RunStatus.RUNNING, RunStatus.SUCCEEDED}
         await wait_for(lambda: store.run(run.id).status is RunStatus.SUCCEEDED)
 
         assert len(adapter.requests) == 2
         assert adapter.requests[1].resume == {"decisions": [{"type": "approve"}, {"type": "approve"}]}
         assert [kind for kind, _payload in store.events_for_run(run.id)] == [
-            "tool_interrupt",
             "approval_required",
             "approval_resolved",
             "assistant_delta",
@@ -116,7 +134,6 @@ def test_rejected_native_tool_call_stops_the_run_without_resuming(tmp_path: Path
         assert store.project_permission_policy(project.id) == policy
         assert len(adapter.requests) == 1
         assert [kind for kind, _payload in store.events_for_run(run.id)] == [
-            "tool_interrupt",
             "approval_required",
             "approval_resolved",
         ]

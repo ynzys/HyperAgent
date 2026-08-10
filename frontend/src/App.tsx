@@ -1,13 +1,14 @@
 import { Fragment, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Minimize2, Monitor, Moon, PanelLeftOpen, PanelRightClose, PanelRightOpen, Scan, Sun } from "lucide-react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { api, type ApprovalDecision, type Conversation, type Detail, type ModelCatalog, type Profile, type Project, type ProjectListState } from "./api";
+import { api, type ApprovalDecision, type Conversation, type Detail, type ModelCatalog, type Profile, type Project, type ProjectListState, type Run } from "./api";
 import { ArchiveProjectDialog, DeleteConversationDialog, DeleteProjectDialog, RemoveProjectDialog } from "./DeleteDialog";
 import type { PendingDeletion } from "./DeleteDialog";
 import { Settings } from "./Settings";
 import { MessageView } from "./MessageView";
 import { Composer } from "./Composer";
 import { ApprovalCard } from "./ApprovalCard";
+import { RunTimeline } from "./RunTimeline";
 import { modelCapabilityVersionKey } from "./model-capability-key";
 import { PreviewRail } from "./preview/PreviewRail";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
@@ -128,6 +129,22 @@ export function App() {
   const currentRun = state.conversation && selectedConversationActiveRunId
     ? state.conversation.runs.find((run) => run.id === selectedConversationActiveRunId) || activeRun(state.conversation.runs)
     : null;
+  const runTimelineGroups = useMemo(() => {
+    const byMessage = new Map<string, Run[]>();
+    const orphaned: Run[] = [];
+    if (!state.conversation) return { byMessage, orphaned };
+    const messageIds = new Set(state.conversation.messages.map((message) => message.id));
+    const sortedRuns = [...state.conversation.runs].sort((a, b) => a.sequence - b.sequence);
+    for (const run of sortedRuns) {
+      const anchorId = runAnchorMessageId(run, state.conversation.messages);
+      if (messageIds.has(anchorId)) {
+        byMessage.set(anchorId, [...(byMessage.get(anchorId) || []), run]);
+      } else {
+        orphaned.push(run);
+      }
+    }
+    return { byMessage, orphaned };
+  }, [state.conversation]);
   const queuedMessageCount = state.conversation?.messages.filter((message) => (
     message.role === "user" && state.conversation?.runs.some((run) => (
       run.status === "queued" && (message.run_id === run.id || message.id === run.trigger_message_id)
@@ -665,10 +682,10 @@ export function App() {
         {isArchivedConversation && <div className="archived-conversation-notice" role="status">This chat is archived. Restore it from its menu before sending messages or changing its model.</div>}
         <div className="transcript" ref={transcriptRef} onScroll={(event) => updateTranscriptFollowState(event.currentTarget)}>
           {state.conversation.messages.length
-            ? state.conversation.messages.map((message) => <Fragment key={message.id}><MessageView message={message} />{currentRun && runAnchorMessageId(currentRun, state.conversation!.messages) === message.id && <div className="run-strip"><span className="pulse" /> Run active. Events are being persisted locally.</div>}</Fragment>)
+            ? state.conversation.messages.map((message) => <Fragment key={message.id}><MessageView message={message} />{runTimelineGroups.byMessage.get(message.id)?.map((run) => <RunTimeline key={run.id} run={run} approvals={state.conversation!.approvals} />)}</Fragment>)
             : <div className="start-copy">This chat is ready. Send a message to start.</div>}
+          {runTimelineGroups.orphaned.map((run) => <RunTimeline key={run.id} run={run} approvals={state.conversation!.approvals} />)}
           {state.conversation.approvals.filter((approval) => approval.status === "pending").map((approval) => <ApprovalCard key={approval.id} approval={approval} deciding={decidingApprovalId === approval.id} onDecide={decideApproval} />)}
-          {currentRun && !state.conversation.messages.some((message) => message.id === runAnchorMessageId(currentRun, state.conversation!.messages)) && <div className="run-strip"><span className="pulse" /> Run active. Events are being persisted locally.</div>}
         </div>
         <Composer conversationId={state.conversation.conversation.id} project={state.project} queueCount={queuedMessageCount} archived={isArchivedConversation} runActive={isSelectedConversationRunning} compacting={isCompacting} cancelling={isCancellingSelectedRun} canStop={Boolean(selectedConversationActiveRunId)} profiles={state.profiles} modelIdsByProfile={modelIdsByProfile} selectedProfileId={selectedProfileId} selectedModelId={selectedModelId} contextCapabilityKey={contextCapabilityKey} modelSelectionDisabled={state.isLoadingConversation || isSelectedConversationRunning || isArchivedConversation || state.isChangingModel || isCompacting} conversationRevision={contextRevision} projectPolicyVersion={state.projectPolicyVersion} onSend={send} onCompact={compactConversation} onCancel={() => void cancel()} onModelSelect={updateConversationModel} />
       </>}

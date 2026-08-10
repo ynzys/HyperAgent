@@ -1,0 +1,109 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { api, type Run } from "../api";
+import { RunTimeline, runEventTimelineLabel } from "../RunTimeline";
+
+const run: Run = {
+  id: "run-1",
+  trigger_message_id: "message-1",
+  status: "completed",
+  sequence: 3,
+  capability_summary: {
+    version: "run_capability_summary.v1",
+    snapshot_version: "capability_snapshot.v1",
+    snapshot_revision: 1,
+    tool_runtime_version: "native-v1",
+    execution_backend: "filesystem",
+    model_id: "qwen",
+    model_context_window: 32768,
+    model_capability_source: "manual",
+    permission_preset: "controlled",
+    approval_required: true,
+  },
+};
+
+describe("RunTimeline", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("replays stable Run events only after expansion", async () => {
+    const close = vi.fn();
+    const events = vi.spyOn(api, "events").mockImplementation((runId, handler) => {
+      expect(runId).toBe("run-1");
+      handler({ kind: "tool.completed", sequence: 1, payload: { tool_id: "read_file" } });
+      handler({ kind: "completed", sequence: 2, payload: {} });
+      handler({ kind: "end", sequence: null, payload: {} });
+      return { close };
+    });
+
+    render(<RunTimeline run={run} approvals={[]} />);
+
+    expect(events).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Show event log" }));
+
+    expect(await screen.findByText("Tool completed: read_file")).toBeInTheDocument();
+    expect(screen.getByText("Run completed")).toBeInTheDocument();
+    expect(screen.getByText("1")).toHaveAttribute("title", "Runtime event sequence 1");
+    expect(screen.getByText("2")).toHaveAttribute("title", "Runtime event sequence 2");
+    expect(screen.getByText("Run #3 · Completed")).toBeInTheDocument();
+    expect(screen.getByText("Controlled · Filesystem · qwen")).toBeInTheDocument();
+    await waitFor(() => expect(close).toHaveBeenCalled());
+  });
+
+  it("shows contiguous visible numbering even when hidden assistant deltas create event sequence gaps", async () => {
+    vi.spyOn(api, "events").mockImplementation((_runId, handler) => {
+      handler({ kind: "runtime", sequence: 1, payload: { phase: "building" } });
+      handler({ kind: "assistant_delta", sequence: 2, payload: { text: "hidden from timeline" } });
+      handler({ kind: "completed", sequence: 3, payload: {} });
+      handler({ kind: "end", sequence: null, payload: {} });
+      return { close: vi.fn() };
+    });
+
+    render(<RunTimeline run={run} approvals={[]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Show event log" }));
+
+    expect(await screen.findByText("Runtime: building")).toBeInTheDocument();
+    expect(screen.getByText("Run completed")).toBeInTheDocument();
+    expect(screen.getByText("1")).toHaveAttribute("title", "Runtime event sequence 1");
+    expect(screen.getByText("2")).toHaveAttribute("title", "Runtime event sequence 3");
+    expect(screen.queryByText("3")).not.toBeInTheDocument();
+  });
+
+  it("surfaces pending approval state from the public approval list", () => {
+    vi.spyOn(api, "events").mockImplementation((_runId, handler) => {
+      handler({ kind: "end", sequence: null, payload: {} });
+      return { close: vi.fn() };
+    });
+
+    render(<RunTimeline
+      run={{ ...run, status: "waiting_approval" }}
+      approvals={[{
+        id: "approval-1",
+        run_id: "run-1",
+        status: "pending",
+        action_kind: "deepagents.tool-interrupt",
+        action_payload: { tools: [{ name: "read_file" }] },
+        requested_at: "2026-08-10T00:00:00Z",
+      }]}
+    />);
+
+    expect(screen.getByText("Run #3 · Waiting for approval")).toBeInTheDocument();
+    expect(screen.getByText("Approval needed")).toBeInTheDocument();
+  });
+});
+
+describe("runEventTimelineLabel", () => {
+  it("formats approval and error events without exposing raw payload JSON", () => {
+    expect(runEventTimelineLabel({
+      kind: "approval_required",
+      sequence: 4,
+      payload: { approval: { action_payload: { tools: [{ name: "execute" }] } } },
+    })).toBe("Approval requested: execute");
+    expect(runEventTimelineLabel({
+      kind: "error",
+      sequence: 5,
+      payload: { code: "tool_rejected", message: "The tool request was rejected." },
+    })).toBe("Run failed: The tool request was rejected.");
+  });
+});

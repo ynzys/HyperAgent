@@ -1,0 +1,171 @@
+import { useEffect, useMemo, useState } from "react";
+import { api, type Approval, type Run, type RunEvent } from "./api";
+
+const ACTIVE_RUN_STATUSES = new Set(["queued", "resolving", "running", "waiting_approval", "resuming"]);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function titleCase(value: string) {
+  return value.replace(/_/g, " ").replace(/\b\w/g, (char) => char.toUpperCase());
+}
+
+function payloadString(payload: Record<string, unknown>, keys: string[]) {
+  for (const key of keys) {
+    const value = payload[key];
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return null;
+}
+
+function approvalToolName(approval: unknown) {
+  if (!isRecord(approval) || !isRecord(approval.action_payload)) return null;
+  const tools = approval.action_payload.tools;
+  if (!Array.isArray(tools) || !tools.length) return null;
+  const names = tools.map((tool) => isRecord(tool) && typeof tool.name === "string" ? tool.name : null).filter(Boolean);
+  return names.length ? names.join(", ") : null;
+}
+
+export function runEventTimelineLabel(event: RunEvent) {
+  const payload = (isRecord(event.payload) ? event.payload : {}) as Record<string, unknown>;
+  switch (event.kind) {
+    case "runtime": {
+      const phase = payloadString(payload, ["phase", "status"]);
+      return phase ? `Runtime: ${phase}` : "Runtime event";
+    }
+    case "context_compacted":
+      return "Context compacted";
+    case "context_summary":
+      return "Context summary recorded";
+    case "tool.started": {
+      const tool = payloadString(payload, ["tool_id", "tool", "name", "action"]);
+      return tool ? `Tool started: ${tool}` : "Tool started";
+    }
+    case "tool.completed": {
+      const tool = payloadString(payload, ["tool_id", "tool", "name", "action"]);
+      return tool ? `Tool completed: ${tool}` : "Tool completed";
+    }
+    case "tool.failed": {
+      const tool = payloadString(payload, ["tool_id", "tool", "name", "action"]);
+      const message = payloadString(payload, ["message", "code"]);
+      return `${tool ? `Tool failed: ${tool}` : "Tool failed"}${message ? ` — ${message}` : ""}`;
+    }
+    case "approval_required": {
+      const tool = approvalToolName(payload.approval);
+      return tool ? `Approval requested: ${tool}` : "Approval requested";
+    }
+    case "approval_resolved": {
+      const approval = isRecord(payload.approval) ? payload.approval : {};
+      const decision = typeof approval.decision === "string" ? approval.decision : typeof approval.status === "string" ? approval.status : null;
+      return decision ? `Approval resolved: ${decision}` : "Approval resolved";
+    }
+    case "capability.snapshot.updated":
+      return "Capability snapshot updated";
+    case "completed":
+      return "Run completed";
+    case "cancelled":
+      return "Run cancelled";
+    case "error": {
+      const message = payloadString(payload, ["message", "code"]);
+      return message ? `Run failed: ${message}` : "Run failed";
+    }
+    case "assistant_delta":
+      return "Assistant text streamed";
+    case "end":
+      return "Event replay ended";
+    default:
+      return "Unknown event";
+  }
+}
+
+function runStatusLabel(status: string) {
+  if (status === "waiting_approval") return "Waiting for approval";
+  if (status === "resuming") return "Resuming";
+  if (status === "interrupted") return "Stopped";
+  return titleCase(status);
+}
+
+function statusTone(status: string) {
+  if (status === "failed" || status === "interrupted") return "failed";
+  if (status === "cancelled") return "cancelled";
+  if (status === "completed" || status === "succeeded") return "completed";
+  if (ACTIVE_RUN_STATUSES.has(status)) return "active";
+  return "neutral";
+}
+
+function capabilitySummary(run: Run) {
+  const summary = run.capability_summary;
+  if (!summary) return "Base chat";
+  const parts = [
+    summary.permission_preset ? titleCase(summary.permission_preset) : null,
+    summary.execution_backend ? titleCase(summary.execution_backend) : null,
+    summary.model_id || null,
+  ].filter(Boolean);
+  return parts.length ? parts.join(" · ") : "Capability summary captured";
+}
+
+export function RunTimeline({ run, approvals }: { run: Run; approvals: Approval[] }) {
+  const [expanded, setExpanded] = useState(ACTIVE_RUN_STATUSES.has(run.status) || run.status === "failed" || run.status === "interrupted");
+  const [events, setEvents] = useState<RunEvent[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const approvalsForRun = approvals.filter((approval) => approval.run_id === run.id);
+  const pendingApproval = approvalsForRun.find((approval) => approval.status === "pending");
+  const tone = statusTone(run.status);
+
+  useEffect(() => {
+    setExpanded(ACTIVE_RUN_STATUSES.has(run.status) || run.status === "failed" || run.status === "interrupted");
+  }, [run.id, run.status]);
+
+  useEffect(() => {
+    if (!expanded) return;
+    if (loaded && !ACTIVE_RUN_STATUSES.has(run.status)) return;
+    setLoading(true);
+    setError(null);
+    const stream = api.events(run.id, (event) => {
+      if (event.kind === "end") {
+        setLoaded(true);
+        setLoading(false);
+        return;
+      }
+      setEvents((current) => {
+        if (event.sequence !== null && current.some((item) => item.sequence === event.sequence)) return current;
+        return [...current, event];
+      });
+    });
+    return () => {
+      stream.close();
+      setLoading(false);
+    };
+  }, [expanded, loaded, run.id, run.status]);
+
+  const visibleEvents = useMemo(() => events.filter((event) => event.kind !== "assistant_delta"), [events]);
+
+  return <section className={`run-timeline ${tone}`} aria-label={`Run ${run.sequence} timeline`}>
+    <div className="run-timeline-summary">
+      <div className="run-timeline-title">
+        {ACTIVE_RUN_STATUSES.has(run.status) && <span className="pulse" aria-hidden="true" />}
+        <strong>Run #{run.sequence} · {runStatusLabel(run.status)}</strong>
+        {pendingApproval && <span className="run-timeline-badge">Approval needed</span>}
+      </div>
+      <span>{capabilitySummary(run)}</span>
+      {run.error_message && <span className="run-timeline-error">{run.error_message}</span>}
+    </div>
+    <button type="button" className="run-timeline-toggle" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>
+      {expanded ? "Hide event log" : "Show event log"}
+    </button>
+    {expanded && <div className="run-timeline-events">
+      {visibleEvents.length > 0 && <ol>
+        {visibleEvents.map((event, index) => <li key={`${event.sequence ?? "live"}-${event.kind}-${index}`}>
+          <span title={event.sequence === null ? undefined : `Runtime event sequence ${event.sequence}`}>{index + 1}</span>
+          <strong>{runEventTimelineLabel(event)}</strong>
+        </li>)}
+      </ol>}
+      {loading && !visibleEvents.length && <p>Loading event log...</p>}
+      {!loading && loaded && !visibleEvents.length && <p>No tool, approval, error, or capability events were recorded for this Run.</p>}
+      {error && <p className="run-timeline-error">{error}</p>}
+    </div>}
+  </section>;
+}

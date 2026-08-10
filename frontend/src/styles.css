@@ -966,6 +966,104 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   font-size: 12px;
 }
 
+.run-timeline {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px 14px;
+  margin: 8px 0 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-left: 2px solid var(--border-hover);
+  border-radius: 4px;
+  background: var(--surface-running);
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.run-timeline.active { border-left-color: var(--accent); }
+.run-timeline.completed { border-left-color: var(--positive); }
+.run-timeline.failed { border-left-color: var(--danger-accent); }
+.run-timeline.cancelled { border-left-color: var(--text-muted); }
+
+.run-timeline-summary {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.run-timeline-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  color: var(--text-strong);
+}
+
+.run-timeline-title strong,
+.run-timeline-summary span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.run-timeline-badge {
+  padding: 2px 6px;
+  border: 1px solid var(--accent-muted);
+  border-radius: 999px;
+  color: var(--accent);
+  font-size: 11px;
+}
+
+.run-timeline-toggle {
+  align-self: start;
+  min-height: 28px;
+  padding: 4px 8px;
+  border: 1px solid var(--border-input);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.run-timeline-toggle:hover { border-color: var(--accent-muted); }
+
+.run-timeline-events {
+  grid-column: 1 / -1;
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 8px;
+}
+
+.run-timeline-events ol {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.run-timeline-events li {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr);
+  gap: 8px;
+  align-items: baseline;
+}
+
+.run-timeline-events li span {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+}
+
+.run-timeline-events li strong {
+  color: var(--text-secondary);
+  font-weight: 550;
+}
+
+.run-timeline-events p {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.run-timeline-error { color: var(--danger-accent); }
+
 .archived-conversation-notice {
   flex: 0 0 auto;
   margin: 14px auto 0;

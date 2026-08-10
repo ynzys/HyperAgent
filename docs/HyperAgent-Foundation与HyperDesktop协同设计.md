@@ -354,21 +354,22 @@ HyperDesktop 不拥有 Foundation schema、迁移、artifact 路径、checkpoint
 
 这个路径先不需要文件、shell、MCP 或编码能力；它验证的是 SDK 最难替代、也最容易被后来应用重复造错的部分：持久化、运行状态、流式事件和恢复。
 
-### 9.4 第一个按需能力：`web-research`
+### 9.4 第一个按需能力：内置 `web.research`
 
-基础聊天稳定后，HyperDesktop 用 `web-research` 验证 Capability 模型：
+基础聊天和 S3/S4 的运行回放、审批链路稳定后，HyperDesktop 用产品内置的 `web.research` 验证 Capability 模型。用户看到的是“联网研究”能力，不需要理解 MCP、transport、server config 或 OAuth；MCP 只是未来可选的 provider 类型，不是第一版用户可见的能力形态。
 
 ```text
-用户明确选择研究，或任务被 HyperDesktop 解析为研究
-  -> HyperDesktop resolver 返回 research capability
+用户明确选择联网研究，或任务被 HyperDesktop 解析为研究
+  -> HyperDesktop resolver 返回内置 web.research capability
   -> Foundation 保存本次 CapabilitySnapshot
-  -> adapter 读取研究 Skill，连接唯一需要的 MCP/tool
-  -> UI 显示“本次启用了研究能力”
-  -> 如策略要求网络访问确认，产生 Approval
-  -> 结束后保留结果、产物、关键工具事件与决策
+  -> adapter 读取研究 Skill / 指令，并仅暴露内置 web.search / web.open 等最小工具
+  -> 如果底层实现使用 MCP，也由内置 provider 封装，不暴露给第一版 UI
+  -> UI 显示“本次启用了联网研究能力”
+  -> 如策略要求网络访问确认，则产生 Approval
+  -> 结束后保留来源、结果、Artifact、关键工具事件与决策
 ```
 
-验收重点不是接入很多 MCP，而是证明即使未来配置 20 个 Skill、10 个 MCP，普通聊天实际传给模型的 tools/skills 仍是最小集合。编码能力留在此后，作为另一个独立 Capability 进入，不反过来塑造 SDK 的默认模型。
+验收重点不是接入很多 MCP，而是证明即使未来配置 20 个 Skill、10 个 MCP，普通聊天实际传给模型的 tools/skills 仍是最小集合。`web.research` 先作为内置能力跑通产品体验、权限、事件和回放；MCP provider 在后续小切片里验证“第三方能力来源”。编码能力留在此后，作为另一个独立 Capability 进入，不反过来塑造 SDK 的默认模型。
 
 ## 10. 初始工程布局：`sdk/` 与 `apps/` 两个顶级工作区
 
@@ -415,7 +416,7 @@ HyperAgent/
 | **S2：真实聊天** | Run 状态机、标准事件、FakeRuntimeAdapter 测试实现 | 模型设置、本机 FastAPI/SSE、聊天页 | 一次真实模型对话能流式显示并落为 Message + Run；普通 chat 无文件/shell/MCP/tool |
 | **S3：运行回放** | RunEvent、Artifact、失败/取消/崩溃恢复 | RunTimeline、错误和工具状态显示 | UI 不读取 raw LangGraph event，也能回放已完成 Run |
 | **S4：审批** | Approval 状态机、resume/reject/cancel 合同 | ApprovalCard、确认交互 | 刷新后审批仍存在；拒绝不执行副作用 |
-| **S5：按需能力** | capability contracts、snapshot 持久化 | `web-research`、一个真实 MCP/tool provider | 普通聊天没有研究工具；研究 Run 的能力、工具事件和决定可追溯 |
+| **S5：按需能力** | capability contracts、snapshot 持久化、provider 边界 | 内置 `web.research`；MCP provider 作为后续扩展验证 | 普通聊天没有研究工具；研究 Run 的能力、工具事件和决定可追溯；MCP 不作为第一版用户可见入口 |
 | **S6：提取与第二消费者检查** | 固化已证明稳定的 API/UI | 将重复组件移入 package；设计一个文档 Agent 消费样例 | 第二类 App 能只依赖公开接口完成纸面或最小 smoke 设计 |
 
 S0–S2 是第一个可用里程碑；S4–S5 才证明 Foundation 不是只有聊天壳的封装。

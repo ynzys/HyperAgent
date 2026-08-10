@@ -105,7 +105,7 @@
 | S3 | Run 回放、失败/取消/恢复 | 审批 resume 链路已实现；以"只依赖规范事件重放完成 Run"为标准完成关闭 |
 | S4 | Approval 状态机与拒绝语义 | 刷新后审批仍可恢复，拒绝无副作用；当前原生 interrupt → WAITING_APPROVAL → resume 链路已验证 |
 | 已完成并行项 | Tauri dev 壳和原生目录选择 | 与浏览器复用同一 UI/API；不含分发和 Python 打包 |
-| S5 | 按需能力、一个真实 MCP/tool provider | 普通聊天无额外工具，Run 能力可追溯 |
+| S5 | 按需能力、内置 `web.research`、后续 MCP provider 验证 | 普通聊天无额外工具；联网研究作为内置能力可追溯；MCP 不作为第一版用户可见入口 |
 | S6 | `WorkspaceRef` / `WorkspaceBackend` 迁移、提取和第二消费者检查 | Foundation `Project` 无本地路径；第二类 App 只经公开合同工作 |
 | S6 后 | Python sidecar、安装包、签名、更新 | 由稳定的桌面生命周期和发布需求驱动 |
 

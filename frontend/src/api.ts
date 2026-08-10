@@ -12,6 +12,18 @@ export type ProjectListState = "active" | "archived" | "removed";
 export type ConversationState = "active" | "archived";
 export type Conversation = { id: string; project_id: string; title: string; lifecycle_state: ConversationState; model_profile_id?: string | null; model_id?: string | null; updated_at: string; active_run_status?: string | null };
 export type Message = { id: string; run_id?: string | null; role: "user" | "assistant" | "system"; content: string; state: string; created_at: string };
+export type RunCapabilitySummary = {
+  version: "run_capability_summary.v1" | string;
+  snapshot_version: string | null;
+  snapshot_revision: number | null;
+  tool_runtime_version: string | null;
+  execution_backend: ExecutionBackend | null;
+  model_id: string | null;
+  model_context_window: number | null;
+  model_capability_source: ModelCapabilitySource | null;
+  permission_preset: ProjectPermissionPreset | null;
+  approval_required: boolean;
+};
 export type Run = {
   id: string;
   trigger_message_id: string;
@@ -21,8 +33,7 @@ export type Run = {
   error_message?: string | null;
   started_at?: string | null;
   finished_at?: string | null;
-  capability_snapshot?: Record<string, unknown>;
-  permission_policy?: PermissionPolicy | null;
+  capability_summary: RunCapabilitySummary | null;
 };
 export type ApprovalDecision = "approve" | "reject";
 export type Approval = { id: string; run_id: string; status: "pending" | "approved" | "rejected"; action_kind: string; action_payload: Record<string, unknown>; decision?: string | null; requested_at: string; decided_at?: string | null };
@@ -47,9 +58,10 @@ export type ChooseProjectResult = { cancelled: boolean; project?: Project; conve
 export type ModelCapability = {
   model_id: string;
   context_window: number | null;
-  source: string;
+  source: ModelCapabilitySource;
   updated_at?: string;
 };
+export type ModelCapabilitySource = "unknown" | "provider" | "manual";
 export type ModelCapabilityInput = {
   model_id: string;
   context_window?: number | null;
@@ -120,6 +132,12 @@ function expectNumber(record: Record<string, unknown>, key: string, label: strin
   return value;
 }
 
+function optionalNumber(record: Record<string, unknown>, key: string, label: string) {
+  const value = record[key];
+  if (value !== undefined && value !== null && typeof value !== "number") invalidRuntimeResponse(label);
+  return typeof value === "number" ? value : null;
+}
+
 function errorMessageFromBody(body: unknown, fallback: string) {
   const record = typeof body === "object" && body !== null && !Array.isArray(body)
     ? body as Record<string, unknown>
@@ -138,6 +156,12 @@ function optionalString(record: Record<string, unknown>, key: string, label: str
   const value = record[key];
   if (value !== undefined && value !== null && typeof value !== "string") invalidRuntimeResponse(label);
   return typeof value === "string" ? value : null;
+}
+
+function optionalEnum<T extends string>(record: Record<string, unknown>, key: string, label: string, allowed: readonly T[]) {
+  const value = optionalString(record, key, label);
+  if (value !== null && !allowed.includes(value as T)) invalidRuntimeResponse(label);
+  return value as T | null;
 }
 
 function expectArray<T>(value: unknown, label: string, validate: (item: unknown, itemLabel: string) => T) {
@@ -187,6 +211,23 @@ function validateMessage(value: unknown, label = "message response"): Message {
   };
 }
 
+function validateRunCapabilitySummary(value: unknown, label: string): RunCapabilitySummary | null {
+  if (value === undefined || value === null) return null;
+  const record = expectRecord(value, label);
+  return {
+    version: expectString(record, "version", label),
+    snapshot_version: optionalString(record, "snapshot_version", label),
+    snapshot_revision: optionalNumber(record, "snapshot_revision", label),
+    tool_runtime_version: optionalString(record, "tool_runtime_version", label),
+    execution_backend: optionalEnum(record, "execution_backend", label, ["filesystem", "local_shell"] as const),
+    model_id: optionalString(record, "model_id", label),
+    model_context_window: optionalNumber(record, "model_context_window", label),
+    model_capability_source: optionalEnum(record, "model_capability_source", label, ["unknown", "provider", "manual"] as const),
+    permission_preset: optionalEnum(record, "permission_preset", label, ["chat_only", "controlled", "project_full", "full_access"] as const),
+    approval_required: expectBoolean(record, "approval_required", label),
+  };
+}
+
 function validateRun(value: unknown, label = "run response"): Run {
   const record = expectRecord(value, label);
   return {
@@ -198,6 +239,7 @@ function validateRun(value: unknown, label = "run response"): Run {
     error_message: optionalString(record, "error_message", label),
     started_at: optionalString(record, "started_at", label),
     finished_at: optionalString(record, "finished_at", label),
+    capability_summary: validateRunCapabilitySummary(record.capability_summary, `${label} capability_summary`),
   };
 }
 

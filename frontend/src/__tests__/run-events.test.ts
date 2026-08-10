@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseRunEventFrame } from "../run-events";
+import { SIDE_EFFECT_RUN_EVENT_KINDS, parseRunEventFrame } from "../run-events";
 
 describe("parseRunEventFrame", () => {
   it("parses sequenced assistant delta frames from the Runtime SSE payload", () => {
@@ -16,6 +16,26 @@ describe("parseRunEventFrame", () => {
 
   it("normalizes the terminal end frame", () => {
     expect(parseRunEventFrame("end", {})).toEqual({ kind: "end", sequence: null, payload: {} });
+  });
+
+  it("accepts the stable side-effect event taxonomy", () => {
+    expect(SIDE_EFFECT_RUN_EVENT_KINDS).toEqual([
+      "tool.started",
+      "tool.completed",
+      "tool.failed",
+      "approval_required",
+      "approval_resolved",
+      "capability.snapshot.updated",
+    ]);
+    expect(parseRunEventFrame("tool.completed", {
+      kind: "tool.completed",
+      sequence: 9,
+      payload: { tool_id: "workspace.read" },
+    })).toEqual({
+      kind: "tool.completed",
+      sequence: 9,
+      payload: { tool_id: "workspace.read" },
+    });
   });
 
   it("rejects unknown or malformed frames", () => {

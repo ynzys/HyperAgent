@@ -53,7 +53,7 @@ describe("SSE stream robustness", () => {
 });
 
 const userMessage: Message = { id: "user-1", run_id: runId, role: "user", content: "Continue", state: "complete", created_at: "2026-07-29T00:00:00Z" };
-const runningRun: Run = { id: runId, trigger_message_id: "user-1", status: "running", sequence: 1 };
+const runningRun: Run = { id: runId, trigger_message_id: "user-1", status: "running", sequence: 1, capability_summary: null };
 
 function detail(runs: Run[]): Detail {
   return {

@@ -23,7 +23,7 @@ const conversation: Conversation = {
 const detailWithActiveRun: Detail = {
   conversation,
   messages: [{ id: "message-1", role: "user", run_id: "run-1", content: "Continue", state: "complete", created_at: "2026-07-29T00:00:00Z" }],
-  runs: [{ id: "run-1", trigger_message_id: "message-1", status: "running", sequence: 1 }],
+  runs: [{ id: "run-1", trigger_message_id: "message-1", status: "running", sequence: 1, capability_summary: null }],
   approvals: [],
   artifacts: [],
 };

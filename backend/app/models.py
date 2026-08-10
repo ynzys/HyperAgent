@@ -165,9 +165,13 @@ class RuntimeEventKind(StrEnum):
     ASSISTANT_DELTA = "assistant_delta"
     CONTEXT_COMPACTED = "context_compacted"
     CONTEXT_SUMMARY = "context_summary"
+    TOOL_STARTED = "tool.started"
+    TOOL_COMPLETED = "tool.completed"
+    TOOL_FAILED = "tool.failed"
     TOOL_INTERRUPT = "tool_interrupt"
     APPROVAL_REQUIRED = "approval_required"
     APPROVAL_RESOLVED = "approval_resolved"
+    CAPABILITY_SNAPSHOT_UPDATED = "capability.snapshot.updated"
     COMPLETED = "completed"
     ERROR = "error"
     CANCELLED = "cancelled"
@@ -421,6 +425,72 @@ class Run(BaseModel):
     finished_at: datetime | None = None
 
 
+def _enum_or_none(enum_type: type[StrEnum], value: Any):
+    if value is None:
+        return None
+    try:
+        return enum_type(value)
+    except ValueError:
+        return None
+
+
+def _str_or_none(value: Any) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def _int_or_none(value: Any) -> int | None:
+    return value if isinstance(value, int) and value >= 1 else None
+
+
+class RunCapabilitySummary(BaseModel):
+    """Stable public projection of a Run's internal capability snapshot."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    version: str = "run_capability_summary.v1"
+    snapshot_version: str | None = None
+    snapshot_revision: int | None = None
+    tool_runtime_version: str | None = None
+    execution_backend: ExecutionBackend | None = None
+    model_id: str | None = None
+    model_context_window: int | None = None
+    model_capability_source: ModelCapabilitySource | None = None
+    permission_preset: ProjectPermissionPreset | None = None
+    approval_required: bool = False
+
+    @classmethod
+    def from_run(cls, run: Run) -> "RunCapabilitySummary | None":
+        snapshot = run.capability_snapshot if isinstance(run.capability_snapshot, dict) else {}
+        if not snapshot and run.permission_policy is None:
+            return None
+
+        tool_runtime = snapshot.get("tool_runtime") if isinstance(snapshot.get("tool_runtime"), dict) else {}
+        model_capability = snapshot.get("model_capability") if isinstance(snapshot.get("model_capability"), dict) else {}
+        permission_preset = preset_for_permission_policy(run.permission_policy) if run.permission_policy else None
+        approval_required = False
+        if run.permission_policy:
+            approval_required = any(
+                decision is PermissionDecision.INTERRUPT
+                for decision in (
+                    run.permission_policy.filesystem_read,
+                    run.permission_policy.filesystem_write,
+                    run.permission_policy.execute,
+                )
+            )
+
+        return cls(
+            snapshot_version=_str_or_none(snapshot.get("version")),
+            snapshot_revision=_int_or_none(snapshot.get("revision")),
+            tool_runtime_version=_str_or_none(tool_runtime.get("version")),
+            execution_backend=_enum_or_none(ExecutionBackend, tool_runtime.get("execution_backend")),
+            model_id=_str_or_none(model_capability.get("model_id")),
+            model_context_window=_int_or_none(model_capability.get("context_window")),
+            model_capability_source=_enum_or_none(ModelCapabilitySource, model_capability.get("source")),
+            permission_preset=permission_preset,
+            approval_required=approval_required,
+        )
+
+
 class RunSummary(BaseModel):
     id: str
     trigger_message_id: str
@@ -430,6 +500,7 @@ class RunSummary(BaseModel):
     error_message: str | None = None
     started_at: datetime | None = None
     finished_at: datetime | None = None
+    capability_summary: RunCapabilitySummary | None = None
 
     @classmethod
     def from_run(cls, run: Run) -> "RunSummary":
@@ -442,6 +513,7 @@ class RunSummary(BaseModel):
             error_message=run.error_message,
             started_at=run.started_at,
             finished_at=run.finished_at,
+            capability_summary=RunCapabilitySummary.from_run(run),
         )
 
 

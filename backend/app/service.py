@@ -231,6 +231,19 @@ class RuntimeService:
                 )
                 raise RuntimeError("Approval has an invalid Deep Agents interrupt")
 
+            decided = self.store.decide_approval(approval.id, decision is ApprovalDecision.APPROVE, decision.value)
+            self.store.add_event(run.id, "approval_resolved", {"approval": decided.model_dump(mode="json")})
+            if decision is ApprovalDecision.REJECT:
+                self.store.mark_run(
+                    run.id,
+                    RunStatus.INTERRUPTED,
+                    error=("tool_rejected", "The tool request was rejected by the user."),
+                    from_statuses=(RunStatus.WAITING_APPROVAL,),
+                )
+                self.store.create_completed_assistant_message(run.id, "Tool request rejected. The run was stopped.")
+                self._start_next_queued_run_locked(run.conversation_id)
+                return decided, self.store.run(run.id)
+
             snapshot = dict(run.capability_snapshot)
             snapshot["native_resume"] = {
                 "decisions": [
@@ -239,9 +252,7 @@ class RuntimeService:
                 ]
             }
             self.store.update_run_capability_snapshot(run.id, snapshot)
-            decided = self.store.decide_approval(approval.id, decision is ApprovalDecision.APPROVE, decision.value)
             self.store.mark_run(run.id, RunStatus.QUEUED)
-            self.store.add_event(run.id, "approval_resolved", {"approval": decided.model_dump(mode="json")})
             self._start_next_queued_run_locked(run.conversation_id)
             return decided, self.store.run(run.id)
 

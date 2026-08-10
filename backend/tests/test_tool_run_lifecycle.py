@@ -100,7 +100,7 @@ def test_native_tool_interrupt_waits_for_a_real_call_then_resumes_every_action(t
     asyncio.run(scenario())
 
 
-def test_rejected_native_tool_call_resumes_the_same_run_without_changing_project_policy(tmp_path: Path):
+def test_rejected_native_tool_call_stops_the_run_without_resuming(tmp_path: Path):
     async def scenario() -> None:
         service, store, project, conversation, adapter = tool_runtime(tmp_path)
         policy = store.project_permission_policy(project.id)
@@ -108,11 +108,22 @@ def test_rejected_native_tool_call_resumes_the_same_run_without_changing_project
         _message, run, _queued = await service.start(conversation.id, "Do not read")
         await wait_for(lambda: store.run(run.id).status is RunStatus.WAITING_APPROVAL)
         approval = store.conversation_detail(conversation.id).approvals[0]
-        await service.decide_approval(approval.id, ApprovalDecision.REJECT)
-        await wait_for(lambda: store.run(run.id).status is RunStatus.SUCCEEDED)
+        decided, rejected_run = await service.decide_approval(approval.id, ApprovalDecision.REJECT)
 
+        assert decided.status.value == "rejected"
+        assert rejected_run.status is RunStatus.INTERRUPTED
+        assert rejected_run.error_code == "tool_rejected"
         assert store.project_permission_policy(project.id) == policy
-        assert adapter.requests[1].resume == {"decisions": [{"type": "reject"}, {"type": "reject"}]}
+        assert len(adapter.requests) == 1
+        assert [kind for kind, _payload in store.events_for_run(run.id)] == [
+            "tool_interrupt",
+            "approval_required",
+            "approval_resolved",
+        ]
+        assert [item.status.value for item in store.conversation_detail(conversation.id).approvals] == ["rejected"]
+        assert [message.content for message in store.conversation_detail(conversation.id).messages if message.role.value == "assistant"] == [
+            "Tool request rejected. The run was stopped.",
+        ]
 
     asyncio.run(scenario())
 

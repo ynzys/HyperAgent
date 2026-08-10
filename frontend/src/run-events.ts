@@ -7,8 +7,12 @@ export const RUN_EVENT_SOURCE_KINDS = [
   "assistant_delta",
   "context_compacted",
   "context_summary",
+  "tool.started",
+  "tool.completed",
+  "tool.failed",
   "approval_required",
   "approval_resolved",
+  "capability.snapshot.updated",
   "completed",
   "error",
   "cancelled",
@@ -17,6 +21,15 @@ export const RUN_EVENT_SOURCE_KINDS = [
 
 export type RunEventKind = typeof RUN_EVENT_SOURCE_KINDS[number];
 export type SequencedRunEventKind = Exclude<RunEventKind, "end">;
+
+export const SIDE_EFFECT_RUN_EVENT_KINDS = [
+  "tool.started",
+  "tool.completed",
+  "tool.failed",
+  "approval_required",
+  "approval_resolved",
+  "capability.snapshot.updated",
+] as const satisfies readonly RunEventKind[];
 
 type SequencedRunEvent<K extends SequencedRunEventKind, P> = {
   kind: K;
@@ -29,8 +42,12 @@ export type RunEvent =
   | SequencedRunEvent<"assistant_delta", { text?: string; metadata?: unknown }>
   | SequencedRunEvent<"context_compacted", Record<string, unknown>>
   | SequencedRunEvent<"context_summary", { summary?: string }>
+  | SequencedRunEvent<"tool.started", Record<string, unknown>>
+  | SequencedRunEvent<"tool.completed", Record<string, unknown>>
+  | SequencedRunEvent<"tool.failed", { code?: string; message?: string } & Record<string, unknown>>
   | SequencedRunEvent<"approval_required", { approval?: unknown } & Record<string, unknown>>
   | SequencedRunEvent<"approval_resolved", { approval?: unknown } & Record<string, unknown>>
+  | SequencedRunEvent<"capability.snapshot.updated", Record<string, unknown>>
   | SequencedRunEvent<"completed", Record<string, unknown>>
   | SequencedRunEvent<"error", { code?: string; message?: string } & Record<string, unknown>>
   | SequencedRunEvent<"cancelled", Record<string, unknown>>

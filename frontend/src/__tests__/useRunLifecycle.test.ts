@@ -117,7 +117,7 @@ describe("approval lifecycle recovery", () => {
     let eventHandler: ((event: RunEvent) => void) | null = null;
     vi.spyOn(api, "send").mockResolvedValue({
       message: { id: "message-1", run_id: runId, role: "user", content: "Read the file", state: "complete", created_at: "2026-07-29T00:00:00Z" },
-      run: { id: runId, trigger_message_id: "message-1", status: "running", sequence: 1 },
+      run: { id: runId, trigger_message_id: "message-1", status: "running", sequence: 1, capability_summary: null },
       queued: false,
     });
     vi.spyOn(api, "events").mockImplementation((_runId, handler) => {
@@ -158,7 +158,7 @@ describe("approval lifecycle recovery", () => {
     });
     vi.spyOn(api, "send").mockResolvedValue({
       message: { id: "message-1", run_id: runId, role: "user", content: "Read the file", state: "complete", created_at: "2026-07-29T00:00:00Z" },
-      run: { id: runId, trigger_message_id: "message-1", status: "running", sequence: 1 },
+      run: { id: runId, trigger_message_id: "message-1", status: "running", sequence: 1, capability_summary: null },
       queued: false,
     });
     vi.spyOn(api, "events").mockImplementation((_runId, handler) => {

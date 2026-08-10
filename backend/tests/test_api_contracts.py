@@ -23,7 +23,11 @@ def _project_conversation_run(main_app, tmp_path):
         conversation.id,
         "go",
         {"profile": {"id": "secret-profile"}},
-        {"tool_runtime": "internal"},
+        {
+            "version": "capability_snapshot.v1",
+            "revision": 2,
+            "tool_runtime": {"version": "native-v1", "execution_backend": "filesystem"},
+        },
         main_app.store.project_permission_policy(project.id),
     )
     main_app.store.mark_run(run.id, RunStatus.RUNNING)
@@ -37,6 +41,18 @@ def assert_public_run_summary(payload):
     assert "capability_snapshot" not in payload
     assert "permission_policy" not in payload
     assert "conversation_id" not in payload
+    assert payload["capability_summary"] == {
+        "version": "run_capability_summary.v1",
+        "snapshot_version": "capability_snapshot.v1",
+        "snapshot_revision": 2,
+        "tool_runtime_version": "native-v1",
+        "execution_backend": "filesystem",
+        "model_id": None,
+        "model_context_window": None,
+        "model_capability_source": None,
+        "permission_preset": "controlled",
+        "approval_required": True,
+    }
 
 
 def test_conversation_detail_returns_public_run_summaries(main_app, tmp_path):

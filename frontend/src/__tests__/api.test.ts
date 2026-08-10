@@ -70,6 +70,40 @@ describe("api response validation", () => {
     await expect(api.conversation(conversation.id)).rejects.toThrow("invalid chat detail runs item 1");
   });
 
+  it("consumes the public run capability summary without exposing internal snapshots", async () => {
+    const capabilitySummary = {
+      version: "run_capability_summary.v1",
+      snapshot_version: "capability_snapshot.v1",
+      snapshot_revision: 2,
+      tool_runtime_version: "native-v1",
+      execution_backend: "filesystem",
+      model_id: "qwen",
+      model_context_window: 32768,
+      model_capability_source: "manual",
+      permission_preset: "controlled",
+      approval_required: true,
+    };
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        conversation,
+        messages: [message],
+        runs: [{
+          ...run,
+          capability_summary: capabilitySummary,
+          capability_snapshot: { internal: true },
+          permission_policy: { filesystem_read: "allow" },
+        }],
+        approvals: [],
+        artifacts: [],
+      }), { status: 200 })));
+
+    const detail = await api.conversation(conversation.id);
+
+    expect(detail.runs[0].capability_summary).toEqual(capabilitySummary);
+    expect("capability_snapshot" in detail.runs[0]).toBe(false);
+    expect("permission_policy" in detail.runs[0]).toBe(false);
+  });
+
   it("uses structured Runtime error details without leaking object strings into notices", async () => {
     vi.stubGlobal("fetch", vi.fn()
       .mockResolvedValueOnce(runtimeTokenResponse())

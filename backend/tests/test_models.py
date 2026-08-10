@@ -136,6 +136,21 @@ class TestRuntimeEventKind:
         assert event.kind is RuntimeEventKind.ASSISTANT_DELTA
         assert event.model_dump()["kind"] == "assistant_delta"
 
+    @pytest.mark.parametrize(
+        "kind",
+        [
+            "tool.started",
+            "tool.completed",
+            "tool.failed",
+            "capability.snapshot.updated",
+        ],
+    )
+    def test_side_effect_event_kinds_are_stable(self, kind):
+        event = RuntimeEvent(kind=kind, payload={})
+
+        assert isinstance(event.kind, RuntimeEventKind)
+        assert event.model_dump()["kind"] == kind
+
     def test_unknown_event_kind_remains_forward_compatible(self):
         event = RuntimeEvent(kind="future_event", payload={})
 

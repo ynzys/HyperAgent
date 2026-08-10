@@ -45,15 +45,24 @@ type ApprovalRunEventPayload = {
   status?: string;
   decision?: string | null;
 } & Record<string, unknown>;
+type ToolRunEventPayload = {
+  version?: string;
+  tool?: { name?: string; source?: string } & Record<string, unknown>;
+  call?: { id?: string; index?: number | null } & Record<string, unknown>;
+  input?: { summary?: string } & Record<string, unknown>;
+  output?: { summary?: string } & Record<string, unknown>;
+  duration_ms?: number | null;
+  error?: { code?: string; message?: string } & Record<string, unknown>;
+} & Record<string, unknown>;
 
 export type RunEvent =
   | SequencedRunEvent<"runtime", Record<string, unknown>>
   | SequencedRunEvent<"assistant_delta", { text?: string; metadata?: unknown }>
   | SequencedRunEvent<"context_compacted", Record<string, unknown>>
   | SequencedRunEvent<"context_summary", { summary?: string }>
-  | SequencedRunEvent<"tool.started", Record<string, unknown>>
-  | SequencedRunEvent<"tool.completed", Record<string, unknown>>
-  | SequencedRunEvent<"tool.failed", { code?: string; message?: string } & Record<string, unknown>>
+  | SequencedRunEvent<"tool.started", ToolRunEventPayload>
+  | SequencedRunEvent<"tool.completed", ToolRunEventPayload>
+  | SequencedRunEvent<"tool.failed", ToolRunEventPayload>
   | SequencedRunEvent<"approval_required", ApprovalRunEventPayload>
   | SequencedRunEvent<"approval_resolved", ApprovalRunEventPayload>
   | SequencedRunEvent<"capability.snapshot.updated", Record<string, unknown>>

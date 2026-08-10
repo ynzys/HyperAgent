@@ -25,14 +25,16 @@
 
 ## 内部事件边界
 
-`tool_interrupt` 是 Runtime Adapter 给 `RuntimeService` 的内部控制信号，不是新的公开持久事件。新 Run 遇到 DeepAgents native tool interrupt 时，服务层会：
+`tool_interrupt` 是 Runtime Adapter 给 `RuntimeService` 的内部控制信号，不是新的公开持久事件。
+
+新 Run 遇到 DeepAgents native tool interrupt 时，服务层会：
 
 1. 持久化 Approval；
 2. 将 Run 标记为 `waiting_approval`；
 3. 写入公开 `approval_required` 事件；
 4. 在用户决策后写入公开 `approval_resolved` 事件。
 
-历史数据库里可能已有旧的 `tool_interrupt` 事件；前端不应依赖它。后续真实工具 provider 应直接产出 `tool.started` / `tool.completed` / `tool.failed`。
+历史数据库里可能已有旧的 `tool_interrupt` 事件；前端不应依赖它。
 
 ## Approval 事件 payload v1
 
@@ -54,6 +56,47 @@
 - `tools` 是前端 Timeline 优先消费的稳定工具摘要，不需要读取 `approval.action_payload.interrupt`。
 - `decision` 只在 resolved 事件中出现。
 
+## Tool 事件 payload v1
+
+真实工具执行由 Runtime 受控生产者转换为公开 Run 事件，payload 只放稳定摘要，不暴露原始参数、文件内容或密钥。
+
+`tool.started`：
+
+```json
+{
+  "version": "run_event.v1",
+  "tool": { "name": "read_file", "source": "deepagents.native" },
+  "call": { "id": "langchain-tool-run-id", "index": 1 },
+  "input": { "summary": "object keys: file_path" }
+}
+```
+
+`tool.completed`：
+
+```json
+{
+  "version": "run_event.v1",
+  "tool": { "name": "read_file", "source": "deepagents.native" },
+  "call": { "id": "langchain-tool-run-id", "index": 1 },
+  "duration_ms": 12.3,
+  "output": { "summary": "object keys: path, truncated" }
+}
+```
+
+`tool.failed`：
+
+```json
+{
+  "version": "run_event.v1",
+  "tool": { "name": "execute", "source": "deepagents.native" },
+  "call": { "id": "langchain-tool-run-id", "index": 2 },
+  "duration_ms": 4.8,
+  "error": { "code": "RuntimeError", "message": "permission denied" }
+}
+```
+
 ## 当前限制
 
-DeepAgents native tool path 当前能稳定产生 approval 事件，但并不保证每一次真实工具执行都会有完整 `tool.started/completed/failed` 三段事件。这个缺口留给后续 Capability / Tool provider 标准化阶段补齐。
+DeepAgents native tool path 优先使用 LangChain callbacks 产出 `tool.started` / `tool.completed` / `tool.failed`。带 interrupt 的首次审批请求仍只产生 approval 事件；工具三段事件表示审批通过后的真实执行，或无需 interrupt 的真实工具执行。
+
+如果某个 provider/runtime 路径没有提供可靠 callback，不应合成假的 terminal 事件；宁可缺失工具三段日志，也不要把审批请求误标记为工具已执行。

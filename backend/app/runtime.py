@@ -14,9 +14,11 @@ import sqlite3
 import threading
 import time
 import httpx
+from langchain_core.callbacks import BaseCallbackHandler
 from pathlib import Path
 from typing import Any, Iterator
 from urllib.parse import urlsplit, urlunsplit
+from uuid import UUID
 
 logger = logging.getLogger("hyperagent.runtime")
 
@@ -182,6 +184,131 @@ class BaseChatStreamGuard:
         text, self._pending = self._pending, ""
         self._emitted_text = True
         return [text]
+
+
+def _short_tool_summary(value: Any) -> str:
+    """Describe tool inputs/outputs without exposing raw args, content, or secrets."""
+
+    if value is None:
+        return "none"
+    if isinstance(value, str):
+        return f"text ({len(value)} chars)"
+    if isinstance(value, bytes):
+        return f"bytes ({len(value)} bytes)"
+    if isinstance(value, dict):
+        keys = [str(key) for key in list(value.keys())[:5]]
+        suffix = ", ..." if len(value) > 5 else ""
+        return f"object keys: {', '.join(keys)}{suffix}" if keys else "empty object"
+    if isinstance(value, (list, tuple, set)):
+        return f"{type(value).__name__} ({len(value)} items)"
+    content = getattr(value, "content", None)
+    if isinstance(content, str):
+        return f"{type(value).__name__} text ({len(content)} chars)"
+    return type(value).__name__
+
+
+class ToolRunEventCallback(BaseCallbackHandler):
+    """Convert LangChain tool callbacks into HyperAgent public Run events."""
+
+    def __init__(self, publish, *, publish_starts_immediately: bool) -> None:
+        self._publish = publish
+        self._publish_starts_immediately = publish_starts_immediately
+        self._calls: dict[str, dict[str, Any]] = {}
+        self._index = 0
+
+    @staticmethod
+    def _run_id(value: Any) -> str:
+        if isinstance(value, UUID):
+            return str(value)
+        return str(value or "unknown")
+
+    @staticmethod
+    def _tool_name(serialized: dict[str, Any] | None) -> str:
+        if not isinstance(serialized, dict):
+            return "unknown_tool"
+        name = serialized.get("name")
+        if isinstance(name, str) and name:
+            return name
+        serialized_id = serialized.get("id")
+        if isinstance(serialized_id, list) and serialized_id:
+            candidate = serialized_id[-1]
+            if isinstance(candidate, str) and candidate:
+                return candidate
+        return "unknown_tool"
+
+    def _event(self, kind: str, payload: dict[str, Any]) -> None:
+        self._publish("runtime_event", RuntimeEvent(kind=kind, payload=payload))
+
+    def _publish_start_if_needed(self, call: dict[str, Any]) -> None:
+        if call.get("started_published"):
+            return
+        payload = call.get("started_payload")
+        if isinstance(payload, dict):
+            self._event("tool.started", payload)
+            call["started_published"] = True
+
+    def on_tool_start(
+        self,
+        serialized: dict[str, Any],
+        input_str: str,
+        *,
+        run_id: UUID,
+        inputs: dict[str, Any] | None = None,
+        **_kwargs: Any,
+    ) -> None:
+        call_id = self._run_id(run_id)
+        self._index += 1
+        tool_name = self._tool_name(serialized)
+        call = {
+            "id": call_id,
+            "index": self._index,
+            "started_at": time.perf_counter(),
+            "tool_name": tool_name,
+            "started_published": False,
+            "started_payload": {
+                "version": "run_event.v1",
+                "tool": {"name": tool_name, "source": "deepagents.native"},
+                "call": {"id": call_id, "index": self._index},
+                "input": {"summary": _short_tool_summary(inputs if inputs is not None else input_str)},
+            },
+        }
+        self._calls[call_id] = call
+        if self._publish_starts_immediately:
+            self._publish_start_if_needed(call)
+
+    def on_tool_end(self, output: Any, *, run_id: UUID, **_kwargs: Any) -> None:
+        call_id = self._run_id(run_id)
+        call = self._calls.pop(call_id, {})
+        self._publish_start_if_needed(call)
+        started_at = call.get("started_at")
+        duration_ms = round((time.perf_counter() - started_at) * 1000, 1) if isinstance(started_at, float) else None
+        self._event(
+            "tool.completed",
+            {
+                "version": "run_event.v1",
+                "tool": {"name": call.get("tool_name") or "unknown_tool", "source": "deepagents.native"},
+                "call": {"id": call_id, "index": call.get("index")},
+                "duration_ms": duration_ms,
+                "output": {"summary": _short_tool_summary(output)},
+            },
+        )
+
+    def on_tool_error(self, error: BaseException, *, run_id: UUID, **_kwargs: Any) -> None:
+        call_id = self._run_id(run_id)
+        call = self._calls.pop(call_id, {})
+        self._publish_start_if_needed(call)
+        started_at = call.get("started_at")
+        duration_ms = round((time.perf_counter() - started_at) * 1000, 1) if isinstance(started_at, float) else None
+        self._event(
+            "tool.failed",
+            {
+                "version": "run_event.v1",
+                "tool": {"name": call.get("tool_name") or "unknown_tool", "source": "deepagents.native"},
+                "call": {"id": call_id, "index": call.get("index")},
+                "duration_ms": duration_ms,
+                "error": {"code": type(error).__name__, "message": str(error)},
+            },
+        )
 
 
 @dataclass(frozen=True)
@@ -1026,7 +1153,14 @@ class DeepAgentsAdapter:
 
                                         from langgraph.types import Command
                                         invocation = Command(resume=request.resume) if request.resume else {"messages": [{"role": "user", "content": request.prompt}]}
-                                        config = {"configurable": {"thread_id": request.thread_id}}
+                                        tool_event_callback = ToolRunEventCallback(
+                                            publish,
+                                            publish_starts_immediately=not interrupts or request.resume is not None,
+                                        )
+                                        config = {
+                                            "configurable": {"thread_id": request.thread_id},
+                                            "callbacks": [tool_event_callback],
+                                        }
                                         try:
                                             for chunk in agent.stream(
                                                 invocation,

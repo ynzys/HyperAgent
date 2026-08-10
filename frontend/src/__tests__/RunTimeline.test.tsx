@@ -110,5 +110,23 @@ describe("runEventTimelineLabel", () => {
       sequence: 6,
       payload: { code: "tool_rejected", message: "The tool request was rejected." },
     })).toBe("Run failed: The tool request was rejected.");
+    expect(runEventTimelineLabel({
+      kind: "tool.completed",
+      sequence: 7,
+      payload: {
+        version: "run_event.v1",
+        tool: { name: "read_file", source: "deepagents.native" },
+        output: { summary: "object keys: path" },
+      },
+    })).toBe("Tool completed: read_file");
+    expect(runEventTimelineLabel({
+      kind: "tool.failed",
+      sequence: 8,
+      payload: {
+        version: "run_event.v1",
+        tool: { name: "execute" },
+        error: { code: "RuntimeError", message: "permission denied" },
+      },
+    })).toBe("Tool failed: execute — permission denied");
   });
 });

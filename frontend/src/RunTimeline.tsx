@@ -33,6 +33,21 @@ function approvalToolName(payload: Record<string, unknown>) {
   return toolNamesFromList(approval.action_payload.tools);
 }
 
+function eventToolName(payload: Record<string, unknown>) {
+  if (isRecord(payload.tool) && typeof payload.tool.name === "string" && payload.tool.name.trim()) {
+    return payload.tool.name.trim();
+  }
+  return payloadString(payload, ["tool_id", "tool", "name", "action"]);
+}
+
+function eventErrorMessage(payload: Record<string, unknown>) {
+  if (isRecord(payload.error)) {
+    const message = payloadString(payload.error, ["message", "code"]);
+    if (message) return message;
+  }
+  return payloadString(payload, ["message", "code"]);
+}
+
 export function runEventTimelineLabel(event: RunEvent) {
   const payload = (isRecord(event.payload) ? event.payload : {}) as Record<string, unknown>;
   switch (event.kind) {
@@ -45,16 +60,16 @@ export function runEventTimelineLabel(event: RunEvent) {
     case "context_summary":
       return "Context summary recorded";
     case "tool.started": {
-      const tool = payloadString(payload, ["tool_id", "tool", "name", "action"]);
+      const tool = eventToolName(payload);
       return tool ? `Tool started: ${tool}` : "Tool started";
     }
     case "tool.completed": {
-      const tool = payloadString(payload, ["tool_id", "tool", "name", "action"]);
+      const tool = eventToolName(payload);
       return tool ? `Tool completed: ${tool}` : "Tool completed";
     }
     case "tool.failed": {
-      const tool = payloadString(payload, ["tool_id", "tool", "name", "action"]);
-      const message = payloadString(payload, ["message", "code"]);
+      const tool = eventToolName(payload);
+      const message = eventErrorMessage(payload);
       return `${tool ? `Tool failed: ${tool}` : "Tool failed"}${message ? ` — ${message}` : ""}`;
     }
     case "approval_required": {

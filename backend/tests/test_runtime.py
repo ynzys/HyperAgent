@@ -6,6 +6,7 @@ from itertools import repeat
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from uuid import uuid4
 
 import pytest
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
@@ -757,6 +758,142 @@ def test_deep_agents_adapter_streams_only_visible_assistant_text(tmp_path: Path,
 
     assert [event.kind for event in events] == ["runtime", "assistant_delta", "completed"]
     assert events[1].payload["text"] == "Visible reply"
+
+
+def test_tool_run_event_callback_buffers_starts_and_sanitizes_payloads():
+    events: list[Any] = []
+
+    def publish(kind: str, payload: Any = None) -> None:
+        assert kind == "runtime_event"
+        events.append(payload)
+
+    callback = runtime.ToolRunEventCallback(publish, publish_starts_immediately=False)
+    tool_run_id = uuid4()
+
+    callback.on_tool_start(
+        {"name": "read_file"},
+        '{"file_path":"/README.md","api_key":"secret"}',
+        run_id=tool_run_id,
+        inputs={"file_path": "/README.md", "api_key": "secret"},
+    )
+    assert events == []
+
+    callback.on_tool_end({"content": "secret file contents"}, run_id=tool_run_id)
+
+    assert [event.kind for event in events] == ["tool.started", "tool.completed"]
+    assert events[0].payload == {
+        "version": "run_event.v1",
+        "tool": {"name": "read_file", "source": "deepagents.native"},
+        "call": {"id": str(tool_run_id), "index": 1},
+        "input": {"summary": "object keys: file_path, api_key"},
+    }
+    assert events[1].payload["tool"] == {"name": "read_file", "source": "deepagents.native"}
+    assert events[1].payload["output"] == {"summary": "object keys: content"}
+    assert "secret file contents" not in str(events[1].payload)
+
+
+def test_tool_run_event_callback_emits_failed_events():
+    events: list[Any] = []
+
+    def publish(kind: str, payload: Any = None) -> None:
+        assert kind == "runtime_event"
+        events.append(payload)
+
+    callback = runtime.ToolRunEventCallback(publish, publish_starts_immediately=True)
+    tool_run_id = uuid4()
+
+    callback.on_tool_start({"id": ["langchain", "tools", "execute"]}, "rm -rf /", run_id=tool_run_id)
+    callback.on_tool_error(RuntimeError("permission denied"), run_id=tool_run_id)
+
+    assert [event.kind for event in events] == ["tool.started", "tool.failed"]
+    assert events[0].payload["tool"]["name"] == "execute"
+    assert events[0].payload["input"] == {"summary": "text (8 chars)"}
+    assert events[1].payload["error"] == {"code": "RuntimeError", "message": "permission denied"}
+
+
+def test_deep_agents_adapter_wires_tool_callbacks_into_agent_stream(tmp_path: Path, monkeypatch):
+    class FakeStateBackend:
+        pass
+
+    class FakeAgentMiddleware:
+        pass
+
+    class FakeSummarizationMiddleware:
+        def __init__(self, **_kwargs: Any):
+            pass
+
+    class FakeChatOpenAI:
+        def __init__(self, **_kwargs: Any):
+            self.profile = None
+
+    class FakeAgent:
+        def stream(self, _inputs, *, config, stream_mode):
+            assert stream_mode == "messages"
+            assert config["configurable"]["thread_id"] == "thread-1"
+            callback = config["callbacks"][0]
+            tool_run_id = uuid4()
+            callback.on_tool_start(
+                {"name": "read_file"},
+                '{"file_path":"/README.md"}',
+                run_id=tool_run_id,
+                inputs={"file_path": "/README.md"},
+            )
+            callback.on_tool_end({"path": "/README.md", "truncated": False}, run_id=tool_run_id)
+            yield AIMessage(content="Done"), {}
+
+    def fake_create_deep_agent(**_kwargs: Any):
+        return _fake_compiled_agent(FakeAgent())
+
+    @contextmanager
+    def fake_model_http_client(*_args: Any, **_kwargs: Any):
+        yield object()
+
+    @contextmanager
+    def fake_checkpointer(*_args: Any, **_kwargs: Any):
+        yield object()
+
+    now = datetime.now(timezone.utc)
+    request = RunRequest(
+        run_id="run-1",
+        thread_id="thread-1",
+        project_path=tmp_path,
+        prompt="inspect files",
+        profile=ModelProfile(
+            id="profile-1",
+            name="Test profile",
+            model="test-model",
+            api_key_env="HYPERAGENT_TEST_API_KEY",
+            api_key_configured=True,
+            created_at=now,
+            updated_at=now,
+        ),
+        permission_policy=permission_policy_for_preset(ProjectPermissionPreset.CHAT_ONLY),
+    )
+    adapter = DeepAgentsAdapter(tmp_path / "runtime")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
+    monkeypatch.setattr(
+        adapter,
+        "_load_runtime_dependencies",
+        lambda: (
+            fake_create_deep_agent,
+            FakeStateBackend,
+            object,
+            object,
+            FakeAgentMiddleware,
+            FakeSummarizationMiddleware,
+            {"name": "general-purpose", "description": "", "system_prompt": ""},
+            SimpleNamespace(from_conn_string=fake_checkpointer),
+        ),
+    )
+
+    events = asyncio.run(_collect_runtime_events(adapter, request))
+
+    assert [event.kind for event in events] == ["runtime", "tool.started", "tool.completed", "assistant_delta", "completed"]
+    assert events[1].payload["tool"] == {"name": "read_file", "source": "deepagents.native"}
+    assert events[1].payload["input"] == {"summary": "object keys: file_path"}
+    assert events[2].payload["output"] == {"summary": "object keys: path, truncated"}
+    assert events[3].payload["text"] == "Done"
 
 
 def test_deep_agents_filesystem_interrupt_resumes_the_real_tool_call(tmp_path: Path, monkeypatch):

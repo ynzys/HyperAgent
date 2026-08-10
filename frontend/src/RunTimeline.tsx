@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, type Approval, type Run, type RunEvent } from "./api";
+import { approvalToolActions, approvalToolListSummary } from "./approval-details";
 
 const ACTIVE_RUN_STATUSES = new Set(["queued", "resolving", "running", "waiting_approval", "resuming"]);
 
@@ -21,8 +22,7 @@ function payloadString(payload: Record<string, unknown>, keys: string[]) {
 
 function toolNamesFromList(tools: unknown) {
   if (!Array.isArray(tools) || !tools.length) return null;
-  const names = tools.map((tool) => isRecord(tool) && typeof tool.name === "string" ? tool.name : null).filter(Boolean);
-  return names.length ? names.join(", ") : null;
+  return approvalToolListSummary(tools);
 }
 
 function approvalToolName(payload: Record<string, unknown>) {
@@ -30,7 +30,7 @@ function approvalToolName(payload: Record<string, unknown>) {
   if (publicTools) return publicTools;
   const approval = payload.approval;
   if (!isRecord(approval) || !isRecord(approval.action_payload)) return null;
-  return toolNamesFromList(approval.action_payload.tools);
+  return toolNamesFromList(approvalToolActions(approval.action_payload));
 }
 
 function eventToolName(payload: Record<string, unknown>) {

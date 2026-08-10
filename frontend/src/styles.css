@@ -1213,6 +1213,45 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   font-size: 12px;
 }
 
+.approval-card-tools {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.approval-card-tool {
+  display: grid;
+  gap: 3px;
+}
+
+.approval-card-tool-summary {
+  overflow-wrap: anywhere;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.approval-card-tool-details {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin: 0;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.approval-card-tool-details div {
+  display: flex;
+  gap: 3px;
+  min-width: 0;
+}
+
+.approval-card-tool-details dt { color: var(--text); }
+.approval-card-tool-details dd { margin: 0; overflow-wrap: anywhere; }
+
 .approval-card-actions {
   display: flex;
   flex: 0 0 auto;

@@ -110,14 +110,26 @@ def test_native_tool_interrupt_waits_for_a_real_call_then_resumes_every_action(t
         approval = store.conversation_detail(conversation.id).approvals[0]
         assert approval.action_kind == "deepagents.tool-interrupt"
         assert [tool["name"] for tool in approval.action_payload["tools"]] == ["read_file", "glob"]
+        expected_tool_summaries = [
+            {
+                "index": 1,
+                "name": "read_file",
+                "summary": "read_file path=/README.md",
+                "details": [{"label": "path", "value": "/README.md"}],
+            },
+            {
+                "index": 2,
+                "name": "glob",
+                "summary": "glob path=/ pattern=*.py",
+                "details": [{"label": "path", "value": "/"}, {"label": "pattern", "value": "*.py"}],
+            },
+        ]
+        assert approval.action_payload["tool_summaries"] == expected_tool_summaries
         approval_event = next(payload for kind, payload in store.events_for_run(run.id) if kind == "approval_required")
         assert approval_event == {
             "version": "run_event.v1",
             "approval": approval.model_dump(mode="json"),
-            "tools": [
-                {"index": 1, "name": "read_file"},
-                {"index": 2, "name": "glob"},
-            ],
+            "tools": expected_tool_summaries,
             "status": "pending",
         }
 
@@ -127,10 +139,7 @@ def test_native_tool_interrupt_waits_for_a_real_call_then_resumes_every_action(t
         assert resolved_event == {
             "version": "run_event.v1",
             "approval": decided.model_dump(mode="json"),
-            "tools": [
-                {"index": 1, "name": "read_file"},
-                {"index": 2, "name": "glob"},
-            ],
+            "tools": expected_tool_summaries,
             "decision": "approve",
             "status": "approved",
         }

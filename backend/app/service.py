@@ -36,6 +36,47 @@ _ACTIVE_RUN_STATUSES = frozenset(
 )
 # Terminal writes may only transition from active statuses, keeping terminal states monotonic.
 _TERMINAL_FROM_STATUSES = tuple(_ACTIVE_RUN_STATUSES)
+_SAFE_TOOL_ARG_LABELS = {
+    "file_path": "path",
+    "path": "path",
+    "pattern": "pattern",
+    "glob": "glob",
+    "offset": "offset",
+    "limit": "limit",
+    "command": "command",
+}
+
+
+def _safe_tool_arg_value(value: Any) -> str | None:
+    if isinstance(value, str):
+        text = value.strip()
+    elif isinstance(value, (int, float, bool)):
+        text = str(value)
+    else:
+        return None
+    if not text:
+        return None
+    return text if len(text) <= 120 else f"{text[:117]}..."
+
+
+def _tool_action_details(action: Any) -> list[dict[str, str]]:
+    args = action.get("args") if isinstance(action, dict) else None
+    if not isinstance(args, dict):
+        return []
+    details: list[dict[str, str]] = []
+    seen_labels: set[str] = set()
+    for key, label in _SAFE_TOOL_ARG_LABELS.items():
+        if key not in args:
+            continue
+        value = _safe_tool_arg_value(args[key])
+        if value is None:
+            continue
+        disambiguated_label = label
+        if disambiguated_label in seen_labels:
+            disambiguated_label = key
+        seen_labels.add(disambiguated_label)
+        details.append({"label": disambiguated_label, "value": value})
+    return details
 
 
 def _tool_action_summaries(actions: list[Any]) -> list[dict[str, Any]]:
@@ -49,7 +90,15 @@ def _tool_action_summaries(actions: list[Any]) -> list[dict[str, Any]]:
     summaries: list[dict[str, Any]] = []
     for index, action in enumerate(actions, start=1):
         name = action.get("name") if isinstance(action, dict) else None
-        summaries.append({"index": index, "name": name if isinstance(name, str) and name else "unknown_tool"})
+        tool_name = name if isinstance(name, str) and name else "unknown_tool"
+        details = _tool_action_details(action)
+        summary_parts = [tool_name, *(f"{item['label']}={item['value']}" for item in details)]
+        summaries.append({
+            "index": index,
+            "name": tool_name,
+            "summary": " ".join(summary_parts),
+            "details": details,
+        })
     return summaries
 
 
@@ -643,10 +692,11 @@ class RuntimeService:
                         if assistant is not None:
                             self.store.append_message(assistant.id, "", complete=True)
                         self.store.mark_run(run_id, RunStatus.WAITING_APPROVAL)
+                        tool_summaries = _tool_action_summaries(actions)
                         approval = self.store.create_approval(
                             run_id,
                             "deepagents.tool-interrupt",
-                            {"interrupt": interrupt, "tools": actions},
+                            {"interrupt": interrupt, "tools": actions, "tool_summaries": tool_summaries},
                         )
                         self.store.add_event(run_id, "approval_required", _approval_event_payload(approval, actions))
                         return

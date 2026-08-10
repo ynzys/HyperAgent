@@ -37,7 +37,12 @@ type SequencedRunEvent<K extends SequencedRunEventKind, P> = {
   payload: P;
 };
 
-type ToolSummary = { index?: number; name?: string } & Record<string, unknown>;
+type ToolSummary = {
+  index?: number;
+  name?: string;
+  summary?: string;
+  details?: Array<{ label?: string; value?: string } & Record<string, unknown>>;
+} & Record<string, unknown>;
 type ApprovalRunEventPayload = {
   version?: string;
   approval?: unknown;

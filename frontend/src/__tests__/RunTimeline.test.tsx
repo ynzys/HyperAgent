@@ -98,8 +98,12 @@ describe("runEventTimelineLabel", () => {
     expect(runEventTimelineLabel({
       kind: "approval_required",
       sequence: 4,
-      payload: { version: "run_event.v1", tools: [{ index: 1, name: "execute" }], status: "pending" },
-    })).toBe("Approval requested: execute");
+      payload: {
+        version: "run_event.v1",
+        tools: [{ index: 1, name: "read_file", summary: "read_file path=/图片展示.html offset=100 limit=200" }],
+        status: "pending",
+      },
+    })).toBe("Approval requested: read_file path=/图片展示.html offset=100 limit=200");
     expect(runEventTimelineLabel({
       kind: "approval_required",
       sequence: 5,

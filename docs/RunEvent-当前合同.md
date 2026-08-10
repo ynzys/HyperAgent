@@ -45,15 +45,23 @@
   "version": "run_event.v1",
   "approval": { "...": "Approval public API object" },
   "tools": [
-    { "index": 1, "name": "read_file" }
+    {
+      "index": 1,
+      "name": "read_file",
+      "summary": "read_file path=/README.md",
+      "details": [
+        { "label": "path", "value": "/README.md" }
+      ]
+    }
   ],
   "status": "pending",
   "decision": "approve"
 }
 ```
 
-- `approval` 保留完整公开 Approval 对象，用于生命周期恢复与按钮状态。
-- `tools` 是前端 Timeline 优先消费的稳定工具摘要，不需要读取 `approval.action_payload.interrupt`。
+- `approval` 保留完整公开 Approval 对象，用于生命周期恢复与按钮状态；其中 `action_payload.interrupt` 仍保存原始 DeepAgents interrupt，用于 resume。
+- `approval.action_payload.tool_summaries` 保存与 `tools` 同形状的安全摘要，用于刷新页面后继续展示审批明细。
+- `tools` 是前端 Timeline 优先消费的稳定工具摘要，不需要读取 `approval.action_payload.interrupt`。`summary/details` 只包含工具名、路径、offset、limit、glob pattern、command 等安全可读字段，并做长度截断。
 - `decision` 只在 resolved 事件中出现。
 
 ## Tool 事件 payload v1

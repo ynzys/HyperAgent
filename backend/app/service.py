@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import logging
 import threading
 from collections.abc import AsyncIterator
@@ -50,6 +51,30 @@ def _tool_action_summaries(actions: list[Any]) -> list[dict[str, Any]]:
         name = action.get("name") if isinstance(action, dict) else None
         summaries.append({"index": index, "name": name if isinstance(name, str) and name else "unknown_tool"})
     return summaries
+
+
+def _tool_action_signature(action: Any) -> str:
+    """Return a stable non-secret signature for comparing repeated tool approvals."""
+
+    name = action.get("name") if isinstance(action, dict) else None
+    args = action.get("args") if isinstance(action, dict) else None
+    payload = {
+        "name": name if isinstance(name, str) and name else "unknown_tool",
+        "args": args if isinstance(args, dict) else {},
+    }
+    encoded = json.dumps(payload, sort_keys=True, default=str, separators=(",", ":")).encode("utf-8")
+    return f"{payload['name']}:{hashlib.sha256(encoded).hexdigest()}"
+
+
+def _tool_action_signatures(actions: list[Any]) -> list[str]:
+    return [_tool_action_signature(action) for action in actions]
+
+
+def _approved_tool_action_signatures(snapshot: dict[str, Any]) -> set[str]:
+    value = snapshot.get("approved_tool_action_signatures")
+    if not isinstance(value, list):
+        return set()
+    return {item for item in value if isinstance(item, str)}
 
 
 def _approval_event_payload(approval, actions: list[Any] | None = None) -> dict[str, Any]:
@@ -279,6 +304,10 @@ class RuntimeService:
                 return decided, self.store.run(run.id)
 
             snapshot = dict(run.capability_snapshot)
+            approved_signatures = _approved_tool_action_signatures(snapshot)
+            for signature in _tool_action_signatures(actions):
+                approved_signatures.add(signature)
+            snapshot["approved_tool_action_signatures"] = sorted(approved_signatures)
             snapshot["native_resume"] = {
                 "decisions": [
                     {"type": decision.value}
@@ -594,6 +623,23 @@ class RuntimeService:
                         actions = interrupt.get("action_requests", []) if isinstance(interrupt, dict) else []
                         if not actions:
                             raise RuntimeError("Deep Agents returned an invalid tool approval interrupt")
+                        approved_signatures = _approved_tool_action_signatures(run.capability_snapshot)
+                        repeated_signatures = approved_signatures.intersection(_tool_action_signatures(actions))
+                        if repeated_signatures:
+                            message = "The model repeated an already-approved tool request, so HyperAgent stopped this Run to prevent an approval loop."
+                            logger.warning(
+                                "Repeated tool approval request stopped conversation_id=%s run_id=%s repeated_count=%s",
+                                run.conversation_id,
+                                run_id,
+                                len(repeated_signatures),
+                            )
+                            error_event = RuntimeEvent(kind="error", payload={"code": "tool_approval_loop", "message": message})
+                            self.store.add_event(run_id, error_event.kind, error_event.payload)
+                            self.store.mark_run(run_id, RunStatus.FAILED, error=(error_event.payload["code"], error_event.payload["message"]), from_statuses=_TERMINAL_FROM_STATUSES)
+                            if assistant is None:
+                                assistant = self.store.create_assistant_message(run_id)
+                            self.store.append_message(assistant.id, f"Unable to continue: {message}", complete=True)
+                            return
                         if assistant is not None:
                             self.store.append_message(assistant.id, "", complete=True)
                         self.store.mark_run(run_id, RunStatus.WAITING_APPROVAL)

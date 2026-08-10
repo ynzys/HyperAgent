@@ -12,9 +12,10 @@ from app.store import Store
 
 
 class InterruptingAdapter:
-    def __init__(self, pre_interrupt_text: str | None = None) -> None:
+    def __init__(self, pre_interrupt_text: str | None = None, repeat_interrupt_after_resume: bool = False) -> None:
         self.requests: list = []
         self.pre_interrupt_text = pre_interrupt_text
+        self.repeat_interrupt_after_resume = repeat_interrupt_after_resume
 
     def effective_context(self, _thread_id: str):
         return None
@@ -39,6 +40,36 @@ class InterruptingAdapter:
         if self.pre_interrupt_text is not None:
             # Replay the pre-interrupt text that LangGraph would re-emit on resume
             yield RuntimeEvent(kind="assistant_delta", payload={"text": self.pre_interrupt_text})
+        if self.repeat_interrupt_after_resume:
+            yield RuntimeEvent(
+                kind="tool.started",
+                payload={
+                    "version": "run_event.v1",
+                    "tool": {"name": "read_file", "source": "deepagents.native"},
+                    "call": {"id": "call-1", "index": 1},
+                    "input": {"summary": "object keys: file_path"},
+                },
+            )
+            yield RuntimeEvent(
+                kind="tool.completed",
+                payload={
+                    "version": "run_event.v1",
+                    "tool": {"name": "read_file", "source": "deepagents.native"},
+                    "call": {"id": "call-1", "index": 1},
+                    "output": {"summary": "object keys: path, truncated"},
+                },
+            )
+            yield RuntimeEvent(
+                kind="tool_interrupt",
+                payload={
+                    "interrupt": {
+                        "action_requests": [
+                            {"name": "read_file", "args": {"file_path": "/README.md"}},
+                        ],
+                    },
+                },
+            )
+            return
         yield RuntimeEvent(kind="assistant_delta", payload={"text": "Native tool decision resumed."})
         yield RuntimeEvent(kind="completed")
 
@@ -51,14 +82,14 @@ async def wait_for(predicate) -> None:
     raise AssertionError("condition was not met")
 
 
-def tool_runtime(tmp_path: Path, pre_interrupt_text: str | None = None):
+def tool_runtime(tmp_path: Path, pre_interrupt_text: str | None = None, repeat_interrupt_after_resume: bool = False):
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     store = Store(tmp_path / "state" / "foundation.sqlite3")
     project = store.open_project(str(workspace))
     conversation = store.create_conversation(project.id)
     service = RuntimeService(store)
-    adapter = InterruptingAdapter(pre_interrupt_text)
+    adapter = InterruptingAdapter(pre_interrupt_text, repeat_interrupt_after_resume=repeat_interrupt_after_resume)
     service.adapter = adapter
     return service, store, project, conversation, adapter
 
@@ -174,6 +205,35 @@ def test_pre_approval_assistant_message_is_finalized_and_replay_is_skipped(tmp_p
             "Let me check that file.",
             "Native tool decision resumed.",
         ]
+
+    asyncio.run(scenario())
+
+
+def test_repeated_approved_tool_interrupt_stops_without_creating_a_new_approval(tmp_path: Path):
+    async def scenario() -> None:
+        service, store, _project, conversation, _adapter = tool_runtime(tmp_path, repeat_interrupt_after_resume=True)
+
+        _message, run, _queued = await service.start(conversation.id, "Read the file")
+        await wait_for(lambda: store.run(run.id).status is RunStatus.WAITING_APPROVAL)
+
+        first_approval = store.conversation_detail(conversation.id).approvals[0]
+        await service.decide_approval(first_approval.id, ApprovalDecision.APPROVE)
+        await wait_for(lambda: store.run(run.id).status is RunStatus.FAILED)
+
+        detail = store.conversation_detail(conversation.id)
+        assert [approval.status.value for approval in detail.approvals] == ["approved"]
+        failed = store.run(run.id)
+        assert failed.error_code == "tool_approval_loop"
+        events = store.events_for_run(run.id)
+        assert [kind for kind, _payload in events] == [
+            "approval_required",
+            "approval_resolved",
+            "tool.started",
+            "tool.completed",
+            "error",
+        ]
+        assert events[-1][1]["code"] == "tool_approval_loop"
+        assert detail.messages[-1].content.startswith("Unable to continue: The model repeated an already-approved tool request")
 
     asyncio.run(scenario())
 

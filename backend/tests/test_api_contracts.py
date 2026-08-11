@@ -27,6 +27,14 @@ def _project_conversation_run(main_app, tmp_path):
             "version": "capability_snapshot.v1",
             "revision": 2,
             "tool_runtime": {"version": "native-v1", "execution_backend": "filesystem"},
+            # Deliberately divergent from the Run's permission_policy_json.
+            # The public summary must use the dedicated per-Run policy snapshot.
+            "permission_policy": {
+                "execution_backend": "local_shell",
+                "filesystem_read": "allow",
+                "filesystem_write": "allow",
+                "execute": "allow",
+            },
         },
         main_app.store.project_permission_policy(project.id),
     )
@@ -72,6 +80,18 @@ def test_conversation_detail_returns_public_run_summaries(main_app, tmp_path):
     payload = response.json()["runs"][0]
     assert_public_run_summary(payload)
     assert payload["side_effect_event_count"] == 1
+
+
+def test_reserved_capability_snapshot_event_is_not_a_current_side_effect(main_app, tmp_path):
+    conversation, run = _project_conversation_run(main_app, tmp_path)
+    main_app.store.add_event(run.id, "capability.snapshot.updated", {"version": "run_event.v1"})
+    client = TestClient(main_app.app)
+
+    response = client.get(f"/conversations/{conversation.id}")
+
+    assert response.status_code == 200
+    payload = response.json()["runs"][0]
+    assert payload["side_effect_event_count"] == 0
 
 
 def test_app_lifespan_closes_store(main_app, monkeypatch):

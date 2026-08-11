@@ -6,7 +6,13 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
-- Reserve this section for changes after `v0.1.4`.
+- Reserve this section for changes after `v0.1.5`.
+
+## [0.1.5] - 2026-08-11
+
+- Align the current side-effect Run event taxonomy between backend persistence and frontend display rules.
+- Clarify that public Run permission summaries come from the dedicated per-Run permission policy snapshot.
+- Add API contract coverage for reserved capability snapshot events and divergent internal capability metadata.
 
 ## [0.1.4] - 2026-08-11
 

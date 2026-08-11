@@ -25,7 +25,6 @@ describe("parseRunEventFrame", () => {
       "tool.failed",
       "approval_required",
       "approval_resolved",
-      "capability.snapshot.updated",
     ]);
     expect(parseRunEventFrame("tool.completed", {
       kind: "tool.completed",

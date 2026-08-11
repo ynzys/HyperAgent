@@ -476,20 +476,25 @@ class RunCapabilitySummary(BaseModel):
 
         tool_runtime = snapshot.get("tool_runtime") if isinstance(snapshot.get("tool_runtime"), dict) else {}
         model_capability = snapshot.get("model_capability") if isinstance(snapshot.get("model_capability"), dict) else {}
-        permission_preset = preset_for_permission_policy(run.permission_policy) if run.permission_policy else None
+        # Public permission fields intentionally come from the Run's persisted
+        # permission_policy_json snapshot. The capability snapshot can carry
+        # runtime-internal resume state and historical metadata, so it must not
+        # silently override the stable API projection.
+        policy = run.permission_policy
+        permission_preset = preset_for_permission_policy(policy) if policy else None
         approval_required = False
-        if run.permission_policy:
+        if policy:
             tool_permissions = [
-                RunToolPermissionSummary(id="workspace.read", decision=run.permission_policy.filesystem_read),
-                RunToolPermissionSummary(id="workspace.write", decision=run.permission_policy.filesystem_write),
-                RunToolPermissionSummary(id="shell.execute", decision=run.permission_policy.execute),
+                RunToolPermissionSummary(id="workspace.read", decision=policy.filesystem_read),
+                RunToolPermissionSummary(id="workspace.write", decision=policy.filesystem_write),
+                RunToolPermissionSummary(id="shell.execute", decision=policy.execute),
             ]
             approval_required = any(
                 decision is PermissionDecision.INTERRUPT
                 for decision in (
-                    run.permission_policy.filesystem_read,
-                    run.permission_policy.filesystem_write,
-                    run.permission_policy.execute,
+                    policy.filesystem_read,
+                    policy.filesystem_write,
+                    policy.execute,
                 )
             )
         else:

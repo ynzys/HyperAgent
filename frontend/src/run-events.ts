@@ -28,7 +28,6 @@ export const SIDE_EFFECT_RUN_EVENT_KINDS = [
   "tool.failed",
   "approval_required",
   "approval_resolved",
-  "capability.snapshot.updated",
 ] as const satisfies readonly RunEventKind[];
 
 type SequencedRunEvent<K extends SequencedRunEventKind, P> = {

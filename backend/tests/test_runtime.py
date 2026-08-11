@@ -783,11 +783,16 @@ def test_tool_run_event_callback_buffers_starts_and_sanitizes_payloads():
     assert [event.kind for event in events] == ["tool.started", "tool.completed"]
     assert events[0].payload == {
         "version": "run_event.v1",
+        "run_id": None,
+        "tool_call_id": str(tool_run_id),
         "tool": {"name": "read_file", "source": "deepagents.native"},
         "call": {"id": str(tool_run_id), "index": 1},
         "input": {"summary": "object keys: file_path, api_key"},
     }
     assert events[1].payload["tool"] == {"name": "read_file", "source": "deepagents.native"}
+    assert events[1].payload["run_id"] is None
+    assert events[1].payload["tool_call_id"] == str(tool_run_id)
+    assert events[1].payload["input"] == {"summary": "object keys: file_path, api_key"}
     assert events[1].payload["output"] == {"summary": "object keys: content"}
     assert "secret file contents" not in str(events[1].payload)
 
@@ -807,7 +812,10 @@ def test_tool_run_event_callback_emits_failed_events():
 
     assert [event.kind for event in events] == ["tool.started", "tool.failed"]
     assert events[0].payload["tool"]["name"] == "execute"
+    assert events[0].payload["tool_call_id"] == str(tool_run_id)
     assert events[0].payload["input"] == {"summary": "text (8 chars)"}
+    assert events[1].payload["tool_call_id"] == str(tool_run_id)
+    assert events[1].payload["input"] == {"summary": "text (8 chars)"}
     assert events[1].payload["error"] == {"code": "RuntimeError", "message": "permission denied"}
 
 
@@ -890,8 +898,11 @@ def test_deep_agents_adapter_wires_tool_callbacks_into_agent_stream(tmp_path: Pa
     events = asyncio.run(_collect_runtime_events(adapter, request))
 
     assert [event.kind for event in events] == ["runtime", "tool.started", "tool.completed", "assistant_delta", "completed"]
+    assert events[1].payload["run_id"] == "run-1"
+    assert events[2].payload["run_id"] == "run-1"
     assert events[1].payload["tool"] == {"name": "read_file", "source": "deepagents.native"}
     assert events[1].payload["input"] == {"summary": "object keys: file_path"}
+    assert events[2].payload["input"] == {"summary": "object keys: file_path"}
     assert events[2].payload["output"] == {"summary": "object keys: path, truncated"}
     assert events[3].payload["text"] == "Done"
 

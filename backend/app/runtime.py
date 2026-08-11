@@ -24,6 +24,7 @@ logger = logging.getLogger("hyperagent.runtime")
 
 from .model_catalog import model_http_client
 from .models import DEFAULT_AUTO_COMPACT_THRESHOLD, ModelCapability, ModelProfile, ModelProvider, PermissionDecision, PermissionPolicy, RequestProtocol, RuntimeEvent, TransportMode, is_chat_only_permission_policy
+from .run_event_payloads import tool_event_payload
 
 
 _BASE_CHAT_TOOL_MARKUP = re.compile(
@@ -210,9 +211,10 @@ def _short_tool_summary(value: Any) -> str:
 class ToolRunEventCallback(BaseCallbackHandler):
     """Convert LangChain tool callbacks into HyperAgent public Run events."""
 
-    def __init__(self, publish, *, publish_starts_immediately: bool) -> None:
+    def __init__(self, publish, *, publish_starts_immediately: bool, hyperagent_run_id: str | None = None) -> None:
         self._publish = publish
         self._publish_starts_immediately = publish_starts_immediately
+        self._hyperagent_run_id = hyperagent_run_id
         self._calls: dict[str, dict[str, Any]] = {}
         self._index = 0
 
@@ -259,18 +261,21 @@ class ToolRunEventCallback(BaseCallbackHandler):
         call_id = self._run_id(run_id)
         self._index += 1
         tool_name = self._tool_name(serialized)
+        input_summary = _short_tool_summary(inputs if inputs is not None else input_str)
         call = {
             "id": call_id,
             "index": self._index,
             "started_at": time.perf_counter(),
             "tool_name": tool_name,
+            "input_summary": input_summary,
             "started_published": False,
-            "started_payload": {
-                "version": "run_event.v1",
-                "tool": {"name": tool_name, "source": "deepagents.native"},
-                "call": {"id": call_id, "index": self._index},
-                "input": {"summary": _short_tool_summary(inputs if inputs is not None else input_str)},
-            },
+            "started_payload": tool_event_payload(
+                run_id=self._hyperagent_run_id,
+                tool_call_id=call_id,
+                tool_name=tool_name,
+                index=self._index,
+                input_summary=input_summary,
+            ),
         }
         self._calls[call_id] = call
         if self._publish_starts_immediately:
@@ -284,13 +289,15 @@ class ToolRunEventCallback(BaseCallbackHandler):
         duration_ms = round((time.perf_counter() - started_at) * 1000, 1) if isinstance(started_at, float) else None
         self._event(
             "tool.completed",
-            {
-                "version": "run_event.v1",
-                "tool": {"name": call.get("tool_name") or "unknown_tool", "source": "deepagents.native"},
-                "call": {"id": call_id, "index": call.get("index")},
-                "duration_ms": duration_ms,
-                "output": {"summary": _short_tool_summary(output)},
-            },
+            tool_event_payload(
+                run_id=self._hyperagent_run_id,
+                tool_call_id=call_id,
+                tool_name=call.get("tool_name") or "unknown_tool",
+                index=call.get("index") if isinstance(call.get("index"), int) else None,
+                input_summary=call.get("input_summary") if isinstance(call.get("input_summary"), str) else None,
+                output_summary=_short_tool_summary(output),
+                duration_ms=duration_ms,
+            ),
         )
 
     def on_tool_error(self, error: BaseException, *, run_id: UUID, **_kwargs: Any) -> None:
@@ -301,13 +308,15 @@ class ToolRunEventCallback(BaseCallbackHandler):
         duration_ms = round((time.perf_counter() - started_at) * 1000, 1) if isinstance(started_at, float) else None
         self._event(
             "tool.failed",
-            {
-                "version": "run_event.v1",
-                "tool": {"name": call.get("tool_name") or "unknown_tool", "source": "deepagents.native"},
-                "call": {"id": call_id, "index": call.get("index")},
-                "duration_ms": duration_ms,
-                "error": {"code": type(error).__name__, "message": str(error)},
-            },
+            tool_event_payload(
+                run_id=self._hyperagent_run_id,
+                tool_call_id=call_id,
+                tool_name=call.get("tool_name") or "unknown_tool",
+                index=call.get("index") if isinstance(call.get("index"), int) else None,
+                input_summary=call.get("input_summary") if isinstance(call.get("input_summary"), str) else None,
+                duration_ms=duration_ms,
+                error={"code": type(error).__name__, "message": str(error)},
+            ),
         )
 
 
@@ -1159,6 +1168,7 @@ class DeepAgentsAdapter:
                                         tool_event_callback = ToolRunEventCallback(
                                             publish,
                                             publish_starts_immediately=not interrupts or request.resume is not None,
+                                            hyperagent_run_id=request.run_id,
                                         )
                                         config = {
                                             "configurable": {"thread_id": request.thread_id},

@@ -25,6 +25,31 @@ const DEFAULT_SIDEBAR_WIDTH = 280;
 const DEFAULT_PREVIEW_WIDTH = 420;
 const PANE_RESIZER_WIDTH = 8;
 const DESKTOP_LAYOUT_FALLBACK_WIDTH = 1440;
+const RUN_TIMELINE_TERMINAL_VISIBLE_STATUSES = new Set(["failed", "cancelled", "interrupted"]);
+
+function shouldShowRunTimeline(run: Run) {
+  if (RUN_TIMELINE_TERMINAL_VISIBLE_STATUSES.has(run.status)) return true;
+  if (run.error_code || run.error_message) return true;
+  if (typeof run.side_effect_event_count !== "number") return true;
+  return run.side_effect_event_count > 0;
+}
+
+function runActivityDetail(status?: string | null) {
+  if (status === "queued") return "Queued for the Runtime";
+  if (status === "resolving") return "Starting the Runtime";
+  if (status === "running") return "Model is responding";
+  if (status === "waiting_approval") return "Waiting for approval";
+  if (status === "resuming") return "Resuming after approval";
+  return "Run is in progress";
+}
+
+function RunActivityIndicator({ status }: { status?: string | null }) {
+  return <div className="run-activity-indicator" role="status" aria-live="polite">
+    <span className="pulse" aria-hidden="true" />
+    <strong>Run active</strong>
+    <span>{runActivityDetail(status)}</span>
+  </div>;
+}
 
 type ShellLayoutPrefs = {
   sidebarWidth: number;
@@ -136,6 +161,7 @@ export function App() {
     const messageIds = new Set(state.conversation.messages.map((message) => message.id));
     const sortedRuns = [...state.conversation.runs].sort((a, b) => a.sequence - b.sequence);
     for (const run of sortedRuns) {
+      if (!shouldShowRunTimeline(run)) continue;
       const anchorId = runAnchorMessageId(run, state.conversation.messages);
       if (messageIds.has(anchorId)) {
         byMessage.set(anchorId, [...(byMessage.get(anchorId) || []), run]);
@@ -589,6 +615,13 @@ export function App() {
       .filter((run) => run.status === "waiting_approval")
       .map((run) => run.id) || [],
   ), [state.conversation?.runs]);
+  const visiblePendingApprovalCount = state.conversation?.approvals.filter((approval) => approval.status === "pending" && approvableRunIds.has(approval.run_id)).length || 0;
+  const activeRunStatus = currentRun?.status || state.conversation?.conversation.active_run_status;
+  const showRunActivityIndicator = Boolean(
+    isSelectedConversationRunning
+      && visiblePendingApprovalCount === 0
+      && (!currentRun || !shouldShowRunTimeline(currentRun)),
+  );
   const contextCapabilityKey = modelCapabilityVersionKey(selectedProfileId, selectedModelId, selectedModelCapability);
   const contextTail = state.conversation?.messages.at(-1);
   const contextRevision = `${state.conversation?.messages.length || 0}:${contextTail?.id || ""}:${contextTail?.state || ""}:${contextTail?.content.length || 0}:${currentRun?.status || ""}`;
@@ -690,6 +723,7 @@ export function App() {
             ? state.conversation.messages.map((message) => <Fragment key={message.id}><MessageView message={message} />{runTimelineGroups.byMessage.get(message.id)?.map((run) => <RunTimeline key={run.id} run={run} approvals={state.conversation!.approvals} />)}</Fragment>)
             : <div className="start-copy">This chat is ready. Send a message to start.</div>}
           {runTimelineGroups.orphaned.map((run) => <RunTimeline key={run.id} run={run} approvals={state.conversation!.approvals} />)}
+          {showRunActivityIndicator && <RunActivityIndicator status={activeRunStatus} />}
           {state.conversation.approvals.filter((approval) => approval.status === "pending" && approvableRunIds.has(approval.run_id)).map((approval) => <ApprovalCard key={approval.id} approval={approval} deciding={decidingApprovalId === approval.id} onDecide={decideApproval} />)}
         </div>
         <Composer conversationId={state.conversation.conversation.id} project={state.project} queueCount={queuedMessageCount} archived={isArchivedConversation} runActive={isSelectedConversationRunning} compacting={isCompacting} cancelling={isCancellingSelectedRun} canStop={Boolean(selectedConversationActiveRunId)} profiles={state.profiles} modelIdsByProfile={modelIdsByProfile} selectedProfileId={selectedProfileId} selectedModelId={selectedModelId} contextCapabilityKey={contextCapabilityKey} modelSelectionDisabled={state.isLoadingConversation || isSelectedConversationRunning || isArchivedConversation || state.isChangingModel || isCompacting} conversationRevision={contextRevision} projectPolicyVersion={state.projectPolicyVersion} onSend={send} onCompact={compactConversation} onCancel={() => void cancel()} onModelSelect={updateConversationModel} />

@@ -60,7 +60,7 @@ def api_error(code: str, detail: str) -> dict[str, str]:
 
 
 def run_summary_response(run: "Run") -> RunSummary:
-    return RunSummary.from_run(run)
+    return RunSummary.from_run(run, side_effect_event_count=store.side_effect_event_count_for_run(run.id))
 
 DATA_ROOT = Path(os.environ.get("HYPERAGENT_DATA_DIR", Path.home() / ".hyperagent"))
 STATE_ROOT = DATA_ROOT / "hyperagent"

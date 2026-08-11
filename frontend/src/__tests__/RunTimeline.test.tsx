@@ -8,6 +8,7 @@ const run: Run = {
   trigger_message_id: "message-1",
   status: "completed",
   sequence: 3,
+  side_effect_event_count: 1,
   capability_summary: {
     version: "run_capability_summary.v1",
     snapshot_version: "capability_snapshot.v1",
@@ -120,24 +121,39 @@ describe("runEventTimelineLabel", () => {
       payload: { approval: { action_payload: { tools: [{ name: "read_file" }] } } },
     })).toBe("Approval requested: read_file");
     expect(runEventTimelineLabel({
-      kind: "error",
+      kind: "approval_resolved",
       sequence: 6,
+      payload: {
+        version: "run_event.v1",
+        run_id: "run-1",
+        approval_id: "approval-1",
+        action_kind: "deepagents.tool-interrupt",
+        status: "approved",
+        decision: "approve",
+      },
+    })).toBe("Approval resolved: approve");
+    expect(runEventTimelineLabel({
+      kind: "error",
+      sequence: 7,
       payload: { code: "tool_rejected", message: "The tool request was rejected." },
     })).toBe("Run failed: The tool request was rejected.");
     expect(runEventTimelineLabel({
       kind: "tool.completed",
-      sequence: 7,
+      sequence: 8,
       payload: {
         version: "run_event.v1",
+        run_id: "run-1",
+        tool_call_id: "tool-call-1",
         tool: { name: "read_file", source: "deepagents.native" },
         output: { summary: "object keys: path" },
       },
     })).toBe("Tool completed: read_file");
     expect(runEventTimelineLabel({
       kind: "tool.failed",
-      sequence: 8,
+      sequence: 9,
       payload: {
         version: "run_event.v1",
+        tool_call_id: "tool-call-2",
         tool: { name: "execute" },
         error: { code: "RuntimeError", message: "permission denied" },
       },

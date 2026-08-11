@@ -966,6 +966,27 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   font-size: 12px;
 }
 
+.run-activity-indicator {
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 0 18px;
+  padding: 8px 10px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid var(--border-subtle);
+  border-left: 2px solid var(--accent);
+  border-radius: 4px;
+  background: var(--surface-running);
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.run-activity-indicator strong {
+  color: var(--text-strong);
+  font-weight: 650;
+}
+
 .run-timeline {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

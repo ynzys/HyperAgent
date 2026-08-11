@@ -116,20 +116,38 @@ def test_native_tool_interrupt_waits_for_a_real_call_then_resumes_every_action(t
                 "name": "read_file",
                 "summary": "read_file path=/README.md",
                 "details": [{"label": "path", "value": "/README.md"}],
+                "tool": {"name": "read_file", "source": "deepagents.native"},
+                "input": {"summary": "read_file path=/README.md"},
             },
             {
                 "index": 2,
                 "name": "glob",
                 "summary": "glob path=/ pattern=*.py",
                 "details": [{"label": "path", "value": "/"}, {"label": "pattern", "value": "*.py"}],
+                "tool": {"name": "glob", "source": "deepagents.native"},
+                "input": {"summary": "glob path=/ pattern=*.py"},
             },
         ]
         assert approval.action_payload["tool_summaries"] == expected_tool_summaries
+        expected_event_tool_summaries = [
+            {
+                **expected_tool_summaries[0],
+                "tool_call_id": f"{approval.id}:1",
+            },
+            {
+                **expected_tool_summaries[1],
+                "tool_call_id": f"{approval.id}:2",
+            },
+        ]
         approval_event = next(payload for kind, payload in store.events_for_run(run.id) if kind == "approval_required")
         assert approval_event == {
             "version": "run_event.v1",
+            "run_id": run.id,
+            "approval_id": approval.id,
+            "action_kind": "deepagents.tool-interrupt",
+            "decision": None,
             "approval": approval.model_dump(mode="json"),
-            "tools": expected_tool_summaries,
+            "tools": expected_event_tool_summaries,
             "status": "pending",
         }
 
@@ -138,8 +156,11 @@ def test_native_tool_interrupt_waits_for_a_real_call_then_resumes_every_action(t
         resolved_event = next(payload for kind, payload in store.events_for_run(run.id) if kind == "approval_resolved")
         assert resolved_event == {
             "version": "run_event.v1",
+            "run_id": run.id,
+            "approval_id": approval.id,
+            "action_kind": "deepagents.tool-interrupt",
             "approval": decided.model_dump(mode="json"),
-            "tools": expected_tool_summaries,
+            "tools": expected_event_tool_summaries,
             "decision": "approve",
             "status": "approved",
         }

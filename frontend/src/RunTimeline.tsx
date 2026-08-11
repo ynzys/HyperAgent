@@ -26,6 +26,8 @@ function toolNamesFromList(tools: unknown) {
 }
 
 function approvalToolName(payload: Record<string, unknown>) {
+  const stableTool = eventToolName(payload);
+  if (stableTool) return stableTool;
   const publicTools = toolNamesFromList(payload.tools);
   if (publicTools) return publicTools;
   const approval = payload.approval;
@@ -77,6 +79,8 @@ export function runEventTimelineLabel(event: RunEvent) {
       return tool ? `Approval requested: ${tool}` : "Approval requested";
     }
     case "approval_resolved": {
+      const stableDecision = typeof payload.decision === "string" ? payload.decision : typeof payload.status === "string" ? payload.status : null;
+      if (stableDecision) return `Approval resolved: ${stableDecision}`;
       const approval = isRecord(payload.approval) ? payload.approval : {};
       const decision = typeof approval.decision === "string" ? approval.decision : typeof approval.status === "string" ? approval.status : null;
       return decision ? `Approval resolved: ${decision}` : "Approval resolved";

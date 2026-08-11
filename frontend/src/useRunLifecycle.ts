@@ -4,6 +4,7 @@ import type { AppAction, AppState } from "./app-state";
 
 const ACTIVE_RUN_STATUSES = new Set(["queued", "resolving", "running", "waiting_approval", "resuming"]);
 const EXECUTING_RUN_STATUSES = new Set(["resolving", "running", "waiting_approval", "resuming"]);
+const LIVE_SIDE_EFFECT_RUN_EVENT_KINDS = new Set(["tool.started", "tool.completed", "tool.failed", "approval_required", "approval_resolved"]);
 
 export function activeRun(runs: Run[]) {
   return runs.find((run) => EXECUTING_RUN_STATUSES.has(run.status)) || runs.find((run) => ACTIVE_RUN_STATUSES.has(run.status)) || null;
@@ -27,6 +28,25 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 export function approvalFromEventPayload(payload: unknown, runId?: string, kind?: "approval_required" | "approval_resolved"): Approval | null {
   if (!isRecord(payload)) return null;
+  if (typeof payload.approval_id === "string" && typeof payload.action_kind === "string") {
+    const eventRunId = typeof payload.run_id === "string" && payload.run_id ? payload.run_id : runId;
+    const status = payload.status;
+    if (!eventRunId || (status !== "pending" && status !== "approved" && status !== "rejected")) return null;
+    const nestedApproval = isRecord(payload.approval) ? payload.approval : {};
+    const actionPayload = isRecord(nestedApproval.action_payload)
+      ? nestedApproval.action_payload
+      : { tools: Array.isArray(payload.tools) ? payload.tools : [], tool_summaries: Array.isArray(payload.tools) ? payload.tools : [] };
+    return {
+      id: payload.approval_id,
+      run_id: eventRunId,
+      status,
+      action_kind: payload.action_kind,
+      action_payload: actionPayload,
+      decision: typeof payload.decision === "string" ? payload.decision : null,
+      requested_at: typeof nestedApproval.requested_at === "string" ? nestedApproval.requested_at : new Date().toISOString(),
+      decided_at: typeof nestedApproval.decided_at === "string" ? nestedApproval.decided_at : null,
+    };
+  }
   if (isRecord(payload.approval)) {
     const approval = payload.approval;
     const status = approval.status;
@@ -140,6 +160,22 @@ export function useRunLifecycle({
     return nextVersion;
   }
 
+  function markRunSideEffect(conversationId: string, runId: string) {
+    if (selectedConversationIdRef.current !== conversationId) return;
+    dispatch({ type: "SET_CONVERSATION", value: null, transform: (current) => {
+      if (current.conversation.id !== conversationId) return current;
+      let changed = false;
+      const runs = current.runs.map((run) => {
+        if (run.id !== runId) return run;
+        const currentCount = typeof run.side_effect_event_count === "number" ? run.side_effect_event_count : 0;
+        if (currentCount >= 1) return run;
+        changed = true;
+        return { ...run, side_effect_event_count: 1 };
+      });
+      return changed ? { ...current, runs } : current;
+    }});
+  }
+
   function applyApprovalEvent(conversationId: string, runId: string, kind: "approval_required" | "approval_resolved", payload: unknown) {
     const approval = approvalFromEventPayload(payload, runId, kind);
     if (!approval || approval.run_id !== runId) {
@@ -222,10 +258,12 @@ export function useRunLifecycle({
         if (typeof text === "string") applyAssistantDelta(conversationId, runId, text);
         return;
       }
+      if (LIVE_SIDE_EFFECT_RUN_EVENT_KINDS.has(event.kind)) markRunSideEffect(conversationId, runId);
       if (event.kind === "approval_required" || event.kind === "approval_resolved") {
         applyApprovalEvent(conversationId, runId, event.kind, event.payload);
         return;
       }
+      if (event.kind === "tool.started" || event.kind === "tool.completed" || event.kind === "tool.failed") return;
       if (event.kind === "error") dispatch({ type: "SET", key: "notice", value: typeof event.payload.message === "string" ? event.payload.message : "The run failed." });
       if (event.kind === "end") void finishRun();
     });

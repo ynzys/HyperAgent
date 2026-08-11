@@ -77,7 +77,7 @@ try {
             -WindowStyle Hidden `
             -PassThru
         $ownsBackend = $true
-        $health = Wait-ForRuntime -port 8765 -timeoutSeconds 30
+        $health = Wait-ForRuntime -port 8765 -timeoutSeconds 60
     }
     if (-not $health) {
         Show-LogTail $backendLog

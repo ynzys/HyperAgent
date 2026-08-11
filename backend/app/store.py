@@ -870,7 +870,10 @@ class Store:
             )
         ]
         runs = [
-            RunSummary.from_run(self._run(r))
+            RunSummary.from_run(
+                self._run(r),
+                side_effect_event_count=self.side_effect_event_count_for_run(r["id"]),
+            )
             for r in self.conn.execute("SELECT * FROM runs WHERE conversation_id = ? ORDER BY sequence DESC", (conversation_id,))
         ]
         approvals = [self._approval(r) for r in self.conn.execute("SELECT * FROM approvals WHERE run_id IN (SELECT id FROM runs WHERE conversation_id = ?) ORDER BY requested_at DESC", (conversation_id,))]
@@ -1086,6 +1089,15 @@ class Store:
     def events_for_run(self, run_id: str) -> list[tuple[str, dict[str, Any]]]:
         rows = self.conn.execute("SELECT kind, payload_json FROM events WHERE run_id = ? ORDER BY sequence", (run_id,))
         return [(row["kind"], json.loads(row["payload_json"])) for row in rows]
+
+    def side_effect_event_count_for_run(self, run_id: str) -> int:
+        row = self.conn.execute(
+            """SELECT COUNT(*) AS count FROM events
+               WHERE run_id = ?
+                 AND kind IN ('tool.started', 'tool.completed', 'tool.failed', 'approval_required', 'approval_resolved')""",
+            (run_id,),
+        ).fetchone()
+        return int(row["count"] if row else 0)
 
     def events_after(self, run_id: str, sequence: int) -> list[tuple[int, str, dict[str, Any]]]:
         rows = self.conn.execute(

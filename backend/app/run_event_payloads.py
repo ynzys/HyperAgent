@@ -1,0 +1,134 @@
+from __future__ import annotations
+
+from typing import Any
+
+RUN_EVENT_PAYLOAD_VERSION = "run_event.v1"
+DEFAULT_TOOL_SOURCE = "deepagents.native"
+
+_SAFE_TOOL_ARG_LABELS = {
+    "file_path": "path",
+    "path": "path",
+    "pattern": "pattern",
+    "glob": "glob",
+    "offset": "offset",
+    "limit": "limit",
+    "command": "command",
+}
+
+
+def safe_tool_arg_value(value: Any) -> str | None:
+    if isinstance(value, str):
+        text = value.strip()
+    elif isinstance(value, (int, float, bool)):
+        text = str(value)
+    else:
+        return None
+    if not text:
+        return None
+    return text if len(text) <= 120 else f"{text[:117]}..."
+
+
+def tool_action_details(action: Any) -> list[dict[str, str]]:
+    args = action.get("args") if isinstance(action, dict) else None
+    if not isinstance(args, dict):
+        return []
+    details: list[dict[str, str]] = []
+    seen_labels: set[str] = set()
+    for key, label in _SAFE_TOOL_ARG_LABELS.items():
+        if key not in args:
+            continue
+        value = safe_tool_arg_value(args[key])
+        if value is None:
+            continue
+        disambiguated_label = label
+        if disambiguated_label in seen_labels:
+            disambiguated_label = key
+        seen_labels.add(disambiguated_label)
+        details.append({"label": disambiguated_label, "value": value})
+    return details
+
+
+def tool_identity(tool_name: str, *, source: str = DEFAULT_TOOL_SOURCE) -> dict[str, str]:
+    return {"name": tool_name or "unknown_tool", "source": source}
+
+
+def approval_tool_call_id(approval_id: str, index: int) -> str:
+    return f"{approval_id}:{index}"
+
+
+def tool_action_summaries(actions: list[Any], *, approval_id: str | None = None, source: str = DEFAULT_TOOL_SOURCE) -> list[dict[str, Any]]:
+    """Return the stable public tool summary used by approval Run events."""
+
+    summaries: list[dict[str, Any]] = []
+    for index, action in enumerate(actions, start=1):
+        name = action.get("name") if isinstance(action, dict) else None
+        tool_name = name if isinstance(name, str) and name else "unknown_tool"
+        details = tool_action_details(action)
+        summary_parts = [tool_name, *(f"{item['label']}={item['value']}" for item in details)]
+        summary = " ".join(summary_parts)
+        item: dict[str, Any] = {
+            "index": index,
+            "name": tool_name,
+            "summary": summary,
+            "details": details,
+            "tool": tool_identity(tool_name, source=source),
+            "input": {"summary": summary},
+        }
+        if approval_id:
+            item["tool_call_id"] = approval_tool_call_id(approval_id, index)
+        summaries.append(item)
+    return summaries
+
+
+def tool_event_payload(
+    *,
+    run_id: str | None,
+    tool_call_id: str,
+    tool_name: str,
+    index: int | None,
+    input_summary: str | None = None,
+    output_summary: str | None = None,
+    error: dict[str, str] | None = None,
+    duration_ms: float | None = None,
+    source: str = DEFAULT_TOOL_SOURCE,
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "version": RUN_EVENT_PAYLOAD_VERSION,
+        "run_id": run_id,
+        "tool_call_id": tool_call_id,
+        "tool": tool_identity(tool_name, source=source),
+        "call": {"id": tool_call_id, "index": index},
+    }
+    if input_summary is not None:
+        payload["input"] = {"summary": input_summary}
+    if output_summary is not None:
+        payload["output"] = {"summary": output_summary}
+    if error is not None:
+        payload["error"] = error
+    if duration_ms is not None:
+        payload["duration_ms"] = duration_ms
+    return payload
+
+
+def approval_event_payload(approval: Any, actions: list[Any] | None = None) -> dict[str, Any]:
+    source_actions = actions
+    if source_actions is None:
+        payload_tools = approval.action_payload.get("tools") if isinstance(approval.action_payload, dict) else None
+        source_actions = payload_tools if isinstance(payload_tools, list) else []
+    tools = tool_action_summaries(source_actions, approval_id=approval.id)
+    payload: dict[str, Any] = {
+        "version": RUN_EVENT_PAYLOAD_VERSION,
+        "run_id": approval.run_id,
+        "approval_id": approval.id,
+        "action_kind": approval.action_kind,
+        "status": approval.status.value,
+        "decision": approval.decision,
+        "approval": approval.model_dump(mode="json"),
+        "tools": tools,
+    }
+    if len(tools) == 1:
+        first_tool = tools[0]
+        payload["tool_call_id"] = first_tool.get("tool_call_id")
+        payload["tool"] = first_tool.get("tool")
+        payload["input"] = first_tool.get("input")
+    return payload

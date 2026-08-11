@@ -15,6 +15,7 @@ from .context_usage import estimate_context_usage
 from pydantic import ValidationError
 
 from .models import ApprovalDecision, CapabilitySnapshotV1, ContextSettings, ContextUsage, ModelCapability, ModelProfile, RunStatus, RuntimeEvent
+from .run_event_payloads import approval_event_payload, tool_action_summaries
 from .runtime import DeepAgentsAdapter, ManualCompactionResult, RunRequest, compaction_summary_text
 from .store import Store
 
@@ -36,72 +37,6 @@ _ACTIVE_RUN_STATUSES = frozenset(
 )
 # Terminal writes may only transition from active statuses, keeping terminal states monotonic.
 _TERMINAL_FROM_STATUSES = tuple(_ACTIVE_RUN_STATUSES)
-_SAFE_TOOL_ARG_LABELS = {
-    "file_path": "path",
-    "path": "path",
-    "pattern": "pattern",
-    "glob": "glob",
-    "offset": "offset",
-    "limit": "limit",
-    "command": "command",
-}
-
-
-def _safe_tool_arg_value(value: Any) -> str | None:
-    if isinstance(value, str):
-        text = value.strip()
-    elif isinstance(value, (int, float, bool)):
-        text = str(value)
-    else:
-        return None
-    if not text:
-        return None
-    return text if len(text) <= 120 else f"{text[:117]}..."
-
-
-def _tool_action_details(action: Any) -> list[dict[str, str]]:
-    args = action.get("args") if isinstance(action, dict) else None
-    if not isinstance(args, dict):
-        return []
-    details: list[dict[str, str]] = []
-    seen_labels: set[str] = set()
-    for key, label in _SAFE_TOOL_ARG_LABELS.items():
-        if key not in args:
-            continue
-        value = _safe_tool_arg_value(args[key])
-        if value is None:
-            continue
-        disambiguated_label = label
-        if disambiguated_label in seen_labels:
-            disambiguated_label = key
-        seen_labels.add(disambiguated_label)
-        details.append({"label": disambiguated_label, "value": value})
-    return details
-
-
-def _tool_action_summaries(actions: list[Any]) -> list[dict[str, Any]]:
-    """Return the public tool summary used by Run event payloads.
-
-    The native Deep Agents interrupt remains stored inside the approval action
-    payload for resume fidelity.  Run events expose this smaller, stable shape
-    so the frontend does not need to depend on provider/runtime internals.
-    """
-
-    summaries: list[dict[str, Any]] = []
-    for index, action in enumerate(actions, start=1):
-        name = action.get("name") if isinstance(action, dict) else None
-        tool_name = name if isinstance(name, str) and name else "unknown_tool"
-        details = _tool_action_details(action)
-        summary_parts = [tool_name, *(f"{item['label']}={item['value']}" for item in details)]
-        summaries.append({
-            "index": index,
-            "name": tool_name,
-            "summary": " ".join(summary_parts),
-            "details": details,
-        })
-    return summaries
-
-
 def _tool_action_signature(action: Any) -> str:
     """Return a stable non-secret signature for comparing repeated tool approvals."""
 
@@ -124,22 +59,6 @@ def _approved_tool_action_signatures(snapshot: dict[str, Any]) -> set[str]:
     if not isinstance(value, list):
         return set()
     return {item for item in value if isinstance(item, str)}
-
-
-def _approval_event_payload(approval, actions: list[Any] | None = None) -> dict[str, Any]:
-    source_actions = actions
-    if source_actions is None:
-        payload_tools = approval.action_payload.get("tools") if isinstance(approval.action_payload, dict) else None
-        source_actions = payload_tools if isinstance(payload_tools, list) else []
-    payload: dict[str, Any] = {
-        "version": "run_event.v1",
-        "approval": approval.model_dump(mode="json"),
-        "tools": _tool_action_summaries(source_actions),
-    }
-    if approval.decision is not None:
-        payload["decision"] = approval.decision
-    payload["status"] = approval.status.value
-    return payload
 
 
 class RuntimeService:
@@ -341,7 +260,7 @@ class RuntimeService:
                 raise RuntimeError("Approval has an invalid Deep Agents interrupt")
 
             decided = self.store.decide_approval(approval.id, decision is ApprovalDecision.APPROVE, decision.value)
-            self.store.add_event(run.id, "approval_resolved", _approval_event_payload(decided, actions))
+            self.store.add_event(run.id, "approval_resolved", approval_event_payload(decided, actions))
             if decision is ApprovalDecision.REJECT:
                 self.store.mark_run(
                     run.id,
@@ -693,13 +612,13 @@ class RuntimeService:
                         if assistant is not None:
                             self.store.append_message(assistant.id, "", complete=True)
                         self.store.mark_run(run_id, RunStatus.WAITING_APPROVAL)
-                        tool_summaries = _tool_action_summaries(actions)
+                        tool_summaries = tool_action_summaries(actions, approval_id=None)
                         approval = self.store.create_approval(
                             run_id,
                             "deepagents.tool-interrupt",
                             {"interrupt": interrupt, "tools": actions, "tool_summaries": tool_summaries},
                         )
-                        self.store.add_event(run_id, "approval_required", _approval_event_payload(approval, actions))
+                        self.store.add_event(run_id, "approval_required", approval_event_payload(approval, actions))
                         return
                     elif event.kind == "error":
                         self.store.add_event(run_id, event.kind, event.payload)

@@ -6,7 +6,7 @@ const runtimeToken = "test-runtime-token";
 const project = { id: "project-1", canonical_path: "C:/workspace/smoke", display_name: "smoke", trust_state: "trusted", archived: false, removed: false };
 const conversation = { id: "conversation-1", project_id: project.id, title: "Existing chat", lifecycle_state: "active" as const, updated_at: "2026-08-07T00:00:00Z" };
 const message = { id: "message-1", run_id: "run-1", role: "user" as const, content: "", state: "complete", created_at: "2026-08-07T00:00:00Z" };
-const run = { id: "run-1", trigger_message_id: message.id, status: "completed", sequence: 1 };
+const run = { id: "run-1", trigger_message_id: message.id, status: "completed", sequence: 1, side_effect_event_count: 0 };
 
 function runtimeTokenResponse() {
   return new Response(JSON.stringify({ token: runtimeToken }), { status: 200 });
@@ -93,6 +93,7 @@ describe("api response validation", () => {
         messages: [message],
         runs: [{
           ...run,
+          side_effect_event_count: 2,
           capability_summary: capabilitySummary,
           capability_snapshot: { internal: true },
           permission_policy: { filesystem_read: "allow" },
@@ -104,6 +105,7 @@ describe("api response validation", () => {
     const detail = await api.conversation(conversation.id);
 
     expect(detail.runs[0].capability_summary).toEqual(capabilitySummary);
+    expect(detail.runs[0].side_effect_event_count).toBe(2);
     expect("capability_snapshot" in detail.runs[0]).toBe(false);
     expect("permission_policy" in detail.runs[0]).toBe(false);
   });

@@ -37,6 +37,7 @@ def _project_conversation_run(main_app, tmp_path):
 def assert_public_run_summary(payload):
     assert payload["id"]
     assert payload["trigger_message_id"]
+    assert isinstance(payload["side_effect_event_count"], int)
     assert "model_snapshot" not in payload
     assert "capability_snapshot" not in payload
     assert "permission_policy" not in payload
@@ -61,13 +62,16 @@ def assert_public_run_summary(payload):
 
 
 def test_conversation_detail_returns_public_run_summaries(main_app, tmp_path):
-    conversation, _run = _project_conversation_run(main_app, tmp_path)
+    conversation, run = _project_conversation_run(main_app, tmp_path)
+    main_app.store.add_event(run.id, "approval_required", {"version": "run_event.v1"})
     client = TestClient(main_app.app)
 
     response = client.get(f"/conversations/{conversation.id}")
 
     assert response.status_code == 200
-    assert_public_run_summary(response.json()["runs"][0])
+    payload = response.json()["runs"][0]
+    assert_public_run_summary(payload)
+    assert payload["side_effect_event_count"] == 1
 
 
 def test_app_lifespan_closes_store(main_app, monkeypatch):

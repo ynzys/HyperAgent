@@ -36,6 +36,7 @@ export type Run = {
   started_at?: string | null;
   finished_at?: string | null;
   capability_summary: RunCapabilitySummary | null;
+  side_effect_event_count: number;
 };
 export type ApprovalDecision = "approve" | "reject";
 export type Approval = { id: string; run_id: string; status: "pending" | "approved" | "rejected"; action_kind: string; action_payload: Record<string, unknown>; decision?: string | null; requested_at: string; decided_at?: string | null };
@@ -255,6 +256,7 @@ function validateRun(value: unknown, label = "run response"): Run {
     started_at: optionalString(record, "started_at", label),
     finished_at: optionalString(record, "finished_at", label),
     capability_summary: validateRunCapabilitySummary(record.capability_summary, `${label} capability_summary`),
+    side_effect_event_count: optionalNumber(record, "side_effect_event_count", label) ?? 0,
   };
 }
 

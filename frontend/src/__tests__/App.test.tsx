@@ -156,7 +156,7 @@ describe("App transcript scrolling", () => {
     vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
     vi.spyOn(api, "conversation").mockResolvedValue({
       ...detail,
-      runs: [{ id: "run-1", trigger_message_id: "message-1", status: "interrupted", sequence: 1, capability_summary: null, error_code: "runtime_restarted", error_message: "The local Runtime restarted before this Run completed." }],
+      runs: [{ id: "run-1", trigger_message_id: "message-1", status: "interrupted", sequence: 1, capability_summary: null, side_effect_event_count: 0, error_code: "runtime_restarted", error_message: "The local Runtime restarted before this Run completed." }],
       approvals: [staleApproval],
     });
 
@@ -167,6 +167,70 @@ describe("App transcript scrolling", () => {
 
     expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
     expect(screen.queryByText("Tool approval requested")).not.toBeInTheDocument();
+  });
+
+  it("hides successful Runs without side-effect events from ordinary chat transcripts", async () => {
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
+    vi.spyOn(api, "conversation").mockResolvedValue({
+      ...detail,
+      messages: [
+        { id: "message-1", role: "user", content: "挺好的，我们聊点别的。", state: "complete", created_at: "2026-07-29T00:00:00Z", run_id: "run-1" },
+        { id: "message-2", role: "assistant", content: "挺好的，我们来聊点别的。", state: "complete", created_at: "2026-07-29T00:00:01Z", run_id: "run-1" },
+      ],
+      runs: [{ id: "run-1", trigger_message_id: "message-1", status: "succeeded", sequence: 7, capability_summary: null, side_effect_event_count: 0 }],
+    });
+
+    render(<App />);
+    await screen.findByText("Existing chat");
+    fireEvent.click((await screen.findByText("Existing chat")).closest("button")!);
+    await screen.findByText("挺好的，我们来聊点别的。");
+
+    expect(screen.queryByText(/Run #7/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Show event log" })).not.toBeInTheDocument();
+  });
+
+  it("shows a lightweight active indicator before side-effect events arrive", async () => {
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
+    vi.spyOn(api, "events").mockImplementation((_runId, _handler) => ({ close: vi.fn() }));
+    vi.spyOn(api, "conversation").mockResolvedValue({
+      ...detail,
+      messages: [
+        { id: "message-1", role: "user", content: "Just chat normally", state: "complete", created_at: "2026-07-29T00:00:00Z", run_id: "run-1" },
+      ],
+      runs: [{ id: "run-1", trigger_message_id: "message-1", status: "running", sequence: 9, capability_summary: null, side_effect_event_count: 0 }],
+    });
+
+    render(<App />);
+    await screen.findByText("Existing chat");
+    fireEvent.click((await screen.findByText("Existing chat")).closest("button")!);
+    await screen.findByText("Just chat normally");
+
+    expect(screen.getByText("Run active")).toBeInTheDocument();
+    expect(screen.getByText("Model is responding")).toBeInTheDocument();
+    expect(screen.queryByText(/Run #9/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Show event log" })).not.toBeInTheDocument();
+  });
+
+  it("keeps successful Runs visible when side-effect events were recorded", async () => {
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
+    vi.spyOn(api, "conversation").mockResolvedValue({
+      ...detail,
+      messages: [{ id: "message-1", role: "user", content: "读取文件", state: "complete", created_at: "2026-07-29T00:00:00Z", run_id: "run-1" }],
+      runs: [{ id: "run-1", trigger_message_id: "message-1", status: "succeeded", sequence: 8, capability_summary: null, side_effect_event_count: 2 }],
+    });
+
+    render(<App />);
+    await screen.findByText("Existing chat");
+    fireEvent.click((await screen.findByText("Existing chat")).closest("button")!);
+
+    expect(await screen.findByText(/Run #8/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Show event log" })).toBeInTheDocument();
   });
 
   it("collapses the left sidebar into a conversation-header reopen control", async () => {

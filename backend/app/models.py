@@ -519,9 +519,10 @@ class RunSummary(BaseModel):
     started_at: datetime | None = None
     finished_at: datetime | None = None
     capability_summary: RunCapabilitySummary | None = None
+    side_effect_event_count: int = 0
 
     @classmethod
-    def from_run(cls, run: Run) -> "RunSummary":
+    def from_run(cls, run: Run, *, side_effect_event_count: int = 0) -> "RunSummary":
         return cls(
             id=run.id,
             trigger_message_id=run.trigger_message_id,
@@ -532,6 +533,7 @@ class RunSummary(BaseModel):
             started_at=run.started_at,
             finished_at=run.finished_at,
             capability_summary=RunCapabilitySummary.from_run(run),
+            side_effect_event_count=side_effect_event_count,
         )
 
 

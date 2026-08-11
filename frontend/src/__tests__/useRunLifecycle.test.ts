@@ -58,6 +58,29 @@ describe("approval SSE events", () => {
     });
   });
 
+  it("accepts the stable approval event contract without a nested approval record", () => {
+    const stable = approvalFromEventPayload({
+      version: "run_event.v1",
+      run_id: runId,
+      approval_id: approval.id,
+      action_kind: approval.action_kind,
+      status: "approved",
+      decision: "approve",
+      tools: [{ index: 1, name: "read_file", summary: "read_file path=/README.md" }],
+    });
+
+    expect(stable).toMatchObject({
+      id: approval.id,
+      run_id: runId,
+      status: "approved",
+      action_kind: approval.action_kind,
+      decision: "approve",
+      action_payload: {
+        tool_summaries: [{ index: 1, name: "read_file", summary: "read_file path=/README.md" }],
+      },
+    });
+  });
+
   it("upserts replayed and resolved approval events", () => {
     const replayed = upsertApproval([approval], approval);
     expect(replayed).toEqual([approval]);
@@ -98,12 +121,41 @@ function ApprovalLifecycleHarness({ sendRef }: { sendRef: { current: ((content: 
   return createElement(
     "div",
     null,
+    ...(state.conversation?.runs.map((item) => createElement("span", { key: item.id }, `${item.id}:side-effects:${item.side_effect_event_count}`)) || []),
     ...(state.conversation?.approvals.map((item) => createElement("span", { key: item.id }, `${item.id}:${item.status}`)) || []),
     state.notice && createElement("span", { role: "alert" }, state.notice),
   );
 }
 
 describe("approval lifecycle recovery", () => {
+  it("marks an active run as side-effectful when a tool event arrives", async () => {
+    const sendRef: { current: ((content: string) => Promise<void>) | null } = { current: null };
+    let eventHandler: ((event: RunEvent) => void) | null = null;
+    vi.spyOn(api, "send").mockResolvedValue({
+      message: { id: "message-1", run_id: runId, role: "user", content: "Read the file", state: "complete", created_at: "2026-07-29T00:00:00Z" },
+      run: { id: runId, trigger_message_id: "message-1", status: "running", sequence: 1, capability_summary: null, side_effect_event_count: 0 },
+      queued: false,
+    });
+    vi.spyOn(api, "events").mockImplementation((_runId, handler) => {
+      eventHandler = handler;
+      return { close: vi.fn() };
+    });
+
+    render(createElement(ApprovalLifecycleHarness, { sendRef }));
+    await act(async () => { await sendRef.current!("Read the file"); });
+    expect(await screen.findByText("run-1:side-effects:0")).toBeInTheDocument();
+
+    await act(async () => {
+      eventHandler!({
+        kind: "tool.started",
+        sequence: 1,
+        payload: { run_id: runId, tool_call_id: "tool-call-1", tool: { name: "read_file" }, input: { summary: "path=README.md" } },
+      });
+    });
+
+    expect(await screen.findByText("run-1:side-effects:1")).toBeInTheDocument();
+  });
+
   it("keeps the approval available when the detail refresh fails", async () => {
     const approval: Approval = {
       id: "approval-1",
@@ -117,7 +169,7 @@ describe("approval lifecycle recovery", () => {
     let eventHandler: ((event: RunEvent) => void) | null = null;
     vi.spyOn(api, "send").mockResolvedValue({
       message: { id: "message-1", run_id: runId, role: "user", content: "Read the file", state: "complete", created_at: "2026-07-29T00:00:00Z" },
-      run: { id: runId, trigger_message_id: "message-1", status: "running", sequence: 1, capability_summary: null },
+      run: { id: runId, trigger_message_id: "message-1", status: "running", sequence: 1, capability_summary: null, side_effect_event_count: 0 },
       queued: false,
     });
     vi.spyOn(api, "events").mockImplementation((_runId, handler) => {
@@ -158,7 +210,7 @@ describe("approval lifecycle recovery", () => {
     });
     vi.spyOn(api, "send").mockResolvedValue({
       message: { id: "message-1", run_id: runId, role: "user", content: "Read the file", state: "complete", created_at: "2026-07-29T00:00:00Z" },
-      run: { id: runId, trigger_message_id: "message-1", status: "running", sequence: 1, capability_summary: null },
+      run: { id: runId, trigger_message_id: "message-1", status: "running", sequence: 1, capability_summary: null, side_effect_event_count: 0 },
       queued: false,
     });
     vi.spyOn(api, "events").mockImplementation((_runId, handler) => {

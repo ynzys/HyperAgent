@@ -41,17 +41,28 @@ type ToolSummary = {
   index?: number;
   name?: string;
   summary?: string;
+  tool_call_id?: string;
+  tool?: { name?: string; source?: string } & Record<string, unknown>;
+  input?: { summary?: string } & Record<string, unknown>;
   details?: Array<{ label?: string; value?: string } & Record<string, unknown>>;
 } & Record<string, unknown>;
 type ApprovalRunEventPayload = {
   version?: string;
+  run_id?: string | null;
+  approval_id?: string;
+  action_kind?: string;
   approval?: unknown;
   tools?: ToolSummary[];
   status?: string;
   decision?: string | null;
+  tool_call_id?: string;
+  tool?: { name?: string; source?: string } & Record<string, unknown>;
+  input?: { summary?: string } & Record<string, unknown>;
 } & Record<string, unknown>;
 type ToolRunEventPayload = {
   version?: string;
+  run_id?: string | null;
+  tool_call_id?: string;
   tool?: { name?: string; source?: string } & Record<string, unknown>;
   call?: { id?: string; index?: number | null } & Record<string, unknown>;
   input?: { summary?: string } & Record<string, unknown>;

@@ -120,6 +120,10 @@ def test_deleting_one_model_leaves_the_rest_and_is_idempotent(tmp_path: Path):
     # Deleting an unknown or already-removed ID is a no-op, not an error.
     assert store.delete_model_capability(profile.id, "model-a") == ["model-b"]
     assert store.models_for_profile(profile.id) == ["model-b"]
+    assert store.profile_or_raise(profile.id).model == "model-b"
+
+    assert store.delete_model_capability(profile.id, "model-b") == []
+    assert store.profile_or_raise(profile.id).model == ""
 
 
 def test_deleting_profile_cascades_its_model_capabilities(tmp_path: Path):

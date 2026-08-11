@@ -126,6 +126,24 @@ function capabilitySummary(run: Run) {
   return parts.length ? parts.join(" · ") : "Capability summary captured";
 }
 
+function permissionDecisionLabel(decision: string) {
+  if (decision === "allow") return "Allow";
+  if (decision === "interrupt") return "Ask";
+  if (decision === "deny") return "Deny";
+  return titleCase(decision);
+}
+
+function toolPermissionName(id: string) {
+  if (id === "workspace.read") return "Read";
+  if (id === "workspace.write") return "Write";
+  if (id === "shell.execute") return "Execute";
+  return id;
+}
+
+function capabilityPermissions(run: Run) {
+  return run.capability_summary?.tool_permissions || [];
+}
+
 export function RunTimeline({ run, approvals }: { run: Run; approvals: Approval[] }) {
   const [expanded, setExpanded] = useState(ACTIVE_RUN_STATUSES.has(run.status) || run.status === "failed" || run.status === "interrupted");
   const [events, setEvents] = useState<RunEvent[]>([]);
@@ -135,6 +153,7 @@ export function RunTimeline({ run, approvals }: { run: Run; approvals: Approval[
   const approvalsForRun = approvals.filter((approval) => approval.run_id === run.id);
   const pendingApproval = approvalsForRun.find((approval) => approval.status === "pending");
   const tone = statusTone(run.status);
+  const permissions = capabilityPermissions(run);
 
   useEffect(() => {
     setExpanded(ACTIVE_RUN_STATUSES.has(run.status) || run.status === "failed" || run.status === "interrupted");
@@ -163,6 +182,7 @@ export function RunTimeline({ run, approvals }: { run: Run; approvals: Approval[
   }, [expanded, loaded, run.id, run.status]);
 
   const visibleEvents = useMemo(() => events.filter((event) => event.kind !== "assistant_delta"), [events]);
+  const hasToolTrace = visibleEvents.some((event) => event.kind.startsWith("tool.") || event.kind === "approval_required" || event.kind === "approval_resolved");
 
   return <section className={`run-timeline ${tone}`} aria-label={`Run ${run.sequence} timeline`}>
     <div className="run-timeline-summary">
@@ -172,6 +192,12 @@ export function RunTimeline({ run, approvals }: { run: Run; approvals: Approval[
         {pendingApproval && <span className="run-timeline-badge">Approval needed</span>}
       </div>
       <span>{capabilitySummary(run)}</span>
+      {permissions.length > 0 && <div className="run-timeline-permissions" aria-label="Run tool permissions">
+        <span className="run-timeline-permissions-label">Permissions</span>
+        {permissions.map((permission) => <span key={permission.id} className={`run-timeline-permission ${permission.decision}`}>
+          {toolPermissionName(permission.id)}: {permissionDecisionLabel(permission.decision)}
+        </span>)}
+      </div>}
       {run.error_message && <span className="run-timeline-error">{run.error_message}</span>}
     </div>
     <button type="button" className="run-timeline-toggle" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>
@@ -184,6 +210,7 @@ export function RunTimeline({ run, approvals }: { run: Run; approvals: Approval[
           <strong>{runEventTimelineLabel(event)}</strong>
         </li>)}
       </ol>}
+      {!loading && loaded && visibleEvents.length > 0 && !hasToolTrace && <p>No tool calls were recorded for this Run.</p>}
       {loading && !visibleEvents.length && <p>Loading event log...</p>}
       {!loading && loaded && !visibleEvents.length && <p>No tool, approval, error, or capability events were recorded for this Run.</p>}
       {error && <p className="run-timeline-error">{error}</p>}

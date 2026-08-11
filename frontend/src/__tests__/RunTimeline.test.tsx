@@ -19,6 +19,11 @@ const run: Run = {
     model_capability_source: "manual",
     permission_preset: "controlled",
     approval_required: true,
+    tool_permissions: [
+      { id: "workspace.read", decision: "interrupt" },
+      { id: "workspace.write", decision: "interrupt" },
+      { id: "shell.execute", decision: "deny" },
+    ],
   },
 };
 
@@ -48,6 +53,10 @@ describe("RunTimeline", () => {
     expect(screen.getByText("2")).toHaveAttribute("title", "Runtime event sequence 2");
     expect(screen.getByText("Run #3 · Completed")).toBeInTheDocument();
     expect(screen.getByText("Controlled · Filesystem · qwen")).toBeInTheDocument();
+    expect(screen.getByText("Permissions")).toBeInTheDocument();
+    expect(screen.getByText("Read: Ask")).toBeInTheDocument();
+    expect(screen.getByText("Write: Ask")).toBeInTheDocument();
+    expect(screen.getByText("Execute: Deny")).toBeInTheDocument();
     await waitFor(() => expect(close).toHaveBeenCalled());
   });
 
@@ -68,6 +77,7 @@ describe("RunTimeline", () => {
     expect(screen.getByText("1")).toHaveAttribute("title", "Runtime event sequence 1");
     expect(screen.getByText("2")).toHaveAttribute("title", "Runtime event sequence 3");
     expect(screen.queryByText("3")).not.toBeInTheDocument();
+    expect(screen.getByText("No tool calls were recorded for this Run.")).toBeInTheDocument();
   });
 
   it("surfaces pending approval state from the public approval list", () => {

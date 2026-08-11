@@ -353,6 +353,20 @@ describe("Settings model capabilities", () => {
     await waitFor(() => expect(screen.getByLabelText("Model list (selected model is the default)")).toHaveValue("model-2"));
   });
 
+  it("removes the last selected model without re-adding the old profile default", async () => {
+    const singleModelCatalog = { ...catalog, models: ["model-1"], capabilities: [capability] };
+    vi.spyOn(api, "profileModels").mockResolvedValue(singleModelCatalog);
+    const deleteModelCapability = vi.spyOn(api, "deleteModelCapability").mockResolvedValue({ ...catalog, models: [], capabilities: [] });
+    renderSettings();
+
+    await screen.findByRole("button", { name: "Remove this model" });
+    fireEvent.click(screen.getByRole("button", { name: "Remove this model" }));
+
+    await waitFor(() => expect(deleteModelCapability).toHaveBeenCalledWith("profile-1", "model-1"));
+    await waitFor(() => expect(screen.getByLabelText("Model list (selected model is the default)")).toHaveValue(""));
+    expect(screen.queryByRole("button", { name: "Remove this model" })).not.toBeInTheDocument();
+  });
+
   it("keeps automatic compaction as a global setting", async () => {
     vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
     vi.spyOn(api, "contextSettings").mockResolvedValue({ auto_compact_threshold: 0.85 });

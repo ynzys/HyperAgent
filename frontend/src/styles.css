@@ -1013,6 +1013,39 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   font-size: 11px;
 }
 
+.run-timeline-permissions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.run-timeline-permissions-label {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.run-timeline-permission {
+  padding: 2px 6px;
+  border: 1px solid var(--border-input);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.run-timeline-permission.allow {
+  border-color: color-mix(in srgb, var(--positive) 38%, var(--border-input));
+  color: var(--positive);
+}
+
+.run-timeline-permission.interrupt {
+  border-color: var(--accent-muted);
+  color: var(--accent);
+}
+
+.run-timeline-permission.deny { color: var(--text-muted); }
+
 .run-timeline-toggle {
   align-self: start;
   min-height: 28px;

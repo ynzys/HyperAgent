@@ -442,6 +442,15 @@ def _int_or_none(value: Any) -> int | None:
     return value if isinstance(value, int) and value >= 1 else None
 
 
+class RunToolPermissionSummary(BaseModel):
+    """Stable public tool permission captured for one Run."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    decision: PermissionDecision
+
+
 class RunCapabilitySummary(BaseModel):
     """Stable public projection of a Run's internal capability snapshot."""
 
@@ -457,6 +466,7 @@ class RunCapabilitySummary(BaseModel):
     model_capability_source: ModelCapabilitySource | None = None
     permission_preset: ProjectPermissionPreset | None = None
     approval_required: bool = False
+    tool_permissions: list[RunToolPermissionSummary] = Field(default_factory=list)
 
     @classmethod
     def from_run(cls, run: Run) -> "RunCapabilitySummary | None":
@@ -469,6 +479,11 @@ class RunCapabilitySummary(BaseModel):
         permission_preset = preset_for_permission_policy(run.permission_policy) if run.permission_policy else None
         approval_required = False
         if run.permission_policy:
+            tool_permissions = [
+                RunToolPermissionSummary(id="workspace.read", decision=run.permission_policy.filesystem_read),
+                RunToolPermissionSummary(id="workspace.write", decision=run.permission_policy.filesystem_write),
+                RunToolPermissionSummary(id="shell.execute", decision=run.permission_policy.execute),
+            ]
             approval_required = any(
                 decision is PermissionDecision.INTERRUPT
                 for decision in (
@@ -477,6 +492,8 @@ class RunCapabilitySummary(BaseModel):
                     run.permission_policy.execute,
                 )
             )
+        else:
+            tool_permissions = []
 
         return cls(
             snapshot_version=_str_or_none(snapshot.get("version")),
@@ -488,6 +505,7 @@ class RunCapabilitySummary(BaseModel):
             model_capability_source=_enum_or_none(ModelCapabilitySource, model_capability.get("source")),
             permission_preset=permission_preset,
             approval_required=approval_required,
+            tool_permissions=tool_permissions,
         )
 
 

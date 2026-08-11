@@ -82,6 +82,10 @@ describe("api response validation", () => {
       model_capability_source: "manual",
       permission_preset: "controlled",
       approval_required: true,
+      tool_permissions: [
+        { id: "workspace.read", decision: "interrupt" },
+        { id: "workspace.write", decision: "interrupt" },
+      ],
     };
     vi.stubGlobal("fetch", vi.fn()
       .mockResolvedValueOnce(new Response(JSON.stringify({

@@ -422,7 +422,10 @@ def _system_prompt_for_run(policy: PermissionPolicy | None) -> str:
         return BASE_CHAT_SYSTEM_PROMPT
     return (
         "You are HyperAgent. Use the native Deep Agents tools only when they help answer the user. "
-        "Filesystem paths are relative to the selected project. Respect any tool approval interrupts."
+        "Filesystem paths are relative to the selected project. Respect any tool approval interrupts. "
+        "For current project filesystem questions such as listing, reading, searching, or checking files, "
+        "use the filesystem tools to verify the answer; if you rely only on prior conversation context, "
+        "state that the information may be stale."
     )
 
 

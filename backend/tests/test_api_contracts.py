@@ -52,6 +52,11 @@ def assert_public_run_summary(payload):
         "model_capability_source": None,
         "permission_preset": "controlled",
         "approval_required": True,
+        "tool_permissions": [
+            {"id": "workspace.read", "decision": "interrupt"},
+            {"id": "workspace.write", "decision": "interrupt"},
+            {"id": "shell.execute", "decision": "deny"},
+        ],
     }
 
 

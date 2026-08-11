@@ -23,7 +23,9 @@ export type RunCapabilitySummary = {
   model_capability_source: ModelCapabilitySource | null;
   permission_preset: ProjectPermissionPreset | null;
   approval_required: boolean;
+  tool_permissions: RunToolPermissionSummary[];
 };
+export type RunToolPermissionSummary = { id: string; decision: PermissionDecision };
 export type Run = {
   id: string;
   trigger_message_id: string;
@@ -214,6 +216,18 @@ function validateMessage(value: unknown, label = "message response"): Message {
 function validateRunCapabilitySummary(value: unknown, label: string): RunCapabilitySummary | null {
   if (value === undefined || value === null) return null;
   const record = expectRecord(value, label);
+  const toolPermissionsValue = record.tool_permissions;
+  const toolPermissions = toolPermissionsValue === undefined || toolPermissionsValue === null
+    ? []
+    : expectArray(toolPermissionsValue, `${label} tool_permissions`, (item, itemLabel) => {
+      const permission = expectRecord(item, itemLabel);
+      const decision = optionalEnum(permission, "decision", itemLabel, ["allow", "interrupt", "deny"] as const);
+      if (!decision) invalidRuntimeResponse(itemLabel);
+      return {
+        id: expectString(permission, "id", itemLabel),
+        decision,
+      };
+    });
   return {
     version: expectString(record, "version", label),
     snapshot_version: optionalString(record, "snapshot_version", label),
@@ -225,6 +239,7 @@ function validateRunCapabilitySummary(value: unknown, label: string): RunCapabil
     model_capability_source: optionalEnum(record, "model_capability_source", label, ["unknown", "provider", "manual"] as const),
     permission_preset: optionalEnum(record, "permission_preset", label, ["chat_only", "controlled", "project_full", "full_access"] as const),
     approval_required: expectBoolean(record, "approval_required", label),
+    tool_permissions: toolPermissions,
   };
 }
 

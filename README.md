@@ -49,13 +49,13 @@ powershell -ExecutionPolicy Bypass -File scripts\start-all.ps1
 powershell -ExecutionPolicy Bypass -File scripts\stop-all.ps1
 ```
 
-`start-all.ps1` starts the Runtime, Vite, and the Tauri shell, waits on `/health`, and prints the data and log directories. By default logs are written under `%USERPROFILE%\.hyperagent\hyperagent\logs`; override with `HYPERAGENT_DATA_DIR` or `HYPERAGENT_LOG_DIR` when you want separate runtime data or diagnostic folders.
+`start-all.ps1` starts the Runtime, Vite, and the Tauri shell, waits on `/health`, and prints the data and log directories. By default logs are written under `%USERPROFILE%\.hyperagent\logs`; override with `HYPERAGENT_DATA_DIR` or `HYPERAGENT_LOG_DIR` when you want separate runtime data or diagnostic folders.
 
-In Model settings, add an OpenAI-compatible, Anthropic, or Gemini API URL, choose or enter a model ID, and save its API key. The key is written only to `%USERPROFILE%\.hyperagent\hyperagent\.env`; SQLite retains profile metadata and key-configured state, not the key itself. A saved key may be explicitly revealed in the local settings UI.
+In Model settings, add an OpenAI-compatible, Anthropic, or Gemini API URL, choose or enter a model ID, and save its API key. The key is written only to `%USERPROFILE%\.hyperagent\.env`; SQLite retains profile metadata and key-configured state, not the key itself. A saved key may be explicitly revealed in the local settings UI.
 
 ### Isolated data root for development and review
 
-The default data root is `%USERPROFILE%\.hyperagent\hyperagent` (configurable via `HYPERAGENT_DATA_DIR`). Testing, smoke runs, and code review should set `HYPERAGENT_DATA_DIR` to a temporary directory so temporary data never mixes with the real local profile:
+The default data root is `%USERPROFILE%\.hyperagent` (configurable via `HYPERAGENT_DATA_DIR`). `HYPERAGENT_DATA_DIR` is the exact state directory. Testing, smoke runs, and code review should set it to a temporary directory so temporary data never mixes with the real local profile:
 
 ```powershell
 $env:HYPERAGENT_DATA_DIR = "$env:TEMP\hyperagent-dev"
@@ -72,11 +72,11 @@ Recommended safe reset:
 
 ```powershell
 # Stop the Runtime first.
-$backup = "$env:USERPROFILE\.hyperagent\hyperagent.backup.$(Get-Date -Format yyyyMMdd-HHmmss)"
-Move-Item "$env:USERPROFILE\.hyperagent\hyperagent" $backup
+$backup = "$env:USERPROFILE\.hyperagent.backup.$(Get-Date -Format yyyyMMdd-HHmmss)"
+Move-Item "$env:USERPROFILE\.hyperagent" $backup
 ```
 
-Then start HyperAgent again; it will create a fresh `hyperagent` data root. Keep or delete the backup only after checking whether you still need anything from it. The `.env` file may contain model API keys, so do not delete or share it casually.
+Then start HyperAgent again; it will create a fresh `.hyperagent` data root. Keep or delete the backup only after checking whether you still need anything from it. The `.env` file may contain model API keys, so do not delete or share it casually.
 
 Revealing or copying a saved API key is a sensitive local-only operation. It is served by the local Runtime only for the configured host (`127.0.0.1`/`localhost`) and requires the Runtime write token; it is not a safe capability to expose beyond a trusted local machine.
 

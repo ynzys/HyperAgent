@@ -62,8 +62,10 @@ def api_error(code: str, detail: str) -> dict[str, str]:
 def run_summary_response(run: "Run") -> RunSummary:
     return RunSummary.from_run(run, side_effect_event_count=store.side_effect_event_count_for_run(run.id))
 
-DATA_ROOT = Path(os.environ.get("HYPERAGENT_DATA_DIR", Path.home() / ".hyperagent"))
-STATE_ROOT = DATA_ROOT / "hyperagent"
+# HYPERAGENT_DATA_DIR names the exact local state directory. Keep DATA_ROOT as
+# a public health-check alias while the runtime state lives directly beneath it.
+STATE_ROOT = Path(os.environ.get("HYPERAGENT_DATA_DIR", Path.home() / ".hyperagent"))
+DATA_ROOT = STATE_ROOT
 LOG_ROOT = Path(os.environ.get("HYPERAGENT_LOG_DIR", STATE_ROOT / "logs"))
 LOG_ROOT.mkdir(parents=True, exist_ok=True)
 store = Store(STATE_ROOT / "foundation.sqlite3")

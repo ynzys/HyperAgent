@@ -3,7 +3,7 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 
 $dataRoot = if ($env:HYPERAGENT_DATA_DIR) { $env:HYPERAGENT_DATA_DIR } else { Join-Path $env:USERPROFILE ".hyperagent" }
-$stateRoot = Join-Path $dataRoot "hyperagent"
+$stateRoot = $dataRoot
 $logRoot = if ($env:HYPERAGENT_LOG_DIR) { $env:HYPERAGENT_LOG_DIR } else { Join-Path $stateRoot "logs" }
 New-Item -ItemType Directory -Force -Path $logRoot | Out-Null
 $env:HYPERAGENT_DATA_DIR = $dataRoot

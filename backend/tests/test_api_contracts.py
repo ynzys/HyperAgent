@@ -120,6 +120,15 @@ def test_health_reports_runtime_paths(main_app):
     assert payload["runtime_dir"].endswith("runtime")
 
 
+def test_data_dir_is_the_exact_runtime_state_root(main_app, tmp_path):
+    expected = tmp_path / "data"
+
+    assert main_app.DATA_ROOT == expected
+    assert main_app.STATE_ROOT == expected
+    assert main_app.LOG_ROOT == expected / "logs"
+    assert main_app.store.path == expected / "foundation.sqlite3"
+
+
 def test_send_message_returns_public_run_summary(main_app, tmp_path, monkeypatch):
     conversation, run = _project_conversation_run(main_app, tmp_path)
     message = main_app.store.create_completed_assistant_message(run.id, "queued")

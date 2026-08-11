@@ -148,6 +148,7 @@ class RuntimeService:
         self.store.sanitize_model_profile_env_names()
         self.store.redact_legacy_model_key_references()
         self.store.interrupt_incomplete_runs()
+        self.store.reconcile_terminal_pending_approvals()
         self.store.finalize_terminal_streaming_messages()
         self.store.prune_terminal_assistant_deltas()
         self.adapter = DeepAgentsAdapter(store.path.parent / "runtime")

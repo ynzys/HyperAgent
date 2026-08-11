@@ -1033,7 +1033,12 @@ class Store:
             sql += " AND status IN ({})".format(", ".join("?" for _ in from_statuses))
             params.extend(from_statuses)
         with self.transaction() as conn:
-            conn.execute(sql, params)
+            cursor = conn.execute(sql, params)
+            if cursor.rowcount == 1 and terminal:
+                conn.execute(
+                    "UPDATE approvals SET status = ?, decision = ?, decided_at = ? WHERE run_id = ? AND status = 'pending'",
+                    (ApprovalStatus.REJECTED, status.value, timestamp, run_id),
+                )
         return self.run(run_id)
 
     def add_event(self, run_id: str, kind: str, payload: dict[str, Any]) -> None:
@@ -1062,6 +1067,22 @@ class Store:
             )
         return cursor.rowcount
 
+    def reconcile_terminal_pending_approvals(self) -> int:
+        """Close approvals that can no longer be decided because their Run is terminal."""
+
+        terminal = (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED, RunStatus.INTERRUPTED)
+        placeholders = ", ".join("?" for _ in terminal)
+        timestamp = now()
+        with self.transaction() as conn:
+            cursor = conn.execute(
+                f"""UPDATE approvals
+                   SET status = ?, decision = COALESCE(decision, 'run_terminal'), decided_at = COALESCE(decided_at, ?)
+                   WHERE status = 'pending'
+                     AND run_id IN (SELECT id FROM runs WHERE status IN ({placeholders}))""",
+                (ApprovalStatus.REJECTED, timestamp, *terminal),
+            )
+        return cursor.rowcount
+
     def events_for_run(self, run_id: str) -> list[tuple[str, dict[str, Any]]]:
         rows = self.conn.execute("SELECT kind, payload_json FROM events WHERE run_id = ? ORDER BY sequence", (run_id,))
         return [(row["kind"], json.loads(row["payload_json"])) for row in rows]
@@ -1085,6 +1106,13 @@ class Store:
             conn.execute(
                 f"UPDATE runs SET status = ?, finished_at = ?, error_code = ?, error_message = ? WHERE status IN ({placeholders})",
                 (RunStatus.INTERRUPTED, timestamp, "runtime_restarted", message, *active),
+            )
+            conn.execute(
+                f"""UPDATE approvals
+                   SET status = ?, decision = ?, decided_at = ?
+                   WHERE status = 'pending'
+                     AND run_id IN (SELECT id FROM runs WHERE status = ? AND error_code = ?)""",
+                (ApprovalStatus.REJECTED, "runtime_restarted", timestamp, RunStatus.INTERRUPTED, "runtime_restarted"),
             )
             conn.execute(
                 """UPDATE messages

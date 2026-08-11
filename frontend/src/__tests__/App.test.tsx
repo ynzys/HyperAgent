@@ -142,6 +142,33 @@ describe("App transcript scrolling", () => {
     expect(document.querySelector<HTMLIFrameElement>('iframe[title="Web"]')).toBe(frame);
   });
 
+  it("hides pending approvals whose runs are no longer waiting for approval", async () => {
+    const staleApproval = {
+      id: "approval-1",
+      run_id: "run-1",
+      status: "pending" as const,
+      action_kind: "deepagents.tool-interrupt",
+      action_payload: { tools: [{ name: "read_file" }] },
+      requested_at: "2026-07-29T00:00:00Z",
+    };
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
+    vi.spyOn(api, "conversation").mockResolvedValue({
+      ...detail,
+      runs: [{ id: "run-1", trigger_message_id: "message-1", status: "interrupted", sequence: 1, capability_summary: null, error_code: "runtime_restarted", error_message: "The local Runtime restarted before this Run completed." }],
+      approvals: [staleApproval],
+    });
+
+    render(<App />);
+    await screen.findByText("Existing chat");
+    fireEvent.click((await screen.findByText("Existing chat")).closest("button")!);
+    await screen.findByText("Existing response");
+
+    expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Tool approval requested")).not.toBeInTheDocument();
+  });
+
   it("collapses the left sidebar into a conversation-header reopen control", async () => {
     vi.spyOn(api, "projects").mockResolvedValue([project]);
     vi.spyOn(api, "profiles").mockResolvedValue([]);

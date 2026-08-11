@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from app.models import ExecutionBackend, PermissionDecision, PermissionPolicy, ProjectPermissionPreset, RunStatus, permission_policy_for_preset
+from app.models import ApprovalStatus, ExecutionBackend, PermissionDecision, PermissionPolicy, ProjectPermissionPreset, RunStatus, permission_policy_for_preset
 from app.store import SCHEMA_VERSION, Store
 
 
@@ -418,6 +418,47 @@ def test_terminal_streaming_assistant_is_recovered_with_its_failure(tmp_path: Pa
     recovered = store.message(assistant.id)
     assert recovered.state == "complete"
     assert recovered.content == "Unable to continue: Set OPENAI_API_KEY to run Test."
+
+
+def test_terminal_runs_close_pending_approvals_on_recovery(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    store = Store(tmp_path / "state" / "foundation.sqlite3")
+    project = store.open_project(str(workspace))
+    conversation = store.create_conversation(project.id)
+    _, run = store.begin_run(conversation.id, "first", {})
+    approval = store.create_approval(run.id, "deepagents.tool-interrupt", {"interrupt": {}, "tools": []})
+    store.mark_run(run.id, RunStatus.RUNNING)
+
+    store.interrupt_incomplete_runs()
+
+    recovered = store.approval(approval.id)
+    assert recovered.status == ApprovalStatus.REJECTED
+    assert recovered.decision == "runtime_restarted"
+    assert recovered.decided_at is not None
+
+
+def test_reconcile_terminal_pending_approvals_closes_legacy_stale_rows(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    store = Store(tmp_path / "state" / "foundation.sqlite3")
+    project = store.open_project(str(workspace))
+    conversation = store.create_conversation(project.id)
+    _, run = store.begin_run(conversation.id, "first", {})
+    approval = store.create_approval(run.id, "deepagents.tool-interrupt", {"interrupt": {}, "tools": []})
+    store.mark_run(run.id, RunStatus.INTERRUPTED, error=("runtime_restarted", "The local Runtime restarted before this Run completed."))
+    terminal_approval = store.approval(approval.id)
+    assert terminal_approval.status == ApprovalStatus.REJECTED
+    assert terminal_approval.decision == "interrupted"
+    store.conn.execute("UPDATE approvals SET status = 'pending', decision = NULL, decided_at = NULL WHERE id = ?", (approval.id,))
+    store.conn.commit()
+
+    assert store.reconcile_terminal_pending_approvals() == 1
+
+    recovered = store.approval(approval.id)
+    assert recovered.status == ApprovalStatus.REJECTED
+    assert recovered.decision == "run_terminal"
+    assert recovered.decided_at is not None
 
 
 def test_legacy_model_key_references_are_redacted_from_runs_and_messages(tmp_path: Path):

@@ -6,7 +6,13 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
-- Reserve this section for changes after `v0.1.3`.
+- Reserve this section for changes after `v0.1.4`.
+
+## [0.1.4] - 2026-08-11
+
+- Stabilize Run/Event/Approval public contracts ahead of the foundation review.
+- Add side-effect event counting so ordinary chats stay lightweight while tool and approval runs keep durable event logs.
+- Preserve a lightweight Run-active indicator for ordinary chat without showing a full event timeline.
 
 ## [0.1.3] - 2026-08-10
 

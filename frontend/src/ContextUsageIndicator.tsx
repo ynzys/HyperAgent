@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { LoaderCircle, Shrink } from "lucide-react";
+import { LoaderCircle } from "lucide-react";
 import { api, type ContextUsage } from "./api";
 
 type ContextUsageIndicatorProps = {
@@ -105,7 +105,7 @@ export function ContextUsageIndicator({ conversationId, draft, conversationRevis
       aria-label={compacting ? "Compacting context" : "Compact context"}
       aria-busy={compacting || undefined}
     >
-      {compacting ? <LoaderCircle className="icon-spin" size={16} strokeWidth={1.8} aria-hidden="true" /> : <Shrink size={16} strokeWidth={1.8} aria-hidden="true" />}
+      <LoaderCircle className={compacting ? "icon-spin" : undefined} size={16} strokeWidth={1.8} aria-hidden="true" />
     </button>
   </div>;
 }

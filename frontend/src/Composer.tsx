@@ -1,5 +1,5 @@
 import { Fragment, FormEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Check, ChevronDown, CircleArrowUp, CircleStop, Hand, MessageSquareText, Puzzle, ShieldAlert } from "lucide-react";
+import { Check, ChevronDown, CircleArrowUp, CircleStop, Hand, MessageSquareText, ShieldAlert, Zap } from "lucide-react";
 import { api, type PermissionPolicy, type Profile, type Project, type ProjectPermissionPreset, type SkillCatalog, type SkillDescriptor } from "./api";
 import { ContextUsageIndicator } from "./ContextUsageIndicator";
 import { ModelPicker } from "./ModelPicker";
@@ -234,13 +234,13 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
           </div>}
         </div>
         <div className="composer-skill-menu-anchor" ref={skillMenuRef}>
-          <button type="button" className="composer-skill-selector" onClick={() => { setToolMenuOpen(false); setSkillMenuOpen((current) => !current); }} disabled={archived || !project} title="Select an installed Skill" aria-label="Select an installed Skill" aria-expanded={skillMenuOpen} aria-haspopup="menu" aria-controls="installed-skills-menu"><Puzzle size={17} aria-hidden="true" /></button>
+          <button type="button" className="composer-skill-selector" onClick={() => { setToolMenuOpen(false); setSkillMenuOpen((current) => !current); }} disabled={archived || !project} title="Select an installed Skill" aria-label="Select an installed Skill" aria-expanded={skillMenuOpen} aria-haspopup="menu" aria-controls="installed-skills-menu"><Zap size={17} aria-hidden="true" /></button>
           {skillMenuOpen && <div id="installed-skills-menu" className="composer-skill-menu" role="menu" aria-label="Installed Skills">
             {skillCatalogLoading && <div className="composer-skill-menu-status" role="status">Loading Skills...</div>}
             {!skillCatalogLoading && skillCatalogError && <div className="composer-skill-menu-status error" role="alert">{skillCatalogError}</div>}
             {!skillCatalogLoading && !skillCatalogError && effectiveSkills.length === 0 && <div className="composer-skill-menu-status">No installed Skills for this project.</div>}
             {!skillCatalogLoading && effectiveSkills.map((skill) => <button type="button" className="composer-skill-option" role="menuitem" key={`${skill.scope}:${skill.name}`} onClick={() => activateSkill(skill)}>
-              <Puzzle size={16} aria-hidden="true" />
+              <Zap size={16} aria-hidden="true" />
               <span><strong>{skill.name}</strong><small>{skill.description}</small></span>
               <em>{skill.scope}</em>
             </button>)}

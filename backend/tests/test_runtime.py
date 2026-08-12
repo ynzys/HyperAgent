@@ -864,12 +864,12 @@ def test_tool_run_event_callback_buffers_starts_and_sanitizes_payloads():
         "tool_call_id": str(tool_run_id),
         "tool": {"name": "read_file", "source": "deepagents.native"},
         "call": {"id": str(tool_run_id), "index": 1},
-        "input": {"summary": "object keys: file_path, api_key"},
+        "input": {"summary": "path=/README.md"},
     }
     assert events[1].payload["tool"] == {"name": "read_file", "source": "deepagents.native"}
     assert events[1].payload["run_id"] is None
     assert events[1].payload["tool_call_id"] == str(tool_run_id)
-    assert events[1].payload["input"] == {"summary": "object keys: file_path, api_key"}
+    assert events[1].payload["input"] == {"summary": "path=/README.md"}
     assert events[1].payload["output"] == {"summary": "object keys: content"}
     assert "secret file contents" not in str(events[1].payload)
 
@@ -890,10 +890,33 @@ def test_tool_run_event_callback_emits_failed_events():
     assert [event.kind for event in events] == ["tool.started", "tool.failed"]
     assert events[0].payload["tool"]["name"] == "execute"
     assert events[0].payload["tool_call_id"] == str(tool_run_id)
-    assert events[0].payload["input"] == {"summary": "text (8 chars)"}
+    assert events[0].payload["input"] == {"summary": "command=rm -rf /"}
     assert events[1].payload["tool_call_id"] == str(tool_run_id)
-    assert events[1].payload["input"] == {"summary": "text (8 chars)"}
+    assert events[1].payload["input"] == {"summary": "command=rm -rf /"}
     assert events[1].payload["error"] == {"code": "RuntimeError", "message": "permission denied"}
+
+
+def test_tool_run_event_callback_redacts_credentials_from_command_summaries():
+    events: list[Any] = []
+
+    def publish(kind: str, payload: Any = None) -> None:
+        assert kind == "runtime_event"
+        events.append(payload)
+
+    callback = runtime.ToolRunEventCallback(publish, publish_starts_immediately=True)
+    tool_run_id = uuid4()
+    callback.on_tool_start(
+        {"name": "execute"},
+        "",
+        run_id=tool_run_id,
+        inputs={"command": 'API_KEY=top-secret curl -H "Authorization: Bearer another-secret" --token third-secret https://example.test'},
+    )
+
+    summary = events[0].payload["input"]["summary"]
+    assert summary.startswith("command=API_KEY=[REDACTED]")
+    assert "top-secret" not in summary
+    assert "another-secret" not in summary
+    assert "third-secret" not in summary
 
 
 def test_deep_agents_adapter_wires_tool_callbacks_into_agent_stream(tmp_path: Path, monkeypatch):
@@ -978,8 +1001,8 @@ def test_deep_agents_adapter_wires_tool_callbacks_into_agent_stream(tmp_path: Pa
     assert events[1].payload["run_id"] == "run-1"
     assert events[2].payload["run_id"] == "run-1"
     assert events[1].payload["tool"] == {"name": "read_file", "source": "deepagents.native"}
-    assert events[1].payload["input"] == {"summary": "object keys: file_path"}
-    assert events[2].payload["input"] == {"summary": "object keys: file_path"}
+    assert events[1].payload["input"] == {"summary": "path=/README.md"}
+    assert events[2].payload["input"] == {"summary": "path=/README.md"}
     assert events[2].payload["output"] == {"summary": "object keys: path, truncated"}
     assert events[3].payload["text"] == "Done"
 

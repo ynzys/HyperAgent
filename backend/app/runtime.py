@@ -6,6 +6,7 @@ from collections.abc import AsyncIterator
 from concurrent.futures import CancelledError as FutureCancelledError, TimeoutError as FutureTimeoutError
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
+import json
 import logging
 import locale
 import os
@@ -26,7 +27,7 @@ logger = logging.getLogger("hyperagent.runtime")
 
 from .model_catalog import model_http_client
 from .models import DEFAULT_AUTO_COMPACT_THRESHOLD, ModelCapability, ModelProfile, ModelProvider, PermissionDecision, PermissionPolicy, RequestProtocol, RuntimeEvent, TransportMode, is_chat_only_permission_policy
-from .run_event_payloads import tool_event_payload
+from .run_event_payloads import safe_tool_arg_value, tool_event_payload, tool_input_summary
 from .skills import SkillSnapshot
 
 
@@ -211,6 +212,25 @@ def _short_tool_summary(value: Any) -> str:
     return type(value).__name__
 
 
+def _tool_input_summary(tool_name: str, inputs: dict[str, Any] | None, input_str: str) -> str:
+    summary = tool_input_summary(inputs)
+    if summary:
+        return summary
+    if isinstance(input_str, str):
+        try:
+            parsed = json.loads(input_str)
+        except json.JSONDecodeError:
+            parsed = None
+        summary = tool_input_summary(parsed)
+        if summary:
+            return summary
+        if tool_name == "execute":
+            command = safe_tool_arg_value(input_str, redact_shell=True)
+            if command:
+                return f"command={command}"
+    return _short_tool_summary(inputs if inputs is not None else input_str)
+
+
 class ToolRunEventCallback(BaseCallbackHandler):
     """Convert LangChain tool callbacks into HyperAgent public Run events."""
 
@@ -278,7 +298,7 @@ class ToolRunEventCallback(BaseCallbackHandler):
         call_id = self._run_id(run_id)
         self._index += 1
         tool_name = self._tool_name(serialized)
-        input_summary = _short_tool_summary(inputs if inputs is not None else input_str)
+        input_summary = _tool_input_summary(tool_name, inputs, input_str)
         call = {
             "id": call_id,
             "index": self._index,

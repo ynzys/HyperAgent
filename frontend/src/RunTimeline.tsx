@@ -50,6 +50,13 @@ function eventErrorMessage(payload: Record<string, unknown>) {
   return payloadString(payload, ["message", "code"]);
 }
 
+function eventToolInputSummary(payload: Record<string, unknown>) {
+  if (!isRecord(payload.input)) return null;
+  const summary = payloadString(payload.input, ["summary"]);
+  if (!summary || /^(object keys:|empty object|text \(|bytes \(|(?:list|tuple|set) \()/i.test(summary)) return null;
+  return summary;
+}
+
 export function runEventTimelineLabel(event: RunEvent) {
   const payload = (isRecord(event.payload) ? event.payload : {}) as Record<string, unknown>;
   switch (event.kind) {
@@ -214,10 +221,14 @@ export function RunTimeline({ run, approvals }: { run: Run; approvals: Approval[
     </button>
     {expanded && <div className="run-timeline-events">
       {visibleEvents.length > 0 && <ol>
-        {visibleEvents.map((event, index) => <li key={`${event.sequence ?? "live"}-${event.kind}-${index}`}>
-          <span title={event.sequence === null ? undefined : `Runtime event sequence ${event.sequence}`}>{index + 1}</span>
-          <strong>{runEventTimelineLabel(event)}</strong>
-        </li>)}
+        {visibleEvents.map((event, index) => {
+          const payload = (isRecord(event.payload) ? event.payload : {}) as Record<string, unknown>;
+          const inputSummary = event.kind.startsWith("tool.") ? eventToolInputSummary(payload) : null;
+          return <li key={`${event.sequence ?? "live"}-${event.kind}-${index}`}>
+            <span title={event.sequence === null ? undefined : `Runtime event sequence ${event.sequence}`}>{index + 1}</span>
+            <div><strong>{runEventTimelineLabel(event)}</strong>{inputSummary && <code className="run-timeline-tool-input">{inputSummary}</code>}</div>
+          </li>;
+        })}
       </ol>}
       {!loading && loaded && visibleEvents.length > 0 && !hasToolTrace && <p>No tool calls or Skill loads were recorded for this Run.</p>}
       {loading && !visibleEvents.length && <p>Loading event log...</p>}

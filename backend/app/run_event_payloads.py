@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import Any
 
 RUN_EVENT_PAYLOAD_VERSION = "run_event.v1"
@@ -15,8 +16,24 @@ _SAFE_TOOL_ARG_LABELS = {
     "command": "command",
 }
 
+_SENSITIVE_SHELL_ASSIGNMENT = re.compile(
+    r"(?i)\b((?=[a-z_0-9]*(?:api[_-]?key|token|secret|password|passwd|credential))[a-z_][a-z0-9_]*)=([^\s;&|]+)"
+)
+_SENSITIVE_SHELL_OPTION = re.compile(
+    r"(?i)(--?(?:api[-_]?key|token|secret|password|passwd|credential)\s+)([^\s;&|]+)"
+)
+_SENSITIVE_BEARER_TOKEN = re.compile(r"(?i)(authorization\s*:\s*bearer\s+)([^\s'\";&|]+)")
 
-def safe_tool_arg_value(value: Any) -> str | None:
+
+def redact_shell_command(value: str) -> str:
+    """Keep commands auditable without persisting common credential forms."""
+
+    redacted = _SENSITIVE_SHELL_ASSIGNMENT.sub(r"\1=[REDACTED]", value)
+    redacted = _SENSITIVE_SHELL_OPTION.sub(r"\1[REDACTED]", redacted)
+    return _SENSITIVE_BEARER_TOKEN.sub(r"\1[REDACTED]", redacted)
+
+
+def safe_tool_arg_value(value: Any, *, redact_shell: bool = False) -> str | None:
     if isinstance(value, str):
         text = value.strip()
     elif isinstance(value, (int, float, bool)):
@@ -25,6 +42,8 @@ def safe_tool_arg_value(value: Any) -> str | None:
         return None
     if not text:
         return None
+    if redact_shell:
+        text = redact_shell_command(text)
     return text if len(text) <= 120 else f"{text[:117]}..."
 
 
@@ -37,7 +56,7 @@ def tool_action_details(action: Any) -> list[dict[str, str]]:
     for key, label in _SAFE_TOOL_ARG_LABELS.items():
         if key not in args:
             continue
-        value = safe_tool_arg_value(args[key])
+        value = safe_tool_arg_value(args[key], redact_shell=key == "command")
         if value is None:
             continue
         disambiguated_label = label
@@ -46,6 +65,13 @@ def tool_action_details(action: Any) -> list[dict[str, str]]:
         seen_labels.add(disambiguated_label)
         details.append({"label": disambiguated_label, "value": value})
     return details
+
+
+def tool_input_summary(inputs: Any) -> str | None:
+    details = tool_action_details({"args": inputs})
+    if not details:
+        return None
+    return " ".join(f"{item['label']}={item['value']}" for item in details)
 
 
 def tool_identity(tool_name: str, *, source: str = DEFAULT_TOOL_SOURCE) -> dict[str, str]:

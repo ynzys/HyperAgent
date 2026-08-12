@@ -37,7 +37,7 @@ describe("RunTimeline", () => {
     const close = vi.fn();
     const events = vi.spyOn(api, "events").mockImplementation((runId, handler) => {
       expect(runId).toBe("run-1");
-      handler({ kind: "tool.completed", sequence: 1, payload: { tool_id: "read_file" } });
+      handler({ kind: "tool.completed", sequence: 1, payload: { tool_id: "read_file", input: { summary: "path=/README.md" } } });
       handler({ kind: "completed", sequence: 2, payload: {} });
       handler({ kind: "end", sequence: null, payload: {} });
       return { close };
@@ -49,6 +49,7 @@ describe("RunTimeline", () => {
     fireEvent.click(screen.getByRole("button", { name: "Show event log" }));
 
     expect(await screen.findByText("Tool completed: read_file")).toBeInTheDocument();
+    expect(screen.getByText("path=/README.md")).toBeInTheDocument();
     expect(screen.getByText("Run completed")).toBeInTheDocument();
     expect(screen.getByText("1")).toHaveAttribute("title", "Runtime event sequence 1");
     expect(screen.getByText("2")).toHaveAttribute("title", "Runtime event sequence 2");
@@ -79,6 +80,22 @@ describe("RunTimeline", () => {
     expect(screen.getByText("2")).toHaveAttribute("title", "Runtime event sequence 3");
     expect(screen.queryByText("3")).not.toBeInTheDocument();
     expect(screen.getByText("No tool calls or Skill loads were recorded for this Run.")).toBeInTheDocument();
+  });
+
+  it("shows safe execute command summaries while hiding legacy structural summaries", async () => {
+    vi.spyOn(api, "events").mockImplementation((_runId, handler) => {
+      handler({ kind: "tool.started", sequence: 1, payload: { tool: { name: "execute" }, input: { summary: "command=wop account list" } } });
+      handler({ kind: "tool.completed", sequence: 2, payload: { tool: { name: "read_file" }, input: { summary: "object keys: file_path" } } });
+      handler({ kind: "end", sequence: null, payload: {} });
+      return { close: vi.fn() };
+    });
+
+    render(<RunTimeline run={run} approvals={[]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Show event log" }));
+
+    expect(await screen.findByText("Tool started: execute")).toBeInTheDocument();
+    expect(screen.getByText("command=wop account list")).toBeInTheDocument();
+    expect(screen.queryByText("object keys: file_path")).not.toBeInTheDocument();
   });
 
   it("surfaces pending approval state from the public approval list", () => {

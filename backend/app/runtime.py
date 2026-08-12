@@ -453,8 +453,23 @@ def _native_tool_policy(AgentMiddleware: Any, policy: PermissionPolicy) -> Any:
 
 
 def _system_prompt_for_run(policy: PermissionPolicy | None, *, skill_snapshot: SkillSnapshot | None = None) -> str:
+    skill_instruction = ""
+    if skill_snapshot and skill_snapshot.enabled:
+        skill_instruction = (
+            " This Run includes immutable, read-only Skill snapshots. If the user begins with `/skill <name>`, "
+            "treat it as an explicit request to use that Skill: find the matching entry in the Skills metadata, read its "
+            "SKILL.md before continuing, then follow its instructions. Prefer the project Skill when the same name exists "
+            "in both scopes."
+        )
     if policy is None or is_chat_only_permission_policy(policy):
-        return BASE_CHAT_SYSTEM_PROMPT
+        if not skill_instruction:
+            return BASE_CHAT_SYSTEM_PROMPT
+        return (
+            "You are HyperAgent in base chat mode. Answer from the conversation only, except that you may read the "
+            "available Skill snapshots. This Run has no project filesystem, shell, web, MCP, or subagent tools. "
+            "Do not claim to inspect project files, execute commands, or change local data."
+            f"{skill_instruction}"
+        )
     prompt = (
         "You are HyperAgent. Use the native Deep Agents tools only when they help answer the user. "
         "Filesystem paths are relative to the selected project. Respect any tool approval interrupts. "
@@ -462,10 +477,11 @@ def _system_prompt_for_run(policy: PermissionPolicy | None, *, skill_snapshot: S
         "use the filesystem tools to verify the answer; if you rely only on prior conversation context, "
         "state that the information may be stale."
     )
-    if skill_snapshot and skill_snapshot.enabled:
+    if skill_instruction:
+        prompt += skill_instruction
         prompt += (
-            " Skill snapshots are immutable Run inputs. When executing a Skill resource, use its skill name under "
-            "the HYPERAGENT_SKILLS_GLOBAL_ROOT or HYPERAGENT_SKILLS_PROJECT_ROOT environment variable; do not modify those directories."
+            " When executing a Skill resource, use its Skill name under the HYPERAGENT_SKILLS_GLOBAL_ROOT or "
+            "HYPERAGENT_SKILLS_PROJECT_ROOT environment variable; do not modify those directories."
         )
     return prompt
 

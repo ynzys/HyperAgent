@@ -7,6 +7,7 @@ import logging
 import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +39,9 @@ _ACTIVE_RUN_STATUSES = frozenset(
 )
 # Terminal writes may only transition from active statuses, keeping terminal states monotonic.
 _TERMINAL_FROM_STATUSES = tuple(_ACTIVE_RUN_STATUSES)
+_SKILL_SNAPSHOT_RETENTION = timedelta(days=7)
+
+
 def _tool_action_signature(action: Any) -> str:
     """Return a stable non-secret signature for comparing repeated tool approvals."""
 
@@ -72,6 +76,7 @@ class RuntimeService:
         self.store.reconcile_terminal_pending_approvals()
         self.store.finalize_terminal_streaming_messages()
         self.store.prune_terminal_assistant_deltas()
+        self._prune_skill_snapshots()
         self.adapter = DeepAgentsAdapter(store.path.parent / "runtime")
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._cancel_events: dict[str, threading.Event] = {}
@@ -276,6 +281,7 @@ class RuntimeService:
                     from_statuses=(RunStatus.WAITING_APPROVAL,),
                 )
                 self.store.create_completed_assistant_message(run.id, "Tool request rejected. The run was stopped.")
+                self._prune_skill_snapshots()
                 self._start_next_queued_run_locked(run.conversation_id)
                 return decided, self.store.run(run.id)
 
@@ -529,7 +535,34 @@ class RuntimeService:
         self._cancel_events.pop(run_id, None)
         if task.cancelled():
             self._record_cancellation(run_id)
+        self._prune_skill_snapshots()
         asyncio.get_running_loop().create_task(self._start_next_queued_run(self.store.run(run_id).conversation_id))
+
+    def _prune_skill_snapshots(self) -> None:
+        """Bound immutable Run snapshot storage while preserving active/resumable Runs."""
+
+        active_values = tuple(status.value for status in _ACTIVE_RUN_STATUSES)
+        placeholders = ", ".join("?" for _ in active_values)
+        try:
+            active_rows = self.store.conn.execute(
+                f"SELECT id FROM runs WHERE status IN ({placeholders})",
+                active_values,
+            ).fetchall()
+            terminal_rows = self.store.conn.execute(
+                "SELECT id, finished_at FROM runs WHERE status IN ('succeeded', 'failed', 'cancelled', 'interrupted') AND finished_at IS NOT NULL"
+            ).fetchall()
+            active_run_ids = {row["id"] for row in active_rows}
+            terminal_run_finished_at = {
+                row["id"]: datetime.fromisoformat(row["finished_at"])
+                for row in terminal_rows
+            }
+            self.skill_manager.prune_run_snapshots(
+                active_run_ids=active_run_ids,
+                terminal_run_finished_at=terminal_run_finished_at,
+                max_age=_SKILL_SNAPSHOT_RETENTION,
+            )
+        except (OSError, ValueError):
+            logger.warning("Unable to prune stale Skill Run snapshots", exc_info=True)
 
     async def _execute(
         self,

@@ -179,6 +179,40 @@ def test_native_tool_interrupt_waits_for_a_real_call_then_resumes_every_action(t
     asyncio.run(scenario())
 
 
+def test_skill_snapshot_is_reused_when_tool_approval_resumes(tmp_path: Path):
+    async def scenario() -> None:
+        service, store, _project, conversation, adapter = tool_runtime(tmp_path)
+        skill_directory = service.skill_manager.global_root / "release-notes"
+        skill_directory.mkdir(parents=True)
+        (skill_directory / "SKILL.md").write_text(
+            "---\nname: release-notes\ndescription: Read and publish release notes.\n---\n\nUse scripts/publish.cmd.\n",
+            encoding="utf-8",
+        )
+        (skill_directory / "scripts").mkdir()
+        (skill_directory / "scripts" / "publish.cmd").write_text("@echo publish\n", encoding="utf-8")
+
+        _message, run, queued = await service.start(conversation.id, "/skill release-notes\nPublish the notes")
+        assert queued is False
+        await wait_for(lambda: store.run(run.id).status is RunStatus.WAITING_APPROVAL)
+        assert len(adapter.requests) == 1
+        first_snapshot = adapter.requests[0].skill_snapshot
+        assert first_snapshot is not None
+        assert first_snapshot.enabled
+        assert (first_snapshot.global_root / "release-notes" / "scripts" / "publish.cmd").is_file()
+
+        approval = store.conversation_detail(conversation.id).approvals[0]
+        await service.decide_approval(approval.id, ApprovalDecision.APPROVE)
+        await wait_for(lambda: store.run(run.id).status is RunStatus.SUCCEEDED)
+
+        assert len(adapter.requests) == 2
+        resumed_snapshot = adapter.requests[1].skill_snapshot
+        assert resumed_snapshot is not None
+        assert resumed_snapshot.catalog_hash == first_snapshot.catalog_hash
+        assert (resumed_snapshot.global_root / "release-notes" / "scripts" / "publish.cmd").read_text(encoding="utf-8") == "@echo publish\n"
+
+    asyncio.run(scenario())
+
+
 def test_rejected_native_tool_call_stops_the_run_without_resuming(tmp_path: Path):
     async def scenario() -> None:
         service, store, project, conversation, adapter = tool_runtime(tmp_path)

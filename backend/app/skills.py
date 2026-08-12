@@ -15,9 +15,9 @@ import shutil
 import subprocess
 import tempfile
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Mapping
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
@@ -301,6 +301,38 @@ class SkillManager:
             catalog_hash=catalog.catalog_hash,
             effective_skills=tuple(catalog.effective_skills),
         )
+
+    def prune_run_snapshots(
+        self,
+        *,
+        active_run_ids: set[str],
+        terminal_run_finished_at: Mapping[str, datetime],
+        max_age: timedelta = timedelta(days=7),
+        observed_at: datetime | None = None,
+    ) -> int:
+        """Remove expired terminal and orphaned Run snapshots without touching active Runs."""
+
+        if max_age.total_seconds() < 0:
+            raise ValueError("Snapshot retention age cannot be negative")
+        if not self.snapshot_root.exists() or self.snapshot_root.is_symlink():
+            return 0
+
+        cutoff = (observed_at or datetime.now(UTC)) - max_age
+        removed = 0
+        for child in self.snapshot_root.iterdir():
+            if not child.is_dir() and not child.is_symlink():
+                continue
+            if child.name in active_run_ids:
+                continue
+            finished_at = terminal_run_finished_at.get(child.name)
+            if finished_at is not None and finished_at >= cutoff:
+                continue
+            if child.is_symlink():
+                child.unlink()
+            else:
+                shutil.rmtree(child)
+            removed += 1
+        return removed
 
     def _read_snapshot(self, target: Path, manifest_path: Path) -> SkillSnapshot:
         try:

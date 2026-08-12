@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Composer } from "../Composer";
-import { api, type PermissionPolicy } from "../api";
+import { api, type PermissionPolicy, type SkillCatalog } from "../api";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -12,6 +12,16 @@ function deferred<T>() {
   });
   return { promise, resolve, reject };
 }
+
+const installedSkills: SkillCatalog = {
+  global_skills: [{ name: "release-notes", description: "Prepare release notes", scope: "global", source: "local", status: "ready", content_hash: "global", resource_count: 1 }],
+  project_skills: [{ name: "project-report", description: "Write a project report", scope: "project", source: "external", status: "ready", content_hash: "project", resource_count: 0 }],
+  effective_skills: [
+    { name: "release-notes", description: "Prepare release notes", scope: "global", source: "local", status: "ready", content_hash: "global", resource_count: 1 },
+    { name: "project-report", description: "Write a project report", scope: "project", source: "external", status: "ready", content_hash: "project", resource_count: 0 },
+  ],
+  catalog_hash: "catalog",
+};
 
 describe("Composer project tool permissions", () => {
   afterEach(() => vi.restoreAllMocks());
@@ -263,5 +273,87 @@ describe("Composer project tool permissions", () => {
     expect(screen.getByRole("button", { name: "Project tool permission: Loading permission..." })).toHaveAttribute("aria-busy", "true");
     fireEvent.click(screen.getByRole("button", { name: "Project tool permission: Loading permission..." }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Project tool permission: Controlled access" })).toHaveAttribute("aria-busy", "false"));
+  });
+});
+
+describe("Composer Skills", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("enumerates effective project Skills and inserts a single explicit activation marker", async () => {
+    vi.spyOn(api, "contextUsage").mockResolvedValue({});
+    vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue({ execution_backend: "filesystem", filesystem_read: "interrupt", filesystem_write: "interrupt", execute: "deny" });
+    const skills = vi.spyOn(api, "skills").mockResolvedValue(installedSkills);
+    const onSend = vi.fn().mockResolvedValue(undefined);
+
+    render(<Composer
+      conversationId="conversation-1"
+      project={{ id: "project-1", canonical_path: "C:/workspace/demo", display_name: "Demo", trust_state: "trusted", archived: false, removed: false }}
+      queueCount={0}
+      archived={false}
+      runActive={false}
+      compacting={false}
+      cancelling={false}
+      canStop={false}
+      profiles={[]}
+      modelIdsByProfile={{}}
+      selectedProfileId=""
+      selectedModelId=""
+      contextCapabilityKey=""
+      modelSelectionDisabled={false}
+      conversationRevision="0"
+      projectPolicyVersion={0}
+      onSend={onSend}
+      onCompact={vi.fn().mockResolvedValue(undefined)}
+      onCancel={vi.fn()}
+      onModelSelect={vi.fn().mockResolvedValue(undefined)}
+    />);
+
+    expect(skills).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Select an installed Skill" }));
+    expect(await screen.findByRole("menuitem", { name: /release-notes/i })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /project-report/i })).toBeInTheDocument();
+    expect(skills).toHaveBeenCalledWith("project-1");
+
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Draft release notes" } });
+    fireEvent.click(screen.getByRole("menuitem", { name: /release-notes/i }));
+    expect(screen.getByRole("textbox")).toHaveValue("/skill release-notes\nDraft release notes");
+
+    fireEvent.click(screen.getByRole("button", { name: "Select an installed Skill" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /project-report/i }));
+    expect(screen.getByRole("textbox")).toHaveValue("/skill project-report\nDraft release notes");
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    expect(onSend).toHaveBeenCalledWith("/skill project-report\nDraft release notes");
+  });
+
+  it("shows a usable empty state when no Skills are installed", async () => {
+    vi.spyOn(api, "contextUsage").mockResolvedValue({});
+    vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue({ execution_backend: "filesystem", filesystem_read: "interrupt", filesystem_write: "interrupt", execute: "deny" });
+    vi.spyOn(api, "skills").mockResolvedValue({ ...installedSkills, global_skills: [], project_skills: [], effective_skills: [] });
+
+    render(<Composer
+      conversationId="conversation-1"
+      project={{ id: "project-1", canonical_path: "C:/workspace/demo", display_name: "Demo", trust_state: "trusted", archived: false, removed: false }}
+      queueCount={0}
+      archived={false}
+      runActive={false}
+      compacting={false}
+      cancelling={false}
+      canStop={false}
+      profiles={[]}
+      modelIdsByProfile={{}}
+      selectedProfileId=""
+      selectedModelId=""
+      contextCapabilityKey=""
+      modelSelectionDisabled={false}
+      conversationRevision="0"
+      projectPolicyVersion={0}
+      onSend={vi.fn().mockResolvedValue(undefined)}
+      onCompact={vi.fn().mockResolvedValue(undefined)}
+      onCancel={vi.fn()}
+      onModelSelect={vi.fn().mockResolvedValue(undefined)}
+    />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Select an installed Skill" }));
+    expect(await screen.findByText("No installed Skills for this project.")).toBeInTheDocument();
   });
 });

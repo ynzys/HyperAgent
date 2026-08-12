@@ -1,6 +1,7 @@
 import importlib
 import json
 import subprocess
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
@@ -9,7 +10,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 import app.runtime as runtime
+from app.models import RunStatus
+from app.service import RuntimeService
 from app.skills import SkillManager
+from app.store import Store
 
 
 def write_skill(directory: Path, name: str, *, description: str = "Useful test Skill", body: str = "Use the bundled resource.") -> Path:
@@ -108,6 +112,62 @@ def test_run_snapshots_are_written_when_empty_and_are_immutable(tmp_path: Path):
     )
     assert "Newly installed." in (snapshot.global_root / "release-notes" / "SKILL.md").read_text(encoding="utf-8")
     assert manager.snapshot_for_run("run-with-skill", project).catalog_hash == snapshot.catalog_hash
+
+
+def test_run_snapshot_pruning_preserves_active_and_recent_runs_then_removes_expired_and_orphaned(tmp_path: Path):
+    manager = SkillManager(tmp_path / "data")
+    project_directory = tmp_path / "project"
+    project_directory.mkdir()
+    project = SimpleNamespace(canonical_path=str(project_directory))
+    for run_id in ("active", "recent", "expired", "orphan"):
+        manager.snapshot_for_run(run_id, project)
+
+    observed_at = datetime(2026, 8, 12, tzinfo=UTC)
+    removed = manager.prune_run_snapshots(
+        active_run_ids={"active"},
+        terminal_run_finished_at={
+            "recent": observed_at - timedelta(days=6),
+            "expired": observed_at - timedelta(days=8),
+        },
+        max_age=timedelta(days=7),
+        observed_at=observed_at,
+    )
+
+    assert removed == 2
+    assert (manager.snapshot_root / "active").is_dir()
+    assert (manager.snapshot_root / "recent").is_dir()
+    assert not (manager.snapshot_root / "expired").exists()
+    assert not (manager.snapshot_root / "orphan").exists()
+
+
+def test_runtime_service_prunes_only_expired_terminal_and_orphaned_run_snapshots(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    store = Store(tmp_path / "data" / "foundation.sqlite3")
+    project = store.open_project(str(workspace))
+    conversation = store.create_conversation(project.id)
+    manager = SkillManager(tmp_path / "data")
+    service = RuntimeService(store, manager)
+
+    _message, active = store.begin_run(conversation.id, "active", {"mode": "demo"})
+    _message, recent = store.begin_run(conversation.id, "recent", {"mode": "demo"})
+    _message, expired = store.begin_run(conversation.id, "expired", {"mode": "demo"})
+    for run in (active, recent, expired):
+        manager.snapshot_for_run(run.id, project)
+    store.mark_run(recent.id, RunStatus.SUCCEEDED)
+    store.mark_run(expired.id, RunStatus.SUCCEEDED)
+    store.conn.execute(
+        "UPDATE runs SET finished_at = ? WHERE id = ?",
+        ((datetime.now(UTC) - timedelta(days=8)).isoformat(), expired.id),
+    )
+    manager.snapshot_for_run("orphan", project)
+
+    service._prune_skill_snapshots()
+
+    assert (manager.snapshot_root / active.id).is_dir()
+    assert (manager.snapshot_root / recent.id).is_dir()
+    assert not (manager.snapshot_root / expired.id).exists()
+    assert not (manager.snapshot_root / "orphan").exists()
 
 
 def test_native_deep_agents_skills_middleware_discovers_the_run_snapshot(tmp_path: Path):

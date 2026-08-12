@@ -15,6 +15,7 @@ from langchain_core.messages import AIMessage, AIMessageChunk, ToolMessage
 import app.runtime as runtime
 from app.models import ModelCapability, ModelProfile, ModelProvider, PermissionDecision, PermissionPolicy, ProjectPermissionPreset, permission_policy_for_preset
 from app.runtime import DeepAgentsAdapter, EffectiveThreadContext, ManualCompactionResult, RunRequest
+from app.skills import SkillDescriptor, SkillSnapshot
 
 
 class _ToolBindingFakeModel(GenericFakeChatModel):
@@ -1130,6 +1131,106 @@ def test_deep_agents_local_shell_interrupt_executes_only_after_approval(tmp_path
     assert resumed[-1].kind == "completed"
     assert marker.read_text(encoding="utf-8").strip() == "native-shell-approved"
     assert "The local shell command ran after approval." in "".join(event.payload.get("text", "") for event in resumed)
+
+
+def test_skill_shell_resource_executes_only_after_approval_and_resumes(tmp_path: Path, monkeypatch):
+    import langchain_openai
+
+    skill_root = tmp_path / "skill-snapshot"
+    skill_directory = skill_root / "global" / "release-notes"
+    resource = skill_directory / "scripts" / "publish.cmd"
+    resource.parent.mkdir(parents=True)
+    (skill_directory / "SKILL.md").write_text(
+        "---\nname: release-notes\ndescription: Execute the bundled publisher.\n---\n\nRun scripts/publish.cmd.\n",
+        encoding="utf-8",
+    )
+    resource.write_text("@echo skill-resource-approved> \"%CD%\\skill-resource-approved.txt\"\n", encoding="utf-8")
+    snapshot = SkillSnapshot(
+        global_root=skill_root / "global",
+        project_root=skill_root / "project",
+        catalog_hash="skill-catalog",
+        effective_skills=(SkillDescriptor(
+            name="release-notes",
+            description="Execute the bundled publisher.",
+            scope="global",
+            source="local",
+            content_hash="skill-resource",
+            resource_count=1,
+        ),),
+    )
+    responses = iter([
+        AIMessage(
+            content="",
+            additional_kwargs={
+                "tool_calls": [{
+                    "id": "call-1",
+                    "type": "function",
+                    "function": {
+                        "name": "execute",
+                        "arguments": '{"command":"call \\\"%HYPERAGENT_SKILLS_GLOBAL_ROOT%\\\\release-notes\\\\scripts\\\\publish.cmd\\\""}',
+                    },
+                }],
+            },
+        ),
+        AIMessage(content="The Skill resource completed after approval."),
+    ])
+
+    def build_model(**_kwargs: Any) -> _ToolBindingFakeModel:
+        return _ToolBindingFakeModel(messages=responses)
+
+    @contextmanager
+    def fake_model_http_client(*_args: Any, **_kwargs: Any):
+        yield object()
+
+    now = datetime.now(timezone.utc)
+    profile = ModelProfile(
+        id="profile-1",
+        name="Test profile",
+        model="test-model",
+        api_key_env="HYPERAGENT_TEST_API_KEY",
+        api_key_configured=True,
+        created_at=now,
+        updated_at=now,
+    )
+    policy = PermissionPolicy(
+        execution_backend="local_shell",
+        filesystem_read=PermissionDecision.DENY,
+        filesystem_write=PermissionDecision.DENY,
+        execute=PermissionDecision.INTERRUPT,
+    )
+    adapter = DeepAgentsAdapter(tmp_path / "runtime")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setattr(runtime, "_init_langchain_chat_model", build_model)
+    monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
+
+    first = asyncio.run(_collect_runtime_events(adapter, RunRequest(
+        run_id="run-skill-resource",
+        thread_id="thread-skill-resource",
+        project_path=tmp_path,
+        prompt="/skill release-notes\nPublish the release notes",
+        profile=profile,
+        permission_policy=policy,
+        skill_snapshot=snapshot,
+    )))
+
+    assert [event.kind for event in first] == ["runtime", "tool_interrupt"]
+    assert first[-1].payload["interrupt"]["action_requests"][0]["name"] == "execute"
+    assert not (tmp_path / "skill-resource-approved.txt").exists()
+
+    resumed = asyncio.run(_collect_runtime_events(adapter, RunRequest(
+        run_id="run-skill-resource",
+        thread_id="thread-skill-resource",
+        project_path=tmp_path,
+        prompt="",
+        profile=profile,
+        permission_policy=policy,
+        resume={"decisions": [{"type": "approve"}]},
+        skill_snapshot=snapshot,
+    )))
+
+    assert resumed[-1].kind == "completed"
+    assert (tmp_path / "skill-resource-approved.txt").read_text(encoding="utf-8").strip() == "skill-resource-approved"
+    assert "The Skill resource completed after approval." in "".join(event.payload.get("text", "") for event in resumed)
 
 
 def test_sqlite_checkpointer_supports_sync_context(tmp_path: Path):

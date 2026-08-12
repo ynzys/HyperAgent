@@ -100,6 +100,7 @@ BASE_CHAT_SYSTEM_PROMPT = (
     "This Run has no filesystem, shell, web, MCP, or subagent tools. "
     "Do not claim to inspect project files, execute commands, or change local data."
 )
+_CONVERSATION_HISTORY_MAX_BYTES = 4 * 1024 * 1024
 
 _THINK_OPEN = re.compile(r"<think(?:ing)?\b[^>]*>", re.IGNORECASE)
 _THINK_CLOSE = re.compile(r"</think(?:ing)?>", re.IGNORECASE)
@@ -829,6 +830,65 @@ def _immutable_skill_backend(FilesystemBackend: Any, *, root_dir: Path) -> Any:
     return ImmutableSkillFilesystemBackend(root_dir=root_dir, virtual_mode=True)
 
 
+def _bound_conversation_history(content: str) -> str:
+    """Keep the SDK's append-only archive within HyperAgent's retention bound."""
+
+    encoded = content.encode("utf-8")
+    if len(encoded) <= _CONVERSATION_HISTORY_MAX_BYTES:
+        return content
+    prefix = "[Older conversation history trimmed by HyperAgent.]\n\n"
+    byte_budget = _CONVERSATION_HISTORY_MAX_BYTES - len(prefix.encode("utf-8"))
+    if byte_budget <= 0:
+        return prefix.encode("utf-8")[:_CONVERSATION_HISTORY_MAX_BYTES].decode("utf-8", errors="ignore")
+    sections = re.split(r"(?=^## Summarized at )", content, flags=re.MULTILINE)
+    while len(sections) > 1 and len("".join(sections).encode("utf-8")) > byte_budget:
+        sections.pop(0)
+    bounded = "".join(sections)
+    if len(bounded.encode("utf-8")) > byte_budget:
+        bounded = bounded.encode("utf-8")[-byte_budget:].decode("utf-8", errors="ignore")
+    return prefix + bounded
+
+
+def _conversation_history_backend(FilesystemBackend: Any, default: Any, *, runtime_dir: Path) -> Any:
+    """Route Deep Agents' conversation archives into HyperAgent-owned state.
+
+    Deep Agents always addresses these files as ``/conversation_history/...``.
+    Keeping that virtual path means the summary can still tell the model how to
+    recover old context, while the physical files stay out of the user's project.
+    The archive is intentionally bounded because the SDK appends one section per
+    compaction without its own retention policy.
+    """
+
+    if not default.__class__.__module__.startswith("deepagents."):
+        # Lightweight test doubles and the StateBackend fallback without the
+        # optional backend surface should remain untouched.
+        return default
+
+    from deepagents.backends import CompositeBackend
+
+    archive_root = runtime_dir / "conversation_history"
+
+    class BoundedHistoryFilesystemBackend(FilesystemBackend):
+        def write(self, file_path: str, content: str):
+            return super().write(file_path, _bound_conversation_history(content))
+
+        def edit(self, file_path: str, old_string: str, new_string: str, replace_all: bool = False):
+            return super().edit(file_path, old_string, _bound_conversation_history(new_string), replace_all=replace_all)
+
+        async def awrite(self, file_path: str, content: str):
+            return await super().awrite(file_path, _bound_conversation_history(content))
+
+        async def aedit(self, file_path: str, old_string: str, new_string: str, replace_all: bool = False):
+            return await super().aedit(file_path, old_string, _bound_conversation_history(new_string), replace_all=replace_all)
+
+    history_backend = BoundedHistoryFilesystemBackend(root_dir=archive_root, virtual_mode=True)
+    if isinstance(default, CompositeBackend):
+        routes = dict(default.routes)
+        routes["/conversation_history/"] = history_backend
+        return CompositeBackend(default=default.default, routes=routes, artifacts_root="/")
+    return CompositeBackend(default=default, routes={"/conversation_history/": history_backend}, artifacts_root="/")
+
+
 def _chat_model_options(request: RunRequest, api_key: str, http_client: Any) -> dict[str, Any]:
     options: dict[str, Any] = {
         "model": request.profile.model,
@@ -1033,6 +1093,33 @@ class DeepAgentsAdapter:
             if self._active_clients.get(run_id) is client:
                 self._active_clients.pop(run_id, None)
 
+    def _migrate_legacy_history(self, project_path: Path, thread_id: str) -> None:
+        """Copy the pre-runtime-owned archive once so existing summaries remain readable."""
+
+        legacy = project_path / "conversation_history" / f"{thread_id}.md"
+        target = self.runtime_dir / "conversation_history" / f"{thread_id}.md"
+        if not legacy.is_file() or target.exists():
+            return
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            content = legacy.read_bytes().decode("utf-8", errors="replace")
+            encoded = _bound_conversation_history(content).encode("utf-8")
+            target.write_bytes(encoded)
+            if target.read_bytes() != encoded:
+                raise OSError("conversation history migration verification failed")
+            legacy.unlink()
+        except OSError as exc:
+            logger.warning("Unable to migrate legacy conversation history for thread %s: %s", thread_id, exc)
+
+    def _delete_history(self, thread_id: str) -> None:
+        """Remove the text archive for a deleted conversation."""
+
+        history = self.runtime_dir / "conversation_history" / f"{thread_id}.md"
+        try:
+            history.unlink(missing_ok=True)
+        except OSError as exc:
+            logger.warning("Unable to remove conversation history for thread %s: %s", thread_id, exc)
+
     def delete_thread(self, thread_id: str) -> None:
         """Remove one Conversation's LangGraph checkpoint history.
 
@@ -1056,6 +1143,7 @@ class DeepAgentsAdapter:
         with self._thread_locks_guard:
             if self._thread_locks.get(thread_id) is thread_lock:
                 self._thread_locks.pop(thread_id, None)
+        self._delete_history(thread_id)
 
     @staticmethod
     def _checkpoint_channel_value(checkpointer: Any, checkpoint_tuple: Any, channel: str) -> Any:
@@ -1298,6 +1386,7 @@ class DeepAgentsAdapter:
                     if request.cancel_event and request.cancel_event.is_set():
                         return
                     log_timing("worker_started")
+                    self._migrate_legacy_history(request.project_path, request.thread_id)
                     previous_context = self.effective_context(request.thread_id)
                     previous_fingerprint = previous_context.event_fingerprint if previous_context else None
                     try:
@@ -1342,6 +1431,7 @@ class DeepAgentsAdapter:
                                 ),
                             },
                         )
+                    backend = _conversation_history_backend(FilesystemBackend, backend, runtime_dir=self.runtime_dir)
 
                     def request_started(_request: Any) -> None:
                         log_timing("model_http_request_started")
@@ -1604,7 +1694,7 @@ class DeepAgentsAdapter:
 
         def compact_sync() -> ManualCompactionResult:
             try:
-                create_deep_agent, StateBackend, _FilesystemBackend, _LocalShellBackend, AgentMiddleware, SummarizationMiddleware, _GeneralPurposeSubagent, SqliteSaver = self._load_runtime_dependencies()
+                create_deep_agent, StateBackend, FilesystemBackend, _LocalShellBackend, AgentMiddleware, SummarizationMiddleware, _GeneralPurposeSubagent, SqliteSaver = self._load_runtime_dependencies()
                 from langchain.agents.middleware.types import hook_config
             except RuntimeDependencyError as exc:
                 raise RuntimeError(str(exc)) from exc
@@ -1613,11 +1703,12 @@ class DeepAgentsAdapter:
             result: ManualCompactionResult | None = None
 
             with self._thread_lock(request.thread_id):
+                self._migrate_legacy_history(request.project_path, request.thread_id)
                 with _model_transport(request) as http_client:
                     model = _build_chat_model(request, api_key, http_client)
                     model.profile = {**(getattr(model, "profile", None) or {}), **capability_model_profile(request.capability)}
                     preserve_provider_blocks = request.profile.provider is ModelProvider.GOOGLE_GENAI
-                    backend = StateBackend()
+                    backend = _conversation_history_backend(FilesystemBackend, StateBackend(), runtime_dir=self.runtime_dir)
                     summarization = _summarization_middleware(
                         SummarizationMiddleware,
                         model=model,

@@ -502,6 +502,32 @@ def test_local_shell_backend_inherits_host_environment_and_injects_skill_roots(t
     assert "available" in command_result.output
 
 
+def test_conversation_history_backend_routes_and_bounds_archives(tmp_path: Path, monkeypatch):
+    from deepagents.backends import FilesystemBackend
+
+    default_root = tmp_path / "project"
+    runtime_root = tmp_path / "runtime"
+    default_root.mkdir()
+    backend = runtime._conversation_history_backend(
+        FilesystemBackend,
+        FilesystemBackend(root_dir=default_root, virtual_mode=True),
+        runtime_dir=runtime_root,
+    )
+    monkeypatch.setattr(runtime, "_CONVERSATION_HISTORY_MAX_BYTES", 180)
+
+    first = "## Summarized at one\n\n" + ("old " * 50)
+    second = "## Summarized at two\n\n" + ("new " * 20)
+    assert backend.write("/conversation_history/thread-1.md", first).error is None
+    existing = backend.download_files(["/conversation_history/thread-1.md"])[0].content.decode("utf-8")
+    assert backend.edit("/conversation_history/thread-1.md", existing, existing + second).error is None
+
+    archive = runtime_root / "conversation_history" / "thread-1.md"
+    assert archive.is_file()
+    assert archive.stat().st_size <= 180
+    assert "new" in archive.read_text(encoding="utf-8")
+    assert not (default_root / "conversation_history" / "thread-1.md").exists()
+
+
 def test_local_shell_backend_decodes_utf8_command_output(tmp_path: Path, monkeypatch):
     from deepagents.backends import LocalShellBackend
 

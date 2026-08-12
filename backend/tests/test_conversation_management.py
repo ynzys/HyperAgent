@@ -116,6 +116,9 @@ def test_delete_removes_foundation_history_and_target_checkpoint(tmp_path: Path,
     main.store.mark_run(run.id, RunStatus.SUCCEEDED)
 
     thread_id = main.store.binding(conversation["id"])["thread_id"]
+    history_path = main.service.adapter.runtime_dir / "conversation_history" / f"{thread_id}.md"
+    history_path.parent.mkdir(parents=True, exist_ok=True)
+    history_path.write_text("archived context", encoding="utf-8")
     other_thread_id = "other-thread"
     checkpoint_path = main.service.adapter.runtime_dir / "langgraph.sqlite3"
     with SqliteSaver.from_conn_string(str(checkpoint_path)) as checkpointer:
@@ -141,6 +144,7 @@ def test_delete_removes_foundation_history_and_target_checkpoint(tmp_path: Path,
     assert main.store.conn.execute("SELECT COUNT(*) FROM artifacts WHERE run_id = ?", (run.id,)).fetchone()[0] == 0
     assert main.store.conn.execute("SELECT COUNT(*) FROM run_capability_snapshots WHERE run_id = ?", (run.id,)).fetchone()[0] == 0
     assert main.store.conn.execute("SELECT COUNT(*) FROM runtime_bindings WHERE conversation_id = ?", (conversation["id"],)).fetchone()[0] == 0
+    assert not history_path.exists()
     assert main.store.conn.execute("PRAGMA foreign_key_check").fetchall() == []
 
     checkpoint_conn = sqlite3.connect(checkpoint_path)
@@ -151,6 +155,24 @@ def test_delete_removes_foundation_history_and_target_checkpoint(tmp_path: Path,
         assert checkpoint_conn.execute("SELECT COUNT(*) FROM writes WHERE thread_id = ?", (other_thread_id,)).fetchone()[0] == 1
     finally:
         checkpoint_conn.close()
+
+
+def test_legacy_conversation_history_migrates_into_runtime_storage_with_bound(tmp_path: Path, monkeypatch):
+    client, main = runtime_client(tmp_path, monkeypatch)
+    project, conversation = create_project_and_conversation(client, tmp_path)
+    thread_id = main.store.binding(conversation["id"])["thread_id"]
+    legacy = Path(project["canonical_path"]) / "conversation_history" / f"{thread_id}.md"
+    legacy.parent.mkdir(parents=True, exist_ok=True)
+    legacy.write_text("## Summarized at old\n\n" + ("old " * 200), encoding="utf-8")
+    monkeypatch.setattr("app.runtime._CONVERSATION_HISTORY_MAX_BYTES", 180)
+
+    main.service.adapter._migrate_legacy_history(Path(project["canonical_path"]), thread_id)
+
+    target = main.service.adapter.runtime_dir / "conversation_history" / f"{thread_id}.md"
+    assert target.is_file()
+    assert target.stat().st_size <= 180
+    assert "old" in target.read_text(encoding="utf-8")
+    assert not legacy.exists()
 
 
 def test_checkpoint_failure_preserves_foundation_conversation(tmp_path: Path, monkeypatch):

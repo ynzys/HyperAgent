@@ -17,6 +17,7 @@ from pydantic import ValidationError
 from .models import ApprovalDecision, CapabilitySnapshotV1, ContextSettings, ContextUsage, ModelCapability, ModelProfile, RunStatus, RuntimeEvent
 from .run_event_payloads import approval_event_payload, tool_action_summaries
 from .runtime import DeepAgentsAdapter, ManualCompactionResult, RunRequest, compaction_summary_text
+from .skills import SkillManager
 from .store import Store
 
 logger = logging.getLogger("hyperagent.service")
@@ -62,8 +63,9 @@ def _approved_tool_action_signatures(snapshot: dict[str, Any]) -> set[str]:
 
 
 class RuntimeService:
-    def __init__(self, store: Store) -> None:
+    def __init__(self, store: Store, skill_manager: SkillManager | None = None) -> None:
         self.store = store
+        self.skill_manager = skill_manager or SkillManager(store.path.parent)
         self.store.sanitize_model_profile_env_names()
         self.store.redact_legacy_model_key_references()
         self.store.interrupt_incomplete_runs()
@@ -205,6 +207,11 @@ class RuntimeService:
             capability_snapshot,
             permission_policy,
         )
+        skill_snapshot = self.skill_manager.snapshot_for_run(run.id, project)
+        if skill_snapshot.enabled:
+            updated_snapshot = dict(run.capability_snapshot)
+            updated_snapshot["skills"] = skill_snapshot.audit_payload()
+            run = self.store.update_run_capability_snapshot(run.id, updated_snapshot)
         return "begin", user_message, run
 
     async def start(self, conversation_id: str, content: str):
@@ -566,6 +573,7 @@ class RuntimeService:
                     resume=resume,
                     auto_compact_threshold=auto_compact_threshold,
                     cancel_event=cancel_event,
+                    skill_snapshot=self.skill_manager.snapshot_for_run(run_id, project),
                 )
                 async for event in self.adapter.start(request):
                     if event.kind == "assistant_delta":

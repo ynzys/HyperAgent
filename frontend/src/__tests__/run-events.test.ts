@@ -37,6 +37,18 @@ describe("parseRunEventFrame", () => {
     });
   });
 
+  it("accepts Skill load audit events", () => {
+    expect(parseRunEventFrame("skill.loaded", {
+      kind: "skill.loaded",
+      sequence: 10,
+      payload: { version: "skill_event.v1", name: "release-notes", scope: "project" },
+    })).toEqual({
+      kind: "skill.loaded",
+      sequence: 10,
+      payload: { version: "skill_event.v1", name: "release-notes", scope: "project" },
+    });
+  });
+
   it("rejects unknown or malformed frames", () => {
     expect(parseRunEventFrame("mystery", { payload: {} })).toBeNull();
     expect(parseRunEventFrame("assistant_delta", "not-an-object")).toBeNull();

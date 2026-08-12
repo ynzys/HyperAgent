@@ -53,8 +53,8 @@ const projectFullPolicy: PermissionPolicy = {
 describe("Settings model capabilities", () => {
   afterEach(() => vi.restoreAllMocks());
 
-  function renderSettings() {
-    return render(<Settings profiles={[profile]} theme="dark" resolvedTheme="dark" accent="neutral" onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()} />);
+  function renderSettings(activeProject?: Project) {
+    return render(<Settings profiles={[profile]} project={activeProject} theme="dark" resolvedTheme="dark" accent="neutral" onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()} />);
   }
 
   it("saves limits through the selected model capability endpoint instead of the connection profile", async () => {
@@ -421,5 +421,95 @@ describe("Settings model capabilities", () => {
 
     fireEvent.click(projectFullChoices[1]);
     await waitFor(() => expect(saveProjectPermissionPreset).toHaveBeenCalledWith("project-1", "project_full"));
+  });
+
+  it("loads and edits an installed Skill from the Settings Skills tab", async () => {
+    vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
+    vi.spyOn(api, "skills").mockResolvedValue({
+      global_skills: [{
+        name: "release-notes",
+        description: "Prepare release notes",
+        scope: "global",
+        source: "git",
+        status: "ready",
+        content_hash: "abc123",
+        resource_count: 1,
+        git_url: "https://github.com/example/release-notes.git",
+        git_ref: "main",
+        git_subdirectory: "skills/release-notes",
+      }],
+      project_skills: [],
+      effective_skills: [],
+      catalog_hash: "catalog-1",
+    });
+    vi.spyOn(api, "skill").mockResolvedValue({ content: "---\nname: release-notes\ndescription: Prepare release notes\n---\n\nFirst version.\n" });
+    const saveSkill = vi.spyOn(api, "saveSkill").mockResolvedValue({
+      name: "release-notes",
+      description: "Prepare release notes",
+      scope: "global",
+      source: "git",
+      status: "ready",
+      content_hash: "updated",
+      resource_count: 1,
+    });
+    const chooseSkillDirectory = vi.spyOn(api, "chooseSkillDirectory").mockResolvedValue("C:/Skills/release-notes");
+    const openSkillDirectory = vi.spyOn(api, "openSkillDirectory").mockResolvedValue({ ok: true });
+    const openExternalUrl = vi.spyOn(api, "openExternalUrl").mockResolvedValue({ ok: true });
+    const installGitSkill = vi.spyOn(api, "installGitSkill").mockResolvedValue({
+      name: "weixin-publisher",
+      description: "Publish to Weixin",
+      scope: "project",
+      source: "git",
+      status: "ready",
+      content_hash: "weixin",
+      resource_count: 1,
+    });
+    renderSettings(project);
+
+    fireEvent.click(screen.getByRole("button", { name: "Skills" }));
+    expect(await screen.findByText("Global Skills")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /release-notes/ }));
+    const editor = await screen.findByLabelText("SKILL.md content");
+    expect(screen.getByRole("button", { name: "Refresh from Git" })).toBeInTheDocument();
+    expect(screen.getByText("Ref: main")).toBeInTheDocument();
+    expect(screen.getByText("Path: skills/release-notes")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open Git source: https://github.com/example/release-notes/tree/main/skills/release-notes" }));
+    await waitFor(() => expect(openExternalUrl).toHaveBeenCalledWith("https://github.com/example/release-notes/tree/main/skills/release-notes"));
+    fireEvent.click(screen.getByRole("button", { name: "Open Skill folder" }));
+    expect(screen.getByRole("button", { name: "Delete Skill" })).toBeInTheDocument();
+    await waitFor(() => expect(openSkillDirectory).toHaveBeenCalledWith("global", "release-notes", undefined));
+    fireEvent.change(editor, { target: { value: "---\nname: release-notes\ndescription: Prepare release notes\n---\n\nEdited.\n" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save Skill" }));
+
+    await waitFor(() => expect(saveSkill).toHaveBeenCalledWith(
+      "global",
+      "release-notes",
+      expect.stringContaining("Edited."),
+      undefined,
+    ));
+
+    fireEvent.click(screen.getByRole("button", { name: "Add Skill" }));
+    expect(await screen.findByRole("heading", { name: "Add a Skill to Global Skills" })).toBeInTheDocument();
+    const directory = screen.getByLabelText("Skill directory");
+    fireEvent.click(directory);
+    await waitFor(() => expect(chooseSkillDirectory).toHaveBeenCalledOnce());
+    expect(directory).toHaveValue("C:/Skills/release-notes");
+
+    fireEvent.click(screen.getByRole("tab", { name: "Project: demo" }));
+    expect(await screen.findByRole("heading", { name: "Add a Skill to Project: demo" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Git repository" }));
+    expect(screen.getByLabelText("Repository URL")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Skill link" }));
+    fireEvent.change(screen.getByLabelText("Skill link"), { target: { value: "https://gitee.com/reistlin/hydroskills/tree/main/skills/weixin-publisher" } });
+    fireEvent.click(screen.getByRole("button", { name: "Install Skill" }));
+    await waitFor(() => expect(installGitSkill).toHaveBeenCalledWith({
+      scope: "project",
+      url: "https://gitee.com/reistlin/hydroskills.git",
+      ref: "main",
+      subdirectory: "skills/weixin-publisher",
+      project_id: "project-1",
+    }));
   });
 });

@@ -16,7 +16,7 @@ import webbrowser
 from collections import OrderedDict
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -47,6 +47,7 @@ from .models import (
     official_base_url_for_provider,
 )
 from .service import CheckpointCleanupError, RuntimeService
+from .skills import SkillManager
 from .store import Store
 
 logger = logging.getLogger("hyperagent.api")
@@ -71,7 +72,8 @@ LOG_ROOT.mkdir(parents=True, exist_ok=True)
 store = Store(STATE_ROOT / "foundation.sqlite3")
 local_env = LocalEnvStore(STATE_ROOT / ".env")
 local_env.load_into_process()
-service = RuntimeService(store)
+skill_manager = SkillManager(STATE_ROOT)
+service = RuntimeService(store, skill_manager)
 MAX_INLINE_RESOURCE_BYTES = 2 * 1024 * 1024
 RESOURCE_TREE_PAGE_SIZE = 250
 _TREE_CACHE: OrderedDict[tuple[str, str], tuple[int, float, list[Path]]] = OrderedDict()
@@ -412,6 +414,40 @@ class ModelCapabilityRequest(BaseModel):
             raise ValueError("A model ID is required")
         return normalized
 
+
+class SkillContentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    content: str = Field(min_length=1, max_length=256 * 1024)
+    project_id: str | None = None
+
+
+class LocalSkillInstallRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    scope: Literal["global", "project"]
+    source_path: str = Field(min_length=1, max_length=10_000)
+    project_id: str | None = None
+    replace: bool = False
+
+
+class GitSkillInstallRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    scope: Literal["global", "project"]
+    url: str = Field(min_length=1, max_length=10_000)
+    ref: str | None = Field(default=None, max_length=512)
+    subdirectory: str | None = Field(default=None, max_length=2_000)
+    project_id: str | None = None
+    replace: bool = False
+
+
+class SkillRefreshRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    project_id: str | None = None
+
+
 @app.get("/health")
 def health():
     return {
@@ -450,6 +486,123 @@ def get_application_settings():
 @app.put("/application-settings")
 def save_application_settings(body: ApplicationSettingsRequest):
     return store.save_application_settings(body.default_web_url, body.default_project_permission_preset).model_dump(mode="json")
+
+
+def _skill_project(project_id: str | None):
+    if not project_id:
+        return None
+    try:
+        return store.project(project_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+def _skill_http_error(exc: ValueError) -> HTTPException:
+    return HTTPException(status_code=422, detail=api_error("skill_invalid", str(exc)))
+
+
+@app.get("/skills")
+def list_skills(project_id: str | None = None):
+    return skill_manager.catalog(_skill_project(project_id)).model_dump(mode="json")
+
+
+@app.get("/skills/{scope}/{name}")
+def get_skill(scope: Literal["global", "project"], name: str, project_id: str | None = None):
+    try:
+        return {"content": skill_manager.read_skill(scope, name, _skill_project(project_id))}
+    except ValueError as exc:
+        raise _skill_http_error(exc) from exc
+
+
+@app.put("/skills/{scope}/{name}")
+def save_skill(scope: Literal["global", "project"], name: str, body: SkillContentRequest):
+    try:
+        return skill_manager.save_skill(scope, name, body.content, _skill_project(body.project_id)).model_dump(mode="json")
+    except ValueError as exc:
+        raise _skill_http_error(exc) from exc
+
+
+@app.delete("/skills/{scope}/{name}")
+def delete_skill(scope: Literal["global", "project"], name: str, project_id: str | None = None):
+    try:
+        skill_manager.delete_skill(scope, name, _skill_project(project_id))
+    except ValueError as exc:
+        raise _skill_http_error(exc) from exc
+    return {"ok": True}
+
+
+@app.post("/skills/{scope}/{name}/open-directory")
+def open_skill_directory(scope: Literal["global", "project"], name: str, project_id: str | None = None):
+    try:
+        directory = skill_manager.skill_directory(scope, name, _skill_project(project_id))
+    except ValueError as exc:
+        raise _skill_http_error(exc) from exc
+
+    command = ["explorer.exe", str(directory)] if sys.platform == "win32" else ["open", str(directory)] if sys.platform == "darwin" else ["xdg-open", str(directory)]
+    try:
+        subprocess.Popen(command)
+    except OSError as exc:
+        logger.warning("Unable to open Skill directory %s", directory, exc_info=exc)
+        raise HTTPException(503, "Unable to open the Skill directory") from exc
+    return {"ok": True}
+
+
+@app.post("/skills/choose-directory")
+def choose_skill_directory():
+    """Fallback native picker for browser-based local development."""
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+
+        root = tk.Tk()
+        root.withdraw()
+        root.attributes("-topmost", True)
+        try:
+            selected_path = filedialog.askdirectory(parent=root, title="Select Skill directory")
+        finally:
+            root.destroy()
+    except Exception as exc:
+        raise HTTPException(501, "The local folder picker is unavailable in this Runtime") from exc
+
+    return {"path": selected_path or None}
+
+
+@app.post("/skills/install/local")
+def install_local_skill(body: LocalSkillInstallRequest):
+    try:
+        descriptor = skill_manager.install_local(
+            body.scope,
+            body.source_path,
+            project=_skill_project(body.project_id),
+            replace=body.replace,
+        )
+        return descriptor.model_dump(mode="json")
+    except ValueError as exc:
+        raise _skill_http_error(exc) from exc
+
+
+@app.post("/skills/install/git")
+def install_git_skill(body: GitSkillInstallRequest):
+    try:
+        descriptor = skill_manager.install_git(
+            body.scope,
+            body.url,
+            ref=body.ref,
+            subdirectory=body.subdirectory,
+            project=_skill_project(body.project_id),
+            replace=body.replace,
+        )
+        return descriptor.model_dump(mode="json")
+    except ValueError as exc:
+        raise _skill_http_error(exc) from exc
+
+
+@app.post("/skills/{scope}/{name}/refresh")
+def refresh_git_skill(scope: Literal["global", "project"], name: str, body: SkillRefreshRequest):
+    try:
+        return skill_manager.refresh_git(scope, name, _skill_project(body.project_id)).model_dump(mode="json")
+    except ValueError as exc:
+        raise _skill_http_error(exc) from exc
 
 
 @app.get("/projects")

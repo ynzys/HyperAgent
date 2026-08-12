@@ -1,0 +1,177 @@
+.skill-settings-page { max-width: 1180px; }
+
+.skill-settings-header {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.skill-icon-button,
+.skill-detail-actions button {
+  width: 32px;
+  height: 32px;
+  display: inline-grid;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface-control);
+  color: var(--text-secondary);
+}
+
+.skill-icon-button:hover,
+.skill-detail-actions button:hover { background: var(--surface-hover); color: var(--text-strong); }
+.skill-detail-actions .danger:hover { border-color: var(--danger-accent); color: var(--danger-text); }
+.skill-icon-button:disabled,
+.skill-detail-actions button:disabled { cursor: not-allowed; opacity: .55; }
+
+.skill-scope-tabs,
+.skill-source-tabs {
+  max-width: 100%;
+  display: inline-flex;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface-rail);
+}
+
+.skill-scope-tabs { margin: -8px 0 18px; }
+
+.skill-scope-tabs button,
+.skill-source-tabs button {
+  min-height: 32px;
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: 0;
+  border-right: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.skill-scope-tabs button:last-child,
+.skill-source-tabs button:last-child { border-right: 0; }
+.skill-scope-tabs button:hover,
+.skill-source-tabs button:hover { background: var(--surface-hover); color: var(--text-secondary); }
+.skill-scope-tabs button.selected,
+.skill-source-tabs button.selected { background: var(--surface-selected); color: var(--text-strong); }
+.skill-scope-tabs button:disabled { cursor: not-allowed; opacity: .5; }
+
+.skill-settings-layout {
+  min-height: 470px;
+  display: grid;
+  grid-template-columns: minmax(230px, .34fr) minmax(0, 1fr);
+  border: 1px solid var(--border);
+  background: var(--surface-control);
+}
+
+.skill-catalog {
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--border);
+  background: var(--surface-rail);
+}
+
+.skill-catalog-heading {
+  min-height: 43px;
+  padding: 0 13px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: .07em;
+  text-transform: uppercase;
+}
+
+.skill-catalog-heading > div { display: flex; align-items: center; gap: 7px; }
+
+.skill-catalog-add {
+  width: 25px;
+  height: 25px;
+  display: inline-grid;
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text-link);
+}
+
+.skill-catalog-add:hover { border-color: var(--border-selected); background: var(--surface-selected); color: var(--text-strong); }
+
+.skill-list { display: grid; gap: 3px; padding: 0 7px 10px; }
+
+.skill-list-item {
+  width: 100%;
+  padding: 10px;
+  display: grid;
+  gap: 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-secondary);
+  text-align: left;
+}
+
+.skill-list-item:hover { background: var(--surface-hover); }
+.skill-list-item.selected { border-color: var(--border-selected); background: var(--surface-selected); color: var(--text-strong); }
+
+.skill-list-name { min-width: 0; display: flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 620; }
+.skill-list-name svg { flex: 0 0 auto; color: var(--text-link); }
+.skill-list-meta { display: flex; flex-wrap: wrap; gap: 5px 8px; color: var(--text-muted); font-size: 10px; }
+.skill-status { color: var(--danger-text-secondary); text-transform: capitalize; }
+.skill-status.shadowed { color: var(--text-muted); }
+.skill-empty { margin: 0; padding: 11px 7px; color: var(--text-subtle); font-size: 11px; line-height: 1.5; }
+
+.skill-detail,
+.skill-install-form { min-width: 0; padding: 23px; display: grid; align-content: start; gap: 14px; }
+
+.skill-detail-heading { min-width: 0; display: flex; align-items: start; justify-content: space-between; gap: 14px; }
+.skill-detail-heading > div { min-width: 0; }
+.skill-detail-heading > div:first-child { flex: 1 1 auto; }
+.skill-detail-heading h2 { margin: 4px 0 0; overflow-wrap: anywhere; color: var(--text-strong); font-size: 16px; font-weight: 640; }
+.skill-detail-heading p { margin: 6px 0 0; color: var(--text-muted); font-size: 11px; line-height: 1.45; }
+.skill-detail-actions { flex: 0 0 auto; display: flex; gap: 5px; }
+
+.skill-metadata { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 13px; border-bottom: 1px solid var(--border-subtle); }
+.skill-metadata span { max-width: 180px; overflow: hidden; padding: 3px 6px; border: 1px solid var(--border-subtle); border-radius: 3px; color: var(--text-muted); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.skill-source-link { min-width: 0; max-width: 100%; flex: 1 0 100%; display: inline-flex; align-items: center; gap: 6px; padding: 4px 6px; border: 1px solid var(--border-subtle); border-radius: 3px; background: transparent; color: var(--text-link); text-align: left; }
+.skill-source-link:hover { border-color: var(--border-selected); background: var(--surface-hover); color: var(--text-strong); }
+.skill-source-link:disabled { cursor: wait; opacity: .6; }
+.skill-source-link svg { flex: 0 0 auto; }
+.skill-metadata .skill-source-link span { min-width: 0; max-width: none; flex: 1 1 auto; overflow: hidden; padding: 0; border: 0; color: inherit; font-size: 10px; }
+
+.skill-editor-label,
+.skill-install-form label { display: grid; gap: 6px; color: var(--text-secondary); font-size: 11px; }
+
+.skill-editor-label { color: var(--text-muted); font-size: 10px; font-weight: 750; letter-spacing: .07em; }
+
+.skill-editor-label textarea,
+.skill-install-form input {
+  width: 100%;
+  border: 1px solid var(--border-input);
+  outline: none;
+  background: var(--canvas);
+  color: var(--text-strong);
+}
+
+.skill-editor-label textarea { min-height: 255px; padding: 11px; resize: vertical; font-family: Consolas, "Courier New", monospace; font-size: 12px; line-height: 1.5; letter-spacing: 0; }
+.skill-install-form input { padding: 9px; }
+.skill-editor-label textarea:focus,
+.skill-install-form input:focus { border-color: var(--accent-muted); }
+
+.skill-command-button { display: inline-flex; align-items: center; gap: 7px; }
+
+@media (max-width: 700px) {
+  .skill-settings-layout { grid-template-columns: minmax(0, 1fr); }
+  .skill-catalog { max-height: 220px; overflow: auto; border-right: 0; border-bottom: 1px solid var(--border); }
+  .skill-detail,
+  .skill-install-form { padding: 18px; }
+  .skill-detail-heading { flex-wrap: wrap; }
+  .skill-detail-heading > div:first-child { flex-basis: 100%; }
+  .skill-detail-actions { margin-left: auto; }
+}

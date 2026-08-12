@@ -7,9 +7,11 @@ from concurrent.futures import CancelledError as FutureCancelledError, TimeoutEr
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 import logging
+import locale
 import os
 import re
 import sqlite3
+import subprocess
 
 import threading
 import time
@@ -25,6 +27,7 @@ logger = logging.getLogger("hyperagent.runtime")
 from .model_catalog import model_http_client
 from .models import DEFAULT_AUTO_COMPACT_THRESHOLD, ModelCapability, ModelProfile, ModelProvider, PermissionDecision, PermissionPolicy, RequestProtocol, RuntimeEvent, TransportMode, is_chat_only_permission_policy
 from .run_event_payloads import tool_event_payload
+from .skills import SkillSnapshot
 
 
 _BASE_CHAT_TOOL_MARKUP = re.compile(
@@ -219,6 +222,20 @@ class ToolRunEventCallback(BaseCallbackHandler):
         self._index = 0
 
     @staticmethod
+    def _skill_from_inputs(inputs: dict[str, Any] | None) -> tuple[str, str] | None:
+        if not isinstance(inputs, dict):
+            return None
+        for key in ("file_path", "path"):
+            value = inputs.get(key)
+            if not isinstance(value, str):
+                continue
+            normalized = value.replace("\\", "/")
+            match = re.match(r"^/skills/(global|project)/([^/]+)/SKILL\.md$", normalized)
+            if match:
+                return match.group(1), match.group(2)
+        return None
+
+    @staticmethod
     def _run_id(value: Any) -> str:
         if isinstance(value, UUID):
             return str(value)
@@ -278,6 +295,10 @@ class ToolRunEventCallback(BaseCallbackHandler):
             ),
         }
         self._calls[call_id] = call
+        skill = self._skill_from_inputs(inputs)
+        if skill:
+            scope, name = skill
+            self._event("skill.loaded", {"version": "skill_event.v1", "name": name, "scope": scope})
         if self._publish_starts_immediately:
             self._publish_start_if_needed(call)
 
@@ -332,6 +353,7 @@ class RunRequest:
     resume: dict[str, Any] | None = None
     auto_compact_threshold: float = DEFAULT_AUTO_COMPACT_THRESHOLD
     cancel_event: threading.Event | None = None
+    skill_snapshot: SkillSnapshot | None = None
 
 
 @dataclass(frozen=True)
@@ -396,12 +418,16 @@ def capability_model_profile(capability: ModelCapability | None) -> dict[str, in
     return profile
 
 
-def _base_chat_tool_policy(AgentMiddleware: Any) -> Any:
+def _base_chat_tool_policy(AgentMiddleware: Any, *, skills_enabled: bool = False) -> Any:
     """Create the shared no-tools policy after the optional SDK has loaded."""
 
     class BaseChatToolPolicyMiddleware(AgentMiddleware):
         def wrap_model_call(self, model_request, handler):
-            return handler(model_request.override(tools=[]))
+            if not skills_enabled:
+                return handler(model_request.override(tools=[]))
+            allowed = {"ls", "read_file", "glob", "grep"}
+            tools = [tool for tool in model_request.tools if getattr(tool, "name", None) in allowed]
+            return handler(model_request.override(tools=tools))
 
     return BaseChatToolPolicyMiddleware()
 
@@ -426,27 +452,76 @@ def _native_tool_policy(AgentMiddleware: Any, policy: PermissionPolicy) -> Any:
     return RunToolPolicyMiddleware()
 
 
-def _system_prompt_for_run(policy: PermissionPolicy | None) -> str:
+def _system_prompt_for_run(policy: PermissionPolicy | None, *, skill_snapshot: SkillSnapshot | None = None) -> str:
     if policy is None or is_chat_only_permission_policy(policy):
         return BASE_CHAT_SYSTEM_PROMPT
-    return (
+    prompt = (
         "You are HyperAgent. Use the native Deep Agents tools only when they help answer the user. "
         "Filesystem paths are relative to the selected project. Respect any tool approval interrupts. "
         "For current project filesystem questions such as listing, reading, searching, or checking files, "
         "use the filesystem tools to verify the answer; if you rely only on prior conversation context, "
         "state that the information may be stale."
     )
+    if skill_snapshot and skill_snapshot.enabled:
+        prompt += (
+            " Skill snapshots are immutable Run inputs. When executing a Skill resource, use its skill name under "
+            "the HYPERAGENT_SKILLS_GLOBAL_ROOT or HYPERAGENT_SKILLS_PROJECT_ROOT environment variable; do not modify those directories."
+        )
+    return prompt
 
 
-def _native_permissions(policy: PermissionPolicy) -> list[Any]:
+def _native_permissions(policy: PermissionPolicy, *, skills_enabled: bool = False) -> list[Any]:
     """Create the SDK's own typed filesystem permission rules."""
 
     from deepagents.middleware.filesystem import FilesystemPermission
 
-    return [
+    permissions: list[Any] = []
+    if skills_enabled:
+        # Skill snapshots are immutable Run inputs. Reading them does not need
+        # the workspace-read prompt, and no file tool may alter the snapshot.
+        permissions.extend(
+            [
+                FilesystemPermission(operations=["read"], paths=["/skills/**"], mode="allow"),
+                FilesystemPermission(operations=["write"], paths=["/skills/**"], mode="deny"),
+            ]
+        )
+    permissions.extend(
+        [
         FilesystemPermission(operations=["read"], paths=["/**"], mode=policy.filesystem_read.value),
         FilesystemPermission(operations=["write"], paths=["/**"], mode=policy.filesystem_write.value),
+        ]
+    )
+    return permissions
+
+
+def _skill_only_permissions() -> list[Any]:
+    """Expose only immutable Skill files when a chat-only Run has Skills."""
+
+    from deepagents.middleware.filesystem import FilesystemPermission
+
+    return [
+        FilesystemPermission(operations=["read"], paths=["/skills/**"], mode="allow"),
+        FilesystemPermission(operations=["read"], paths=["/**"], mode="deny"),
+        FilesystemPermission(operations=["write"], paths=["/**"], mode="deny"),
     ]
+
+
+def _refreshing_skills_middleware(SkillsMiddleware: Any, *, backend: Any, sources: list[tuple[str, str]]) -> Any:
+    """Reuse Deep Agents parsing while reloading metadata for every new Run.
+
+    Skill metadata lives in a LangGraph checkpoint.  The native middleware
+    intentionally keeps that value for a session, but HyperAgent must notice
+    users copying or changing a Skill before the next Run.
+    """
+
+    class RefreshingSkillsMiddleware(SkillsMiddleware):
+        def before_agent(self, state, runtime, config):
+            fresh_state = dict(state)
+            fresh_state.pop("skills_metadata", None)
+            fresh_state.pop("skills_load_errors", None)
+            return super().before_agent(fresh_state, runtime, config)
+
+    return RefreshingSkillsMiddleware(backend=backend, sources=sources)
 
 
 def _native_interrupts(policy: PermissionPolicy, *, local_shell: bool) -> dict[str, bool]:
@@ -537,7 +612,13 @@ def _portable_messages(messages: list[Any], *, preserve_provider_blocks: bool = 
     return [_portable_message(message, preserve_provider_blocks=preserve_provider_blocks) for message in messages]
 
 
-def _local_shell_backend_for_policy(LocalShellBackend: Any, policy: PermissionPolicy, *, root_dir: Path) -> Any:
+def _local_shell_backend_for_policy(
+    LocalShellBackend: Any,
+    policy: PermissionPolicy,
+    *,
+    root_dir: Path,
+    skill_snapshot: SkillSnapshot | None = None,
+) -> Any:
     """Create a LocalShellBackend with execution-time DENY guardrails.
 
     Deep Agents hides denied tools from the model through middleware, but a
@@ -623,9 +704,93 @@ def _local_shell_backend_for_policy(LocalShellBackend: Any, policy: PermissionPo
         def execute(self, command: str, *, timeout: int | None = None) -> ExecuteResponse:
             if policy.execute is PermissionDecision.DENY:
                 return ExecuteResponse(output=denied("shell execute"), exit_code=1, truncated=False)
-            return super().execute(command, timeout=timeout)
 
-    return PolicyGuardedLocalShellBackend(root_dir=root_dir, virtual_mode=True)
+            if not command or not isinstance(command, str):
+                return ExecuteResponse(output="Error: Command must be a non-empty string.", exit_code=1, truncated=False)
+
+            effective_timeout = timeout if timeout is not None else self._default_timeout
+            if effective_timeout <= 0:
+                raise ValueError(f"timeout must be positive, got {effective_timeout}")
+
+            def decode_output(value: bytes | None) -> str:
+                if not value:
+                    return ""
+                try:
+                    return value.decode("utf-8")
+                except UnicodeDecodeError:
+                    return value.decode(locale.getpreferredencoding(False), errors="replace")
+
+            try:
+                result = subprocess.run(
+                    command,
+                    check=False,
+                    shell=True,
+                    capture_output=True,
+                    stdin=subprocess.DEVNULL,
+                    text=False,
+                    timeout=effective_timeout,
+                    env=self._env,
+                    cwd=str(self.cwd),
+                )
+                output_parts: list[str] = []
+                stdout = decode_output(result.stdout)
+                stderr = decode_output(result.stderr)
+                if stdout:
+                    output_parts.append(stdout)
+                if stderr:
+                    output_parts.extend(f"[stderr] {line}" for line in stderr.strip().split("\n"))
+                output = "\n".join(output_parts) if output_parts else "<no output>"
+
+                truncated = False
+                if len(output) > self._max_output_bytes:
+                    output = output[: self._max_output_bytes]
+                    output += f"\n\n... Output truncated at {self._max_output_bytes} bytes."
+                    truncated = True
+                if result.returncode != 0:
+                    output = f"{output.rstrip()}\n\nExit code: {result.returncode}"
+                return ExecuteResponse(output=output, exit_code=result.returncode, truncated=truncated)
+            except subprocess.TimeoutExpired:
+                suffix = " (custom timeout)" if timeout is not None else ""
+                return ExecuteResponse(
+                    output=f"Error: Command timed out after {effective_timeout} seconds{suffix}. The command may be stuck or require more time.",
+                    exit_code=124,
+                    truncated=False,
+                )
+            except Exception as exc:  # noqa: BLE001
+                return ExecuteResponse(
+                    output=f"Error executing command ({type(exc).__name__}): {exc}",
+                    exit_code=1,
+                    truncated=False,
+                )
+
+    # Full-access commands run on the host. Preserve the Runtime's inherited
+    # environment so user-installed CLIs remain discoverable through PATH.
+    backend_options: dict[str, Any] = {"root_dir": root_dir, "virtual_mode": True, "inherit_env": True}
+    if skill_snapshot and skill_snapshot.enabled:
+        backend_options["env"] = {
+            "HYPERAGENT_SKILLS_GLOBAL_ROOT": str(skill_snapshot.global_root),
+            "HYPERAGENT_SKILLS_PROJECT_ROOT": str(skill_snapshot.project_root),
+        }
+    return PolicyGuardedLocalShellBackend(**backend_options)
+
+
+def _immutable_skill_backend(FilesystemBackend: Any, *, root_dir: Path) -> Any:
+    """Create a virtual filesystem backend that exposes Skill snapshots read-only."""
+
+    from deepagents.backends.protocol import EditResult, WriteResult
+
+    class ImmutableSkillFilesystemBackend(FilesystemBackend):
+        @staticmethod
+        def _readonly_error() -> str:
+            return "Skill snapshots are read-only for this Run. Write generated files to the project workspace instead."
+
+        def write(self, file_path: str, content: str) -> WriteResult:
+            return WriteResult(error=self._readonly_error())
+
+        def edit(self, file_path: str, old_string: str, new_string: str, replace_all: bool = False) -> EditResult:
+            return EditResult(error=self._readonly_error())
+
+    return ImmutableSkillFilesystemBackend(root_dir=root_dir, virtual_mode=True)
 
 
 def _chat_model_options(request: RunRequest, api_key: str, http_client: Any) -> dict[str, Any]:
@@ -996,7 +1161,7 @@ class DeepAgentsAdapter:
             self._effective_context_cache[thread_id] = (checkpoint_id, context)
         return context
 
-    def _load_runtime_dependencies(self) -> tuple[Any, Any, Any, Any, Any, Any, Any, Any]:
+    def _load_runtime_dependencies(self) -> tuple[Any, ...]:
         """Import optional runtime dependencies from the worker thread.
 
         These imports load a substantial part of LangChain and LangGraph on
@@ -1014,7 +1179,26 @@ class DeepAgentsAdapter:
         except ImportError as exc:
             raise RuntimeDependencyError(f"Deep Agents runtime is not installed: {exc}") from exc
 
-        return create_deep_agent, StateBackend, FilesystemBackend, LocalShellBackend, AgentMiddleware, SummarizationMiddleware, GENERAL_PURPOSE_SUBAGENT, SqliteSaver
+        return (
+            create_deep_agent,
+            StateBackend,
+            FilesystemBackend,
+            LocalShellBackend,
+            AgentMiddleware,
+            SummarizationMiddleware,
+            GENERAL_PURPOSE_SUBAGENT,
+            SqliteSaver,
+        )
+
+    def _load_skill_runtime_dependencies(self) -> tuple[Any, Any]:
+        """Load the native Skill integration only for Runs that have Skills."""
+
+        try:
+            from deepagents.backends import CompositeBackend
+            from deepagents.middleware.skills import SkillsMiddleware
+        except ImportError as exc:
+            raise RuntimeDependencyError(f"Deep Agents Skill support is not installed: {exc}") from exc
+        return CompositeBackend, SkillsMiddleware
 
     async def start(self, request: RunRequest) -> AsyncIterator[RuntimeEvent]:
         if request.profile is None:
@@ -1090,12 +1274,38 @@ class DeepAgentsAdapter:
                     policy = request.permission_policy
                     base_chat = policy is None or is_chat_only_permission_policy(policy)
                     local_shell = not base_chat and policy is not None and policy.execution_backend.value == "local_shell"
+                    skills_enabled = bool(request.skill_snapshot and request.skill_snapshot.enabled)
+                    if skills_enabled:
+                        try:
+                            CompositeBackend, SkillsMiddleware = self._load_skill_runtime_dependencies()
+                        except RuntimeDependencyError as exc:
+                            publish("runtime_event", RuntimeEvent(kind="error", payload={"code": "deepagents_skills_unavailable", "message": str(exc)}))
+                            return
                     if base_chat:
                         backend = StateBackend()
                     elif local_shell:
-                        backend = _local_shell_backend_for_policy(LocalShellBackend, policy, root_dir=request.project_path)
+                        backend = _local_shell_backend_for_policy(
+                            LocalShellBackend,
+                            policy,
+                            root_dir=request.project_path,
+                            skill_snapshot=request.skill_snapshot,
+                        )
                     else:
                         backend = FilesystemBackend(root_dir=request.project_path, virtual_mode=True)
+                    if skills_enabled:
+                        backend = CompositeBackend(
+                            default=backend,
+                            routes={
+                                "/skills/global/": _immutable_skill_backend(
+                                    FilesystemBackend,
+                                    root_dir=request.skill_snapshot.global_root,
+                                ),
+                                "/skills/project/": _immutable_skill_backend(
+                                    FilesystemBackend,
+                                    root_dir=request.skill_snapshot.project_root,
+                                ),
+                            },
+                        )
 
                     def request_started(_request: Any) -> None:
                         log_timing("model_http_request_started")
@@ -1120,12 +1330,30 @@ class DeepAgentsAdapter:
                                 preserve_provider_blocks = request.profile.provider is ModelProvider.GOOGLE_GENAI
                                 middleware: list[Any] = [
                                     _portable_history_policy(AgentMiddleware, preserve_provider_blocks=preserve_provider_blocks),
-                                    _base_chat_tool_policy(AgentMiddleware)
+                                    _base_chat_tool_policy(AgentMiddleware, skills_enabled=skills_enabled)
                                     if base_chat or policy is None
                                     else _native_tool_policy(AgentMiddleware, policy)
                                 ]
+                                if request.skill_snapshot and skills_enabled:
+                                    middleware.insert(
+                                        1,
+                                        _refreshing_skills_middleware(
+                                            SkillsMiddleware,
+                                            backend=backend,
+                                            sources=[
+                                                ("/skills/global/", "HyperAgent Global"),
+                                                ("/skills/project/", "HyperAgent Project"),
+                                            ],
+                                        ),
+                                    )
                                 subagents = None
-                                permissions = _native_permissions(policy) if policy is not None and not base_chat and not local_shell else None
+                                permissions = (
+                                    _skill_only_permissions()
+                                    if base_chat and skills_enabled
+                                    else _native_permissions(policy, skills_enabled=skills_enabled)
+                                    if policy is not None and not base_chat and not local_shell
+                                    else None
+                                )
                                 interrupts = _native_interrupts(policy, local_shell=local_shell) if policy is not None and not base_chat else None
                                 if policy is not None and not base_chat:
                                     # Override the SDK default only to apply the same native
@@ -1156,7 +1384,7 @@ class DeepAgentsAdapter:
                                             subagents=subagents,
                                             permissions=permissions,
                                             interrupt_on=interrupts or None,
-                                            system_prompt=_system_prompt_for_run(policy),
+                                            system_prompt=_system_prompt_for_run(policy, skill_snapshot=request.skill_snapshot),
                                         )
                                         log_timing("agent_ready")
                                         first_chunk_received = False

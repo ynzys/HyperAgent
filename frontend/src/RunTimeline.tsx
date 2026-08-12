@@ -85,6 +85,11 @@ export function runEventTimelineLabel(event: RunEvent) {
       const decision = typeof approval.decision === "string" ? approval.decision : typeof approval.status === "string" ? approval.status : null;
       return decision ? `Approval resolved: ${decision}` : "Approval resolved";
     }
+    case "skill.loaded": {
+      const name = payloadString(payload, ["name"]);
+      const scope = payloadString(payload, ["scope"]);
+      return name ? `Skill loaded: ${name}${scope ? ` (${scope})` : ""}` : "Skill loaded";
+    }
     case "capability.snapshot.updated":
       return "Capability snapshot updated";
     case "completed":
@@ -186,7 +191,7 @@ export function RunTimeline({ run, approvals }: { run: Run; approvals: Approval[
   }, [expanded, loaded, run.id, run.status]);
 
   const visibleEvents = useMemo(() => events.filter((event) => event.kind !== "assistant_delta"), [events]);
-  const hasToolTrace = visibleEvents.some((event) => event.kind.startsWith("tool.") || event.kind === "approval_required" || event.kind === "approval_resolved");
+  const hasToolTrace = visibleEvents.some((event) => event.kind.startsWith("tool.") || event.kind === "approval_required" || event.kind === "approval_resolved" || event.kind === "skill.loaded");
 
   return <section className={`run-timeline ${tone}`} aria-label={`Run ${run.sequence} timeline`}>
     <div className="run-timeline-summary">
@@ -214,7 +219,7 @@ export function RunTimeline({ run, approvals }: { run: Run; approvals: Approval[
           <strong>{runEventTimelineLabel(event)}</strong>
         </li>)}
       </ol>}
-      {!loading && loaded && visibleEvents.length > 0 && !hasToolTrace && <p>No tool calls were recorded for this Run.</p>}
+      {!loading && loaded && visibleEvents.length > 0 && !hasToolTrace && <p>No tool calls or Skill loads were recorded for this Run.</p>}
       {loading && !visibleEvents.length && <p>Loading event log...</p>}
       {!loading && loaded && !visibleEvents.length && <p>No tool, approval, error, or capability events were recorded for this Run.</p>}
       {error && <p className="run-timeline-error">{error}</p>}

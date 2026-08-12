@@ -127,4 +127,4 @@ def test_local_shell_backend_signature_keeps_runtime_arguments():
     from deepagents.backends import LocalShellBackend
 
     params = inspect.signature(LocalShellBackend.__init__).parameters
-    assert {"root_dir", "virtual_mode"} <= set(params)
+    assert {"root_dir", "virtual_mode", "env", "inherit_env"} <= set(params)

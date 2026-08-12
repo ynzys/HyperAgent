@@ -1,6 +1,6 @@
 # HyperAgent 能力扩展研发指南
 
-> 状态：当前实现基线（2026-08-04）
+> 状态：`v0.1.5` 后能力扩展计划入口（2026-08-11）
 
 ## 1. 目标与边界
 
@@ -130,3 +130,104 @@ Command(resume={"decisions": [{"type": "approve"}]})
 Skill 和 MCP 仍遵循按需加载：先根据用户任务匹配能力，再加载相应 `SKILL.md` 或 MCP schema。它们可以向 Deep Agents 提供额外工具，但必须复用同一 Run 权限快照、事件和 Approval 恢复链路，不能绕过原生工具或产品层审计。
 
 引入沙箱时，应新增一个 Deep Agents 原生后端适配选项，而不是重新引入 `workspace.*` 包装工具。
+
+## 7. v0.1.5 后未来里程碑计划
+
+> 用途：给下一次新会话接棒。以下是产品/架构里程碑，不是一次性大改造清单；每个里程碑都应能独立提交、独立回退、独立手测。
+
+### 7.1 固定基线
+
+- 起点版本：`v0.1.5` / `c149e7d5`。
+- 已完成基础：模型 Provider 原生端点、Tauri 开发壳、Run/Event/Approval/Permission/Capability Summary 合同、工具事件生产和持久化、side-effect RunTimeline 展示规则。
+- 默认不再反复重做：Run 状态机、Approval approve/reject/resume 链路、工具事件基础合同、普通聊天不显示持久日志卡的规则。
+- 后续改动原则：只有当新能力真实需要字段或状态时，才做 additive schema / API 扩展；不要为了“预想平台化”提前重构底座。
+
+### 7.2 里程碑 M1：能力显式化收口
+
+目标：让用户和开发者能清楚看到当前 Run 具备哪些能力、哪些权限需要审批、哪些事件会留下持久痕迹。
+
+- 补齐 Capability Summary 在 UI 和 API 上的展示细节，重点是权限、后端、模型能力来源。
+- 保持普通聊天路径轻量，不因为能力存在就显示完整 RunTimeline。
+- 手测退出条件：普通聊天无持久日志卡；文件读取/写入触发的工具 Run 可看到权限摘要、审批卡、工具事件；刷新后展示一致。
+
+### 7.3 里程碑 M2：Agent Skill 扩展机制
+
+状态：本次完成。目标不是交付一个示例 Skill，而是让用户可以按标准目录安装、复制、管理和运行一组 Agent Skills。
+
+#### 目录与规范
+
+- 全局 Skill 根目录为 `~/.hyperagent/skills/<skill-name>/SKILL.md`；项目 Skill 根目录为 `<project>/.hyperagent/skills/<skill-name>/SKILL.md`。不读取或共享 `~/.claude/skills`，也不依赖 `~/.hyperagent/hyperagent` 这样的双层状态目录。
+- Skill 目录是唯一内容源，目录可包含 `scripts/`、模板、参考资料和其他资源。`SKILL.md` 必须是 UTF-8、带 YAML frontmatter，且其小写 kebab-case `name` 必须与目录名一致，并声明非空 `description`。
+- 外部直接复制进根目录的标准 Skill 会在下次目录扫描时自动发现，标记为 `external`；不要求先通过应用安装。
+- 项目同名 Skill 覆盖全局 Skill。设置页保留被覆盖的全局项并标记 `shadowed`，有效清单只采用项目版本。
+
+#### 安装与设置页
+
+- Settings 增加 Skills 页签，按 Global / 当前 Project 明确区分作用域，展示来源、状态、附属资源数量和 Git 元数据。
+- 添加操作支持从本地 Skill 目录复制安装，或从 Git URL 克隆安装；Git 安装可指定 ref 和仓库内 Skill 子目录。
+- 支持读取和编辑已安装 `SKILL.md`、刷新 Git 来源、删除 Skill。安装来源记录在 Skill 根目录的 `.hyperagent-installations.json`，只用于刷新和来源展示，不替代目录发现。
+- Git 刷新保留原 URL、ref 和子目录。M2 不提供 Skill 市场、自动拉取、自动依赖安装或信任评分。
+
+#### Run 加载、资源与权限
+
+- 每次新 Run 在启动前将当时的有效 Skill 内容复制为不可变快照，路径为 `~/.hyperagent/runtime/skill-snapshots/<run-id>/`。同一 Run 的 approval resume 始终读取该快照，即使用户之后编辑、删除或新装 Skill；无 Skill 的 Run 也写入空快照。
+- 使用 Deep Agents 原生 `SkillsMiddleware` 做渐进式发现和 `SKILL.md` 加载，不在 HyperAgent 重新实现 Skill prompt 解析器。`CompositeBackend` 将快照挂载为 `/skills/global/` 和 `/skills/project/`，后者在 Deep Agents 中有更高优先级。
+- Chat only Run 只能读取 `/skills/**`，不能读取项目文件、写入或执行。受控 workspace Run 可无额外读取审批地访问只读快照，但不能改写快照；项目文件和执行仍遵循该 Run 的原有权限快照与 Approval。
+- Full access 的本地 Shell Run 通过 `HYPERAGENT_SKILLS_GLOBAL_ROOT` 和 `HYPERAGENT_SKILLS_PROJECT_ROOT` 访问同一只读快照中的资源程序。执行仍由既有 `execute` 工具和审批策略控制，不为 Skill 建立旁路执行通道。
+
+#### 审计与退出条件
+
+- 有效 Skill 清单和内容哈希写入现有 `capability_snapshot` 的 `skills` 字段，不修改高扇出的 Run 数据库 schema 或公开 `RunCapabilitySummary` 合同。
+- 读取 `/skills/<scope>/<name>/SKILL.md` 时记录持久 `skill.loaded` Run 事件，RunTimeline 显示实际加载的 Skill；普通聊天只有在 Skill 被模型按需读取时才出现该痕迹。
+- 验证退出条件：全局/项目目录发现和覆盖正确；本地/Git 安装、Git 刷新、外部复制、编辑和删除可用；Skill 资源能在允许执行的 Run 中通过快照运行；拒绝、取消和恢复仍复用同一 Run 的权限、事件和 Approval 语义。
+
+### 7.4 里程碑 M3：内置 web-research 能力
+
+目标：把联网研究作为内置能力切片处理，而不是第一步就走 MCP 平台化。
+
+- 明确网络访问的 capability snapshot、权限提示、事件记录和结果引用形态。
+- 先满足“搜索/阅读/引用来源”的最小闭环，不扩展成通用浏览器自动化。
+- 手测退出条件：未启用 web-research 时普通聊天不联网；启用后能看到研究能力痕迹、来源摘要和可回放事件。
+
+### 7.5 里程碑 M4：第一个真实 MCP capability
+
+目标：在 Skill 和内置能力合同稳定后，接入一个真实 MCP capability，验证外部工具 schema 的过滤、展示、审批和事件链路。
+
+- MCP Gateway 先做薄切片：一个服务器、少量工具、按需加载、schema 过滤、权限和 side-effect 映射。
+- 不做完整 MCP 市场、复杂多服务器编排、全局自动发现。
+- 手测退出条件：MCP 工具调用和本地工具一样进入 RunTimeline / ApprovalCard；失败、拒绝、刷新恢复语义一致。
+
+### 7.6 里程碑 M5：coding-workspace / subagent 扩展
+
+目标：在工具、Skill、MCP 的事件合同稳定后，再扩展更复杂的 coding-workspace 与 subagent 场景。
+
+- subagent 事件先映射到现有 Run/Event 体系，不引入第二套 Timeline。
+- coding-workspace 只在 capability、权限和持久事件可解释后推进。
+- 手测退出条件：复杂 Run 仍能用同一套 RunTimeline 解释；拒绝、取消、失败不会留下不可审批或不可恢复的卡片。
+
+### 7.7 里程碑 M6：Foundation 提取与第二消费者检查
+
+目标：当出现第二类 App 或明确复用需求时，再做 Foundation 抽取和 workspace 边界迁移。
+
+- 将当前 v0 本机语义中的 `canonical_path` 迁移为 `WorkspaceRef` / `WorkspaceBackend`。
+- 保持 HyperDesktop 本机路径体验不回退，同时让 Foundation Core 不再暴露本地路径假设。
+- 退出条件：第二消费者只通过公开合同工作；本机桌面 App 仍通过 LocalWorkspace 实现原有项目目录能力。
+
+### 7.8 后置里程碑：产品化分发与协同
+
+以下内容不进入下一阶段主线，除非有明确产品需求：
+
+- Installer、签名、自动更新、Python sidecar 打包。
+- 远程 workspace、租户、密钥服务、容器/沙箱执行后端。
+- 多真人实时协同和多活动 Run 运行模型。
+- MCP 市场、远程 Skill 分发和插件生态。
+
+### 7.9 新会话启动建议
+
+下一次新会话建议从这里开始：
+
+1. 固定基线：确认当前是 `v0.1.5` / `c149e7d5` 或其后续干净提交。
+2. 选择一个里程碑：默认从 M1 开始，不跳到 MCP 或 subagent。
+3. 先做设计检查：确认是否需要 schema/API additive change。
+4. 再做最小实现：一个里程碑一个可手测闭环。
+5. 完成后提交、打必要 tag，并刷新 GitNexus 索引。

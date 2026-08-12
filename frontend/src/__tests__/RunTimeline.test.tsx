@@ -78,7 +78,7 @@ describe("RunTimeline", () => {
     expect(screen.getByText("1")).toHaveAttribute("title", "Runtime event sequence 1");
     expect(screen.getByText("2")).toHaveAttribute("title", "Runtime event sequence 3");
     expect(screen.queryByText("3")).not.toBeInTheDocument();
-    expect(screen.getByText("No tool calls were recorded for this Run.")).toBeInTheDocument();
+    expect(screen.getByText("No tool calls or Skill loads were recorded for this Run.")).toBeInTheDocument();
   });
 
   it("surfaces pending approval state from the public approval list", () => {
@@ -133,13 +133,18 @@ describe("runEventTimelineLabel", () => {
       },
     })).toBe("Approval resolved: approve");
     expect(runEventTimelineLabel({
-      kind: "error",
+      kind: "skill.loaded",
       sequence: 7,
+      payload: { version: "skill_event.v1", name: "release-notes", scope: "project" },
+    })).toBe("Skill loaded: release-notes (project)");
+    expect(runEventTimelineLabel({
+      kind: "error",
+      sequence: 8,
       payload: { code: "tool_rejected", message: "The tool request was rejected." },
     })).toBe("Run failed: The tool request was rejected.");
     expect(runEventTimelineLabel({
       kind: "tool.completed",
-      sequence: 8,
+      sequence: 9,
       payload: {
         version: "run_event.v1",
         run_id: "run-1",
@@ -150,7 +155,7 @@ describe("runEventTimelineLabel", () => {
     })).toBe("Tool completed: read_file");
     expect(runEventTimelineLabel({
       kind: "tool.failed",
-      sequence: 9,
+      sequence: 10,
       payload: {
         version: "run_event.v1",
         tool_call_id: "tool-call-2",

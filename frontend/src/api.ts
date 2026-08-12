@@ -8,6 +8,31 @@ const PREVIEW_API = new URL(API);
 if (PREVIEW_API.hostname === "127.0.0.1") PREVIEW_API.hostname = "localhost";
 
 export type Project = { id: string; canonical_path: string; display_name: string; trust_state: string; archived: boolean; removed: boolean };
+export type SkillScope = "global" | "project";
+export type SkillSource = "external" | "local" | "git";
+export type SkillStatus = "ready" | "shadowed" | "invalid";
+export type SkillDescriptor = {
+  name: string;
+  description: string;
+  scope: SkillScope;
+  source: SkillSource;
+  status: SkillStatus;
+  content_hash: string;
+  resource_count: number;
+  git_url?: string | null;
+  git_ref?: string | null;
+  git_subdirectory?: string | null;
+  git_revision?: string | null;
+  error?: string | null;
+};
+export type SkillCatalog = {
+  global_skills: SkillDescriptor[];
+  project_skills: SkillDescriptor[];
+  effective_skills: SkillDescriptor[];
+  catalog_hash: string;
+};
+export type LocalSkillInstall = { scope: SkillScope; source_path: string; project_id?: string; replace?: boolean };
+export type GitSkillInstall = { scope: SkillScope; url: string; ref?: string; subdirectory?: string; project_id?: string; replace?: boolean };
 export type ProjectListState = "active" | "archived" | "removed";
 export type ConversationState = "active" | "archived";
 export type Conversation = { id: string; project_id: string; title: string; lifecycle_state: ConversationState; model_profile_id?: string | null; model_id?: string | null; updated_at: string; active_run_status?: string | null };
@@ -359,6 +384,17 @@ async function chooseProjectFolder(): Promise<ChooseProjectResult> {
   return { cancelled: false, ...result };
 }
 
+async function chooseSkillDirectory(): Promise<string | null> {
+  if (!("__TAURI_INTERNALS__" in window)) {
+    const result = await request<{ path: string | null }>("/skills/choose-directory", { method: "POST" });
+    return typeof result.path === "string" ? result.path : null;
+  }
+
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const selectedPath = await open({ directory: true, multiple: false, title: "Select Skill directory" });
+  return typeof selectedPath === "string" ? selectedPath : null;
+}
+
 async function sendMessage(conversationId: string, content: string): Promise<SendResult> {
   const result = await request<Partial<SendResult>>(`/conversations/${conversationId}/messages`, {
     method: "POST",
@@ -375,6 +411,7 @@ export const api = {
   projects: (state: ProjectListState = "active") => request<Project[]>(`/projects?state=${state}`, undefined, false, false, (body) => expectArray(body, "project list response", validateProject)),
   reorderProjects: (state: ProjectListState, projectIds: string[]) => request<Project[]>("/projects/order", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state, project_ids: projectIds }) }, false, false, (body) => expectArray(body, "project order response", validateProject)),
   chooseProjectFolder,
+  chooseSkillDirectory,
   openProject: (path: string) => request<{ project: Project; conversations: Conversation[] }>("/projects/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) }, false, false, validateOpenProjectResponse),
   project: (id: string) => request<{ project: Project; conversations: Conversation[] }>(`/projects/${id}`, undefined, false, false, validateOpenProjectResponse),
   renameProject: (id: string, displayName: string) => request<Project>(`/projects/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ display_name: displayName }) }, false, false, validateProject),
@@ -424,6 +461,14 @@ export const api = {
   saveApplicationSettings: (settings: Partial<ApplicationSettings>) => request<ApplicationSettings>("/application-settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settings) }),
   projectPermissionPolicy: (id: string, signal?: AbortSignal) => request<PermissionPolicy>(`/projects/${id}/permission-policy`, { signal }),
   saveProjectPermissionPreset: (id: string, preset: ProjectPermissionPreset) => request<PermissionPolicy>(`/projects/${id}/permission-policy`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ preset }) }),
+  skills: (projectId?: string) => request<SkillCatalog>(`/skills${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`),
+  skill: (scope: SkillScope, name: string, projectId?: string) => request<{ content: string }>(`/skills/${scope}/${encodeURIComponent(name)}${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`),
+  saveSkill: (scope: SkillScope, name: string, content: string, projectId?: string) => request<SkillDescriptor>(`/skills/${scope}/${encodeURIComponent(name)}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content, project_id: projectId }) }),
+  deleteSkill: (scope: SkillScope, name: string, projectId?: string) => request<{ ok: boolean }>(`/skills/${scope}/${encodeURIComponent(name)}${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "DELETE" }),
+  openSkillDirectory: (scope: SkillScope, name: string, projectId?: string) => request<{ ok: boolean }>(`/skills/${scope}/${encodeURIComponent(name)}/open-directory${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "POST" }),
+  installLocalSkill: (input: LocalSkillInstall) => request<SkillDescriptor>("/skills/install/local", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
+  installGitSkill: (input: GitSkillInstall) => request<SkillDescriptor>("/skills/install/git", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
+  refreshGitSkill: (scope: SkillScope, name: string, projectId?: string) => request<SkillDescriptor>(`/skills/${scope}/${encodeURIComponent(name)}/refresh`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ project_id: projectId }) }),
   events: (runId: string, handler: (event: RunEvent) => void): RunEventStream => {
     const stream = new EventSource(`${API}/runs/${runId}/events`);
     for (const kind of RUN_EVENT_SOURCE_KINDS) {

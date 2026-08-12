@@ -331,6 +331,24 @@ describe("api.chooseProjectFolder", () => {
   });
 });
 
+describe("api.chooseSkillDirectory", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("uses the Runtime folder picker outside the Tauri desktop shell", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(runtimeTokenResponse())
+      .mockResolvedValueOnce(new Response(JSON.stringify({ path: "C:/Skills/release-notes" }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(api.chooseSkillDirectory()).resolves.toBe("C:/Skills/release-notes");
+    expect(fetchMock).toHaveBeenNthCalledWith(2,
+      "http://127.0.0.1:8765/skills/choose-directory",
+      expect.objectContaining({ method: "POST" }),
+    );
+    expectRuntimeToken(fetchMock.mock.calls[1][1]);
+  });
+});
+
 describe("api runtime request tokens", () => {
   afterEach(() => vi.unstubAllGlobals());
 

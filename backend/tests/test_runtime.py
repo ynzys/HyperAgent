@@ -477,6 +477,79 @@ def test_local_shell_backend_policy_denies_direct_backend_calls(tmp_path: Path):
     assert not (tmp_path / "executed.txt").exists()
 
 
+def test_local_shell_backend_inherits_host_environment_and_injects_skill_roots(tmp_path: Path, monkeypatch):
+    from deepagents.backends import LocalShellBackend
+
+    monkeypatch.setenv("HYPERAGENT_TEST_HOST_CLI", "available")
+    skill_snapshot = SimpleNamespace(
+        enabled=True,
+        global_root=tmp_path / "global-skills",
+        project_root=tmp_path / "project-skills",
+    )
+    backend = runtime._local_shell_backend_for_policy(
+        LocalShellBackend,
+        permission_policy_for_preset(ProjectPermissionPreset.FULL_ACCESS),
+        root_dir=tmp_path,
+        skill_snapshot=skill_snapshot,
+    )
+
+    assert backend._env["HYPERAGENT_TEST_HOST_CLI"] == "available"
+    assert backend._env["HYPERAGENT_SKILLS_GLOBAL_ROOT"] == str(skill_snapshot.global_root)
+    assert backend._env["HYPERAGENT_SKILLS_PROJECT_ROOT"] == str(skill_snapshot.project_root)
+    command_result = backend.execute("echo %HYPERAGENT_TEST_HOST_CLI%")
+    assert command_result.exit_code == 0
+    assert "available" in command_result.output
+
+
+def test_local_shell_backend_decodes_utf8_command_output(tmp_path: Path, monkeypatch):
+    from deepagents.backends import LocalShellBackend
+
+    captured: dict[str, Any] = {}
+
+    def fake_run(command, **kwargs):
+        captured["command"] = command
+        captured["kwargs"] = kwargs
+        return SimpleNamespace(stdout='{"label":"雷斯林日记"}'.encode("utf-8"), stderr=b"", returncode=0)
+
+    monkeypatch.setattr(runtime.subprocess, "run", fake_run)
+    backend = runtime._local_shell_backend_for_policy(
+        LocalShellBackend,
+        permission_policy_for_preset(ProjectPermissionPreset.FULL_ACCESS),
+        root_dir=tmp_path,
+    )
+
+    result = backend.execute("wop account:list")
+
+    assert result.exit_code == 0
+    assert result.output == '{"label":"雷斯林日记"}'
+    assert captured["command"] == "wop account:list"
+    assert captured["kwargs"]["text"] is False
+
+
+def test_skill_snapshot_backend_is_read_only(tmp_path: Path):
+    from deepagents.backends import FilesystemBackend
+
+    existing = tmp_path / "SKILL.md"
+    existing.write_text("# Example Skill", encoding="utf-8")
+    backend = runtime._immutable_skill_backend(FilesystemBackend, root_dir=tmp_path)
+
+    read_result = backend.read("/SKILL.md")
+    assert read_result.error is None
+    assert read_result.file_data is not None
+    assert read_result.file_data["content"] == "# Example Skill"
+
+    write_result = backend.write("/generated.txt", "generated")
+    assert write_result.error == (
+        "Skill snapshots are read-only for this Run. "
+        "Write generated files to the project workspace instead."
+    )
+    assert not (tmp_path / "generated.txt").exists()
+
+    edit_result = backend.edit("/SKILL.md", "Example", "Changed")
+    assert edit_result.error == write_result.error
+    assert existing.read_text(encoding="utf-8") == "# Example Skill"
+
+
 @pytest.mark.parametrize(
     ("policy", "expected_backend", "expected_permissions", "expected_interrupts"),
     [
@@ -595,7 +668,10 @@ def test_adapter_uses_native_backends_and_interrupt_configuration(
     events = asyncio.run(_collect_runtime_events(adapter, request))
 
     assert events[-1].kind == "completed"
-    assert captured["backend"] == (expected_backend, {"root_dir": tmp_path, "virtual_mode": True})
+    expected_options = {"root_dir": tmp_path, "virtual_mode": True}
+    if expected_backend == "local_shell":
+        expected_options["inherit_env"] = True
+    assert captured["backend"] == (expected_backend, expected_options)
     captured_permissions = captured["agent"]["permissions"]
     assert (None if captured_permissions is None else [
         (rule.operations, rule.paths, rule.mode)

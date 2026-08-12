@@ -12,6 +12,7 @@ export const RUN_EVENT_SOURCE_KINDS = [
   "tool.failed",
   "approval_required",
   "approval_resolved",
+  "skill.loaded",
   "capability.snapshot.updated",
   "completed",
   "error",
@@ -69,6 +70,11 @@ type ToolRunEventPayload = {
   duration_ms?: number | null;
   error?: { code?: string; message?: string } & Record<string, unknown>;
 } & Record<string, unknown>;
+type SkillLoadedEventPayload = {
+  version?: string;
+  name?: string;
+  scope?: "global" | "project";
+} & Record<string, unknown>;
 
 export type RunEvent =
   | SequencedRunEvent<"runtime", Record<string, unknown>>
@@ -80,6 +86,7 @@ export type RunEvent =
   | SequencedRunEvent<"tool.failed", ToolRunEventPayload>
   | SequencedRunEvent<"approval_required", ApprovalRunEventPayload>
   | SequencedRunEvent<"approval_resolved", ApprovalRunEventPayload>
+  | SequencedRunEvent<"skill.loaded", SkillLoadedEventPayload>
   | SequencedRunEvent<"capability.snapshot.updated", Record<string, unknown>>
   | SequencedRunEvent<"completed", Record<string, unknown>>
   | SequencedRunEvent<"error", { code?: string; message?: string } & Record<string, unknown>>

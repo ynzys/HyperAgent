@@ -14,6 +14,7 @@ from app.store import Store
 class InterruptingAdapter:
     def __init__(self, pre_interrupt_text: str | None = None, repeat_interrupt_after_resume: bool = False) -> None:
         self.requests: list = []
+        self.skill_snapshot_resources: list[str] = []
         self.pre_interrupt_text = pre_interrupt_text
         self.repeat_interrupt_after_resume = repeat_interrupt_after_resume
 
@@ -22,6 +23,9 @@ class InterruptingAdapter:
 
     async def start(self, request):
         self.requests.append(request)
+        if request.skill_snapshot and request.skill_snapshot.enabled:
+            resource = request.skill_snapshot.global_root / "release-notes" / "scripts" / "publish.cmd"
+            self.skill_snapshot_resources.append(resource.read_text(encoding="utf-8"))
         if request.resume is None:
             if self.pre_interrupt_text is not None:
                 yield RuntimeEvent(kind="assistant_delta", payload={"text": self.pre_interrupt_text})
@@ -208,7 +212,8 @@ def test_skill_snapshot_is_reused_when_tool_approval_resumes(tmp_path: Path):
         resumed_snapshot = adapter.requests[1].skill_snapshot
         assert resumed_snapshot is not None
         assert resumed_snapshot.catalog_hash == first_snapshot.catalog_hash
-        assert (resumed_snapshot.global_root / "release-notes" / "scripts" / "publish.cmd").read_text(encoding="utf-8") == "@echo publish\n"
+        assert adapter.skill_snapshot_resources == ["@echo publish\n", "@echo publish\n"]
+        assert not resumed_snapshot.global_root.parent.exists()
 
     asyncio.run(scenario())
 

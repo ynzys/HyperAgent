@@ -36,7 +36,7 @@ export type GitSkillInstall = { scope: SkillScope; url: string; ref?: string; su
 export type ProjectListState = "active" | "archived" | "removed";
 export type ConversationState = "active" | "archived";
 export type Conversation = { id: string; project_id: string; title: string; lifecycle_state: ConversationState; model_profile_id?: string | null; model_id?: string | null; updated_at: string; active_run_status?: string | null };
-export type Message = { id: string; run_id?: string | null; role: "user" | "assistant" | "system"; content: string; state: string; created_at: string };
+export type Message = { id: string; run_id?: string | null; role: "user" | "assistant" | "system"; content: string; state: string; created_at: string; completed_at?: string | null };
 export type RunCapabilitySummary = {
   version: "run_capability_summary.v1" | string;
   snapshot_version: string | null;
@@ -236,6 +236,7 @@ function validateMessage(value: unknown, label = "message response"): Message {
     content: expectText(record, "content", label),
     state: expectString(record, "state", label),
     created_at: expectString(record, "created_at", label),
+    completed_at: optionalString(record, "completed_at", label),
   };
 }
 

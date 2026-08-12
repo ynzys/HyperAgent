@@ -114,7 +114,7 @@ def test_run_snapshots_are_written_when_empty_and_are_immutable(tmp_path: Path):
     assert manager.snapshot_for_run("run-with-skill", project).catalog_hash == snapshot.catalog_hash
 
 
-def test_run_snapshot_pruning_preserves_active_and_recent_runs_then_removes_expired_and_orphaned(tmp_path: Path):
+def test_run_snapshot_pruning_preserves_active_runs_then_removes_terminal_and_orphaned(tmp_path: Path):
     manager = SkillManager(tmp_path / "data")
     project_directory = tmp_path / "project"
     project_directory.mkdir()
@@ -122,25 +122,18 @@ def test_run_snapshot_pruning_preserves_active_and_recent_runs_then_removes_expi
     for run_id in ("active", "recent", "expired", "orphan"):
         manager.snapshot_for_run(run_id, project)
 
-    observed_at = datetime(2026, 8, 12, tzinfo=UTC)
     removed = manager.prune_run_snapshots(
         active_run_ids={"active"},
-        terminal_run_finished_at={
-            "recent": observed_at - timedelta(days=6),
-            "expired": observed_at - timedelta(days=8),
-        },
-        max_age=timedelta(days=7),
-        observed_at=observed_at,
     )
 
-    assert removed == 2
+    assert removed == 3
     assert (manager.snapshot_root / "active").is_dir()
-    assert (manager.snapshot_root / "recent").is_dir()
+    assert not (manager.snapshot_root / "recent").exists()
     assert not (manager.snapshot_root / "expired").exists()
     assert not (manager.snapshot_root / "orphan").exists()
 
 
-def test_runtime_service_prunes_only_expired_terminal_and_orphaned_run_snapshots(tmp_path: Path):
+def test_runtime_service_prunes_terminal_and_orphaned_run_snapshots(tmp_path: Path):
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     store = Store(tmp_path / "data" / "foundation.sqlite3")
@@ -165,7 +158,7 @@ def test_runtime_service_prunes_only_expired_terminal_and_orphaned_run_snapshots
     service._prune_skill_snapshots()
 
     assert (manager.snapshot_root / active.id).is_dir()
-    assert (manager.snapshot_root / recent.id).is_dir()
+    assert not (manager.snapshot_root / recent.id).exists()
     assert not (manager.snapshot_root / expired.id).exists()
     assert not (manager.snapshot_root / "orphan").exists()
 

@@ -15,7 +15,7 @@ import shutil
 import subprocess
 import tempfile
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal, Mapping
 
@@ -306,26 +306,17 @@ class SkillManager:
         self,
         *,
         active_run_ids: set[str],
-        terminal_run_finished_at: Mapping[str, datetime],
-        max_age: timedelta = timedelta(days=7),
-        observed_at: datetime | None = None,
     ) -> int:
-        """Remove expired terminal and orphaned Run snapshots without touching active Runs."""
+        """Remove terminal and orphaned Run snapshots without touching active Runs."""
 
-        if max_age.total_seconds() < 0:
-            raise ValueError("Snapshot retention age cannot be negative")
         if not self.snapshot_root.exists() or self.snapshot_root.is_symlink():
             return 0
 
-        cutoff = (observed_at or datetime.now(UTC)) - max_age
         removed = 0
         for child in self.snapshot_root.iterdir():
             if not child.is_dir() and not child.is_symlink():
                 continue
             if child.name in active_run_ids:
-                continue
-            finished_at = terminal_run_finished_at.get(child.name)
-            if finished_at is not None and finished_at >= cutoff:
                 continue
             if child.is_symlink():
                 child.unlink()

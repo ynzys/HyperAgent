@@ -38,6 +38,25 @@ function visibleAssistantContent(content: string) {
   }
 }
 
+function messageTimestamp(message: Message) {
+  if (message.role === "assistant") {
+    return message.state === "streaming" ? null : message.completed_at || message.created_at;
+  }
+  return message.role === "user" ? message.created_at : null;
+}
+
+function formatMessageTimestamp(timestamp: string) {
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return timestamp;
+  return new Intl.DateTimeFormat(undefined, {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(date);
+}
+
 export function MessageView({ message }: { message: Message }) {
   if (message.role === "system") {
     return <article className="message system" role="status"><div className="message-content">{message.content}</div></article>;
@@ -45,6 +64,7 @@ export function MessageView({ message }: { message: Message }) {
 
   const assistant = message.role === "assistant";
   const content = assistant ? visibleAssistantContent(message.content) : message.content;
+  const timestamp = messageTimestamp(message);
   return (
     <article className={`message ${message.role}`}>
       <div className="message-role">
@@ -54,6 +74,7 @@ export function MessageView({ message }: { message: Message }) {
       <div className="message-content">
         {content || (message.state === "streaming" ? <span className="typing">Thinking</span> : null)}
       </div>
+      {timestamp && <time className="message-timestamp" dateTime={timestamp}>{formatMessageTimestamp(timestamp)}</time>}
     </article>
   );
 }

@@ -7,7 +7,7 @@ import logging
 import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -39,9 +39,6 @@ _ACTIVE_RUN_STATUSES = frozenset(
 )
 # Terminal writes may only transition from active statuses, keeping terminal states monotonic.
 _TERMINAL_FROM_STATUSES = tuple(_ACTIVE_RUN_STATUSES)
-_SKILL_SNAPSHOT_RETENTION = timedelta(days=7)
-
-
 def _tool_action_signature(action: Any) -> str:
     """Return a stable non-secret signature for comparing repeated tool approvals."""
 
@@ -539,7 +536,7 @@ class RuntimeService:
         asyncio.get_running_loop().create_task(self._start_next_queued_run(self.store.run(run_id).conversation_id))
 
     def _prune_skill_snapshots(self) -> None:
-        """Bound immutable Run snapshot storage while preserving active/resumable Runs."""
+        """Retain immutable Skill files only while a Run can still resume."""
 
         active_values = tuple(status.value for status in _ACTIVE_RUN_STATUSES)
         placeholders = ", ".join("?" for _ in active_values)
@@ -548,18 +545,9 @@ class RuntimeService:
                 f"SELECT id FROM runs WHERE status IN ({placeholders})",
                 active_values,
             ).fetchall()
-            terminal_rows = self.store.conn.execute(
-                "SELECT id, finished_at FROM runs WHERE status IN ('succeeded', 'failed', 'cancelled', 'interrupted') AND finished_at IS NOT NULL"
-            ).fetchall()
             active_run_ids = {row["id"] for row in active_rows}
-            terminal_run_finished_at = {
-                row["id"]: datetime.fromisoformat(row["finished_at"])
-                for row in terminal_rows
-            }
             self.skill_manager.prune_run_snapshots(
                 active_run_ids=active_run_ids,
-                terminal_run_finished_at=terminal_run_finished_at,
-                max_age=_SKILL_SNAPSHOT_RETENTION,
             )
         except (OSError, ValueError):
             logger.warning("Unable to prune stale Skill Run snapshots", exc_info=True)

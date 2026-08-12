@@ -9,11 +9,12 @@ describe("MessageView", () => {
       role: "user" as const,
       content: "Hello, world",
       state: "complete",
-      created_at: new Date().toISOString(),
+      created_at: "2026-08-12T01:02:03.000Z",
     };
     render(<MessageView message={message} />);
     expect(screen.getByText("Hello, world")).toBeInTheDocument();
     expect(screen.getByText("YOU")).toBeInTheDocument();
+    expect(document.querySelector("time")?.dateTime).toBe("2026-08-12T01:02:03.000Z");
   });
 
   it("renders an assistant message", () => {
@@ -23,10 +24,12 @@ describe("MessageView", () => {
       content: "Hi there!",
       state: "complete",
       created_at: new Date().toISOString(),
+      completed_at: "2026-08-12T01:02:05.000Z",
     };
     render(<MessageView message={message} />);
     expect(screen.getByText("Hi there!")).toBeInTheDocument();
     expect(screen.getByText("HYPERAGENT")).toBeInTheDocument();
+    expect(document.querySelector("time")?.dateTime).toBe("2026-08-12T01:02:05.000Z");
   });
 
   it("does not render blank lines before an assistant response", () => {
@@ -73,6 +76,7 @@ describe("MessageView", () => {
     };
     render(<MessageView message={message} />);
     expect(screen.getByText("Thinking")).toBeInTheDocument();
+    expect(document.querySelector("time")).toBeNull();
   });
 
   it("does not render persisted workspace tool payloads", () => {

@@ -19,6 +19,7 @@ from .models import ApprovalDecision, CapabilitySnapshotV1, ContextSettings, Con
 from .run_event_payloads import approval_event_payload, tool_action_summaries
 from .runtime import DeepAgentsAdapter, ManualCompactionResult, RunRequest, compaction_summary_text
 from .skills import SkillManager
+from .mcp import McpManager
 from .store import Store
 
 logger = logging.getLogger("hyperagent.service")
@@ -64,9 +65,10 @@ def _approved_tool_action_signatures(snapshot: dict[str, Any]) -> set[str]:
 
 
 class RuntimeService:
-    def __init__(self, store: Store, skill_manager: SkillManager | None = None) -> None:
+    def __init__(self, store: Store, skill_manager: SkillManager | None = None, mcp_manager: McpManager | None = None) -> None:
         self.store = store
         self.skill_manager = skill_manager or SkillManager(store.path.parent)
+        self.mcp_manager = mcp_manager or McpManager(store.path.parent)
         self.store.sanitize_model_profile_env_names()
         self.store.redact_legacy_model_key_references()
         self.store.interrupt_incomplete_runs()
@@ -180,7 +182,7 @@ class RuntimeService:
             for lock in reversed(locks):
                 lock.release()
 
-    def _prepare_start(self, conversation_id: str, content: str):
+    def _prepare_start(self, conversation_id: str, content: str, capability_refs: tuple[str, ...] = ()):
         """Synchronous SQLite work for start(), run off the event loop."""
 
         self._record_checkpoint_compaction(
@@ -201,6 +203,12 @@ class RuntimeService:
         profile = self._profile_for_conversation(conversation)
         snapshot = self._snapshot(profile)
         capability_snapshot = self._capability_snapshot(profile, permission_policy)
+        normalized_refs = tuple(dict.fromkeys(ref.strip() for ref in capability_refs if ref.strip()))
+        for ref in normalized_refs:
+            if not ref.startswith("mcp:") or ref.count(":") != 2:
+                raise ValueError(f"Invalid MCP capability reference '{ref}'")
+        if normalized_refs:
+            capability_snapshot["mcp"] = {"version": "mcp_capability_refs.v1", "refs": list(normalized_refs)}
         skill_sources = self.skill_manager.sources_for_runtime(project)
         capability_snapshot["skills"] = skill_sources.audit_payload()
         user_message, run = self.store.begin_run(
@@ -212,11 +220,11 @@ class RuntimeService:
         )
         return "begin", user_message, run
 
-    async def start(self, conversation_id: str, content: str):
+    async def start(self, conversation_id: str, content: str, capability_refs: tuple[str, ...] = ()):
         """Persist a Run and start it when it reaches the front of the queue."""
 
         async with self._lifecycle_lock(conversation_id):
-            kind, user_message, run = await asyncio.to_thread(self._prepare_start, conversation_id, content)
+            kind, user_message, run = await asyncio.to_thread(self._prepare_start, conversation_id, content, capability_refs)
             if kind == "queued_join":
                 return user_message, run, True
 
@@ -572,6 +580,11 @@ class RuntimeService:
                     auto_compact_threshold=auto_compact_threshold,
                     cancel_event=cancel_event,
                     skill_sources=self.skill_manager.sources_for_runtime(project),
+                    mcp_manager=self.mcp_manager,
+                    mcp_capability_refs=tuple(
+                        ref for ref in (run.capability_snapshot.get("mcp", {}).get("refs", []) if isinstance(run.capability_snapshot.get("mcp"), dict) else [])
+                        if isinstance(ref, str)
+                    ),
                 )
                 async for event in self.adapter.start(request):
                     if event.kind == "assistant_delta":

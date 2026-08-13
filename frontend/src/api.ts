@@ -31,6 +31,52 @@ export type SkillCatalog = {
   effective_skills: SkillDescriptor[];
   catalog_hash: string;
 };
+export type McpScope = "global" | "project";
+export type McpSource = "managed" | "external";
+export type McpStatus = "ready" | "invalid";
+export type McpTransport = "stdio" | "sse" | "streamable_http";
+export type McpServerDescriptor = {
+  server_id: string;
+  scope: McpScope;
+  source: McpSource;
+  status: McpStatus;
+  error?: string | null;
+  transport?: McpTransport | null;
+  command?: string | null;
+  args: string[];
+  url?: string | null;
+  env_keys: string[];
+  header_keys: string[];
+  enabled: boolean;
+  trusted: boolean;
+  tool_allowlist: string[];
+  tool_denylist: string[];
+  config_fingerprint: string;
+  origin?: string | null;
+};
+export type McpCatalog = { servers: McpServerDescriptor[]; catalog_hash: string };
+export type McpServerInput = {
+  scope: McpScope;
+  server_id: string;
+  project_id?: string;
+  transport?: string | null;
+  command?: string | null;
+  args?: string[];
+  url?: string | null;
+  env?: Record<string, string>;
+  headers?: Record<string, string>;
+  enabled?: boolean;
+  trusted?: boolean;
+  tool_allowlist?: string[];
+  tool_denylist?: string[];
+  replace?: boolean;
+};
+export type McpDiscovery = {
+  server_id: string;
+  scope: McpScope;
+  status: string;
+  discovery: { tools: Array<{ name: string; description?: string | null; input_schema: Record<string, unknown> }>; prompts: Array<{ name: string; description?: string | null; arguments: Array<Record<string, unknown>> }>; resources: Array<{ uri: string; name?: string | null; description?: string | null; mime_type?: string | null }> };
+};
 export type LocalSkillInstall = { scope: SkillScope; source_path: string; project_id?: string; replace?: boolean };
 export type GitSkillInstall = { scope: SkillScope; url: string; ref?: string; subdirectory?: string; project_id?: string; replace?: boolean };
 export type ProjectListState = "active" | "archived" | "removed";
@@ -396,11 +442,11 @@ async function chooseSkillDirectory(): Promise<string | null> {
   return typeof selectedPath === "string" ? selectedPath : null;
 }
 
-async function sendMessage(conversationId: string, content: string): Promise<SendResult> {
+async function sendMessage(conversationId: string, content: string, capabilityRefs: string[] = []): Promise<SendResult> {
   const result = await request<Partial<SendResult>>(`/conversations/${conversationId}/messages`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ content }),
+    body: JSON.stringify({ content, capability_refs: capabilityRefs }),
   });
   if (!result.message?.id || !result.run?.id || typeof result.queued !== "boolean") {
     throw new Error("The local Runtime returned an outdated message response. Restart the backend and try again.");
@@ -470,6 +516,13 @@ export const api = {
   installLocalSkill: (input: LocalSkillInstall) => request<SkillDescriptor>("/skills/install/local", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
   installGitSkill: (input: GitSkillInstall) => request<SkillDescriptor>("/skills/install/git", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
   refreshGitSkill: (scope: SkillScope, name: string, projectId?: string) => request<SkillDescriptor>(`/skills/${scope}/${encodeURIComponent(name)}/refresh`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ project_id: projectId }) }),
+  mcpServers: (projectId?: string, scope?: McpScope) => request<McpCatalog>(`/mcp/servers?${new URLSearchParams({ ...(projectId ? { project_id: projectId } : {}), ...(scope ? { scope } : {}) }).toString()}`),
+  saveMcpServer: (input: McpServerInput) => request<McpServerDescriptor>("/mcp/servers", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
+  updateMcpServer: (scope: McpScope, serverId: string, input: McpServerInput) => request<McpServerDescriptor>(`/mcp/servers/${scope}/${encodeURIComponent(serverId)}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
+  deleteMcpServer: (scope: McpScope, serverId: string, projectId?: string) => request<{ ok: boolean }>(`/mcp/servers/${scope}/${encodeURIComponent(serverId)}${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "DELETE" }),
+  importMcpServers: (input: { scope: McpScope; source_path: string; project_id?: string; replace?: boolean }) => request<McpCatalog>("/mcp/servers/import", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
+  testMcpServer: (scope: McpScope, serverId: string, projectId?: string) => request<McpDiscovery>(`/mcp/servers/${scope}/${encodeURIComponent(serverId)}/test${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "POST" }),
+  refreshMcpServer: (scope: McpScope, serverId: string, projectId?: string) => request<McpDiscovery>(`/mcp/servers/${scope}/${encodeURIComponent(serverId)}/refresh${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "POST" }),
   events: (runId: string, handler: (event: RunEvent) => void): RunEventStream => {
     const stream = new EventSource(`${API}/runs/${runId}/events`);
     for (const kind of RUN_EVENT_SOURCE_KINDS) {

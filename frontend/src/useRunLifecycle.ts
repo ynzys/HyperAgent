@@ -277,7 +277,7 @@ export function useRunLifecycle({
     }
   }
 
-  async function send(content: string) {
+  async function send(content: string, capabilityRefs: string[] = []) {
     if (!state.conversation || !content.trim() || state.isLoadingConversation || isArchivedConversation) return;
     const conversationId = state.conversation.conversation.id;
     const messageContent = content.trim();
@@ -285,7 +285,7 @@ export function useRunLifecycle({
     const optimistic: Message = { id: `temp-${Date.now()}`, role: "user", content: messageContent, state: "complete", created_at: new Date().toISOString() };
     dispatch({ type: "SET_CONVERSATION", value: null, transform: (current) => current.conversation.id === conversationId ? { ...current, messages: [...current.messages, optimistic] } : current });
     try {
-      const result = await api.send(conversationId, messageContent);
+      const result = await api.send(conversationId, messageContent, capabilityRefs);
       const runResult = result.run;
       if (!result.message?.id || !runResult?.id) throw new Error("The local Runtime returned an invalid message response. Restart the backend and try again.");
       dispatch({ type: "SET_CONVERSATION", value: null, transform: (current) => current.conversation.id === conversationId ? {

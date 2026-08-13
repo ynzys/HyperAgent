@@ -26,6 +26,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from .env_store import LocalEnvStore
 from .model_catalog import DiscoveredModel, fetch_provider_model_catalog, normalize_base_url
+from .mcp import McpManager, McpServerRequest
+from .mcp_adapter import McpAdapter, McpConnectionError
 from .models import (
     ApprovalDecision,
     ConversationState,
@@ -73,7 +75,9 @@ store = Store(STATE_ROOT / "foundation.sqlite3")
 local_env = LocalEnvStore(STATE_ROOT / ".env")
 local_env.load_into_process()
 skill_manager = SkillManager(STATE_ROOT)
-service = RuntimeService(store, skill_manager)
+mcp_manager = McpManager(STATE_ROOT)
+mcp_adapter = McpAdapter(mcp_manager)
+service = RuntimeService(store, skill_manager, mcp_manager)
 MAX_INLINE_RESOURCE_BYTES = 2 * 1024 * 1024
 RESOURCE_TREE_PAGE_SIZE = 250
 _TREE_CACHE: OrderedDict[tuple[str, str], tuple[int, float, list[Path]]] = OrderedDict()
@@ -243,6 +247,7 @@ class SendMessageRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     content: str = Field(min_length=1, max_length=100_000)
+    capability_refs: list[str] = Field(default_factory=list, max_length=64)
 
 
 class ApprovalDecisionRequest(BaseModel):
@@ -448,6 +453,15 @@ class SkillRefreshRequest(BaseModel):
     project_id: str | None = None
 
 
+class McpImportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    scope: Literal["global", "project"]
+    source_path: str = Field(min_length=1, max_length=10_000)
+    project_id: str | None = None
+    replace: bool = False
+
+
 @app.get("/health")
 def health():
     return {
@@ -603,6 +617,80 @@ def refresh_git_skill(scope: Literal["global", "project"], name: str, body: Skil
         return skill_manager.refresh_git(scope, name, _skill_project(body.project_id)).model_dump(mode="json")
     except ValueError as exc:
         raise _skill_http_error(exc) from exc
+
+
+def _mcp_project(project_id: str | None):
+    if not project_id:
+        return None
+    try:
+        return Path(store.project(project_id).canonical_path)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+def _mcp_http_error(exc: ValueError) -> HTTPException:
+    return HTTPException(status_code=422, detail=api_error("mcp_invalid", str(exc)))
+
+
+@app.get("/mcp/servers")
+def list_mcp_servers(project_id: str | None = None, scope: Literal["global", "project"] | None = None):
+    try:
+        return mcp_manager.catalog(_mcp_project(project_id), scope).model_dump(mode="json")
+    except ValueError as exc:
+        raise _mcp_http_error(exc) from exc
+
+
+@app.post("/mcp/servers")
+def save_mcp_server(body: McpServerRequest):
+    try:
+        return mcp_manager.upsert(body, _mcp_project(body.project_id)).model_dump(mode="json")
+    except ValueError as exc:
+        raise _mcp_http_error(exc) from exc
+
+
+@app.put("/mcp/servers/{scope}/{server_id}")
+def update_mcp_server(scope: Literal["global", "project"], server_id: str, body: McpServerRequest):
+    if body.scope != scope:
+        raise HTTPException(422, detail=api_error("mcp_invalid", "Request scope does not match the URL"))
+    try:
+        return mcp_manager.upsert(body, _mcp_project(body.project_id), server_id=server_id).model_dump(mode="json")
+    except ValueError as exc:
+        raise _mcp_http_error(exc) from exc
+
+
+@app.delete("/mcp/servers/{scope}/{server_id}")
+def delete_mcp_server(scope: Literal["global", "project"], server_id: str, project_id: str | None = None):
+    try:
+        mcp_manager.delete(scope, server_id, _mcp_project(project_id))
+    except ValueError as exc:
+        raise _mcp_http_error(exc) from exc
+    return {"ok": True}
+
+
+@app.post("/mcp/servers/import")
+def import_mcp_servers(body: McpImportRequest):
+    try:
+        return mcp_manager.import_file(body.scope, body.source_path, _mcp_project(body.project_id), replace=body.replace).model_dump(mode="json")
+    except ValueError as exc:
+        raise _mcp_http_error(exc) from exc
+
+
+@app.post("/mcp/servers/{scope}/{server_id}/test")
+async def test_mcp_server(scope: Literal["global", "project"], server_id: str, project_id: str | None = None):
+    try:
+        result = await mcp_adapter.discover(scope, server_id, _mcp_project(project_id))
+        return {"server_id": server_id, "scope": scope, "status": "ready", "discovery": result.model_dump(mode="json")}
+    except (ValueError, McpConnectionError) as exc:
+        raise _mcp_http_error(ValueError(str(exc))) from exc
+
+
+@app.post("/mcp/servers/{scope}/{server_id}/refresh")
+async def refresh_mcp_server(scope: Literal["global", "project"], server_id: str, project_id: str | None = None):
+    try:
+        result = await mcp_adapter.discover(scope, server_id, _mcp_project(project_id))
+        return {"server_id": server_id, "scope": scope, "status": "ready", "discovery": result.model_dump(mode="json")}
+    except (ValueError, McpConnectionError) as exc:
+        raise _mcp_http_error(ValueError(str(exc))) from exc
 
 
 @app.get("/projects")
@@ -1131,7 +1219,12 @@ async def delete_conversation(conversation_id: str):
 @app.post("/conversations/{conversation_id}/messages")
 async def send_message(conversation_id: str, body: SendMessageRequest):
     try:
-        message, run, queued = await service.start(conversation_id, body.content)
+        if body.capability_refs:
+            message, run, queued = await service.start(conversation_id, body.content, tuple(body.capability_refs))
+        else:
+            # Preserve the legacy two-argument service seam for ordinary chat
+            # and older integrations; no refs means no MCP resolution.
+            message, run, queued = await service.start(conversation_id, body.content)
         return {"message": message, "run": run_summary_response(run), "queued": queued}
     except KeyError as exc:
         logger.warning("Unable to send message conversation_id=%s: %s", conversation_id, exc)

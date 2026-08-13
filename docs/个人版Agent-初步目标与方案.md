@@ -1,6 +1,6 @@
 # HyperAgent：个人版 Agent 初步目标与方案
 
-> 状态（`v0.1.6`）：BaseChat 会话、工具权限管理、原生工具挂载与审批链路已完成；Skill M2（目录发现、全局/项目安装、Settings 管理、Run 按需加载）已完成。下一步进入 M3 MCP 能力集成；Web Research 作为其后的第一个产品消费者。通用 Capability Registry、MCP OAuth 与版本化 Skill 运行时仍是后续架构阶段。
+> 状态（`v0.1.6`）：BaseChat 会话、工具权限管理、原生工具挂载与审批链路已完成；Skill M2（目录发现、全局/项目安装、Settings 管理、Run 按需加载）已完成；M3 MCP 已完成初步实现，自动化验证通过，尚未进行用户手测。Web Research 作为其后的第一个产品消费者。通用 Capability Registry、MCP OAuth 与版本化 Skill 运行时仍是后续架构阶段。
 > 目标：构建运行在个人电脑上的通用 Agent，并将编码作为可按需启用的核心能力，而不是将产品做成仅面向企业代码仓库的编码 Agent。
 >
 > 注：工具权限管理的实际实现路线与本文 §3 最初规划的 Skill 懒加载不同——当前采用 PermissionPolicy 预设 + Deep Agents 原生工具直接挂载方式。Skill/MCP 作为后续能力扩展保留，详见 [能力扩展研发指南](HyperAgent-能力扩展研发指南.md)。
@@ -185,7 +185,7 @@ HyperAgent/
 
 **验收：** Global/Project 作用域、安装/编辑/删除/刷新和 Run 加载闭环通过；目录边界、Git 凭据脱敏、`.git` 排除、并发替换和前端项目切换竞态均有回归覆盖。
 
-### 阶段 2：MCP 能力集成（M3，下一步）
+### 阶段 2：MCP 能力集成（M3，初步实现，待用户手测）
 
 - 在 Settings 管理全局/项目 MCP Server，支持 `stdio`、`sse`、`streamable_http`；
 - 支持标准 `mcpServers` 导入、外部配置发现、启用/禁用、信任、工具枚举和按需加载；

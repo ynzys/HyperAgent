@@ -29,6 +29,8 @@ from .model_catalog import model_http_client
 from .models import DEFAULT_AUTO_COMPACT_THRESHOLD, ModelCapability, ModelProfile, ModelProvider, PermissionDecision, PermissionPolicy, RequestProtocol, RuntimeEvent, TransportMode, is_chat_only_permission_policy
 from .run_event_payloads import safe_tool_arg_value, tool_event_payload, tool_input_summary
 from .skills import SkillSources
+from .mcp import McpManager
+from .mcp_adapter import McpRunToolSet
 
 
 _BASE_CHAT_TOOL_MARKUP = re.compile(
@@ -375,6 +377,8 @@ class RunRequest:
     auto_compact_threshold: float = DEFAULT_AUTO_COMPACT_THRESHOLD
     cancel_event: threading.Event | None = None
     skill_sources: SkillSources | None = None
+    mcp_capability_refs: tuple[str, ...] = ()
+    mcp_manager: McpManager | None = None
 
 
 @dataclass(frozen=True)
@@ -1459,6 +1463,8 @@ class DeepAgentsAdapter:
                     base_chat = policy is None or is_chat_only_permission_policy(policy)
                     local_shell = not base_chat and policy is not None and policy.execution_backend.value == "local_shell"
                     skills_enabled = bool(request.skill_sources and request.skill_sources.enabled)
+                    mcp_tools: list[Any] = []
+                    mcp_run_tools: McpRunToolSet | None = None
                     if skills_enabled:
                         try:
                             CompositeBackend, SkillsMiddleware = self._load_skill_runtime_dependencies()
@@ -1517,6 +1523,13 @@ class DeepAgentsAdapter:
                                     return
                                 model = _build_chat_model(request, api_key, http_client)
                                 model.profile = {**(getattr(model, "profile", None) or {}), **capability_model_profile(request.capability)}
+                                if request.mcp_capability_refs:
+                                    # The manager is injected by RuntimeService for the
+                                    # Run; legacy direct adapter callers remain MCP-free.
+                                    if request.mcp_manager is None:
+                                        raise RuntimeError("MCP manager is not configured")
+                                    mcp_run_tools = McpRunToolSet(request.mcp_manager, request.mcp_capability_refs, request.project_path)
+                                    mcp_tools = mcp_run_tools.start()
                                 preserve_provider_blocks = request.profile.provider is ModelProvider.GOOGLE_GENAI
                                 middleware: list[Any] = [
                                     _portable_history_policy(AgentMiddleware, preserve_provider_blocks=preserve_provider_blocks),
@@ -1565,6 +1578,7 @@ class DeepAgentsAdapter:
                                     with SqliteSaver.from_conn_string(str(checkpoint_path)) as checkpointer:
                                         agent = create_deep_agent(
                                             model=model,
+                                            tools=mcp_tools,
                                             backend=backend,
                                             checkpointer=checkpointer,
                                             middleware=middleware,
@@ -1654,6 +1668,8 @@ class DeepAgentsAdapter:
                             finally:
                                 if http_client is not None:
                                     self._release_active_client(request.run_id, http_client)
+                                if mcp_run_tools is not None:
+                                    mcp_run_tools.close()
                 except Exception as exc:
                     publish("error", exc)
                 finally:

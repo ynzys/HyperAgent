@@ -784,10 +784,102 @@ def test_chat_only_policy_uses_base_chat_without_native_tools(tmp_path: Path, mo
 
     assert events[-1].kind == "completed"
     assert captured["backend"] == "state"
+    assert captured["agent"]["tools"] == []
     assert captured["agent"]["permissions"] is None
     assert captured["agent"]["interrupt_on"] is None
     assert captured["agent"]["subagents"] is None
     assert captured["agent"]["system_prompt"] == runtime.BASE_CHAT_SYSTEM_PROMPT
+
+
+def test_mcp_capability_refs_are_resolved_into_agent_tools_and_closed(tmp_path: Path, monkeypatch):
+    captured: dict[str, Any] = {}
+    lifecycle: list[str] = []
+    mcp_tool = object()
+
+    class FakeMcpRunToolSet:
+        def __init__(self, manager, refs, project_path):
+            captured["mcp_init"] = (manager, refs, project_path)
+
+        def start(self):
+            lifecycle.append("start")
+            return [mcp_tool]
+
+        def close(self):
+            lifecycle.append("close")
+
+    class FakeStateBackend:
+        pass
+
+    class FakeAgentMiddleware:
+        pass
+
+    class FakeSummarizationMiddleware:
+        def __init__(self, **_kwargs):
+            pass
+
+    class FakeAgent:
+        def stream(self, *_args, **_kwargs):
+            return iter(())
+
+        def get_state(self, _config):
+            return SimpleNamespace(interrupts=[])
+
+    def fake_create_deep_agent(**kwargs):
+        captured["agent"] = kwargs
+        return FakeAgent()
+
+    @contextmanager
+    def fake_model_http_client(*_args, **_kwargs):
+        yield object()
+
+    @contextmanager
+    def fake_checkpointer(*_args, **_kwargs):
+        yield object()
+
+    now = datetime.now(timezone.utc)
+    request = RunRequest(
+        run_id="run-mcp",
+        thread_id="thread-mcp",
+        project_path=tmp_path,
+        prompt="use MCP",
+        profile=ModelProfile(
+            id="profile-1",
+            name="Test profile",
+            model="test-model",
+            api_key_env="HYPERAGENT_TEST_API_KEY",
+            api_key_configured=True,
+            created_at=now,
+            updated_at=now,
+        ),
+        permission_policy=permission_policy_for_preset(ProjectPermissionPreset.CHAT_ONLY),
+        mcp_capability_refs=("mcp:global:docs",),
+        mcp_manager=object(),
+    )
+    adapter = DeepAgentsAdapter(tmp_path / "runtime")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setattr(runtime, "McpRunToolSet", FakeMcpRunToolSet)
+    monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
+    monkeypatch.setattr(
+        adapter,
+        "_load_runtime_dependencies",
+        lambda: (
+            fake_create_deep_agent,
+            FakeStateBackend,
+            object,
+            object,
+            FakeAgentMiddleware,
+            FakeSummarizationMiddleware,
+            {"name": "general-purpose", "description": "", "system_prompt": ""},
+            SimpleNamespace(from_conn_string=fake_checkpointer),
+        ),
+    )
+
+    events = asyncio.run(_collect_runtime_events(adapter, request))
+
+    assert events[-1].kind == "completed"
+    assert captured["mcp_init"][1] == ("mcp:global:docs",)
+    assert captured["agent"]["tools"] == [mcp_tool]
+    assert lifecycle == ["start", "close"]
 
 
 def test_deep_agents_adapter_streams_only_visible_assistant_text(tmp_path: Path, monkeypatch):

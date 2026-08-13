@@ -194,7 +194,7 @@ ProjectMemory
 | Project 级共享语义记忆、自动提炼与检索注入 | 待建设 |
 | Skill M2 目录发现、安装管理与按需加载 | 已实现 |
 | 通用 Capability Registry / 版本化 Skill 懒装配 | 待建设 |
-| MCP Gateway 按需连接 | 待建设 |
+| MCP Server 管理与按需连接 | 初步实现，待用户手测 |
 | OS 级命令沙箱 | 待建设 |
 
 ## 11. 相关文档

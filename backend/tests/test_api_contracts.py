@@ -172,3 +172,55 @@ def test_run_errors_use_stable_structured_detail(main_app):
 
     assert response.status_code == 404
     assert response.json()["detail"]["code"] == "run_not_found"
+
+
+def test_mcp_crud_and_catalog_are_scoped_to_global_and_project(main_app, tmp_path):
+    workspace = tmp_path / "mcp-project"
+    workspace.mkdir()
+    project = main_app.store.open_project(str(workspace))
+    client = TestClient(main_app.app)
+
+    saved = client.post("/mcp/servers", json={
+        "scope": "global",
+        "server_id": "local-tools",
+        "transport": "stdio",
+        "command": "python",
+        "enabled": True,
+        "args": ["server.py"],
+        "enabled": True,
+        "trusted": False,
+    })
+    assert saved.status_code == 200
+    assert saved.json()["transport"] == "stdio"
+    assert saved.json()["trusted"] is False
+
+    project_saved = client.post("/mcp/servers", json={
+        "scope": "project",
+        "server_id": "project-tools",
+        "project_id": project.id,
+        "transport": "streamhttp",
+        "url": "https://example.test/mcp",
+        "headers": {"Authorization": "Bearer ${MCP_TOKEN}"},
+    })
+    assert project_saved.status_code == 200
+    catalog = client.get(f"/mcp/servers?project_id={project.id}")
+    assert catalog.status_code == 200
+    assert [item["server_id"] for item in catalog.json()["servers"]] == ["local-tools", "project-tools"]
+
+    deleted = client.delete(f"/mcp/servers/global/local-tools")
+    assert deleted.status_code == 200
+
+
+def test_mcp_test_requires_explicit_trust(main_app):
+    client = TestClient(main_app.app)
+    response = client.post("/mcp/servers", json={
+        "scope": "global",
+        "server_id": "untrusted",
+        "transport": "stdio",
+        "command": "python",
+        "enabled": True,
+    })
+    assert response.status_code == 200
+    tested = client.post("/mcp/servers/global/untrusted/test")
+    assert tested.status_code == 422
+    assert "not trusted" in tested.json()["detail"]["detail"]

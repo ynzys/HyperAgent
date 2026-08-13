@@ -73,7 +73,6 @@ class RuntimeService:
         self.store.reconcile_terminal_pending_approvals()
         self.store.finalize_terminal_streaming_messages()
         self.store.prune_terminal_assistant_deltas()
-        self._prune_skill_snapshots()
         self.adapter = DeepAgentsAdapter(store.path.parent / "runtime")
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._cancel_events: dict[str, threading.Event] = {}
@@ -202,6 +201,8 @@ class RuntimeService:
         profile = self._profile_for_conversation(conversation)
         snapshot = self._snapshot(profile)
         capability_snapshot = self._capability_snapshot(profile, permission_policy)
+        skill_sources = self.skill_manager.sources_for_runtime(project)
+        capability_snapshot["skills"] = skill_sources.audit_payload()
         user_message, run = self.store.begin_run(
             conversation_id,
             content,
@@ -209,11 +210,6 @@ class RuntimeService:
             capability_snapshot,
             permission_policy,
         )
-        skill_snapshot = self.skill_manager.snapshot_for_run(run.id, project)
-        if skill_snapshot.enabled:
-            updated_snapshot = dict(run.capability_snapshot)
-            updated_snapshot["skills"] = skill_snapshot.audit_payload()
-            run = self.store.update_run_capability_snapshot(run.id, updated_snapshot)
         return "begin", user_message, run
 
     async def start(self, conversation_id: str, content: str):
@@ -278,7 +274,6 @@ class RuntimeService:
                     from_statuses=(RunStatus.WAITING_APPROVAL,),
                 )
                 self.store.create_completed_assistant_message(run.id, "Tool request rejected. The run was stopped.")
-                self._prune_skill_snapshots()
                 self._start_next_queued_run_locked(run.conversation_id)
                 return decided, self.store.run(run.id)
 
@@ -532,25 +527,7 @@ class RuntimeService:
         self._cancel_events.pop(run_id, None)
         if task.cancelled():
             self._record_cancellation(run_id)
-        self._prune_skill_snapshots()
         asyncio.get_running_loop().create_task(self._start_next_queued_run(self.store.run(run_id).conversation_id))
-
-    def _prune_skill_snapshots(self) -> None:
-        """Retain immutable Skill files only while a Run can still resume."""
-
-        active_values = tuple(status.value for status in _ACTIVE_RUN_STATUSES)
-        placeholders = ", ".join("?" for _ in active_values)
-        try:
-            active_rows = self.store.conn.execute(
-                f"SELECT id FROM runs WHERE status IN ({placeholders})",
-                active_values,
-            ).fetchall()
-            active_run_ids = {row["id"] for row in active_rows}
-            self.skill_manager.prune_run_snapshots(
-                active_run_ids=active_run_ids,
-            )
-        except (OSError, ValueError):
-            logger.warning("Unable to prune stale Skill Run snapshots", exc_info=True)
 
     async def _execute(
         self,
@@ -594,7 +571,7 @@ class RuntimeService:
                     resume=resume,
                     auto_compact_threshold=auto_compact_threshold,
                     cancel_event=cancel_event,
-                    skill_snapshot=self.skill_manager.snapshot_for_run(run_id, project),
+                    skill_sources=self.skill_manager.sources_for_runtime(project),
                 )
                 async for event in self.adapter.start(request):
                     if event.kind == "assistant_delta":

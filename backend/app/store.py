@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Iterator
+from urllib.parse import urlsplit, urlunsplit
 
 from .models import (
     ApplicationSettings,
@@ -51,7 +52,7 @@ from .model_catalog import DiscoveredModel
 
 logger = logging.getLogger("hyperagent.store")
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 
 def now() -> str:
@@ -68,6 +69,37 @@ def dt(value: str | None) -> datetime | None:
 
 def snapshot_hash(snapshot_json: str) -> str:
     return hashlib.sha256(snapshot_json.encode("utf-8")).hexdigest()
+
+
+def _without_http_url_userinfo(value: str) -> str:
+    try:
+        parsed = urlsplit(value)
+    except ValueError:
+        return value
+    if parsed.scheme.lower() not in {"http", "https"} or parsed.username is None:
+        return value
+    return urlunsplit((parsed.scheme, parsed.netloc.rpartition("@")[2], parsed.path, parsed.query, parsed.fragment))
+
+
+def _redact_git_credentials_from_snapshot(snapshot: object) -> bool:
+    if not isinstance(snapshot, dict):
+        return False
+    skills = snapshot.get("skills")
+    if not isinstance(skills, dict):
+        return False
+    entries = skills.get("skills")
+    if not isinstance(entries, list):
+        return False
+    changed = False
+    for entry in entries:
+        if not isinstance(entry, dict) or not isinstance(entry.get("git_url"), str):
+            continue
+        url = entry["git_url"]
+        redacted = _without_http_url_userinfo(url)
+        if redacted != url:
+            entry["git_url"] = redacted
+            changed = True
+    return changed
 
 
 class Store:
@@ -209,6 +241,8 @@ class Store:
             self._migrate_google_genai_official_base_url_to_root()
         if version < 7:
             self._migrate_native_provider_request_protocol_marker()
+        if version < 8:
+            self._redact_git_credentials_from_skill_audits()
         self._assert_baseline_schema()
         self.conn.execute(
             """INSERT OR IGNORE INTO context_settings (singleton, auto_compact_threshold, updated_at)
@@ -403,6 +437,38 @@ class Store:
             """,
             (RequestProtocol.PROVIDER_NATIVE.value, timestamp),
         )
+
+    def _redact_git_credentials_from_skill_audits(self) -> None:
+        """Remove historic HTTP(S) userinfo from Skill audit snapshots."""
+
+        run_updates: list[tuple[str, str]] = []
+        for row in self.conn.execute("SELECT id, capability_snapshot_json FROM runs").fetchall():
+            try:
+                snapshot = json.loads(row["capability_snapshot_json"])
+            except (TypeError, json.JSONDecodeError):
+                continue
+            if _redact_git_credentials_from_snapshot(snapshot):
+                run_updates.append((json.dumps(snapshot), row["id"]))
+        if run_updates:
+            self.conn.executemany(
+                "UPDATE runs SET capability_snapshot_json = ? WHERE id = ?",
+                run_updates,
+            )
+
+        revision_updates: list[tuple[str, str, int]] = []
+        for row in self.conn.execute("SELECT rowid, snapshot_json FROM run_capability_snapshots").fetchall():
+            try:
+                snapshot = json.loads(row["snapshot_json"])
+            except (TypeError, json.JSONDecodeError):
+                continue
+            if _redact_git_credentials_from_snapshot(snapshot):
+                snapshot_json = json.dumps(snapshot, sort_keys=True)
+                revision_updates.append((snapshot_json, snapshot_hash(snapshot_json), row["rowid"]))
+        if revision_updates:
+            self.conn.executemany(
+                "UPDATE run_capability_snapshots SET snapshot_json = ?, snapshot_hash = ? WHERE rowid = ?",
+                revision_updates,
+            )
 
     def _assert_baseline_schema(self) -> None:
         """Fail fast when a pre-baseline development database is still in use."""

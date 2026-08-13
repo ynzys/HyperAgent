@@ -28,7 +28,7 @@ logger = logging.getLogger("hyperagent.runtime")
 from .model_catalog import model_http_client
 from .models import DEFAULT_AUTO_COMPACT_THRESHOLD, ModelCapability, ModelProfile, ModelProvider, PermissionDecision, PermissionPolicy, RequestProtocol, RuntimeEvent, TransportMode, is_chat_only_permission_policy
 from .run_event_payloads import safe_tool_arg_value, tool_event_payload, tool_input_summary
-from .skills import SkillSnapshot
+from .skills import SkillSources
 
 
 _BASE_CHAT_TOOL_MARKUP = re.compile(
@@ -374,7 +374,7 @@ class RunRequest:
     resume: dict[str, Any] | None = None
     auto_compact_threshold: float = DEFAULT_AUTO_COMPACT_THRESHOLD
     cancel_event: threading.Event | None = None
-    skill_snapshot: SkillSnapshot | None = None
+    skill_sources: SkillSources | None = None
 
 
 @dataclass(frozen=True)
@@ -473,21 +473,23 @@ def _native_tool_policy(AgentMiddleware: Any, policy: PermissionPolicy) -> Any:
     return RunToolPolicyMiddleware()
 
 
-def _system_prompt_for_run(policy: PermissionPolicy | None, *, skill_snapshot: SkillSnapshot | None = None) -> str:
+def _system_prompt_for_run(policy: PermissionPolicy | None, *, skill_sources: SkillSources | None = None) -> str:
     skill_instruction = ""
-    if skill_snapshot and skill_snapshot.enabled:
+    if skill_sources and skill_sources.enabled:
         skill_instruction = (
-            " This Run includes immutable, read-only Skill snapshots. If the user begins with `/skill <name>`, "
+            " This Run includes read-only Skill resources. If the user begins with `/skill <name>`, "
             "treat it as an explicit request to use that Skill: find the matching entry in the Skills metadata, read its "
-            "SKILL.md before continuing, then follow its instructions. Prefer the project Skill when the same name exists "
-            "in both scopes."
+            "SKILL.md before continuing, then follow its instructions. The available list identifies entries as "
+            "`global/<name>` and `project/<name>`. A user may select either explicitly with `/skill global/<name>` or "
+            "`/skill project/<name>`; read the entry whose path matches that scope. For `/skill <name>`, use "
+            "`project/<name>` when present, otherwise use `global/<name>`."
         )
     if policy is None or is_chat_only_permission_policy(policy):
         if not skill_instruction:
             return BASE_CHAT_SYSTEM_PROMPT
         return (
             "You are HyperAgent in base chat mode. Answer from the conversation only, except that you may read the "
-            "available Skill snapshots. This Run has no project filesystem, shell, web, MCP, or subagent tools. "
+            "available Skill resources. This Run has no project filesystem, shell, web, MCP, or subagent tools. "
             "Do not claim to inspect project files, execute commands, or change local data."
             f"{skill_instruction}"
         )
@@ -514,8 +516,8 @@ def _native_permissions(policy: PermissionPolicy, *, skills_enabled: bool = Fals
 
     permissions: list[Any] = []
     if skills_enabled:
-        # Skill snapshots are immutable Run inputs. Reading them does not need
-        # the workspace-read prompt, and no file tool may alter the snapshot.
+        # Skill resources are readable without a workspace-read prompt, but
+        # Agent file tools may not alter installed Skill directories.
         permissions.extend(
             [
                 FilesystemPermission(operations=["read"], paths=["/skills/**"], mode="allow"),
@@ -532,7 +534,7 @@ def _native_permissions(policy: PermissionPolicy, *, skills_enabled: bool = Fals
 
 
 def _skill_only_permissions() -> list[Any]:
-    """Expose only immutable Skill files when a chat-only Run has Skills."""
+    """Expose only read-only Skill resources in a chat-only Run."""
 
     from deepagents.middleware.filesystem import FilesystemPermission
 
@@ -552,11 +554,53 @@ def _refreshing_skills_middleware(SkillsMiddleware: Any, *, backend: Any, source
     """
 
     class RefreshingSkillsMiddleware(SkillsMiddleware):
-        def before_agent(self, state, runtime, config):
+        @staticmethod
+        def _fresh_state(state):
             fresh_state = dict(state)
             fresh_state.pop("skills_metadata", None)
             fresh_state.pop("skills_load_errors", None)
-            return super().before_agent(fresh_state, runtime, config)
+            return fresh_state
+
+        @staticmethod
+        def _scoped_metadata(source_path, source_skills):
+            scope = source_path.rstrip("/").rsplit("/", 1)[-1]
+            return [{**skill, "name": f"{scope}/{skill['name']}"} for skill in source_skills]
+
+        def before_agent(self, state, runtime, config):
+            fresh_state = self._fresh_state(state)
+            # Deep Agents lets a later source replace same-named metadata.
+            # Keep both sources visible so users can choose a scope explicitly.
+            from deepagents.middleware.skills import _list_skills_with_errors
+
+            resolved_backend = self._get_backend(fresh_state, runtime, config)
+            metadata = []
+            errors = []
+            for source_path in self.sources:
+                source_skills, source_error = _list_skills_with_errors(resolved_backend, source_path)
+                metadata.extend(self._scoped_metadata(source_path, source_skills))
+                if source_error is not None:
+                    errors.append(source_error)
+            update = {"skills_metadata": metadata}
+            if errors:
+                update["skills_load_errors"] = errors
+            return update
+
+        async def abefore_agent(self, state, runtime, config):
+            fresh_state = self._fresh_state(state)
+            from deepagents.middleware.skills import _alist_skills_with_errors
+
+            resolved_backend = self._get_backend(fresh_state, runtime, config)
+            metadata = []
+            errors = []
+            for source_path in self.sources:
+                source_skills, source_error = await _alist_skills_with_errors(resolved_backend, source_path)
+                metadata.extend(self._scoped_metadata(source_path, source_skills))
+                if source_error is not None:
+                    errors.append(source_error)
+            update = {"skills_metadata": metadata}
+            if errors:
+                update["skills_load_errors"] = errors
+            return update
 
     return RefreshingSkillsMiddleware(backend=backend, sources=sources)
 
@@ -654,7 +698,7 @@ def _local_shell_backend_for_policy(
     policy: PermissionPolicy,
     *,
     root_dir: Path,
-    skill_snapshot: SkillSnapshot | None = None,
+    skill_sources: SkillSources | None = None,
 ) -> Any:
     """Create a LocalShellBackend with execution-time DENY guardrails.
 
@@ -803,23 +847,38 @@ def _local_shell_backend_for_policy(
     # Full-access commands run on the host. Preserve the Runtime's inherited
     # environment so user-installed CLIs remain discoverable through PATH.
     backend_options: dict[str, Any] = {"root_dir": root_dir, "virtual_mode": True, "inherit_env": True}
-    if skill_snapshot and skill_snapshot.enabled:
-        backend_options["env"] = {
-            "HYPERAGENT_SKILLS_GLOBAL_ROOT": str(skill_snapshot.global_root),
-            "HYPERAGENT_SKILLS_PROJECT_ROOT": str(skill_snapshot.project_root),
-        }
+    if skill_sources and skill_sources.enabled:
+        skill_env: dict[str, str] = {}
+        if _skill_scope_enabled(skill_sources, "global"):
+            skill_env["HYPERAGENT_SKILLS_GLOBAL_ROOT"] = str(skill_sources.global_root)
+        if _skill_scope_enabled(skill_sources, "project"):
+            skill_env["HYPERAGENT_SKILLS_PROJECT_ROOT"] = str(skill_sources.project_root)
+        if skill_env:
+            backend_options["env"] = skill_env
     return PolicyGuardedLocalShellBackend(**backend_options)
 
 
-def _immutable_skill_backend(FilesystemBackend: Any, *, root_dir: Path) -> Any:
-    """Create a virtual filesystem backend that exposes Skill snapshots read-only."""
+def _skill_scope_enabled(skill_sources: SkillSources, scope: str) -> bool:
+    """Keep older test/request doubles compatible with scoped Skill sources."""
+
+    scope_enabled = getattr(skill_sources, "scope_enabled", None)
+    if callable(scope_enabled):
+        return bool(scope_enabled(scope))
+    available_scopes = getattr(skill_sources, "available_scopes", None)
+    if available_scopes is None:
+        return True
+    return scope in available_scopes
+
+
+def _read_only_skill_backend(FilesystemBackend: Any, *, root_dir: Path) -> Any:
+    """Create a virtual filesystem backend that exposes Skill resources read-only."""
 
     from deepagents.backends.protocol import EditResult, WriteResult
 
-    class ImmutableSkillFilesystemBackend(FilesystemBackend):
+    class ReadOnlySkillFilesystemBackend(FilesystemBackend):
         @staticmethod
         def _readonly_error() -> str:
-            return "Skill snapshots are read-only for this Run. Write generated files to the project workspace instead."
+            return "Skill resources are read-only. Write generated files to the project workspace instead."
 
         def write(self, file_path: str, content: str) -> WriteResult:
             return WriteResult(error=self._readonly_error())
@@ -827,7 +886,7 @@ def _immutable_skill_backend(FilesystemBackend: Any, *, root_dir: Path) -> Any:
         def edit(self, file_path: str, old_string: str, new_string: str, replace_all: bool = False) -> EditResult:
             return EditResult(error=self._readonly_error())
 
-    return ImmutableSkillFilesystemBackend(root_dir=root_dir, virtual_mode=True)
+    return ReadOnlySkillFilesystemBackend(root_dir=root_dir, virtual_mode=True)
 
 
 def _bound_conversation_history(content: str) -> str:
@@ -1399,7 +1458,7 @@ class DeepAgentsAdapter:
                     policy = request.permission_policy
                     base_chat = policy is None or is_chat_only_permission_policy(policy)
                     local_shell = not base_chat and policy is not None and policy.execution_backend.value == "local_shell"
-                    skills_enabled = bool(request.skill_snapshot and request.skill_snapshot.enabled)
+                    skills_enabled = bool(request.skill_sources and request.skill_sources.enabled)
                     if skills_enabled:
                         try:
                             CompositeBackend, SkillsMiddleware = self._load_skill_runtime_dependencies()
@@ -1413,23 +1472,28 @@ class DeepAgentsAdapter:
                             LocalShellBackend,
                             policy,
                             root_dir=request.project_path,
-                            skill_snapshot=request.skill_snapshot,
+                            skill_sources=request.skill_sources,
                         )
                     else:
                         backend = FilesystemBackend(root_dir=request.project_path, virtual_mode=True)
                     if skills_enabled:
+                        skill_routes = {}
+                        skill_middleware_sources = []
+                        if _skill_scope_enabled(request.skill_sources, "global") and request.skill_sources.global_root.is_dir():
+                            skill_routes["/skills/global/"] = _read_only_skill_backend(
+                                FilesystemBackend,
+                                root_dir=request.skill_sources.global_root,
+                            )
+                            skill_middleware_sources.append(("/skills/global/", "HyperAgent Global"))
+                        if _skill_scope_enabled(request.skill_sources, "project") and request.skill_sources.project_root.is_dir():
+                            skill_routes["/skills/project/"] = _read_only_skill_backend(
+                                FilesystemBackend,
+                                root_dir=request.skill_sources.project_root,
+                            )
+                            skill_middleware_sources.append(("/skills/project/", "HyperAgent Project"))
                         backend = CompositeBackend(
                             default=backend,
-                            routes={
-                                "/skills/global/": _immutable_skill_backend(
-                                    FilesystemBackend,
-                                    root_dir=request.skill_snapshot.global_root,
-                                ),
-                                "/skills/project/": _immutable_skill_backend(
-                                    FilesystemBackend,
-                                    root_dir=request.skill_snapshot.project_root,
-                                ),
-                            },
+                            routes=skill_routes,
                         )
                     backend = _conversation_history_backend(FilesystemBackend, backend, runtime_dir=self.runtime_dir)
 
@@ -1460,16 +1524,13 @@ class DeepAgentsAdapter:
                                     if base_chat or policy is None
                                     else _native_tool_policy(AgentMiddleware, policy)
                                 ]
-                                if request.skill_snapshot and skills_enabled:
+                                if request.skill_sources and skills_enabled:
                                     middleware.insert(
                                         1,
                                         _refreshing_skills_middleware(
                                             SkillsMiddleware,
                                             backend=backend,
-                                            sources=[
-                                                ("/skills/global/", "HyperAgent Global"),
-                                                ("/skills/project/", "HyperAgent Project"),
-                                            ],
+                                            sources=skill_middleware_sources,
                                         ),
                                     )
                                 subagents = None
@@ -1510,7 +1571,7 @@ class DeepAgentsAdapter:
                                             subagents=subagents,
                                             permissions=permissions,
                                             interrupt_on=interrupts or None,
-                                            system_prompt=_system_prompt_for_run(policy, skill_snapshot=request.skill_snapshot),
+                                            system_prompt=_system_prompt_for_run(policy, skill_sources=request.skill_sources),
                                         )
                                         log_timing("agent_ready")
                                         first_chunk_received = False

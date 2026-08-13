@@ -14,7 +14,7 @@ from app.store import Store
 class InterruptingAdapter:
     def __init__(self, pre_interrupt_text: str | None = None, repeat_interrupt_after_resume: bool = False) -> None:
         self.requests: list = []
-        self.skill_snapshot_resources: list[str] = []
+        self.skill_resource_contents: list[str] = []
         self.pre_interrupt_text = pre_interrupt_text
         self.repeat_interrupt_after_resume = repeat_interrupt_after_resume
 
@@ -23,9 +23,9 @@ class InterruptingAdapter:
 
     async def start(self, request):
         self.requests.append(request)
-        if request.skill_snapshot and request.skill_snapshot.enabled:
-            resource = request.skill_snapshot.global_root / "release-notes" / "scripts" / "publish.cmd"
-            self.skill_snapshot_resources.append(resource.read_text(encoding="utf-8"))
+        if request.skill_sources and request.skill_sources.enabled:
+            resource = request.skill_sources.global_root / "release-notes" / "scripts" / "publish.cmd"
+            self.skill_resource_contents.append(resource.read_text(encoding="utf-8"))
         if request.resume is None:
             if self.pre_interrupt_text is not None:
                 yield RuntimeEvent(kind="assistant_delta", payload={"text": self.pre_interrupt_text})
@@ -183,7 +183,7 @@ def test_native_tool_interrupt_waits_for_a_real_call_then_resumes_every_action(t
     asyncio.run(scenario())
 
 
-def test_skill_snapshot_is_reused_when_tool_approval_resumes(tmp_path: Path):
+def test_skill_resources_are_resolved_for_each_tool_approval_resume(tmp_path: Path):
     async def scenario() -> None:
         service, store, _project, conversation, adapter = tool_runtime(tmp_path)
         skill_directory = service.skill_manager.global_root / "release-notes"
@@ -197,23 +197,27 @@ def test_skill_snapshot_is_reused_when_tool_approval_resumes(tmp_path: Path):
 
         _message, run, queued = await service.start(conversation.id, "/skill release-notes\nPublish the notes")
         assert queued is False
+        assert run.capability_snapshot["skills"]["version"] == "skill_sources.v1"
+        assert run.capability_snapshot["skills"]["skills"][0]["content_hash"]
+        assert not (service.skill_manager.state_root / "runtime" / "skill-snapshots").exists()
         await wait_for(lambda: store.run(run.id).status is RunStatus.WAITING_APPROVAL)
         assert len(adapter.requests) == 1
-        first_snapshot = adapter.requests[0].skill_snapshot
-        assert first_snapshot is not None
-        assert first_snapshot.enabled
-        assert (first_snapshot.global_root / "release-notes" / "scripts" / "publish.cmd").is_file()
+        first_sources = adapter.requests[0].skill_sources
+        assert first_sources is not None
+        assert first_sources.enabled
+        assert (first_sources.global_root / "release-notes" / "scripts" / "publish.cmd").is_file()
+        (skill_directory / "scripts" / "publish.cmd").write_text("@echo updated publish\n", encoding="utf-8")
 
         approval = store.conversation_detail(conversation.id).approvals[0]
         await service.decide_approval(approval.id, ApprovalDecision.APPROVE)
         await wait_for(lambda: store.run(run.id).status is RunStatus.SUCCEEDED)
 
         assert len(adapter.requests) == 2
-        resumed_snapshot = adapter.requests[1].skill_snapshot
-        assert resumed_snapshot is not None
-        assert resumed_snapshot.catalog_hash == first_snapshot.catalog_hash
-        assert adapter.skill_snapshot_resources == ["@echo publish\n", "@echo publish\n"]
-        assert not resumed_snapshot.global_root.parent.exists()
+        resumed_sources = adapter.requests[1].skill_sources
+        assert resumed_sources is not None
+        assert resumed_sources.catalog_hash != first_sources.catalog_hash
+        assert adapter.skill_resource_contents == ["@echo publish\n", "@echo updated publish\n"]
+        assert resumed_sources.global_root == service.skill_manager.global_root
 
     asyncio.run(scenario())
 

@@ -1,4 +1,4 @@
-"""Standard Agent Skill discovery, installation, and immutable Run snapshots.
+"""Standard Agent Skill discovery, installation, and Run capability auditing.
 
 The on-disk Skill directory is deliberately the source of truth.  The small
 hidden provenance file only records how an installed directory arrived; a
@@ -12,12 +12,15 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
+import threading
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal, Mapping
+from urllib.parse import urlsplit, urlunsplit
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
@@ -26,14 +29,15 @@ from .models import Project
 
 SkillScope = Literal["global", "project"]
 SkillSource = Literal["external", "local", "git"]
-SkillStatus = Literal["ready", "shadowed", "invalid"]
+SkillStatus = Literal["ready", "invalid"]
 
 _SKILL_NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _PROVENANCE_FILE = ".hyperagent-installations.json"
-_MANIFEST_FILE = "skill-snapshot.json"
 _MAX_SKILL_FILE_BYTES = 256 * 1024
 _MAX_SKILL_TREE_BYTES = 20 * 1024 * 1024
 _MAX_SKILL_TREE_FILES = 1_000
+_IGNORED_SKILL_ENTRY_NAMES = frozenset({".git"})
+_UNSAFE_LINK_ERROR = "Skill directories cannot contain symbolic links or Windows reparse points"
 
 
 class SkillDescriptor(BaseModel):
@@ -73,21 +77,25 @@ class _FoundSkill:
 
 
 @dataclass(frozen=True)
-class SkillSnapshot:
-    """Materialized, immutable Skill roots used by one Run and its resumes."""
+class SkillSources:
+    """Live Skill roots and metadata resolved for one runtime invocation."""
 
     global_root: Path
     project_root: Path
     catalog_hash: str
     effective_skills: tuple[SkillDescriptor, ...]
+    available_scopes: frozenset[SkillScope] = frozenset({"global", "project"})
 
     @property
     def enabled(self) -> bool:
         return bool(self.effective_skills)
 
+    def scope_enabled(self, scope: SkillScope) -> bool:
+        return scope in self.available_scopes
+
     def audit_payload(self) -> dict[str, object]:
         return {
-            "version": "skill_snapshot.v1",
+            "version": "skill_sources.v1",
             "catalog_hash": self.catalog_hash,
             "skills": [
                 {
@@ -105,40 +113,34 @@ class SkillSnapshot:
 
 
 class SkillManager:
-    """Own standard Skill roots, install provenance, and Run materialization."""
+    """Own standard Skill roots, install provenance, and runtime discovery."""
 
     def __init__(self, state_root: Path) -> None:
         self.state_root = state_root
         self.global_root = state_root / "skills"
-        self.snapshot_root = state_root / "runtime" / "skill-snapshots"
+        self._mutation_locks: dict[str, threading.RLock] = {}
+        self._mutation_locks_guard = threading.Lock()
 
     @staticmethod
     def project_root(project: Project) -> Path:
         return Path(project.canonical_path) / ".hyperagent" / "skills"
 
     def catalog(self, project: Project | None = None) -> SkillCatalogResponse:
-        global_skills = self._scan_root(self.global_root, "global")
-        project_skills = self._scan_root(self.project_root(project), "project") if project else []
-        project_names = {item.descriptor.name for item in project_skills if item.descriptor.status == "ready"}
-        projected_global = [
-            item.descriptor.model_copy(update={"status": "shadowed"})
-            if item.descriptor.name in project_names and item.descriptor.status == "ready"
-            else item.descriptor
-            for item in global_skills
-        ]
+        _global_root, global_skills, _global_available = self._scope_entries("global", None)
+        _project_root, project_skills, _project_available = self._scope_entries("project", project) if project else (None, [], False)
         effective = [
-            item for item in projected_global if item.status == "ready"
+            item.descriptor for item in global_skills if item.descriptor.status == "ready"
         ] + [item.descriptor for item in project_skills if item.descriptor.status == "ready"]
         return SkillCatalogResponse(
-            global_skills=projected_global,
+            global_skills=[item.descriptor for item in global_skills],
             project_skills=[item.descriptor for item in project_skills],
             effective_skills=effective,
             catalog_hash=_catalog_hash(effective),
         )
 
     def list_scope(self, scope: SkillScope, project: Project | None = None) -> list[SkillDescriptor]:
-        root = self._root_for(scope, project)
-        return [item.descriptor for item in self._scan_root(root, scope)]
+        _root, found, _available = self._scope_entries(scope, project)
+        return [item.descriptor for item in found]
 
     def read_skill(self, scope: SkillScope, name: str, project: Project | None = None) -> str:
         directory = self._skill_directory(scope, name, project)
@@ -154,25 +156,27 @@ class SkillManager:
         return directory
 
     def save_skill(self, scope: SkillScope, name: str, content: str, project: Project | None = None) -> SkillDescriptor:
-        directory = self._skill_directory(scope, name, project)
-        descriptor = self._parse_directory(directory, scope, content_override=content)
-        if descriptor.name != name:
-            raise ValueError("A Skill name cannot be changed by editing SKILL.md")
-        target = directory / "SKILL.md"
-        temporary = target.with_suffix(".md.tmp")
-        temporary.write_text(content, encoding="utf-8", newline="\n")
-        os.replace(temporary, target)
-        return self._parse_directory(directory, scope, self._load_provenance(self._root_for(scope, project)).get(name))
+        with self._mutation_lock(scope, project):
+            directory = self._skill_directory(scope, name, project)
+            descriptor = self._parse_directory(directory, scope, content_override=content)
+            if descriptor.name != name:
+                raise ValueError("A Skill name cannot be changed by editing SKILL.md")
+            target = directory / "SKILL.md"
+            temporary = target.with_suffix(".md.tmp")
+            temporary.write_text(content, encoding="utf-8", newline="\n")
+            os.replace(temporary, target)
+            return self._parse_directory(directory, scope, self._load_provenance(self._root_for(scope, project)).get(name))
 
     def delete_skill(self, scope: SkillScope, name: str, project: Project | None = None) -> None:
-        directory = self._skill_directory(scope, name, project)
-        _assert_tree_is_safe(directory)
-        shutil.rmtree(directory)
-        root = self._root_for(scope, project)
-        provenance = self._load_provenance(root)
-        if name in provenance:
-            provenance.pop(name)
-            self._write_provenance(root, provenance)
+        with self._mutation_lock(scope, project):
+            directory = self._skill_directory(scope, name, project)
+            _assert_tree_is_safe(directory)
+            shutil.rmtree(directory)
+            root = self._root_for(scope, project)
+            provenance = self._load_provenance(root)
+            if name in provenance:
+                provenance.pop(name)
+                self._write_provenance(root, provenance)
 
     def install_local(
         self,
@@ -186,14 +190,15 @@ class SkillManager:
         if not source.is_dir():
             raise ValueError("Local Skill source must be an existing directory")
         descriptor = self._parse_directory(source, scope)
-        return self._install_directory(
-            scope,
-            source,
-            descriptor,
-            project=project,
-            replace=replace,
-            provenance={"source": "local", "path": str(source)},
-        )
+        with self._mutation_lock(scope, project):
+            return self._install_directory(
+                scope,
+                source,
+                descriptor,
+                project=project,
+                replace=replace,
+                provenance={"source": "local", "path": str(source)},
+            )
 
     def install_git(
         self,
@@ -205,139 +210,100 @@ class SkillManager:
         project: Project | None = None,
         replace: bool = False,
     ) -> SkillDescriptor:
-        normalized_url = url.strip()
-        if not normalized_url:
-            raise ValueError("Git repository URL is required")
-        with tempfile.TemporaryDirectory(prefix="hyperagent-skill-git-") as temporary:
-            checkout = Path(temporary) / "repository"
-            command = ["git", "clone", "--depth", "1"]
-            if ref and ref.strip():
-                command.extend(["--branch", ref.strip()])
-            command.extend([normalized_url, str(checkout)])
-            try:
-                result = subprocess.run(command, capture_output=True, text=True, timeout=90, check=False)
-            except FileNotFoundError as exc:
-                raise ValueError("Git is required to install a Skill from a repository") from exc
-            except subprocess.TimeoutExpired as exc:
-                raise ValueError("Git clone timed out") from exc
-            if result.returncode != 0:
-                message = (result.stderr or result.stdout or "git clone failed").strip()
-                raise ValueError(f"Unable to clone Skill repository: {message}")
-            source = _safe_subdirectory(checkout, subdirectory)
-            descriptor = self._parse_directory(source, scope)
-            revision = subprocess.run(
-                ["git", "-C", str(checkout), "rev-parse", "HEAD"],
-                capture_output=True,
-                text=True,
-                timeout=15,
-                check=False,
-            )
-            git_revision = revision.stdout.strip() if revision.returncode == 0 else None
-            return self._install_directory(
-                scope,
-                source,
-                descriptor,
-                project=project,
-                replace=replace,
-                provenance={
-                    "source": "git",
-                    "url": normalized_url,
-                    "ref": ref.strip() if ref else None,
-                    "subdirectory": subdirectory.strip() if subdirectory else None,
-                    "revision": git_revision,
-                },
-            )
+        with self._mutation_lock(scope, project):
+            normalized_url = _validated_git_repository_url(url)
+            with tempfile.TemporaryDirectory(prefix="hyperagent-skill-git-") as temporary:
+                checkout = Path(temporary) / "repository"
+                command = ["git", "clone", "--depth", "1"]
+                if ref and ref.strip():
+                    command.extend(["--branch", ref.strip()])
+                command.extend([normalized_url, str(checkout)])
+                try:
+                    result = subprocess.run(command, capture_output=True, text=True, timeout=90, check=False)
+                except FileNotFoundError as exc:
+                    raise ValueError("Git is required to install a Skill from a repository") from exc
+                except subprocess.TimeoutExpired as exc:
+                    raise ValueError("Git clone timed out") from exc
+                if result.returncode != 0:
+                    message = (result.stderr or result.stdout or "git clone failed").strip()
+                    raise ValueError(f"Unable to clone Skill repository: {message}")
+                source = _safe_subdirectory(checkout, subdirectory)
+                descriptor = self._parse_directory(
+                    source,
+                    scope,
+                    require_directory_name_match=source != checkout,
+                )
+                revision = subprocess.run(
+                    ["git", "-C", str(checkout), "rev-parse", "HEAD"],
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                    check=False,
+                )
+                git_revision = revision.stdout.strip() if revision.returncode == 0 else None
+                return self._install_directory(
+                    scope,
+                    source,
+                    descriptor,
+                    project=project,
+                    replace=replace,
+                    provenance={
+                        "source": "git",
+                        "url": normalized_url,
+                        "ref": ref.strip() if ref else None,
+                        "subdirectory": subdirectory.strip() if subdirectory else None,
+                        "revision": git_revision,
+                    },
+                )
 
     def refresh_git(self, scope: SkillScope, name: str, project: Project | None = None) -> SkillDescriptor:
-        root = self._root_for(scope, project)
-        provenance = self._load_provenance(root).get(name)
-        if not isinstance(provenance, dict) or provenance.get("source") != "git" or not isinstance(provenance.get("url"), str):
-            raise ValueError(f"Skill '{name}' has no Git installation source")
-        return self.install_git(
-            scope,
-            provenance["url"],
-            ref=provenance.get("ref") if isinstance(provenance.get("ref"), str) else None,
-            subdirectory=provenance.get("subdirectory") if isinstance(provenance.get("subdirectory"), str) else None,
-            project=project,
-            replace=True,
+        with self._mutation_lock(scope, project):
+            root = self._checked_root_for(scope, project)
+            provenance = self._load_provenance(root).get(name)
+            if not isinstance(provenance, dict) or provenance.get("source") != "git" or not isinstance(provenance.get("url"), str):
+                raise ValueError(f"Skill '{name}' has no Git installation source")
+            return self.install_git(
+                scope,
+                provenance["url"],
+                ref=provenance.get("ref") if isinstance(provenance.get("ref"), str) else None,
+                subdirectory=provenance.get("subdirectory") if isinstance(provenance.get("subdirectory"), str) else None,
+                project=project,
+                replace=True,
+            )
+
+    def sources_for_runtime(self, project: Project) -> SkillSources:
+        """Resolve live Skill directories for one runtime invocation.
+
+        Resources are not copied per Run. Immutable version storage belongs to
+        the separate install/edit lifecycle design, not to runtime discovery.
+        """
+        global_root, global_skills, global_available = self._scope_entries(
+            "global",
+            None,
+            require_safe_tree=True,
         )
-
-    def snapshot_for_run(self, run_id: str, project: Project) -> SkillSnapshot:
-        target = self.snapshot_root / run_id
-        manifest_path = target / _MANIFEST_FILE
-        if manifest_path.is_file():
-            return self._read_snapshot(target, manifest_path)
-
-        catalog = self.catalog(project)
-        self.snapshot_root.mkdir(parents=True, exist_ok=True)
-        global_skills = self._scan_root(self.global_root, "global")
-        project_root = self.project_root(project)
-        project_skills = self._scan_root(project_root, "project")
-        temporary = self.snapshot_root / f".{run_id}.tmp"
-        if temporary.exists():
-            shutil.rmtree(temporary)
-        try:
-            (temporary / "global").mkdir(parents=True)
-            (temporary / "project").mkdir(parents=True)
-            for found in [*global_skills, *project_skills]:
-                if found.descriptor.status != "ready":
-                    continue
-                destination_scope = "global" if found.descriptor.scope == "global" else "project"
-                _copy_skill_tree(found.directory, temporary / destination_scope / found.descriptor.name)
-            manifest = {
-                "version": "skill_snapshot.v1",
-                "catalog_hash": catalog.catalog_hash,
-                "effective_skills": [item.model_dump(mode="json") for item in catalog.effective_skills],
-            }
-            (temporary / _MANIFEST_FILE).write_text(json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
-            os.replace(temporary, target)
-        except Exception:
-            if temporary.exists():
-                shutil.rmtree(temporary, ignore_errors=True)
-            raise
-        return SkillSnapshot(
-            global_root=target / "global",
-            project_root=target / "project",
-            catalog_hash=catalog.catalog_hash,
-            effective_skills=tuple(catalog.effective_skills),
+        project_root, project_skills, project_available = self._scope_entries(
+            "project",
+            project,
+            require_safe_tree=True,
         )
-
-    def prune_run_snapshots(
-        self,
-        *,
-        active_run_ids: set[str],
-    ) -> int:
-        """Remove terminal and orphaned Run snapshots without touching active Runs."""
-
-        if not self.snapshot_root.exists() or self.snapshot_root.is_symlink():
-            return 0
-
-        removed = 0
-        for child in self.snapshot_root.iterdir():
-            if not child.is_dir() and not child.is_symlink():
-                continue
-            if child.name in active_run_ids:
-                continue
-            if child.is_symlink():
-                child.unlink()
-            else:
-                shutil.rmtree(child)
-            removed += 1
-        return removed
-
-    def _read_snapshot(self, target: Path, manifest_path: Path) -> SkillSnapshot:
-        try:
-            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-            items = manifest.get("effective_skills", [])
-            if not isinstance(items, list):
-                raise ValueError("effective_skills must be a list")
-            skills = tuple(SkillDescriptor.model_validate(item) for item in items)
-            catalog_hash = manifest.get("catalog_hash")
-            if not isinstance(catalog_hash, str) or not catalog_hash:
-                raise ValueError("catalog_hash is missing")
-        except (OSError, ValueError, json.JSONDecodeError) as exc:
-            raise ValueError("Stored Skill Run snapshot is invalid") from exc
-        return SkillSnapshot(target / "global", target / "project", catalog_hash, skills)
+        effective = [
+            item.descriptor
+            for item in [*global_skills, *project_skills]
+            if item.descriptor.status == "ready"
+        ]
+        available_scopes: set[SkillScope] = set()
+        if global_available:
+            available_scopes.add("global")
+        if project_available:
+            available_scopes.add("project")
+        return SkillSources(
+            global_root=global_root,
+            project_root=project_root,
+            catalog_hash=_catalog_hash(effective),
+            effective_skills=tuple(effective),
+            available_scopes=frozenset(available_scopes),
+        )
 
     def _install_directory(
         self,
@@ -349,11 +315,13 @@ class SkillManager:
         replace: bool,
         provenance: dict[str, object],
     ) -> SkillDescriptor:
-        root = self._root_for(scope, project)
+        root = self._checked_root_for(scope, project)
         root.mkdir(parents=True, exist_ok=True)
         destination = root / descriptor.name
         if destination.exists() and not replace:
             raise ValueError(f"Skill '{descriptor.name}' already exists in the {scope} directory")
+        if destination.exists():
+            _assert_tree_is_safe(destination)
         destination_resolved = destination.resolve() if destination.exists() else destination.absolute()
         if source == destination_resolved:
             raise ValueError("A Skill cannot be installed from its destination directory")
@@ -413,6 +381,22 @@ class SkillManager:
                 found.append(_FoundSkill(descriptor, child))
         return found
 
+    def _scope_entries(
+        self,
+        scope: SkillScope,
+        project: Project | None,
+        *,
+        require_safe_tree: bool = False,
+    ) -> tuple[Path, list[_FoundSkill], bool]:
+        root = self._root_for(scope, project)
+        try:
+            self._assert_root_is_safe(scope, project, root)
+            if require_safe_tree and root.is_dir():
+                _assert_tree_is_safe(root)
+        except ValueError:
+            return root, [], False
+        return root, self._scan_root(root, scope), True
+
     def _parse_directory(
         self,
         directory: Path,
@@ -420,6 +404,7 @@ class SkillManager:
         provenance: object | None = None,
         *,
         content_override: str | None = None,
+        require_directory_name_match: bool = True,
     ) -> SkillDescriptor:
         if not directory.is_dir():
             raise ValueError("Skill source must be a directory")
@@ -443,7 +428,7 @@ class SkillManager:
         description = metadata.get("description")
         if not isinstance(name, str) or not _SKILL_NAME.fullmatch(name):
             raise ValueError("SKILL.md frontmatter requires a lowercase kebab-case name")
-        if name != directory.name:
+        if require_directory_name_match and name != directory.name:
             raise ValueError("Skill directory name must match frontmatter name")
         if not isinstance(description, str) or not description.strip():
             raise ValueError("SKILL.md frontmatter requires a description")
@@ -469,12 +454,37 @@ class SkillManager:
             raise ValueError("A project is required for project-scoped Skills")
         return self.project_root(project)
 
+    def _checked_root_for(self, scope: SkillScope, project: Project | None) -> Path:
+        root = self._root_for(scope, project)
+        self._assert_root_is_safe(scope, project, root)
+        return root
+
+    def _mutation_lock(self, scope: SkillScope, project: Project | None) -> threading.RLock:
+        root = self._root_for(scope, project).absolute()
+        key = os.path.normcase(str(root))
+        with self._mutation_locks_guard:
+            lock = self._mutation_locks.get(key)
+            if lock is None:
+                lock = threading.RLock()
+                self._mutation_locks[key] = lock
+            return lock
+
+    def _assert_root_is_safe(self, scope: SkillScope, project: Project | None, root: Path) -> None:
+        if scope == "global":
+            allowed_container = self.state_root
+        else:
+            if project is None:
+                raise ValueError("A project is required for project-scoped Skills")
+            allowed_container = Path(project.canonical_path)
+        _assert_skill_root_is_safe(root, allowed_container)
+
     def _skill_directory(self, scope: SkillScope, name: str, project: Project | None) -> Path:
         if not _SKILL_NAME.fullmatch(name):
             raise ValueError("Skill name must be lowercase kebab-case")
-        directory = self._root_for(scope, project) / name
+        directory = self._checked_root_for(scope, project) / name
         if not directory.is_dir():
             raise ValueError(f"Skill '{name}' was not found in the {scope} directory")
+        _assert_tree_is_safe(directory)
         return directory
 
     @staticmethod
@@ -485,11 +495,14 @@ class SkillManager:
         try:
             document = json.loads(path.read_text(encoding="utf-8"))
             skills = document.get("skills", {}) if isinstance(document, dict) else {}
-            return {
-                name: value
+            entries = {
+                name: dict(value)
                 for name, value in skills.items()
                 if isinstance(name, str) and isinstance(value, dict)
             }
+            if _redact_git_credentials_from_provenance(entries):
+                SkillManager._write_provenance(root, entries)
+            return entries
         except (OSError, json.JSONDecodeError):
             return {}
 
@@ -521,10 +534,8 @@ def _tree_fingerprint(directory: Path, *, content_override: str | None = None) -
     resource_count = 0
     file_count = 0
     total_size = 0
-    for path in sorted((item for item in directory.rglob("*") if item.is_file()), key=lambda item: item.relative_to(directory).as_posix()):
+    for path in _safe_tree_files(directory):
         relative = path.relative_to(directory).as_posix()
-        if path.is_symlink():
-            raise ValueError("Skill directories cannot contain symbolic links")
         file_count += 1
         if file_count > _MAX_SKILL_TREE_FILES:
             raise ValueError("Skill directory contains too many files")
@@ -544,18 +555,90 @@ def _tree_fingerprint(directory: Path, *, content_override: str | None = None) -
     return digest.hexdigest(), resource_count
 
 
+def _safe_tree_files(directory: Path) -> list[Path]:
+    files: list[Path] = []
+    stack = [directory]
+    while stack:
+        current = stack.pop()
+        _assert_path_is_safe(current)
+        try:
+            entries = list(os.scandir(current))
+        except OSError as exc:
+            raise ValueError(f"Unable to inspect Skill directory: {exc}") from exc
+        for entry in entries:
+            child = Path(entry.path)
+            if child.name in _IGNORED_SKILL_ENTRY_NAMES:
+                continue
+            _assert_path_is_safe(child)
+            if entry.is_dir(follow_symlinks=False):
+                stack.append(child)
+            elif entry.is_file(follow_symlinks=False):
+                files.append(child)
+    return sorted(files, key=lambda item: item.relative_to(directory).as_posix())
+
+
 def _assert_tree_is_safe(directory: Path) -> None:
-    if directory.is_symlink():
-        raise ValueError("Skill directories cannot be symbolic links")
-    for path in directory.rglob("*"):
-        if path.is_symlink():
-            raise ValueError("Skill directories cannot contain symbolic links")
+    stack = [directory]
+    while stack:
+        current = stack.pop()
+        _assert_path_is_safe(current)
+        try:
+            entries = list(os.scandir(current))
+        except OSError as exc:
+            raise ValueError(f"Unable to inspect Skill directory: {exc}") from exc
+        for entry in entries:
+            child = Path(entry.path)
+            if child.name in _IGNORED_SKILL_ENTRY_NAMES:
+                continue
+            _assert_path_is_safe(child)
+            if entry.is_dir(follow_symlinks=False):
+                stack.append(child)
+
+
+def _assert_path_is_safe(path: Path) -> None:
+    if path.is_symlink() or _is_reparse_point(path):
+        raise ValueError(_UNSAFE_LINK_ERROR)
+
+
+def _is_reparse_point(path: Path) -> bool:
+    try:
+        attributes = getattr(path.lstat(), "st_file_attributes", 0)
+    except FileNotFoundError:
+        return False
+    return bool(attributes & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0))
+
+
+def _assert_skill_root_is_safe(root: Path, allowed_container: Path) -> None:
+    root_absolute = root.absolute()
+    container_absolute = allowed_container.absolute()
+    try:
+        relative = root_absolute.relative_to(container_absolute)
+    except ValueError as exc:
+        raise ValueError("Skill root must stay within its owning directory") from exc
+
+    current = container_absolute
+    _assert_path_is_safe(current)
+    for part in relative.parts:
+        current = current / part
+        if current.exists():
+            _assert_path_is_safe(current)
+    try:
+        resolved_root = root.resolve(strict=False)
+        resolved_container = container_absolute.resolve(strict=False)
+        resolved_root.relative_to(resolved_container)
+    except ValueError as exc:
+        raise ValueError("Skill root must stay within its owning directory") from exc
 
 
 def _copy_skill_tree(source: Path, destination: Path) -> None:
     _assert_tree_is_safe(source)
     _tree_fingerprint(source)
-    shutil.copytree(source, destination, copy_function=shutil.copy2)
+    shutil.copytree(
+        source,
+        destination,
+        copy_function=shutil.copy2,
+        ignore=shutil.ignore_patterns(*_IGNORED_SKILL_ENTRY_NAMES),
+    )
 
 
 def _safe_subdirectory(repository: Path, value: str | None) -> Path:
@@ -572,6 +655,41 @@ def _safe_subdirectory(repository: Path, value: str | None) -> Path:
     if not resolved.is_dir():
         raise ValueError("Git Skill subdirectory was not found")
     return resolved
+
+
+def _validated_git_repository_url(value: str) -> str:
+    normalized = value.strip()
+    if not normalized:
+        raise ValueError("Git repository URL is required")
+    if _without_http_url_userinfo(normalized) != normalized:
+        raise ValueError(
+            "Git repository URLs must not include a username or token. "
+            "Use an SSH URL or Git Credential Manager instead."
+        )
+    return normalized
+
+
+def _redact_git_credentials_from_provenance(entries: dict[str, dict[str, object]]) -> bool:
+    changed = False
+    for entry in entries.values():
+        if entry.get("source") != "git" or not isinstance(entry.get("url"), str):
+            continue
+        url = entry["url"]
+        redacted = _without_http_url_userinfo(url)
+        if redacted != url:
+            entry["url"] = redacted
+            changed = True
+    return changed
+
+
+def _without_http_url_userinfo(value: str) -> str:
+    try:
+        parsed = urlsplit(value)
+    except ValueError:
+        return value
+    if parsed.scheme.lower() not in {"http", "https"} or parsed.username is None:
+        return value
+    return urlunsplit((parsed.scheme, parsed.netloc.rpartition("@")[2], parsed.path, parsed.query, parsed.fragment))
 
 
 def _catalog_hash(skills: list[SkillDescriptor]) -> str:

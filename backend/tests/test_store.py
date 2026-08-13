@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from app.models import ApprovalStatus, ExecutionBackend, PermissionDecision, PermissionPolicy, ProjectPermissionPreset, RunStatus, permission_policy_for_preset
-from app.store import SCHEMA_VERSION, Store
+from app.store import SCHEMA_VERSION, Store, snapshot_hash
 
 
 def test_project_conversation_and_run_are_persistent(tmp_path: Path):
@@ -475,6 +475,42 @@ def test_legacy_model_key_references_are_redacted_from_runs_and_messages(tmp_pat
     assert store.redact_legacy_model_key_references() == 2
     assert store.run(run.id).error_message == "Set OPENAI_API_KEY to run Test."
     assert "sk-test-secret" not in store.message(assistant.id).content
+
+
+def test_schema_v8_redacts_credentials_from_historic_skill_audits(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    database = tmp_path / "state" / "foundation.sqlite3"
+    store = Store(database)
+    project = store.open_project(str(workspace))
+    conversation = store.create_conversation(project.id)
+    snapshot = {
+        "revision": 1,
+        "skills": {
+            "version": "skill_sources.v1",
+            "catalog_hash": "catalog",
+            "skills": [{"name": "release-notes", "git_url": "https://user:secret@example.test/skills.git"}],
+        },
+    }
+    _message, run = store.begin_run(conversation.id, "first", {}, snapshot)
+    store.conn.execute("PRAGMA user_version = 7")
+    store.conn.commit()
+    store.close()
+
+    migrated = Store(database)
+    persisted_run = migrated.conn.execute(
+        "SELECT capability_snapshot_json FROM runs WHERE id = ?",
+        (run.id,),
+    ).fetchone()["capability_snapshot_json"]
+    persisted_revision = migrated.conn.execute(
+        "SELECT snapshot_json, snapshot_hash FROM run_capability_snapshots WHERE run_id = ?",
+        (run.id,),
+    ).fetchone()
+
+    assert "secret" not in persisted_run
+    assert "secret" not in persisted_revision["snapshot_json"]
+    assert persisted_revision["snapshot_hash"] == snapshot_hash(persisted_revision["snapshot_json"])
+    assert migrated.run(run.id).capability_snapshot["skills"]["skills"][0]["git_url"] == "https://example.test/skills.git"
 
 
 def test_secondary_indexes_exist_after_migration(tmp_path: Path):

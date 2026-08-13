@@ -158,28 +158,30 @@ Skill 和 MCP 仍遵循按需加载：先根据用户任务匹配能力，再加
 
 - 全局 Skill 根目录为 `~/.hyperagent/skills/<skill-name>/SKILL.md`；项目 Skill 根目录为 `<project>/.hyperagent/skills/<skill-name>/SKILL.md`。不读取或共享 `~/.claude/skills`，也不依赖 `~/.hyperagent/hyperagent` 这样的双层状态目录。
 - Skill 目录是唯一内容源，目录可包含 `scripts/`、模板、参考资料和其他资源。`SKILL.md` 必须是 UTF-8、带 YAML frontmatter，且其小写 kebab-case `name` 必须与目录名一致，并声明非空 `description`。
+- Skill 根及其内容树必须是所属容器内的普通物理目录；symbolic link、Windows junction 或其他 reparse point 会被拒绝，不会被发现、编辑、删除或挂载给 Runtime。
 - 外部直接复制进根目录的标准 Skill 会在下次目录扫描时自动发现，标记为 `external`；不要求先通过应用安装。
-- 项目同名 Skill 覆盖全局 Skill。设置页保留被覆盖的全局项并标记 `shadowed`，有效清单只采用项目版本。
+- 全局与项目同名 Skill 可以同时使用。设置页和 Composer 都保留两项并标记其作用域；`/skill global/<name>` 与 `/skill project/<name>` 显式选择来源。兼容未带作用域的 `/skill <name>` 时，优先项目来源，不存在时回退到全局来源。
 
 #### 安装与设置页
 
 - Settings 增加 Skills 页签，按 Global / 当前 Project 明确区分作用域，展示来源、状态、附属资源数量和 Git 元数据。
 - 添加操作支持从本地 Skill 目录复制安装，或从 Git URL 克隆安装；Git 安装可指定 ref 和仓库内 Skill 子目录。
+- HTTP(S) Git 地址不得嵌入用户名或令牌；使用 SSH 地址或 Git Credential Manager 完成认证。旧安装来源和历史 Run 审计中的 HTTP(S) userinfo 会在读取/启动迁移时被清除。
 - 支持读取和编辑已安装 `SKILL.md`、刷新 Git 来源、删除 Skill。安装来源记录在 Skill 根目录的 `.hyperagent-installations.json`，只用于刷新和来源展示，不替代目录发现。
 - Git 刷新保留原 URL、ref 和子目录。M2 不提供 Skill 市场、自动拉取、自动依赖安装或信任评分。
 
 #### Run 加载、资源与权限
 
-- 每次新 Run 在启动前将当时的有效 Skill 内容复制为不可变快照，路径为 `~/.hyperagent/runtime/skill-snapshots/<run-id>/`。同一 Run 的 approval resume 始终读取该快照，即使用户之后编辑、删除或新装 Skill；无 Skill 的 Run 也写入空快照。
-- 使用 Deep Agents 原生 `SkillsMiddleware` 做渐进式发现和 `SKILL.md` 加载，不在 HyperAgent 重新实现 Skill prompt 解析器。`CompositeBackend` 将快照挂载为 `/skills/global/` 和 `/skills/project/`，后者在 Deep Agents 中有更高优先级。
-- Chat only Run 只能读取 `/skills/**`，不能读取项目文件、写入或执行。受控 workspace Run 可无额外读取审批地访问只读快照，但不能改写快照；项目文件和执行仍遵循该 Run 的原有权限快照与 Approval。
-- Full access 的本地 Shell Run 通过 `HYPERAGENT_SKILLS_GLOBAL_ROOT` 和 `HYPERAGENT_SKILLS_PROJECT_ROOT` 访问同一只读快照中的资源程序。执行仍由既有 `execute` 工具和审批策略控制，不为 Skill 建立旁路执行通道。
+- 新 Run 在启动时记录当时有效 Skill 的清单和内容哈希用于审计；Skill 资源不再按 Run 复制，Runtime 直接从全局和项目 Skill 目录读取。编辑、重新安装与审批恢复之间的版本固定将在独立的 Skill 版本管理机制中处理。
+- 使用 Deep Agents 原生 `SkillsMiddleware` 做渐进式发现和 `SKILL.md` 加载，不在 HyperAgent 重新实现 Skill prompt 解析器。`CompositeBackend` 将当前 Skill 根目录同时挂载为 `/skills/global/` 和 `/skills/project/`；HyperAgent 在其元数据加载层保留两个来源并加作用域名称，避免 Deep Agents 的同名去重隐藏其中一项。
+- Chat only Run 只能读取 `/skills/**`，不能读取项目文件、写入或执行。受控 workspace Run 可无额外读取审批地访问只读的 Skill 路由；项目文件和执行仍遵循该 Run 的原有权限快照与 Approval。
+- Full access 的本地 Shell Run 通过 `HYPERAGENT_SKILLS_GLOBAL_ROOT` 和 `HYPERAGENT_SKILLS_PROJECT_ROOT` 访问当前 Skill 目录中的资源程序。执行仍由既有 `execute` 工具和审批策略控制，不为 Skill 建立旁路执行通道。
 
 #### 审计与退出条件
 
 - 有效 Skill 清单和内容哈希写入现有 `capability_snapshot` 的 `skills` 字段，不修改高扇出的 Run 数据库 schema 或公开 `RunCapabilitySummary` 合同。
 - 读取 `/skills/<scope>/<name>/SKILL.md` 时记录持久 `skill.loaded` Run 事件，RunTimeline 显示实际加载的 Skill；普通聊天只有在 Skill 被模型按需读取时才出现该痕迹。
-- 验证退出条件：全局/项目目录发现和覆盖正确；本地/Git 安装、Git 刷新、外部复制、编辑和删除可用；Skill 资源能在允许执行的 Run 中通过快照运行；拒绝、取消和恢复仍复用同一 Run 的权限、事件和 Approval 语义。
+- 验证退出条件：全局/项目目录发现和覆盖正确；本地/Git 安装、Git 刷新、外部复制、编辑和删除可用；Skill 资源能在允许执行的 Run 中从当前目录运行；拒绝、取消和恢复仍复用同一 Run 的权限、事件和 Approval 语义。
 
 ### 7.4 里程碑 M3：内置 web-research 能力
 

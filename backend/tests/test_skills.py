@@ -1,7 +1,8 @@
+import asyncio
 import importlib
 import json
 import subprocess
-from datetime import UTC, datetime, timedelta
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
@@ -10,10 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import app.runtime as runtime
-from app.models import RunStatus
-from app.service import RuntimeService
 from app.skills import SkillManager
-from app.store import Store
 
 
 def write_skill(directory: Path, name: str, *, description: str = "Useful test Skill", body: str = "Use the bundled resource.") -> Path:
@@ -30,7 +28,18 @@ def git(repository: Path, *arguments: str) -> None:
     subprocess.run(["git", "-C", str(repository), *arguments], check=True, capture_output=True, text=True)
 
 
-def test_catalog_discovers_copied_skills_and_project_overrides_global(tmp_path: Path):
+def make_junction(link: Path, target: Path) -> None:
+    target.mkdir(parents=True, exist_ok=True)
+    link.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        ["cmd", "/c", "mklink", "/J", str(link), str(target)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_catalog_discovers_copied_skills_from_both_scopes(tmp_path: Path):
     manager = SkillManager(tmp_path / "data")
     project_directory = tmp_path / "project"
     project_directory.mkdir()
@@ -39,9 +48,12 @@ def test_catalog_discovers_copied_skills_and_project_overrides_global(tmp_path: 
 
     catalog = manager.catalog(SimpleNamespace(canonical_path=str(project_directory)))
 
-    assert [(skill.name, skill.source, skill.status) for skill in catalog.global_skills] == [("release-notes", "external", "shadowed")]
+    assert [(skill.name, skill.source, skill.status) for skill in catalog.global_skills] == [("release-notes", "external", "ready")]
     assert [(skill.name, skill.source, skill.status) for skill in catalog.project_skills] == [("release-notes", "external", "ready")]
-    assert [(skill.name, skill.scope, skill.description) for skill in catalog.effective_skills] == [("release-notes", "project", "Project release notes")]
+    assert [(skill.name, skill.scope, skill.description) for skill in catalog.effective_skills] == [
+        ("release-notes", "global", "Global release notes"),
+        ("release-notes", "project", "Project release notes"),
+    ]
 
 
 def test_local_install_edit_and_delete_preserves_directory_resources(tmp_path: Path):
@@ -59,6 +71,55 @@ def test_local_install_edit_and_delete_preserves_directory_resources(tmp_path: P
     assert updated.description == "Updated workflow"
     manager.delete_skill("global", "release-notes")
     assert not (manager.global_root / "release-notes").exists()
+
+
+def test_skill_mutations_serialize_replacements_within_one_scope(tmp_path: Path, monkeypatch):
+    manager = SkillManager(tmp_path / "data")
+    first_source = write_skill(tmp_path / "first", "release-notes", body="First source.")
+    second_source = write_skill(tmp_path / "second", "release-notes", body="Second source.")
+    first_entered = threading.Event()
+    allow_first = threading.Event()
+    second_entered = threading.Event()
+    original_install = manager._install_directory
+    calls = 0
+    calls_guard = threading.Lock()
+    failures: list[BaseException] = []
+
+    def delayed_install(*args, **kwargs):
+        nonlocal calls
+        with calls_guard:
+            calls += 1
+            is_first = calls == 1
+        if is_first:
+            first_entered.set()
+            assert allow_first.wait(timeout=2)
+        else:
+            second_entered.set()
+        return original_install(*args, **kwargs)
+
+    monkeypatch.setattr(manager, "_install_directory", delayed_install)
+
+    def install(source: Path, *, replace: bool) -> None:
+        try:
+            manager.install_local("global", str(source), replace=replace)
+        except BaseException as exc:  # Preserve assertions raised in worker threads.
+            failures.append(exc)
+
+    first = threading.Thread(target=install, args=(first_source,), kwargs={"replace": False})
+    second = threading.Thread(target=install, args=(second_source,), kwargs={"replace": True})
+    first.start()
+    assert first_entered.wait(timeout=2)
+    second.start()
+    assert not second_entered.wait(timeout=0.1)
+    allow_first.set()
+    first.join(timeout=2)
+    second.join(timeout=2)
+
+    assert not first.is_alive()
+    assert not second.is_alive()
+    assert failures == []
+    assert "Second source." in manager.read_skill("global", "release-notes")
+    assert not (manager.global_root / ".release-notes.backup").exists()
 
 
 def test_git_install_and_refresh_retain_subdirectory_provenance(tmp_path: Path):
@@ -92,78 +153,127 @@ def test_git_install_and_refresh_retain_subdirectory_provenance(tmp_path: Path):
     assert "Second revision." in manager.read_skill("global", "release-notes")
 
 
-def test_run_snapshots_are_written_when_empty_and_are_immutable(tmp_path: Path):
+def test_git_install_from_repository_root_excludes_git_metadata(tmp_path: Path):
+    repository = tmp_path / "release-notes"
+    repository.mkdir()
+    git(repository, "init")
+    git(repository, "config", "user.name", "HyperAgent Test")
+    git(repository, "config", "user.email", "test@example.invalid")
+    (repository / "SKILL.md").write_text(
+        "---\nname: release-notes\ndescription: Useful test Skill\n---\n\nRead scripts/render.py.\n",
+        encoding="utf-8",
+    )
+    (repository / "scripts").mkdir()
+    (repository / "scripts" / "render.py").write_text("print('release notes')\n", encoding="utf-8")
+    git(repository, "add", ".")
+    git(repository, "commit", "-m", "initial root skill")
+
+    manager = SkillManager(tmp_path / "data")
+    installed = manager.install_git("global", str(repository))
+    destination = manager.global_root / "release-notes"
+
+    assert installed.resource_count == 1
+    assert (destination / "scripts" / "render.py").is_file()
+    assert not (destination / ".git").exists()
+
+
+def test_git_install_rejects_http_credentials_and_redacts_legacy_provenance(tmp_path: Path):
+    manager = SkillManager(tmp_path / "data")
+    with pytest.raises(ValueError, match="must not include a username or token"):
+        manager.install_git("global", "https://user:secret@example.test/skills.git")
+
+    legacy = write_skill(manager.global_root, "release-notes")
+    provenance_path = manager.global_root / ".hyperagent-installations.json"
+    provenance_path.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "skills": {
+                    "release-notes": {
+                        "source": "git",
+                        "url": "https://user:secret@example.test/skills.git",
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    descriptor = manager.catalog().global_skills[0]
+    persisted = json.loads(provenance_path.read_text(encoding="utf-8"))
+    assert legacy.is_dir()
+    assert descriptor.git_url == "https://example.test/skills.git"
+    assert "secret" not in provenance_path.read_text(encoding="utf-8")
+    assert persisted["skills"]["release-notes"]["url"] == "https://example.test/skills.git"
+
+
+def test_runtime_sources_use_live_global_and_project_skill_roots(tmp_path: Path):
     manager = SkillManager(tmp_path / "data")
     project_directory = tmp_path / "project"
     project_directory.mkdir()
     project = SimpleNamespace(canonical_path=str(project_directory))
 
-    empty = manager.snapshot_for_run("run-empty", project)
+    empty = manager.sources_for_runtime(project)
     assert not empty.enabled
-    assert (manager.snapshot_root / "run-empty" / "skill-snapshot.json").is_file()
     write_skill(manager.global_root, "release-notes", body="Newly installed.")
-    assert not manager.snapshot_for_run("run-empty", project).enabled
+    current = manager.sources_for_runtime(project)
+    assert current.enabled
+    assert current.global_root == manager.global_root
+    assert current.project_root == manager.project_root(project)
+    assert not (manager.state_root / "runtime" / "skill-snapshots").exists()
+    assert "Newly installed." in (current.global_root / "release-notes" / "SKILL.md").read_text(encoding="utf-8")
 
-    snapshot = manager.snapshot_for_run("run-with-skill", project)
-    assert snapshot.enabled
     (manager.global_root / "release-notes" / "SKILL.md").write_text(
         "---\nname: release-notes\ndescription: Useful test Skill\n---\n\nChanged later.\n",
         encoding="utf-8",
     )
-    assert "Newly installed." in (snapshot.global_root / "release-notes" / "SKILL.md").read_text(encoding="utf-8")
-    assert manager.snapshot_for_run("run-with-skill", project).catalog_hash == snapshot.catalog_hash
+    assert "Changed later." in (current.global_root / "release-notes" / "SKILL.md").read_text(encoding="utf-8")
 
 
-def test_run_snapshot_pruning_preserves_active_runs_then_removes_terminal_and_orphaned(tmp_path: Path):
+@pytest.mark.skipif(__import__("os").name != "nt", reason="Windows junction test")
+def test_project_skill_root_junction_is_not_discovered_or_mounted(tmp_path: Path):
     manager = SkillManager(tmp_path / "data")
     project_directory = tmp_path / "project"
     project_directory.mkdir()
     project = SimpleNamespace(canonical_path=str(project_directory))
-    for run_id in ("active", "recent", "expired", "orphan"):
-        manager.snapshot_for_run(run_id, project)
+    external_root = tmp_path / "outside-project-skills"
+    write_skill(external_root, "outside-skill")
+    make_junction(project_directory / ".hyperagent" / "skills", external_root)
 
-    removed = manager.prune_run_snapshots(
-        active_run_ids={"active"},
-    )
+    catalog = manager.catalog(project)
+    assert catalog.project_skills == []
+    sources = manager.sources_for_runtime(project)
+    assert "project" not in sources.available_scopes
+    assert not any(skill.scope == "project" for skill in sources.effective_skills)
+    with pytest.raises(ValueError, match="reparse|symbolic|owning"):
+        manager.read_skill("project", "outside-skill", project)
+    assert (external_root / "outside-skill" / "SKILL.md").is_file()
 
-    assert removed == 3
-    assert (manager.snapshot_root / "active").is_dir()
-    assert not (manager.snapshot_root / "recent").exists()
-    assert not (manager.snapshot_root / "expired").exists()
-    assert not (manager.snapshot_root / "orphan").exists()
 
-
-def test_runtime_service_prunes_terminal_and_orphaned_run_snapshots(tmp_path: Path):
-    workspace = tmp_path / "workspace"
-    workspace.mkdir()
-    store = Store(tmp_path / "data" / "foundation.sqlite3")
-    project = store.open_project(str(workspace))
-    conversation = store.create_conversation(project.id)
+@pytest.mark.skipif(__import__("os").name != "nt", reason="Windows junction test")
+def test_project_skill_junction_invalidates_scope_without_deleting_target(tmp_path: Path):
     manager = SkillManager(tmp_path / "data")
-    service = RuntimeService(store, manager)
+    project_directory = tmp_path / "project"
+    project_directory.mkdir()
+    project = SimpleNamespace(canonical_path=str(project_directory))
+    write_skill(manager.global_root, "global-skill")
+    project_root = manager.project_root(project)
+    project_root.mkdir(parents=True)
+    external_skill = write_skill(tmp_path / "outside-project", "project-skill")
+    make_junction(project_root / "project-skill", external_skill)
 
-    _message, active = store.begin_run(conversation.id, "active", {"mode": "demo"})
-    _message, recent = store.begin_run(conversation.id, "recent", {"mode": "demo"})
-    _message, expired = store.begin_run(conversation.id, "expired", {"mode": "demo"})
-    for run in (active, recent, expired):
-        manager.snapshot_for_run(run.id, project)
-    store.mark_run(recent.id, RunStatus.SUCCEEDED)
-    store.mark_run(expired.id, RunStatus.SUCCEEDED)
-    store.conn.execute(
-        "UPDATE runs SET finished_at = ? WHERE id = ?",
-        ((datetime.now(UTC) - timedelta(days=8)).isoformat(), expired.id),
-    )
-    manager.snapshot_for_run("orphan", project)
-
-    service._prune_skill_snapshots()
-
-    assert (manager.snapshot_root / active.id).is_dir()
-    assert not (manager.snapshot_root / recent.id).exists()
-    assert not (manager.snapshot_root / expired.id).exists()
-    assert not (manager.snapshot_root / "orphan").exists()
+    catalog = manager.catalog(project)
+    assert [(skill.name, skill.status) for skill in catalog.project_skills] == [("project-skill", "invalid")]
+    assert "reparse" in (catalog.project_skills[0].error or "").lower() or "symbolic" in (catalog.project_skills[0].error or "").lower()
+    sources = manager.sources_for_runtime(project)
+    assert sources.available_scopes == frozenset({"global"})
+    assert [skill.name for skill in sources.effective_skills] == ["global-skill"]
+    with pytest.raises(ValueError, match="reparse|symbolic"):
+        manager.delete_skill("project", "project-skill", project)
+    assert (external_skill / "SKILL.md").is_file()
 
 
-def test_native_deep_agents_skills_middleware_discovers_the_run_snapshot(tmp_path: Path):
+def test_native_deep_agents_skills_middleware_discovers_live_skill_roots(tmp_path: Path):
     from deepagents.backends import CompositeBackend, FilesystemBackend, StateBackend
     from deepagents.middleware.skills import SkillsMiddleware
 
@@ -172,12 +282,13 @@ def test_native_deep_agents_skills_middleware_discovers_the_run_snapshot(tmp_pat
     project_directory.mkdir()
     project = SimpleNamespace(canonical_path=str(project_directory))
     write_skill(manager.global_root, "release-notes", body="Use scripts/render.py.")
-    snapshot = manager.snapshot_for_run("run-with-skill", project)
+    write_skill(manager.project_root(project), "release-notes", description="Project-specific instructions.")
+    sources = manager.sources_for_runtime(project)
     backend = CompositeBackend(
         default=StateBackend(),
         routes={
-            "/skills/global/": FilesystemBackend(root_dir=snapshot.global_root, virtual_mode=True),
-            "/skills/project/": FilesystemBackend(root_dir=snapshot.project_root, virtual_mode=True),
+            "/skills/global/": FilesystemBackend(root_dir=sources.global_root, virtual_mode=True),
+            "/skills/project/": FilesystemBackend(root_dir=sources.project_root, virtual_mode=True),
         },
     )
 
@@ -189,12 +300,17 @@ def test_native_deep_agents_skills_middleware_discovers_the_run_snapshot(tmp_pat
     update = middleware.before_agent({}, runtime=None, config={})
 
     assert update is not None
-    assert len(update["skills_metadata"]) == 1
-    metadata = update["skills_metadata"][0]
-    assert metadata["name"] == "release-notes"
-    assert metadata["description"] == "Useful test Skill"
-    assert metadata["path"] == "/skills/global/release-notes/SKILL.md"
-    assert metadata["allowed_tools"] == []
+    assert [(item["name"], item["description"], item["path"]) for item in update["skills_metadata"]] == [
+        ("global/release-notes", "Useful test Skill", "/skills/global/release-notes/SKILL.md"),
+        ("project/release-notes", "Project-specific instructions.", "/skills/project/release-notes/SKILL.md"),
+    ]
+    assert all(item["allowed_tools"] == [] for item in update["skills_metadata"])
+
+    async_update = asyncio.run(middleware.abefore_agent({}, runtime=None, config={}))
+    assert [(item["name"], item["path"]) for item in async_update["skills_metadata"]] == [
+        ("global/release-notes", "/skills/global/release-notes/SKILL.md"),
+        ("project/release-notes", "/skills/project/release-notes/SKILL.md"),
+    ]
 
 
 @pytest.fixture()

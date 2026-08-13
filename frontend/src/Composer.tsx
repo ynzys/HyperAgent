@@ -28,7 +28,7 @@ type ComposerProps = {
   onModelSelect: (profileId: string, modelId: string) => Promise<void>;
 };
 
-const SKILL_ACTIVATION_PREFIX = /^\/skill\s+[a-z0-9]+(?:-[a-z0-9]+)*\s*\n?/;
+const SKILL_ACTIVATION_PREFIX = /^\/skill\s+(?:(?:global|project)\/)?[a-z0-9]+(?:-[a-z0-9]+)*\s*\n?/;
 
 export function Composer({ conversationId, project, queueCount, archived, runActive, compacting, cancelling, canStop, profiles, modelIdsByProfile, selectedProfileId, selectedModelId, contextCapabilityKey, modelSelectionDisabled, conversationRevision, projectPolicyVersion, onSend, onCompact, onCancel, onModelSelect }: ComposerProps) {
   const [draft, setDraft] = useState("");
@@ -174,7 +174,7 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
   }
 
   function activateSkill(skill: SkillDescriptor) {
-    setDraft((current) => `/skill ${skill.name}\n${current.replace(SKILL_ACTIVATION_PREFIX, "")}`);
+    setDraft((current) => `/skill ${skill.scope}/${skill.name}\n${current.replace(SKILL_ACTIVATION_PREFIX, "")}`);
     setSkillMenuOpen(false);
     requestAnimationFrame(() => textareaRef.current?.focus());
   }

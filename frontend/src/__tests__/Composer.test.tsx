@@ -316,13 +316,55 @@ describe("Composer Skills", () => {
 
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Draft release notes" } });
     fireEvent.click(screen.getByRole("menuitem", { name: /release-notes/i }));
-    expect(screen.getByRole("textbox")).toHaveValue("/skill release-notes\nDraft release notes");
+    expect(screen.getByRole("textbox")).toHaveValue("/skill global/release-notes\nDraft release notes");
 
     fireEvent.click(screen.getByRole("button", { name: "Select an installed Skill" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: /project-report/i }));
-    expect(screen.getByRole("textbox")).toHaveValue("/skill project-report\nDraft release notes");
+    expect(screen.getByRole("textbox")).toHaveValue("/skill project/project-report\nDraft release notes");
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
-    expect(onSend).toHaveBeenCalledWith("/skill project-report\nDraft release notes");
+    expect(onSend).toHaveBeenCalledWith("/skill project/project-report\nDraft release notes");
+  });
+
+  it("keeps same-named global and project Skills independently selectable", async () => {
+    vi.spyOn(api, "contextUsage").mockResolvedValue({});
+    vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue({ execution_backend: "filesystem", filesystem_read: "interrupt", filesystem_write: "interrupt", execute: "deny" });
+    vi.spyOn(api, "skills").mockResolvedValue({
+      ...installedSkills,
+      project_skills: [{ name: "release-notes", description: "Project release notes", scope: "project", source: "local", status: "ready", content_hash: "project", resource_count: 1 }],
+      effective_skills: [
+        installedSkills.global_skills[0],
+        { name: "release-notes", description: "Project release notes", scope: "project", source: "local", status: "ready", content_hash: "project", resource_count: 1 },
+      ],
+    });
+
+    render(<Composer
+      conversationId="conversation-1"
+      project={{ id: "project-1", canonical_path: "C:/workspace/demo", display_name: "Demo", trust_state: "trusted", archived: false, removed: false }}
+      queueCount={0}
+      archived={false}
+      runActive={false}
+      compacting={false}
+      cancelling={false}
+      canStop={false}
+      profiles={[]}
+      modelIdsByProfile={{}}
+      selectedProfileId=""
+      selectedModelId=""
+      contextCapabilityKey=""
+      modelSelectionDisabled={false}
+      conversationRevision="0"
+      projectPolicyVersion={0}
+      onSend={vi.fn().mockResolvedValue(undefined)}
+      onCompact={vi.fn().mockResolvedValue(undefined)}
+      onCancel={vi.fn()}
+      onModelSelect={vi.fn().mockResolvedValue(undefined)}
+    />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Select an installed Skill" }));
+    const options = await screen.findAllByRole("menuitem", { name: /release-notes/i });
+    expect(options).toHaveLength(2);
+    fireEvent.click(options[1]);
+    expect(screen.getByRole("textbox")).toHaveValue("/skill project/release-notes\n");
   });
 
   it("shows a usable empty state when no Skills are installed", async () => {

@@ -1,6 +1,6 @@
 # HyperAgent：个人版 Agent 初步目标与方案
 
-> 状态：BaseChat 会话、工具权限管理、原生工具挂载与审批链路已完成；Skill Registry、MCP Gateway、能力按需加载待实施。详见 [HyperAgent-概念与常见问题](HyperAgent-概念与常见问题.md) 第 10 节。
+> 状态：BaseChat 会话、工具权限管理、原生工具挂载与审批链路已完成；Skill M2（目录发现、全局/项目安装、Settings 管理、Run 按需加载）已完成。更广义的 Capability Registry、MCP Gateway 和版本化 Skill 运行时仍是后续阶段。
 > 目标：构建运行在个人电脑上的通用 Agent，并将编码作为可按需启用的核心能力，而不是将产品做成仅面向企业代码仓库的编码 Agent。
 >
 > 注：工具权限管理的实际实现路线与本文 §3 最初规划的 Skill 懒加载不同——当前采用 PermissionPolicy 预设 + Deep Agents 原生工具直接挂载方式。Skill/MCP 作为后续能力扩展保留，详见 [能力扩展研发指南](HyperAgent-能力扩展研发指南.md)。
@@ -37,7 +37,7 @@ HyperAgent 是一个**本机优先的个人 Agent**：用户通过浏览器（�
 
 ## 3. 关键设计原则
 
-> 注：以下 §3.2-3.3 描述的 Skill/MCP 按需加载为原规划，当前阶段未按此路线实施。实际工具权限管理采用 PermissionPolicy 预设 + Deep Agents 原生工具挂载，详见 [能力扩展研发指南](HyperAgent-能力扩展研发指南.md)。
+> 注：§3.2 的 Skill 目录发现与按需加载已由 M2 落地；§3.3 的 MCP Gateway 仍属于后续规划。工具权限管理采用 PermissionPolicy 预设 + Deep Agents 原生工具挂载，详见 [能力扩展研发指南](HyperAgent-能力扩展研发指南.md)。
 
 ### 3.1 轻量启动上下文
 
@@ -176,7 +176,7 @@ HyperAgent/
 **验收：** 默认 Controlled access 下工具需审批；Chat only 下模型不暴露任何工具；Full access 下工具自动执行。
 
 
-### 阶段 1：Skill Registry（待实施）
+### 阶段 1：Skill M2 基础体系（已完成）
 
 - 用户选择本地工作区；
 - `coding-workspace` Skill 加载文件系统、终端和 Git 工具；
@@ -185,7 +185,7 @@ HyperAgent/
 
 **验收：** 能在指定项目完成一个小改动；无法读写工作区外路径；未确认的写入不落盘。
 
-### 阶段 2：Skill Registry
+### 阶段 2：Capability Registry 与版本化 Skill 运行时（后续）
 
 - 实现技能元数据、能力检索与激活；
 - 至少提供 `coding-workspace` 与 `web-research` 两个 Skill；

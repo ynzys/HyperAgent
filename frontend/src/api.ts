@@ -10,7 +10,7 @@ if (PREVIEW_API.hostname === "127.0.0.1") PREVIEW_API.hostname = "localhost";
 export type Project = { id: string; canonical_path: string; display_name: string; trust_state: string; archived: boolean; removed: boolean };
 export type SkillScope = "global" | "project";
 export type SkillSource = "external" | "local" | "git";
-export type SkillStatus = "ready" | "shadowed" | "invalid";
+export type SkillStatus = "ready" | "invalid";
 export type SkillDescriptor = {
   name: string;
   description: string;

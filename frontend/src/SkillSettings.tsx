@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { Download, ExternalLink, FileCode2, FolderOpen, GitBranch, Link2, Plus, RefreshCw, Save, Trash2 } from "lucide-react";
 import { api, type Project, type SkillCatalog, type SkillDescriptor, type SkillScope } from "./api";
 import "./SkillSettings.css";
@@ -76,6 +76,7 @@ export function SkillSettings({ project }: { project: Project | null }) {
   const [openingDirectory, setOpeningDirectory] = useState(false);
   const [openingGitSource, setOpeningGitSource] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const catalogRequestVersionRef = useRef(0);
 
   const projectId = project?.id;
   const installTarget = scope === "global" ? "Global Skills" : `Project: ${project?.display_name || "current project"}`;
@@ -86,20 +87,30 @@ export function SkillSettings({ project }: { project: Project | null }) {
   }, [catalog, selection]);
   const gitSourceUrl = selected?.git_url ? gitSourceWebUrl(selected.git_url, selected.git_ref, selected.git_subdirectory) : null;
 
-  async function loadCatalog() {
+  async function loadCatalog(): Promise<boolean> {
+    const requestVersion = ++catalogRequestVersionRef.current;
     setLoading(true);
+    setError(null);
     try {
       const next = await api.skills(projectId);
+      if (requestVersion !== catalogRequestVersionRef.current) return false;
       setCatalog(next);
-      setError(null);
+      return true;
     } catch (reason) {
+      if (requestVersion !== catalogRequestVersionRef.current) return false;
       setError((reason as Error).message);
+      return false;
     } finally {
-      setLoading(false);
+      if (requestVersion === catalogRequestVersionRef.current) setLoading(false);
     }
   }
 
-  useEffect(() => { void loadCatalog(); }, [projectId]);
+  useEffect(() => {
+    setCatalog(null);
+    setSelection(null);
+    setContent("");
+    void loadCatalog();
+  }, [projectId]);
 
   useEffect(() => {
     if (!selection) {
@@ -156,9 +167,10 @@ export function SkillSettings({ project }: { project: Project | null }) {
             ...(gitSubdirectory.trim() ? { subdirectory: gitSubdirectory.trim() } : {}),
             ...(scope === "project" ? { project_id: projectId } : {}),
           });
-      await loadCatalog();
-      setSelection({ scope: descriptor.scope, name: descriptor.name });
-      setInstallMode(false);
+      if (await loadCatalog()) {
+        setSelection({ scope: descriptor.scope, name: descriptor.name });
+        setInstallMode(false);
+      }
       if (source === "local") setLocalPath("");
       if (source === "link") setSkillLink("");
     } catch (reason) {
@@ -250,7 +262,7 @@ export function SkillSettings({ project }: { project: Project | null }) {
 
   return <section className="settings-page skill-settings-page">
     <header className="settings-page-header skill-settings-header">
-      <div><span className="eyebrow">AGENT EXTENSIONS</span><h1>Skills</h1><p>Installed Skills are discovered from their directories and loaded into each Run from an immutable snapshot.</p></div>
+      <div><span className="eyebrow">AGENT EXTENSIONS</span><h1>Skills</h1><p>Installed Skills are discovered from their directories and loaded on demand. Each Run records the Skill list and content hashes used at start.</p></div>
       <button type="button" className="skill-icon-button" onClick={() => void loadCatalog()} title="Refresh Skill catalog" aria-label="Refresh Skill catalog" disabled={loading}><RefreshCw size={16} /></button>
     </header>
 
@@ -280,7 +292,7 @@ export function SkillSettings({ project }: { project: Project | null }) {
           <div className="skill-detail-heading">
             <div><span className="eyebrow">{selected.scope.toUpperCase()}</span><h2>{selected.name}</h2><p>{selected.description}</p></div>
             <div className="skill-detail-actions">
-              {selected.source === "git" && <button type="button" onClick={() => void refresh()} title="Refresh from Git" aria-label="Refresh from Git" disabled={saving}><RefreshCw size={15} /></button>}
+              {selected.source === "git" && <button type="button" onClick={() => void refresh()} title="Reinstall from Git" aria-label="Reinstall from Git" disabled={saving}><RefreshCw size={15} /></button>}
               <button type="button" onClick={() => void openDirectory()} title="Open Skill folder" aria-label="Open Skill folder" disabled={openingDirectory}><FolderOpen size={15} /></button>
               <button type="button" onClick={() => void remove()} title="Delete Skill" aria-label="Delete Skill" className="danger" disabled={saving}><Trash2 size={15} /></button>
             </div>
@@ -295,7 +307,6 @@ export function SkillSettings({ project }: { project: Project | null }) {
                 <ExternalLink size={13} /><span>{gitSourceUrl || selected.git_url}</span>
               </button>
             </>}
-            {selected.status === "shadowed" && <span>Overridden by Project</span>}
           </div>
           {selected.status === "invalid" ? <p className="form-error">{selected.error || "This Skill directory is invalid."}</p> : <>
             <label className="skill-editor-label">SKILL.md<textarea aria-label="SKILL.md content" value={content} onChange={(event) => setContent(event.target.value)} spellCheck={false} /></label>

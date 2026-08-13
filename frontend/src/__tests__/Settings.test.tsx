@@ -1,7 +1,8 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Settings } from "../Settings";
-import { api, type ModelCatalog, type ModelCapability, type PermissionPolicy, type Profile, type Project } from "../api";
+import { SkillSettings } from "../SkillSettings";
+import { api, type ModelCatalog, type ModelCapability, type PermissionPolicy, type Profile, type Project, type SkillCatalog } from "../api";
 
 const profile: Profile = {
   id: "profile-1",
@@ -470,7 +471,7 @@ describe("Settings model capabilities", () => {
     expect(await screen.findByText("Global Skills")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /release-notes/ }));
     const editor = await screen.findByLabelText("SKILL.md content");
-    expect(screen.getByRole("button", { name: "Refresh from Git" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Reinstall from Git" })).toBeInTheDocument();
     expect(screen.getByText("Ref: main")).toBeInTheDocument();
     expect(screen.getByText("Path: skills/release-notes")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Open Git source: https://github.com/example/release-notes/tree/main/skills/release-notes" }));
@@ -511,5 +512,39 @@ describe("Settings model capabilities", () => {
       subdirectory: "skills/weixin-publisher",
       project_id: "project-1",
     }));
+  });
+
+  it("keeps the newest project Skill catalog when an earlier request finishes late", async () => {
+    const secondProject = { ...project, id: "project-2", display_name: "second project" };
+    let resolveFirst!: (catalog: SkillCatalog) => void;
+    let resolveSecond!: (catalog: SkillCatalog) => void;
+    const first = new Promise<SkillCatalog>((resolve) => { resolveFirst = resolve; });
+    const second = new Promise<SkillCatalog>((resolve) => { resolveSecond = resolve; });
+    const skills = vi.spyOn(api, "skills").mockImplementation((projectId) => projectId === project.id ? first : second);
+    const oldCatalog: SkillCatalog = {
+      global_skills: [],
+      project_skills: [{ name: "old-project-skill", description: "Old project", scope: "project", source: "local", status: "ready", content_hash: "old", resource_count: 0 }],
+      effective_skills: [],
+      catalog_hash: "old",
+    };
+    const newCatalog: SkillCatalog = {
+      global_skills: [],
+      project_skills: [{ name: "new-project-skill", description: "New project", scope: "project", source: "local", status: "ready", content_hash: "new", resource_count: 0 }],
+      effective_skills: [],
+      catalog_hash: "new",
+    };
+
+    const view = render(<SkillSettings project={project} />);
+    await waitFor(() => expect(skills).toHaveBeenCalledWith(project.id));
+    view.rerender(<SkillSettings project={secondProject} />);
+    await waitFor(() => expect(skills).toHaveBeenCalledWith(secondProject.id));
+
+    resolveSecond(newCatalog);
+    expect(await screen.findByText("0 installed")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Project: second project" }));
+    expect(await screen.findByRole("button", { name: /new-project-skill/ })).toBeInTheDocument();
+
+    resolveFirst(oldCatalog);
+    await waitFor(() => expect(screen.queryByRole("button", { name: /old-project-skill/ })).not.toBeInTheDocument());
   });
 });

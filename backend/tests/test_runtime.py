@@ -15,7 +15,7 @@ from langchain_core.messages import AIMessage, AIMessageChunk, ToolMessage
 import app.runtime as runtime
 from app.models import ModelCapability, ModelProfile, ModelProvider, PermissionDecision, PermissionPolicy, ProjectPermissionPreset, permission_policy_for_preset
 from app.runtime import DeepAgentsAdapter, EffectiveThreadContext, ManualCompactionResult, RunRequest
-from app.skills import SkillDescriptor, SkillSnapshot
+from app.skills import SkillDescriptor, SkillSources
 
 
 class _ToolBindingFakeModel(GenericFakeChatModel):
@@ -482,7 +482,7 @@ def test_local_shell_backend_inherits_host_environment_and_injects_skill_roots(t
     from deepagents.backends import LocalShellBackend
 
     monkeypatch.setenv("HYPERAGENT_TEST_HOST_CLI", "available")
-    skill_snapshot = SimpleNamespace(
+    skill_sources = SimpleNamespace(
         enabled=True,
         global_root=tmp_path / "global-skills",
         project_root=tmp_path / "project-skills",
@@ -491,12 +491,12 @@ def test_local_shell_backend_inherits_host_environment_and_injects_skill_roots(t
         LocalShellBackend,
         permission_policy_for_preset(ProjectPermissionPreset.FULL_ACCESS),
         root_dir=tmp_path,
-        skill_snapshot=skill_snapshot,
+        skill_sources=skill_sources,
     )
 
     assert backend._env["HYPERAGENT_TEST_HOST_CLI"] == "available"
-    assert backend._env["HYPERAGENT_SKILLS_GLOBAL_ROOT"] == str(skill_snapshot.global_root)
-    assert backend._env["HYPERAGENT_SKILLS_PROJECT_ROOT"] == str(skill_snapshot.project_root)
+    assert backend._env["HYPERAGENT_SKILLS_GLOBAL_ROOT"] == str(skill_sources.global_root)
+    assert backend._env["HYPERAGENT_SKILLS_PROJECT_ROOT"] == str(skill_sources.project_root)
     command_result = backend.execute("echo %HYPERAGENT_TEST_HOST_CLI%")
     assert command_result.exit_code == 0
     assert "available" in command_result.output
@@ -553,12 +553,12 @@ def test_local_shell_backend_decodes_utf8_command_output(tmp_path: Path, monkeyp
     assert captured["kwargs"]["text"] is False
 
 
-def test_skill_snapshot_backend_is_read_only(tmp_path: Path):
+def test_skill_resource_backend_is_read_only(tmp_path: Path):
     from deepagents.backends import FilesystemBackend
 
     existing = tmp_path / "SKILL.md"
     existing.write_text("# Example Skill", encoding="utf-8")
-    backend = runtime._immutable_skill_backend(FilesystemBackend, root_dir=tmp_path)
+    backend = runtime._read_only_skill_backend(FilesystemBackend, root_dir=tmp_path)
 
     read_result = backend.read("/SKILL.md")
     assert read_result.error is None
@@ -567,7 +567,7 @@ def test_skill_snapshot_backend_is_read_only(tmp_path: Path):
 
     write_result = backend.write("/generated.txt", "generated")
     assert write_result.error == (
-        "Skill snapshots are read-only for this Run. "
+        "Skill resources are read-only. "
         "Write generated files to the project workspace instead."
     )
     assert not (tmp_path / "generated.txt").exists()
@@ -1185,7 +1185,7 @@ def test_deep_agents_local_shell_interrupt_executes_only_after_approval(tmp_path
 def test_skill_shell_resource_executes_only_after_approval_and_resumes(tmp_path: Path, monkeypatch):
     import langchain_openai
 
-    skill_root = tmp_path / "skill-snapshot"
+    skill_root = tmp_path / "skill-resources"
     skill_directory = skill_root / "global" / "release-notes"
     resource = skill_directory / "scripts" / "publish.cmd"
     resource.parent.mkdir(parents=True)
@@ -1194,7 +1194,7 @@ def test_skill_shell_resource_executes_only_after_approval_and_resumes(tmp_path:
         encoding="utf-8",
     )
     resource.write_text("@echo skill-resource-approved> \"%CD%\\skill-resource-approved.txt\"\n", encoding="utf-8")
-    snapshot = SkillSnapshot(
+    snapshot = SkillSources(
         global_root=skill_root / "global",
         project_root=skill_root / "project",
         catalog_hash="skill-catalog",
@@ -1259,7 +1259,7 @@ def test_skill_shell_resource_executes_only_after_approval_and_resumes(tmp_path:
         prompt="/skill release-notes\nPublish the release notes",
         profile=profile,
         permission_policy=policy,
-        skill_snapshot=snapshot,
+        skill_sources=snapshot,
     )))
 
     assert [event.kind for event in first] == ["runtime", "tool_interrupt"]
@@ -1274,7 +1274,7 @@ def test_skill_shell_resource_executes_only_after_approval_and_resumes(tmp_path:
         profile=profile,
         permission_policy=policy,
         resume={"decisions": [{"type": "approve"}]},
-        skill_snapshot=snapshot,
+        skill_sources=snapshot,
     )))
 
     assert resumed[-1].kind == "completed"

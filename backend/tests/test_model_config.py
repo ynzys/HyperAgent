@@ -19,7 +19,7 @@ from app.model_catalog import (
     model_http_client,
 )
 from app.models import ModelCapabilitySource, ModelProvider, RequestProtocol, TransportMode, official_base_url_for_provider
-from app.store import Store
+from app.store import SCHEMA_VERSION, Store
 
 
 def test_local_env_store_persists_key_without_exposing_it(tmp_path: Path, monkeypatch):
@@ -531,7 +531,7 @@ def test_schema_v2_migrates_provider_aliases_and_preserves_native_endpoint_overr
     assert rows["claude"].proxy_url == "https://proxy.example.test:8443"
     assert rows["gemini"].provider is ModelProvider.GOOGLE_GENAI
     assert rows["gemini"].base_url == "https://legacy.example.test/v1"
-    assert store.conn.execute("PRAGMA user_version").fetchone()[0] == 7
+    assert store.conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
 
 
 def test_schema_v3_fills_blank_provider_native_official_base_urls(tmp_path: Path):
@@ -561,7 +561,7 @@ def test_schema_v3_fills_blank_provider_native_official_base_urls(tmp_path: Path
     assert rows["claude"].base_url == official_base_url_for_provider(ModelProvider.ANTHROPIC)
     assert rows["gemini"].base_url == official_base_url_for_provider(ModelProvider.GOOGLE_GENAI)
     assert rows["gateway"].base_url == "https://gateway.example.test/gemini"
-    assert store.conn.execute("PRAGMA user_version").fetchone()[0] == 7
+    assert store.conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
 
 
 def test_schema_v5_repairs_saved_default_models_into_catalog_from_v4(tmp_path: Path):
@@ -603,7 +603,7 @@ def test_schema_v5_repairs_saved_default_models_into_catalog_from_v4(tmp_path: P
     assert store.models_for_profile("gemini") == ["gemini-2.5-pro", "gemini-3.5-pro"]
     assert store.model_capability_for_profile("gemini", "gemini-2.5-pro").source is ModelCapabilitySource.MANUAL
     assert store.model_capability_for_profile("gemini", "gemini-3.5-pro").source is ModelCapabilitySource.UNKNOWN
-    assert store.conn.execute("PRAGMA user_version").fetchone()[0] == 7
+    assert store.conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
 
 
 def test_schema_v6_migrates_legacy_gemini_official_base_url_only(tmp_path: Path):
@@ -643,7 +643,7 @@ def test_schema_v6_migrates_legacy_gemini_official_base_url_only(tmp_path: Path)
     rows = {profile.id: profile for profile in store.model_profiles()}
     assert rows["official"].base_url == official_base_url_for_provider(ModelProvider.GOOGLE_GENAI)
     assert rows["gateway"].base_url == "https://gateway.example.test/gemini/v1beta"
-    assert store.conn.execute("PRAGMA user_version").fetchone()[0] == 7
+    assert store.conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
 
 
 def test_pre_baseline_model_profile_table_requires_rebuild(tmp_path: Path):

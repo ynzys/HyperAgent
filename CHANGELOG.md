@@ -6,7 +6,15 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
-- Reserve this section for changes after `v0.1.5`.
+- Reserve this section for changes after `v0.1.6`.
+
+## [0.1.6] - 2026-08-13
+
+- Complete the M2 Skill extension mechanism: discover, install, edit, refresh, delete, and run standard directory-based Skills.
+- Add Global/Project Skill scope management in Settings and explicit scoped Skill selection in the composer.
+- Load Skills from live installation directories, record `skill_sources.v1` audits and `skill.loaded` events, and remove per-Run Skill snapshot I/O.
+- Harden Skill installation and discovery against Git credentials, `.git` metadata, Windows junctions, stale project responses, and concurrent replacement.
+- Record the ten-dimension M2 review and align the roadmap to M3 web research.
 
 ## [0.1.5] - 2026-08-11
 

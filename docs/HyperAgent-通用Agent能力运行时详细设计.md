@@ -1009,12 +1009,11 @@ Phase A-F 是架构阶段；实际开发应按下面的“每片都能运行和�
 
 ## 20. 当前下一步
 
-当前下一步不是接 MCP，而是做 S3/S4 收口和最小能力展示合同：
+> 状态（`v0.1.6`）：RunTimeline-lite、权限/能力摘要与标准目录 Skill M2 已完成。以下旧清单仅保留设计背景；当前执行顺序以 [能力扩展研发指南](HyperAgent-能力扩展研发指南.md) 为准。
 
-1. `RunTimeline-lite`：只消费稳定事件，展示 Run 状态、tool、approval、失败、取消和拒绝结果，不读取 raw LangGraph event。
-2. `Capability Manifest v1`：定义前端可消费的能力摘要、provider 摘要、权限摘要和 snapshot revision/hash。
-3. `workspace-assistant` 本地 Skill：验证 Skill metadata-first、按需读取和现有项目工具权限链路。
-4. 内置 `web.research`：验证联网研究产品能力、网络权限、来源/Artifact 和工具事件回放。
-5. MCP provider 验证：在内置 `web.research` 稳定后，以小切片验证第三方 provider 来源，而不是作为第一版用户入口。
+下一步不是接 MCP，而是实现 M3 内置 `web.research` 的最小闭环：
 
-完成这些后，才进入更重的 coding workspace、复杂 subagent 和 S6 物理提取。
+1. 定义网络访问的 capability snapshot、权限提示、标准事件和来源/Artifact 形态。
+2. 只提供搜索、阅读和引用来源，不扩展成通用浏览器自动化。
+3. 未启用时普通聊天不联网；启用后能解释实际研究能力、来源摘要和可回放事件。
+4. 在内置 `web.research` 稳定后，再以小切片验证 MCP provider；Capability Registry、版本化 Skill 运行时和复杂 subagent 继续后置。

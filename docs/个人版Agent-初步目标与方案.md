@@ -1,6 +1,6 @@
 # HyperAgent：个人版 Agent 初步目标与方案
 
-> 状态：BaseChat 会话、工具权限管理、原生工具挂载与审批链路已完成；Skill M2（目录发现、全局/项目安装、Settings 管理、Run 按需加载）已完成。更广义的 Capability Registry、MCP Gateway 和版本化 Skill 运行时仍是后续阶段。
+> 状态（`v0.1.6`）：BaseChat 会话、工具权限管理、原生工具挂载与审批链路已完成；Skill M2（目录发现、全局/项目安装、Settings 管理、Run 按需加载）已完成。下一步进入 M3 内置 web-research；更广义的 Capability Registry、MCP Gateway 和版本化 Skill 运行时仍是后续架构阶段。
 > 目标：构建运行在个人电脑上的通用 Agent，并将编码作为可按需启用的核心能力，而不是将产品做成仅面向企业代码仓库的编码 Agent。
 >
 > 注：工具权限管理的实际实现路线与本文 §3 最初规划的 Skill 懒加载不同——当前采用 PermissionPolicy 预设 + Deep Agents 原生工具直接挂载方式。Skill/MCP 作为后续能力扩展保留，详见 [能力扩展研发指南](HyperAgent-能力扩展研发指南.md)。
@@ -178,14 +178,20 @@ HyperAgent/
 
 ### 阶段 1：Skill M2 基础体系（已完成）
 
-- 用户选择本地工作区；
-- `coding-workspace` Skill 加载文件系统、终端和 Git 工具；
-- 写文件与命令执行要求 UI 审批；
-- 展示统一 Diff 和命令日志。
+- 按标准目录发现全局与项目 Skill，支持外部复制后自动识别；
+- 从本地目录或 Git URL 安装，支持资源目录、Git ref 和仓库内子目录；
+- Settings 提供 Skill 的增删改查、来源展示、Git 重新安装和目录打开；
+- Run 按需加载 Skill，记录 `skill_sources.v1` 清单/hash 与 `skill.loaded` 事件；Skill 资源读取独立于项目文件权限，脚本执行仍遵循 Run 的通用权限策略。
 
-**验收：** 能在指定项目完成一个小改动；无法读写工作区外路径；未确认的写入不落盘。
+**验收：** Global/Project 作用域、安装/编辑/删除/刷新和 Run 加载闭环通过；目录边界、Git 凭据脱敏、`.git` 排除、并发替换和前端项目切换竞态均有回归覆盖。
 
-### 阶段 2：Capability Registry 与版本化 Skill 运行时（后续）
+### 阶段 2：内置 web-research（M3，下一步）
+
+- 定义网络访问的 Capability Snapshot、权限提示、事件记录和来源/Artifact 形态；
+- 先完成搜索、阅读、引用来源的最小闭环，不扩展通用浏览器自动化；
+- 未启用时普通聊天不联网，启用后能解释实际研究能力和来源摘要。
+
+### 阶段 3：Capability Registry 与版本化 Skill 运行时（后续架构阶段）
 
 - 实现技能元数据、能力检索与激活；
 - 至少提供 `coding-workspace` 与 `web-research` 两个 Skill；

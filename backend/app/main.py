@@ -581,6 +581,30 @@ def choose_skill_directory():
     return {"path": selected_path or None}
 
 
+@app.post("/mcp/choose-file")
+def choose_mcp_file():
+    """Fallback native picker for browser-based local development."""
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+
+        root = tk.Tk()
+        root.withdraw()
+        root.attributes("-topmost", True)
+        try:
+            selected_path = filedialog.askopenfilename(
+                parent=root,
+                title="Select MCP JSON configuration",
+                filetypes=[("JSON files", "*.json"), ("All files", "*.*")],
+            )
+        finally:
+            root.destroy()
+    except Exception as exc:
+        raise HTTPException(501, "The local file picker is unavailable in this Runtime") from exc
+
+    return {"path": selected_path or None}
+
+
 @app.post("/skills/install/local")
 def install_local_skill(body: LocalSkillInstallRequest):
     try:

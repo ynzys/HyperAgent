@@ -442,6 +442,22 @@ async function chooseSkillDirectory(): Promise<string | null> {
   return typeof selectedPath === "string" ? selectedPath : null;
 }
 
+async function chooseMcpFile(): Promise<string | null> {
+  if (!("__TAURI_INTERNALS__" in window)) {
+    const result = await request<{ path: string | null }>("/mcp/choose-file", { method: "POST" });
+    return typeof result.path === "string" ? result.path : null;
+  }
+
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const selectedPath = await open({
+    directory: false,
+    multiple: false,
+    title: "Select MCP JSON configuration",
+    filters: [{ name: "JSON files", extensions: ["json"] }],
+  });
+  return typeof selectedPath === "string" ? selectedPath : null;
+}
+
 async function sendMessage(conversationId: string, content: string, capabilityRefs: string[] = []): Promise<SendResult> {
   const result = await request<Partial<SendResult>>(`/conversations/${conversationId}/messages`, {
     method: "POST",
@@ -459,6 +475,7 @@ export const api = {
   reorderProjects: (state: ProjectListState, projectIds: string[]) => request<Project[]>("/projects/order", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state, project_ids: projectIds }) }, false, false, (body) => expectArray(body, "project order response", validateProject)),
   chooseProjectFolder,
   chooseSkillDirectory,
+  chooseMcpFile,
   openProject: (path: string) => request<{ project: Project; conversations: Conversation[] }>("/projects/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) }, false, false, validateOpenProjectResponse),
   project: (id: string) => request<{ project: Project; conversations: Conversation[] }>(`/projects/${id}`, undefined, false, false, validateOpenProjectResponse),
   renameProject: (id: string, displayName: string) => request<Project>(`/projects/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ display_name: displayName }) }, false, false, validateProject),

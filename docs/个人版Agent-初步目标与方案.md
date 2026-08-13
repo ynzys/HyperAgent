@@ -1,6 +1,6 @@
 # HyperAgent：个人版 Agent 初步目标与方案
 
-> 状态（`v0.1.6`）：BaseChat 会话、工具权限管理、原生工具挂载与审批链路已完成；Skill M2（目录发现、全局/项目安装、Settings 管理、Run 按需加载）已完成。下一步进入 M3 内置 web-research；更广义的 Capability Registry、MCP Gateway 和版本化 Skill 运行时仍是后续架构阶段。
+> 状态（`v0.1.6`）：BaseChat 会话、工具权限管理、原生工具挂载与审批链路已完成；Skill M2（目录发现、全局/项目安装、Settings 管理、Run 按需加载）已完成。下一步进入 M3 MCP 能力集成；Web Research 作为其后的第一个产品消费者。通用 Capability Registry、MCP OAuth 与版本化 Skill 运行时仍是后续架构阶段。
 > 目标：构建运行在个人电脑上的通用 Agent，并将编码作为可按需启用的核心能力，而不是将产品做成仅面向企业代码仓库的编码 Agent。
 >
 > 注：工具权限管理的实际实现路线与本文 §3 最初规划的 Skill 懒加载不同——当前采用 PermissionPolicy 预设 + Deep Agents 原生工具直接挂载方式。Skill/MCP 作为后续能力扩展保留，详见 [能力扩展研发指南](HyperAgent-能力扩展研发指南.md)。
@@ -185,27 +185,33 @@ HyperAgent/
 
 **验收：** Global/Project 作用域、安装/编辑/删除/刷新和 Run 加载闭环通过；目录边界、Git 凭据脱敏、`.git` 排除、并发替换和前端项目切换竞态均有回归覆盖。
 
-### 阶段 2：内置 web-research（M3，下一步）
+### 阶段 2：MCP 能力集成（M3，下一步）
 
-- 定义网络访问的 Capability Snapshot、权限提示、事件记录和来源/Artifact 形态；
-- 先完成搜索、阅读、引用来源的最小闭环，不扩展通用浏览器自动化；
-- 未启用时普通聊天不联网，启用后能解释实际研究能力和来源摘要。
+- 在 Settings 管理全局/项目 MCP Server，支持 `stdio`、`sse`、`streamable_http`；
+- 支持标准 `mcpServers` 导入、外部配置发现、启用/禁用、信任、工具枚举和按需加载；
+- 复用官方 MCP SDK 与 `langchain-mcp-adapters`，将已选择 Server 的工具传给 Deep Agents；
+- 普通聊天不连接 MCP；Run 记录实际服务器、工具、传输、权限和调用事件。
 
-### 阶段 3：Capability Registry 与版本化 Skill 运行时（后续架构阶段）
+### 阶段 3：Web Research（M4，第一个 MCP 消费场景）
+
+- 选择受信任的 Web Research MCP，将其工具映射为搜索、阅读和引用来源的产品体验；
+- 未启用时普通聊天不联网，启用后能解释实际研究能力和来源摘要；
+- 不扩展通用浏览器自动化、登录、表单提交或发布操作。
+
+### 阶段 4：Capability Registry 与版本化 Skill 运行时（后续架构阶段）
 
 - 实现技能元数据、能力检索与激活；
-- 至少提供 `coding-workspace` 与 `web-research` 两个 Skill；
+- 至少提供 `coding-workspace` Skill，并将 `web-research` 建立为基于 MCP 的产品能力；
 - Skill 内容只在激活后读取。
 
 **验收：** 启动请求不含完整 Skill 正文；切换到编码任务才出现编码工具和指令。
 
-### 阶段 3：MCP Gateway
+### 阶段 5：MCP Gateway 扩展
 
-- 选择一个真实需要的 MCP 接入；
-- 由关联 Skill 声明所需工具组；
+- 在 M3 的单机 MCP 管理基础上，再扩展 OAuth、更多远程 Server、复杂工具组和更高层能力解析；
 - 只绑定任务必要工具，并记录调用。
 
-**验收：** 即使配置多个 MCP，普通对话首轮上下文仍保持很小；只有激活对应 Skill 才连接/暴露 MCP 工具。
+**验收：** 即使配置多个 MCP，普通对话首轮上下文仍保持很小；只有用户明确选择的 MCP Server 或对应产品能力才连接/暴露 MCP 工具。
 
 ### 阶段 4：个人 UI 与桌面封装
 

@@ -185,21 +185,70 @@ Skill 和 MCP 仍遵循按需加载：先根据用户任务匹配能力，再加
 - 读取 `/skills/<scope>/<name>/SKILL.md` 时记录持久 `skill.loaded` Run 事件，RunTimeline 显示实际加载的 Skill；普通聊天只有在 Skill 被模型按需读取时才出现该痕迹。
 - 验证退出条件：全局/项目目录发现和覆盖正确；本地/Git 安装、Git 刷新、外部复制、编辑和删除可用；Skill 资源能在允许执行的 Run 中从当前目录运行；拒绝、取消和恢复仍复用同一 Run 的权限、事件和 Approval 语义。
 
-### 7.4 里程碑 M3：内置 web-research 能力（下一步）
+### 7.4 里程碑 M3：MCP 能力集成（下一步）
 
-目标：把联网研究作为内置能力切片处理，而不是第一步就走 MCP 平台化。
+目标：先完成可管理、可枚举、可按需加载的 MCP 集成基础，让 MCP 成为 Skill 之外的另一种能力来源。Web Research 暂时后置，不为它单独实现一套临时联网工具。
 
-- 明确网络访问的 capability snapshot、权限提示、事件记录和结果引用形态。
-- 先满足“搜索/阅读/引用来源”的最小闭环，不扩展成通用浏览器自动化。
-- 手测退出条件：未启用 web-research 时普通聊天不联网；启用后能看到研究能力痕迹、来源摘要和可回放事件。
+详细实现边界见 [HyperAgent M3 MCP 能力集成详细设计](HyperAgent-M3-MCP能力集成详细设计.md)。
 
-### 7.5 里程碑 M4：第一个真实 MCP capability
+#### 复用 Deep Agents 能力
 
-目标：在 Skill 和内置能力合同稳定后，接入一个真实 MCP capability，验证外部工具 schema 的过滤、展示、审批和事件链路。
+- 不自研 MCP 协议、JSON-RPC、传输实现、工具调用循环或连接重试机制。
+- 优先复用 Deep Agents Code 已验证的 MCP loader/session/trust 设计，以及其依赖的官方 `mcp` 与 `langchain-mcp-adapters`。
+- 当前 HyperAgent 使用 `deepagents==0.6.12`，而本地 Deep Agents Code 快照面向 `0.7.0b2`；实现前必须先做依赖兼容性检查。若不能直接依赖 `deepagents-code`，只实现一个薄的 HyperAgent adapter，调用官方 MCP client/adapter，不复制 Deep Agents Code 的 TUI、命令系统或产品状态。
+- 运行时仍由 `create_deep_agent()` 负责 Agent loop；MCP 工具在 Run 创建/恢复边界加载后，通过 `tools=` 传入 Deep Agents。
 
-- MCP Gateway 先做薄切片：一个服务器、少量工具、按需加载、schema 过滤、权限和 side-effect 映射。
-- 不做完整 MCP 市场、复杂多服务器编排、全局自动发现。
-- 手测退出条件：MCP 工具调用和本地工具一样进入 RunTimeline / ApprovalCard；失败、拒绝、刷新恢复语义一致。
+#### MCP 配置与发现
+
+- MCP 采用 HyperAgent 独立存储，不自动共享 Claude 或 Deep Agents 的配置目录。
+- 全局配置和项目配置分层管理，例如：`%USERPROFILE%\\.hyperagent\\mcp\\servers.json` 与 `<project>\\.hyperagent\\mcp\\servers.json`。
+- 支持标准 `mcpServers` JSON 结构的新增、编辑、删除、启用/禁用和导入；外部复制到受管目录的配置文件在刷新/扫描时可被识别。
+- 每个服务器保留作用域、来源、配置指纹、启用状态、信任状态和最后一次连接状态。全局/项目同名服务器不静默覆盖，UI 使用 `global/<name>`、`project/<name>` 标识。
+- 发现只读取并校验元数据，不因扫描而启动进程或建立远程连接。
+
+#### 传输枚举
+
+对外合同使用以下规范化枚举：
+
+| 传输 | 配置要点 | 说明 |
+| --- | --- | --- |
+| `stdio` | `command`、`args`、可选 `env` | 本机启动 MCP Server 进程；属于高信任边界 |
+| `sse` | `url`、可选 `headers` | Server-Sent Events 远程传输 |
+| `streamable_http` | `url`、可选 `headers` | MCP Streamable HTTP；UI 文案显示 “Streamable HTTP” |
+
+兼容读取 `http`、`streamable-http`，并将用户常说的 `streamhttp` 映射为 `streamable_http`；持久化只写规范化值。传输枚举不能只靠 URL 猜测，缺失 `type` 时仅对标准 stdio 结构做兼容推断。
+
+#### 按需加载与 Deep Agents 装配
+
+- Settings 的 MCP 页签负责管理服务器；启用不等于立即连接。
+- Composer/Resolver 只把用户本次明确选择且已信任的服务器装配进 Run；普通聊天的实际 tools 仍为空。
+- 连接成功后使用 Deep Agents Code/官方 adapter 的工具发现与 `list_tools` 能力，保留工具名称、描述和 JSON Schema；工具按服务器命名空间暴露，避免全局同名冲突。
+- MCP session 按 Runtime 生命周期懒创建并复用，Run 终态、取消或失败时由 adapter 统一关闭；不为每个工具调用重复启动 stdio 进程。
+- Run CapabilitySnapshot 记录服务器 ID、作用域、传输、版本/配置 fingerprint、实际工具清单和权限摘要，不保存 API key、headers secret 或完整工具输出。
+
+#### 信任、权限与事件
+
+- 添加/导入服务器是用户明确的配置动作；项目级配置即使被发现，也不能自行获得信任。stdio 启动和远程连接都必须经过服务器级启用/信任检查。
+- MCP 工具调用复用现有 Permission/Approval 链路。只读工具可按策略允许；未知或有副作用的工具默认进入 Approval 或 deny，不能由 MCP Server 自行扩大权限。
+- 首版不做“全局网络开关”；远程 MCP 的网络访问受服务器信任和 Run 能力快照约束，严格网络沙箱作为后续安全增强。
+- 至少记录 `mcp.server.discovered`、`mcp.server.connected`、`mcp.tools.loaded`、`mcp.server.failed`、`mcp.tool.started`、`mcp.tool.completed`、`mcp.tool.failed` 和 `mcp.server.disconnected`，并映射到现有 RunTimeline/诊断语义。
+
+#### M3 退出条件
+
+- 能在 Settings 中添加、编辑、删除、启用/禁用和刷新 MCP Server，并显示 `stdio`、`sse`、`streamable_http` 三类传输。
+- 能从标准 `mcpServers` 配置导入，识别外部复制的配置，且全局/项目来源和同名项可区分。
+- 普通聊天不会连接 MCP；明确选择后才建立 session、枚举工具并将工具交给 Deep Agents。
+- 至少用一个真实 stdio Server 和一个真实远程 Server 完成工具枚举与调用 smoke；失败、拒绝、取消、刷新恢复和 session 清理可追溯。
+- 不实现 MCP 市场、OAuth 平台、多服务器编排或 Web Research 产品流程。
+
+### 7.5 里程碑 M4：Web Research（MCP 的首个产品消费者）
+
+目标：在 M3 MCP 集成基础稳定后，用一个受信任的 Web Research MCP 验证“搜索/阅读/引用来源”的产品闭环。
+
+- 用户选择的是 `web.research`，不是具体 MCP Server；Resolver 选择受信任的 Web Research MCP 并限制工具 allow-list。
+- 将 MCP 工具映射为稳定的 `web.search` / `web.open` 产品合同，记录来源、引用、工具事件和 CapabilitySnapshot。
+- 普通聊天不联网；联网研究的权限、失败、审批和回放复用 M3 的 MCP 链路。
+- 不扩展成通用浏览器自动化、登录、表单提交或发布操作。
 
 ### 7.6 里程碑 M5：coding-workspace / subagent 扩展
 
@@ -231,7 +280,7 @@ Skill 和 MCP 仍遵循按需加载：先根据用户任务匹配能力，再加
 下一次新会话建议从这里开始：
 
 1. 固定基线：确认当前是 `v0.1.6` 或其后续干净提交。
-2. 选择一个里程碑：下一步从 M3 web-research 开始，不跳到 MCP 或 subagent。
+2. 选择一个里程碑：下一步从 M3 MCP 能力集成开始，Web Research 作为 M4 消费场景，不跳到 coding/subagent。
 3. 先做设计检查：确认是否需要 schema/API additive change。
 4. 再做最小实现：一个里程碑一个可手测闭环。
 5. 完成后提交、打必要 tag，并刷新 GitNexus 索引。

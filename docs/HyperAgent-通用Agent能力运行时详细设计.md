@@ -27,7 +27,7 @@ HyperAgent 的产品目标不是复制一个只会编程的 Coding Agent，而�
 3. 每个 Run 在启动前解析并冻结初始 `ResolvedCapabilitySet`、权限策略和模型引用；运行中只能在受控的能力升级边界创建新的不可变 revision，不能做不可审计的热插拔。
 4. DeepAgents/LangGraph 只作为可替换 RuntimeAdapter；它负责 graph、checkpoint、stream、interrupt 和工具执行映射，不负责 HyperAgent 的产品合同。
 5. `BaseChat` 是同一个 HyperAgent 的最小**运行 profile**，不是第二个产品或低配 Agent；当本次任务不需要任务型能力时，它显式不挂载文件、Shell、MCP、研究或子 Agent 工具。
-6. 先用一个真实的内置 `web.research` 垂直切片验证全链路；MCP 作为后续 provider 类型验证，不作为第一版用户可见入口；编码不反过来塑造 SDK 默认模型。
+6. 先用一个真实的 MCP Server 管理与按需装配切片验证外部 Tool 来源；Web Research 作为其后的第一个 MCP 产品消费者；编码不反过来塑造 SDK 默认模型。
 
 ## 2. 目标与非目标
 
@@ -139,7 +139,7 @@ HTTP/SSE 只是 HyperDesktop 对 Foundation service 的 transport adapter。浏�
 | Foundation RunService | `backend/app/service.py` | 保留现有锁和队列语义，增加 `RunContext` 与 adapter port |
 | DeepAgents adapter | `backend/app/runtime.py` | 让 `DeepAgentsAdapter` 实现新的 `RuntimeAdapter` protocol |
 | HyperDesktop resolver | 当前不存在 | 新增于 App 层，不放进 Store 或 DeepAgents adapter |
-| Skill/MCP providers | 当前不存在 | 新增 provider port；先做内置 `web.research` provider，MCP provider 在后续小切片验证 |
+| Skill/MCP providers | 当前不存在 | 新增 provider port；先做 MCP Server 管理、信任和按需装配，Web Research 在后续小切片验证 |
 | App API | `backend/app/main.py` | 保留现有路由兼容，新增 typed capability/approval/run routes |
 | App UI | `frontend/src/` | 沿用 `app-state`、`useWorkspaceNavigation`、`useRunLifecycle` 分工 |
 
@@ -301,11 +301,10 @@ Descriptor 只用于候选发现和解析，不代表本次 Run 已经启用。
 关系如下：
 
 ```text
-Capability "web.research"
-  -> Skill "research-method"
-  -> Builtin provider "web-research"
-  -> Tools "web.search", "web.open"
-  -> Optional future MCP provider "search-service"
+Capability "mcp.server:global/docs"
+  -> Trusted MCP provider "global/docs"
+  -> Tools discovered from the Server allow-list
+  -> Optional later product capability "web.research"
 
 Capability "coding-workspace"
   -> Skill "coding-workspace"
@@ -352,15 +351,15 @@ class ResolvedCapabilitySet(BaseModel):
   "revision": 1,
   "resolver_version": "hyperdesktop-capabilities@1",
   "capabilities": [
-    {"id": "web.research", "version": "1.0.0", "kind": "builtin"}
+    {"id": "mcp.server:global/docs", "version": "1.0.0", "kind": "mcp"}
   ],
-  "tools": ["web.search", "web.open"],
+  "tools": ["mcp__global__docs__read_document"],
   "providers": [
-    {"id": "builtin.web-research", "kind": "builtin"}
+    {"id": "mcp.global.docs", "kind": "mcp", "transport": "streamable_http"}
   ],
   "subagents": [],
   "permissions": {
-    "network": "approval",
+    "mcp_connect": "approval",
     "workspace_read": "deny",
     "workspace_write": "deny"
   },
@@ -395,7 +394,7 @@ HyperAgent 始终是同一个个人通用 Agent：同一 App、同一 Conversati
 | 用户任务 | 同一 HyperAgent 的本次 Run profile | 典型实际能力 |
 | --- | --- | --- |
 | 解释、写作、日常讨论 | `BaseChat` | 无外部工具 |
-| “帮我查证并整理资料” | `web.research` | 限定网页研究工具；网络权限按策略审批 |
+| “使用已配置的文档 MCP” | `mcp.server:global/docs` | 该 Server allow-list 内的工具；连接与副作用按策略审批 |
 | “看看这个项目里的配置” | `workspace-read` | 已选工作区内的只读文件工具 |
 | “修改代码并跑测试” | `coding-workspace` | 文件写入、Shell、Git；副作用逐项审批 |
 | “让一个子任务并行整理” | `subagent-enabled` | 已声明 profile 的子 Agent，权限只能继承子集 |
@@ -735,22 +734,20 @@ UI 规则：
 
 退出条件：刷新后 pending Approval 可恢复；拒绝不产生工具调用。
 
-### Phase D：第一个真实内置 Capability：`web.research`
+### Phase D：MCP Server 管理与按需装配
 
-- App capability registry 和 resolver。
-- Skill metadata/正文按需加载。
-- 一个内置 web research provider，使用 network permission；底层可以直接调用受控 HTTP/search client，也可以在实现层封装内部 MCP，但 UI 和公开合同只暴露 `web.research`。
-- 持久化 CapabilitySnapshot、tool events、Approval 和 Artifact。
+- App MCP catalog、作用域 resolver 和 Settings 管理；支持 stdio、SSE、Streamable HTTP。
+- 复用官方 `mcp` SDK 与 `langchain-mcp-adapters` 做连接、工具转换和 session；不引入 `deepagents-code` 整包。
+- 只加载用户选择且已信任 Server 的 allow-list 内工具，并持久化 CapabilitySnapshot、tool events、Approval 和 Artifact。
 
-退出条件：普通聊天没有 research tools；研究 Run 的实际能力、调用、审批和结果可追溯。
+退出条件：普通聊天不连接 MCP；MCP Run 的实际 Server、传输、工具、调用和审批可追溯。
 
-### Phase D.5：MCP provider 验证切片
+### Phase D.5：Web Research MCP 消费切片
 
-- 在 `web.research` 内置能力稳定后，再接一个很小的 MCP provider。
-- MCP Gateway 只作为 provider 实现层出现，输出 allow-list 内的 ToolDescriptor。
-- 用户选择的是产品能力，不是 MCP server；MCP 的连接、失败、来源和工具调用进入标准事件与诊断。
+- 选择受信任的 Web Research MCP，映射其 allow-list 内工具到 `web.search` / `web.open` 产品合同。
+- 来源、引用、失败与网络相关的审批复用 Phase D 的 MCP 链路。
 
-退出条件：普通聊天不连接 MCP；启用对应能力后，Run 能解释实际使用的 Skill / MCP provider / Tool，失败时提示手动配置或禁用该 provider。
+退出条件：普通聊天不联网；研究 Run 能解释实际使用的 MCP provider、来源和工具。
 
 ### Phase E：文件/文档与编码 Capability
 
@@ -833,23 +830,21 @@ Phase A-F 是架构阶段；实际开发应按下面的“每片都能运行和�
 
 退出条件：普通聊天不会加载完整 Skill；Skill 依赖缺失时 Run 明确失败，不静默扩大工具集合。
 
-#### Step 6：内置联网研究 Capability：`web.research`
+#### Step 6：MCP Server 管理与加载
 
-- 用户显式选择或 resolver 命中联网研究时，才装配 `web.research`。
-- 内置 web provider 暴露最小 `web.search` / `web.open` 等工具；网络权限根据策略自动允许或进入 Approval。
-- 工具调用、来源、耗时、失败、引用和 Artifact 都标准化记录。
-- 用真实 provider 做本机 smoke，不能只验证配置存在。
+- Settings 管理全局/项目 Server，支持 stdio、SSE、Streamable HTTP、导入和外部配置发现。
+- Resolver 仅在用户明确选择且 Server 已信任时建立 session，获取 allow-list 内工具并交给 DeepAgents。
+- 连接、模型不可用、鉴权失败、工具调用失败和关闭都进入标准事件语义。
+- 用一个真实 stdio Server 与一个真实远程 Server 做本机 smoke，不能只验证配置存在。
 
-退出条件：研究任务自动或显式解析 `web.research`；普通聊天没有 research tools；Run 可恢复并解释实际使用的 Skill / Builtin Provider / Tool。
+退出条件：普通聊天不连接 MCP；已选择 Server 的 Run 可恢复并解释实际使用的传输、MCP provider 和工具。
 
-#### Step 7：MCP provider 验证切片
+#### Step 7：Web Research MCP 消费切片
 
-- 选择一个小型真实 MCP provider 验证外部能力来源。
-- MCP Gateway 按需建立连接，获取 allow-list 内的 ToolDescriptor。
-- 连接失败、模型不可用、鉴权失败和工具调用失败都进入标准错误语义。
-- MCP 不成为第一版用户可见入口；UI 仍按产品能力展示。
+- 选择一个受信任的 Web Research MCP；在用户选择 `web.research` 时限制其工具 allow-list。
+- 映射 `web.search` / `web.open`、来源、引用和 Artifact，复用 MCP 的连接、权限和事件链路。
 
-退出条件：普通聊天不连接 MCP；启用相关能力后，Run 可恢复并解释实际使用的 MCP provider 和工具。
+退出条件：研究 Run 可追溯来源与工具；普通聊天不联网。
 
 #### Step 8：内建 Subagent profile
 
@@ -929,7 +924,7 @@ Phase A-F 是架构阶段；实际开发应按下面的“每片都能运行和�
 - 能力解析只返回启用且信任的 Capability。
 - Skill 未匹配时不读取完整 `SKILL.md`。
 - MCP 未激活时不连接、不暴露工具 schema。
-- 研究 Run 的 snapshot、tool/approval/artifact 事件可从详情和事件接口读取。
+- MCP Run 的 snapshot、tool/approval/artifact 事件可从详情和事件接口读取；Web Research 后续在此基础上增加来源和引用。
 - 断线重连使用事件 cursor，不产生重复副作用。
 
 ### 16.3 前端测试
@@ -1001,8 +996,8 @@ Phase A-F 是架构阶段；实际开发应按下面的“每片都能运行和�
 - Foundation SDK 可通过唯一 `storage_dir` 打开并独占管理自己的数据库和 artifacts。
 - HyperDesktop 不直接读 SDK SQLite，不直接调用 DeepAgents。
 - 普通 BaseChat 的实际工具清单为空，且连续对话/刷新/重启恢复不退化。
-- 一个真实内置 `web.research` Run 能完成能力解析、Skill 按需加载、web tool 调用、权限审批、Artifact 和标准事件持久化；MCP provider 作为后续切片验证，不作为第一版入口。
-- 研究 Run 刷新后可查看事件与决策，拒绝不会产生副作用，失败/取消可恢复为正确终态。
+- 一个真实 MCP Run 能完成 Server 解析、工具枚举、权限审批、Artifact 和标准事件持久化；Web Research 作为后续消费切片验证。
+- MCP Run 刷新后可查看事件与决策，拒绝不会产生副作用，失败/取消可恢复为正确终态。
 - `FakeRuntimeAdapter` 覆盖核心状态机；DeepAgents 只在 adapter 集成测试和真实 smoke 中出现。
 - API key、MCP token、完整 Skill 正文和敏感工具输出不进入 SDK 数据库或前端响应。
 - 编码能力可以作为独立 Capability 接入，不需要修改 Foundation 的默认聊天模型。
@@ -1011,9 +1006,9 @@ Phase A-F 是架构阶段；实际开发应按下面的“每片都能运行和�
 
 > 状态（`v0.1.6`）：RunTimeline-lite、权限/能力摘要与标准目录 Skill M2 已完成。以下旧清单仅保留设计背景；当前执行顺序以 [能力扩展研发指南](HyperAgent-能力扩展研发指南.md) 为准。
 
-下一步不是接 MCP，而是实现 M3 内置 `web.research` 的最小闭环：
+下一步先实现 M3 MCP 能力集成：
 
-1. 定义网络访问的 capability snapshot、权限提示、标准事件和来源/Artifact 形态。
-2. 只提供搜索、阅读和引用来源，不扩展成通用浏览器自动化。
-3. 未启用时普通聊天不联网；启用后能解释实际研究能力、来源摘要和可回放事件。
-4. 在内置 `web.research` 稳定后，再以小切片验证 MCP provider；Capability Registry、版本化 Skill 运行时和复杂 subagent 继续后置。
+1. 定义 MCP Server 的全局/项目配置、作用域、信任、传输和脱敏快照。
+2. 复用官方 MCP SDK 与 `langchain-mcp-adapters`，打通 stdio、SSE、Streamable HTTP 的枚举、连接、工具转换和 session 清理。
+3. 未选择时普通聊天不连接 MCP；选择后能解释实际 Server、工具、权限和可回放事件。
+4. MCP 管理稳定后，再以 Web Research 作为第一个产品消费切片；Capability Registry、版本化 Skill 运行时和复杂 subagent 继续后置。

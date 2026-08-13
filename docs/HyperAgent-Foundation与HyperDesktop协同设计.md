@@ -354,22 +354,22 @@ HyperDesktop 不拥有 Foundation schema、迁移、artifact 路径、checkpoint
 
 这个路径先不需要文件、shell、MCP 或编码能力；它验证的是 SDK 最难替代、也最容易被后来应用重复造错的部分：持久化、运行状态、流式事件和恢复。
 
-### 9.4 第一个按需能力：内置 `web.research`
+### 9.4 第一个按需扩展：MCP Server 管理与装配
 
-基础聊天和 S3/S4 的运行回放、审批链路稳定后，HyperDesktop 用产品内置的 `web.research` 验证 Capability 模型。用户看到的是“联网研究”能力，不需要理解 MCP、transport、server config 或 OAuth；MCP 只是未来可选的 provider 类型，不是第一版用户可见的能力形态。
+基础聊天和 S3/S4 的运行回放、审批链路稳定后，HyperDesktop 先实现 MCP Server 的全局/项目管理、信任、工具枚举和 Run 边界装配。MCP 是外部 Tool 来源：官方 MCP SDK 和 `langchain-mcp-adapters` 负责协议/传输与 Tool 转换，DeepAgents 消费转换后的工具；HyperDesktop 继续拥有目录、选择、权限、审计和 UI。
 
 ```text
-用户明确选择联网研究，或任务被 HyperDesktop 解析为研究
-  -> HyperDesktop resolver 返回内置 web.research capability
+用户在 Settings 配置或导入 MCP Server
+  -> HyperDesktop 只发现并显示元数据，不自动连接
+  -> 用户在 Composer 明确选择 Server / 产品能力
+  -> resolver 校验作用域、启用、信任和 allow-list
   -> Foundation 保存本次 CapabilitySnapshot
-  -> adapter 读取研究 Skill / 指令，并仅暴露内置 web.search / web.open 等最小工具
-  -> 如果底层实现使用 MCP，也由内置 provider 封装，不暴露给第一版 UI
-  -> UI 显示“本次启用了联网研究能力”
-  -> 如策略要求网络访问确认，则产生 Approval
-  -> 结束后保留来源、结果、Artifact、关键工具事件与决策
+  -> adapter 建立 session、枚举工具并传入 DeepAgents
+  -> UI 显示本次实际连接的 Server、工具和审批
+  -> 结束后关闭 session，保留关键事件与决策
 ```
 
-验收重点不是接入很多 MCP，而是证明即使未来配置 20 个 Skill、10 个 MCP，普通聊天实际传给模型的 tools/skills 仍是最小集合。`web.research` 先作为内置能力跑通产品体验、权限、事件和回放；MCP provider 在后续小切片里验证“第三方能力来源”。编码能力留在此后，作为另一个独立 Capability 进入，不反过来塑造 SDK 的默认模型。
+验收重点不是接入很多 MCP，而是证明即使未来配置 20 个 Skill、10 个 MCP，普通聊天实际传给模型的 tools/skills 仍是最小集合。Web Research 随后作为第一个 MCP 产品消费者，编码能力留在此后，作为另一个独立 Capability 进入，不反过来塑造 SDK 的默认模型。
 
 ## 10. 初始工程布局：`sdk/` 与 `apps/` 两个顶级工作区
 
@@ -393,7 +393,7 @@ HyperAgent/
 │  └─ hyperdesktop/
 │     ├─ server/                 # 组合 Foundation、adapter、HyperDesktop settings/routes
 │     ├─ web/                    # HyperDesktop 产品页面与状态管理
-│     ├─ capabilities/           # base-chat / web-research 等第一方能力
+│     ├─ capabilities/           # base-chat / MCP 管理 / 后续 web-research 等能力
 │     └─ composition.py          # 唯一的组装点
 │
 └─ docs/
@@ -416,7 +416,7 @@ HyperAgent/
 | **S2：真实聊天** | Run 状态机、标准事件、FakeRuntimeAdapter 测试实现 | 模型设置、本机 FastAPI/SSE、聊天页 | 一次真实模型对话能流式显示并落为 Message + Run；普通 chat 无文件/shell/MCP/tool |
 | **S3：运行回放** | RunEvent、Artifact、失败/取消/崩溃恢复 | RunTimeline、错误和工具状态显示 | UI 不读取 raw LangGraph event，也能回放已完成 Run |
 | **S4：审批** | Approval 状态机、resume/reject/cancel 合同 | ApprovalCard、确认交互 | 刷新后审批仍存在；拒绝不执行副作用 |
-| **S5：按需能力** | capability contracts、snapshot 持久化、provider 边界 | 内置 `web.research`；MCP provider 作为后续扩展验证 | 普通聊天没有研究工具；研究 Run 的能力、工具事件和决定可追溯；MCP 不作为第一版用户可见入口 |
+| **S5：按需能力** | capability contracts、snapshot 持久化、MCP provider 边界 | MCP Server 管理、信任、枚举和按需装配；后续 Web Research | 普通聊天没有 MCP 工具；已选择 Server 的工具、事件和决定可追溯 |
 | **S6：提取与第二消费者检查** | 固化已证明稳定的 API/UI | 将重复组件移入 package；设计一个文档 Agent 消费样例 | 第二类 App 能只依赖公开接口完成纸面或最小 smoke 设计 |
 
 S0–S2 是第一个可用里程碑；S4–S5 才证明 Foundation 不是只有聊天壳的封装。
@@ -462,7 +462,7 @@ S0–S2 是第一个可用里程碑；S4–S5 才证明 Foundation 不是只有�
 - [ ] HyperDesktop 不导入 Foundation 私有模块，也不直接调用 DeepAgents。
 - [ ] Project、Thread、Message、Run、Approval、Artifact 在刷新与后端重启后正确恢复。
 - [ ] 普通聊天的实际 tool 清单没有文件、shell、MCP、研究或编码工具。
-- [ ] 研究 Run 仅装配研究能力所需工具，并持久化 CapabilitySnapshot、关键事件和审批决定。
+- [ ] MCP Run 仅装配用户选择且受信任 Server 的工具，并持久化 CapabilitySnapshot、关键事件和审批决定。
 - [ ] 可以用 FakeRuntimeAdapter 完整测试 Core；用 DeepAgents adapter 验证 checkpoint/resume 映射。
 - [ ] 至少有一个第二类应用（例如文档 Agent）的最小消费者设计能只用公开 API 表达出来。
 

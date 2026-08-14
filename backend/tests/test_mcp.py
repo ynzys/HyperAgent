@@ -111,6 +111,49 @@ def test_manager_upsert_delete_and_import_are_file_backed(tmp_path: Path):
     assert [item.server_id for item in manager.catalog(scope="global").servers] == ["copied"]
 
 
+def test_import_document_defaults_management_flags_and_respects_explicit_false(tmp_path: Path):
+    manager = McpManager(tmp_path / "state")
+
+    catalog = manager.import_document("global", {"mcpServers": {
+        "standard": {"type": "stdio", "command": "node", "args": ["server.js"]},
+        "disabled": {
+            "type": "sse",
+            "url": "https://example.test/sse",
+            "headers": {},
+            "enabled": False,
+            "trusted": False,
+        },
+    }}, None)
+
+    servers = {server.server_id: server for server in catalog.servers}
+    assert servers["standard"].enabled is True
+    assert servers["standard"].trusted is True
+    assert servers["disabled"].enabled is False
+    assert servers["disabled"].trusted is False
+
+    persisted = json.loads((manager.global_root / "servers.json").read_text(encoding="utf-8"))["mcpServers"]
+    assert persisted["standard"]["enabled"] is True
+    assert persisted["standard"]["trusted"] is True
+    assert persisted["disabled"]["enabled"] is False
+    assert persisted["disabled"]["trusted"] is False
+
+
+def test_import_document_validates_every_server_before_writing(tmp_path: Path):
+    manager = McpManager(tmp_path / "state")
+    manager.import_document("global", {"mcpServers": {
+        "existing": {"type": "stdio", "command": "node", "args": ["existing.js"]},
+    }}, None)
+
+    with pytest.raises(ValueError, match="stdio MCP servers require a command"):
+        manager.import_document("global", {"mcpServers": {
+            "valid": {"type": "stdio", "command": "node"},
+            "invalid": {"type": "stdio"},
+        }}, None)
+
+    persisted = json.loads((manager.global_root / "servers.json").read_text(encoding="utf-8"))["mcpServers"]
+    assert list(persisted) == ["existing"]
+
+
 def test_selected_mcp_settings_mask_and_reveal_sensitive_values(tmp_path: Path):
     manager = McpManager(tmp_path / "state")
     manager.upsert(McpServerRequest(

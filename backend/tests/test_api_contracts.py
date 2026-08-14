@@ -254,11 +254,45 @@ def test_mcp_test_requires_explicit_trust(main_app):
         "transport": "stdio",
         "command": "python",
         "enabled": True,
+        "trusted": False,
     })
     assert response.status_code == 200
     tested = client.post("/mcp/servers/global/untrusted/test")
     assert tested.status_code == 422
     assert "not trusted" in tested.json()["detail"]["detail"]
+
+
+def test_mcp_import_document_defaults_hyperagent_fields_and_file_read_is_non_mutating(main_app, tmp_path):
+    client = TestClient(main_app.app)
+    source = tmp_path / "publisher.json"
+    source.write_text(json.dumps({"mcpServers": {
+        "hydro-publisher": {
+            "type": "stdio",
+            "command": "wph",
+            "args": ["mcp"],
+            "env": {"WPH_PORT": "3900"},
+        },
+    }}), encoding="utf-8")
+
+    read = client.post("/mcp/import-file-content", json={"source_path": str(source)})
+    assert read.status_code == 200
+    assert json.loads(read.json()["content"])["mcpServers"]["hydro-publisher"]["command"] == "wph"
+    assert not (main_app.mcp_manager.global_root / "servers.json").exists()
+
+    saved = client.post("/mcp/servers/import-document", json={
+        "scope": "global",
+        "document": json.loads(read.json()["content"]),
+    })
+    assert saved.status_code == 200
+    server = saved.json()["servers"][0]
+    assert server["server_id"] == "hydro-publisher"
+    assert server["enabled"] is True
+    assert server["trusted"] is True
+
+    persisted = client.get("/mcp/servers/global/hydro-publisher/config?reveal_sensitive=true")
+    assert persisted.status_code == 200
+    assert persisted.json()["config"]["enabled"] is True
+    assert persisted.json()["config"]["trusted"] is True
 
 
 def test_mcp_npm_global_install_saves_the_resolved_command(main_app, monkeypatch, tmp_path):

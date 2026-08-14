@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
-import { Check, Eye, EyeOff, Plus, RefreshCw, Save, Server, Trash2, Wifi } from "lucide-react";
+import { Check, Eye, EyeOff, FileInput, FolderOpen, Plus, RefreshCw, Save, Server, Trash2, Wifi } from "lucide-react";
 import { api, McpCatalog, McpScope, McpServerConfigDocument, McpServerConfigValues, McpServerDescriptor, McpServerInput, McpTransport, Project } from "./api";
 import "./McpSettings.css";
 
@@ -37,6 +37,52 @@ function formatJsonConfig(config: Record<string, unknown>) {
   return JSON.stringify(config, null, 2);
 }
 
+const MCP_IMPORT_TEMPLATES = [
+  {
+    id: "stdio",
+    label: "stdio",
+    description: "Local command",
+    document: {
+      mcpServers: {
+        "local-server": {
+          type: "stdio",
+          command: "npx",
+          args: ["-y", "@modelcontextprotocol/server-filesystem", "C:/workspace"],
+          env: {},
+        },
+      },
+    },
+  },
+  {
+    id: "sse",
+    label: "SSE",
+    description: "Remote SSE endpoint",
+    document: {
+      mcpServers: {
+        "remote-sse": {
+          type: "sse",
+          url: "https://example.com/sse",
+          headers: { Authorization: "Bearer <token>" },
+        },
+      },
+    },
+  },
+  {
+    id: "streamable-http",
+    label: "Streamable HTTP",
+    description: "Remote MCP endpoint",
+    document: {
+      mcpServers: {
+        "remote-mcp": {
+          type: "streamable_http",
+          url: "https://example.com/mcp",
+          headers: { Authorization: "Bearer <token>" },
+        },
+      },
+    },
+  },
+] as const;
+
 export function McpSettings({ project }: { project: Project | null }) {
   const [scope, setScope] = useState<McpScope>("global");
   const [catalog, setCatalog] = useState<McpCatalog | null>(null);
@@ -68,6 +114,7 @@ export function McpSettings({ project }: { project: Project | null }) {
   const [allowlist, setAllowlist] = useState("");
   const [denylist, setDenylist] = useState("");
   const [importPath, setImportPath] = useState("");
+  const [importText, setImportText] = useState("");
   const [discovery, setDiscovery] = useState<McpCatalog["servers"][number] | null>(null);
 
   const projectId = project?.id;
@@ -106,6 +153,7 @@ export function McpSettings({ project }: { project: Project | null }) {
     setAllowlist(next?.tool_allowlist.join("\n") || "");
     setDenylist(next?.tool_denylist.join("\n") || "");
     setImportPath("");
+    setImportText("");
     setDiscovery(null);
   }
 
@@ -278,13 +326,28 @@ export function McpSettings({ project }: { project: Project | null }) {
     }
   }
 
-  async function importConfig() {
-    if (!importPath.trim()) return;
+  async function saveImportDocument() {
+    let document: unknown;
+    try {
+      document = JSON.parse(importText);
+    } catch {
+      setError("MCP JSON must be valid JSON.");
+      return;
+    }
+    if (!document || typeof document !== "object" || Array.isArray(document)) {
+      setError("MCP JSON must be an object containing mcpServers.");
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
-      await api.importMcpServers({ scope, source_path: importPath.trim(), project_id: scope === "project" ? projectId : undefined });
+      await api.importMcpDocument({
+        scope,
+        document: document as Record<string, unknown>,
+        project_id: scope === "project" ? projectId : undefined,
+      });
       setImportPath("");
+      setImportText("");
       await load();
     } catch (reason) {
       setError((reason as Error).message);
@@ -297,7 +360,21 @@ export function McpSettings({ project }: { project: Project | null }) {
     setError(null);
     try {
       const selectedPath = await api.chooseMcpFile();
-      if (selectedPath) setImportPath(selectedPath);
+      if (!selectedPath) return;
+      setImportPath(selectedPath);
+      const result = await api.readMcpImportFile(selectedPath);
+      setImportText(result.content);
+    } catch (reason) {
+      setError((reason as Error).message);
+    }
+  }
+
+  async function loadImportPath() {
+    if (!importPath.trim()) return;
+    setError(null);
+    try {
+      const result = await api.readMcpImportFile(importPath.trim());
+      setImportText(result.content);
     } catch (reason) {
       setError((reason as Error).message);
     }
@@ -394,10 +471,13 @@ export function McpSettings({ project }: { project: Project | null }) {
               denylist={denylist} setDenylist={setDenylist}
             />
             <footer className="settings-save-footer"><button type="submit" className="primary" disabled={saving}>{saving ? "Saving..." : "Save MCP server"}</button></footer>
-          </form> : <form className="mcp-import-form" onSubmit={(event) => { event.preventDefault(); void importConfig(); }}>
-            <label>Import MCP JSON<input className="mcp-import-path" required value={importPath} onChange={(event) => setImportPath(event.target.value)} onClick={() => void chooseImportFile()} placeholder="Click to choose a .json file, or enter a path" title="Choose MCP JSON configuration" /></label>
-            <p>Import all MCP server definitions from a JSON configuration file into {addTarget(scope, project)}.</p>
-            <footer className="settings-save-footer"><button type="submit" className="primary" disabled={saving || !importPath.trim()}>{saving ? "Importing..." : "Import MCP servers"}</button></footer>
+          </form> : <form className="mcp-import-form" onSubmit={(event) => { event.preventDefault(); void saveImportDocument(); }}>
+            <div className="mcp-import-heading"><span className="eyebrow">MCP JSON</span><p>Paste a standard MCP document, or load one from a local JSON file. Saving targets {addTarget(scope, project)}.</p></div>
+            <label>Local JSON file (optional)<span className="mcp-import-file-row"><input className="mcp-import-path" value={importPath} onChange={(event) => setImportPath(event.target.value)} onClick={() => { if (!importPath) void chooseImportFile(); }} placeholder="Click to choose a .json file, or enter a path" /><button type="button" className="mcp-inline-icon" onClick={() => void chooseImportFile()} title="Choose MCP JSON file" aria-label="Choose MCP JSON file"><FolderOpen size={15} /></button><button type="button" className="mcp-inline-icon" onClick={() => void loadImportPath()} disabled={!importPath.trim()} title="Load JSON from path" aria-label="Load JSON from path"><FileInput size={15} /></button></span></label>
+            <div className="mcp-import-templates" aria-label="MCP JSON templates"><span>Templates</span><div>{MCP_IMPORT_TEMPLATES.map((template) => <button key={template.id} type="button" onClick={() => setImportText(formatJsonConfig(template.document))} title={template.description}>{template.label}</button>)}</div></div>
+            <label>MCP JSON<textarea className="mcp-import-textarea" value={importText} onChange={(event) => setImportText(event.target.value)} spellCheck={false} placeholder={'{\n  "mcpServers": {}\n}'} /></label>
+            <small>Missing HyperAgent fields <code>enabled</code> and <code>trusted</code> are saved as <code>true</code>. Explicit <code>false</code> values are preserved.</small>
+            <footer className="settings-save-footer"><button type="submit" className="primary" disabled={saving || !importText.trim()}><Save size={15} />{saving ? "Saving..." : "Save MCP servers"}</button></footer>
           </form>}
         </>}
       </section>

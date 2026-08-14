@@ -11,7 +11,6 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import subprocess
 import tempfile
 from dataclasses import dataclass
@@ -30,6 +29,7 @@ _SERVER_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _ENV_REF = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*(?::-[^{}]*)?\}")
 _SENSITIVE_KEY = re.compile(r"(?:token|secret|password|passwd|credential|authorization|api[-_]?key)", re.I)
 _NPM_PACKAGE = re.compile(r"^(?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*(?:@[a-z0-9][a-z0-9._-]*)?$", re.I)
+_IMPORT_FILE_MAX_BYTES = 1_000_000
 _TRANSPORT_ALIASES = {
     "stdio": "stdio",
     "sse": "sse",
@@ -56,8 +56,8 @@ class McpServerDescriptor(BaseModel):
     url: str | None = None
     env_keys: list[str] = Field(default_factory=list)
     header_keys: list[str] = Field(default_factory=list)
-    enabled: bool = False
-    trusted: bool = False
+    enabled: bool = True
+    trusted: bool = True
     tool_allowlist: list[str] = Field(default_factory=list)
     tool_denylist: list[str] = Field(default_factory=list)
     config_fingerprint: str
@@ -124,8 +124,8 @@ class McpServerRequest(BaseModel):
     url: str | None = Field(default=None, max_length=10_000)
     env: dict[str, str] = Field(default_factory=dict, max_length=1_000)
     headers: dict[str, str] = Field(default_factory=dict, max_length=1_000)
-    enabled: bool = False
-    trusted: bool = False
+    enabled: bool = True
+    trusted: bool = True
     tool_allowlist: list[str] = Field(default_factory=list, max_length=1_000)
     tool_denylist: list[str] = Field(default_factory=list, max_length=1_000)
     launch_mode: str | None = Field(default=None, max_length=64)
@@ -396,14 +396,44 @@ def _catalog_hash(items: list[McpServerDescriptor]) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
-def _safe_json(path: Path) -> dict[str, Any]:
-    value = json.loads(path.read_text(encoding="utf-8"))
+def _safe_json_value(value: Any) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ValueError("MCP configuration must be a JSON object")
     servers = value.get("mcpServers", value)
     if not isinstance(servers, dict):
         raise ValueError("MCP configuration must contain an mcpServers object")
     return {"mcpServers": servers}
+
+
+def _safe_json(path: Path) -> dict[str, Any]:
+    return _safe_json_value(json.loads(path.read_text(encoding="utf-8-sig")))
+
+
+def _with_default_management_fields(config: Mapping[str, Any]) -> dict[str, Any]:
+    """Add HyperAgent-only defaults to otherwise standard MCP entries."""
+
+    normalized = dict(config)
+    normalized.setdefault("enabled", True)
+    normalized.setdefault("trusted", True)
+    return normalized
+
+
+def _normalize_mcp_document(document: Mapping[str, Any]) -> dict[str, Any]:
+    """Validate a standard MCP document before a single atomic managed write."""
+
+    parsed = _safe_json_value(document)
+    servers = parsed["mcpServers"]
+    if not servers:
+        raise ValueError("MCP JSON must contain at least one server")
+
+    normalized_servers: dict[str, dict[str, Any]] = {}
+    for server_id, raw in servers.items():
+        if not isinstance(server_id, str) or not isinstance(raw, dict):
+            raise ValueError("Each MCP server definition must use a string ID and JSON object")
+        normalized = _with_default_management_fields(raw)
+        validate_server_config(server_id, normalized)
+        normalized_servers[server_id] = normalized
+    return {"mcpServers": normalized_servers}
 
 
 def _is_sensitive_mapping_value(key: str, value: str) -> bool:
@@ -468,8 +498,8 @@ def _public_descriptor(server_id: str, scope: McpScope, source: McpSource, confi
         url=config.get("url") if isinstance(config.get("url"), str) else None,
         env_keys=sorted(str(key) for key in env),
         header_keys=sorted(str(key) for key in headers),
-        enabled=bool(config.get("enabled", False)),
-        trusted=bool(config.get("trusted", False)),
+        enabled=bool(config.get("enabled", True)),
+        trusted=bool(config.get("trusted", True)),
         tool_allowlist=[item for item in config.get("toolAllowlist", []) if isinstance(item, str)] if isinstance(config.get("toolAllowlist", []), list) else [],
         tool_denylist=[item for item in config.get("toolDenylist", []) if isinstance(item, str)] if isinstance(config.get("toolDenylist", []), list) else [],
         config_fingerprint=_fingerprint(config),
@@ -540,12 +570,13 @@ class McpManager:
                     if server_id in seen:
                         continue
                     seen.add(server_id)
+                    normalized = _with_default_management_fields(raw)
                     try:
-                        validate_server_config(server_id, raw)
-                        descriptor = _public_descriptor(server_id, scope, source, raw, origin=path.name if source == "external" else None)
+                        validate_server_config(server_id, normalized)
+                        descriptor = _public_descriptor(server_id, scope, source, normalized, origin=path.name if source == "external" else None)
                     except (TypeError, ValueError) as exc:
-                        descriptor = _public_descriptor(server_id, scope, source, raw, origin=path.name if source == "external" else None, error=str(exc))
-                    entries.append(_ConfiguredServer(descriptor, dict(raw), scope, path))
+                        descriptor = _public_descriptor(server_id, scope, source, normalized, origin=path.name if source == "external" else None, error=str(exc))
+                    entries.append(_ConfiguredServer(descriptor, normalized, scope, path))
             except (OSError, json.JSONDecodeError, ValueError) as exc:
                 # Surface a malformed file as one safe diagnostic entry, while
                 # keeping other imported files discoverable.
@@ -642,7 +673,7 @@ class McpManager:
 
         if not _SERVER_ID.fullmatch(server_id):
             raise ValueError("MCP server ID is not path safe")
-        next_config = dict(config)
+        next_config = _with_default_management_fields(config)
         entry = next((item for item in self._entries(scope, project_path) if item.descriptor.server_id == server_id), None)
         if entry is None:
             raise ValueError(f"MCP server '{server_id}' was not found")
@@ -716,10 +747,8 @@ class McpManager:
         self._write_config(path, config)
 
     def import_file(self, scope: McpScope, source_path: str, project_path: Path | None, *, replace: bool = False) -> McpCatalogResponse:
-        source = Path(source_path).expanduser().resolve()
-        if not source.is_file():
-            raise ValueError("MCP import source must be an existing JSON file")
-        _safe_json(source)
+        source, content = self._read_import_file(source_path)
+        document = _normalize_mcp_document(json.loads(content))
         root = self._root(scope, project_path)
         imports = root / "imports"
         imports.mkdir(parents=True, exist_ok=True)
@@ -727,5 +756,47 @@ class McpManager:
         if destination.exists() and not replace:
             digest = hashlib.sha256(str(source).encode("utf-8")).hexdigest()[:8]
             destination = imports / f"{source.stem}-{digest}{source.suffix}"
-        shutil.copy2(source, destination)
+        self._write_config(destination, document)
+        return self.catalog(project_path, scope)
+
+    @staticmethod
+    def _read_import_file(source_path: str) -> tuple[Path, str]:
+        source = Path(source_path).expanduser().resolve()
+        if not source.is_file():
+            raise ValueError("MCP import source must be an existing JSON file")
+        if source.stat().st_size > _IMPORT_FILE_MAX_BYTES:
+            raise ValueError("MCP import source must not exceed 1 MB")
+        try:
+            return source, source.read_text(encoding="utf-8-sig")
+        except OSError as exc:
+            raise ValueError("MCP import source could not be read") from exc
+
+    def read_import_file(self, source_path: str) -> str:
+        """Load local JSON text into Settings without persisting it yet."""
+
+        _source, content = self._read_import_file(source_path)
+        return content
+
+    def import_document(
+        self,
+        scope: McpScope,
+        document: Mapping[str, Any],
+        project_path: Path | None,
+        *,
+        replace: bool = True,
+    ) -> McpCatalogResponse:
+        """Merge a manually edited MCP JSON document into managed configuration."""
+
+        normalized = _normalize_mcp_document(document)
+        path = self._managed_path(scope, project_path)
+        persisted = self._read_config(path)
+        existing = persisted["mcpServers"]
+        incoming = normalized["mcpServers"]
+        conflicts = sorted(server_id for server_id in incoming if server_id in existing)
+        if conflicts and not replace:
+            raise ValueError(f"MCP server already exists: {', '.join(conflicts)}")
+
+        next_servers = dict(existing)
+        next_servers.update(incoming)
+        self._write_config(path, {"mcpServers": next_servers})
         return self.catalog(project_path, scope)

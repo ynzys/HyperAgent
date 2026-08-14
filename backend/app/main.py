@@ -468,6 +468,21 @@ class McpImportRequest(BaseModel):
     replace: bool = False
 
 
+class McpImportDocumentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    scope: Literal["global", "project"]
+    document: dict[str, Any] = Field(default_factory=dict, max_length=1_000)
+    project_id: str | None = None
+    replace: bool = True
+
+
+class McpImportFileRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source_path: str = Field(min_length=1, max_length=10_000)
+
+
 @app.get("/health")
 def health():
     return {
@@ -771,6 +786,27 @@ def delete_mcp_server(scope: Literal["global", "project"], server_id: str, proje
 def import_mcp_servers(body: McpImportRequest):
     try:
         return mcp_manager.import_file(body.scope, body.source_path, _mcp_project(body.project_id), replace=body.replace).model_dump(mode="json")
+    except ValueError as exc:
+        raise _mcp_http_error(exc) from exc
+
+
+@app.post("/mcp/import-file-content")
+def read_mcp_import_file(body: McpImportFileRequest):
+    try:
+        return {"content": mcp_manager.read_import_file(body.source_path)}
+    except ValueError as exc:
+        raise _mcp_http_error(exc) from exc
+
+
+@app.post("/mcp/servers/import-document")
+def import_mcp_document(body: McpImportDocumentRequest):
+    try:
+        return mcp_manager.import_document(
+            body.scope,
+            body.document,
+            _mcp_project(body.project_id),
+            replace=body.replace,
+        ).model_dump(mode="json")
     except ValueError as exc:
         raise _mcp_http_error(exc) from exc
 

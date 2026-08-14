@@ -1,10 +1,11 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
-import { Check, Plus, RefreshCw, Server, Trash2, Wifi } from "lucide-react";
-import { api, McpCatalog, McpScope, McpServerDescriptor, McpServerInput, McpTransport, Project } from "./api";
+import { Check, Eye, EyeOff, Plus, RefreshCw, Save, Server, Trash2, Wifi } from "lucide-react";
+import { api, McpCatalog, McpScope, McpServerConfigDocument, McpServerConfigValues, McpServerDescriptor, McpServerInput, McpTransport, Project } from "./api";
 import "./McpSettings.css";
 
 type Selection = { scope: McpScope; serverId: string } | null;
 type AddMode = "manual" | "import";
+type StdioLaunchMode = "npx" | "npm_global" | "custom";
 
 function scopeTitle(scope: McpScope, project: Project | null) {
   return scope === "global" ? "Global MCP servers" : `Project MCP servers${project ? `: ${project.display_name}` : ""}`;
@@ -28,6 +29,14 @@ function parseMapping(value: string) {
   return result;
 }
 
+function formatMapping(values: Record<string, string>) {
+  return Object.entries(values).map(([key, value]) => `${key}=${value}`).join("\n");
+}
+
+function formatJsonConfig(config: Record<string, unknown>) {
+  return JSON.stringify(config, null, 2);
+}
+
 export function McpSettings({ project }: { project: Project | null }) {
   const [scope, setScope] = useState<McpScope>("global");
   const [catalog, setCatalog] = useState<McpCatalog | null>(null);
@@ -39,11 +48,21 @@ export function McpSettings({ project }: { project: Project | null }) {
   const [error, setError] = useState<string | null>(null);
   const [serverId, setServerId] = useState("");
   const [transport, setTransport] = useState<McpTransport>("stdio");
+  const [launchMode, setLaunchMode] = useState<StdioLaunchMode>("npx");
+  const [npmPackage, setNpmPackage] = useState("");
   const [command, setCommand] = useState("");
   const [args, setArgs] = useState("");
   const [url, setUrl] = useState("");
   const [env, setEnv] = useState("");
   const [headers, setHeaders] = useState("");
+  const [revealSensitive, setRevealSensitive] = useState(false);
+  const [loadingValues, setLoadingValues] = useState(false);
+  const [valuesDirty, setValuesDirty] = useState(false);
+  const [configText, setConfigText] = useState("");
+  const [configRevealSensitive, setConfigRevealSensitive] = useState(false);
+  const [configDirty, setConfigDirty] = useState(false);
+  const [loadingConfig, setLoadingConfig] = useState(false);
+  const [savingConfig, setSavingConfig] = useState(false);
   const [enabled, setEnabled] = useState(false);
   const [trusted, setTrusted] = useState(false);
   const [allowlist, setAllowlist] = useState("");
@@ -70,13 +89,20 @@ export function McpSettings({ project }: { project: Project | null }) {
   function resetForm(next?: McpServerDescriptor | null) {
     setServerId(next?.server_id || "");
     setTransport(next?.transport || "stdio");
-    setCommand(next?.command || "");
+    setCommand(next?.command || "npx");
     setArgs(next?.args.join("\n") || "");
+    setLaunchMode(next ? (next.launch_mode === "npm_global" ? "npm_global" : next.command === "npx" ? "npx" : "custom") : "npx");
+    setNpmPackage(next?.npm_package || "");
     setUrl(next?.url || "");
     setEnv("");
     setHeaders("");
-    setEnabled(next?.enabled || false);
-    setTrusted(next?.trusted || false);
+    setRevealSensitive(false);
+    setValuesDirty(false);
+    setConfigText("");
+    setConfigRevealSensitive(false);
+    setConfigDirty(false);
+    setEnabled(next?.enabled ?? true);
+    setTrusted(next?.trusted ?? true);
     setAllowlist(next?.tool_allowlist.join("\n") || "");
     setDenylist(next?.tool_denylist.join("\n") || "");
     setImportPath("");
@@ -106,6 +132,84 @@ export function McpSettings({ project }: { project: Project | null }) {
     setSelection({ scope: next.scope, serverId: next.server_id });
     resetForm(next);
     setError(null);
+    void Promise.all([loadServerValues(next, false), loadServerConfig(next, false)]);
+  }
+
+  function applyServerValues(values: McpServerConfigValues, reveal: boolean) {
+    setEnv(formatMapping(values.env));
+    setHeaders(formatMapping(values.headers));
+    setRevealSensitive(reveal);
+    setValuesDirty(false);
+  }
+
+  async function loadServerValues(next: McpServerDescriptor, reveal: boolean) {
+    setLoadingValues(true);
+    try {
+      const values = await api.mcpServerSettings(next.scope, next.server_id, next.scope === "project" ? projectId : undefined, reveal);
+      applyServerValues(values, reveal);
+    } catch (reason) {
+      setError((reason as Error).message);
+    } finally {
+      setLoadingValues(false);
+    }
+  }
+
+  function applyServerConfig(document: McpServerConfigDocument, reveal: boolean) {
+    setConfigText(formatJsonConfig(document.config));
+    setConfigRevealSensitive(reveal);
+    setConfigDirty(false);
+  }
+
+  async function loadServerConfig(next: McpServerDescriptor, reveal: boolean) {
+    setLoadingConfig(true);
+    try {
+      const document = await api.mcpServerConfig(next.scope, next.server_id, next.scope === "project" ? projectId : undefined, reveal);
+      applyServerConfig(document, reveal);
+    } catch (reason) {
+      setError((reason as Error).message);
+    } finally {
+      setLoadingConfig(false);
+    }
+  }
+
+  async function toggleSensitiveValues() {
+    if (!selected || valuesDirty) return;
+    setError(null);
+    await loadServerValues(selected, !revealSensitive);
+  }
+
+  async function toggleConfigSensitiveValues() {
+    if (!selected || configDirty || valuesDirty) return;
+    setError(null);
+    await loadServerConfig(selected, !configRevealSensitive);
+  }
+
+  async function saveConfigDocument() {
+    if (!selected || !configDirty || valuesDirty) return;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(configText);
+    } catch {
+      setError("Installed JSON must be valid JSON.");
+      return;
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      setError("Installed JSON must be a JSON object for this server.");
+      return;
+    }
+    setSavingConfig(true);
+    setError(null);
+    try {
+      const saved = await api.saveMcpServerConfig(selected.scope, selected.server_id, parsed as Record<string, unknown>, selected.scope === "project" ? projectId : undefined);
+      await load();
+      setSelection({ scope: saved.scope, serverId: saved.server_id });
+      resetForm(saved);
+      await Promise.all([loadServerValues(saved, false), loadServerConfig(saved, false)]);
+    } catch (reason) {
+      setError((reason as Error).message);
+    } finally {
+      setSavingConfig(false);
+    }
   }
 
   async function save(event: FormEvent) {
@@ -118,7 +222,7 @@ export function McpSettings({ project }: { project: Project | null }) {
         server_id: serverId.trim(),
         project_id: scope === "project" ? projectId : undefined,
         transport,
-        command: transport === "stdio" ? command.trim() : undefined,
+        command: transport === "stdio" ? (launchMode === "npm_global" && !selection ? "npm-global-pending" : command.trim()) : undefined,
         args: transport === "stdio" ? splitLines(args) : [],
         url: transport === "stdio" ? undefined : url.trim(),
         env: transport === "stdio" ? parseMapping(env) : {},
@@ -128,10 +232,16 @@ export function McpSettings({ project }: { project: Project | null }) {
         tool_allowlist: splitLines(allowlist),
         tool_denylist: splitLines(denylist),
         replace: Boolean(selection),
+        replace_env: Boolean(selection && transport === "stdio"),
+        replace_headers: Boolean(selection && transport !== "stdio"),
       };
-      await api.saveMcpServer(input);
+      const saved = transport === "stdio" && launchMode === "npm_global" && !selection
+        ? await api.installMcpNpmGlobal({ package_name: npmPackage.trim(), ...(command.trim() ? { command: command.trim() } : {}), server: input })
+        : await api.saveMcpServer(input);
       await load();
       setSelection({ scope, serverId: input.server_id });
+      resetForm(saved);
+      await Promise.all([loadServerValues(saved, false), loadServerConfig(saved, false)]);
     } catch (reason) {
       setError((reason as Error).message);
     } finally {
@@ -233,18 +343,32 @@ export function McpSettings({ project }: { project: Project | null }) {
             selected
             serverId={serverId} setServerId={setServerId}
             transport={transport} setTransport={setTransport}
+            launchMode={launchMode} setLaunchMode={setLaunchMode}
+            npmPackage={npmPackage} setNpmPackage={setNpmPackage}
             command={command} setCommand={setCommand}
             args={args} setArgs={setArgs}
             url={url} setUrl={setUrl}
-            env={env} setEnv={setEnv}
-            headers={headers} setHeaders={setHeaders}
+            env={env} setEnv={(value) => { setEnv(value); setValuesDirty(true); }}
+            headers={headers} setHeaders={(value) => { setHeaders(value); setValuesDirty(true); }}
+            canRevealSensitive={Boolean(selected)} revealSensitive={revealSensitive} loadingValues={loadingValues} valuesDirty={valuesDirty} onToggleSensitive={() => void toggleSensitiveValues()}
             enabled={enabled} setEnabled={setEnabled}
             trusted={trusted} setTrusted={setTrusted}
             allowlist={allowlist} setAllowlist={setAllowlist}
-            denylist={denylist} setDenylist={setDenylist}
-          />
-          {discovery && <div className="mcp-discovery"><Check size={15} /> Connection succeeded: {discovery.error}</div>}
-          <footer className="settings-save-footer"><button type="submit" className="primary" disabled={saving}>{saving ? "Saving..." : "Save MCP server"}</button></footer>
+             denylist={denylist} setDenylist={setDenylist}
+           />
+           <McpJsonEditor
+             value={configText}
+             onChange={(value) => { setConfigText(value); setConfigDirty(true); }}
+             revealSensitive={configRevealSensitive}
+             loading={loadingConfig}
+             dirty={configDirty}
+             blocked={valuesDirty}
+             onToggleSensitive={() => void toggleConfigSensitiveValues()}
+             onSave={() => void saveConfigDocument()}
+             saving={savingConfig}
+           />
+           {discovery && <div className="mcp-discovery"><Check size={15} /> Connection succeeded: {discovery.error}</div>}
+           <footer className="settings-save-footer"><button type="submit" className="primary" disabled={saving || loadingValues || loadingConfig || configDirty}>{saving ? "Saving..." : "Save MCP server"}</button></footer>
         </form> : <>
           <div className="mcp-detail-heading"><div><span className="eyebrow">ADD MCP SERVER</span><h2>Add an MCP server to {addTarget(scope, project)}</h2></div></div>
           <div className="mcp-source-tabs" role="tablist" aria-label="MCP server source">
@@ -256,11 +380,14 @@ export function McpSettings({ project }: { project: Project | null }) {
               selected={false}
               serverId={serverId} setServerId={setServerId}
               transport={transport} setTransport={setTransport}
+              launchMode={launchMode} setLaunchMode={setLaunchMode}
+              npmPackage={npmPackage} setNpmPackage={setNpmPackage}
               command={command} setCommand={setCommand}
               args={args} setArgs={setArgs}
               url={url} setUrl={setUrl}
               env={env} setEnv={setEnv}
               headers={headers} setHeaders={setHeaders}
+              canRevealSensitive={false} revealSensitive={false} loadingValues={false} valuesDirty={false} onToggleSensitive={() => undefined}
               enabled={enabled} setEnabled={setEnabled}
               trusted={trusted} setTrusted={setTrusted}
               allowlist={allowlist} setAllowlist={setAllowlist}
@@ -284,6 +411,10 @@ type McpServerFieldsProps = {
   setServerId: (value: string) => void;
   transport: McpTransport;
   setTransport: (value: McpTransport) => void;
+  launchMode: StdioLaunchMode;
+  setLaunchMode: (value: StdioLaunchMode) => void;
+  npmPackage: string;
+  setNpmPackage: (value: string) => void;
   command: string;
   setCommand: (value: string) => void;
   args: string;
@@ -294,6 +425,11 @@ type McpServerFieldsProps = {
   setEnv: (value: string) => void;
   headers: string;
   setHeaders: (value: string) => void;
+  canRevealSensitive: boolean;
+  revealSensitive: boolean;
+  loadingValues: boolean;
+  valuesDirty: boolean;
+  onToggleSensitive: () => void;
   enabled: boolean;
   setEnabled: (value: boolean) => void;
   trusted: boolean;
@@ -310,6 +446,10 @@ function McpServerFields({
   setServerId,
   transport,
   setTransport,
+  launchMode,
+  setLaunchMode,
+  npmPackage,
+  setNpmPackage,
   command,
   setCommand,
   args,
@@ -320,6 +460,11 @@ function McpServerFields({
   setEnv,
   headers,
   setHeaders,
+  canRevealSensitive,
+  revealSensitive,
+  loadingValues,
+  valuesDirty,
+  onToggleSensitive,
   enabled,
   setEnabled,
   trusted,
@@ -333,16 +478,58 @@ function McpServerFields({
     <label>Server ID<input required pattern="[A-Za-z0-9][A-Za-z0-9._-]{0,127}" value={serverId} onChange={(event) => setServerId(event.target.value)} disabled={selected} placeholder="filesystem" /></label>
     <label>Transport<select value={transport} onChange={(event) => setTransport(event.target.value as McpTransport)}><option value="stdio">stdio</option><option value="sse">sse</option><option value="streamable_http">streamable_http</option></select></label>
     {transport === "stdio" ? <>
-      <label>Command<input required value={command} onChange={(event) => setCommand(event.target.value)} placeholder="npx" /></label>
-      <label>Arguments<textarea value={args} onChange={(event) => setArgs(event.target.value)} placeholder="-y&#10;@modelcontextprotocol/server-filesystem" /></label>
-      <label>Environment references<textarea value={env} onChange={(event) => setEnv(event.target.value)} placeholder="ROOT=C:\\workspace&#10;TOKEN=${MCP_TOKEN}" /><small>Use KEY=value lines. Sensitive values must be {"${ENV_VAR}"}.</small></label>
+      {!selected && <label>Command source<select value={launchMode} onChange={(event) => {
+        const next = event.target.value as StdioLaunchMode;
+        setLaunchMode(next);
+        setCommand(next === "npx" ? "npx" : "");
+      }}><option value="npx">npx (download/cache on demand)</option><option value="npm_global">npm global (install once)</option><option value="custom">Custom command</option></select></label>}
+      {launchMode === "npm_global" && !selected ? <><label>NPM package<input required value={npmPackage} onChange={(event) => setNpmPackage(event.target.value)} placeholder="@modelcontextprotocol/server-filesystem" /><small>Installed globally when you save. HyperAgent resolves the package executable automatically.</small></label><label>Executable command (optional)<input value={command} onChange={(event) => setCommand(event.target.value)} placeholder="Leave blank to detect automatically" /><small>Only needed when the package exposes more than one executable.</small></label></> : <label>Command<input required value={command} onChange={(event) => setCommand(event.target.value)} placeholder={launchMode === "npx" ? "npx" : "mcp-server-filesystem"} /></label>}
+      <label>Arguments<textarea value={args} onChange={(event) => setArgs(event.target.value)} placeholder={launchMode === "npx" ? "-y&#10;@modelcontextprotocol/server-filesystem&#10;C:\\workspace" : "C:\\workspace"} /></label>
+      <label><span className="mcp-field-label">Environment variables{canRevealSensitive && <button type="button" className="mcp-inline-icon" onClick={onToggleSensitive} title={valuesDirty ? "Save environment changes before changing sensitive-value visibility" : revealSensitive ? "Hide sensitive values" : "Show sensitive values"} aria-label={valuesDirty ? "Save environment changes before changing sensitive-value visibility" : revealSensitive ? "Hide sensitive values" : "Show sensitive values"} disabled={loadingValues || valuesDirty}>{revealSensitive ? <EyeOff size={15} /> : <Eye size={15} />}</button>}</span><textarea value={env} onChange={(event) => setEnv(event.target.value)} placeholder="ROOT=C:\\workspace&#10;TOKEN=${MCP_TOKEN}" disabled={loadingValues} /><small>Use KEY=value lines. Sensitive values are masked until shown; keep `***` to preserve a hidden value.</small></label>
     </> : <>
       <label>Server URL<input required type="url" value={url} onChange={(event) => setUrl(event.target.value)} placeholder="https://example.test/mcp" /></label>
-      <label>Header references<textarea value={headers} onChange={(event) => setHeaders(event.target.value)} placeholder="Authorization=Bearer ${MCP_TOKEN}" /><small>Use KEY=value lines. Secrets must come from environment references.</small></label>
+      <label><span className="mcp-field-label">HTTP headers{canRevealSensitive && <button type="button" className="mcp-inline-icon" onClick={onToggleSensitive} title={valuesDirty ? "Save header changes before changing sensitive-value visibility" : revealSensitive ? "Hide sensitive values" : "Show sensitive values"} aria-label={valuesDirty ? "Save header changes before changing sensitive-value visibility" : revealSensitive ? "Hide sensitive values" : "Show sensitive values"} disabled={loadingValues || valuesDirty}>{revealSensitive ? <EyeOff size={15} /> : <Eye size={15} />}</button>}</span><textarea value={headers} onChange={(event) => setHeaders(event.target.value)} placeholder="Authorization=Bearer your-token" disabled={loadingValues} /><small>Use KEY=value lines. Direct values follow standard MCP configuration and are masked until shown. Environment references such as ${"${MCP_TOKEN}"} remain supported; keep `***` to preserve a hidden value.</small></label>
     </>}
     <label className="mcp-check"><input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} /> Enabled for future explicit Run selection</label>
     <label className="mcp-check"><input type="checkbox" checked={trusted} onChange={(event) => setTrusted(event.target.checked)} /> Trusted to connect</label>
     <label>Tool allow-list<textarea value={allowlist} onChange={(event) => setAllowlist(event.target.value)} placeholder="read_file" /></label>
     <label>Tool deny-list<textarea value={denylist} onChange={(event) => setDenylist(event.target.value)} placeholder="delete_file" /></label>
   </>;
+}
+
+type McpJsonEditorProps = {
+  value: string;
+  onChange: (value: string) => void;
+  revealSensitive: boolean;
+  loading: boolean;
+  dirty: boolean;
+  blocked: boolean;
+  onToggleSensitive: () => void;
+  onSave: () => void;
+  saving: boolean;
+};
+
+function McpJsonEditor({
+  value,
+  onChange,
+  revealSensitive,
+  loading,
+  dirty,
+  blocked,
+  onToggleSensitive,
+  onSave,
+  saving,
+}: McpJsonEditorProps) {
+  const visibilityBlocked = dirty || blocked;
+  return <section className="mcp-json-editor" aria-labelledby="mcp-json-editor-title">
+    <div className="mcp-json-heading">
+      <div><span className="eyebrow" id="mcp-json-editor-title">INSTALLED JSON</span><small>Edit the persisted server entry directly. Changes are validated before saving.</small></div>
+      <button type="button" className="mcp-inline-icon" onClick={onToggleSensitive} title={visibilityBlocked ? "Save or discard JSON and environment changes first" : revealSensitive ? "Hide sensitive values" : "Show sensitive values"} aria-label={visibilityBlocked ? "Save or discard JSON and environment changes first" : revealSensitive ? "Hide sensitive values" : "Show sensitive values"} disabled={loading || visibilityBlocked}>{revealSensitive ? <EyeOff size={15} /> : <Eye size={15} />}</button>
+    </div>
+    <textarea className="mcp-json-textarea" value={value} onChange={(event) => onChange(event.target.value)} disabled={loading} spellCheck={false} aria-label="Installed MCP server JSON" />
+    <div className="mcp-json-footer">
+      <small>Sensitive environment and header values are masked as <code>***</code> until revealed. Masked values are preserved on save.</small>
+      <button type="button" className="secondary" onClick={onSave} disabled={loading || saving || !dirty || blocked}><Save size={14} />{saving ? "Saving JSON..." : "Save installed JSON"}</button>
+    </div>
+  </section>;
 }

@@ -399,3 +399,83 @@ describe("Composer Skills", () => {
     expect(await screen.findByText("No installed Skills for this project.")).toBeInTheDocument();
   });
 });
+
+describe("Composer MCP selection", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("keeps explicitly selected MCP servers for later Runs until the user clears them", async () => {
+    vi.spyOn(api, "contextUsage").mockResolvedValue({});
+    vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue({ execution_backend: "filesystem", filesystem_read: "interrupt", filesystem_write: "interrupt", execute: "deny" });
+    vi.spyOn(api, "mcpServers").mockResolvedValue({
+      catalog_hash: "mcp-catalog",
+      servers: [{
+        server_id: "HydroOntology",
+        scope: "global",
+        source: "managed",
+        status: "ready",
+        error: null,
+        transport: "streamable_http",
+        command: null,
+        args: [],
+        url: "https://example.test/mcp",
+        env_keys: [],
+        header_keys: ["Authorization"],
+        enabled: true,
+        trusted: true,
+        tool_allowlist: [],
+        tool_denylist: [],
+        config_fingerprint: "sha256:catalog",
+        origin: null,
+        launch_mode: null,
+        npm_package: null,
+      }],
+    });
+    const onSend = vi.fn().mockResolvedValue(undefined);
+
+    render(<Composer
+      conversationId="conversation-1"
+      project={{ id: "project-1", canonical_path: "C:/workspace/demo", display_name: "Demo", trust_state: "trusted", archived: false, removed: false }}
+      queueCount={0}
+      archived={false}
+      runActive={false}
+      compacting={false}
+      cancelling={false}
+      canStop={false}
+      profiles={[]}
+      modelIdsByProfile={{}}
+      selectedProfileId=""
+      selectedModelId=""
+      contextCapabilityKey=""
+      modelSelectionDisabled={false}
+      conversationRevision="0"
+      projectPolicyVersion={0}
+      onSend={onSend}
+      onCompact={vi.fn().mockResolvedValue(undefined)}
+      onCancel={vi.fn()}
+      onModelSelect={vi.fn().mockResolvedValue(undefined)}
+    />);
+
+    const mcpSelector = screen.getByRole("button", { name: "Select trusted MCP servers" });
+    fireEvent.click(mcpSelector);
+    const server = await screen.findByRole("menuitemcheckbox", { name: /HydroOntology/i });
+    expect(server).toHaveTextContent("global");
+    fireEvent.click(server);
+
+    expect(mcpSelector).toHaveClass("selected");
+    expect(document.querySelector(".composer-mcp-count")).toHaveTextContent("(1)");
+    fireEvent.change(screen.getByPlaceholderText("Ask about this project..."), { target: { value: "First request" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    expect(onSend).toHaveBeenLastCalledWith("First request", ["mcp:global:HydroOntology"]);
+
+    expect(mcpSelector).toHaveClass("selected");
+    expect(document.querySelector(".composer-mcp-count")).toHaveTextContent("(1)");
+    fireEvent.change(screen.getByPlaceholderText("Ask about this project..."), { target: { value: "Second request" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    expect(onSend).toHaveBeenLastCalledWith("Second request", ["mcp:global:HydroOntology"]);
+
+    fireEvent.click(mcpSelector);
+    fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: /HydroOntology/i, checked: true }));
+    expect(mcpSelector).not.toHaveClass("selected");
+    expect(document.querySelector(".composer-mcp-count")).toBeNull();
+  });
+});

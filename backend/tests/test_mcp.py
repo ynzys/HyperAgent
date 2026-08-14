@@ -1,9 +1,10 @@
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
 
-from app.mcp import McpManager, McpServerRequest, normalize_transport
+from app.mcp import McpManager, McpNpmInstallRequest, McpServerRequest, install_npm_global, normalize_transport
 
 
 def test_transport_aliases_and_stdio_inference():
@@ -13,15 +14,47 @@ def test_transport_aliases_and_stdio_inference():
     assert normalize_transport("streamable-http", url="https://example.test/mcp") == "streamable_http"
 
 
-def test_request_rejects_secret_header_without_env_reference():
-    with pytest.raises(ValueError, match="Sensitive MCP header"):
-        McpServerRequest(
-            scope="global",
-            server_id="docs",
-            transport="sse",
-            url="https://example.test/sse",
-            headers={"Authorization": "Bearer hard-coded-token"},
+def test_request_allows_literal_sensitive_headers():
+    request = McpServerRequest(
+        scope="global",
+        server_id="docs",
+        transport="sse",
+        url="https://example.test/sse",
+        headers={"Authorization": "Bearer hard-coded-token"},
+    )
+
+    assert request.headers == {"Authorization": "Bearer hard-coded-token"}
+
+
+def test_npm_global_request_rejects_command_paths():
+    with pytest.raises(ValueError, match="not a path"):
+        McpNpmInstallRequest(
+            package_name="@modelcontextprotocol/server-filesystem",
+            command="C:/tools/server",
+            server=McpServerRequest(scope="global", server_id="filesystem", transport="stdio", command="pending"),
         )
+
+
+def test_install_npm_global_resolves_the_single_executable(monkeypatch, tmp_path: Path):
+    global_root = tmp_path / "npm-global"
+    package_root = global_root / "@modelcontextprotocol" / "server-filesystem"
+    package_root.mkdir(parents=True)
+    (package_root / "package.json").write_text(json.dumps({"name": "@modelcontextprotocol/server-filesystem", "bin": {"mcp-server-filesystem": "dist/index.js"}}), encoding="utf-8")
+
+    calls = []
+
+    def fake_run(args, **kwargs):
+        calls.append(args)
+        if args[1:3] == ["install", "--global"]:
+            return subprocess.CompletedProcess(args, 0, "installed", "")
+        return subprocess.CompletedProcess(args, 0, str(global_root), "")
+
+    monkeypatch.setattr("app.mcp.subprocess.run", fake_run)
+
+    installed = install_npm_global("@modelcontextprotocol/server-filesystem")
+    assert installed.command == "mcp-server-filesystem"
+    assert installed.bin_path == global_root
+    assert calls[0][1:] == ["install", "--global", "@modelcontextprotocol/server-filesystem"]
 
 
 def test_manager_catalog_discovers_managed_and_imported_servers_without_connecting(tmp_path: Path):
@@ -78,6 +111,93 @@ def test_manager_upsert_delete_and_import_are_file_backed(tmp_path: Path):
     assert [item.server_id for item in manager.catalog(scope="global").servers] == ["copied"]
 
 
+def test_selected_mcp_settings_mask_and_reveal_sensitive_values(tmp_path: Path):
+    manager = McpManager(tmp_path / "state")
+    manager.upsert(McpServerRequest(
+        scope="global",
+        server_id="publisher",
+        transport="stdio",
+        command="wop-mcp",
+        env={"WECHAT_PUBLISH_MODE": "draft", "WECHAT_APP_SECRET": "local-secret", "TOKEN_REF": "${MCP_TOKEN}", "CONFIG": "api-key=local-secret"},
+    ), None)
+
+    masked = manager.settings_values("global", "publisher")
+    assert masked.env == {
+        "WECHAT_PUBLISH_MODE": "draft",
+        "WECHAT_APP_SECRET": "***",
+        "TOKEN_REF": "***",
+        "CONFIG": "***",
+    }
+    assert masked.masked_env_keys == ["CONFIG", "TOKEN_REF", "WECHAT_APP_SECRET"]
+
+    revealed = manager.settings_values("global", "publisher", reveal_sensitive=True)
+    assert revealed.env["WECHAT_APP_SECRET"] == "local-secret"
+    assert revealed.env["TOKEN_REF"] == "${MCP_TOKEN}"
+    assert revealed.env["CONFIG"] == "api-key=local-secret"
+
+
+def test_config_document_masks_secrets_and_saves_validated_edits(tmp_path: Path):
+    manager = McpManager(tmp_path / "state")
+    manager.upsert(McpServerRequest(
+        scope="global",
+        server_id="publisher",
+        transport="stdio",
+        command="wop-mcp",
+        env={"WECHAT_PUBLISH_MODE": "draft", "WECHAT_APP_SECRET": "local-secret"},
+    ), None)
+
+    masked = manager.config_document("global", "publisher")
+    assert masked.config["env"] == {"WECHAT_PUBLISH_MODE": "draft", "WECHAT_APP_SECRET": "***"}
+    assert masked.masked_env_keys == ["WECHAT_APP_SECRET"]
+
+    edited = dict(masked.config)
+    edited["env"] = dict(edited["env"])
+    edited["env"]["WECHAT_PUBLISH_MODE"] = "publish"
+    saved = manager.update_config_document("global", "publisher", edited)
+
+    assert saved.source == "managed"
+    persisted = json.loads((manager.global_root / "servers.json").read_text(encoding="utf-8"))["mcpServers"]["publisher"]
+    assert persisted["env"] == {"WECHAT_PUBLISH_MODE": "publish", "WECHAT_APP_SECRET": "local-secret"}
+
+    with pytest.raises(ValueError, match="stdio MCP servers require a command"):
+        manager.update_config_document("global", "publisher", {"type": "stdio"})
+
+
+def test_editing_selected_mcp_keeps_masked_values_and_can_clear_env(tmp_path: Path):
+    manager = McpManager(tmp_path / "state")
+    manager.upsert(McpServerRequest(
+        scope="global",
+        server_id="publisher",
+        transport="stdio",
+        command="wop-mcp",
+        env={"WECHAT_PUBLISH_MODE": "draft", "WECHAT_APP_SECRET": "local-secret"},
+    ), None)
+
+    manager.upsert(McpServerRequest(
+        scope="global",
+        server_id="publisher",
+        transport="stdio",
+        command="wop-mcp",
+        env={"WECHAT_PUBLISH_MODE": "publish", "WECHAT_APP_SECRET": "***"},
+        replace=True,
+        replace_env=True,
+    ), None)
+    path = manager.global_root / "servers.json"
+    saved = json.loads(path.read_text(encoding="utf-8"))["mcpServers"]["publisher"]
+    assert saved["env"] == {"WECHAT_PUBLISH_MODE": "publish", "WECHAT_APP_SECRET": "local-secret"}
+
+    manager.upsert(McpServerRequest(
+        scope="global",
+        server_id="publisher",
+        transport="stdio",
+        command="wop-mcp",
+        env={},
+        replace=True,
+        replace_env=True,
+    ), None)
+    assert json.loads(path.read_text(encoding="utf-8"))["mcpServers"]["publisher"]["env"] == {}
+
+
 def test_adopting_external_server_preserves_hidden_env_references(tmp_path: Path):
     manager = McpManager(tmp_path / "state")
     source = tmp_path / "external.json"
@@ -130,6 +250,56 @@ def test_editing_managed_server_preserves_hidden_header_references(tmp_path: Pat
 
     saved = json.loads((manager.global_root / "servers.json").read_text(encoding="utf-8"))
     assert saved["mcpServers"]["remote"]["headers"] == {"Authorization": "Bearer ${REMOTE_TOKEN}"}
+
+
+def test_remote_server_masks_and_preserves_literal_sensitive_headers(tmp_path: Path):
+    manager = McpManager(tmp_path / "state")
+    manager.upsert(McpServerRequest(
+        scope="global",
+        server_id="remote",
+        transport="streamable_http",
+        url="https://example.test/mcp",
+        headers={"Authorization": "Bearer direct-token"},
+    ), None)
+
+    masked = manager.settings_values("global", "remote")
+    assert masked.headers == {"Authorization": "***"}
+
+    edited = manager.config_document("global", "remote").config
+    manager.update_config_document("global", "remote", edited)
+
+    persisted = json.loads((manager.global_root / "servers.json").read_text(encoding="utf-8"))
+    assert persisted["mcpServers"]["remote"]["headers"] == {"Authorization": "Bearer direct-token"}
+
+
+def test_editing_npm_global_server_preserves_its_launch_metadata(tmp_path: Path):
+    manager = McpManager(tmp_path / "state")
+    manager.upsert(McpServerRequest(
+        scope="global",
+        server_id="filesystem",
+        transport="stdio",
+        command="mcp-server-filesystem",
+        args=["C:/first"],
+        launch_mode="npm_global",
+        npm_package="@modelcontextprotocol/server-filesystem",
+        npm_global_bin="C:/npm-global",
+    ), None)
+
+    manager.upsert(McpServerRequest(
+        scope="global",
+        server_id="filesystem",
+        transport="stdio",
+        command="mcp-server-filesystem",
+        args=["C:/updated"],
+        replace=True,
+    ), None)
+
+    saved = json.loads((manager.global_root / "servers.json").read_text(encoding="utf-8"))
+    config = saved["mcpServers"]["filesystem"]
+    assert config["args"] == ["C:/updated"]
+    assert config["launchMode"] == "npm_global"
+    assert config["npmPackage"] == "@modelcontextprotocol/server-filesystem"
+    assert config["npmGlobalBin"] == "C:/npm-global"
 
 
 def test_invalid_external_file_is_reported_without_blocking_catalog(tmp_path: Path):

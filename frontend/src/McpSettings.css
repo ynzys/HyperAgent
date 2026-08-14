@@ -37,7 +37,19 @@
 .mcp-detail textarea { min-height: 66px; padding: 9px; resize: vertical; font-family: Consolas, "Courier New", monospace; font-size: 12px; line-height: 1.45; }
 .mcp-detail input:focus, .mcp-detail select:focus, .mcp-detail textarea:focus { border-color: var(--accent-muted); }
 .mcp-detail small, .mcp-import-form p { margin: 0; color: var(--text-muted); font-size: 10px; line-height: 1.45; }
+.mcp-field-label { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.mcp-inline-icon { width: 24px; height: 24px; display: inline-grid; place-items: center; border: 1px solid var(--border); border-radius: 3px; background: var(--surface-control); color: var(--text-secondary); }
+.mcp-inline-icon:hover:not(:disabled) { background: var(--surface-hover); color: var(--text-strong); }
+.mcp-inline-icon:disabled { cursor: wait; opacity: .55; }
+.mcp-json-editor { display: grid; gap: 8px; margin-top: 3px; padding-top: 15px; border-top: 1px solid var(--border-subtle); }
+.mcp-json-heading { display: flex; align-items: start; justify-content: space-between; gap: 10px; }
+.mcp-json-heading > div { display: grid; gap: 4px; }
+.mcp-json-textarea { min-height: 238px !important; font-size: 11px !important; }
+.mcp-json-footer { display: flex; align-items: start; justify-content: space-between; gap: 12px; }
+.mcp-json-footer small { max-width: 470px; }
+.mcp-json-footer code { font-family: Consolas, "Courier New", monospace; }
+.mcp-json-footer button { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .mcp-check { display: flex !important; align-items: center; gap: 8px !important; }
 .mcp-check input { width: auto; }
 .mcp-discovery { display: flex; align-items: center; gap: 7px; padding: 9px; border: 1px solid var(--border-subtle); color: var(--text-secondary); font-size: 11px; }
-@media (max-width: 700px) { .mcp-settings-layout { grid-template-columns: minmax(0, 1fr); } .mcp-catalog { max-height: 260px; overflow: auto; border-right: 0; border-bottom: 1px solid var(--border); } .mcp-detail { padding: 18px; } }
+@media (max-width: 700px) { .mcp-settings-layout { grid-template-columns: minmax(0, 1fr); } .mcp-catalog { max-height: 260px; overflow: auto; border-right: 0; border-bottom: 1px solid var(--border); } .mcp-detail { padding: 18px; } .mcp-json-footer { align-items: stretch; flex-direction: column; } .mcp-json-footer button { justify-content: center; } }

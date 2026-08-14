@@ -87,6 +87,10 @@ def connection_from_config(config: Mapping[str, Any]) -> dict[str, Any]:
         # MCP's stdio adapter receives an explicit environment mapping. Merge
         # with the host environment so installed commands resolve naturally.
         env = dict(os.environ)
+        npm_global_bin = config.get("npmGlobalBin")
+        if isinstance(npm_global_bin, str) and npm_global_bin.strip():
+            inherited_path = env.get("PATH", "")
+            env["PATH"] = npm_global_bin + (os.pathsep + inherited_path if inherited_path else "")
         env.update(_expanded_mapping(config.get("env", {}), field="env"))
         connection["env"] = env
     else:
@@ -177,6 +181,8 @@ class McpRunToolSet:
         self._thread: threading.Thread | None = None
         self._ready = threading.Event()
         self._closed = False
+        self._phase_lock = threading.Lock()
+        self._phase = "initial"
         self._startup_error: BaseException | None = None
         self._stack: AsyncExitStack | None = None
 
@@ -190,7 +196,12 @@ class McpRunToolSet:
             raise McpConnectionError("MCP Run session initialization timed out")
         if self._startup_error:
             error = self._startup_error
-            self.close()
+            # Startup failures are already being unwound by the worker thread.
+            # Scheduling another close coroutine against that loop can race its
+            # final shutdown and conceal the actual MCP protocol error.
+            self._closed = True
+            if self._thread is not None:
+                self._thread.join(timeout=10)
             if isinstance(error, McpConnectionError):
                 raise error
             raise McpConnectionError(f"MCP Run session initialization failed: {error}") from error
@@ -200,19 +211,30 @@ class McpRunToolSet:
         loop = asyncio.new_event_loop()
         self._loop = loop
         asyncio.set_event_loop(loop)
+        with self._phase_lock:
+            self._phase = "starting"
         try:
             loop.run_until_complete(self._open())
+            with self._phase_lock:
+                self._phase = "running"
             self._ready.set()
-            loop.run_forever()
+            if not self._closed:
+                loop.run_forever()
         except BaseException as exc:
             self._startup_error = exc
+            with self._phase_lock:
+                self._phase = "failed"
             self._ready.set()
         finally:
+            with self._phase_lock:
+                self._phase = "closing"
             try:
                 loop.run_until_complete(self._close_async())
             except BaseException:
                 pass
             loop.close()
+            with self._phase_lock:
+                self._phase = "closed"
 
     async def _open(self) -> None:
         from langchain_mcp_adapters.sessions import create_session
@@ -279,12 +301,22 @@ class McpRunToolSet:
             return
         self._closed = True
         loop, thread = self._loop, self._thread
-        if loop is not None and loop.is_running():
+        with self._phase_lock:
+            phase = self._phase
+        # Only the successful steady-state owns a running loop. During failed
+        # startup the worker is already closing its AsyncExitStack, so do not
+        # submit a second close task to a loop that is about to be closed.
+        if phase == "running" and loop is not None and not loop.is_closed():
             future = asyncio.run_coroutine_threadsafe(self._close_async(), loop)
             try:
                 future.result(timeout=10)
             except Exception:
                 future.cancel()
-            loop.call_soon_threadsafe(loop.stop)
+            try:
+                loop.call_soon_threadsafe(loop.stop)
+            except RuntimeError:
+                # The worker can only close its loop after it has been asked to
+                # stop; either way the session cleanup above has completed.
+                pass
         if thread is not None and thread is not threading.current_thread():
             thread.join(timeout=10)

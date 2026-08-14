@@ -669,7 +669,64 @@ def _portable_text_content(content: Any) -> str | None:
     return "".join(parts)
 
 
-def _portable_message(message: Any, *, preserve_provider_blocks: bool = False) -> Any:
+def _portable_image_placeholder(block: dict[str, Any], message: Any) -> str | None:
+    """Describe an image block without replaying its binary payload to a text model."""
+
+    if block.get("type") not in {"image", "image_url", "input_image"}:
+        return None
+
+    additional_kwargs = getattr(message, "additional_kwargs", None)
+    source_path = additional_kwargs.get("read_file_path") if isinstance(additional_kwargs, dict) else None
+    if not isinstance(source_path, str) or not source_path:
+        source_path = None
+
+    media_type = block.get("mime_type") or block.get("media_type")
+    image_url = block.get("image_url")
+    if not media_type and isinstance(image_url, dict):
+        image_url = image_url.get("url")
+    if not media_type and isinstance(image_url, str) and image_url.startswith("data:"):
+        media_type = image_url.split(";", 1)[0].removeprefix("data:")
+    if not isinstance(media_type, str) or not media_type:
+        media_type = None
+
+    details = source_path or media_type or "image data"
+    if source_path and media_type:
+        details = f"{source_path} ({media_type})"
+    return f"[Image omitted for this text-only model: {details}]"
+
+
+def _portable_image_content(message: Any) -> str | None:
+    """Turn text-plus-image content into text when a provider cannot accept images."""
+
+    content = getattr(message, "content", None)
+    if not isinstance(content, list):
+        return None
+
+    parts: list[str] = []
+    contained_image = False
+    for block in content:
+        if isinstance(block, str):
+            parts.append(block)
+            continue
+        if isinstance(block, dict) and block.get("type") == "text" and isinstance(block.get("text"), str):
+            parts.append(block["text"])
+            continue
+        if isinstance(block, dict):
+            placeholder = _portable_image_placeholder(block, message)
+            if placeholder is not None:
+                parts.append(placeholder)
+                contained_image = True
+                continue
+        return None
+    return "".join(parts) if contained_image else None
+
+
+def _portable_message(
+    message: Any,
+    *,
+    preserve_provider_blocks: bool = False,
+    allow_image_input: bool = True,
+) -> Any:
     """Remove provider-private text block metadata before cross-provider replay.
 
     Gemini/Anthropic adapters may return text as provider-specific content
@@ -679,11 +736,18 @@ def _portable_message(message: Any, *, preserve_provider_blocks: bool = False) -
     text while preserving tool-call messages and multimodal/non-text blocks.
     """
 
+    content = getattr(message, "content", None)
+    portable_image = None if allow_image_input else _portable_image_content(message)
+    if portable_image is not None:
+        model_copy = getattr(message, "model_copy", None)
+        if callable(model_copy):
+            return model_copy(update={"content": portable_image})
+        return message
+
     if preserve_provider_blocks:
         return message
     if getattr(message, "tool_calls", None) or getattr(message, "tool_call_chunks", None):
         return message
-    content = getattr(message, "content", None)
     portable_text = _portable_text_content(content)
     if portable_text is None or portable_text == content:
         return message
@@ -693,8 +757,20 @@ def _portable_message(message: Any, *, preserve_provider_blocks: bool = False) -
     return message
 
 
-def _portable_messages(messages: list[Any], *, preserve_provider_blocks: bool = False) -> list[Any]:
-    return [_portable_message(message, preserve_provider_blocks=preserve_provider_blocks) for message in messages]
+def _portable_messages(
+    messages: list[Any],
+    *,
+    preserve_provider_blocks: bool = False,
+    allow_image_input: bool = True,
+) -> list[Any]:
+    return [
+        _portable_message(
+            message,
+            preserve_provider_blocks=preserve_provider_blocks,
+            allow_image_input=allow_image_input,
+        )
+        for message in messages
+    ]
 
 
 def _local_shell_backend_for_policy(
@@ -1045,36 +1121,60 @@ def _attach_anthropic_http_client(model: Any, *, api_key: str, base_url: str, ht
     model.__dict__["_client"] = anthropic.Client(**client_params)
 
 
-def _portable_model_call_result(result: Any, *, preserve_provider_blocks: bool = False) -> Any:
+def _portable_model_call_result(
+    result: Any,
+    *,
+    preserve_provider_blocks: bool = False,
+    allow_image_input: bool = True,
+) -> Any:
     if hasattr(result, "model_response") and getattr(result, "model_response", None) is not None:
-        model_response = _portable_model_call_result(result.model_response, preserve_provider_blocks=preserve_provider_blocks)
+        model_response = _portable_model_call_result(
+            result.model_response,
+            preserve_provider_blocks=preserve_provider_blocks,
+            allow_image_input=allow_image_input,
+        )
         if model_response is not result.model_response:
             return replace(result, model_response=model_response)
         return result
 
     if hasattr(result, "result") and isinstance(getattr(result, "result", None), list):
-        portable_result = _portable_messages(result.result, preserve_provider_blocks=preserve_provider_blocks)
+        portable_result = _portable_messages(
+            result.result,
+            preserve_provider_blocks=preserve_provider_blocks,
+            allow_image_input=allow_image_input,
+        )
         if portable_result != result.result:
             return replace(result, result=portable_result)
         return result
 
-    return _portable_message(result, preserve_provider_blocks=preserve_provider_blocks)
+    return _portable_message(
+        result,
+        preserve_provider_blocks=preserve_provider_blocks,
+        allow_image_input=allow_image_input,
+    )
 
 
-def _portable_history_policy(AgentMiddleware: Any, *, preserve_provider_blocks: bool = False) -> Any:
-    """Normalize text-only provider blocks at the model boundary."""
+def _portable_history_policy(
+    AgentMiddleware: Any,
+    *,
+    preserve_provider_blocks: bool = False,
+    allow_image_input: bool = True,
+) -> Any:
+    """Normalize provider history and remove unsupported image input at the model boundary."""
 
     class PortableHistoryMiddleware(AgentMiddleware):
         def wrap_model_call(self, model_request, handler):
             portable_messages = _portable_messages(
                 model_request.messages,
                 preserve_provider_blocks=preserve_provider_blocks,
+                allow_image_input=allow_image_input,
             )
             if portable_messages != model_request.messages:
                 model_request = model_request.override(messages=portable_messages)
             return _portable_model_call_result(
                 handler(model_request),
                 preserve_provider_blocks=preserve_provider_blocks,
+                allow_image_input=allow_image_input,
             )
 
     return PortableHistoryMiddleware()
@@ -1531,8 +1631,13 @@ class DeepAgentsAdapter:
                                     mcp_run_tools = McpRunToolSet(request.mcp_manager, request.mcp_capability_refs, request.project_path)
                                     mcp_tools = mcp_run_tools.start()
                                 preserve_provider_blocks = request.profile.provider is ModelProvider.GOOGLE_GENAI
+                                allow_image_input = request.profile.provider is not ModelProvider.OPENAI_COMPATIBLE
                                 middleware: list[Any] = [
-                                    _portable_history_policy(AgentMiddleware, preserve_provider_blocks=preserve_provider_blocks),
+                                    _portable_history_policy(
+                                        AgentMiddleware,
+                                        preserve_provider_blocks=preserve_provider_blocks,
+                                        allow_image_input=allow_image_input,
+                                    ),
                                     _base_chat_tool_policy(AgentMiddleware, skills_enabled=skills_enabled)
                                     if base_chat or policy is None
                                     else _native_tool_policy(AgentMiddleware, policy)
@@ -1561,7 +1666,11 @@ class DeepAgentsAdapter:
                                     subagent = {
                                         **GeneralPurposeSubagent,
                                         "middleware": [
-                                            _portable_history_policy(AgentMiddleware, preserve_provider_blocks=preserve_provider_blocks),
+                                            _portable_history_policy(
+                                                AgentMiddleware,
+                                                preserve_provider_blocks=preserve_provider_blocks,
+                                                allow_image_input=allow_image_input,
+                                            ),
                                             _native_tool_policy(AgentMiddleware, policy),
                                         ],
                                     }
@@ -1785,6 +1894,7 @@ class DeepAgentsAdapter:
                     model = _build_chat_model(request, api_key, http_client)
                     model.profile = {**(getattr(model, "profile", None) or {}), **capability_model_profile(request.capability)}
                     preserve_provider_blocks = request.profile.provider is ModelProvider.GOOGLE_GENAI
+                    allow_image_input = request.profile.provider is not ModelProvider.OPENAI_COMPATIBLE
                     backend = _conversation_history_backend(FilesystemBackend, StateBackend(), runtime_dir=self.runtime_dir)
                     summarization = _summarization_middleware(
                         SummarizationMiddleware,
@@ -1804,6 +1914,7 @@ class DeepAgentsAdapter:
                             effective_messages = _portable_messages(
                                 summarization._apply_event_to_messages(messages, previous_event),
                                 preserve_provider_blocks=preserve_provider_blocks,
+                                allow_image_input=allow_image_input,
                             )
                             cutoff_index = summarization._determine_cutoff_index(effective_messages)
                             if cutoff_index <= 0:
@@ -1836,7 +1947,11 @@ class DeepAgentsAdapter:
                             backend=backend,
                             checkpointer=checkpointer,
                             middleware=[
-                                _portable_history_policy(AgentMiddleware, preserve_provider_blocks=preserve_provider_blocks),
+                                _portable_history_policy(
+                                    AgentMiddleware,
+                                    preserve_provider_blocks=preserve_provider_blocks,
+                                    allow_image_input=allow_image_input,
+                                ),
                                 _base_chat_tool_policy(AgentMiddleware),
                                 ManualCompactionMiddleware(),
                             ],

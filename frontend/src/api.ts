@@ -53,8 +53,26 @@ export type McpServerDescriptor = {
   tool_denylist: string[];
   config_fingerprint: string;
   origin?: string | null;
+  launch_mode?: string | null;
+  npm_package?: string | null;
 };
 export type McpCatalog = { servers: McpServerDescriptor[]; catalog_hash: string };
+export type McpServerConfigValues = {
+  server_id: string;
+  scope: McpScope;
+  env: Record<string, string>;
+  headers: Record<string, string>;
+  masked_env_keys: string[];
+  masked_header_keys: string[];
+};
+export type McpServerConfigDocument = {
+  server_id: string;
+  scope: McpScope;
+  source: McpSource;
+  config: Record<string, unknown>;
+  masked_env_keys: string[];
+  masked_header_keys: string[];
+};
 export type McpServerInput = {
   scope: McpScope;
   server_id: string;
@@ -70,7 +88,10 @@ export type McpServerInput = {
   tool_allowlist?: string[];
   tool_denylist?: string[];
   replace?: boolean;
+  replace_env?: boolean;
+  replace_headers?: boolean;
 };
+export type McpNpmGlobalInstall = { package_name: string; command?: string; server: McpServerInput };
 export type McpDiscovery = {
   server_id: string;
   scope: McpScope;
@@ -534,7 +555,11 @@ export const api = {
   installGitSkill: (input: GitSkillInstall) => request<SkillDescriptor>("/skills/install/git", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
   refreshGitSkill: (scope: SkillScope, name: string, projectId?: string) => request<SkillDescriptor>(`/skills/${scope}/${encodeURIComponent(name)}/refresh`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ project_id: projectId }) }),
   mcpServers: (projectId?: string, scope?: McpScope) => request<McpCatalog>(`/mcp/servers?${new URLSearchParams({ ...(projectId ? { project_id: projectId } : {}), ...(scope ? { scope } : {}) }).toString()}`),
+  mcpServerSettings: (scope: McpScope, serverId: string, projectId?: string, revealSensitive = false) => request<McpServerConfigValues>(`/mcp/servers/${scope}/${encodeURIComponent(serverId)}/settings?${new URLSearchParams({ ...(projectId ? { project_id: projectId } : {}), ...(revealSensitive ? { reveal_sensitive: "true" } : {}) }).toString()}`),
+  mcpServerConfig: (scope: McpScope, serverId: string, projectId?: string, revealSensitive = false) => request<McpServerConfigDocument>(`/mcp/servers/${scope}/${encodeURIComponent(serverId)}/config?${new URLSearchParams({ ...(projectId ? { project_id: projectId } : {}), ...(revealSensitive ? { reveal_sensitive: "true" } : {}) }).toString()}`),
+  saveMcpServerConfig: (scope: McpScope, serverId: string, config: Record<string, unknown>, projectId?: string) => request<McpServerDescriptor>(`/mcp/servers/${scope}/${encodeURIComponent(serverId)}/config`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ project_id: projectId, config }) }),
   saveMcpServer: (input: McpServerInput) => request<McpServerDescriptor>("/mcp/servers", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
+  installMcpNpmGlobal: (input: McpNpmGlobalInstall) => request<McpServerDescriptor>("/mcp/servers/install-npm-global", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
   updateMcpServer: (scope: McpScope, serverId: string, input: McpServerInput) => request<McpServerDescriptor>(`/mcp/servers/${scope}/${encodeURIComponent(serverId)}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
   deleteMcpServer: (scope: McpScope, serverId: string, projectId?: string) => request<{ ok: boolean }>(`/mcp/servers/${scope}/${encodeURIComponent(serverId)}${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "DELETE" }),
   importMcpServers: (input: { scope: McpScope; source_path: string; project_id?: string; replace?: boolean }) => request<McpCatalog>("/mcp/servers/import", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),

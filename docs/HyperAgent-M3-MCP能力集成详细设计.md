@@ -87,11 +87,23 @@ MCP 配置独立于 Skill 存储，但沿用全局/项目作用域：
       "enabled": true,
       "toolAllowlist": ["list_directory", "read_file"]
     },
+    "filesystem-global": {
+      "type": "stdio",
+      "command": "mcp-server-filesystem",
+      "args": ["C:/workspace/demo"],
+      "env": {
+        "API_KEY": "${HYPERAGENT_FILESYSTEM_API_KEY}"
+      },
+      "launchMode": "npm_global",
+      "npmPackage": "@modelcontextprotocol/server-filesystem",
+      "npmGlobalBin": "C:/Users/example/AppData/Roaming/npm",
+      "enabled": true
+    },
     "remote-docs": {
       "type": "streamable_http",
       "url": "https://mcp.example.test/mcp",
       "headers": {
-        "Authorization": "${HYPERAGENT_REMOTE_DOCS_AUTH}"
+        "Authorization": "Bearer example-token"
       },
       "enabled": false
     }
@@ -102,9 +114,11 @@ MCP 配置独立于 Skill 存储，但沿用全局/项目作用域：
 约束：
 
 - `type`、`command`、`args`、`url`、`env`、`headers` 遵循 MCP/Deep Agents Code 的输入习惯。
-- `enabled`、`toolAllowlist`、`toolDenylist` 是 HyperAgent 管理字段，传给 MCP Client 前必须移除。
-- 密钥不写入 SQLite、Run snapshot、SSE 或前端响应；配置只能使用 `${ENV_VAR}` 或未来的 `secret_ref`。
-- URL 禁止 userinfo；headers 中禁止直接保存长期 token。
+- `stdio` 启动方式支持三种产品入口：`npx`（按需下载/缓存）、`npm_global`（保存时执行一次 `npm install --global`）和 `custom`（用户提供命令）。npm 全局方式会从已安装包的 `package.json` 解析 executable；包暴露多个 executable 时由用户指定。
+- npm 全局方式只负责安装和解析 command，仍支持用户填写 `args` 与 `env`；运行时将记录的 npm 全局 bin 目录优先加入宿主 `PATH`。
+- `enabled`、`toolAllowlist`、`toolDenylist` 以及 `launchMode`、`npmPackage`、`npmGlobalBin` 是 HyperAgent 管理元数据，传给 MCP Client 前必须移除；前三个字段用于产品状态和工具筛选，后三个字段只用于复现 npm global 启动方式。
+- 密钥不写入 SQLite、Run snapshot 或 SSE；当前本机受管 MCP 配置允许直接保存 Header 值，Settings 默认遮罩。`${ENV_VAR}` 引用继续受支持，后续可迁移到 `secret_ref`。
+- URL 禁止 userinfo；包含长期 token 的 Header 属于本机敏感配置，不应提交、导出或共享。
 - 写入采用临时文件 + 原子替换，并保留配置 schema version。
 
 ### 4.2 来源与合并
@@ -141,7 +155,7 @@ mcp__project__filesystem__read_file
 
 - “测试连接”只建立临时 session，执行 initialize 和 `tools/list`，展示工具数和错误；结束后关闭 session。
 - “刷新工具”重新建立临时 session，更新当前服务器的工具、Prompt、Resource 元数据和 fingerprint；不等于重新安装 Server，也不修改 Run 中已有工具。
-- Run 内的 session 在加载时创建一次，后续工具调用复用；Run 终态、取消、失败或恢复边界关闭。
+- M3 首版中，Run 内的 session 在加载时创建一次，后续工具调用复用；Run 终态、取消、失败或恢复边界关闭。这是有意选择的资源与隔离边界，不是 MCP 协议要求：HyperAgent 仍以同一个 LangGraph `thread_id` 跨 Run 延续对话状态。Conversation 级热 session 复用作为研发指南中的 R1 条件性演进项，须在 M3/M4 真实使用验证后再引入。
 
 ## 6. MCP 能力模型
 

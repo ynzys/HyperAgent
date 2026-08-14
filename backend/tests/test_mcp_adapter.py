@@ -1,8 +1,10 @@
 import os
+from pathlib import Path
 
 import pytest
 
-from app.mcp_adapter import McpConnectionError, connection_from_config, enumerate_session
+from app.mcp import McpManager
+from app.mcp_adapter import McpConnectionError, McpRunToolSet, connection_from_config, enumerate_session
 
 
 def test_connection_from_config_inherits_host_environment_and_expands_values(monkeypatch):
@@ -20,6 +22,17 @@ def test_connection_from_config_inherits_host_environment_and_expands_values(mon
     assert connection["env"].get("PATH") == os.environ.get("PATH")
 
 
+def test_connection_from_config_prepends_recorded_npm_global_bin(monkeypatch):
+    monkeypatch.setenv("PATH", "host-path")
+    connection = connection_from_config({
+        "type": "stdio",
+        "command": "mcp-server-filesystem",
+        "npmGlobalBin": "npm-global-bin",
+    })
+
+    assert connection["env"]["PATH"].split(os.pathsep) == ["npm-global-bin", "host-path"]
+
+
 def test_connection_from_config_requires_secret_environment(monkeypatch):
     monkeypatch.delenv("MCP_TOKEN", raising=False)
     with pytest.raises(McpConnectionError, match="MCP_TOKEN"):
@@ -28,6 +41,16 @@ def test_connection_from_config_requires_secret_environment(monkeypatch):
             "url": "https://example.test/sse",
             "headers": {"Authorization": "Bearer ${MCP_TOKEN}"},
         })
+
+
+def test_connection_from_config_passes_literal_remote_headers():
+    connection = connection_from_config({
+        "type": "streamable_http",
+        "url": "https://example.test/mcp",
+        "headers": {"Authorization": "Bearer direct-token"},
+    })
+
+    assert connection["headers"] == {"Authorization": "Bearer direct-token"}
 
 
 class _Page:
@@ -64,3 +87,17 @@ async def test_enumerate_session_follows_tool_pagination_and_lists_other_capabil
     assert [prompt.name for prompt in result.prompts] == ["summarize"]
     assert [resource.uri for resource in result.resources] == ["file:///demo"]
     assert session.calls["tools"] == 2
+
+
+def test_run_toolset_preserves_startup_error_when_its_loop_is_closing(tmp_path: Path, monkeypatch):
+    async def fail_open(self):
+        raise RuntimeError("MCP protocol initialization failed")
+
+    monkeypatch.setattr(McpRunToolSet, "_open", fail_open)
+    toolset = McpRunToolSet(McpManager(tmp_path / "state"), ("mcp:global:broken",), tmp_path / "project")
+
+    with pytest.raises(McpConnectionError, match="MCP protocol initialization failed"):
+        toolset.start()
+
+    assert toolset._thread is not None
+    assert not toolset._thread.is_alive()

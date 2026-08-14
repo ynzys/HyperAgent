@@ -12,6 +12,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,6 +29,7 @@ McpTransport = Literal["stdio", "sse", "streamable_http"]
 _SERVER_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _ENV_REF = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*(?::-[^{}]*)?\}")
 _SENSITIVE_KEY = re.compile(r"(?:token|secret|password|passwd|credential|authorization|api[-_]?key)", re.I)
+_NPM_PACKAGE = re.compile(r"^(?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*(?:@[a-z0-9][a-z0-9._-]*)?$", re.I)
 _TRANSPORT_ALIASES = {
     "stdio": "stdio",
     "sse": "sse",
@@ -60,6 +62,8 @@ class McpServerDescriptor(BaseModel):
     tool_denylist: list[str] = Field(default_factory=list)
     config_fingerprint: str
     origin: str | None = None
+    launch_mode: str | None = None
+    npm_package: str | None = None
 
 
 class McpCatalogResponse(BaseModel):
@@ -67,6 +71,45 @@ class McpCatalogResponse(BaseModel):
 
     servers: list[McpServerDescriptor] = Field(default_factory=list)
     catalog_hash: str
+
+
+class McpServerConfigValues(BaseModel):
+    """Editable values for one selected MCP server.
+
+    The catalog deliberately exposes only configuration metadata.  This
+    narrower model is fetched only when the user opens one server in Settings;
+    sensitive values remain masked until the caller explicitly asks to reveal
+    them.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    server_id: str
+    scope: McpScope
+    env: dict[str, str] = Field(default_factory=dict)
+    headers: dict[str, str] = Field(default_factory=dict)
+    masked_env_keys: list[str] = Field(default_factory=list)
+    masked_header_keys: list[str] = Field(default_factory=list)
+
+
+class McpServerConfigDocument(BaseModel):
+    """The persisted JSON entry for one selected MCP server."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    server_id: str
+    scope: McpScope
+    source: McpSource
+    config: dict[str, Any] = Field(default_factory=dict)
+    masked_env_keys: list[str] = Field(default_factory=list)
+    masked_header_keys: list[str] = Field(default_factory=list)
+
+
+class McpServerConfigDocumentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    project_id: str | None = None
+    config: dict[str, Any] = Field(default_factory=dict, max_length=1_000)
 
 
 class McpServerRequest(BaseModel):
@@ -85,7 +128,12 @@ class McpServerRequest(BaseModel):
     trusted: bool = False
     tool_allowlist: list[str] = Field(default_factory=list, max_length=1_000)
     tool_denylist: list[str] = Field(default_factory=list, max_length=1_000)
+    launch_mode: str | None = Field(default=None, max_length=64)
+    npm_package: str | None = Field(default=None, max_length=512)
+    npm_global_bin: str | None = Field(default=None, max_length=10_000)
     replace: bool = False
+    replace_env: bool = False
+    replace_headers: bool = False
 
     @field_validator("server_id")
     @classmethod
@@ -114,11 +162,143 @@ class McpServerRequest(BaseModel):
             "toolAllowlist": self.tool_allowlist,
             "toolDenylist": self.tool_denylist,
         }
+        if self.launch_mode:
+            config["launchMode"] = self.launch_mode
+        if self.npm_package:
+            config["npmPackage"] = self.npm_package
+        if self.npm_global_bin:
+            config["npmGlobalBin"] = self.npm_global_bin
         if self.transport == "stdio":
             config.update(command=self.command or "", args=self.args, env=self.env)
         else:
             config.update(url=self.url or "", headers=self.headers)
         return config
+
+
+class McpNpmInstallRequest(BaseModel):
+    """A one-time npm global install followed by normal MCP configuration."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    package_name: str = Field(min_length=1, max_length=512)
+    command: str | None = Field(default=None, max_length=512)
+    server: McpServerRequest
+
+    @field_validator("package_name")
+    @classmethod
+    def validate_package_name(cls, value: str) -> str:
+        value = value.strip()
+        if not _NPM_PACKAGE.fullmatch(value):
+            raise ValueError("npm package must be a registry package name, optionally with a simple version tag")
+        return value
+
+    @field_validator("command")
+    @classmethod
+    def validate_command(cls, value: str | None) -> str | None:
+        value = value.strip() if value else None
+        if value and ("/" in value or "\\" in value or value.startswith(".")):
+            raise ValueError("MCP command must be an executable name, not a path")
+        return value
+
+
+def _npm_command() -> str:
+    return "npm.cmd" if os.name == "nt" else "npm"
+
+
+def _npm_global_root() -> Path:
+    try:
+        result = subprocess.run(
+            [_npm_command(), "root", "-g"],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+    except FileNotFoundError as exc:
+        raise ValueError("npm was not found on PATH. Install Node.js, then restart HyperAgent.") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError("npm did not respond while locating its global installation directory") from exc
+    if result.returncode != 0 or not result.stdout.strip():
+        detail = (result.stderr or result.stdout).strip()
+        raise ValueError(f"npm could not locate its global installation directory{f': {detail}' if detail else ''}")
+    return Path(result.stdout.strip())
+
+
+def _npm_global_bin() -> Path:
+    try:
+        result = subprocess.run(
+            [_npm_command(), "prefix", "-g"],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+    except FileNotFoundError as exc:
+        raise ValueError("npm was not found on PATH. Install Node.js, then restart HyperAgent.") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError("npm did not respond while locating its global executable directory") from exc
+    if result.returncode != 0 or not result.stdout.strip():
+        detail = (result.stderr or result.stdout).strip()
+        raise ValueError(f"npm could not locate its global executable directory{f': {detail}' if detail else ''}")
+    prefix = Path(result.stdout.strip())
+    return prefix if os.name == "nt" else prefix / "bin"
+
+
+def _npm_package_root_name(package_name: str) -> str:
+    separator = package_name.rfind("@")
+    return package_name if separator <= 0 else package_name[:separator]
+
+
+def _npm_executable(package_name: str, command: str | None) -> str:
+    package_root = _npm_global_root() / _npm_package_root_name(package_name)
+    package_json = package_root / "package.json"
+    try:
+        manifest = json.loads(package_json.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(f"npm installed '{package_name}', but its package metadata could not be read") from exc
+    bin_value = manifest.get("bin") if isinstance(manifest, dict) else None
+    if isinstance(bin_value, str):
+        candidates = {str(manifest.get("name") or package_name).rsplit("/", 1)[-1].split("@", 1)[0]}
+    elif isinstance(bin_value, dict):
+        candidates = {str(name) for name, target in bin_value.items() if isinstance(name, str) and isinstance(target, str)}
+    else:
+        raise ValueError(f"npm package '{package_name}' does not expose an executable command")
+    if command:
+        if command not in candidates:
+            names = ", ".join(sorted(candidates)) or "none"
+            raise ValueError(f"npm package '{package_name}' does not expose '{command}'. Available commands: {names}")
+        return command
+    if len(candidates) == 1:
+        return next(iter(candidates))
+    names = ", ".join(sorted(candidates)) or "none"
+    raise ValueError(f"npm package '{package_name}' exposes multiple commands. Choose one: {names}")
+
+
+@dataclass(frozen=True)
+class NpmGlobalInstallResult:
+    command: str
+    bin_path: Path
+
+
+def install_npm_global(package_name: str, command: str | None = None) -> NpmGlobalInstallResult:
+    """Install a registry package globally and return its executable command."""
+
+    try:
+        result = subprocess.run(
+            [_npm_command(), "install", "--global", package_name],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=180,
+        )
+    except FileNotFoundError as exc:
+        raise ValueError("npm was not found on PATH. Install Node.js, then restart HyperAgent.") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError("npm global installation timed out after 180 seconds") from exc
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout).strip()
+        raise ValueError(f"npm global installation failed{f': {detail}' if detail else ''}")
+    return NpmGlobalInstallResult(command=_npm_executable(package_name, command), bin_path=_npm_global_bin())
 
 
 @dataclass(frozen=True)
@@ -196,8 +376,6 @@ def validate_server_config(server_id: str, config: Mapping[str, Any]) -> None:
             raise ValueError(f"MCP {field} must be a string mapping")
         for key, value in values.items():
             _validate_env_reference(f"{field}.{key}", value)
-            if field == "headers" and _SENSITIVE_KEY.search(key) and not _ENV_REF.search(value):
-                raise ValueError(f"Sensitive MCP header '{key}' must use an environment reference")
     for field in ("enabled", "trusted"):
         if not isinstance(config.get(field, False), bool):
             raise ValueError(f"MCP {field} must be a boolean")
@@ -228,6 +406,49 @@ def _safe_json(path: Path) -> dict[str, Any]:
     return {"mcpServers": servers}
 
 
+def _is_sensitive_mapping_value(key: str, value: str) -> bool:
+    return bool(_SENSITIVE_KEY.search(key) or _SENSITIVE_KEY.search(value))
+
+
+def _settings_mapping(values: Any, *, reveal_sensitive: bool) -> tuple[dict[str, str], list[str]]:
+    if not isinstance(values, dict):
+        return {}, []
+    visible: dict[str, str] = {}
+    masked_keys: list[str] = []
+    for key, value in values.items():
+        if not isinstance(key, str) or not isinstance(value, str):
+            continue
+        if not reveal_sensitive and _is_sensitive_mapping_value(key, value):
+            visible[key] = "***"
+            masked_keys.append(key)
+        else:
+            visible[key] = value
+    return visible, sorted(masked_keys)
+
+
+def _settings_config(config: Mapping[str, Any], *, reveal_sensitive: bool) -> tuple[dict[str, Any], list[str], list[str]]:
+    visible = dict(config)
+    env, masked_env_keys = _settings_mapping(config.get("env"), reveal_sensitive=reveal_sensitive)
+    headers, masked_header_keys = _settings_mapping(config.get("headers"), reveal_sensitive=reveal_sensitive)
+    if "env" in config:
+        visible["env"] = env
+    if "headers" in config:
+        visible["headers"] = headers
+    return visible, masked_env_keys, masked_header_keys
+
+
+def _restore_masked_mapping_values(next_values: dict[str, Any], prior_values: Any) -> None:
+    if not isinstance(prior_values, dict):
+        prior_values = {}
+    for key, value in tuple(next_values.items()):
+        if value != "***":
+            continue
+        prior = prior_values.get(key)
+        if not isinstance(prior, str) or not _is_sensitive_mapping_value(key, prior):
+            continue
+        next_values[key] = prior
+
+
 def _public_descriptor(server_id: str, scope: McpScope, source: McpSource, config: Mapping[str, Any], *, origin: str | None = None, error: str | None = None) -> McpServerDescriptor:
     try:
         transport = normalize_transport(config.get("type"), command=config.get("command"), url=config.get("url"))
@@ -253,6 +474,8 @@ def _public_descriptor(server_id: str, scope: McpScope, source: McpSource, confi
         tool_denylist=[item for item in config.get("toolDenylist", []) if isinstance(item, str)] if isinstance(config.get("toolDenylist", []), list) else [],
         config_fingerprint=_fingerprint(config),
         origin=origin,
+        launch_mode=config.get("launchMode") if isinstance(config.get("launchMode"), str) else None,
+        npm_package=config.get("npmPackage") if isinstance(config.get("npmPackage"), str) else None,
     )
 
 
@@ -354,6 +577,89 @@ class McpManager:
             return dict(entry.config)
         raise ValueError(f"MCP server '{server_id}' was not found")
 
+    def settings_values(
+        self,
+        scope: McpScope,
+        server_id: str,
+        project_path: Path | None = None,
+        *,
+        reveal_sensitive: bool = False,
+    ) -> McpServerConfigValues:
+        """Return editable config values for one user-selected MCP server."""
+
+        for entry in self._entries(scope, project_path):
+            if entry.descriptor.server_id != server_id:
+                continue
+            if entry.descriptor.status != "ready":
+                raise ValueError(entry.descriptor.error or f"MCP server '{server_id}' is invalid")
+            env, masked_env_keys = _settings_mapping(entry.config.get("env"), reveal_sensitive=reveal_sensitive)
+            headers, masked_header_keys = _settings_mapping(entry.config.get("headers"), reveal_sensitive=reveal_sensitive)
+            return McpServerConfigValues(
+                server_id=server_id,
+                scope=scope,
+                env=env,
+                headers=headers,
+                masked_env_keys=masked_env_keys,
+                masked_header_keys=masked_header_keys,
+            )
+        raise ValueError(f"MCP server '{server_id}' was not found")
+
+    def config_document(
+        self,
+        scope: McpScope,
+        server_id: str,
+        project_path: Path | None = None,
+        *,
+        reveal_sensitive: bool = False,
+    ) -> McpServerConfigDocument:
+        """Return one persisted server entry for the Settings JSON editor."""
+
+        for entry in self._entries(scope, project_path):
+            if entry.descriptor.server_id != server_id:
+                continue
+            config, masked_env_keys, masked_header_keys = _settings_config(
+                entry.config,
+                reveal_sensitive=reveal_sensitive,
+            )
+            return McpServerConfigDocument(
+                server_id=server_id,
+                scope=scope,
+                source=entry.descriptor.source,
+                config=config,
+                masked_env_keys=masked_env_keys,
+                masked_header_keys=masked_header_keys,
+            )
+        raise ValueError(f"MCP server '{server_id}' was not found")
+
+    def update_config_document(
+        self,
+        scope: McpScope,
+        server_id: str,
+        config: Mapping[str, Any],
+        project_path: Path | None = None,
+    ) -> McpServerDescriptor:
+        """Validate and persist one edited server entry from the JSON editor."""
+
+        if not _SERVER_ID.fullmatch(server_id):
+            raise ValueError("MCP server ID is not path safe")
+        next_config = dict(config)
+        entry = next((item for item in self._entries(scope, project_path) if item.descriptor.server_id == server_id), None)
+        if entry is None:
+            raise ValueError(f"MCP server '{server_id}' was not found")
+
+        prior_config = entry.config
+        for field in ("env", "headers"):
+            values = next_config.get(field)
+            if isinstance(values, dict):
+                _restore_masked_mapping_values(values, prior_config.get(field))
+        validate_server_config(server_id, next_config)
+
+        path = self._managed_path(scope, project_path)
+        persisted = self._read_config(path)
+        persisted["mcpServers"][server_id] = next_config
+        self._write_config(path, persisted)
+        return _public_descriptor(server_id, scope, "managed", next_config)
+
     def catalog(self, project_path: Path | None = None, scope: McpScope | None = None) -> McpCatalogResponse:
         scopes: list[McpScope] = [scope] if scope else ["global", "project"]
         entries: list[_ConfiguredServer] = []
@@ -385,8 +691,15 @@ class McpManager:
                 prior = imported.config if imported is not None else None
             if isinstance(prior, dict) and prior.get("type") == next_config.get("type"):
                 secret_field = "env" if next_config.get("type") == "stdio" else "headers"
-                if not next_config.get(secret_field) and prior.get(secret_field):
+                replace_values = body.replace_env if secret_field == "env" else body.replace_headers
+                next_values = next_config.get(secret_field)
+                if replace_values and isinstance(next_values, dict):
+                    _restore_masked_mapping_values(next_values, prior.get(secret_field))
+                elif not next_values and prior.get(secret_field):
                     next_config[secret_field] = dict(prior[secret_field])
+                for metadata_field in ("launchMode", "npmPackage", "npmGlobalBin"):
+                    if metadata_field not in next_config and prior.get(metadata_field):
+                        next_config[metadata_field] = prior[metadata_field]
         servers[target_id] = next_config
         self._write_config(path, config)
         return _public_descriptor(target_id, body.scope, "managed", servers[target_id])

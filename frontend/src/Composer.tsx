@@ -1,5 +1,5 @@
 import { Fragment, FormEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Check, ChevronDown, CircleArrowUp, CircleStop, Hand, MessageSquareText, Server, ShieldAlert, Zap } from "lucide-react";
+import { Check, ChevronDown, CircleArrowUp, CircleStop, Grid2X2Plus, Hand, MessageSquareText, ShieldAlert, Zap } from "lucide-react";
 import { api, type McpCatalog, type McpServerDescriptor, type PermissionPolicy, type Profile, type Project, type ProjectPermissionPreset, type SkillCatalog, type SkillDescriptor } from "./api";
 import { ContextUsageIndicator } from "./ContextUsageIndicator";
 import { ModelPicker } from "./ModelPicker";
@@ -197,9 +197,8 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
     if (!content || archived) return;
     setDraft("");
     const refs = selectedMcpRefs;
-    setSelectedMcpRefs([]);
     setMcpMenuOpen(false);
-    void onSend(content, refs);
+    void (refs.length ? onSend(content, refs) : onSend(content));
   }
 
   function activateSkill(skill: SkillDescriptor) {
@@ -278,12 +277,12 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
           </div>}
         </div>
         <div className="composer-skill-menu-anchor" ref={mcpMenuRef}>
-          <button type="button" className={`composer-skill-selector${selectedMcpRefs.length ? " selected" : ""}`} onClick={() => { setToolMenuOpen(false); setSkillMenuOpen(false); setMcpMenuOpen((current) => !current); }} disabled={archived || !project} title="Select trusted MCP servers" aria-label="Select trusted MCP servers" aria-expanded={mcpMenuOpen} aria-haspopup="menu" aria-controls="installed-mcp-menu"><Server size={17} aria-hidden="true" />{selectedMcpRefs.length > 0 && <span className="composer-mcp-count">{selectedMcpRefs.length}</span>}</button>
+          <button type="button" className={`composer-skill-selector${selectedMcpRefs.length ? " selected" : ""}`} onClick={() => { setToolMenuOpen(false); setSkillMenuOpen(false); setMcpMenuOpen((current) => !current); }} disabled={archived || !project} title="Select trusted MCP servers" aria-label="Select trusted MCP servers" aria-expanded={mcpMenuOpen} aria-haspopup="menu" aria-controls="installed-mcp-menu"><Grid2X2Plus size={17} aria-hidden="true" />{selectedMcpRefs.length > 0 && <span className="composer-selection-count composer-mcp-count">({selectedMcpRefs.length})</span>}</button>
           {mcpMenuOpen && <div id="installed-mcp-menu" className="composer-skill-menu" role="menu" aria-label="Trusted MCP servers">
             {mcpCatalogLoading && <div className="composer-skill-menu-status" role="status">Loading MCP servers...</div>}
             {!mcpCatalogLoading && mcpCatalogError && <div className="composer-skill-menu-status error" role="alert">{mcpCatalogError}</div>}
             {!mcpCatalogLoading && !mcpCatalogError && availableMcpServers.length === 0 && <div className="composer-skill-menu-status">No enabled trusted MCP servers.</div>}
-            {!mcpCatalogLoading && availableMcpServers.map((server) => { const ref = mcpRefFor(server); const selectedRef = selectedMcpRefs.includes(ref); return <button type="button" className={`composer-skill-option${selectedRef ? " selected" : ""}`} role="menuitemcheckbox" aria-checked={selectedRef} key={ref} onClick={() => setSelectedMcpRefs((current) => selectedRef ? current.filter((item) => item !== ref) : [...current, ref])}><Server size={16} aria-hidden="true" /><span><strong>{server.server_id}</strong><small>{server.transport}</small></span>{selectedRef && <Check size={16} aria-hidden="true" />}</button>; })}
+            {!mcpCatalogLoading && availableMcpServers.map((server) => { const ref = mcpRefFor(server); const selectedRef = selectedMcpRefs.includes(ref); return <button type="button" className={`composer-skill-option${selectedRef ? " selected" : ""}`} role="menuitemcheckbox" aria-checked={selectedRef} key={ref} onClick={() => setSelectedMcpRefs((current) => selectedRef ? current.filter((item) => item !== ref) : [...current, ref])}><Grid2X2Plus size={16} aria-hidden="true" /><span><strong>{server.server_id}</strong><small>{server.transport}</small></span><span className="composer-mcp-option-meta"><em>{server.scope}</em>{selectedRef && <Check size={16} aria-hidden="true" />}</span></button>; })}
           </div>}
         </div>
         <div className="composer-controls-spacer" />

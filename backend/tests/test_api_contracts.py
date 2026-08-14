@@ -1,4 +1,5 @@
 import importlib
+import json
 
 import pytest
 from fastapi.testclient import TestClient
@@ -200,7 +201,7 @@ def test_mcp_crud_and_catalog_are_scoped_to_global_and_project(main_app, tmp_pat
         "project_id": project.id,
         "transport": "streamhttp",
         "url": "https://example.test/mcp",
-        "headers": {"Authorization": "Bearer ${MCP_TOKEN}"},
+        "headers": {"Authorization": "Bearer direct-token"},
     })
     assert project_saved.status_code == 200
     catalog = client.get(f"/mcp/servers?project_id={project.id}")
@@ -209,6 +210,40 @@ def test_mcp_crud_and_catalog_are_scoped_to_global_and_project(main_app, tmp_pat
 
     deleted = client.delete(f"/mcp/servers/global/local-tools")
     assert deleted.status_code == 200
+
+
+def test_mcp_settings_values_mask_sensitive_entries_until_revealed(main_app):
+    client = TestClient(main_app.app)
+    saved = client.post("/mcp/servers", json={
+        "scope": "global",
+        "server_id": "publisher",
+        "transport": "stdio",
+        "command": "wop-mcp",
+        "env": {"WECHAT_PUBLISH_MODE": "draft", "WECHAT_APP_SECRET": "local-secret"},
+    })
+    assert saved.status_code == 200
+
+    masked = client.get("/mcp/servers/global/publisher/settings")
+    assert masked.status_code == 200
+    assert masked.json()["env"] == {"WECHAT_PUBLISH_MODE": "draft", "WECHAT_APP_SECRET": "***"}
+
+    revealed = client.get("/mcp/servers/global/publisher/settings?reveal_sensitive=true")
+    assert revealed.status_code == 200
+    assert revealed.json()["env"]["WECHAT_APP_SECRET"] == "local-secret"
+
+    config = client.get("/mcp/servers/global/publisher/config")
+    assert config.status_code == 200
+    assert config.json()["config"]["env"] == {"WECHAT_PUBLISH_MODE": "draft", "WECHAT_APP_SECRET": "***"}
+
+    edited = config.json()["config"]
+    edited["env"]["WECHAT_PUBLISH_MODE"] = "publish"
+    saved = client.put("/mcp/servers/global/publisher/config", json={"config": edited})
+    assert saved.status_code == 200
+    assert saved.json()["source"] == "managed"
+
+    persisted = client.get("/mcp/servers/global/publisher/config?reveal_sensitive=true")
+    assert persisted.status_code == 200
+    assert persisted.json()["config"]["env"] == {"WECHAT_PUBLISH_MODE": "publish", "WECHAT_APP_SECRET": "local-secret"}
 
 
 def test_mcp_test_requires_explicit_trust(main_app):
@@ -224,3 +259,36 @@ def test_mcp_test_requires_explicit_trust(main_app):
     tested = client.post("/mcp/servers/global/untrusted/test")
     assert tested.status_code == 422
     assert "not trusted" in tested.json()["detail"]["detail"]
+
+
+def test_mcp_npm_global_install_saves_the_resolved_command(main_app, monkeypatch, tmp_path):
+    installed = []
+
+    def fake_install(package_name, command):
+        installed.append((package_name, command))
+        from app.mcp import NpmGlobalInstallResult
+        return NpmGlobalInstallResult(command="mcp-server-filesystem", bin_path=tmp_path / "npm-bin")
+
+    monkeypatch.setattr(main_app, "install_npm_global", fake_install)
+    client = TestClient(main_app.app)
+
+    response = client.post("/mcp/servers/install-npm-global", json={
+        "package_name": "@modelcontextprotocol/server-filesystem",
+        "server": {
+            "scope": "global",
+            "server_id": "filesystem",
+            "transport": "stdio",
+            "command": "pending",
+            "args": ["C:/workspace"],
+            "env": {"DEBUG": "1"},
+            "enabled": True,
+            "trusted": True,
+        },
+    })
+
+    assert response.status_code == 200
+    assert installed == [("@modelcontextprotocol/server-filesystem", None)]
+    assert response.json()["command"] == "mcp-server-filesystem"
+    saved = json.loads((main_app.mcp_manager.global_root / "servers.json").read_text(encoding="utf-8"))
+    assert saved["mcpServers"]["filesystem"]["args"] == ["C:/workspace"]
+    assert saved["mcpServers"]["filesystem"]["env"] == {"DEBUG": "1"}

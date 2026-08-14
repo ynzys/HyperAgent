@@ -26,7 +26,13 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from .env_store import LocalEnvStore
 from .model_catalog import DiscoveredModel, fetch_provider_model_catalog, normalize_base_url
-from .mcp import McpManager, McpServerRequest
+from .mcp import (
+    McpManager,
+    McpNpmInstallRequest,
+    McpServerConfigDocumentRequest,
+    McpServerRequest,
+    install_npm_global,
+)
 from .mcp_adapter import McpAdapter, McpConnectionError
 from .models import (
     ApprovalDecision,
@@ -664,10 +670,63 @@ def list_mcp_servers(project_id: str | None = None, scope: Literal["global", "pr
         raise _mcp_http_error(exc) from exc
 
 
+@app.get("/mcp/servers/{scope}/{server_id}/settings")
+def mcp_server_settings(
+    scope: Literal["global", "project"],
+    server_id: str,
+    project_id: str | None = None,
+    reveal_sensitive: bool = False,
+):
+    try:
+        return mcp_manager.settings_values(
+            scope,
+            server_id,
+            _mcp_project(project_id),
+            reveal_sensitive=reveal_sensitive,
+        ).model_dump(mode="json")
+    except ValueError as exc:
+        raise _mcp_http_error(exc) from exc
+
+
+@app.get("/mcp/servers/{scope}/{server_id}/config")
+def mcp_server_config(
+    scope: Literal["global", "project"],
+    server_id: str,
+    project_id: str | None = None,
+    reveal_sensitive: bool = False,
+):
+    try:
+        return mcp_manager.config_document(
+            scope,
+            server_id,
+            _mcp_project(project_id),
+            reveal_sensitive=reveal_sensitive,
+        ).model_dump(mode="json")
+    except ValueError as exc:
+        raise _mcp_http_error(exc) from exc
+
+
 @app.post("/mcp/servers")
 def save_mcp_server(body: McpServerRequest):
     try:
         return mcp_manager.upsert(body, _mcp_project(body.project_id)).model_dump(mode="json")
+    except ValueError as exc:
+        raise _mcp_http_error(exc) from exc
+
+
+@app.post("/mcp/servers/install-npm-global")
+def install_npm_global_mcp_server(body: McpNpmInstallRequest):
+    if body.server.transport != "stdio":
+        raise _mcp_http_error(ValueError("npm global installation only supports stdio MCP servers"))
+    try:
+        installed = install_npm_global(body.package_name, body.command)
+        configured = body.server.model_copy(update={
+            "command": installed.command,
+            "launch_mode": "npm_global",
+            "npm_package": body.package_name,
+            "npm_global_bin": str(installed.bin_path),
+        })
+        return mcp_manager.upsert(configured, _mcp_project(configured.project_id)).model_dump(mode="json")
     except ValueError as exc:
         raise _mcp_http_error(exc) from exc
 
@@ -678,6 +737,23 @@ def update_mcp_server(scope: Literal["global", "project"], server_id: str, body:
         raise HTTPException(422, detail=api_error("mcp_invalid", "Request scope does not match the URL"))
     try:
         return mcp_manager.upsert(body, _mcp_project(body.project_id), server_id=server_id).model_dump(mode="json")
+    except ValueError as exc:
+        raise _mcp_http_error(exc) from exc
+
+
+@app.put("/mcp/servers/{scope}/{server_id}/config")
+def update_mcp_server_config(
+    scope: Literal["global", "project"],
+    server_id: str,
+    body: McpServerConfigDocumentRequest,
+):
+    try:
+        return mcp_manager.update_config_document(
+            scope,
+            server_id,
+            body.config,
+            _mcp_project(body.project_id),
+        ).model_dump(mode="json")
     except ValueError as exc:
         raise _mcp_http_error(exc) from exc
 

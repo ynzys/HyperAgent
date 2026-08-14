@@ -1362,11 +1362,13 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 }
 
 .composer-skill-selector {
-  width: 32px;
+  min-width: 32px;
   height: 32px;
-  display: grid;
-  place-items: center;
-  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 0 6px;
   border: 0;
   border-radius: 4px;
   color: var(--text-muted);
@@ -1376,7 +1378,9 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 
 .composer-skill-selector:hover:not(:disabled),
 .composer-skill-selector[aria-expanded="true"] { color: var(--text-strong); background: var(--surface-hover); }
+.composer-skill-selector.selected { color: var(--text-link); background: var(--surface-hover); }
 .composer-skill-selector:disabled { cursor: not-allowed; opacity: .35; }
+.composer-selection-count { color: currentColor; font-size: 11px; font-variant-numeric: tabular-nums; line-height: 1; }
 
 .composer-skill-menu {
   position: absolute;
@@ -1404,12 +1408,15 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   cursor: pointer;
 }
 
-.composer-skill-option:hover { color: var(--text); background: var(--surface-hover); }
+.composer-skill-option:hover,
+.composer-skill-option.selected { color: var(--text); background: var(--surface-hover); }
 .composer-skill-option > svg { margin-top: 1px; color: var(--text-link); }
 .composer-skill-option span { display: grid; min-width: 0; gap: 3px; }
 .composer-skill-option strong { overflow: hidden; color: var(--text-strong); font-size: 12px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
 .composer-skill-option small { overflow: hidden; color: var(--text-muted); font-size: 11px; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
 .composer-skill-option em { padding-top: 1px; color: var(--text-subtle); font-size: 10px; font-style: normal; text-transform: capitalize; }
+.composer-mcp-option-meta { display: inline-flex; align-items: flex-start; gap: 7px; }
+.composer-mcp-option-meta > svg { margin-top: 1px; color: var(--text-link); }
 .composer-skill-menu-status { padding: 11px 12px; color: var(--text-muted); font-size: 12px; line-height: 1.35; }
 .composer-skill-menu-status.error { color: var(--danger-accent); }
 

@@ -386,6 +386,70 @@ def test_portable_history_policy_preserves_provider_blocks_for_google_genai():
     assert result.content == signed_content
 
 
+def test_portable_history_policy_textifies_tool_images_for_text_only_models():
+    captured: dict[str, Any] = {}
+
+    class FakeRequest:
+        def __init__(self, messages):
+            self.messages = messages
+
+        def override(self, **overrides):
+            return FakeRequest(overrides.get("messages", self.messages))
+
+    class FakeMiddleware:
+        pass
+
+    image_result = ToolMessage(
+        content=[
+            {"type": "text", "text": "Preview generated."},
+            {"type": "image", "base64": "not-a-real-image", "mime_type": "image/jpeg"},
+        ],
+        tool_call_id="call-read-preview",
+        additional_kwargs={"read_file_path": "/wxpub_output/sjtu-cover.jpg"},
+    )
+    request = FakeRequest([image_result])
+    middleware = runtime._portable_history_policy(FakeMiddleware, allow_image_input=False)
+
+    def handler(model_request):
+        captured["messages"] = model_request.messages
+        return AIMessage(content="The preview is ready.")
+
+    middleware.wrap_model_call(request, handler)
+
+    converted = captured["messages"][0]
+    assert converted.tool_call_id == "call-read-preview"
+    assert converted.content == (
+        "Preview generated.[Image omitted for this text-only model: "
+        "/wxpub_output/sjtu-cover.jpg (image/jpeg)]"
+    )
+
+
+def test_portable_history_policy_keeps_tool_images_when_image_input_is_allowed():
+    captured: dict[str, Any] = {}
+
+    class FakeRequest:
+        def __init__(self, messages):
+            self.messages = messages
+
+        def override(self, **overrides):
+            return FakeRequest(overrides.get("messages", self.messages))
+
+    class FakeMiddleware:
+        pass
+
+    image_content = [{"type": "image", "base64": "not-a-real-image", "mime_type": "image/png"}]
+    request = FakeRequest([ToolMessage(content=image_content, tool_call_id="call-read-preview")])
+    middleware = runtime._portable_history_policy(FakeMiddleware, allow_image_input=True)
+
+    def handler(model_request):
+        captured["messages"] = model_request.messages
+        return AIMessage(content="The preview is ready.")
+
+    middleware.wrap_model_call(request, handler)
+
+    assert captured["messages"][0].content == image_content
+
+
 def test_base_chat_stream_guard_replaces_textual_dsml_tool_calls():
     guard = runtime.BaseChatStreamGuard()
 

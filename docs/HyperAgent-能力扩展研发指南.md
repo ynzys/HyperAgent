@@ -203,6 +203,7 @@ Skill 和 MCP 仍遵循按需加载：先根据用户任务匹配能力，再加
 - MCP 采用 HyperAgent 独立存储，不自动共享 Claude 或 Deep Agents 的配置目录。
 - 全局配置和项目配置分层管理，例如：`%USERPROFILE%\\.hyperagent\\mcp\\servers.json` 与 `<project>\\.hyperagent\\mcp\\servers.json`。
 - 支持标准 `mcpServers` JSON 结构的新增、编辑、删除、启用/禁用和导入；外部复制到受管目录的配置文件在刷新/扫描时可被识别。
+- `stdio` 启动方式提供 `npx`、`npm global` 和 `custom command` 三种入口。`npm global` 在保存时执行一次全局 npm 安装，自动解析包的 executable，并保留用户填写的 args/env；运行时继承宿主环境并优先使用 npm 全局 bin 目录。
 - 每个服务器保留作用域、来源、配置指纹、启用状态、信任状态和最后一次连接状态。全局/项目同名服务器不静默覆盖，UI 使用 `global/<name>`、`project/<name>` 标识。
 - 发现只读取并校验元数据，不因扫描而启动进程或建立远程连接。
 
@@ -241,7 +242,43 @@ Skill 和 MCP 仍遵循按需加载：先根据用户任务匹配能力，再加
 - 至少用一个真实 stdio Server 和一个真实远程 Server 完成工具枚举与调用 smoke；失败、拒绝、取消、刷新恢复和 session 清理可追溯。
 - 不实现 MCP 市场、OAuth 平台、多服务器编排或 Web Research 产品流程。
 
-### 7.5 里程碑 M4：Web Research（MCP 的首个产品消费者）
+### 7.5 运行时演进 R1：Conversation 级热运行时（条件性改造）
+
+状态：已列入计划；不阻塞 M3 收口或 M4 Web Research。
+
+当前每个 Run 都重新创建 `create_deep_agent()`、模型 HTTP client 和所选 MCP session，但通过同一个内部 `thread_id` 与 LangGraph checkpoint 延续对话、上下文压缩和 interrupt/resume 状态。因此当前问题是连接/构建成本，而不是每轮对话丢失记忆。
+
+R1 的目标是：在同一个 Conversation 的配置未变化时，复用已编译 Agent 和受信任 MCP session，让连续多轮交互的体验接近 Claude Code；checkpoint 仍是唯一的持久化事实来源，进程内对象只是可丢弃的热缓存。
+
+#### 触发时机
+
+- 先完成 M3 的用户手测与真实 Server 闭环，再以 M4 的第一个 MCP 消费场景验证日常多轮使用；R1 不提前插入当前 MCP 收口工作。
+- 当测量确认“同一 Conversation 中反复选择同一 MCP”造成可感知的启动/连接等待，或需要支持有价值的有状态 MCP 会话时，启动 R1 设计与实现。
+- 若 Server 启动成本尚可、用户主要是一次性任务，维持 Run 级生命周期；不要为了预期性能先引入常驻进程复杂度。
+
+#### 改造边界
+
+```text
+ConversationRuntime (进程内热缓存)
+  = compiled Agent + MCP sessions + backend + runtime fingerprint
+
+LangGraph checkpoint (持久化事实)
+  = thread_id 下的消息、摘要、interrupt/resume 状态
+```
+
+- Runtime fingerprint 至少包含：Project 路径、模型/Profile capability、权限快照、Skill catalog hash、所选 MCP refs 与各 Server 配置 fingerprint。
+- 指纹一致且 Conversation 无活动 Run 时复用；每个新 Run 仍创建自己的审计快照，不能因复用而继承旧 Run 的权限或能力集合。
+- Profile、权限、Skill 或 MCP 配置变化，以及 Project 切换、取消、连接失败、进程退出和空闲超时，都必须关闭对应 MCP session、丢弃热缓存；下一 Run 从 checkpoint 重建。
+- 继续保持同一 Conversation 串行执行；不借 R1 改变现有 Run/Approval 状态机，也不允许两个 Run 并发使用同一个 MCP ClientSession。
+- 需要补充内存上限、LRU/空闲回收、显式诊断事件和崩溃后的 checkpoint 恢复测试。
+
+#### R1 退出条件
+
+- 同一 Conversation 的连续 MCP Run 在指纹一致时可复用 session；配置变化后必定重新装配。
+- 取消、审批恢复、MCP 进程异常、应用重启和空闲回收均不会留下孤儿进程或污染下一 Run。
+- Run 审计、权限快照、工具事件和上下文恢复与当前合同一致；冷启动回退路径始终可用。
+
+### 7.6 里程碑 M4：Web Research（MCP 的首个产品消费者）
 
 目标：在 M3 MCP 集成基础稳定后，用一个受信任的 Web Research MCP 验证“搜索/阅读/引用来源”的产品闭环。
 
@@ -250,7 +287,7 @@ Skill 和 MCP 仍遵循按需加载：先根据用户任务匹配能力，再加
 - 普通聊天不联网；联网研究的权限、失败、审批和回放复用 M3 的 MCP 链路。
 - 不扩展成通用浏览器自动化、登录、表单提交或发布操作。
 
-### 7.6 里程碑 M5：coding-workspace / subagent 扩展
+### 7.7 里程碑 M5：coding-workspace / subagent 扩展
 
 目标：在工具、Skill、MCP 的事件合同稳定后，再扩展更复杂的 coding-workspace 与 subagent 场景。
 
@@ -258,7 +295,7 @@ Skill 和 MCP 仍遵循按需加载：先根据用户任务匹配能力，再加
 - coding-workspace 只在 capability、权限和持久事件可解释后推进。
 - 手测退出条件：复杂 Run 仍能用同一套 RunTimeline 解释；拒绝、取消、失败不会留下不可审批或不可恢复的卡片。
 
-### 7.7 里程碑 M6：Foundation 提取与第二消费者检查
+### 7.8 里程碑 M6：Foundation 提取与第二消费者检查
 
 目标：当出现第二类 App 或明确复用需求时，再做 Foundation 抽取和 workspace 边界迁移。
 
@@ -266,7 +303,7 @@ Skill 和 MCP 仍遵循按需加载：先根据用户任务匹配能力，再加
 - 保持 HyperDesktop 本机路径体验不回退，同时让 Foundation Core 不再暴露本地路径假设。
 - 退出条件：第二消费者只通过公开合同工作；本机桌面 App 仍通过 LocalWorkspace 实现原有项目目录能力。
 
-### 7.8 后置里程碑：产品化分发与协同
+### 7.9 后置里程碑：产品化分发与协同
 
 以下内容不进入下一阶段主线，除非有明确产品需求：
 
@@ -275,12 +312,20 @@ Skill 和 MCP 仍遵循按需加载：先根据用户任务匹配能力，再加
 - 多真人实时协同和多活动 Run 运行模型。
 - MCP 市场、远程 Skill 分发和插件生态。
 
-### 7.9 新会话启动建议
+### 7.10 新会话启动建议
 
 下一次新会话建议从这里开始：
 
 1. 固定基线：确认当前是 `v0.1.6` 或其后续干净提交。
-2. 选择一个里程碑：下一步从 M3 MCP 能力集成开始，Web Research 作为 M4 消费场景，不跳到 coding/subagent。
+2. 选择一个里程碑：完成 M3 MCP 手测收口后，以 M4 Web Research 验证实际消费场景；仅在多轮 MCP 使用的性能或状态需求有证据时启动 R1，不跳到 coding/subagent。
 3. 先做设计检查：确认是否需要 schema/API additive change。
 4. 再做最小实现：一个里程碑一个可手测闭环。
 5. 完成后提交、打必要 tag，并刷新 GitNexus 索引。
+
+### 7.11 已排期：模型视觉输入能力识别（M3 用户手测后）
+
+状态：已记录，等待当前 M3 MCP 用户手测完成后处理；不阻塞 MCP 收口。
+
+- 当前兼容策略按 Provider 判断：为避免部分 OpenAI-compatible Chat Completions 接口拒绝历史中的 `image_url`，此类 Profile 会将 `read_file` 返回的图片块降级为带文件路径/MIME 类型的文本说明。该策略保证文字模型不会因图片历史而无法继续，但也会使实际支持视觉的 OpenAI-compatible 模型暂时无法看到该图片。
+- 后续改为按模型能力判断：为 `ModelCapability` 增加 additive 的 `vision_input` 标识及来源；Run 按该能力决定是否保留图片块。未知能力默认降级为文本，明确支持视觉的模型保留原始图片输入。
+- 必须覆盖：OpenAI-compatible 视觉模型、OpenAI-compatible 文字模型、Anthropic/Google 原生模型，以及已有 checkpoint 中混合文字/图片 `ToolMessage` 的续聊和手动压缩路径。

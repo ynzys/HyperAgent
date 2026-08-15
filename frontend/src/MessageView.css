@@ -48,11 +48,27 @@
   cursor: zoom-in;
 }
 
+.message-image-attachments button:disabled {
+  cursor: default;
+}
+
 .message-image-attachments img {
   width: 100%;
   height: 100%;
   display: block;
   object-fit: cover;
+}
+
+.message-image-attachment-unavailable {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  padding: 10px;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.35;
+  text-align: center;
 }
 
 /* User turns sit on the right as bare text; lines stay left-aligned inside the block. */

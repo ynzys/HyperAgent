@@ -1460,7 +1460,16 @@ def image_attachment_blob(attachment_id: str):
         raise HTTPException(404, "Image attachment not found") from exc
     if not path.is_file():
         raise HTTPException(404, "Image attachment data is no longer available")
-    return FileResponse(path, media_type=attachment.media_type, headers={"X-Content-Type-Options": "nosniff"})
+    return FileResponse(
+        path,
+        media_type=attachment.media_type,
+        headers={
+            "X-Content-Type-Options": "nosniff",
+            # An attachment can disappear if its owning chat is deleted or local
+            # state is damaged. Revalidate before displaying a cached image.
+            "Cache-Control": "no-cache, private",
+        },
+    )
 
 
 @app.post("/approvals/{approval_id}/decision")

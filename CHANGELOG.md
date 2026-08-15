@@ -6,7 +6,13 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
-- Reserve this section for changes after `v0.1.6`.
+- Reserve this section for changes after `v0.1.7`.
+
+## [0.1.7] - 2026-08-15
+
+- Complete the M3 MCP integration foundation: scoped server management, standard JSON import, stdio/SSE/Streamable HTTP transports, trusted Run-time loading, approval, cancellation cleanup, and Timeline provenance.
+- Add first-class image attachments and declared model vision input, including paste/upload, right-rail preview and recognition, safe model-format fallback, and bounded local attachment storage.
+- Revalidate attachment images before display and clearly surface unavailable local attachment data instead of showing stale cached thumbnails.
 
 ## [0.1.6] - 2026-08-13
 

@@ -139,4 +139,15 @@ describe("MessageView", () => {
 
     expect(onPreviewImage).toHaveBeenCalledWith(attachment);
   });
+
+  it("replaces an unavailable attachment thumbnail with a clear local-data status", () => {
+    const attachment = { id: "missing-image", original_name: "reference.png", media_type: "image/png", byte_size: 128, width: 16, height: 8, created_at: "2026-08-15T09:00:00.000Z" };
+    const message = { id: "missing-image-message", role: "user" as const, content: "Please inspect this", state: "complete", created_at: "2026-08-15T09:00:00.000Z", attachments: [attachment] };
+
+    render(<MessageView message={message} onPreviewImage={vi.fn()} />);
+    fireEvent.error(screen.getByAltText("reference.png"));
+
+    expect(screen.getByText("Attachment data unavailable")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Attachment data is no longer available: reference.png" })).toBeDisabled();
+  });
 });

@@ -124,6 +124,7 @@ def test_image_attachment_upload_blob_and_delete_are_scoped_to_a_chat(main_app, 
     blob = client.get(f"/attachments/{descriptor['id']}/blob")
     assert blob.status_code == 200
     assert blob.headers["content-type"].startswith("image/png")
+    assert blob.headers["cache-control"] == "no-cache, private"
     assert client.delete(f"/conversations/{conversation.id}/attachments/{descriptor['id']}").json() == {"ok": True}
     assert client.get(f"/attachments/{descriptor['id']}/blob").status_code == 404
 

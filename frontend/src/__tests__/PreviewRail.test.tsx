@@ -159,6 +159,16 @@ describe("PreviewRail", () => {
     expect(document.querySelector(".resource-explorer")).toBeInTheDocument();
   });
 
+  it("shows a clear status when a chat attachment preview can no longer load", async () => {
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
+
+    render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} messageImagePreview={{ id: "missing-attachment", name: "missing.png", url: "http://127.0.0.1:8765/attachments/missing-attachment/blob", requestId: "missing-request" }} />);
+    fireEvent.error(await screen.findByAltText("missing.png"));
+
+    expect(screen.getByText("Attachment data is no longer available")).toBeInTheDocument();
+    expect(screen.getByText("The original image file is no longer in local attachment storage.")).toBeInTheDocument();
+  });
+
   it("shows resource-specific commands from the file tree context menu", async () => {
     vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [{ name: "docs", path: "docs", kind: "directory" }, { name: "notes.md", path: "notes.md", kind: "file" }] });
     const openExternally = vi.spyOn(api, "openResourceExternally").mockResolvedValue({ ok: true });

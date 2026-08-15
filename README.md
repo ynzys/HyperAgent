@@ -16,11 +16,13 @@ The current application is a local personal workflow, not a hosted multi-user se
 
 The complete factual storage and contract boundary is documented in [Current implementation and persistence boundary](docs/HyperAgent-当前实现与持久化边界.md).
 
-### Skills
+### Skills, MCP, and images
 
-Version `0.1.6` includes the first complete Skill extension workflow. Open **Settings → Skills** to manage Skills in either the global directory (`%USERPROFILE%\.hyperagent\skills`) or the current project's `.hyperagent\skills` directory. Skills can be discovered from directories copied into those locations, installed from a local folder, or installed from a Git repository with an optional ref and subdirectory.
+Version `0.1.7` includes the complete Skill extension workflow, the M3 MCP integration foundation, and first-class image attachments. Open **Settings → Skills** to manage Skills in either the global directory (`%USERPROFILE%\.hyperagent\skills`) or the current project's `.hyperagent\skills` directory. Skills can be discovered from directories copied into those locations, installed from a local folder, or installed from a Git repository with an optional ref and subdirectory.
 
 Select an installed Skill from the composer to add an explicit `/skill` request. HyperAgent reads the Skill and its bundled resources without project-file read approval; scripts and external commands still use the Run's ordinary tool permission. `Full access` runs commands directly, while the other presets keep command execution unavailable. Skill installation and runtime state are local to this HyperAgent instance and do not use `.claude/skills`.
+
+Open **Settings → MCP** to manage trusted Global or Project MCP servers. They are loaded only when selected for a Run. The composer also supports PNG, JPEG, and WebP attachments through file selection, paste, or clipboard copy; visual input is sent only to models whose capability explicitly enables it.
 
 ## Run locally
 

@@ -42,7 +42,7 @@ type WebContentViewProps = {
 type NativePreviewEvent = { label: string; url: string };
 type NativePreviewTitleEvent = { label: string; title: string };
 type NativePreviewState = { label: string | null; creating: boolean; created: boolean };
-type ImageContentViewProps = { src: string; alt: string; fit: boolean; zoom: number; onZoomRequest?: (zoom: number) => void };
+type ImageContentViewProps = { src: string; alt: string; fit: boolean; zoom: number; unavailableTitle: string; unavailableDetail: string; onZoomRequest?: (zoom: number) => void };
 type Size = { width: number; height: number };
 
 function previewWebviewLabel(previewKey: string) {
@@ -242,12 +242,13 @@ export function WebContentView({ tabId, previewKey, title, url, active, visible,
 
 type PanState = { pointerId: number; originX: number; originY: number; scrollLeft: number; scrollTop: number };
 
-function ImageContentView({ src, alt, fit, zoom, onZoomRequest }: ImageContentViewProps) {
+function ImageContentView({ src, alt, fit, zoom, unavailableTitle, unavailableDetail, onZoomRequest }: ImageContentViewProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const panStateRef = useRef<PanState | null>(null);
   const [viewportSize, setViewportSize] = useState<Size>({ width: 0, height: 0 });
   const [naturalSize, setNaturalSize] = useState<Size | null>(null);
   const [panning, setPanning] = useState(false);
+  const [failedSource, setFailedSource] = useState<string | null>(null);
   const effectiveZoom = fit ? 1 : zoom;
   const imageStyle = useMemo<CSSProperties | undefined>(() => {
     if (!naturalSize || !viewportSize.width || !viewportSize.height) return undefined;
@@ -324,11 +325,15 @@ function ImageContentView({ src, alt, fit, zoom, onZoomRequest }: ImageContentVi
   const viewerClass = `resource-media resource-image-viewer${fit ? " fit" : " zoomed"}`;
   const scrollClass = `resource-image-scroll${pannable ? " pannable" : ""}${panning ? " panning" : ""}`;
 
+  if (failedSource === src) {
+    return <div className="resource-empty" role="status"><FileWarning size={24} /><strong>{unavailableTitle}</strong><span>{unavailableDetail}</span></div>;
+  }
+
   return <div className={viewerClass} onWheel={zoomImageWithWheel}><div ref={viewportRef} className={scrollClass} onPointerDown={startPan} onPointerMove={movePan} onPointerUp={endPan} onPointerCancel={endPan}><div className="resource-image-stage" style={stageStyle}><img src={src} alt={alt} draggable={false} style={imageStyle} onLoad={(event) => {
     const { naturalWidth, naturalHeight } = event.currentTarget;
     if (!naturalWidth || !naturalHeight) return;
     setNaturalSize((current) => current?.width === naturalWidth && current.height === naturalHeight ? current : { width: naturalWidth, height: naturalHeight });
-  }} /></div></div><div className="resource-image-zoom-badge" aria-label="Image zoom">{Math.round(effectiveZoom * 100)}%</div></div>;
+  }} onError={() => setFailedSource(src)} /></div></div><div className="resource-image-zoom-badge" aria-label="Image zoom">{Math.round(effectiveZoom * 100)}%</div></div>;
 }
 
 export function ResourceContentView({ projectId, tab, content, loading, error, editing, imageFit = true, imageZoom = 1, onContentChange, onImageZoom, onOpenExternal, onWebOpenRequest }: ResourceContentViewProps) {
@@ -337,7 +342,8 @@ export function ResourceContentView({ projectId, tab, content, loading, error, e
   const kind = resourceKind(tab.path);
   const blobUrl = tab.previewUrl || api.resourceBlobUrl(projectId, tab.path);
   if (kind === "image") {
-    return <ImageContentView src={blobUrl} alt={tab.name} fit={imageFit} zoom={imageZoom} onZoomRequest={onImageZoom} />;
+    const isMessageAttachment = Boolean(tab.previewUrl);
+    return <ImageContentView src={blobUrl} alt={tab.name} fit={imageFit} zoom={imageZoom} unavailableTitle={isMessageAttachment ? "Attachment data is no longer available" : "Image preview unavailable"} unavailableDetail={isMessageAttachment ? "The original image file is no longer in local attachment storage." : "The image file could not be loaded."} onZoomRequest={onImageZoom} />;
   }
   if (kind === "audio") return <div className="resource-media"><audio controls src={blobUrl}>Audio preview is unavailable.</audio></div>;
   if (kind === "video") return <div className="resource-media"><video controls src={blobUrl}>Video preview is unavailable.</video></div>;

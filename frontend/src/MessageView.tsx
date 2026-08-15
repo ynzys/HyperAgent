@@ -1,4 +1,5 @@
 import { Bot, User } from "lucide-react";
+import { useState } from "react";
 import { api, type Message, type MessageAttachment } from "./api";
 import "./MessageView.css";
 
@@ -58,6 +59,7 @@ function formatMessageTimestamp(timestamp: string) {
 }
 
 export function MessageView({ message, onPreviewImage }: { message: Message; onPreviewImage?: (attachment: MessageAttachment) => void }) {
+  const [unavailableAttachmentIds, setUnavailableAttachmentIds] = useState<Set<string>>(() => new Set());
   if (message.role === "system") {
     return <article className="message system" role="status"><div className="message-content">{message.content}</div></article>;
   }
@@ -74,9 +76,14 @@ export function MessageView({ message, onPreviewImage }: { message: Message; onP
       <div className="message-content">
         {content || (message.state === "streaming" ? <span className="typing">Thinking</span> : null)}
         {message.attachments && message.attachments.length > 0 && <div className="message-image-attachments">
-          {message.attachments.map((attachment) => <button type="button" key={attachment.id} onClick={() => onPreviewImage?.(attachment)} title={`Preview ${attachment.original_name}`} aria-label={`Preview ${attachment.original_name}`}>
-            <img src={api.attachmentBlobUrl(attachment.id)} alt={attachment.original_name} />
-          </button>)}
+          {message.attachments.map((attachment) => {
+            const unavailable = unavailableAttachmentIds.has(attachment.id);
+            return <button type="button" key={attachment.id} disabled={unavailable} onClick={() => onPreviewImage?.(attachment)} title={unavailable ? `Attachment data is no longer available: ${attachment.original_name}` : `Preview ${attachment.original_name}`} aria-label={unavailable ? `Attachment data is no longer available: ${attachment.original_name}` : `Preview ${attachment.original_name}`}>
+              {unavailable
+                ? <span className="message-image-attachment-unavailable">Attachment data unavailable</span>
+                : <img src={api.attachmentBlobUrl(attachment.id)} alt={attachment.original_name} onError={() => setUnavailableAttachmentIds((current) => current.has(attachment.id) ? current : new Set(current).add(attachment.id))} />}
+            </button>;
+          })}
         </div>}
       </div>
       {timestamp && <time className="message-timestamp" dateTime={timestamp}>{formatMessageTimestamp(timestamp)}</time>}

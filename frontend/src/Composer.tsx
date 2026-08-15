@@ -3,7 +3,8 @@ import { Check, ChevronDown, CircleArrowUp, CircleStop, Grid2X2Plus, Hand, Image
 import { api, type McpCatalog, type McpServerDescriptor, type MessageAttachment, type PermissionPolicy, type Profile, type Project, type ProjectPermissionPreset, type SkillCatalog, type SkillDescriptor } from "./api";
 import { ContextUsageIndicator } from "./ContextUsageIndicator";
 import { ModelPicker } from "./ModelPicker";
-import { PERMISSION_PRESET_LABELS, PERMISSION_PRESETS, presetForPolicy } from "./permissionPresets";
+import { PERMISSION_PRESETS, presetForPolicy } from "./permissionPresets";
+import { useI18n } from "./i18n";
 
 type ComposerProps = {
   conversationId: string;
@@ -45,6 +46,7 @@ function fileNames(files: File[]) {
 }
 
 export function Composer({ conversationId, project, queueCount, archived, runActive, compacting, cancelling, canStop, profiles, modelIdsByProfile, selectedProfileId, selectedModelId, contextCapabilityKey, modelSelectionDisabled, conversationRevision, projectPolicyVersion, onSend, onCompact, onCancel, onModelSelect, sessionState, onSessionStateChange }: ComposerProps) {
+  const { t } = useI18n();
   const [localSessionState, setLocalSessionState] = useState<ComposerSessionState>({ draft: "", selectedMcpRefs: [] });
   const [toolMenuOpen, setToolMenuOpen] = useState(false);
   const [skillMenuOpen, setSkillMenuOpen] = useState(false);
@@ -139,7 +141,7 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
       .catch(() => {
         if (requestVersion !== skillCatalogRequestVersionRef.current) return;
         setSkillCatalog(null);
-        setSkillCatalogError("Unable to load installed Skills.");
+        setSkillCatalogError(t("chat.unableLoadSkills"));
       })
       .finally(() => {
         if (requestVersion === skillCatalogRequestVersionRef.current) setSkillCatalogLoading(false);
@@ -162,7 +164,7 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
     setMcpCatalogError(null);
     void api.mcpServers(projectId)
       .then(setMcpCatalog)
-      .catch(() => { setMcpCatalog(null); setMcpCatalogError("Unable to load MCP servers."); })
+      .catch(() => { setMcpCatalog(null); setMcpCatalogError(t("chat.unableLoadMcp")); })
       .finally(() => setMcpCatalogLoading(false));
   }, [project?.id, mcpMenuOpen]);
 
@@ -187,7 +189,7 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
       .catch(() => {
         if (controller.signal.aborted || requestVersion !== policyRequestVersionRef.current) return;
         setProjectPermissionPolicy(null);
-        setToolPolicyError("Unable to load the current project policy.");
+        setToolPolicyError(t("chat.unableLoadPolicy"));
       })
       .finally(() => {
         if (requestVersion === policyRequestVersionRef.current) setToolPolicyLoading(false);
@@ -211,7 +213,7 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
       .catch(() => {
         if (controller.signal.aborted || requestVersion !== policyRequestVersionRef.current) return;
         if (!hadPolicy) setProjectPermissionPolicy(null);
-        setToolPolicyError("Unable to load the current project policy.");
+        setToolPolicyError(t("chat.unableLoadPolicy"));
       })
       .finally(() => {
         if (requestVersion === policyRequestVersionRef.current) setToolPolicyLoading(false);
@@ -273,12 +275,12 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
     const valid = files.filter((file) => SUPPORTED_IMAGE_MEDIA_TYPES.has(file.type) && file.size <= MAX_IMAGE_ATTACHMENT_BYTES);
     const candidates = valid.slice(0, remainingSlots);
     const validationErrors = [
-      unsupported.length > 0 ? `Unsupported image format: ${fileNames(unsupported)}. Use PNG, JPEG, or WebP.` : null,
-      oversized.length > 0 ? `Image exceeds the 10 MB limit: ${fileNames(oversized)}.` : null,
-      valid.length > remainingSlots ? "You can attach up to 8 images per message." : null,
+      unsupported.length > 0 ? t("chat.unsupportedImage", { names: fileNames(unsupported) }) : null,
+      oversized.length > 0 ? t("chat.imageTooLarge", { names: fileNames(oversized) }) : null,
+      valid.length > remainingSlots ? t("chat.imageLimit") : null,
     ].filter((message): message is string => Boolean(message));
     if (candidates.length === 0) {
-      setAttachmentError(validationErrors.join(" ") || "Select a PNG, JPEG, or WebP image.");
+      setAttachmentError(validationErrors.join(" ") || t("chat.selectImage"));
       return;
     }
     setAttachmentUploadCount(candidates.length);
@@ -290,7 +292,7 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
         .map((outcome) => outcome.value);
       if (uploaded.length) updatePendingImageAttachments((current) => [...current, ...uploaded]);
       const rejected = outcomes.find((outcome): outcome is PromiseRejectedResult => outcome.status === "rejected");
-      if (rejected) setAttachmentError([...validationErrors, (rejected.reason as Error)?.message || "Unable to add one or more images."].join(" "));
+      if (rejected) setAttachmentError([...validationErrors, (rejected.reason as Error)?.message || t("chat.unableAddImages")].join(" "));
     } finally {
       setAttachmentUploadCount(0);
       if (imageInputRef.current) imageInputRef.current.value = "";
@@ -302,7 +304,7 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
       await api.deleteImageAttachment(conversationId, attachment.id);
       updatePendingImageAttachments((current) => current.filter((item) => item.id !== attachment.id));
     } catch (error) {
-      setAttachmentError((error as Error).message || "Unable to remove the image.");
+      setAttachmentError((error as Error).message || t("chat.unableRemoveImage"));
     }
   }
 
@@ -335,28 +337,31 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
       setProjectPermissionPolicy(saved);
       setToolMenuOpen(false);
     } catch (reason) {
-      setToolPolicyError((reason as Error).message || "Unable to save the project permission.");
+      setToolPolicyError((reason as Error).message || t("chat.unableSavePermission"));
     } finally {
       setToolPolicySaving(false);
     }
   }
 
+  const permissionTitle = (preset: ProjectPermissionPreset) => preset === "chat_only" ? t("settings.permissionChatOnly") : preset === "controlled" ? t("settings.permissionControlled") : preset === "project_full" ? t("settings.permissionProjectFull") : t("settings.permissionFullAccess");
+  const permissionDetail = (preset: ProjectPermissionPreset) => preset === "chat_only" ? t("settings.permissionChatOnlyDetail") : preset === "controlled" ? t("settings.permissionControlledDetail") : preset === "project_full" ? t("settings.permissionProjectFullDetail") : t("settings.permissionFullAccessDetail");
   const selectedPermissionPreset = projectPermissionPolicy ? presetForPolicy(projectPermissionPolicy) : null;
   const toolPermissionUnavailable = !project || !projectPermissionPolicy || toolPolicyLoading || toolPolicySaving;
   const toolPermissionLabel = !project
-    ? "No project"
+    ? t("chat.noProject")
     : toolPolicyLoading || (!projectPermissionPolicy && !toolPolicyError)
-      ? "Loading permission..."
+      ? t("chat.loadingPermission")
       : projectPermissionPolicy
         ? (selectedPermissionPreset
-          ? PERMISSION_PRESET_LABELS[selectedPermissionPreset]
-          : "Custom")
-        : "Permission unavailable";
+          ? permissionTitle(selectedPermissionPreset)
+          : t("chat.custom"))
+        : t("chat.permissionUnavailable");
   const effectiveSkills = skillCatalog?.effective_skills || [];
   const availableMcpServers = (mcpCatalog?.servers || []).filter((server) => server.status === "ready" && server.enabled && server.trusted);
+  const scopeLabel = (scope: SkillDescriptor["scope"] | McpServerDescriptor["scope"]) => scope === "global" ? t("chat.globalScope") : t("chat.projectScope");
   const mcpRefFor = (server: McpServerDescriptor) => `mcp:${server.scope}:${server.server_id}`;
   const mcpSelectionDisabled = archived || !project || !projectPermissionPolicy || toolPolicyLoading || toolPolicySaving || selectedPermissionPreset === "chat_only";
-  const mcpSelectionTitle = selectedPermissionPreset === "chat_only" ? "MCP servers are unavailable in Chat Only" : "Select trusted MCP servers";
+  const mcpSelectionTitle = selectedPermissionPreset === "chat_only" ? t("chat.mcpUnavailableChatOnly") : t("chat.selectTrustedMcp");
 
   useEffect(() => {
     if (selectedPermissionPreset !== "chat_only") return;
@@ -366,29 +371,29 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
 
   return <form className="composer" onSubmit={submit}>
     <div className="composer-status-row">
-      <div className="queue-status" role="status">Queue: {queueCount}{queueCount === 1 ? " message" : " messages"}</div>
+      <div className="queue-status" role="status">{t("chat.queue", { count: queueCount, noun: queueCount === 1 ? t("chat.queueMessage") : t("chat.queueMessages") })}</div>
       <ContextUsageIndicator conversationId={conversationId} draft={draft} conversationRevision={conversationRevision} modelSelectionKey={contextModelKey} canCompact={!archived && !runActive} compacting={compacting} onCompact={() => void onCompact()} />
     </div>
     <div className="composer-input-wrap">
-      <textarea ref={textareaRef} value={draft} onChange={(event) => updateDraft(event.target.value)} onPaste={pasteImages} placeholder={archived ? "Restore this chat to continue" : runActive ? "Run active - type to queue a reply" : "Ask about this project..."} disabled={archived} rows={1} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} />
+      <textarea ref={textareaRef} value={draft} onChange={(event) => updateDraft(event.target.value)} onPaste={pasteImages} placeholder={archived ? t("chat.restoreToContinue") : runActive ? t("chat.queueReply") : t("chat.askProject")} disabled={archived} rows={1} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} />
       {(pendingImageAttachments.length > 0 || attachmentUploadCount > 0 || attachmentError) && <div className="composer-image-attachments" aria-live="polite">
         {pendingImageAttachments.map((attachment) => <div className="composer-image-attachment" key={attachment.id}>
           <img src={api.attachmentBlobUrl(attachment.id)} alt={attachment.original_name} />
           <span title={`${attachment.original_name} (${attachment.width}x${attachment.height})`}>{attachment.original_name}</span>
-          <button type="button" onClick={() => void removeImageAttachment(attachment)} title={`Remove ${attachment.original_name}`} aria-label={`Remove ${attachment.original_name}`}><X size={13} /></button>
+          <button type="button" onClick={() => void removeImageAttachment(attachment)} title={t("chat.removeAttachment", { name: attachment.original_name })} aria-label={t("chat.removeAttachment", { name: attachment.original_name })}><X size={13} /></button>
         </div>)}
-        {attachmentUploadCount > 0 && <span className="composer-image-uploading">Adding image...</span>}
+        {attachmentUploadCount > 0 && <span className="composer-image-uploading">{t("chat.addingImage")}</span>}
         {attachmentError && <span className="composer-image-error" role="alert">{attachmentError}</span>}
       </div>}
       <div className="composer-controls">
         <div className="composer-tool-menu-anchor" ref={toolMenuRef}>
-          <button type="button" className={`composer-tool-selector${selectedPermissionPreset === "full_access" ? " full-access" : ""}`} onClick={() => { setSkillMenuOpen(false); setMcpMenuOpen(false); setToolMenuOpen((current) => !current); }} disabled={archived} aria-label={`Project tool permission: ${toolPermissionLabel}`} aria-busy={toolPolicyLoading} aria-expanded={toolMenuOpen} aria-haspopup="menu" aria-controls="project-tool-permissions-menu"><span>{toolPermissionLabel}</span><ChevronDown size={15} aria-hidden="true" /></button>
-          {toolMenuOpen && <div id="project-tool-permissions-menu" className="composer-capability-menu" role="menu" aria-label="Project tool permissions">
+          <button type="button" className={`composer-tool-selector${selectedPermissionPreset === "full_access" ? " full-access" : ""}`} onClick={() => { setSkillMenuOpen(false); setMcpMenuOpen(false); setToolMenuOpen((current) => !current); }} disabled={archived} aria-label={t("chat.projectToolPermission", { label: toolPermissionLabel })} aria-busy={toolPolicyLoading} aria-expanded={toolMenuOpen} aria-haspopup="menu" aria-controls="project-tool-permissions-menu"><span>{toolPermissionLabel}</span><ChevronDown size={15} aria-hidden="true" /></button>
+          {toolMenuOpen && <div id="project-tool-permissions-menu" className="composer-capability-menu" role="menu" aria-label={t("chat.projectToolPermissions")}>
             {PERMISSION_PRESETS.map((preset, index) => <Fragment key={preset.id}>
               {index === 1 && <div className="composer-capability-separator" />}
               <button type="button" className={`composer-capability-option${preset.id === "full_access" ? " full-access" : ""}${selectedPermissionPreset === preset.id ? " selected" : ""}`} role="menuitemradio" aria-checked={selectedPermissionPreset === preset.id} disabled={toolPermissionUnavailable} onClick={() => void setProjectPermissionPreset(preset.id)}>
                 {preset.id === "chat_only" ? <MessageSquareText size={19} aria-hidden="true" /> : preset.id === "controlled" ? <Hand size={19} aria-hidden="true" /> : <ShieldAlert size={19} aria-hidden="true" />}
-                <span className="composer-capability-copy"><strong>{preset.title}</strong><small>{preset.detail}</small></span>
+                <span className="composer-capability-copy"><strong>{permissionTitle(preset.id)}</strong><small>{permissionDetail(preset.id)}</small></span>
                 {selectedPermissionPreset === preset.id && <Check className="composer-capability-check" size={18} aria-hidden="true" />}
               </button>
             </Fragment>)}
@@ -396,34 +401,34 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
           </div>}
         </div>
         <div className="composer-skill-menu-anchor" ref={skillMenuRef}>
-          <button type="button" className="composer-skill-selector" onClick={() => { setToolMenuOpen(false); setMcpMenuOpen(false); setSkillMenuOpen((current) => !current); }} disabled={archived || !project} title="Select an installed Skill" aria-label="Select an installed Skill" aria-expanded={skillMenuOpen} aria-haspopup="menu" aria-controls="installed-skills-menu"><Zap size={17} aria-hidden="true" /></button>
-          {skillMenuOpen && <div id="installed-skills-menu" className="composer-skill-menu" role="menu" aria-label="Installed Skills">
-            {skillCatalogLoading && <div className="composer-skill-menu-status" role="status">Loading Skills...</div>}
+          <button type="button" className="composer-skill-selector" onClick={() => { setToolMenuOpen(false); setMcpMenuOpen(false); setSkillMenuOpen((current) => !current); }} disabled={archived || !project} title={t("chat.selectInstalledSkill")} aria-label={t("chat.selectInstalledSkill")} aria-expanded={skillMenuOpen} aria-haspopup="menu" aria-controls="installed-skills-menu"><Zap size={17} aria-hidden="true" /></button>
+          {skillMenuOpen && <div id="installed-skills-menu" className="composer-skill-menu" role="menu" aria-label={t("chat.installedSkills")}>
+            {skillCatalogLoading && <div className="composer-skill-menu-status" role="status">{t("chat.loadingSkills")}</div>}
             {!skillCatalogLoading && skillCatalogError && <div className="composer-skill-menu-status error" role="alert">{skillCatalogError}</div>}
-            {!skillCatalogLoading && !skillCatalogError && effectiveSkills.length === 0 && <div className="composer-skill-menu-status">No installed Skills for this project.</div>}
+            {!skillCatalogLoading && !skillCatalogError && effectiveSkills.length === 0 && <div className="composer-skill-menu-status">{t("chat.noInstalledSkills")}</div>}
             {!skillCatalogLoading && effectiveSkills.map((skill) => <button type="button" className="composer-skill-option" role="menuitem" key={`${skill.scope}:${skill.name}`} onClick={() => activateSkill(skill)}>
               <Zap size={16} aria-hidden="true" />
               <span><strong>{skill.name}</strong><small>{skill.description}</small></span>
-              <em>{skill.scope}</em>
+              <em>{scopeLabel(skill.scope)}</em>
             </button>)}
           </div>}
         </div>
         <div className="composer-skill-menu-anchor" ref={mcpMenuRef}>
           <button type="button" className={`composer-skill-selector${selectedMcpRefs.length ? " selected" : ""}`} onClick={() => { setToolMenuOpen(false); setSkillMenuOpen(false); setMcpMenuOpen((current) => !current); }} disabled={mcpSelectionDisabled} title={mcpSelectionTitle} aria-label={mcpSelectionTitle} aria-expanded={mcpMenuOpen} aria-haspopup="menu" aria-controls="installed-mcp-menu"><Grid2X2Plus size={17} aria-hidden="true" />{selectedMcpRefs.length > 0 && <span className="composer-selection-count composer-mcp-count">({selectedMcpRefs.length})</span>}</button>
-          {mcpMenuOpen && <div id="installed-mcp-menu" className="composer-skill-menu" role="menu" aria-label="Trusted MCP servers">
-            {mcpCatalogLoading && <div className="composer-skill-menu-status" role="status">Loading MCP servers...</div>}
+          {mcpMenuOpen && <div id="installed-mcp-menu" className="composer-skill-menu" role="menu" aria-label={t("chat.trustedMcpServers")}>
+            {mcpCatalogLoading && <div className="composer-skill-menu-status" role="status">{t("chat.loadingMcp")}</div>}
             {!mcpCatalogLoading && mcpCatalogError && <div className="composer-skill-menu-status error" role="alert">{mcpCatalogError}</div>}
-            {!mcpCatalogLoading && !mcpCatalogError && availableMcpServers.length === 0 && <div className="composer-skill-menu-status">No enabled trusted MCP servers.</div>}
-            {!mcpCatalogLoading && availableMcpServers.map((server) => { const ref = mcpRefFor(server); const selectedRef = selectedMcpRefs.includes(ref); return <button type="button" className={`composer-skill-option${selectedRef ? " selected" : ""}`} role="menuitemcheckbox" aria-checked={selectedRef} key={ref} onClick={() => updateSelectedMcpRefs((current) => selectedRef ? current.filter((item) => item !== ref) : [...current, ref])}><Grid2X2Plus size={16} aria-hidden="true" /><span><strong>{server.server_id}</strong><small>{server.transport}</small></span><span className="composer-mcp-option-meta"><em>{server.scope}</em>{selectedRef && <Check size={16} aria-hidden="true" />}</span></button>; })}
+            {!mcpCatalogLoading && !mcpCatalogError && availableMcpServers.length === 0 && <div className="composer-skill-menu-status">{t("chat.noEnabledMcp")}</div>}
+            {!mcpCatalogLoading && availableMcpServers.map((server) => { const ref = mcpRefFor(server); const selectedRef = selectedMcpRefs.includes(ref); return <button type="button" className={`composer-skill-option${selectedRef ? " selected" : ""}`} role="menuitemcheckbox" aria-checked={selectedRef} key={ref} onClick={() => updateSelectedMcpRefs((current) => selectedRef ? current.filter((item) => item !== ref) : [...current, ref])}><Grid2X2Plus size={16} aria-hidden="true" /><span><strong>{server.server_id}</strong><small>{server.transport}</small></span><span className="composer-mcp-option-meta"><em>{scopeLabel(server.scope)}</em>{selectedRef && <Check size={16} aria-hidden="true" />}</span></button>; })}
           </div>}
         </div>
         <input ref={imageInputRef} className="composer-image-input" type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => void addImageFiles(Array.from(event.target.files || []))} />
-        <button type="button" className="composer-skill-selector" onClick={() => imageInputRef.current?.click()} disabled={archived || attachmentUploadCount > 0 || pendingImageAttachments.length >= 8} title="Attach image" aria-label="Attach image"><ImagePlus size={17} aria-hidden="true" /></button>
+        <button type="button" className="composer-skill-selector" onClick={() => imageInputRef.current?.click()} disabled={archived || attachmentUploadCount > 0 || pendingImageAttachments.length >= 8} title={t("chat.attachImage")} aria-label={t("chat.attachImage")}><ImagePlus size={17} aria-hidden="true" /></button>
         <div className="composer-controls-spacer" />
         <ModelPicker conversationId={conversationId} profiles={profiles} modelIdsByProfile={modelIdsByProfile} selectedProfileId={selectedProfileId} selectedModelId={selectedModelId} disabled={modelSelectionDisabled} onSelect={onModelSelect} />
         {runActive
-          ? (cancelling ? <span className="composer-btn cancelling">Stopping...</span> : <button type="button" className="composer-btn stop" onClick={onCancel} disabled={!canStop} title="Stop run" aria-label="Stop run"><CircleStop size={28} strokeWidth={1.5} /></button>)
-          : <button type="submit" className="composer-btn send" disabled={(!draft.trim() && pendingImageAttachments.length === 0) || archived || attachmentUploadCount > 0} title="Send message" aria-label="Send message"><CircleArrowUp size={28} strokeWidth={1.5} /></button>}
+          ? (cancelling ? <span className="composer-btn cancelling">{t("chat.stopping")}</span> : <button type="button" className="composer-btn stop" onClick={onCancel} disabled={!canStop} title={t("chat.stopRun")} aria-label={t("chat.stopRun")}><CircleStop size={28} strokeWidth={1.5} /></button>)
+          : <button type="submit" className="composer-btn send" disabled={(!draft.trim() && pendingImageAttachments.length === 0) || archived || attachmentUploadCount > 0} title={t("chat.sendMessage")} aria-label={t("chat.sendMessage")}><CircleArrowUp size={28} strokeWidth={1.5} /></button>}
       </div>
     </div>
   </form>;

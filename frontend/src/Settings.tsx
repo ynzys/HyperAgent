@@ -6,6 +6,7 @@ import { ModelCapabilityEditor } from "./ModelCapabilityEditor";
 import { PERMISSION_PRESETS, presetForPolicy } from "./permissionPresets";
 import { SkillSettings } from "./SkillSettings";
 import { McpSettings } from "./McpSettings";
+import { localeLabels, type LocalePreference, type MessageKey, SUPPORTED_LOCALES, useI18n } from "./i18n";
 import "./Settings.css";
 
 const API_KEY_MASK_LENGTH_FALLBACK = 8;
@@ -65,10 +66,10 @@ function apiKeyMask(length?: number) {
   return "*".repeat(Math.max(length || API_KEY_MASK_LENGTH_FALLBACK, 1));
 }
 
-function modelDiscoveryError(reason: unknown) {
+function modelDiscoveryError(reason: unknown, translate: (key: MessageKey) => string) {
   const message = reason instanceof Error ? reason.message : String(reason);
-  if (message === "Failed to fetch") {
-    return "Cannot reach the local HyperAgent Runtime. Wait for it to finish starting, then try again.";
+  if (message === translate("settings.failedToFetch")) {
+    return translate("settings.runtimeUnavailable");
   }
   return message;
 }
@@ -99,6 +100,9 @@ type SettingsProps = {
 };
 
 export function Settings({ profiles, catalogs = {}, project = null, theme, resolvedTheme, accent, onClose, onThemeChange, onAccentChange, onSaved, onPermissionSaved }: SettingsProps) {
+  const { preference, setPreference, t } = useI18n();
+  const permissionTitle = (preset: ProjectPermissionPreset) => preset === "chat_only" ? t("settings.permissionChatOnly") : preset === "controlled" ? t("settings.permissionControlled") : preset === "project_full" ? t("settings.permissionProjectFull") : t("settings.permissionFullAccess");
+  const permissionDetail = (preset: ProjectPermissionPreset) => preset === "chat_only" ? t("settings.permissionChatOnlyDetail") : preset === "controlled" ? t("settings.permissionControlledDetail") : preset === "project_full" ? t("settings.permissionProjectFullDetail") : t("settings.permissionFullAccessDetail");
   const [section, setSection] = useState<"models" | "context" | "web" | "permissions" | "skills" | "mcp" | "appearance">("models");
   const [selectedId, setSelectedId] = useState<string | null>(
     profiles.find((profile) => profile.is_default)?.id || profiles[0]?.id || null,
@@ -314,7 +318,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
       if (result.models[0] && (!model || !result.models.includes(model))) setModel(result.models[0]);
       return result.models;
     } catch (reason) {
-      setError(modelDiscoveryError(reason));
+      setError(modelDiscoveryError(reason, t));
       return [];
     } finally {
       setRefreshing(false);
@@ -441,7 +445,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
     event.preventDefault();
     const percentage = Number(autoCompactThreshold.trim());
     if (!Number.isFinite(percentage) || percentage <= 0 || percentage >= 100) {
-      setContextSettingsError("Enter a threshold greater than 0% and less than 100%.");
+      setContextSettingsError(t("settings.thresholdError"));
       return;
     }
 
@@ -503,6 +507,11 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
 
   const catalogModelIds = catalog?.models || [];
   const providerConfig = providerOption(provider);
+  const providerPresentation = provider === "openai_compatible"
+    ? { label: t("settings.openAiCompatible"), eyebrow: t("settings.openAiEyebrow"), description: t("settings.openAiDescription"), apiKeyPlaceholder: t("settings.pasteApiKey"), modelPlaceholder: t("settings.fetchOrAddModel"), endpointHelp: t("settings.openAiEndpointHelp") }
+    : provider === "anthropic"
+      ? { label: t("settings.anthropic"), eyebrow: t("settings.anthropic"), description: t("settings.anthropicDescription"), apiKeyPlaceholder: t("settings.pasteAnthropicKey"), modelPlaceholder: t("settings.enterClaudeModel"), endpointHelp: t("settings.anthropicEndpointHelp") }
+      : { label: t("settings.gemini"), eyebrow: t("settings.gemini"), description: t("settings.geminiDescription"), apiKeyPlaceholder: t("settings.pasteGeminiKey"), modelPlaceholder: t("settings.enterGeminiModel"), endpointHelp: t("settings.geminiEndpointHelp") };
   const openAICompatible = isOpenAICompatible(provider);
   const canRefreshModels = Boolean(baseUrl.trim()) && (apiKeyMasked ? Boolean(selected?.api_key_configured) : Boolean(apiKey.trim()));
   const capabilityModelIds = [...new Set([...catalogModelIds, ...(catalog?.capabilities || []).map((capability) => capability.model_id)].filter(Boolean))];
@@ -525,11 +534,11 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
     const modelId = newModelId.trim();
     setError(null);
     if (!modelId) {
-      setError("Enter the model ID to add.");
+      setError(t("settings.enterModelError"));
       return;
     }
     if (catalogModelIds.includes(modelId)) {
-      setError("This model ID is already in the list.");
+      setError(t("settings.duplicateModelError"));
       setNewModelId("");
       setModel(modelId);
       return;
@@ -576,135 +585,139 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
   }
   const useModelSelect = Boolean(selected) || catalogModelIds.length > 0;
   const modelControl = useModelSelect
-    ? <select value={model} onChange={(event) => { markFormEdited(); setModel(event.target.value); }} disabled={selected ? catalogLoading && !catalogModelIds.length : false}><option value="" disabled>{catalogLoading && !catalogModelIds.length ? "Loading models..." : "Select a model"}</option>{catalogModelIds.map((modelId) => <option key={modelId} value={modelId}>{modelId}</option>)}</select>
-    : <input value={model} onChange={(event) => { markFormEdited(); setModel(event.target.value); }} placeholder={selected ? "Enter a model ID" : providerConfig.modelPlaceholder} readOnly={!selected && openAICompatible} />;
+    ? <select className="settings-select" value={model} onChange={(event) => { markFormEdited(); setModel(event.target.value); }} disabled={selected ? catalogLoading && !catalogModelIds.length : false}><option value="" disabled>{catalogLoading && !catalogModelIds.length ? t("settings.loadingModels") : t("settings.selectModel")}</option>{catalogModelIds.map((modelId) => <option key={modelId} value={modelId}>{modelId}</option>)}</select>
+    : <input value={model} onChange={(event) => { markFormEdited(); setModel(event.target.value); }} placeholder={selected ? t("settings.enterModelId") : providerPresentation.modelPlaceholder} readOnly={!selected && openAICompatible} />;
   const canSaveConfiguration = Boolean(model.trim()) && (selected || !openAICompatible || catalogModelIds.length > 0);
 
   return <main className="shell settings-shell" data-theme={resolvedTheme} data-accent={accent}>
     <aside className="settings-navigation">
-      <button type="button" className="settings-back" onClick={onClose}><ArrowLeft size={16} /> Back to app</button>
-        <span className="settings-navigation-label">SETTINGS</span>
-        <nav className="settings-navigation-list" aria-label="Settings sections">
-          <button type="button" className={section === "models" ? "selected" : ""} onClick={() => setSection("models")} aria-current={section === "models" ? "page" : undefined}><Settings2 size={16} /><span>Model configurations</span></button>
-          <button type="button" className={section === "context" ? "selected" : ""} onClick={() => setSection("context")} aria-current={section === "context" ? "page" : undefined}><Gauge size={16} /><span>Context</span></button>
-          <button type="button" className={section === "web" ? "selected" : ""} onClick={() => setSection("web")} aria-current={section === "web" ? "page" : undefined}><Globe size={16} /><span>Web browser</span></button>
-          <button type="button" className={section === "permissions" ? "selected" : ""} onClick={() => setSection("permissions")} aria-current={section === "permissions" ? "page" : undefined}><ShieldCheck size={16} /><span>Permissions</span></button>
-          <button type="button" className={section === "skills" ? "selected" : ""} onClick={() => setSection("skills")} aria-current={section === "skills" ? "page" : undefined}><Zap size={16} /><span>Skills</span></button>
-          <button type="button" className={section === "mcp" ? "selected" : ""} onClick={() => setSection("mcp")} aria-current={section === "mcp" ? "page" : undefined}><Grid2X2Plus size={16} /><span>MCP servers</span></button>
-          <button type="button" className={section === "appearance" ? "selected" : ""} onClick={() => setSection("appearance")} aria-current={section === "appearance" ? "page" : undefined}><Palette size={16} /><span>Appearance</span></button>
+      <button type="button" className="settings-back" onClick={onClose}><ArrowLeft size={16} /> {t("settings.backToApp")}</button>
+        <span className="settings-navigation-label">{t("settings.title")}</span>
+        <nav className="settings-navigation-list" aria-label={t("settings.sections")}>
+          <button type="button" className={section === "models" ? "selected" : ""} onClick={() => setSection("models")} aria-current={section === "models" ? "page" : undefined}><Settings2 size={16} /><span>{t("settings.models")}</span></button>
+          <button type="button" className={section === "context" ? "selected" : ""} onClick={() => setSection("context")} aria-current={section === "context" ? "page" : undefined}><Gauge size={16} /><span>{t("settings.context")}</span></button>
+          <button type="button" className={section === "web" ? "selected" : ""} onClick={() => setSection("web")} aria-current={section === "web" ? "page" : undefined}><Globe size={16} /><span>{t("settings.web")}</span></button>
+          <button type="button" className={section === "permissions" ? "selected" : ""} onClick={() => setSection("permissions")} aria-current={section === "permissions" ? "page" : undefined}><ShieldCheck size={16} /><span>{t("settings.permissions")}</span></button>
+          <button type="button" className={section === "skills" ? "selected" : ""} onClick={() => setSection("skills")} aria-current={section === "skills" ? "page" : undefined}><Zap size={16} /><span>{t("settings.skills")}</span></button>
+          <button type="button" className={section === "mcp" ? "selected" : ""} onClick={() => setSection("mcp")} aria-current={section === "mcp" ? "page" : undefined}><Grid2X2Plus size={16} /><span>{t("settings.mcp")}</span></button>
+          <button type="button" className={section === "appearance" ? "selected" : ""} onClick={() => setSection("appearance")} aria-current={section === "appearance" ? "page" : undefined}><Palette size={16} /><span>{t("settings.appearance")}</span></button>
       </nav>
-      <span className="settings-navigation-foot">LOCAL PREFERENCES</span>
+      <span className="settings-navigation-foot">{t("settings.localPreferences")}</span>
     </aside>
-    <section className="settings-content" aria-label="Settings">
+    <section className="settings-content" aria-label={t("settings.title")}>
       {section === "models" ? <section className="settings-page">
-        <header className="settings-page-header"><div><span className="eyebrow">RUNTIME</span><h1>Model configurations</h1><p>Manage local API profiles and their default model.</p></div></header>
+        <header className="settings-page-header"><div><span className="eyebrow">{t("settings.runtime")}</span><h1>{t("settings.models")}</h1><p>{t("settings.manageProfiles")}</p></div></header>
         <div className="profile-layout">
           <aside className="profile-list">
-            <div className="profile-list-head"><span>CONNECTIONS</span><button type="button" onClick={createProfile} title="Add model configuration" aria-label="Add model configuration">+</button></div>
+            <div className="profile-list-head"><span>{t("settings.connections")}</span><button type="button" onClick={createProfile} title={t("settings.addModelConfiguration")} aria-label={t("settings.addModelConfiguration")}>+</button></div>
             {profiles.length
-              ? profiles.map((profile) => <button type="button" key={profile.id} className={`profile-item ${selectedId === profile.id ? "selected" : ""}`} onClick={() => selectProfile(profile.id)}><span className="profile-item-name">{profile.name}</span><span className="profile-item-meta">{providerOption(profile.provider).label} / {profile.api_key_configured ? "Key saved" : "Key needed"}{profile.is_default ? " / Default" : ""}</span></button>)
-              : <div className="profile-empty">Add a model provider.</div>}
+              ? profiles.map((profile) => <button type="button" key={profile.id} className={`profile-item ${selectedId === profile.id ? "selected" : ""}`} onClick={() => selectProfile(profile.id)}><span className="profile-item-name">{profile.name}</span><span className="profile-item-meta">{profile.provider === "openai_compatible" ? t("settings.openAiCompatible") : profile.provider === "anthropic" ? t("settings.anthropic") : t("settings.gemini")} / {profile.api_key_configured ? t("settings.keySaved") : t("settings.keyNeeded")}{profile.is_default ? ` / ${t("settings.default")}` : ""}</span></button>)
+              : <div className="profile-empty">{t("settings.addProvider")}</div>}
           </aside>
           <form className="profile-form" onSubmit={save}>
-            <div className="form-heading"><div><span className="eyebrow">{providerConfig.eyebrow}</span><h2>{selected ? "Edit connection" : "New connection"}</h2></div>{selected && <div className="profile-actions"><button type="button" onClick={() => void setDefault(selected)} disabled={selected.is_default}>Set default</button><button type="button" className="danger-text" onClick={() => void removeProfile(selected)}>Remove</button></div>}</div>
-            <label>Provider protocol<select aria-label="Provider protocol" value={provider} onChange={(event) => changeProvider(event.target.value as ModelProvider)}>{PROVIDER_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select><small>{providerConfig.description}</small></label>
-            <label>Connection name<input required value={name} onChange={(event) => { markFormEdited(); setName(event.target.value); }} placeholder="DeepSeek" /></label>
-            <label>API URL<input aria-label="API URL" required={openAICompatible} type="url" value={baseUrl} onChange={(event) => { markFormEdited(); setBaseUrl(event.target.value); invalidateModelDiscovery(); }} placeholder={providerConfig.endpointPlaceholder} /><small>{providerConfig.endpointHelp}</small></label>
-            <label>API key<div className="api-key-control"><input type={apiKeyVisible ? "text" : "password"} autoComplete="new-password" value={apiKey} onFocus={beginApiKeyEdit} onBlur={restoreApiKeyMask} onChange={(event) => { markFormEdited(); setApiKey(event.target.value); setApiKeyMasked(false); invalidateModelDiscovery(); }} placeholder={selected?.api_key_configured ? "Enter a replacement to change it." : providerConfig.apiKeyPlaceholder} /><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void copyApiKey()} title="Copy API key" aria-label="Copy API key" disabled={!apiKey}>{apiKeyCopied ? <Check size={16} /> : <Copy size={16} />}</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void toggleApiKeyVisible()} title={apiKeyVisible ? "Hide API key" : "Show API key"} aria-label={apiKeyVisible ? "Hide API key" : "Show API key"}>{apiKeyVisible ? <EyeOff size={16} /> : <Eye size={16} />}</button></div></label>
-            {openAICompatible && <label>Request protocol<select value={requestProtocol} onChange={(event) => { markFormEdited(); setRequestProtocol(event.target.value as RequestProtocol); }}><option value="chat_completions">Chat Completions</option><option value="responses">Responses</option></select></label>}
-            <label>Connection route<select value={transportMode} onChange={(event) => { markFormEdited(); setTransportMode(event.target.value as TransportMode); invalidateModelDiscovery(); }}><option value="system">System proxy</option><option value="direct">Direct connection</option><option value="proxy">Custom proxy</option></select></label>
-            {transportMode === "proxy" && <label>Proxy URL<input required type="url" value={proxyUrl} onChange={(event) => { markFormEdited(); setProxyUrl(event.target.value); invalidateModelDiscovery(); }} placeholder="http://127.0.0.1:7890" /></label>}
-            <div className="model-field"><label>Model list (selected model is the default){modelControl}</label>{catalogModelIds.includes(model) && <button type="button" className="model-remove" onClick={() => void removeModelId(model)} title="Remove this model from the list" aria-label="Remove this model">Remove</button>}<button type="button" onClick={() => void refreshModels()} disabled={refreshing || !canRefreshModels}>{refreshing ? "Loading..." : "Refresh"}</button></div>
-            <div className="model-add-field"><label>Add model manually<input value={newModelId} onChange={(event) => setNewModelId(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void addModelId(); } }} placeholder="Enter model ID, e.g. gpt-4o" /></label><button type="button" onClick={() => void addModelId()} disabled={!newModelId.trim()}>Add</button></div>
-            {catalogModelIds.length > 0 && <div className="catalog-count">This configuration has {catalogModelIds.length} cached models</div>}
+            <div className="form-heading"><div><span className="eyebrow">{providerPresentation.eyebrow}</span><h2>{selected ? t("settings.editConnection") : t("settings.newConnection")}</h2></div>{selected && <div className="profile-actions"><button type="button" onClick={() => void setDefault(selected)} disabled={selected.is_default}>{t("settings.setDefault")}</button><button type="button" className="danger-text" onClick={() => void removeProfile(selected)}>{t("common.remove")}</button></div>}</div>
+            <label>{t("settings.providerProtocol")}<select className="settings-select" aria-label={t("settings.providerProtocol")} value={provider} onChange={(event) => changeProvider(event.target.value as ModelProvider)}>{PROVIDER_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.value === "openai_compatible" ? t("settings.openAiCompatible") : option.value === "anthropic" ? t("settings.anthropic") : t("settings.gemini")}</option>)}</select><small>{providerPresentation.description}</small></label>
+            <label>{t("settings.connectionName")}<input required value={name} onChange={(event) => { markFormEdited(); setName(event.target.value); }} placeholder="DeepSeek" /></label>
+            <label>{t("settings.apiUrl")}<input aria-label={t("settings.apiUrl")} required={openAICompatible} type="url" value={baseUrl} onChange={(event) => { markFormEdited(); setBaseUrl(event.target.value); invalidateModelDiscovery(); }} placeholder={providerConfig.endpointPlaceholder} /><small>{providerPresentation.endpointHelp}</small></label>
+            <label>{t("settings.apiKey")}<div className="api-key-control"><input type={apiKeyVisible ? "text" : "password"} autoComplete="new-password" value={apiKey} onFocus={beginApiKeyEdit} onBlur={restoreApiKeyMask} onChange={(event) => { markFormEdited(); setApiKey(event.target.value); setApiKeyMasked(false); invalidateModelDiscovery(); }} placeholder={selected?.api_key_configured ? t("settings.enterReplacementKey") : providerPresentation.apiKeyPlaceholder} /><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void copyApiKey()} title={t("settings.copyApiKey")} aria-label={t("settings.copyApiKey")} disabled={!apiKey}>{apiKeyCopied ? <Check size={16} /> : <Copy size={16} />}</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void toggleApiKeyVisible()} title={apiKeyVisible ? t("settings.hideApiKey") : t("settings.showApiKey")} aria-label={apiKeyVisible ? t("settings.hideApiKey") : t("settings.showApiKey")}>{apiKeyVisible ? <EyeOff size={16} /> : <Eye size={16} />}</button></div></label>
+            {openAICompatible && <label>{t("settings.requestProtocol")}<select className="settings-select" value={requestProtocol} onChange={(event) => { markFormEdited(); setRequestProtocol(event.target.value as RequestProtocol); }}><option value="chat_completions">{t("settings.chatCompletions")}</option><option value="responses">{t("settings.responses")}</option></select></label>}
+            <label>{t("settings.connectionRoute")}<select className="settings-select" value={transportMode} onChange={(event) => { markFormEdited(); setTransportMode(event.target.value as TransportMode); invalidateModelDiscovery(); }}><option value="system">{t("settings.systemProxy")}</option><option value="direct">{t("settings.directConnection")}</option><option value="proxy">{t("settings.customProxy")}</option></select></label>
+            {transportMode === "proxy" && <label>{t("settings.proxyUrl")}<input required type="url" value={proxyUrl} onChange={(event) => { markFormEdited(); setProxyUrl(event.target.value); invalidateModelDiscovery(); }} placeholder="http://127.0.0.1:7890" /></label>}
+            <div className="model-field"><label>{t("settings.modelList")}{modelControl}</label>{catalogModelIds.includes(model) && <button type="button" className="model-remove" onClick={() => void removeModelId(model)} title={t("settings.removeModelFromList")} aria-label={t("settings.removeModel")}>{t("settings.removeModel")}</button>}<button type="button" onClick={() => void refreshModels()} disabled={refreshing || !canRefreshModels}>{refreshing ? t("settings.loadingModels") : t("settings.refresh")}</button></div>
+            <div className="model-add-field"><label>{t("settings.addModelManually")}<input value={newModelId} onChange={(event) => setNewModelId(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void addModelId(); } }} placeholder={t("settings.enterModelIdExample")} /></label><button type="button" onClick={() => void addModelId()} disabled={!newModelId.trim()}>{t("settings.add")}</button></div>
+            {catalogModelIds.length > 0 && <div className="catalog-count">{t("settings.cachedModels", { count: catalogModelIds.length })}</div>}
             {selected && (!catalogLoading || catalogModelIds.length > 0) && <ModelCapabilityEditor profileId={selected.id} profileName={selected.name} defaultModelId={model} modelIds={capabilityModelIds} capabilities={catalog?.capabilities || []} onCapabilitySaved={applyCapability} onSaved={onSaved} />}
             {error && <div className="form-error" role="alert">{error}</div>}
-            <p className="secret-note">The API key is written only to the local Runtime `.env` file and never saved in SQLite.</p>
-            <footer className="settings-save-footer"><button className="primary" disabled={saving || !canSaveConfiguration}>{saving ? "Saving..." : "Save configuration"}</button></footer>
+            <p className="secret-note">{t("settings.apiKeyStorage")}</p>
+            <footer className="settings-save-footer"><button className="primary" disabled={saving || !canSaveConfiguration}>{saving ? t("common.saving") : t("settings.saveConfiguration")}</button></footer>
           </form>
         </div>
       </section> : section === "skills" ? <SkillSettings project={project} /> : section === "mcp" ? <McpSettings project={project} /> : section === "context" ? <section className="settings-page context-settings-page">
-        <header className="settings-page-header"><div><span className="eyebrow">RUNTIME</span><h1>Context</h1><p>Configure automatic compaction for every model with a known context window.</p></div></header>
+        <header className="settings-page-header"><div><span className="eyebrow">{t("settings.runtime")}</span><h1>{t("settings.context")}</h1><p>{t("settings.contextDescription")}</p></div></header>
         <form className="context-settings-form" onSubmit={saveContextSettings}>
-          <label>Auto compact threshold (%)<input type="number" min="1" max="99" step="1" inputMode="numeric" value={autoCompactThreshold} onChange={(event) => setAutoCompactThreshold(event.target.value)} disabled={contextSettingsLoading} /><small>Default: 85%. Compaction is calculated from each model's own context window.</small></label>
+          <label>{t("settings.autoCompactThreshold")}<input type="number" min="1" max="99" step="1" inputMode="numeric" value={autoCompactThreshold} onChange={(event) => setAutoCompactThreshold(event.target.value)} disabled={contextSettingsLoading} /><small>{t("settings.compactThresholdHint")}</small></label>
           {contextSettingsError && <div className="form-error" role="alert">{contextSettingsError}</div>}
-          <footer className="settings-save-footer"><button className="primary" disabled={contextSettingsLoading || contextSettingsSaving}>{contextSettingsSaving ? "Saving..." : "Save context settings"}</button></footer>
+          <footer className="settings-save-footer"><button className="primary" disabled={contextSettingsLoading || contextSettingsSaving}>{contextSettingsSaving ? t("common.saving") : t("settings.saveContext")}</button></footer>
         </form>
       </section> : section === "web" ? <section className="settings-page context-settings-page">
-        <header className="settings-page-header"><div><span className="eyebrow">PREFERENCES</span><h1>Web browser</h1><p>Choose the address opened by each new Web tab.</p></div></header>
+        <header className="settings-page-header"><div><span className="eyebrow">{t("settings.preferences")}</span><h1>{t("settings.web")}</h1><p>{t("settings.webDescription")}</p></div></header>
         <form className="context-settings-form" onSubmit={saveApplicationSettings}>
-          <label>Default web address<input aria-label="Default web address" required type="url" value={defaultWebUrl} onChange={(event) => setDefaultWebUrl(event.target.value)} disabled={applicationSettingsLoading} placeholder="https://www.baidu.com" /><small>Default: https://www.baidu.com. Only HTTP and HTTPS addresses are supported.</small></label>
+          <label>{t("settings.defaultWebAddress")}<input aria-label={t("settings.defaultWebAddress")} required type="url" value={defaultWebUrl} onChange={(event) => setDefaultWebUrl(event.target.value)} disabled={applicationSettingsLoading} placeholder="https://www.baidu.com" /><small>{t("settings.webAddressHint")}</small></label>
           {applicationSettingsError && <div className="form-error" role="alert">{applicationSettingsError}</div>}
-          <footer className="settings-save-footer"><button className="primary" disabled={applicationSettingsLoading || applicationSettingsSaving}>{applicationSettingsSaving ? "Saving..." : "Save web settings"}</button></footer>
+          <footer className="settings-save-footer"><button className="primary" disabled={applicationSettingsLoading || applicationSettingsSaving}>{applicationSettingsSaving ? t("common.saving") : t("settings.saveWeb")}</button></footer>
         </form>
       </section> : section === "permissions" ? <section className="settings-page permissions-page">
-        <header className="settings-page-header"><div><span className="eyebrow">ACCESS CONTROL</span><h1>Permissions</h1><p>Choose one product-level access mode for each directory. The app maps the level to DeepAgents allow, interrupt, and deny rules.</p></div></header>
+        <header className="settings-page-header"><div><span className="eyebrow">{t("settings.accessControl")}</span><h1>{t("settings.permissions")}</h1><p>{t("settings.permissionsDescription")}</p></div></header>
         <section className="permission-section" aria-labelledby="permission-default-heading">
-          <div className="permission-section-heading"><div><h2 id="permission-default-heading">Default for future directories</h2><p>Used only when a folder is registered for the first time. It does not change existing directories.</p></div></div>
-          <div className="permission-presets" role="radiogroup" aria-label="Default project permission">
+          <div className="permission-section-heading"><div><h2 id="permission-default-heading">{t("settings.defaultFutureDirectories")}</h2><p>{t("settings.defaultFutureDirectoriesHint")}</p></div></div>
+          <div className="permission-presets" role="radiogroup" aria-label={t("settings.defaultProjectPermission")}>
             {PERMISSION_PRESETS.map((preset) => <button type="button" key={preset.id} className={`permission-preset${defaultPermissionPreset === preset.id ? " selected" : ""}`} onClick={() => setDefaultPermissionPreset(preset.id)} role="radio" aria-checked={defaultPermissionPreset === preset.id}>
-              <span className="permission-preset-title">{preset.title}</span><small>{preset.detail}</small>
+              <span className="permission-preset-title">{permissionTitle(preset.id)}</span><small>{permissionDetail(preset.id)}</small>
             </button>)}
           </div>
           {applicationSettingsError && <div className="form-error" role="alert">{applicationSettingsError}</div>}
-          <footer className="settings-save-footer"><button className="primary" type="button" onClick={(event) => void saveDefaultPermissionSettings(event)} disabled={applicationSettingsLoading || applicationSettingsSaving}>{applicationSettingsSaving ? "Saving..." : "Save default policy"}</button></footer>
+          <footer className="settings-save-footer"><button className="primary" type="button" onClick={(event) => void saveDefaultPermissionSettings(event)} disabled={applicationSettingsLoading || applicationSettingsSaving}>{applicationSettingsSaving ? t("common.saving") : t("settings.savePolicy")}</button></footer>
         </section>
         <section className="permission-section" aria-labelledby="permission-project-heading">
-          <div className="permission-section-heading"><div><h2 id="permission-project-heading">Current directory policy</h2><p>{project ? <><strong>{project.display_name}</strong><span className="permission-project-path">{project.canonical_path}</span><small className="permission-project-note">Shared by every chat in this directory. The composer menu updates this same policy.</small></> : "Open a project to configure its permissions."}</p></div></div>
-          {permissionPolicyLoading && <p className="permission-status">Loading project policy...</p>}
+          <div className="permission-section-heading"><div><h2 id="permission-project-heading">{t("settings.currentDirectoryPolicy")}</h2><p>{project ? <><strong>{project.display_name}</strong><span className="permission-project-path">{project.canonical_path}</span><small className="permission-project-note">{t("settings.sharedProjectPolicy")}</small></> : t("settings.openProjectPermissions")}</p></div></div>
+          {permissionPolicyLoading && <p className="permission-status">{t("settings.loadingProjectPolicy")}</p>}
           {!permissionPolicyLoading && project && permissionPolicy && <div className="permission-policy-form">
-            <div className="permission-presets" role="radiogroup" aria-label="Current directory permission">
+            <div className="permission-presets" role="radiogroup" aria-label={t("settings.currentDirectoryPolicy")}>
               {PERMISSION_PRESETS.map((preset) => <button type="button" key={preset.id} className={`permission-preset${currentProjectPermissionPreset === preset.id ? " selected" : ""}`} onClick={() => void saveProjectPermissionPreset(preset.id)} role="radio" aria-checked={currentProjectPermissionPreset === preset.id} disabled={permissionPolicySaving}>
-                <span className="permission-preset-title">{preset.title}</span><small>{preset.detail}</small>
+                <span className="permission-preset-title">{permissionTitle(preset.id)}</span><small>{permissionDetail(preset.id)}</small>
               </button>)}
             </div>
-            {!currentProjectPermissionPreset && <p className="permission-status">This directory uses a custom policy. Choose a level above to replace it.</p>}
-            <p className="permission-warning">Project file tools stay rooted at this directory. Only Full access enables commands and subagent tasks; they run as your Windows user and can reach outside the project.</p>
+            {!currentProjectPermissionPreset && <p className="permission-status">{t("settings.customPolicy")}</p>}
+            <p className="permission-warning">{t("settings.permissionWarning")}</p>
             {permissionPolicyError && <div className="form-error" role="alert">{permissionPolicyError}</div>}
           </div>}
-          {!permissionPolicyLoading && !project && <p className="permission-status">Project permissions become available after opening a project.</p>}
+          {!permissionPolicyLoading && !project && <p className="permission-status">{t("settings.projectPermissionsAfterOpen")}</p>}
         </section>
       </section> : <section className="settings-page appearance-page">
-        <header className="settings-page-header"><div><span className="eyebrow">PREFERENCES</span><h1>Appearance</h1><p>Choose how HyperAgent appears on this device.</p></div></header>
-        <section className="appearance-section" aria-labelledby="theme-heading"><h2 id="theme-heading">Theme</h2><div className="appearance-options" role="radiogroup" aria-label="Theme preference">
-          <button type="button" className={theme === "system" ? "selected" : ""} onClick={() => onThemeChange("system")} role="radio" aria-checked={theme === "system"}><Monitor size={18} /><span>Follow system<small>Currently {resolvedTheme}</small></span></button>
-          <button type="button" className={theme === "dark" ? "selected" : ""} onClick={() => onThemeChange("dark")} role="radio" aria-checked={theme === "dark"}><Moon size={18} /><span>Dark<small>Use the dark workspace</small></span></button>
-          <button type="button" className={theme === "light" ? "selected" : ""} onClick={() => onThemeChange("light")} role="radio" aria-checked={theme === "light"}><Sun size={18} /><span>Light<small>Use the light workspace</small></span></button>
+        <header className="settings-page-header"><div><span className="eyebrow">{t("settings.preferences")}</span><h1>{t("settings.appearance")}</h1><p>{t("settings.appearanceDescription")}</p></div></header>
+        <section className="appearance-section" aria-labelledby="language-heading"><h2 id="language-heading">{t("settings.language")}</h2><select className="settings-select" aria-label={t("settings.languagePreference")} value={preference} onChange={(event) => setPreference(event.target.value as LocalePreference)}>
+          <option value="system">{t("settings.languageSystem")}</option>
+          {SUPPORTED_LOCALES.map((locale) => <option key={locale} value={locale}>{localeLabels[locale]} ({locale})</option>)}
+        </select></section>
+        <section className="appearance-section" aria-labelledby="theme-heading"><h2 id="theme-heading">{t("settings.theme")}</h2><div className="appearance-options" role="radiogroup" aria-label={t("settings.themePreference")}>
+          <button type="button" className={theme === "system" ? "selected" : ""} onClick={() => onThemeChange("system")} role="radio" aria-checked={theme === "system"}><Monitor size={18} /><span>{t("settings.followSystem")}<small>{t("settings.currently", { theme: resolvedTheme === "dark" ? t("settings.dark") : t("settings.light") })}</small></span></button>
+          <button type="button" className={theme === "dark" ? "selected" : ""} onClick={() => onThemeChange("dark")} role="radio" aria-checked={theme === "dark"}><Moon size={18} /><span>{t("settings.dark")}<small>{t("settings.darkWorkspace")}</small></span></button>
+          <button type="button" className={theme === "light" ? "selected" : ""} onClick={() => onThemeChange("light")} role="radio" aria-checked={theme === "light"}><Sun size={18} /><span>{t("settings.light")}<small>{t("settings.lightWorkspace")}</small></span></button>
         </div></section>
         <section className="appearance-section accent-section" aria-labelledby="accent-heading">
-          <h2 id="accent-heading">Accent color</h2>
-          <div className="accent-swatches" role="radiogroup" aria-label="Accent color">
+          <h2 id="accent-heading">{t("settings.accentColor")}</h2>
+          <div className="accent-swatches" role="radiogroup" aria-label={t("settings.accentColor")}>
             <button type="button" className={`accent-swatch${accent === "mono" ? " selected" : ""}`} onClick={() => onAccentChange("mono")} role="radio" aria-checked={accent === "mono"}>
               <span className="accent-dot" style={{ background: "#9ca3af" }} />
-              <span className="accent-swatch-label">Mono<small>Grayscale · Default</small></span>
+              <span className="accent-swatch-label">{t("settings.mono")}<small>{t("settings.grayscaleDefault")}</small></span>
             </button>
             <button type="button" className={`accent-swatch${accent === "neutral" ? " selected" : ""}`} onClick={() => onAccentChange("neutral")} role="radio" aria-checked={accent === "neutral"}>
               <span className="accent-dot" style={{ background: "#5b8de8" }} />
-              <span className="accent-swatch-label">Neutral<small>Blue</small></span>
+              <span className="accent-swatch-label">{t("settings.neutral")}<small>{t("settings.blue")}</small></span>
             </button>
             <button type="button" className={`accent-swatch${accent === "teal" ? " selected" : ""}`} onClick={() => onAccentChange("teal")} role="radio" aria-checked={accent === "teal"}>
               <span className="accent-dot" style={{ background: "#2dd4bf" }} />
-              <span className="accent-swatch-label">Teal<small>Cyan</small></span>
+              <span className="accent-swatch-label">{t("settings.teal")}<small>{t("settings.cyan")}</small></span>
             </button>
             <button type="button" className={`accent-swatch${accent === "green" ? " selected" : ""}`} onClick={() => onAccentChange("green")} role="radio" aria-checked={accent === "green"}>
               <span className="accent-dot" style={{ background: "#b6e85b" }} />
-              <span className="accent-swatch-label">Green<small>Original</small></span>
+              <span className="accent-swatch-label">{t("settings.green")}<small>{t("settings.original")}</small></span>
             </button>
             <button type="button" className={`accent-swatch${accent === "rose" ? " selected" : ""}`} onClick={() => onAccentChange("rose")} role="radio" aria-checked={accent === "rose"}>
               <span className="accent-dot" style={{ background: "#fb7185" }} />
-              <span className="accent-swatch-label">Rose<small>Pink</small></span>
+              <span className="accent-swatch-label">{t("settings.rose")}<small>{t("settings.pink")}</small></span>
             </button>
             <button type="button" className={`accent-swatch${accent === "purple" ? " selected" : ""}`} onClick={() => onAccentChange("purple")} role="radio" aria-checked={accent === "purple"}>
               <span className="accent-dot" style={{ background: "#a78bfa" }} />
-              <span className="accent-swatch-label">Purple<small>Violet</small></span>
+              <span className="accent-swatch-label">{t("settings.purple")}<small>{t("settings.violet")}</small></span>
             </button>
             <button type="button" className={`accent-swatch${accent === "coral" ? " selected" : ""}`} onClick={() => onAccentChange("coral")} role="radio" aria-checked={accent === "coral"}>
               <span className="accent-dot" style={{ background: "#f97316" }} />
-              <span className="accent-swatch-label">Coral<small>Orange</small></span>
+              <span className="accent-swatch-label">{t("settings.coral")}<small>{t("settings.orange")}</small></span>
             </button>
             <button type="button" className={`accent-swatch${accent === "warm" ? " selected" : ""}`} onClick={() => onAccentChange("warm")} role="radio" aria-checked={accent === "warm"}>
               <span className="accent-dot" style={{ background: "#f59e0b" }} />
-              <span className="accent-swatch-label">Warm<small>Amber</small></span>
+              <span className="accent-swatch-label">{t("settings.warm")}<small>{t("settings.amber")}</small></span>
             </button>
           </div>
         </section>

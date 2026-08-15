@@ -480,6 +480,8 @@ describe("Composer Skills", () => {
     fireEvent.click(screen.getByRole("button", { name: "Select an installed Skill" }));
     const options = await screen.findAllByRole("menuitem", { name: /release-notes/i });
     expect(options).toHaveLength(2);
+    expect(options[0]).toHaveTextContent("Global");
+    expect(options[1]).toHaveTextContent("Project");
     fireEvent.click(options[1]);
     expect(screen.getByRole("textbox")).toHaveValue("/skill project/release-notes\n");
   });
@@ -609,7 +611,7 @@ describe("Composer MCP selection", () => {
     await waitFor(() => expect(mcpSelector).not.toBeDisabled());
     fireEvent.click(mcpSelector);
     const server = await screen.findByRole("menuitemcheckbox", { name: /HydroOntology/i });
-    expect(server).toHaveTextContent("global");
+    expect(server).toHaveTextContent("Global");
     fireEvent.click(server);
 
     expect(mcpSelector).toHaveClass("selected");

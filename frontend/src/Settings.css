@@ -29,6 +29,7 @@
   gap: 8px;
   border-radius: 4px;
   color: var(--text-control);
+  font-size: 14px;
   text-align: left;
 }
 
@@ -73,7 +74,7 @@
 .settings-navigation-foot {
   margin: auto 9px 3px;
   color: var(--text-subtle);
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: .08em;
 }
 
@@ -222,17 +223,19 @@
 }
 
 .profile-form input,
-.profile-form select {
+.settings-select {
   width: 100%;
   padding: 9px;
   border: 1px solid var(--border-input);
   outline: none;
   background: var(--canvas);
   color: var(--text-strong);
+  font: inherit;
+  font-size: 11px;
 }
 
 .profile-form input:focus,
-.profile-form select:focus { border-color: var(--accent-muted); }
+.settings-select:focus { border-color: var(--accent-muted); }
 
 .api-key-control {
   position: relative;
@@ -538,7 +541,8 @@
 
 .appearance-page { max-width: 860px; }
 
-.accent-section { margin-top: 32px; }
+.appearance-section + .appearance-section { margin-top: 28px; }
+.appearance-section + .accent-section { margin-top: 32px; }
 
 .accent-swatches {
   display: grid;

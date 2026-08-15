@@ -1,3 +1,5 @@
+import { enUS } from "./i18n/locales/en-US";
+
 type ToolDetail = { label: string; value: string };
 type ToolActionSummary = { index?: number; name?: string; summary?: string; details?: ToolDetail[] } & Record<string, unknown>;
 
@@ -10,6 +12,8 @@ const SAFE_ARG_LABELS: Array<[string, string]> = [
   ["limit", "limit"],
   ["command", "command"],
 ];
+
+const DEFAULT_TOOL_CALL_LABEL: string = enUS["chat.toolCall"];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -29,8 +33,8 @@ export function approvalToolActions(actionPayload: Record<string, unknown>) {
   return actionPayload.tool ? [actionPayload.tool] : [];
 }
 
-export function approvalToolName(action: unknown) {
-  if (!isRecord(action) || typeof action.name !== "string" || !action.name.trim()) return "Tool call";
+export function approvalToolName(action: unknown, fallbackLabel = DEFAULT_TOOL_CALL_LABEL) {
+  if (!isRecord(action) || typeof action.name !== "string" || !action.name.trim()) return fallbackLabel;
   return action.name.trim();
 }
 
@@ -57,14 +61,14 @@ export function approvalToolDetails(action: unknown): ToolDetail[] {
   return details;
 }
 
-export function approvalToolSummary(action: unknown) {
+export function approvalToolSummary(action: unknown, fallbackLabel = DEFAULT_TOOL_CALL_LABEL) {
   if (isRecord(action) && typeof action.summary === "string" && action.summary.trim()) return action.summary.trim();
-  const name = approvalToolName(action);
+  const name = approvalToolName(action, fallbackLabel);
   const details = approvalToolDetails(action);
   return [name, ...details.map((detail) => `${detail.label}=${detail.value}`)].join(" ");
 }
 
-export function approvalToolListSummary(actions: unknown[]) {
-  const summaries = actions.map(approvalToolSummary).filter(Boolean);
-  return summaries.length ? summaries.join(", ") : "Tool call";
+export function approvalToolListSummary(actions: unknown[], fallbackLabel = DEFAULT_TOOL_CALL_LABEL) {
+  const summaries = actions.map((action) => approvalToolSummary(action, fallbackLabel)).filter(Boolean);
+  return summaries.length ? summaries.join(", ") : fallbackLabel;
 }

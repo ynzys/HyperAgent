@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { LoaderCircle } from "lucide-react";
 import { api, type ContextUsage } from "./api";
+import { useI18n } from "./i18n";
 
 type ContextUsageIndicatorProps = {
   conversationId: string;
@@ -20,9 +21,9 @@ function tokenWindow(value?: number | null) {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
 }
 
-function formatTokens(value?: number | null) {
+function formatTokens(value: number | null | undefined, unavailableLabel: string) {
   const count = tokenCount(value);
-  if (count === null) return "Unavailable";
+  if (count === null) return unavailableLabel;
   if (count < 1_000) return `${Math.round(count)}`;
   return `${(count / 1_000).toFixed(1).replace(/\.0$/, "")}k`;
 }
@@ -40,6 +41,7 @@ function compactThreshold(value?: number | null) {
 }
 
 export function ContextUsageIndicator({ conversationId, draft, conversationRevision, modelSelectionKey, canCompact, compacting, onCompact }: ContextUsageIndicatorProps) {
+  const { t } = useI18n();
   const [usage, setUsage] = useState<ContextUsage | null>(null);
   const [loading, setLoading] = useState(true);
   const [unavailable, setUnavailable] = useState(false);
@@ -81,20 +83,20 @@ export function ContextUsageIndicator({ conversationId, draft, conversationRevis
   const thresholdReached = ratio !== null && threshold !== null && ratio >= threshold;
   const ratioText = ratio === null ? null : `${Math.round(ratio * 100)}%`;
   const compactLabel = contextWindow
-    ? `Est. ${formatTokens(promptTokens)} / ${formatTokens(contextWindow)} context${ratioText ? ` | ${ratioText}` : ""}`
-    : `Est. ${formatTokens(promptTokens)} | Context limit unknown`;
+    ? t("chat.contextEstimate", { prompt: formatTokens(promptTokens, t("common.unavailable")), limit: formatTokens(contextWindow, t("common.unavailable")), ratio: ratioText ? ` | ${ratioText}` : "" })
+    : t("chat.contextEstimateUnknown", { prompt: formatTokens(promptTokens, t("common.unavailable")) });
   const status = usage
-    ? `${compactLabel}${threshold ? `\nAuto compact: ${Math.round(threshold * 100)}%` : ""}`
+    ? `${compactLabel}${threshold ? `\n${t("chat.autoCompact", { threshold: Math.round(threshold * 100) })}` : ""}`
     : unavailable
-      ? "Context estimate unavailable"
+      ? t("chat.contextEstimateUnavailable")
       : loading
-        ? "Estimating context"
-        : "Context estimate unavailable";
+        ? t("chat.estimatingContext")
+        : t("chat.contextEstimateUnavailable");
   const actionHint = compacting
-    ? "Compacting context"
+    ? t("chat.compactingContext")
     : canCompact
-      ? "Click to compact context"
-      : "Manual compaction is unavailable";
+      ? t("chat.clickCompactContext")
+      : t("chat.manualCompactionUnavailable");
 
   return <div className={`context-usage${thresholdReached ? " threshold-reached" : ""}`} data-tooltip={`${status}\n${actionHint}`}>
     <button
@@ -102,7 +104,7 @@ export function ContextUsageIndicator({ conversationId, draft, conversationRevis
       className="context-usage-trigger"
       onClick={onCompact}
       disabled={!canCompact || compacting}
-      aria-label={compacting ? "Compacting context" : "Compact context"}
+      aria-label={compacting ? t("chat.compactingContext") : t("chat.compactContext")}
       aria-busy={compacting || undefined}
     >
       <LoaderCircle className={compacting ? "icon-spin" : undefined} size={16} strokeWidth={1.8} aria-hidden="true" />

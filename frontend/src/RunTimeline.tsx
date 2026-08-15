@@ -1,6 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, type Approval, type Run, type RunEvent } from "./api";
 import { approvalToolActions, approvalToolListSummary } from "./approval-details";
+import { type MessageKey, useI18n } from "./i18n";
+import { enUS } from "./i18n/locales/en-US";
+
+type Translate = (key: MessageKey, values?: Record<string, string | number>) => string;
+
+const defaultTranslate: Translate = (key, values) => enUS[key].replace(/\{([A-Za-z0-9_]+)\}/g, (token, name: string) => values && name in values ? String(values[name]) : token);
 
 const ACTIVE_RUN_STATUSES = new Set(["queued", "resolving", "running", "waiting_approval", "resuming"]);
 
@@ -20,19 +26,19 @@ function payloadString(payload: Record<string, unknown>, keys: string[]) {
   return null;
 }
 
-function toolNamesFromList(tools: unknown) {
+function toolNamesFromList(tools: unknown, fallbackLabel: string) {
   if (!Array.isArray(tools) || !tools.length) return null;
-  return approvalToolListSummary(tools);
+  return approvalToolListSummary(tools, fallbackLabel);
 }
 
-function approvalToolName(payload: Record<string, unknown>) {
+function approvalToolName(payload: Record<string, unknown>, fallbackLabel: string) {
   const stableTool = eventToolName(payload);
   if (stableTool) return stableTool;
-  const publicTools = toolNamesFromList(payload.tools);
+  const publicTools = toolNamesFromList(payload.tools, fallbackLabel);
   if (publicTools) return publicTools;
   const approval = payload.approval;
   if (!isRecord(approval) || !isRecord(approval.action_payload)) return null;
-  return toolNamesFromList(approvalToolActions(approval.action_payload));
+  return toolNamesFromList(approvalToolActions(approval.action_payload), fallbackLabel);
 }
 
 function eventToolName(payload: Record<string, unknown>) {
@@ -64,7 +70,7 @@ function eventToolInputSummary(payload: Record<string, unknown>) {
   return summary;
 }
 
-function mcpLoadedLabel(payload: Record<string, unknown>) {
+function mcpLoadedLabel(payload: Record<string, unknown>, translate: Translate) {
   const toolCount = typeof payload.tool_count === "number" ? payload.tool_count : null;
   const servers = Array.isArray(payload.servers) ? payload.servers : [];
   const serverLabels = servers
@@ -78,78 +84,78 @@ function mcpLoadedLabel(payload: Record<string, unknown>) {
       return `${server.server_id}${details.length ? ` (${details.join(", ")})` : ""}`;
     })
     .filter((server): server is string => Boolean(server));
-  const label = serverLabels.length ? serverLabels.join(", ") : "MCP servers";
-  return `MCP loaded: ${label}${toolCount === null ? "" : ` - ${toolCount} tools`}`;
+  const label = serverLabels.length ? serverLabels.join(", ") : translate("chat.mcpServers");
+  return translate("chat.mcpLoaded", { servers: label, count: toolCount === null ? "" : ` - ${toolCount} tools` });
 }
 
-export function runEventTimelineLabel(event: RunEvent) {
+export function runEventTimelineLabel(event: RunEvent, translate: Translate = defaultTranslate) {
   const payload = (isRecord(event.payload) ? event.payload : {}) as Record<string, unknown>;
   switch (event.kind) {
     case "runtime": {
       const phase = payloadString(payload, ["phase", "status"]);
-      if (phase === "mcp_loaded") return mcpLoadedLabel(payload);
-      return phase ? `Runtime: ${phase}` : "Runtime event";
+      if (phase === "mcp_loaded") return mcpLoadedLabel(payload, translate);
+      return phase ? translate("chat.runtime", { phase }) : translate("chat.runtimeEvent");
     }
     case "context_compacted":
-      return "Context compacted";
+      return translate("chat.contextCompacted");
     case "context_summary":
-      return "Context summary recorded";
+      return translate("chat.contextSummary");
     case "tool.started": {
       const tool = eventToolLabel(payload);
-      return tool ? `Tool started: ${tool}` : "Tool started";
+      return translate("chat.toolStarted", { tool: tool ? `: ${tool}` : "" });
     }
     case "tool.completed": {
       const tool = eventToolLabel(payload);
-      return tool ? `Tool completed: ${tool}` : "Tool completed";
+      return translate("chat.toolCompleted", { tool: tool ? `: ${tool}` : "" });
     }
     case "tool.failed": {
       const tool = eventToolLabel(payload);
       const message = eventErrorMessage(payload);
-      return `${tool ? `Tool failed: ${tool}` : "Tool failed"}${message ? ` — ${message}` : ""}`;
+      return translate("chat.toolFailed", { tool: tool ? `: ${tool}` : "", message: message ? ` — ${message}` : "" });
     }
     case "approval_required": {
-      const tool = approvalToolName(payload);
-      return tool ? `Approval requested: ${tool}` : "Approval requested";
+      const tool = approvalToolName(payload, translate("chat.toolCall"));
+      return translate("chat.approvalRequested", { tool: tool ? `: ${tool}` : "" });
     }
     case "approval_resolved": {
       const stableDecision = typeof payload.decision === "string" ? payload.decision : typeof payload.status === "string" ? payload.status : null;
-      if (stableDecision) return `Approval resolved: ${stableDecision}`;
+      if (stableDecision) return translate("chat.approvalResolved", { decision: `: ${stableDecision}` });
       const approval = isRecord(payload.approval) ? payload.approval : {};
       const decision = typeof approval.decision === "string" ? approval.decision : typeof approval.status === "string" ? approval.status : null;
-      return decision ? `Approval resolved: ${decision}` : "Approval resolved";
+      return translate("chat.approvalResolved", { decision: decision ? `: ${decision}` : "" });
     }
     case "skill.loaded": {
       const name = payloadString(payload, ["name"]);
       const scope = payloadString(payload, ["scope"]);
-      return name ? `Skill loaded: ${name}${scope ? ` (${scope})` : ""}` : "Skill loaded";
+      return name ? translate("chat.skillLoaded", { name, scope: scope ? ` (${scope})` : "" }) : translate("chat.skillLoaded", { name: "", scope: "" });
     }
     case "capability.snapshot.updated":
-      return "Capability snapshot updated";
+      return translate("chat.capabilitySnapshot");
     case "vision_input_rejected": {
       const message = payloadString(payload, ["message"]);
-      return message || "Image input was rejected; continued with text-only image details";
+      return message || translate("chat.imageInputRejected");
     }
     case "completed":
-      return "Run completed";
+      return translate("chat.runCompleted");
     case "cancelled":
-      return "Run cancelled";
+      return translate("chat.runCancelled");
     case "error": {
       const message = payloadString(payload, ["message", "code"]);
-      return message ? `Run failed: ${message}` : "Run failed";
+      return translate("chat.runFailedDetail", { message: message ? `: ${message}` : "" });
     }
     case "assistant_delta":
-      return "Assistant text streamed";
+      return translate("chat.assistantStreamed");
     case "end":
-      return "Event replay ended";
+      return translate("chat.eventReplayEnded");
     default:
-      return "Unknown event";
+      return translate("chat.unknownEvent");
   }
 }
 
-function runStatusLabel(status: string) {
-  if (status === "waiting_approval") return "Waiting for approval";
-  if (status === "resuming") return "Resuming";
-  if (status === "interrupted") return "Stopped";
+function runStatusLabel(status: string, translate: Translate) {
+  if (status === "waiting_approval") return translate("chat.waitingApproval");
+  if (status === "resuming") return translate("chat.resuming");
+  if (status === "interrupted") return translate("chat.stopped");
   return titleCase(status);
 }
 
@@ -161,28 +167,28 @@ function statusTone(status: string) {
   return "neutral";
 }
 
-function capabilitySummary(run: Run) {
+function capabilitySummary(run: Run, translate: Translate) {
   const summary = run.capability_summary;
-  if (!summary) return "Base chat";
+  if (!summary) return translate("chat.baseChat");
   const parts = [
     summary.permission_preset ? titleCase(summary.permission_preset) : null,
     summary.execution_backend ? titleCase(summary.execution_backend) : null,
     summary.model_id || null,
   ].filter(Boolean);
-  return parts.length ? parts.join(" · ") : "Capability summary captured";
+  return parts.length ? parts.join(" · ") : translate("chat.capabilityCaptured");
 }
 
-function permissionDecisionLabel(decision: string) {
-  if (decision === "allow") return "Allow";
-  if (decision === "interrupt") return "Ask";
-  if (decision === "deny") return "Deny";
+function permissionDecisionLabel(decision: string, translate: Translate) {
+  if (decision === "allow") return translate("chat.allow");
+  if (decision === "interrupt") return translate("chat.ask");
+  if (decision === "deny") return translate("chat.deny");
   return titleCase(decision);
 }
 
-function toolPermissionName(id: string) {
-  if (id === "workspace.read") return "Read";
-  if (id === "workspace.write") return "Write";
-  if (id === "shell.execute") return "Execute";
+function toolPermissionName(id: string, translate: Translate) {
+  if (id === "workspace.read") return translate("chat.read");
+  if (id === "workspace.write") return translate("chat.write");
+  if (id === "shell.execute") return translate("chat.execute");
   return id;
 }
 
@@ -191,6 +197,7 @@ function capabilityPermissions(run: Run) {
 }
 
 export function RunTimeline({ run, approvals }: { run: Run; approvals: Approval[] }) {
+  const { t } = useI18n();
   const [expanded, setExpanded] = useState(ACTIVE_RUN_STATUSES.has(run.status) || run.status === "failed" || run.status === "interrupted");
   const [events, setEvents] = useState<RunEvent[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -230,24 +237,24 @@ export function RunTimeline({ run, approvals }: { run: Run; approvals: Approval[
   const visibleEvents = useMemo(() => events.filter((event) => event.kind !== "assistant_delta"), [events]);
   const hasToolTrace = visibleEvents.some((event) => event.kind.startsWith("tool.") || event.kind === "approval_required" || event.kind === "approval_resolved" || event.kind === "skill.loaded");
 
-  return <section className={`run-timeline ${tone}`} aria-label={`Run ${run.sequence} timeline`}>
+  return <section className={`run-timeline ${tone}`} aria-label={t("chat.runTimeline", { sequence: run.sequence })}>
     <div className="run-timeline-summary">
       <div className="run-timeline-title">
         {ACTIVE_RUN_STATUSES.has(run.status) && <span className="pulse" aria-hidden="true" />}
-        <strong>Run #{run.sequence} · {runStatusLabel(run.status)}</strong>
-        {pendingApproval && <span className="run-timeline-badge">Approval needed</span>}
+        <strong>{t("chat.runTitle", { sequence: run.sequence, status: runStatusLabel(run.status, t) })}</strong>
+        {pendingApproval && <span className="run-timeline-badge">{t("chat.approvalNeeded")}</span>}
       </div>
-      <span>{capabilitySummary(run)}</span>
-      {permissions.length > 0 && <div className="run-timeline-permissions" aria-label="Run tool permissions">
-        <span className="run-timeline-permissions-label">Permissions</span>
+      <span>{capabilitySummary(run, t)}</span>
+      {permissions.length > 0 && <div className="run-timeline-permissions" aria-label={t("chat.permissions")}>
+        <span className="run-timeline-permissions-label">{t("chat.permissions")}</span>
         {permissions.map((permission) => <span key={permission.id} className={`run-timeline-permission ${permission.decision}`}>
-          {toolPermissionName(permission.id)}: {permissionDecisionLabel(permission.decision)}
+          {toolPermissionName(permission.id, t)}: {permissionDecisionLabel(permission.decision, t)}
         </span>)}
       </div>}
       {run.error_message && <span className="run-timeline-error">{run.error_message}</span>}
     </div>
     <button type="button" className="run-timeline-toggle" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>
-      {expanded ? "Hide event log" : "Show event log"}
+      {expanded ? t("chat.hideEventLog") : t("chat.showEventLog")}
     </button>
     {expanded && <div className="run-timeline-events">
       {visibleEvents.length > 0 && <ol>
@@ -255,14 +262,14 @@ export function RunTimeline({ run, approvals }: { run: Run; approvals: Approval[
           const payload = (isRecord(event.payload) ? event.payload : {}) as Record<string, unknown>;
           const inputSummary = event.kind.startsWith("tool.") ? eventToolInputSummary(payload) : null;
           return <li key={`${event.sequence ?? "live"}-${event.kind}-${index}`}>
-            <span title={event.sequence === null ? undefined : `Runtime event sequence ${event.sequence}`}>{index + 1}</span>
-            <div><strong>{runEventTimelineLabel(event)}</strong>{inputSummary && <code className="run-timeline-tool-input">{inputSummary}</code>}</div>
+            <span title={event.sequence === null ? undefined : t("chat.eventSequence", { sequence: event.sequence })}>{index + 1}</span>
+            <div><strong>{runEventTimelineLabel(event, t)}</strong>{inputSummary && <code className="run-timeline-tool-input">{inputSummary}</code>}</div>
           </li>;
         })}
       </ol>}
-      {!loading && loaded && visibleEvents.length > 0 && !hasToolTrace && <p>No tool calls or Skill loads were recorded for this Run.</p>}
-      {loading && !visibleEvents.length && <p>Loading event log...</p>}
-      {!loading && loaded && !visibleEvents.length && <p>No tool, approval, error, or capability events were recorded for this Run.</p>}
+      {!loading && loaded && visibleEvents.length > 0 && !hasToolTrace && <p>{t("chat.noToolEvents")}</p>}
+      {loading && !visibleEvents.length && <p>{t("chat.loadingEventLog")}</p>}
+      {!loading && loaded && !visibleEvents.length && <p>{t("chat.noRunEvents")}</p>}
       {error && <p className="run-timeline-error">{error}</p>}
     </div>}
   </section>;

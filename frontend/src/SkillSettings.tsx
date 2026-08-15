@@ -2,19 +2,20 @@ import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { Download, ExternalLink, FileCode2, FolderOpen, GitBranch, Link2, Plus, RefreshCw, Save, Trash2 } from "lucide-react";
 import { api, type Project, type SkillCatalog, type SkillDescriptor, type SkillScope } from "./api";
 import "./SkillSettings.css";
+import { type MessageKey, useI18n } from "./i18n";
 
 type Selection = { scope: SkillScope; name: string } | null;
 type InstallSource = "local" | "git" | "link";
 type HostedGitSource = { repositoryUrl: string; ref: string; subdirectory: string };
 
-function scopeTitle(scope: SkillScope) {
-  return scope === "global" ? "Global Skills" : "Project Skills";
+function scopeTitle(scope: SkillScope, translate: (key: MessageKey) => string) {
+  return scope === "global" ? translate("skills.globalSkills") : translate("skills.projectSkills");
 }
 
-function sourceLabel(source: SkillDescriptor["source"]) {
-  if (source === "git") return "Git";
-  if (source === "local") return "Local";
-  return "Copied";
+function sourceLabel(source: SkillDescriptor["source"], translate: (key: MessageKey) => string) {
+  if (source === "git") return translate("skills.git");
+  if (source === "local") return translate("skills.local");
+  return translate("skills.copied");
 }
 
 function catalogForScope(catalog: SkillCatalog | null, scope: SkillScope) {
@@ -59,6 +60,7 @@ function gitSourceWebUrl(gitUrl: string, gitRef?: string | null, gitSubdirectory
 }
 
 export function SkillSettings({ project }: { project: Project | null }) {
+  const { t } = useI18n();
   const [scope, setScope] = useState<SkillScope>("global");
   const [catalog, setCatalog] = useState<SkillCatalog | null>(null);
   const [selection, setSelection] = useState<Selection>(null);
@@ -79,7 +81,7 @@ export function SkillSettings({ project }: { project: Project | null }) {
   const catalogRequestVersionRef = useRef(0);
 
   const projectId = project?.id;
-  const installTarget = scope === "global" ? "Global Skills" : `Project: ${project?.display_name || "current project"}`;
+  const installTarget = scope === "global" ? t("skills.globalSkills") : t("skills.projectTarget", { name: project?.display_name || t("skills.currentProject") });
   const skills = useMemo(() => catalogForScope(catalog, scope), [catalog, scope]);
   const selected = useMemo(() => {
     if (!selection) return null;
@@ -144,7 +146,7 @@ export function SkillSettings({ project }: { project: Project | null }) {
     if (scope === "project" && !projectId) return;
     const linkedGitSource = source === "link" ? parseHostedGitSource(skillLink) : null;
     if (source === "link" && !linkedGitSource) {
-      setError("Enter a GitHub or Gitee Skill tree link.");
+      setError(t("skills.invalidLink"));
       return;
     }
     setInstalling(true);
@@ -262,27 +264,27 @@ export function SkillSettings({ project }: { project: Project | null }) {
 
   return <section className="settings-page skill-settings-page">
     <header className="settings-page-header skill-settings-header">
-      <div><span className="eyebrow">AGENT EXTENSIONS</span><h1>Skills</h1><p>Installed Skills are discovered from their directories and loaded on demand. Each Run records the Skill list and content hashes used at start.</p></div>
-      <button type="button" className="skill-icon-button" onClick={() => void loadCatalog()} title="Refresh Skill catalog" aria-label="Refresh Skill catalog" disabled={loading}><RefreshCw size={16} /></button>
+      <div><span className="eyebrow">{t("skills.agentExtensions")}</span><h1>{t("skills.title")}</h1><p>{t("skills.description")}</p></div>
+      <button type="button" className="skill-icon-button" onClick={() => void loadCatalog()} title={t("skills.refreshCatalog")} aria-label={t("skills.refreshCatalog")} disabled={loading}><RefreshCw size={16} /></button>
     </header>
 
-    <div className="skill-scope-tabs" role="tablist" aria-label="Skill scope">
-      <button type="button" role="tab" aria-selected={scope === "global"} className={scope === "global" ? "selected" : ""} onClick={() => chooseScope("global")}>Global</button>
-      <button type="button" role="tab" aria-selected={scope === "project"} className={scope === "project" ? "selected" : ""} onClick={() => chooseScope("project")} disabled={!projectId}>Project{project ? `: ${project.display_name}` : ""}</button>
+    <div className="skill-scope-tabs" role="tablist" aria-label={t("skills.scope")}>
+      <button type="button" role="tab" aria-selected={scope === "global"} className={scope === "global" ? "selected" : ""} onClick={() => chooseScope("global")}>{t("skills.global")}</button>
+      <button type="button" role="tab" aria-selected={scope === "project"} className={scope === "project" ? "selected" : ""} onClick={() => chooseScope("project")} disabled={!projectId}>{t("skills.project", { suffix: project ? `: ${project.display_name}` : "" })}</button>
     </div>
 
     {error && <p className="form-error" role="alert">{error}</p>}
     <div className="skill-settings-layout">
-      <section className="skill-catalog" aria-label={scopeTitle(scope)}>
+      <section className="skill-catalog" aria-label={scopeTitle(scope, t)}>
         <div className="skill-catalog-heading">
-          <span>{scopeTitle(scope)}</span>
-          <div><span>{loading ? "Loading" : `${skills.length} installed`}</span><button type="button" className="skill-catalog-add" onClick={beginInstall} title="Add Skill" aria-label="Add Skill"><Plus size={15} /></button></div>
+          <span>{scopeTitle(scope, t)}</span>
+          <div><span>{loading ? t("common.loading") : t("skills.installed", { count: skills.length })}</span><button type="button" className="skill-catalog-add" onClick={beginInstall} title={t("skills.add")} aria-label={t("skills.add")}><Plus size={15} /></button></div>
         </div>
         <div className="skill-list">
-          {!loading && skills.length === 0 && <p className="skill-empty">No Skills found in this directory.</p>}
+          {!loading && skills.length === 0 && <p className="skill-empty">{t("skills.empty")}</p>}
           {skills.map((skill) => <button key={skill.name} type="button" className={`skill-list-item ${selection?.scope === skill.scope && selection.name === skill.name ? "selected" : ""}`} onClick={() => { setSelection({ scope: skill.scope, name: skill.name }); setInstallMode(false); setError(null); }}>
             <span className="skill-list-name"><FileCode2 size={15} />{skill.name}</span>
-            <span className="skill-list-meta"><span>{sourceLabel(skill.source)}</span><span>{skill.resource_count} resources</span>{skill.status !== "ready" && <span className={`skill-status ${skill.status}`}>{skill.status}</span>}</span>
+            <span className="skill-list-meta"><span>{sourceLabel(skill.source, t)}</span><span>{t("skills.resources", { count: skill.resource_count })}</span>{skill.status !== "ready" && <span className={`skill-status ${skill.status}`}>{skill.status}</span>}</span>
           </button>)}
         </div>
       </section>
@@ -292,39 +294,39 @@ export function SkillSettings({ project }: { project: Project | null }) {
           <div className="skill-detail-heading">
             <div><span className="eyebrow">{selected.scope.toUpperCase()}</span><h2>{selected.name}</h2><p>{selected.description}</p></div>
             <div className="skill-detail-actions">
-              {selected.source === "git" && <button type="button" onClick={() => void refresh()} title="Reinstall from Git" aria-label="Reinstall from Git" disabled={saving}><RefreshCw size={15} /></button>}
-              <button type="button" onClick={() => void openDirectory()} title="Open Skill folder" aria-label="Open Skill folder" disabled={openingDirectory}><FolderOpen size={15} /></button>
-              <button type="button" onClick={() => void remove()} title="Delete Skill" aria-label="Delete Skill" className="danger" disabled={saving}><Trash2 size={15} /></button>
+              {selected.source === "git" && <button type="button" onClick={() => void refresh()} title={t("skills.reinstall")} aria-label={t("skills.reinstall")} disabled={saving}><RefreshCw size={15} /></button>}
+              <button type="button" onClick={() => void openDirectory()} title={t("skills.openFolder")} aria-label={t("skills.openFolder")} disabled={openingDirectory}><FolderOpen size={15} /></button>
+              <button type="button" onClick={() => void remove()} title={t("skills.delete")} aria-label={t("skills.delete")} className="danger" disabled={saving}><Trash2 size={15} /></button>
             </div>
           </div>
           <div className="skill-metadata">
-            <span>{sourceLabel(selected.source)}</span>
-            <span>{selected.resource_count} resource{selected.resource_count === 1 ? "" : "s"}</span>
+            <span>{sourceLabel(selected.source, t)}</span>
+            <span>{selected.resource_count === 1 ? t("skills.resource", { count: selected.resource_count }) : t("skills.resources", { count: selected.resource_count })}</span>
             {selected.git_url && <>
-              <span>Ref: {selected.git_ref || "Default branch"}</span>
-              <span>Path: {selected.git_subdirectory || "Repository root"}</span>
-              <button type="button" className="skill-source-link" onClick={() => void openGitSource()} title={gitSourceUrl || selected.git_url} aria-label={`Open Git source: ${gitSourceUrl || selected.git_url}`} disabled={openingGitSource}>
+              <span>{t("skills.ref", { value: selected.git_ref || t("skills.defaultBranch") })}</span>
+              <span>{t("skills.path", { value: selected.git_subdirectory || t("skills.repositoryRoot") })}</span>
+              <button type="button" className="skill-source-link" onClick={() => void openGitSource()} title={gitSourceUrl || selected.git_url} aria-label={t("skills.openGitSource", { url: gitSourceUrl || selected.git_url })} disabled={openingGitSource}>
                 <ExternalLink size={13} /><span>{gitSourceUrl || selected.git_url}</span>
               </button>
             </>}
           </div>
-          {selected.status === "invalid" ? <p className="form-error">{selected.error || "This Skill directory is invalid."}</p> : <>
-            <label className="skill-editor-label">SKILL.md<textarea aria-label="SKILL.md content" value={content} onChange={(event) => setContent(event.target.value)} spellCheck={false} /></label>
-            <div className="settings-save-footer"><button type="button" className="primary skill-command-button" onClick={() => void save()} disabled={saving}><Save size={15} />{saving ? "Saving" : "Save Skill"}</button></div>
+          {selected.status === "invalid" ? <p className="form-error">{selected.error || t("skills.invalidDirectory")}</p> : <>
+            <label className="skill-editor-label">SKILL.md<textarea aria-label={t("skills.content")} value={content} onChange={(event) => setContent(event.target.value)} spellCheck={false} /></label>
+            <div className="settings-save-footer"><button type="button" className="primary skill-command-button" onClick={() => void save()} disabled={saving}><Save size={15} />{saving ? t("common.saving") : t("skills.saveSkill")}</button></div>
           </>}
         </> : <form className="skill-install-form" onSubmit={install}>
-          <div className="skill-detail-heading"><div><span className="eyebrow">INSTALL</span><h2>Add a Skill to {installTarget}</h2></div></div>
-          <div className="skill-source-tabs" role="tablist" aria-label="Skill source">
-            <button type="button" role="tab" aria-selected={source === "local"} className={source === "local" ? "selected" : ""} onClick={() => setSource("local")}><FolderOpen size={15} />Local folder</button>
-            <button type="button" role="tab" aria-selected={source === "git"} className={source === "git" ? "selected" : ""} onClick={() => setSource("git")}><GitBranch size={15} />Git repository</button>
-            <button type="button" role="tab" aria-selected={source === "link"} className={source === "link" ? "selected" : ""} onClick={() => setSource("link")}><Link2 size={15} />Skill link</button>
+          <div className="skill-detail-heading"><div><span className="eyebrow">{t("skills.install")}</span><h2>{t("skills.addTo", { target: installTarget })}</h2></div></div>
+          <div className="skill-source-tabs" role="tablist" aria-label={t("skills.source")}>
+            <button type="button" role="tab" aria-selected={source === "local"} className={source === "local" ? "selected" : ""} onClick={() => setSource("local")}><FolderOpen size={15} />{t("skills.localFolder")}</button>
+            <button type="button" role="tab" aria-selected={source === "git"} className={source === "git" ? "selected" : ""} onClick={() => setSource("git")}><GitBranch size={15} />{t("skills.gitRepository")}</button>
+            <button type="button" role="tab" aria-selected={source === "link"} className={source === "link" ? "selected" : ""} onClick={() => setSource("link")}><Link2 size={15} />{t("skills.link")}</button>
           </div>
-          {source === "local" ? <label>Skill directory<input aria-label="Skill directory" required value={localPath} onChange={(event) => setLocalPath(event.target.value)} onClick={() => void chooseLocalSkillDirectory()} placeholder="C:\\Skills\\my-skill" /></label> : source === "git" ? <>
-            <label>Repository URL<input aria-label="Repository URL" required value={gitUrl} onChange={(event) => setGitUrl(event.target.value)} placeholder="https://github.com/org/skill-repo.git" /></label>
-            <label>Git ref<input aria-label="Git ref" value={gitRef} onChange={(event) => setGitRef(event.target.value)} placeholder="main" /></label>
-            <label>Skill subdirectory<input aria-label="Skill subdirectory" value={gitSubdirectory} onChange={(event) => setGitSubdirectory(event.target.value)} placeholder="skills/my-skill" /></label>
-          </> : <label>Skill link<input aria-label="Skill link" required value={skillLink} onChange={(event) => setSkillLink(event.target.value)} placeholder="https://github.com/org/repo/tree/main/skills/my-skill" /></label>}
-          <button type="submit" className="primary skill-command-button" disabled={installing || (source === "local" ? !localPath.trim() : source === "git" ? !gitUrl.trim() : !skillLink.trim())}><Download size={15} />{installing ? "Installing" : "Install Skill"}</button>
+          {source === "local" ? <label>{t("skills.directory")}<input aria-label={t("skills.directory")} required value={localPath} onChange={(event) => setLocalPath(event.target.value)} onClick={() => void chooseLocalSkillDirectory()} placeholder="C:\\Skills\\my-skill" /></label> : source === "git" ? <>
+            <label>{t("skills.repositoryUrl")}<input aria-label={t("skills.repositoryUrl")} required value={gitUrl} onChange={(event) => setGitUrl(event.target.value)} placeholder="https://github.com/org/skill-repo.git" /></label>
+            <label>{t("skills.gitRef")}<input aria-label={t("skills.gitRef")} value={gitRef} onChange={(event) => setGitRef(event.target.value)} placeholder="main" /></label>
+            <label>{t("skills.subdirectory")}<input aria-label={t("skills.subdirectory")} value={gitSubdirectory} onChange={(event) => setGitSubdirectory(event.target.value)} placeholder="skills/my-skill" /></label>
+          </> : <label>{t("skills.link")}<input aria-label={t("skills.link")} required value={skillLink} onChange={(event) => setSkillLink(event.target.value)} placeholder="https://github.com/org/repo/tree/main/skills/my-skill" /></label>}
+          <button type="submit" className="primary skill-command-button" disabled={installing || (source === "local" ? !localPath.trim() : source === "git" ? !gitUrl.trim() : !skillLink.trim())}><Download size={15} />{installing ? t("skills.installing") : t("skills.installSkill")}</button>
         </form>}
       </section>
     </div>

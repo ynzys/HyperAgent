@@ -3,6 +3,7 @@ import { Archive, ArchiveRestore, MoreHorizontal, Pencil, Pin, Trash2 } from "lu
 import { Conversation } from "./api";
 import "./ConversationRow.css";
 import { focusFirstMenuItem, handleMenuKeyDown } from "./menu-focus";
+import { useI18n } from "./i18n";
 
 export type ConversationRowProps = {
   item: Conversation;
@@ -34,9 +35,10 @@ export function ConversationRow({
   onSelect, onToggleMenu, onOpenMenu, onBeginRename, onRename, onRenameValueChange,
   onCancelRename, onArchive, onRestore, onDelete, onPinToTop,
 }: ConversationRowProps) {
+  const { t, formatDateTime } = useI18n();
   const archived = item.lifecycle_state === "archived";
   const runIsActive = runActive;
-  const blockedActionMessage = "Cancel the active Run before archiving or deleting this chat.";
+  const blockedActionMessage = t("workspace.blockedChatAction");
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -54,26 +56,26 @@ export function ConversationRow({
     <div className={`conversation-row ${selected ? "selected" : ""} ${renaming ? "renaming" : ""}`}>
       {renaming
         ? <form className="conversation-rename" onSubmit={(event) => void onRename(event, item.id)}>
-            <input aria-label="Chat name" autoFocus value={renameValue} onChange={(event) => onRenameValueChange(event.target.value)} disabled={busy} />
+            <input aria-label={t("workspace.chatName")} autoFocus value={renameValue} onChange={(event) => onRenameValueChange(event.target.value)} disabled={busy} />
             <div className="conversation-rename-actions">
-              <button type="submit" disabled={busy}>Save</button>
-              <button type="button" onClick={onCancelRename} disabled={busy}>Cancel</button>
+              <button type="submit" disabled={busy}>{t("common.save")}</button>
+              <button type="button" onClick={onCancelRename} disabled={busy}>{t("common.cancel")}</button>
             </div>
           </form>
         : <button type="button" className="conversation-select" onClick={() => void onSelect(item.id)}>
             <span className="conversation-title">{item.title}</span>
-            <span className="conversation-meta">{runIsActive ? "Running" : archived ? "Archived" : time(item.updated_at)}</span>
+            <span className="conversation-meta">{runIsActive ? t("workspace.running") : archived ? t("workspace.archived") : formatDateTime(item.updated_at, { hour: "2-digit", minute: "2-digit" })}</span>
           </button>}
       <div className="conversation-menu-wrap" data-action-menu="conversation">
-        <button type="button" ref={triggerRef} className="conversation-menu-trigger" aria-label={`Chat actions for ${item.title}`} aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => onToggleMenu(item.id)} disabled={busy}><MoreHorizontal size={16} /></button>
-        {menuOpen && <div ref={menuRef} className="conversation-menu" role="menu" aria-label={`Actions for ${item.title}`} onKeyDown={(event) => handleMenuKeyDown(event, menuRef.current, closeMenu, triggerRef)}>
-          <button type="button" role="menuitem" onClick={() => onPinToTop(item)} disabled={busy}><Pin size={14} /> Pin to top</button>
-          <button type="button" role="menuitem" onClick={() => onBeginRename(item)} disabled={busy}><Pencil size={14} /> Rename</button>
+        <button type="button" ref={triggerRef} className="conversation-menu-trigger" aria-label={t("workspace.chatActionsFor", { name: item.title })} aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => onToggleMenu(item.id)} disabled={busy}><MoreHorizontal size={16} /></button>
+        {menuOpen && <div ref={menuRef} className="conversation-menu" role="menu" aria-label={t("workspace.actionsFor", { name: item.title })} onKeyDown={(event) => handleMenuKeyDown(event, menuRef.current, closeMenu, triggerRef)}>
+          <button type="button" role="menuitem" onClick={() => onPinToTop(item)} disabled={busy}><Pin size={14} /> {t("workspace.pinToTop")}</button>
+          <button type="button" role="menuitem" onClick={() => onBeginRename(item)} disabled={busy}><Pencil size={14} /> {t("workspace.rename")}</button>
           {archived
-            ? <button type="button" role="menuitem" onClick={() => void onRestore(item)} disabled={busy}><ArchiveRestore size={14} /> Restore</button>
-            : <button type="button" role="menuitem" onClick={() => void onArchive(item)} disabled={busy || runIsActive} title={runIsActive ? blockedActionMessage : undefined}><Archive size={14} /> Archive</button>}
-          <button type="button" role="menuitem" className="danger-text" onClick={() => onDelete(item)} disabled={busy || runIsActive} title={runIsActive ? blockedActionMessage : undefined}><Trash2 size={14} /> Delete</button>
-          {runIsActive && <p className="conversation-menu-note">Cancel the active Run before archiving or deleting.</p>}
+            ? <button type="button" role="menuitem" onClick={() => void onRestore(item)} disabled={busy}><ArchiveRestore size={14} /> {t("workspace.restore")}</button>
+            : <button type="button" role="menuitem" onClick={() => void onArchive(item)} disabled={busy || runIsActive} title={runIsActive ? blockedActionMessage : undefined}><Archive size={14} /> {t("workspace.archive")}</button>}
+          <button type="button" role="menuitem" className="danger-text" onClick={() => onDelete(item)} disabled={busy || runIsActive} title={runIsActive ? blockedActionMessage : undefined}><Trash2 size={14} /> {t("common.delete")}</button>
+          {runIsActive && <p className="conversation-menu-note">{t("workspace.cancelActiveRun")}</p>}
         </div>}
       </div>
     </div>

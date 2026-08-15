@@ -2,6 +2,7 @@ import { Bot, User } from "lucide-react";
 import { useState } from "react";
 import { api, type Message, type MessageAttachment } from "./api";
 import "./MessageView.css";
+import { useI18n } from "./i18n";
 
 function trimLeadingBlankLines(content: string) {
   return content.replace(/^(?:[ \t]*\r?\n)+/, "");
@@ -59,6 +60,7 @@ function formatMessageTimestamp(timestamp: string) {
 }
 
 export function MessageView({ message, onPreviewImage }: { message: Message; onPreviewImage?: (attachment: MessageAttachment) => void }) {
+  const { t, formatDateTime } = useI18n();
   const [unavailableAttachmentIds, setUnavailableAttachmentIds] = useState<Set<string>>(() => new Set());
   if (message.role === "system") {
     return <article className="message system" role="status"><div className="message-content">{message.content}</div></article>;
@@ -71,22 +73,22 @@ export function MessageView({ message, onPreviewImage }: { message: Message; onP
     <article className={`message ${message.role}`}>
       <div className="message-role">
         {assistant ? <Bot size={15} strokeWidth={1.8} aria-hidden="true" /> : <User size={15} strokeWidth={1.8} aria-hidden="true" />}
-        <span className="message-role-label">{assistant ? "HYPERAGENT" : "YOU"}</span>
+        <span className="message-role-label">{assistant ? t("chat.assistant") : t("chat.you")}</span>
       </div>
       <div className="message-content">
-        {content || (message.state === "streaming" ? <span className="typing">Thinking</span> : null)}
+        {content || (message.state === "streaming" ? <span className="typing">{t("chat.thinking")}</span> : null)}
         {message.attachments && message.attachments.length > 0 && <div className="message-image-attachments">
           {message.attachments.map((attachment) => {
             const unavailable = unavailableAttachmentIds.has(attachment.id);
-            return <button type="button" key={attachment.id} disabled={unavailable} onClick={() => onPreviewImage?.(attachment)} title={unavailable ? `Attachment data is no longer available: ${attachment.original_name}` : `Preview ${attachment.original_name}`} aria-label={unavailable ? `Attachment data is no longer available: ${attachment.original_name}` : `Preview ${attachment.original_name}`}>
+            return <button type="button" key={attachment.id} disabled={unavailable} onClick={() => onPreviewImage?.(attachment)} title={unavailable ? t("chat.attachmentUnavailable", { name: attachment.original_name }) : t("chat.previewAttachment", { name: attachment.original_name })} aria-label={unavailable ? t("chat.attachmentUnavailable", { name: attachment.original_name }) : t("chat.previewAttachment", { name: attachment.original_name })}>
               {unavailable
-                ? <span className="message-image-attachment-unavailable">Attachment data unavailable</span>
+                ? <span className="message-image-attachment-unavailable">{t("chat.attachmentDataUnavailable")}</span>
                 : <img src={api.attachmentBlobUrl(attachment.id)} alt={attachment.original_name} onError={() => setUnavailableAttachmentIds((current) => current.has(attachment.id) ? current : new Set(current).add(attachment.id))} />}
             </button>;
           })}
         </div>}
       </div>
-      {timestamp && <time className="message-timestamp" dateTime={timestamp}>{formatMessageTimestamp(timestamp)}</time>}
+      {timestamp && <time className="message-timestamp" dateTime={timestamp}>{formatDateTime(timestamp, { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}</time>}
     </article>
   );
 }

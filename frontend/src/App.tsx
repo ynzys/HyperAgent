@@ -19,6 +19,7 @@ import { useWorkspaceNavigation } from "./useWorkspaceNavigation";
 import { LatestOrderWriteQueue } from "./order-write-queue";
 import { activeRun, activeRunId, runAnchorMessageId, useRunLifecycle, type PendingConversationResult } from "./useRunLifecycle";
 import { useManualCompaction } from "./useManualCompaction";
+import { type MessageKey, useI18n } from "./i18n";
 
 const LAYOUT_STORAGE_KEY = "hyperagent-shell-layout-v1";
 const DEFAULT_SIDEBAR_WIDTH = 280;
@@ -35,13 +36,13 @@ function shouldShowRunTimeline(run: Run) {
   return run.side_effect_event_count > 0;
 }
 
-function runActivityDetail(status?: string | null) {
-  if (status === "queued") return "Queued for the Runtime";
-  if (status === "resolving") return "Starting the Runtime";
-  if (status === "running") return "Model is responding";
-  if (status === "waiting_approval") return "Waiting for approval";
-  if (status === "resuming") return "Resuming after approval";
-  return "Run is in progress";
+function runActivityDetail(status: string | null | undefined, translate: (key: MessageKey) => string) {
+  if (status === "queued") return translate("chat.queuedRuntime");
+  if (status === "resolving") return translate("chat.startingRuntime");
+  if (status === "running") return translate("chat.modelResponding");
+  if (status === "waiting_approval") return translate("chat.waitingApproval");
+  if (status === "resuming") return translate("chat.resumingApproval");
+  return translate("chat.runInProgress");
 }
 
 export function mergePendingConversationResults(detail: Detail, results: PendingConversationResult[]): Detail {
@@ -64,10 +65,11 @@ export function mergePendingConversationResults(detail: Detail, results: Pending
 }
 
 function RunActivityIndicator({ status }: { status?: string | null }) {
+  const { t } = useI18n();
   return <div className="run-activity-indicator" role="status" aria-live="polite">
     <span className="pulse" aria-hidden="true" />
-    <strong>Run active</strong>
-    <span>{runActivityDetail(status)}</span>
+    <strong>{t("chat.runActive")}</strong>
+    <span>{runActivityDetail(status, t)}</span>
   </div>;
 }
 
@@ -116,8 +118,8 @@ function clampLayoutPrefs(prefs: ShellLayoutPrefs, viewportWidth: number, previe
   return { ...prefs, sidebarWidth, previewWidth };
 }
 
-const welcome = "Open a local project to create a chat. HyperAgent keeps each chat, Run, approval, and Deep Agents thread binding inside that project context.";
 export function App() {
+  const { t } = useI18n();
   const [state, dispatch] = useReducer(appReducer, null, createInitialState);
   const [systemTheme, setSystemTheme] = useState<"dark" | "light">(() => typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
   const [viewportWidth, setViewportWidth] = useState(() => typeof window === "undefined" ? DESKTOP_LAYOUT_FALLBACK_WIDTH : window.innerWidth);
@@ -403,7 +405,7 @@ export function App() {
       void loadCatalogs(savedProfiles);
       if (savedProjects[0]) await workspace.expandProject(savedProjects[0], true);
     } catch (error) {
-      dispatch({ type: "SET", key: "notice", value: `Local runtime unavailable: ${(error as Error).message}` });
+      dispatch({ type: "SET", key: "notice", value: t("chat.localRuntimeUnavailable", { message: (error as Error).message }) });
     }
   }
 
@@ -491,7 +493,7 @@ export function App() {
     event.preventDefault();
     const title = state.renameValue.trim();
     if (!title) {
-      dispatch({ type: "SET", key: "notice", value: "Enter a chat name." });
+      dispatch({ type: "SET", key: "notice", value: t("chat.enterChatName") });
       return;
     }
     dispatch({ type: "SET", key: "conversationActionId", value: conversationId });
@@ -507,7 +509,7 @@ export function App() {
 
   async function archiveConversation(item: Conversation) {
     if (item.active_run_status) {
-      dispatch({ type: "SET", key: "notice", value: "Cancel the active Run before archiving this chat." });
+      dispatch({ type: "SET", key: "notice", value: t("chat.cancelBeforeArchive") });
       return;
     }
     dispatch({ type: "SET", key: "openConversationMenuId", value: null });
@@ -542,7 +544,7 @@ export function App() {
 
   function requestConversationDeletion(item: Conversation) {
     if (item.active_run_status) {
-      dispatch({ type: "SET", key: "notice", value: "Cancel the active Run before deleting this chat." });
+      dispatch({ type: "SET", key: "notice", value: t("chat.cancelBeforeDelete") });
       return;
     }
     dispatch({ type: "SET", key: "openConversationMenuId", value: null });
@@ -701,15 +703,15 @@ export function App() {
   async function recognizePreviewImage(path: string) {
     const conversation = state.conversation?.conversation;
     if (!conversation || !state.project) {
-      dispatch({ type: "SET", key: "notice", value: "Open a chat before recognizing a project image." });
+      dispatch({ type: "SET", key: "notice", value: t("chat.openChatBeforeImage") });
       return;
     }
     if (conversation.lifecycle_state !== "active") {
-      dispatch({ type: "SET", key: "notice", value: "Restore this chat before recognizing an image." });
+      dispatch({ type: "SET", key: "notice", value: t("chat.restoreBeforeImage") });
       return;
     }
     if (!selectedModelCapability?.vision_input) {
-      dispatch({ type: "SET", key: "notice", value: "Enable Visual input for the selected model before recognizing images." });
+      dispatch({ type: "SET", key: "notice", value: t("chat.enableVisualBeforeImage") });
       return;
     }
     let attachment: MessageAttachment | null = null;
@@ -782,23 +784,23 @@ export function App() {
       />
     </WorkspaceSidebar>
     }
-    {!shellLayout.sidebarCollapsed && <div className="pane-resizer sidebar-resizer" role="separator" aria-orientation="vertical" aria-label="Resize sidebar" tabIndex={0} onPointerDown={beginPaneResize("sidebar")} onKeyDown={handlePaneResizeKey("sidebar")} />}
+    {!shellLayout.sidebarCollapsed && <div className="pane-resizer sidebar-resizer" role="separator" aria-orientation="vertical" aria-label={t("chat.resizeSidebar")} tabIndex={0} onPointerDown={beginPaneResize("sidebar")} onKeyDown={handlePaneResizeKey("sidebar")} />}
     <section className="workbench">
       <header className={`conversation-header${shellLayout.sidebarCollapsed ? " sidebar-collapsed" : ""}`}>
-        {shellLayout.sidebarCollapsed && <button type="button" className="sidebar-expand-button" onClick={toggleSidebarCollapse} title="Expand sidebar" aria-label="Expand sidebar"><PanelLeftOpen size={17} /></button>}
-        <div className="conversation-title"><span className="eyebrow">{state.project ? state.project.display_name : "LOCAL WORKSPACE"}</span><h1>{state.conversation?.conversation.title || "Workspace chats"}</h1></div>
+        {shellLayout.sidebarCollapsed && <button type="button" className="sidebar-expand-button" onClick={toggleSidebarCollapse} title={t("chat.expandSidebar")} aria-label={t("chat.expandSidebar")}><PanelLeftOpen size={17} /></button>}
+        <div className="conversation-title"><span className="eyebrow">{state.project ? state.project.display_name : t("chat.localWorkspace")}</span><h1>{state.conversation?.conversation.title || t("chat.workspaceChats")}</h1></div>
         <div className="header-actions">
-          {previewOpen && <button type="button" className="preview-maximize-toggle" onClick={togglePreviewMaximized} title={previewMaximized ? "Restore preview size" : "Maximize preview"} aria-label={previewMaximized ? "Restore preview size" : "Maximize preview"} aria-pressed={previewMaximized}>{previewMaximized ? <SquareMinus size={16} /> : <Scan size={16} />}</button>}
-          <button type="button" className="preview-toggle" onClick={() => void workspace.togglePreview()} title={previewOpen ? "Close preview" : "Open preview"} aria-label={previewOpen ? "Close preview" : "Open preview"} aria-pressed={previewOpen}>{previewOpen ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}</button>
-          <button type="button" className="theme-toggle mobile-theme-toggle" onClick={toggleTheme} aria-label={`Switch to ${resolvedTheme === "dark" ? "light" : "dark"} theme`} aria-pressed={resolvedTheme === "light"} title={`Switch to ${resolvedTheme === "dark" ? "light" : "dark"} theme`}>{state.theme === "system" ? <Monitor size={16} /> : resolvedTheme === "dark" ? <Sun size={16} /> : <Moon size={16} />}</button>
+          {previewOpen && <button type="button" className="preview-maximize-toggle" onClick={togglePreviewMaximized} title={previewMaximized ? t("chat.restorePreviewSize") : t("chat.maximizePreview")} aria-label={previewMaximized ? t("chat.restorePreviewSize") : t("chat.maximizePreview")} aria-pressed={previewMaximized}>{previewMaximized ? <SquareMinus size={16} /> : <Scan size={16} />}</button>}
+          <button type="button" className="preview-toggle" onClick={() => void workspace.togglePreview()} title={previewOpen ? t("chat.closePreview") : t("chat.openPreview")} aria-label={previewOpen ? t("chat.closePreview") : t("chat.openPreview")} aria-pressed={previewOpen}>{previewOpen ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}</button>
+          <button type="button" className="theme-toggle mobile-theme-toggle" onClick={toggleTheme} aria-label={t("workspace.switchTheme", { theme: resolvedTheme === "dark" ? t("workspace.lightTheme") : t("workspace.darkTheme") })} aria-pressed={resolvedTheme === "light"} title={t("workspace.switchTheme", { theme: resolvedTheme === "dark" ? t("workspace.lightTheme") : t("workspace.darkTheme") })}>{state.theme === "system" ? <Monitor size={16} /> : resolvedTheme === "dark" ? <Sun size={16} /> : <Moon size={16} />}</button>
         </div>
       </header>
-      {state.isLoadingConversation ? <section className="empty-stage" role="status"><div className="empty-index">...</div><h2>Loading chat...</h2></section> : !state.conversation ? <section className="empty-stage"><div className="empty-index">01</div><h2>Start in a project.</h2><p>{state.project ? "Create a chat to bind its history and runtime state to this working directory." : welcome}</p>{state.project && <button className="primary" onClick={() => void createConversation()}>New chat</button>}</section> : <>
-        {isArchivedConversation && <div className="archived-conversation-notice" role="status">This chat is archived. Restore it from its menu before sending messages or changing its model.</div>}
+      {state.isLoadingConversation ? <section className="empty-stage" role="status"><div className="empty-index">...</div><h2>{t("chat.loadingChat")}</h2></section> : !state.conversation ? <section className="empty-stage"><div className="empty-index">01</div><h2>{t("chat.startInProject")}</h2><p>{state.project ? t("chat.createChatDescription") : t("chat.welcome")}</p>{state.project && <button className="primary" onClick={() => void createConversation()}>{t("workspace.newChat")}</button>}</section> : <>
+        {isArchivedConversation && <div className="archived-conversation-notice" role="status">{t("chat.archivedNotice")}</div>}
         <div className="transcript" ref={transcriptRef} onScroll={(event) => updateTranscriptFollowState(event.currentTarget)}>
           {state.conversation.messages.length
             ? state.conversation.messages.map((message) => <Fragment key={message.id}><MessageView message={message} onPreviewImage={previewMessageImage} />{runTimelineGroups.byMessage.get(message.id)?.map((run) => <RunTimeline key={run.id} run={run} approvals={state.conversation!.approvals} />)}</Fragment>)
-            : <div className="start-copy">This chat is ready. Send a message to start.</div>}
+            : <div className="start-copy">{t("chat.ready")}</div>}
           {runTimelineGroups.orphaned.map((run) => <RunTimeline key={run.id} run={run} approvals={state.conversation!.approvals} />)}
           {showRunActivityIndicator && <RunActivityIndicator status={activeRunStatus} />}
           {state.conversation.approvals.filter((approval) => approval.status === "pending" && approvableRunIds.has(approval.run_id)).map((approval) => <ApprovalCard key={approval.id} approval={approval} deciding={decidingApprovalId === approval.id} onDecide={decideApproval} />)}
@@ -816,8 +818,8 @@ export function App() {
       canRecognizeImages={Boolean(state.conversation && state.conversation.conversation.lifecycle_state === "active" && selectedModelCapability?.vision_input)}
       messageImagePreview={messageImagePreview?.conversationId === state.conversation?.conversation.id ? messageImagePreview : null}
     />
-    {previewOpen && !previewMaximized && <div className="pane-resizer preview-resizer" role="separator" aria-orientation="vertical" aria-label="Resize preview" tabIndex={0} onPointerDown={beginPaneResize("preview")} onKeyDown={handlePaneResizeKey("preview")} />}
-    {state.notice && <div className="notice" role="alert"><span>{state.notice}</span><button onClick={() => dispatch({ type: "SET", key: "notice", value: null })}>Dismiss</button></div>}
+    {previewOpen && !previewMaximized && <div className="pane-resizer preview-resizer" role="separator" aria-orientation="vertical" aria-label={t("chat.resizePreview")} tabIndex={0} onPointerDown={beginPaneResize("preview")} onKeyDown={handlePaneResizeKey("preview")} />}
+    {state.notice && <div className="notice" role="alert"><span>{state.notice}</span><button onClick={() => dispatch({ type: "SET", key: "notice", value: null })}>{t("chat.dismiss")}</button></div>}
     {state.pendingDeletion && <DeleteConversationDialog conversation={state.pendingDeletion} deleting={state.conversationActionId === state.pendingDeletion.id} onCancel={() => dispatch({ type: "SET", key: "pendingDeletion", value: null })} onConfirm={deleteConversation} />}
     {pendingProjectArchive && <ArchiveProjectDialog project={pendingProjectArchive} archiving={state.projectActionId === pendingProjectArchive.id} onCancel={() => setPendingProjectArchive(null)} onConfirm={archiveProject} />}
     {pendingProjectRemoval && <RemoveProjectDialog project={pendingProjectRemoval} removing={state.projectActionId === pendingProjectRemoval.id} onCancel={() => setPendingProjectRemoval(null)} onConfirm={removeProject} />}

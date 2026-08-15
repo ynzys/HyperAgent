@@ -1,6 +1,7 @@
 import { useEffect, useRef, type Dispatch, type MutableRefObject } from "react";
 import { api, type Approval, type Message, type MessageAttachment, type Run, type RunEventStream } from "./api";
 import type { AppAction, AppState } from "./app-state";
+import { useI18n } from "./i18n";
 
 const ACTIVE_RUN_STATUSES = new Set(["queued", "resolving", "running", "waiting_approval", "resuming"]);
 const EXECUTING_RUN_STATUSES = new Set(["resolving", "running", "waiting_approval", "resuming"]);
@@ -132,6 +133,7 @@ export function useRunLifecycle({
   selectedConversationActiveRunId,
   isCancellingSelectedRun,
 }: RunLifecycleOptions) {
+  const { t } = useI18n();
   function applyAssistantDelta(conversationId: string, runId: string, text: string) {
     dispatch({ type: "SET_CONVERSATION", value: null, transform: (current) => {
       if (selectedConversationIdRef.current !== conversationId || current.conversation.id !== conversationId) return current;
@@ -187,7 +189,7 @@ export function useRunLifecycle({
     const approval = approvalFromEventPayload(payload, runId, kind);
     if (!approval || approval.run_id !== runId) {
       if (selectedConversationIdRef.current === conversationId) {
-        dispatch({ type: "SET", key: "notice", value: "Received an invalid approval event. Refresh the chat before deciding." });
+        dispatch({ type: "SET", key: "notice", value: t("chat.invalidApprovalEvent") });
       }
       return;
     }
@@ -205,7 +207,7 @@ export function useRunLifecycle({
           selectedConversationIdRef.current === conversationId
           && approvalEventVersionsRef.current.get(conversationId) === refreshVersion
         ) {
-          dispatch({ type: "SET", key: "notice", value: "The approval is ready, but the chat could not be synchronized. You can still approve or reject it." });
+          dispatch({ type: "SET", key: "notice", value: t("chat.approvalSyncFailed") });
         }
       });
   }
@@ -248,7 +250,7 @@ export function useRunLifecycle({
           return;
         }
       } catch (error) {
-        dispatch({ type: "SET", key: "notice", value: `The run finished, but the chat could not be refreshed: ${(error as Error).message}` });
+        dispatch({ type: "SET", key: "notice", value: t("chat.runRefreshFailed", { message: (error as Error).message }) });
       } finally {
         if (!rewatched) dispatch({ type: "MARK_CONVERSATION_RUN", conversationId, active: false, runId });
       }
@@ -271,7 +273,7 @@ export function useRunLifecycle({
         return;
       }
       if (event.kind === "tool.started" || event.kind === "tool.completed" || event.kind === "tool.failed") return;
-      if (event.kind === "error") dispatch({ type: "SET", key: "notice", value: typeof event.payload.message === "string" ? event.payload.message : "The run failed." });
+      if (event.kind === "error") dispatch({ type: "SET", key: "notice", value: typeof event.payload.message === "string" ? event.payload.message : t("chat.runFailed") });
       if (event.kind === "end") void finishRun();
     });
     activeStreamsRef.current.set(runId, stream);
@@ -294,7 +296,7 @@ export function useRunLifecycle({
     try {
       const result = await api.send(conversationId, messageContent, capabilityRefs, attachments.map((attachment) => attachment.id));
       const runResult = result.run;
-      if (!result.message?.id || !runResult?.id) throw new Error("The local Runtime returned an invalid message response. Restart the backend and try again.");
+      if (!result.message?.id || !runResult?.id) throw new Error(t("chat.invalidRuntimeResponse"));
       if (pendingConversationResultsRef) {
         const pending = pendingConversationResultsRef.current.get(conversationId) || [];
         if (!pending.some((item) => item.message.id === result.message.id || item.run.id === runResult.id)) {

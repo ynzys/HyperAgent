@@ -5,6 +5,7 @@ import { api, type Conversation, type ConversationState, type Project, type Proj
 import { forEachWithConcurrency } from "./async-pool";
 import { LatestOrderWriteQueue } from "./order-write-queue";
 import { previewWorkspaceKey, type AppAction, type AppState } from "./app-state";
+import { useI18n } from "./i18n";
 
 export type ActiveConversationDrag = { projectId: string; conversationId: string } | null;
 
@@ -35,6 +36,7 @@ export function useWorkspaceNavigation({
   setActiveProjectDragId,
   setActiveConversationDrag,
 }: WorkspaceNavigationOptions) {
+  const { t } = useI18n();
   const stateRef = useRef(state);
   useEffect(() => {
     stateRef.current = state;
@@ -114,7 +116,7 @@ export function useWorkspaceNavigation({
     event.preventDefault();
     const displayName = state.projectRenameValue.trim();
     if (!displayName) {
-      dispatch({ type: "SET", key: "notice", value: "Enter a project name." });
+      dispatch({ type: "SET", key: "notice", value: t("chat.enterProjectName") });
       return;
     }
     dispatch({ type: "SET", key: "projectActionId", value: projectId });
@@ -231,7 +233,7 @@ export function useWorkspaceNavigation({
       onCommit: (savedProjects) => {
         if (projectListStateRef.current === listState) dispatch({ type: "SET", key: "projects", value: savedProjects });
       },
-      onError: (error) => dispatch({ type: "SET", key: "notice", value: `Unable to save project order: ${(error as Error).message}` }),
+      onError: (error) => dispatch({ type: "SET", key: "notice", value: t("chat.saveProjectOrderFailed", { message: (error as Error).message }) }),
     });
   }
 
@@ -282,7 +284,7 @@ export function useWorkspaceNavigation({
       write: () => api.reorderConversations(projectId, stateFilter, nextOrder.map((item) => item.id)),
       reconcile: () => api.conversations(projectId, stateFilter),
       onCommit: (saved) => dispatch({ type: "SET_PROJECT_CONVERSATIONS", projectId, stateFilter, items: saved }),
-      onError: (error) => dispatch({ type: "SET", key: "notice", value: `Unable to save chat order: ${(error as Error).message}` }),
+      onError: (error) => dispatch({ type: "SET", key: "notice", value: t("chat.saveChatOrderFailed", { message: (error as Error).message }) }),
     });
   }
 

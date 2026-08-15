@@ -2,8 +2,6 @@ import type { PermissionPolicy, ProjectPermissionPreset } from "./api";
 
 export type PermissionPresetOption = {
   id: ProjectPermissionPreset;
-  title: string;
-  detail: string;
 };
 
 export const PERMISSION_PRESET_POLICIES: Record<ProjectPermissionPreset, PermissionPolicy> = {
@@ -34,15 +32,11 @@ export const PERMISSION_PRESET_POLICIES: Record<ProjectPermissionPreset, Permiss
 };
 
 export const PERMISSION_PRESETS: PermissionPresetOption[] = [
-  { id: "chat_only", title: "Chat only", detail: "No project tools are available." },
-  { id: "controlled", title: "Controlled access", detail: "Ask before reading or changing project files. Commands and subagents are unavailable." },
-  { id: "project_full", title: "Project full access", detail: "Allow project file tools. Commands and subagents are unavailable." },
-  { id: "full_access", title: "Full access", detail: "Allow file, command, and subagent tools without approval." },
+  { id: "chat_only" },
+  { id: "controlled" },
+  { id: "project_full" },
+  { id: "full_access" },
 ];
-
-export const PERMISSION_PRESET_LABELS = Object.fromEntries(
-  PERMISSION_PRESETS.map((preset) => [preset.id, preset.title]),
-) as Record<ProjectPermissionPreset, string>;
 
 export function policyMatchesPreset(policy: PermissionPolicy, preset: ProjectPermissionPreset) {
   const expected = PERMISSION_PRESET_POLICIES[preset];

@@ -1,5 +1,6 @@
 import { File, Folder, FolderOpen } from "lucide-react";
 import type { TreeItem } from "../api";
+import { useI18n } from "../i18n";
 
 type ResourceTreeProps = {
   items: TreeItem[];
@@ -17,6 +18,7 @@ type ResourceTreeProps = {
 };
 
 export function ResourceTree({ items, expanded, children, nextOffsets, selectedPath, showHiddenFiles, onToggleDirectory, onOpenFile, onContextMenu, onLoadMore, path = "", depth = 0 }: ResourceTreeProps) {
+  const { t } = useI18n();
   return <>{items.filter((item) => showHiddenFiles || !item.name.startsWith(".")).map((item) => {
     const directory = item.kind === "directory";
     const open = expanded.has(item.path);
@@ -27,5 +29,5 @@ export function ResourceTree({ items, expanded, children, nextOffsets, selectedP
       </button>
       {directory && open && <ResourceTree items={children[item.path] || []} expanded={expanded} children={children} nextOffsets={nextOffsets} selectedPath={selectedPath} showHiddenFiles={showHiddenFiles} onToggleDirectory={onToggleDirectory} onOpenFile={onOpenFile} onContextMenu={onContextMenu} onLoadMore={onLoadMore} path={item.path} depth={depth + 1} />}
       </div>;
-  })}{nextOffsets[path] !== undefined && nextOffsets[path] !== null && <button type="button" className="resource-tree-load-more" onClick={() => onLoadMore(path)}>Load more files</button>}</>;
+  })}{nextOffsets[path] !== undefined && nextOffsets[path] !== null && <button type="button" className="resource-tree-load-more" onClick={() => onLoadMore(path)}>{t("preview.loadMore")}</button>}</>;
 }

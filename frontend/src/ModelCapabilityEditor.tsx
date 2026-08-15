@@ -1,5 +1,6 @@
 import { useLayoutEffect, useMemo, useState } from "react";
 import { api, type ModelCapability } from "./api";
+import { useI18n } from "./i18n";
 
 function tokenFieldValue(value?: number | null, minimum = 1) {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= minimum ? String(value) : "";
@@ -23,6 +24,7 @@ type ModelCapabilityEditorProps = {
 };
 
 export function ModelCapabilityEditor({ profileId, profileName, defaultModelId, modelIds, capabilities, onCapabilitySaved, onSaved }: ModelCapabilityEditorProps) {
+  const { t } = useI18n();
   const [modelId, setModelId] = useState("");
   const [contextWindow, setContextWindow] = useState("");
   const [visionInput, setVisionInput] = useState(false);
@@ -51,13 +53,13 @@ export function ModelCapabilityEditor({ profileId, profileName, defaultModelId, 
   async function saveCapability() {
     setError(null);
     if (!modelId) {
-      setError("Select a model before saving its capability.");
+      setError(t("chat.selectModelCapability"));
       return;
     }
 
     const contextWindowValue = parseTokenField(contextWindow);
     if (!contextWindowValue.valid) {
-      setError("The context window must be a positive whole number of tokens.");
+      setError(t("chat.contextWindowPositive"));
       return;
     }
 
@@ -82,25 +84,25 @@ export function ModelCapabilityEditor({ profileId, profileName, defaultModelId, 
   return <section className="model-capability-editor" aria-labelledby="model-capability-heading">
     <div className="model-capability-heading">
       <div>
-        <span className="eyebrow">MODEL CAPABILITY</span>
-        <h3 id="model-capability-heading">Model capabilities</h3>
-        <p>Configure runtime limits and visual input for one model at this endpoint. Connection settings remain shared by the profile.</p>
+        <span className="eyebrow">{t("chat.modelCapability")}</span>
+        <h3 id="model-capability-heading">{t("chat.modelCapabilities")}</h3>
+        <p>{t("chat.modelCapabilityDescription")}</p>
       </div>
-      <span className="model-capability-source" title={`Capability source: ${source}`}>Endpoint: {profileName}</span>
+      <span className="model-capability-source" title={t("chat.capabilitySource", { source })}>{t("chat.endpoint", { name: profileName })}</span>
     </div>
     <div className="model-capability-controls">
-      <label>Capability model
+      <label>{t("chat.capabilityModel")}
         <select value={modelId} onChange={(event) => setModelId(event.target.value)} disabled={!modelIds.length}>
-          {!modelIds.length && <option value="">No models configured</option>}
+          {!modelIds.length && <option value="">{t("chat.noModelsConfiguredOption")}</option>}
           {modelIds.map((id) => <option key={id} value={id}>{id}</option>)}
         </select>
       </label>
-      <label>Context window (tokens)<input type="number" min="1" step="1" inputMode="numeric" value={contextWindow} onChange={(event) => setContextWindow(event.target.value)} placeholder="e.g. 32768" /><small>Leave blank when this model's limit is unknown.</small></label>
+      <label>{t("chat.contextWindowTokens")}<input type="number" min="1" step="1" inputMode="numeric" value={contextWindow} onChange={(event) => setContextWindow(event.target.value)} placeholder="e.g. 32768" /><small>{t("chat.contextWindowHint")}</small></label>
       <label className="model-capability-vision">
-        <input type="checkbox" aria-label="Supports vision input" checked={visionInput} onChange={(event) => setVisionInput(event.target.checked)} />
-        <span>Supports vision input<small>Pass image results to this model instead of a text reference.</small></span>
+        <input type="checkbox" aria-label={t("chat.supportsVision")} checked={visionInput} onChange={(event) => setVisionInput(event.target.checked)} />
+        <span>{t("chat.supportsVision")}<small>{t("chat.supportsVisionHint")}</small></span>
       </label>
-      <button type="button" className="primary" onClick={() => void saveCapability()} disabled={saving || !modelId}>{saving ? "Saving..." : "Save model capability"}</button>
+      <button type="button" className="primary" onClick={() => void saveCapability()} disabled={saving || !modelId}>{saving ? t("common.saving") : t("chat.saveModelCapability")}</button>
     </div>
     {error && <div className="form-error" role="alert">{error}</div>}
   </section>;

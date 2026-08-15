@@ -2,6 +2,7 @@ import { type ReactNode } from "react";
 import { FolderPlus, Monitor, Moon, PanelLeftClose, Settings, Sun } from "lucide-react";
 import type { ConversationState, ProjectListState } from "./api";
 import type { ThemePreference } from "./appearance-types";
+import { useI18n } from "./i18n";
 
 type WorkspaceSidebarProps = {
   projectListState: ProjectListState;
@@ -20,15 +21,16 @@ type WorkspaceSidebarProps = {
 };
 
 export function WorkspaceSidebar({ projectListState, isChoosingFolder, isLoadingConversations, conversationListState, theme, resolvedTheme, onOpenProject, onProjectListStateChange, onConversationListStateChange, onOpenSettings, onToggleTheme, onCollapse, children }: WorkspaceSidebarProps) {
-  const nextTheme = resolvedTheme === "dark" ? "light" : "dark";
+  const { t } = useI18n();
+  const nextTheme = resolvedTheme === "dark" ? t("workspace.lightTheme") : t("workspace.darkTheme");
   const themeIcon = theme === "system" ? <Monitor size={16} /> : resolvedTheme === "dark" ? <Sun size={16} /> : <Moon size={16} />;
 
   return <aside className="navigation-rail">
-    <div className="brand"><span className="brand-mark">H</span><span>HyperAgent</span><span className="beta">LOCAL</span><button type="button" className="sidebar-collapse-button" onClick={onCollapse} title="Collapse sidebar" aria-label="Collapse sidebar"><PanelLeftClose size={16} /></button></div>
-    <div className="rail-head"><span>PROJECTS</span><button type="button" disabled={isChoosingFolder} onClick={onOpenProject} title="Open local folder" aria-label="Open local folder">{isChoosingFolder ? "Opening..." : <FolderPlus size={16} />}</button></div>
-    <div className="project-filter" role="tablist" aria-label="Project state"><button type="button" className={projectListState === "active" ? "active" : ""} onClick={() => onProjectListStateChange("active")} aria-selected={projectListState === "active"}>Active</button><button type="button" className={projectListState === "archived" ? "active" : ""} onClick={() => onProjectListStateChange("archived")} aria-selected={projectListState === "archived"}>Archived</button><button type="button" className={projectListState === "removed" ? "active" : ""} onClick={() => onProjectListStateChange("removed")} aria-selected={projectListState === "removed"}>Removed</button></div>
-    <div className="chat-navigation-head"><span>CHATS</span><label className="conversation-state-filter"><select aria-label="Chat state" value={conversationListState} onChange={(event) => onConversationListStateChange(event.target.value as ConversationState)} disabled={isLoadingConversations}><option value="active">Active</option><option value="archived">Archived</option></select></label></div>
+    <div className="brand"><span className="brand-mark">H</span><span>HyperAgent</span><span className="beta">LOCAL</span><button type="button" className="sidebar-collapse-button" onClick={onCollapse} title={t("workspace.collapseSidebar")} aria-label={t("workspace.collapseSidebar")}><PanelLeftClose size={16} /></button></div>
+    <div className="rail-head"><span>{t("workspace.projects")}</span><button type="button" disabled={isChoosingFolder} onClick={onOpenProject} title={t("workspace.openLocalFolder")} aria-label={t("workspace.openLocalFolder")}>{isChoosingFolder ? t("workspace.opening") : <FolderPlus size={16} />}</button></div>
+    <div className="project-filter" role="tablist" aria-label={t("workspace.projectState")}><button type="button" className={projectListState === "active" ? "active" : ""} onClick={() => onProjectListStateChange("active")} aria-selected={projectListState === "active"}>{t("workspace.active")}</button><button type="button" className={projectListState === "archived" ? "active" : ""} onClick={() => onProjectListStateChange("archived")} aria-selected={projectListState === "archived"}>{t("workspace.archived")}</button><button type="button" className={projectListState === "removed" ? "active" : ""} onClick={() => onProjectListStateChange("removed")} aria-selected={projectListState === "removed"}>{t("workspace.removed")}</button></div>
+    <div className="chat-navigation-head"><span>{t("workspace.chats")}</span><label className="conversation-state-filter"><select aria-label={t("workspace.chatState")} value={conversationListState} onChange={(event) => onConversationListStateChange(event.target.value as ConversationState)} disabled={isLoadingConversations}><option value="active">{t("workspace.active")}</option><option value="archived">{t("workspace.archived")}</option></select></label></div>
     {children}
-    <div className="rail-footer"><div className="rail-footer-actions"><button type="button" className="settings-button" onClick={onOpenSettings}><Settings size={16} /> <span>Settings</span></button><button type="button" className="theme-toggle" onClick={onToggleTheme} aria-label={`Switch to ${nextTheme} theme`} aria-pressed={resolvedTheme === "light"} title={`Switch to ${nextTheme} theme`}>{themeIcon}</button></div></div>
+    <div className="rail-footer"><div className="rail-footer-actions"><button type="button" className="settings-button" onClick={onOpenSettings}><Settings size={16} /> <span>{t("workspace.settings")}</span></button><button type="button" className="theme-toggle" onClick={onToggleTheme} aria-label={t("workspace.switchTheme", { theme: nextTheme })} aria-pressed={resolvedTheme === "light"} title={t("workspace.switchTheme", { theme: nextTheme })}>{themeIcon}</button></div></div>
   </aside>;
 }

@@ -2,34 +2,35 @@ import { FormEvent, useEffect, useMemo, useState } from "react";
 import { Eye, EyeOff, FileInput, FolderOpen, Grid2X2Plus, Plus, RefreshCw, Save, Trash2, Wifi } from "lucide-react";
 import { api, McpCatalog, McpDiscovery, McpScope, McpServerConfigDocument, McpServerConfigValues, McpServerDescriptor, McpServerInput, McpTransport, Project } from "./api";
 import "./McpSettings.css";
+import { type MessageKey, useI18n } from "./i18n";
 
 type Selection = { scope: McpScope; serverId: string } | null;
 type AddMode = "manual" | "import";
 type StdioLaunchMode = "npx" | "npm_global" | "custom";
 
-function scopeTitle(scope: McpScope, project: Project | null) {
-  return scope === "global" ? "Global MCP servers" : `Project MCP servers${project ? `: ${project.display_name}` : ""}`;
+function scopeTitle(scope: McpScope, project: Project | null, translate: (key: MessageKey, values?: Record<string, string | number>) => string) {
+  return scope === "global" ? translate("mcp.globalServers") : translate("mcp.projectServers", { suffix: project ? `: ${project.display_name}` : "" });
 }
 
-function addTarget(scope: McpScope, project: Project | null) {
-  return scope === "global" ? "Global" : `Project: ${project?.display_name || "current project"}`;
+function addTarget(scope: McpScope, project: Project | null, translate: (key: MessageKey, values?: Record<string, string | number>) => string) {
+  return scope === "global" ? translate("mcp.global") : translate("mcp.project", { name: project?.display_name || translate("mcp.currentProject") });
 }
 
-function discoveryDateLabel(value?: string | null) {
-  if (!value) return "Not persisted";
+function discoveryDateLabel(value: string | null | undefined, translate: (key: MessageKey, values?: Record<string, string | number>) => string, formatDateTime: (value: Date | string | number) => string) {
+  if (!value) return translate("mcp.notPersisted");
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : `Discovered ${date.toLocaleString()}`;
+  return Number.isNaN(date.getTime()) ? value : translate("mcp.discovered", { date: formatDateTime(date) });
 }
 
 function splitLines(value: string) {
   return value.split(/\r?\n/).map((item) => item.trim()).filter(Boolean);
 }
 
-function parseMapping(value: string) {
+function parseMapping(value: string, translate: (key: MessageKey, values?: Record<string, string | number>) => string) {
   const result: Record<string, string> = {};
   for (const line of splitLines(value)) {
     const separator = line.indexOf("=");
-    if (separator <= 0) throw new Error(`Use KEY=value format: ${line}`);
+    if (separator <= 0) throw new Error(translate("mcp.keyValueRequired", { line }));
     result[line.slice(0, separator).trim()] = line.slice(separator + 1).trim();
   }
   return result;
@@ -47,7 +48,7 @@ const MCP_IMPORT_TEMPLATES = [
   {
     id: "stdio",
     label: "stdio",
-    description: "Local command",
+    descriptionKey: "mcp.templateLocalCommand",
     document: {
       mcpServers: {
         "local-server": {
@@ -62,7 +63,7 @@ const MCP_IMPORT_TEMPLATES = [
   {
     id: "sse",
     label: "SSE",
-    description: "Remote SSE endpoint",
+    descriptionKey: "mcp.templateRemoteSse",
     document: {
       mcpServers: {
         "remote-sse": {
@@ -76,7 +77,7 @@ const MCP_IMPORT_TEMPLATES = [
   {
     id: "streamable-http",
     label: "Streamable HTTP",
-    description: "Remote MCP endpoint",
+    descriptionKey: "mcp.templateRemoteMcp",
     document: {
       mcpServers: {
         "remote-mcp": {
@@ -90,6 +91,7 @@ const MCP_IMPORT_TEMPLATES = [
 ] as const;
 
 export function McpSettings({ project }: { project: Project | null }) {
+  const { t, formatDateTime } = useI18n();
   const [scope, setScope] = useState<McpScope>("global");
   const [catalog, setCatalog] = useState<McpCatalog | null>(null);
   const [selection, setSelection] = useState<Selection>(null);
@@ -253,11 +255,11 @@ export function McpSettings({ project }: { project: Project | null }) {
     try {
       parsed = JSON.parse(configText);
     } catch {
-      setError("Installed JSON must be valid JSON.");
+      setError(t("mcp.invalidJson"));
       return;
     }
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      setError("Installed JSON must be a JSON object for this server.");
+      setError(t("mcp.invalidServerJson"));
       return;
     }
     setSavingConfig(true);
@@ -288,8 +290,8 @@ export function McpSettings({ project }: { project: Project | null }) {
         command: transport === "stdio" ? (launchMode === "npm_global" && !selection ? "npm-global-pending" : command.trim()) : undefined,
         args: transport === "stdio" ? splitLines(args) : [],
         url: transport === "stdio" ? undefined : url.trim(),
-        env: transport === "stdio" ? parseMapping(env) : {},
-        headers: transport === "stdio" ? {} : parseMapping(headers),
+        env: transport === "stdio" ? parseMapping(env, t) : {},
+        headers: transport === "stdio" ? {} : parseMapping(headers, t),
         enabled,
         trusted,
         tool_allowlist: splitLines(allowlist),
@@ -360,11 +362,11 @@ export function McpSettings({ project }: { project: Project | null }) {
     try {
       document = JSON.parse(importText);
     } catch {
-      setError("MCP JSON must be valid JSON.");
+      setError(t("mcp.invalidImportJson"));
       return;
     }
     if (!document || typeof document !== "object" || Array.isArray(document)) {
-      setError("MCP JSON must be an object containing mcpServers.");
+      setError(t("mcp.invalidImportDocument"));
       return;
     }
     setSaving(true);
@@ -411,27 +413,27 @@ export function McpSettings({ project }: { project: Project | null }) {
 
   return <section className="settings-page mcp-settings-page">
     <header className="settings-page-header mcp-settings-header">
-      <div><span className="eyebrow">AGENT EXTENSIONS</span><h1>MCP servers</h1><p>Manage trusted external tool providers. Servers are only connected when a Run explicitly loads them.</p></div>
-      <button type="button" className="mcp-icon-button" onClick={() => void load()} title="Refresh MCP catalog" aria-label="Refresh MCP catalog" disabled={loading}><RefreshCw size={16} /></button>
+      <div><span className="eyebrow">{t("mcp.agentExtensions")}</span><h1>{t("mcp.servers")}</h1><p>{t("mcp.description")}</p></div>
+      <button type="button" className="mcp-icon-button" onClick={() => void load()} title={t("mcp.refreshCatalog")} aria-label={t("mcp.refreshCatalog")} disabled={loading}><RefreshCw size={16} /></button>
     </header>
 
-    <div className="mcp-scope-tabs" role="tablist" aria-label="MCP scope">
-      <button type="button" role="tab" aria-selected={scope === "global"} className={scope === "global" ? "selected" : ""} onClick={() => chooseScope("global")}>Global</button>
-      <button type="button" role="tab" aria-selected={scope === "project"} className={scope === "project" ? "selected" : ""} onClick={() => chooseScope("project")} disabled={!projectId}>Project{project ? `: ${project.display_name}` : ""}</button>
+    <div className="mcp-scope-tabs" role="tablist" aria-label={t("mcp.scope")}>
+      <button type="button" role="tab" aria-selected={scope === "global"} className={scope === "global" ? "selected" : ""} onClick={() => chooseScope("global")}>{t("mcp.global")}</button>
+      <button type="button" role="tab" aria-selected={scope === "project"} className={scope === "project" ? "selected" : ""} onClick={() => chooseScope("project")}>{t("mcp.project", { name: project?.display_name || t("mcp.currentProject") })}</button>
     </div>
 
     {error && <p className="form-error" role="alert">{error}</p>}
     <div className="mcp-settings-layout">
-      <section className="mcp-catalog" aria-label={scopeTitle(scope, project)}>
+      <section className="mcp-catalog" aria-label={scopeTitle(scope, project, t)}>
         <div className="mcp-catalog-heading">
-          <span>{scopeTitle(scope, project)}</span>
-          <div><span>{loading ? "Loading" : `${servers.length} configured`}</span><button type="button" className="mcp-catalog-add" onClick={() => beginAdd()} title="Add MCP server" aria-label="Add MCP server"><Plus size={15} /></button></div>
+          <span>{scopeTitle(scope, project, t)}</span>
+          <div><span>{loading ? t("common.loading") : t("mcp.configured", { count: servers.length })}</span><button type="button" className="mcp-catalog-add" onClick={() => beginAdd()} title={t("mcp.addServer")} aria-label={t("mcp.addServer")}><Plus size={15} /></button></div>
         </div>
         <div className="mcp-list">
-          {!loading && servers.length === 0 && <p className="mcp-empty">No MCP servers found in this scope.</p>}
+          {!loading && servers.length === 0 && <p className="mcp-empty">{t("mcp.empty")}</p>}
           {servers.map((item) => <button type="button" key={item.server_id} className={`mcp-list-item ${selection?.scope === item.scope && selection.serverId === item.server_id ? "selected" : ""}`} onClick={() => selectServer(item)}>
             <span className="mcp-list-name"><Grid2X2Plus size={15} />{item.server_id}</span>
-            <span className="mcp-list-meta"><span>{item.transport || "invalid"}</span><span>{item.source}</span>{item.enabled && <span className="mcp-enabled">enabled</span>}{item.trusted && <span className="mcp-trusted">trusted</span>}</span>
+            <span className="mcp-list-meta"><span>{item.transport || t("mcp.invalid")}</span><span>{item.source}</span>{item.enabled && <span className="mcp-enabled">{t("common.enabled")}</span>}{item.trusted && <span className="mcp-trusted">{t("mcp.trusted")}</span>}</span>
           </button>)}
         </div>
       </section>
@@ -439,11 +441,11 @@ export function McpSettings({ project }: { project: Project | null }) {
       <section className="mcp-detail">
         {selected ? <form onSubmit={save}>
             <div className="mcp-detail-heading">
-              <div><span className="eyebrow">EDIT SERVER</span><h2>{selected.server_id}</h2></div>
+              <div><span className="eyebrow">{t("mcp.editServer")}</span><h2>{selected.server_id}</h2></div>
               <div className="mcp-detail-actions">
-                <button type="button" onClick={() => void testConnection()} disabled={testing || selected.status !== "ready"} title="Test connection" aria-label="Test connection"><Wifi size={15} /></button>
-                <button type="button" onClick={() => void refreshDiscovery()} disabled={testing || selected.status !== "ready"} title="Refresh capability catalog" aria-label="Refresh capability catalog"><RefreshCw size={15} /></button>
-                <button type="button" onClick={() => void remove()} disabled={saving} className="danger" title="Delete MCP server" aria-label="Delete MCP server"><Trash2 size={15} /></button>
+                <button type="button" onClick={() => void testConnection()} disabled={testing || selected.status !== "ready"} title={t("mcp.testConnection")} aria-label={t("mcp.testConnection")}><Wifi size={15} /></button>
+                <button type="button" onClick={() => void refreshDiscovery()} disabled={testing || selected.status !== "ready"} title={t("mcp.refreshCapabilityCatalog")} aria-label={t("mcp.refreshCapabilityCatalog")}><RefreshCw size={15} /></button>
+                <button type="button" onClick={() => void remove()} disabled={saving} className="danger" title={t("mcp.deleteServer")} aria-label={t("mcp.deleteServer")}><Trash2 size={15} /></button>
               </div>
           </div>
           <McpServerFields
@@ -474,21 +476,21 @@ export function McpSettings({ project }: { project: Project | null }) {
              onSave={() => void saveConfigDocument()}
              saving={savingConfig}
            />
-           {discovery?.discovery && <section className={`mcp-discovery ${discovery.status === "stale" ? "stale" : ""}`} aria-label="MCP capability catalog">
-             <div className="mcp-discovery-heading"><div><span className="eyebrow">CAPABILITY CATALOG</span><strong>{discovery.persisted === false ? "Connection test result" : discovery.status === "stale" ? "Catalog is stale" : "Catalog available"}</strong></div><span>{discoveryDateLabel(discovery.discovered_at)}</span></div>
+           {discovery?.discovery && <section className={`mcp-discovery ${discovery.status === "stale" ? "stale" : ""}`} aria-label={t("mcp.capabilityCatalog")}>
+             <div className="mcp-discovery-heading"><div><span className="eyebrow">{t("mcp.capabilityCatalog")}</span><strong>{discovery.persisted === false ? t("mcp.connectionTest") : discovery.status === "stale" ? t("mcp.catalogStale") : t("mcp.catalogAvailable")}</strong></div><span>{discoveryDateLabel(discovery.discovered_at, t, formatDateTime)}</span></div>
              <div className="mcp-discovery-grid">
-               <div><h3>Tools ({discovery.discovery.tools.length})</h3>{discovery.discovery.tools.length ? <ul>{discovery.discovery.tools.map((tool) => <li key={tool.name}><strong>{tool.name}</strong>{tool.description && <span>{tool.description}</span>}</li>)}</ul> : <p>None discovered.</p>}</div>
-               <div><h3>Prompts ({discovery.discovery.prompts.length})</h3>{discovery.discovery.prompts.length ? <ul>{discovery.discovery.prompts.map((prompt) => <li key={prompt.name}><strong>{prompt.name}</strong>{prompt.description && <span>{prompt.description}</span>}</li>)}</ul> : <p>None discovered.</p>}</div>
-               <div><h3>Resources ({discovery.discovery.resources.length})</h3>{discovery.discovery.resources.length ? <ul>{discovery.discovery.resources.map((resource) => <li key={resource.uri}><strong>{resource.name || resource.uri}</strong><span>{resource.uri}</span></li>)}</ul> : <p>None discovered.</p>}</div>
+               <div><h3>{t("mcp.tools", { count: discovery.discovery.tools.length })}</h3>{discovery.discovery.tools.length ? <ul>{discovery.discovery.tools.map((tool) => <li key={tool.name}><strong>{tool.name}</strong>{tool.description && <span>{tool.description}</span>}</li>)}</ul> : <p>{t("mcp.noneDiscovered")}</p>}</div>
+               <div><h3>{t("mcp.prompts", { count: discovery.discovery.prompts.length })}</h3>{discovery.discovery.prompts.length ? <ul>{discovery.discovery.prompts.map((prompt) => <li key={prompt.name}><strong>{prompt.name}</strong>{prompt.description && <span>{prompt.description}</span>}</li>)}</ul> : <p>{t("mcp.noneDiscovered")}</p>}</div>
+               <div><h3>{t("mcp.resources", { count: discovery.discovery.resources.length })}</h3>{discovery.discovery.resources.length ? <ul>{discovery.discovery.resources.map((resource) => <li key={resource.uri}><strong>{resource.name || resource.uri}</strong><span>{resource.uri}</span></li>)}</ul> : <p>{t("mcp.noneDiscovered")}</p>}</div>
              </div>
            </section>}
-           {discovery && !discovery.discovery && discovery.status === "stale" && <div className="mcp-discovery stale"><span>Capability catalog is stale. Refresh to discover the current Server capabilities.</span></div>}
-           <footer className="settings-save-footer"><button type="submit" className="primary" disabled={saving || loadingValues || loadingConfig || configDirty}>{saving ? "Saving..." : "Save MCP server"}</button></footer>
+           {discovery && !discovery.discovery && discovery.status === "stale" && <div className="mcp-discovery stale"><span>{t("mcp.staleHelp")}</span></div>}
+           <footer className="settings-save-footer"><button type="submit" className="primary" disabled={saving || loadingValues || loadingConfig || configDirty}>{saving ? t("common.saving") : t("mcp.saveServer")}</button></footer>
         </form> : <>
-          <div className="mcp-detail-heading"><div><span className="eyebrow">ADD MCP SERVER</span><h2>Add an MCP server to {addTarget(scope, project)}</h2></div></div>
-          <div className="mcp-source-tabs" role="tablist" aria-label="MCP server source">
-            <button type="button" role="tab" aria-selected={addMode === "manual"} className={addMode === "manual" ? "selected" : ""} onClick={() => setAddMode("manual")}>Manual configuration</button>
-            <button type="button" role="tab" aria-selected={addMode === "import"} className={addMode === "import" ? "selected" : ""} onClick={() => setAddMode("import")}>Import JSON</button>
+          <div className="mcp-detail-heading"><div><span className="eyebrow">{t("mcp.addServerHeading")}</span><h2>{t("mcp.addServerTo", { target: addTarget(scope, project, t) })}</h2></div></div>
+          <div className="mcp-source-tabs" role="tablist" aria-label={t("mcp.serverSource")}>
+            <button type="button" role="tab" aria-selected={addMode === "manual"} className={addMode === "manual" ? "selected" : ""} onClick={() => setAddMode("manual")}>{t("mcp.manualConfiguration")}</button>
+            <button type="button" role="tab" aria-selected={addMode === "import"} className={addMode === "import" ? "selected" : ""} onClick={() => setAddMode("import")}>{t("mcp.importJson")}</button>
           </div>
           {addMode === "manual" ? <form onSubmit={save}>
             <McpServerFields
@@ -508,14 +510,14 @@ export function McpSettings({ project }: { project: Project | null }) {
               allowlist={allowlist} setAllowlist={setAllowlist}
               denylist={denylist} setDenylist={setDenylist}
             />
-            <footer className="settings-save-footer"><button type="submit" className="primary" disabled={saving}>{saving ? "Saving..." : "Save MCP server"}</button></footer>
+            <footer className="settings-save-footer"><button type="submit" className="primary" disabled={saving}>{saving ? t("common.saving") : t("mcp.saveServer")}</button></footer>
           </form> : <form className="mcp-import-form" onSubmit={(event) => { event.preventDefault(); void saveImportDocument(); }}>
-            <div className="mcp-import-heading"><span className="eyebrow">MCP JSON</span><p>Paste a standard MCP document, or load one from a local JSON file. Saving targets {addTarget(scope, project)}.</p></div>
-            <label>Local JSON file (optional)<span className="mcp-import-file-row"><input className="mcp-import-path" value={importPath} onChange={(event) => setImportPath(event.target.value)} onClick={() => { if (!importPath) void chooseImportFile(); }} placeholder="Click to choose a .json file, or enter a path" /><button type="button" className="mcp-inline-icon" onClick={() => void chooseImportFile()} title="Choose MCP JSON file" aria-label="Choose MCP JSON file"><FolderOpen size={15} /></button><button type="button" className="mcp-inline-icon" onClick={() => void loadImportPath()} disabled={!importPath.trim()} title="Load JSON from path" aria-label="Load JSON from path"><FileInput size={15} /></button></span></label>
-            <div className="mcp-import-templates" aria-label="MCP JSON templates"><span>Templates</span><div>{MCP_IMPORT_TEMPLATES.map((template) => <button key={template.id} type="button" onClick={() => setImportText(formatJsonConfig(template.document))} title={template.description}>{template.label}</button>)}</div></div>
-            <label>MCP JSON<textarea className="mcp-import-textarea" value={importText} onChange={(event) => setImportText(event.target.value)} spellCheck={false} placeholder={'{\n  "mcpServers": {}\n}'} /></label>
-            <small>Missing HyperAgent fields <code>enabled</code> and <code>trusted</code> are saved as <code>true</code>. Explicit <code>false</code> values are preserved.</small>
-            <footer className="settings-save-footer"><button type="submit" className="primary" disabled={saving || !importText.trim()}><Save size={15} />{saving ? "Saving..." : "Save MCP servers"}</button></footer>
+            <div className="mcp-import-heading"><span className="eyebrow">{t("mcp.json")}</span><p>{t("mcp.importDescription", { target: addTarget(scope, project, t) })}</p></div>
+            <label>{t("mcp.localJsonFile")}<span className="mcp-import-file-row"><input className="mcp-import-path" value={importPath} onChange={(event) => setImportPath(event.target.value)} onClick={() => { if (!importPath) void chooseImportFile(); }} placeholder={t("mcp.chooseJsonPath")} /><button type="button" className="mcp-inline-icon" onClick={() => void chooseImportFile()} title={t("mcp.chooseJson")} aria-label={t("mcp.chooseJson")}><FolderOpen size={15} /></button><button type="button" className="mcp-inline-icon" onClick={() => void loadImportPath()} disabled={!importPath.trim()} title={t("mcp.loadJson")} aria-label={t("mcp.loadJson")}><FileInput size={15} /></button></span></label>
+            <div className="mcp-import-templates" aria-label={t("mcp.templates")}><span>{t("mcp.templates")}</span><div>{MCP_IMPORT_TEMPLATES.map((template) => <button key={template.id} type="button" onClick={() => setImportText(formatJsonConfig(template.document))} title={t(template.descriptionKey)}>{template.label}</button>)}</div></div>
+            <label>{t("mcp.json")}<textarea className="mcp-import-textarea" value={importText} onChange={(event) => setImportText(event.target.value)} spellCheck={false} placeholder={'{\n  "mcpServers": {}\n}'} /></label>
+            <small>{t("mcp.importDefaults")}</small>
+            <footer className="settings-save-footer"><button type="submit" className="primary" disabled={saving || !importText.trim()}><Save size={15} />{saving ? t("common.saving") : t("mcp.saveServers")}</button></footer>
           </form>}
         </>}
       </section>
@@ -592,26 +594,28 @@ function McpServerFields({
   denylist,
   setDenylist,
 }: McpServerFieldsProps) {
+  const { t } = useI18n();
+  const sensitiveTitle = valuesDirty ? t("mcp.saveEnvironmentFirst") : revealSensitive ? t("common.hide") : t("common.show");
   return <>
-    <label>Server ID<input required pattern="[A-Za-z0-9][A-Za-z0-9._-]{0,127}" value={serverId} onChange={(event) => setServerId(event.target.value)} disabled={selected} placeholder="filesystem" /></label>
-    <label>Transport<select value={transport} onChange={(event) => setTransport(event.target.value as McpTransport)}><option value="stdio">stdio</option><option value="sse">sse</option><option value="streamable_http">streamable_http</option></select></label>
+    <label>{t("mcp.serverId")}<input required pattern="[A-Za-z0-9][A-Za-z0-9._-]{0,127}" value={serverId} onChange={(event) => setServerId(event.target.value)} disabled={selected} placeholder="filesystem" /></label>
+    <label>{t("mcp.transport")}<select value={transport} onChange={(event) => setTransport(event.target.value as McpTransport)}><option value="stdio">stdio</option><option value="sse">sse</option><option value="streamable_http">streamable_http</option></select></label>
     {transport === "stdio" ? <>
-      {!selected && <label>Command source<select value={launchMode} onChange={(event) => {
+      {!selected && <label>{t("mcp.commandSource")}<select value={launchMode} onChange={(event) => {
         const next = event.target.value as StdioLaunchMode;
         setLaunchMode(next);
         setCommand(next === "npx" ? "npx" : "");
-      }}><option value="npx">npx (download/cache on demand)</option><option value="npm_global">npm global (install once)</option><option value="custom">Custom command</option></select></label>}
-      {launchMode === "npm_global" && !selected ? <><label>NPM package<input required value={npmPackage} onChange={(event) => setNpmPackage(event.target.value)} placeholder="@modelcontextprotocol/server-filesystem" /><small>Installed globally when you save. HyperAgent resolves the package executable automatically.</small></label><label>Executable command (optional)<input value={command} onChange={(event) => setCommand(event.target.value)} placeholder="Leave blank to detect automatically" /><small>Only needed when the package exposes more than one executable.</small></label></> : <label>Command<input required value={command} onChange={(event) => setCommand(event.target.value)} placeholder={launchMode === "npx" ? "npx" : "mcp-server-filesystem"} /></label>}
-      <label>Arguments<textarea value={args} onChange={(event) => setArgs(event.target.value)} placeholder={launchMode === "npx" ? "-y&#10;@modelcontextprotocol/server-filesystem&#10;C:\\workspace" : "C:\\workspace"} /></label>
-      <label><span className="mcp-field-label">Environment variables{canRevealSensitive && <button type="button" className="mcp-inline-icon" onClick={onToggleSensitive} title={valuesDirty ? "Save environment changes before changing sensitive-value visibility" : revealSensitive ? "Hide sensitive values" : "Show sensitive values"} aria-label={valuesDirty ? "Save environment changes before changing sensitive-value visibility" : revealSensitive ? "Hide sensitive values" : "Show sensitive values"} disabled={loadingValues || valuesDirty}>{revealSensitive ? <EyeOff size={15} /> : <Eye size={15} />}</button>}</span><textarea value={env} onChange={(event) => setEnv(event.target.value)} placeholder="ROOT=C:\\workspace&#10;TOKEN=${MCP_TOKEN}" disabled={loadingValues} /><small>Use KEY=value lines. Sensitive values are masked until shown; keep `***` to preserve a hidden value.</small></label>
+      }}><option value="npx">{t("mcp.npxDemand")}</option><option value="npm_global">{t("mcp.npmGlobal")}</option><option value="custom">{t("mcp.customCommand")}</option></select></label>}
+      {launchMode === "npm_global" && !selected ? <><label>{t("mcp.npmPackage")}<input required value={npmPackage} onChange={(event) => setNpmPackage(event.target.value)} placeholder="@modelcontextprotocol/server-filesystem" /><small>{t("mcp.npmPackageHint")}</small></label><label>{t("mcp.executableCommand")}<input value={command} onChange={(event) => setCommand(event.target.value)} placeholder={t("mcp.detectExecutable")} /><small>{t("mcp.executableHint")}</small></label></> : <label>{t("mcp.command")}<input required value={command} onChange={(event) => setCommand(event.target.value)} placeholder={launchMode === "npx" ? "npx" : "mcp-server-filesystem"} /></label>}
+      <label>{t("mcp.arguments")}<textarea value={args} onChange={(event) => setArgs(event.target.value)} placeholder={launchMode === "npx" ? "-y&#10;@modelcontextprotocol/server-filesystem&#10;C:\\workspace" : "C:\\workspace"} /></label>
+      <label><span className="mcp-field-label">{t("mcp.environment")}{canRevealSensitive && <button type="button" className="mcp-inline-icon" onClick={onToggleSensitive} title={sensitiveTitle} aria-label={sensitiveTitle} disabled={loadingValues || valuesDirty}>{revealSensitive ? <EyeOff size={15} /> : <Eye size={15} />}</button>}</span><textarea value={env} onChange={(event) => setEnv(event.target.value)} placeholder="ROOT=C:\\workspace&#10;TOKEN=${MCP_TOKEN}" disabled={loadingValues} /><small>{t("mcp.sensitiveHint")}</small></label>
     </> : <>
-      <label>Server URL<input required type="url" value={url} onChange={(event) => setUrl(event.target.value)} placeholder="https://example.test/mcp" /></label>
-      <label><span className="mcp-field-label">HTTP headers{canRevealSensitive && <button type="button" className="mcp-inline-icon" onClick={onToggleSensitive} title={valuesDirty ? "Save header changes before changing sensitive-value visibility" : revealSensitive ? "Hide sensitive values" : "Show sensitive values"} aria-label={valuesDirty ? "Save header changes before changing sensitive-value visibility" : revealSensitive ? "Hide sensitive values" : "Show sensitive values"} disabled={loadingValues || valuesDirty}>{revealSensitive ? <EyeOff size={15} /> : <Eye size={15} />}</button>}</span><textarea value={headers} onChange={(event) => setHeaders(event.target.value)} placeholder="Authorization=Bearer your-token" disabled={loadingValues} /><small>Use KEY=value lines. Direct values follow standard MCP configuration and are masked until shown. Environment references such as ${"${MCP_TOKEN}"} remain supported; keep `***` to preserve a hidden value.</small></label>
+      <label>{t("mcp.serverUrl")}<input required type="url" value={url} onChange={(event) => setUrl(event.target.value)} placeholder="https://example.test/mcp" /></label>
+      <label><span className="mcp-field-label">{t("mcp.headers")}{canRevealSensitive && <button type="button" className="mcp-inline-icon" onClick={onToggleSensitive} title={valuesDirty ? t("mcp.saveHeadersFirst") : revealSensitive ? t("common.hide") : t("common.show")} aria-label={valuesDirty ? t("mcp.saveHeadersFirst") : revealSensitive ? t("common.hide") : t("common.show")} disabled={loadingValues || valuesDirty}>{revealSensitive ? <EyeOff size={15} /> : <Eye size={15} />}</button>}</span><textarea value={headers} onChange={(event) => setHeaders(event.target.value)} placeholder="Authorization=Bearer your-token" disabled={loadingValues} /><small>{t("mcp.headersHint")}</small></label>
     </>}
-    <label className="mcp-check"><input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} /> Enabled for future explicit Run selection</label>
-    <label className="mcp-check"><input type="checkbox" checked={trusted} onChange={(event) => setTrusted(event.target.checked)} /> Trusted to connect</label>
-    <label>Tool allow-list<textarea value={allowlist} onChange={(event) => setAllowlist(event.target.value)} placeholder="read_file" /></label>
-    <label>Tool deny-list<textarea value={denylist} onChange={(event) => setDenylist(event.target.value)} placeholder="delete_file" /></label>
+    <label className="mcp-check"><input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} /> {t("mcp.enabledFuture")}</label>
+    <label className="mcp-check"><input type="checkbox" checked={trusted} onChange={(event) => setTrusted(event.target.checked)} /> {t("mcp.trustedConnect")}</label>
+    <label>{t("mcp.allowlist")}<textarea value={allowlist} onChange={(event) => setAllowlist(event.target.value)} placeholder="read_file" /></label>
+    <label>{t("mcp.denylist")}<textarea value={denylist} onChange={(event) => setDenylist(event.target.value)} placeholder="delete_file" /></label>
   </>;
 }
 
@@ -638,16 +642,18 @@ function McpJsonEditor({
   onSave,
   saving,
 }: McpJsonEditorProps) {
+  const { t } = useI18n();
   const visibilityBlocked = dirty || blocked;
+  const sensitiveTitle = visibilityBlocked ? t("mcp.saveOrDiscardFirst") : revealSensitive ? t("common.hide") : t("common.show");
   return <section className="mcp-json-editor" aria-labelledby="mcp-json-editor-title">
     <div className="mcp-json-heading">
-      <div><span className="eyebrow" id="mcp-json-editor-title">INSTALLED JSON</span><small>Edit the persisted server entry directly. Changes are validated before saving.</small></div>
-      <button type="button" className="mcp-inline-icon" onClick={onToggleSensitive} title={visibilityBlocked ? "Save or discard JSON and environment changes first" : revealSensitive ? "Hide sensitive values" : "Show sensitive values"} aria-label={visibilityBlocked ? "Save or discard JSON and environment changes first" : revealSensitive ? "Hide sensitive values" : "Show sensitive values"} disabled={loading || visibilityBlocked}>{revealSensitive ? <EyeOff size={15} /> : <Eye size={15} />}</button>
+      <div><span className="eyebrow" id="mcp-json-editor-title">{t("mcp.installedJson")}</span><small>{t("mcp.jsonEditorHint")}</small></div>
+      <button type="button" className="mcp-inline-icon" onClick={onToggleSensitive} title={sensitiveTitle} aria-label={sensitiveTitle} disabled={loading || visibilityBlocked}>{revealSensitive ? <EyeOff size={15} /> : <Eye size={15} />}</button>
     </div>
-    <textarea className="mcp-json-textarea" value={value} onChange={(event) => onChange(event.target.value)} disabled={loading} spellCheck={false} aria-label="Installed MCP server JSON" />
+    <textarea className="mcp-json-textarea" value={value} onChange={(event) => onChange(event.target.value)} disabled={loading} spellCheck={false} aria-label={t("mcp.installedJsonAria")} />
     <div className="mcp-json-footer">
-      <small>Sensitive environment and header values are masked as <code>***</code> until revealed. Masked values are preserved on save.</small>
-      <button type="button" className="primary" onClick={onSave} disabled={loading || saving || !dirty || blocked}><Save size={14} />{saving ? "Saving JSON..." : "Save installed JSON"}</button>
+      <small>{t("mcp.maskedValuesHint")}</small>
+      <button type="button" className="primary" onClick={onSave} disabled={loading || saving || !dirty || blocked}><Save size={14} />{saving ? t("mcp.savingJson") : t("mcp.saveInstalledJson")}</button>
     </div>
   </section>;
 }

@@ -3,6 +3,7 @@ import { Bot, Check, ChevronDown, ChevronLeft, X } from "lucide-react";
 import type { Profile } from "./api";
 import { usePopupClose } from "./usePopupClose";
 import { focusFirstMenuItem, handleMenuKeyDown, restoreTriggerFocus } from "./menu-focus";
+import { useI18n } from "./i18n";
 
 type ModelPickerProps = {
   conversationId: string;
@@ -15,6 +16,7 @@ type ModelPickerProps = {
 };
 
 export function ModelPicker({ conversationId, profiles, modelIdsByProfile, selectedProfileId, selectedModelId, disabled, onSelect }: ModelPickerProps) {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState<"profiles" | "models">("profiles");
   const [pendingProfileId, setPendingProfileId] = useState(selectedProfileId);
@@ -25,7 +27,7 @@ export function ModelPicker({ conversationId, profiles, modelIdsByProfile, selec
   const pendingProfile = profiles.find((profile) => profile.id === pendingProfileId);
   const pendingModels = pendingProfile ? modelIdsByProfile[pendingProfile.id] || [] : [];
   const isDisabled = disabled || !profiles.length || submitting;
-  const label = selectedModelId || "Choose model";
+  const label = selectedModelId || t("chat.chooseModel");
 
   useEffect(() => {
     setOpen(false);
@@ -72,13 +74,13 @@ export function ModelPicker({ conversationId, profiles, modelIdsByProfile, selec
       <span>{label}</span>
       <ChevronDown size={15} />
     </button>
-    {open && <div ref={menuRef} className="model-picker-menu" role="dialog" aria-label="Choose chat model" onKeyDown={(event) => handleMenuKeyDown(event, menuRef.current, closePicker, triggerRef)}>
+    {open && <div ref={menuRef} className="model-picker-menu" role="dialog" aria-label={t("chat.chooseChatModel")} onKeyDown={(event) => handleMenuKeyDown(event, menuRef.current, closePicker, triggerRef)}>
       <div className="model-picker-menu-head">
         {step === "models"
-          ? <button type="button" className="model-picker-back" onClick={() => setStep("profiles")} aria-label="Choose API profile"><ChevronLeft size={16} /></button>
+          ? <button type="button" className="model-picker-back" onClick={() => setStep("profiles")} aria-label={t("chat.chooseApiProfile")}><ChevronLeft size={16} /></button>
           : <Bot size={16} aria-hidden="true" />}
-        <strong>{step === "profiles" ? "API profile" : pendingProfile?.name || "Model ID"}</strong>
-        <button type="button" className="model-picker-close" onClick={() => { setOpen(false); restoreTriggerFocus(triggerRef); }} aria-label="Close model picker"><X size={15} /></button>
+        <strong>{step === "profiles" ? t("chat.apiProfile") : pendingProfile?.name || t("chat.modelId")}</strong>
+        <button type="button" className="model-picker-close" onClick={() => { setOpen(false); restoreTriggerFocus(triggerRef); }} aria-label={t("chat.closeModelPicker")}><X size={15} /></button>
       </div>
       {step === "profiles" ? <div className="model-picker-list" role="menu">
         {profiles.map((profile) => <button key={profile.id} type="button" role="menuitem" className={profile.id === selectedProfileId ? "selected" : ""} onClick={() => { setPendingProfileId(profile.id); setStep("models"); }}>
@@ -89,7 +91,7 @@ export function ModelPicker({ conversationId, profiles, modelIdsByProfile, selec
         {pendingModels.length ? pendingModels.map((modelId) => <button key={modelId} type="button" role="menuitem" className={pendingProfileId === selectedProfileId && modelId === selectedModelId ? "selected" : ""} onClick={() => void selectModel(modelId)} disabled={submitting} title={modelId}>
           <span>{modelId}</span>
           {pendingProfileId === selectedProfileId && modelId === selectedModelId && <Check size={16} />}
-        </button>) : <p className="model-picker-empty">No models configured.</p>}
+        </button>) : <p className="model-picker-empty">{t("chat.noModelsConfigured")}</p>}
       </div>}
     </div>}
   </div>;

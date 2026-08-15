@@ -3,6 +3,7 @@ import { Copy, ExternalLink, FolderOpen, Pencil, ScanLine, Trash2 } from "lucide
 import type { TreeItem } from "../api";
 import { usePopupClose } from "../usePopupClose";
 import { resourceKind } from "./resource-types";
+import { useI18n } from "../i18n";
 
 type ResourceContextMenuProps = {
   item: TreeItem;
@@ -17,6 +18,7 @@ type ResourceContextMenuProps = {
 };
 
 export function ResourceContextMenu({ item, position, onClose, onRename, onCopyPath, onDelete, onOpenExternally, onRecognizeImage, imageRecognitionDisabled = false }: ResourceContextMenuProps) {
+  const { t } = useI18n();
   const menuRef = useRef<HTMLDivElement>(null);
   const isDirectory = item.kind === "directory";
   const isRecognizableImage = !isDirectory && resourceKind(item.path) === "image" && /\.(png|jpe?g|webp)$/i.test(item.path);
@@ -25,12 +27,12 @@ export function ResourceContextMenu({ item, position, onClose, onRename, onCopyP
 
   usePopupClose(menuRef, onClose, { capture: true });
 
-  return <div ref={menuRef} className="resource-context-menu" role="menu" aria-label={`Actions for ${item.name}`} style={{ left, top }} onContextMenu={(event) => { event.preventDefault(); onClose(); }}>
-    <button type="button" role="menuitem" onClick={onRename}><Pencil size={14} /> Rename</button>
-    <button type="button" role="menuitem" onClick={onCopyPath}><Copy size={14} /> Copy path</button>
-    {isRecognizableImage && <button type="button" role="menuitem" onClick={onRecognizeImage} disabled={imageRecognitionDisabled} title={imageRecognitionDisabled ? "Enable Visual input for the selected model to recognize images" : "Recognize this image"}><ScanLine size={14} /> Recognize image</button>}
-    <button type="button" role="menuitem" className="danger" onClick={onDelete}><Trash2 size={14} /> Delete</button>
+  return <div ref={menuRef} className="resource-context-menu" role="menu" aria-label={t("preview.actionsFor", { name: item.name })} style={{ left, top }} onContextMenu={(event) => { event.preventDefault(); onClose(); }}>
+    <button type="button" role="menuitem" onClick={onRename}><Pencil size={14} /> {t("preview.rename")}</button>
+    <button type="button" role="menuitem" onClick={onCopyPath}><Copy size={14} /> {t("preview.copyPath")}</button>
+    {isRecognizableImage && <button type="button" role="menuitem" onClick={onRecognizeImage} disabled={imageRecognitionDisabled} title={imageRecognitionDisabled ? t("preview.enableVision") : t("preview.recognizeImage")}><ScanLine size={14} /> {t("preview.recognizeImage")}</button>}
+    <button type="button" role="menuitem" className="danger" onClick={onDelete}><Trash2 size={14} /> {t("preview.delete")}</button>
     <div className="resource-context-menu-separator" />
-    <button type="button" role="menuitem" onClick={onOpenExternally}>{isDirectory ? <FolderOpen size={14} /> : <ExternalLink size={14} />}{isDirectory ? "Open in file explorer" : "Open externally"}</button>
+    <button type="button" role="menuitem" onClick={onOpenExternally}>{isDirectory ? <FolderOpen size={14} /> : <ExternalLink size={14} />}{isDirectory ? t("preview.openExplorer") : t("preview.openExternally")}</button>
   </div>;
 }

@@ -1,6 +1,7 @@
 import { useState, type Dispatch, type MutableRefObject } from "react";
 import { api } from "./api";
 import type { AppAction, AppState } from "./app-state";
+import { useI18n } from "./i18n";
 
 type ManualCompactionOptions = {
   state: AppState;
@@ -12,6 +13,7 @@ type ManualCompactionOptions = {
 };
 
 export function useManualCompaction({ state, dispatch, selectedConversationIdRef, shouldFollowTranscriptRef, runActive, archived }: ManualCompactionOptions) {
+  const { t } = useI18n();
   const [isCompacting, setIsCompacting] = useState(false);
 
   async function compactConversation() {
@@ -22,7 +24,7 @@ export function useManualCompaction({ state, dispatch, selectedConversationIdRef
     try {
       const result = await api.compactConversation(conversationId);
       if (!result.compacted) {
-        dispatch({ type: "SET", key: "notice", value: "Nothing to compact yet. More history is required." });
+        dispatch({ type: "SET", key: "notice", value: t("chat.nothingToCompact") });
         return;
       }
       shouldFollowTranscriptRef.current = true;

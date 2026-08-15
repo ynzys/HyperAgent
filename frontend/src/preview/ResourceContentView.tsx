@@ -6,6 +6,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { api } from "../api";
 import { resourceKind, type ResourceTab } from "./resource-types";
+import { useI18n } from "../i18n";
 
 type ResourceContentViewProps = {
   projectId: string;
@@ -51,6 +52,7 @@ function previewWebviewLabel(previewKey: string) {
 }
 
 export function WebContentView({ tabId, previewKey, title, url, active, visible, layoutEpoch, reloadKey, zoom, sandbox, onWebNavigation, onWebOpenRequest, onWebTitleChange, onNativeError }: WebContentViewProps) {
+  const { t } = useI18n();
   const hostRef = useRef<HTMLDivElement>(null);
   const navigationCallbackRef = useRef(onWebNavigation);
   const openRequestCallbackRef = useRef(onWebOpenRequest);
@@ -110,7 +112,7 @@ export function WebContentView({ tabId, previewKey, title, url, active, visible,
         nativeStateRef.current = { label: null, creating: false, created: false };
         const message = error instanceof Error ? error.message : String(error);
         setNativeError(message);
-        errorCallbackRef.current?.(`Unable to start the native web preview: ${message}`);
+        errorCallbackRef.current?.(t("preview.nativeStartFailed", { message }));
       });
   }, [nativeLabel, recoveryKey, url, usingNativeWebview]);
 
@@ -170,7 +172,7 @@ export function WebContentView({ tabId, previewKey, title, url, active, visible,
       const message = error instanceof Error ? error.message : String(error);
       if (recoverUnavailableNativeWebview(message)) return;
       setNativeError(message);
-      errorCallbackRef.current?.(`Unable to navigate the native web preview: ${message}`);
+      errorCallbackRef.current?.(t("preview.nativeNavigateFailed", { message }));
     });
   }, [nativeLabel, nativeReady, url, usingNativeWebview]);
 
@@ -181,7 +183,7 @@ export function WebContentView({ tabId, previewKey, title, url, active, visible,
       const message = error instanceof Error ? error.message : String(error);
       if (recoverUnavailableNativeWebview(message)) return;
       setNativeError(message);
-      errorCallbackRef.current?.(`Unable to reload the native web preview: ${message}`);
+      errorCallbackRef.current?.(t("preview.nativeReloadFailed", { message }));
     });
   }, [nativeLabel, nativeReady, reloadKey, usingNativeWebview]);
 
@@ -211,7 +213,7 @@ export function WebContentView({ tabId, previewKey, title, url, active, visible,
         const message = error instanceof Error ? error.message : String(error);
         if (recoverUnavailableNativeWebview(message)) return;
         setNativeError(message);
-        errorCallbackRef.current?.(`Unable to position the native web preview: ${message}`);
+        errorCallbackRef.current?.(t("preview.nativeLayoutFailed", { message }));
       });
     };
     const scheduleLayout = () => {
@@ -231,18 +233,19 @@ export function WebContentView({ tabId, previewKey, title, url, active, visible,
 
   const fallbackFrame = url
     ? <iframe key={`${tabId}:${reloadKey}`} title={title} src={url} sandbox={sandbox} style={{ width: frameSize, height: frameSize, transform: `scale(${frameScale})` }} />
-    : <div className="resource-empty"><Globe2 size={24} /><strong>Enter a web address</strong><span>Enter an HTTP or HTTPS address to open it here.</span></div>;
+    : <div className="resource-empty"><Globe2 size={24} /><strong>{t("preview.enterWebAddress")}</strong><span>{t("preview.webAddressHint")}</span></div>;
 
   if (!usingNativeWebview) {
     return <div className={`resource-web${active ? "" : " resource-content-hidden"}`} aria-hidden={!active}>{fallbackFrame}</div>;
   }
 
-  return <div ref={hostRef} className={`resource-web resource-native-web${active ? "" : " resource-content-hidden"}`} aria-hidden={!active}>{nativeError && <div className="resource-empty"><FileWarning size={24} /><strong>Native preview unavailable</strong><span>{nativeError}</span></div>}</div>;
+  return <div ref={hostRef} className={`resource-web resource-native-web${active ? "" : " resource-content-hidden"}`} aria-hidden={!active}>{nativeError && <div className="resource-empty"><FileWarning size={24} /><strong>{t("preview.nativeUnavailable")}</strong><span>{nativeError}</span></div>}</div>;
 }
 
 type PanState = { pointerId: number; originX: number; originY: number; scrollLeft: number; scrollTop: number };
 
 function ImageContentView({ src, alt, fit, zoom, unavailableTitle, unavailableDetail, onZoomRequest }: ImageContentViewProps) {
+  const { t } = useI18n();
   const viewportRef = useRef<HTMLDivElement>(null);
   const panStateRef = useRef<PanState | null>(null);
   const [viewportSize, setViewportSize] = useState<Size>({ width: 0, height: 0 });
@@ -333,25 +336,26 @@ function ImageContentView({ src, alt, fit, zoom, unavailableTitle, unavailableDe
     const { naturalWidth, naturalHeight } = event.currentTarget;
     if (!naturalWidth || !naturalHeight) return;
     setNaturalSize((current) => current?.width === naturalWidth && current.height === naturalHeight ? current : { width: naturalWidth, height: naturalHeight });
-  }} onError={() => setFailedSource(src)} /></div></div><div className="resource-image-zoom-badge" aria-label="Image zoom">{Math.round(effectiveZoom * 100)}%</div></div>;
+  }} onError={() => setFailedSource(src)} /></div></div><div className="resource-image-zoom-badge" aria-label={t("preview.imageZoom")}>{Math.round(effectiveZoom * 100)}%</div></div>;
 }
 
 export function ResourceContentView({ projectId, tab, content, loading, error, editing, imageFit = true, imageZoom = 1, onContentChange, onImageZoom, onOpenExternal, onWebOpenRequest }: ResourceContentViewProps) {
-  if (!tab) return <div className="resource-empty"><Globe2 size={24} /><strong>Select a local file</strong><span>Opened files and web pages stay available as tabs here.</span></div>;
+  const { t } = useI18n();
+  if (!tab) return <div className="resource-empty"><Globe2 size={24} /><strong>{t("preview.selectFile")}</strong><span>{t("preview.tabsHint")}</span></div>;
   if (tab.kind === "web") return null;
   const kind = resourceKind(tab.path);
   const blobUrl = tab.previewUrl || api.resourceBlobUrl(projectId, tab.path);
   if (kind === "image") {
     const isMessageAttachment = Boolean(tab.previewUrl);
-    return <ImageContentView src={blobUrl} alt={tab.name} fit={imageFit} zoom={imageZoom} unavailableTitle={isMessageAttachment ? "Attachment data is no longer available" : "Image preview unavailable"} unavailableDetail={isMessageAttachment ? "The original image file is no longer in local attachment storage." : "The image file could not be loaded."} onZoomRequest={onImageZoom} />;
+    return <ImageContentView src={blobUrl} alt={tab.name} fit={imageFit} zoom={imageZoom} unavailableTitle={isMessageAttachment ? t("preview.attachmentUnavailable") : t("preview.imageUnavailable")} unavailableDetail={isMessageAttachment ? t("preview.originalAttachmentMissing") : t("preview.imageCouldNotLoad")} onZoomRequest={onImageZoom} />;
   }
-  if (kind === "audio") return <div className="resource-media"><audio controls src={blobUrl}>Audio preview is unavailable.</audio></div>;
-  if (kind === "video") return <div className="resource-media"><video controls src={blobUrl}>Video preview is unavailable.</video></div>;
+  if (kind === "audio") return <div className="resource-media"><audio controls src={blobUrl}>{t("preview.audioUnavailable")}</audio></div>;
+  if (kind === "video") return <div className="resource-media"><video controls src={blobUrl}>{t("preview.videoUnavailable")}</video></div>;
   if (kind === "pdf") return <iframe className="resource-pdf" title={tab.name} src={blobUrl} />;
-  if (kind === "office" || kind === "unknown") return <div className="resource-empty"><FileWarning size={24} /><strong>{kind === "office" ? "Open this Office document externally" : "Preview unavailable for this file type"}</strong><span>{kind === "office" ? "Office editing and high-fidelity rendering use your local desktop application." : "Use the system application to inspect this resource."}</span><button type="button" onClick={onOpenExternal}><ExternalLink size={15} /> Open externally</button></div>;
-  if (loading) return <div className="resource-empty">Loading file...</div>;
-  if (error) return <div className="resource-empty"><FileWarning size={24} /><strong>Unable to load this file</strong><span>{error}</span></div>;
-  if (editing) return <textarea className="resource-editor" aria-label={`Edit ${tab.name}`} value={content} onChange={(event) => onContentChange(event.target.value)} spellCheck={false} />;
+  if (kind === "office" || kind === "unknown") return <div className="resource-empty"><FileWarning size={24} /><strong>{kind === "office" ? t("preview.officeExternal") : t("preview.fileTypeUnavailable")}</strong><span>{kind === "office" ? t("preview.officeHint") : t("preview.fileTypeHint")}</span><button type="button" onClick={onOpenExternal}><ExternalLink size={15} /> {t("preview.openExternally")}</button></div>;
+  if (loading) return <div className="resource-empty">{t("preview.loadingFile")}</div>;
+  if (error) return <div className="resource-empty"><FileWarning size={24} /><strong>{t("preview.unableLoadFile")}</strong><span>{error}</span></div>;
+  if (editing) return <textarea className="resource-editor" aria-label={t("preview.editFile", { name: tab.name })} value={content} onChange={(event) => onContentChange(event.target.value)} spellCheck={false} />;
   if (kind === "markdown") return <article className="resource-markdown" onClickCapture={(event) => {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     if (!(event.target instanceof Element)) return;

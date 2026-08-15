@@ -1,5 +1,6 @@
 import type { Approval, ApprovalDecision } from "./api";
 import { approvalToolActions, approvalToolDetails, approvalToolName, approvalToolSummary } from "./approval-details";
+import { useI18n } from "./i18n";
 
 type ApprovalCardProps = {
   approval: Approval;
@@ -8,17 +9,18 @@ type ApprovalCardProps = {
 };
 
 export function ApprovalCard({ approval, deciding, onDecide }: ApprovalCardProps) {
+  const { t } = useI18n();
   const actions = approvalToolActions(approval.action_payload);
 
-  return <section className="approval-card" aria-label="Permission approval">
+  return <section className="approval-card" aria-label={t("chat.permissionApproval")}>
     <div className="approval-card-summary">
-      <strong>Tool approval requested</strong>
+      <strong>{t("chat.toolApprovalRequested")}</strong>
       <ul className="approval-card-tools">
         {actions.length
           ? actions.map((action, index) => {
             const details = approvalToolDetails(action);
-            return <li key={`${approvalToolName(action)}-${index}`} className="approval-card-tool">
-              <span className="approval-card-tool-summary">{approvalToolSummary(action)}</span>
+            return <li key={`${approvalToolName(action, t("chat.toolCall"))}-${index}`} className="approval-card-tool">
+              <span className="approval-card-tool-summary">{approvalToolSummary(action, t("chat.toolCall"))}</span>
               {details.length > 0 && <dl className="approval-card-tool-details">
                 {details.map((detail) => <div key={`${detail.label}-${detail.value}`}>
                   <dt>{detail.label}</dt>
@@ -27,12 +29,12 @@ export function ApprovalCard({ approval, deciding, onDecide }: ApprovalCardProps
               </dl>}
             </li>;
           })
-          : <li className="approval-card-tool"><span className="approval-card-tool-summary">Tool call</span></li>}
+          : <li className="approval-card-tool"><span className="approval-card-tool-summary">{t("chat.toolCall")}</span></li>}
       </ul>
     </div>
     <div className="approval-card-actions">
-      <button type="button" onClick={() => onDecide(approval.id, "approve")} disabled={deciding}>Approve</button>
-      <button type="button" className="approval-reject" onClick={() => onDecide(approval.id, "reject")} disabled={deciding}>Reject</button>
+      <button type="button" onClick={() => onDecide(approval.id, "approve")} disabled={deciding}>{t("chat.approve")}</button>
+      <button type="button" className="approval-reject" onClick={() => onDecide(approval.id, "reject")} disabled={deciding}>{t("chat.reject")}</button>
     </div>
   </section>;
 }

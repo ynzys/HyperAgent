@@ -7,6 +7,7 @@ import { Archive, ArchiveRestore, Check, ChevronDown, ChevronRight, FolderOpen, 
 import type { Conversation, ConversationState, Project, ProjectListState } from "./api";
 import { ConversationRow } from "./ConversationRow";
 import { focusFirstMenuItem, handleMenuKeyDown } from "./menu-focus";
+import { useI18n } from "./i18n";
 
 type ProjectSortableRowProps = {
   item: Project;
@@ -17,12 +18,13 @@ type ProjectSortableRowProps = {
 };
 
 function ProjectSortableRow({ item, selected, disabled, children, details }: ProjectSortableRowProps) {
+  const { t } = useI18n();
   const { attributes, isDragging, listeners, setActivatorNodeRef, setNodeRef, transform, transition } = useSortable({ id: item.id, disabled });
   const style = { transform: CSS.Transform.toString(transform), transition };
 
   return <div ref={setNodeRef} style={style} className={`project-sortable${isDragging ? " dragging" : ""}`}>
     <div className={`project-row${selected ? " selected" : ""}`}>
-      <button type="button" ref={setActivatorNodeRef} className="project-drag-handle" disabled={disabled} {...attributes} {...listeners} title="Drag to reorder" aria-label={`Drag ${item.display_name} to reorder`}><GripVertical size={14} /></button>
+      <button type="button" ref={setActivatorNodeRef} className="project-drag-handle" disabled={disabled} {...attributes} {...listeners} title={t("workspace.dragToReorder")} aria-label={t("workspace.dragProjectToReorder", { name: item.display_name })}><GripVertical size={14} /></button>
       {children}
     </div>
     {details}
@@ -40,11 +42,12 @@ type ConversationSortableRowProps = {
 };
 
 function ConversationSortableRow({ item, disabled, children }: ConversationSortableRowProps) {
+  const { t } = useI18n();
   const { attributes, isDragging, listeners, setActivatorNodeRef, setNodeRef, transform, transition } = useSortable({ id: item.id, disabled });
   const style = { transform: CSS.Transform.toString(transform), transition };
 
   return <div ref={setNodeRef} style={style} className={`chat-sortable${isDragging ? " dragging" : ""}`}>
-    <button type="button" ref={setActivatorNodeRef} className="chat-drag-handle" disabled={disabled} {...attributes} {...listeners} title="Drag to reorder" aria-label={`Drag ${item.title} to reorder`}><GripVertical size={13} /></button>
+    <button type="button" ref={setActivatorNodeRef} className="chat-drag-handle" disabled={disabled} {...attributes} {...listeners} title={t("workspace.dragToReorder")} aria-label={t("workspace.dragChatToReorder", { name: item.title })}><GripVertical size={13} /></button>
     {children}
   </div>;
 }
@@ -73,6 +76,7 @@ function ProjectActionMenu({
   item, projects, open, busy, onMenuChange, onRestoreProject, onRestoreProjectToList, onDeleteProject,
   onOpenProjectDirectory, onPinProjectToTop, onArchiveProject, onRemoveProject, onBeginProjectRename,
 }: ProjectActionMenuProps) {
+  const { t } = useI18n();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const closeMenu = () => onMenuChange(null);
@@ -91,8 +95,8 @@ function ProjectActionMenu({
       data-action-menu="project"
       disabled={busy}
       onClick={() => onMenuChange(open ? null : item.id)}
-      title="Project actions"
-      aria-label={`Project actions for ${item.display_name}`}
+      title={t("workspace.projectActions")}
+      aria-label={t("workspace.projectActionsFor", { name: item.display_name })}
       aria-haspopup="menu"
       aria-expanded={open}
     ><MoreHorizontal size={16} /></button>
@@ -101,21 +105,21 @@ function ProjectActionMenu({
       className="project-menu"
       data-action-menu="project"
       role="menu"
-      aria-label={`Actions for ${item.display_name}`}
+      aria-label={t("workspace.actionsFor", { name: item.display_name })}
       onKeyDown={(event) => handleMenuKeyDown(event, menuRef.current, closeMenu, triggerRef)}
     >{item.removed ? <>
-        <button type="button" role="menuitem" onClick={() => void onRestoreProjectToList(item)}><ArchiveRestore size={14} /> Restore to list</button>
-        <button type="button" role="menuitem" className="danger-text" onClick={() => onDeleteProject(item)}><Trash2 size={14} /> Delete data</button>
+        <button type="button" role="menuitem" onClick={() => void onRestoreProjectToList(item)}><ArchiveRestore size={14} /> {t("workspace.restoreToList")}</button>
+        <button type="button" role="menuitem" className="danger-text" onClick={() => onDeleteProject(item)}><Trash2 size={14} /> {t("workspace.deleteData")}</button>
       </> : item.archived ? <>
-        <button type="button" role="menuitem" onClick={() => void onRestoreProject(item)}><ArchiveRestore size={14} /> Restore</button>
-        <button type="button" role="menuitem" className="danger-text" onClick={() => onDeleteProject(item)}><Trash2 size={14} /> Delete data</button>
+        <button type="button" role="menuitem" onClick={() => void onRestoreProject(item)}><ArchiveRestore size={14} /> {t("workspace.restore")}</button>
+        <button type="button" role="menuitem" className="danger-text" onClick={() => onDeleteProject(item)}><Trash2 size={14} /> {t("workspace.deleteData")}</button>
       </> : <>
-        <button type="button" role="menuitem" disabled={projects[0]?.id === item.id} onClick={() => onPinProjectToTop(item)}><Pin size={14} /> Pin to top</button>
-        <button type="button" role="menuitem" onClick={() => void onOpenProjectDirectory(item)}><FolderOpen size={14} /> Open folder</button>
-        <button type="button" role="menuitem" onClick={() => onBeginProjectRename(item)}><Pencil size={14} /> Rename</button>
-        <button type="button" role="menuitem" onClick={() => onArchiveProject(item)}><Archive size={14} /> Archive</button>
-        <button type="button" role="menuitem" onClick={() => onRemoveProject(item)}><ListMinus size={14} /> Remove</button>
-        <button type="button" role="menuitem" className="danger-text" onClick={() => onDeleteProject(item)}><Trash2 size={14} /> Delete data</button>
+        <button type="button" role="menuitem" disabled={projects[0]?.id === item.id} onClick={() => onPinProjectToTop(item)}><Pin size={14} /> {t("workspace.pinToTop")}</button>
+        <button type="button" role="menuitem" onClick={() => void onOpenProjectDirectory(item)}><FolderOpen size={14} /> {t("workspace.openFolder")}</button>
+        <button type="button" role="menuitem" onClick={() => onBeginProjectRename(item)}><Pencil size={14} /> {t("workspace.rename")}</button>
+        <button type="button" role="menuitem" onClick={() => onArchiveProject(item)}><Archive size={14} /> {t("workspace.archive")}</button>
+        <button type="button" role="menuitem" onClick={() => onRemoveProject(item)}><ListMinus size={14} /> {t("common.remove")}</button>
+        <button type="button" role="menuitem" className="danger-text" onClick={() => onDeleteProject(item)}><Trash2 size={14} /> {t("workspace.deleteData")}</button>
       </>}</div>}
   </>;
 }
@@ -186,6 +190,7 @@ export function WorkspaceProjectList({
   onSelectConversation, onBeginConversationRename, onRenameConversation, onConversationRenameValueChange, onCancelConversationRename,
   onArchiveConversation, onRestoreConversation, onRequestConversationDeletion, onPinConversationToTop,
 }: WorkspaceProjectListProps) {
+  const { t } = useI18n();
   const projectSortSensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
@@ -200,9 +205,9 @@ export function WorkspaceProjectList({
       {projects.length ? <SortableContext items={projects.map((item) => item.id)} strategy={verticalListSortingStrategy}>{projects.map((item) => {
         if (renamingProjectId === item.id) {
           return <form key={item.id} className="project-rename" onSubmit={(event) => void onRenameProject(event, item.id)}>
-            <input value={projectRenameValue} onChange={(event) => onProjectRenameValueChange(event.target.value)} autoFocus aria-label="Project name" />
-            <button type="submit" disabled={projectActionId === item.id} title="Save project name" aria-label="Save project name"><Check size={14} /></button>
-            <button type="button" onClick={onCancelProjectRename} title="Cancel rename" aria-label="Cancel rename"><X size={14} /></button>
+            <input value={projectRenameValue} onChange={(event) => onProjectRenameValueChange(event.target.value)} autoFocus aria-label={t("workspace.projectName")} />
+            <button type="submit" disabled={projectActionId === item.id} title={t("workspace.saveProjectName")} aria-label={t("workspace.saveProjectName")}><Check size={14} /></button>
+            <button type="button" onClick={onCancelProjectRename} title={t("workspace.cancelRename")} aria-label={t("workspace.cancelRename")}><X size={14} /></button>
           </form>;
         }
         const chats = conversationLists[item.id]?.[conversationListState] || [];
@@ -215,7 +220,7 @@ export function WorkspaceProjectList({
           selected={project?.id === item.id}
           disabled={Boolean(projectActionId)}
           details={expandedProjectIds.has(item.id) ? <div className="project-chat-group" aria-busy={loadingConversationProjectIds.has(item.id)}>
-            {loadingConversationProjectIds.has(item.id) ? <div className="conversation-empty">Loading chats...</div> : chats.length ? <DndContext sensors={conversationSortSensors} collisionDetection={closestCenter} onDragStart={(event) => onConversationSortStart(item.id, event)} onDragCancel={onConversationSortCancel} onDragEnd={(event) => onConversationSortEnd(item.id, conversationListState, event)}>
+            {loadingConversationProjectIds.has(item.id) ? <div className="conversation-empty">{t("workspace.loadingChats")}</div> : chats.length ? <DndContext sensors={conversationSortSensors} collisionDetection={closestCenter} onDragStart={(event) => onConversationSortStart(item.id, event)} onDragCancel={onConversationSortCancel} onDragEnd={(event) => onConversationSortEnd(item.id, conversationListState, event)}>
               <SortableContext items={chats.map((chat) => chat.id)} strategy={verticalListSortingStrategy}>
                 {chats.map((chat) => <ConversationSortableRow key={chat.id} item={chat} disabled={Boolean(conversationActionId)}>
                   <ConversationRow item={chat} selected={selectedConversationId === chat.id} runActive={Boolean(chat.active_run_status) || runningConversationIds.has(chat.id)} menuOpen={openConversationMenuId === chat.id} renaming={renamingConversationId === chat.id} renameValue={renameValue} busy={conversationActionId === chat.id} onSelect={(conversationId) => onSelectConversation(conversationId, item)} onToggleMenu={(id) => onConversationMenuChange(openConversationMenuId === id ? null : id)} onOpenMenu={onConversationMenuChange} onBeginRename={onBeginConversationRename} onRename={onRenameConversation} onRenameValueChange={onConversationRenameValueChange} onCancelRename={onCancelConversationRename} onArchive={onArchiveConversation} onRestore={onRestoreConversation} onDelete={onRequestConversationDeletion} onPinToTop={onPinConversationToTop} />
@@ -225,17 +230,17 @@ export function WorkspaceProjectList({
                 <DragOverlay><ConversationDragOverlay item={activeDraggedChat} /></DragOverlay>,
                 conversationOverlayRoot,
               )}
-            </DndContext> : <div className="conversation-empty">No {conversationListState} chats.</div>}
+            </DndContext> : <div className="conversation-empty">{t("workspace.noChats", { state: conversationListState === "archived" ? t("workspace.archived").toLowerCase() : t("workspace.active").toLowerCase() })}</div>}
           </div> : undefined}
         >
           <div className="project-main">
-            <button type="button" className="project-expand" disabled={item.removed || projectActionId === item.id} onClick={() => void onExpandProject(item)} title={expandedProjectIds.has(item.id) ? "Collapse chats" : "Expand chats"} aria-label={`${expandedProjectIds.has(item.id) ? "Collapse" : "Expand"} chats for ${item.display_name}`}>{expandedProjectIds.has(item.id) ? <ChevronDown size={15} /> : <ChevronRight size={15} />}</button>
+            <button type="button" className="project-expand" disabled={item.removed || projectActionId === item.id} onClick={() => void onExpandProject(item)} title={expandedProjectIds.has(item.id) ? t("workspace.collapseChats") : t("workspace.expandChats")} aria-label={expandedProjectIds.has(item.id) ? t("workspace.collapseChatsFor", { name: item.display_name }) : t("workspace.expandChatsFor", { name: item.display_name })}>{expandedProjectIds.has(item.id) ? <ChevronDown size={15} /> : <ChevronRight size={15} />}</button>
             <button type="button" className="project-select" disabled={item.archived || item.removed || projectActionId === item.id} onClick={() => void onExpandProject(item)} title={item.canonical_path}><span>{item.display_name}</span></button>
-            <button type="button" className="project-new-chat" disabled={item.archived || item.removed || projectActionId === item.id} onClick={() => void onCreateConversation(item.id)} title="New chat" aria-label={`New chat in ${item.display_name}`}><Plus size={14} /></button>
+            <button type="button" className="project-new-chat" disabled={item.archived || item.removed || projectActionId === item.id} onClick={() => void onCreateConversation(item.id)} title={t("workspace.newChat")} aria-label={t("workspace.newChatIn", { name: item.display_name })}><Plus size={14} /></button>
           </div>
           <ProjectActionMenu item={item} projects={projects} open={openProjectMenuId === item.id} busy={projectActionId === item.id} onMenuChange={onProjectMenuChange} onRestoreProject={onRestoreProject} onRestoreProjectToList={onRestoreProjectToList} onDeleteProject={onDeleteProject} onOpenProjectDirectory={onOpenProjectDirectory} onPinProjectToTop={onPinProjectToTop} onArchiveProject={onArchiveProject} onRemoveProject={onRemoveProject} onBeginProjectRename={onBeginProjectRename} />
         </ProjectSortableRow>;
-      })}</SortableContext> : <div className="project-empty">{projectListState === "archived" ? "No archived projects." : projectListState === "removed" ? "No removed projects." : "Open a local folder to add a project."}</div>}
+      })}</SortableContext> : <div className="project-empty">{projectListState === "archived" ? t("workspace.noArchivedProjects") : projectListState === "removed" ? t("workspace.noRemovedProjects") : t("workspace.openFolderToAddProject")}</div>}
     </nav>
     <DragOverlay>{activeProjectDragId ? <ProjectDragOverlay item={projects.find((item) => item.id === activeProjectDragId)!} /> : null}</DragOverlay>
   </DndContext>;

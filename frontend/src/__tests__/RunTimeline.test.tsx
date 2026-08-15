@@ -155,13 +155,22 @@ describe("runEventTimelineLabel", () => {
       payload: { version: "skill_event.v1", name: "release-notes", scope: "project" },
     })).toBe("Skill loaded: release-notes (project)");
     expect(runEventTimelineLabel({
-      kind: "error",
+      kind: "runtime",
       sequence: 8,
+      payload: {
+        phase: "mcp_loaded",
+        tool_count: 42,
+        servers: [{ server_id: "hydro-publisher", tool_count: 22, transport: "stdio" }, { server_id: "weixin-publisher", tool_count: 20, transport: "streamable_http" }],
+      },
+    })).toBe("MCP loaded: hydro-publisher (22, stdio), weixin-publisher (20, streamable_http) - 42 tools");
+    expect(runEventTimelineLabel({
+      kind: "error",
+      sequence: 9,
       payload: { code: "tool_rejected", message: "The tool request was rejected." },
     })).toBe("Run failed: The tool request was rejected.");
     expect(runEventTimelineLabel({
       kind: "tool.completed",
-      sequence: 9,
+      sequence: 10,
       payload: {
         version: "run_event.v1",
         run_id: "run-1",
@@ -171,8 +180,15 @@ describe("runEventTimelineLabel", () => {
       },
     })).toBe("Tool completed: read_file");
     expect(runEventTimelineLabel({
-      kind: "tool.failed",
+      kind: "tool.started",
       sequence: 10,
+      payload: {
+        tool: { name: "mcp__global__publisher__list_accounts", source: "mcp" },
+      },
+    })).toBe("Tool started: mcp: mcp__global__publisher__list_accounts");
+    expect(runEventTimelineLabel({
+      kind: "tool.failed",
+      sequence: 11,
       payload: {
         version: "run_event.v1",
         tool_call_id: "tool-call-2",

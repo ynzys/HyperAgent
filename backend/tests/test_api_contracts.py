@@ -5,6 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.models import RunStatus
+from app.mcp_adapter import McpDiscoveryResult, McpToolDescriptor
 
 
 @pytest.fixture()
@@ -260,6 +261,37 @@ def test_mcp_test_requires_explicit_trust(main_app):
     tested = client.post("/mcp/servers/global/untrusted/test")
     assert tested.status_code == 422
     assert "not trusted" in tested.json()["detail"]["detail"]
+
+
+def test_mcp_refresh_persists_discovery_and_delete_cleans_it(main_app, monkeypatch):
+    client = TestClient(main_app.app)
+    saved = client.post("/mcp/servers", json={
+        "scope": "global",
+        "server_id": "publisher",
+        "transport": "stdio",
+        "command": "wph",
+        "args": ["mcp"],
+    })
+    assert saved.status_code == 200
+
+    async def fake_discover(scope, server_id, project_path=None):
+        assert (scope, server_id, project_path) == ("global", "publisher", None)
+        return McpDiscoveryResult(tools=[McpToolDescriptor(name="list_pages")])
+
+    monkeypatch.setattr(main_app.mcp_adapter, "discover", fake_discover)
+    refreshed = client.post("/mcp/servers/global/publisher/refresh")
+    assert refreshed.status_code == 200
+    assert refreshed.json()["persisted"] is True
+    assert refreshed.json()["discovery"]["tools"][0]["name"] == "list_pages"
+
+    cached = client.get("/mcp/servers/global/publisher/discovery")
+    assert cached.status_code == 200
+    assert cached.json()["status"] == "ready"
+    assert cached.json()["discovered_at"]
+
+    deleted = client.delete("/mcp/servers/global/publisher")
+    assert deleted.status_code == 200
+    assert not (main_app.mcp_manager.global_root / "discovery.json").exists()
 
 
 def test_mcp_import_document_defaults_hyperagent_fields_and_file_read_is_non_mutating(main_app, tmp_path):

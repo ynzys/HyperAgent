@@ -815,16 +815,26 @@ def import_mcp_document(body: McpImportDocumentRequest):
 async def test_mcp_server(scope: Literal["global", "project"], server_id: str, project_id: str | None = None):
     try:
         result = await mcp_adapter.discover(scope, server_id, _mcp_project(project_id))
-        return {"server_id": server_id, "scope": scope, "status": "ready", "discovery": result.model_dump(mode="json")}
+        return {"server_id": server_id, "scope": scope, "status": "ready", "persisted": False, "discovery": result.model_dump(mode="json")}
     except (ValueError, McpConnectionError) as exc:
         raise _mcp_http_error(ValueError(str(exc))) from exc
+
+
+@app.get("/mcp/servers/{scope}/{server_id}/discovery")
+def get_mcp_server_discovery(scope: Literal["global", "project"], server_id: str, project_id: str | None = None):
+    try:
+        return mcp_manager.discovery(scope, server_id, _mcp_project(project_id))
+    except ValueError as exc:
+        raise _mcp_http_error(exc) from exc
 
 
 @app.post("/mcp/servers/{scope}/{server_id}/refresh")
 async def refresh_mcp_server(scope: Literal["global", "project"], server_id: str, project_id: str | None = None):
     try:
         result = await mcp_adapter.discover(scope, server_id, _mcp_project(project_id))
-        return {"server_id": server_id, "scope": scope, "status": "ready", "discovery": result.model_dump(mode="json")}
+        response = mcp_manager.save_discovery(scope, server_id, result.model_dump(mode="json"), _mcp_project(project_id))
+        response["persisted"] = True
+        return response
     except (ValueError, McpConnectionError) as exc:
         raise _mcp_http_error(ValueError(str(exc))) from exc
 

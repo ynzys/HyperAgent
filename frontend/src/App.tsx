@@ -1,12 +1,12 @@
 import { Fragment, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Monitor, Moon, PanelLeftOpen, PanelRightClose, PanelRightOpen, Scan, SquareMinus, Sun } from "lucide-react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { api, type ApprovalDecision, type Conversation, type Detail, type ModelCatalog, type Profile, type Project, type ProjectListState, type Run } from "./api";
+import { api, type ApprovalDecision, type Conversation, type Detail, type Message, type ModelCatalog, type Profile, type Project, type ProjectListState, type Run } from "./api";
 import { ArchiveProjectDialog, DeleteConversationDialog, DeleteProjectDialog, RemoveProjectDialog } from "./DeleteDialog";
 import type { PendingDeletion } from "./DeleteDialog";
 import { Settings } from "./Settings";
 import { MessageView } from "./MessageView";
-import { Composer } from "./Composer";
+import { Composer, type ComposerSessionState } from "./Composer";
 import { ApprovalCard } from "./ApprovalCard";
 import { RunTimeline } from "./RunTimeline";
 import { modelCapabilityVersionKey } from "./model-capability-key";
@@ -17,7 +17,7 @@ import { shouldSuppressWorkspaceContextMenu } from "./workspace-context-menu";
 import { appReducer, createInitialState, previewWorkspaceKey, THEME_STORAGE_KEY, ACCENT_STORAGE_KEY } from "./app-state";
 import { useWorkspaceNavigation } from "./useWorkspaceNavigation";
 import { LatestOrderWriteQueue } from "./order-write-queue";
-import { activeRun, activeRunId, runAnchorMessageId, useRunLifecycle } from "./useRunLifecycle";
+import { activeRun, activeRunId, runAnchorMessageId, useRunLifecycle, type PendingConversationResult } from "./useRunLifecycle";
 import { useManualCompaction } from "./useManualCompaction";
 
 const LAYOUT_STORAGE_KEY = "hyperagent-shell-layout-v1";
@@ -26,6 +26,7 @@ const DEFAULT_PREVIEW_WIDTH = 420;
 const PANE_RESIZER_WIDTH = 8;
 const DESKTOP_LAYOUT_FALLBACK_WIDTH = 1440;
 const RUN_TIMELINE_TERMINAL_VISIBLE_STATUSES = new Set(["failed", "cancelled", "interrupted"]);
+const EMPTY_COMPOSER_SESSION_STATE: ComposerSessionState = { draft: "", selectedMcpRefs: [] };
 
 function shouldShowRunTimeline(run: Run) {
   if (RUN_TIMELINE_TERMINAL_VISIBLE_STATUSES.has(run.status)) return true;
@@ -41,6 +42,25 @@ function runActivityDetail(status?: string | null) {
   if (status === "waiting_approval") return "Waiting for approval";
   if (status === "resuming") return "Resuming after approval";
   return "Run is in progress";
+}
+
+export function mergePendingConversationResults(detail: Detail, results: PendingConversationResult[]): Detail {
+  if (results.length === 0) return detail;
+  const messageIds = new Set(detail.messages.map((message) => message.id));
+  const runIds = new Set(detail.runs.map((run) => run.id));
+  const missingMessages = results
+    .filter((item) => !messageIds.has(item.message.id))
+    .sort((left, right) => left.run.sequence - right.run.sequence)
+    .map((item) => item.message);
+  const missingRuns = results
+    .filter((item) => !runIds.has(item.run.id))
+    .map((item) => item.run);
+  if (missingMessages.length === 0 && missingRuns.length === 0) return detail;
+  return {
+    ...detail,
+    messages: [...detail.messages, ...missingMessages],
+    runs: [...detail.runs, ...missingRuns].sort((left, right) => right.sequence - left.sequence),
+  };
 }
 
 function RunActivityIndicator({ status }: { status?: string | null }) {
@@ -107,12 +127,14 @@ export function App() {
   const [pendingProjectDeletion, setPendingProjectDeletion] = useState<Project | null>(null);
   const [pendingProjectArchive, setPendingProjectArchive] = useState<Project | null>(null);
   const [pendingProjectRemoval, setPendingProjectRemoval] = useState<Project | null>(null);
+  const [composerSessionStates, setComposerSessionStates] = useState<Record<string, ComposerSessionState>>({});
 
   const transcriptRef = useRef<HTMLDivElement>(null);
   const conversationDragOverlayRootRef = useRef<HTMLDivElement>(null);
   const shouldFollowTranscriptRef = useRef(true);
   const selectedConversationIdRef = useRef<string | null>(null);
   const selectionRequestIdRef = useRef(0);
+  const pendingConversationResultsRef = useRef<Map<string, PendingConversationResult[]>>(new Map());
   const conversationStateRef = useRef<"active" | "archived">("active");
   const watchedRunIdsRef = useRef(new Set<string>());
   const [activeProjectDragId, setActiveProjectDragId] = useReducer((_: string | null, value: string | null) => value, null);
@@ -182,6 +204,19 @@ export function App() {
       && (selectedConversationActiveRunId || state.conversation.conversation.active_run_status || state.runningConversationIds.has(state.conversation.conversation.id)),
   );
   const isCancellingSelectedRun = Boolean(selectedConversationActiveRunId && state.cancellingRunIds.has(selectedConversationActiveRunId));
+  const composerSessionState = state.conversation
+    ? composerSessionStates[state.conversation.conversation.id] || EMPTY_COMPOSER_SESSION_STATE
+    : EMPTY_COMPOSER_SESSION_STATE;
+
+  function updateComposerSessionState(updater: (current: ComposerSessionState) => ComposerSessionState) {
+    const conversationId = state.conversation?.conversation.id;
+    if (!conversationId) return;
+    setComposerSessionStates((current) => ({
+      ...current,
+      [conversationId]: updater(current[conversationId] || EMPTY_COMPOSER_SESSION_STATE),
+    }));
+  }
+
   const shellLayout = useMemo(() => clampLayoutPrefs(layoutPrefs, viewportWidth, previewOpen), [layoutPrefs, previewOpen, viewportWidth]);
 
   function updateTranscriptFollowState(transcript: HTMLDivElement) {
@@ -404,8 +439,11 @@ export function App() {
       dispatch({ type: "SET_CONVERSATION", value: null });
       dispatch({ type: "SET", key: "openConversationMenuId", value: null });
       dispatch({ type: "SET", key: "renamingConversationId", value: null });
-      const detail = await api.conversation(id);
+      const loadedDetail = await api.conversation(id);
       if (selectionRequestIdRef.current !== selectionRequestId || selectedConversationIdRef.current !== id) return;
+      const pendingResults = pendingConversationResultsRef.current.get(id) || [];
+      pendingConversationResultsRef.current.delete(id);
+      const detail = mergePendingConversationResults(loadedDetail, pendingResults);
       dispatch({ type: "SET_CONVERSATION", value: detail });
       const detailActiveRunId = activeRunId(detail.runs);
       if (detailActiveRunId) {
@@ -552,6 +590,7 @@ export function App() {
     selectedConversationIdRef,
     watchedRunIdsRef,
     shouldFollowTranscriptRef,
+    pendingConversationResultsRef,
     refreshConversationList: workspace.refreshConversationList,
     isArchivedConversation: Boolean(isArchivedConversation),
     selectedConversationActiveRunId,
@@ -726,7 +765,7 @@ export function App() {
           {showRunActivityIndicator && <RunActivityIndicator status={activeRunStatus} />}
           {state.conversation.approvals.filter((approval) => approval.status === "pending" && approvableRunIds.has(approval.run_id)).map((approval) => <ApprovalCard key={approval.id} approval={approval} deciding={decidingApprovalId === approval.id} onDecide={decideApproval} />)}
         </div>
-        <Composer conversationId={state.conversation.conversation.id} project={state.project} queueCount={queuedMessageCount} archived={isArchivedConversation} runActive={isSelectedConversationRunning} compacting={isCompacting} cancelling={isCancellingSelectedRun} canStop={Boolean(selectedConversationActiveRunId)} profiles={state.profiles} modelIdsByProfile={modelIdsByProfile} selectedProfileId={selectedProfileId} selectedModelId={selectedModelId} contextCapabilityKey={contextCapabilityKey} modelSelectionDisabled={state.isLoadingConversation || isSelectedConversationRunning || isArchivedConversation || state.isChangingModel || isCompacting} conversationRevision={contextRevision} projectPolicyVersion={state.projectPolicyVersion} onSend={send} onCompact={compactConversation} onCancel={() => void cancel()} onModelSelect={updateConversationModel} />
+        <Composer conversationId={state.conversation.conversation.id} project={state.project} queueCount={queuedMessageCount} archived={isArchivedConversation} runActive={isSelectedConversationRunning} compacting={isCompacting} cancelling={isCancellingSelectedRun} canStop={Boolean(selectedConversationActiveRunId)} profiles={state.profiles} modelIdsByProfile={modelIdsByProfile} selectedProfileId={selectedProfileId} selectedModelId={selectedModelId} contextCapabilityKey={contextCapabilityKey} modelSelectionDisabled={state.isLoadingConversation || isSelectedConversationRunning || isArchivedConversation || state.isChangingModel || isCompacting} conversationRevision={contextRevision} projectPolicyVersion={state.projectPolicyVersion} onSend={send} onCompact={compactConversation} onCancel={() => void cancel()} onModelSelect={updateConversationModel} sessionState={composerSessionState} onSessionStateChange={updateComposerSessionState} />
       </>}
     </section>
     <PreviewRail

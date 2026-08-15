@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { App } from "../App";
+import { App, mergePendingConversationResults } from "../App";
 import { api, type Conversation, type Detail, type Project } from "../api";
 import { createInitialState } from "../app-state";
 
@@ -54,6 +54,32 @@ const detail: Detail = {
   approvals: [],
   artifacts: [],
 };
+
+describe("pending conversation results", () => {
+  it("merges sent messages and queued Runs into a stale conversation detail", () => {
+    const merged = mergePendingConversationResults(detail, [{
+      message: {
+        id: "message-queued",
+        run_id: "run-queued",
+        role: "user",
+        content: "Second pending message",
+        state: "complete",
+        created_at: "2026-07-29T00:01:00Z",
+      },
+      run: {
+        id: "run-queued",
+        trigger_message_id: "message-queued",
+        status: "queued",
+        sequence: 2,
+        capability_summary: null,
+        side_effect_event_count: 0,
+      },
+    }]);
+
+    expect(merged.messages.map((message) => message.content)).toEqual(["Existing response", "Second pending message"]);
+    expect(merged.runs.map((run) => run.id)).toEqual(["run-queued"]);
+  });
+});
 
 describe("App transcript scrolling", () => {
   const scrollHeight = Object.getOwnPropertyDescriptor(HTMLDivElement.prototype, "scrollHeight");

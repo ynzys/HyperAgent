@@ -23,6 +23,7 @@ _SENSITIVE_SHELL_OPTION = re.compile(
     r"(?i)(--?(?:api[-_]?key|token|secret|password|passwd|credential)\s+)([^\s;&|]+)"
 )
 _SENSITIVE_BEARER_TOKEN = re.compile(r"(?i)(authorization\s*:\s*bearer\s+)([^\s'\";&|]+)")
+_MCP_TOOL_NAME = re.compile(r"^mcp__(?:global|project)__")
 
 
 def redact_shell_command(value: str) -> str:
@@ -75,7 +76,9 @@ def tool_input_summary(inputs: Any) -> str | None:
 
 
 def tool_identity(tool_name: str, *, source: str = DEFAULT_TOOL_SOURCE) -> dict[str, str]:
-    return {"name": tool_name or "unknown_tool", "source": source}
+    resolved_name = tool_name or "unknown_tool"
+    resolved_source = "mcp" if source == DEFAULT_TOOL_SOURCE and _MCP_TOOL_NAME.match(resolved_name) else source
+    return {"name": resolved_name, "source": resolved_source}
 
 
 def approval_tool_call_id(approval_id: str, index: int) -> str:

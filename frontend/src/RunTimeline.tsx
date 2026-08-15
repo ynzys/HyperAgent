@@ -42,6 +42,13 @@ function eventToolName(payload: Record<string, unknown>) {
   return payloadString(payload, ["tool_id", "tool", "name", "action"]);
 }
 
+function eventToolLabel(payload: Record<string, unknown>) {
+  const name = eventToolName(payload);
+  if (!name) return null;
+  const source = isRecord(payload.tool) && typeof payload.tool.source === "string" ? payload.tool.source.trim() : "";
+  return source && source !== "deepagents.native" ? `${source}: ${name}` : name;
+}
+
 function eventErrorMessage(payload: Record<string, unknown>) {
   if (isRecord(payload.error)) {
     const message = payloadString(payload.error, ["message", "code"]);
@@ -57,11 +64,30 @@ function eventToolInputSummary(payload: Record<string, unknown>) {
   return summary;
 }
 
+function mcpLoadedLabel(payload: Record<string, unknown>) {
+  const toolCount = typeof payload.tool_count === "number" ? payload.tool_count : null;
+  const servers = Array.isArray(payload.servers) ? payload.servers : [];
+  const serverLabels = servers
+    .filter(isRecord)
+    .map((server) => {
+      if (typeof server.server_id !== "string") return null;
+      const details = [
+        typeof server.tool_count === "number" ? String(server.tool_count) : null,
+        typeof server.transport === "string" ? server.transport : null,
+      ].filter((value): value is string => Boolean(value));
+      return `${server.server_id}${details.length ? ` (${details.join(", ")})` : ""}`;
+    })
+    .filter((server): server is string => Boolean(server));
+  const label = serverLabels.length ? serverLabels.join(", ") : "MCP servers";
+  return `MCP loaded: ${label}${toolCount === null ? "" : ` - ${toolCount} tools`}`;
+}
+
 export function runEventTimelineLabel(event: RunEvent) {
   const payload = (isRecord(event.payload) ? event.payload : {}) as Record<string, unknown>;
   switch (event.kind) {
     case "runtime": {
       const phase = payloadString(payload, ["phase", "status"]);
+      if (phase === "mcp_loaded") return mcpLoadedLabel(payload);
       return phase ? `Runtime: ${phase}` : "Runtime event";
     }
     case "context_compacted":
@@ -69,15 +95,15 @@ export function runEventTimelineLabel(event: RunEvent) {
     case "context_summary":
       return "Context summary recorded";
     case "tool.started": {
-      const tool = eventToolName(payload);
+      const tool = eventToolLabel(payload);
       return tool ? `Tool started: ${tool}` : "Tool started";
     }
     case "tool.completed": {
-      const tool = eventToolName(payload);
+      const tool = eventToolLabel(payload);
       return tool ? `Tool completed: ${tool}` : "Tool completed";
     }
     case "tool.failed": {
-      const tool = eventToolName(payload);
+      const tool = eventToolLabel(payload);
       const message = eventErrorMessage(payload);
       return `${tool ? `Tool failed: ${tool}` : "Tool failed"}${message ? ` — ${message}` : ""}`;
     }

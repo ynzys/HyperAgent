@@ -185,6 +185,9 @@ class McpRunToolSet:
         self._phase = "initial"
         self._startup_error: BaseException | None = None
         self._stack: AsyncExitStack | None = None
+        self.server_transports: dict[str, str] = {}
+        self._pending_calls: set[Any] = set()
+        self._pending_calls_lock = threading.Lock()
 
     def start(self) -> list[Any]:
         if not self.refs:
@@ -250,7 +253,9 @@ class McpRunToolSet:
                     raise McpConnectionError(f"MCP server '{server_id}' is disabled")
                 if not bool(config.get("trusted", False)):
                     raise McpConnectionError(f"MCP server '{server_id}' is not trusted")
-                session = await self._stack.enter_async_context(create_session(connection_from_config(config)))
+                connection = connection_from_config(config)
+                self.server_transports[ref] = str(connection["transport"])
+                session = await self._stack.enter_async_context(create_session(connection))
                 await session.initialize()
                 raw_tools = await _paged(session, "list_tools")
                 allowlist = set(config.get("toolAllowlist", []))
@@ -283,13 +288,30 @@ class McpRunToolSet:
 
     def _submit(self, coroutine: Any) -> Any:
         if self._closed or self._loop is None:
+            close = getattr(coroutine, "close", None)
+            if callable(close):
+                close()
             raise McpConnectionError("MCP Run session is closed")
-        future = asyncio.run_coroutine_threadsafe(coroutine, self._loop)
+        try:
+            future = asyncio.run_coroutine_threadsafe(coroutine, self._loop)
+        except RuntimeError as exc:
+            close = getattr(coroutine, "close", None)
+            if callable(close):
+                close()
+            raise McpConnectionError("MCP Run session is closed") from exc
+        with self._pending_calls_lock:
+            if self._closed:
+                future.cancel()
+                raise McpConnectionError("MCP Run session is closed")
+            self._pending_calls.add(future)
         try:
             return future.result(timeout=300)
         except Exception:
             future.cancel()
             raise
+        finally:
+            with self._pending_calls_lock:
+                self._pending_calls.discard(future)
 
     async def _close_async(self) -> None:
         if self._stack is not None:
@@ -297,12 +319,19 @@ class McpRunToolSet:
             await stack.aclose()
 
     def close(self) -> None:
-        if self._closed:
-            return
-        self._closed = True
-        loop, thread = self._loop, self._thread
         with self._phase_lock:
+            if self._closed:
+                return
+            self._closed = True
+            loop, thread = self._loop, self._thread
             phase = self._phase
+        # A close from the Run cancellation path must also unblock a tool call
+        # waiting in _submit(), rather than leaving it until the 300s timeout.
+        with self._pending_calls_lock:
+            pending_calls = tuple(self._pending_calls)
+            self._pending_calls.clear()
+        for future in pending_calls:
+            future.cancel()
         # Only the successful steady-state owns a running loop. During failed
         # startup the worker is already closing its AsyncExitStack, so do not
         # submit a second close task to a loop that is about to be closed.

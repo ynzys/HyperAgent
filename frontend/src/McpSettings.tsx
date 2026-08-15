@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
-import { Check, Eye, EyeOff, FileInput, FolderOpen, Plus, RefreshCw, Save, Server, Trash2, Wifi } from "lucide-react";
-import { api, McpCatalog, McpScope, McpServerConfigDocument, McpServerConfigValues, McpServerDescriptor, McpServerInput, McpTransport, Project } from "./api";
+import { Eye, EyeOff, FileInput, FolderOpen, Grid2X2Plus, Plus, RefreshCw, Save, Trash2, Wifi } from "lucide-react";
+import { api, McpCatalog, McpDiscovery, McpScope, McpServerConfigDocument, McpServerConfigValues, McpServerDescriptor, McpServerInput, McpTransport, Project } from "./api";
 import "./McpSettings.css";
 
 type Selection = { scope: McpScope; serverId: string } | null;
@@ -13,6 +13,12 @@ function scopeTitle(scope: McpScope, project: Project | null) {
 
 function addTarget(scope: McpScope, project: Project | null) {
   return scope === "global" ? "Global" : `Project: ${project?.display_name || "current project"}`;
+}
+
+function discoveryDateLabel(value?: string | null) {
+  if (!value) return "Not persisted";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : `Discovered ${date.toLocaleString()}`;
 }
 
 function splitLines(value: string) {
@@ -115,7 +121,7 @@ export function McpSettings({ project }: { project: Project | null }) {
   const [denylist, setDenylist] = useState("");
   const [importPath, setImportPath] = useState("");
   const [importText, setImportText] = useState("");
-  const [discovery, setDiscovery] = useState<McpCatalog["servers"][number] | null>(null);
+  const [discovery, setDiscovery] = useState<McpDiscovery | null>(null);
 
   const projectId = project?.id;
   const servers = useMemo(() => (catalog?.servers || []).filter((item) => item.scope === scope), [catalog, scope]);
@@ -180,7 +186,7 @@ export function McpSettings({ project }: { project: Project | null }) {
     setSelection({ scope: next.scope, serverId: next.server_id });
     resetForm(next);
     setError(null);
-    void Promise.all([loadServerValues(next, false), loadServerConfig(next, false)]);
+    void Promise.all([loadServerValues(next, false), loadServerConfig(next, false), loadServerDiscovery(next)]);
   }
 
   function applyServerValues(values: McpServerConfigValues, reveal: boolean) {
@@ -220,6 +226,15 @@ export function McpSettings({ project }: { project: Project | null }) {
     }
   }
 
+  async function loadServerDiscovery(next: McpServerDescriptor) {
+    try {
+      const result = await api.mcpServerDiscovery(next.scope, next.server_id, next.scope === "project" ? projectId : undefined);
+      setDiscovery(result.status === "missing" ? null : result);
+    } catch (reason) {
+      setError((reason as Error).message);
+    }
+  }
+
   async function toggleSensitiveValues() {
     if (!selected || valuesDirty) return;
     setError(null);
@@ -252,7 +267,7 @@ export function McpSettings({ project }: { project: Project | null }) {
       await load();
       setSelection({ scope: saved.scope, serverId: saved.server_id });
       resetForm(saved);
-      await Promise.all([loadServerValues(saved, false), loadServerConfig(saved, false)]);
+      await Promise.all([loadServerValues(saved, false), loadServerConfig(saved, false), loadServerDiscovery(saved)]);
     } catch (reason) {
       setError((reason as Error).message);
     } finally {
@@ -289,7 +304,7 @@ export function McpSettings({ project }: { project: Project | null }) {
       await load();
       setSelection({ scope, serverId: input.server_id });
       resetForm(saved);
-      await Promise.all([loadServerValues(saved, false), loadServerConfig(saved, false)]);
+      await Promise.all([loadServerValues(saved, false), loadServerConfig(saved, false), loadServerDiscovery(saved)]);
     } catch (reason) {
       setError((reason as Error).message);
     } finally {
@@ -318,7 +333,21 @@ export function McpSettings({ project }: { project: Project | null }) {
     setError(null);
     try {
       const result = await api.testMcpServer(selected.scope, selected.server_id, selected.scope === "project" ? projectId : undefined);
-      setDiscovery({ ...selected, status: "ready", error: `${result.discovery.tools.length} tools, ${result.discovery.prompts.length} prompts, ${result.discovery.resources.length} resources` });
+      setDiscovery({ ...result, persisted: false });
+    } catch (reason) {
+      setError((reason as Error).message);
+    } finally {
+      setTesting(false);
+    }
+  }
+
+  async function refreshDiscovery() {
+    if (!selected) return;
+    setTesting(true);
+    setError(null);
+    try {
+      const result = await api.refreshMcpServer(selected.scope, selected.server_id, selected.scope === "project" ? projectId : undefined);
+      setDiscovery({ ...result, persisted: true });
     } catch (reason) {
       setError((reason as Error).message);
     } finally {
@@ -381,7 +410,7 @@ export function McpSettings({ project }: { project: Project | null }) {
   }
 
   return <section className="settings-page mcp-settings-page">
-    <header className="settings-page-header">
+    <header className="settings-page-header mcp-settings-header">
       <div><span className="eyebrow">AGENT EXTENSIONS</span><h1>MCP servers</h1><p>Manage trusted external tool providers. Servers are only connected when a Run explicitly loads them.</p></div>
       <button type="button" className="mcp-icon-button" onClick={() => void load()} title="Refresh MCP catalog" aria-label="Refresh MCP catalog" disabled={loading}><RefreshCw size={16} /></button>
     </header>
@@ -401,7 +430,7 @@ export function McpSettings({ project }: { project: Project | null }) {
         <div className="mcp-list">
           {!loading && servers.length === 0 && <p className="mcp-empty">No MCP servers found in this scope.</p>}
           {servers.map((item) => <button type="button" key={item.server_id} className={`mcp-list-item ${selection?.scope === item.scope && selection.serverId === item.server_id ? "selected" : ""}`} onClick={() => selectServer(item)}>
-            <span className="mcp-list-name"><Server size={15} />{item.server_id}</span>
+            <span className="mcp-list-name"><Grid2X2Plus size={15} />{item.server_id}</span>
             <span className="mcp-list-meta"><span>{item.transport || "invalid"}</span><span>{item.source}</span>{item.enabled && <span className="mcp-enabled">enabled</span>}{item.trusted && <span className="mcp-trusted">trusted</span>}</span>
           </button>)}
         </div>
@@ -409,12 +438,13 @@ export function McpSettings({ project }: { project: Project | null }) {
 
       <section className="mcp-detail">
         {selected ? <form onSubmit={save}>
-          <div className="mcp-detail-heading">
-            <div><span className="eyebrow">EDIT SERVER</span><h2>{selected.server_id}</h2></div>
-            <div className="mcp-detail-actions">
-              <button type="button" onClick={() => void testConnection()} disabled={testing || selected.status !== "ready"} title="Test connection" aria-label="Test connection"><Wifi size={15} /></button>
-              <button type="button" onClick={() => void remove()} disabled={saving} className="danger" title="Delete MCP server" aria-label="Delete MCP server"><Trash2 size={15} /></button>
-            </div>
+            <div className="mcp-detail-heading">
+              <div><span className="eyebrow">EDIT SERVER</span><h2>{selected.server_id}</h2></div>
+              <div className="mcp-detail-actions">
+                <button type="button" onClick={() => void testConnection()} disabled={testing || selected.status !== "ready"} title="Test connection" aria-label="Test connection"><Wifi size={15} /></button>
+                <button type="button" onClick={() => void refreshDiscovery()} disabled={testing || selected.status !== "ready"} title="Refresh capability catalog" aria-label="Refresh capability catalog"><RefreshCw size={15} /></button>
+                <button type="button" onClick={() => void remove()} disabled={saving} className="danger" title="Delete MCP server" aria-label="Delete MCP server"><Trash2 size={15} /></button>
+              </div>
           </div>
           <McpServerFields
             selected
@@ -444,7 +474,15 @@ export function McpSettings({ project }: { project: Project | null }) {
              onSave={() => void saveConfigDocument()}
              saving={savingConfig}
            />
-           {discovery && <div className="mcp-discovery"><Check size={15} /> Connection succeeded: {discovery.error}</div>}
+           {discovery?.discovery && <section className={`mcp-discovery ${discovery.status === "stale" ? "stale" : ""}`} aria-label="MCP capability catalog">
+             <div className="mcp-discovery-heading"><div><span className="eyebrow">CAPABILITY CATALOG</span><strong>{discovery.persisted === false ? "Connection test result" : discovery.status === "stale" ? "Catalog is stale" : "Catalog available"}</strong></div><span>{discoveryDateLabel(discovery.discovered_at)}</span></div>
+             <div className="mcp-discovery-grid">
+               <div><h3>Tools ({discovery.discovery.tools.length})</h3>{discovery.discovery.tools.length ? <ul>{discovery.discovery.tools.map((tool) => <li key={tool.name}><strong>{tool.name}</strong>{tool.description && <span>{tool.description}</span>}</li>)}</ul> : <p>None discovered.</p>}</div>
+               <div><h3>Prompts ({discovery.discovery.prompts.length})</h3>{discovery.discovery.prompts.length ? <ul>{discovery.discovery.prompts.map((prompt) => <li key={prompt.name}><strong>{prompt.name}</strong>{prompt.description && <span>{prompt.description}</span>}</li>)}</ul> : <p>None discovered.</p>}</div>
+               <div><h3>Resources ({discovery.discovery.resources.length})</h3>{discovery.discovery.resources.length ? <ul>{discovery.discovery.resources.map((resource) => <li key={resource.uri}><strong>{resource.name || resource.uri}</strong><span>{resource.uri}</span></li>)}</ul> : <p>None discovered.</p>}</div>
+             </div>
+           </section>}
+           {discovery && !discovery.discovery && discovery.status === "stale" && <div className="mcp-discovery stale"><span>Capability catalog is stale. Refresh to discover the current Server capabilities.</span></div>}
            <footer className="settings-save-footer"><button type="submit" className="primary" disabled={saving || loadingValues || loadingConfig || configDirty}>{saving ? "Saving..." : "Save MCP server"}</button></footer>
         </form> : <>
           <div className="mcp-detail-heading"><div><span className="eyebrow">ADD MCP SERVER</span><h2>Add an MCP server to {addTarget(scope, project)}</h2></div></div>
@@ -609,7 +647,7 @@ function McpJsonEditor({
     <textarea className="mcp-json-textarea" value={value} onChange={(event) => onChange(event.target.value)} disabled={loading} spellCheck={false} aria-label="Installed MCP server JSON" />
     <div className="mcp-json-footer">
       <small>Sensitive environment and header values are masked as <code>***</code> until revealed. Masked values are preserved on save.</small>
-      <button type="button" className="secondary" onClick={onSave} disabled={loading || saving || !dirty || blocked}><Save size={14} />{saving ? "Saving JSON..." : "Save installed JSON"}</button>
+      <button type="button" className="primary" onClick={onSave} disabled={loading || saving || !dirty || blocked}><Save size={14} />{saving ? "Saving JSON..." : "Save installed JSON"}</button>
     </div>
   </section>;
 }

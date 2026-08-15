@@ -1,3 +1,5 @@
+import asyncio
+import inspect
 import os
 from pathlib import Path
 
@@ -5,6 +7,7 @@ import pytest
 
 from app.mcp import McpManager
 from app.mcp_adapter import McpConnectionError, McpRunToolSet, connection_from_config, enumerate_session
+from app.runtime import DeepAgentsAdapter
 
 
 def test_connection_from_config_inherits_host_environment_and_expands_values(monkeypatch):
@@ -101,3 +104,53 @@ def test_run_toolset_preserves_startup_error_when_its_loop_is_closing(tmp_path: 
 
     assert toolset._thread is not None
     assert not toolset._thread.is_alive()
+
+
+def test_run_toolset_close_cancels_pending_mcp_calls(tmp_path: Path):
+    class PendingCall:
+        def __init__(self) -> None:
+            self.cancelled = False
+
+        def cancel(self) -> None:
+            self.cancelled = True
+
+    toolset = McpRunToolSet(McpManager(tmp_path / "state"), (), tmp_path / "project")
+    pending_call = PendingCall()
+    toolset._pending_calls.add(pending_call)
+
+    toolset.close()
+
+    assert pending_call.cancelled
+    assert toolset._pending_calls == set()
+
+
+def test_run_toolset_closes_an_unsubmitted_coroutine_when_cancelled(tmp_path: Path):
+    async def pending_call() -> None:
+        await asyncio.Event().wait()
+
+    toolset = McpRunToolSet(McpManager(tmp_path / "state"), (), tmp_path / "project")
+    coroutine = pending_call()
+
+    with pytest.raises(McpConnectionError, match="session is closed"):
+        toolset._submit(coroutine)
+
+    assert inspect.getcoroutinestate(coroutine) is inspect.CORO_CLOSED
+
+
+def test_adapter_cancellation_closes_and_releases_active_mcp_toolset(tmp_path: Path):
+    class ActiveToolSet:
+        def __init__(self) -> None:
+            self.close_calls = 0
+
+        def close(self) -> None:
+            self.close_calls += 1
+
+    adapter = DeepAgentsAdapter(tmp_path / "runtime")
+    toolset = ActiveToolSet()
+    adapter._register_active_mcp_toolset("run-1", toolset)
+
+    adapter.cancel_run("run-1")
+    adapter.cancel_run("run-1")
+
+    assert toolset.close_calls == 1
+    assert adapter._active_mcp_toolsets == {}

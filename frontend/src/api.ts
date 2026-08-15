@@ -96,7 +96,10 @@ export type McpDiscovery = {
   server_id: string;
   scope: McpScope;
   status: string;
-  discovery: { tools: Array<{ name: string; description?: string | null; input_schema: Record<string, unknown> }>; prompts: Array<{ name: string; description?: string | null; arguments: Array<Record<string, unknown>> }>; resources: Array<{ uri: string; name?: string | null; description?: string | null; mime_type?: string | null }> };
+  discovered_at?: string | null;
+  config_fingerprint?: string | null;
+  persisted?: boolean;
+  discovery: { tools: Array<{ name: string; description?: string | null; input_schema: Record<string, unknown> }>; prompts: Array<{ name: string; description?: string | null; arguments: Array<Record<string, unknown>> }>; resources: Array<{ uri: string; name?: string | null; description?: string | null; mime_type?: string | null }> } | null;
 };
 export type LocalSkillInstall = { scope: SkillScope; source_path: string; project_id?: string; replace?: boolean };
 export type GitSkillInstall = { scope: SkillScope; url: string; ref?: string; subdirectory?: string; project_id?: string; replace?: boolean };
@@ -567,6 +570,7 @@ export const api = {
   importMcpDocument: (input: { scope: McpScope; document: Record<string, unknown>; project_id?: string; replace?: boolean }) => request<McpCatalog>("/mcp/servers/import-document", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
   testMcpServer: (scope: McpScope, serverId: string, projectId?: string) => request<McpDiscovery>(`/mcp/servers/${scope}/${encodeURIComponent(serverId)}/test${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "POST" }),
   refreshMcpServer: (scope: McpScope, serverId: string, projectId?: string) => request<McpDiscovery>(`/mcp/servers/${scope}/${encodeURIComponent(serverId)}/refresh${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "POST" }),
+  mcpServerDiscovery: (scope: McpScope, serverId: string, projectId?: string) => request<McpDiscovery>(`/mcp/servers/${scope}/${encodeURIComponent(serverId)}/discovery${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`),
   events: (runId: string, handler: (event: RunEvent) => void): RunEventStream => {
     const stream = new EventSource(`${API}/runs/${runId}/events`);
     for (const kind of RUN_EVENT_SOURCE_KINDS) {

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from app.models import RunStatus, RuntimeEvent
+from app.models import ProjectPermissionPreset, RunStatus, RuntimeEvent
 from app.runtime import EffectiveThreadContext, ManualCompactionResult
 from app.service import RuntimeService
 from app.store import Store
@@ -38,10 +38,12 @@ class SequencedAdapter:
         self.release_first = asyncio.Event()
         self.prompts: list[str] = []
         self.profiles = []
+        self.capability_refs: list[tuple[str, ...]] = []
 
     async def start(self, request):
         self.prompts.append(request.prompt)
         self.profiles.append(request.profile)
+        self.capability_refs.append(request.mcp_capability_refs)
         if request.prompt == "first":
             self.first_started.set()
             await self.release_first.wait()
@@ -286,8 +288,16 @@ def test_second_message_is_persisted_and_runs_after_the_active_run(tmp_path: Pat
         service.adapter = adapter
 
         first_message, first_run, first_queued = await service.start(conversation_id, "first")
-        second_message, second_run, second_queued = await service.start(conversation_id, "second")
-        third_message, third_run, third_queued = await service.start(conversation_id, "third")
+        second_message, second_run, second_queued = await service.start(
+            conversation_id,
+            "second",
+            ("mcp:global:publisher",),
+        )
+        third_message, third_run, third_queued = await service.start(
+            conversation_id,
+            "third",
+            ("mcp:project:ontology", "mcp:global:publisher"),
+        )
         await adapter.first_started.wait()
 
         assert not first_queued
@@ -298,6 +308,10 @@ def test_second_message_is_persisted_and_runs_after_the_active_run(tmp_path: Pat
         assert third_run.id == second_run.id
         assert [message.id for message in store.run_input_messages(second_run.id)] == [second_message.id, third_message.id]
         assert store.run(second_run.id).status == RunStatus.QUEUED
+        assert store.run(second_run.id).capability_snapshot["mcp"]["refs"] == [
+            "mcp:global:publisher",
+            "mcp:project:ontology",
+        ]
 
         adapter.release_first.set()
         await wait_for(lambda: store.run(second_run.id).status == RunStatus.SUCCEEDED)
@@ -309,9 +323,25 @@ def test_second_message_is_persisted_and_runs_after_the_active_run(tmp_path: Pat
             "Message 1:\nsecond\n\nMessage 2:\nthird"
         )
         assert adapter.prompts == ["first", merged_prompt]
+        assert adapter.capability_refs == [(), ("mcp:global:publisher", "mcp:project:ontology")]
         assert [message.content for message in detail.messages] == ["first", "reply: first", "second", "third", f"reply: {merged_prompt}"]
         assert [event.kind async for event in service.events(first_run.id)] == ["assistant_delta", "completed"]
         assert [event.kind async for event in service.events(second_run.id)] == ["assistant_delta", "completed"]
+
+    asyncio.run(scenario())
+
+
+def test_chat_only_rejects_mcp_capability_selection(tmp_path: Path):
+    async def scenario() -> None:
+        service, store, conversation_id = runtime_service(tmp_path)
+        project_id = store.conversation_summary(conversation_id).project_id
+        store.save_project_permission_preset(project_id, ProjectPermissionPreset.CHAT_ONLY)
+
+        with pytest.raises(ValueError, match="MCP servers are unavailable in Chat Only"):
+            await service.start(conversation_id, "Use the publisher", ("mcp:global:publisher",))
+
+        assert store.conversation_detail(conversation_id).messages == []
+        assert store.queued_runs(conversation_id) == []
 
     asyncio.run(scenario())
 

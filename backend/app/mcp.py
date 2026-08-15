@@ -14,6 +14,7 @@ import re
 import subprocess
 import tempfile
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, Mapping
 from urllib.parse import urlsplit
@@ -549,6 +550,100 @@ class McpManager:
         finally:
             temporary.unlink(missing_ok=True)
 
+    @staticmethod
+    def _read_discovery(path: Path) -> dict[str, Any]:
+        """Read non-authoritative discovery metadata without blocking the catalog."""
+
+        if not path.exists():
+            return {"servers": {}}
+        try:
+            value = json.loads(path.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            return {"servers": {}}
+        if not isinstance(value, dict) or not isinstance(value.get("servers"), dict):
+            return {"servers": {}}
+        return value
+
+    @staticmethod
+    def _write_discovery(path: Path, document: Mapping[str, Any]) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, temporary_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+        temporary = Path(temporary_name)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+                json.dump(document, handle, ensure_ascii=False, indent=2)
+                handle.write("\n")
+            os.replace(temporary, path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+    def _discovery_path(self, scope: McpScope, project_path: Path | None) -> Path:
+        return self._root(scope, project_path) / "discovery.json"
+
+    def _effective_entry(self, scope: McpScope, server_id: str, project_path: Path | None) -> _ConfiguredServer:
+        entry = next((item for item in self._entries(scope, project_path) if item.descriptor.server_id == server_id), None)
+        if entry is None:
+            raise ValueError(f"MCP server '{server_id}' was not found")
+        return entry
+
+    def discovery(self, scope: McpScope, server_id: str, project_path: Path | None = None) -> dict[str, Any]:
+        """Return the last discovery record, marking it stale after config changes."""
+
+        entry = self._effective_entry(scope, server_id, project_path)
+        document = self._read_discovery(self._discovery_path(scope, project_path))
+        record = document["servers"].get(server_id)
+        if not isinstance(record, dict):
+            return {
+                "server_id": server_id,
+                "scope": scope,
+                "status": "missing",
+                "discovered_at": None,
+                "persisted": False,
+                "discovery": None,
+            }
+        status = "ready" if record.get("config_fingerprint") == entry.descriptor.config_fingerprint else "stale"
+        return {
+            "server_id": server_id,
+            "scope": scope,
+            "status": status,
+            "discovered_at": record.get("discovered_at"),
+            "config_fingerprint": record.get("config_fingerprint"),
+            "persisted": True,
+            "discovery": record.get("discovery"),
+        }
+
+    def save_discovery(
+        self,
+        scope: McpScope,
+        server_id: str,
+        discovery: Mapping[str, Any],
+        project_path: Path | None = None,
+    ) -> dict[str, Any]:
+        """Persist a successful capability directory for the current config."""
+
+        entry = self._effective_entry(scope, server_id, project_path)
+        document = self._read_discovery(self._discovery_path(scope, project_path))
+        document["servers"][server_id] = {
+            "config_fingerprint": entry.descriptor.config_fingerprint,
+            "discovered_at": datetime.now(UTC).isoformat(),
+            "discovery": dict(discovery),
+        }
+        self._write_discovery(self._discovery_path(scope, project_path), document)
+        return self.discovery(scope, server_id, project_path)
+
+    def delete_discovery(self, scope: McpScope, server_id: str, project_path: Path | None = None) -> None:
+        """Remove discovery metadata when its configured Server is deleted."""
+
+        path = self._discovery_path(scope, project_path)
+        document = self._read_discovery(path)
+        if server_id not in document["servers"]:
+            return
+        del document["servers"][server_id]
+        if document["servers"]:
+            self._write_discovery(path, document)
+        else:
+            path.unlink(missing_ok=True)
+
     def _entries(self, scope: McpScope, project_path: Path | None) -> list[_ConfiguredServer]:
         root = self._root(scope, project_path)
         entries: list[_ConfiguredServer] = []
@@ -689,6 +784,7 @@ class McpManager:
         persisted = self._read_config(path)
         persisted["mcpServers"][server_id] = next_config
         self._write_config(path, persisted)
+        self.delete_discovery(scope, server_id, project_path)
         return _public_descriptor(server_id, scope, "managed", next_config)
 
     def catalog(self, project_path: Path | None = None, scope: McpScope | None = None) -> McpCatalogResponse:
@@ -733,6 +829,7 @@ class McpManager:
                         next_config[metadata_field] = prior[metadata_field]
         servers[target_id] = next_config
         self._write_config(path, config)
+        self.delete_discovery(body.scope, target_id, project_path)
         return _public_descriptor(target_id, body.scope, "managed", servers[target_id])
 
     def delete(self, scope: McpScope, server_id: str, project_path: Path | None) -> None:
@@ -745,10 +842,18 @@ class McpManager:
             raise ValueError(f"MCP server '{server_id}' was not found in the managed configuration")
         del servers[server_id]
         self._write_config(path, config)
+        self.delete_discovery(scope, server_id, project_path)
 
     def import_file(self, scope: McpScope, source_path: str, project_path: Path | None, *, replace: bool = False) -> McpCatalogResponse:
         source, content = self._read_import_file(source_path)
         document = _normalize_mcp_document(json.loads(content))
+        prior_fingerprints = {
+            server_id: next(
+                (item.descriptor.config_fingerprint for item in self._entries(scope, project_path) if item.descriptor.server_id == server_id),
+                None,
+            )
+            for server_id in document["mcpServers"]
+        }
         root = self._root(scope, project_path)
         imports = root / "imports"
         imports.mkdir(parents=True, exist_ok=True)
@@ -757,6 +862,13 @@ class McpManager:
             digest = hashlib.sha256(str(source).encode("utf-8")).hexdigest()[:8]
             destination = imports / f"{source.stem}-{digest}{source.suffix}"
         self._write_config(destination, document)
+        for server_id in document["mcpServers"]:
+            current_fingerprint = next(
+                (item.descriptor.config_fingerprint for item in self._entries(scope, project_path) if item.descriptor.server_id == server_id),
+                None,
+            )
+            if current_fingerprint != prior_fingerprints[server_id]:
+                self.delete_discovery(scope, server_id, project_path)
         return self.catalog(project_path, scope)
 
     @staticmethod
@@ -799,4 +911,6 @@ class McpManager:
         next_servers = dict(existing)
         next_servers.update(incoming)
         self._write_config(path, {"mcpServers": next_servers})
+        for server_id in incoming:
+            self.delete_discovery(scope, server_id, project_path)
         return self.catalog(project_path, scope)

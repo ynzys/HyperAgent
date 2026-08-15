@@ -18,6 +18,11 @@ export function runAnchorMessageId(run: Run, messages: Message[]) {
   return messages.filter((message) => message.role === "user" && message.run_id === run.id).at(-1)?.id || run.trigger_message_id;
 }
 
+export type PendingConversationResult = {
+  message: Message;
+  run: Run;
+};
+
 export function streamAssistantInsertionIndex(messages: Message[], runId: string, anchorIndex: number) {
   return anchorIndex;
 }
@@ -108,6 +113,7 @@ type RunLifecycleOptions = {
   selectedConversationIdRef: MutableRefObject<string | null>;
   watchedRunIdsRef: MutableRefObject<Set<string>>;
   shouldFollowTranscriptRef: MutableRefObject<boolean>;
+  pendingConversationResultsRef?: MutableRefObject<Map<string, PendingConversationResult[]>>;
   refreshConversationList: (projectId: string, stateFilter?: "active" | "archived") => Promise<unknown>;
   isArchivedConversation: boolean;
   selectedConversationActiveRunId: string | null;
@@ -120,6 +126,7 @@ export function useRunLifecycle({
   selectedConversationIdRef,
   watchedRunIdsRef,
   shouldFollowTranscriptRef,
+  pendingConversationResultsRef,
   refreshConversationList,
   isArchivedConversation,
   selectedConversationActiveRunId,
@@ -288,6 +295,12 @@ export function useRunLifecycle({
       const result = await api.send(conversationId, messageContent, capabilityRefs);
       const runResult = result.run;
       if (!result.message?.id || !runResult?.id) throw new Error("The local Runtime returned an invalid message response. Restart the backend and try again.");
+      if (pendingConversationResultsRef) {
+        const pending = pendingConversationResultsRef.current.get(conversationId) || [];
+        if (!pending.some((item) => item.message.id === result.message.id || item.run.id === runResult.id)) {
+          pendingConversationResultsRef.current.set(conversationId, [...pending, { message: result.message, run: runResult }]);
+        }
+      }
       dispatch({ type: "SET_CONVERSATION", value: null, transform: (current) => current.conversation.id === conversationId ? {
         ...current,
         messages: current.messages.map((message) => message.id === optimistic.id ? result.message : message),

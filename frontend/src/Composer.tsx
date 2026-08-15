@@ -26,12 +26,19 @@ type ComposerProps = {
   onCompact: () => Promise<void>;
   onCancel: () => void;
   onModelSelect: (profileId: string, modelId: string) => Promise<void>;
+  sessionState?: ComposerSessionState;
+  onSessionStateChange?: (updater: (current: ComposerSessionState) => ComposerSessionState) => void;
+};
+
+export type ComposerSessionState = {
+  draft: string;
+  selectedMcpRefs: string[];
 };
 
 const SKILL_ACTIVATION_PREFIX = /^\/skill\s+(?:(?:global|project)\/)?[a-z0-9]+(?:-[a-z0-9]+)*\s*\n?/;
 
-export function Composer({ conversationId, project, queueCount, archived, runActive, compacting, cancelling, canStop, profiles, modelIdsByProfile, selectedProfileId, selectedModelId, contextCapabilityKey, modelSelectionDisabled, conversationRevision, projectPolicyVersion, onSend, onCompact, onCancel, onModelSelect }: ComposerProps) {
-  const [draft, setDraft] = useState("");
+export function Composer({ conversationId, project, queueCount, archived, runActive, compacting, cancelling, canStop, profiles, modelIdsByProfile, selectedProfileId, selectedModelId, contextCapabilityKey, modelSelectionDisabled, conversationRevision, projectPolicyVersion, onSend, onCompact, onCancel, onModelSelect, sessionState, onSessionStateChange }: ComposerProps) {
+  const [localSessionState, setLocalSessionState] = useState<ComposerSessionState>({ draft: "", selectedMcpRefs: [] });
   const [toolMenuOpen, setToolMenuOpen] = useState(false);
   const [skillMenuOpen, setSkillMenuOpen] = useState(false);
   const [projectPermissionPolicy, setProjectPermissionPolicy] = useState<PermissionPolicy | null>(null);
@@ -45,7 +52,6 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
   const [mcpCatalogLoading, setMcpCatalogLoading] = useState(false);
   const [mcpCatalogError, setMcpCatalogError] = useState<string | null>(null);
   const [mcpMenuOpen, setMcpMenuOpen] = useState(false);
-  const [selectedMcpRefs, setSelectedMcpRefs] = useState<string[]>([]);
   const toolMenuRef = useRef<HTMLDivElement>(null);
   const skillMenuRef = useRef<HTMLDivElement>(null);
   const mcpMenuRef = useRef<HTMLDivElement>(null);
@@ -53,6 +59,32 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
   const policyRequestVersionRef = useRef(0);
   const skillCatalogRequestVersionRef = useRef(0);
   const contextModelKey = `${selectedProfileId}:${selectedModelId}:${contextCapabilityKey}`;
+  const usesExternalSessionState = sessionState !== undefined && onSessionStateChange !== undefined;
+  const activeSessionState = usesExternalSessionState ? sessionState : localSessionState;
+  const draft = activeSessionState.draft;
+  const selectedMcpRefs = activeSessionState.selectedMcpRefs;
+
+  function updateSessionState(updater: (current: ComposerSessionState) => ComposerSessionState) {
+    if (usesExternalSessionState) {
+      onSessionStateChange!(updater);
+      return;
+    }
+    setLocalSessionState(updater);
+  }
+
+  function updateDraft(next: string | ((current: string) => string)) {
+    updateSessionState((current) => ({
+      ...current,
+      draft: typeof next === "function" ? next(current.draft) : next,
+    }));
+  }
+
+  function updateSelectedMcpRefs(next: string[] | ((current: string[]) => string[])) {
+    updateSessionState((current) => ({
+      ...current,
+      selectedMcpRefs: typeof next === "function" ? next(current.selectedMcpRefs) : next,
+    }));
+  }
 
   useLayoutEffect(() => {
     const textarea = textareaRef.current;
@@ -62,13 +94,12 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
   }, [draft]);
 
   useEffect(() => {
-    setDraft("");
+    if (!usesExternalSessionState) setLocalSessionState({ draft: "", selectedMcpRefs: [] });
     setToolMenuOpen(false);
     setSkillMenuOpen(false);
     setMcpMenuOpen(false);
-    setSelectedMcpRefs([]);
     setToolPolicyError(null);
-  }, [conversationId]);
+  }, [conversationId, usesExternalSessionState]);
 
   function loadSkillCatalog() {
     const projectId = project?.id;
@@ -195,14 +226,14 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
     event.preventDefault();
     const content = draft.trim();
     if (!content || archived) return;
-    setDraft("");
+    updateDraft("");
     const refs = selectedMcpRefs;
     setMcpMenuOpen(false);
     void (refs.length ? onSend(content, refs) : onSend(content));
   }
 
   function activateSkill(skill: SkillDescriptor) {
-    setDraft((current) => `/skill ${skill.scope}/${skill.name}\n${current.replace(SKILL_ACTIVATION_PREFIX, "")}`);
+    updateDraft((current) => `/skill ${skill.scope}/${skill.name}\n${current.replace(SKILL_ACTIVATION_PREFIX, "")}`);
     setSkillMenuOpen(false);
     requestAnimationFrame(() => textareaRef.current?.focus());
   }
@@ -240,6 +271,14 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
   const effectiveSkills = skillCatalog?.effective_skills || [];
   const availableMcpServers = (mcpCatalog?.servers || []).filter((server) => server.status === "ready" && server.enabled && server.trusted);
   const mcpRefFor = (server: McpServerDescriptor) => `mcp:${server.scope}:${server.server_id}`;
+  const mcpSelectionDisabled = archived || !project || !projectPermissionPolicy || toolPolicyLoading || toolPolicySaving || selectedPermissionPreset === "chat_only";
+  const mcpSelectionTitle = selectedPermissionPreset === "chat_only" ? "MCP servers are unavailable in Chat Only" : "Select trusted MCP servers";
+
+  useEffect(() => {
+    if (selectedPermissionPreset !== "chat_only") return;
+    updateSelectedMcpRefs([]);
+    setMcpMenuOpen(false);
+  }, [selectedPermissionPreset]);
 
   return <form className="composer" onSubmit={submit}>
     <div className="composer-status-row">
@@ -247,7 +286,7 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
       <ContextUsageIndicator conversationId={conversationId} draft={draft} conversationRevision={conversationRevision} modelSelectionKey={contextModelKey} canCompact={!archived && !runActive} compacting={compacting} onCompact={() => void onCompact()} />
     </div>
     <div className="composer-input-wrap">
-      <textarea ref={textareaRef} value={draft} onChange={(event) => setDraft(event.target.value)} placeholder={archived ? "Restore this chat to continue" : runActive ? "Run active - type to queue a reply" : "Ask about this project..."} disabled={archived} rows={1} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} />
+      <textarea ref={textareaRef} value={draft} onChange={(event) => updateDraft(event.target.value)} placeholder={archived ? "Restore this chat to continue" : runActive ? "Run active - type to queue a reply" : "Ask about this project..."} disabled={archived} rows={1} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} />
       <div className="composer-controls">
         <div className="composer-tool-menu-anchor" ref={toolMenuRef}>
           <button type="button" className={`composer-tool-selector${selectedPermissionPreset === "full_access" ? " full-access" : ""}`} onClick={() => { setSkillMenuOpen(false); setMcpMenuOpen(false); setToolMenuOpen((current) => !current); }} disabled={archived} aria-label={`Project tool permission: ${toolPermissionLabel}`} aria-busy={toolPolicyLoading} aria-expanded={toolMenuOpen} aria-haspopup="menu" aria-controls="project-tool-permissions-menu"><span>{toolPermissionLabel}</span><ChevronDown size={15} aria-hidden="true" /></button>
@@ -277,12 +316,12 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
           </div>}
         </div>
         <div className="composer-skill-menu-anchor" ref={mcpMenuRef}>
-          <button type="button" className={`composer-skill-selector${selectedMcpRefs.length ? " selected" : ""}`} onClick={() => { setToolMenuOpen(false); setSkillMenuOpen(false); setMcpMenuOpen((current) => !current); }} disabled={archived || !project} title="Select trusted MCP servers" aria-label="Select trusted MCP servers" aria-expanded={mcpMenuOpen} aria-haspopup="menu" aria-controls="installed-mcp-menu"><Grid2X2Plus size={17} aria-hidden="true" />{selectedMcpRefs.length > 0 && <span className="composer-selection-count composer-mcp-count">({selectedMcpRefs.length})</span>}</button>
+          <button type="button" className={`composer-skill-selector${selectedMcpRefs.length ? " selected" : ""}`} onClick={() => { setToolMenuOpen(false); setSkillMenuOpen(false); setMcpMenuOpen((current) => !current); }} disabled={mcpSelectionDisabled} title={mcpSelectionTitle} aria-label={mcpSelectionTitle} aria-expanded={mcpMenuOpen} aria-haspopup="menu" aria-controls="installed-mcp-menu"><Grid2X2Plus size={17} aria-hidden="true" />{selectedMcpRefs.length > 0 && <span className="composer-selection-count composer-mcp-count">({selectedMcpRefs.length})</span>}</button>
           {mcpMenuOpen && <div id="installed-mcp-menu" className="composer-skill-menu" role="menu" aria-label="Trusted MCP servers">
             {mcpCatalogLoading && <div className="composer-skill-menu-status" role="status">Loading MCP servers...</div>}
             {!mcpCatalogLoading && mcpCatalogError && <div className="composer-skill-menu-status error" role="alert">{mcpCatalogError}</div>}
             {!mcpCatalogLoading && !mcpCatalogError && availableMcpServers.length === 0 && <div className="composer-skill-menu-status">No enabled trusted MCP servers.</div>}
-            {!mcpCatalogLoading && availableMcpServers.map((server) => { const ref = mcpRefFor(server); const selectedRef = selectedMcpRefs.includes(ref); return <button type="button" className={`composer-skill-option${selectedRef ? " selected" : ""}`} role="menuitemcheckbox" aria-checked={selectedRef} key={ref} onClick={() => setSelectedMcpRefs((current) => selectedRef ? current.filter((item) => item !== ref) : [...current, ref])}><Grid2X2Plus size={16} aria-hidden="true" /><span><strong>{server.server_id}</strong><small>{server.transport}</small></span><span className="composer-mcp-option-meta"><em>{server.scope}</em>{selectedRef && <Check size={16} aria-hidden="true" />}</span></button>; })}
+            {!mcpCatalogLoading && availableMcpServers.map((server) => { const ref = mcpRefFor(server); const selectedRef = selectedMcpRefs.includes(ref); return <button type="button" className={`composer-skill-option${selectedRef ? " selected" : ""}`} role="menuitemcheckbox" aria-checked={selectedRef} key={ref} onClick={() => updateSelectedMcpRefs((current) => selectedRef ? current.filter((item) => item !== ref) : [...current, ref])}><Grid2X2Plus size={16} aria-hidden="true" /><span><strong>{server.server_id}</strong><small>{server.transport}</small></span><span className="composer-mcp-option-meta"><em>{server.scope}</em>{selectedRef && <Check size={16} aria-hidden="true" />}</span></button>; })}
           </div>}
         </div>
         <div className="composer-controls-spacer" />

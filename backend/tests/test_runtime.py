@@ -515,6 +515,30 @@ def test_native_permissions_and_interrupts_match_deep_agents_modes():
     }
 
 
+def test_mcp_tools_require_approval_unless_the_run_has_full_access():
+    tools = [
+        SimpleNamespace(name="mcp__global__publisher__create_draft"),
+        SimpleNamespace(name="mcp__project__records__delete_entry"),
+    ]
+
+    expected = {
+        "mcp__global__publisher__create_draft": True,
+        "mcp__project__records__delete_entry": True,
+    }
+    assert runtime._mcp_tool_interrupts(
+        permission_policy_for_preset(ProjectPermissionPreset.CONTROLLED),
+        tools,
+    ) == expected
+    assert runtime._mcp_tool_interrupts(
+        permission_policy_for_preset(ProjectPermissionPreset.PROJECT_FULL),
+        tools,
+    ) == expected
+    assert runtime._mcp_tool_interrupts(
+        permission_policy_for_preset(ProjectPermissionPreset.FULL_ACCESS),
+        tools,
+    ) == {}
+
+
 def test_local_shell_backend_policy_denies_direct_backend_calls(tmp_path: Path):
     from deepagents.backends import LocalShellBackend
 
@@ -858,11 +882,12 @@ def test_chat_only_policy_uses_base_chat_without_native_tools(tmp_path: Path, mo
 def test_mcp_capability_refs_are_resolved_into_agent_tools_and_closed(tmp_path: Path, monkeypatch):
     captured: dict[str, Any] = {}
     lifecycle: list[str] = []
-    mcp_tool = object()
+    mcp_tool = SimpleNamespace(name="mcp__global__docs__search")
 
     class FakeMcpRunToolSet:
         def __init__(self, manager, refs, project_path):
             captured["mcp_init"] = (manager, refs, project_path)
+            self.server_transports = {"mcp:global:docs": "stdio"}
 
         def start(self):
             lifecycle.append("start")
@@ -873,6 +898,10 @@ def test_mcp_capability_refs_are_resolved_into_agent_tools_and_closed(tmp_path: 
 
     class FakeStateBackend:
         pass
+
+    class FakeFilesystemBackend:
+        def __init__(self, **_kwargs):
+            pass
 
     class FakeAgentMiddleware:
         pass
@@ -915,7 +944,7 @@ def test_mcp_capability_refs_are_resolved_into_agent_tools_and_closed(tmp_path: 
             created_at=now,
             updated_at=now,
         ),
-        permission_policy=permission_policy_for_preset(ProjectPermissionPreset.CHAT_ONLY),
+        permission_policy=permission_policy_for_preset(ProjectPermissionPreset.CONTROLLED),
         mcp_capability_refs=("mcp:global:docs",),
         mcp_manager=object(),
     )
@@ -929,7 +958,7 @@ def test_mcp_capability_refs_are_resolved_into_agent_tools_and_closed(tmp_path: 
         lambda: (
             fake_create_deep_agent,
             FakeStateBackend,
-            object,
+            FakeFilesystemBackend,
             object,
             FakeAgentMiddleware,
             FakeSummarizationMiddleware,
@@ -944,6 +973,18 @@ def test_mcp_capability_refs_are_resolved_into_agent_tools_and_closed(tmp_path: 
     assert captured["mcp_init"][1] == ("mcp:global:docs",)
     assert captured["agent"]["tools"] == [mcp_tool]
     assert lifecycle == ["start", "close"]
+    assert next(event.payload for event in events if event.kind == "runtime" and event.payload.get("phase") == "mcp_loaded") == {
+        "phase": "mcp_loaded",
+        "tool_count": 1,
+        "servers": [{
+            "ref": "mcp:global:docs",
+            "scope": "global",
+            "server_id": "docs",
+            "tool_count": 1,
+            "tool_names": ["mcp__global__docs__search"],
+            "transport": "stdio",
+        }],
+    }
 
 
 def test_deep_agents_adapter_streams_only_visible_assistant_text(tmp_path: Path, monkeypatch):
@@ -1099,6 +1140,23 @@ def test_tool_run_event_callback_redacts_credentials_from_command_summaries():
     assert "top-secret" not in summary
     assert "another-secret" not in summary
     assert "third-secret" not in summary
+
+
+def test_tool_run_event_callback_marks_mcp_tools_as_mcp_source():
+    events: list[Any] = []
+
+    def publish(kind: str, payload: Any = None) -> None:
+        assert kind == "runtime_event"
+        events.append(payload)
+
+    callback = runtime.ToolRunEventCallback(publish, publish_starts_immediately=True)
+    tool_run_id = uuid4()
+    tool_name = "mcp__global__publisher__list_accounts"
+    callback.on_tool_start({"name": tool_name}, "{}", run_id=tool_run_id)
+    callback.on_tool_end({"accounts": []}, run_id=tool_run_id)
+
+    assert events[0].payload["tool"] == {"name": tool_name, "source": "mcp"}
+    assert events[1].payload["tool"] == {"name": tool_name, "source": "mcp"}
 
 
 def test_deep_agents_adapter_wires_tool_callbacks_into_agent_stream(tmp_path: Path, monkeypatch):
@@ -1336,6 +1394,116 @@ def test_deep_agents_local_shell_interrupt_executes_only_after_approval(tmp_path
     assert resumed[-1].kind == "completed"
     assert marker.read_text(encoding="utf-8").strip() == "native-shell-approved"
     assert "The local shell command ran after approval." in "".join(event.payload.get("text", "") for event in resumed)
+
+
+def test_deep_agents_mcp_tool_interrupts_until_approved(tmp_path: Path, monkeypatch):
+    import langchain_openai
+    from langchain_core.tools import StructuredTool
+
+    tool_name = "mcp__global__publisher__create_draft"
+    calls: list[str] = []
+    lifecycle: list[str] = []
+
+    def create_draft() -> str:
+        calls.append("create_draft")
+        return "draft-created"
+
+    mcp_tool = StructuredTool.from_function(
+        func=create_draft,
+        name=tool_name,
+        description="Create an external draft.",
+    )
+
+    class FakeMcpRunToolSet:
+        def __init__(self, *_args: Any):
+            pass
+
+        def start(self):
+            lifecycle.append("start")
+            return [mcp_tool]
+
+        def close(self):
+            lifecycle.append("close")
+
+    responses = iter([
+        AIMessage(
+            content="",
+            additional_kwargs={
+                "tool_calls": [{
+                    "id": "call-1",
+                    "type": "function",
+                    "function": {"name": tool_name, "arguments": "{}"},
+                }],
+            },
+        ),
+        AIMessage(content="The MCP draft was created after approval."),
+    ])
+
+    def build_model(**_kwargs: Any) -> _ToolBindingFakeModel:
+        return _ToolBindingFakeModel(messages=responses)
+
+    @contextmanager
+    def fake_model_http_client(*_args: Any, **_kwargs: Any):
+        yield object()
+
+    now = datetime.now(timezone.utc)
+    profile = ModelProfile(
+        id="profile-1",
+        name="Test profile",
+        model="test-model",
+        api_key_env="HYPERAGENT_TEST_API_KEY",
+        api_key_configured=True,
+        created_at=now,
+        updated_at=now,
+    )
+    adapter = DeepAgentsAdapter(tmp_path / "runtime")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setattr(runtime, "McpRunToolSet", FakeMcpRunToolSet)
+    monkeypatch.setattr(runtime, "_init_langchain_chat_model", build_model)
+    monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
+
+    first = asyncio.run(_collect_runtime_events(adapter, RunRequest(
+        run_id="run-mcp-approval",
+        thread_id="thread-mcp-approval",
+        project_path=tmp_path,
+        prompt="Create the external draft",
+        profile=profile,
+        permission_policy=permission_policy_for_preset(ProjectPermissionPreset.CONTROLLED),
+        mcp_capability_refs=("mcp:global:publisher",),
+        mcp_manager=object(),
+    )))
+
+    assert [event.kind for event in first] == ["runtime", "runtime", "tool_interrupt"]
+    assert first[1].payload == {
+        "phase": "mcp_loaded",
+        "tool_count": 1,
+        "servers": [{
+            "ref": "mcp:global:publisher",
+            "scope": "global",
+            "server_id": "publisher",
+            "tool_count": 1,
+            "tool_names": [tool_name],
+        }],
+    }
+    assert first[-1].payload["interrupt"]["action_requests"][0]["name"] == tool_name
+    assert calls == []
+
+    resumed = asyncio.run(_collect_runtime_events(adapter, RunRequest(
+        run_id="run-mcp-approval",
+        thread_id="thread-mcp-approval",
+        project_path=tmp_path,
+        prompt="",
+        profile=profile,
+        permission_policy=permission_policy_for_preset(ProjectPermissionPreset.CONTROLLED),
+        mcp_capability_refs=("mcp:global:publisher",),
+        mcp_manager=object(),
+        resume={"decisions": [{"type": "approve"}]},
+    )))
+
+    assert resumed[-1].kind == "completed"
+    assert calls == ["create_draft"]
+    assert "The MCP draft was created after approval." in "".join(event.payload.get("text", "") for event in resumed)
+    assert lifecycle == ["start", "close", "start", "close"]
 
 
 def test_skill_shell_resource_executes_only_after_approval_and_resumes(tmp_path: Path, monkeypatch):

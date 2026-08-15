@@ -15,7 +15,7 @@ from .compaction_quality import assess_compaction_summary
 from .context_usage import estimate_context_usage
 from pydantic import ValidationError
 
-from .models import ApprovalDecision, CapabilitySnapshotV1, ContextSettings, ContextUsage, ModelCapability, ModelProfile, RunStatus, RuntimeEvent
+from .models import ApprovalDecision, CapabilitySnapshotV1, ContextSettings, ContextUsage, ModelCapability, ModelProfile, RunStatus, RuntimeEvent, is_chat_only_permission_policy
 from .run_event_payloads import approval_event_payload, tool_action_summaries
 from .runtime import DeepAgentsAdapter, ManualCompactionResult, RunRequest, compaction_summary_text
 from .skills import SkillManager
@@ -194,8 +194,25 @@ class RuntimeService:
         conversation = self.store.conversation_summary(conversation_id)
         project = self.store.project(conversation.project_id)
         permission_policy = self.store.project_permission_policy(project.id)
+        normalized_refs = tuple(dict.fromkeys(ref.strip() for ref in capability_refs if ref.strip()))
+        for ref in normalized_refs:
+            if not ref.startswith("mcp:") or ref.count(":") != 2:
+                raise ValueError(f"Invalid MCP capability reference '{ref}'")
+        if normalized_refs and is_chat_only_permission_policy(permission_policy):
+            raise ValueError("MCP servers are unavailable in Chat Only. Choose Controlled access or higher.")
         queued_run = next((run for run in self.store.queued_runs(conversation_id) if run.id not in self._tasks), None)
         if queued_run:
+            if normalized_refs:
+                capability_snapshot = dict(queued_run.capability_snapshot)
+                existing_mcp = capability_snapshot.get("mcp")
+                mcp_snapshot = dict(existing_mcp) if isinstance(existing_mcp, dict) else {}
+                existing_refs = tuple(ref for ref in mcp_snapshot.get("refs", []) if isinstance(ref, str))
+                merged_refs = tuple(dict.fromkeys((*existing_refs, *normalized_refs)))
+                if merged_refs != existing_refs:
+                    mcp_snapshot.setdefault("version", "mcp_capability_refs.v1")
+                    mcp_snapshot["refs"] = list(merged_refs)
+                    capability_snapshot["mcp"] = mcp_snapshot
+                    queued_run = self.store.update_run_capability_snapshot(queued_run.id, capability_snapshot)
             user_message = self.store.append_queued_run_input(queued_run.id, content)
             logger.info("Message joined queued Run %s for conversation %s", queued_run.id, conversation_id)
             return "queued_join", user_message, queued_run
@@ -203,10 +220,6 @@ class RuntimeService:
         profile = self._profile_for_conversation(conversation)
         snapshot = self._snapshot(profile)
         capability_snapshot = self._capability_snapshot(profile, permission_policy)
-        normalized_refs = tuple(dict.fromkeys(ref.strip() for ref in capability_refs if ref.strip()))
-        for ref in normalized_refs:
-            if not ref.startswith("mcp:") or ref.count(":") != 2:
-                raise ValueError(f"Invalid MCP capability reference '{ref}'")
         if normalized_refs:
             capability_snapshot["mcp"] = {"version": "mcp_capability_refs.v1", "refs": list(normalized_refs)}
         skill_sources = self.skill_manager.sources_for_runtime(project)

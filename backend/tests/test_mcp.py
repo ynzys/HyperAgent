@@ -111,6 +111,45 @@ def test_manager_upsert_delete_and_import_are_file_backed(tmp_path: Path):
     assert [item.server_id for item in manager.catalog(scope="global").servers] == ["copied"]
 
 
+def test_manager_persists_discovery_and_removes_it_with_server(tmp_path: Path):
+    manager = McpManager(tmp_path / "state")
+    manager.upsert(McpServerRequest(
+        scope="global",
+        server_id="publisher",
+        transport="stdio",
+        command="wph",
+        args=["mcp"],
+    ), None)
+
+    saved = manager.save_discovery("global", "publisher", {
+        "tools": [{"name": "list_pages"}],
+        "prompts": [],
+        "resources": [],
+    })
+
+    assert saved["status"] == "ready"
+    assert saved["discovery"]["tools"][0]["name"] == "list_pages"
+    assert (manager.global_root / "discovery.json").exists()
+    assert manager.discovery("global", "publisher")["persisted"] is True
+
+    manager.upsert(McpServerRequest(
+        scope="global",
+        server_id="publisher",
+        transport="stdio",
+        command="wph",
+        args=["mcp", "--updated"],
+        replace=True,
+    ), None)
+    assert manager.discovery("global", "publisher")["status"] == "missing"
+    manager.save_discovery("global", "publisher", {"tools": [], "prompts": [], "resources": []})
+
+    manager.delete("global", "publisher", None)
+
+    assert not (manager.global_root / "discovery.json").exists()
+    with pytest.raises(ValueError, match="was not found"):
+        manager.discovery("global", "publisher")
+
+
 def test_import_document_defaults_management_flags_and_respects_explicit_false(tmp_path: Path):
     manager = McpManager(tmp_path / "state")
 

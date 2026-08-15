@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Composer } from "../Composer";
+import { Composer, type ComposerSessionState } from "../Composer";
 import { api, type PermissionPolicy, type SkillCatalog } from "../api";
 
 function deferred<T>() {
@@ -403,6 +404,39 @@ describe("Composer Skills", () => {
 describe("Composer MCP selection", () => {
   afterEach(() => vi.restoreAllMocks());
 
+  it("disables MCP selection in Chat Only", async () => {
+    vi.spyOn(api, "contextUsage").mockResolvedValue({});
+    vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue({ execution_backend: "filesystem", filesystem_read: "deny", filesystem_write: "deny", execute: "deny" });
+    const mcpServers = vi.spyOn(api, "mcpServers").mockResolvedValue({ catalog_hash: "mcp-catalog", servers: [] });
+
+    render(<Composer
+      conversationId="conversation-1"
+      project={{ id: "project-1", canonical_path: "C:/workspace/demo", display_name: "Demo", trust_state: "trusted", archived: false, removed: false }}
+      queueCount={0}
+      archived={false}
+      runActive={false}
+      compacting={false}
+      cancelling={false}
+      canStop={false}
+      profiles={[]}
+      modelIdsByProfile={{}}
+      selectedProfileId=""
+      selectedModelId=""
+      contextCapabilityKey=""
+      modelSelectionDisabled={false}
+      conversationRevision="0"
+      projectPolicyVersion={0}
+      onSend={vi.fn().mockResolvedValue(undefined)}
+      onCompact={vi.fn().mockResolvedValue(undefined)}
+      onCancel={vi.fn()}
+      onModelSelect={vi.fn().mockResolvedValue(undefined)}
+    />);
+
+    const mcpSelector = await screen.findByRole("button", { name: "MCP servers are unavailable in Chat Only" });
+    expect(mcpSelector).toBeDisabled();
+    expect(mcpServers).not.toHaveBeenCalled();
+  });
+
   it("keeps explicitly selected MCP servers for later Runs until the user clears them", async () => {
     vi.spyOn(api, "contextUsage").mockResolvedValue({});
     vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue({ execution_backend: "filesystem", filesystem_read: "interrupt", filesystem_write: "interrupt", execute: "deny" });
@@ -456,6 +490,7 @@ describe("Composer MCP selection", () => {
     />);
 
     const mcpSelector = screen.getByRole("button", { name: "Select trusted MCP servers" });
+    await waitFor(() => expect(mcpSelector).not.toBeDisabled());
     fireEvent.click(mcpSelector);
     const server = await screen.findByRole("menuitemcheckbox", { name: /HydroOntology/i });
     expect(server).toHaveTextContent("global");
@@ -477,5 +512,95 @@ describe("Composer MCP selection", () => {
     fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: /HydroOntology/i, checked: true }));
     expect(mcpSelector).not.toHaveClass("selected");
     expect(document.querySelector(".composer-mcp-count")).toBeNull();
+  });
+
+  it("restores a conversation's draft and MCP selection after the composer remounts", async () => {
+    vi.spyOn(api, "contextUsage").mockResolvedValue({});
+    vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue({ execution_backend: "filesystem", filesystem_read: "interrupt", filesystem_write: "interrupt", execute: "deny" });
+    vi.spyOn(api, "mcpServers").mockResolvedValue({
+      catalog_hash: "mcp-catalog",
+      servers: [{
+        server_id: "HydroOntology",
+        scope: "global",
+        source: "managed",
+        status: "ready",
+        error: null,
+        transport: "streamable_http",
+        command: null,
+        args: [],
+        url: "https://example.test/mcp",
+        env_keys: [],
+        header_keys: [],
+        enabled: true,
+        trusted: true,
+        tool_allowlist: [],
+        tool_denylist: [],
+        config_fingerprint: "sha256:catalog",
+        origin: null,
+        launch_mode: null,
+        npm_package: null,
+      }],
+    });
+
+    function SessionHarness() {
+      const [conversationId, setConversationId] = useState("conversation-a");
+      const [composerVisible, setComposerVisible] = useState(true);
+      const [sessions, setSessions] = useState<Record<string, ComposerSessionState>>({});
+      const sessionState = sessions[conversationId] || { draft: "", selectedMcpRefs: [] };
+
+      return <>
+        <button type="button" onClick={() => setComposerVisible(false)}>Hide composer</button>
+        <button type="button" onClick={() => setComposerVisible(true)}>Show composer</button>
+        <button type="button" onClick={() => setConversationId("conversation-a")}>Open conversation A</button>
+        <button type="button" onClick={() => setConversationId("conversation-b")}>Open conversation B</button>
+        {composerVisible && <Composer
+          conversationId={conversationId}
+          project={{ id: "project-1", canonical_path: "C:/workspace/demo", display_name: "Demo", trust_state: "trusted", archived: false, removed: false }}
+          queueCount={0}
+          archived={false}
+          runActive={false}
+          compacting={false}
+          cancelling={false}
+          canStop={false}
+          profiles={[]}
+          modelIdsByProfile={{}}
+          selectedProfileId=""
+          selectedModelId=""
+          contextCapabilityKey=""
+          modelSelectionDisabled={false}
+          conversationRevision="0"
+          projectPolicyVersion={0}
+          onSend={vi.fn().mockResolvedValue(undefined)}
+          onCompact={vi.fn().mockResolvedValue(undefined)}
+          onCancel={vi.fn()}
+          onModelSelect={vi.fn().mockResolvedValue(undefined)}
+          sessionState={sessionState}
+          onSessionStateChange={(updater) => setSessions((current) => ({
+            ...current,
+            [conversationId]: updater(current[conversationId] || { draft: "", selectedMcpRefs: [] }),
+          }))}
+        />}
+      </>;
+    }
+
+    render(<SessionHarness />);
+    const mcpSelector = screen.getByRole("button", { name: "Select trusted MCP servers" });
+    await waitFor(() => expect(mcpSelector).not.toBeDisabled());
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "First pending message\nSecond pending message" } });
+    fireEvent.click(mcpSelector);
+    fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: /HydroOntology/i }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Hide composer" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open conversation B" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show composer" }));
+    fireEvent.click(screen.getByRole("button", { name: "Hide composer" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open conversation A" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show composer" }));
+
+    await screen.findByRole("button", { name: "Project tool permission: Controlled access" });
+    expect(screen.getByRole("textbox")).toHaveValue("First pending message\nSecond pending message");
+    expect(document.querySelector(".composer-mcp-count")).toHaveTextContent("(1)");
+    fireEvent.click(screen.getByRole("button", { name: "Select trusted MCP servers" }));
+    expect(await screen.findByRole("menuitemcheckbox", { name: /HydroOntology/i, checked: true })).toBeInTheDocument();
   });
 });

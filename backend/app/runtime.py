@@ -513,6 +513,37 @@ def _system_prompt_for_run(policy: PermissionPolicy | None, *, skill_sources: Sk
     return prompt
 
 
+def _mcp_loaded_runtime_payload(
+    refs: tuple[str, ...],
+    tools: list[Any],
+    server_transports: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """Produce a non-sensitive audit record for the MCP tools given to a Run."""
+
+    tool_names = [name for tool in tools if isinstance((name := getattr(tool, "name", None)), str)]
+    servers: list[dict[str, Any]] = []
+    for ref in refs:
+        parts = ref.split(":", 2)
+        if len(parts) != 3:
+            continue
+        _, scope, server_id = parts
+        prefix = f"mcp__{scope}__{server_id}__"
+        server_tools = [name for name in tool_names if name.startswith(prefix)]
+        servers.append({
+            "ref": ref,
+            "scope": scope,
+            "server_id": server_id,
+            "tool_count": len(server_tools),
+            "tool_names": server_tools,
+            **({"transport": server_transports[ref]} if server_transports and ref in server_transports else {}),
+        })
+    return {
+        "phase": "mcp_loaded",
+        "tool_count": len(tool_names),
+        "servers": servers,
+    }
+
+
 def _native_permissions(policy: PermissionPolicy, *, skills_enabled: bool = False) -> list[Any]:
     """Create the SDK's own typed filesystem permission rules."""
 
@@ -625,6 +656,31 @@ def _native_interrupts(policy: PermissionPolicy, *, local_shell: bool) -> dict[s
         interrupts["execute"] = True
         interrupts["task"] = True
     return interrupts
+
+
+def _mcp_tool_interrupts(policy: PermissionPolicy, tools: list[Any]) -> dict[str, bool]:
+    """Require approval for explicitly loaded MCP tools outside Full access.
+
+    MCP schemas do not reliably declare whether a tool is read-only or has an
+    external side effect. Treat every selected MCP tool as approval-gated
+    unless the Run holds the same complete native capability set as the Full
+    access preset. This preserves the existing Deep Agents interrupt/resume
+    lifecycle instead of introducing a parallel MCP approval system.
+    """
+
+    is_full_access = (
+        policy.execution_backend.value == "local_shell"
+        and policy.filesystem_read is PermissionDecision.ALLOW
+        and policy.filesystem_write is PermissionDecision.ALLOW
+        and policy.execute is PermissionDecision.ALLOW
+    )
+    if is_full_access:
+        return {}
+    return {
+        name: True
+        for tool in tools
+        if isinstance((name := getattr(tool, "name", None)), str) and name
+    }
 
 
 def _strip_google_genai_api_version(base_url: str) -> str:
@@ -1226,6 +1282,8 @@ class DeepAgentsAdapter:
         self._thread_locks_guard = threading.Lock()
         self._active_clients: dict[str, Any] = {}
         self._active_clients_guard = threading.Lock()
+        self._active_mcp_toolsets: dict[str, McpRunToolSet] = {}
+        self._active_mcp_toolsets_guard = threading.Lock()
         self._effective_context_cache: dict[str, tuple[str, EffectiveThreadContext | None]] = {}
         self._effective_context_cache_guard = threading.Lock()
 
@@ -1234,10 +1292,19 @@ class DeepAgentsAdapter:
             return self._thread_locks.setdefault(thread_id, threading.Lock())
 
     def cancel_run(self, run_id: str) -> None:
-        """Interrupt an in-flight model stream when the transport exposes one."""
+        """Interrupt in-flight model and MCP transports for a cancelled Run."""
 
         with self._active_clients_guard:
             client = self._active_clients.get(run_id)
+        with self._active_mcp_toolsets_guard:
+            mcp_toolset = self._active_mcp_toolsets.pop(run_id, None)
+        if mcp_toolset is not None:
+            try:
+                mcp_toolset.close()
+            except Exception:
+                # Run cancellation remains authoritative even if a third-party
+                # MCP transport is already tearing down.
+                pass
         close = getattr(client, "close", None)
         if callable(close):
             try:
@@ -1255,6 +1322,15 @@ class DeepAgentsAdapter:
         with self._active_clients_guard:
             if self._active_clients.get(run_id) is client:
                 self._active_clients.pop(run_id, None)
+
+    def _register_active_mcp_toolset(self, run_id: str, toolset: McpRunToolSet) -> None:
+        with self._active_mcp_toolsets_guard:
+            self._active_mcp_toolsets[run_id] = toolset
+
+    def _release_active_mcp_toolset(self, run_id: str, toolset: McpRunToolSet) -> None:
+        with self._active_mcp_toolsets_guard:
+            if self._active_mcp_toolsets.get(run_id) is toolset:
+                self._active_mcp_toolsets.pop(run_id, None)
 
     def _migrate_legacy_history(self, project_path: Path, thread_id: str) -> None:
         """Copy the pre-runtime-owned archive once so existing summaries remain readable."""
@@ -1624,12 +1700,23 @@ class DeepAgentsAdapter:
                                 model = _build_chat_model(request, api_key, http_client)
                                 model.profile = {**(getattr(model, "profile", None) or {}), **capability_model_profile(request.capability)}
                                 if request.mcp_capability_refs:
+                                    if base_chat:
+                                        raise RuntimeError("MCP servers are unavailable in Chat Only. Choose Controlled access or higher.")
                                     # The manager is injected by RuntimeService for the
                                     # Run; legacy direct adapter callers remain MCP-free.
                                     if request.mcp_manager is None:
                                         raise RuntimeError("MCP manager is not configured")
                                     mcp_run_tools = McpRunToolSet(request.mcp_manager, request.mcp_capability_refs, request.project_path)
+                                    self._register_active_mcp_toolset(request.run_id, mcp_run_tools)
                                     mcp_tools = mcp_run_tools.start()
+                                    publish("runtime_event", RuntimeEvent(
+                                        kind="runtime",
+                                        payload=_mcp_loaded_runtime_payload(
+                                            request.mcp_capability_refs,
+                                            mcp_tools,
+                                            getattr(mcp_run_tools, "server_transports", None),
+                                        ),
+                                    ))
                                 preserve_provider_blocks = request.profile.provider is ModelProvider.GOOGLE_GENAI
                                 allow_image_input = request.profile.provider is not ModelProvider.OPENAI_COMPATIBLE
                                 middleware: list[Any] = [
@@ -1659,7 +1746,9 @@ class DeepAgentsAdapter:
                                     if policy is not None and not base_chat and not local_shell
                                     else None
                                 )
-                                interrupts = _native_interrupts(policy, local_shell=local_shell) if policy is not None and not base_chat else None
+                                interrupts = _native_interrupts(policy, local_shell=local_shell) if policy is not None and not base_chat else {}
+                                if policy is not None and not base_chat:
+                                    interrupts.update(_mcp_tool_interrupts(policy, mcp_tools))
                                 if policy is not None and not base_chat:
                                     # Override the SDK default only to apply the same native
                                     # tool exposure and interrupt configuration to `task`.
@@ -1778,7 +1867,10 @@ class DeepAgentsAdapter:
                                 if http_client is not None:
                                     self._release_active_client(request.run_id, http_client)
                                 if mcp_run_tools is not None:
-                                    mcp_run_tools.close()
+                                    try:
+                                        mcp_run_tools.close()
+                                    finally:
+                                        self._release_active_mcp_toolset(request.run_id, mcp_run_tools)
                 except Exception as exc:
                     publish("error", exc)
                 finally:

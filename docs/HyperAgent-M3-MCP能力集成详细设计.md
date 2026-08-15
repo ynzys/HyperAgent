@@ -1,10 +1,14 @@
 # HyperAgent M3：MCP 能力集成详细设计
 
-> 状态：MCP 初步实现，自动化验证通过，尚未进行用户手测；基于 `v0.1.6`（2026-08-13）
+> 状态：M3 MCP 基础版已闭环；基于 `v0.1.6`（2026-08-15）
+>
+> 验证：用户已完成配置、安装、选择和真实 stdio MCP 工具调用手测；自动化覆盖真实 stdio 与 Streamable HTTP loopback 的握手、枚举、调用、取消、stdio 子进程退出，以及 MCP Tool 的批准/拒绝恢复。
+>
+> 已接受边界：Run 按动态 `capability_refs` 在启动时解析配置，不承诺旧 MCP 配置的可重放执行；完整脱敏审计快照列为 MCP-P1-02 后续项。Prompt/Resource 当前只枚举和展示，不提供读取或注入桥。
 >
 > 当前路线：M3 先完成 MCP 的管理、发现、枚举、信任和按需装配；Web Research 后置为 M4 的第一个 MCP 消费场景。
 
-## 1. 设计结论
+## 1. 设计结论与当前基线
 
 MCP 是 HyperAgent 的一种外部工具来源，不是另一套 Agent Runtime。
 
@@ -30,7 +34,7 @@ HyperAgent 不实现 MCP 协议、JSON-RPC、stdio/SSE/Streamable HTTP 传输或
 - 规范化枚举 `stdio`、`sse`、`streamable_http`，兼容常见别名。
 - 在不启动连接的情况下发现和展示服务器元数据。
 - 在 Run 边界按用户选择加载 MCP Server，枚举工具并转换为 DeepAgents Tools。
-- 记录服务器、传输、实际工具清单、连接状态和工具调用事件。
+- 记录实际加载的服务器、传输、工具名/数量和工具调用事件。
 - 复用现有 Run、Permission、Approval、SSE 和 RunTimeline 合同。
 - 失败、取消、拒绝和 Run 终态时正确关闭 MCP session。
 
@@ -40,7 +44,7 @@ HyperAgent 不实现 MCP 协议、JSON-RPC、stdio/SSE/Streamable HTTP 传输或
 - 不引入 `deepagents-code` 整包，不复制其 TUI、命令系统、OAuth UI 或产品配置状态。
 - 不做 MCP 市场、远程 Server 安装器、自动依赖安装或代码沙箱。
 - 不做通用 OAuth 平台。远程鉴权先支持环境变量引用和受控 headers；OAuth 作为独立后续切片。
-- 不把 MCP Prompts/Resources 自动注入每个 Run。M3 先完成枚举和显式使用边界。
+- 不把 MCP Prompts/Resources 自动注入每个 Run，也不在 M3 提供 `prompts/get` 或 Resource 读取桥；首版只完成目录枚举和 Settings 展示。
 - 不增加全局网络总开关；服务器信任和本次 Run 的能力快照是当前约束。
 
 ## 3. 与 DeepAgents 的分工
@@ -52,9 +56,9 @@ HyperAgent 不实现 MCP 协议、JSON-RPC、stdio/SSE/Streamable HTTP 传输或
 | 连接 | 决定何时连接、何时关闭、信任和生命周期 | `mcp` SDK + adapter 创建 ClientSession 和 transport |
 | 工具 | 服务器/工具 allow-list、命名空间、权限映射、事件包装 | `langchain-mcp-adapters` 把 MCP Tool 转成 LangChain Tool |
 | Agent | 在 Run 边界决定实际暴露哪些工具 | `create_deep_agent(tools=[...])` 运行模型和工具循环 |
-| Prompt | 用户显式选择后注入 Run 输入 | MCP `prompts/get` 返回模板 |
-| Resource | 先枚举元数据，读取能力后置 | MCP Resource API |
-| 审计 | CapabilitySnapshot、RunEvent、Approval、脱敏 | 只返回协议结果，不拥有 HyperAgent 产品数据库 |
+| Prompt | 仅持久化与展示目录元数据；读取/注入后置 | MCP `prompts/list`；后续才使用 `prompts/get` |
+| Resource | 仅持久化与展示目录元数据；读取能力后置 | MCP `resources/list`；后续才使用读取 API |
+| 审计 | `mcp_loaded`、通用 Tool 事件、Approval 和脱敏目录；完整审计快照后置 | 只返回协议结果，不拥有 HyperAgent 产品数据库 |
 
 ## 4. 物理目录与配置来源
 
@@ -63,10 +67,12 @@ MCP 配置独立于 Skill 存储，但沿用全局/项目作用域：
 ```text
 %USERPROFILE%\\.hyperagent\\mcp\\
 ├─ servers.json                 # HyperAgent 管理的全局配置
+├─ discovery.json               # 持久化的 Tools/Prompts/Resources 目录
 └─ imports\\                     # 外部复制/导入的只读来源
 
 <project>\\.hyperagent\\mcp\\
 ├─ servers.json                 # HyperAgent 管理的项目配置
+├─ discovery.json               # 该项目作用域的发现目录
 └─ imports\\                     # 项目外部复制/导入的只读来源
 ```
 
@@ -164,13 +170,13 @@ mcp__project__filesystem__read_file
 ```text
 McpServer
   ├─ Tools       -> 可转换为 DeepAgents tools=[...]
-  ├─ Prompts     -> 可枚举；用户显式选择后作为 Run 输入模板
-  └─ Resources   -> 可枚举；M3 不自动注入，后续增加受控读取桥
+  ├─ Prompts     -> 可枚举、持久化并在 Settings 展示；读取/注入后置
+  └─ Resources   -> 可枚举、持久化并在 Settings 展示；受控读取桥后置
 ```
 
 工具由模型自主匹配，但只限于当前 Run 已装配的工具。模型不能自行发现未启用 Server，也不能请求 HyperAgent 直接暴露整个 MCP 目录。
 
-MCP Prompt 不自动成为 system prompt：`prompts/list` 只提供目录元数据；用户选择后调用 `prompts/get`，HyperAgent 将结果转换成明确的用户任务上下文，并写入 Run 审计。这样避免恶意 Server 借 Prompt 隐藏修改系统指令。
+MCP Prompt 不自动成为 system prompt：M3 只保存 `prompts/list` 的目录元数据，未实现用户选择、`prompts/get` 或 Run 注入。将来增加该桥接时，必须把结果转换为明确的用户任务上下文并写入 Run 审计，避免恶意 Server 借 Prompt 隐藏修改系统指令。
 
 ### 6.2 Resolver 输入与输出
 
@@ -183,9 +189,11 @@ MCP Prompt 不自动成为 system prompt：`prompts/list` 只提供目录元数�
 }
 ```
 
-`capability_refs` 是 M3 新增的可选高层引用；后端再次校验作用域、启用状态、信任和项目归属。兼容旧客户端时，缺失该字段等同于不加载 MCP。
+`capability_refs` 是 M3 的高层引用；前端普通聊天固定发送空数组，后端将空数组或缺失字段都视为不加载 MCP。Run 入队时只持久化这些 refs；Run 真正开始时才再次校验作用域、启用状态、信任和项目归属，建立 session 并枚举工具。
 
-Resolver 输出：
+当前 Run 的事实通过 `runtime:mcp_loaded` 事件写入：实际加载的 Server、传输、工具名和工具数量；后续 `tool.*` 事件以 `source=mcp` 标识 MCP 调用。这样能解释实际执行，不会把旧配置误写成可回放快照。
+
+下列完整 Resolver 输出是 MCP-P1-02 的后续审计目标，尚未写入当前 Run snapshot：
 
 ```json
 {
@@ -217,7 +225,7 @@ RuntimeService.start
   -> create_deep_agent(tools=[原生工具 + MCP LangChain Tools])
   -> DeepAgents 模型自主匹配工具
   -> MCP Tool wrapper 调用 ClientSession.call_tool
-  -> HyperAgent 持久化 mcp.tool.* / tool.* 事件
+  -> HyperAgent 持久化 runtime:mcp_loaded 与 source=mcp 的 tool.* 事件
 ```
 
 MCP 工具的异常必须映射为普通 Tool failure；不能让 Server 自己改变 Run 权限、插入隐藏工具或跳过 Approval。连接失败时 Run 明确失败或进入可恢复的 `waiting_configuration`，不能静默退回到更宽的工具集合。
@@ -233,7 +241,7 @@ M3 将“服务器信任”和“工具调用权限”分开：
 | Tool allow-list | Resolver 装配前 | 限制本次 Run 可见的 MCP 工具 |
 | Tool Approval | 实际调用前 | 处理写入、发送、删除、发布等副作用 |
 
-stdio Server 等同于允许启动一个本地外部进程，必须显式信任；项目目录中的配置不能自我批准。远程 Server 的访问属于网络副作用，M3 通过显式 Server trust 和 Run 快照约束，不新增全局网络总开关。
+stdio Server 等同于允许启动一个本地外部进程，必须显式信任；项目目录中的配置不能自我批准。远程 Server 的访问属于网络副作用，M3 通过显式 Server trust 和本次动态解析的能力引用约束，不新增全局网络总开关。
 
 MCP Server 返回的工具没有可靠的统一副作用标记时，默认按未知高风险处理：未列入 allow-list 的工具不装配；已装配但未分类的副作用调用进入 Approval 或 deny。
 
@@ -241,38 +249,32 @@ MCP Server 返回的工具没有可靠的统一副作用标记时，默认按未
 
 ### 9.1 配置持久化
 
-M3 首选文件配置，不把 MCP 原始配置复制进 Foundation SQLite。数据库只保存产品状态和脱敏摘要：
+M3 使用文件作为配置和发现目录的唯一事实来源，不在 Foundation SQLite 新增 MCP Record 表：
 
-- `McpServerRecord`：作用域、名称、配置路径、来源、启用/信任状态、指纹、更新时间。
-- `McpToolRecord`：服务器引用、工具名、描述摘要、schema hash、最后枚举时间。
-- `McpPromptRecord` / `McpResourceRecord`：仅目录元数据。
+- `servers.json` 保存受管 Server 配置和 HyperAgent 管理字段。
+- `imports/` 保存或识别外部复制/导入的来源。
+- `discovery.json` 保存最近一次 Refresh 成功取得的 Tools、Prompts、Resources 目录；Server 配置变更或删除时清理相应条目。
 
-原始配置由对应作用域的 `servers.json` 或 imports 文件持有；写入时做原子替换。
+配置写入使用临时文件和原子替换。公开 catalog 只暴露脱敏 descriptor；Settings 按需读取配置值或完整 JSON，并默认遮罩敏感值。
 
 ### 9.2 Run 快照
 
-Run snapshot 只保存：Server ID、scope、transport、config fingerprint、工具名/schema hash、resolver version 和权限摘要。禁止保存 API key、完整 headers、MCP Prompt 正文和大工具结果。
+当前 Run 在入队时只保存所选 `capability_refs`，并在启动后以 `mcp_loaded` 事件记录实际 Server、transport、工具名和数量。它不承诺旧 Server 配置、工具 schema 或连接结果可重放。
+
+MCP-P1-02 后续再增加脱敏的 Server ID/scope/transport/config fingerprint、工具名/schema hash、resolver version 和权限摘要；无论何时都禁止保存 API key、完整 headers、MCP Prompt 正文和大工具结果。
 
 ### 9.3 事件
 
-最小事件集合：
+当前事件合同：
 
 ```text
-mcp.server.discovered
-mcp.server.enabled
-mcp.server.disabled
-mcp.server.connected
-mcp.tools.loaded
-mcp.prompts.loaded
-mcp.resources.loaded
-mcp.server.failed
-mcp.tool.started
-mcp.tool.completed
-mcp.tool.failed
-mcp.server.disconnected
+runtime:mcp_loaded                 # 实际 Server、transport、工具名/数量
+tool.started/completed/failed      # payload.source = mcp
+approval.requested/resolved        # 非 Full access MCP Tool 的既有审批链路
+completed/failed/cancelled         # Run 终态触发 MCP session 关闭
 ```
 
-事件 payload 使用 server ref、transport、tool name、状态、耗时、错误分类和脱敏摘要；保留现有 `tool.*` 事件兼容前端 RunTimeline。
+这一选择复用既有 RunTimeline 和 SSE 合同，不额外制造平行的 `mcp.*` 事件族。若未来需要合规级连接审计，再在 MCP-P1-02 的快照演进中补充连接耗时、配置指纹和 schema hash。
 
 ## 10. API 与 UI 合同
 
@@ -284,14 +286,14 @@ POST   /mcp/servers
 PUT    /mcp/servers/{scope}/{server_id}
 DELETE /mcp/servers/{scope}/{server_id}
 POST   /mcp/servers/import
+POST   /mcp/servers/import-document
 POST   /mcp/servers/{scope}/{server_id}/test
 POST   /mcp/servers/{scope}/{server_id}/refresh
-GET    /mcp/servers/{scope}/{server_id}/tools
-GET    /mcp/servers/{scope}/{server_id}/prompts
-GET    /mcp/servers/{scope}/{server_id}/resources
+GET    /mcp/servers/{scope}/{server_id}/discovery
+GET/PUT /mcp/servers/{scope}/{server_id}/config
 ```
 
-API 返回 descriptor 和诊断状态，不返回 resolved secret、完整配置 headers 或原始大 schema。
+API 返回 descriptor、持久化的发现目录和诊断状态；不返回 resolved secret。Settings 的 config endpoint 默认遮罩 env/header 中的敏感值，用户显式显隐后才返回原值。
 
 ### 10.2 Settings MCP 页签
 
@@ -299,42 +301,45 @@ API 返回 descriptor 和诊断状态，不返回 resolved secret、完整配置
 
 - 左区：Global / Project 作用域、MCP Server 列表、顶部 `+ MCP Server`。
 - 右区：名称、传输分段控件、command/args 或 URL/headers、启用/信任、工具 allow-list、连接状态。
-- 操作：Save、Test connection、Refresh tools、Open config directory、Delete。
-- 工具、Prompt、Resource 使用三个子视图；默认展示枚举结果和 schema 摘要，不直接展示秘密。
+- 操作：Save、Test connection、Refresh capability catalog、查看/编辑已安装 JSON、Delete。
+- 工具、Prompt、Resource 使用三个子视图，读取 `discovery.json` 的持久化枚举结果；默认不直接展示秘密。
+- 不提供 Open config directory：直接编辑受管 JSON 已覆盖配置管理场景，避免为低价值的外部目录跳转扩展 M3。
 
 ### 10.3 Composer
 
 Composer 只显示已配置且可用的 MCP Server/能力引用，不显示每个底层工具作为用户必须理解的选项。选择服务器后提交 `capability_refs`；后端 Resolver 决定实际工具集合。
 
-## 11. 分阶段实现
+## 11. 实现状态
 
-### M3-A：合同与配置
+### M3-A：合同与配置（已完成）
 
 - `McpServerDescriptor`、`McpToolDescriptor`、`McpPromptDescriptor`、`McpResourceDescriptor`。
 - 规范化 transport、配置校验、env/secret 引用、fingerprint。
 - 全局/项目 `servers.json`、imports 扫描和 CRUD API。
 
-### M3-B：官方 Client/Adapter 接入
+### M3-B：官方 Client/Adapter 接入（已完成）
 
 - 在 backend optional dependency 中加入兼容版本的 `mcp` 与 `langchain-mcp-adapters`。
 - 实现临时测试连接、tools/prompts/resources 枚举和错误分类。
 - 实现 Run 生命周期内的 session manager；不重复启动、不泄漏进程。
 
-### M3-C：DeepAgents 装配与事件
+### M3-C：DeepAgents 装配与事件（已完成，采用兼容事件合同）
 
 - Resolver 根据 `capability_refs` 选择信任 Server。
 - 将 MCP Tools 转为 LangChain Tools 后传入 `create_deep_agent(tools=[...])`。
-- 写入 CapabilitySnapshot、mcp.* 事件和现有 tool.* 兼容事件。
+- Run 入队时保存 capability refs；启动时写入 `mcp_loaded`，MCP 工具复用标注 `source=mcp` 的现有 `tool.*` 事件。
 - 普通聊天保持零 MCP tools。
 
-### M3-D：Settings/Composer 闭环与真实 smoke
+### M3-D：Settings/Composer 闭环与真实 smoke（已完成）
 
 - Settings MCP 页签完成 CRUD、测试连接、刷新枚举、状态展示。
 - Composer 完成高层 Server 选择。
-- 至少验证一个 stdio 和一个 streamable HTTP/SSE Server；记录连接、工具枚举、调用、失败和关闭证据。
+- 已通过真实 stdio 与 Streamable HTTP loopback 自动化验证连接、枚举、调用、失败/取消与关闭；用户已手测配置、安装、选择和真实 stdio MCP 工具调用。
 
 ## 12. 退出条件与后续
 
-M3 完成后，HyperAgent 能像管理 Skill 一样管理 MCP Server，但不会把 MCP Server 当作 Skill，也不会把所有已启用服务器自动注入普通聊天。
+M3 基础版已完成：HyperAgent 能像管理 Skill 一样管理 MCP Server，但不会把 MCP Server 当作 Skill，也不会把所有已启用服务器自动注入普通聊天。
+
+M3 后续审计增强为 MCP-P1-02：记录可脱敏的配置指纹、工具 schema hash、resolver version 和权限摘要；它不改变当前动态引用与启动时解析最新可信配置的语义。Prompt/Resource 执行桥、MCP OAuth、市场、远程安装和沙箱同样不属于 M3 基础版。
 
 M4 再选择一个受信任的 Web Research MCP，将其工具映射成 `web.search` / `web.open`，验证产品级研究体验。未来如果引入 MCP OAuth、市场、远程安装或沙箱，再单独增加里程碑，不扩大 M3 的闭环范围。

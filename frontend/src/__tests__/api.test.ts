@@ -32,7 +32,7 @@ describe("api.send", () => {
     await expect(api.send("conversation-1", "queued message")).rejects.toThrow("Restart the backend");
   });
 
-  it("sends only the user message; native tools are selected by the agent", async () => {
+  it("sends an empty capability selection for an ordinary chat", async () => {
     const sendResult = { message: { id: "message-1" }, run: { id: "run-1" }, queued: false };
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(runtimeTokenResponse())
@@ -42,7 +42,22 @@ describe("api.send", () => {
     await api.send("conversation-1", "Read the project");
     expect(fetchMock).toHaveBeenNthCalledWith(2,
       "http://127.0.0.1:8765/conversations/conversation-1/messages",
-      expect.objectContaining({ body: JSON.stringify({ content: "Read the project" }) }),
+      expect.objectContaining({ body: JSON.stringify({ content: "Read the project", capability_refs: [] }) }),
+    );
+  });
+
+  it("sends the explicitly selected MCP capability references", async () => {
+    const sendResult = { message: { id: "message-1" }, run: { id: "run-1" }, queued: false };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(runtimeTokenResponse())
+      .mockResolvedValueOnce(new Response(JSON.stringify(sendResult), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await api.send("conversation-1", "List published pages", ["mcp:global:publisher"]);
+
+    expect(fetchMock).toHaveBeenNthCalledWith(2,
+      "http://127.0.0.1:8765/conversations/conversation-1/messages",
+      expect.objectContaining({ body: JSON.stringify({ content: "List published pages", capability_refs: ["mcp:global:publisher"] }) }),
     );
   });
 });

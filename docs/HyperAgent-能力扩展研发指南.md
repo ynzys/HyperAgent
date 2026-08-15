@@ -185,9 +185,13 @@ Skill 和 MCP 仍遵循按需加载：先根据用户任务匹配能力，再加
 - 读取 `/skills/<scope>/<name>/SKILL.md` 时记录持久 `skill.loaded` Run 事件，RunTimeline 显示实际加载的 Skill；普通聊天只有在 Skill 被模型按需读取时才出现该痕迹。
 - 验证退出条件：全局/项目目录发现和覆盖正确；本地/Git 安装、Git 刷新、外部复制、编辑和删除可用；Skill 资源能在允许执行的 Run 中从当前目录运行；拒绝、取消和恢复仍复用同一 Run 的权限、事件和 Approval 语义。
 
-### 7.4 里程碑 M3：MCP 能力集成（下一步）
+### 7.4 里程碑 M3：MCP 能力集成（基础版已完成）
 
-目标：先完成可管理、可枚举、可按需加载的 MCP 集成基础，让 MCP 成为 Skill 之外的另一种能力来源。Web Research 暂时后置，不为它单独实现一套临时联网工具。
+目标：完成可管理、可枚举、可按需加载的 MCP 集成基础，让 MCP 成为 Skill 之外的另一种能力来源。Web Research 继续后置，不为它单独实现一套临时联网工具。
+
+截至 2026-08-15，M3 基础版已完成：全局/项目 MCP 管理、标准 JSON 导入与外部复制识别、三种传输、npx/npm global/custom stdio 启动、持久化发现目录、Composer 按需选择、Run 装配、审批、取消清理和 Timeline 来源标识均已交付。用户已手测配置、安装、选择和真实 stdio MCP 工具调用；自动化覆盖真实 stdio 与 Streamable HTTP loopback 的握手、枚举、调用、取消和关闭。
+
+完整可回放 MCP 审计快照是 MCP-P1-02 后续项，不阻塞 M3 基础版：当前 Run 在入队时保存能力引用，并在启动时解析最新可信配置；`mcp_loaded` 与标注 `source=mcp` 的 `tool.*` 事件记录实际加载和调用事实。
 
 详细实现边界见 [HyperAgent M3 MCP 能力集成详细设计](HyperAgent-M3-MCP能力集成详细设计.md)。
 
@@ -204,7 +208,7 @@ Skill 和 MCP 仍遵循按需加载：先根据用户任务匹配能力，再加
 - 全局配置和项目配置分层管理，例如：`%USERPROFILE%\\.hyperagent\\mcp\\servers.json` 与 `<project>\\.hyperagent\\mcp\\servers.json`。
 - 支持标准 `mcpServers` JSON 结构的新增、编辑、删除、启用/禁用和导入；外部复制到受管目录的配置文件在刷新/扫描时可被识别。
 - `stdio` 启动方式提供 `npx`、`npm global` 和 `custom command` 三种入口。`npm global` 在保存时执行一次全局 npm 安装，自动解析包的 executable，并保留用户填写的 args/env；运行时继承宿主环境并优先使用 npm 全局 bin 目录。
-- 每个服务器保留作用域、来源、配置指纹、启用状态、信任状态和最后一次连接状态。全局/项目同名服务器不静默覆盖，UI 使用 `global/<name>`、`project/<name>` 标识。
+- 每个服务器保留作用域、来源、配置指纹、启用状态和信任状态；最近一次 Refresh 的 Tools、Prompts、Resources 目录保存至同作用域的 `discovery.json`。全局/项目同名服务器不静默覆盖，UI 使用 `global/<name>`、`project/<name>` 标识。
 - 发现只读取并校验元数据，不因扫描而启动进程或建立远程连接。
 
 #### 传输枚举
@@ -224,23 +228,23 @@ Skill 和 MCP 仍遵循按需加载：先根据用户任务匹配能力，再加
 - Settings 的 MCP 页签负责管理服务器；启用不等于立即连接。
 - Composer/Resolver 只把用户本次明确选择且已信任的服务器装配进 Run；普通聊天的实际 tools 仍为空。
 - 连接成功后使用 Deep Agents Code/官方 adapter 的工具发现与 `list_tools` 能力，保留工具名称、描述和 JSON Schema；工具按服务器命名空间暴露，避免全局同名冲突。
-- MCP session 按 Runtime 生命周期懒创建并复用，Run 终态、取消或失败时由 adapter 统一关闭；不为每个工具调用重复启动 stdio 进程。
-- Run CapabilitySnapshot 记录服务器 ID、作用域、传输、版本/配置 fingerprint、实际工具清单和权限摘要，不保存 API key、headers secret 或完整工具输出。
+- MCP session 按 Run 生命周期懒创建并复用，Run 终态、取消或失败时由 adapter 统一关闭；不为每个工具调用重复启动 stdio 进程。
+- 当前 Run 只在入队时记录 `capability_refs`，启动后通过 `mcp_loaded` 记录实际 Server、transport、工具名和数量；不保存 API key、headers secret 或完整工具输出。配置 fingerprint、工具 schema hash、resolver version 和权限摘要属于 MCP-P1-02 后续审计增强。
 
 #### 信任、权限与事件
 
 - 添加/导入服务器是用户明确的配置动作；项目级配置即使被发现，也不能自行获得信任。stdio 启动和远程连接都必须经过服务器级启用/信任检查。
 - MCP 工具调用复用现有 Permission/Approval 链路。只读工具可按策略允许；未知或有副作用的工具默认进入 Approval 或 deny，不能由 MCP Server 自行扩大权限。
-- 首版不做“全局网络开关”；远程 MCP 的网络访问受服务器信任和 Run 能力快照约束，严格网络沙箱作为后续安全增强。
-- 至少记录 `mcp.server.discovered`、`mcp.server.connected`、`mcp.tools.loaded`、`mcp.server.failed`、`mcp.tool.started`、`mcp.tool.completed`、`mcp.tool.failed` 和 `mcp.server.disconnected`，并映射到现有 RunTimeline/诊断语义。
+- 首版不做“全局网络开关”；远程 MCP 的网络访问受服务器信任和本次 Run 动态解析的能力引用约束，严格网络沙箱作为后续安全增强。
+- 复用现有 Run 事件合同：`runtime:mcp_loaded` 记录实际加载，`tool.started/completed/failed` 以 `source=mcp` 标识来源，既有 Approval 和终态事件记录审批与关闭；不另建平行的 `mcp.*` 事件族。
 
-#### M3 退出条件
+#### M3 基础版验收状态
 
-- 能在 Settings 中添加、编辑、删除、启用/禁用和刷新 MCP Server，并显示 `stdio`、`sse`、`streamable_http` 三类传输。
-- 能从标准 `mcpServers` 配置导入，识别外部复制的配置，且全局/项目来源和同名项可区分。
-- 普通聊天不会连接 MCP；明确选择后才建立 session、枚举工具并将工具交给 Deep Agents。
-- 至少用一个真实 stdio Server 和一个真实远程 Server 完成工具枚举与调用 smoke；失败、拒绝、取消、刷新恢复和 session 清理可追溯。
-- 不实现 MCP 市场、OAuth 平台、多服务器编排或 Web Research 产品流程。
+- 已完成 Settings 的添加、编辑、删除、启用/禁用、JSON 导入、测试连接和刷新目录，支持 `stdio`、`sse`、`streamable_http`。
+- 已完成标准 `mcpServers` 导入、外部复制识别，以及全局/项目同名 Server 的作用域区分。
+- 已完成普通聊天零 MCP tools；只有明确选择的可信 Server 才在 Run 启动时建立 session、枚举并注入 Deep Agents。
+- 已通过真实 stdio 与 Streamable HTTP loopback 完成枚举、调用、批准/拒绝、取消、刷新与 session/子进程清理验证，并完成真实 stdio MCP 用户手测。
+- 仍不实现 MCP 市场、OAuth 平台、多服务器编排、Prompt/Resource 执行桥或 Web Research 产品流程。
 
 ### 7.5 运行时演进 R1：Conversation 级热运行时（条件性改造）
 
@@ -252,7 +256,7 @@ R1 的目标是：在同一个 Conversation 的配置未变化时，复用已编
 
 #### 触发时机
 
-- 先完成 M3 的用户手测与真实 Server 闭环，再以 M4 的第一个 MCP 消费场景验证日常多轮使用；R1 不提前插入当前 MCP 收口工作。
+- M3 基础版已完成用户手测与真实 Server 验证；R1 仍不提前插入当前工作，先以 M4 的第一个 MCP 消费场景验证日常多轮使用。
 - 当测量确认“同一 Conversation 中反复选择同一 MCP”造成可感知的启动/连接等待，或需要支持有价值的有状态 MCP 会话时，启动 R1 设计与实现。
 - 若 Server 启动成本尚可、用户主要是一次性任务，维持 Run 级生命周期；不要为了预期性能先引入常驻进程复杂度。
 

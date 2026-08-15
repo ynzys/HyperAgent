@@ -1,4 +1,4 @@
-import type { ConversationState, Detail, ModelCatalog, Profile, Project, ProjectListState } from "./api";
+import type { ConversationState, Detail, ModelCapability, ModelCatalog, Profile, Project, ProjectListState } from "./api";
 import type { Conversation } from "./api";
 import type { AccentPreference, ThemePreference } from "./appearance-types";
 import type { PendingDeletion } from "./DeleteDialog";
@@ -57,6 +57,7 @@ export type AppAction =
   | { type: "SET_EXPANDED_PROJECTS"; value: Set<string> }
   | { type: "SET_LOADING_CONVERSATION_PROJECTS"; value: Set<string> }
   | { type: "SET_CATALOGS"; value: Record<string, ModelCatalog> }
+  | { type: "UPSERT_MODEL_CAPABILITY"; profileId: string; baseUrl: string; capability: ModelCapability }
   | { type: "MARK_CONVERSATION_RUN"; conversationId: string; active: boolean; runId?: string | null }
   | { type: "CLEAR_SELECTED_CONVERSATION"; conversationId: string }
   | { type: "SET_THEME"; value: ThemePreference }
@@ -183,6 +184,22 @@ export function appReducer(state: AppState, action: AppAction): AppState {
 
     case "SET_CATALOGS":
       return { ...state, catalogs: action.value };
+
+    case "UPSERT_MODEL_CAPABILITY": {
+      const current = state.catalogs[action.profileId] || { base_url: action.baseUrl, models: [], capabilities: [] };
+      const capability = action.capability;
+      return {
+        ...state,
+        catalogs: {
+          ...state.catalogs,
+          [action.profileId]: {
+            ...current,
+            models: current.models.includes(capability.model_id) ? current.models : [...current.models, capability.model_id],
+            capabilities: [...current.capabilities.filter((item) => item.model_id !== capability.model_id), capability],
+          },
+        },
+      };
+    }
 
     case "MARK_CONVERSATION_RUN": {
       const { conversationId, active, runId } = action;

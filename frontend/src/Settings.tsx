@@ -96,10 +96,11 @@ type SettingsProps = {
   onThemeChange: (theme: ThemePreference) => void;
   onAccentChange: (accent: AccentPreference) => void;
   onSaved: () => Promise<void>;
+  onModelCapabilitySaved?: (profileId: string, capability: ModelCatalog["capabilities"][number]) => void;
   onPermissionSaved: () => void;
 };
 
-export function Settings({ profiles, catalogs = {}, project = null, theme, resolvedTheme, accent, onClose, onThemeChange, onAccentChange, onSaved, onPermissionSaved }: SettingsProps) {
+export function Settings({ profiles, catalogs = {}, project = null, theme, resolvedTheme, accent, onClose, onThemeChange, onAccentChange, onSaved, onModelCapabilitySaved, onPermissionSaved }: SettingsProps) {
   const { preference, setPreference, t } = useI18n();
   const permissionTitle = (preset: ProjectPermissionPreset) => preset === "chat_only" ? t("settings.permissionChatOnly") : preset === "controlled" ? t("settings.permissionControlled") : preset === "project_full" ? t("settings.permissionProjectFull") : t("settings.permissionFullAccess");
   const permissionDetail = (preset: ProjectPermissionPreset) => preset === "chat_only" ? t("settings.permissionChatOnlyDetail") : preset === "controlled" ? t("settings.permissionControlledDetail") : preset === "project_full" ? t("settings.permissionProjectFullDetail") : t("settings.permissionFullAccessDetail");
@@ -626,7 +627,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
             <div className="model-field"><label>{t("settings.modelList")}{modelControl}</label>{catalogModelIds.includes(model) && <button type="button" className="model-remove" onClick={() => void removeModelId(model)} title={t("settings.removeModelFromList")} aria-label={t("settings.removeModel")}>{t("settings.removeModel")}</button>}<button type="button" onClick={() => void refreshModels()} disabled={refreshing || !canRefreshModels}>{refreshing ? t("settings.loadingModels") : t("settings.refresh")}</button></div>
             <div className="model-add-field"><label>{t("settings.addModelManually")}<input value={newModelId} onChange={(event) => setNewModelId(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void addModelId(); } }} placeholder={t("settings.enterModelIdExample")} /></label><button type="button" onClick={() => void addModelId()} disabled={!newModelId.trim()}>{t("settings.add")}</button></div>
             {catalogModelIds.length > 0 && <div className="catalog-count">{t("settings.cachedModels", { count: catalogModelIds.length })}</div>}
-            {selected && (!catalogLoading || catalogModelIds.length > 0) && <ModelCapabilityEditor profileId={selected.id} profileName={selected.name} defaultModelId={model} modelIds={capabilityModelIds} capabilities={catalog?.capabilities || []} onCapabilitySaved={applyCapability} onSaved={onSaved} />}
+            {selected && (!catalogLoading || catalogModelIds.length > 0) && <ModelCapabilityEditor profileId={selected.id} profileName={selected.name} defaultModelId={model} modelIds={capabilityModelIds} capabilities={catalog?.capabilities || []} onCapabilitySaved={(capability) => { applyCapability(capability); onModelCapabilitySaved?.(selected.id, capability); }} onSaved={onSaved} />}
             {error && <div className="form-error" role="alert">{error}</div>}
             <p className="secret-note">{t("settings.apiKeyStorage")}</p>
             <footer className="settings-save-footer"><button className="primary" disabled={saving || !canSaveConfiguration}>{saving ? t("common.saving") : t("settings.saveConfiguration")}</button></footer>

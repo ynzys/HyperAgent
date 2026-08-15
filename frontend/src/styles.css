@@ -1602,11 +1602,16 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 
 .model-picker {
   position: relative;
-  flex: 0 1 164px;
+  flex: 0 1 196px;
   min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
 }
 
 .model-picker-trigger {
+  flex: 1 1 auto;
+  min-width: 0;
   max-width: 164px;
   height: 32px;
   padding: 0 7px;
@@ -1635,6 +1640,46 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.model-picker-vision-toggle {
+  width: 28px;
+  height: 16px;
+  flex: 0 0 auto;
+  padding: 2px;
+  position: relative;
+  border: 1px solid var(--border-control);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-muted);
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.model-picker-vision-toggle span {
+  width: 10px;
+  height: 10px;
+  position: absolute;
+  left: 2px;
+  top: 2px;
+  border-radius: 50%;
+  background: currentColor;
+  transition: transform 120ms ease;
+}
+
+.model-picker-vision-toggle:hover:not(:disabled) {
+  border-color: var(--border-control);
+  background: var(--surface-hover-alt);
+  color: var(--text-strong);
+}
+
+.model-picker-vision-toggle.enabled {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.model-picker-vision-toggle.enabled span { transform: translateX(10px); }
+
+.model-picker-vision-toggle:disabled { cursor: not-allowed; opacity: .45; }
 
 .model-picker-menu {
   width: min(318px, calc(100vw - 40px));

@@ -55,8 +55,8 @@ const projectFullPolicy: PermissionPolicy = {
 describe("Settings model capabilities", () => {
   afterEach(() => vi.restoreAllMocks());
 
-  function renderSettings(activeProject?: Project) {
-    return render(<Settings profiles={[profile]} project={activeProject} theme="dark" resolvedTheme="dark" accent="neutral" onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()} />);
+  function renderSettings(activeProject?: Project, onModelCapabilitySaved?: (profileId: string, nextCapability: ModelCapability) => void) {
+    return render(<Settings profiles={[profile]} project={activeProject} theme="dark" resolvedTheme="dark" accent="neutral" onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onModelCapabilitySaved={onModelCapabilitySaved} onPermissionSaved={vi.fn()} />);
   }
 
   it("saves limits through the selected model capability endpoint instead of the connection profile", async () => {
@@ -74,6 +74,19 @@ describe("Settings model capabilities", () => {
       vision_input: false,
     }));
     expect(saveProfile).not.toHaveBeenCalled();
+  });
+
+  it("immediately reports a saved vision capability to the chat catalog", async () => {
+    vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
+    const savedCapability = { ...capability, vision_input: true };
+    vi.spyOn(api, "saveModelCapability").mockResolvedValue(savedCapability);
+    const onModelCapabilitySaved = vi.fn();
+    renderSettings(undefined, onModelCapabilitySaved);
+
+    fireEvent.click(await screen.findByLabelText("Supports vision input"));
+    fireEvent.click(screen.getByRole("button", { name: "Save model capability" }));
+
+    await waitFor(() => expect(onModelCapabilitySaved).toHaveBeenCalledWith("profile-1", savedCapability));
   });
 
   it("keeps model capability fields out of a normal connection save", async () => {

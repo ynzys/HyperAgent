@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Bot, Check, ChevronDown, ChevronLeft, X } from "lucide-react";
-import type { Profile } from "./api";
+import type { ModelCapability, Profile } from "./api";
 import { usePopupClose } from "./usePopupClose";
 import { focusFirstMenuItem, handleMenuKeyDown, restoreTriggerFocus } from "./menu-focus";
 import { useI18n } from "./i18n";
@@ -11,23 +11,28 @@ type ModelPickerProps = {
   modelIdsByProfile: Record<string, string[]>;
   selectedProfileId: string;
   selectedModelId: string;
+  selectedModelCapability?: ModelCapability;
   disabled: boolean;
   onSelect: (profileId: string, modelId: string) => Promise<void>;
+  onVisionInputChange?: (profileId: string, modelId: string, visionInput: boolean) => Promise<void>;
 };
 
-export function ModelPicker({ conversationId, profiles, modelIdsByProfile, selectedProfileId, selectedModelId, disabled, onSelect }: ModelPickerProps) {
+export function ModelPicker({ conversationId, profiles, modelIdsByProfile, selectedProfileId, selectedModelId, selectedModelCapability, disabled, onSelect, onVisionInputChange }: ModelPickerProps) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState<"profiles" | "models">("profiles");
   const [pendingProfileId, setPendingProfileId] = useState(selectedProfileId);
   const [submitting, setSubmitting] = useState(false);
+  const [visionSaving, setVisionSaving] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const pendingProfile = profiles.find((profile) => profile.id === pendingProfileId);
   const pendingModels = pendingProfile ? modelIdsByProfile[pendingProfile.id] || [] : [];
-  const isDisabled = disabled || !profiles.length || submitting;
+  const isDisabled = disabled || !profiles.length || submitting || visionSaving;
+  const visionDisabled = disabled || submitting || visionSaving || !selectedProfileId || !selectedModelId || !onVisionInputChange;
   const label = selectedModelId || t("chat.chooseModel");
+  const visionInput = selectedModelCapability?.vision_input ?? false;
 
   useEffect(() => {
     setOpen(false);
@@ -68,11 +73,26 @@ export function ModelPicker({ conversationId, profiles, modelIdsByProfile, selec
     }
   }
 
+  async function changeVisionInput() {
+    if (visionDisabled || !onVisionInputChange) return;
+    setVisionSaving(true);
+    try {
+      await onVisionInputChange(selectedProfileId, selectedModelId, !visionInput);
+    } catch {
+      // The caller reports the persistence failure in the application notice.
+    } finally {
+      setVisionSaving(false);
+    }
+  }
+
   return <div className="model-picker" ref={rootRef}>
     <button type="button" ref={triggerRef} className="model-picker-trigger" onClick={openPicker} disabled={isDisabled} aria-haspopup="dialog" aria-expanded={open} title={label}>
       <Bot size={16} />
       <span>{label}</span>
       <ChevronDown size={15} />
+    </button>
+    <button type="button" className={`model-picker-vision-toggle${visionInput ? " enabled" : ""}`} role="switch" aria-checked={visionInput} aria-label={t("chat.supportsVision")} title={t("chat.supportsVision")} onClick={() => void changeVisionInput()} disabled={visionDisabled} aria-busy={visionSaving}>
+      <span aria-hidden="true" />
     </button>
     {open && <div ref={menuRef} className="model-picker-menu" role="dialog" aria-label={t("chat.chooseChatModel")} onKeyDown={(event) => handleMenuKeyDown(event, menuRef.current, closePicker, triggerRef)}>
       <div className="model-picker-menu-head">

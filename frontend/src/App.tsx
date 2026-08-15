@@ -1,7 +1,7 @@
 import { Fragment, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Monitor, Moon, PanelLeftOpen, PanelRightClose, PanelRightOpen, Scan, SquareMinus, Sun } from "lucide-react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { api, type ApprovalDecision, type Conversation, type Detail, type Message, type MessageAttachment, type ModelCatalog, type Profile, type Project, type ProjectListState, type Run } from "./api";
+import { api, type ApprovalDecision, type Conversation, type Detail, type Message, type MessageAttachment, type ModelCapability, type Profile, type Project, type ProjectListState, type Run } from "./api";
 import { ArchiveProjectDialog, DeleteConversationDialog, DeleteProjectDialog, RemoveProjectDialog } from "./DeleteDialog";
 import type { PendingDeletion } from "./DeleteDialog";
 import { Settings } from "./Settings";
@@ -144,6 +144,7 @@ export function App() {
   const [activeConversationDrag, setActiveConversationDrag] = useReducer((_: { projectId: string; conversationId: string } | null, value: { projectId: string; conversationId: string } | null) => value, null);
   const projectListStateRef = useRef(state.projectListState);
   const projectListRequestIdRef = useRef(0);
+  const catalogRequestVersionRef = useRef(0);
   const projectOrderQueuesRef = useRef(new Map<ProjectListState, LatestOrderWriteQueue<Project[]>>());
   const conversationOrderQueuesRef = useRef(new Map<string, LatestOrderWriteQueue<Conversation[]>>());
   const resolvedTheme = state.theme === "system" ? systemTheme : state.theme;
@@ -410,6 +411,7 @@ export function App() {
   }
 
   async function loadCatalogs(nextProfiles: Profile[]) {
+    const requestVersion = ++catalogRequestVersionRef.current;
     const entries = await Promise.all(nextProfiles.map(async (profile) => {
       try {
         return [profile.id, await api.profileModels(profile.id)] as const;
@@ -417,6 +419,7 @@ export function App() {
         return [profile.id, { base_url: profile.base_url, models: [], capabilities: [] }] as const;
       }
     }));
+    if (requestVersion !== catalogRequestVersionRef.current) return;
     dispatch({ type: "SET_CATALOGS", value: Object.fromEntries(entries) });
   }
 
@@ -724,6 +727,33 @@ export function App() {
     }
   }
 
+  function applyModelCapability(profileId: string, saved: ModelCapability) {
+    catalogRequestVersionRef.current += 1;
+    const profile = state.profiles.find((item) => item.id === profileId);
+    dispatch({
+      type: "UPSERT_MODEL_CAPABILITY",
+      profileId,
+      baseUrl: profile?.base_url || "",
+      capability: saved,
+    });
+  }
+
+  async function updateModelVisionInput(profileId: string, modelId: string, visionInput: boolean) {
+    const catalog = state.catalogs[profileId];
+    const existingCapability = catalog?.capabilities.find((capability) => capability.model_id === modelId);
+    try {
+      const saved = await api.saveModelCapability(profileId, {
+        model_id: modelId,
+        context_window: existingCapability?.context_window ?? null,
+        vision_input: visionInput,
+      });
+      applyModelCapability(profileId, saved);
+    } catch (error) {
+      dispatch({ type: "SET", key: "notice", value: (error as Error).message });
+      throw error;
+    }
+  }
+
   return <>
     <main className={`shell${previewOpen ? " preview-open" : ""}${previewMaximized ? " preview-maximized" : ""}${shellLayout.sidebarCollapsed ? " sidebar-collapsed" : ""}${state.showSettings ? " shell-hidden" : ""}`} style={shellStyle} data-theme={resolvedTheme} data-accent={state.accent} hidden={state.showSettings} aria-hidden={state.showSettings || undefined} onContextMenu={(event) => { if (shouldSuppressWorkspaceContextMenu(event.target)) event.preventDefault(); }}>
     <div ref={conversationDragOverlayRootRef} className="conversation-drag-overlay-root" />
@@ -805,7 +835,7 @@ export function App() {
           {showRunActivityIndicator && <RunActivityIndicator status={activeRunStatus} />}
           {state.conversation.approvals.filter((approval) => approval.status === "pending" && approvableRunIds.has(approval.run_id)).map((approval) => <ApprovalCard key={approval.id} approval={approval} deciding={decidingApprovalId === approval.id} onDecide={decideApproval} />)}
         </div>
-        <Composer conversationId={state.conversation.conversation.id} project={state.project} queueCount={queuedMessageCount} archived={isArchivedConversation} runActive={isSelectedConversationRunning} compacting={isCompacting} cancelling={isCancellingSelectedRun} canStop={Boolean(selectedConversationActiveRunId)} profiles={state.profiles} modelIdsByProfile={modelIdsByProfile} selectedProfileId={selectedProfileId} selectedModelId={selectedModelId} contextCapabilityKey={contextCapabilityKey} modelSelectionDisabled={state.isLoadingConversation || isSelectedConversationRunning || isArchivedConversation || state.isChangingModel || isCompacting} conversationRevision={contextRevision} projectPolicyVersion={state.projectPolicyVersion} onSend={send} onCompact={compactConversation} onCancel={() => void cancel()} onModelSelect={updateConversationModel} sessionState={composerSessionState} onSessionStateChange={updateComposerSessionState} />
+        <Composer conversationId={state.conversation.conversation.id} project={state.project} queueCount={queuedMessageCount} archived={isArchivedConversation} runActive={isSelectedConversationRunning} compacting={isCompacting} cancelling={isCancellingSelectedRun} canStop={Boolean(selectedConversationActiveRunId)} profiles={state.profiles} modelIdsByProfile={modelIdsByProfile} selectedProfileId={selectedProfileId} selectedModelId={selectedModelId} selectedModelCapability={selectedModelCapability} contextCapabilityKey={contextCapabilityKey} modelSelectionDisabled={state.isLoadingConversation || isSelectedConversationRunning || isArchivedConversation || state.isChangingModel || isCompacting} conversationRevision={contextRevision} projectPolicyVersion={state.projectPolicyVersion} onSend={send} onCompact={compactConversation} onCancel={() => void cancel()} onModelSelect={updateConversationModel} onVisionInputChange={updateModelVisionInput} sessionState={composerSessionState} onSessionStateChange={updateComposerSessionState} />
       </>}
     </section>
     <PreviewRail
@@ -836,6 +866,7 @@ export function App() {
       onThemeChange={(theme) => dispatch({ type: "SET_THEME", value: theme })}
       onAccentChange={(accent) => dispatch({ type: "SET_ACCENT", value: accent })}
       onSaved={refreshProfiles}
+      onModelCapabilitySaved={applyModelCapability}
       onPermissionSaved={() => dispatch({ type: "INCREMENT_PROJECT_POLICY_VERSION" })}
     />}
   </>;

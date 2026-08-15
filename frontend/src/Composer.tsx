@@ -1,6 +1,6 @@
 import { ClipboardEvent, Fragment, FormEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check, ChevronDown, CircleArrowUp, CircleStop, Grid2X2Plus, Hand, ImagePlus, MessageSquareText, ShieldAlert, X, Zap } from "lucide-react";
-import { api, type McpCatalog, type McpServerDescriptor, type MessageAttachment, type PermissionPolicy, type Profile, type Project, type ProjectPermissionPreset, type SkillCatalog, type SkillDescriptor } from "./api";
+import { api, type McpCatalog, type McpServerDescriptor, type MessageAttachment, type ModelCapability, type PermissionPolicy, type Profile, type Project, type ProjectPermissionPreset, type SkillCatalog, type SkillDescriptor } from "./api";
 import { ContextUsageIndicator } from "./ContextUsageIndicator";
 import { ModelPicker } from "./ModelPicker";
 import { PERMISSION_PRESETS, presetForPolicy } from "./permissionPresets";
@@ -19,6 +19,7 @@ type ComposerProps = {
   modelIdsByProfile: Record<string, string[]>;
   selectedProfileId: string;
   selectedModelId: string;
+  selectedModelCapability?: ModelCapability;
   contextCapabilityKey: string;
   modelSelectionDisabled: boolean;
   conversationRevision: string;
@@ -27,6 +28,7 @@ type ComposerProps = {
   onCompact: () => Promise<void>;
   onCancel: () => void;
   onModelSelect: (profileId: string, modelId: string) => Promise<void>;
+  onVisionInputChange?: (profileId: string, modelId: string, visionInput: boolean) => Promise<void>;
   sessionState?: ComposerSessionState;
   onSessionStateChange?: (updater: (current: ComposerSessionState) => ComposerSessionState) => void;
 };
@@ -45,7 +47,7 @@ function fileNames(files: File[]) {
   return files.map((file) => file.name || "unnamed image").join(", ");
 }
 
-export function Composer({ conversationId, project, queueCount, archived, runActive, compacting, cancelling, canStop, profiles, modelIdsByProfile, selectedProfileId, selectedModelId, contextCapabilityKey, modelSelectionDisabled, conversationRevision, projectPolicyVersion, onSend, onCompact, onCancel, onModelSelect, sessionState, onSessionStateChange }: ComposerProps) {
+export function Composer({ conversationId, project, queueCount, archived, runActive, compacting, cancelling, canStop, profiles, modelIdsByProfile, selectedProfileId, selectedModelId, selectedModelCapability, contextCapabilityKey, modelSelectionDisabled, conversationRevision, projectPolicyVersion, onSend, onCompact, onCancel, onModelSelect, onVisionInputChange, sessionState, onSessionStateChange }: ComposerProps) {
   const { t } = useI18n();
   const [localSessionState, setLocalSessionState] = useState<ComposerSessionState>({ draft: "", selectedMcpRefs: [] });
   const [toolMenuOpen, setToolMenuOpen] = useState(false);
@@ -425,7 +427,7 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
         <input ref={imageInputRef} className="composer-image-input" type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => void addImageFiles(Array.from(event.target.files || []))} />
         <button type="button" className="composer-skill-selector" onClick={() => imageInputRef.current?.click()} disabled={archived || attachmentUploadCount > 0 || pendingImageAttachments.length >= 8} title={t("chat.attachImage")} aria-label={t("chat.attachImage")}><ImagePlus size={17} aria-hidden="true" /></button>
         <div className="composer-controls-spacer" />
-        <ModelPicker conversationId={conversationId} profiles={profiles} modelIdsByProfile={modelIdsByProfile} selectedProfileId={selectedProfileId} selectedModelId={selectedModelId} disabled={modelSelectionDisabled} onSelect={onModelSelect} />
+        <ModelPicker conversationId={conversationId} profiles={profiles} modelIdsByProfile={modelIdsByProfile} selectedProfileId={selectedProfileId} selectedModelId={selectedModelId} selectedModelCapability={selectedModelCapability} disabled={modelSelectionDisabled} onSelect={onModelSelect} onVisionInputChange={onVisionInputChange} />
         {runActive
           ? (cancelling ? <span className="composer-btn cancelling">{t("chat.stopping")}</span> : <button type="button" className="composer-btn stop" onClick={onCancel} disabled={!canStop} title={t("chat.stopRun")} aria-label={t("chat.stopRun")}><CircleStop size={28} strokeWidth={1.5} /></button>)
           : <button type="submit" className="composer-btn send" disabled={(!draft.trim() && pendingImageAttachments.length === 0) || archived || attachmentUploadCount > 0} title={t("chat.sendMessage")} aria-label={t("chat.sendMessage")}><CircleArrowUp size={28} strokeWidth={1.5} /></button>}

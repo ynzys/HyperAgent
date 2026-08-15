@@ -31,4 +31,25 @@ describe("ModelPicker", () => {
 
     await waitFor(() => expect(onSelect).toHaveBeenCalledWith("qwen", "qwen-3"));
   });
+
+  it("persists the current model's vision capability from the chat control", async () => {
+    const onVisionInputChange = vi.fn().mockResolvedValue(undefined);
+    render(<ModelPicker
+      conversationId="conversation-1"
+      profiles={profiles}
+      modelIdsByProfile={{ deepseek: ["deepseek-v4-flash"] }}
+      selectedProfileId="deepseek"
+      selectedModelId="deepseek-v4-flash"
+      selectedModelCapability={{ model_id: "deepseek-v4-flash", context_window: 32768, vision_input: false, source: "manual" }}
+      disabled={false}
+      onSelect={vi.fn().mockResolvedValue(undefined)}
+      onVisionInputChange={onVisionInputChange}
+    />);
+
+    const toggle = screen.getByRole("switch", { name: "Supports vision input" });
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    fireEvent.click(toggle);
+
+    await waitFor(() => expect(onVisionInputChange).toHaveBeenCalledWith("deepseek", "deepseek-v4-flash", true));
+  });
 });

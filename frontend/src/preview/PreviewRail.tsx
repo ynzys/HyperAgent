@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { ArrowRight, ChevronsLeft, ChevronsRight, Copy, ExternalLink, Eye, EyeOff, File, FileAudio, FileImage, FileText, FileVideo, FolderOpen, Globe, Pencil, Plus, RefreshCw, RotateCcw, Save, X, ZoomIn, ZoomOut } from "lucide-react";
 import { api, type Project, type TreeItem } from "../api";
 import { ResourceContentView, WebContentView } from "./ResourceContentView";
 import { ResourceContextMenu } from "./ResourceContextMenu";
 import { ResourceTree } from "./ResourceTree";
 import { isEditableResource, resourceKind, type ResourceTab } from "./resource-types";
+import { useI18n } from "../i18n";
 import "./PreviewRail.css";
 
 type CachedContent = { content: string; revision: string | null; loading: boolean; error: string | null; dirty: boolean };
@@ -30,12 +31,16 @@ type ProjectPreviewWorkspace = {
   webZooms: Record<string, number>;
   imageFits: Record<string, boolean>;
   imageZooms: Record<string, number>;
+  explorerWidth: number;
 };
 
 const tabId = (path: string) => `file:${path}`;
 const IMAGE_ZOOM_STEP = 0.05;
 const IMAGE_ZOOM_MIN = 0.25;
 const IMAGE_ZOOM_MAX = 3;
+const EXPLORER_DEFAULT_WIDTH = 190;
+const EXPLORER_RESIZE_STEP = 16;
+const EXPLORER_RESIZE_LARGE_STEP = 40;
 const MAX_HANDLED_MESSAGE_IMAGE_REQUESTS = 100;
 // Cap retained preview workspaces so switching across many project/conversation
 // pairs cannot grow this map without bound. The active workspace is never evicted.
@@ -69,6 +74,7 @@ function createProjectPreviewWorkspace(projectId = ""): ProjectPreviewWorkspace 
     webZooms: {},
     imageFits: {},
     imageZooms: {},
+    explorerWidth: EXPLORER_DEFAULT_WIDTH,
   };
 }
 
@@ -106,10 +112,13 @@ function resourceTabIcon(tab: ResourceTab) {
 }
 
 export function PreviewRail({ project, workspaceKey, open, occluded = false, onNotice, onRecognizeImage, canRecognizeImages = false, messageImagePreview = null }: PreviewRailProps) {
+  const { t } = useI18n();
   const [workspaces, setWorkspaces] = useState<Record<string, ProjectPreviewWorkspace>>({});
   const [resourceMenu, setResourceMenu] = useState<ResourceMenuState | null>(null);
   const handledMessageImageRequestsRef = useRef(new Set<string>());
   const nativeLayoutEpochRef = useRef({ scope: "", value: 0 });
+  const resourceBodyRef = useRef<HTMLDivElement | null>(null);
+  const explorerResizePointerRef = useRef<number | null>(null);
   const projectId = project?.id || null;
   const activeWorkspaceKey = workspaceKey || (projectId ? `${projectId}:` : null);
   const workspace = projectId && activeWorkspaceKey ? workspaces[activeWorkspaceKey] || createProjectPreviewWorkspace(projectId) : createProjectPreviewWorkspace();
@@ -141,6 +150,23 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onN
     updateWorkspace(activeWorkspaceKey, projectId, update);
   }
 
+  function boundedExplorerWidth(desiredWidth: number) {
+    const bodyWidth = resourceBodyRef.current?.getBoundingClientRect().width || EXPLORER_DEFAULT_WIDTH * 1.5;
+    const maxWidth = Math.max(EXPLORER_DEFAULT_WIDTH, Math.floor(bodyWidth * 2 / 3));
+    return Math.min(maxWidth, Math.max(EXPLORER_DEFAULT_WIDTH, Math.round(desiredWidth)));
+  }
+
+  function setExplorerWidth(desiredWidth: number) {
+    const nextWidth = boundedExplorerWidth(desiredWidth);
+    updateCurrentWorkspace((current) => current.explorerWidth === nextWidth ? current : { ...current, explorerWidth: nextWidth });
+  }
+
+  function resizeExplorerAt(clientX: number) {
+    const bounds = resourceBodyRef.current?.getBoundingClientRect();
+    if (!bounds) return;
+    setExplorerWidth(bounds.right - clientX);
+  }
+
   const activeTab = tabs.find((tab) => tab.id === activeId) || null;
   const explorerVisible = activeTab?.kind === "web" ? workspace.webExplorerVisible : workspace.explorerVisible;
   const activeKind = activeTab?.kind === "file" ? resourceKind(activeTab.path) : null;
@@ -149,6 +175,7 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onN
   const activePageZoom = activeTab ? webZooms[activeTab.id] || 1 : 1;
   const activeImageFit = activeTab ? imageFits[activeTab.id] ?? true : true;
   const activeImageZoom = activeTab ? imageZooms[activeTab.id] || 1 : 1;
+  const explorerWidth = workspace.explorerWidth || EXPLORER_DEFAULT_WIDTH;
   const activeContent = activeTab?.kind === "file" ? contents[activeTab.path] : undefined;
   const breadcrumb = useMemo(() => activeTab?.kind === "file" ? activeTab.path.split("/") : [], [activeTab]);
   const nativeLayoutScope = [
@@ -276,9 +303,9 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onN
     const normalizedUrl = normalizeWebNavigationUrl(url);
     const tabUrl = normalizedUrl || (allowInitialUrl ? url.trim() : "");
     if (!tabUrl && !allowInitialUrl) return;
-    let name = "Web";
+    let name = t("preview.web");
     try {
-      name = new URL(tabUrl).hostname || "Web";
+      name = new URL(tabUrl).hostname || t("preview.web");
     } catch {
       // The native bridge only emits normalized HTTP(S) addresses.
     }
@@ -306,7 +333,7 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onN
 
   function closeTab(id: string) {
     const tab = tabs.find((item) => item.id === id);
-    if (tab?.kind === "file" && contents[tab.path]?.dirty && !window.confirm(`Discard unsaved changes to ${tab.name}?`)) return;
+    if (tab?.kind === "file" && contents[tab.path]?.dirty && !window.confirm(t("preview.discardChanges", { name: tab.name }))) return;
     if (!project) return;
     updateCurrentWorkspace((current) => {
       const index = current.tabs.findIndex((item) => item.id === id);
@@ -357,7 +384,7 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onN
     try {
       await navigator.clipboard.writeText(activeTab.path);
     } catch {
-      onNotice("Unable to copy the relative path");
+      onNotice(t("preview.unableCopyRelative"));
     }
   }
 
@@ -369,7 +396,7 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onN
       await navigator.clipboard.writeText(absolutePath);
       setResourceMenu(null);
     } catch {
-      onNotice("Unable to copy the resource path");
+      onNotice(t("preview.unableCopyPath"));
     }
   }
 
@@ -394,7 +421,7 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onN
   async function renameResource(item: TreeItem) {
     if (!project) return;
     setResourceMenu(null);
-    const newName = window.prompt(`Rename ${item.name}`, item.name)?.trim();
+    const newName = window.prompt(t("preview.renamePrompt", { name: item.name }), item.name)?.trim();
     if (!newName || newName === item.name) return;
     try {
       const renamed = await api.renameResource(project.id, item.path, newName);
@@ -412,7 +439,7 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onN
   }
 
   async function deleteResource(item: TreeItem) {
-    if (!project || !window.confirm(`Delete ${item.kind === "directory" ? "folder" : "file"} "${item.name}"? This cannot be undone.`)) return;
+    if (!project || !window.confirm(t("preview.deletePrompt", { kind: item.kind === "directory" ? t("preview.folder") : t("preview.file"), name: item.name }))) return;
     setResourceMenu(null);
     try {
       await api.deleteResource(project.id, item.path);
@@ -455,12 +482,12 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onN
   function navigateWeb(tabId: string, url: string) {
     const normalizedUrl = normalizeWebNavigationUrl(url);
     if (!normalizedUrl) {
-      onNotice("Enter a complete HTTP or HTTPS address");
+      onNotice(t("preview.completeAddress"));
       return;
     }
-    let name = "Web";
+    let name = t("preview.web");
     try {
-      name = new URL(normalizedUrl).hostname || "Web";
+      name = new URL(normalizedUrl).hostname || t("preview.web");
     } catch {
       // Preserve a useful tab name while the address is incomplete.
     }
@@ -474,9 +501,9 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onN
   function reflectWebNavigation(targetWorkspaceKey: string, targetProjectId: string, tabId: string, url: string) {
     const normalizedUrl = normalizeWebNavigationUrl(url);
     if (!normalizedUrl) return;
-    let name = "Web";
+    let name = t("preview.web");
     try {
-      name = new URL(normalizedUrl).hostname || "Web";
+      name = new URL(normalizedUrl).hostname || t("preview.web");
     } catch {
       // The bridge only sends normalized HTTP(S) addresses.
     }
@@ -534,44 +561,94 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onN
   }));
 
   const activeFileActions = activeTab?.kind === "file" && !activeTab.previewUrl ? <>
-    <button type="button" onClick={() => updateCurrentWorkspace((current) => ({ ...current, editing: !current.editing }))} disabled={!activeKind || !isEditableResource(activeKind)} title={editing ? "View rendered content" : "Edit source"} aria-label={editing ? "View rendered content" : "Edit source"}>{editing ? <Eye size={15} /> : <Pencil size={15} />}</button>
-    {activeContent?.dirty && <button type="button" onClick={() => void saveActiveContent()} title="Save file" aria-label="Save file"><Save size={15} /></button>}
-    <button type="button" onClick={() => void copyActivePath()} title="Copy relative path" aria-label="Copy relative path"><Copy size={15} /></button>
+    <button type="button" onClick={() => updateCurrentWorkspace((current) => ({ ...current, editing: !current.editing }))} disabled={!activeKind || !isEditableResource(activeKind)} title={editing ? t("preview.viewRendered") : t("preview.editSource")} aria-label={editing ? t("preview.viewRendered") : t("preview.editSource")}>{editing ? <Eye size={15} /> : <Pencil size={15} />}</button>
+    {activeContent?.dirty && <button type="button" onClick={() => void saveActiveContent()} title={t("preview.saveFile")} aria-label={t("preview.saveFile")}><Save size={15} /></button>}
+    <button type="button" onClick={() => void copyActivePath()} title={t("preview.copyRelative")} aria-label={t("preview.copyRelative")}><Copy size={15} /></button>
   </> : null;
 
   const activePageActions = activePage && project && activeTab ? <>
-    <button type="button" onClick={() => setWebZoom(activeTab.id, activePageZoom - 0.1)} disabled={activePageZoom <= 0.5} title={`Zoom out (${Math.round(activePageZoom * 100)}%)`} aria-label="Zoom out"><ZoomOut size={15} /></button>
-    <button type="button" onClick={() => setWebZoom(activeTab.id, 1)} disabled={activePageZoom === 1} title="Reset zoom to 100%" aria-label="Reset zoom"><RotateCcw size={15} /></button>
-    <button type="button" onClick={() => setWebZoom(activeTab.id, activePageZoom + 0.1)} disabled={activePageZoom >= 2} title={`Zoom in (${Math.round(activePageZoom * 100)}%)`} aria-label="Zoom in"><ZoomIn size={15} /></button>
-    {activeTab.kind === "file" && <button type="button" onClick={() => refreshWeb(activeTab.id)} title="Reload preview" aria-label="Reload preview"><RefreshCw size={15} /></button>}
+    <button type="button" onClick={() => setWebZoom(activeTab.id, activePageZoom - 0.1)} disabled={activePageZoom <= 0.5} title={t("preview.zoomOut", { percent: Math.round(activePageZoom * 100) })} aria-label={t("preview.zoomOutShort")}><ZoomOut size={15} /></button>
+    <button type="button" onClick={() => setWebZoom(activeTab.id, 1)} disabled={activePageZoom === 1} title={t("preview.resetZoom")} aria-label={t("preview.resetZoomShort")}><RotateCcw size={15} /></button>
+    <button type="button" onClick={() => setWebZoom(activeTab.id, activePageZoom + 0.1)} disabled={activePageZoom >= 2} title={t("preview.zoomIn", { percent: Math.round(activePageZoom * 100) })} aria-label={t("preview.zoomInShort")}><ZoomIn size={15} /></button>
+    {activeTab.kind === "file" && <button type="button" onClick={() => refreshWeb(activeTab.id)} title={t("preview.reloadPreview")} aria-label={t("preview.reloadPreview")}><RefreshCw size={15} /></button>}
   </> : null;
 
   const activeImageActions = activeImage && project && activeTab ? <>
-    <button type="button" onClick={() => setImageZoom(activeTab.id, activeImageFit ? 1 - IMAGE_ZOOM_STEP : activeImageZoom - IMAGE_ZOOM_STEP)} disabled={!activeImageFit && activeImageZoom <= IMAGE_ZOOM_MIN} title={`Zoom out (${activeImageFit ? "fit" : `${Math.round(activeImageZoom * 100)}%`})`} aria-label="Zoom out"><ZoomOut size={15} /></button>
-    <button type="button" onClick={() => setImageZoom(activeTab.id, activeImageFit ? 1 + IMAGE_ZOOM_STEP : activeImageZoom + IMAGE_ZOOM_STEP)} disabled={!activeImageFit && activeImageZoom >= IMAGE_ZOOM_MAX} title={`Zoom in (${activeImageFit ? "fit" : `${Math.round(activeImageZoom * 100)}%`})`} aria-label="Zoom in"><ZoomIn size={15} /></button>
-    <button type="button" onClick={() => fitImageToView(activeTab.id)} disabled={activeImageFit} title="Fit image to view" aria-label="Fit image to view"><RotateCcw size={15} /></button>
+    <button type="button" onClick={() => setImageZoom(activeTab.id, activeImageFit ? 1 - IMAGE_ZOOM_STEP : activeImageZoom - IMAGE_ZOOM_STEP)} disabled={!activeImageFit && activeImageZoom <= IMAGE_ZOOM_MIN} title={t("preview.zoomOut", { percent: activeImageFit ? 100 : Math.round(activeImageZoom * 100) })} aria-label={t("preview.zoomOutShort")}><ZoomOut size={15} /></button>
+    <button type="button" onClick={() => setImageZoom(activeTab.id, activeImageFit ? 1 + IMAGE_ZOOM_STEP : activeImageZoom + IMAGE_ZOOM_STEP)} disabled={!activeImageFit && activeImageZoom >= IMAGE_ZOOM_MAX} title={t("preview.zoomIn", { percent: activeImageFit ? 100 : Math.round(activeImageZoom * 100) })} aria-label={t("preview.zoomInShort")}><ZoomIn size={15} /></button>
+    <button type="button" onClick={() => fitImageToView(activeTab.id)} disabled={activeImageFit} title={t("preview.fitImage")} aria-label={t("preview.fitImage")}><RotateCcw size={15} /></button>
   </> : null;
 
-  return <aside className={`preview-rail${open ? " open" : ""}${explorerVisible ? "" : " explorer-hidden"}`} aria-label="Resource workspace" onPointerDownCapture={(event) => {
+  return <aside className={`preview-rail${open ? " open" : ""}${explorerVisible ? "" : " explorer-hidden"}`} aria-label={t("preview.resourceWorkspace")} onPointerDownCapture={(event) => {
     if (!resourceMenu || (event.target instanceof Element && event.target.closest(".resource-context-menu"))) return;
     setResourceMenu(null);
   }}>
-    <div className="resource-tabs" role="tablist" aria-label="Open resources">
-      {tabs.map((tab) => <div className={`resource-tab${tab.id === activeId ? " active" : ""}`} key={tab.id}><button type="button" role="tab" aria-selected={tab.id === activeId} onClick={() => updateCurrentWorkspace((current) => ({ ...current, activeId: tab.id, editing: tab.id === current.activeId ? current.editing : false }))} title={tab.name}>{resourceTabIcon(tab)}<span>{tab.name}</span></button><button type="button" className="resource-tab-close" onClick={() => closeTab(tab.id)} title={`Close ${tab.name}`} aria-label={`Close ${tab.name}`}><X size={13} /></button></div>)}
-      <button type="button" className="resource-tab-add" onClick={() => void openWeb()} title="Open web page" aria-label="Open web page"><Plus size={16} /></button>
+    <div className="resource-tabs" role="tablist" aria-label={t("preview.openResources")}>
+      {tabs.map((tab) => <div className={`resource-tab${tab.id === activeId ? " active" : ""}`} key={tab.id}><button type="button" role="tab" aria-selected={tab.id === activeId} onClick={() => updateCurrentWorkspace((current) => ({ ...current, activeId: tab.id, editing: tab.id === current.activeId ? current.editing : false }))} title={tab.name}>{resourceTabIcon(tab)}<span>{tab.name}</span></button><button type="button" className="resource-tab-close" onClick={() => closeTab(tab.id)} title={t("preview.close", { name: tab.name })} aria-label={t("preview.close", { name: tab.name })}><X size={13} /></button></div>)}
+      <button type="button" className="resource-tab-add" onClick={() => void openWeb()} title={t("preview.openWebPage")} aria-label={t("preview.openWebPage")}><Plus size={16} /></button>
     </div>
     <div className="resource-context-bar">
-      {activeTab?.kind === "web" ? <form className="resource-web-toolbar" onSubmit={(event) => { event.preventDefault(); navigateWeb(activeTab.id, (workspace.webDrafts[activeTab.id] ?? activeTab.url ?? "").trim()); }}><button className="resource-web-control" type="button" onClick={() => refreshWeb(activeTab.id)} disabled={!activeTab.url} title="Refresh page" aria-label="Refresh page"><RefreshCw size={15} /></button><input aria-label="Web address" value={workspace.webDrafts[activeTab.id] ?? activeTab.url ?? ""} onChange={(event) => updateWebDraft(activeTab.id, event.target.value)} placeholder="https://example.com" /><button className="resource-web-control" type="submit" title="Go to address" aria-label="Go to address"><ArrowRight size={15} /></button></form> : activeTab?.kind === "file" ? <div className="resource-breadcrumb">{[...(activeTab.previewUrl ? ["Chat attachment", activeTab.name] : [project?.display_name, ...breadcrumb])].filter(Boolean).map((part, index) => <span key={`${part}-${index}`}>{index ? <b>/</b> : null}{part}</span>)}</div> : <div className="resource-breadcrumb">Files</div>}
+      {activeTab?.kind === "web" ? <form className="resource-web-toolbar" onSubmit={(event) => { event.preventDefault(); navigateWeb(activeTab.id, (workspace.webDrafts[activeTab.id] ?? activeTab.url ?? "").trim()); }}><button className="resource-web-control" type="button" onClick={() => refreshWeb(activeTab.id)} disabled={!activeTab.url} title={t("preview.refreshPage")} aria-label={t("preview.refreshPage")}><RefreshCw size={15} /></button><input aria-label={t("preview.webAddress")} value={workspace.webDrafts[activeTab.id] ?? activeTab.url ?? ""} onChange={(event) => updateWebDraft(activeTab.id, event.target.value)} placeholder="https://example.com" /><button className="resource-web-control" type="submit" title={t("preview.goToAddress")} aria-label={t("preview.goToAddress")}><ArrowRight size={15} /></button></form> : activeTab?.kind === "file" ? <div className="resource-breadcrumb">{[...(activeTab.previewUrl ? [t("preview.chatAttachment"), activeTab.name] : [project?.display_name, ...breadcrumb])].filter(Boolean).map((part, index) => <span key={`${part}-${index}`}>{index ? <b>/</b> : null}{part}</span>)}</div> : <div className="resource-breadcrumb">{t("preview.files")}</div>}
       <div className="resource-actions">
         {activeFileActions}
         {activePageActions}
         {activeImageActions}
-        {activeTab && !activeTab.previewUrl && <button type="button" onClick={() => void openActiveExternally()} title="Open externally" aria-label="Open externally"><ExternalLink size={15} /></button>}
-        {activeTab?.kind === "file" && !activeTab.previewUrl && <button type="button" onClick={() => project && void openResourceExternally(project.id, activeTab.path, true)} title="Reveal in file explorer" aria-label="Reveal in file explorer"><FolderOpen size={16} /></button>}
-        <button type="button" onClick={() => updateCurrentWorkspace((current) => activeTab?.kind === "web" ? { ...current, webExplorerVisible: !current.webExplorerVisible } : { ...current, explorerVisible: !current.explorerVisible })} title={explorerVisible ? "Hide file explorer" : "Show file explorer"} aria-label={explorerVisible ? "Hide file explorer" : "Show file explorer"}>{explorerVisible ? <ChevronsRight size={16} /> : <ChevronsLeft size={16} />}</button>
+        {activeTab && !activeTab.previewUrl && <button type="button" onClick={() => void openActiveExternally()} title={t("preview.openExternally")} aria-label={t("preview.openExternally")}><ExternalLink size={15} /></button>}
+        {activeTab?.kind === "file" && !activeTab.previewUrl && <button type="button" onClick={() => project && void openResourceExternally(project.id, activeTab.path, true)} title={t("preview.revealExplorer")} aria-label={t("preview.revealExplorer")}><FolderOpen size={16} /></button>}
+        <button type="button" onClick={() => updateCurrentWorkspace((current) => activeTab?.kind === "web" ? { ...current, webExplorerVisible: !current.webExplorerVisible } : { ...current, explorerVisible: !current.explorerVisible })} title={explorerVisible ? t("preview.hideExplorer") : t("preview.showExplorer")} aria-label={explorerVisible ? t("preview.hideExplorer") : t("preview.showExplorer")}>{explorerVisible ? <ChevronsRight size={16} /> : <ChevronsLeft size={16} />}</button>
       </div>
     </div>
-    <div className="resource-body"><main className="resource-canvas">{persistentTabContents}{!activeTab && <ResourceContentView projectId="" tab={null} content="" loading={false} error={null} editing={false} onContentChange={() => undefined} onOpenExternal={() => undefined} />}{resourceMenu && <div className="resource-context-menu-canvas-dismiss" aria-hidden="true" onPointerDown={() => setResourceMenu(null)} onContextMenu={(event) => { event.preventDefault(); setResourceMenu(null); }} />}</main>{explorerVisible && <section className="resource-explorer"><header><strong><button type="button" onClick={() => void openProjectFolder()} disabled={!project} title="Open project folder" aria-label="Open project folder"><FolderOpen size={15} /></button> Files</strong><span className="resource-explorer-actions"><button type="button" onClick={() => updateCurrentWorkspace((current) => ({ ...current, showHiddenFiles: !current.showHiddenFiles }))} title={workspace.showHiddenFiles ? "Hide hidden files" : "Show hidden files"} aria-label={workspace.showHiddenFiles ? "Hide hidden files" : "Show hidden files"}>{workspace.showHiddenFiles ? <Eye size={15} /> : <EyeOff size={15} />}</button><button type="button" onClick={() => void refreshRoot()} title="Refresh files" aria-label="Refresh files"><RefreshCw size={15} /></button></span></header><nav>{project ? <ResourceTree items={tree} expanded={expanded} children={children} nextOffsets={workspace.nextOffsets} selectedPath={activeTab?.kind === "file" && !activeTab.previewUrl ? activeTab.path : null} showHiddenFiles={workspace.showHiddenFiles} onToggleDirectory={(item) => void toggleDirectory(item)} onOpenFile={openFile} onContextMenu={(item, position) => setResourceMenu({ item, position })} onLoadMore={(path) => void loadMoreResources(path)} /> : <div className="resource-explorer-empty">Select a project to browse local files.</div>}</nav></section>}</div>
-    {resourceMenu && <ResourceContextMenu item={resourceMenu.item} position={resourceMenu.position} onClose={() => setResourceMenu(null)} onRename={() => void renameResource(resourceMenu.item)} onCopyPath={() => void copyResourcePath(resourceMenu.item.path)} onRecognizeImage={() => { const path = resourceMenu.item.path; setResourceMenu(null); if (onRecognizeImage) void onRecognizeImage(path); else onNotice("Open a chat with a vision-enabled model to recognize this image."); }} imageRecognitionDisabled={!canRecognizeImages} onDelete={() => void deleteResource(resourceMenu.item)} onOpenExternally={() => { setResourceMenu(null); if (project) void openResourceExternally(project.id, resourceMenu.item.path, resourceMenu.item.kind === "directory"); }} />}
+    <div className="resource-body" ref={resourceBodyRef}>
+      <main className="resource-canvas">
+        {persistentTabContents}
+        {!activeTab && <ResourceContentView projectId="" tab={null} content="" loading={false} error={null} editing={false} onContentChange={() => undefined} onOpenExternal={() => undefined} />}
+        {resourceMenu && <div className="resource-context-menu-canvas-dismiss" aria-hidden="true" onPointerDown={() => setResourceMenu(null)} onContextMenu={(event) => { event.preventDefault(); setResourceMenu(null); }} />}
+      </main>
+      {explorerVisible && <>
+        <div
+          className="resource-explorer-resizer"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label={t("preview.resizeExplorer")}
+          aria-controls="resource-file-explorer"
+          aria-valuemin={EXPLORER_DEFAULT_WIDTH}
+          aria-valuenow={explorerWidth}
+          aria-valuetext={`${explorerWidth}px`}
+          tabIndex={0}
+          onPointerDown={(event) => {
+            if (event.button !== 0) return;
+            explorerResizePointerRef.current = event.pointerId;
+            event.currentTarget.setPointerCapture?.(event.pointerId);
+            event.preventDefault();
+          }}
+          onPointerMove={(event) => {
+            if (explorerResizePointerRef.current !== event.pointerId) return;
+            resizeExplorerAt(event.clientX);
+          }}
+          onPointerUp={(event) => {
+            if (explorerResizePointerRef.current !== event.pointerId) return;
+            explorerResizePointerRef.current = null;
+            event.currentTarget.releasePointerCapture?.(event.pointerId);
+          }}
+          onPointerCancel={() => { explorerResizePointerRef.current = null; }}
+          onLostPointerCapture={() => { explorerResizePointerRef.current = null; }}
+          onKeyDown={(event) => {
+            const step = event.shiftKey ? EXPLORER_RESIZE_LARGE_STEP : EXPLORER_RESIZE_STEP;
+            if (event.key === "ArrowLeft") {
+              event.preventDefault();
+              setExplorerWidth(explorerWidth + step);
+            } else if (event.key === "ArrowRight") {
+              event.preventDefault();
+              setExplorerWidth(explorerWidth - step);
+            }
+          }}
+        />
+        <section id="resource-file-explorer" className="resource-explorer" style={{ "--resource-explorer-width": `${explorerWidth}px` } as CSSProperties}>
+          <header><strong><button type="button" onClick={() => void openProjectFolder()} disabled={!project} title={t("preview.openProjectFolder")} aria-label={t("preview.openProjectFolder")}><FolderOpen size={15} /></button> {t("preview.files")}</strong><span className="resource-explorer-actions"><button type="button" onClick={() => updateCurrentWorkspace((current) => ({ ...current, showHiddenFiles: !current.showHiddenFiles }))} title={workspace.showHiddenFiles ? t("preview.hideHidden") : t("preview.showHidden")} aria-label={workspace.showHiddenFiles ? t("preview.hideHidden") : t("preview.showHidden")}>{workspace.showHiddenFiles ? <Eye size={15} /> : <EyeOff size={15} />}</button><button type="button" onClick={() => void refreshRoot()} title={t("preview.refreshFiles")} aria-label={t("preview.refreshFiles")}><RefreshCw size={15} /></button></span></header>
+          <nav>{project ? <ResourceTree items={tree} expanded={expanded} children={children} nextOffsets={workspace.nextOffsets} selectedPath={activeTab?.kind === "file" && !activeTab.previewUrl ? activeTab.path : null} showHiddenFiles={workspace.showHiddenFiles} onToggleDirectory={(item) => void toggleDirectory(item)} onOpenFile={openFile} onContextMenu={(item, position) => setResourceMenu({ item, position })} onLoadMore={(path) => void loadMoreResources(path)} /> : <div className="resource-explorer-empty">{t("preview.selectProject")}</div>}</nav>
+        </section>
+      </>}
+    </div>
+    {resourceMenu && <ResourceContextMenu item={resourceMenu.item} position={resourceMenu.position} onClose={() => setResourceMenu(null)} onRename={() => void renameResource(resourceMenu.item)} onCopyPath={() => void copyResourcePath(resourceMenu.item.path)} onRecognizeImage={() => { const path = resourceMenu.item.path; setResourceMenu(null); if (onRecognizeImage) void onRecognizeImage(path); else onNotice(t("preview.recognizeChat")); }} imageRecognitionDisabled={!canRecognizeImages} onDelete={() => void deleteResource(resourceMenu.item)} onOpenExternally={() => { setResourceMenu(null); if (project) void openResourceExternally(project.id, resourceMenu.item.path, resourceMenu.item.kind === "directory"); }} />}
   </aside>;
 }

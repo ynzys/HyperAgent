@@ -80,6 +80,32 @@ describe("PreviewRail", () => {
     await waitFor(() => expect(openProjectDirectory).toHaveBeenCalledWith(project.id));
   });
 
+  it("resizes the file explorer only within the preview workspace bounds", async () => {
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
+
+    render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
+    await screen.findByRole("button", { name: "Refresh files" });
+    const body = document.querySelector<HTMLDivElement>(".resource-body")!;
+    vi.spyOn(body, "getBoundingClientRect").mockReturnValue({ left: 0, right: 600, top: 0, bottom: 400, width: 600, height: 400, x: 0, y: 0, toJSON: () => ({}) } as DOMRect);
+    const explorer = document.querySelector<HTMLElement>(".resource-explorer")!;
+    const resizer = screen.getByRole("separator", { name: "Resize file explorer" });
+
+    expect(explorer.style.getPropertyValue("--resource-explorer-width")).toBe("190px");
+
+    fireEvent.pointerDown(resizer, { button: 0, pointerId: 1 });
+    fireEvent.pointerMove(resizer, { pointerId: 1, clientX: 100 });
+    await waitFor(() => expect(explorer.style.getPropertyValue("--resource-explorer-width")).toBe("400px"));
+
+    fireEvent.pointerMove(resizer, { pointerId: 1, clientX: 599 });
+    await waitFor(() => expect(explorer.style.getPropertyValue("--resource-explorer-width")).toBe("190px"));
+    fireEvent.pointerUp(resizer, { pointerId: 1 });
+
+    fireEvent.keyDown(resizer, { key: "ArrowLeft", shiftKey: true });
+    await waitFor(() => expect(explorer.style.getPropertyValue("--resource-explorer-width")).toBe("230px"));
+    fireEvent.keyDown(resizer, { key: "ArrowRight", shiftKey: true });
+    await waitFor(() => expect(explorer.style.getPropertyValue("--resource-explorer-width")).toBe("190px"));
+  });
+
   it("saves an edited text file with Ctrl+S", async () => {
     vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [{ name: "notes.md", path: "notes.md", kind: "file" }] });
     vi.spyOn(api, "resourceContent").mockResolvedValue({ path: "notes.md", name: "notes.md", media_type: "text/markdown", content: "# Notes", revision: "1" });

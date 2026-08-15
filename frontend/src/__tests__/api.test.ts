@@ -42,7 +42,7 @@ describe("api.send", () => {
     await api.send("conversation-1", "Read the project");
     expect(fetchMock).toHaveBeenNthCalledWith(2,
       "http://127.0.0.1:8765/conversations/conversation-1/messages",
-      expect.objectContaining({ body: JSON.stringify({ content: "Read the project", capability_refs: [] }) }),
+      expect.objectContaining({ body: JSON.stringify({ content: "Read the project", capability_refs: [], attachment_ids: [] }) }),
     );
   });
 
@@ -57,7 +57,22 @@ describe("api.send", () => {
 
     expect(fetchMock).toHaveBeenNthCalledWith(2,
       "http://127.0.0.1:8765/conversations/conversation-1/messages",
-      expect.objectContaining({ body: JSON.stringify({ content: "List published pages", capability_refs: ["mcp:global:publisher"] }) }),
+      expect.objectContaining({ body: JSON.stringify({ content: "List published pages", capability_refs: ["mcp:global:publisher"], attachment_ids: [] }) }),
+    );
+  });
+
+  it("sends selected image attachment IDs with the message", async () => {
+    const sendResult = { message: { id: "message-1" }, run: { id: "run-1" }, queued: false };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(runtimeTokenResponse())
+      .mockResolvedValueOnce(new Response(JSON.stringify(sendResult), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await api.send("conversation-1", "Describe this", [], ["attachment-1"]);
+
+    expect(fetchMock).toHaveBeenNthCalledWith(2,
+      "http://127.0.0.1:8765/conversations/conversation-1/messages",
+      expect.objectContaining({ body: JSON.stringify({ content: "Describe this", capability_refs: [], attachment_ids: ["attachment-1"] }) }),
     );
   });
 });
@@ -167,7 +182,7 @@ describe("api.saveModelCapability", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it("writes a capability against one saved profile and model", async () => {
-    const capability = { model_id: "qwen", context_window: 32768, source: "manual" };
+    const capability = { model_id: "qwen", context_window: 32768, vision_input: true, source: "manual" };
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(runtimeTokenResponse())
       .mockResolvedValueOnce(new Response(JSON.stringify(capability), { status: 200 }));
@@ -176,13 +191,14 @@ describe("api.saveModelCapability", () => {
     await expect(api.saveModelCapability("profile-1", {
       model_id: "qwen",
       context_window: 32768,
+      vision_input: true,
     })).resolves.toEqual(capability);
     expect(fetchMock).toHaveBeenNthCalledWith(1, "http://127.0.0.1:8765/runtime/request-token");
     expect(fetchMock).toHaveBeenNthCalledWith(2,
       "http://127.0.0.1:8765/model-profiles/profile-1/model-capabilities",
       expect.objectContaining({
         method: "PUT",
-        body: JSON.stringify({ model_id: "qwen", context_window: 32768 }),
+        body: JSON.stringify({ model_id: "qwen", context_window: 32768, vision_input: true }),
       }),
     );
     expectRuntimeToken(fetchMock.mock.calls[1][1]);

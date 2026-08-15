@@ -1,0 +1,77 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from io import BytesIO
+
+from PIL import Image, ImageOps, UnidentifiedImageError
+
+
+MAX_IMAGE_BYTES = 10 * 1024 * 1024
+MAX_IMAGE_PIXELS = 20_000_000
+SUPPORTED_IMAGE_FORMATS = {
+    "PNG": ("image/png", ".png"),
+    "JPEG": ("image/jpeg", ".jpg"),
+    "WEBP": ("image/webp", ".webp"),
+}
+
+
+class InvalidImage(ValueError):
+    """The supplied attachment is not a supported, safe-to-process image."""
+
+
+@dataclass(frozen=True)
+class NormalizedImage:
+    content: bytes
+    media_type: str
+    extension: str
+    width: int
+    height: int
+
+
+def normalize_image(content: bytes) -> NormalizedImage:
+    """Validate and re-encode a user image, stripping EXIF and other metadata."""
+
+    if not content:
+        raise InvalidImage("Select a non-empty image file")
+    if len(content) > MAX_IMAGE_BYTES:
+        raise InvalidImage("Images must be 10 MB or smaller")
+
+    try:
+        with Image.open(BytesIO(content)) as probe:
+            probe.verify()
+        with Image.open(BytesIO(content)) as source:
+            image_format = source.format or ""
+            supported = SUPPORTED_IMAGE_FORMATS.get(image_format.upper())
+            if supported is None:
+                raise InvalidImage("Only PNG, JPEG, and WebP images are supported")
+            width, height = source.size
+            if width < 1 or height < 1 or width * height > MAX_IMAGE_PIXELS:
+                raise InvalidImage("Image dimensions exceed the 20 megapixel limit")
+            # Reject oversized images before decoding pixels into memory.
+            source.load()
+
+            # Re-encoding intentionally removes EXIF, including GPS metadata.
+            image = ImageOps.exif_transpose(source)
+            media_type, extension = supported
+            if image_format.upper() == "JPEG" and image.mode not in {"RGB", "L"}:
+                image = image.convert("RGB")
+            output = BytesIO()
+            save_options = {"format": image_format.upper()}
+            if image_format.upper() == "JPEG":
+                save_options.update({"quality": 92, "optimize": True})
+            image.save(output, **save_options)
+            normalized = output.getvalue()
+    except (OSError, UnidentifiedImageError, ValueError) as exc:
+        if isinstance(exc, InvalidImage):
+            raise
+        raise InvalidImage("The selected file is not a readable image") from exc
+
+    if len(normalized) > MAX_IMAGE_BYTES:
+        raise InvalidImage("The normalized image exceeds the 10 MB limit")
+    return NormalizedImage(
+        content=normalized,
+        media_type=media_type,
+        extension=extension,
+        width=width,
+        height=height,
+    )

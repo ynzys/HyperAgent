@@ -326,10 +326,13 @@ LangGraph checkpoint (持久化事实)
 4. 再做最小实现：一个里程碑一个可手测闭环。
 5. 完成后提交、打必要 tag，并刷新 GitNexus 索引。
 
-### 7.11 已排期：模型视觉输入能力识别（M3 用户手测后）
+### 7.11 已完成：图片理解与模型视觉输入
 
-状态：已记录，等待当前 M3 MCP 用户手测完成后处理；不阻塞 MCP 收口。
+状态：已实现，作为 M3 后的运行时安全性补强。
 
-- 当前兼容策略按 Provider 判断：为避免部分 OpenAI-compatible Chat Completions 接口拒绝历史中的 `image_url`，此类 Profile 会将 `read_file` 返回的图片块降级为带文件路径/MIME 类型的文本说明。该策略保证文字模型不会因图片历史而无法继续，但也会使实际支持视觉的 OpenAI-compatible 模型暂时无法看到该图片。
-- 后续改为按模型能力判断：为 `ModelCapability` 增加 additive 的 `vision_input` 标识及来源；Run 按该能力决定是否保留图片块。未知能力默认降级为文本，明确支持视觉的模型保留原始图片输入。
-- 必须覆盖：OpenAI-compatible 视觉模型、OpenAI-compatible 文字模型、Anthropic/Google 原生模型，以及已有 checkpoint 中混合文字/图片 `ToolMessage` 的续聊和手动压缩路径。
+- `ModelCapability` 增加 additive 的 `vision_input` 标识，按 Profile + Model ID 持久化；设置页由用户明确勾选 `Supports vision input`。该值会进入 Run capability snapshot，因此已创建的 Run 按创建时能力执行。
+- 图片是消息的一等附件，而不是项目资源：输入框支持文件选择、截图粘贴和复制图片；预览区对 PNG/JPEG/WebP 提供 `Recognize image`。附件二进制仅放在 `~/.hyperagent/runtime/message-attachments/`，数据库只保存元数据和消息引用，不会写回用户项目目录。
+- 上传仅接受 PNG、JPEG、WebP，限制为 10 MB 和 20 MP；服务端重编码并去除 EXIF。消息创建时在同一 SQLite 事务中认领草稿附件，失败不产生半绑定消息；未发送草稿 24 小时后自动清理，删除会话或项目也会同时删除附件二进制。
+- Run 和 checkpoint 仅保存轻量的附件标记。模型调用边界的 Middleware 临时读取并注入标准图片块，避免 Base64 进入持久化历史、上下文估算或项目工作区。
+- 未启用视觉能力的模型一律接收文字化的图片说明。启用了视觉能力但端点明确拒绝图片内容格式时，当前模型调用会只重试一次文字化输入，不创建新 Run、不重复工具调用，并在 Run Timeline 记录降级原因。
+- 视觉能力由用户按实际端点声明；对于不兼容的 OpenAI-compatible 或私有网关，拒绝后会安全降级，但不会自动推断模型是否真正支持视觉。

@@ -6,13 +6,14 @@ import { api, type ModelCapability } from "../api";
 const capability: ModelCapability = {
   model_id: "model-1",
   context_window: 32768,
+  vision_input: true,
   source: "manual",
 };
 
 describe("ModelCapabilityEditor", () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it("saves only the selected model's context window", async () => {
+  it("saves the selected model's context window and visual-input capability", async () => {
     const saveModelCapability = vi.spyOn(api, "saveModelCapability").mockResolvedValue(capability);
     render(<ModelCapabilityEditor profileId="profile-1" profileName="Local model" defaultModelId="model-1" modelIds={["model-1"]} capabilities={[capability]} onCapabilitySaved={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} />);
 
@@ -22,6 +23,7 @@ describe("ModelCapabilityEditor", () => {
     await waitFor(() => expect(saveModelCapability).toHaveBeenCalledWith("profile-1", {
       model_id: "model-1",
       context_window: 65536,
+      vision_input: true,
     }));
   });
 
@@ -29,6 +31,7 @@ describe("ModelCapabilityEditor", () => {
     const nextCapability: ModelCapability = {
       model_id: "model-2",
       context_window: null,
+      vision_input: false,
       source: "unknown",
     };
     render(<ModelCapabilityEditor profileId="profile-1" profileName="Local model" defaultModelId="model-1" modelIds={["model-1", "model-2"]} capabilities={[capability, nextCapability]} onCapabilitySaved={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} />);
@@ -37,6 +40,7 @@ describe("ModelCapabilityEditor", () => {
 
     await waitFor(() => {
       expect(screen.getByLabelText(/Context window \(tokens\)/)).toHaveValue(null);
+      expect(screen.getByLabelText("Supports vision input")).not.toBeChecked();
       expect(screen.queryByLabelText(/Local output reserve/i)).not.toBeInTheDocument();
       expect(screen.queryByLabelText(/Provider max output/i)).not.toBeInTheDocument();
     });

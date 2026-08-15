@@ -196,5 +196,10 @@ describe("runEventTimelineLabel", () => {
         error: { code: "RuntimeError", message: "permission denied" },
       },
     })).toBe("Tool failed: execute — permission denied");
+    expect(runEventTimelineLabel({
+      kind: "vision_input_rejected",
+      sequence: 12,
+      payload: { code: "vision_input_rejected", message: "The selected model endpoint rejected image input, so HyperAgent continued once with text-only image details." },
+    })).toBe("The selected model endpoint rejected image input, so HyperAgent continued once with text-only image details.");
   });
 });

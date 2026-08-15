@@ -536,7 +536,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
     }
     if (selected) {
       try {
-        const saved = await api.saveModelCapability(selected.id, { model_id: modelId, context_window: null });
+        const saved = await api.saveModelCapability(selected.id, { model_id: modelId, context_window: null, vision_input: false });
         applyCapability(saved);
         await onSaved();
       } catch (reason) {
@@ -547,7 +547,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
       setCatalog((current) => {
         const base = current || { base_url: baseUrl.trim(), models: [], capabilities: [] };
         if (base.models.includes(modelId)) return base;
-        return { ...base, models: [...base.models, modelId], capabilities: [...base.capabilities, { model_id: modelId, context_window: null, source: "manual" }] };
+        return { ...base, models: [...base.models, modelId], capabilities: [...base.capabilities, { model_id: modelId, context_window: null, vision_input: false, source: "manual" }] };
       });
     }
     setNewModelId("");

@@ -357,18 +357,45 @@
 
 .model-capability-controls {
   display: grid;
-  grid-template-columns: minmax(220px, 1fr) minmax(180px, 0.5fr) auto;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: start;
   gap: 12px;
 }
 
 .model-capability-controls > .primary {
-  margin-top: 24px;
+  margin-top: 0;
+  justify-self: start;
+  align-self: center;
   white-space: nowrap;
 }
 
 .model-capability-controls :is(select, input) {
   height: 37px;
+}
+
+.model-capability-controls .model-capability-vision {
+  min-height: 37px;
+  padding-top: 0;
+  display: flex;
+  align-items: center;
+  align-self: center;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+.model-capability-controls .model-capability-vision input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  flex: 0 0 auto;
+  accent-color: var(--accent);
+}
+
+.model-capability-vision span {
+  display: grid;
+  gap: 3px;
 }
 
 .model-capability-editor small {

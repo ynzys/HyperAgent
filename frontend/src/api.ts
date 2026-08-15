@@ -106,7 +106,8 @@ export type GitSkillInstall = { scope: SkillScope; url: string; ref?: string; su
 export type ProjectListState = "active" | "archived" | "removed";
 export type ConversationState = "active" | "archived";
 export type Conversation = { id: string; project_id: string; title: string; lifecycle_state: ConversationState; model_profile_id?: string | null; model_id?: string | null; updated_at: string; active_run_status?: string | null };
-export type Message = { id: string; run_id?: string | null; role: "user" | "assistant" | "system"; content: string; state: string; created_at: string; completed_at?: string | null };
+export type MessageAttachment = { id: string; original_name: string; media_type: string; byte_size: number; width: number; height: number; created_at: string };
+export type Message = { id: string; run_id?: string | null; role: "user" | "assistant" | "system"; content: string; state: string; created_at: string; completed_at?: string | null; attachments?: MessageAttachment[] };
 export type RunCapabilitySummary = {
   version: "run_capability_summary.v1" | string;
   snapshot_version: string | null;
@@ -156,6 +157,7 @@ export type ChooseProjectResult = { cancelled: boolean; project?: Project; conve
 export type ModelCapability = {
   model_id: string;
   context_window: number | null;
+  vision_input: boolean;
   source: ModelCapabilitySource;
   updated_at?: string;
 };
@@ -163,6 +165,7 @@ export type ModelCapabilitySource = "unknown" | "provider" | "manual";
 export type ModelCapabilityInput = {
   model_id: string;
   context_window?: number | null;
+  vision_input?: boolean;
 };
 export type ModelCatalog = { base_url: string; models: string[]; capabilities: ModelCapability[] };
 export type ContextSettings = { auto_compact_threshold: number };
@@ -299,6 +302,18 @@ function validateMessage(value: unknown, label = "message response"): Message {
   const record = expectRecord(value, label);
   const role = expectString(record, "role", label);
   if (role !== "user" && role !== "assistant" && role !== "system") invalidRuntimeResponse(label);
+  const attachmentValues = record.attachments === undefined || record.attachments === null ? [] : expectArray(record.attachments, `${label} attachments`, (item, itemLabel) => {
+    const attachment = expectRecord(item, itemLabel);
+    return {
+      id: expectString(attachment, "id", itemLabel),
+      original_name: expectString(attachment, "original_name", itemLabel),
+      media_type: expectString(attachment, "media_type", itemLabel),
+      byte_size: expectNumber(attachment, "byte_size", itemLabel),
+      width: expectNumber(attachment, "width", itemLabel),
+      height: expectNumber(attachment, "height", itemLabel),
+      created_at: expectString(attachment, "created_at", itemLabel),
+    };
+  });
   return {
     id: expectString(record, "id", label),
     run_id: optionalString(record, "run_id", label),
@@ -307,6 +322,7 @@ function validateMessage(value: unknown, label = "message response"): Message {
     state: expectString(record, "state", label),
     created_at: expectString(record, "created_at", label),
     completed_at: optionalString(record, "completed_at", label),
+    attachments: attachmentValues,
   };
 }
 
@@ -482,16 +498,52 @@ async function chooseMcpFile(): Promise<string | null> {
   return typeof selectedPath === "string" ? selectedPath : null;
 }
 
-async function sendMessage(conversationId: string, content: string, capabilityRefs: string[] = []): Promise<SendResult> {
+async function sendMessage(conversationId: string, content: string, capabilityRefs: string[] = [], attachmentIds: string[] = []): Promise<SendResult> {
   const result = await request<Partial<SendResult>>(`/conversations/${conversationId}/messages`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ content, capability_refs: capabilityRefs }),
+    body: JSON.stringify({ content, capability_refs: capabilityRefs, attachment_ids: attachmentIds }),
   });
   if (!result.message?.id || !result.run?.id || typeof result.queued !== "boolean") {
     throw new Error("The local Runtime returned an outdated message response. Restart the backend and try again.");
   }
   return result as SendResult;
+}
+
+async function uploadImageAttachment(conversationId: string, file: File): Promise<MessageAttachment> {
+  const form = new FormData();
+  form.append("file", file, file.name || "image");
+  return request<MessageAttachment>(`/conversations/${conversationId}/attachments/images`, { method: "POST", body: form }, false, false, (body) => {
+    const record = expectRecord(body, "image attachment response");
+    return {
+      id: expectString(record, "id", "image attachment response"),
+      original_name: expectString(record, "original_name", "image attachment response"),
+      media_type: expectString(record, "media_type", "image attachment response"),
+      byte_size: expectNumber(record, "byte_size", "image attachment response"),
+      width: expectNumber(record, "width", "image attachment response"),
+      height: expectNumber(record, "height", "image attachment response"),
+      created_at: expectString(record, "created_at", "image attachment response"),
+    };
+  });
+}
+
+async function snapshotProjectImageAttachment(conversationId: string, projectId: string, path: string): Promise<MessageAttachment> {
+  return request<MessageAttachment>(`/conversations/${conversationId}/attachments/from-project-image`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ project_id: projectId, path }),
+  }, false, false, (body) => {
+    const record = expectRecord(body, "project image attachment response");
+    return {
+      id: expectString(record, "id", "project image attachment response"),
+      original_name: expectString(record, "original_name", "project image attachment response"),
+      media_type: expectString(record, "media_type", "project image attachment response"),
+      byte_size: expectNumber(record, "byte_size", "project image attachment response"),
+      width: expectNumber(record, "width", "project image attachment response"),
+      height: expectNumber(record, "height", "project image attachment response"),
+      created_at: expectString(record, "created_at", "project image attachment response"),
+    };
+  });
 }
 
 export const api = {
@@ -515,6 +567,7 @@ export const api = {
   resourceContent: (projectId: string, path: string) => request<ResourceContent>(`/projects/${projectId}/resources/content?path=${encodeURIComponent(path)}`),
   saveResourceContent: (projectId: string, path: string, content: string, expectedRevision: string | null) => request<{ path: string; revision: string }>(`/projects/${projectId}/resources/content`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path, content, expected_revision: expectedRevision }) }),
   resourceBlobUrl: (projectId: string, path: string) => `${API}/projects/${projectId}/resources/blob?path=${encodeURIComponent(path)}`,
+  attachmentBlobUrl: (attachmentId: string) => `${API}/attachments/${attachmentId}/blob`,
   resourcePreviewUrl: (projectId: string, path: string) => `${PREVIEW_API.origin}/projects/${projectId}/resources/preview/${path.split("/").map(encodeURIComponent).join("/")}`,
   renameResource: (projectId: string, path: string, newName: string) => request<TreeItem>(`/projects/${projectId}/resources/rename`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path, new_name: newName }) }),
   deleteResource: (projectId: string, path: string) => request<{ ok: boolean }>(`/projects/${projectId}/resources?path=${encodeURIComponent(path)}`, { method: "DELETE" }),
@@ -523,6 +576,9 @@ export const api = {
   revealResource: (projectId: string, path: string) => request<{ ok: boolean }>(`/projects/${projectId}/resources/reveal`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) }),
   createConversation: (projectId: string, model?: { model_profile_id: string; model_id?: string | null }) => request<Conversation>(`/projects/${projectId}/conversations`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(model || {}) }, false, false, validateConversation),
   conversation: (id: string) => request<Detail>(`/conversations/${id}`, undefined, false, false, validateDetail),
+  uploadImageAttachment,
+  deleteImageAttachment: (conversationId: string, attachmentId: string) => request<{ ok: boolean }>(`/conversations/${conversationId}/attachments/${attachmentId}`, { method: "DELETE" }),
+  snapshotProjectImageAttachment,
   renameConversation: (id: string, title: string) => request<Conversation>(`/conversations/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title }) }, false, false, validateConversation),
   archiveConversation: (id: string) => request<Conversation>(`/conversations/${id}/archive`, { method: "POST" }, false, false, validateConversation),
   restoreConversation: (id: string) => request<Conversation>(`/conversations/${id}/restore`, { method: "POST" }, false, false, validateConversation),

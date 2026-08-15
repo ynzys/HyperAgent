@@ -13,6 +13,8 @@ from typing import Any
 
 from .compaction_quality import assess_compaction_summary
 from .context_usage import estimate_context_usage
+from .attachments.service import AttachmentService
+from .attachments.vision import attachment_marker
 from pydantic import ValidationError
 
 from .models import ApprovalDecision, CapabilitySnapshotV1, ContextSettings, ContextUsage, ModelCapability, ModelProfile, RunStatus, RuntimeEvent, is_chat_only_permission_policy
@@ -65,7 +67,7 @@ def _approved_tool_action_signatures(snapshot: dict[str, Any]) -> set[str]:
 
 
 class RuntimeService:
-    def __init__(self, store: Store, skill_manager: SkillManager | None = None, mcp_manager: McpManager | None = None) -> None:
+    def __init__(self, store: Store, skill_manager: SkillManager | None = None, mcp_manager: McpManager | None = None, attachment_service: AttachmentService | None = None) -> None:
         self.store = store
         self.skill_manager = skill_manager or SkillManager(store.path.parent)
         self.mcp_manager = mcp_manager or McpManager(store.path.parent)
@@ -76,6 +78,7 @@ class RuntimeService:
         self.store.finalize_terminal_streaming_messages()
         self.store.prune_terminal_assistant_deltas()
         self.adapter = DeepAgentsAdapter(store.path.parent / "runtime")
+        self.attachments = attachment_service or AttachmentService(store, store.path.parent / "runtime")
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._cancel_events: dict[str, threading.Event] = {}
         self._locks: dict[str, asyncio.Lock] = {}
@@ -182,7 +185,7 @@ class RuntimeService:
             for lock in reversed(locks):
                 lock.release()
 
-    def _prepare_start(self, conversation_id: str, content: str, capability_refs: tuple[str, ...] = ()):
+    def _prepare_start(self, conversation_id: str, content: str, capability_refs: tuple[str, ...] = (), attachment_ids: tuple[str, ...] = ()):
         """Synchronous SQLite work for start(), run off the event loop."""
 
         self._record_checkpoint_compaction(
@@ -213,7 +216,7 @@ class RuntimeService:
                     mcp_snapshot["refs"] = list(merged_refs)
                     capability_snapshot["mcp"] = mcp_snapshot
                     queued_run = self.store.update_run_capability_snapshot(queued_run.id, capability_snapshot)
-            user_message = self.store.append_queued_run_input(queued_run.id, content)
+            user_message = self.store.append_queued_run_input(queued_run.id, content, attachment_ids)
             logger.info("Message joined queued Run %s for conversation %s", queued_run.id, conversation_id)
             return "queued_join", user_message, queued_run
 
@@ -230,14 +233,15 @@ class RuntimeService:
             snapshot,
             capability_snapshot,
             permission_policy,
+            attachment_ids,
         )
         return "begin", user_message, run
 
-    async def start(self, conversation_id: str, content: str, capability_refs: tuple[str, ...] = ()):
+    async def start(self, conversation_id: str, content: str, capability_refs: tuple[str, ...] = (), attachment_ids: tuple[str, ...] = ()):
         """Persist a Run and start it when it reaches the front of the queue."""
 
         async with self._lifecycle_lock(conversation_id):
-            kind, user_message, run = await asyncio.to_thread(self._prepare_start, conversation_id, content, capability_refs)
+            kind, user_message, run = await asyncio.to_thread(self._prepare_start, conversation_id, content, capability_refs, attachment_ids)
             if kind == "queued_join":
                 return user_message, run, True
 
@@ -444,15 +448,20 @@ class RuntimeService:
         inputs = self.store.run_input_messages(run.id)
         if not inputs:
             raise RuntimeError(f"Run {run.id} has no user input messages")
-        prompt = inputs[0].content if len(inputs) == 1 else (
+        def message_prompt(message) -> str:
+            markers = "\n".join(attachment_marker(attachment.id) for attachment in message.attachments)
+            return f"{message.content}\n{markers}".strip()
+
+        prompt = message_prompt(inputs[0]) if len(inputs) == 1 else (
             "The following messages were sent consecutively as additions to one request. "
             "Treat later messages as clarifications and answer them together.\n\n"
-            + "\n\n".join(f"Message {index}:\n{message.content}" for index, message in enumerate(inputs, start=1))
+            + "\n\n".join(f"Message {index}:\n{message_prompt(message)}" for index, message in enumerate(inputs, start=1))
         )
         self._cancel_events[run.id] = cancel_event
+        attachments = tuple(self.store.attachments_for_conversation(run.conversation_id))
         resume = run.capability_snapshot.get("native_resume")
         task = asyncio.create_task(
-            self._execute(run.id, prompt, self._profile_for_run(run), self._capability_for_run(run), run.permission_policy, resume if isinstance(resume, dict) else None, cancel_event)
+            self._execute(run.id, prompt, self._profile_for_run(run), self._capability_for_run(run), run.permission_policy, resume if isinstance(resume, dict) else None, cancel_event, attachments)
         )
         self._tasks[run.id] = task
         task.add_done_callback(lambda completed: self._on_execute_done(run.id, completed))
@@ -496,6 +505,7 @@ class RuntimeService:
         lifecycle_lock = self._lifecycle_lock(conversation_id)
         async with lifecycle_lock:
             conversation = self.store.conversation_summary(conversation_id)
+            attachment_storage_keys = self.store.attachment_storage_keys_for_conversation(conversation_id)
             if conversation.active_run_status:
                 raise RuntimeError("Conversation has an active Run")
             thread_id = self.store.binding(conversation_id)["thread_id"]
@@ -507,6 +517,8 @@ class RuntimeService:
             except Exception as exc:
                 raise CheckpointCleanupError("Unable to clear the conversation runtime state") from exc
             self.store.delete_conversation(conversation_id)
+            for storage_key in attachment_storage_keys:
+                self.attachments.storage.delete(storage_key)
         self._discard_conversation_locks(conversation_id)
 
     async def remove_project(self, project_id: str):
@@ -519,6 +531,7 @@ class RuntimeService:
         conversation_ids = self.store.project_conversation_ids(project_id)
         async with self._project_conversation_locks(project_id):
             thread_ids = self.store.project_thread_ids(project_id)
+            attachment_storage_keys = self.store.attachment_storage_keys_for_project(project_id)
             self.store.require_no_active_project_run(project_id)
             try:
                 for thread_id in thread_ids:
@@ -526,6 +539,8 @@ class RuntimeService:
             except Exception as exc:
                 raise CheckpointCleanupError("Unable to clear the project runtime state") from exc
             self.store.delete_project(project_id)
+            for storage_key in attachment_storage_keys:
+                self.attachments.storage.delete(storage_key)
         for conversation_id in conversation_ids:
             self._discard_conversation_locks(conversation_id)
 
@@ -559,6 +574,7 @@ class RuntimeService:
         permission_policy,
         resume: dict[str, object] | None,
         cancel_event: threading.Event,
+        attachments,
     ) -> None:
         run = self.store.run(run_id)
         auto_compact_threshold = self._auto_compact_threshold_for_run(run)
@@ -598,6 +614,8 @@ class RuntimeService:
                         ref for ref in (run.capability_snapshot.get("mcp", {}).get("refs", []) if isinstance(run.capability_snapshot.get("mcp"), dict) else [])
                         if isinstance(ref, str)
                     ),
+                    attachments=attachments,
+                    attachment_reader=self.attachments.read,
                 )
                 async for event in self.adapter.start(request):
                     if event.kind == "assistant_delta":

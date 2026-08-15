@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlsplit
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -252,8 +252,22 @@ class ProjectOrderRequest(BaseModel):
 class SendMessageRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    content: str = Field(min_length=1, max_length=100_000)
+    content: str = Field(default="", max_length=100_000)
     capability_refs: list[str] = Field(default_factory=list, max_length=64)
+    attachment_ids: list[str] = Field(default_factory=list, max_length=8)
+
+    @model_validator(mode="after")
+    def require_message_content_or_attachment(self) -> "SendMessageRequest":
+        if not self.content.strip() and not self.attachment_ids:
+            raise ValueError("Enter a message or attach an image")
+        return self
+
+
+class ProjectImageAttachmentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    project_id: str = Field(min_length=1)
+    path: str = Field(min_length=1, max_length=2_000)
 
 
 class ApprovalDecisionRequest(BaseModel):
@@ -416,6 +430,7 @@ class ModelCapabilityRequest(BaseModel):
 
     model_id: str = Field(min_length=1, max_length=512)
     context_window: int | None = Field(default=None, ge=1)
+    vision_input: bool = False
 
     @field_validator("model_id")
     @classmethod
@@ -1365,8 +1380,13 @@ async def delete_conversation(conversation_id: str):
 @app.post("/conversations/{conversation_id}/messages")
 async def send_message(conversation_id: str, body: SendMessageRequest):
     try:
-        if body.capability_refs:
-            message, run, queued = await service.start(conversation_id, body.content, tuple(body.capability_refs))
+        if body.capability_refs or body.attachment_ids:
+            message, run, queued = await service.start(
+                conversation_id,
+                body.content,
+                tuple(body.capability_refs),
+                tuple(body.attachment_ids),
+            )
         else:
             # Preserve the legacy two-argument service seam for ordinary chat
             # and older integrations; no refs means no MCP resolution.
@@ -1381,6 +1401,66 @@ async def send_message(conversation_id: str, body: SendMessageRequest):
     except RuntimeError as exc:
         logger.warning("Unable to start run conversation_id=%s: %s", conversation_id, exc)
         raise HTTPException(409, api_error("conversation_unavailable", str(exc))) from exc
+
+
+@app.post("/conversations/{conversation_id}/attachments/images")
+async def upload_image_attachment(conversation_id: str, file: UploadFile = File(...)):
+    """Upload one image draft that can later be atomically claimed by a message."""
+
+    try:
+        stored = await asyncio.to_thread(
+            service.attachments.create_image_draft,
+            conversation_id,
+            file.filename or "image",
+            await file.read(),
+        )
+        return stored.descriptor()
+    except KeyError as exc:
+        raise HTTPException(404, api_error("conversation_not_found", str(exc))) from exc
+    except ValueError as exc:
+        raise HTTPException(400, api_error("invalid_image", str(exc))) from exc
+    finally:
+        await file.close()
+
+
+@app.delete("/conversations/{conversation_id}/attachments/{attachment_id}")
+async def delete_image_attachment(conversation_id: str, attachment_id: str):
+    try:
+        await asyncio.to_thread(service.attachments.delete_draft, attachment_id, conversation_id)
+    except KeyError as exc:
+        raise HTTPException(404, api_error("attachment_not_found", str(exc))) from exc
+    return {"ok": True}
+
+
+@app.post("/conversations/{conversation_id}/attachments/from-project-image")
+async def snapshot_project_image_attachment(conversation_id: str, body: ProjectImageAttachmentRequest):
+    _, source = project_resource_path(body.project_id, body.path)
+    if not source.is_file():
+        raise HTTPException(400, api_error("invalid_image", "The selected resource is not a file"))
+    try:
+        stored = await asyncio.to_thread(
+            service.attachments.snapshot_project_image,
+            conversation_id,
+            body.project_id,
+            source,
+        )
+        return stored.descriptor()
+    except KeyError as exc:
+        raise HTTPException(404, api_error("conversation_not_found", str(exc))) from exc
+    except ValueError as exc:
+        raise HTTPException(400, api_error("invalid_image", str(exc))) from exc
+
+
+@app.get("/attachments/{attachment_id}/blob")
+def image_attachment_blob(attachment_id: str):
+    try:
+        attachment = store.attachment(attachment_id)
+        path = service.attachments.storage.path_for(attachment.storage_key)
+    except (KeyError, ValueError) as exc:
+        raise HTTPException(404, "Image attachment not found") from exc
+    if not path.is_file():
+        raise HTTPException(404, "Image attachment data is no longer available")
+    return FileResponse(path, media_type=attachment.media_type, headers={"X-Content-Type-Options": "nosniff"})
 
 
 @app.post("/approvals/{approval_id}/decision")
@@ -1473,6 +1553,7 @@ def preview_model_catalog_response(base_url: str, models: list[str | DiscoveredM
             {
                 "model_id": model.model_id,
                 "context_window": model.context_window,
+                "vision_input": False,
                 "source": "provider" if model.context_window is not None else "unknown",
             }
             for model in discovered_models
@@ -1585,6 +1666,7 @@ def save_model_capability(profile_id: str, body: ModelCapabilityRequest):
             profile.id,
             body.model_id,
             context_window=body.context_window,
+            vision_input=body.vision_input,
         )
         return capability.model_dump(mode="json")
     except KeyError as exc:

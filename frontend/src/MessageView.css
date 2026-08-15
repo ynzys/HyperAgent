@@ -29,6 +29,32 @@
   line-height: 1.72;
 }
 
+.message-image-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 9px;
+}
+
+.message-image-attachments button {
+  width: 132px;
+  height: 88px;
+  display: block;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  background: var(--surface-raised);
+  cursor: zoom-in;
+}
+
+.message-image-attachments img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+}
+
 /* User turns sit on the right as bare text; lines stay left-aligned inside the block. */
 .message.user .message-content {
   width: fit-content;

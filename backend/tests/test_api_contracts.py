@@ -1,8 +1,10 @@
 import importlib
 import json
+from io import BytesIO
 
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from app.models import RunStatus
 from app.mcp_adapter import McpDiscoveryResult, McpToolDescriptor
@@ -42,6 +44,12 @@ def _project_conversation_run(main_app, tmp_path):
     )
     main_app.store.mark_run(run.id, RunStatus.RUNNING)
     return conversation, main_app.store.run(run.id)
+
+
+def _png_bytes() -> bytes:
+    output = BytesIO()
+    Image.new("RGB", (8, 6), (12, 180, 90)).save(output, format="PNG")
+    return output.getvalue()
 
 
 def assert_public_run_summary(payload):
@@ -94,6 +102,46 @@ def test_reserved_capability_snapshot_event_is_not_a_current_side_effect(main_ap
     assert response.status_code == 200
     payload = response.json()["runs"][0]
     assert payload["side_effect_event_count"] == 0
+
+
+def test_image_attachment_upload_blob_and_delete_are_scoped_to_a_chat(main_app, tmp_path):
+    workspace = tmp_path / "image-workspace"
+    workspace.mkdir()
+    project = main_app.store.open_project(str(workspace))
+    conversation = main_app.store.create_conversation(project.id)
+    client = TestClient(main_app.app)
+
+    uploaded = client.post(
+        f"/conversations/{conversation.id}/attachments/images",
+        files={"file": ("diagram.png", _png_bytes(), "image/png")},
+    )
+
+    assert uploaded.status_code == 200
+    descriptor = uploaded.json()
+    assert descriptor["original_name"] == "diagram.png"
+    assert descriptor["media_type"] == "image/png"
+    assert (descriptor["width"], descriptor["height"]) == (8, 6)
+    blob = client.get(f"/attachments/{descriptor['id']}/blob")
+    assert blob.status_code == 200
+    assert blob.headers["content-type"].startswith("image/png")
+    assert client.delete(f"/conversations/{conversation.id}/attachments/{descriptor['id']}").json() == {"ok": True}
+    assert client.get(f"/attachments/{descriptor['id']}/blob").status_code == 404
+
+
+def test_image_attachment_upload_rejects_non_image_content(main_app, tmp_path):
+    workspace = tmp_path / "image-workspace"
+    workspace.mkdir()
+    project = main_app.store.open_project(str(workspace))
+    conversation = main_app.store.create_conversation(project.id)
+    client = TestClient(main_app.app)
+
+    response = client.post(
+        f"/conversations/{conversation.id}/attachments/images",
+        files={"file": ("not-an-image.txt", b"not an image", "text/plain")},
+    )
+
+    assert response.status_code == 400
+    assert response.json()["detail"]["code"] == "invalid_image"
 
 
 def test_app_lifespan_closes_store(main_app, monkeypatch):

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from concurrent.futures import CancelledError as FutureCancelledError, TimeoutError as FutureTimeoutError
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
@@ -31,6 +31,8 @@ from .run_event_payloads import safe_tool_arg_value, tool_event_payload, tool_in
 from .skills import SkillSources
 from .mcp import McpManager
 from .mcp_adapter import McpRunToolSet
+from .attachments.models import StoredAttachment
+from .attachments.vision import image_content_for_model, image_rejection_message
 
 
 _BASE_CHAT_TOOL_MARKUP = re.compile(
@@ -243,6 +245,7 @@ class ToolRunEventCallback(BaseCallbackHandler):
         self._hyperagent_run_id = hyperagent_run_id
         self._calls: dict[str, dict[str, Any]] = {}
         self._index = 0
+        self.has_tool_activity = False
 
     @staticmethod
     def _skill_from_inputs(inputs: dict[str, Any] | None) -> tuple[str, str] | None:
@@ -298,6 +301,7 @@ class ToolRunEventCallback(BaseCallbackHandler):
         inputs: dict[str, Any] | None = None,
         **_kwargs: Any,
     ) -> None:
+        self.has_tool_activity = True
         call_id = self._run_id(run_id)
         self._index += 1
         tool_name = self._tool_name(serialized)
@@ -379,6 +383,8 @@ class RunRequest:
     skill_sources: SkillSources | None = None
     mcp_capability_refs: tuple[str, ...] = ()
     mcp_manager: McpManager | None = None
+    attachments: tuple[StoredAttachment, ...] = ()
+    attachment_reader: Callable[[str], bytes] | None = None
 
 
 @dataclass(frozen=True)
@@ -441,6 +447,12 @@ def capability_model_profile(capability: ModelCapability | None) -> dict[str, in
     if capability.context_window is not None:
         profile["max_input_tokens"] = capability.context_window
     return profile
+
+
+def _allow_image_input(capability: ModelCapability | None) -> bool:
+    """Only explicitly visual-capable models may receive inline image blocks."""
+
+    return bool(capability and capability.vision_input)
 
 
 def _base_chat_tool_policy(AgentMiddleware: Any, *, skills_enabled: bool = False) -> Any:
@@ -1236,6 +1248,65 @@ def _portable_history_policy(
     return PortableHistoryMiddleware()
 
 
+def _attachment_hydration_policy(
+    AgentMiddleware: Any,
+    *,
+    attachments: tuple[StoredAttachment, ...],
+    read_attachment: Callable[[str], bytes] | None,
+    allow_image_input: bool,
+    on_image_rejection: Callable[[str], bool] | None = None,
+) -> Any | None:
+    """Expand stored attachment references only in the outbound model request.
+
+    LangGraph checkpoints retain the small attachment markers, never Base64 image
+    payloads. This middleware creates disposable message copies for the provider.
+    """
+
+    if not attachments or read_attachment is None:
+        return None
+
+    class AttachmentHydrationMiddleware(AgentMiddleware):
+        def wrap_model_call(self, model_request, handler):
+            def hydrate(allow_images: bool):
+                hydrated_messages = []
+                changed = False
+                for message in model_request.messages:
+                    content = getattr(message, "content", None)
+                    if not isinstance(content, str):
+                        hydrated_messages.append(message)
+                        continue
+                    hydrated = image_content_for_model(
+                        content,
+                        attachments,
+                        read_bytes=read_attachment,
+                        allow_image_input=allow_images,
+                    )
+                    if hydrated != content:
+                        model_copy = getattr(message, "model_copy", None)
+                        if callable(model_copy):
+                            message = model_copy(update={"content": hydrated})
+                            changed = True
+                    hydrated_messages.append(message)
+                return hydrated_messages, changed
+
+            hydrated_messages, changed = hydrate(allow_image_input)
+            outbound_request = model_request.override(messages=hydrated_messages) if changed else model_request
+            try:
+                return handler(outbound_request)
+            except Exception as exc:
+                rejection = image_rejection_message(exc) if allow_image_input else None
+                if rejection is None:
+                    raise
+                fallback_messages, fallback_changed = hydrate(False)
+                if not fallback_changed:
+                    raise
+                if on_image_rejection is not None and not on_image_rejection(rejection):
+                    raise
+                return handler(model_request.override(messages=fallback_messages))
+
+    return AttachmentHydrationMiddleware()
+
+
 @contextmanager
 def _model_transport(request: RunRequest, *, event_hooks: dict[str, Any] | None = None) -> Iterator[Any | None]:
     if request.profile.provider not in {ModelProvider.OPENAI_COMPATIBLE, ModelProvider.ANTHROPIC}:
@@ -1718,7 +1789,20 @@ class DeepAgentsAdapter:
                                         ),
                                     ))
                                 preserve_provider_blocks = request.profile.provider is ModelProvider.GOOGLE_GENAI
-                                allow_image_input = request.profile.provider is not ModelProvider.OPENAI_COMPATIBLE
+                                allow_image_input = _allow_image_input(request.capability)
+                                vision_fallback_used = False
+
+                                def record_vision_rejection(message: str) -> bool:
+                                    nonlocal vision_fallback_used
+                                    if vision_fallback_used:
+                                        return False
+                                    vision_fallback_used = True
+                                    publish("runtime_event", RuntimeEvent(
+                                        kind="vision_input_rejected",
+                                        payload={"code": "vision_input_rejected", "message": message},
+                                    ))
+                                    return True
+
                                 middleware: list[Any] = [
                                     _portable_history_policy(
                                         AgentMiddleware,
@@ -1729,6 +1813,15 @@ class DeepAgentsAdapter:
                                     if base_chat or policy is None
                                     else _native_tool_policy(AgentMiddleware, policy)
                                 ]
+                                attachment_hydration = _attachment_hydration_policy(
+                                    AgentMiddleware,
+                                    attachments=request.attachments,
+                                    read_attachment=request.attachment_reader,
+                                    allow_image_input=allow_image_input,
+                                    on_image_rejection=record_vision_rejection,
+                                )
+                                if attachment_hydration is not None:
+                                    middleware.insert(0, attachment_hydration)
                                 if request.skill_sources and skills_enabled:
                                     middleware.insert(
                                         1,
@@ -1986,7 +2079,7 @@ class DeepAgentsAdapter:
                     model = _build_chat_model(request, api_key, http_client)
                     model.profile = {**(getattr(model, "profile", None) or {}), **capability_model_profile(request.capability)}
                     preserve_provider_blocks = request.profile.provider is ModelProvider.GOOGLE_GENAI
-                    allow_image_input = request.profile.provider is not ModelProvider.OPENAI_COMPATIBLE
+                    allow_image_input = _allow_image_input(request.capability)
                     backend = _conversation_history_backend(FilesystemBackend, StateBackend(), runtime_dir=self.runtime_dir)
                     summarization = _summarization_middleware(
                         SummarizationMiddleware,

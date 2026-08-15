@@ -142,6 +142,23 @@ describe("PreviewRail", () => {
     expect(screen.getByLabelText("Image zoom")).toHaveTextContent("100%");
   });
 
+  it("opens a message attachment as a preview-only image tab and collapses the file explorer", async () => {
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
+
+    render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} messageImagePreview={{ id: "attachment-1", name: "chat-image.png", url: "http://127.0.0.1:8765/attachments/attachment-1/blob", requestId: "request-1" }} />);
+
+    expect(await screen.findByRole("tab", { name: "chat-image.png" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByAltText("chat-image.png")).toHaveAttribute("src", "http://127.0.0.1:8765/attachments/attachment-1/blob");
+    expect(screen.getByText("Chat attachment")).toBeInTheDocument();
+    expect(screen.queryByText("Demo")).not.toBeInTheDocument();
+    expect(document.querySelector(".resource-explorer")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open externally" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Reveal in file explorer" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Show file explorer" }));
+    expect(document.querySelector(".resource-explorer")).toBeInTheDocument();
+  });
+
   it("shows resource-specific commands from the file tree context menu", async () => {
     vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [{ name: "docs", path: "docs", kind: "directory" }, { name: "notes.md", path: "notes.md", kind: "file" }] });
     const openExternally = vi.spyOn(api, "openResourceExternally").mockResolvedValue({ ok: true });

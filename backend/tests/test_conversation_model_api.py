@@ -205,9 +205,10 @@ def test_unsaved_profile_preview_does_not_persist_a_catalog_or_change_saved_prof
     ).json()
     assert client.put(
         f"/model-profiles/{saved['id']}/model-capabilities",
-        json={"model_id": "saved-model", "context_window": 32_768},
+        json={"model_id": "saved-model", "context_window": 32_768, "vision_input": True},
     ).status_code == 200
     before_preview = client.get(f"/model-profiles/{saved['id']}/models").json()
+    assert before_preview["capabilities"][0]["vision_input"] is True
 
     def fake_fetch(provider, base_url, api_key, *, transport_mode, proxy_url):
         received.update({"provider": provider, "base_url": base_url, "api_key": api_key, "transport_mode": transport_mode, "proxy_url": proxy_url})

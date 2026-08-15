@@ -25,6 +25,7 @@ type ModelCapabilityEditorProps = {
 export function ModelCapabilityEditor({ profileId, profileName, defaultModelId, modelIds, capabilities, onCapabilitySaved, onSaved }: ModelCapabilityEditorProps) {
   const [modelId, setModelId] = useState("");
   const [contextWindow, setContextWindow] = useState("");
+  const [visionInput, setVisionInput] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const modelIdsKey = modelIds.join("|");
@@ -43,8 +44,9 @@ export function ModelCapabilityEditor({ profileId, profileName, defaultModelId, 
 
   useLayoutEffect(() => {
     setContextWindow(tokenFieldValue(capability?.context_window));
+    setVisionInput(capability?.vision_input ?? false);
     setError(null);
-  }, [profileId, modelId, capability?.context_window]);
+  }, [profileId, modelId, capability?.context_window, capability?.vision_input]);
 
   async function saveCapability() {
     setError(null);
@@ -64,6 +66,7 @@ export function ModelCapabilityEditor({ profileId, profileName, defaultModelId, 
       const saved = await api.saveModelCapability(profileId, {
         model_id: modelId,
         context_window: contextWindowValue.value,
+        vision_input: visionInput,
       });
       onCapabilitySaved(saved);
       await onSaved();
@@ -80,8 +83,8 @@ export function ModelCapabilityEditor({ profileId, profileName, defaultModelId, 
     <div className="model-capability-heading">
       <div>
         <span className="eyebrow">MODEL CAPABILITY</span>
-        <h3 id="model-capability-heading">Context window</h3>
-        <p>Configure limits for one model at this endpoint. Connection settings remain shared by the profile.</p>
+        <h3 id="model-capability-heading">Model capabilities</h3>
+        <p>Configure runtime limits and visual input for one model at this endpoint. Connection settings remain shared by the profile.</p>
       </div>
       <span className="model-capability-source" title={`Capability source: ${source}`}>Endpoint: {profileName}</span>
     </div>
@@ -93,6 +96,10 @@ export function ModelCapabilityEditor({ profileId, profileName, defaultModelId, 
         </select>
       </label>
       <label>Context window (tokens)<input type="number" min="1" step="1" inputMode="numeric" value={contextWindow} onChange={(event) => setContextWindow(event.target.value)} placeholder="e.g. 32768" /><small>Leave blank when this model's limit is unknown.</small></label>
+      <label className="model-capability-vision">
+        <input type="checkbox" aria-label="Supports vision input" checked={visionInput} onChange={(event) => setVisionInput(event.target.checked)} />
+        <span>Supports vision input<small>Pass image results to this model instead of a text reference.</small></span>
+      </label>
       <button type="button" className="primary" onClick={() => void saveCapability()} disabled={saving || !modelId}>{saving ? "Saving..." : "Save model capability"}</button>
     </div>
     {error && <div className="form-error" role="alert">{error}</div>}

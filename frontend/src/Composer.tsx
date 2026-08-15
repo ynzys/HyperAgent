@@ -1,6 +1,6 @@
-import { Fragment, FormEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Check, ChevronDown, CircleArrowUp, CircleStop, Grid2X2Plus, Hand, MessageSquareText, ShieldAlert, Zap } from "lucide-react";
-import { api, type McpCatalog, type McpServerDescriptor, type PermissionPolicy, type Profile, type Project, type ProjectPermissionPreset, type SkillCatalog, type SkillDescriptor } from "./api";
+import { ClipboardEvent, Fragment, FormEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Check, ChevronDown, CircleArrowUp, CircleStop, Grid2X2Plus, Hand, ImagePlus, MessageSquareText, ShieldAlert, X, Zap } from "lucide-react";
+import { api, type McpCatalog, type McpServerDescriptor, type MessageAttachment, type PermissionPolicy, type Profile, type Project, type ProjectPermissionPreset, type SkillCatalog, type SkillDescriptor } from "./api";
 import { ContextUsageIndicator } from "./ContextUsageIndicator";
 import { ModelPicker } from "./ModelPicker";
 import { PERMISSION_PRESET_LABELS, PERMISSION_PRESETS, presetForPolicy } from "./permissionPresets";
@@ -22,7 +22,7 @@ type ComposerProps = {
   modelSelectionDisabled: boolean;
   conversationRevision: string;
   projectPolicyVersion: number;
-  onSend: (content: string, capabilityRefs?: string[]) => Promise<void>;
+  onSend: (content: string, capabilityRefs?: string[], attachments?: MessageAttachment[]) => Promise<void>;
   onCompact: () => Promise<void>;
   onCancel: () => void;
   onModelSelect: (profileId: string, modelId: string) => Promise<void>;
@@ -33,9 +33,16 @@ type ComposerProps = {
 export type ComposerSessionState = {
   draft: string;
   selectedMcpRefs: string[];
+  pendingImageAttachments?: MessageAttachment[];
 };
 
 const SKILL_ACTIVATION_PREFIX = /^\/skill\s+(?:(?:global|project)\/)?[a-z0-9]+(?:-[a-z0-9]+)*\s*\n?/;
+const MAX_IMAGE_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+const SUPPORTED_IMAGE_MEDIA_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
+
+function fileNames(files: File[]) {
+  return files.map((file) => file.name || "unnamed image").join(", ");
+}
 
 export function Composer({ conversationId, project, queueCount, archived, runActive, compacting, cancelling, canStop, profiles, modelIdsByProfile, selectedProfileId, selectedModelId, contextCapabilityKey, modelSelectionDisabled, conversationRevision, projectPolicyVersion, onSend, onCompact, onCancel, onModelSelect, sessionState, onSessionStateChange }: ComposerProps) {
   const [localSessionState, setLocalSessionState] = useState<ComposerSessionState>({ draft: "", selectedMcpRefs: [] });
@@ -52,10 +59,13 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
   const [mcpCatalogLoading, setMcpCatalogLoading] = useState(false);
   const [mcpCatalogError, setMcpCatalogError] = useState<string | null>(null);
   const [mcpMenuOpen, setMcpMenuOpen] = useState(false);
+  const [attachmentUploadCount, setAttachmentUploadCount] = useState(0);
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const toolMenuRef = useRef<HTMLDivElement>(null);
   const skillMenuRef = useRef<HTMLDivElement>(null);
   const mcpMenuRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
   const policyRequestVersionRef = useRef(0);
   const skillCatalogRequestVersionRef = useRef(0);
   const contextModelKey = `${selectedProfileId}:${selectedModelId}:${contextCapabilityKey}`;
@@ -63,6 +73,7 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
   const activeSessionState = usesExternalSessionState ? sessionState : localSessionState;
   const draft = activeSessionState.draft;
   const selectedMcpRefs = activeSessionState.selectedMcpRefs;
+  const pendingImageAttachments = activeSessionState.pendingImageAttachments || [];
 
   function updateSessionState(updater: (current: ComposerSessionState) => ComposerSessionState) {
     if (usesExternalSessionState) {
@@ -86,6 +97,13 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
     }));
   }
 
+  function updatePendingImageAttachments(next: MessageAttachment[] | ((current: MessageAttachment[]) => MessageAttachment[])) {
+    updateSessionState((current) => ({
+      ...current,
+      pendingImageAttachments: typeof next === "function" ? next(current.pendingImageAttachments || []) : next,
+    }));
+  }
+
   useLayoutEffect(() => {
     const textarea = textareaRef.current;
     if (!textarea) return;
@@ -99,6 +117,7 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
     setSkillMenuOpen(false);
     setMcpMenuOpen(false);
     setToolPolicyError(null);
+    setAttachmentError(null);
   }, [conversationId, usesExternalSessionState]);
 
   function loadSkillCatalog() {
@@ -222,14 +241,79 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
     };
     }, [toolMenuOpen, skillMenuOpen, mcpMenuOpen]);
 
-  function submit(event: FormEvent) {
+  async function submit(event: FormEvent) {
     event.preventDefault();
     const content = draft.trim();
-    if (!content || archived) return;
+    if ((!content && pendingImageAttachments.length === 0) || archived || attachmentUploadCount > 0) return;
     updateDraft("");
     const refs = selectedMcpRefs;
+    const attachments = pendingImageAttachments;
+    updatePendingImageAttachments([]);
     setMcpMenuOpen(false);
-    void (refs.length ? onSend(content, refs) : onSend(content));
+    try {
+      if (attachments.length) await onSend(content, refs, attachments);
+      else if (refs.length) await onSend(content, refs);
+      else await onSend(content);
+    } catch {
+      // Keep an unsent image available for retry after a transient Runtime error.
+      updateSessionState((current) => ({
+        ...current,
+        draft: current.draft || content,
+        pendingImageAttachments: [...attachments, ...(current.pendingImageAttachments || [])]
+          .filter((attachment, index, all) => all.findIndex((candidate) => candidate.id === attachment.id) === index),
+      }));
+    }
+  }
+
+  async function addImageFiles(files: File[]) {
+    if (archived || attachmentUploadCount > 0) return;
+    const unsupported = files.filter((file) => !SUPPORTED_IMAGE_MEDIA_TYPES.has(file.type));
+    const oversized = files.filter((file) => SUPPORTED_IMAGE_MEDIA_TYPES.has(file.type) && file.size > MAX_IMAGE_ATTACHMENT_BYTES);
+    const remainingSlots = Math.max(0, 8 - pendingImageAttachments.length);
+    const valid = files.filter((file) => SUPPORTED_IMAGE_MEDIA_TYPES.has(file.type) && file.size <= MAX_IMAGE_ATTACHMENT_BYTES);
+    const candidates = valid.slice(0, remainingSlots);
+    const validationErrors = [
+      unsupported.length > 0 ? `Unsupported image format: ${fileNames(unsupported)}. Use PNG, JPEG, or WebP.` : null,
+      oversized.length > 0 ? `Image exceeds the 10 MB limit: ${fileNames(oversized)}.` : null,
+      valid.length > remainingSlots ? "You can attach up to 8 images per message." : null,
+    ].filter((message): message is string => Boolean(message));
+    if (candidates.length === 0) {
+      setAttachmentError(validationErrors.join(" ") || "Select a PNG, JPEG, or WebP image.");
+      return;
+    }
+    setAttachmentUploadCount(candidates.length);
+    setAttachmentError(validationErrors.join(" ") || null);
+    try {
+      const outcomes = await Promise.allSettled(candidates.map((file) => api.uploadImageAttachment(conversationId, file)));
+      const uploaded = outcomes
+        .filter((outcome): outcome is PromiseFulfilledResult<MessageAttachment> => outcome.status === "fulfilled")
+        .map((outcome) => outcome.value);
+      if (uploaded.length) updatePendingImageAttachments((current) => [...current, ...uploaded]);
+      const rejected = outcomes.find((outcome): outcome is PromiseRejectedResult => outcome.status === "rejected");
+      if (rejected) setAttachmentError([...validationErrors, (rejected.reason as Error)?.message || "Unable to add one or more images."].join(" "));
+    } finally {
+      setAttachmentUploadCount(0);
+      if (imageInputRef.current) imageInputRef.current.value = "";
+    }
+  }
+
+  async function removeImageAttachment(attachment: MessageAttachment) {
+    try {
+      await api.deleteImageAttachment(conversationId, attachment.id);
+      updatePendingImageAttachments((current) => current.filter((item) => item.id !== attachment.id));
+    } catch (error) {
+      setAttachmentError((error as Error).message || "Unable to remove the image.");
+    }
+  }
+
+  function pasteImages(event: ClipboardEvent<HTMLTextAreaElement>) {
+    const files = Array.from(event.clipboardData.items)
+      .filter((item) => item.kind === "file")
+      .map((item) => item.getAsFile())
+      .filter((file): file is File => file !== null);
+    if (!files.length) return;
+    event.preventDefault();
+    void addImageFiles(files);
   }
 
   function activateSkill(skill: SkillDescriptor) {
@@ -286,7 +370,16 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
       <ContextUsageIndicator conversationId={conversationId} draft={draft} conversationRevision={conversationRevision} modelSelectionKey={contextModelKey} canCompact={!archived && !runActive} compacting={compacting} onCompact={() => void onCompact()} />
     </div>
     <div className="composer-input-wrap">
-      <textarea ref={textareaRef} value={draft} onChange={(event) => updateDraft(event.target.value)} placeholder={archived ? "Restore this chat to continue" : runActive ? "Run active - type to queue a reply" : "Ask about this project..."} disabled={archived} rows={1} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} />
+      <textarea ref={textareaRef} value={draft} onChange={(event) => updateDraft(event.target.value)} onPaste={pasteImages} placeholder={archived ? "Restore this chat to continue" : runActive ? "Run active - type to queue a reply" : "Ask about this project..."} disabled={archived} rows={1} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} />
+      {(pendingImageAttachments.length > 0 || attachmentUploadCount > 0 || attachmentError) && <div className="composer-image-attachments" aria-live="polite">
+        {pendingImageAttachments.map((attachment) => <div className="composer-image-attachment" key={attachment.id}>
+          <img src={api.attachmentBlobUrl(attachment.id)} alt={attachment.original_name} />
+          <span title={`${attachment.original_name} (${attachment.width}x${attachment.height})`}>{attachment.original_name}</span>
+          <button type="button" onClick={() => void removeImageAttachment(attachment)} title={`Remove ${attachment.original_name}`} aria-label={`Remove ${attachment.original_name}`}><X size={13} /></button>
+        </div>)}
+        {attachmentUploadCount > 0 && <span className="composer-image-uploading">Adding image...</span>}
+        {attachmentError && <span className="composer-image-error" role="alert">{attachmentError}</span>}
+      </div>}
       <div className="composer-controls">
         <div className="composer-tool-menu-anchor" ref={toolMenuRef}>
           <button type="button" className={`composer-tool-selector${selectedPermissionPreset === "full_access" ? " full-access" : ""}`} onClick={() => { setSkillMenuOpen(false); setMcpMenuOpen(false); setToolMenuOpen((current) => !current); }} disabled={archived} aria-label={`Project tool permission: ${toolPermissionLabel}`} aria-busy={toolPolicyLoading} aria-expanded={toolMenuOpen} aria-haspopup="menu" aria-controls="project-tool-permissions-menu"><span>{toolPermissionLabel}</span><ChevronDown size={15} aria-hidden="true" /></button>
@@ -324,11 +417,13 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
             {!mcpCatalogLoading && availableMcpServers.map((server) => { const ref = mcpRefFor(server); const selectedRef = selectedMcpRefs.includes(ref); return <button type="button" className={`composer-skill-option${selectedRef ? " selected" : ""}`} role="menuitemcheckbox" aria-checked={selectedRef} key={ref} onClick={() => updateSelectedMcpRefs((current) => selectedRef ? current.filter((item) => item !== ref) : [...current, ref])}><Grid2X2Plus size={16} aria-hidden="true" /><span><strong>{server.server_id}</strong><small>{server.transport}</small></span><span className="composer-mcp-option-meta"><em>{server.scope}</em>{selectedRef && <Check size={16} aria-hidden="true" />}</span></button>; })}
           </div>}
         </div>
+        <input ref={imageInputRef} className="composer-image-input" type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => void addImageFiles(Array.from(event.target.files || []))} />
+        <button type="button" className="composer-skill-selector" onClick={() => imageInputRef.current?.click()} disabled={archived || attachmentUploadCount > 0 || pendingImageAttachments.length >= 8} title="Attach image" aria-label="Attach image"><ImagePlus size={17} aria-hidden="true" /></button>
         <div className="composer-controls-spacer" />
         <ModelPicker conversationId={conversationId} profiles={profiles} modelIdsByProfile={modelIdsByProfile} selectedProfileId={selectedProfileId} selectedModelId={selectedModelId} disabled={modelSelectionDisabled} onSelect={onModelSelect} />
         {runActive
           ? (cancelling ? <span className="composer-btn cancelling">Stopping...</span> : <button type="button" className="composer-btn stop" onClick={onCancel} disabled={!canStop} title="Stop run" aria-label="Stop run"><CircleStop size={28} strokeWidth={1.5} /></button>)
-          : <button type="submit" className="composer-btn send" disabled={!draft.trim() || archived} title="Send message" aria-label="Send message"><CircleArrowUp size={28} strokeWidth={1.5} /></button>}
+          : <button type="submit" className="composer-btn send" disabled={(!draft.trim() && pendingImageAttachments.length === 0) || archived || attachmentUploadCount > 0} title="Send message" aria-label="Send message"><CircleArrowUp size={28} strokeWidth={1.5} /></button>}
       </div>
     </div>
   </form>;

@@ -277,6 +277,122 @@ describe("Composer project tool permissions", () => {
   });
 });
 
+describe("Composer image attachments", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  const attachment = {
+    id: "attachment-1",
+    original_name: "diagram.png",
+    media_type: "image/png",
+    byte_size: 42,
+    width: 12,
+    height: 8,
+    created_at: "2026-08-15T00:00:00Z",
+  };
+  const controlledPolicy: PermissionPolicy = {
+    execution_backend: "filesystem",
+    filesystem_read: "interrupt",
+    filesystem_write: "interrupt",
+    execute: "deny",
+  };
+
+  function renderComposer(onSend = vi.fn().mockResolvedValue(undefined)) {
+    vi.spyOn(api, "contextUsage").mockResolvedValue({});
+    vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue(controlledPolicy);
+    render(<Composer
+      conversationId="conversation-1"
+      project={{ id: "project-1", canonical_path: "C:/workspace/demo", display_name: "Demo", trust_state: "trusted", archived: false, removed: false }}
+      queueCount={0}
+      archived={false}
+      runActive={false}
+      compacting={false}
+      cancelling={false}
+      canStop={false}
+      profiles={[]}
+      modelIdsByProfile={{}}
+      selectedProfileId=""
+      selectedModelId=""
+      contextCapabilityKey=""
+      modelSelectionDisabled={false}
+      conversationRevision="0"
+      projectPolicyVersion={0}
+      onSend={onSend}
+      onCompact={vi.fn().mockResolvedValue(undefined)}
+      onCancel={vi.fn()}
+      onModelSelect={vi.fn().mockResolvedValue(undefined)}
+    />);
+    return onSend;
+  }
+
+  it("uploads a selected image, shows a thumbnail, and sends its attachment reference", async () => {
+    const upload = vi.spyOn(api, "uploadImageAttachment").mockResolvedValue(attachment);
+    const onSend = renderComposer();
+    const file = new File(["image"], "diagram.png", { type: "image/png" });
+    const input = document.querySelector(".composer-image-input") as HTMLInputElement;
+
+    fireEvent.change(input, { target: { files: [file] } });
+
+    expect(await screen.findByAltText("diagram.png")).toBeInTheDocument();
+    expect(upload).toHaveBeenCalledWith("conversation-1", file);
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith("", [], [attachment]));
+  });
+
+  it("accepts pasted images and keeps successful uploads when another image fails", async () => {
+    const upload = vi.spyOn(api, "uploadImageAttachment").mockResolvedValueOnce(attachment);
+    renderComposer();
+    const first = new File(["one"], "diagram.png", { type: "image/png" });
+    const rejected = new File(["two"], "animated.gif", { type: "image/gif" });
+
+    fireEvent.paste(screen.getByRole("textbox"), {
+      clipboardData: {
+        items: [
+          { kind: "file", getAsFile: () => first },
+          { kind: "file", getAsFile: () => rejected },
+        ],
+      },
+    });
+
+    expect(await screen.findByAltText("diagram.png")).toBeInTheDocument();
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("alert")).toHaveTextContent("Unsupported image format: animated.gif. Use PNG, JPEG, or WebP.");
+  });
+
+  it("reports images that exceed the 10 MB attachment limit before uploading", async () => {
+    const upload = vi.spyOn(api, "uploadImageAttachment");
+    renderComposer();
+    const tooLarge = new File([new Uint8Array(10 * 1024 * 1024 + 1)], "too-large.png", { type: "image/png" });
+
+    await act(async () => {
+      fireEvent.change(document.querySelector(".composer-image-input") as HTMLInputElement, { target: { files: [tooLarge] } });
+    });
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Image exceeds the 10 MB limit: too-large.png.");
+    expect(upload).not.toHaveBeenCalled();
+  });
+
+  it("removes a draft attachment and restores it when sending fails", async () => {
+    vi.spyOn(api, "uploadImageAttachment").mockResolvedValue(attachment);
+    const remove = vi.spyOn(api, "deleteImageAttachment").mockResolvedValue({ ok: true });
+    const onSend = renderComposer(vi.fn().mockRejectedValue(new Error("Runtime unavailable")));
+    const file = new File(["image"], "diagram.png", { type: "image/png" });
+    fireEvent.change(document.querySelector(".composer-image-input") as HTMLInputElement, { target: { files: [file] } });
+    expect(await screen.findByAltText("diagram.png")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove diagram.png" }));
+    await waitFor(() => expect(remove).toHaveBeenCalledWith("conversation-1", "attachment-1"));
+    expect(screen.queryByAltText("diagram.png")).not.toBeInTheDocument();
+
+    fireEvent.change(document.querySelector(".composer-image-input") as HTMLInputElement, { target: { files: [file] } });
+    expect(await screen.findByAltText("diagram.png")).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Describe this" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith("Describe this", [], [attachment]));
+    expect(await screen.findByAltText("diagram.png")).toBeInTheDocument();
+    expect(screen.getByRole("textbox")).toHaveValue("Describe this");
+  });
+});
+
 describe("Composer Skills", () => {
   afterEach(() => vi.restoreAllMocks());
 

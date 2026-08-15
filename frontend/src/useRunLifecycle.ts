@@ -1,5 +1,5 @@
 import { useEffect, useRef, type Dispatch, type MutableRefObject } from "react";
-import { api, type Approval, type Message, type Run, type RunEventStream } from "./api";
+import { api, type Approval, type Message, type MessageAttachment, type Run, type RunEventStream } from "./api";
 import type { AppAction, AppState } from "./app-state";
 
 const ACTIVE_RUN_STATUSES = new Set(["queued", "resolving", "running", "waiting_approval", "resuming"]);
@@ -284,15 +284,15 @@ export function useRunLifecycle({
     }
   }
 
-  async function send(content: string, capabilityRefs: string[] = []) {
-    if (!state.conversation || !content.trim() || state.isLoadingConversation || isArchivedConversation) return;
+  async function send(content: string, capabilityRefs: string[] = [], attachments: MessageAttachment[] = []) {
+    if (!state.conversation || (!content.trim() && attachments.length === 0) || state.isLoadingConversation || isArchivedConversation) return;
     const conversationId = state.conversation.conversation.id;
     const messageContent = content.trim();
     shouldFollowTranscriptRef.current = true;
-    const optimistic: Message = { id: `temp-${Date.now()}`, role: "user", content: messageContent, state: "complete", created_at: new Date().toISOString() };
+    const optimistic: Message = { id: `temp-${Date.now()}`, role: "user", content: messageContent, state: "complete", created_at: new Date().toISOString(), attachments };
     dispatch({ type: "SET_CONVERSATION", value: null, transform: (current) => current.conversation.id === conversationId ? { ...current, messages: [...current.messages, optimistic] } : current });
     try {
-      const result = await api.send(conversationId, messageContent, capabilityRefs);
+      const result = await api.send(conversationId, messageContent, capabilityRefs, attachments.map((attachment) => attachment.id));
       const runResult = result.run;
       if (!result.message?.id || !runResult?.id) throw new Error("The local Runtime returned an invalid message response. Restart the backend and try again.");
       if (pendingConversationResultsRef) {
@@ -310,8 +310,12 @@ export function useRunLifecycle({
       dispatch({ type: "SET_CONVERSATION", value: null, transform: (current) => current.conversation.id === conversationId ? { ...current, conversation: { ...current.conversation, active_run_status: runResult.status } } : current });
       if (!result.queued) watchRun(conversationId, runResult.id);
     } catch (error) {
-      dispatch({ type: "MARK_CONVERSATION_RUN", conversationId, active: false });
+      dispatch({ type: "SET_CONVERSATION", value: null, transform: (current) => current.conversation.id === conversationId ? {
+        ...current,
+        messages: current.messages.filter((message) => message.id !== optimistic.id),
+      } : current });
       dispatch({ type: "SET", key: "notice", value: (error as Error).message });
+      throw error;
     }
   }
 

@@ -10,7 +10,7 @@ from uuid import uuid4
 
 import pytest
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
-from langchain_core.messages import AIMessage, AIMessageChunk, ToolMessage
+from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
 
 import app.runtime as runtime
 from app.models import ModelCapability, ModelProfile, ModelProvider, PermissionDecision, PermissionPolicy, ProjectPermissionPreset, permission_policy_for_preset
@@ -79,6 +79,22 @@ def test_capability_model_profile_uses_the_context_window_directly():
     )
 
     assert runtime.capability_model_profile(capability) == {"max_input_tokens": 10_000}
+
+
+def test_image_input_requires_explicit_model_capability():
+    timestamp = datetime.now(timezone.utc)
+    text_only = ModelCapability(
+        profile_id="profile-1",
+        model_id="text-only",
+        context_window=32_768,
+        discovered_at=timestamp,
+        updated_at=timestamp,
+    )
+    visual = text_only.model_copy(update={"model_id": "visual", "vision_input": True})
+
+    assert runtime._allow_image_input(None) is False
+    assert runtime._allow_image_input(text_only) is False
+    assert runtime._allow_image_input(visual) is True
 
 
 def test_provider_native_chat_model_uses_langchain_provider_boundary(tmp_path: Path, monkeypatch):
@@ -448,6 +464,59 @@ def test_portable_history_policy_keeps_tool_images_when_image_input_is_allowed()
     middleware.wrap_model_call(request, handler)
 
     assert captured["messages"][0].content == image_content
+
+
+def test_attachment_hydration_retries_once_with_text_details_after_endpoint_rejects_images():
+    from app.attachments.models import StoredAttachment
+    from app.attachments.vision import attachment_marker
+
+    class FakeRequest:
+        def __init__(self, messages):
+            self.messages = messages
+
+        def override(self, *, messages):
+            return FakeRequest(messages)
+
+    class FakeMiddleware:
+        pass
+
+    attachment = StoredAttachment(
+        id="00000000-0000-0000-0000-000000000001",
+        conversation_id="conversation-1",
+        message_id="message-1",
+        original_name="diagram.png",
+        media_type="image/png",
+        byte_size=4,
+        width=2,
+        height=2,
+        sha256="hash",
+        storage_key="diagram.png",
+        created_at=datetime.now(timezone.utc),
+    )
+    request = FakeRequest([HumanMessage(content=f"Describe this\n{attachment_marker(attachment.id)}")])
+    seen: list[Any] = []
+    rejections: list[str] = []
+    middleware = runtime._attachment_hydration_policy(
+        FakeMiddleware,
+        attachments=(attachment,),
+        read_attachment=lambda _key: b"png!",
+        allow_image_input=True,
+        on_image_rejection=lambda message: rejections.append(message) is None,
+    )
+
+    def handler(model_request):
+        seen.append(model_request.messages[0].content)
+        if len(seen) == 1:
+            raise RuntimeError("unknown variant `image_url`")
+        return AIMessage(content="Recovered")
+
+    result = middleware.wrap_model_call(request, handler)
+
+    assert result.content == "Recovered"
+    assert isinstance(seen[0], list)
+    assert isinstance(seen[1], str)
+    assert "Image omitted for this text-only model" in seen[1]
+    assert len(rejections) == 1
 
 
 def test_base_chat_stream_guard_replaces_textual_dsml_tool_calls():

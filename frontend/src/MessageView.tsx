@@ -1,5 +1,5 @@
 import { Bot, User } from "lucide-react";
-import { Message } from "./api";
+import { api, type Message, type MessageAttachment } from "./api";
 import "./MessageView.css";
 
 function trimLeadingBlankLines(content: string) {
@@ -57,7 +57,7 @@ function formatMessageTimestamp(timestamp: string) {
   }).format(date);
 }
 
-export function MessageView({ message }: { message: Message }) {
+export function MessageView({ message, onPreviewImage }: { message: Message; onPreviewImage?: (attachment: MessageAttachment) => void }) {
   if (message.role === "system") {
     return <article className="message system" role="status"><div className="message-content">{message.content}</div></article>;
   }
@@ -73,6 +73,11 @@ export function MessageView({ message }: { message: Message }) {
       </div>
       <div className="message-content">
         {content || (message.state === "streaming" ? <span className="typing">Thinking</span> : null)}
+        {message.attachments && message.attachments.length > 0 && <div className="message-image-attachments">
+          {message.attachments.map((attachment) => <button type="button" key={attachment.id} onClick={() => onPreviewImage?.(attachment)} title={`Preview ${attachment.original_name}`} aria-label={`Preview ${attachment.original_name}`}>
+            <img src={api.attachmentBlobUrl(attachment.id)} alt={attachment.original_name} />
+          </button>)}
+        </div>}
       </div>
       {timestamp && <time className="message-timestamp" dateTime={timestamp}>{formatMessageTimestamp(timestamp)}</time>}
     </article>

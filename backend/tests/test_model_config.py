@@ -57,6 +57,7 @@ def test_saving_a_profile_seeds_its_default_model_catalog_entry(tmp_path: Path):
     capability = store.model_capability_for_profile(profile.id, "gemini-3.5-pro")
     assert capability.source is ModelCapabilitySource.UNKNOWN
     assert capability.context_window is None
+    assert capability.vision_input is False
 
 
 def test_saving_a_profile_persists_its_previewed_model_catalog(tmp_path: Path, monkeypatch):
@@ -99,6 +100,7 @@ def test_manual_model_capability_survives_a_provider_catalog_refresh(tmp_path: P
         profile.id,
         "model-a",
         context_window=32_768,
+        vision_input=True,
     )
 
     store.replace_models_for_profile(
@@ -109,6 +111,7 @@ def test_manual_model_capability_survives_a_provider_catalog_refresh(tmp_path: P
     capability = store.model_capability_for_profile(profile.id, "model-a")
     assert capability.source == "manual"
     assert capability.context_window == 32_768
+    assert capability.vision_input is True
 
 
 def test_deleting_one_model_leaves_the_rest_and_is_idempotent(tmp_path: Path):
@@ -603,6 +606,8 @@ def test_schema_v5_repairs_saved_default_models_into_catalog_from_v4(tmp_path: P
     assert store.models_for_profile("gemini") == ["gemini-2.5-pro", "gemini-3.5-pro"]
     assert store.model_capability_for_profile("gemini", "gemini-2.5-pro").source is ModelCapabilitySource.MANUAL
     assert store.model_capability_for_profile("gemini", "gemini-3.5-pro").source is ModelCapabilitySource.UNKNOWN
+    assert store.model_capability_for_profile("gemini", "gemini-2.5-pro").vision_input is False
+    assert store.model_capability_for_profile("gemini", "gemini-3.5-pro").vision_input is False
     assert store.conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
 
 

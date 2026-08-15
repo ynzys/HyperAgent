@@ -1229,6 +1229,63 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 
 .composer-input-wrap:focus-within { border-color: var(--accent-muted); }
 
+.composer-image-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px 8px;
+}
+
+.composer-image-attachment {
+  min-width: 0;
+  max-width: 172px;
+  height: 38px;
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr) 24px;
+  align-items: center;
+  gap: 6px;
+  padding: 3px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  background: var(--surface-raised);
+}
+
+.composer-image-attachment img {
+  width: 38px;
+  height: 32px;
+  display: block;
+  object-fit: cover;
+  border-radius: 2px;
+  background: var(--surface-hover);
+}
+
+.composer-image-attachment span {
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-image-attachment button {
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.composer-image-attachment button:hover { background: var(--surface-hover); color: var(--danger-accent); }
+.composer-image-uploading, .composer-image-error { color: var(--text-muted); font-size: 11px; }
+.composer-image-error { color: var(--danger-accent); overflow-wrap: anywhere; }
+.composer-image-input { display: none; }
+
 .composer-controls {
   min-height: 42px;
   display: flex;
@@ -1809,6 +1866,7 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .modal-backdrop {
   position: fixed;
   inset: 0;
+  z-index: 100;
   padding: 20px;
   display: grid;
   place-items: center;

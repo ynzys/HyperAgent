@@ -172,6 +172,7 @@ class RuntimeEventKind(StrEnum):
     APPROVAL_REQUIRED = "approval_required"
     APPROVAL_RESOLVED = "approval_resolved"
     CAPABILITY_SNAPSHOT_UPDATED = "capability.snapshot.updated"
+    VISION_INPUT_REJECTED = "vision_input_rejected"
     COMPLETED = "completed"
     ERROR = "error"
     CANCELLED = "cancelled"
@@ -399,6 +400,18 @@ class ConversationSummary(BaseModel):
     active_run_status: RunStatus | None = None
 
 
+class MessageAttachment(BaseModel):
+    """Public, binary-free descriptor for one image attached to a chat message."""
+
+    id: str
+    original_name: str
+    media_type: str
+    byte_size: int
+    width: int
+    height: int
+    created_at: datetime
+
+
 class Message(BaseModel):
     id: str
     conversation_id: str
@@ -408,6 +421,7 @@ class Message(BaseModel):
     state: str
     created_at: datetime
     completed_at: datetime | None = None
+    attachments: list[MessageAttachment] = Field(default_factory=list)
 
 
 class Run(BaseModel):
@@ -601,13 +615,14 @@ class ModelProfile(BaseModel):
 
 
 class ModelCapability(BaseModel):
-    """Known context capacity for one saved API Profile and model ID."""
+    """Known runtime capabilities for one saved API Profile and model ID."""
 
     model_config = ConfigDict(extra="forbid")
 
     profile_id: str
     model_id: str
     context_window: int | None = Field(default=None, ge=1)
+    vision_input: bool = False
     source: ModelCapabilitySource = ModelCapabilitySource.UNKNOWN
     discovered_at: datetime
     updated_at: datetime

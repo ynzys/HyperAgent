@@ -14,6 +14,7 @@ export const RUN_EVENT_SOURCE_KINDS = [
   "approval_resolved",
   "skill.loaded",
   "capability.snapshot.updated",
+  "vision_input_rejected",
   "completed",
   "error",
   "cancelled",
@@ -29,6 +30,7 @@ export const SIDE_EFFECT_RUN_EVENT_KINDS = [
   "tool.failed",
   "approval_required",
   "approval_resolved",
+  "vision_input_rejected",
 ] as const satisfies readonly RunEventKind[];
 
 type SequencedRunEvent<K extends SequencedRunEventKind, P> = {
@@ -88,6 +90,7 @@ export type RunEvent =
   | SequencedRunEvent<"approval_resolved", ApprovalRunEventPayload>
   | SequencedRunEvent<"skill.loaded", SkillLoadedEventPayload>
   | SequencedRunEvent<"capability.snapshot.updated", Record<string, unknown>>
+  | SequencedRunEvent<"vision_input_rejected", { code?: string; message?: string } & Record<string, unknown>>
   | SequencedRunEvent<"completed", Record<string, unknown>>
   | SequencedRunEvent<"error", { code?: string; message?: string } & Record<string, unknown>>
   | SequencedRunEvent<"cancelled", Record<string, unknown>>

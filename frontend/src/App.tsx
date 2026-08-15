@@ -1,7 +1,7 @@
 import { Fragment, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Monitor, Moon, PanelLeftOpen, PanelRightClose, PanelRightOpen, Scan, SquareMinus, Sun } from "lucide-react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { api, type ApprovalDecision, type Conversation, type Detail, type Message, type ModelCatalog, type Profile, type Project, type ProjectListState, type Run } from "./api";
+import { api, type ApprovalDecision, type Conversation, type Detail, type Message, type MessageAttachment, type ModelCatalog, type Profile, type Project, type ProjectListState, type Run } from "./api";
 import { ArchiveProjectDialog, DeleteConversationDialog, DeleteProjectDialog, RemoveProjectDialog } from "./DeleteDialog";
 import type { PendingDeletion } from "./DeleteDialog";
 import { Settings } from "./Settings";
@@ -10,7 +10,7 @@ import { Composer, type ComposerSessionState } from "./Composer";
 import { ApprovalCard } from "./ApprovalCard";
 import { RunTimeline } from "./RunTimeline";
 import { modelCapabilityVersionKey } from "./model-capability-key";
-import { PreviewRail } from "./preview/PreviewRail";
+import { PreviewRail, type MessageImagePreview } from "./preview/PreviewRail";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
 import { WorkspaceProjectList } from "./WorkspaceProjectList";
 import { shouldSuppressWorkspaceContextMenu } from "./workspace-context-menu";
@@ -128,6 +128,7 @@ export function App() {
   const [pendingProjectArchive, setPendingProjectArchive] = useState<Project | null>(null);
   const [pendingProjectRemoval, setPendingProjectRemoval] = useState<Project | null>(null);
   const [composerSessionStates, setComposerSessionStates] = useState<Record<string, ComposerSessionState>>({});
+  const [messageImagePreview, setMessageImagePreview] = useState<(MessageImagePreview & { conversationId: string }) | null>(null);
 
   const transcriptRef = useRef<HTMLDivElement>(null);
   const conversationDragOverlayRootRef = useRef<HTMLDivElement>(null);
@@ -230,6 +231,19 @@ export function App() {
   function togglePreviewMaximized() {
     if (!previewOpen) return;
     setPreviewMaximized((current) => !current);
+  }
+
+  function previewMessageImage(attachment: MessageAttachment) {
+    const conversationId = state.conversation?.conversation.id;
+    if (!conversationId || !activePreviewWorkspaceKey) return;
+    dispatch({ type: "SET_PREVIEW_OPEN", workspaceKey: activePreviewWorkspaceKey, value: true });
+    setMessageImagePreview({
+      id: attachment.id,
+      name: attachment.original_name,
+      url: api.attachmentBlobUrl(attachment.id),
+      requestId: crypto.randomUUID(),
+      conversationId,
+    });
   }
 
   function beginPaneResize(target: PaneResizeTarget) {
@@ -684,6 +698,30 @@ export function App() {
     }
   }
 
+  async function recognizePreviewImage(path: string) {
+    const conversation = state.conversation?.conversation;
+    if (!conversation || !state.project) {
+      dispatch({ type: "SET", key: "notice", value: "Open a chat before recognizing a project image." });
+      return;
+    }
+    if (conversation.lifecycle_state !== "active") {
+      dispatch({ type: "SET", key: "notice", value: "Restore this chat before recognizing an image." });
+      return;
+    }
+    if (!selectedModelCapability?.vision_input) {
+      dispatch({ type: "SET", key: "notice", value: "Enable Visual input for the selected model before recognizing images." });
+      return;
+    }
+    let attachment: MessageAttachment | null = null;
+    try {
+      attachment = await api.snapshotProjectImageAttachment(conversation.id, state.project.id, path);
+      await send("Recognize this image. Describe its content and relevant visible text.", [], [attachment]);
+    } catch (error) {
+      if (attachment) await api.deleteImageAttachment(conversation.id, attachment.id).catch(() => undefined);
+      dispatch({ type: "SET", key: "notice", value: (error as Error).message });
+    }
+  }
+
   return <>
     <main className={`shell${previewOpen ? " preview-open" : ""}${previewMaximized ? " preview-maximized" : ""}${shellLayout.sidebarCollapsed ? " sidebar-collapsed" : ""}${state.showSettings ? " shell-hidden" : ""}`} style={shellStyle} data-theme={resolvedTheme} data-accent={state.accent} hidden={state.showSettings} aria-hidden={state.showSettings || undefined} onContextMenu={(event) => { if (shouldSuppressWorkspaceContextMenu(event.target)) event.preventDefault(); }}>
     <div ref={conversationDragOverlayRootRef} className="conversation-drag-overlay-root" />
@@ -759,7 +797,7 @@ export function App() {
         {isArchivedConversation && <div className="archived-conversation-notice" role="status">This chat is archived. Restore it from its menu before sending messages or changing its model.</div>}
         <div className="transcript" ref={transcriptRef} onScroll={(event) => updateTranscriptFollowState(event.currentTarget)}>
           {state.conversation.messages.length
-            ? state.conversation.messages.map((message) => <Fragment key={message.id}><MessageView message={message} />{runTimelineGroups.byMessage.get(message.id)?.map((run) => <RunTimeline key={run.id} run={run} approvals={state.conversation!.approvals} />)}</Fragment>)
+            ? state.conversation.messages.map((message) => <Fragment key={message.id}><MessageView message={message} onPreviewImage={previewMessageImage} />{runTimelineGroups.byMessage.get(message.id)?.map((run) => <RunTimeline key={run.id} run={run} approvals={state.conversation!.approvals} />)}</Fragment>)
             : <div className="start-copy">This chat is ready. Send a message to start.</div>}
           {runTimelineGroups.orphaned.map((run) => <RunTimeline key={run.id} run={run} approvals={state.conversation!.approvals} />)}
           {showRunActivityIndicator && <RunActivityIndicator status={activeRunStatus} />}
@@ -774,6 +812,9 @@ export function App() {
       open={previewOpen}
       occluded={previewOccluded}
       onNotice={(message) => dispatch({ type: "SET", key: "notice", value: message })}
+      onRecognizeImage={recognizePreviewImage}
+      canRecognizeImages={Boolean(state.conversation && state.conversation.conversation.lifecycle_state === "active" && selectedModelCapability?.vision_input)}
+      messageImagePreview={messageImagePreview?.conversationId === state.conversation?.conversation.id ? messageImagePreview : null}
     />
     {previewOpen && !previewMaximized && <div className="pane-resizer preview-resizer" role="separator" aria-orientation="vertical" aria-label="Resize preview" tabIndex={0} onPointerDown={beginPaneResize("preview")} onKeyDown={handlePaneResizeKey("preview")} />}
     {state.notice && <div className="notice" role="alert"><span>{state.notice}</span><button onClick={() => dispatch({ type: "SET", key: "notice", value: null })}>Dismiss</button></div>}

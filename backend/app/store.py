@@ -49,10 +49,11 @@ from .models import (
     permission_policy_for_preset,
 )
 from .model_catalog import DiscoveredModel
+from .attachments.models import StoredAttachment
 
 logger = logging.getLogger("hyperagent.store")
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 10
 
 
 def now() -> str:
@@ -160,6 +161,7 @@ class Store:
               profile_id TEXT NOT NULL REFERENCES model_profiles(id) ON DELETE CASCADE,
               model_id TEXT NOT NULL,
               context_window INTEGER,
+              vision_input INTEGER NOT NULL DEFAULT 0,
               capability_source TEXT NOT NULL DEFAULT 'unknown',
               discovered_at TEXT NOT NULL, updated_at TEXT NOT NULL,
               PRIMARY KEY (profile_id, model_id)
@@ -189,6 +191,19 @@ class Store:
               id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id),
               run_id TEXT, role TEXT NOT NULL, content TEXT NOT NULL, state TEXT NOT NULL,
               created_at TEXT NOT NULL, completed_at TEXT
+            );
+            CREATE TABLE IF NOT EXISTS message_attachments (
+              id TEXT PRIMARY KEY,
+              conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+              message_id TEXT REFERENCES messages(id) ON DELETE CASCADE,
+              original_name TEXT NOT NULL,
+              media_type TEXT NOT NULL,
+              byte_size INTEGER NOT NULL,
+              width INTEGER NOT NULL,
+              height INTEGER NOT NULL,
+              sha256 TEXT NOT NULL,
+              storage_key TEXT NOT NULL UNIQUE,
+              created_at TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS runs (
               id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id),
@@ -243,6 +258,8 @@ class Store:
             self._migrate_native_provider_request_protocol_marker()
         if version < 8:
             self._redact_git_credentials_from_skill_audits()
+        if version < 9:
+            self._migrate_model_catalog_vision_input()
         self._assert_baseline_schema()
         self.conn.execute(
             """INSERT OR IGNORE INTO context_settings (singleton, auto_compact_threshold, updated_at)
@@ -261,6 +278,10 @@ class Store:
               ON messages(conversation_id, created_at, id);
             CREATE INDEX IF NOT EXISTS idx_messages_run
               ON messages(run_id);
+            CREATE INDEX IF NOT EXISTS idx_message_attachments_conversation
+              ON message_attachments(conversation_id, message_id, created_at);
+            CREATE INDEX IF NOT EXISTS idx_message_attachments_message
+              ON message_attachments(message_id);
             CREATE INDEX IF NOT EXISTS idx_approvals_run
               ON approvals(run_id);
             CREATE INDEX IF NOT EXISTS idx_artifacts_run
@@ -470,6 +491,15 @@ class Store:
                 revision_updates,
             )
 
+    def _migrate_model_catalog_vision_input(self) -> None:
+        """Make visual input an explicit opt-in for every saved model."""
+
+        columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(model_catalog)")}
+        if "vision_input" not in columns:
+            self.conn.execute(
+                "ALTER TABLE model_catalog ADD COLUMN vision_input INTEGER NOT NULL DEFAULT 0"
+            )
+
     def _assert_baseline_schema(self) -> None:
         """Fail fast when a pre-baseline development database is still in use."""
 
@@ -483,7 +513,7 @@ class Store:
                 "request_protocol", "transport_mode", "proxy_url", "is_default", "created_at", "updated_at",
             },
             "model_catalog": {
-                "profile_id", "model_id", "context_window", "capability_source", "discovered_at", "updated_at",
+                "profile_id", "model_id", "context_window", "vision_input", "capability_source", "discovered_at", "updated_at",
             },
             "context_settings": {"singleton", "auto_compact_threshold", "updated_at"},
             "application_settings": {"singleton", "default_web_url", "default_project_permission_preset", "updated_at"},
@@ -493,6 +523,10 @@ class Store:
             },
             "runtime_bindings": {"conversation_id", "runtime_kind", "thread_id", "runtime_version", "config_fingerprint", "updated_at"},
             "messages": {"id", "conversation_id", "run_id", "role", "content", "state", "created_at", "completed_at"},
+            "message_attachments": {
+                "id", "conversation_id", "message_id", "original_name", "media_type", "byte_size",
+                "width", "height", "sha256", "storage_key", "created_at",
+            },
             "runs": {
                 "id", "conversation_id", "trigger_message_id", "sequence", "status", "model_snapshot_json",
                 "capability_snapshot_json", "permission_policy_json", "error_code", "error_message", "started_at", "finished_at",
@@ -728,6 +762,7 @@ class Store:
             self._require_no_active_project_run(conn, project_id)
             project_runs = "SELECT id FROM runs WHERE conversation_id IN (SELECT id FROM conversations WHERE project_id = ?)"
             conn.execute("DELETE FROM compactions WHERE conversation_id IN (SELECT id FROM conversations WHERE project_id = ?)", (project_id,))
+            conn.execute("DELETE FROM message_attachments WHERE conversation_id IN (SELECT id FROM conversations WHERE project_id = ?)", (project_id,))
             conn.execute(f"DELETE FROM events WHERE run_id IN ({project_runs})", (project_id,))
             conn.execute(f"DELETE FROM approvals WHERE run_id IN ({project_runs})", (project_id,))
             conn.execute(f"DELETE FROM artifacts WHERE run_id IN ({project_runs})", (project_id,))
@@ -853,6 +888,7 @@ class Store:
         with self.transaction() as conn:
             self._require_no_active_run(conn, conversation_id)
             conn.execute("DELETE FROM compactions WHERE conversation_id = ?", (conversation_id,))
+            conn.execute("DELETE FROM message_attachments WHERE conversation_id = ?", (conversation_id,))
             conn.execute("DELETE FROM events WHERE run_id IN (SELECT id FROM runs WHERE conversation_id = ?)", (conversation_id,))
             conn.execute("DELETE FROM approvals WHERE run_id IN (SELECT id FROM runs WHERE conversation_id = ?)", (conversation_id,))
             conn.execute("DELETE FROM artifacts WHERE run_id IN (SELECT id FROM runs WHERE conversation_id = ?)", (conversation_id,))
@@ -899,9 +935,8 @@ class Store:
 
     def conversation_detail(self, conversation_id: str) -> ConversationDetail:
         conversation = self.conversation_summary(conversation_id)
-        messages = [
-            self._message(row)
-            for row in self.conn.execute(
+        message_rows = list(
+            self.conn.execute(
                 """SELECT messages.*
                    FROM messages
                    LEFT JOIN runs AS direct_run ON direct_run.id = messages.run_id
@@ -934,7 +969,9 @@ class Store:
                              messages.id""",
                 (conversation_id,),
             )
-        ]
+        )
+        attachments_by_message = self._message_attachments([row["id"] for row in message_rows])
+        messages = [self._message(row, attachments_by_message.get(row["id"], [])) for row in message_rows]
         runs = [
             RunSummary.from_run(
                 self._run(r),
@@ -969,6 +1006,7 @@ class Store:
         model_snapshot: dict[str, Any],
         capability_snapshot: dict[str, Any] | None = None,
         permission_policy: PermissionPolicy | None = None,
+        attachment_ids: tuple[str, ...] = (),
     ) -> tuple[Message, Run]:
         conversation = self.conversation_summary(conversation_id)
         if conversation.lifecycle_state != ConversationState.ACTIVE:
@@ -984,6 +1022,7 @@ class Store:
         with self.transaction() as conn:
             sequence = conn.execute("SELECT COALESCE(MAX(sequence), 0) + 1 FROM runs WHERE conversation_id = ?", (conversation_id,)).fetchone()[0]
             conn.execute("INSERT INTO messages VALUES (?, ?, ?, ?, ?, 'complete', ?, ?)", (message_id, conversation_id, run_id, MessageRole.USER, content, timestamp, timestamp))
+            self._bind_draft_attachments(conn, conversation_id, message_id, attachment_ids)
             conn.execute(
                 """INSERT INTO runs
                    (id, conversation_id, trigger_message_id, sequence, status,
@@ -1032,7 +1071,7 @@ class Store:
             raise RuntimeError("Run capabilities can only change before execution starts")
         return self.run(run_id)
 
-    def append_queued_run_input(self, run_id: str, content: str) -> Message:
+    def append_queued_run_input(self, run_id: str, content: str, attachment_ids: tuple[str, ...] = ()) -> Message:
         """Add a supplementary user message to an unstarted queued Run."""
 
         run = self.run(run_id)
@@ -1048,21 +1087,159 @@ class Store:
                 "INSERT INTO messages VALUES (?, ?, ?, ?, ?, 'complete', ?, ?)",
                 (message_id, run.conversation_id, run_id, MessageRole.USER, content, timestamp, timestamp),
             )
+            self._bind_draft_attachments(conn, run.conversation_id, message_id, attachment_ids)
             conn.execute("UPDATE conversations SET updated_at = ? WHERE id = ?", (timestamp, run.conversation_id))
         return self.message(message_id)
+
+    @staticmethod
+    def _bind_draft_attachments(
+        conn: sqlite3.Connection,
+        conversation_id: str,
+        message_id: str,
+        attachment_ids: tuple[str, ...],
+    ) -> None:
+        """Claim unbound upload drafts atomically with their user message."""
+
+        normalized = tuple(dict.fromkeys(attachment_id for attachment_id in attachment_ids if attachment_id))
+        if not normalized:
+            return
+        placeholders = ", ".join("?" for _ in normalized)
+        cursor = conn.execute(
+            f"""UPDATE message_attachments
+                   SET message_id = ?
+                 WHERE conversation_id = ?
+                   AND message_id IS NULL
+                   AND id IN ({placeholders})""",
+            (message_id, conversation_id, *normalized),
+        )
+        if cursor.rowcount != len(normalized):
+            raise ValueError("One or more image attachments are no longer available for this chat")
+
+    def create_attachment(
+        self,
+        *,
+        attachment_id: str,
+        conversation_id: str,
+        original_name: str,
+        media_type: str,
+        byte_size: int,
+        width: int,
+        height: int,
+        sha256: str,
+        storage_key: str,
+    ) -> StoredAttachment:
+        self.conversation_summary(conversation_id)
+        timestamp = now()
+        with self.transaction() as conn:
+            conn.execute(
+                """INSERT INTO message_attachments
+                   (id, conversation_id, message_id, original_name, media_type, byte_size,
+                    width, height, sha256, storage_key, created_at)
+                   VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    attachment_id, conversation_id, original_name, media_type, byte_size,
+                    width, height, sha256, storage_key, timestamp,
+                ),
+            )
+        return self.attachment(attachment_id)
+
+    def attachment(self, attachment_id: str) -> StoredAttachment:
+        row = self.conn.execute("SELECT * FROM message_attachments WHERE id = ?", (attachment_id,)).fetchone()
+        if not row:
+            raise KeyError("Image attachment not found")
+        return self._stored_attachment(row)
+
+    def delete_draft_attachment(self, attachment_id: str, conversation_id: str) -> StoredAttachment:
+        with self.transaction() as conn:
+            row = conn.execute(
+                """SELECT * FROM message_attachments
+                     WHERE id = ? AND conversation_id = ? AND message_id IS NULL""",
+                (attachment_id, conversation_id),
+            ).fetchone()
+            if not row:
+                raise KeyError("Image attachment draft not found")
+            conn.execute("DELETE FROM message_attachments WHERE id = ?", (attachment_id,))
+        return self._stored_attachment(row)
+
+    def expired_draft_attachments(self, cutoff: datetime) -> list[StoredAttachment]:
+        rows = self.conn.execute(
+            """SELECT * FROM message_attachments
+                 WHERE message_id IS NULL AND created_at < ?""",
+            (cutoff.isoformat(),),
+        )
+        return [self._stored_attachment(row) for row in rows]
+
+    def delete_attachments(self, attachment_ids: list[str]) -> None:
+        if not attachment_ids:
+            return
+        placeholders = ", ".join("?" for _ in attachment_ids)
+        with self.transaction() as conn:
+            conn.execute(f"DELETE FROM message_attachments WHERE id IN ({placeholders}) AND message_id IS NULL", attachment_ids)
+
+    def attachments_for_run(self, run_id: str) -> list[StoredAttachment]:
+        rows = self.conn.execute(
+            """SELECT attachments.*
+                 FROM message_attachments AS attachments
+                 JOIN messages ON messages.id = attachments.message_id
+                WHERE messages.run_id = ?
+                ORDER BY messages.created_at, messages.id, attachments.created_at, attachments.id""",
+            (run_id,),
+        )
+        return [self._stored_attachment(row) for row in rows]
+
+    def attachments_for_conversation(self, conversation_id: str) -> list[StoredAttachment]:
+        rows = self.conn.execute(
+            """SELECT * FROM message_attachments
+                 WHERE conversation_id = ? AND message_id IS NOT NULL
+                 ORDER BY created_at, id""",
+            (conversation_id,),
+        )
+        return [self._stored_attachment(row) for row in rows]
+
+    def attachment_storage_keys_for_conversation(self, conversation_id: str) -> list[str]:
+        return [
+            row["storage_key"]
+            for row in self.conn.execute("SELECT storage_key FROM message_attachments WHERE conversation_id = ?", (conversation_id,))
+        ]
+
+    def attachment_storage_keys_for_project(self, project_id: str) -> list[str]:
+        return [
+            row["storage_key"]
+            for row in self.conn.execute(
+                """SELECT attachments.storage_key
+                     FROM message_attachments AS attachments
+                     JOIN conversations ON conversations.id = attachments.conversation_id
+                    WHERE conversations.project_id = ?""",
+                (project_id,),
+            )
+        ]
+
+    def _message_attachments(self, message_ids: list[str]) -> dict[str, list[Any]]:
+        if not message_ids:
+            return {}
+        placeholders = ", ".join("?" for _ in message_ids)
+        grouped: dict[str, list[Any]] = {}
+        for row in self.conn.execute(
+            f"SELECT * FROM message_attachments WHERE message_id IN ({placeholders}) ORDER BY created_at, id",
+            message_ids,
+        ):
+            if row["message_id"]:
+                grouped.setdefault(row["message_id"], []).append(self._stored_attachment(row).descriptor())
+        return grouped
 
     def run_input_messages(self, run_id: str) -> list[Message]:
         """Return all user inputs for a Run, including single-message legacy Runs."""
 
-        rows = self.conn.execute(
+        rows = list(self.conn.execute(
             """SELECT messages.*
                FROM messages JOIN runs ON runs.id = ?
                WHERE messages.role = ?
                  AND (messages.run_id = runs.id OR messages.id = runs.trigger_message_id)
                ORDER BY messages.created_at, messages.id""",
             (run_id, MessageRole.USER),
-        )
-        return [self._message(row) for row in rows]
+        ))
+        attachments_by_message = self._message_attachments([row["id"] for row in rows])
+        return [self._message(row, attachments_by_message.get(row["id"], [])) for row in rows]
 
     def next_queued_run(self, conversation_id: str) -> Run | None:
         row = self.conn.execute(
@@ -1160,7 +1337,7 @@ class Store:
         row = self.conn.execute(
             """SELECT COUNT(*) AS count FROM events
                WHERE run_id = ?
-                 AND kind IN ('tool.started', 'tool.completed', 'tool.failed', 'approval_required', 'approval_resolved')""",
+                 AND kind IN ('tool.started', 'tool.completed', 'tool.failed', 'approval_required', 'approval_resolved', 'vision_input_rejected')""",
             (run_id,),
         ).fetchone()
         return int(row["count"] if row else 0)
@@ -1493,7 +1670,7 @@ class Store:
         row = self.conn.execute("SELECT * FROM messages WHERE id = ?", (message_id,)).fetchone()
         if not row:
             raise KeyError("Message not found")
-        return self._message(row)
+        return self._message(row, self._message_attachments([message_id]).get(message_id, []))
 
     def model_profiles(self) -> list[ModelProfile]:
         return [self._profile(r) for r in self.conn.execute("SELECT * FROM model_profiles ORDER BY is_default DESC, name")]
@@ -1783,6 +1960,7 @@ class Store:
         model_id: str,
         *,
         context_window: int | None,
+        vision_input: bool = False,
     ) -> ModelCapability:
         self._profile_or_raise(profile_id)
         normalized_model_id = model_id.strip()
@@ -1796,16 +1974,18 @@ class Store:
         with self.transaction() as conn:
             conn.execute(
                 """INSERT INTO model_catalog
-                   (profile_id, model_id, context_window, capability_source, discovered_at, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?)
+                   (profile_id, model_id, context_window, vision_input, capability_source, discovered_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)
                    ON CONFLICT(profile_id, model_id) DO UPDATE SET
                      context_window = excluded.context_window,
+                     vision_input = excluded.vision_input,
                      capability_source = excluded.capability_source,
                      updated_at = excluded.updated_at""",
                 (
                     profile_id,
                     normalized_model_id,
                     context_window,
+                    int(vision_input),
                     ModelCapabilitySource.MANUAL.value,
                     existing["discovered_at"] if existing else timestamp,
                     timestamp,
@@ -1893,8 +2073,34 @@ class Store:
         return ConversationSummary(id=r["id"], project_id=r["project_id"], title=r["title"], lifecycle_state=r["lifecycle_state"], model_profile_id=r["model_profile_id"], model_id=r["model_id"], updated_at=dt(r["updated_at"]), active_run_status=r["active_run_status"])
 
     @staticmethod
-    def _message(r: sqlite3.Row) -> Message:
-        return Message(id=r["id"], conversation_id=r["conversation_id"], run_id=r["run_id"], role=r["role"], content=r["content"], state=r["state"], created_at=dt(r["created_at"]), completed_at=dt(r["completed_at"]))
+    def _message(r: sqlite3.Row, attachments: list[Any] | None = None) -> Message:
+        return Message(
+            id=r["id"],
+            conversation_id=r["conversation_id"],
+            run_id=r["run_id"],
+            role=r["role"],
+            content=r["content"],
+            state=r["state"],
+            created_at=dt(r["created_at"]),
+            completed_at=dt(r["completed_at"]),
+            attachments=attachments or [],
+        )
+
+    @staticmethod
+    def _stored_attachment(r: sqlite3.Row) -> StoredAttachment:
+        return StoredAttachment(
+            id=r["id"],
+            conversation_id=r["conversation_id"],
+            message_id=r["message_id"],
+            original_name=r["original_name"],
+            media_type=r["media_type"],
+            byte_size=r["byte_size"],
+            width=r["width"],
+            height=r["height"],
+            sha256=r["sha256"],
+            storage_key=r["storage_key"],
+            created_at=dt(r["created_at"]),
+        )
 
     @staticmethod
     def _run(r: sqlite3.Row) -> Run:
@@ -1914,6 +2120,7 @@ class Store:
             profile_id=r["profile_id"],
             model_id=r["model_id"],
             context_window=r["context_window"],
+            vision_input=bool(r["vision_input"]),
             source=r["capability_source"],
             discovered_at=dt(r["discovered_at"]),
             updated_at=dt(r["updated_at"]),

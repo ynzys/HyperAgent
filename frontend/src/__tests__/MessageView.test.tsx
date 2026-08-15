@@ -1,5 +1,5 @@
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import { MessageView } from "../MessageView";
 
 describe("MessageView", () => {
@@ -127,5 +127,16 @@ describe("MessageView", () => {
 
     const { container: assistantContainer } = render(<MessageView message={assistantMsg} />);
     expect(assistantContainer.querySelector(".message.assistant")).toBeInTheDocument();
+  });
+
+  it("opens an attached image in the preview workspace", () => {
+    const attachment = { id: "image-1", original_name: "reference.png", media_type: "image/png", byte_size: 128, width: 16, height: 8, created_at: "2026-08-15T09:00:00.000Z" };
+    const onPreviewImage = vi.fn();
+    const message = { id: "image-message", role: "user" as const, content: "Please inspect this", state: "complete", created_at: "2026-08-15T09:00:00.000Z", attachments: [attachment] };
+
+    render(<MessageView message={message} onPreviewImage={onPreviewImage} />);
+    fireEvent.click(screen.getByRole("button", { name: "Preview reference.png" }));
+
+    expect(onPreviewImage).toHaveBeenCalledWith(attachment);
   });
 });

@@ -6,12 +6,14 @@ describe("modelCapabilityVersionKey", () => {
     const current = modelCapabilityVersionKey("profile-1", "model-1", {
       model_id: "model-1",
       context_window: 32768,
+      vision_input: false,
       source: "manual",
       updated_at: "2026-07-29T08:00:00Z",
     });
     const updated = modelCapabilityVersionKey("profile-1", "model-1", {
       model_id: "model-1",
       context_window: 65536,
+      vision_input: true,
       source: "manual",
       updated_at: "2026-07-29T08:01:00Z",
     });

@@ -125,6 +125,10 @@ export function runEventTimelineLabel(event: RunEvent) {
     }
     case "capability.snapshot.updated":
       return "Capability snapshot updated";
+    case "vision_input_rejected": {
+      const message = payloadString(payload, ["message"]);
+      return message || "Image input was rejected; continued with text-only image details";
+    }
     case "completed":
       return "Run completed";
     case "cancelled":

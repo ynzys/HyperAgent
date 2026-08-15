@@ -25,6 +25,7 @@ describe("parseRunEventFrame", () => {
       "tool.failed",
       "approval_required",
       "approval_resolved",
+      "vision_input_rejected",
     ]);
     expect(parseRunEventFrame("tool.completed", {
       kind: "tool.completed",
@@ -46,6 +47,18 @@ describe("parseRunEventFrame", () => {
       kind: "skill.loaded",
       sequence: 10,
       payload: { version: "skill_event.v1", name: "release-notes", scope: "project" },
+    });
+  });
+
+  it("accepts a visible image-input fallback event", () => {
+    expect(parseRunEventFrame("vision_input_rejected", {
+      kind: "vision_input_rejected",
+      sequence: 11,
+      payload: { code: "vision_input_rejected", message: "Continued with text-only image details." },
+    })).toEqual({
+      kind: "vision_input_rejected",
+      sequence: 11,
+      payload: { code: "vision_input_rejected", message: "Continued with text-only image details." },
     });
   });
 

@@ -19,6 +19,7 @@ const profile: Profile = {
 const capability: ModelCapability = {
   model_id: "model-1",
   context_window: 32000,
+  vision_input: false,
   source: "manual",
 };
 
@@ -70,6 +71,7 @@ describe("Settings model capabilities", () => {
     await waitFor(() => expect(saveModelCapability).toHaveBeenCalledWith("profile-1", {
       model_id: "model-1",
       context_window: 65536,
+      vision_input: false,
     }));
     expect(saveProfile).not.toHaveBeenCalled();
   });
@@ -93,8 +95,8 @@ describe("Settings model capabilities", () => {
       base_url: "https://models.example.test/v1",
       models: ["model-a", "model-b"],
       capabilities: [
-        { model_id: "model-a", context_window: null, source: "unknown" },
-        { model_id: "model-b", context_window: 128_000, source: "provider" },
+        { model_id: "model-a", context_window: null, vision_input: false, source: "unknown" },
+        { model_id: "model-b", context_window: 128_000, vision_input: false, source: "provider" },
       ],
     };
     const saved = { ...profile, id: "new-profile", model: "model-a", base_url: previewCatalog.base_url };
@@ -125,7 +127,7 @@ describe("Settings model capabilities", () => {
     const refreshedCatalog: ModelCatalog = {
       base_url: "https://new-api.example.test/v1",
       models: ["new-model"],
-      capabilities: [{ model_id: "new-model", context_window: 128_000, source: "provider" }],
+      capabilities: [{ model_id: "new-model", context_window: 128_000, vision_input: false, source: "provider" }],
     };
     vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
     const previewProfileModels = vi.spyOn(api, "previewProfileModels").mockResolvedValue(refreshedCatalog);
@@ -157,8 +159,8 @@ describe("Settings model capabilities", () => {
       base_url: "https://anthropic-gateway.example.test",
       models: ["claude-sonnet-4-5", "claude-opus-4-5"],
       capabilities: [
-        { model_id: "claude-sonnet-4-5", context_window: null, source: "unknown" },
-        { model_id: "claude-opus-4-5", context_window: null, source: "unknown" },
+        { model_id: "claude-sonnet-4-5", context_window: null, vision_input: false, source: "unknown" },
+        { model_id: "claude-opus-4-5", context_window: null, vision_input: false, source: "unknown" },
       ],
     };
     const previewProfileModels = vi.spyOn(api, "previewProfileModels").mockResolvedValue(previewCatalog);
@@ -287,7 +289,7 @@ describe("Settings model capabilities", () => {
       base_url: "https://generativelanguage.googleapis.com",
     };
     vi.spyOn(api, "profileModels").mockResolvedValue({ base_url: geminiProfile.base_url, models: [], capabilities: [] });
-    vi.spyOn(api, "saveModelCapability").mockResolvedValue({ model_id: "gemini-2.5-pro", context_window: null, source: "manual" });
+    vi.spyOn(api, "saveModelCapability").mockResolvedValue({ model_id: "gemini-2.5-pro", context_window: null, vision_input: false, source: "manual" });
     const onSaved = vi.fn().mockResolvedValue(undefined);
     render(<Settings profiles={[geminiProfile]} theme="dark" resolvedTheme="dark" accent="neutral" onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={onSaved} onPermissionSaved={vi.fn()} />);
 
@@ -328,14 +330,14 @@ describe("Settings model capabilities", () => {
 
   it("adds a manually entered model to a saved profile even when discovery is unavailable", async () => {
     vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
-    const saveModelCapability = vi.spyOn(api, "saveModelCapability").mockResolvedValue({ model_id: "manual-model", context_window: null, source: "manual" });
+    const saveModelCapability = vi.spyOn(api, "saveModelCapability").mockResolvedValue({ model_id: "manual-model", context_window: null, vision_input: false, source: "manual" });
     const onSaved = vi.fn().mockResolvedValue(undefined);
     render(<Settings profiles={[profile]} theme="dark" resolvedTheme="dark" accent="neutral" onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={onSaved} onPermissionSaved={vi.fn()} />);
 
     fireEvent.change(await screen.findByLabelText("Add model manually"), { target: { value: "manual-model" } });
     fireEvent.click(screen.getByRole("button", { name: "Add" }));
 
-    await waitFor(() => expect(saveModelCapability).toHaveBeenCalledWith("profile-1", { model_id: "manual-model", context_window: null }));
+    await waitFor(() => expect(saveModelCapability).toHaveBeenCalledWith("profile-1", { model_id: "manual-model", context_window: null, vision_input: false }));
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
     const select = await screen.findByDisplayValue("manual-model");
     expect(select).toBeInTheDocument();

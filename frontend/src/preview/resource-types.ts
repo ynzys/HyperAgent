@@ -4,6 +4,8 @@ export type ResourceTab = {
   path: string;
   name: string;
   url?: string;
+  // Message attachments are preview-only blobs, never project files.
+  previewUrl?: string;
 };
 
 export type ResourceKind = "markdown" | "html" | "text" | "image" | "audio" | "video" | "pdf" | "office" | "unknown";

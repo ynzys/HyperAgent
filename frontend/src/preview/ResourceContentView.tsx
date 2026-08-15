@@ -335,7 +335,7 @@ export function ResourceContentView({ projectId, tab, content, loading, error, e
   if (!tab) return <div className="resource-empty"><Globe2 size={24} /><strong>Select a local file</strong><span>Opened files and web pages stay available as tabs here.</span></div>;
   if (tab.kind === "web") return null;
   const kind = resourceKind(tab.path);
-  const blobUrl = api.resourceBlobUrl(projectId, tab.path);
+  const blobUrl = tab.previewUrl || api.resourceBlobUrl(projectId, tab.path);
   if (kind === "image") {
     return <ImageContentView src={blobUrl} alt={tab.name} fit={imageFit} zoom={imageZoom} onZoomRequest={onImageZoom} />;
   }

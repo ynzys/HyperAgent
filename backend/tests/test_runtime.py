@@ -1471,6 +1471,135 @@ def test_nonvisual_attachment_keeps_raw_mcp_tools_visible_and_resolves_the_model
     assert [tool.name for tool in allowed.tools] == ["glob", vision_tool.name, publisher_tool.name]
 
 
+def test_deep_agents_adapter_records_visual_input_rejection_from_the_production_attachment_middleware(tmp_path: Path, monkeypatch):
+    from app.attachments.models import StoredAttachment
+    from app.attachments.vision import attachment_marker
+
+    captured: dict[str, Any] = {}
+    attachment = StoredAttachment(
+        id="00000000-0000-0000-0000-000000000019",
+        conversation_id="conversation-1",
+        message_id="message-1",
+        original_name="diagram.png",
+        media_type="image/png",
+        byte_size=4,
+        width=2,
+        height=2,
+        sha256="hash",
+        storage_key="diagram.png",
+        created_at=datetime.now(timezone.utc),
+    )
+
+    class FakeStateBackend:
+        pass
+
+    class FakeLocalShellBackend:
+        def __init__(self, **_kwargs: Any):
+            pass
+
+    class FakeAgentMiddleware:
+        pass
+
+    class FakeSummarizationMiddleware:
+        def __init__(self, **_kwargs: Any):
+            pass
+
+    class FakeModelRequest:
+        def __init__(self, messages: list[Any]):
+            self.messages = messages
+
+        def override(self, *, messages: list[Any]):
+            return FakeModelRequest(messages)
+
+    class FakeAgent:
+        def stream(self, *_args: Any, **_kwargs: Any):
+            attempts: list[Any] = []
+
+            def handler(model_request: FakeModelRequest):
+                attempts.append(model_request.messages[0].content)
+                if len(attempts) == 1:
+                    raise RuntimeError("unknown variant `image_url`")
+                return AIMessage(content="Recovered")
+
+            result = captured["agent"]["middleware"][0].wrap_model_call(
+                FakeModelRequest([HumanMessage(content=attachment_marker(attachment.id))]),
+                handler,
+            )
+            assert result.content == "Recovered"
+            assert isinstance(attempts[0], list)
+            assert isinstance(attempts[1], str)
+            return iter(())
+
+        def get_state(self, _config: Any):
+            return SimpleNamespace(interrupts=[])
+
+    def fake_create_deep_agent(**kwargs: Any):
+        captured["agent"] = kwargs
+        return FakeAgent()
+
+    @contextmanager
+    def fake_model_http_client(*_args: Any, **_kwargs: Any):
+        yield object()
+
+    @contextmanager
+    def fake_checkpointer(*_args: Any, **_kwargs: Any):
+        yield object()
+
+    now = datetime.now(timezone.utc)
+    request = RunRequest(
+        run_id="run-visual-rejection",
+        thread_id="thread-visual-rejection",
+        project_path=tmp_path,
+        prompt=attachment_marker(attachment.id),
+        profile=ModelProfile(
+            id="profile-1",
+            name="Visual model",
+            model="test-model",
+            api_key_env="HYPERAGENT_TEST_API_KEY",
+            api_key_configured=True,
+            created_at=now,
+            updated_at=now,
+        ),
+        capability=ModelCapability(
+            profile_id="profile-1",
+            model_id="test-model",
+            vision_input=True,
+            source="manual",
+            discovered_at=now,
+            updated_at=now,
+        ),
+        permission_policy=permission_policy_for_preset(ProjectPermissionPreset.FULL_ACCESS),
+        attachments=(attachment,),
+        attachment_reader=lambda _key: b"png!",
+    )
+    adapter = DeepAgentsAdapter(tmp_path / "runtime")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
+    monkeypatch.setattr(
+        adapter,
+        "_load_runtime_dependencies",
+        lambda: (
+            fake_create_deep_agent,
+            FakeStateBackend,
+            object,
+            FakeLocalShellBackend,
+            FakeAgentMiddleware,
+            FakeSummarizationMiddleware,
+            {"name": "general-purpose", "description": "", "system_prompt": ""},
+            SimpleNamespace(from_conn_string=fake_checkpointer),
+        ),
+    )
+
+    events = asyncio.run(_collect_runtime_events(adapter, request))
+
+    rejections = [event for event in events if event.kind == "vision_input_rejected"]
+    assert len(rejections) == 1
+    assert rejections[0].payload == {
+        "code": "vision_input_rejected",
+        "message": "The selected model endpoint rejected image input, so HyperAgent continued once with text-only image details.",
+    }
+
+
 def test_deep_agents_adapter_streams_only_visible_assistant_text(tmp_path: Path, monkeypatch):
     class FakeStateBackend:
         pass

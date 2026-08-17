@@ -2068,6 +2068,19 @@ class DeepAgentsAdapter:
                                     ))
                                 preserve_provider_blocks = request.profile.provider is ModelProvider.GOOGLE_GENAI
                                 allow_image_input = _allow_image_input(request.capability)
+                                vision_fallback_used = False
+
+                                def record_vision_rejection(message: str) -> bool:
+                                    nonlocal vision_fallback_used
+                                    if vision_fallback_used:
+                                        return False
+                                    vision_fallback_used = True
+                                    publish("runtime_event", RuntimeEvent(
+                                        kind="vision_input_rejected",
+                                        payload={"code": "vision_input_rejected", "message": message},
+                                    ))
+                                    return True
+
                                 agent_prompt = request.prompt
                                 attachment_references: dict[str, str] = {}
                                 if not allow_image_input and request.attachments:
@@ -2109,6 +2122,7 @@ class DeepAgentsAdapter:
                                     read_attachment=request.attachment_reader,
                                     allow_image_input=allow_image_input,
                                     attachment_references=attachment_references,
+                                    on_image_rejection=record_vision_rejection,
                                 )
                                 if attachment_hydration is not None:
                                     middleware.insert(0, attachment_hydration)

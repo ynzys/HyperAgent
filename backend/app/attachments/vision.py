@@ -82,10 +82,12 @@ def image_content_for_model(
             elif (reference := (attachment_references or {}).get(item.id)):
                 details.append(
                     f"[Current chat image attachment: attachment://{reference} ({item.media_type}, {item.width}x{item.height}). "
-                    "If the user's request needs visual facts, select a loaded MCP tool whose own schema accepts an "
-                    "image input and place this exact attachment reference in its image path, URL, or Base64 parameter. "
-                    "The host resolves the reference only when the tool executes. Do not search the filesystem or "
-                    "conversation history for the image.]"
+                    "The selected model cannot receive image input directly. When, and only when, the user's request needs "
+                    "visual facts, select an appropriate loaded image, vision, or OCR MCP tool whose own schema accepts an image "
+                    "input, and place this exact attachment reference in its image path, URL, or Base64 parameter. The host resolves "
+                    "the reference only when the tool executes. Do not use filesystem, search, ordinary read-file, publishing, or "
+                    "other nonvisual tools to locate, read, copy, or convert the attachment. If no suitable image-analysis MCP tool is "
+                    "loaded, explain that the image cannot be analyzed in this Run. Do not search the conversation history for the image.]"
                 )
             else:
                 details.append(

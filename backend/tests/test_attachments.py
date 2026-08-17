@@ -154,7 +154,11 @@ def test_image_markers_expose_an_opaque_reference_for_a_model_selected_mcp_tool(
     )
 
     assert "attachment://current_image_1" in text_only
-    assert "select a loaded MCP tool" in text_only
+    assert "select an appropriate loaded image, vision, or OCR MCP tool" in text_only
+    assert "selected model cannot receive image input directly" in text_only
+    assert "When, and only when, the user's request needs visual facts" in text_only
+    assert "ordinary read-file" in text_only
+    assert "If no suitable image-analysis MCP tool is loaded" in text_only
     assert "analyze_attached_images" not in text_only
     assert "Image attachment unavailable to this text-only model" not in text_only
     assert attachment_marker(draft.id) not in text_only

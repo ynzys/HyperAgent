@@ -164,41 +164,6 @@ def test_image_markers_expose_an_opaque_reference_for_a_model_selected_mcp_tool(
     assert attachment_marker(draft.id) not in text_only
 
 
-def test_image_markers_use_mcp_analysis_before_text_only_placeholder(tmp_path: Path):
-    _store, _project, conversation, attachments = attachment_context(tmp_path)
-    draft = attachments.create_image_draft(conversation.id, "diagram.png", png_bytes(size=(24, 16)))
-    marked_content = f"Describe this image.\n{attachment_marker(draft.id)}"
-
-    text_only = image_content_for_model(
-        marked_content,
-        [draft],
-        read_bytes=attachments.read,
-        allow_image_input=False,
-        fallback_descriptions={draft.id: "A flow chart with three connected stages."},
-    )
-
-    assert "A flow chart with three connected stages." in text_only
-    assert "Delegated MCP vision evidence for this same chat attachment" in text_only
-    assert "diagram.png" not in text_only
-
-
-def test_marker_only_image_with_mcp_analysis_requests_a_direct_description(tmp_path: Path):
-    _store, _project, conversation, attachments = attachment_context(tmp_path)
-    draft = attachments.create_image_draft(conversation.id, "diagram.png", png_bytes(size=(24, 16)))
-
-    text_only = image_content_for_model(
-        attachment_marker(draft.id),
-        [draft],
-        read_bytes=attachments.read,
-        allow_image_input=False,
-        fallback_descriptions={draft.id: "A flow chart with three connected stages."},
-    )
-
-    assert "The user attached an image without a written request." in text_only
-    assert "Do not ask for an image path" in text_only
-    assert "A flow chart with three connected stages." in text_only
-
-
 class _CheckpointAdapter:
     def delete_thread(self, _thread_id: str) -> None:
         return None

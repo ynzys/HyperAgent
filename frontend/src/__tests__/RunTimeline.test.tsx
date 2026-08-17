@@ -206,11 +206,6 @@ describe("runEventTimelineLabel", () => {
       },
     })).toBe("MCP loaded: hydro-publisher (22, stdio), weixin-publisher (20, streamable_http) - 42 tools");
     expect(runEventTimelineLabel({
-      kind: "runtime",
-      sequence: 9,
-      payload: { phase: "vision_delegation", status: "succeeded" },
-    })).toBe("Visual MCP delegation");
-    expect(runEventTimelineLabel({
       kind: "error",
       sequence: 10,
       payload: { code: "tool_rejected", message: "The tool request was rejected." },

@@ -156,7 +156,6 @@ export function runEventTimelineLabel(event: RunEvent, translate: Translate = de
     case "runtime": {
       const phase = payloadString(payload, ["phase", "status"]);
       if (phase === "mcp_loaded") return mcpLoadedLabel(payload, translate);
-      if (phase === "vision_delegation") return translate("chat.visionDelegation");
       return phase ? translate("chat.runtime", { phase }) : translate("chat.runtimeEvent");
     }
     case "context_compacted":

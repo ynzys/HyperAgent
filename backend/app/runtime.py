@@ -263,6 +263,7 @@ class ToolRunEventCallback(BaseCallbackHandler):
         self._publish_starts_immediately = publish_starts_immediately
         self._hyperagent_run_id = hyperagent_run_id
         self._calls: dict[str, dict[str, Any]] = {}
+        self._tool_call_ids: set[str] = set()
         self._index = 0
         self.has_tool_activity = False
 
@@ -286,12 +287,13 @@ class ToolRunEventCallback(BaseCallbackHandler):
             return str(value)
         return str(value or "unknown")
 
-    @classmethod
-    def _parent_tool_call_id(cls, value: Any, *, child_call_id: str) -> str | None:
+    def _parent_tool_call_id(self, value: Any, *, child_call_id: str) -> str | None:
         if value is None:
             return None
-        parent_call_id = cls._run_id(value)
-        return parent_call_id if parent_call_id != "unknown" and parent_call_id != child_call_id else None
+        parent_call_id = self._run_id(value)
+        if parent_call_id in {"unknown", child_call_id}:
+            return None
+        return parent_call_id if parent_call_id in self._tool_call_ids else None
 
     @staticmethod
     def _tool_name(serialized: dict[str, Any] | None) -> str:
@@ -330,6 +332,7 @@ class ToolRunEventCallback(BaseCallbackHandler):
     ) -> None:
         self.has_tool_activity = True
         call_id = self._run_id(run_id)
+        self._tool_call_ids.add(call_id)
         self._index += 1
         tool_name = self._tool_name(serialized)
         input_summary = _tool_input_summary(tool_name, inputs, input_str)
@@ -1528,7 +1531,6 @@ def _attachment_hydration_policy(
     attachments: tuple[StoredAttachment, ...],
     read_attachment: Callable[[str], bytes] | None,
     allow_image_input: bool,
-    fallback_descriptions: Mapping[str, str] | None = None,
     attachment_references: Mapping[str, str] | None = None,
     on_image_rejection: Callable[[str], bool] | None = None,
 ) -> Any | None:
@@ -1556,7 +1558,6 @@ def _attachment_hydration_policy(
                         attachments,
                         read_bytes=read_attachment,
                         allow_image_input=allow_images,
-                        fallback_descriptions=fallback_descriptions,
                         attachment_references=attachment_references,
                     )
                     if hydrated != content:

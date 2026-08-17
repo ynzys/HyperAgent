@@ -1718,24 +1718,24 @@ def test_tool_run_event_callback_emits_failed_events():
         events.append(payload)
 
     callback = runtime.ToolRunEventCallback(publish, publish_starts_immediately=True)
-    parent_tool_run_id = uuid4()
+    parent_trace_run_id = uuid4()
     tool_run_id = uuid4()
 
     callback.on_tool_start(
         {"id": ["langchain", "tools", "execute"]},
         "rm -rf /",
         run_id=tool_run_id,
-        parent_run_id=parent_tool_run_id,
+        parent_run_id=parent_trace_run_id,
     )
-    callback.on_tool_error(RuntimeError("permission denied"), run_id=tool_run_id, parent_run_id=parent_tool_run_id)
+    callback.on_tool_error(RuntimeError("permission denied"), run_id=tool_run_id, parent_run_id=parent_trace_run_id)
 
     assert [event.kind for event in events] == ["tool.started", "tool.failed"]
     assert events[0].payload["tool"]["name"] == "execute"
     assert events[0].payload["tool_call_id"] == str(tool_run_id)
-    assert events[0].payload["parent_tool_call_id"] == str(parent_tool_run_id)
+    assert "parent_tool_call_id" not in events[0].payload
     assert events[0].payload["input"] == {"summary": "command=rm -rf /"}
     assert events[1].payload["tool_call_id"] == str(tool_run_id)
-    assert events[1].payload["parent_tool_call_id"] == str(parent_tool_run_id)
+    assert "parent_tool_call_id" not in events[1].payload
     assert events[1].payload["input"] == {"summary": "command=rm -rf /"}
     assert events[1].payload["error"] == {"code": "RuntimeError", "message": "permission denied"}
 

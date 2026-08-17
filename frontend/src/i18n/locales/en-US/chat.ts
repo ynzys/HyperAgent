@@ -127,7 +127,6 @@ export const chat = {
   "chat.contextSummary": "Context summary recorded",
   "chat.mcpLoaded": "MCP loaded: {servers}{count}",
   "chat.mcpServers": "MCP servers",
-  "chat.visionDelegation": "Visual MCP delegation",
   "chat.toolStarted": "Tool started{tool}",
   "chat.toolCompleted": "Tool completed{tool}",
   "chat.toolFailed": "Tool failed{tool}{message}",

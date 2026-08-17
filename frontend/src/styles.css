@@ -1117,6 +1117,11 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   gap: 2px;
 }
 
+.run-timeline-events li.run-timeline-event-nested > div {
+  border-inline-start: 2px solid color-mix(in srgb, var(--accent-muted) 58%, var(--border-subtle));
+  padding-inline-start: 10px;
+}
+
 .run-timeline-tool-input {
   color: var(--text-muted);
   font-family: var(--font-mono);

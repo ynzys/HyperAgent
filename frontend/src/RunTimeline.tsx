@@ -9,6 +9,7 @@ type Translate = (key: MessageKey, values?: Record<string, string | number>) => 
 const defaultTranslate: Translate = (key, values) => enUS[key].replace(/\{([A-Za-z0-9_]+)\}/g, (token, name: string) => values && name in values ? String(values[name]) : token);
 
 const ACTIVE_RUN_STATUSES = new Set(["queued", "resolving", "running", "waiting_approval", "resuming"]);
+const MAX_TOOL_EVENT_DEPTH = 5;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -70,6 +71,67 @@ function eventToolInputSummary(payload: Record<string, unknown>) {
   return summary;
 }
 
+function toolEventDepths(events: RunEvent[]) {
+  const parentByCallId = new Map<string, string | null>();
+  for (const event of events) {
+    if (!event.kind.startsWith("tool.")) continue;
+    const payload = (isRecord(event.payload) ? event.payload : {}) as Record<string, unknown>;
+    const callId = payloadString(payload, ["tool_call_id"]);
+    if (!callId) continue;
+    const parentCallId = payloadString(payload, ["parent_tool_call_id"]);
+    if (!parentByCallId.has(callId) || parentCallId) parentByCallId.set(callId, parentCallId);
+  }
+
+  return events.map((event) => {
+    if (!event.kind.startsWith("tool.")) return 0;
+    const payload = (isRecord(event.payload) ? event.payload : {}) as Record<string, unknown>;
+    let callId = payloadString(payload, ["tool_call_id"]);
+    if (!callId) return 0;
+    let depth = 0;
+    const visited = new Set<string>([callId]);
+    while (depth < MAX_TOOL_EVENT_DEPTH) {
+      const parentCallId = parentByCallId.get(callId);
+      if (!parentCallId || !parentByCallId.has(parentCallId) || visited.has(parentCallId)) break;
+      depth += 1;
+      visited.add(parentCallId);
+      callId = parentCallId;
+    }
+    return depth;
+  });
+}
+
+function userVisibleTimelineEvents(events: RunEvent[]) {
+  const calls = new Map<string, { name: string | null; parentCallId: string | null }>();
+  for (const event of events) {
+    if (!event.kind.startsWith("tool.")) continue;
+    const payload = (isRecord(event.payload) ? event.payload : {}) as Record<string, unknown>;
+    const callId = payloadString(payload, ["tool_call_id"]);
+    if (!callId) continue;
+    const previous = calls.get(callId);
+    calls.set(callId, {
+      name: eventToolName(payload) || previous?.name || null,
+      parentCallId: payloadString(payload, ["parent_tool_call_id"]) || previous?.parentCallId || null,
+    });
+  }
+
+  const internalCallIds = new Set<string>();
+  for (const [callId, call] of calls) {
+    const parent = call.parentCallId ? calls.get(call.parentCallId) : undefined;
+    if (!parent?.name || !call.name || !parent.name.startsWith("mcp__")) continue;
+    if (call.name === parent.name || /^(?:global|project)_/.test(call.name)) {
+      internalCallIds.add(callId);
+    }
+  }
+
+  return events.filter((event) => {
+    if (event.kind === "assistant_delta") return false;
+    if (!event.kind.startsWith("tool.")) return true;
+    const payload = (isRecord(event.payload) ? event.payload : {}) as Record<string, unknown>;
+    const callId = payloadString(payload, ["tool_call_id"]);
+    return !callId || !internalCallIds.has(callId);
+  });
+}
+
 function mcpLoadedLabel(payload: Record<string, unknown>, translate: Translate) {
   const toolCount = typeof payload.tool_count === "number" ? payload.tool_count : null;
   const servers = Array.isArray(payload.servers) ? payload.servers : [];
@@ -94,6 +156,7 @@ export function runEventTimelineLabel(event: RunEvent, translate: Translate = de
     case "runtime": {
       const phase = payloadString(payload, ["phase", "status"]);
       if (phase === "mcp_loaded") return mcpLoadedLabel(payload, translate);
+      if (phase === "vision_delegation") return translate("chat.visionDelegation");
       return phase ? translate("chat.runtime", { phase }) : translate("chat.runtimeEvent");
     }
     case "context_compacted":
@@ -234,7 +297,8 @@ export function RunTimeline({ run, approvals }: { run: Run; approvals: Approval[
     };
   }, [expanded, loaded, run.id, run.status]);
 
-  const visibleEvents = useMemo(() => events.filter((event) => event.kind !== "assistant_delta"), [events]);
+  const visibleEvents = useMemo(() => userVisibleTimelineEvents(events), [events]);
+  const eventDepths = useMemo(() => toolEventDepths(visibleEvents), [visibleEvents]);
   const hasToolTrace = visibleEvents.some((event) => event.kind.startsWith("tool.") || event.kind === "approval_required" || event.kind === "approval_resolved" || event.kind === "skill.loaded");
 
   return <section className={`run-timeline ${tone}`} aria-label={t("chat.runTimeline", { sequence: run.sequence })}>
@@ -261,9 +325,17 @@ export function RunTimeline({ run, approvals }: { run: Run; approvals: Approval[
         {visibleEvents.map((event, index) => {
           const payload = (isRecord(event.payload) ? event.payload : {}) as Record<string, unknown>;
           const inputSummary = event.kind.startsWith("tool.") ? eventToolInputSummary(payload) : null;
-          return <li key={`${event.sequence ?? "live"}-${event.kind}-${index}`}>
+          const depth = eventDepths[index];
+          return <li
+            key={`${event.sequence ?? "live"}-${event.kind}-${index}`}
+            className={depth ? "run-timeline-event-nested" : undefined}
+            data-depth={depth}
+          >
             <span title={event.sequence === null ? undefined : t("chat.eventSequence", { sequence: event.sequence })}>{index + 1}</span>
-            <div><strong>{runEventTimelineLabel(event, t)}</strong>{inputSummary && <code className="run-timeline-tool-input">{inputSummary}</code>}</div>
+            <div style={depth ? { marginInlineStart: `${depth * 18}px` } : undefined}>
+              <strong>{runEventTimelineLabel(event, t)}</strong>
+              {inputSummary && <code className="run-timeline-tool-input">{inputSummary}</code>}
+            </div>
           </li>;
         })}
       </ol>}

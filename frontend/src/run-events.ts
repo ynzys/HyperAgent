@@ -65,6 +65,7 @@ type ToolRunEventPayload = {
   version?: string;
   run_id?: string | null;
   tool_call_id?: string;
+  parent_tool_call_id?: string;
   tool?: { name?: string; source?: string } & Record<string, unknown>;
   call?: { id?: string; index?: number | null } & Record<string, unknown>;
   input?: { summary?: string } & Record<string, unknown>;

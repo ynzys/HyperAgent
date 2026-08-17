@@ -9,9 +9,14 @@ function trimLeadingBlankLines(content: string) {
 }
 
 const THINKING_BLOCK = /<think(?:ing)?\b[^>]*>[\s\S]*?<\/think(?:ing)?>/gi;
+const INTERNAL_ATTACHMENT_MARKERS = /\[\[hyperagent-image-attachment:[0-9a-f-]{36}\]\]/gi;
 
 function stripThinkingBlocks(content: string) {
   return content.replace(THINKING_BLOCK, "").trim();
+}
+
+function visibleUserContent(content: string) {
+  return content.replace(INTERNAL_ATTACHMENT_MARKERS, "").trim();
 }
 
 function isToolPayload(value: unknown): boolean {
@@ -67,7 +72,7 @@ export function MessageView({ message, onPreviewImage }: { message: Message; onP
   }
 
   const assistant = message.role === "assistant";
-  const content = assistant ? visibleAssistantContent(message.content) : message.content;
+  const content = assistant ? visibleAssistantContent(message.content) : visibleUserContent(message.content);
   const timestamp = messageTimestamp(message);
   return (
     <article className={`message ${message.role}`}>

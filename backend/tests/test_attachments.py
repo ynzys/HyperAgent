@@ -9,7 +9,7 @@ import pytest
 from PIL import Image
 
 from app.attachments.service import AttachmentService
-from app.attachments.vision import attachment_marker, image_content_for_model
+from app.attachments.vision import attachment_marker, convert_image_to_png, image_content_for_model
 from app.service import RuntimeService
 from app.store import Store
 
@@ -18,6 +18,20 @@ def png_bytes(*, size: tuple[int, int] = (8, 6)) -> bytes:
     output = BytesIO()
     Image.new("RGB", size, (12, 180, 90)).save(output, format="PNG")
     return output.getvalue()
+
+
+def webp_bytes(*, size: tuple[int, int] = (8, 6)) -> bytes:
+    output = BytesIO()
+    Image.new("RGBA", size, (12, 180, 90, 180)).save(output, format="WEBP")
+    return output.getvalue()
+
+
+def test_convert_image_to_png_keeps_conversion_in_memory():
+    converted = convert_image_to_png(webp_bytes())
+
+    with Image.open(BytesIO(converted)) as image:
+        assert image.format == "PNG"
+        assert image.size == (8, 6)
 
 
 def attachment_context(tmp_path: Path):
@@ -116,13 +130,69 @@ def test_image_markers_are_textified_for_nonvisual_models(tmp_path: Path):
     )
 
     assert isinstance(text_only, str)
-    assert "Image omitted for this text-only model" in text_only
+    assert "Image attachment unavailable to this text-only model" in text_only
+    assert "diagram.png" not in text_only
+    assert "outside the selected project filesystem" in text_only
     assert attachment_marker(draft.id) not in text_only
     assert isinstance(visual, list)
     assert visual[0]["type"] == "text"
     assert visual[1]["type"] == "image"
     assert visual[1]["mime_type"] == "image/png"
     assert visual[1]["base64"]
+
+
+def test_image_markers_expose_an_opaque_reference_for_a_model_selected_mcp_tool(tmp_path: Path):
+    _store, _project, conversation, attachments = attachment_context(tmp_path)
+    draft = attachments.create_image_draft(conversation.id, "diagram.png", png_bytes(size=(24, 16)))
+
+    text_only = image_content_for_model(
+        attachment_marker(draft.id),
+        [draft],
+        read_bytes=attachments.read,
+        allow_image_input=False,
+        attachment_references={draft.id: "current_image_1"},
+    )
+
+    assert "attachment://current_image_1" in text_only
+    assert "select a loaded MCP tool" in text_only
+    assert "analyze_attached_images" not in text_only
+    assert "Image attachment unavailable to this text-only model" not in text_only
+    assert attachment_marker(draft.id) not in text_only
+
+
+def test_image_markers_use_mcp_analysis_before_text_only_placeholder(tmp_path: Path):
+    _store, _project, conversation, attachments = attachment_context(tmp_path)
+    draft = attachments.create_image_draft(conversation.id, "diagram.png", png_bytes(size=(24, 16)))
+    marked_content = f"Describe this image.\n{attachment_marker(draft.id)}"
+
+    text_only = image_content_for_model(
+        marked_content,
+        [draft],
+        read_bytes=attachments.read,
+        allow_image_input=False,
+        fallback_descriptions={draft.id: "A flow chart with three connected stages."},
+    )
+
+    assert "A flow chart with three connected stages." in text_only
+    assert "Delegated MCP vision evidence for this same chat attachment" in text_only
+    assert "diagram.png" not in text_only
+
+
+def test_marker_only_image_with_mcp_analysis_requests_a_direct_description(tmp_path: Path):
+    _store, _project, conversation, attachments = attachment_context(tmp_path)
+    draft = attachments.create_image_draft(conversation.id, "diagram.png", png_bytes(size=(24, 16)))
+
+    text_only = image_content_for_model(
+        attachment_marker(draft.id),
+        [draft],
+        read_bytes=attachments.read,
+        allow_image_input=False,
+        fallback_descriptions={draft.id: "A flow chart with three connected stages."},
+    )
+
+    assert "The user attached an image without a written request." in text_only
+    assert "Do not ask for an image path" in text_only
+    assert "A flow chart with three connected stages." in text_only
 
 
 class _CheckpointAdapter:

@@ -113,6 +113,7 @@ def tool_event_payload(
     *,
     run_id: str | None,
     tool_call_id: str,
+    parent_tool_call_id: str | None = None,
     tool_name: str,
     index: int | None,
     input_summary: str | None = None,
@@ -128,6 +129,8 @@ def tool_event_payload(
         "tool": tool_identity(tool_name, source=source),
         "call": {"id": tool_call_id, "index": index},
     }
+    if parent_tool_call_id:
+        payload["parent_tool_call_id"] = parent_tool_call_id
     if input_summary is not None:
         payload["input"] = {"summary": input_summary}
     if output_summary is not None:

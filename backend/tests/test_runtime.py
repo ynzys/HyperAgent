@@ -1,7 +1,9 @@
 import asyncio
+import base64
 import threading
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from io import BytesIO
 from itertools import repeat
 from pathlib import Path
 from types import SimpleNamespace
@@ -11,6 +13,8 @@ from uuid import uuid4
 import pytest
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
+from PIL import Image
+from pydantic import BaseModel
 
 import app.runtime as runtime
 from app.models import ModelCapability, ModelProfile, ModelProvider, PermissionDecision, PermissionPolicy, ProjectPermissionPreset, permission_policy_for_preset
@@ -95,6 +99,214 @@ def test_image_input_requires_explicit_model_capability():
     assert runtime._allow_image_input(None) is False
     assert runtime._allow_image_input(text_only) is False
     assert runtime._allow_image_input(visual) is True
+
+
+def test_attachment_aware_mcp_tool_rewrites_a_model_selected_path_reference_and_cleans_temp_file(tmp_path: Path):
+    from app.attachments.models import StoredAttachment
+
+    now = datetime.now(timezone.utc)
+    attachment = StoredAttachment(
+        id="00000000-0000-0000-0000-000000000011",
+        conversation_id="conversation-1",
+        message_id="message-1",
+        original_name="diagram.png",
+        media_type="image/png",
+        byte_size=4,
+        width=2,
+        height=2,
+        sha256="hash",
+        storage_key="diagram.png",
+        created_at=now,
+    )
+
+    class ToolInputs(BaseModel):
+        image_path: str
+        prompt: str
+
+    class VisionTool:
+        name = "mcp__global__vision__analyze_image"
+        description = "Analyze an image and return a description."
+        args_schema = ToolInputs
+
+        def __init__(self):
+            self.calls: list[dict[str, str]] = []
+
+        def invoke(self, arguments):
+            self.calls.append(arguments)
+            return {"text": "A diagram with connected stages."}
+
+    tool = VisionTool()
+    tools = runtime._attachment_aware_mcp_tools(
+        transports={"mcp:global:vision": "stdio"},
+        attachments=(attachment,),
+        attachment_reader=lambda _key: b"png!",
+        mcp_tools=[tool],
+        project_path=tmp_path,
+    )
+
+    assert [item.name for item in tools] == [tool.name]
+    assert "attachment://current_image_N" in tools[0].description
+    result = tools[0].invoke({
+        "image_path": "attachment://current_image_1",
+        "prompt": "Describe this",
+    })
+    assert result == {"text": "A diagram with connected stages."}
+    assert len(tool.calls) == 1
+    assert str(tmp_path / "media") in tool.calls[0]["image_path"]
+    assert tool.calls[0]["prompt"] == "Describe this"
+    assert not Path(tool.calls[0]["image_path"]).exists()
+
+
+def test_attachment_aware_mcp_tools_leave_tool_choice_to_the_model_and_rewrite_url_or_base64(tmp_path: Path):
+    from app.attachments.models import StoredAttachment
+
+    attachment = StoredAttachment(
+        id="00000000-0000-0000-0000-000000000012",
+        conversation_id="conversation-1",
+        message_id="message-1",
+        original_name="diagram.png",
+        media_type="image/png",
+        byte_size=4,
+        width=2,
+        height=2,
+        sha256="hash",
+        storage_key="diagram.png",
+        created_at=datetime.now(timezone.utc),
+    )
+
+    class Base64Inputs(BaseModel):
+        image_base64: str
+
+    class UrlInputs(BaseModel):
+        image_url: str
+
+    class VisionTool:
+        description = "Vision image analysis."
+
+        def __init__(self, name: str, args_schema: type[BaseModel]):
+            self.name = name
+            self.args_schema = args_schema
+            self.calls: list[dict[str, str]] = []
+
+        def invoke(self, arguments):
+            self.calls.append(arguments)
+            return self.name
+
+    base64_tool = VisionTool("mcp__global__base64_vision__analyze", Base64Inputs)
+    url_tool = VisionTool("mcp__global__url_vision__analyze", UrlInputs)
+    tools = runtime._attachment_aware_mcp_tools(
+        transports={"mcp:global:remote_vision": "streamable_http"},
+        attachments=(attachment,),
+        attachment_reader=lambda _key: b"png!",
+        mcp_tools=[base64_tool, url_tool],
+        project_path=tmp_path,
+    )
+
+    assert [tool.name for tool in tools] == [base64_tool.name, url_tool.name]
+    assert tools[1].invoke({"image_url": "attachment://current_image_1"}) == url_tool.name
+    assert base64_tool.calls == []
+    assert url_tool.calls == [{"image_url": "data:image/png;base64,cG5nIQ=="}]
+    assert tools[0].invoke({"image_base64": "attachment://current_image_1"}) == base64_tool.name
+    assert base64_tool.calls == [{"image_base64": "cG5nIQ=="}]
+
+
+def test_attachment_aware_mcp_tools_preserve_non_image_tools_and_reject_unknown_references(tmp_path: Path):
+    from app.attachments.models import StoredAttachment
+
+    attachment = StoredAttachment(
+        id="00000000-0000-0000-0000-000000000016",
+        conversation_id="conversation-1",
+        message_id="message-1",
+        original_name="diagram.png",
+        media_type="image/png",
+        byte_size=4,
+        width=2,
+        height=2,
+        sha256="hash",
+        storage_key="diagram.png",
+        created_at=datetime.now(timezone.utc),
+    )
+
+    class ReadInputs(BaseModel):
+        file: str
+
+    class ReadFileTool:
+        name = "mcp__global__docs__read_file"
+        description = "Read a project file."
+        args_schema = ReadInputs
+
+        def __init__(self):
+            self.calls: list[dict[str, str]] = []
+
+        def invoke(self, arguments):
+            self.calls.append(arguments)
+            return "file contents"
+
+    tool = ReadFileTool()
+    tools = runtime._attachment_aware_mcp_tools(
+        transports={"mcp:global:docs": "stdio"},
+        attachments=(attachment,),
+        attachment_reader=lambda _key: b"png!",
+        mcp_tools=[tool],
+        project_path=tmp_path,
+    )
+
+    assert [item.name for item in tools] == [tool.name]
+    assert tools[0].invoke({"file": "README.md"}) == "file contents"
+    assert tool.calls == [{"file": "README.md"}]
+    with pytest.raises(ValueError, match="Unknown current chat attachment reference"):
+        tools[0].invoke({"file": "attachment://current_image_2"})
+
+
+def test_attachment_aware_mcp_tool_keeps_raw_mcp_callback_events_nested(tmp_path: Path):
+    from app.attachments.models import StoredAttachment
+    from langchain_core.tools import StructuredTool
+
+    attachment = StoredAttachment(
+        id="00000000-0000-0000-0000-000000000018",
+        conversation_id="conversation-1",
+        message_id="message-1",
+        original_name="diagram.png",
+        media_type="image/png",
+        byte_size=4,
+        width=2,
+        height=2,
+        sha256="hash",
+        storage_key="diagram.png",
+        created_at=datetime.now(timezone.utc),
+    )
+    calls: list[str] = []
+
+    def analyze_image(image_base64: str) -> str:
+        calls.append(image_base64)
+        return "analysis"
+
+    raw_tool = StructuredTool.from_function(
+        func=analyze_image,
+        name="mcp__global__vision__analyze_image",
+        description="Analyze an image.",
+    )
+    wrapped_tool = runtime._attachment_aware_mcp_tools(
+        mcp_tools=[raw_tool],
+        attachments=(attachment,),
+        attachment_reader=lambda _key: b"png!",
+        transports={"mcp:global:vision": "stdio"},
+        project_path=tmp_path,
+    )[0]
+    events: list[Any] = []
+    callback = runtime.ToolRunEventCallback(
+        lambda kind, payload: events.append(payload),
+        publish_starts_immediately=True,
+    )
+
+    assert wrapped_tool.invoke(
+        {"image_base64": "attachment://current_image_1"},
+        config={"callbacks": [callback]},
+    ) == "analysis"
+    assert calls == ["cG5nIQ=="]
+    assert [event.kind for event in events] == ["tool.started", "tool.started", "tool.completed", "tool.completed"]
+    assert events[1].payload["parent_tool_call_id"] == events[0].payload["tool_call_id"]
+    assert events[2].payload["parent_tool_call_id"] == events[0].payload["tool_call_id"]
 
 
 def test_provider_native_chat_model_uses_langchain_provider_boundary(tmp_path: Path, monkeypatch):
@@ -515,7 +727,7 @@ def test_attachment_hydration_retries_once_with_text_details_after_endpoint_reje
     assert result.content == "Recovered"
     assert isinstance(seen[0], list)
     assert isinstance(seen[1], str)
-    assert "Image omitted for this text-only model" in seen[1]
+    assert "Image attachment unavailable to this text-only model" in seen[1]
     assert len(rejections) == 1
 
 
@@ -557,6 +769,37 @@ def test_native_tool_policy_hides_denied_native_tools_without_replacing_them():
     result = runtime._native_tool_policy(FakeMiddleware, policy).wrap_model_call(request, lambda value: value)
 
     assert [tool.name for tool in result.tools] == []
+
+
+def test_native_tool_policy_keeps_loaded_mcp_tools_visible_to_the_model():
+    class FakeRequest:
+        def __init__(self):
+            self.tools = [
+                SimpleNamespace(name="glob"),
+                SimpleNamespace(name="mcp__global__vision__analyze_image"),
+                SimpleNamespace(name="mcp__global__publisher__create_draft"),
+            ]
+
+        def override(self, *, tools):
+            self.tools = tools
+            return self
+
+    class FakeMiddleware:
+        pass
+
+    policy = PermissionPolicy(
+        filesystem_read=PermissionDecision.ALLOW,
+        filesystem_write=PermissionDecision.ALLOW,
+        execute=PermissionDecision.ALLOW,
+    )
+    request = FakeRequest()
+    result = runtime._native_tool_policy(FakeMiddleware, policy).wrap_model_call(request, lambda value: value)
+
+    assert [tool.name for tool in result.tools] == [
+        "glob",
+        "mcp__global__vision__analyze_image",
+        "mcp__global__publisher__create_draft",
+    ]
 
 
 def test_native_permissions_and_interrupts_match_deep_agents_modes():
@@ -1056,6 +1299,178 @@ def test_mcp_capability_refs_are_resolved_into_agent_tools_and_closed(tmp_path: 
     }
 
 
+def test_nonvisual_attachment_keeps_raw_mcp_tools_visible_and_resolves_the_model_reference(tmp_path: Path, monkeypatch):
+    from app.attachments.models import StoredAttachment
+    from app.attachments.vision import attachment_marker
+
+    captured: dict[str, Any] = {}
+    attachment = StoredAttachment(
+        id="00000000-0000-0000-0000-000000000015",
+        conversation_id="conversation-1",
+        message_id="message-1",
+        original_name="diagram.png",
+        media_type="image/png",
+        byte_size=4,
+        width=2,
+        height=2,
+        sha256="hash",
+        storage_key="diagram.png",
+        created_at=datetime.now(timezone.utc),
+    )
+
+    class VisionInputs(BaseModel):
+        image_base64: str
+
+    class PublisherInputs(BaseModel):
+        title: str
+
+    class VisionTool:
+        name = "mcp__global__vision__analyze_image"
+        description = "Analyze an image and return a description."
+        args_schema = VisionInputs
+
+        def __init__(self):
+            self.calls: list[dict[str, str]] = []
+
+        def invoke(self, arguments):
+            self.calls.append(arguments)
+            return "A diagram with three connected stages."
+
+    vision_tool = VisionTool()
+    publisher_tool = SimpleNamespace(
+        name="mcp__global__publisher__create_draft",
+        description="Create a draft.",
+        args_schema=PublisherInputs,
+        invoke=lambda arguments: arguments,
+    )
+
+    class FakeMcpRunToolSet:
+        def __init__(self, *_args: Any):
+            self.server_transports = {
+                "mcp:global:vision": "stdio",
+                "mcp:global:publisher": "stdio",
+            }
+
+        def start(self):
+            return [vision_tool, publisher_tool]
+
+        def close(self):
+            return None
+
+    class FakeStateBackend:
+        pass
+
+    class FakeLocalShellBackend:
+        def __init__(self, **_kwargs: Any):
+            pass
+
+    class FakeAgentMiddleware:
+        pass
+
+    class FakeSummarizationMiddleware:
+        def __init__(self, **_kwargs: Any):
+            pass
+
+    class FakeAgent:
+        def stream(self, *_args: Any, **_kwargs: Any):
+            return iter(())
+
+        def get_state(self, _config):
+            return SimpleNamespace(interrupts=[])
+
+    def fake_create_deep_agent(**kwargs: Any):
+        captured["agent"] = kwargs
+        return FakeAgent()
+
+    @contextmanager
+    def fake_model_http_client(*_args: Any, **_kwargs: Any):
+        yield object()
+
+    @contextmanager
+    def fake_checkpointer(*_args: Any, **_kwargs: Any):
+        yield object()
+
+    now = datetime.now(timezone.utc)
+    request = RunRequest(
+        run_id="run-vision-delegation",
+        thread_id="thread-vision-delegation",
+        project_path=tmp_path,
+        prompt=attachment_marker(attachment.id),
+        profile=ModelProfile(
+            id="profile-1",
+            name="Text model",
+            model="test-model",
+            api_key_env="HYPERAGENT_TEST_API_KEY",
+            api_key_configured=True,
+            created_at=now,
+            updated_at=now,
+        ),
+        permission_policy=permission_policy_for_preset(ProjectPermissionPreset.FULL_ACCESS),
+        mcp_capability_refs=("mcp:global:vision", "mcp:global:publisher"),
+        mcp_manager=object(),
+        attachments=(attachment,),
+        attachment_reader=lambda _key: b"png!",
+    )
+    adapter = DeepAgentsAdapter(tmp_path / "runtime")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setattr(runtime, "McpRunToolSet", FakeMcpRunToolSet)
+    monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
+    monkeypatch.setattr(
+        adapter,
+        "_load_runtime_dependencies",
+        lambda: (
+            fake_create_deep_agent,
+            FakeStateBackend,
+            object,
+            FakeLocalShellBackend,
+            FakeAgentMiddleware,
+            FakeSummarizationMiddleware,
+            {"name": "general-purpose", "description": "", "system_prompt": ""},
+            SimpleNamespace(from_conn_string=fake_checkpointer),
+        ),
+    )
+
+    events = asyncio.run(_collect_runtime_events(adapter, request))
+
+    assert not [event for event in events if event.kind.startswith("tool.")]
+    agent_tools = captured["agent"]["tools"]
+    assert [tool.name for tool in agent_tools] == [vision_tool.name, publisher_tool.name]
+    assert agent_tools[0].args_schema is VisionInputs
+
+    class FakeAttachmentRequest:
+        def __init__(self, messages):
+            self.messages = messages
+
+        def override(self, *, messages):
+            return FakeAttachmentRequest(messages)
+
+    hydrated = captured["agent"]["middleware"][0].wrap_model_call(
+        FakeAttachmentRequest([HumanMessage(content=attachment_marker(attachment.id))]),
+        lambda model_request: model_request,
+    )
+    assert "attachment://current_image_1" in hydrated.messages[0].content
+    assert "analyze_attached_images" not in hydrated.messages[0].content
+    assert "The user attached an image without a written request." in hydrated.messages[0].content
+    assert "Image attachment unavailable" not in hydrated.messages[0].content
+
+    assert agent_tools[0].invoke({"image_base64": "attachment://current_image_1"}) == "A diagram with three connected stages."
+    assert vision_tool.calls == [{"image_base64": "cG5nIQ=="}]
+
+    class FakeModelRequest:
+        def __init__(self, tools):
+            self.tools = tools
+
+        def override(self, *, tools):
+            return FakeModelRequest(tools)
+
+    tool_policy = captured["agent"]["middleware"][-1]
+    allowed = tool_policy.wrap_model_call(
+        FakeModelRequest([SimpleNamespace(name="glob"), *agent_tools]),
+        lambda model_request: model_request,
+    )
+    assert [tool.name for tool in allowed.tools] == ["glob", vision_tool.name, publisher_tool.name]
+
+
 def test_deep_agents_adapter_streams_only_visible_assistant_text(tmp_path: Path, monkeypatch):
     class FakeStateBackend:
         pass
@@ -1174,18 +1589,53 @@ def test_tool_run_event_callback_emits_failed_events():
         events.append(payload)
 
     callback = runtime.ToolRunEventCallback(publish, publish_starts_immediately=True)
+    parent_tool_run_id = uuid4()
     tool_run_id = uuid4()
 
-    callback.on_tool_start({"id": ["langchain", "tools", "execute"]}, "rm -rf /", run_id=tool_run_id)
-    callback.on_tool_error(RuntimeError("permission denied"), run_id=tool_run_id)
+    callback.on_tool_start(
+        {"id": ["langchain", "tools", "execute"]},
+        "rm -rf /",
+        run_id=tool_run_id,
+        parent_run_id=parent_tool_run_id,
+    )
+    callback.on_tool_error(RuntimeError("permission denied"), run_id=tool_run_id, parent_run_id=parent_tool_run_id)
 
     assert [event.kind for event in events] == ["tool.started", "tool.failed"]
     assert events[0].payload["tool"]["name"] == "execute"
     assert events[0].payload["tool_call_id"] == str(tool_run_id)
+    assert events[0].payload["parent_tool_call_id"] == str(parent_tool_run_id)
     assert events[0].payload["input"] == {"summary": "command=rm -rf /"}
     assert events[1].payload["tool_call_id"] == str(tool_run_id)
+    assert events[1].payload["parent_tool_call_id"] == str(parent_tool_run_id)
     assert events[1].payload["input"] == {"summary": "command=rm -rf /"}
     assert events[1].payload["error"] == {"code": "RuntimeError", "message": "permission denied"}
+
+
+def test_tool_run_event_callback_keeps_parent_tool_call_id_for_nested_completion():
+    events: list[Any] = []
+
+    def publish(kind: str, payload: Any = None) -> None:
+        assert kind == "runtime_event"
+        events.append(payload)
+
+    callback = runtime.ToolRunEventCallback(publish, publish_starts_immediately=True)
+    parent_tool_run_id = uuid4()
+    child_tool_run_id = uuid4()
+    callback.on_tool_start({"name": "analyze_attached_images"}, "{}", run_id=parent_tool_run_id)
+    callback.on_tool_start(
+        {"name": "mcp__global__vision__vision_analyze"},
+        "{}",
+        run_id=child_tool_run_id,
+        parent_run_id=parent_tool_run_id,
+    )
+    callback.on_tool_end({"text": "done"}, run_id=child_tool_run_id, parent_run_id=parent_tool_run_id)
+    callback.on_tool_end({"text": "done"}, run_id=parent_tool_run_id)
+
+    assert [event.kind for event in events] == ["tool.started", "tool.started", "tool.completed", "tool.completed"]
+    assert "parent_tool_call_id" not in events[0].payload
+    assert events[1].payload["parent_tool_call_id"] == str(parent_tool_run_id)
+    assert events[2].payload["parent_tool_call_id"] == str(parent_tool_run_id)
+    assert "parent_tool_call_id" not in events[3].payload
 
 
 def test_tool_run_event_callback_redacts_credentials_from_command_summaries():
@@ -2113,6 +2563,7 @@ def test_manual_compaction_uses_the_sdk_summarizer_and_skips_the_reply_model(tmp
     adapter = DeepAgentsAdapter(tmp_path / "runtime")
     monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
     monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
+    monkeypatch.setattr(runtime, "_install_summarization_override", lambda: captured.setdefault("summary_override", True))
     monkeypatch.setattr(
         adapter,
         "_load_runtime_dependencies",
@@ -2136,6 +2587,7 @@ def test_manual_compaction_uses_the_sdk_summarizer_and_skips_the_reply_model(tmp
     assert captured["command"]["jump_to"] == "end"
     assert captured["command"]["_summarization_event"]["cutoff_index"] == 2
     assert captured["summarization"]["trigger"] == ("fraction", 0.72)
+    assert captured["summary_override"] is True
 
 
 def test_manual_compaction_commits_a_real_deep_agents_checkpoint_event(tmp_path: Path, monkeypatch):
@@ -2367,6 +2819,18 @@ def test_summarization_override_applies_per_context_thresholds_without_pollution
 
     # A fresh context keeps deepagents' own defaults; nothing is restored or polluted.
     assert summ_mod.compute_summarization_defaults(model)["trigger"] == ("fraction", 0.85)
+
+
+def test_summarization_summary_keeps_archive_path_out_of_model_context():
+    from deepagents.middleware import summarization as summ_mod
+
+    runtime._install_summarization_override()
+    middleware = object.__new__(summ_mod.SummarizationMiddleware)
+    message = middleware._build_new_messages_with_path("Useful context", "/conversation_history/thread-1.md")[0]
+
+    assert "/conversation_history/" not in message.content
+    assert "Useful context" in message.content
+    assert message.additional_kwargs["lc_source"] == "summarization"
 
 
 def test_deep_agents_adapter_error_event_carries_the_exception_type(tmp_path: Path, monkeypatch):

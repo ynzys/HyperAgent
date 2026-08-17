@@ -98,6 +98,48 @@ describe("RunTimeline", () => {
     expect(screen.queryByText("object keys: file_path")).not.toBeInTheDocument();
   });
 
+  it("keeps meaningful nested tool calls indented", async () => {
+    vi.spyOn(api, "events").mockImplementation((_runId, handler) => {
+      handler({ kind: "tool.started", sequence: 1, payload: { tool_call_id: "parent", tool: { name: "read_file" } } });
+      handler({ kind: "tool.started", sequence: 2, payload: { tool_call_id: "child", parent_tool_call_id: "parent", tool: { name: "parse_document" } } });
+      handler({ kind: "tool.completed", sequence: 3, payload: { tool_call_id: "child", parent_tool_call_id: "parent", tool: { name: "parse_document" } } });
+      handler({ kind: "tool.completed", sequence: 4, payload: { tool_call_id: "parent", tool: { name: "read_file" } } });
+      handler({ kind: "end", sequence: null, payload: {} });
+      return { close: vi.fn() };
+    });
+
+    render(<RunTimeline run={run} approvals={[]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Show event log" }));
+
+    expect((await screen.findByText("Tool started: read_file")).closest("li")).toHaveAttribute("data-depth", "0");
+    expect(screen.getByText("Tool started: parse_document").closest("li")).toHaveAttribute("data-depth", "1");
+    expect(screen.getByText("Tool completed: parse_document").closest("li")).toHaveAttribute("data-depth", "1");
+    expect(screen.getByText("Tool completed: read_file").closest("li")).toHaveAttribute("data-depth", "0");
+  });
+
+  it("collapses the attachment MCP wrapper and transport events into one MCP call", async () => {
+    const mcpTool = "mcp__global__mcp-hydrocoder-vision__extractText";
+    vi.spyOn(api, "events").mockImplementation((_runId, handler) => {
+      handler({ kind: "tool.started", sequence: 1, payload: { tool_call_id: "selected", parent_tool_call_id: "agent-run", tool: { name: mcpTool, source: "mcp" } } });
+      handler({ kind: "tool.started", sequence: 2, payload: { tool_call_id: "bridge", parent_tool_call_id: "selected", tool: { name: mcpTool, source: "mcp" } } });
+      handler({ kind: "tool.started", sequence: 3, payload: { tool_call_id: "transport", parent_tool_call_id: "bridge", tool: { name: "global_mcp-hydrocoder-vision_extractText" } } });
+      handler({ kind: "tool.completed", sequence: 4, payload: { tool_call_id: "transport", parent_tool_call_id: "bridge", tool: { name: "global_mcp-hydrocoder-vision_extractText" } } });
+      handler({ kind: "tool.completed", sequence: 5, payload: { tool_call_id: "bridge", parent_tool_call_id: "selected", tool: { name: mcpTool, source: "mcp" } } });
+      handler({ kind: "tool.completed", sequence: 6, payload: { tool_call_id: "selected", parent_tool_call_id: "agent-run", tool: { name: mcpTool, source: "mcp" } } });
+      handler({ kind: "end", sequence: null, payload: {} });
+      return { close: vi.fn() };
+    });
+
+    render(<RunTimeline run={run} approvals={[]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Show event log" }));
+
+    expect(await screen.findByText(`Tool started: mcp: ${mcpTool}`)).toBeInTheDocument();
+    expect(screen.getByText(`Tool completed: mcp: ${mcpTool}`)).toBeInTheDocument();
+    expect(screen.queryByText("Tool started: global_mcp-hydrocoder-vision_extractText")).not.toBeInTheDocument();
+    expect(screen.queryByText("Tool completed: global_mcp-hydrocoder-vision_extractText")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
+  });
+
   it("surfaces pending approval state from the public approval list", () => {
     vi.spyOn(api, "events").mockImplementation((_runId, handler) => {
       handler({ kind: "end", sequence: null, payload: {} });
@@ -164,13 +206,18 @@ describe("runEventTimelineLabel", () => {
       },
     })).toBe("MCP loaded: hydro-publisher (22, stdio), weixin-publisher (20, streamable_http) - 42 tools");
     expect(runEventTimelineLabel({
-      kind: "error",
+      kind: "runtime",
       sequence: 9,
+      payload: { phase: "vision_delegation", status: "succeeded" },
+    })).toBe("Visual MCP delegation");
+    expect(runEventTimelineLabel({
+      kind: "error",
+      sequence: 10,
       payload: { code: "tool_rejected", message: "The tool request was rejected." },
     })).toBe("Run failed: The tool request was rejected.");
     expect(runEventTimelineLabel({
       kind: "tool.completed",
-      sequence: 10,
+      sequence: 11,
       payload: {
         version: "run_event.v1",
         run_id: "run-1",
@@ -181,14 +228,14 @@ describe("runEventTimelineLabel", () => {
     })).toBe("Tool completed: read_file");
     expect(runEventTimelineLabel({
       kind: "tool.started",
-      sequence: 10,
+      sequence: 12,
       payload: {
         tool: { name: "mcp__global__publisher__list_accounts", source: "mcp" },
       },
     })).toBe("Tool started: mcp: mcp__global__publisher__list_accounts");
     expect(runEventTimelineLabel({
       kind: "tool.failed",
-      sequence: 11,
+      sequence: 13,
       payload: {
         version: "run_event.v1",
         tool_call_id: "tool-call-2",
@@ -198,7 +245,7 @@ describe("runEventTimelineLabel", () => {
     })).toBe("Tool failed: execute — permission denied");
     expect(runEventTimelineLabel({
       kind: "vision_input_rejected",
-      sequence: 12,
+      sequence: 14,
       payload: { code: "vision_input_rejected", message: "The selected model endpoint rejected image input, so HyperAgent continued once with text-only image details." },
     })).toBe("The selected model endpoint rejected image input, so HyperAgent continued once with text-only image details.");
   });

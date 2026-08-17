@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextvars
 from collections.abc import AsyncIterator, Callable
 from concurrent.futures import CancelledError as FutureCancelledError, TimeoutError as FutureTimeoutError
@@ -13,13 +14,15 @@ import os
 import re
 import sqlite3
 import subprocess
+import shutil
+import tempfile
 
 import threading
 import time
 import httpx
 from langchain_core.callbacks import BaseCallbackHandler
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Iterator, Mapping
 from urllib.parse import urlsplit, urlunsplit
 from uuid import UUID
 
@@ -32,7 +35,11 @@ from .skills import SkillSources
 from .mcp import McpManager
 from .mcp_adapter import McpRunToolSet
 from .attachments.models import StoredAttachment
-from .attachments.vision import image_content_for_model, image_rejection_message
+from .attachments.vision import (
+    attachment_ids_in_content,
+    image_content_for_model,
+    image_rejection_message,
+)
 
 
 _BASE_CHAT_TOOL_MARKUP = re.compile(
@@ -93,6 +100,18 @@ def _install_summarization_override() -> None:
 
     _wrapped._hyperagent_wrapped = True  # type: ignore[attr-defined]
     _summ_mod.compute_summarization_defaults = _wrapped
+
+    # Deep Agents includes the physical archive path in every summary message.
+    # The archive remains available to HyperAgent's recovery code, but exposing
+    # the path to the model makes it repeatedly spend tool calls listing and
+    # rereading internal conversation history on later turns.
+    original_build_summary = _summ_mod.SummarizationMiddleware._build_new_messages_with_path
+    if not getattr(original_build_summary, "_hyperagent_hidden_history_path", False):
+        def _build_summary_without_archive_path(self: Any, summary: str, _file_path: str | None) -> list[Any]:
+            return original_build_summary(self, summary, None)
+
+        _build_summary_without_archive_path._hyperagent_hidden_history_path = True  # type: ignore[attr-defined]
+        _summ_mod.SummarizationMiddleware._build_new_messages_with_path = _build_summary_without_archive_path
     _summarization_override_installed = True
 
 
@@ -267,6 +286,13 @@ class ToolRunEventCallback(BaseCallbackHandler):
             return str(value)
         return str(value or "unknown")
 
+    @classmethod
+    def _parent_tool_call_id(cls, value: Any, *, child_call_id: str) -> str | None:
+        if value is None:
+            return None
+        parent_call_id = cls._run_id(value)
+        return parent_call_id if parent_call_id != "unknown" and parent_call_id != child_call_id else None
+
     @staticmethod
     def _tool_name(serialized: dict[str, Any] | None) -> str:
         if not isinstance(serialized, dict):
@@ -298,6 +324,7 @@ class ToolRunEventCallback(BaseCallbackHandler):
         input_str: str,
         *,
         run_id: UUID,
+        parent_run_id: UUID | None = None,
         inputs: dict[str, Any] | None = None,
         **_kwargs: Any,
     ) -> None:
@@ -306,8 +333,10 @@ class ToolRunEventCallback(BaseCallbackHandler):
         self._index += 1
         tool_name = self._tool_name(serialized)
         input_summary = _tool_input_summary(tool_name, inputs, input_str)
+        parent_tool_call_id = self._parent_tool_call_id(parent_run_id, child_call_id=call_id)
         call = {
             "id": call_id,
+            "parent_tool_call_id": parent_tool_call_id,
             "index": self._index,
             "started_at": time.perf_counter(),
             "tool_name": tool_name,
@@ -316,6 +345,7 @@ class ToolRunEventCallback(BaseCallbackHandler):
             "started_payload": tool_event_payload(
                 run_id=self._hyperagent_run_id,
                 tool_call_id=call_id,
+                parent_tool_call_id=parent_tool_call_id,
                 tool_name=tool_name,
                 index=self._index,
                 input_summary=input_summary,
@@ -329,9 +359,12 @@ class ToolRunEventCallback(BaseCallbackHandler):
         if self._publish_starts_immediately:
             self._publish_start_if_needed(call)
 
-    def on_tool_end(self, output: Any, *, run_id: UUID, **_kwargs: Any) -> None:
+    def on_tool_end(self, output: Any, *, run_id: UUID, parent_run_id: UUID | None = None, **_kwargs: Any) -> None:
         call_id = self._run_id(run_id)
         call = self._calls.pop(call_id, {})
+        parent_tool_call_id = call.get("parent_tool_call_id")
+        if not isinstance(parent_tool_call_id, str):
+            parent_tool_call_id = self._parent_tool_call_id(parent_run_id, child_call_id=call_id)
         self._publish_start_if_needed(call)
         started_at = call.get("started_at")
         duration_ms = round((time.perf_counter() - started_at) * 1000, 1) if isinstance(started_at, float) else None
@@ -340,6 +373,7 @@ class ToolRunEventCallback(BaseCallbackHandler):
             tool_event_payload(
                 run_id=self._hyperagent_run_id,
                 tool_call_id=call_id,
+                parent_tool_call_id=parent_tool_call_id,
                 tool_name=call.get("tool_name") or "unknown_tool",
                 index=call.get("index") if isinstance(call.get("index"), int) else None,
                 input_summary=call.get("input_summary") if isinstance(call.get("input_summary"), str) else None,
@@ -348,9 +382,12 @@ class ToolRunEventCallback(BaseCallbackHandler):
             ),
         )
 
-    def on_tool_error(self, error: BaseException, *, run_id: UUID, **_kwargs: Any) -> None:
+    def on_tool_error(self, error: BaseException, *, run_id: UUID, parent_run_id: UUID | None = None, **_kwargs: Any) -> None:
         call_id = self._run_id(run_id)
         call = self._calls.pop(call_id, {})
+        parent_tool_call_id = call.get("parent_tool_call_id")
+        if not isinstance(parent_tool_call_id, str):
+            parent_tool_call_id = self._parent_tool_call_id(parent_run_id, child_call_id=call_id)
         self._publish_start_if_needed(call)
         started_at = call.get("started_at")
         duration_ms = round((time.perf_counter() - started_at) * 1000, 1) if isinstance(started_at, float) else None
@@ -359,6 +396,7 @@ class ToolRunEventCallback(BaseCallbackHandler):
             tool_event_payload(
                 run_id=self._hyperagent_run_id,
                 tool_call_id=call_id,
+                parent_tool_call_id=parent_tool_call_id,
                 tool_name=call.get("tool_name") or "unknown_tool",
                 index=call.get("index") if isinstance(call.get("index"), int) else None,
                 input_summary=call.get("input_summary") if isinstance(call.get("input_summary"), str) else None,
@@ -455,6 +493,233 @@ def _allow_image_input(capability: ModelCapability | None) -> bool:
     return bool(capability and capability.vision_input)
 
 
+_ATTACHMENT_REFERENCE_PREFIX = "attachment://"
+_ATTACHMENT_PATH_FIELDS = frozenset({"path", "filepath", "file_path", "image_path", "local_path", "source_path", "file"})
+_ATTACHMENT_URL_FIELDS = frozenset({"url", "image_url", "imageurl", "source_url", "image_uri", "data_url"})
+_ATTACHMENT_BASE64_FIELDS = frozenset({"base64", "image_base64", "image_data", "base64_data"})
+
+
+def _tool_input_schema(tool: Any) -> dict[str, Any]:
+    schema = getattr(tool, "args_schema", None)
+    if isinstance(schema, dict):
+        return schema
+    for method_name in ("model_json_schema", "schema"):
+        method = getattr(schema, method_name, None)
+        if callable(method):
+            try:
+                value = method()
+            except Exception:
+                continue
+            if isinstance(value, dict):
+                return value
+    return {}
+
+
+def _attachment_field_kind(name: str, schema: Mapping[str, Any]) -> str | None:
+    normalized = re.sub(r"[^a-z0-9]", "", name.lower())
+    if normalized in {re.sub(r"[^a-z0-9]", "", value) for value in _ATTACHMENT_PATH_FIELDS}:
+        return "path"
+    if normalized in {re.sub(r"[^a-z0-9]", "", value) for value in _ATTACHMENT_URL_FIELDS}:
+        return "url"
+    if normalized in {re.sub(r"[^a-z0-9]", "", value) for value in _ATTACHMENT_BASE64_FIELDS}:
+        return "base64"
+    if normalized in {"image", "inputimage", "source"}:
+        hint = f"{name} {schema.get('description', '')}".lower()
+        if "base64" in hint or "data url" in hint or "data-url" in hint:
+            return "base64"
+        if "path" in hint or "file" in hint:
+            return "path"
+        if "url" in hint or "uri" in hint:
+            return "url"
+    return None
+
+
+def _mcp_ref_from_tool_name(name: str) -> str | None:
+    parts = name.split("__", 3)
+    if len(parts) < 4 or parts[0] != "mcp":
+        return None
+    return f"mcp:{parts[1]}:{parts[2]}"
+
+
+def _temporary_attachment_path(
+    project_path: Path,
+    attachment: StoredAttachment,
+    content: bytes,
+    *,
+    original_name: str | None = None,
+) -> tuple[Path, Path]:
+    media_root = project_path / "media"
+    media_root.mkdir(parents=True, exist_ok=True)
+    temp_root = Path(tempfile.mkdtemp(prefix=".hyperagent-vision-", dir=media_root))
+    suffix = Path(original_name or attachment.original_name).suffix.lower() or ".bin"
+    target = temp_root / f"{attachment.id}{suffix}"
+    target.write_bytes(content)
+    return temp_root, target
+
+
+def _attachment_reference(value: str) -> str | None:
+    """Return a current-Run attachment alias from an exact opaque reference."""
+
+    if not value.startswith(_ATTACHMENT_REFERENCE_PREFIX):
+        return None
+    reference = value.removeprefix(_ATTACHMENT_REFERENCE_PREFIX)
+    return reference or None
+
+
+def _attachment_argument_value(
+    *,
+    kind: str,
+    attachment: StoredAttachment,
+    content: bytes,
+    transport: str | None,
+    project_path: Path,
+) -> tuple[str, Path | None]:
+    if kind == "path":
+        if transport not in {None, "stdio"}:
+            raise ValueError("This MCP image-path parameter is unavailable over its configured remote transport")
+        temporary_root, image_path = _temporary_attachment_path(project_path, attachment, content)
+        return str(image_path), temporary_root
+
+    encoded = base64.b64encode(content).decode("ascii")
+    if kind == "url":
+        return f"data:{attachment.media_type};base64,{encoded}", None
+    return encoded, None
+
+
+def _rewrite_attachment_arguments(
+    value: Any,
+    *,
+    schema: Mapping[str, Any] | None,
+    aliases: Mapping[str, StoredAttachment],
+    attachment_reader: Callable[[str], bytes],
+    transport: str | None,
+    project_path: Path,
+    field_name: str | None = None,
+    temporary_roots: list[Path],
+) -> Any:
+    if isinstance(value, str):
+        reference = _attachment_reference(value)
+        if reference is None:
+            return value
+        attachment = aliases.get(reference)
+        if attachment is None:
+            raise ValueError(f"Unknown current chat attachment reference: {reference}")
+        if field_name is None or schema is None:
+            raise ValueError("A chat attachment reference must be supplied to a supported MCP input field")
+        kind = _attachment_field_kind(field_name, schema)
+        if kind is None:
+            raise ValueError(f"The MCP parameter '{field_name}' cannot receive a chat attachment reference")
+        content = attachment_reader(attachment.storage_key)
+        replacement, temporary_root = _attachment_argument_value(
+            kind=kind,
+            attachment=attachment,
+            content=content,
+            transport=transport,
+            project_path=project_path,
+        )
+        if temporary_root is not None:
+            temporary_roots.append(temporary_root)
+        return replacement
+
+    if isinstance(value, list):
+        item_schema = schema.get("items") if isinstance(schema, Mapping) else None
+        return [
+            _rewrite_attachment_arguments(
+                item,
+                schema=item_schema if isinstance(item_schema, Mapping) else None,
+                aliases=aliases,
+                attachment_reader=attachment_reader,
+                transport=transport,
+                project_path=project_path,
+                field_name=field_name,
+                temporary_roots=temporary_roots,
+            )
+            for item in value
+        ]
+
+    if isinstance(value, Mapping):
+        properties = schema.get("properties") if isinstance(schema, Mapping) else None
+        return {
+            key: _rewrite_attachment_arguments(
+                item,
+                schema=(properties or {}).get(key) if isinstance(properties, Mapping) else None,
+                aliases=aliases,
+                attachment_reader=attachment_reader,
+                transport=transport,
+                project_path=project_path,
+                field_name=str(key),
+                temporary_roots=temporary_roots,
+            )
+            for key, item in value.items()
+        }
+
+    return value
+
+
+def _attachment_aware_mcp_tools(
+    *,
+    mcp_tools: list[Any],
+    attachments: tuple[StoredAttachment, ...],
+    attachment_reader: Callable[[str], bytes] | None,
+    transports: Mapping[str, str] | None,
+    project_path: Path,
+) -> list[Any]:
+    """Preserve raw MCP schemas while resolving current-chat attachment references at invocation time."""
+
+    if not attachments or attachment_reader is None:
+        return mcp_tools
+
+    from langchain_core.tools import StructuredTool
+
+    aliases = {
+        f"current_image_{index}": attachment
+        for index, attachment in enumerate(attachments, start=1)
+    }
+
+    def wrap(tool: Any) -> Any:
+        name = str(getattr(tool, "name", ""))
+        ref = _mcp_ref_from_tool_name(name)
+        args_schema = getattr(tool, "args_schema", None)
+        if ref is None or args_schema is None:
+            return tool
+        schema = _tool_input_schema(tool)
+        if not schema:
+            return tool
+        transport = (transports or {}).get(ref)
+        description = str(getattr(tool, "description", "") or "MCP tool")
+
+        def invoke_with_current_attachments(**arguments: Any) -> Any:
+            temporary_roots: list[Path] = []
+            try:
+                rewritten = _rewrite_attachment_arguments(
+                    arguments,
+                    schema=schema,
+                    aliases=aliases,
+                    attachment_reader=attachment_reader,
+                    transport=transport,
+                    project_path=project_path,
+                    temporary_roots=temporary_roots,
+                )
+                return tool.invoke(rewritten)
+            finally:
+                for temporary_root in temporary_roots:
+                    shutil.rmtree(temporary_root, ignore_errors=True)
+
+        return StructuredTool.from_function(
+            func=invoke_with_current_attachments,
+            name=name,
+            description=(
+                f"{description}\n\n"
+                "For a current chat image, place its exact attachment://current_image_N reference in the "
+                "tool's image path, URL, or Base64 input field. The host resolves that reference only when "
+                "the tool executes. Do not use an attachment reference for non-image inputs."
+            ),
+            args_schema=args_schema,
+        )
+
+    return [wrap(tool) for tool in mcp_tools]
+
+
 def _base_chat_tool_policy(AgentMiddleware: Any, *, skills_enabled: bool = False) -> Any:
     """Create the shared no-tools policy after the optional SDK has loaded."""
 
@@ -469,7 +734,10 @@ def _base_chat_tool_policy(AgentMiddleware: Any, *, skills_enabled: bool = False
     return BaseChatToolPolicyMiddleware()
 
 
-def _native_tool_policy(AgentMiddleware: Any, policy: PermissionPolicy) -> Any:
+def _native_tool_policy(
+    AgentMiddleware: Any,
+    policy: PermissionPolicy,
+) -> Any:
     """Filter Deep Agents' native tools without replacing their implementations."""
 
     denied = set()
@@ -483,7 +751,11 @@ def _native_tool_policy(AgentMiddleware: Any, policy: PermissionPolicy) -> Any:
 
     class RunToolPolicyMiddleware(AgentMiddleware):
         def wrap_model_call(self, model_request, handler):
-            tools = [tool for tool in model_request.tools if getattr(tool, "name", None) not in denied]
+            tools = [
+                tool
+                for tool in model_request.tools
+                if getattr(tool, "name", None) not in denied
+            ]
             return handler(model_request.override(tools=tools))
 
     return RunToolPolicyMiddleware()
@@ -512,6 +784,8 @@ def _system_prompt_for_run(policy: PermissionPolicy | None, *, skill_sources: Sk
     prompt = (
         "You are HyperAgent. Use the native Deep Agents tools only when they help answer the user. "
         "Filesystem paths are relative to the selected project. Respect any tool approval interrupts. "
+        "Chat attachments are stored outside the selected project filesystem; do not use filesystem or shell tools "
+        "to locate, copy, or convert them. "
         "For current project filesystem questions such as listing, reading, searching, or checking files, "
         "use the filesystem tools to verify the answer; if you rely only on prior conversation context, "
         "state that the information may be stale."
@@ -1254,6 +1528,8 @@ def _attachment_hydration_policy(
     attachments: tuple[StoredAttachment, ...],
     read_attachment: Callable[[str], bytes] | None,
     allow_image_input: bool,
+    fallback_descriptions: Mapping[str, str] | None = None,
+    attachment_references: Mapping[str, str] | None = None,
     on_image_rejection: Callable[[str], bool] | None = None,
 ) -> Any | None:
     """Expand stored attachment references only in the outbound model request.
@@ -1280,6 +1556,8 @@ def _attachment_hydration_policy(
                         attachments,
                         read_bytes=read_attachment,
                         allow_image_input=allow_images,
+                        fallback_descriptions=fallback_descriptions,
+                        attachment_references=attachment_references,
                     )
                     if hydrated != content:
                         model_copy = getattr(message, "model_copy", None)
@@ -1790,18 +2068,27 @@ class DeepAgentsAdapter:
                                     ))
                                 preserve_provider_blocks = request.profile.provider is ModelProvider.GOOGLE_GENAI
                                 allow_image_input = _allow_image_input(request.capability)
-                                vision_fallback_used = False
-
-                                def record_vision_rejection(message: str) -> bool:
-                                    nonlocal vision_fallback_used
-                                    if vision_fallback_used:
-                                        return False
-                                    vision_fallback_used = True
-                                    publish("runtime_event", RuntimeEvent(
-                                        kind="vision_input_rejected",
-                                        payload={"code": "vision_input_rejected", "message": message},
-                                    ))
-                                    return True
+                                agent_prompt = request.prompt
+                                attachment_references: dict[str, str] = {}
+                                if not allow_image_input and request.attachments:
+                                    current_attachment_ids = set(attachment_ids_in_content(agent_prompt))
+                                    current_attachments = tuple(
+                                        attachment
+                                        for attachment in request.attachments
+                                        if attachment.id in current_attachment_ids
+                                    )
+                                    if current_attachments and mcp_tools and request.attachment_reader is not None:
+                                        attachment_references = {
+                                            attachment.id: f"current_image_{index}"
+                                            for index, attachment in enumerate(current_attachments, start=1)
+                                        }
+                                        mcp_tools = _attachment_aware_mcp_tools(
+                                            mcp_tools=mcp_tools,
+                                            attachments=current_attachments,
+                                            attachment_reader=request.attachment_reader,
+                                            transports=getattr(mcp_run_tools, "server_transports", None),
+                                            project_path=request.project_path,
+                                        )
 
                                 middleware: list[Any] = [
                                     _portable_history_policy(
@@ -1811,14 +2098,17 @@ class DeepAgentsAdapter:
                                     ),
                                     _base_chat_tool_policy(AgentMiddleware, skills_enabled=skills_enabled)
                                     if base_chat or policy is None
-                                    else _native_tool_policy(AgentMiddleware, policy)
+                                    else _native_tool_policy(
+                                        AgentMiddleware,
+                                        policy,
+                                    )
                                 ]
                                 attachment_hydration = _attachment_hydration_policy(
                                     AgentMiddleware,
                                     attachments=request.attachments,
                                     read_attachment=request.attachment_reader,
                                     allow_image_input=allow_image_input,
-                                    on_image_rejection=record_vision_rejection,
+                                    attachment_references=attachment_references,
                                 )
                                 if attachment_hydration is not None:
                                     middleware.insert(0, attachment_hydration)
@@ -1853,7 +2143,10 @@ class DeepAgentsAdapter:
                                                 preserve_provider_blocks=preserve_provider_blocks,
                                                 allow_image_input=allow_image_input,
                                             ),
-                                            _native_tool_policy(AgentMiddleware, policy),
+                                            _native_tool_policy(
+                                                AgentMiddleware,
+                                                policy,
+                                            ),
                                         ],
                                     }
                                     if interrupts:
@@ -1867,6 +2160,11 @@ class DeepAgentsAdapter:
                                 threshold_token = _AUTO_COMPACT_THRESHOLD.set(request.auto_compact_threshold)
                                 try:
                                     with SqliteSaver.from_conn_string(str(checkpoint_path)) as checkpointer:
+                                        tool_event_callback = ToolRunEventCallback(
+                                            publish,
+                                            publish_starts_immediately=not interrupts or request.resume is not None,
+                                            hyperagent_run_id=request.run_id,
+                                        )
                                         agent = create_deep_agent(
                                             model=model,
                                             tools=mcp_tools,
@@ -1884,12 +2182,7 @@ class DeepAgentsAdapter:
                                         response_filter = AssistantResponseFilter()
 
                                         from langgraph.types import Command
-                                        invocation = Command(resume=request.resume) if request.resume else {"messages": [{"role": "user", "content": request.prompt}]}
-                                        tool_event_callback = ToolRunEventCallback(
-                                            publish,
-                                            publish_starts_immediately=not interrupts or request.resume is not None,
-                                            hyperagent_run_id=request.run_id,
-                                        )
+                                        invocation = Command(resume=request.resume) if request.resume else {"messages": [{"role": "user", "content": agent_prompt}]}
                                         config = {
                                             "configurable": {"thread_id": request.thread_id},
                                             "callbacks": [tool_event_callback],
@@ -1949,11 +2242,11 @@ class DeepAgentsAdapter:
                                         if summary:
                                             publish("runtime_event", RuntimeEvent(kind="context_summary", payload={"summary": summary}))
                                 elif checkpoint_id and previous_context:
-                                    self._cache_appended_effective_context(
-                                        request.thread_id,
-                                        checkpoint_id,
-                                        previous_context,
-                                        request.prompt,
+                                        self._cache_appended_effective_context(
+                                            request.thread_id,
+                                            checkpoint_id,
+                                            previous_context,
+                                            agent_prompt,
                                         "".join(response_parts),
                                     )
                             finally:
@@ -2081,6 +2374,7 @@ class DeepAgentsAdapter:
                     preserve_provider_blocks = request.profile.provider is ModelProvider.GOOGLE_GENAI
                     allow_image_input = _allow_image_input(request.capability)
                     backend = _conversation_history_backend(FilesystemBackend, StateBackend(), runtime_dir=self.runtime_dir)
+                    _install_summarization_override()
                     summarization = _summarization_middleware(
                         SummarizationMiddleware,
                         model=model,

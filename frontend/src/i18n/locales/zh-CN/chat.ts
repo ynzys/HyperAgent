@@ -127,6 +127,7 @@ export const chat = {
   "chat.contextSummary": "已记录上下文摘要",
   "chat.mcpLoaded": "已加载 MCP：{servers}{count}",
   "chat.mcpServers": "MCP 服务器",
+  "chat.visionDelegation": "视觉 MCP 委派",
   "chat.toolStarted": "工具已开始{tool}",
   "chat.toolCompleted": "工具已完成{tool}",
   "chat.toolFailed": "工具失败{tool}{message}",

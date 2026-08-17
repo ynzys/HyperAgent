@@ -736,6 +736,19 @@ def mcp_server_config(
         raise _mcp_http_error(exc) from exc
 
 
+@app.post("/mcp/servers/{scope}/{server_id}/open-config")
+def open_mcp_server_config(scope: Literal["global", "project"], server_id: str, project_id: str | None = None):
+    try:
+        path = mcp_manager.server_config_path(scope, server_id, _mcp_project(project_id))
+        open_external_path(path)
+    except ValueError as exc:
+        raise _mcp_http_error(exc) from exc
+    except OSError as exc:
+        logger.warning("Unable to open MCP configuration %s", path if "path" in locals() else server_id, exc_info=exc)
+        raise HTTPException(503, "Unable to open the MCP configuration") from exc
+    return {"ok": True}
+
+
 @app.post("/mcp/servers")
 def save_mcp_server(body: McpServerRequest):
     try:

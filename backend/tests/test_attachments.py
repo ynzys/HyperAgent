@@ -164,6 +164,23 @@ def test_image_markers_expose_an_opaque_reference_for_a_model_selected_mcp_tool(
     assert attachment_marker(draft.id) not in text_only
 
 
+def test_marker_only_image_for_visual_models_requests_direct_recognition(tmp_path: Path):
+    _store, _project, conversation, attachments = attachment_context(tmp_path)
+    draft = attachments.create_image_draft(conversation.id, "diagram.png", png_bytes(size=(24, 16)))
+
+    visual = image_content_for_model(
+        attachment_marker(draft.id),
+        [draft],
+        read_bytes=attachments.read,
+        allow_image_input=True,
+    )
+
+    assert isinstance(visual, list)
+    assert "请识别理解这张图。" in visual[0]["text"]
+    assert visual[1]["type"] == "image"
+    assert visual[1]["mime_type"] == "image/png"
+
+
 class _CheckpointAdapter:
     def delete_thread(self, _thread_id: str) -> None:
         return None

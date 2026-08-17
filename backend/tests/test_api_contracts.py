@@ -296,6 +296,37 @@ def test_mcp_settings_values_mask_sensitive_entries_until_revealed(main_app):
     assert persisted.json()["config"]["env"] == {"WECHAT_PUBLISH_MODE": "publish", "WECHAT_APP_SECRET": "local-secret"}
 
 
+def test_open_mcp_server_config_opens_the_selected_server_source(main_app, monkeypatch, tmp_path):
+    opened = []
+    monkeypatch.setattr(main_app, "open_external_path", opened.append)
+    client = TestClient(main_app.app)
+
+    saved = client.post("/mcp/servers", json={
+        "scope": "global",
+        "server_id": "managed-server",
+        "transport": "stdio",
+        "command": "python",
+    })
+    assert saved.status_code == 200
+
+    managed = client.post("/mcp/servers/global/managed-server/open-config")
+    assert managed.status_code == 200
+    assert opened == [main_app.mcp_manager.global_root / "servers.json"]
+
+    source = tmp_path / "external-mcp.json"
+    source.write_text(json.dumps({"mcpServers": {"external-server": {"command": "python"}}}), encoding="utf-8")
+    imported = client.post("/mcp/servers/import", json={
+        "scope": "global",
+        "source_path": str(source),
+    })
+    assert imported.status_code == 200
+
+    external = client.post("/mcp/servers/global/external-server/open-config")
+    assert external.status_code == 200
+    assert opened[-1].parent == main_app.mcp_manager.global_root / "imports"
+    assert opened[-1].suffix == ".json"
+
+
 def test_mcp_test_requires_explicit_trust(main_app):
     client = TestClient(main_app.app)
     response = client.post("/mcp/servers", json={

@@ -24,6 +24,7 @@ DEFAULT_VISION_ANALYSIS_PROMPT = (
     "The user attached an image without a written request. Describe its main visual content, layout, and all readable "
     "text. Use an appropriate loaded MCP tool that accepts an image input before answering."
 )
+DEFAULT_DIRECT_IMAGE_ANALYSIS_PROMPT = "请识别理解这张图。"
 
 
 def attachment_marker(attachment_id: str) -> str:
@@ -92,6 +93,8 @@ def image_content_for_model(
                 prompt = DEFAULT_VISION_ANALYSIS_PROMPT
         return f"{prompt}\n\n{descriptions}".strip()
 
+    if not prompt:
+        prompt = DEFAULT_DIRECT_IMAGE_ANALYSIS_PROMPT
     blocks: list[dict[str, str]] = [{
         "type": "text",
         "text": (

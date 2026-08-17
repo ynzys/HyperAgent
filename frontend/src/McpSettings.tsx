@@ -1,11 +1,12 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
-import { Eye, EyeOff, FileInput, FolderOpen, Grid2X2Plus, Plus, RefreshCw, Save, Trash2, Wifi } from "lucide-react";
+import { Eye, EyeOff, FileInput, FilePenLine, FolderOpen, Grid2X2Plus, Plus, RefreshCw, Save, Trash2, Wifi } from "lucide-react";
 import { api, McpCatalog, McpDiscovery, McpScope, McpServerConfigDocument, McpServerConfigValues, McpServerDescriptor, McpServerInput, McpTransport, Project } from "./api";
 import "./McpSettings.css";
 import { type MessageKey, useI18n } from "./i18n";
 
 type Selection = { scope: McpScope; serverId: string } | null;
 type AddMode = "manual" | "import";
+type EditMode = "form" | "json" | "catalog";
 type StdioLaunchMode = "npx" | "npm_global" | "custom";
 
 function scopeTitle(scope: McpScope, project: Project | null, translate: (key: MessageKey, values?: Record<string, string | number>) => string) {
@@ -96,6 +97,7 @@ export function McpSettings({ project }: { project: Project | null }) {
   const [catalog, setCatalog] = useState<McpCatalog | null>(null);
   const [selection, setSelection] = useState<Selection>(null);
   const [addMode, setAddMode] = useState<AddMode>("manual");
+  const [editMode, setEditMode] = useState<EditMode>("form");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -112,11 +114,13 @@ export function McpSettings({ project }: { project: Project | null }) {
   const [revealSensitive, setRevealSensitive] = useState(false);
   const [loadingValues, setLoadingValues] = useState(false);
   const [valuesDirty, setValuesDirty] = useState(false);
+  const [formDirty, setFormDirty] = useState(false);
   const [configText, setConfigText] = useState("");
   const [configRevealSensitive, setConfigRevealSensitive] = useState(false);
   const [configDirty, setConfigDirty] = useState(false);
   const [loadingConfig, setLoadingConfig] = useState(false);
   const [savingConfig, setSavingConfig] = useState(false);
+  const [openingConfig, setOpeningConfig] = useState(false);
   const [enabled, setEnabled] = useState(false);
   const [trusted, setTrusted] = useState(false);
   const [allowlist, setAllowlist] = useState("");
@@ -128,6 +132,12 @@ export function McpSettings({ project }: { project: Project | null }) {
   const projectId = project?.id;
   const servers = useMemo(() => (catalog?.servers || []).filter((item) => item.scope === scope), [catalog, scope]);
   const selected = selection ? (catalog?.servers || []).find((item) => item.scope === selection.scope && item.server_id === selection.serverId) || null : null;
+  const capabilityCount = discovery?.discovery
+    ? discovery.discovery.tools.length + discovery.discovery.prompts.length + discovery.discovery.resources.length
+    : 0;
+  const capabilityTabLabel = discovery?.discovery
+    ? t("mcp.capabilityCatalogWithCount", { count: capabilityCount })
+    : t("mcp.capabilityCatalog");
 
   async function load() {
     setLoading(true);
@@ -153,6 +163,7 @@ export function McpSettings({ project }: { project: Project | null }) {
     setHeaders("");
     setRevealSensitive(false);
     setValuesDirty(false);
+    setFormDirty(false);
     setConfigText("");
     setConfigRevealSensitive(false);
     setConfigDirty(false);
@@ -167,6 +178,7 @@ export function McpSettings({ project }: { project: Project | null }) {
 
   function beginAdd(mode: AddMode = "manual") {
     setSelection(null);
+    setEditMode("form");
     resetForm();
     setAddMode(mode);
     setError(null);
@@ -186,6 +198,7 @@ export function McpSettings({ project }: { project: Project | null }) {
 
   function selectServer(next: McpServerDescriptor) {
     setSelection({ scope: next.scope, serverId: next.server_id });
+    setEditMode("form");
     resetForm(next);
     setError(null);
     void Promise.all([loadServerValues(next, false), loadServerConfig(next, false), loadServerDiscovery(next)]);
@@ -196,6 +209,7 @@ export function McpSettings({ project }: { project: Project | null }) {
     setHeaders(formatMapping(values.headers));
     setRevealSensitive(reveal);
     setValuesDirty(false);
+    setFormDirty(false);
   }
 
   async function loadServerValues(next: McpServerDescriptor, reveal: boolean) {
@@ -238,19 +252,19 @@ export function McpSettings({ project }: { project: Project | null }) {
   }
 
   async function toggleSensitiveValues() {
-    if (!selected || valuesDirty) return;
+    if (!selected || formDirty) return;
     setError(null);
     await loadServerValues(selected, !revealSensitive);
   }
 
   async function toggleConfigSensitiveValues() {
-    if (!selected || configDirty || valuesDirty) return;
+    if (!selected || configDirty || formDirty) return;
     setError(null);
     await loadServerConfig(selected, !configRevealSensitive);
   }
 
   async function saveConfigDocument() {
-    if (!selected || !configDirty || valuesDirty) return;
+    if (!selected || !configDirty || formDirty) return;
     let parsed: unknown;
     try {
       parsed = JSON.parse(configText);
@@ -268,13 +282,35 @@ export function McpSettings({ project }: { project: Project | null }) {
       const saved = await api.saveMcpServerConfig(selected.scope, selected.server_id, parsed as Record<string, unknown>, selected.scope === "project" ? projectId : undefined);
       await load();
       setSelection({ scope: saved.scope, serverId: saved.server_id });
-      resetForm(saved);
-      await Promise.all([loadServerValues(saved, false), loadServerConfig(saved, false), loadServerDiscovery(saved)]);
+      setConfigDirty(false);
+      await loadServerDiscovery(saved);
     } catch (reason) {
       setError((reason as Error).message);
     } finally {
       setSavingConfig(false);
     }
+  }
+
+  async function openConfigFile() {
+    if (!selected) return;
+    setOpeningConfig(true);
+    setError(null);
+    try {
+      await api.openMcpServerConfig(selected.scope, selected.server_id, selected.scope === "project" ? projectId : undefined);
+    } catch (reason) {
+      setError((reason as Error).message);
+    } finally {
+      setOpeningConfig(false);
+    }
+  }
+
+  function chooseEditMode(next: EditMode) {
+    if (next === editMode) return;
+    if (formDirty || configDirty) {
+      setError(t("mcp.saveOrDiscardFirst"));
+      return;
+    }
+    setEditMode(next);
   }
 
   async function save(event: FormEvent) {
@@ -305,8 +341,10 @@ export function McpSettings({ project }: { project: Project | null }) {
         : await api.saveMcpServer(input);
       await load();
       setSelection({ scope, serverId: input.server_id });
-      resetForm(saved);
-      await Promise.all([loadServerValues(saved, false), loadServerConfig(saved, false), loadServerDiscovery(saved)]);
+      setValuesDirty(false);
+      setFormDirty(false);
+      await Promise.all([loadServerValues(saved, false), loadServerDiscovery(saved)]);
+      if (!selection) await loadServerConfig(saved, false);
     } catch (reason) {
       setError((reason as Error).message);
     } finally {
@@ -440,53 +478,63 @@ export function McpSettings({ project }: { project: Project | null }) {
 
       <section className="mcp-detail">
         {selected ? <form onSubmit={save}>
-            <div className="mcp-detail-heading">
+          <div className="mcp-detail-heading">
               <div><span className="eyebrow">{t("mcp.editServer")}</span><h2>{selected.server_id}</h2></div>
               <div className="mcp-detail-actions">
                 <button type="button" onClick={() => void testConnection()} disabled={testing || selected.status !== "ready"} title={t("mcp.testConnection")} aria-label={t("mcp.testConnection")}><Wifi size={15} /></button>
-                <button type="button" onClick={() => void refreshDiscovery()} disabled={testing || selected.status !== "ready"} title={t("mcp.refreshCapabilityCatalog")} aria-label={t("mcp.refreshCapabilityCatalog")}><RefreshCw size={15} /></button>
+                <button type="button" onClick={() => void openConfigFile()} disabled={openingConfig || formDirty || configDirty} title={formDirty || configDirty ? t("mcp.saveOrDiscardFirst") : t("mcp.openConfigFile")} aria-label={t("mcp.openConfigFile")}><FilePenLine size={15} /></button>
                 <button type="button" onClick={() => void remove()} disabled={saving} className="danger" title={t("mcp.deleteServer")} aria-label={t("mcp.deleteServer")}><Trash2 size={15} /></button>
               </div>
           </div>
-          <McpServerFields
-            selected
-            serverId={serverId} setServerId={setServerId}
-            transport={transport} setTransport={setTransport}
-            launchMode={launchMode} setLaunchMode={setLaunchMode}
-            npmPackage={npmPackage} setNpmPackage={setNpmPackage}
-            command={command} setCommand={setCommand}
-            args={args} setArgs={setArgs}
-            url={url} setUrl={setUrl}
-            env={env} setEnv={(value) => { setEnv(value); setValuesDirty(true); }}
-            headers={headers} setHeaders={(value) => { setHeaders(value); setValuesDirty(true); }}
-            canRevealSensitive={Boolean(selected)} revealSensitive={revealSensitive} loadingValues={loadingValues} valuesDirty={valuesDirty} onToggleSensitive={() => void toggleSensitiveValues()}
-            enabled={enabled} setEnabled={setEnabled}
-            trusted={trusted} setTrusted={setTrusted}
-            allowlist={allowlist} setAllowlist={setAllowlist}
-             denylist={denylist} setDenylist={setDenylist}
-           />
-           <McpJsonEditor
-             value={configText}
-             onChange={(value) => { setConfigText(value); setConfigDirty(true); }}
-             revealSensitive={configRevealSensitive}
-             loading={loadingConfig}
-             dirty={configDirty}
-             blocked={valuesDirty}
-             onToggleSensitive={() => void toggleConfigSensitiveValues()}
-             onSave={() => void saveConfigDocument()}
-             saving={savingConfig}
-           />
-           {discovery?.discovery && <section className={`mcp-discovery ${discovery.status === "stale" ? "stale" : ""}`} aria-label={t("mcp.capabilityCatalog")}>
-             <div className="mcp-discovery-heading"><div><span className="eyebrow">{t("mcp.capabilityCatalog")}</span><strong>{discovery.persisted === false ? t("mcp.connectionTest") : discovery.status === "stale" ? t("mcp.catalogStale") : t("mcp.catalogAvailable")}</strong></div><span>{discoveryDateLabel(discovery.discovered_at, t, formatDateTime)}</span></div>
-             <div className="mcp-discovery-grid">
-               <div><h3>{t("mcp.tools", { count: discovery.discovery.tools.length })}</h3>{discovery.discovery.tools.length ? <ul>{discovery.discovery.tools.map((tool) => <li key={tool.name}><strong>{tool.name}</strong>{tool.description && <span>{tool.description}</span>}</li>)}</ul> : <p>{t("mcp.noneDiscovered")}</p>}</div>
-               <div><h3>{t("mcp.prompts", { count: discovery.discovery.prompts.length })}</h3>{discovery.discovery.prompts.length ? <ul>{discovery.discovery.prompts.map((prompt) => <li key={prompt.name}><strong>{prompt.name}</strong>{prompt.description && <span>{prompt.description}</span>}</li>)}</ul> : <p>{t("mcp.noneDiscovered")}</p>}</div>
-               <div><h3>{t("mcp.resources", { count: discovery.discovery.resources.length })}</h3>{discovery.discovery.resources.length ? <ul>{discovery.discovery.resources.map((resource) => <li key={resource.uri}><strong>{resource.name || resource.uri}</strong><span>{resource.uri}</span></li>)}</ul> : <p>{t("mcp.noneDiscovered")}</p>}</div>
-             </div>
-           </section>}
-           {discovery && !discovery.discovery && discovery.status === "stale" && <div className="mcp-discovery stale"><span>{t("mcp.staleHelp")}</span></div>}
-           <footer className="settings-save-footer"><button type="submit" className="primary" disabled={saving || loadingValues || loadingConfig || configDirty}>{saving ? t("common.saving") : t("mcp.saveServer")}</button></footer>
-        </form> : <>
+          <div className="mcp-source-tabs" role="tablist" aria-label={t("mcp.editMode")}>
+            <button type="button" role="tab" aria-selected={editMode === "form"} className={editMode === "form" ? "selected" : ""} onClick={() => chooseEditMode("form")}>{t("mcp.basicConfiguration")}</button>
+            <button type="button" role="tab" aria-selected={editMode === "json"} className={editMode === "json" ? "selected" : ""} onClick={() => chooseEditMode("json")}>{t("mcp.jsonConfiguration")}</button>
+            <button type="button" role="tab" aria-selected={editMode === "catalog"} className={editMode === "catalog" ? "selected" : ""} onClick={() => chooseEditMode("catalog")}>{capabilityTabLabel}</button>
+          </div>
+          {editMode === "form" ? <>
+            <McpServerFields
+              selected
+              serverId={serverId} setServerId={(value) => { setServerId(value); setFormDirty(true); }}
+              transport={transport} setTransport={(value) => { setTransport(value); setFormDirty(true); }}
+              launchMode={launchMode} setLaunchMode={(value) => { setLaunchMode(value); setFormDirty(true); }}
+              npmPackage={npmPackage} setNpmPackage={(value) => { setNpmPackage(value); setFormDirty(true); }}
+              command={command} setCommand={(value) => { setCommand(value); setFormDirty(true); }}
+              args={args} setArgs={(value) => { setArgs(value); setFormDirty(true); }}
+              url={url} setUrl={(value) => { setUrl(value); setFormDirty(true); }}
+              env={env} setEnv={(value) => { setEnv(value); setValuesDirty(true); setFormDirty(true); }}
+              headers={headers} setHeaders={(value) => { setHeaders(value); setValuesDirty(true); setFormDirty(true); }}
+              canRevealSensitive={Boolean(selected)} revealSensitive={revealSensitive} loadingValues={loadingValues} valuesDirty={valuesDirty} onToggleSensitive={() => void toggleSensitiveValues()}
+              enabled={enabled} setEnabled={(value) => { setEnabled(value); setFormDirty(true); }}
+              trusted={trusted} setTrusted={(value) => { setTrusted(value); setFormDirty(true); }}
+              allowlist={allowlist} setAllowlist={(value) => { setAllowlist(value); setFormDirty(true); }}
+              denylist={denylist} setDenylist={(value) => { setDenylist(value); setFormDirty(true); }}
+            />
+            <footer className="settings-save-footer"><button type="submit" className="primary" disabled={saving || loadingValues || loadingConfig || configDirty}>{saving ? t("common.saving") : t("mcp.saveServer")}</button></footer>
+          </> : editMode === "json" ? <McpJsonEditor
+            value={configText}
+            onChange={(value) => { setConfigText(value); setConfigDirty(true); }}
+            revealSensitive={configRevealSensitive}
+            loading={loadingConfig}
+            dirty={configDirty}
+            blocked={formDirty}
+            onToggleSensitive={() => void toggleConfigSensitiveValues()}
+            onSave={() => void saveConfigDocument()}
+            saving={savingConfig}
+          /> : <section className={`mcp-discovery ${discovery?.status === "stale" ? "stale" : ""}`} aria-label={t("mcp.capabilityCatalog")}>
+            <div className="mcp-discovery-heading">
+              <div><span className="eyebrow">{t("mcp.capabilityCatalog")}</span><strong>{discovery?.discovery ? discovery.persisted === false ? t("mcp.connectionTest") : discovery.status === "stale" ? t("mcp.catalogStale") : t("mcp.catalogAvailable") : discovery?.status === "stale" ? t("mcp.catalogStale") : t("mcp.catalogNotLoaded")}</strong></div>
+              <button type="button" className="mcp-inline-icon" onClick={() => void refreshDiscovery()} disabled={testing || selected.status !== "ready"} title={t("mcp.refreshCapabilityCatalog")} aria-label={t("mcp.refreshCapabilityCatalog")}><RefreshCw size={15} /></button>
+            </div>
+            {discovery?.discovery ? <>
+              <span className="mcp-discovery-date">{discoveryDateLabel(discovery.discovered_at, t, formatDateTime)}</span>
+              <div className="mcp-discovery-grid">
+                <div><h3>{t("mcp.tools", { count: discovery.discovery.tools.length })}</h3>{discovery.discovery.tools.length ? <ul>{discovery.discovery.tools.map((tool) => <li key={tool.name}><strong>{tool.name}</strong>{tool.description && <span>{tool.description}</span>}</li>)}</ul> : <p>{t("mcp.noneDiscovered")}</p>}</div>
+                <div><h3>{t("mcp.prompts", { count: discovery.discovery.prompts.length })}</h3>{discovery.discovery.prompts.length ? <ul>{discovery.discovery.prompts.map((prompt) => <li key={prompt.name}><strong>{prompt.name}</strong>{prompt.description && <span>{prompt.description}</span>}</li>)}</ul> : <p>{t("mcp.noneDiscovered")}</p>}</div>
+                <div><h3>{t("mcp.resources", { count: discovery.discovery.resources.length })}</h3>{discovery.discovery.resources.length ? <ul>{discovery.discovery.resources.map((resource) => <li key={resource.uri}><strong>{resource.name || resource.uri}</strong><span>{resource.uri}</span></li>)}</ul> : <p>{t("mcp.noneDiscovered")}</p>}</div>
+              </div>
+            </> : <p className="mcp-discovery-empty">{discovery?.status === "stale" ? t("mcp.staleHelp") : t("mcp.catalogNotLoadedHelp")}</p>}
+          </section>}
+         </form> : <>
           <div className="mcp-detail-heading"><div><span className="eyebrow">{t("mcp.addServerHeading")}</span><h2>{t("mcp.addServerTo", { target: addTarget(scope, project, t) })}</h2></div></div>
           <div className="mcp-source-tabs" role="tablist" aria-label={t("mcp.serverSource")}>
             <button type="button" role="tab" aria-selected={addMode === "manual"} className={addMode === "manual" ? "selected" : ""} onClick={() => setAddMode("manual")}>{t("mcp.manualConfiguration")}</button>

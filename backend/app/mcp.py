@@ -586,6 +586,11 @@ class McpManager:
             raise ValueError(f"MCP server '{server_id}' was not found")
         return entry
 
+    def server_config_path(self, scope: McpScope, server_id: str, project_path: Path | None = None) -> Path:
+        """Return the persisted JSON document that supplies one MCP server."""
+
+        return self._effective_entry(scope, server_id, project_path).source_path
+
     def discovery(self, scope: McpScope, server_id: str, project_path: Path | None = None) -> dict[str, Any]:
         """Return the last discovery record, marking it stale after config changes."""
 

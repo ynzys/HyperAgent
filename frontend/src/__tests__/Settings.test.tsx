@@ -39,17 +39,10 @@ const project: Project = {
 };
 
 const controlledPolicy: PermissionPolicy = {
-  execution_backend: "filesystem",
+  execution_backend: "local_shell",
   filesystem_read: "interrupt",
   filesystem_write: "interrupt",
-  execute: "deny",
-};
-
-const projectFullPolicy: PermissionPolicy = {
-  execution_backend: "filesystem",
-  filesystem_read: "allow",
-  filesystem_write: "allow",
-  execute: "deny",
+  execute: "interrupt",
 };
 
 describe("Settings model capabilities", () => {
@@ -417,12 +410,12 @@ describe("Settings model capabilities", () => {
     vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
     vi.spyOn(api, "applicationSettings").mockResolvedValue({ default_web_url: "https://www.baidu.com", default_project_permission_preset: "controlled" });
     vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue(controlledPolicy);
-    const saveApplicationSettings = vi.spyOn(api, "saveApplicationSettings").mockResolvedValue({ default_web_url: "https://www.baidu.com", default_project_permission_preset: "project_full" });
-    const saveProjectPermissionPreset = vi.spyOn(api, "saveProjectPermissionPreset").mockResolvedValue(projectFullPolicy);
+    const saveApplicationSettings = vi.spyOn(api, "saveApplicationSettings").mockResolvedValue({ default_web_url: "https://www.baidu.com", default_project_permission_preset: "full_access" });
+    const saveProjectPermissionPreset = vi.spyOn(api, "saveProjectPermissionPreset").mockResolvedValue({ execution_backend: "local_shell", filesystem_read: "allow", filesystem_write: "allow", execute: "allow" });
     render(<Settings profiles={[profile]} project={project} theme="dark" resolvedTheme="dark" accent="neutral" onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Permissions" }));
-    expect(await screen.findByText("Project file tools stay rooted at this directory. Only Full access enables commands and subagent tasks; they run as your Windows user and can reach outside the project.")).toBeInTheDocument();
+    expect(await screen.findByText("Commands and subagent tasks run as your Windows user and can reach outside the project. Controlled access asks for approval before every file, command, task, and MCP action; Full access does not.")).toBeInTheDocument();
     expect(screen.getByText("Used only when a folder is registered for the first time. It does not change existing directories.")).toBeInTheDocument();
     expect(screen.getByText("Shared by every chat in this directory. The composer menu updates this same policy.")).toBeInTheDocument();
     expect(screen.queryByLabelText("Execution environment")).not.toBeInTheDocument();
@@ -430,13 +423,13 @@ describe("Settings model capabilities", () => {
     expect(screen.queryByLabelText("Modify files")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Execute")).not.toBeInTheDocument();
 
-    const projectFullChoices = await screen.findAllByRole("radio", { name: /Project full access/ });
-    fireEvent.click(projectFullChoices[0]);
+    const fullAccessChoices = await screen.findAllByRole("radio", { name: /Full access/ });
+    fireEvent.click(fullAccessChoices[0]);
     fireEvent.click(screen.getByRole("button", { name: "Save default policy" }));
-    await waitFor(() => expect(saveApplicationSettings).toHaveBeenCalledWith({ default_project_permission_preset: "project_full" }));
+    await waitFor(() => expect(saveApplicationSettings).toHaveBeenCalledWith({ default_project_permission_preset: "full_access" }));
 
-    fireEvent.click(projectFullChoices[1]);
-    await waitFor(() => expect(saveProjectPermissionPreset).toHaveBeenCalledWith("project-1", "project_full"));
+    fireEvent.click(fullAccessChoices[1]);
+    await waitFor(() => expect(saveProjectPermissionPreset).toHaveBeenCalledWith("project-1", "full_access"));
   });
 
   it("loads and edits an installed Skill from the Settings Skills tab", async () => {

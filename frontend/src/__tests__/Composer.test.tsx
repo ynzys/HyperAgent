@@ -31,16 +31,10 @@ describe("Composer project tool permissions", () => {
     vi.spyOn(api, "contextUsage").mockResolvedValue({});
 
     const controlledPolicy: PermissionPolicy = {
-      execution_backend: "filesystem",
+      execution_backend: "local_shell",
       filesystem_read: "interrupt",
       filesystem_write: "interrupt",
-      execute: "deny",
-    };
-    const projectFullPolicy: PermissionPolicy = {
-      execution_backend: "filesystem",
-      filesystem_read: "allow",
-      filesystem_write: "allow",
-      execute: "deny",
+      execute: "interrupt",
     };
     const fullAccessPolicy: PermissionPolicy = {
       execution_backend: "local_shell",
@@ -48,17 +42,10 @@ describe("Composer project tool permissions", () => {
       filesystem_write: "allow",
       execute: "allow",
     };
-    const chatOnlyPolicy: PermissionPolicy = {
-      execution_backend: "filesystem",
-      filesystem_read: "deny",
-      filesystem_write: "deny",
-      execute: "deny",
-    };
-
     let policy: PermissionPolicy = controlledPolicy;
     vi.spyOn(api, "projectPermissionPolicy").mockImplementation(async () => policy);
     const saveProjectPermissionPreset = vi.spyOn(api, "saveProjectPermissionPreset").mockImplementation(async (_projectId, preset) => {
-      policy = preset === "full_access" ? fullAccessPolicy : preset === "project_full" ? projectFullPolicy : preset === "chat_only" ? chatOnlyPolicy : controlledPolicy;
+      policy = preset === "full_access" ? fullAccessPolicy : controlledPolicy;
       return policy;
     });
     const onSend = vi.fn().mockResolvedValue(undefined);
@@ -92,11 +79,6 @@ describe("Composer project tool permissions", () => {
 
     fireEvent.change(composerInput, { target: { value: "Read now" } });
     fireEvent.click(await screen.findByRole("button", { name: "Project tool permission: Controlled access" }));
-    fireEvent.click(await screen.findByRole("menuitemradio", { name: /Project full access/ }));
-    await waitFor(() => expect(saveProjectPermissionPreset).toHaveBeenLastCalledWith("project-1", "project_full"));
-    expect(screen.getByRole("button", { name: "Project tool permission: Project full access" })).not.toHaveClass("full-access");
-
-    fireEvent.click(screen.getByRole("button", { name: "Project tool permission: Project full access" }));
     fireEvent.click(await screen.findByRole("menuitemradio", { name: /Full access/ }));
     await waitFor(() => expect(saveProjectPermissionPreset).toHaveBeenLastCalledWith("project-1", "full_access"));
     expect(screen.getByRole("button", { name: "Project tool permission: Full access" })).toHaveClass("full-access");
@@ -111,22 +93,15 @@ describe("Composer project tool permissions", () => {
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
     expect(onSend).toHaveBeenNthCalledWith(2, "Ask first");
 
-    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Continue without tools" } });
-    fireEvent.click(screen.getByRole("button", { name: "Project tool permission: Controlled access" }));
-    fireEvent.click(await screen.findByRole("menuitemradio", { name: /Chat only/ }));
-    await waitFor(() => expect(saveProjectPermissionPreset).toHaveBeenLastCalledWith("project-1", "chat_only"));
-    expect(screen.getByRole("button", { name: "Project tool permission: Chat only" })).not.toHaveClass("full-access");
-    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
-    expect(onSend).toHaveBeenNthCalledWith(3, "Continue without tools");
   });
 
   it("shows loading instead of a fallback policy and ignores stale menu refreshes", async () => {
     vi.spyOn(api, "contextUsage").mockResolvedValue({});
     const controlledPolicy: PermissionPolicy = {
-      execution_backend: "filesystem",
+      execution_backend: "local_shell",
       filesystem_read: "interrupt",
       filesystem_write: "interrupt",
-      execute: "deny",
+      execute: "interrupt",
     };
     const fullAccessPolicy: PermissionPolicy = {
       execution_backend: "local_shell",
@@ -184,10 +159,10 @@ describe("Composer project tool permissions", () => {
   it("retains the last successful policy when a menu refresh fails", async () => {
     vi.spyOn(api, "contextUsage").mockResolvedValue({});
     const controlledPolicy: PermissionPolicy = {
-      execution_backend: "filesystem",
+      execution_backend: "local_shell",
       filesystem_read: "interrupt",
       filesystem_write: "interrupt",
-      execute: "deny",
+      execute: "interrupt",
     };
     const requests: Array<ReturnType<typeof deferred<PermissionPolicy>>> = [];
     vi.spyOn(api, "projectPermissionPolicy").mockImplementation(() => {
@@ -227,16 +202,16 @@ describe("Composer project tool permissions", () => {
 
     expect(screen.getByRole("button", { name: "Project tool permission: Controlled access" })).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent("Unable to load the current project policy.");
-    expect(screen.getByRole("menuitemradio", { name: /Project full access/ })).not.toBeDisabled();
+    expect(screen.getByRole("menuitemradio", { name: /Full access/ })).not.toBeDisabled();
   });
 
   it("clears loading after closing the menu aborts its refresh", async () => {
     vi.spyOn(api, "contextUsage").mockResolvedValue({});
     const controlledPolicy: PermissionPolicy = {
-      execution_backend: "filesystem",
+      execution_backend: "local_shell",
       filesystem_read: "interrupt",
       filesystem_write: "interrupt",
-      execute: "deny",
+      execute: "interrupt",
     };
     let requestCount = 0;
     vi.spyOn(api, "projectPermissionPolicy").mockImplementation((_id, signal) => {
@@ -290,10 +265,10 @@ describe("Composer image attachments", () => {
     created_at: "2026-08-15T00:00:00Z",
   };
   const controlledPolicy: PermissionPolicy = {
-    execution_backend: "filesystem",
+    execution_backend: "local_shell",
     filesystem_read: "interrupt",
     filesystem_write: "interrupt",
-    execute: "deny",
+    execute: "interrupt",
   };
 
   function renderComposer(onSend = vi.fn().mockResolvedValue(undefined)) {
@@ -398,7 +373,7 @@ describe("Composer Skills", () => {
 
   it("enumerates effective project Skills and inserts a single explicit activation marker", async () => {
     vi.spyOn(api, "contextUsage").mockResolvedValue({});
-    vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue({ execution_backend: "filesystem", filesystem_read: "interrupt", filesystem_write: "interrupt", execute: "deny" });
+    vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue({ execution_backend: "local_shell", filesystem_read: "interrupt", filesystem_write: "interrupt", execute: "interrupt" });
     const skills = vi.spyOn(api, "skills").mockResolvedValue(installedSkills);
     const onSend = vi.fn().mockResolvedValue(undefined);
 
@@ -444,7 +419,7 @@ describe("Composer Skills", () => {
 
   it("keeps same-named global and project Skills independently selectable", async () => {
     vi.spyOn(api, "contextUsage").mockResolvedValue({});
-    vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue({ execution_backend: "filesystem", filesystem_read: "interrupt", filesystem_write: "interrupt", execute: "deny" });
+    vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue({ execution_backend: "local_shell", filesystem_read: "interrupt", filesystem_write: "interrupt", execute: "interrupt" });
     vi.spyOn(api, "skills").mockResolvedValue({
       ...installedSkills,
       project_skills: [{ name: "release-notes", description: "Project release notes", scope: "project", source: "local", status: "ready", content_hash: "project", resource_count: 1 }],
@@ -488,7 +463,7 @@ describe("Composer Skills", () => {
 
   it("shows a usable empty state when no Skills are installed", async () => {
     vi.spyOn(api, "contextUsage").mockResolvedValue({});
-    vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue({ execution_backend: "filesystem", filesystem_read: "interrupt", filesystem_write: "interrupt", execute: "deny" });
+    vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue({ execution_backend: "local_shell", filesystem_read: "interrupt", filesystem_write: "interrupt", execute: "interrupt" });
     vi.spyOn(api, "skills").mockResolvedValue({ ...installedSkills, global_skills: [], project_skills: [], effective_skills: [] });
 
     render(<Composer
@@ -522,9 +497,9 @@ describe("Composer Skills", () => {
 describe("Composer MCP selection", () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it("disables MCP selection in Chat Only", async () => {
+  it("keeps MCP selection available in Controlled access", async () => {
     vi.spyOn(api, "contextUsage").mockResolvedValue({});
-    vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue({ execution_backend: "filesystem", filesystem_read: "deny", filesystem_write: "deny", execute: "deny" });
+    vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue({ execution_backend: "local_shell", filesystem_read: "interrupt", filesystem_write: "interrupt", execute: "interrupt" });
     const mcpServers = vi.spyOn(api, "mcpServers").mockResolvedValue({ catalog_hash: "mcp-catalog", servers: [] });
 
     render(<Composer
@@ -550,14 +525,15 @@ describe("Composer MCP selection", () => {
       onModelSelect={vi.fn().mockResolvedValue(undefined)}
     />);
 
-    const mcpSelector = await screen.findByRole("button", { name: "MCP servers are unavailable in Chat Only" });
-    expect(mcpSelector).toBeDisabled();
-    expect(mcpServers).not.toHaveBeenCalled();
+    const mcpSelector = await screen.findByRole("button", { name: "Select trusted MCP servers" });
+    expect(mcpSelector).toBeEnabled();
+    fireEvent.click(mcpSelector);
+    expect(mcpServers).toHaveBeenCalled();
   });
 
   it("keeps explicitly selected MCP servers for later Runs until the user clears them", async () => {
     vi.spyOn(api, "contextUsage").mockResolvedValue({});
-    vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue({ execution_backend: "filesystem", filesystem_read: "interrupt", filesystem_write: "interrupt", execute: "deny" });
+    vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue({ execution_backend: "local_shell", filesystem_read: "interrupt", filesystem_write: "interrupt", execute: "interrupt" });
     vi.spyOn(api, "mcpServers").mockResolvedValue({
       catalog_hash: "mcp-catalog",
       servers: [{
@@ -634,7 +610,7 @@ describe("Composer MCP selection", () => {
 
   it("restores a conversation's draft and MCP selection after the composer remounts", async () => {
     vi.spyOn(api, "contextUsage").mockResolvedValue({});
-    vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue({ execution_backend: "filesystem", filesystem_read: "interrupt", filesystem_write: "interrupt", execute: "deny" });
+    vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue({ execution_backend: "local_shell", filesystem_read: "interrupt", filesystem_write: "interrupt", execute: "interrupt" });
     vi.spyOn(api, "mcpServers").mockResolvedValue({
       catalog_hash: "mcp-catalog",
       servers: [{

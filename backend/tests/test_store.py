@@ -72,13 +72,15 @@ def test_project_permission_policies_are_scoped_and_persistent(tmp_path: Path):
     first = store.open_project(str(first_workspace))
     assert store.project_permission_policy(first.id).filesystem_read == PermissionDecision.INTERRUPT
 
-    store.save_application_settings("https://www.baidu.com", ProjectPermissionPreset.PROJECT_FULL)
+    store.save_application_settings("https://www.baidu.com", ProjectPermissionPreset.FULL_ACCESS)
     second = store.open_project(str(second_workspace))
     assert store.project_permission_policy(second.id).filesystem_read == PermissionDecision.ALLOW
     assert store.project_permission_policy(second.id).filesystem_write == PermissionDecision.ALLOW
-    assert store.project_permission_policy(second.id).execution_backend == ExecutionBackend.FILESYSTEM
-    assert store.project_permission_policy(second.id).execute == PermissionDecision.DENY
+    assert store.project_permission_policy(second.id).execution_backend == ExecutionBackend.LOCAL_SHELL
+    assert store.project_permission_policy(second.id).execute == PermissionDecision.ALLOW
     assert store.project_permission_policy(first.id).filesystem_read == PermissionDecision.INTERRUPT
+    assert store.project_permission_policy(first.id).execution_backend == ExecutionBackend.LOCAL_SHELL
+    assert store.project_permission_policy(first.id).execute == PermissionDecision.INTERRUPT
 
     store.save_project_permission_preset(first.id, ProjectPermissionPreset.FULL_ACCESS)
     reopened = Store(database)
@@ -87,6 +89,35 @@ def test_project_permission_policies_are_scoped_and_persistent(tmp_path: Path):
     assert restored.filesystem_read == PermissionDecision.ALLOW
     assert restored.filesystem_write == PermissionDecision.ALLOW
     assert restored.execute == PermissionDecision.ALLOW
+
+
+def test_retired_permission_presets_are_canonicalized_to_controlled_access(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    store = Store(tmp_path / "state" / "foundation.sqlite3")
+    project = store.open_project(str(workspace))
+
+    with store.transaction() as conn:
+        conn.execute(
+            "UPDATE application_settings SET default_project_permission_preset = ? WHERE singleton = 1",
+            ("project_full",),
+        )
+        conn.execute(
+            "UPDATE projects SET permission_policy_json = ? WHERE id = ?",
+            (json.dumps({
+                "execution_backend": "filesystem",
+                "filesystem_read": "allow",
+                "filesystem_write": "allow",
+                "execute": "deny",
+            }), project.id),
+        )
+
+    settings = store.application_settings()
+    assert settings.default_project_permission_preset is ProjectPermissionPreset.CONTROLLED
+    assert store.conn.execute(
+        "SELECT default_project_permission_preset FROM application_settings WHERE singleton = 1"
+    ).fetchone()["default_project_permission_preset"] == "controlled"
+    assert store.project_permission_policy(project.id) == permission_policy_for_preset(ProjectPermissionPreset.CONTROLLED)
 
 
 def test_permission_policy_baseline_persists_native_policy_shape(tmp_path: Path):

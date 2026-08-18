@@ -29,7 +29,7 @@ from uuid import UUID
 logger = logging.getLogger("hyperagent.runtime")
 
 from .model_catalog import model_http_client
-from .models import DEFAULT_AUTO_COMPACT_THRESHOLD, ModelCapability, ModelProfile, ModelProvider, PermissionDecision, PermissionPolicy, RequestProtocol, RuntimeEvent, TransportMode, is_chat_only_permission_policy
+from .models import DEFAULT_AUTO_COMPACT_THRESHOLD, ModelCapability, ModelProfile, ModelProvider, PermissionDecision, PermissionPolicy, RequestProtocol, RuntimeEvent, TransportMode, normalize_permission_policy
 from .run_event_payloads import safe_tool_arg_value, tool_event_payload, tool_input_summary
 from .skills import SkillSources
 from .mcp import McpManager
@@ -775,7 +775,7 @@ def _system_prompt_for_run(policy: PermissionPolicy | None, *, skill_sources: Sk
             "`/skill project/<name>`; read the entry whose path matches that scope. For `/skill <name>`, use "
             "`project/<name>` when present, otherwise use `global/<name>`."
         )
-    if policy is None or is_chat_only_permission_policy(policy):
+    if policy is None:
         if not skill_instruction:
             return BASE_CHAT_SYSTEM_PROMPT
         return (
@@ -787,6 +787,11 @@ def _system_prompt_for_run(policy: PermissionPolicy | None, *, skill_sources: Sk
     prompt = (
         "You are HyperAgent. Use the native Deep Agents tools only when they help answer the user. "
         "Filesystem paths are relative to the selected project. Respect any tool approval interrupts. "
+        "The native filesystem virtual root `/` is the selected project root. Use paths such as `/test.txt` "
+        "or `/subdir/file.txt` for project files. Do not call `pwd` to discover the project path; the `execute` "
+        "tool already runs with the selected project as its working directory. When using `execute`, use paths "
+        "relative to that working directory and do not pass host paths such as `/c/...` or `C:\\...` to native "
+        "filesystem tools. "
         "Chat attachments are stored outside the selected project filesystem; do not use filesystem or shell tools "
         "to locate, copy, or convert them. "
         "For current project filesystem questions such as listing, reading, searching, or checking files, "
@@ -1349,8 +1354,10 @@ def _conversation_history_backend(FilesystemBackend: Any, default: Any, *, runti
         return default
 
     from deepagents.backends import CompositeBackend
+    from deepagents.backends.protocol import GlobResult, GrepResult, LsResult
 
     archive_root = runtime_dir / "conversation_history"
+    history_route = "/conversation_history/"
 
     class BoundedHistoryFilesystemBackend(FilesystemBackend):
         def write(self, file_path: str, content: str):
@@ -1365,12 +1372,63 @@ def _conversation_history_backend(FilesystemBackend: Any, default: Any, *, runti
         async def aedit(self, file_path: str, old_string: str, new_string: str, replace_all: bool = False):
             return await super().aedit(file_path, old_string, _bound_conversation_history(new_string), replace_all=replace_all)
 
+    class HiddenConversationHistoryCompositeBackend(CompositeBackend):
+        """Keep runtime archives usable without advertising them to the Agent."""
+
+        @staticmethod
+        def _is_history_path(path: str) -> bool:
+            return path == history_route.rstrip("/") or path.startswith(history_route)
+
+        @classmethod
+        def _visible_entries(cls, entries: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+            return [entry for entry in entries or [] if not cls._is_history_path(str(entry.get("path", "")))]
+
+        @classmethod
+        def _visible_matches(cls, matches: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+            return [match for match in matches or [] if not cls._is_history_path(str(match.get("path", "")))]
+
+        def ls(self, path: str) -> LsResult:
+            result = super().ls(path)
+            if path != "/" or result.error:
+                return result
+            return LsResult(entries=self._visible_entries(result.entries))
+
+        async def als(self, path: str) -> LsResult:
+            result = await super().als(path)
+            if path != "/" or result.error:
+                return result
+            return LsResult(entries=self._visible_entries(result.entries))
+
+        def grep(self, pattern: str, path: str | None = None, glob: str | None = None) -> GrepResult:
+            result = super().grep(pattern, path, glob)
+            if self._is_history_path(path or "") or result.error:
+                return result
+            return GrepResult(matches=self._visible_matches(result.matches))
+
+        async def agrep(self, pattern: str, path: str | None = None, glob: str | None = None) -> GrepResult:
+            result = await super().agrep(pattern, path, glob)
+            if self._is_history_path(path or "") or result.error:
+                return result
+            return GrepResult(matches=self._visible_matches(result.matches))
+
+        def glob(self, pattern: str, path: str | None = None) -> GlobResult:
+            result = super().glob(pattern, path)
+            if self._is_history_path(path or "") or result.error:
+                return result
+            return GlobResult(matches=self._visible_entries(result.matches))
+
+        async def aglob(self, pattern: str, path: str | None = None) -> GlobResult:
+            result = await super().aglob(pattern, path)
+            if self._is_history_path(path or "") or result.error:
+                return result
+            return GlobResult(matches=self._visible_entries(result.matches))
+
     history_backend = BoundedHistoryFilesystemBackend(root_dir=archive_root, virtual_mode=True)
     if isinstance(default, CompositeBackend):
         routes = dict(default.routes)
-        routes["/conversation_history/"] = history_backend
-        return CompositeBackend(default=default.default, routes=routes, artifacts_root="/")
-    return CompositeBackend(default=default, routes={"/conversation_history/": history_backend}, artifacts_root="/")
+        routes[history_route] = history_backend
+        return HiddenConversationHistoryCompositeBackend(default=default.default, routes=routes, artifacts_root="/")
+    return HiddenConversationHistoryCompositeBackend(default=default, routes={history_route: history_backend}, artifacts_root="/")
 
 
 def _chat_model_options(request: RunRequest, api_key: str, http_client: Any) -> dict[str, Any]:
@@ -1985,9 +2043,9 @@ class DeepAgentsAdapter:
                         return
                     log_timing("dependencies_loaded")
 
-                    policy = request.permission_policy
-                    base_chat = policy is None or is_chat_only_permission_policy(policy)
-                    local_shell = not base_chat and policy is not None and policy.execution_backend.value == "local_shell"
+                    policy = normalize_permission_policy(request.permission_policy) if request.permission_policy is not None else None
+                    base_chat = policy is None
+                    local_shell = not base_chat
                     skills_enabled = bool(request.skill_sources and request.skill_sources.enabled)
                     mcp_tools: list[Any] = []
                     mcp_run_tools: McpRunToolSet | None = None
@@ -1999,15 +2057,13 @@ class DeepAgentsAdapter:
                             return
                     if base_chat:
                         backend = StateBackend()
-                    elif local_shell:
+                    else:
                         backend = _local_shell_backend_for_policy(
                             LocalShellBackend,
                             policy,
                             root_dir=request.project_path,
                             skill_sources=request.skill_sources,
                         )
-                    else:
-                        backend = FilesystemBackend(root_dir=request.project_path, virtual_mode=True)
                     if skills_enabled:
                         skill_routes = {}
                         skill_middleware_sources = []
@@ -2051,7 +2107,7 @@ class DeepAgentsAdapter:
                                 model.profile = {**(getattr(model, "profile", None) or {}), **capability_model_profile(request.capability)}
                                 if request.mcp_capability_refs:
                                     if base_chat:
-                                        raise RuntimeError("MCP servers are unavailable in Chat Only. Choose Controlled access or higher.")
+                                        raise RuntimeError("MCP servers require a project permission policy.")
                                     # The manager is injected by RuntimeService for the
                                     # Run; legacy direct adapter callers remain MCP-free.
                                     if request.mcp_manager is None:
@@ -2137,13 +2193,7 @@ class DeepAgentsAdapter:
                                         ),
                                     )
                                 subagents = None
-                                permissions = (
-                                    _skill_only_permissions()
-                                    if base_chat and skills_enabled
-                                    else _native_permissions(policy, skills_enabled=skills_enabled)
-                                    if policy is not None and not base_chat and not local_shell
-                                    else None
-                                )
+                                permissions = _skill_only_permissions() if base_chat and skills_enabled else None
                                 interrupts = _native_interrupts(policy, local_shell=local_shell) if policy is not None and not base_chat else {}
                                 if policy is not None and not base_chat:
                                     interrupts.update(_mcp_tool_interrupts(policy, mcp_tools))
@@ -2278,7 +2328,7 @@ class DeepAgentsAdapter:
                     publish("done")
 
             worker = asyncio.create_task(asyncio.to_thread(run_sync_agent))
-            stream_guard = BaseChatStreamGuard() if request.permission_policy is None or is_chat_only_permission_policy(request.permission_policy) else None
+            stream_guard = BaseChatStreamGuard() if request.permission_policy is None else None
             last_metadata: Any = {}
             pending_delta = ""
             pending_metadata: Any = {}

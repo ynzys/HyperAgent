@@ -5,23 +5,11 @@ export type PermissionPresetOption = {
 };
 
 export const PERMISSION_PRESET_POLICIES: Record<ProjectPermissionPreset, PermissionPolicy> = {
-  chat_only: {
-    execution_backend: "filesystem",
-    filesystem_read: "deny",
-    filesystem_write: "deny",
-    execute: "deny",
-  },
   controlled: {
-    execution_backend: "filesystem",
+    execution_backend: "local_shell",
     filesystem_read: "interrupt",
     filesystem_write: "interrupt",
-    execute: "deny",
-  },
-  project_full: {
-    execution_backend: "filesystem",
-    filesystem_read: "allow",
-    filesystem_write: "allow",
-    execute: "deny",
+    execute: "interrupt",
   },
   full_access: {
     execution_backend: "local_shell",
@@ -32,9 +20,7 @@ export const PERMISSION_PRESET_POLICIES: Record<ProjectPermissionPreset, Permiss
 };
 
 export const PERMISSION_PRESETS: PermissionPresetOption[] = [
-  { id: "chat_only" },
   { id: "controlled" },
-  { id: "project_full" },
   { id: "full_access" },
 ];
 

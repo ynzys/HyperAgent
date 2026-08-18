@@ -23,6 +23,26 @@ _SENSITIVE_SHELL_OPTION = re.compile(
     r"(?i)(--?(?:api[-_]?key|token|secret|password|passwd|credential)\s+)([^\s;&|]+)"
 )
 _SENSITIVE_BEARER_TOKEN = re.compile(r"(?i)(authorization\s*:\s*bearer\s+)([^\s'\";&|]+)")
+_SENSITIVE_HEADER_NAME = r"[a-z0-9_-]*(?:api[_-]?key|token|secret|password|passwd|credential)[a-z0-9_-]*"
+_SENSITIVE_SHELL_HEADER = re.compile(
+    rf"""(?ix)
+    (
+        (?:--header|-H)(?:\s+|=)[\"']?
+        (?:{_SENSITIVE_HEADER_NAME}|authorization)\s*:\s*
+        (?:(?:basic|bearer)\s+)?
+    )
+    ([^'\"\s;&|]+)
+    """
+)
+_SENSITIVE_POWERSHELL_HEADER = re.compile(
+    rf"""(?ix)
+    (
+        [\"']?(?:{_SENSITIVE_HEADER_NAME}|authorization)[\"']?\s*=\s*
+        [\"']?(?:(?:basic|bearer)\s+)?
+    )
+    ([^'\"\s;}}&]+)
+    """
+)
 _MCP_TOOL_NAME = re.compile(r"^mcp__(?:global|project)__")
 
 
@@ -31,10 +51,12 @@ def redact_shell_command(value: str) -> str:
 
     redacted = _SENSITIVE_SHELL_ASSIGNMENT.sub(r"\1=[REDACTED]", value)
     redacted = _SENSITIVE_SHELL_OPTION.sub(r"\1[REDACTED]", redacted)
+    redacted = _SENSITIVE_SHELL_HEADER.sub(r"\1[REDACTED]", redacted)
+    redacted = _SENSITIVE_POWERSHELL_HEADER.sub(r"\1[REDACTED]", redacted)
     return _SENSITIVE_BEARER_TOKEN.sub(r"\1[REDACTED]", redacted)
 
 
-def safe_tool_arg_value(value: Any, *, redact_shell: bool = False) -> str | None:
+def safe_tool_arg_value(value: Any, *, redact_shell: bool = False, truncate: bool = True) -> str | None:
     if isinstance(value, str):
         text = value.strip()
     elif isinstance(value, (int, float, bool)):
@@ -45,10 +67,12 @@ def safe_tool_arg_value(value: Any, *, redact_shell: bool = False) -> str | None
         return None
     if redact_shell:
         text = redact_shell_command(text)
-    return text if len(text) <= 120 else f"{text[:117]}..."
+    if not truncate or len(text) <= 120:
+        return text
+    return f"{text[:117]}..."
 
 
-def tool_action_details(action: Any) -> list[dict[str, str]]:
+def tool_action_details(action: Any, *, truncate: bool = True) -> list[dict[str, str]]:
     args = action.get("args") if isinstance(action, dict) else None
     if not isinstance(args, dict):
         return []
@@ -57,7 +81,7 @@ def tool_action_details(action: Any) -> list[dict[str, str]]:
     for key, label in _SAFE_TOOL_ARG_LABELS.items():
         if key not in args:
             continue
-        value = safe_tool_arg_value(args[key], redact_shell=key == "command")
+        value = safe_tool_arg_value(args[key], redact_shell=key == "command", truncate=truncate)
         if value is None:
             continue
         disambiguated_label = label
@@ -107,6 +131,18 @@ def tool_action_summaries(actions: list[Any], *, approval_id: str | None = None,
             item["tool_call_id"] = approval_tool_call_id(approval_id, index)
         summaries.append(item)
     return summaries
+
+
+def approval_tool_review_summaries(actions: list[Any]) -> list[dict[str, Any]]:
+    """Keep complete, redacted tool inputs for the approval card only."""
+
+    return [
+        {
+            "index": index,
+            "details": tool_action_details(action, truncate=False),
+        }
+        for index, action in enumerate(actions, start=1)
+    ]
 
 
 def tool_event_payload(

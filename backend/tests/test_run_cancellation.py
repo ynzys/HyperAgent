@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from app.models import ProjectPermissionPreset, RunStatus, RuntimeEvent
+from app.models import RunStatus, RuntimeEvent
 from app.runtime import EffectiveThreadContext, ManualCompactionResult
 from app.service import RuntimeService
 from app.store import Store
@@ -331,17 +331,16 @@ def test_second_message_is_persisted_and_runs_after_the_active_run(tmp_path: Pat
     asyncio.run(scenario())
 
 
-def test_chat_only_rejects_mcp_capability_selection(tmp_path: Path):
+def test_controlled_access_accepts_mcp_capability_selection(tmp_path: Path):
     async def scenario() -> None:
         service, store, conversation_id = runtime_service(tmp_path)
-        project_id = store.conversation_summary(conversation_id).project_id
-        store.save_project_permission_preset(project_id, ProjectPermissionPreset.CHAT_ONLY)
+        _message, run, queued = await service.start(conversation_id, "Use the publisher", ("mcp:global:publisher",))
 
-        with pytest.raises(ValueError, match="MCP servers are unavailable in Chat Only"):
-            await service.start(conversation_id, "Use the publisher", ("mcp:global:publisher",))
-
-        assert store.conversation_detail(conversation_id).messages == []
-        assert store.queued_runs(conversation_id) == []
+        assert queued is False
+        assert run.capability_snapshot["mcp"] == {
+            "version": "mcp_capability_refs.v1",
+            "refs": ["mcp:global:publisher"],
+        }
 
     asyncio.run(scenario())
 

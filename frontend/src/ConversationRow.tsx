@@ -3,6 +3,7 @@ import { Archive, ArchiveRestore, MoreHorizontal, Pencil, Pin, Trash2 } from "lu
 import { Conversation } from "./api";
 import "./ConversationRow.css";
 import { focusFirstMenuItem, handleMenuKeyDown } from "./menu-focus";
+import { useMenuOpensUp } from "./menu-placement";
 import { useI18n } from "./i18n";
 
 export type ConversationRowProps = {
@@ -41,6 +42,7 @@ export function ConversationRow({
   const blockedActionMessage = t("workspace.blockedChatAction");
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const opensUp = useMenuOpensUp(menuOpen, menuRef);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -68,7 +70,7 @@ export function ConversationRow({
           </button>}
       <div className="conversation-menu-wrap" data-action-menu="conversation">
         <button type="button" ref={triggerRef} className="conversation-menu-trigger" aria-label={t("workspace.chatActionsFor", { name: item.title })} aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => onToggleMenu(item.id)} disabled={busy}><MoreHorizontal size={16} /></button>
-        {menuOpen && <div ref={menuRef} className="conversation-menu" role="menu" aria-label={t("workspace.actionsFor", { name: item.title })} onKeyDown={(event) => handleMenuKeyDown(event, menuRef.current, closeMenu, triggerRef)}>
+        {menuOpen && <div ref={menuRef} className={`conversation-menu${opensUp ? " opens-up" : ""}`} role="menu" aria-label={t("workspace.actionsFor", { name: item.title })} onKeyDown={(event) => handleMenuKeyDown(event, menuRef.current, closeMenu, triggerRef)}>
           <button type="button" role="menuitem" onClick={() => onPinToTop(item)} disabled={busy}><Pin size={14} /> {t("workspace.pinToTop")}</button>
           <button type="button" role="menuitem" onClick={() => onBeginRename(item)} disabled={busy}><Pencil size={14} /> {t("workspace.rename")}</button>
           {archived

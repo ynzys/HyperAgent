@@ -31,9 +31,7 @@ class ExecutionBackend(StrEnum):
 
 
 class ProjectPermissionPreset(StrEnum):
-    CHAT_ONLY = "chat_only"
     CONTROLLED = "controlled"
-    PROJECT_FULL = "project_full"
     FULL_ACCESS = "full_access"
 
 
@@ -78,21 +76,25 @@ class PermissionPolicy(BaseModel):
         return policy
 
 
+_LEGACY_PROJECT_PERMISSION_PRESETS = frozenset({"chat_only", "project_full"})
+
+
+def normalize_project_permission_preset(value: ProjectPermissionPreset | str) -> ProjectPermissionPreset:
+    """Map retired persisted presets to Controlled access without widening access."""
+
+    try:
+        return ProjectPermissionPreset(value)
+    except ValueError:
+        if value in _LEGACY_PROJECT_PERMISSION_PRESETS:
+            return ProjectPermissionPreset.CONTROLLED
+        allowed = ", ".join(item.value for item in ProjectPermissionPreset)
+        raise ValueError(f"Project permission preset must be one of: {allowed}") from None
+
+
 def permission_policy_for_preset(preset: ProjectPermissionPreset | str) -> PermissionPolicy:
     """Return the complete policy behind a user-facing permission preset."""
 
-    selected = ProjectPermissionPreset(preset)
-    if selected is ProjectPermissionPreset.CHAT_ONLY:
-        return PermissionPolicy(
-            filesystem_read=PermissionDecision.DENY,
-            filesystem_write=PermissionDecision.DENY,
-            execute=PermissionDecision.DENY,
-        )
-    if selected is ProjectPermissionPreset.PROJECT_FULL:
-        return PermissionPolicy(
-            filesystem_read=PermissionDecision.ALLOW,
-            filesystem_write=PermissionDecision.ALLOW,
-        )
+    selected = normalize_project_permission_preset(preset)
     if selected is ProjectPermissionPreset.FULL_ACCESS:
         return PermissionPolicy(
             execution_backend=ExecutionBackend.LOCAL_SHELL,
@@ -101,44 +103,28 @@ def permission_policy_for_preset(preset: ProjectPermissionPreset | str) -> Permi
             execute=PermissionDecision.ALLOW,
         )
     return PermissionPolicy(
+        execution_backend=ExecutionBackend.LOCAL_SHELL,
         filesystem_read=PermissionDecision.INTERRUPT,
         filesystem_write=PermissionDecision.INTERRUPT,
+        execute=PermissionDecision.INTERRUPT,
     )
 
 
-def preset_for_permission_policy(policy: PermissionPolicy) -> ProjectPermissionPreset | None:
+def preset_for_permission_policy(policy: PermissionPolicy) -> ProjectPermissionPreset:
     """Return the user-facing preset represented by a stored native policy."""
 
-    normalized = normalize_permission_policy(policy)
-    for preset in ProjectPermissionPreset:
-        if normalized == permission_policy_for_preset(preset):
-            return preset
-    return None
+    if normalize_permission_policy(policy) == permission_policy_for_preset(ProjectPermissionPreset.FULL_ACCESS):
+        return ProjectPermissionPreset.FULL_ACCESS
+    return ProjectPermissionPreset.CONTROLLED
 
 
 def normalize_permission_policy(policy: PermissionPolicy) -> PermissionPolicy:
-    """Restore interim native presets without widening their execution capability."""
+    """Reduce historical and custom policies to the two supported access levels."""
 
     normalized = PermissionPolicy.model_validate(policy)
-    if normalized == PermissionPolicy(
-        execution_backend=ExecutionBackend.LOCAL_SHELL,
-        filesystem_read=PermissionDecision.INTERRUPT,
-        filesystem_write=PermissionDecision.INTERRUPT,
-        execute=PermissionDecision.INTERRUPT,
-    ):
-        return permission_policy_for_preset(ProjectPermissionPreset.CONTROLLED)
-    if normalized == PermissionPolicy(
-        execution_backend=ExecutionBackend.LOCAL_SHELL,
-        filesystem_read=PermissionDecision.ALLOW,
-        filesystem_write=PermissionDecision.ALLOW,
-        execute=PermissionDecision.INTERRUPT,
-    ):
-        return permission_policy_for_preset(ProjectPermissionPreset.PROJECT_FULL)
-    return normalized
-
-
-def is_chat_only_permission_policy(policy: PermissionPolicy | None) -> bool:
-    return policy is not None and normalize_permission_policy(policy) == permission_policy_for_preset(ProjectPermissionPreset.CHAT_ONLY)
+    if normalized == permission_policy_for_preset(ProjectPermissionPreset.FULL_ACCESS):
+        return normalized
+    return permission_policy_for_preset(ProjectPermissionPreset.CONTROLLED)
 
 
 class ConversationState(StrEnum):
@@ -341,6 +327,11 @@ class ApplicationSettings(BaseModel):
     def validate_default_web_url(cls, value: str) -> str:
         return normalize_default_web_url(value)
 
+    @field_validator("default_project_permission_preset", mode="before")
+    @classmethod
+    def validate_project_permission_preset(cls, value: ProjectPermissionPreset | str) -> ProjectPermissionPreset:
+        return normalize_project_permission_preset(value)
+
 
 def normalize_transport_settings(
     transport_mode: TransportMode | str | None,
@@ -494,7 +485,10 @@ class RunCapabilitySummary(BaseModel):
         # permission_policy_json snapshot. The capability snapshot can carry
         # runtime-internal resume state and historical metadata, so it must not
         # silently override the stable API projection.
-        policy = run.permission_policy
+        # The runtime normalizes historical policies before selecting the
+        # backend. Mirror that decision in the public Run projection so old
+        # snapshots never describe permissions that will not be applied.
+        policy = normalize_permission_policy(run.permission_policy) if run.permission_policy else None
         permission_preset = preset_for_permission_policy(policy) if policy else None
         approval_required = False
         if policy:
@@ -518,7 +512,11 @@ class RunCapabilitySummary(BaseModel):
             snapshot_version=_str_or_none(snapshot.get("version")),
             snapshot_revision=_int_or_none(snapshot.get("revision")),
             tool_runtime_version=_str_or_none(tool_runtime.get("version")),
-            execution_backend=_enum_or_none(ExecutionBackend, tool_runtime.get("execution_backend")),
+            execution_backend=(
+                policy.execution_backend
+                if policy
+                else _enum_or_none(ExecutionBackend, tool_runtime.get("execution_backend"))
+            ),
             model_id=_str_or_none(model_capability.get("model_id")),
             model_context_window=_int_or_none(model_capability.get("context_window")),
             model_capability_source=_enum_or_none(ModelCapabilitySource, model_capability.get("source")),
@@ -634,7 +632,7 @@ class ToolRuntimeSnapshot(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     version: str = "native-v1"
-    execution_backend: ExecutionBackend = ExecutionBackend.FILESYSTEM
+    execution_backend: ExecutionBackend = ExecutionBackend.LOCAL_SHELL
 
 
 class CapabilitySnapshotV1(BaseModel):

@@ -7,6 +7,7 @@ import { Archive, ArchiveRestore, Check, ChevronDown, ChevronRight, FolderOpen, 
 import type { Conversation, ConversationState, Project, ProjectListState } from "./api";
 import { ConversationRow } from "./ConversationRow";
 import { focusFirstMenuItem, handleMenuKeyDown } from "./menu-focus";
+import { useMenuOpensUp } from "./menu-placement";
 import { useI18n } from "./i18n";
 
 type ProjectSortableRowProps = {
@@ -79,6 +80,7 @@ function ProjectActionMenu({
   const { t } = useI18n();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const opensUp = useMenuOpensUp(open, menuRef);
   const closeMenu = () => onMenuChange(null);
 
   useEffect(() => {
@@ -102,7 +104,7 @@ function ProjectActionMenu({
     ><MoreHorizontal size={16} /></button>
     {open && <div
       ref={menuRef}
-      className="project-menu"
+      className={`project-menu${opensUp ? " opens-up" : ""}`}
       data-action-menu="project"
       role="menu"
       aria-label={t("workspace.actionsFor", { name: item.display_name })}

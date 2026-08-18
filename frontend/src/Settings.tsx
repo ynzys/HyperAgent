@@ -102,8 +102,8 @@ type SettingsProps = {
 
 export function Settings({ profiles, catalogs = {}, project = null, theme, resolvedTheme, accent, onClose, onThemeChange, onAccentChange, onSaved, onModelCapabilitySaved, onPermissionSaved }: SettingsProps) {
   const { preference, setPreference, t } = useI18n();
-  const permissionTitle = (preset: ProjectPermissionPreset) => preset === "chat_only" ? t("settings.permissionChatOnly") : preset === "controlled" ? t("settings.permissionControlled") : preset === "project_full" ? t("settings.permissionProjectFull") : t("settings.permissionFullAccess");
-  const permissionDetail = (preset: ProjectPermissionPreset) => preset === "chat_only" ? t("settings.permissionChatOnlyDetail") : preset === "controlled" ? t("settings.permissionControlledDetail") : preset === "project_full" ? t("settings.permissionProjectFullDetail") : t("settings.permissionFullAccessDetail");
+  const permissionTitle = (preset: ProjectPermissionPreset) => preset === "controlled" ? t("settings.permissionControlled") : t("settings.permissionFullAccess");
+  const permissionDetail = (preset: ProjectPermissionPreset) => preset === "controlled" ? t("settings.permissionControlledDetail") : t("settings.permissionFullAccessDetail");
   const [section, setSection] = useState<"models" | "context" | "web" | "permissions" | "skills" | "mcp" | "appearance">("models");
   const [selectedId, setSelectedId] = useState<string | null>(
     profiles.find((profile) => profile.is_default)?.id || profiles[0]?.id || null,
@@ -668,7 +668,6 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
                 <span className="permission-preset-title">{permissionTitle(preset.id)}</span><small>{permissionDetail(preset.id)}</small>
               </button>)}
             </div>
-            {!currentProjectPermissionPreset && <p className="permission-status">{t("settings.customPolicy")}</p>}
             <p className="permission-warning">{t("settings.permissionWarning")}</p>
             {permissionPolicyError && <div className="form-error" role="alert">{permissionPolicyError}</div>}
           </div>}

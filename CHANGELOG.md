@@ -6,7 +6,14 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
-- Reserve this section for changes after `v0.1.7`.
+- Reserve this section for changes after `v0.2.0`.
+
+## [0.2.0] - 2026-08-18
+
+- Replace the retired chat-only and project-only permission presets with Controlled access and Full access. Controlled access keeps every native tool action, command, task, and MCP call behind approval; Full access permits them directly.
+- Run project agents through the local shell backend so approved commands and subagent tasks work consistently, while retaining durable approval records and project-scoped filesystem behavior.
+- Make persisted Run permission summaries match the normalized runtime policy, redact common Header credentials in approval command details, and keep internal conversation-history archives out of normal workspace discovery.
+- Improve approval and navigation ergonomics: scroll new approval cards into view, position sidebar menus within the viewport, and retain the current project-root guidance for native tools.
 
 ## [0.1.7] - 2026-08-15
 

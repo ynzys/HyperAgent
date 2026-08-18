@@ -28,9 +28,24 @@ function safeValue(value: unknown) {
 }
 
 export function approvalToolActions(actionPayload: Record<string, unknown>) {
-  if (Array.isArray(actionPayload.tool_summaries) && actionPayload.tool_summaries.length) return actionPayload.tool_summaries;
-  if (Array.isArray(actionPayload.tools)) return actionPayload.tools;
-  return actionPayload.tool ? [actionPayload.tool] : [];
+  const actions = Array.isArray(actionPayload.tool_summaries) && actionPayload.tool_summaries.length
+    ? actionPayload.tool_summaries
+    : Array.isArray(actionPayload.tools)
+      ? actionPayload.tools
+      : actionPayload.tool ? [actionPayload.tool] : [];
+  if (!Array.isArray(actionPayload.review_summaries)) return actions;
+
+  const reviewDetails = new Map(
+    actionPayload.review_summaries
+      .filter((item): item is ToolActionSummary => isRecord(item) && typeof item.index === "number" && Array.isArray(item.details))
+      .map((item) => [item.index, item.details]),
+  );
+  return actions.map((action, position) => {
+    if (!isRecord(action)) return action;
+    const index = typeof action.index === "number" ? action.index : position + 1;
+    const details = reviewDetails.get(index);
+    return details ? { ...action, details } : action;
+  });
 }
 
 export function approvalToolName(action: unknown, fallbackLabel = DEFAULT_TOOL_CALL_LABEL) {

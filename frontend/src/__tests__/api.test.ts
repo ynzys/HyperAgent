@@ -276,22 +276,22 @@ describe("api.saveProjectPermissionPreset", () => {
 
   it("writes only the selected permission level, not native policy fields", async () => {
     const savedPolicy = {
-      execution_backend: "filesystem",
+      execution_backend: "local_shell",
       filesystem_read: "allow",
       filesystem_write: "allow",
-      execute: "deny",
+      execute: "allow",
     };
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(runtimeTokenResponse())
       .mockResolvedValueOnce(new Response(JSON.stringify(savedPolicy), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
 
-    await expect(api.saveProjectPermissionPreset("project-1", "project_full")).resolves.toEqual(savedPolicy);
+    await expect(api.saveProjectPermissionPreset("project-1", "full_access")).resolves.toEqual(savedPolicy);
     expect(fetchMock).toHaveBeenNthCalledWith(2,
       "http://127.0.0.1:8765/projects/project-1/permission-policy",
       expect.objectContaining({
         method: "PUT",
-        body: JSON.stringify({ preset: "project_full" }),
+        body: JSON.stringify({ preset: "full_access" }),
       }),
     );
     expectRuntimeToken(fetchMock.mock.calls[1][1]);

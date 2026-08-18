@@ -37,10 +37,7 @@ from .mcp_adapter import McpAdapter, McpConnectionError
 from .models import (
     ApprovalDecision,
     ConversationState,
-    ExecutionBackend,
     ModelProvider,
-    PermissionDecision,
-    PermissionPolicy,
     ProjectPermissionPreset,
     RequestProtocol,
     RunSummary,
@@ -306,25 +303,11 @@ class ApplicationSettingsRequest(BaseModel):
 
 
 class ProjectPermissionPolicyRequest(BaseModel):
-    """Accept either a preset name or explicit policy fields.
-
-    When ``preset`` is provided, it takes precedence. Otherwise, the
-    explicit fields are normalized and stored via the store layer.
-    """
+    """Select one of the two supported project permission levels."""
 
     model_config = ConfigDict(extra="forbid")
 
-    preset: ProjectPermissionPreset | None = None
-    execution_backend: ExecutionBackend | None = None
-    filesystem_read: PermissionDecision | None = None
-    filesystem_write: PermissionDecision | None = None
-    execute: PermissionDecision | None = None
-
-    @model_validator(mode="after")
-    def verify_at_least_one_source(self) -> "ProjectPermissionPolicyRequest":
-        if self.preset is None and self.execution_backend is None and self.filesystem_read is None and self.filesystem_write is None and self.execute is None:
-            raise ValueError("Either 'preset' or at least one policy field must be provided")
-        return self
+    preset: ProjectPermissionPreset
 
 
 class CreateConversationRequest(BaseModel):
@@ -886,21 +869,7 @@ def get_project_permission_policy(project_id: str):
 @app.put("/projects/{project_id}/permission-policy")
 def save_project_permission_policy(project_id: str, body: ProjectPermissionPolicyRequest):
     try:
-        if body.preset is not None:
-            return store.save_project_permission_preset(project_id, body.preset).model_dump(mode="json")
-        current = store.project_permission_policy(project_id)
-        updates = {
-            name: value
-            for name, value in {
-                "execution_backend": body.execution_backend,
-                "filesystem_read": body.filesystem_read,
-                "filesystem_write": body.filesystem_write,
-                "execute": body.execute,
-            }.items()
-            if value is not None
-        }
-        policy = PermissionPolicy.model_validate(current.model_dump(mode="python") | updates)
-        return store.save_project_permission_policy(project_id, policy).model_dump(mode="json")
+        return store.save_project_permission_preset(project_id, body.preset).model_dump(mode="json")
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:

@@ -7,8 +7,45 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from app.models import ApprovalDecision, PermissionDecision, RunStatus, RuntimeEvent
+from app.run_event_payloads import approval_tool_review_summaries, tool_action_summaries
 from app.service import RuntimeService
 from app.store import Store
+
+
+def test_approval_review_summaries_keep_full_redacted_commands():
+    command = "set API_KEY=super-secret && " + ("echo detailed-step && " * 20) + "echo done"
+    actions = [{"name": "execute", "args": {"command": command}}]
+
+    timeline = tool_action_summaries(actions)
+    review = approval_tool_review_summaries(actions)
+
+    assert timeline[0]["details"][0]["label"] == "command"
+    assert timeline[0]["details"][0]["value"].startswith("set API_KEY=[REDACTED]")
+    assert timeline[0]["details"][0]["value"].endswith("...")
+    assert len(timeline[0]["details"][0]["value"]) == 120
+    assert review == [{
+        "index": 1,
+        "details": [{"label": "command", "value": "set API_KEY=[REDACTED] && " + ("echo detailed-step && " * 20) + "echo done"}],
+    }]
+
+
+def test_approval_review_summaries_redact_header_credentials():
+    command = (
+        'curl -H "X-API-Key: leaked-api-key" '
+        '-H "Authorization: Bearer leaked-bearer" '
+        '-H "Authorization: Basic leaked-basic" '
+        '-Headers @{ "X-Api-Key" = "leaked-powershell"; Authorization = "Bearer leaked-powershell-bearer" }'
+    )
+
+    review = approval_tool_review_summaries([{"name": "execute", "args": {"command": command}}])
+    redacted = review[0]["details"][0]["value"]
+
+    assert "leaked-" not in redacted
+    assert 'X-API-Key: [REDACTED]"' in redacted
+    assert 'Authorization: Bearer [REDACTED]"' in redacted
+    assert 'Authorization: Basic [REDACTED]"' in redacted
+    assert '"X-Api-Key" = "[REDACTED]"' in redacted
+    assert 'Authorization = "Bearer [REDACTED]"' in redacted
 
 
 class InterruptingAdapter:
@@ -108,7 +145,7 @@ def test_native_tool_interrupt_waits_for_a_real_call_then_resumes_every_action(t
         waiting = store.run(run.id)
         assert waiting.capability_snapshot["tool_runtime"] == {
             "version": "native-v1",
-            "execution_backend": "filesystem",
+            "execution_backend": "local_shell",
         }
         assert "workspace.read" not in str(waiting.capability_snapshot)
         approval = store.conversation_detail(conversation.id).approvals[0]
@@ -133,6 +170,10 @@ def test_native_tool_interrupt_waits_for_a_real_call_then_resumes_every_action(t
             },
         ]
         assert approval.action_payload["tool_summaries"] == expected_tool_summaries
+        assert approval.action_payload["review_summaries"] == [
+            {"index": 1, "details": [{"label": "path", "value": "/README.md"}]},
+            {"index": 2, "details": [{"label": "path", "value": "/"}, {"label": "pattern", "value": "*.py"}]},
+        ]
         expected_event_tool_summaries = [
             {
                 **expected_tool_summaries[0],

@@ -135,6 +135,7 @@ export function App() {
   const transcriptRef = useRef<HTMLDivElement>(null);
   const conversationDragOverlayRootRef = useRef<HTMLDivElement>(null);
   const shouldFollowTranscriptRef = useRef(true);
+  const visiblePendingApprovalKeysRef = useRef(new Set<string>());
   const selectedConversationIdRef = useRef<string | null>(null);
   const selectionRequestIdRef = useRef(0);
   const pendingConversationResultsRef = useRef<Map<string, PendingConversationResult[]>>(new Map());
@@ -170,7 +171,16 @@ export function App() {
     dispatch({ type: "SET_THEME", value: resolvedTheme === "dark" ? "light" : "dark" });
   }
 
-  const pendingApprovalCount = state.conversation?.approvals.filter((approval) => approval.status === "pending").length || 0;
+  const approvableRunIds = useMemo(() => new Set(
+    state.conversation?.runs
+      .filter((run) => run.status === "waiting_approval")
+      .map((run) => run.id) || [],
+  ), [state.conversation?.runs]);
+  const visiblePendingApprovals = useMemo(() => state.conversation?.approvals.filter(
+    (approval) => approval.status === "pending" && approvableRunIds.has(approval.run_id),
+  ) || [], [approvableRunIds, state.conversation?.approvals]);
+  const visiblePendingApprovalCount = visiblePendingApprovals.length;
+  const visiblePendingApprovalKey = visiblePendingApprovals.map((approval) => approval.id).sort().join("\u0000");
 
   const transcriptTail = state.conversation?.messages.at(-1);
   const isArchivedConversation = state.conversation?.conversation.lifecycle_state === "archived";
@@ -390,13 +400,17 @@ export function App() {
   }, [layoutPrefs]);
 
   useLayoutEffect(() => {
+    const pendingApprovalKeys = new Set(visiblePendingApprovals.map((approval) => approval.id));
+    const hasNewPendingApproval = [...pendingApprovalKeys].some((id) => !visiblePendingApprovalKeysRef.current.has(id));
+    visiblePendingApprovalKeysRef.current = pendingApprovalKeys;
+    if (hasNewPendingApproval) shouldFollowTranscriptRef.current = true;
     if (state.showSettings || !state.conversation || !shouldFollowTranscriptRef.current) return;
     const frame = window.requestAnimationFrame(() => {
       const transcript = transcriptRef.current;
       if (transcript) transcript.scrollTop = transcript.scrollHeight;
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [state.showSettings, state.conversation?.conversation.id, state.conversation?.messages.length, transcriptTail?.content, isSelectedConversationRunning, pendingApprovalCount]);
+  }, [state.showSettings, state.conversation?.conversation.id, state.conversation?.messages.length, transcriptTail?.content, isSelectedConversationRunning, visiblePendingApprovalKey]);
 
   async function bootstrap() {
     try {
@@ -668,12 +682,6 @@ export function App() {
     ? state.conversation?.conversation.model_id || selectedProfile?.model || availableModelIds[0] || ""
     : selectedProfile?.model || availableModelIds[0] || "";
   const selectedModelCapability = state.catalogs[selectedProfileId]?.capabilities?.find((capability) => capability.model_id === selectedModelId);
-  const approvableRunIds = useMemo(() => new Set(
-    state.conversation?.runs
-      .filter((run) => run.status === "waiting_approval")
-      .map((run) => run.id) || [],
-  ), [state.conversation?.runs]);
-  const visiblePendingApprovalCount = state.conversation?.approvals.filter((approval) => approval.status === "pending" && approvableRunIds.has(approval.run_id)).length || 0;
   const activeRunStatus = currentRun?.status || state.conversation?.conversation.active_run_status;
   const showRunActivityIndicator = Boolean(
     isSelectedConversationRunning
@@ -833,7 +841,7 @@ export function App() {
             : <div className="start-copy">{t("chat.ready")}</div>}
           {runTimelineGroups.orphaned.map((run) => <RunTimeline key={run.id} run={run} approvals={state.conversation!.approvals} />)}
           {showRunActivityIndicator && <RunActivityIndicator status={activeRunStatus} />}
-          {state.conversation.approvals.filter((approval) => approval.status === "pending" && approvableRunIds.has(approval.run_id)).map((approval) => <ApprovalCard key={approval.id} approval={approval} deciding={decidingApprovalId === approval.id} onDecide={decideApproval} />)}
+          {visiblePendingApprovals.map((approval) => <ApprovalCard key={approval.id} approval={approval} deciding={decidingApprovalId === approval.id} onDecide={decideApproval} />)}
         </div>
         <Composer conversationId={state.conversation.conversation.id} project={state.project} queueCount={queuedMessageCount} archived={isArchivedConversation} runActive={isSelectedConversationRunning} compacting={isCompacting} cancelling={isCancellingSelectedRun} canStop={Boolean(selectedConversationActiveRunId)} profiles={state.profiles} modelIdsByProfile={modelIdsByProfile} selectedProfileId={selectedProfileId} selectedModelId={selectedModelId} selectedModelCapability={selectedModelCapability} contextCapabilityKey={contextCapabilityKey} modelSelectionDisabled={state.isLoadingConversation || isSelectedConversationRunning || isArchivedConversation || state.isChangingModel || isCompacting} conversationRevision={contextRevision} projectPolicyVersion={state.projectPolicyVersion} onSend={send} onCompact={compactConversation} onCancel={() => void cancel()} onModelSelect={updateConversationModel} onVisionInputChange={updateModelVisionInput} sessionState={composerSessionState} onSessionStateChange={updateComposerSessionState} />
       </>}

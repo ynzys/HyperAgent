@@ -1,5 +1,5 @@
-import { ClipboardEvent, Fragment, FormEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Check, ChevronDown, CircleArrowUp, CircleStop, Grid2X2Plus, Hand, ImagePlus, MessageSquareText, ShieldAlert, X, Zap } from "lucide-react";
+import { ClipboardEvent, FormEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Check, ChevronDown, CircleArrowUp, CircleStop, Grid2X2Plus, Hand, ImagePlus, ShieldAlert, X, Zap } from "lucide-react";
 import { api, type McpCatalog, type McpServerDescriptor, type MessageAttachment, type ModelCapability, type PermissionPolicy, type Profile, type Project, type ProjectPermissionPreset, type SkillCatalog, type SkillDescriptor } from "./api";
 import { ContextUsageIndicator } from "./ContextUsageIndicator";
 import { ModelPicker } from "./ModelPicker";
@@ -345,8 +345,8 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
     }
   }
 
-  const permissionTitle = (preset: ProjectPermissionPreset) => preset === "chat_only" ? t("settings.permissionChatOnly") : preset === "controlled" ? t("settings.permissionControlled") : preset === "project_full" ? t("settings.permissionProjectFull") : t("settings.permissionFullAccess");
-  const permissionDetail = (preset: ProjectPermissionPreset) => preset === "chat_only" ? t("settings.permissionChatOnlyDetail") : preset === "controlled" ? t("settings.permissionControlledDetail") : preset === "project_full" ? t("settings.permissionProjectFullDetail") : t("settings.permissionFullAccessDetail");
+  const permissionTitle = (preset: ProjectPermissionPreset) => preset === "controlled" ? t("settings.permissionControlled") : t("settings.permissionFullAccess");
+  const permissionDetail = (preset: ProjectPermissionPreset) => preset === "controlled" ? t("settings.permissionControlledDetail") : t("settings.permissionFullAccessDetail");
   const selectedPermissionPreset = projectPermissionPolicy ? presetForPolicy(projectPermissionPolicy) : null;
   const toolPermissionUnavailable = !project || !projectPermissionPolicy || toolPolicyLoading || toolPolicySaving;
   const toolPermissionLabel = !project
@@ -362,14 +362,8 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
   const availableMcpServers = (mcpCatalog?.servers || []).filter((server) => server.status === "ready" && server.enabled && server.trusted);
   const scopeLabel = (scope: SkillDescriptor["scope"] | McpServerDescriptor["scope"]) => scope === "global" ? t("chat.globalScope") : t("chat.projectScope");
   const mcpRefFor = (server: McpServerDescriptor) => `mcp:${server.scope}:${server.server_id}`;
-  const mcpSelectionDisabled = archived || !project || !projectPermissionPolicy || toolPolicyLoading || toolPolicySaving || selectedPermissionPreset === "chat_only";
-  const mcpSelectionTitle = selectedPermissionPreset === "chat_only" ? t("chat.mcpUnavailableChatOnly") : t("chat.selectTrustedMcp");
-
-  useEffect(() => {
-    if (selectedPermissionPreset !== "chat_only") return;
-    updateSelectedMcpRefs([]);
-    setMcpMenuOpen(false);
-  }, [selectedPermissionPreset]);
+  const mcpSelectionDisabled = archived || !project || !projectPermissionPolicy || toolPolicyLoading || toolPolicySaving;
+  const mcpSelectionTitle = t("chat.selectTrustedMcp");
 
   return <form className="composer" onSubmit={submit}>
     <div className="composer-status-row">
@@ -391,14 +385,13 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
         <div className="composer-tool-menu-anchor" ref={toolMenuRef}>
           <button type="button" className={`composer-tool-selector${selectedPermissionPreset === "full_access" ? " full-access" : ""}`} onClick={() => { setSkillMenuOpen(false); setMcpMenuOpen(false); setToolMenuOpen((current) => !current); }} disabled={archived} aria-label={t("chat.projectToolPermission", { label: toolPermissionLabel })} aria-busy={toolPolicyLoading} aria-expanded={toolMenuOpen} aria-haspopup="menu" aria-controls="project-tool-permissions-menu"><span>{toolPermissionLabel}</span><ChevronDown size={15} aria-hidden="true" /></button>
           {toolMenuOpen && <div id="project-tool-permissions-menu" className="composer-capability-menu" role="menu" aria-label={t("chat.projectToolPermissions")}>
-            {PERMISSION_PRESETS.map((preset, index) => <Fragment key={preset.id}>
-              {index === 1 && <div className="composer-capability-separator" />}
+            {PERMISSION_PRESETS.map((preset) =>
               <button type="button" className={`composer-capability-option${preset.id === "full_access" ? " full-access" : ""}${selectedPermissionPreset === preset.id ? " selected" : ""}`} role="menuitemradio" aria-checked={selectedPermissionPreset === preset.id} disabled={toolPermissionUnavailable} onClick={() => void setProjectPermissionPreset(preset.id)}>
-                {preset.id === "chat_only" ? <MessageSquareText size={19} aria-hidden="true" /> : preset.id === "controlled" ? <Hand size={19} aria-hidden="true" /> : <ShieldAlert size={19} aria-hidden="true" />}
+                {preset.id === "controlled" ? <Hand size={19} aria-hidden="true" /> : <ShieldAlert size={19} aria-hidden="true" />}
                 <span className="composer-capability-copy"><strong>{permissionTitle(preset.id)}</strong><small>{permissionDetail(preset.id)}</small></span>
                 {selectedPermissionPreset === preset.id && <Check className="composer-capability-check" size={18} aria-hidden="true" />}
               </button>
-            </Fragment>)}
+            )}
             {toolPolicyError && <div className="composer-capability-error" role="alert">{toolPolicyError}</div>}
           </div>}
         </div>

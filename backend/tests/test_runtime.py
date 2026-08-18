@@ -803,18 +803,14 @@ def test_native_tool_policy_keeps_loaded_mcp_tools_visible_to_the_model():
 
 
 def test_native_permissions_and_interrupts_match_deep_agents_modes():
-    policy = PermissionPolicy(
-        filesystem_read=PermissionDecision.INTERRUPT,
-        filesystem_write=PermissionDecision.DENY,
-        execute=PermissionDecision.INTERRUPT,
-    )
+    policy = permission_policy_for_preset(ProjectPermissionPreset.CONTROLLED)
 
     assert [
         (rule.operations, rule.paths, rule.mode)
         for rule in runtime._native_permissions(policy)
     ] == [
         (["read"], ["/**"], "interrupt"),
-        (["write"], ["/**"], "deny"),
+        (["write"], ["/**"], "interrupt"),
     ]
     assert runtime._native_interrupts(policy, local_shell=False) == {"execute": True, "task": True}
     assert runtime._native_interrupts(policy, local_shell=True) == {
@@ -822,6 +818,9 @@ def test_native_permissions_and_interrupts_match_deep_agents_modes():
         "read_file": True,
         "glob": True,
         "grep": True,
+        "write_file": True,
+        "edit_file": True,
+        "delete": True,
         "execute": True,
         "task": True,
     }
@@ -839,10 +838,6 @@ def test_mcp_tools_require_approval_unless_the_run_has_full_access():
     }
     assert runtime._mcp_tool_interrupts(
         permission_policy_for_preset(ProjectPermissionPreset.CONTROLLED),
-        tools,
-    ) == expected
-    assert runtime._mcp_tool_interrupts(
-        permission_policy_for_preset(ProjectPermissionPreset.PROJECT_FULL),
         tools,
     ) == expected
     assert runtime._mcp_tool_interrupts(
@@ -927,6 +922,21 @@ def test_conversation_history_backend_routes_and_bounds_archives(tmp_path: Path,
     assert "new" in archive.read_text(encoding="utf-8")
     assert not (default_root / "conversation_history" / "thread-1.md").exists()
 
+    root_entries = backend.ls("/").entries or []
+    assert all(entry["path"] != "/conversation_history/" for entry in root_entries)
+    history_entries = backend.ls("/conversation_history").entries or []
+    assert [entry["path"] for entry in history_entries] == ["/conversation_history/thread-1.md"]
+    assert all(not entry["path"].startswith("/conversation_history/") for entry in (backend.glob("**/*.md").matches or []))
+    assert all(not match["path"].startswith("/conversation_history/") for match in (backend.grep("new", path="/").matches or []))
+
+    async def assert_hidden_from_async_discovery() -> None:
+        root = await backend.als("/")
+        assert all(entry["path"] != "/conversation_history/" for entry in (root.entries or []))
+        assert all(not entry["path"].startswith("/conversation_history/") for entry in ((await backend.aglob("**/*.md")).matches or []))
+        assert all(not match["path"].startswith("/conversation_history/") for match in ((await backend.agrep("new", path="/")).matches or []))
+
+    asyncio.run(assert_hidden_from_async_discovery())
+
 
 def test_local_shell_backend_decodes_utf8_command_output(tmp_path: Path, monkeypatch):
     from deepagents.backends import LocalShellBackend
@@ -982,21 +992,19 @@ def test_skill_resource_backend_is_read_only(tmp_path: Path):
     [
         (
             permission_policy_for_preset(ProjectPermissionPreset.CONTROLLED),
-            "filesystem",
-            [
-                (["read"], ["/**"], "interrupt"),
-                (["write"], ["/**"], "interrupt"),
-            ],
-            {},
-        ),
-        (
-            permission_policy_for_preset(ProjectPermissionPreset.PROJECT_FULL),
-            "filesystem",
-            [
-                (["read"], ["/**"], "allow"),
-                (["write"], ["/**"], "allow"),
-            ],
-            {},
+            "local_shell",
+            None,
+            {
+                "ls": True,
+                "read_file": True,
+                "glob": True,
+                "grep": True,
+                "write_file": True,
+                "edit_file": True,
+                "delete": True,
+                "execute": True,
+                "task": True,
+            },
         ),
         (
             permission_policy_for_preset(ProjectPermissionPreset.FULL_ACCESS),
@@ -1108,7 +1116,7 @@ def test_adapter_uses_native_backends_and_interrupt_configuration(
     assert captured["agent"]["subagents"] is not None
 
 
-def test_chat_only_policy_uses_base_chat_without_native_tools(tmp_path: Path, monkeypatch):
+def test_missing_policy_uses_base_chat_without_native_tools(tmp_path: Path, monkeypatch):
     captured: dict[str, Any] = {}
 
     class FakeStateBackend:
@@ -1160,7 +1168,7 @@ def test_chat_only_policy_uses_base_chat_without_native_tools(tmp_path: Path, mo
             created_at=now,
             updated_at=now,
         ),
-        permission_policy=permission_policy_for_preset(ProjectPermissionPreset.CHAT_ONLY),
+        permission_policy=None,
     )
     adapter = DeepAgentsAdapter(tmp_path / "runtime")
     monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
@@ -1212,6 +1220,10 @@ def test_mcp_capability_refs_are_resolved_into_agent_tools_and_closed(tmp_path: 
         pass
 
     class FakeFilesystemBackend:
+        def __init__(self, **_kwargs):
+            pass
+
+    class FakeLocalShellBackend:
         def __init__(self, **_kwargs):
             pass
 
@@ -1271,7 +1283,7 @@ def test_mcp_capability_refs_are_resolved_into_agent_tools_and_closed(tmp_path: 
             fake_create_deep_agent,
             FakeStateBackend,
             FakeFilesystemBackend,
-            object,
+                FakeLocalShellBackend,
             FakeAgentMiddleware,
             FakeSummarizationMiddleware,
             {"name": "general-purpose", "description": "", "system_prompt": ""},
@@ -1647,7 +1659,7 @@ def test_deep_agents_adapter_streams_only_visible_assistant_text(tmp_path: Path,
             created_at=now,
             updated_at=now,
         ),
-        permission_policy=permission_policy_for_preset(ProjectPermissionPreset.CHAT_ONLY),
+        permission_policy=None,
     )
     adapter = DeepAgentsAdapter(tmp_path / "runtime")
     monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
@@ -1863,7 +1875,7 @@ def test_deep_agents_adapter_wires_tool_callbacks_into_agent_stream(tmp_path: Pa
             created_at=now,
             updated_at=now,
         ),
-        permission_policy=permission_policy_for_preset(ProjectPermissionPreset.CHAT_ONLY),
+        permission_policy=None,
     )
     adapter = DeepAgentsAdapter(tmp_path / "runtime")
     monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
@@ -1895,7 +1907,7 @@ def test_deep_agents_adapter_wires_tool_callbacks_into_agent_stream(tmp_path: Pa
     assert events[3].payload["text"] == "Done"
 
 
-def test_deep_agents_filesystem_interrupt_resumes_the_real_tool_call(tmp_path: Path, monkeypatch):
+def test_deep_agents_controlled_local_shell_read_resumes_the_real_tool_call(tmp_path: Path, monkeypatch):
     import langchain_openai
 
     (tmp_path / "README.md").write_text("native interrupt test", encoding="utf-8")
@@ -1930,11 +1942,7 @@ def test_deep_agents_filesystem_interrupt_resumes_the_real_tool_call(tmp_path: P
         created_at=now,
         updated_at=now,
     )
-    policy = PermissionPolicy(
-        filesystem_read=PermissionDecision.INTERRUPT,
-        filesystem_write=PermissionDecision.DENY,
-        execute=PermissionDecision.DENY,
-    )
+    policy = permission_policy_for_preset(ProjectPermissionPreset.CONTROLLED)
     adapter = DeepAgentsAdapter(tmp_path / "runtime")
     monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
     monkeypatch.setattr(runtime, "_init_langchain_chat_model", build_model)
@@ -2213,12 +2221,7 @@ def test_skill_shell_resource_executes_only_after_approval_and_resumes(tmp_path:
         created_at=now,
         updated_at=now,
     )
-    policy = PermissionPolicy(
-        execution_backend="local_shell",
-        filesystem_read=PermissionDecision.DENY,
-        filesystem_write=PermissionDecision.DENY,
-        execute=PermissionDecision.INTERRUPT,
-    )
+    policy = permission_policy_for_preset(ProjectPermissionPreset.CONTROLLED)
     adapter = DeepAgentsAdapter(tmp_path / "runtime")
     monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
     monkeypatch.setattr(runtime, "_init_langchain_chat_model", build_model)

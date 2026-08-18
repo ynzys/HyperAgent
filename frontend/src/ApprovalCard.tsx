@@ -22,7 +22,7 @@ export function ApprovalCard({ approval, deciding, onDecide }: ApprovalCardProps
             return <li key={`${approvalToolName(action, t("chat.toolCall"))}-${index}`} className="approval-card-tool">
               <span className="approval-card-tool-summary">{approvalToolSummary(action, t("chat.toolCall"))}</span>
               {details.length > 0 && <dl className="approval-card-tool-details">
-                {details.map((detail) => <div key={`${detail.label}-${detail.value}`}>
+                {details.map((detail) => <div key={`${detail.label}-${detail.value}`} className={detail.label === "command" ? "approval-card-tool-command" : undefined}>
                   <dt>{detail.label}</dt>
                   <dd>{detail.value}</dd>
                 </div>)}

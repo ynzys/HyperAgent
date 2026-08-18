@@ -17,8 +17,8 @@ from .attachments.service import AttachmentService
 from .attachments.vision import attachment_marker
 from pydantic import ValidationError
 
-from .models import ApprovalDecision, CapabilitySnapshotV1, ContextSettings, ContextUsage, ModelCapability, ModelProfile, RunStatus, RuntimeEvent, is_chat_only_permission_policy
-from .run_event_payloads import approval_event_payload, tool_action_summaries
+from .models import ApprovalDecision, CapabilitySnapshotV1, ContextSettings, ContextUsage, ModelCapability, ModelProfile, RunStatus, RuntimeEvent
+from .run_event_payloads import approval_event_payload, approval_tool_review_summaries, tool_action_summaries
 from .runtime import DeepAgentsAdapter, ManualCompactionResult, RunRequest, compaction_summary_text
 from .skills import SkillManager
 from .mcp import McpManager
@@ -201,8 +201,6 @@ class RuntimeService:
         for ref in normalized_refs:
             if not ref.startswith("mcp:") or ref.count(":") != 2:
                 raise ValueError(f"Invalid MCP capability reference '{ref}'")
-        if normalized_refs and is_chat_only_permission_policy(permission_policy):
-            raise ValueError("MCP servers are unavailable in Chat Only. Choose Controlled access or higher.")
         queued_run = next((run for run in self.store.queued_runs(conversation_id) if run.id not in self._tasks), None)
         if queued_run:
             if normalized_refs:
@@ -663,10 +661,16 @@ class RuntimeService:
                             self.store.append_message(assistant.id, "", complete=True)
                         self.store.mark_run(run_id, RunStatus.WAITING_APPROVAL)
                         tool_summaries = tool_action_summaries(actions, approval_id=None)
+                        review_summaries = approval_tool_review_summaries(actions)
                         approval = self.store.create_approval(
                             run_id,
                             "deepagents.tool-interrupt",
-                            {"interrupt": interrupt, "tools": actions, "tool_summaries": tool_summaries},
+                            {
+                                "interrupt": interrupt,
+                                "tools": actions,
+                                "tool_summaries": tool_summaries,
+                                "review_summaries": review_summaries,
+                            },
                         )
                         self.store.add_event(run_id, "approval_required", approval_event_payload(approval, actions))
                         return

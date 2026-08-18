@@ -97,47 +97,38 @@ def test_project_permission_policy_can_be_read_and_updated(tmp_path: Path, monke
 
     initial = client.get(f"/projects/{project['id']}/permission-policy")
     assert initial.status_code == 200
-    assert initial.json()["execution_backend"] == "filesystem"
+    assert initial.json()["execution_backend"] == "local_shell"
     assert initial.json()["filesystem_read"] == "interrupt"
-    assert initial.json()["execute"] == "deny"
+    assert initial.json()["execute"] == "interrupt"
 
     updated = client.put(
         f"/projects/{project['id']}/permission-policy",
-        json={"preset": "project_full"},
+        json={"preset": "full_access"},
     )
     assert updated.status_code == 200
     assert updated.json()["filesystem_read"] == "allow"
-    assert updated.json()["execution_backend"] == "filesystem"
-    assert updated.json()["execute"] == "deny"
+    assert updated.json()["execution_backend"] == "local_shell"
+    assert updated.json()["execute"] == "allow"
     assert client.get(f"/projects/{project['id']}/permission-policy").json()["filesystem_read"] == "allow"
     assert client.get("/projects/missing/permission-policy").status_code == 404
 
-    explicit_policy = client.put(
+    controlled = client.put(
         f"/projects/{project['id']}/permission-policy",
-        json={
-            "execution_backend": "local_shell",
-            "filesystem_read": "allow",
-            "filesystem_write": "interrupt",
-            "execute": "deny",
-        },
+        json={"preset": "controlled"},
     )
-    assert explicit_policy.status_code == 200
-    assert explicit_policy.json()["execution_backend"] == "local_shell"
-    assert explicit_policy.json()["filesystem_read"] == "allow"
-
-    partial_policy = client.put(
-        f"/projects/{project['id']}/permission-policy",
-        json={"filesystem_read": "deny"},
-    )
-    assert partial_policy.status_code == 200
-    assert partial_policy.json()["execution_backend"] == "local_shell"
-    assert partial_policy.json()["filesystem_read"] == "deny"
-    assert partial_policy.json()["filesystem_write"] == "interrupt"
-    assert partial_policy.json()["execute"] == "deny"
+    assert controlled.status_code == 200
+    assert controlled.json() == {
+        "execution_backend": "local_shell",
+        "filesystem_read": "interrupt",
+        "filesystem_write": "interrupt",
+        "execute": "interrupt",
+    }
 
     assert client.put(f"/projects/{project['id']}/permission-policy", json={}).status_code == 422
-    assert explicit_policy.json()["filesystem_write"] == "interrupt"
-    assert explicit_policy.json()["execute"] == "deny"
+    assert client.put(
+        f"/projects/{project['id']}/permission-policy",
+        json={"filesystem_read": "deny"},
+    ).status_code == 422
 
 
 def test_project_removal_is_separate_from_archiving_and_deletion_keeps_workspace(tmp_path: Path, monkeypatch):

@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from app.models import RunStatus
+from app.models import ExecutionBackend, PermissionDecision, PermissionPolicy, RunStatus
 from app.mcp_adapter import McpDiscoveryResult, McpToolDescriptor
 
 
@@ -65,7 +65,7 @@ def assert_public_run_summary(payload):
         "snapshot_version": "capability_snapshot.v1",
         "snapshot_revision": 2,
         "tool_runtime_version": "native-v1",
-        "execution_backend": "filesystem",
+        "execution_backend": "local_shell",
         "model_id": None,
         "model_context_window": None,
         "model_capability_source": None,
@@ -74,7 +74,7 @@ def assert_public_run_summary(payload):
         "tool_permissions": [
             {"id": "workspace.read", "decision": "interrupt"},
             {"id": "workspace.write", "decision": "interrupt"},
-            {"id": "shell.execute", "decision": "deny"},
+            {"id": "shell.execute", "decision": "interrupt"},
         ],
     }
 
@@ -102,6 +102,44 @@ def test_reserved_capability_snapshot_event_is_not_a_current_side_effect(main_ap
     assert response.status_code == 200
     payload = response.json()["runs"][0]
     assert payload["side_effect_event_count"] == 0
+
+
+def test_legacy_run_policy_summary_matches_the_runtime_effective_policy(main_app, tmp_path):
+    workspace = tmp_path / "legacy-policy-workspace"
+    workspace.mkdir()
+    project = main_app.store.open_project(str(workspace))
+    conversation = main_app.store.create_conversation(project.id)
+    _message, run = main_app.store.begin_run(
+        conversation.id,
+        "go",
+        {"profile": {"id": "secret-profile"}},
+        {
+            "version": "capability_snapshot.v1",
+            "revision": 1,
+            "tool_runtime": {"version": "native-v1", "execution_backend": "filesystem"},
+        },
+        PermissionPolicy(
+            execution_backend=ExecutionBackend.FILESYSTEM,
+            filesystem_read=PermissionDecision.ALLOW,
+            filesystem_write=PermissionDecision.ALLOW,
+            execute=PermissionDecision.DENY,
+        ),
+    )
+    main_app.store.mark_run(run.id, RunStatus.RUNNING)
+    client = TestClient(main_app.app)
+
+    response = client.get(f"/conversations/{conversation.id}")
+
+    assert response.status_code == 200
+    summary = response.json()["runs"][0]["capability_summary"]
+    assert summary["execution_backend"] == "local_shell"
+    assert summary["permission_preset"] == "controlled"
+    assert summary["approval_required"] is True
+    assert summary["tool_permissions"] == [
+        {"id": "workspace.read", "decision": "interrupt"},
+        {"id": "workspace.write", "decision": "interrupt"},
+        {"id": "shell.execute", "decision": "interrupt"},
+    ]
 
 
 def test_image_attachment_upload_blob_and_delete_are_scoped_to_a_chat(main_app, tmp_path):

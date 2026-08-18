@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App, mergePendingConversationResults } from "../App";
@@ -89,10 +89,10 @@ describe("App transcript scrolling", () => {
   beforeEach(() => {
     vi.spyOn(api, "contextUsage").mockResolvedValue({});
     vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue({
-      execution_backend: "filesystem",
+      execution_backend: "local_shell",
       filesystem_read: "interrupt",
       filesystem_write: "interrupt",
-      execute: "deny",
+      execute: "interrupt",
     });
   });
 
@@ -133,6 +133,64 @@ describe("App transcript scrolling", () => {
     await screen.findByRole("heading", { name: "Model configurations" });
     fireEvent.click(document.querySelector<HTMLButtonElement>(".settings-back")!);
 
+    await waitFor(() => expect(scrollTo).toHaveBeenCalledWith(900));
+  });
+
+  it("brings a newly pending approval into view after the user scrolled away", async () => {
+    const scrollTo = vi.fn();
+    Object.defineProperties(HTMLDivElement.prototype, {
+      scrollHeight: { configurable: true, get: () => 900 },
+      clientHeight: { configurable: true, get: () => 400 },
+      scrollTop: { configurable: true, get: () => 0, set: scrollTo },
+    });
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+      callback(0);
+      return 1;
+    });
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    const runningDetail: Detail = {
+      ...detail,
+      runs: [{ id: "run-1", trigger_message_id: "message-1", status: "running", sequence: 1, capability_summary: null, side_effect_event_count: 0 }],
+    };
+    const approval = {
+      id: "approval-1",
+      run_id: "run-1",
+      status: "pending" as const,
+      action_kind: "deepagents.tool-interrupt",
+      action_payload: { tools: [{ name: "read_file" }] },
+      requested_at: "2026-07-29T00:00:01Z",
+    };
+    const waitingApprovalDetail: Detail = {
+      ...runningDetail,
+      runs: [{ ...runningDetail.runs[0], status: "waiting_approval" }],
+      approvals: [approval],
+    };
+    let eventHandler: ((event: Parameters<typeof api.events>[1] extends (event: infer Event) => void ? Event : never) => void) | null = null;
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
+    vi.spyOn(api, "conversation")
+      .mockResolvedValueOnce(runningDetail)
+      .mockResolvedValue(waitingApprovalDetail);
+    vi.spyOn(api, "events").mockImplementation((_runId, handler) => {
+      eventHandler = handler;
+      return { close: vi.fn() };
+    });
+
+    render(<App />);
+    const projectExpander = await screen.findByLabelText(/(Expand|Collapse) chats for Demo/);
+    if (projectExpander.getAttribute("aria-label")?.startsWith("Expand")) fireEvent.click(projectExpander);
+    fireEvent.click((await screen.findByText("Existing chat")).closest("button")!);
+    await waitFor(() => expect(eventHandler).not.toBeNull());
+    const transcript = document.querySelector<HTMLDivElement>(".transcript")!;
+    scrollTo.mockClear();
+    fireEvent.scroll(transcript);
+
+    await act(async () => {
+      eventHandler!({ kind: "approval_required", sequence: 1, payload: { approval } });
+    });
+
+    expect(await screen.findByRole("button", { name: "Approve" })).toBeInTheDocument();
     await waitFor(() => expect(scrollTo).toHaveBeenCalledWith(900));
   });
 

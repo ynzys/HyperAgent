@@ -82,6 +82,12 @@
   box-shadow: 0 8px 20px var(--shadow);
 }
 
+.conversation-menu.opens-up {
+  top: auto;
+  bottom: calc(100% - 3px);
+  box-shadow: 0 -8px 20px var(--shadow);
+}
+
 .conversation-menu button {
   width: 100%;
   min-height: 28px;

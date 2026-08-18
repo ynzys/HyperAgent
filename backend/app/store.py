@@ -1846,10 +1846,17 @@ class Store:
         ).fetchone()
         if not row:
             raise RuntimeError("Application settings are unavailable")
-        return ApplicationSettings(
+        settings = ApplicationSettings(
             default_web_url=row["default_web_url"],
             default_project_permission_preset=row["default_project_permission_preset"],
         )
+        if row["default_project_permission_preset"] != settings.default_project_permission_preset.value:
+            with self.transaction() as conn:
+                conn.execute(
+                    "UPDATE application_settings SET default_project_permission_preset = ?, updated_at = ? WHERE singleton = 1",
+                    (settings.default_project_permission_preset.value, now()),
+                )
+        return settings
 
     def save_application_settings(
         self,

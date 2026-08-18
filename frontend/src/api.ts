@@ -171,7 +171,7 @@ export type ModelCatalog = { base_url: string; models: string[]; capabilities: M
 export type ContextSettings = { auto_compact_threshold: number };
 export type PermissionDecision = "allow" | "interrupt" | "deny";
 export type ExecutionBackend = "filesystem" | "local_shell";
-export type ProjectPermissionPreset = "chat_only" | "controlled" | "project_full" | "full_access";
+export type ProjectPermissionPreset = "controlled" | "full_access";
 export type PermissionPolicy = {
   execution_backend: ExecutionBackend;
   filesystem_read: PermissionDecision;
@@ -350,7 +350,7 @@ function validateRunCapabilitySummary(value: unknown, label: string): RunCapabil
     model_id: optionalString(record, "model_id", label),
     model_context_window: optionalNumber(record, "model_context_window", label),
     model_capability_source: optionalEnum(record, "model_capability_source", label, ["unknown", "provider", "manual"] as const),
-    permission_preset: optionalEnum(record, "permission_preset", label, ["chat_only", "controlled", "project_full", "full_access"] as const),
+    permission_preset: optionalEnum(record, "permission_preset", label, ["controlled", "full_access"] as const),
     approval_required: expectBoolean(record, "approval_required", label),
     tool_permissions: toolPermissions,
   };

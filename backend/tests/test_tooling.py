@@ -1,0 +1,76 @@
+from types import SimpleNamespace
+
+import pytest
+
+from app.tooling import BUILTIN_TOOL_SOURCE, BuiltinToolCatalog, ToolBinding, ToolBundle
+
+
+def _tool(name: str):
+    return SimpleNamespace(name=name)
+
+
+def test_tool_bundle_exposes_sources_approval_names_and_closes_once():
+    closed: list[str] = []
+    bundle = ToolBundle(
+        bindings=(
+            ToolBinding(_tool("web.search")),
+            ToolBinding(_tool("web.open"), source="builtin", requires_approval=False),
+        ),
+        close_callback=lambda: closed.append("closed"),
+    )
+
+    assert bundle.tools == [_tool("web.search"), _tool("web.open")]
+    assert bundle.tool_sources == {"web.search": BUILTIN_TOOL_SOURCE, "web.open": BUILTIN_TOOL_SOURCE}
+    assert bundle.approval_tool_names == {"web.search"}
+
+    bundle.add_tools([_tool("mcp__global__docs__search")], source="mcp", requires_approval=True)
+    assert bundle.tool_sources["mcp__global__docs__search"] == "mcp"
+    assert bundle.approval_tool_names == {"web.search", "mcp__global__docs__search"}
+
+    bundle.close()
+    bundle.close()
+
+    assert closed == ["closed"]
+    with pytest.raises(RuntimeError, match="closed"):
+        bundle.add_tools([_tool("late.tool")], source="builtin", requires_approval=False)
+
+
+def test_tool_bundle_combines_and_closes_each_child_in_reverse_order():
+    closed: list[str] = []
+    first = ToolBundle.from_tools([_tool("web.search")], source="builtin", requires_approval=False, close_callback=lambda: closed.append("first"))
+    second = ToolBundle.from_tools([_tool("mcp__global__docs__search")], source="mcp", requires_approval=True, close_callback=lambda: closed.append("second"))
+
+    combined = ToolBundle.combine(first, second)
+
+    assert combined.tool_sources == {"web.search": "builtin", "mcp__global__docs__search": "mcp"}
+    assert combined.approval_tool_names == {"mcp__global__docs__search"}
+    combined.close()
+    combined.close()
+
+    assert closed == ["second", "first"]
+
+
+def test_tool_bundle_rejects_duplicate_or_unnamed_tools():
+    with pytest.raises(ValueError, match="non-empty name"):
+        ToolBinding(SimpleNamespace())
+    with pytest.raises(ValueError, match="duplicate"):
+        ToolBundle.from_tools([_tool("web.search"), _tool("web.search")], source="builtin", requires_approval=False)
+
+
+def test_builtin_catalog_uses_static_factories_and_rejects_unknown_or_duplicate_capabilities():
+    catalog = BuiltinToolCatalog()
+    catalog.register(
+        "builtin:web-access",
+        lambda **_kwargs: ToolBundle.from_tools([_tool("web.search")], source="builtin", requires_approval=False),
+    )
+
+    resolved = catalog.resolve(("builtin:web-access",))
+
+    assert catalog.capabilities == ("builtin:web-access",)
+    assert resolved.tool_sources == {"web.search": "builtin"}
+    with pytest.raises(ValueError, match="already registered"):
+        catalog.register("builtin:web-access", lambda: ToolBundle())
+    with pytest.raises(ValueError, match="Unknown"):
+        catalog.resolve(("builtin:unknown",))
+    with pytest.raises(ValueError, match="must start"):
+        catalog.register("web-access", lambda: ToolBundle())

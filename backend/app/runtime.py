@@ -30,10 +30,11 @@ logger = logging.getLogger("hyperagent.runtime")
 
 from .model_catalog import model_http_client
 from .models import DEFAULT_AUTO_COMPACT_THRESHOLD, ModelCapability, ModelProfile, ModelProvider, PermissionDecision, PermissionPolicy, RequestProtocol, RuntimeEvent, TransportMode, normalize_permission_policy
-from .run_event_payloads import safe_tool_arg_value, tool_event_payload, tool_input_summary
+from .run_event_payloads import DEFAULT_TOOL_SOURCE, safe_tool_arg_value, tool_event_payload, tool_input_summary
 from .skills import SkillSources
 from .mcp import McpManager
 from .mcp_adapter import McpRunToolSet
+from .tooling import ToolBundle
 from .attachments.models import StoredAttachment
 from .attachments.vision import (
     attachment_ids_in_content,
@@ -258,10 +259,18 @@ def _tool_input_summary(tool_name: str, inputs: dict[str, Any] | None, input_str
 class ToolRunEventCallback(BaseCallbackHandler):
     """Convert LangChain tool callbacks into HyperAgent public Run events."""
 
-    def __init__(self, publish, *, publish_starts_immediately: bool, hyperagent_run_id: str | None = None) -> None:
+    def __init__(
+        self,
+        publish,
+        *,
+        publish_starts_immediately: bool,
+        hyperagent_run_id: str | None = None,
+        tool_sources: Mapping[str, str] | None = None,
+    ) -> None:
         self._publish = publish
         self._publish_starts_immediately = publish_starts_immediately
         self._hyperagent_run_id = hyperagent_run_id
+        self._tool_sources = dict(tool_sources or {})
         self._calls: dict[str, dict[str, Any]] = {}
         self._tool_call_ids: set[str] = set()
         self._index = 0
@@ -309,6 +318,10 @@ class ToolRunEventCallback(BaseCallbackHandler):
                 return candidate
         return "unknown_tool"
 
+    def _tool_source(self, tool_name: str) -> str:
+        source = self._tool_sources.get(tool_name)
+        return source if isinstance(source, str) and source else DEFAULT_TOOL_SOURCE
+
     def _event(self, kind: str, payload: dict[str, Any]) -> None:
         self._publish("runtime_event", RuntimeEvent(kind=kind, payload=payload))
 
@@ -335,6 +348,7 @@ class ToolRunEventCallback(BaseCallbackHandler):
         self._tool_call_ids.add(call_id)
         self._index += 1
         tool_name = self._tool_name(serialized)
+        source = self._tool_source(tool_name)
         input_summary = _tool_input_summary(tool_name, inputs, input_str)
         parent_tool_call_id = self._parent_tool_call_id(parent_run_id, child_call_id=call_id)
         call = {
@@ -343,6 +357,7 @@ class ToolRunEventCallback(BaseCallbackHandler):
             "index": self._index,
             "started_at": time.perf_counter(),
             "tool_name": tool_name,
+            "source": source,
             "input_summary": input_summary,
             "started_published": False,
             "started_payload": tool_event_payload(
@@ -352,6 +367,7 @@ class ToolRunEventCallback(BaseCallbackHandler):
                 tool_name=tool_name,
                 index=self._index,
                 input_summary=input_summary,
+                source=source,
             ),
         }
         self._calls[call_id] = call
@@ -382,6 +398,7 @@ class ToolRunEventCallback(BaseCallbackHandler):
                 input_summary=call.get("input_summary") if isinstance(call.get("input_summary"), str) else None,
                 output_summary=_short_tool_summary(output),
                 duration_ms=duration_ms,
+                source=call.get("source") if isinstance(call.get("source"), str) else DEFAULT_TOOL_SOURCE,
             ),
         )
 
@@ -405,6 +422,7 @@ class ToolRunEventCallback(BaseCallbackHandler):
                 input_summary=call.get("input_summary") if isinstance(call.get("input_summary"), str) else None,
                 duration_ms=duration_ms,
                 error={"code": type(error).__name__, "message": str(error)},
+                source=call.get("source") if isinstance(call.get("source"), str) else DEFAULT_TOOL_SOURCE,
             ),
         )
 
@@ -424,6 +442,7 @@ class RunRequest:
     skill_sources: SkillSources | None = None
     mcp_capability_refs: tuple[str, ...] = ()
     mcp_manager: McpManager | None = None
+    builtin_tool_bundle: ToolBundle | None = None
     attachments: tuple[StoredAttachment, ...] = ()
     attachment_reader: Callable[[str], bytes] | None = None
 
@@ -952,15 +971,8 @@ def _native_interrupts(policy: PermissionPolicy, *, local_shell: bool) -> dict[s
     return interrupts
 
 
-def _mcp_tool_interrupts(policy: PermissionPolicy, tools: list[Any]) -> dict[str, bool]:
-    """Require approval for explicitly loaded MCP tools outside Full access.
-
-    MCP schemas do not reliably declare whether a tool is read-only or has an
-    external side effect. Treat every selected MCP tool as approval-gated
-    unless the Run holds the same complete native capability set as the Full
-    access preset. This preserves the existing Deep Agents interrupt/resume
-    lifecycle instead of introducing a parallel MCP approval system.
-    """
+def _external_tool_interrupts(policy: PermissionPolicy, tools: ToolBundle) -> dict[str, bool]:
+    """Require approval for selected external tools outside Full access."""
 
     is_full_access = (
         policy.execution_backend.value == "local_shell"
@@ -970,11 +982,16 @@ def _mcp_tool_interrupts(policy: PermissionPolicy, tools: list[Any]) -> dict[str
     )
     if is_full_access:
         return {}
-    return {
-        name: True
-        for tool in tools
-        if isinstance((name := getattr(tool, "name", None)), str) and name
-    }
+    return {name: True for name in tools.approval_tool_names}
+
+
+def _mcp_tool_interrupts(policy: PermissionPolicy, tools: list[Any]) -> dict[str, bool]:
+    """Compatibility wrapper for the existing MCP-only helper contract."""
+
+    return _external_tool_interrupts(
+        policy,
+        ToolBundle.from_tools(tools, source="mcp", requires_approval=True),
+    )
 
 
 def _strip_google_genai_api_version(base_url: str) -> str:
@@ -1690,8 +1707,8 @@ class DeepAgentsAdapter:
         self._thread_locks_guard = threading.Lock()
         self._active_clients: dict[str, Any] = {}
         self._active_clients_guard = threading.Lock()
-        self._active_mcp_toolsets: dict[str, McpRunToolSet] = {}
-        self._active_mcp_toolsets_guard = threading.Lock()
+        self._active_tool_bundles: dict[str, ToolBundle] = {}
+        self._active_tool_bundles_guard = threading.Lock()
         self._effective_context_cache: dict[str, tuple[str, EffectiveThreadContext | None]] = {}
         self._effective_context_cache_guard = threading.Lock()
 
@@ -1700,18 +1717,18 @@ class DeepAgentsAdapter:
             return self._thread_locks.setdefault(thread_id, threading.Lock())
 
     def cancel_run(self, run_id: str) -> None:
-        """Interrupt in-flight model and MCP transports for a cancelled Run."""
+        """Interrupt in-flight model and external-tool transports for a cancelled Run."""
 
         with self._active_clients_guard:
             client = self._active_clients.get(run_id)
-        with self._active_mcp_toolsets_guard:
-            mcp_toolset = self._active_mcp_toolsets.pop(run_id, None)
-        if mcp_toolset is not None:
+        with self._active_tool_bundles_guard:
+            tool_bundle = self._active_tool_bundles.pop(run_id, None)
+        if tool_bundle is not None:
             try:
-                mcp_toolset.close()
+                tool_bundle.close()
             except Exception:
-                # Run cancellation remains authoritative even if a third-party
-                # MCP transport is already tearing down.
+                # Run cancellation remains authoritative even if an external
+                # tool provider is already tearing down.
                 pass
         close = getattr(client, "close", None)
         if callable(close):
@@ -1731,14 +1748,14 @@ class DeepAgentsAdapter:
             if self._active_clients.get(run_id) is client:
                 self._active_clients.pop(run_id, None)
 
-    def _register_active_mcp_toolset(self, run_id: str, toolset: McpRunToolSet) -> None:
-        with self._active_mcp_toolsets_guard:
-            self._active_mcp_toolsets[run_id] = toolset
+    def _register_active_tool_bundle(self, run_id: str, tool_bundle: ToolBundle) -> None:
+        with self._active_tool_bundles_guard:
+            self._active_tool_bundles[run_id] = tool_bundle
 
-    def _release_active_mcp_toolset(self, run_id: str, toolset: McpRunToolSet) -> None:
-        with self._active_mcp_toolsets_guard:
-            if self._active_mcp_toolsets.get(run_id) is toolset:
-                self._active_mcp_toolsets.pop(run_id, None)
+    def _release_active_tool_bundle(self, run_id: str, tool_bundle: ToolBundle) -> None:
+        with self._active_tool_bundles_guard:
+            if self._active_tool_bundles.get(run_id) is tool_bundle:
+                self._active_tool_bundles.pop(run_id, None)
 
     def _migrate_legacy_history(self, project_path: Path, thread_id: str) -> None:
         """Copy the pre-runtime-owned archive once so existing summaries remain readable."""
@@ -2049,6 +2066,7 @@ class DeepAgentsAdapter:
                     skills_enabled = bool(request.skill_sources and request.skill_sources.enabled)
                     mcp_tools: list[Any] = []
                     mcp_run_tools: McpRunToolSet | None = None
+                    tool_bundle = ToolBundle.combine(request.builtin_tool_bundle or ToolBundle())
                     if skills_enabled:
                         try:
                             CompositeBackend, SkillsMiddleware = self._load_skill_runtime_dependencies()
@@ -2113,7 +2131,11 @@ class DeepAgentsAdapter:
                                     if request.mcp_manager is None:
                                         raise RuntimeError("MCP manager is not configured")
                                     mcp_run_tools = McpRunToolSet(request.mcp_manager, request.mcp_capability_refs, request.project_path)
-                                    self._register_active_mcp_toolset(request.run_id, mcp_run_tools)
+                                    tool_bundle = ToolBundle.combine(
+                                        tool_bundle,
+                                        ToolBundle(close_callback=mcp_run_tools.close),
+                                    )
+                                    self._register_active_tool_bundle(request.run_id, tool_bundle)
                                     mcp_tools = mcp_run_tools.start()
                                     publish("runtime_event", RuntimeEvent(
                                         kind="runtime",
@@ -2160,6 +2182,12 @@ class DeepAgentsAdapter:
                                             project_path=request.project_path,
                                         )
 
+                                if request.cancel_event and request.cancel_event.is_set():
+                                    return
+                                tool_bundle.add_tools(mcp_tools, source="mcp", requires_approval=True)
+                                if mcp_run_tools is None:
+                                    self._register_active_tool_bundle(request.run_id, tool_bundle)
+
                                 middleware: list[Any] = [
                                     _portable_history_policy(
                                         AgentMiddleware,
@@ -2196,7 +2224,7 @@ class DeepAgentsAdapter:
                                 permissions = _skill_only_permissions() if base_chat and skills_enabled else None
                                 interrupts = _native_interrupts(policy, local_shell=local_shell) if policy is not None and not base_chat else {}
                                 if policy is not None and not base_chat:
-                                    interrupts.update(_mcp_tool_interrupts(policy, mcp_tools))
+                                    interrupts.update(_external_tool_interrupts(policy, tool_bundle))
                                 if policy is not None and not base_chat:
                                     # Override the SDK default only to apply the same native
                                     # tool exposure and interrupt configuration to `task`.
@@ -2229,10 +2257,11 @@ class DeepAgentsAdapter:
                                             publish,
                                             publish_starts_immediately=not interrupts or request.resume is not None,
                                             hyperagent_run_id=request.run_id,
+                                            tool_sources=tool_bundle.tool_sources,
                                         )
                                         agent = create_deep_agent(
                                             model=model,
-                                            tools=mcp_tools,
+                                            tools=tool_bundle.tools,
                                             backend=backend,
                                             checkpointer=checkpointer,
                                             middleware=middleware,
@@ -2286,7 +2315,10 @@ class DeepAgentsAdapter:
                                         state = agent.get_state(config)
                                         if state.interrupts:
                                             value = state.interrupts[0].value
-                                            publish("runtime_event", RuntimeEvent(kind="tool_interrupt", payload={"interrupt": value}))
+                                            publish("runtime_event", RuntimeEvent(
+                                                kind="tool_interrupt",
+                                                payload={"interrupt": value, "tool_sources": tool_bundle.tool_sources},
+                                            ))
                                             return
                                 finally:
                                     _AUTO_COMPACT_THRESHOLD.reset(threshold_token)
@@ -2317,11 +2349,10 @@ class DeepAgentsAdapter:
                             finally:
                                 if http_client is not None:
                                     self._release_active_client(request.run_id, http_client)
-                                if mcp_run_tools is not None:
-                                    try:
-                                        mcp_run_tools.close()
-                                    finally:
-                                        self._release_active_mcp_toolset(request.run_id, mcp_run_tools)
+                                try:
+                                    tool_bundle.close()
+                                finally:
+                                    self._release_active_tool_bundle(request.run_id, tool_bundle)
                 except Exception as exc:
                     publish("error", exc)
                 finally:

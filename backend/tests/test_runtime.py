@@ -20,6 +20,7 @@ import app.runtime as runtime
 from app.models import ModelCapability, ModelProfile, ModelProvider, PermissionDecision, PermissionPolicy, ProjectPermissionPreset, permission_policy_for_preset
 from app.runtime import DeepAgentsAdapter, EffectiveThreadContext, ManualCompactionResult, RunRequest
 from app.skills import SkillDescriptor, SkillSources
+from app.tooling import ToolBundle
 
 
 class _ToolBindingFakeModel(GenericFakeChatModel):
@@ -1311,6 +1312,96 @@ def test_mcp_capability_refs_are_resolved_into_agent_tools_and_closed(tmp_path: 
     }
 
 
+def test_builtin_tool_bundle_is_injected_and_closed(tmp_path: Path, monkeypatch):
+    captured: dict[str, Any] = {}
+    lifecycle: list[str] = []
+    builtin_tool = SimpleNamespace(name="web.search")
+
+    class FakeStateBackend:
+        pass
+
+    class FakeFilesystemBackend:
+        def __init__(self, **_kwargs):
+            pass
+
+    class FakeLocalShellBackend:
+        def __init__(self, **_kwargs):
+            pass
+
+    class FakeAgentMiddleware:
+        pass
+
+    class FakeSummarizationMiddleware:
+        def __init__(self, **_kwargs):
+            pass
+
+    class FakeAgent:
+        def stream(self, *_args, **_kwargs):
+            return iter(())
+
+        def get_state(self, _config):
+            return SimpleNamespace(interrupts=[])
+
+    def fake_create_deep_agent(**kwargs):
+        captured["agent"] = kwargs
+        return FakeAgent()
+
+    @contextmanager
+    def fake_model_http_client(*_args, **_kwargs):
+        yield object()
+
+    @contextmanager
+    def fake_checkpointer(*_args, **_kwargs):
+        yield object()
+
+    now = datetime.now(timezone.utc)
+    request = RunRequest(
+        run_id="run-builtin",
+        thread_id="thread-builtin",
+        project_path=tmp_path,
+        prompt="search the web",
+        profile=ModelProfile(
+            id="profile-1",
+            name="Test profile",
+            model="test-model",
+            api_key_env="HYPERAGENT_TEST_API_KEY",
+            api_key_configured=True,
+            created_at=now,
+            updated_at=now,
+        ),
+        permission_policy=permission_policy_for_preset(ProjectPermissionPreset.CONTROLLED),
+        builtin_tool_bundle=ToolBundle.from_tools(
+            [builtin_tool],
+            source="builtin",
+            requires_approval=False,
+            close_callback=lambda: lifecycle.append("close"),
+        ),
+    )
+    adapter = DeepAgentsAdapter(tmp_path / "runtime")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
+    monkeypatch.setattr(
+        adapter,
+        "_load_runtime_dependencies",
+        lambda: (
+            fake_create_deep_agent,
+            FakeStateBackend,
+            FakeFilesystemBackend,
+            FakeLocalShellBackend,
+            FakeAgentMiddleware,
+            FakeSummarizationMiddleware,
+            {"name": "general-purpose", "description": "", "system_prompt": ""},
+            SimpleNamespace(from_conn_string=fake_checkpointer),
+        ),
+    )
+
+    events = asyncio.run(_collect_runtime_events(adapter, request))
+
+    assert events[-1].kind == "completed"
+    assert captured["agent"]["tools"] == [builtin_tool]
+    assert lifecycle == ["close"]
+
+
 def test_nonvisual_attachment_keeps_raw_mcp_tools_visible_and_resolves_the_model_reference(tmp_path: Path, monkeypatch):
     from app.attachments.models import StoredAttachment
     from app.attachments.vision import attachment_marker
@@ -1817,6 +1908,26 @@ def test_tool_run_event_callback_marks_mcp_tools_as_mcp_source():
 
     assert events[0].payload["tool"] == {"name": tool_name, "source": "mcp"}
     assert events[1].payload["tool"] == {"name": tool_name, "source": "mcp"}
+
+
+def test_tool_run_event_callback_uses_registered_builtin_source():
+    events: list[Any] = []
+
+    def publish(kind: str, payload: Any = None) -> None:
+        assert kind == "runtime_event"
+        events.append(payload)
+
+    callback = runtime.ToolRunEventCallback(
+        publish,
+        publish_starts_immediately=True,
+        tool_sources={"web.open": "builtin"},
+    )
+    tool_run_id = uuid4()
+    callback.on_tool_start({"name": "web.open"}, '{"url":"https://example.test"}', run_id=tool_run_id)
+    callback.on_tool_end({"text": "result"}, run_id=tool_run_id)
+
+    assert events[0].payload["tool"] == {"name": "web.open", "source": "builtin"}
+    assert events[1].payload["tool"] == {"name": "web.open", "source": "builtin"}
 
 
 def test_deep_agents_adapter_wires_tool_callbacks_into_agent_stream(tmp_path: Path, monkeypatch):

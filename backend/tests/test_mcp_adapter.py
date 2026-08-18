@@ -8,6 +8,7 @@ import pytest
 from app.mcp import McpManager
 from app.mcp_adapter import McpConnectionError, McpRunToolSet, connection_from_config, enumerate_session
 from app.runtime import DeepAgentsAdapter
+from app.tooling import ToolBundle
 
 
 def test_connection_from_config_inherits_host_environment_and_expands_values(monkeypatch):
@@ -137,7 +138,7 @@ def test_run_toolset_closes_an_unsubmitted_coroutine_when_cancelled(tmp_path: Pa
     assert inspect.getcoroutinestate(coroutine) is inspect.CORO_CLOSED
 
 
-def test_adapter_cancellation_closes_and_releases_active_mcp_toolset(tmp_path: Path):
+def test_adapter_cancellation_closes_and_releases_active_tool_bundle(tmp_path: Path):
     class ActiveToolSet:
         def __init__(self) -> None:
             self.close_calls = 0
@@ -147,10 +148,10 @@ def test_adapter_cancellation_closes_and_releases_active_mcp_toolset(tmp_path: P
 
     adapter = DeepAgentsAdapter(tmp_path / "runtime")
     toolset = ActiveToolSet()
-    adapter._register_active_mcp_toolset("run-1", toolset)
+    adapter._register_active_tool_bundle("run-1", ToolBundle(close_callback=toolset.close))
 
     adapter.cancel_run("run-1")
     adapter.cancel_run("run-1")
 
     assert toolset.close_calls == 1
-    assert adapter._active_mcp_toolsets == {}
+    assert adapter._active_tool_bundles == {}

@@ -48,6 +48,15 @@ def test_approval_review_summaries_redact_header_credentials():
     assert 'Authorization = "Bearer [REDACTED]"' in redacted
 
 
+def test_tool_action_summaries_use_the_runtime_tool_source_mapping():
+    summaries = tool_action_summaries(
+        [{"name": "web.open", "args": {"url": "https://example.test"}}],
+        tool_sources={"web.open": "builtin"},
+    )
+
+    assert summaries[0]["tool"] == {"name": "web.open", "source": "builtin"}
+
+
 class InterruptingAdapter:
     def __init__(self, pre_interrupt_text: str | None = None, repeat_interrupt_after_resume: bool = False) -> None:
         self.requests: list = []
@@ -220,6 +229,48 @@ def test_native_tool_interrupt_waits_for_a_real_call_then_resumes_every_action(t
             "assistant_delta",
             "completed",
         ]
+
+    asyncio.run(scenario())
+
+
+def test_builtin_tool_source_is_preserved_across_approval_events(tmp_path: Path):
+    class BuiltinInterruptAdapter:
+        def effective_context(self, _thread_id: str):
+            return None
+
+        async def start(self, request):
+            if request.resume is None:
+                yield RuntimeEvent(
+                    kind="tool_interrupt",
+                    payload={
+                        "interrupt": {
+                            "action_requests": [
+                                {"name": "web.open", "args": {"url": "https://example.test"}},
+                            ],
+                        },
+                        "tool_sources": {"web.open": "builtin"},
+                    },
+                )
+                return
+            yield RuntimeEvent(kind="completed")
+
+    async def scenario() -> None:
+        service, store, _project, conversation, _adapter = tool_runtime(tmp_path)
+        service.adapter = BuiltinInterruptAdapter()
+
+        _message, run, queued = await service.start(conversation.id, "Open the source")
+        assert queued is False
+        await wait_for(lambda: store.run(run.id).status is RunStatus.WAITING_APPROVAL)
+
+        approval = store.conversation_detail(conversation.id).approvals[0]
+        assert approval.action_payload["tool_sources"] == {"web.open": "builtin"}
+        assert approval.action_payload["tool_summaries"][0]["tool"] == {"name": "web.open", "source": "builtin"}
+        required = next(payload for kind, payload in store.events_for_run(run.id) if kind == "approval_required")
+        assert required["tools"][0]["tool"] == {"name": "web.open", "source": "builtin"}
+
+        await service.decide_approval(approval.id, ApprovalDecision.APPROVE)
+        resolved = next(payload for kind, payload in store.events_for_run(run.id) if kind == "approval_resolved")
+        assert resolved["tools"][0]["tool"] == {"name": "web.open", "source": "builtin"}
 
     asyncio.run(scenario())
 

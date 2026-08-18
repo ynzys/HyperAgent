@@ -288,7 +288,17 @@ class RuntimeService:
                 raise RuntimeError("Approval has an invalid Deep Agents interrupt")
 
             decided = self.store.decide_approval(approval.id, decision is ApprovalDecision.APPROVE, decision.value)
-            self.store.add_event(run.id, "approval_resolved", approval_event_payload(decided, actions))
+            raw_tool_sources = approval.action_payload.get("tool_sources")
+            tool_sources = {
+                name: source
+                for name, source in raw_tool_sources.items()
+                if isinstance(name, str) and isinstance(source, str) and source
+            } if isinstance(raw_tool_sources, dict) else None
+            self.store.add_event(
+                run.id,
+                "approval_resolved",
+                approval_event_payload(decided, actions, tool_sources=tool_sources),
+            )
             if decision is ApprovalDecision.REJECT:
                 self.store.mark_run(
                     run.id,
@@ -660,7 +670,17 @@ class RuntimeService:
                         if assistant is not None:
                             self.store.append_message(assistant.id, "", complete=True)
                         self.store.mark_run(run_id, RunStatus.WAITING_APPROVAL)
-                        tool_summaries = tool_action_summaries(actions, approval_id=None)
+                        raw_tool_sources = event.payload.get("tool_sources")
+                        tool_sources = {
+                            name: source
+                            for name, source in raw_tool_sources.items()
+                            if isinstance(name, str) and isinstance(source, str) and source
+                        } if isinstance(raw_tool_sources, dict) else None
+                        tool_summaries = tool_action_summaries(
+                            actions,
+                            approval_id=None,
+                            tool_sources=tool_sources,
+                        )
                         review_summaries = approval_tool_review_summaries(actions)
                         approval = self.store.create_approval(
                             run_id,
@@ -668,11 +688,16 @@ class RuntimeService:
                             {
                                 "interrupt": interrupt,
                                 "tools": actions,
+                                **({"tool_sources": tool_sources} if tool_sources else {}),
                                 "tool_summaries": tool_summaries,
                                 "review_summaries": review_summaries,
                             },
                         )
-                        self.store.add_event(run_id, "approval_required", approval_event_payload(approval, actions))
+                        self.store.add_event(
+                            run_id,
+                            "approval_required",
+                            approval_event_payload(approval, actions, tool_sources=tool_sources),
+                        )
                         return
                     elif event.kind == "error":
                         self.store.add_event(run_id, event.kind, event.payload)

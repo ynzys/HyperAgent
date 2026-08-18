@@ -16,6 +16,7 @@ from app.models import ApprovalDecision, ProjectPermissionPreset, RunStatus, Run
 from app.runtime import DeepAgentsAdapter
 from app.service import RuntimeService
 from app.store import Store
+from app.tooling import ToolBundle
 
 
 MCP_SERVER_SOURCE = textwrap.dedent(
@@ -234,7 +235,10 @@ def test_blocking_stdio_mcp_call_is_cancelled_and_session_closes(tmp_path: Path)
     try:
         toolset.start()
         pid = int(pid_file.read_text(encoding="utf-8"))
-        adapter._register_active_mcp_toolset("run-blocking-mcp", toolset)
+        adapter._register_active_tool_bundle(
+            "run-blocking-mcp",
+            ToolBundle(close_callback=toolset.close),
+        )
         worker = threading.Thread(target=invoke_blocking_tool)
         worker.start()
         _wait_for(lambda: bool(toolset._pending_calls))
@@ -249,7 +253,7 @@ def test_blocking_stdio_mcp_call_is_cancelled_and_session_closes(tmp_path: Path)
     assert worker is not None
     assert not worker.is_alive()
     assert call_error
-    assert adapter._active_mcp_toolsets == {}
+    assert adapter._active_tool_bundles == {}
     assert toolset._pending_calls == set()
     assert toolset._thread is not None
     assert not toolset._thread.is_alive()

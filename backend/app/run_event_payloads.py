@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import Any, Mapping
 
 RUN_EVENT_PAYLOAD_VERSION = "run_event.v1"
 DEFAULT_TOOL_SOURCE = "deepagents.native"
@@ -109,13 +109,21 @@ def approval_tool_call_id(approval_id: str, index: int) -> str:
     return f"{approval_id}:{index}"
 
 
-def tool_action_summaries(actions: list[Any], *, approval_id: str | None = None, source: str = DEFAULT_TOOL_SOURCE) -> list[dict[str, Any]]:
+def tool_action_summaries(
+    actions: list[Any],
+    *,
+    approval_id: str | None = None,
+    source: str = DEFAULT_TOOL_SOURCE,
+    tool_sources: Mapping[str, str] | None = None,
+) -> list[dict[str, Any]]:
     """Return the stable public tool summary used by approval Run events."""
 
     summaries: list[dict[str, Any]] = []
     for index, action in enumerate(actions, start=1):
         name = action.get("name") if isinstance(action, dict) else None
         tool_name = name if isinstance(name, str) and name else "unknown_tool"
+        mapped_source = tool_sources.get(tool_name) if tool_sources is not None else None
+        resolved_source = mapped_source if isinstance(mapped_source, str) and mapped_source else source
         details = tool_action_details(action)
         summary_parts = [tool_name, *(f"{item['label']}={item['value']}" for item in details)]
         summary = " ".join(summary_parts)
@@ -124,7 +132,7 @@ def tool_action_summaries(actions: list[Any], *, approval_id: str | None = None,
             "name": tool_name,
             "summary": summary,
             "details": details,
-            "tool": tool_identity(tool_name, source=source),
+            "tool": tool_identity(tool_name, source=resolved_source),
             "input": {"summary": summary},
         }
         if approval_id:
@@ -178,12 +186,17 @@ def tool_event_payload(
     return payload
 
 
-def approval_event_payload(approval: Any, actions: list[Any] | None = None) -> dict[str, Any]:
+def approval_event_payload(
+    approval: Any,
+    actions: list[Any] | None = None,
+    *,
+    tool_sources: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
     source_actions = actions
     if source_actions is None:
         payload_tools = approval.action_payload.get("tools") if isinstance(approval.action_payload, dict) else None
         source_actions = payload_tools if isinstance(payload_tools, list) else []
-    tools = tool_action_summaries(source_actions, approval_id=approval.id)
+    tools = tool_action_summaries(source_actions, approval_id=approval.id, tool_sources=tool_sources)
     payload: dict[str, Any] = {
         "version": RUN_EVENT_PAYLOAD_VERSION,
         "run_id": approval.run_id,

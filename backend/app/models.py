@@ -11,6 +11,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 DEFAULT_AUTO_COMPACT_THRESHOLD = 0.85
 DEFAULT_WEB_HOME_URL = "https://www.baidu.com"
+DEFAULT_WEB_SEARCH_MAX_CALLS_PER_RUN = 8
+MAX_WEB_SEARCH_MAX_CALLS_PER_RUN = 50
 
 
 class ProjectState(StrEnum):
@@ -315,12 +317,13 @@ def normalize_default_web_url(value: str) -> str:
 
 
 class ApplicationSettings(BaseModel):
-    """Global UI preferences that do not affect Agent execution."""
+    """Global UI preferences and bounded Web Access runtime defaults."""
 
     model_config = ConfigDict(extra="forbid")
 
     default_web_url: str = DEFAULT_WEB_HOME_URL
     default_project_permission_preset: ProjectPermissionPreset = DEFAULT_PROJECT_PERMISSION_PRESET
+    web_search_max_calls_per_run: int = Field(default=DEFAULT_WEB_SEARCH_MAX_CALLS_PER_RUN, ge=1, le=MAX_WEB_SEARCH_MAX_CALLS_PER_RUN)
 
     @field_validator("default_web_url", mode="before")
     @classmethod
@@ -658,6 +661,7 @@ class ContextUsage(BaseModel):
     auto_compact_threshold: float
     is_compacted: bool = False
     is_estimate: bool = True
+    usage_source: str = "estimate"
 
 
 class RuntimeEvent(BaseModel):

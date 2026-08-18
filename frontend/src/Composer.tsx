@@ -1,5 +1,5 @@
 import { ClipboardEvent, FormEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Check, ChevronDown, CircleArrowUp, CircleStop, Grid2X2Plus, Hand, ImagePlus, ShieldAlert, X, Zap } from "lucide-react";
+import { Check, ChevronDown, CircleArrowUp, CircleStop, Globe, Grid2X2Plus, Hand, ImagePlus, ShieldAlert, X, Zap } from "lucide-react";
 import { api, type McpCatalog, type McpServerDescriptor, type MessageAttachment, type ModelCapability, type PermissionPolicy, type Profile, type Project, type ProjectPermissionPreset, type SkillCatalog, type SkillDescriptor } from "./api";
 import { ContextUsageIndicator } from "./ContextUsageIndicator";
 import { ModelPicker } from "./ModelPicker";
@@ -36,6 +36,7 @@ type ComposerProps = {
 export type ComposerSessionState = {
   draft: string;
   selectedMcpRefs: string[];
+  webAccessEnabled?: boolean;
   pendingImageAttachments?: MessageAttachment[];
 };
 
@@ -77,6 +78,7 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
   const activeSessionState = usesExternalSessionState ? sessionState : localSessionState;
   const draft = activeSessionState.draft;
   const selectedMcpRefs = activeSessionState.selectedMcpRefs;
+  const webAccessEnabled = Boolean(activeSessionState.webAccessEnabled);
   const pendingImageAttachments = activeSessionState.pendingImageAttachments || [];
 
   function updateSessionState(updater: (current: ComposerSessionState) => ComposerSessionState) {
@@ -101,6 +103,10 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
     }));
   }
 
+  function updateWebAccessEnabled(enabled: boolean) {
+    updateSessionState((current) => ({ ...current, webAccessEnabled: enabled }));
+  }
+
   function updatePendingImageAttachments(next: MessageAttachment[] | ((current: MessageAttachment[]) => MessageAttachment[])) {
     updateSessionState((current) => ({
       ...current,
@@ -116,7 +122,7 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
   }, [draft]);
 
   useEffect(() => {
-    if (!usesExternalSessionState) setLocalSessionState({ draft: "", selectedMcpRefs: [] });
+    if (!usesExternalSessionState) setLocalSessionState({ draft: "", selectedMcpRefs: [], webAccessEnabled: false });
     setToolMenuOpen(false);
     setSkillMenuOpen(false);
     setMcpMenuOpen(false);
@@ -250,7 +256,7 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
     const content = draft.trim();
     if ((!content && pendingImageAttachments.length === 0) || archived || attachmentUploadCount > 0) return;
     updateDraft("");
-    const refs = selectedMcpRefs;
+    const refs = webAccessEnabled ? [...selectedMcpRefs, "builtin:web-access"] : selectedMcpRefs;
     const attachments = pendingImageAttachments;
     updatePendingImageAttachments([]);
     setMcpMenuOpen(false);
@@ -417,6 +423,7 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
             {!mcpCatalogLoading && availableMcpServers.map((server) => { const ref = mcpRefFor(server); const selectedRef = selectedMcpRefs.includes(ref); return <button type="button" className={`composer-skill-option${selectedRef ? " selected" : ""}`} role="menuitemcheckbox" aria-checked={selectedRef} key={ref} onClick={() => updateSelectedMcpRefs((current) => selectedRef ? current.filter((item) => item !== ref) : [...current, ref])}><Grid2X2Plus size={16} aria-hidden="true" /><span><strong>{server.server_id}</strong><small>{server.transport}</small></span><span className="composer-mcp-option-meta"><em>{scopeLabel(server.scope)}</em>{selectedRef && <Check size={16} aria-hidden="true" />}</span></button>; })}
           </div>}
         </div>
+        <button type="button" className={`composer-skill-selector${webAccessEnabled ? " selected" : ""}`} onClick={() => updateWebAccessEnabled(!webAccessEnabled)} disabled={archived} title={webAccessEnabled ? t("chat.disableWebAccess") : t("chat.enableWebAccess")} aria-label={webAccessEnabled ? t("chat.disableWebAccess") : t("chat.enableWebAccess")} aria-pressed={webAccessEnabled}><Globe size={17} aria-hidden="true" /></button>
         <input ref={imageInputRef} className="composer-image-input" type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => void addImageFiles(Array.from(event.target.files || []))} />
         <button type="button" className="composer-skill-selector" onClick={() => imageInputRef.current?.click()} disabled={archived || attachmentUploadCount > 0 || pendingImageAttachments.length >= 8} title={t("chat.attachImage")} aria-label={t("chat.attachImage")}><ImagePlus size={17} aria-hidden="true" /></button>
         <div className="composer-controls-spacer" />

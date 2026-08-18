@@ -10,6 +10,7 @@ from app.models import ApprovalDecision, PermissionDecision, RunStatus, RuntimeE
 from app.run_event_payloads import approval_tool_review_summaries, tool_action_summaries
 from app.service import RuntimeService
 from app.store import Store
+from app.web_access import WEB_ACCESS_CAPABILITY
 
 
 def test_approval_review_summaries_keep_full_redacted_commands():
@@ -55,6 +56,31 @@ def test_tool_action_summaries_use_the_runtime_tool_source_mapping():
     )
 
     assert summaries[0]["tool"] == {"name": "web.open", "source": "builtin"}
+
+
+def test_web_access_run_snapshots_the_configured_search_budget(tmp_path: Path):
+    service, store, _project, conversation, _adapter = tool_runtime(tmp_path)
+    store.save_application_settings(web_search_max_calls_per_run=3)
+
+    kind, _message, run = service._prepare_start(
+        conversation.id,
+        "Search the public web",
+        (WEB_ACCESS_CAPABILITY,),
+        (),
+    )
+
+    assert kind == "begin"
+    assert run.capability_snapshot["builtin"] == {
+        "version": "builtin_capability_refs.v1",
+        "refs": [WEB_ACCESS_CAPABILITY],
+    }
+    assert run.capability_snapshot["web_access"] == {
+        "version": "web_access.v1",
+        "max_search_calls_per_run": 3,
+    }
+
+    store.save_application_settings(web_search_max_calls_per_run=7)
+    assert store.run(run.id).capability_snapshot["web_access"]["max_search_calls_per_run"] == 3
 
 
 class InterruptingAdapter:

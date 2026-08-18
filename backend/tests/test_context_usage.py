@@ -259,6 +259,96 @@ def test_context_usage_api_uses_the_active_conversation_model_context_window(tmp
     assert "max_output_tokens" not in catalog["capabilities"][0]
 
 
+def test_context_usage_api_prefers_the_latest_provider_usage(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("HYPERAGENT_DATA_DIR", str(tmp_path / "data"))
+    import app.main as main
+
+    main = importlib.reload(main)
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    client = TestClient(main.app)
+
+    project = client.post("/projects/open", json={"path": str(workspace)}).json()["project"]
+    profile = client.post(
+        "/model-profiles",
+        json={"name": "Configured", "base_url": "https://models.example.test/v1", "model": "model-a"},
+    ).json()
+    assert client.put(
+        f"/model-profiles/{profile['id']}/model-capabilities",
+        json={"model_id": "model-a", "context_window": 100_000},
+    ).status_code == 200
+    conversation = client.post(
+        f"/projects/{project['id']}/conversations",
+        json={"model_profile_id": profile["id"], "model_id": "model-a"},
+    ).json()
+    _message, run = main.store.begin_run(conversation["id"], "A prior user message", {"mode": "demo"})
+    main.store.add_event(
+        run.id,
+        "model_usage",
+        {"source": "provider_usage", "input_tokens": 54_000, "output_tokens": 321, "total_tokens": 54_321},
+    )
+    main.store.mark_run(run.id, RunStatus.SUCCEEDED)
+
+    response = client.post(f"/conversations/{conversation['id']}/context-usage", json={})
+
+    assert response.status_code == 200
+    usage = response.json()
+    assert usage["is_estimate"] is False
+    assert usage["usage_source"] == "provider_usage"
+    assert usage["estimated_prompt_tokens"] == 54_321
+    assert usage["history_tokens"] == 54_321
+    assert usage["remaining_tokens"] == 100_000 - 54_321
+
+
+def test_context_usage_ignores_provider_usage_recorded_before_compaction(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("HYPERAGENT_DATA_DIR", str(tmp_path / "data"))
+    import app.main as main
+
+    main = importlib.reload(main)
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    client = TestClient(main.app)
+
+    project = client.post("/projects/open", json={"path": str(workspace)}).json()["project"]
+    profile = client.post(
+        "/model-profiles",
+        json={"name": "Configured", "base_url": "https://models.example.test/v1", "model": "model-a"},
+    ).json()
+    assert client.put(
+        f"/model-profiles/{profile['id']}/model-capabilities",
+        json={"model_id": "model-a", "context_window": 30_000},
+    ).status_code == 200
+    conversation = client.post(
+        f"/projects/{project['id']}/conversations",
+        json={"model_profile_id": profile["id"], "model_id": "model-a"},
+    ).json()
+    _message, run = main.store.begin_run(conversation["id"], "A large pre-compaction prompt", {"mode": "demo"})
+    main.store.add_event(
+        run.id,
+        "model_usage",
+        {"source": "provider_usage", "input_tokens": 29_000, "output_tokens": 500, "total_tokens": 29_500},
+    )
+    main.store.mark_run(run.id, RunStatus.SUCCEEDED)
+    main.store.record_compaction(
+        conversation["id"],
+        event_key="automatic-1",
+        source="automatic",
+        run_id=run.id,
+        summary="The useful context is now short.",
+        model_id="model-a",
+        context_window=30_000,
+        auto_compact_threshold=DEFAULT_AUTO_COMPACT_THRESHOLD,
+    )
+
+    response = client.post(f"/conversations/{conversation['id']}/context-usage", json={})
+
+    assert response.status_code == 200
+    usage = response.json()
+    assert usage["is_estimate"] is True
+    assert usage["usage_source"] == "estimate"
+    assert usage["estimated_prompt_tokens"] < 29_500
+
+
 def test_context_usage_is_isolated_between_profiles_sharing_a_base_url(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("HYPERAGENT_DATA_DIR", str(tmp_path / "data"))
     import app.main as main

@@ -132,7 +132,11 @@ def test_runtime_origin_writes_require_the_instance_request_token(tmp_path: Path
     assert token.status_code == 200
     assert token.headers["cache-control"] == "no-store"
     assert accepted.status_code == 200
-    assert accepted.json() == {"default_web_url": "https://example.com/accepted", "default_project_permission_preset": "controlled"}
+    assert accepted.json() == {
+        "default_web_url": "https://example.com/accepted",
+        "default_project_permission_preset": "controlled",
+        "web_search_max_calls_per_run": 8,
+    }
 
 
 def test_resource_content_rejects_utf8_payloads_larger_than_two_megabytes(tmp_path: Path, monkeypatch):
@@ -256,9 +260,21 @@ def test_external_url_open_only_allows_http_urls(tmp_path: Path, monkeypatch):
 def test_application_settings_persist_the_default_web_address(tmp_path: Path, monkeypatch):
     client = resource_client(tmp_path, monkeypatch)
 
-    assert client.get("/application-settings").json() == {"default_web_url": "https://www.baidu.com", "default_project_permission_preset": "controlled"}
-    saved = client.put("/application-settings", json={"default_web_url": "https://example.com/workspace"})
+    assert client.get("/application-settings").json() == {
+        "default_web_url": "https://www.baidu.com",
+        "default_project_permission_preset": "controlled",
+        "web_search_max_calls_per_run": 8,
+    }
+    saved = client.put(
+        "/application-settings",
+        json={"default_web_url": "https://example.com/workspace", "web_search_max_calls_per_run": 3},
+    )
 
     assert saved.status_code == 200
-    assert client.get("/application-settings").json() == {"default_web_url": "https://example.com/workspace", "default_project_permission_preset": "controlled"}
+    assert client.get("/application-settings").json() == {
+        "default_web_url": "https://example.com/workspace",
+        "default_project_permission_preset": "controlled",
+        "web_search_max_calls_per_run": 3,
+    }
     assert client.put("/application-settings", json={"default_web_url": "file:///C:/secret.txt"}).status_code == 422
+    assert client.put("/application-settings", json={"web_search_max_calls_per_run": 0}).status_code == 422

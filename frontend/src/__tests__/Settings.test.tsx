@@ -393,17 +393,48 @@ describe("Settings model capabilities", () => {
 
   it("saves the global default address for new Web tabs", async () => {
     vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
-    vi.spyOn(api, "applicationSettings").mockResolvedValue({ default_web_url: "https://www.baidu.com" });
-    const saveApplicationSettings = vi.spyOn(api, "saveApplicationSettings").mockResolvedValue({ default_web_url: "https://example.com" });
+    vi.spyOn(api, "applicationSettings").mockResolvedValue({ default_web_url: "https://www.baidu.com", web_search_max_calls_per_run: 8 });
+    const saveApplicationSettings = vi.spyOn(api, "saveApplicationSettings").mockResolvedValue({ default_web_url: "https://example.com", web_search_max_calls_per_run: 8 });
     renderSettings();
 
     fireEvent.click(screen.getByRole("button", { name: "Web browser" }));
+    expect(await screen.findByRole("heading", { name: "Preview browser", level: 2 })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Web Access", level: 2 })).toBeInTheDocument();
     const address = await screen.findByLabelText("Default web address");
     expect(address).toHaveValue("https://www.baidu.com");
     fireEvent.change(address, { target: { value: "https://example.com" } });
     fireEvent.click(screen.getByRole("button", { name: "Save web settings" }));
 
-    await waitFor(() => expect(saveApplicationSettings).toHaveBeenCalledWith({ default_web_url: "https://example.com" }));
+    await waitFor(() => expect(saveApplicationSettings).toHaveBeenCalledWith({
+      default_web_url: "https://example.com",
+      web_search_max_calls_per_run: 8,
+    }));
+  });
+
+  it("saves a bounded per-Run Web search limit and keeps invalid values local", async () => {
+    vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
+    vi.spyOn(api, "applicationSettings").mockResolvedValue({ default_web_url: "https://www.baidu.com", web_search_max_calls_per_run: 8 });
+    const saveApplicationSettings = vi.spyOn(api, "saveApplicationSettings").mockResolvedValue({ default_web_url: "https://www.baidu.com", web_search_max_calls_per_run: 3 });
+    renderSettings();
+
+    fireEvent.click(screen.getByRole("button", { name: "Web browser" }));
+    const limit = await screen.findByRole("spinbutton", { name: "Web searches per Run" });
+    expect(limit).toHaveValue(8);
+    expect(screen.getByText("When Web Access is enabled, search queries are sent to the configured external search provider (currently DuckDuckGo). Do not search for secrets or sensitive personal data.")).toBeInTheDocument();
+
+    fireEvent.change(limit, { target: { value: "3" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save web settings" }));
+    await waitFor(() => expect(saveApplicationSettings).toHaveBeenCalledWith({
+      default_web_url: "https://www.baidu.com",
+      web_search_max_calls_per_run: 3,
+    }));
+
+    for (const invalidValue of ["0", "51"]) {
+      fireEvent.change(limit, { target: { value: invalidValue } });
+      fireEvent.click(screen.getByRole("button", { name: "Save web settings" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent("Enter a whole-number Web search limit from 1 to 50.");
+    }
+    expect(saveApplicationSettings).toHaveBeenCalledTimes(1);
   });
 
   it("saves the default preset and current project's preset without exposing native fields", async () => {

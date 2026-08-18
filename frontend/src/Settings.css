@@ -641,6 +641,54 @@
   line-height: 1.4;
 }
 
+.web-settings-page { max-width: 860px; }
+
+.web-settings-form { max-width: 620px; }
+
+.web-settings-section {
+  padding: 18px 0;
+  border-top: 1px solid var(--border);
+}
+
+.web-settings-section:last-of-type { border-bottom: 1px solid var(--border); }
+
+.web-settings-section + .web-settings-section { margin-top: 0; }
+
+.web-settings-section-description {
+  margin: -5px 0 16px;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.web-settings-section label {
+  display: grid;
+  max-width: 430px;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.web-settings-section input {
+  width: 100%;
+  padding: 9px;
+  border: 1px solid var(--border-input);
+  outline: none;
+  background: var(--canvas);
+  color: var(--text-strong);
+}
+
+.web-settings-section input:focus { border-color: var(--accent-muted); }
+
+.web-settings-section small {
+  color: var(--text-muted);
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.web-settings-form .secret-note { margin: 14px 0 0; }
+.web-settings-form .settings-save-footer { margin-top: 15px; }
+
 .appearance-section h2 {
   margin: 0 0 13px;
   color: var(--text-strong);

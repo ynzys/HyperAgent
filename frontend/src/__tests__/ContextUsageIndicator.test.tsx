@@ -59,6 +59,28 @@ describe("ContextUsageIndicator", () => {
     expect(trigger.closest(".context-usage")).toHaveAttribute("data-tooltip", "Est. 24k / 32k context | 75%\nAuto compact: 75%\nClick to compact context");
   });
 
+  it("labels provider-reported usage as used rather than estimated", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(api, "contextUsage").mockResolvedValue({
+      estimated_prompt_tokens: 54000,
+      history_tokens: 54000,
+      draft_tokens: 0,
+      system_tokens: 0,
+      context_window: 1000000,
+      remaining_tokens: 946000,
+      usage_ratio: 0.054,
+      auto_compact_threshold: 0.85,
+      is_estimate: false,
+      usage_source: "provider_usage",
+    });
+
+    render(<ContextUsageIndicator conversationId="conversation-1" draft="" conversationRevision="message-1" modelSelectionKey="profile-1:model-1" canCompact compacting={false} onCompact={vi.fn()} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+
+    const trigger = screen.getByRole("button", { name: "Compact context" });
+    expect(trigger.closest(".context-usage")).toHaveAttribute("data-tooltip", "Used 54k / 1000k context | 5%\nAuto compact: 85%\nClick to compact context");
+  });
+
   it("does not manufacture a percentage when the context limit is unknown", async () => {
     vi.useFakeTimers();
     vi.spyOn(api, "contextUsage").mockResolvedValue({

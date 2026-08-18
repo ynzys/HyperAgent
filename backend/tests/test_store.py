@@ -305,6 +305,31 @@ def test_fresh_database_is_stamped_with_the_current_schema_version(tmp_path: Pat
     }
 
 
+def test_schema_v10_adds_the_web_search_budget_with_a_safe_default(tmp_path: Path):
+    database = tmp_path / "foundation.sqlite3"
+    connection = sqlite3.connect(database)
+    connection.executescript(
+        """
+        CREATE TABLE application_settings (
+          singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+          default_web_url TEXT NOT NULL,
+          default_project_permission_preset TEXT NOT NULL DEFAULT 'controlled',
+          updated_at TEXT NOT NULL
+        );
+        INSERT INTO application_settings
+          (singleton, default_web_url, default_project_permission_preset, updated_at)
+          VALUES (1, 'https://www.baidu.com', 'controlled', '2026-01-01T00:00:00Z');
+        PRAGMA user_version = 10;
+        """
+    )
+    connection.close()
+
+    migrated = Store(database)
+
+    assert migrated.conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+    assert migrated.application_settings().web_search_max_calls_per_run == 8
+
+
 def test_store_close_releases_the_current_thread_connection(tmp_path: Path):
     store = Store(tmp_path / "foundation.sqlite3")
     connection = store.conn

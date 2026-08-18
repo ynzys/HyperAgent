@@ -82,9 +82,10 @@ export function ContextUsageIndicator({ conversationId, draft, conversationRevis
   const threshold = compactThreshold(usage?.auto_compact_threshold);
   const thresholdReached = ratio !== null && threshold !== null && ratio >= threshold;
   const ratioText = ratio === null ? null : `${Math.round(ratio * 100)}%`;
+  const usageMeasured = usage?.is_estimate === false;
   const compactLabel = contextWindow
-    ? t("chat.contextEstimate", { prompt: formatTokens(promptTokens, t("common.unavailable")), limit: formatTokens(contextWindow, t("common.unavailable")), ratio: ratioText ? ` | ${ratioText}` : "" })
-    : t("chat.contextEstimateUnknown", { prompt: formatTokens(promptTokens, t("common.unavailable")) });
+    ? t(usageMeasured ? "chat.contextMeasured" : "chat.contextEstimate", { prompt: formatTokens(promptTokens, t("common.unavailable")), limit: formatTokens(contextWindow, t("common.unavailable")), ratio: ratioText ? ` | ${ratioText}` : "" })
+    : t(usageMeasured ? "chat.contextMeasuredUnknown" : "chat.contextEstimateUnknown", { prompt: formatTokens(promptTokens, t("common.unavailable")) });
   const status = usage
     ? `${compactLabel}${threshold ? `\n${t("chat.autoCompact", { threshold: Math.round(threshold * 100) })}` : ""}`
     : unavailable

@@ -37,6 +37,7 @@ from .mcp_adapter import McpAdapter, McpConnectionError
 from .models import (
     ApprovalDecision,
     ConversationState,
+    MAX_WEB_SEARCH_MAX_CALLS_PER_RUN,
     ModelProvider,
     ProjectPermissionPreset,
     RequestProtocol,
@@ -293,6 +294,7 @@ class ApplicationSettingsRequest(BaseModel):
 
     default_web_url: str | None = None
     default_project_permission_preset: ProjectPermissionPreset | None = None
+    web_search_max_calls_per_run: int | None = Field(default=None, ge=1, le=MAX_WEB_SEARCH_MAX_CALLS_PER_RUN)
 
     @field_validator("default_web_url")
     @classmethod
@@ -518,7 +520,11 @@ def get_application_settings():
 
 @app.put("/application-settings")
 def save_application_settings(body: ApplicationSettingsRequest):
-    return store.save_application_settings(body.default_web_url, body.default_project_permission_preset).model_dump(mode="json")
+    return store.save_application_settings(
+        body.default_web_url,
+        body.default_project_permission_preset,
+        body.web_search_max_calls_per_run,
+    ).model_dump(mode="json")
 
 
 def _skill_project(project_id: str | None):

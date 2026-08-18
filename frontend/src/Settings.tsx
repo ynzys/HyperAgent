@@ -136,6 +136,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
   const [applicationSettingsLoading, setApplicationSettingsLoading] = useState(false);
   const [applicationSettingsSaving, setApplicationSettingsSaving] = useState(false);
   const [applicationSettingsError, setApplicationSettingsError] = useState<string | null>(null);
+  const [webSearchMaxCalls, setWebSearchMaxCalls] = useState("8");
   const [defaultPermissionPreset, setDefaultPermissionPreset] = useState<ProjectPermissionPreset>("controlled");
   const [permissionPolicy, setPermissionPolicy] = useState<PermissionPolicy | null>(null);
   const [permissionPolicyLoading, setPermissionPolicyLoading] = useState(false);
@@ -219,6 +220,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
       .then((settings) => {
         if (disposed) return;
         setDefaultWebUrl(settings.default_web_url);
+        setWebSearchMaxCalls(String(settings.web_search_max_calls_per_run || 8));
         setDefaultPermissionPreset(settings.default_project_permission_preset || "controlled");
         setApplicationSettingsError(null);
       })
@@ -464,11 +466,20 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
 
   async function saveApplicationSettings(event: FormEvent) {
     event.preventDefault();
+    const maxSearchCalls = Number(webSearchMaxCalls.trim());
+    if (!Number.isInteger(maxSearchCalls) || maxSearchCalls < 1 || maxSearchCalls > 50) {
+      setApplicationSettingsError(t("settings.webSearchLimitError"));
+      return;
+    }
     setApplicationSettingsSaving(true);
     setApplicationSettingsError(null);
     try {
-      const saved = await api.saveApplicationSettings({ default_web_url: defaultWebUrl.trim() });
+      const saved = await api.saveApplicationSettings({
+        default_web_url: defaultWebUrl.trim(),
+        web_search_max_calls_per_run: maxSearchCalls,
+      });
       setDefaultWebUrl(saved.default_web_url);
+      setWebSearchMaxCalls(String(saved.web_search_max_calls_per_run || maxSearchCalls));
     } catch (reason) {
       setApplicationSettingsError((reason as Error).message);
     } finally {
@@ -640,10 +651,20 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
           {contextSettingsError && <div className="form-error" role="alert">{contextSettingsError}</div>}
           <footer className="settings-save-footer"><button className="primary" disabled={contextSettingsLoading || contextSettingsSaving}>{contextSettingsSaving ? t("common.saving") : t("settings.saveContext")}</button></footer>
         </form>
-      </section> : section === "web" ? <section className="settings-page context-settings-page">
+      </section> : section === "web" ? <section className="settings-page web-settings-page">
         <header className="settings-page-header"><div><span className="eyebrow">{t("settings.preferences")}</span><h1>{t("settings.web")}</h1><p>{t("settings.webDescription")}</p></div></header>
-        <form className="context-settings-form" onSubmit={saveApplicationSettings}>
-          <label>{t("settings.defaultWebAddress")}<input aria-label={t("settings.defaultWebAddress")} required type="url" value={defaultWebUrl} onChange={(event) => setDefaultWebUrl(event.target.value)} disabled={applicationSettingsLoading} placeholder="https://www.baidu.com" /><small>{t("settings.webAddressHint")}</small></label>
+        <form className="web-settings-form" noValidate onSubmit={saveApplicationSettings}>
+          <section className="appearance-section web-settings-section" aria-labelledby="web-preview-heading">
+            <h2 id="web-preview-heading">{t("settings.webPreview")}</h2>
+            <p className="web-settings-section-description">{t("settings.webPreviewDescription")}</p>
+            <label>{t("settings.defaultWebAddress")}<input aria-label={t("settings.defaultWebAddress")} required type="url" value={defaultWebUrl} onChange={(event) => setDefaultWebUrl(event.target.value)} disabled={applicationSettingsLoading} placeholder="https://www.baidu.com" /><small>{t("settings.webAddressHint")}</small></label>
+          </section>
+          <section className="appearance-section web-settings-section" aria-labelledby="web-access-heading">
+            <h2 id="web-access-heading">{t("settings.webAccess")}</h2>
+            <p className="web-settings-section-description">{t("settings.webAccessDescription")}</p>
+            <label>{t("settings.webSearchMaxCalls")}<input aria-label={t("settings.webSearchMaxCalls")} required type="number" min="1" max="50" step="1" inputMode="numeric" value={webSearchMaxCalls} onChange={(event) => setWebSearchMaxCalls(event.target.value)} disabled={applicationSettingsLoading} /><small>{t("settings.webSearchLimitHint")}</small></label>
+            <p className="secret-note">{t("settings.webSearchPrivacyNotice")}</p>
+          </section>
           {applicationSettingsError && <div className="form-error" role="alert">{applicationSettingsError}</div>}
           <footer className="settings-save-footer"><button className="primary" disabled={applicationSettingsLoading || applicationSettingsSaving}>{applicationSettingsSaving ? t("common.saving") : t("settings.saveWeb")}</button></footer>
         </form>

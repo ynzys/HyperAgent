@@ -12,17 +12,30 @@ from pathlib import Path
 from typing import Any
 
 from .compaction_quality import assess_compaction_summary
-from .context_usage import estimate_context_usage
+from .context_usage import estimate_context_usage, measured_context_usage
 from .attachments.service import AttachmentService
 from .attachments.vision import attachment_marker
 from pydantic import ValidationError
 
-from .models import ApprovalDecision, CapabilitySnapshotV1, ContextSettings, ContextUsage, ModelCapability, ModelProfile, RunStatus, RuntimeEvent
+from .models import (
+    ApprovalDecision,
+    CapabilitySnapshotV1,
+    ContextSettings,
+    ContextUsage,
+    DEFAULT_WEB_SEARCH_MAX_CALLS_PER_RUN,
+    MAX_WEB_SEARCH_MAX_CALLS_PER_RUN,
+    ModelCapability,
+    ModelProfile,
+    RunStatus,
+    RuntimeEvent,
+)
 from .run_event_payloads import approval_event_payload, approval_tool_review_summaries, tool_action_summaries
 from .runtime import DeepAgentsAdapter, ManualCompactionResult, RunRequest, compaction_summary_text
 from .skills import SkillManager
 from .mcp import McpManager
 from .store import Store
+from .tooling import BuiltinToolCatalog
+from .web_access import WEB_ACCESS_CAPABILITY, create_web_access_bundle
 
 logger = logging.getLogger("hyperagent.service")
 
@@ -67,10 +80,13 @@ def _approved_tool_action_signatures(snapshot: dict[str, Any]) -> set[str]:
 
 
 class RuntimeService:
-    def __init__(self, store: Store, skill_manager: SkillManager | None = None, mcp_manager: McpManager | None = None, attachment_service: AttachmentService | None = None) -> None:
+    def __init__(self, store: Store, skill_manager: SkillManager | None = None, mcp_manager: McpManager | None = None, attachment_service: AttachmentService | None = None, builtin_tool_catalog: BuiltinToolCatalog | None = None) -> None:
         self.store = store
         self.skill_manager = skill_manager or SkillManager(store.path.parent)
         self.mcp_manager = mcp_manager or McpManager(store.path.parent)
+        self.builtin_tool_catalog = builtin_tool_catalog or BuiltinToolCatalog()
+        if WEB_ACCESS_CAPABILITY not in self.builtin_tool_catalog.capabilities:
+            self.builtin_tool_catalog.register(WEB_ACCESS_CAPABILITY, create_web_access_bundle)
         self.store.sanitize_model_profile_env_names()
         self.store.redact_legacy_model_key_references()
         self.store.interrupt_incomplete_runs()
@@ -84,6 +100,31 @@ class RuntimeService:
         self._locks: dict[str, asyncio.Lock] = {}
         self._lifecycle_locks: dict[str, asyncio.Lock] = {}
         self._reconcile_checkpoint_compactions()
+
+    def _partition_capability_refs(self, capability_refs: tuple[str, ...]) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        """Validate the shared capability input while keeping MCP and built-ins separate."""
+
+        mcp_refs: list[str] = []
+        builtin_refs: list[str] = []
+        for ref in dict.fromkeys(ref.strip() for ref in capability_refs if ref.strip()):
+            if ref.startswith("mcp:"):
+                if ref.count(":") != 2:
+                    raise ValueError(f"Invalid MCP capability reference '{ref}'")
+                mcp_refs.append(ref)
+                continue
+            if ref.startswith("builtin:"):
+                if ref not in self.builtin_tool_catalog.capabilities:
+                    raise ValueError(f"Unknown built-in capability '{ref}'")
+                builtin_refs.append(ref)
+                continue
+            raise ValueError(f"Invalid capability reference '{ref}'")
+        return tuple(mcp_refs), tuple(builtin_refs)
+
+    def _web_access_snapshot(self) -> dict[str, Any]:
+        return {
+            "version": "web_access.v1",
+            "max_search_calls_per_run": self.store.application_settings().web_search_max_calls_per_run,
+        }
 
     def _lifecycle_lock(self, conversation_id: str) -> asyncio.Lock:
         return self._lifecycle_locks.setdefault(conversation_id, asyncio.Lock())
@@ -197,22 +238,32 @@ class RuntimeService:
         conversation = self.store.conversation_summary(conversation_id)
         project = self.store.project(conversation.project_id)
         permission_policy = self.store.project_permission_policy(project.id)
-        normalized_refs = tuple(dict.fromkeys(ref.strip() for ref in capability_refs if ref.strip()))
-        for ref in normalized_refs:
-            if not ref.startswith("mcp:") or ref.count(":") != 2:
-                raise ValueError(f"Invalid MCP capability reference '{ref}'")
+        mcp_refs, builtin_refs = self._partition_capability_refs(capability_refs)
         queued_run = next((run for run in self.store.queued_runs(conversation_id) if run.id not in self._tasks), None)
         if queued_run:
-            if normalized_refs:
+            if mcp_refs or builtin_refs:
                 capability_snapshot = dict(queued_run.capability_snapshot)
-                existing_mcp = capability_snapshot.get("mcp")
-                mcp_snapshot = dict(existing_mcp) if isinstance(existing_mcp, dict) else {}
-                existing_refs = tuple(ref for ref in mcp_snapshot.get("refs", []) if isinstance(ref, str))
-                merged_refs = tuple(dict.fromkeys((*existing_refs, *normalized_refs)))
-                if merged_refs != existing_refs:
-                    mcp_snapshot.setdefault("version", "mcp_capability_refs.v1")
-                    mcp_snapshot["refs"] = list(merged_refs)
-                    capability_snapshot["mcp"] = mcp_snapshot
+                if mcp_refs:
+                    existing_mcp = capability_snapshot.get("mcp")
+                    mcp_snapshot = dict(existing_mcp) if isinstance(existing_mcp, dict) else {}
+                    existing_refs = tuple(ref for ref in mcp_snapshot.get("refs", []) if isinstance(ref, str))
+                    merged_refs = tuple(dict.fromkeys((*existing_refs, *mcp_refs)))
+                    if merged_refs != existing_refs:
+                        mcp_snapshot.setdefault("version", "mcp_capability_refs.v1")
+                        mcp_snapshot["refs"] = list(merged_refs)
+                        capability_snapshot["mcp"] = mcp_snapshot
+                if builtin_refs:
+                    existing_builtin = capability_snapshot.get("builtin")
+                    builtin_snapshot = dict(existing_builtin) if isinstance(existing_builtin, dict) else {}
+                    existing_refs = tuple(ref for ref in builtin_snapshot.get("refs", []) if isinstance(ref, str))
+                    merged_refs = tuple(dict.fromkeys((*existing_refs, *builtin_refs)))
+                    if merged_refs != existing_refs:
+                        builtin_snapshot.setdefault("version", "builtin_capability_refs.v1")
+                        builtin_snapshot["refs"] = list(merged_refs)
+                        capability_snapshot["builtin"] = builtin_snapshot
+                    if WEB_ACCESS_CAPABILITY in merged_refs:
+                        capability_snapshot["web_access"] = self._web_access_snapshot()
+                if capability_snapshot != queued_run.capability_snapshot:
                     queued_run = self.store.update_run_capability_snapshot(queued_run.id, capability_snapshot)
             user_message = self.store.append_queued_run_input(queued_run.id, content, attachment_ids)
             logger.info("Message joined queued Run %s for conversation %s", queued_run.id, conversation_id)
@@ -221,8 +272,12 @@ class RuntimeService:
         profile = self._profile_for_conversation(conversation)
         snapshot = self._snapshot(profile)
         capability_snapshot = self._capability_snapshot(profile, permission_policy)
-        if normalized_refs:
-            capability_snapshot["mcp"] = {"version": "mcp_capability_refs.v1", "refs": list(normalized_refs)}
+        if mcp_refs:
+            capability_snapshot["mcp"] = {"version": "mcp_capability_refs.v1", "refs": list(mcp_refs)}
+        if builtin_refs:
+            capability_snapshot["builtin"] = {"version": "builtin_capability_refs.v1", "refs": list(builtin_refs)}
+        if WEB_ACCESS_CAPABILITY in builtin_refs:
+            capability_snapshot["web_access"] = self._web_access_snapshot()
         skill_sources = self.skill_manager.sources_for_runtime(project)
         capability_snapshot["skills"] = skill_sources.audit_payload()
         user_message, run = self.store.begin_run(
@@ -333,7 +388,7 @@ class RuntimeService:
         return profile
 
     def context_usage(self, conversation_id: str, draft: str) -> ContextUsage:
-        """Estimate the current BaseChat prompt without invoking a model provider."""
+        """Report current context usage without invoking a model provider."""
 
         conversation = self.store.conversation_summary(conversation_id)
         profile = self._profile_for_conversation(conversation)
@@ -342,6 +397,16 @@ class RuntimeService:
         effective_context = self.adapter.effective_context(binding["thread_id"])
         if not conversation.active_run_status:
             self._record_checkpoint_compaction(conversation_id, binding["thread_id"], source="recovered")
+        latest_usage = self.store.latest_model_usage(conversation_id)
+        measured_total = latest_usage.get("total_tokens") if latest_usage else None
+        if isinstance(measured_total, int) and measured_total >= 0:
+            return measured_context_usage(
+                measured_total_tokens=measured_total,
+                draft=draft,
+                context_window=capability.context_window if capability else None,
+                auto_compact_threshold=self.store.context_settings().auto_compact_threshold,
+                is_compacted=effective_context is not None,
+            )
         if effective_context:
             history = effective_context.messages
         else:
@@ -605,6 +670,20 @@ class RuntimeService:
                 project = self.store.project(conversation.project_id)
                 binding = self.store.binding(conversation.id)
                 self.store.mark_run(run_id, RunStatus.RUNNING)
+                builtin_capability_refs = tuple(
+                    ref for ref in (run.capability_snapshot.get("builtin", {}).get("refs", []) if isinstance(run.capability_snapshot.get("builtin"), dict) else [])
+                    if isinstance(ref, str)
+                )
+                web_access_snapshot = run.capability_snapshot.get("web_access")
+                web_search_limit = DEFAULT_WEB_SEARCH_MAX_CALLS_PER_RUN
+                if isinstance(web_access_snapshot, dict):
+                    configured_limit = web_access_snapshot.get("max_search_calls_per_run")
+                    if (
+                        isinstance(configured_limit, int)
+                        and not isinstance(configured_limit, bool)
+                        and 1 <= configured_limit <= MAX_WEB_SEARCH_MAX_CALLS_PER_RUN
+                    ):
+                        web_search_limit = configured_limit
                 request = RunRequest(
                     run_id=run_id,
                     thread_id=binding["thread_id"],
@@ -621,6 +700,16 @@ class RuntimeService:
                     mcp_capability_refs=tuple(
                         ref for ref in (run.capability_snapshot.get("mcp", {}).get("refs", []) if isinstance(run.capability_snapshot.get("mcp"), dict) else [])
                         if isinstance(ref, str)
+                    ),
+                    builtin_capability_refs=builtin_capability_refs,
+                    builtin_tool_bundle=(
+                        self.builtin_tool_catalog.resolve(
+                            builtin_capability_refs,
+                            run_id=run_id,
+                            max_search_calls_per_run=web_search_limit,
+                        )
+                        if builtin_capability_refs
+                        else None
                     ),
                     attachments=attachments,
                     attachment_reader=self.attachments.read,

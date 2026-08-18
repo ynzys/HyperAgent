@@ -368,6 +368,114 @@ describe("Composer image attachments", () => {
   });
 });
 
+describe("Composer Web Access", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  const controlledPolicy: PermissionPolicy = {
+    execution_backend: "local_shell",
+    filesystem_read: "interrupt",
+    filesystem_write: "interrupt",
+    execute: "interrupt",
+  };
+
+  function renderWebComposer(onSend: (content: string, capabilityRefs?: string[]) => Promise<void>, sessionState?: ComposerSessionState, onSessionStateChange?: (updater: (current: ComposerSessionState) => ComposerSessionState) => void) {
+    vi.spyOn(api, "contextUsage").mockResolvedValue({});
+    vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue(controlledPolicy);
+    render(<Composer
+      conversationId="conversation-1"
+      project={{ id: "project-1", canonical_path: "C:/workspace/demo", display_name: "Demo", trust_state: "trusted", archived: false, removed: false }}
+      queueCount={0}
+      archived={false}
+      runActive={false}
+      compacting={false}
+      cancelling={false}
+      canStop={false}
+      profiles={[]}
+      modelIdsByProfile={{}}
+      selectedProfileId=""
+      selectedModelId=""
+      contextCapabilityKey=""
+      modelSelectionDisabled={false}
+      conversationRevision="0"
+      projectPolicyVersion={0}
+      onSend={onSend}
+      onCompact={vi.fn().mockResolvedValue(undefined)}
+      onCancel={vi.fn()}
+      onModelSelect={vi.fn().mockResolvedValue(undefined)}
+      sessionState={sessionState}
+      onSessionStateChange={onSessionStateChange}
+    />);
+  }
+
+  it("does not include the built-in capability while the Globe toggle is off", async () => {
+    const onSend = vi.fn().mockResolvedValue(undefined);
+    renderWebComposer(onSend);
+
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "A normal question" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith("A normal question"));
+    expect(onSend).not.toHaveBeenCalledWith(expect.anything(), expect.arrayContaining(["builtin:web-access"]));
+  });
+
+  it("adds and removes builtin:web-access when the Globe toggle changes", async () => {
+    const onSend = vi.fn().mockResolvedValue(undefined);
+    renderWebComposer(onSend);
+
+    const toggle = screen.getByRole("button", { name: "Enable Web Access" });
+    fireEvent.click(toggle);
+    expect(screen.getByRole("button", { name: "Disable Web Access" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Search the web" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(onSend).toHaveBeenLastCalledWith("Search the web", ["builtin:web-access"]));
+
+    fireEvent.click(screen.getByRole("button", { name: "Disable Web Access" }));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Answer from context" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(onSend).toHaveBeenLastCalledWith("Answer from context"));
+  });
+
+  it("preserves MCP capability refs when Web Access is enabled", async () => {
+    const onSend = vi.fn().mockResolvedValue(undefined);
+    function Harness() {
+      const [state, setState] = useState<ComposerSessionState>({ draft: "", selectedMcpRefs: ["mcp:global:research"] });
+      return <>
+        <Composer
+          conversationId="conversation-1"
+          project={{ id: "project-1", canonical_path: "C:/workspace/demo", display_name: "Demo", trust_state: "trusted", archived: false, removed: false }}
+          queueCount={0}
+          archived={false}
+          runActive={false}
+          compacting={false}
+          cancelling={false}
+          canStop={false}
+          profiles={[]}
+          modelIdsByProfile={{}}
+          selectedProfileId=""
+          selectedModelId=""
+          contextCapabilityKey=""
+          modelSelectionDisabled={false}
+          conversationRevision="0"
+          projectPolicyVersion={0}
+          onSend={onSend}
+          onCompact={vi.fn().mockResolvedValue(undefined)}
+          onCancel={vi.fn()}
+          onModelSelect={vi.fn().mockResolvedValue(undefined)}
+          sessionState={state}
+          onSessionStateChange={(updater) => setState(updater)}
+        />
+      </>;
+    }
+    vi.spyOn(api, "contextUsage").mockResolvedValue({});
+    vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue(controlledPolicy);
+    render(<Harness />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Enable Web Access" }));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Search with MCP context" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith("Search with MCP context", ["mcp:global:research", "builtin:web-access"]));
+  });
+});
+
 describe("Composer Skills", () => {
   afterEach(() => vi.restoreAllMocks());
 

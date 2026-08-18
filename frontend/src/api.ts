@@ -178,7 +178,11 @@ export type PermissionPolicy = {
   filesystem_write: PermissionDecision;
   execute: PermissionDecision;
 };
-export type ApplicationSettings = { default_web_url: string; default_project_permission_preset?: ProjectPermissionPreset };
+export type ApplicationSettings = {
+  default_web_url: string;
+  default_project_permission_preset?: ProjectPermissionPreset;
+  web_search_max_calls_per_run?: number;
+};
 export type SendResult = { message: Message; run: Run; queued: boolean };
 export type ContextUsage = {
   estimated_prompt_tokens?: number;
@@ -191,6 +195,7 @@ export type ContextUsage = {
   auto_compact_threshold?: number | null;
   is_compacted?: boolean;
   is_estimate?: boolean;
+  usage_source?: string;
 };
 export type CompactionResult = { compacted: boolean; summarized_message_count: number };
 

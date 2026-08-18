@@ -67,3 +67,46 @@ def estimate_context_usage(
         is_compacted=is_compacted,
         is_estimate=True,
     )
+
+
+def measured_context_usage(
+    *,
+    measured_total_tokens: int,
+    draft: str,
+    context_window: int | None,
+    auto_compact_threshold: float,
+    is_compacted: bool = False,
+    usage_source: str = "provider_usage",
+) -> ContextUsage:
+    """Build context usage from the latest provider-reported model usage.
+
+    Provider usage is the best available baseline for the full prompt the
+    runtime actually sent, including system prompt, tool schemas, tool results,
+    media references, and the assistant output that is now part of history.
+    The current draft is still local, so only that increment is estimated.
+    """
+
+    baseline_tokens = max(measured_total_tokens, 0)
+    draft_tokens = _count([HumanMessage(content=draft)]) if draft else 0
+    estimated_prompt_tokens = baseline_tokens + draft_tokens
+
+    if context_window is None:
+        remaining_tokens = None
+        usage_ratio = None
+    else:
+        remaining_tokens = max(context_window - estimated_prompt_tokens, 0)
+        usage_ratio = estimated_prompt_tokens / context_window
+
+    return ContextUsage(
+        estimated_prompt_tokens=estimated_prompt_tokens,
+        history_tokens=baseline_tokens,
+        draft_tokens=draft_tokens,
+        system_tokens=0,
+        context_window=context_window,
+        remaining_tokens=remaining_tokens,
+        usage_ratio=usage_ratio,
+        auto_compact_threshold=auto_compact_threshold,
+        is_compacted=is_compacted,
+        is_estimate=False,
+        usage_source=usage_source,
+    )

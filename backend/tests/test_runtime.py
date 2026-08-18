@@ -749,6 +749,29 @@ def test_base_chat_stream_guard_keeps_normal_streaming_text():
     assert "".join(visible) == text
 
 
+def test_base_chat_tool_policy_exposes_only_explicit_web_tools():
+    class FakeRequest:
+        def __init__(self, tools):
+            self.tools = tools
+
+        def override(self, *, tools):
+            return FakeRequest(tools)
+
+    class FakeMiddleware:
+        pass
+
+    available = [SimpleNamespace(name=name) for name in ("glob", "web.search", "web.open", "execute")]
+    enabled = runtime._base_chat_tool_policy(FakeMiddleware, web_access_enabled=True).wrap_model_call(
+        FakeRequest(available), lambda value: value,
+    )
+    disabled = runtime._base_chat_tool_policy(FakeMiddleware).wrap_model_call(
+        FakeRequest(available), lambda value: value,
+    )
+
+    assert [tool.name for tool in enabled.tools] == ["web.search", "web.open"]
+    assert disabled.tools == []
+
+
 def test_native_tool_policy_hides_denied_native_tools_without_replacing_them():
     class FakeRequest:
         def __init__(self):
@@ -2700,6 +2723,105 @@ def test_deep_agents_adapter_emits_a_summary_only_for_a_new_checkpoint(tmp_path:
     replay_events = asyncio.run(_collect_runtime_events(adapter, request))
 
     assert [event.kind for event in replay_events] == ["runtime", "assistant_delta", "completed"]
+
+
+def test_deep_agents_adapter_emits_provider_usage_when_available(tmp_path: Path, monkeypatch):
+    class FakeAgentMiddleware:
+        pass
+
+    class FakeStateBackend:
+        pass
+
+    class FakeSummarizationMiddleware:
+        def __init__(self, **_kwargs: Any):
+            pass
+
+    class FakeChatOpenAI:
+        def __init__(self, **_kwargs: Any):
+            self.profile = None
+
+    class FakeAgent:
+        def stream(self, _inputs, *, config, stream_mode):
+            assert config["configurable"]["thread_id"] == "thread-1"
+            assert stream_mode == "messages"
+            return iter([
+                (
+                    AIMessage(
+                        content="Measured answer",
+                        usage_metadata={"input_tokens": 1200, "output_tokens": 34, "total_tokens": 1234},
+                        response_metadata={"model_provider": "openai", "model_name": "test-model"},
+                    ),
+                    {"ls_provider": "openai"},
+                ),
+            ])
+
+    def fake_create_deep_agent(**_kwargs: Any):
+        return _fake_compiled_agent(FakeAgent())
+
+    @contextmanager
+    def fake_model_http_client(*_args: Any, **_kwargs: Any):
+        yield object()
+
+    @contextmanager
+    def fake_checkpointer(*_args: Any, **_kwargs: Any):
+        yield object()
+
+    now = datetime.now(timezone.utc)
+    adapter = DeepAgentsAdapter(tmp_path / "runtime")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
+    monkeypatch.setattr(adapter, "_checkpoint_event_fingerprint", lambda _thread_id: (None, None))
+    monkeypatch.setattr(
+        adapter,
+        "_load_runtime_dependencies",
+        lambda: (
+            fake_create_deep_agent,
+            FakeStateBackend,
+            object,
+            object,
+            FakeAgentMiddleware,
+            FakeSummarizationMiddleware,
+            {"name": "general-purpose"},
+            SimpleNamespace(from_conn_string=fake_checkpointer),
+        ),
+    )
+
+    request = RunRequest(
+        run_id="run-1",
+        thread_id="thread-1",
+        project_path=tmp_path,
+        prompt="hello",
+        profile=ModelProfile(
+            id="profile-1",
+            name="Test profile",
+            model="test-model",
+            api_key_env="HYPERAGENT_TEST_API_KEY",
+            api_key_configured=True,
+            created_at=now,
+            updated_at=now,
+        ),
+        capability=ModelCapability(
+            profile_id="profile-1",
+            model_id="test-model",
+            context_window=10_000,
+            source="manual",
+            discovered_at=now,
+            updated_at=now,
+        ),
+    )
+
+    events = asyncio.run(_collect_runtime_events(adapter, request))
+
+    assert [event.kind for event in events] == ["runtime", "model_usage", "assistant_delta", "completed"]
+    assert events[1].payload == {
+        "source": "provider_usage",
+        "total_tokens": 1234,
+        "input_tokens": 1200,
+        "output_tokens": 34,
+        "model_provider": "openai",
+        "model_name": "test-model",
+    }
+    assert events[2].payload["text"] == "Measured answer"
 
 
 async def _collect_runtime_events(adapter: DeepAgentsAdapter, request: RunRequest):

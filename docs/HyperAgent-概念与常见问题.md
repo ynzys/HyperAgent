@@ -3,7 +3,7 @@
 > 状态：持续维护的知识文档。
 > 用途：记录设计与实现过程中的常见疑问；本文优先解释边界和机制，不替代代码、测试或正式设计稿。
 > 当前系统的存储、合同与交付状态以 [当前实现与持久化边界](HyperAgent-当前实现与持久化边界.md) 为准。
-> 当前版本：`0.1.6`。Skill M2 已完成；下一步按 [能力扩展研发指南](HyperAgent-能力扩展研发指南.md) 进入 M3 MCP 能力集成，Web Research 后置为第一个 MCP 消费场景。
+> 当前版本：`0.2.0`。Skill M2 与 MCP M3 基础版均已完成；下一步按 [能力扩展研发指南](HyperAgent-能力扩展研发指南.md) 选择 M4 Web Research 的首个 MCP 产品消费场景。MCP OAuth、可回放深度审计和版本化 Skill 运行时仍属后续项。
 
 ## 1. 先建立一个正确的心智模型
 
@@ -194,7 +194,7 @@ ProjectMemory
 | Project 级共享语义记忆、自动提炼与检索注入 | 待建设 |
 | Skill M2 目录发现、安装管理与按需加载 | 已实现 |
 | 通用 Capability Registry / 版本化 Skill 懒装配 | 待建设 |
-| MCP Server 管理与按需连接 | 初步实现，待用户手测 |
+| MCP Server 管理与按需连接 | 已完成 M3 基础版；已完成真实 stdio 用户手测及 stdio / Streamable HTTP 自动化验证 |
 | OS 级命令沙箱 | 待建设 |
 
 ## 11. 相关文档

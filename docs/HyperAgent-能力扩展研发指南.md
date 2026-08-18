@@ -1,6 +1,6 @@
 # HyperAgent 能力扩展研发指南
 
-> 状态：`v0.1.7` 后能力扩展计划入口（2026-08-15）
+> 状态：`v0.2.0` 当前能力扩展计划入口（2026-08-18）
 
 ## 1. 目标与边界
 
@@ -99,10 +99,10 @@ Command(resume={ decisions })
 
 | 预设 | 后端 | 文件 | 执行 |
 | --- | --- | --- | --- |
-| Chat only | 无工具后端 | 不可用 | 不可用 |
-| Controlled access | `filesystem` | 读取、写入均 `interrupt` | `deny` |
-| Project full access | `filesystem` | 读取、写入均 `allow` | `deny` |
+| Controlled access | `local_shell` | 读取、写入均 `interrupt` | `interrupt` |
 | Full access | `local_shell` | 读取、写入均 `allow` | `allow` |
+
+历史 `Chat only` 与 `Project full access` 预设已在 `v0.2.0` 退役；读取旧配置时统一收敛为 Controlled access，不扩大旧 Project 的权限。
 
 ## 4. 审批与恢复
 
@@ -131,13 +131,13 @@ Skill 和 MCP 仍遵循按需加载：先根据用户任务匹配能力，再加
 
 引入沙箱时，应新增一个 Deep Agents 原生后端适配选项，而不是重新引入 `workspace.*` 包装工具。
 
-## 7. v0.1.7 后未来里程碑计划
+## 7. v0.2.0 后未来里程碑计划
 
 > 用途：给下一次新会话接棒。以下是产品/架构里程碑，不是一次性大改造清单；每个里程碑都应能独立提交、独立回退、独立手测。
 
 ### 7.1 固定基线
 
-- 起点版本：`v0.1.7` 发布基线。
+- 起点版本：`v0.2.0` 发布基线。
 - 已完成基础：模型 Provider 原生端点、Tauri 开发壳、Run/Event/Approval/Permission/Capability Summary 合同、工具事件生产和持久化、side-effect RunTimeline 展示规则。
 - 默认不再反复重做：Run 状态机、Approval approve/reject/resume 链路、工具事件基础合同、普通聊天不显示持久日志卡的规则。
 - 后续改动原则：只有当新能力真实需要字段或状态时，才做 additive schema / API 扩展；不要为了“预想平台化”提前重构底座。
@@ -176,7 +176,7 @@ Skill 和 MCP 仍遵循按需加载：先根据用户任务匹配能力，再加
 
 - 新 Run 在启动时记录当时有效 Skill 的清单和内容哈希用于审计；Skill 资源不再按 Run 复制，Runtime 直接从全局和项目 Skill 目录读取。编辑、重新安装与审批恢复之间的版本固定将在独立的 Skill 版本管理机制中处理。
 - 使用 Deep Agents 原生 `SkillsMiddleware` 做渐进式发现和 `SKILL.md` 加载，不在 HyperAgent 重新实现 Skill prompt 解析器。`CompositeBackend` 将当前 Skill 根目录同时挂载为 `/skills/global/` 和 `/skills/project/`；HyperAgent 在其元数据加载层保留两个来源并加作用域名称，避免 Deep Agents 的同名去重隐藏其中一项。
-- Chat only Run 只能读取 `/skills/**`，不能读取项目文件、写入或执行。受控 workspace Run 可无额外读取审批地访问只读的 Skill 路由；项目文件和执行仍遵循该 Run 的原有权限快照与 Approval。
+- Controlled access Run 可读取已挂载的 Skill 资源；项目文件、命令和其他原生工具调用仍按同一 Run 的 Approval 决策执行。Skill 不建立旁路执行通道。
 - Full access 的本地 Shell Run 通过 `HYPERAGENT_SKILLS_GLOBAL_ROOT` 和 `HYPERAGENT_SKILLS_PROJECT_ROOT` 访问当前 Skill 目录中的资源程序。执行仍由既有 `execute` 工具和审批策略控制，不为 Skill 建立旁路执行通道。
 
 #### 审计与退出条件
@@ -234,7 +234,7 @@ Skill 和 MCP 仍遵循按需加载：先根据用户任务匹配能力，再加
 #### 信任、权限与事件
 
 - 添加/导入服务器是用户明确的配置动作；项目级配置即使被发现，也不能自行获得信任。stdio 启动和远程连接都必须经过服务器级启用/信任检查。
-- MCP 工具调用复用现有 Permission/Approval 链路。只读工具可按策略允许；未知或有副作用的工具默认进入 Approval 或 deny，不能由 MCP Server 自行扩大权限。
+- MCP 工具调用复用现有 Permission/Approval 链路。Controlled access 下所有 MCP Tool 都进入 Approval，Full access 下才直接调用；MCP Server 不能自行扩大权限。
 - 首版不做“全局网络开关”；远程 MCP 的网络访问受服务器信任和本次 Run 动态解析的能力引用约束，严格网络沙箱作为后续安全增强。
 - 复用现有 Run 事件合同：`runtime:mcp_loaded` 记录实际加载，`tool.started/completed/failed` 以 `source=mcp` 标识来源，既有 Approval 和终态事件记录审批与关闭；不另建平行的 `mcp.*` 事件族。
 
@@ -320,8 +320,8 @@ LangGraph checkpoint (持久化事实)
 
 下一次新会话建议从这里开始：
 
-1. 固定基线：确认当前是 `v0.1.7` 或其后续干净提交。
-2. 选择一个里程碑：完成 M3 MCP 手测收口后，以 M4 Web Research 验证实际消费场景；仅在多轮 MCP 使用的性能或状态需求有证据时启动 R1，不跳到 coding/subagent。
+1. 固定基线：确认当前是 `v0.2.0` 或其后续干净提交。
+2. 选择一个里程碑：M3 MCP 已完成手测收口，下一步以 M4 Web Research 验证实际消费场景；仅在多轮 MCP 使用的性能或状态需求有证据时启动 R1，不跳到 coding/subagent。
 3. 先做设计检查：确认是否需要 schema/API additive change。
 4. 再做最小实现：一个里程碑一个可手测闭环。
 5. 完成后提交、打必要 tag，并刷新 GitNexus 索引。

@@ -2,7 +2,7 @@
 
 > 后续能力研发的执行顺序和阶段状态见 [能力扩展研发指南](HyperAgent-能力扩展研发指南.md)；本文只记录代码已经实现的事实和持久化边界。
 
-> 状态：实现事实快照（`v0.1.6`，2026-08-13）。事实优先级：当前代码 > 本文；当代码与本文冲突时以代码为准。本文已复核 Skill M2、权限和持久化边界。
+> 状态：实现事实快照（`v0.2.0`，2026-08-18）。事实优先级：当前代码 > 本文；当代码与本文冲突时以代码为准。本文已复核 Skill M2、MCP M3、权限和持久化边界。
 >
 > 用途：说明当前可运行系统的边界。其他设计文档描述目标架构或后续提案；两者冲突时，以本文件和代码为准。
 >
@@ -76,8 +76,9 @@ React 只通过本机 HTTP/SSE API 访问数据。它不读取 SQLite，不持�
 | 模型选择与上下文显示 | 已完成 | Composer 模型菜单、Profile/模型能力编辑（含手动增删模型 ID）、模型 ID 溢出 hover、上下文估算。 |
 | 图片预览 | 已完成 | 缩放（滚轮/按钮/fit 模式）、拖拽平移、缩放徽章固定可见区右下角；无滚动条闪动。 |
 | 前端应用协调层 | 已完成本轮拆分 | `App` 仅负责页面装配与跨域 wiring；纯状态、项目导航和 Run 生命周期分别位于 `app-state`、`useWorkspaceNavigation`、`useRunLifecycle`。 |
-| 工具权限管理与原生工具挂载 | 已完成 | PermissionPolicy 持久化到 Project、Run 快照；四档预设：Chat only / Controlled access / Project full access / Full access；Deep Agents 原生文件工具 (`ls`/`read_file`/`glob`/`grep`/`write_file`/`edit_file`/`delete`) 及 `execute`/`task` 的 deny/interrupt/allow 决策；`FilesystemBackend` / `LocalShellBackend` 按预设挂载；原生 interrupt → Approval → resume 完整链路；Composer 菜单与 Settings 双入口权限管理 UI。 |
+| 工具权限管理与原生工具挂载 | 已完成（`v0.2.0` 收口） | PermissionPolicy 持久化到 Project、Run 快照；两档预设：Controlled access / Full access。Controlled access 通过 `LocalShellBackend` 将文件、命令、子 Agent 和 MCP 调用全部置于 Approval，Full access 直接执行；历史 Chat only / Project full access 配置读取时收敛为 Controlled access。原生 interrupt → Approval → resume 完整链路及 Composer/Settings 双入口均已保留。 |
 | Skill M2 扩展机制 | 已完成（`v0.1.6`） | 全局/项目目录发现、外部复制识别、本地/Git 安装、编辑、删除、Git 重新安装、目录打开、作用域选择、Run 按需加载与 `skill_sources.v1` 审计；Skill 资源使用实时安装目录，不创建每 Run 快照。 |
+| MCP M3 基础版 | 已完成（`v0.1.7`） | 全局/项目受信任 Server 管理、标准 JSON 导入、stdio/SSE/Streamable HTTP、发现目录、Composer 按需选择、Run 级 session、Approval、取消清理和 `mcp_loaded` / `source=mcp` Timeline 溯源；已完成真实 stdio 用户手测及 stdio/Streamable HTTP 自动化验证。 |
 | 运行时复用/预热 | 暂缓 | 仍按 Run 构建 Agent、checkpointer 与 HTTP client；只完成了首轮运行状态反馈。 |
 | `canonical_path` 迁移 | 暂缓至 S6 | 尚未引入 `WorkspaceRef` 或 `WorkspaceBackend`。 |
 | 可分发桌面应用 | 暂缓 | 不含 sidecar、安装包、签名或自动更新。 |

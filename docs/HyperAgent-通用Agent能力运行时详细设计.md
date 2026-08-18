@@ -1004,9 +1004,9 @@ Phase A-F 是架构阶段；实际开发应按下面的“每片都能运行和�
 
 ## 20. 当前下一步
 
-> 状态（`v0.1.6`）：RunTimeline-lite、权限/能力摘要与标准目录 Skill M2 已完成。以下旧清单仅保留设计背景；当前执行顺序以 [能力扩展研发指南](HyperAgent-能力扩展研发指南.md) 为准。
+> 状态（`v0.2.0`）：RunTimeline-lite、权限/能力摘要、标准目录 Skill M2 和 MCP M3 基础版已完成。以下旧清单仅保留设计背景；当前执行顺序以 [能力扩展研发指南](HyperAgent-能力扩展研发指南.md) 为准。
 
-下一步先实现 M3 MCP 能力集成：
+M3 MCP 已完成；下一步选择 M4 Web Research 作为第一个 MCP 产品消费场景：
 
 1. 定义 MCP Server 的全局/项目配置、作用域、信任、传输和脱敏快照。
 2. 复用官方 MCP SDK 与 `langchain-mcp-adapters`，打通 stdio、SSE、Streamable HTTP 的枚举、连接、工具转换和 session 清理。

@@ -162,3 +162,10 @@
   font-size: 11px;
   line-height: 1.5;
 }
+
+.conversation-title { font-size: 13px; }
+.conversation-meta { font-size: var(--font-size-meta); }
+.conversation-menu-note { font-size: var(--font-size-meta); line-height: 1.45; }
+.conversation-rename input { font-size: var(--font-size-control); }
+.conversation-rename-actions button { font-size: var(--font-size-meta); }
+.conversation-empty { font-size: var(--font-size-help); line-height: 1.55; }

@@ -220,3 +220,18 @@
 @media (max-width: 860px) {
   .preview-rail.open { display: none; }
 }
+
+.resource-breadcrumb { font-size: var(--font-size-meta); }
+.resource-explorer header strong { font-size: var(--font-size-meta); font-weight: 600; letter-spacing: .04em; }
+.resource-explorer-empty,
+.resource-tree-load-more { font-size: var(--font-size-help); line-height: 1.5; }
+.resource-tree-row { min-height: 30px; font-size: var(--font-size-control); }
+.resource-context-menu button { min-height: 32px; font-size: var(--font-size-control); }
+.resource-empty { font-size: var(--font-size-help); }
+.resource-empty strong { font-size: var(--font-size-control); font-weight: 600; }
+.resource-empty button { font-size: var(--font-size-control); }
+.resource-text { font: var(--font-size-body)/1.7 var(--font-sans); }
+.resource-editor { font: var(--font-size-code)/1.6 var(--font-mono); }
+.resource-markdown { font-size: var(--font-size-body); line-height: 1.7; }
+.resource-image-zoom-badge { font-size: var(--font-size-meta); }
+.resource-web-toolbar input { font-size: var(--font-size-control); }

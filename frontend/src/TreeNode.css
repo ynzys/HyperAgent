@@ -24,3 +24,5 @@
 
 .folder { color: var(--text-control); }
 .file { color: var(--text-secondary); }
+
+.tree-row { min-height: 30px; height: 30px; font-size: var(--font-size-control); }

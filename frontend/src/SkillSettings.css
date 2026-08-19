@@ -175,3 +175,18 @@
   .skill-detail-heading > div:first-child { flex-basis: 100%; }
   .skill-detail-actions { margin-left: auto; }
 }
+
+/* Typography baseline: Skills uses the same list and form hierarchy as MCP. */
+.skill-catalog-heading { font-size: var(--font-size-meta); font-weight: 600; letter-spacing: .04em; }
+.skill-list-name { font-size: var(--font-size-control); font-weight: 600; }
+.skill-list-meta { font-size: var(--font-size-meta); }
+.skill-empty { font-size: var(--font-size-help); line-height: 1.55; }
+.skill-detail-heading h2 { font-size: 18px; font-weight: 600; }
+.skill-detail-heading p { font-size: var(--font-size-help); line-height: 1.55; }
+.skill-metadata span,
+.skill-metadata .skill-source-link span { font-size: var(--font-size-meta); }
+.skill-editor-label,
+.skill-install-form label { font-size: var(--font-size-label); line-height: 1.4; }
+.skill-editor-label { font-size: var(--font-size-meta); font-weight: 600; letter-spacing: .04em; }
+.skill-editor-label textarea { font: var(--font-size-code)/1.6 var(--font-mono); }
+.skill-install-form input { min-height: 38px; font-size: var(--font-size-control); line-height: 1.4; }

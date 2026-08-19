@@ -107,6 +107,11 @@
   line-height: 1.45;
 }
 
+.message-content { font-size: var(--font-size-body); line-height: 1.72; }
+.message-image-attachment-unavailable { font-size: var(--font-size-meta); }
+.message-timestamp { font-size: var(--font-size-meta); line-height: 1.4; }
+.message.system .message-content { font-size: var(--font-size-help); line-height: 1.5; }
+
 .typing::after {
   width: 6px;
   height: 12px;

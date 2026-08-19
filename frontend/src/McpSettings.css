@@ -85,3 +85,33 @@
 .mcp-discovery-grid li strong { color: var(--text-secondary); font-size: 10px; }
 .mcp-discovery-grid li span, .mcp-discovery-grid p { margin: 0; color: var(--text-muted); font-size: 10px; line-height: 1.4; }
 @media (max-width: 700px) { .mcp-settings-layout { grid-template-columns: minmax(0, 1fr); } .mcp-catalog { max-height: 260px; overflow: auto; border-right: 0; border-bottom: 1px solid var(--border); } .mcp-detail { padding: 18px; } .mcp-json-footer { align-items: stretch; flex-direction: column; } .mcp-json-footer button { justify-content: center; } .mcp-discovery-grid { grid-template-columns: minmax(0, 1fr); } .mcp-import-file-row { grid-template-columns: minmax(0, 1fr) auto auto; } .mcp-import-templates { align-items: start; flex-direction: column; gap: 6px; } .mcp-mapping-head { display: none; } .mcp-mapping-row { grid-template-columns: minmax(0, 1fr) 32px; } .mcp-mapping-row input:first-child { grid-column: 1; } .mcp-mapping-row input:nth-child(2) { grid-column: 1; } .mcp-mapping-row button { grid-column: 2; grid-row: 1 / span 2; } }
+
+/* Typography baseline: MCP labels, values and supporting copy share form tokens. */
+.mcp-scope-tabs button,
+.mcp-source-tabs button { min-height: 38px; font-size: var(--font-size-control); }
+.mcp-catalog-heading { font-size: var(--font-size-meta); font-weight: 600; letter-spacing: .04em; }
+.mcp-list-name { font-size: var(--font-size-control); font-weight: 600; }
+.mcp-list-meta { font-size: var(--font-size-meta); }
+.mcp-empty { font-size: var(--font-size-help); line-height: 1.55; }
+.mcp-detail label,
+.mcp-mapping-field { font-size: var(--font-size-label); line-height: 1.4; }
+.mcp-detail-heading h2 { font-size: 18px; font-weight: 600; }
+.mcp-detail input,
+.mcp-detail select,
+.mcp-detail textarea { font-size: var(--font-size-control); line-height: 1.45; }
+.mcp-detail textarea { font-family: var(--font-mono); font-size: var(--font-size-code); }
+.mcp-detail small,
+.mcp-import-form p { font-size: var(--font-size-help); line-height: 1.55; }
+.mcp-import-templates { font-size: var(--font-size-help); }
+.mcp-import-templates button,
+.mcp-add-mapping { min-height: 34px; font-size: var(--font-size-control); }
+.mcp-mapping-head { font-size: var(--font-size-meta); }
+.mcp-mapping-row input { font-family: var(--font-mono); font-size: var(--font-size-code); }
+.mcp-json-textarea { font-size: var(--font-size-code) !important; line-height: 1.6; }
+.mcp-discovery { font-size: var(--font-size-help); }
+.mcp-discovery-heading strong { font-size: var(--font-size-control); }
+.mcp-discovery-date { font-size: var(--font-size-meta); }
+.mcp-discovery-grid h3 { font-size: var(--font-size-control); }
+.mcp-discovery-grid li strong { font-size: var(--font-size-meta); }
+.mcp-discovery-grid li span,
+.mcp-discovery-grid p { font-size: var(--font-size-help); line-height: 1.5; }

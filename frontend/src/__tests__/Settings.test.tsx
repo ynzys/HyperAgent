@@ -394,6 +394,8 @@ describe("Settings model capabilities", () => {
   it("saves the global default address for new Web tabs", async () => {
     vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
     vi.spyOn(api, "applicationSettings").mockResolvedValue({ default_web_url: "https://www.baidu.com", web_search_max_calls_per_run: 8 });
+    vi.spyOn(api, "webSettings").mockResolvedValue({ provider: "duckduckgo", max_search_calls_per_run: 8, tavily_api_key_configured: false, tavily_api_key_length: 0 });
+    vi.spyOn(api, "saveWebSettings").mockResolvedValue({ provider: "duckduckgo", max_search_calls_per_run: 8, tavily_api_key_configured: false, tavily_api_key_length: 0 });
     const saveApplicationSettings = vi.spyOn(api, "saveApplicationSettings").mockResolvedValue({ default_web_url: "https://example.com", web_search_max_calls_per_run: 8 });
     renderSettings();
 
@@ -403,17 +405,18 @@ describe("Settings model capabilities", () => {
     const address = await screen.findByLabelText("Default web address");
     expect(address).toHaveValue("https://www.baidu.com");
     fireEvent.change(address, { target: { value: "https://example.com" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save web settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save preview settings" }));
 
     await waitFor(() => expect(saveApplicationSettings).toHaveBeenCalledWith({
       default_web_url: "https://example.com",
-      web_search_max_calls_per_run: 8,
     }));
   });
 
   it("saves a bounded per-Run Web search limit and keeps invalid values local", async () => {
     vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
     vi.spyOn(api, "applicationSettings").mockResolvedValue({ default_web_url: "https://www.baidu.com", web_search_max_calls_per_run: 8 });
+    vi.spyOn(api, "webSettings").mockResolvedValue({ provider: "duckduckgo", max_search_calls_per_run: 8, tavily_api_key_configured: false, tavily_api_key_length: 0 });
+    const saveWebSettings = vi.spyOn(api, "saveWebSettings").mockResolvedValue({ provider: "duckduckgo", max_search_calls_per_run: 3, tavily_api_key_configured: false, tavily_api_key_length: 0 });
     const saveApplicationSettings = vi.spyOn(api, "saveApplicationSettings").mockResolvedValue({ default_web_url: "https://www.baidu.com", web_search_max_calls_per_run: 3 });
     renderSettings();
 
@@ -423,18 +426,101 @@ describe("Settings model capabilities", () => {
     expect(screen.getByText("When Web Access is enabled, search queries are sent to the configured external search provider (currently DuckDuckGo). Do not search for secrets or sensitive personal data.")).toBeInTheDocument();
 
     fireEvent.change(limit, { target: { value: "3" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save web settings" }));
-    await waitFor(() => expect(saveApplicationSettings).toHaveBeenCalledWith({
-      default_web_url: "https://www.baidu.com",
-      web_search_max_calls_per_run: 3,
-    }));
+    fireEvent.click(screen.getByRole("button", { name: "Save Web Access settings" }));
+    expect(saveApplicationSettings).not.toHaveBeenCalled();
+    await waitFor(() => expect(saveWebSettings).toHaveBeenCalledWith({ provider: "duckduckgo", max_search_calls_per_run: 3 }));
 
     for (const invalidValue of ["0", "51"]) {
       fireEvent.change(limit, { target: { value: invalidValue } });
-      fireEvent.click(screen.getByRole("button", { name: "Save web settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save Web Access settings" }));
       expect(await screen.findByRole("alert")).toHaveTextContent("Enter a whole-number Web search limit from 1 to 50.");
     }
-    expect(saveApplicationSettings).toHaveBeenCalledTimes(1);
+    expect(saveApplicationSettings).not.toHaveBeenCalled();
+  });
+
+  it("stores a Tavily key through Web Access settings without exposing the saved value", async () => {
+    vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
+    vi.spyOn(api, "applicationSettings").mockResolvedValue({ default_web_url: "https://www.baidu.com", web_search_max_calls_per_run: 8 });
+    vi.spyOn(api, "webSettings").mockResolvedValue({ provider: "duckduckgo", max_search_calls_per_run: 8, tavily_api_key_configured: false, tavily_api_key_length: 0 });
+    vi.spyOn(api, "saveApplicationSettings").mockResolvedValue({ default_web_url: "https://www.baidu.com", web_search_max_calls_per_run: 8 });
+    const saveWebSettings = vi.spyOn(api, "saveWebSettings").mockResolvedValue({ provider: "tavily", max_search_calls_per_run: 8, tavily_api_key_configured: true, tavily_api_key_length: "test-tavily-key".length });
+    renderSettings();
+
+    fireEvent.click(screen.getByRole("button", { name: "Web browser" }));
+    fireEvent.change(await screen.findByLabelText("Search provider"), { target: { value: "tavily" } });
+    fireEvent.change(screen.getByLabelText("Tavily API key", { selector: "input" }), { target: { value: "test-tavily-key" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save Web Access settings" }));
+
+    await waitFor(() => expect(saveWebSettings).toHaveBeenCalledWith({
+      provider: "tavily",
+      max_search_calls_per_run: 8,
+      tavily_api_key: "test-tavily-key",
+    }));
+    expect(screen.getByLabelText("Tavily API key", { selector: "input" })).not.toHaveValue("test-tavily-key");
+  });
+
+  it("keeps a saved Tavily key masked while allowing controlled copy and reveal", async () => {
+    vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
+    vi.spyOn(api, "applicationSettings").mockResolvedValue({ default_web_url: "https://www.baidu.com", web_search_max_calls_per_run: 8 });
+    vi.spyOn(api, "webSettings").mockResolvedValue({ provider: "tavily", max_search_calls_per_run: 8, tavily_api_key_configured: true, tavily_api_key_length: "saved-tavily-key".length });
+    const tavilyApiKey = vi.spyOn(api, "tavilyApiKey").mockResolvedValue({ api_key: "saved-tavily-key" });
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    renderSettings();
+
+    fireEvent.click(screen.getByRole("button", { name: "Web browser" }));
+    const key = await screen.findByLabelText("Tavily API key", { selector: "input" });
+    expect(key).toHaveAttribute("type", "password");
+    expect(key).not.toHaveValue("saved-tavily-key");
+    expect(key).toHaveValue("*".repeat("saved-tavily-key".length));
+    expect(screen.queryByText("DuckDuckGo works without an account. Tavily uses the key stored in HyperAgent's local Runtime `.env`.")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Clear Tavily key" })).toHaveClass("api-key-clear");
+
+    fireEvent.click(screen.getByRole("button", { name: "Copy Tavily API key" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("saved-tavily-key"));
+    expect(key).toHaveAttribute("type", "password");
+
+    fireEvent.click(screen.getByRole("button", { name: "Show Tavily API key" }));
+    await waitFor(() => expect(tavilyApiKey).toHaveBeenCalledTimes(2));
+    expect(key).toHaveAttribute("type", "text");
+    expect(key).toHaveValue("saved-tavily-key");
+
+    fireEvent.click(screen.getByRole("button", { name: "Hide Tavily API key" }));
+    expect(key).toHaveAttribute("type", "password");
+  });
+
+  it("keeps generic Runtime values masked until shown and can copy one without revealing it", async () => {
+    vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
+    vi.spyOn(api, "environmentSettings").mockResolvedValue({ variables: [{ name: "MCP_TOKEN", configured: true, value_length: "secret-value".length }], storage: "local_runtime_env" });
+    const environmentVariableValue = vi.spyOn(api, "environmentVariableValue").mockResolvedValue({ value: "secret-value" });
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    renderSettings();
+
+    fireEvent.click(screen.getByRole("button", { name: "Environment" }));
+    expect(await screen.findByText("Name")).toBeInTheDocument();
+    expect(screen.getByText("Value")).toBeInTheDocument();
+    expect(screen.getByLabelText("Name for MCP_TOKEN")).toHaveValue("MCP_TOKEN");
+    expect(screen.queryByText("Configured; value hidden.")).not.toBeInTheDocument();
+    const variableValue = await screen.findByLabelText("Value for MCP_TOKEN");
+    expect(variableValue).toHaveAttribute("type", "password");
+    expect(variableValue).not.toHaveValue("secret-value");
+    expect(variableValue).toHaveValue("*".repeat("secret-value".length));
+    expect(environmentVariableValue).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Copy value for MCP_TOKEN" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("secret-value"));
+    expect(variableValue).toHaveAttribute("type", "password");
+    expect(environmentVariableValue).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Show value for MCP_TOKEN" }));
+    await waitFor(() => expect(environmentVariableValue).toHaveBeenCalledTimes(2));
+    expect(variableValue).toHaveAttribute("type", "text");
+    expect(variableValue).toHaveValue("secret-value");
+
+    fireEvent.click(screen.getByRole("button", { name: "Hide value for MCP_TOKEN" }));
+    expect(variableValue).toHaveAttribute("type", "password");
+    expect(variableValue).not.toHaveValue("secret-value");
   });
 
   it("saves the default preset and current project's preset without exposing native fields", async () => {

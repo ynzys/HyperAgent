@@ -56,10 +56,12 @@ class McpConnectionError(RuntimeError):
     """Connection/initialization failure safe to show in Settings."""
 
 
-def _expand(value: str, *, field: str) -> str:
+def _expand(value: str, *, field: str, variables: Mapping[str, str] | None = None) -> str:
+    context = variables if variables is not None else os.environ
+
     def replace(match: re.Match[str]) -> str:
         name, default = match.group(1), match.group(2)
-        resolved = os.environ.get(name)
+        resolved = context.get(name)
         if resolved:
             return resolved
         if default is not None:
@@ -72,30 +74,44 @@ def _expand(value: str, *, field: str) -> str:
     return result
 
 
-def _expanded_mapping(values: Mapping[str, Any], *, field: str) -> dict[str, str]:
-    return {str(key): _expand(str(value), field=f"{field}.{key}") for key, value in values.items()}
+def _expanded_mapping(values: Mapping[str, Any], *, field: str, variables: Mapping[str, str] | None = None) -> dict[str, str]:
+    return {str(key): _expand(str(value), field=f"{field}.{key}", variables=variables) for key, value in values.items()}
+
+
+def _environment_context(config: Mapping[str, Any]) -> tuple[dict[str, str], dict[str, str]]:
+    """Resolve one MCP's local variables over HyperAgent/host environment."""
+
+    baseline = dict(os.environ)
+    local_values = config.get("env", {})
+    if not isinstance(local_values, Mapping):
+        local_values = {}
+    local = _expanded_mapping(local_values, field="env", variables=baseline)
+    merged = dict(baseline)
+    merged.update(local)
+    return merged, local
 
 
 def connection_from_config(config: Mapping[str, Any]) -> dict[str, Any]:
     """Translate the persisted wrapper into langchain-mcp-adapters input."""
 
     transport = normalize_transport(config.get("type"), command=config.get("command"), url=config.get("url"))
+    variables, local_env = _environment_context(config)
     connection: dict[str, Any] = {"transport": transport}
     if transport == "stdio":
-        connection["command"] = _expand(str(config["command"]), field="command")
-        connection["args"] = [_expand(str(value), field=f"args[{index}]") for index, value in enumerate(config.get("args", []))]
+        connection["command"] = _expand(str(config["command"]), field="command", variables=variables)
+        connection["args"] = [_expand(str(value), field=f"args[{index}]", variables=variables) for index, value in enumerate(config.get("args", []))]
         # MCP's stdio adapter receives an explicit environment mapping. Merge
         # with the host environment so installed commands resolve naturally.
-        env = dict(os.environ)
+        env = dict(variables)
         npm_global_bin = config.get("npmGlobalBin")
         if isinstance(npm_global_bin, str) and npm_global_bin.strip():
             inherited_path = env.get("PATH", "")
             env["PATH"] = npm_global_bin + (os.pathsep + inherited_path if inherited_path else "")
-        env.update(_expanded_mapping(config.get("env", {}), field="env"))
+        env.update(local_env)
         connection["env"] = env
     else:
-        connection["url"] = _expand(str(config["url"]), field="url")
-        connection["headers"] = _expanded_mapping(config.get("headers", {}), field="headers")
+        connection["url"] = _expand(str(config["url"]), field="url", variables=variables)
+        connection["headers"] = _expanded_mapping(config.get("headers", {}), field="headers", variables=variables)
     return connection
 
 

@@ -362,6 +362,64 @@ describe("api.chooseProjectFolder", () => {
   });
 });
 
+describe("api.webSettings", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("reads Web Access state and writes a Tavily key through the protected local endpoint", async () => {
+    const response = { provider: "tavily", max_search_calls_per_run: 4, tavily_api_key_configured: true };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ provider: "duckduckgo", max_search_calls_per_run: 8, tavily_api_key_configured: false }), { status: 200 }))
+      .mockResolvedValueOnce(runtimeTokenResponse())
+      .mockResolvedValueOnce(new Response(JSON.stringify(response), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(api.webSettings()).resolves.toEqual({ provider: "duckduckgo", max_search_calls_per_run: 8, tavily_api_key_configured: false });
+    await expect(api.saveWebSettings({ provider: "tavily", max_search_calls_per_run: 4, tavily_api_key: "local-key" })).resolves.toEqual(response);
+    expect(fetchMock).toHaveBeenNthCalledWith(1, "http://127.0.0.1:8765/web-settings", undefined);
+    expect(fetchMock).toHaveBeenNthCalledWith(2, "http://127.0.0.1:8765/runtime/request-token");
+    expect(fetchMock).toHaveBeenNthCalledWith(3, "http://127.0.0.1:8765/web-settings", expect.objectContaining({
+      method: "PUT",
+      body: JSON.stringify({ provider: "tavily", max_search_calls_per_run: 4, tavily_api_key: "local-key" }),
+    }));
+    expectRuntimeToken(fetchMock.mock.calls[2][1]);
+  });
+});
+
+describe("api.environmentSettings", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("reads and writes masked local Runtime environment variables", async () => {
+    const response = { variables: [{ name: "MCP_TOKEN", configured: true }], storage: "local_runtime_env" };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ variables: [], storage: "local_runtime_env" }), { status: 200 }))
+      .mockResolvedValueOnce(runtimeTokenResponse())
+      .mockResolvedValueOnce(new Response(JSON.stringify(response), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(api.environmentSettings()).resolves.toEqual({ variables: [], storage: "local_runtime_env" });
+    await expect(api.saveEnvironmentVariable("MCP_TOKEN", "secret")).resolves.toEqual(response);
+    expect(fetchMock).toHaveBeenNthCalledWith(1, "http://127.0.0.1:8765/environment-settings", undefined);
+    expect(fetchMock).toHaveBeenNthCalledWith(3, "http://127.0.0.1:8765/environment-settings", expect.objectContaining({
+      method: "PUT",
+      body: JSON.stringify({ name: "MCP_TOKEN", value: "secret" }),
+    }));
+    expectRuntimeToken(fetchMock.mock.calls[2][1]);
+  });
+
+  it("uses the protected local endpoint only when a generic variable value is explicitly requested", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(runtimeTokenResponse())
+      .mockResolvedValueOnce(new Response(JSON.stringify({ value: "secret" }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(api.environmentVariableValue("MCP_TOKEN")).resolves.toEqual({ value: "secret" });
+    expect(fetchMock).toHaveBeenNthCalledWith(1, "http://127.0.0.1:8765/runtime/request-token");
+    expect(fetchMock).toHaveBeenNthCalledWith(2, "http://127.0.0.1:8765/environment-settings/MCP_TOKEN/value", expect.anything());
+    expectRuntimeToken(fetchMock.mock.calls[1][1]);
+  });
+});
+
 describe("api.chooseSkillDirectory", () => {
   afterEach(() => vi.unstubAllGlobals());
 

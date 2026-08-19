@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { ArrowLeft, Check, Copy, Eye, EyeOff, Gauge, Globe, Grid2X2Plus, Monitor, Moon, Palette, Settings2, ShieldCheck, Sun, Zap } from "lucide-react";
-import { api, ModelCatalog, ModelProvider, PermissionPolicy, Profile, Project, ProjectPermissionPreset, RequestProtocol, TransportMode } from "./api";
+import { ArrowLeft, Check, Copy, Eye, EyeOff, Gauge, Globe, Grid2X2Plus, KeyRound, Monitor, Moon, Palette, Settings2, ShieldCheck, Sun, Trash2, Undo2, Zap } from "lucide-react";
+import { api, ModelCatalog, ModelProvider, PermissionPolicy, Profile, Project, ProjectPermissionPreset, RequestProtocol, TransportMode, WebSearchProvider } from "./api";
 import type { AccentPreference, ThemePreference } from "./appearance-types";
 import { ModelCapabilityEditor } from "./ModelCapabilityEditor";
 import { PERMISSION_PRESETS, presetForPolicy } from "./permissionPresets";
@@ -104,7 +104,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
   const { preference, setPreference, t } = useI18n();
   const permissionTitle = (preset: ProjectPermissionPreset) => preset === "controlled" ? t("settings.permissionControlled") : t("settings.permissionFullAccess");
   const permissionDetail = (preset: ProjectPermissionPreset) => preset === "controlled" ? t("settings.permissionControlledDetail") : t("settings.permissionFullAccessDetail");
-  const [section, setSection] = useState<"models" | "context" | "web" | "permissions" | "skills" | "mcp" | "appearance">("models");
+  const [section, setSection] = useState<"models" | "context" | "web" | "environment" | "permissions" | "skills" | "mcp" | "appearance">("models");
   const [selectedId, setSelectedId] = useState<string | null>(
     profiles.find((profile) => profile.is_default)?.id || profiles[0]?.id || null,
   );
@@ -137,6 +137,26 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
   const [applicationSettingsSaving, setApplicationSettingsSaving] = useState(false);
   const [applicationSettingsError, setApplicationSettingsError] = useState<string | null>(null);
   const [webSearchMaxCalls, setWebSearchMaxCalls] = useState("8");
+  const [webSettingsLoading, setWebSettingsLoading] = useState(false);
+  const [webSettingsSaving, setWebSettingsSaving] = useState(false);
+  const [webSettingsError, setWebSettingsError] = useState<string | null>(null);
+  const [webSearchProvider, setWebSearchProvider] = useState<WebSearchProvider>("duckduckgo");
+  const [tavilyApiKey, setTavilyApiKey] = useState("");
+  const [tavilyApiKeyConfigured, setTavilyApiKeyConfigured] = useState(false);
+  const [tavilyApiKeyLength, setTavilyApiKeyLength] = useState(0);
+  const [tavilyApiKeyMasked, setTavilyApiKeyMasked] = useState(false);
+  const [tavilyApiKeyVisible, setTavilyApiKeyVisible] = useState(false);
+  const [tavilyApiKeyCopied, setTavilyApiKeyCopied] = useState(false);
+  const [clearTavilyApiKey, setClearTavilyApiKey] = useState(false);
+  const [environmentVariables, setEnvironmentVariables] = useState<Array<{ name: string; configured: boolean; value_length: number }>>([]);
+  const [revealedEnvironmentValues, setRevealedEnvironmentValues] = useState<Record<string, string>>({});
+  const [environmentValueLoading, setEnvironmentValueLoading] = useState<Record<string, boolean>>({});
+  const [environmentValueCopied, setEnvironmentValueCopied] = useState<string | null>(null);
+  const [environmentName, setEnvironmentName] = useState("");
+  const [environmentValue, setEnvironmentValue] = useState("");
+  const [environmentSettingsLoading, setEnvironmentSettingsLoading] = useState(false);
+  const [environmentSettingsSaving, setEnvironmentSettingsSaving] = useState(false);
+  const [environmentSettingsError, setEnvironmentSettingsError] = useState<string | null>(null);
   const [defaultPermissionPreset, setDefaultPermissionPreset] = useState<ProjectPermissionPreset>("controlled");
   const [permissionPolicy, setPermissionPolicy] = useState<PermissionPolicy | null>(null);
   const [permissionPolicyLoading, setPermissionPolicyLoading] = useState(false);
@@ -209,6 +229,40 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
       .finally(() => {
         if (!disposed) setContextSettingsLoading(false);
       });
+    return () => { disposed = true; };
+  }, [section]);
+
+  useEffect(() => {
+    if (section !== "environment") return;
+    let disposed = false;
+    setEnvironmentSettingsLoading(true);
+    void api.environmentSettings()
+      .then((settings) => { if (!disposed) { setEnvironmentVariables(settings.variables); setRevealedEnvironmentValues({}); setEnvironmentValueLoading({}); setEnvironmentValueCopied(null); setEnvironmentSettingsError(null); } })
+      .catch((reason) => { if (!disposed) setEnvironmentSettingsError((reason as Error).message); })
+      .finally(() => { if (!disposed) setEnvironmentSettingsLoading(false); });
+    return () => { disposed = true; };
+  }, [section]);
+
+  useEffect(() => {
+    if (section !== "web") return;
+    let disposed = false;
+    setWebSettingsLoading(true);
+    void api.webSettings()
+      .then((settings) => {
+        if (disposed) return;
+        setWebSearchProvider(settings.provider);
+        setWebSearchMaxCalls(String(settings.max_search_calls_per_run));
+        setTavilyApiKeyConfigured(settings.tavily_api_key_configured);
+        setTavilyApiKeyLength(settings.tavily_api_key_length);
+        setTavilyApiKey(settings.tavily_api_key_configured ? apiKeyMask(settings.tavily_api_key_length) : "");
+        setTavilyApiKeyMasked(settings.tavily_api_key_configured);
+        setTavilyApiKeyVisible(false);
+        setTavilyApiKeyCopied(false);
+        setClearTavilyApiKey(false);
+        setWebSettingsError(null);
+      })
+      .catch((reason) => { if (!disposed) setWebSettingsError((reason as Error).message); })
+      .finally(() => { if (!disposed) setWebSettingsLoading(false); });
     return () => { disposed = true; };
   }, [section]);
 
@@ -464,26 +518,102 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
     }
   }
 
-  async function saveApplicationSettings(event: FormEvent) {
+  async function saveWebPreviewSettings(event: FormEvent) {
     event.preventDefault();
-    const maxSearchCalls = Number(webSearchMaxCalls.trim());
-    if (!Number.isInteger(maxSearchCalls) || maxSearchCalls < 1 || maxSearchCalls > 50) {
-      setApplicationSettingsError(t("settings.webSearchLimitError"));
-      return;
-    }
     setApplicationSettingsSaving(true);
     setApplicationSettingsError(null);
     try {
       const saved = await api.saveApplicationSettings({
         default_web_url: defaultWebUrl.trim(),
-        web_search_max_calls_per_run: maxSearchCalls,
       });
       setDefaultWebUrl(saved.default_web_url);
-      setWebSearchMaxCalls(String(saved.web_search_max_calls_per_run || maxSearchCalls));
     } catch (reason) {
       setApplicationSettingsError((reason as Error).message);
     } finally {
       setApplicationSettingsSaving(false);
+    }
+  }
+
+  function beginTavilyApiKeyEdit() {
+    if (tavilyApiKeyMasked) {
+      setTavilyApiKey("");
+      setTavilyApiKeyMasked(false);
+      setTavilyApiKeyVisible(false);
+    }
+  }
+
+  function restoreTavilyApiKeyMask() {
+    if (!tavilyApiKey && tavilyApiKeyConfigured) {
+      setTavilyApiKey(apiKeyMask(tavilyApiKeyLength));
+      setTavilyApiKeyMasked(true);
+      setTavilyApiKeyVisible(false);
+    }
+  }
+
+  async function copyTavilyApiKey() {
+    if (!tavilyApiKey) return;
+    try {
+      let keyToCopy = tavilyApiKey;
+      if (tavilyApiKeyMasked) {
+        try {
+          keyToCopy = (await api.tavilyApiKey()).api_key;
+        } catch {
+          return;
+        }
+      }
+      await navigator.clipboard.writeText(keyToCopy);
+      setTavilyApiKeyCopied(true);
+      setTimeout(() => setTavilyApiKeyCopied(false), 2000);
+    } catch {
+      // Silently ignore clipboard errors
+    }
+  }
+
+  async function toggleTavilyApiKeyVisible() {
+    if (tavilyApiKeyVisible) {
+      setTavilyApiKeyVisible(false);
+      return;
+    }
+    if (tavilyApiKeyMasked) {
+      try {
+        setTavilyApiKey((await api.tavilyApiKey()).api_key);
+        setTavilyApiKeyMasked(false);
+      } catch (reason) {
+        setWebSettingsError((reason as Error).message);
+        return;
+      }
+    }
+    setTavilyApiKeyVisible(true);
+  }
+
+  async function saveWebAccessSettings(event: FormEvent) {
+    event.preventDefault();
+    const maxSearchCalls = Number(webSearchMaxCalls.trim());
+    if (!Number.isInteger(maxSearchCalls) || maxSearchCalls < 1 || maxSearchCalls > 50) {
+      setWebSettingsError(t("settings.webSearchLimitError"));
+      return;
+    }
+    setWebSettingsSaving(true);
+    setWebSettingsError(null);
+    try {
+      const savedWeb = await api.saveWebSettings({
+        provider: webSearchProvider,
+        max_search_calls_per_run: maxSearchCalls,
+        ...(!tavilyApiKeyMasked && tavilyApiKey.trim() ? { tavily_api_key: tavilyApiKey.trim() } : {}),
+        ...(clearTavilyApiKey ? { clear_tavily_api_key: true } : {}),
+      });
+      setWebSearchMaxCalls(String(savedWeb.max_search_calls_per_run));
+      setTavilyApiKeyConfigured(savedWeb.tavily_api_key_configured);
+      setTavilyApiKeyLength(savedWeb.tavily_api_key_length);
+      setTavilyApiKey(savedWeb.tavily_api_key_configured ? apiKeyMask(savedWeb.tavily_api_key_length) : "");
+      setTavilyApiKeyMasked(savedWeb.tavily_api_key_configured);
+      setTavilyApiKeyVisible(false);
+      setTavilyApiKeyCopied(false);
+      setClearTavilyApiKey(false);
+    } catch (reason) {
+      setWebSettingsError((reason as Error).message);
+    } finally {
+      setWebSettingsSaving(false);
     }
   }
 
@@ -541,6 +671,86 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
         capabilities: [...base.capabilities.filter((capability) => capability.model_id !== savedCapability.model_id), savedCapability],
       };
     });
+  }
+
+  async function saveEnvironmentSettings(event: FormEvent) {
+    event.preventDefault();
+    const name = environmentName.trim();
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
+      setEnvironmentSettingsError(t("settings.environmentNameError"));
+      return;
+    }
+    setEnvironmentSettingsSaving(true);
+    setEnvironmentSettingsError(null);
+    try {
+      const saved = await api.saveEnvironmentVariable(name, environmentValue);
+      setEnvironmentVariables(saved.variables);
+      setRevealedEnvironmentValues((current) => {
+        const { [name]: _hidden, ...remaining } = current;
+        return remaining;
+      });
+      setEnvironmentValueCopied((current) => current === name ? null : current);
+      setEnvironmentName("");
+      setEnvironmentValue("");
+    } catch (reason) {
+      setEnvironmentSettingsError((reason as Error).message);
+    } finally {
+      setEnvironmentSettingsSaving(false);
+    }
+  }
+
+  async function clearEnvironmentVariable(name: string) {
+    setEnvironmentSettingsSaving(true);
+    setEnvironmentSettingsError(null);
+    try {
+      const saved = await api.deleteEnvironmentVariable(name);
+      setEnvironmentVariables(saved.variables);
+      setRevealedEnvironmentValues((current) => {
+        const { [name]: _hidden, ...remaining } = current;
+        return remaining;
+      });
+      setEnvironmentValueCopied((current) => current === name ? null : current);
+    } catch (reason) {
+      setEnvironmentSettingsError((reason as Error).message);
+    } finally {
+      setEnvironmentSettingsSaving(false);
+    }
+  }
+
+  async function toggleEnvironmentVariableVisible(name: string) {
+    if (Object.hasOwn(revealedEnvironmentValues, name)) {
+      setRevealedEnvironmentValues((current) => {
+        const { [name]: _hidden, ...remaining } = current;
+        return remaining;
+      });
+      return;
+    }
+    setEnvironmentValueLoading((current) => ({ ...current, [name]: true }));
+    setEnvironmentSettingsError(null);
+    try {
+      const result = await api.environmentVariableValue(name);
+      setRevealedEnvironmentValues((current) => ({ ...current, [name]: result.value }));
+    } catch (reason) {
+      setEnvironmentSettingsError((reason as Error).message);
+    } finally {
+      setEnvironmentValueLoading((current) => {
+        const { [name]: _loading, ...remaining } = current;
+        return remaining;
+      });
+    }
+  }
+
+  async function copyEnvironmentVariableValue(name: string) {
+    try {
+      const value = Object.hasOwn(revealedEnvironmentValues, name)
+        ? revealedEnvironmentValues[name]
+        : (await api.environmentVariableValue(name)).value;
+      await navigator.clipboard.writeText(value);
+      setEnvironmentValueCopied(name);
+      setTimeout(() => setEnvironmentValueCopied((current) => current === name ? null : current), 2000);
+    } catch {
+      // Silently ignore local-value and clipboard errors.
+    }
   }
   async function addModelId() {
     const modelId = newModelId.trim();
@@ -609,6 +819,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
           <button type="button" className={section === "models" ? "selected" : ""} onClick={() => setSection("models")} aria-current={section === "models" ? "page" : undefined}><Settings2 size={16} /><span>{t("settings.models")}</span></button>
           <button type="button" className={section === "context" ? "selected" : ""} onClick={() => setSection("context")} aria-current={section === "context" ? "page" : undefined}><Gauge size={16} /><span>{t("settings.context")}</span></button>
           <button type="button" className={section === "web" ? "selected" : ""} onClick={() => setSection("web")} aria-current={section === "web" ? "page" : undefined}><Globe size={16} /><span>{t("settings.web")}</span></button>
+          <button type="button" className={section === "environment" ? "selected" : ""} onClick={() => setSection("environment")} aria-current={section === "environment" ? "page" : undefined}><KeyRound size={16} /><span>{t("settings.environment")}</span></button>
           <button type="button" className={section === "permissions" ? "selected" : ""} onClick={() => setSection("permissions")} aria-current={section === "permissions" ? "page" : undefined}><ShieldCheck size={16} /><span>{t("settings.permissions")}</span></button>
           <button type="button" className={section === "skills" ? "selected" : ""} onClick={() => setSection("skills")} aria-current={section === "skills" ? "page" : undefined}><Zap size={16} /><span>{t("settings.skills")}</span></button>
           <button type="button" className={section === "mcp" ? "selected" : ""} onClick={() => setSection("mcp")} aria-current={section === "mcp" ? "page" : undefined}><Grid2X2Plus size={16} /><span>{t("settings.mcp")}</span></button>
@@ -653,21 +864,59 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
         </form>
       </section> : section === "web" ? <section className="settings-page web-settings-page">
         <header className="settings-page-header"><div><span className="eyebrow">{t("settings.preferences")}</span><h1>{t("settings.web")}</h1><p>{t("settings.webDescription")}</p></div></header>
-        <form className="web-settings-form" noValidate onSubmit={saveApplicationSettings}>
+        <div className="web-settings-form">
           <section className="appearance-section web-settings-section" aria-labelledby="web-preview-heading">
             <h2 id="web-preview-heading">{t("settings.webPreview")}</h2>
             <p className="web-settings-section-description">{t("settings.webPreviewDescription")}</p>
-            <label>{t("settings.defaultWebAddress")}<input aria-label={t("settings.defaultWebAddress")} required type="url" value={defaultWebUrl} onChange={(event) => setDefaultWebUrl(event.target.value)} disabled={applicationSettingsLoading} placeholder="https://www.baidu.com" /><small>{t("settings.webAddressHint")}</small></label>
+            <form noValidate onSubmit={saveWebPreviewSettings}>
+              <label>{t("settings.defaultWebAddress")}<input aria-label={t("settings.defaultWebAddress")} required type="url" value={defaultWebUrl} onChange={(event) => setDefaultWebUrl(event.target.value)} disabled={applicationSettingsLoading} placeholder="https://www.baidu.com" /><small>{t("settings.webAddressHint")}</small></label>
+              {applicationSettingsError && <div className="form-error" role="alert">{applicationSettingsError}</div>}
+              <footer className="settings-save-footer"><button className="primary" disabled={applicationSettingsLoading || applicationSettingsSaving}>{applicationSettingsSaving ? t("common.saving") : t("settings.saveWebPreview")}</button></footer>
+            </form>
           </section>
           <section className="appearance-section web-settings-section" aria-labelledby="web-access-heading">
             <h2 id="web-access-heading">{t("settings.webAccess")}</h2>
             <p className="web-settings-section-description">{t("settings.webAccessDescription")}</p>
-            <label>{t("settings.webSearchMaxCalls")}<input aria-label={t("settings.webSearchMaxCalls")} required type="number" min="1" max="50" step="1" inputMode="numeric" value={webSearchMaxCalls} onChange={(event) => setWebSearchMaxCalls(event.target.value)} disabled={applicationSettingsLoading} /><small>{t("settings.webSearchLimitHint")}</small></label>
-            <p className="secret-note">{t("settings.webSearchPrivacyNotice")}</p>
+            <form noValidate onSubmit={saveWebAccessSettings}>
+             <label>{t("settings.webSearchProvider")}<select className="settings-select" aria-label={t("settings.webSearchProvider")} value={webSearchProvider} onChange={(event) => setWebSearchProvider(event.target.value as WebSearchProvider)} disabled={webSettingsLoading}><option value="duckduckgo">DuckDuckGo</option><option value="tavily">Tavily</option></select></label>
+             {webSearchProvider === "tavily" && <label>{t("settings.tavilyApiKey")}<div className={`api-key-control${tavilyApiKeyConfigured ? " has-clear-action" : ""}`}><input type={tavilyApiKeyVisible ? "text" : "password"} autoComplete="new-password" aria-label={t("settings.tavilyApiKey")} value={tavilyApiKey} onFocus={beginTavilyApiKeyEdit} onBlur={restoreTavilyApiKeyMask} onChange={(event) => { setTavilyApiKey(event.target.value); setTavilyApiKeyMasked(false); setClearTavilyApiKey(false); }} placeholder={t("settings.tavilyApiKeyPlaceholder")} disabled={webSettingsLoading || webSettingsSaving} /><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void copyTavilyApiKey()} title={t("settings.copyTavilyApiKey")} aria-label={t("settings.copyTavilyApiKey")} disabled={!tavilyApiKey || webSettingsLoading || webSettingsSaving}>{tavilyApiKeyCopied ? <Check size={16} /> : <Copy size={16} />}</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void toggleTavilyApiKeyVisible()} title={tavilyApiKeyVisible ? t("settings.hideTavilyApiKey") : t("settings.showTavilyApiKey")} aria-label={tavilyApiKeyVisible ? t("settings.hideTavilyApiKey") : t("settings.showTavilyApiKey")} disabled={webSettingsLoading || webSettingsSaving}>{tavilyApiKeyVisible ? <EyeOff size={16} /> : <Eye size={16} />}</button>{tavilyApiKeyConfigured && <button type="button" className="api-key-clear" onMouseDown={(event) => event.preventDefault()} onClick={() => setClearTavilyApiKey((current) => { const next = !current; if (next) { setTavilyApiKey(""); setTavilyApiKeyMasked(false); setTavilyApiKeyVisible(false); } else { setTavilyApiKey(apiKeyMask(tavilyApiKeyLength)); setTavilyApiKeyMasked(true); } return next; })} title={clearTavilyApiKey ? t("settings.undoClearTavilyKey") : t("settings.clearTavilyKey")} aria-label={clearTavilyApiKey ? t("settings.undoClearTavilyKey") : t("settings.clearTavilyKey")} disabled={webSettingsLoading || webSettingsSaving}>{clearTavilyApiKey ? <Undo2 size={16} aria-hidden="true" /> : <Trash2 size={16} aria-hidden="true" />}</button>}</div></label>}
+             <label>{t("settings.webSearchMaxCalls")}<input aria-label={t("settings.webSearchMaxCalls")} required type="number" min="1" max="50" step="1" inputMode="numeric" value={webSearchMaxCalls} onChange={(event) => setWebSearchMaxCalls(event.target.value)} disabled={webSettingsLoading} /><small>{t("settings.webSearchLimitHint")}</small></label>
+             <p className="secret-note">{t("settings.webSearchPrivacyNotice")}</p>
+             {webSettingsError && <div className="form-error" role="alert">{webSettingsError}</div>}
+             <footer className="settings-save-footer"><button className="primary" disabled={webSettingsLoading || webSettingsSaving}>{webSettingsSaving ? t("common.saving") : t("settings.saveWebAccess")}</button></footer>
+            </form>
           </section>
-          {applicationSettingsError && <div className="form-error" role="alert">{applicationSettingsError}</div>}
-          <footer className="settings-save-footer"><button className="primary" disabled={applicationSettingsLoading || applicationSettingsSaving}>{applicationSettingsSaving ? t("common.saving") : t("settings.saveWeb")}</button></footer>
-        </form>
+        </div>
+      </section> : section === "environment" ? <section className="settings-page environment-settings-page">
+        <header className="settings-page-header"><div><span className="eyebrow">{t("settings.runtime")}</span><h1>{t("settings.environment")}</h1><p>{t("settings.environmentDescription")}</p></div></header>
+        <div className="environment-settings-form">
+          <section className="appearance-section web-settings-section" aria-labelledby="environment-managed-heading">
+            <h2 id="environment-managed-heading">{t("settings.managedEnvironmentVariables")}</h2>
+            <p className="web-settings-section-description">{t("settings.environmentStorageHint")}</p>
+            {environmentSettingsLoading ? <p className="environment-status">{t("settings.loadingEnvironment")}</p> : environmentVariables.length ? <div className="environment-variable-list">
+              <div className="environment-variable-head" aria-hidden="true"><span>{t("settings.environmentVariableListName")}</span><span>{t("settings.environmentVariableListValue")}</span><span /></div>
+              {environmentVariables.map((variable) => {
+                const valueVisible = Object.hasOwn(revealedEnvironmentValues, variable.name);
+                const value = valueVisible ? revealedEnvironmentValues[variable.name] : apiKeyMask(variable.value_length);
+                const valueLoading = Boolean(environmentValueLoading[variable.name]);
+                return <div className="environment-variable-row" key={variable.name}>
+                  <input className="environment-variable-name" aria-label={t("settings.environmentVariableNameFor", { name: variable.name })} value={variable.name} readOnly />
+                  <div className="environment-variable-value api-key-control"><input aria-label={t("settings.environmentVariableValueFor", { name: variable.name })} type={valueVisible ? "text" : "password"} value={value} readOnly /><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void copyEnvironmentVariableValue(variable.name)} disabled={valueLoading || environmentSettingsSaving} title={t("settings.copyEnvironmentVariableValue", { name: variable.name })} aria-label={t("settings.copyEnvironmentVariableValue", { name: variable.name })}>{environmentValueCopied === variable.name ? <Check size={16} /> : <Copy size={16} />}</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void toggleEnvironmentVariableVisible(variable.name)} disabled={valueLoading || environmentSettingsSaving} title={valueVisible ? t("settings.hideEnvironmentVariableValue", { name: variable.name }) : t("settings.showEnvironmentVariableValue", { name: variable.name })} aria-label={valueVisible ? t("settings.hideEnvironmentVariableValue", { name: variable.name }) : t("settings.showEnvironmentVariableValue", { name: variable.name })}>{valueVisible ? <EyeOff size={16} /> : <Eye size={16} />}</button></div>
+                  <button type="button" className="environment-variable-delete" onClick={() => void clearEnvironmentVariable(variable.name)} disabled={environmentSettingsSaving} title={t("settings.deleteEnvironmentVariable", { name: variable.name })} aria-label={t("settings.deleteEnvironmentVariable", { name: variable.name })}><Trash2 size={15} /></button>
+                </div>;
+              })}
+            </div> : <p className="environment-status">{t("settings.noEnvironmentVariables")}</p>}
+          </section>
+          <section className="appearance-section web-settings-section" aria-labelledby="environment-add-heading">
+            <h2 id="environment-add-heading">{t("settings.addEnvironmentVariable")}</h2>
+            <form noValidate onSubmit={saveEnvironmentSettings}>
+              <label>{t("settings.environmentVariableName")}<input aria-label={t("settings.environmentVariableName")} value={environmentName} onChange={(event) => setEnvironmentName(event.target.value)} placeholder="MCP_TOKEN" disabled={environmentSettingsLoading || environmentSettingsSaving} /><small>{t("settings.environmentVariableNameHint")}</small></label>
+              <label>{t("settings.environmentVariableValue")}<input aria-label={t("settings.environmentVariableValue")} type="password" autoComplete="new-password" value={environmentValue} onChange={(event) => setEnvironmentValue(event.target.value)} placeholder={t("settings.environmentVariableValuePlaceholder")} disabled={environmentSettingsLoading || environmentSettingsSaving} /><small>{t("settings.environmentVariableValueHint")}</small></label>
+              {environmentSettingsError && <div className="form-error" role="alert">{environmentSettingsError}</div>}
+              <footer className="settings-save-footer"><button className="primary" disabled={environmentSettingsLoading || environmentSettingsSaving || !environmentName.trim()}>{environmentSettingsSaving ? t("common.saving") : t("settings.saveEnvironmentVariable")}</button></footer>
+            </form>
+          </section>
+        </div>
       </section> : section === "permissions" ? <section className="settings-page permissions-page">
         <header className="settings-page-header"><div><span className="eyebrow">{t("settings.accessControl")}</span><h1>{t("settings.permissions")}</h1><p>{t("settings.permissionsDescription")}</p></div></header>
         <section className="permission-section" aria-labelledby="permission-default-heading">

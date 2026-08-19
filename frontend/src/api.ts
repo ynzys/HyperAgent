@@ -172,6 +172,7 @@ export type ContextSettings = { auto_compact_threshold: number };
 export type PermissionDecision = "allow" | "interrupt" | "deny";
 export type ExecutionBackend = "filesystem" | "local_shell";
 export type ProjectPermissionPreset = "controlled" | "full_access";
+export type WebSearchProvider = "duckduckgo" | "tavily";
 export type PermissionPolicy = {
   execution_backend: ExecutionBackend;
   filesystem_read: PermissionDecision;
@@ -183,6 +184,14 @@ export type ApplicationSettings = {
   default_project_permission_preset?: ProjectPermissionPreset;
   web_search_max_calls_per_run?: number;
 };
+export type WebSettings = {
+  provider: WebSearchProvider;
+  max_search_calls_per_run: number;
+  tavily_api_key_configured: boolean;
+  tavily_api_key_length: number;
+};
+export type EnvironmentVariable = { name: string; configured: boolean; value_length: number };
+export type EnvironmentSettings = { variables: EnvironmentVariable[]; storage: "local_runtime_env" | string };
 export type SendResult = { message: Message; run: Run; queued: boolean };
 export type ContextUsage = {
   estimated_prompt_tokens?: number;
@@ -608,6 +617,13 @@ export const api = {
   saveContextSettings: (settings: ContextSettings) => request<ContextSettings>("/context-settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settings) }),
   applicationSettings: () => request<ApplicationSettings>("/application-settings"),
   saveApplicationSettings: (settings: Partial<ApplicationSettings>) => request<ApplicationSettings>("/application-settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settings) }),
+  webSettings: () => request<WebSettings>("/web-settings"),
+  tavilyApiKey: () => request<{ api_key: string }>("/web-settings/tavily-api-key", undefined, false, true),
+  saveWebSettings: (settings: { provider: WebSearchProvider; max_search_calls_per_run: number; tavily_api_key?: string; clear_tavily_api_key?: boolean }) => request<WebSettings>("/web-settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settings) }),
+  environmentSettings: () => request<EnvironmentSettings>("/environment-settings"),
+  environmentVariableValue: (name: string) => request<{ value: string }>(`/environment-settings/${encodeURIComponent(name)}/value`, undefined, false, true),
+  saveEnvironmentVariable: (name: string, value: string) => request<EnvironmentSettings>("/environment-settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, value }) }),
+  deleteEnvironmentVariable: (name: string) => request<EnvironmentSettings>(`/environment-settings/${encodeURIComponent(name)}`, { method: "DELETE" }),
   projectPermissionPolicy: (id: string, signal?: AbortSignal) => request<PermissionPolicy>(`/projects/${id}/permission-policy`, { signal }),
   saveProjectPermissionPreset: (id: string, preset: ProjectPermissionPreset) => request<PermissionPolicy>(`/projects/${id}/permission-policy`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ preset }) }),
   skills: (projectId?: string) => request<SkillCatalog>(`/skills${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`),

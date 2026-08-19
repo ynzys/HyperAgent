@@ -278,3 +278,92 @@ def test_application_settings_persist_the_default_web_address(tmp_path: Path, mo
     }
     assert client.put("/application-settings", json={"default_web_url": "file:///C:/secret.txt"}).status_code == 422
     assert client.put("/application-settings", json={"web_search_max_calls_per_run": 0}).status_code == 422
+
+
+def test_web_settings_write_tavily_key_to_runtime_env_without_exposing_it(tmp_path: Path, monkeypatch):
+    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    client = resource_client(tmp_path, monkeypatch)
+
+    assert client.get("/web-settings").json() == {
+        "provider": "duckduckgo",
+        "max_search_calls_per_run": 8,
+        "tavily_api_key_configured": False,
+        "tavily_api_key_length": 0,
+    }
+    saved = client.put(
+        "/web-settings",
+        json={"provider": "tavily", "max_search_calls_per_run": 4, "tavily_api_key": "tavily-secret"},
+    )
+    assert saved.status_code == 200
+    assert saved.json() == {
+        "provider": "tavily",
+        "max_search_calls_per_run": 4,
+        "tavily_api_key_configured": True,
+        "tavily_api_key_length": len("tavily-secret"),
+    }
+    assert "tavily-secret" not in saved.text
+    env_file = tmp_path / "data" / ".env"
+    assert "TAVILY_API_KEY=\"tavily-secret\"" in env_file.read_text(encoding="utf-8")
+    assert "tavily-secret" not in (tmp_path / "data" / "foundation.sqlite3").read_bytes().decode("latin1", errors="ignore")
+
+    cleared = client.put(
+        "/web-settings",
+        json={"provider": "duckduckgo", "max_search_calls_per_run": 8, "clear_tavily_api_key": True},
+    )
+    assert cleared.status_code == 200
+    assert cleared.json()["tavily_api_key_configured"] is False
+    assert cleared.json()["tavily_api_key_length"] == 0
+    assert "TAVILY_API_KEY" not in env_file.read_text(encoding="utf-8")
+
+
+def test_web_settings_cannot_select_tavily_without_a_key(tmp_path: Path, monkeypatch):
+    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    client = resource_client(tmp_path, monkeypatch)
+    response = client.put("/web-settings", json={"provider": "tavily", "max_search_calls_per_run": 8})
+    assert response.status_code == 422
+    assert "API key" in response.text
+
+
+def test_environment_settings_manage_local_runtime_values_without_returning_secrets(tmp_path: Path, monkeypatch):
+    client = resource_client(tmp_path, monkeypatch)
+
+    assert client.get("/environment-settings").json() == {
+        "variables": [],
+        "storage": "local_runtime_env",
+    }
+    saved = client.put("/environment-settings", json={"name": "MCP_TOKEN", "value": "mcp-secret"})
+    assert saved.status_code == 200
+    assert saved.json() == {
+        "variables": [{"name": "MCP_TOKEN", "configured": True, "value_length": len("mcp-secret")}],
+        "storage": "local_runtime_env",
+    }
+    assert "mcp-secret" not in saved.text
+    env_file = tmp_path / "data" / ".env"
+    assert 'MCP_TOKEN="mcp-secret"' in env_file.read_text(encoding="utf-8")
+
+    replaced = client.put("/environment-settings", json={"name": "MCP_TOKEN", "value": "replacement"})
+    assert replaced.status_code == 200
+    assert replaced.json()["variables"][0]["value_length"] == len("replacement")
+    assert "replacement" not in replaced.text
+    assert 'MCP_TOKEN="replacement"' in env_file.read_text(encoding="utf-8")
+
+    assert client.put("/environment-settings", json={"name": "1INVALID", "value": "x"}).status_code == 422
+    reserved = client.put("/environment-settings", json={"name": "TAVILY_API_KEY", "value": "wrong-place"})
+    assert reserved.status_code == 409
+    assert "dedicated Settings" in reserved.text
+    cleared = client.delete("/environment-settings/MCP_TOKEN")
+    assert cleared.status_code == 200
+    assert cleared.json()["variables"] == []
+    assert "MCP_TOKEN" not in env_file.read_text(encoding="utf-8")
+
+
+def test_environment_settings_lists_dedicated_credentials_with_ownership(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("TAVILY_API_KEY", "runtime-tavily")
+    client = resource_client(tmp_path, monkeypatch)
+    import app.main as main
+
+    main.local_env.set("TAVILY_API_KEY", "runtime-tavily")
+    main.local_env.set("MCP_TOKEN", "mcp-secret")
+    variables = client.get("/environment-settings").json()["variables"]
+    assert variables == [{"name": "MCP_TOKEN", "configured": True, "value_length": len("mcp-secret")}]
+    assert "TAVILY_API_KEY" not in {item["name"] for item in variables}

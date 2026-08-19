@@ -215,7 +215,8 @@
 
 .profile-actions .danger-text { color: var(--danger-text-secondary); }
 
-.profile-form label {
+.profile-form label,
+.environment-variable-head {
   display: grid;
   gap: 6px;
   color: var(--text-secondary);
@@ -223,6 +224,7 @@
 }
 
 .profile-form input,
+.environment-variable-row input,
 .settings-select {
   width: 100%;
   padding: 9px;
@@ -243,6 +245,10 @@
 
 .api-key-control input {
   padding-right: 68px;
+}
+
+.api-key-control.has-clear-action input {
+  padding-right: 100px;
 }
 
 .api-key-control input::-ms-reveal,
@@ -269,6 +275,19 @@
 
 .api-key-control button:nth-last-child(2) {
   right: 39px;
+}
+
+.api-key-control.has-clear-action button:nth-last-child(3) {
+  right: 71px;
+}
+
+.api-key-control .api-key-clear {
+  color: var(--danger-text-secondary);
+}
+
+.api-key-control .api-key-clear:hover:not(:disabled) {
+  background: var(--danger-surface);
+  color: var(--danger-text);
 }
 
 .api-key-control button:disabled {
@@ -661,6 +680,11 @@
   line-height: 1.5;
 }
 
+.web-settings-section form {
+  display: grid;
+  gap: 14px;
+}
+
 .web-settings-section label {
   display: grid;
   max-width: 430px;
@@ -686,8 +710,51 @@
   line-height: 1.4;
 }
 
-.web-settings-form .secret-note { margin: 14px 0 0; }
-.web-settings-form .settings-save-footer { margin-top: 15px; }
+.web-settings-section .danger-text {
+  min-height: 26px;
+  padding: 3px 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--danger-text-secondary);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.35;
+  text-align: left;
+}
+
+.web-settings-section .danger-text:hover:not(:disabled) {
+  color: var(--danger-text);
+  background: var(--danger-surface);
+}
+
+.web-settings-form .secret-note { margin: 0; }
+.web-settings-form .settings-save-footer { margin-top: 0; }
+
+.environment-settings-page { max-width: 860px; }
+.environment-settings-form { max-width: 620px; }
+.environment-variable-list { display: grid; gap: 6px; }
+.environment-variable-head,
+.environment-variable-row { display: grid; grid-template-columns: minmax(130px, .75fr) minmax(0, 1.25fr) 32px; gap: 6px; align-items: center; }
+.environment-variable-head { padding: 0 1px; color: var(--text-muted); }
+.environment-variable-row input { min-width: 0; }
+.environment-variable-name { color: var(--text-strong); }
+.environment-variable-value { margin: 0; }
+.environment-variable-delete { width: 32px; height: 32px; padding: 0; display: inline-grid; place-items: center; border: 1px solid var(--border); border-radius: 3px; background: var(--surface-control); color: var(--danger-text-secondary); }
+.environment-variable-delete:hover:not(:disabled) { border-color: var(--danger-accent); background: var(--danger-surface); color: var(--danger-text); }
+.environment-variable-delete:disabled { cursor: wait; opacity: .55; }
+.environment-status { margin: 0; color: var(--text-muted); }
+
+@media (max-width: 700px) {
+  .environment-variable-head { display: none; }
+  .environment-variable-row { grid-template-columns: minmax(0, 1fr) 32px; }
+  .environment-variable-name,
+  .environment-variable-value { grid-column: 1; }
+  .environment-variable-delete { grid-column: 2; grid-row: 1 / span 2; }
+}
 
 .appearance-section h2 {
   margin: 0 0 13px;

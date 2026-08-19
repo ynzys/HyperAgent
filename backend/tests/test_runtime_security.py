@@ -76,3 +76,33 @@ def test_api_key_reveal_requires_token(client):
     revealed = c.get(f"/model-profiles/{profile_id}/api-key", headers=token)
     assert revealed.status_code == 200
     assert revealed.json()["api_key"] == "sk-test"
+
+
+def test_environment_variable_reveal_requires_token_and_excludes_dedicated_values(client):
+    c, main = client
+    token = {"X-HyperAgent-Request-Token": main.RUNTIME_WRITE_TOKEN}
+    saved = c.put("/environment-settings", json={"name": "MCP_TOKEN", "value": "mcp-secret"}, headers=token)
+    assert saved.status_code == 200
+
+    missing = c.get("/environment-settings/MCP_TOKEN/value", headers={"X-HyperAgent-Request-Token": "wrong-token"})
+    assert missing.status_code == 403
+    revealed = c.get("/environment-settings/MCP_TOKEN/value", headers=token)
+    assert revealed.status_code == 200
+    assert revealed.json() == {"value": "mcp-secret"}
+    assert revealed.headers["cache-control"] == "no-store"
+    assert c.get("/environment-settings/MISSING/value", headers=token).status_code == 404
+
+    main.local_env.set("TAVILY_API_KEY", "tavily-secret")
+    assert c.get("/environment-settings/TAVILY_API_KEY/value", headers=token).status_code == 409
+
+
+def test_tavily_api_key_reveal_requires_token_and_is_not_cached(client):
+    c, main = client
+    token = {"X-HyperAgent-Request-Token": main.RUNTIME_WRITE_TOKEN}
+    main.local_env.set("TAVILY_API_KEY", "tavily-secret")
+
+    assert c.get("/web-settings/tavily-api-key", headers={"X-HyperAgent-Request-Token": "wrong-token"}).status_code == 403
+    revealed = c.get("/web-settings/tavily-api-key", headers=token)
+    assert revealed.status_code == 200
+    assert revealed.json() == {"api_key": "tavily-secret"}
+    assert revealed.headers["cache-control"] == "no-store"

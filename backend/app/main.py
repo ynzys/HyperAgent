@@ -5,6 +5,7 @@ import json
 import logging
 import mimetypes
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -43,6 +44,7 @@ from .models import (
     RequestProtocol,
     RunSummary,
     TransportMode,
+    WebSearchProvider,
     is_openai_compatible_provider,
     normalize_profile_base_url,
     normalize_auto_compact_threshold,
@@ -55,6 +57,7 @@ from .models import (
 from .service import CheckpointCleanupError, RuntimeService
 from .skills import SkillManager
 from .store import Store
+from .web_access import TAVILY_API_KEY_ENV
 
 logger = logging.getLogger("hyperagent.api")
 
@@ -304,6 +307,50 @@ class ApplicationSettingsRequest(BaseModel):
         return normalize_default_web_url(value)
 
 
+class WebSettingsRequest(BaseModel):
+    """Non-secret Web Access settings plus an optional one-way Tavily key update."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    provider: WebSearchProvider
+    max_search_calls_per_run: int = Field(ge=1, le=MAX_WEB_SEARCH_MAX_CALLS_PER_RUN)
+    tavily_api_key: str | None = Field(default=None, max_length=512)
+    clear_tavily_api_key: bool = False
+
+    @field_validator("tavily_api_key")
+    @classmethod
+    def validate_tavily_api_key(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Tavily API key must not be empty")
+        return normalized
+
+    @model_validator(mode="after")
+    def validate_key_update(self):
+        if self.tavily_api_key is not None and self.clear_tavily_api_key:
+            raise ValueError("Provide a Tavily API key or clear the existing key, not both")
+        return self
+
+
+class EnvironmentVariableRequest(BaseModel):
+    """One local Runtime environment variable; list and write responses stay masked."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=128)
+    value: str = Field(max_length=10_000)
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value: str) -> str:
+        normalized = value.strip()
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", normalized):
+            raise ValueError("Environment variable name must contain letters, numbers, and underscores and must not start with a number")
+        return normalized
+
+
 class ProjectPermissionPolicyRequest(BaseModel):
     """Select one of the two supported project permission levels."""
 
@@ -525,6 +572,136 @@ def save_application_settings(body: ApplicationSettingsRequest):
         body.default_project_permission_preset,
         body.web_search_max_calls_per_run,
     ).model_dump(mode="json")
+
+
+def _web_settings_response() -> dict[str, Any]:
+    settings = store.application_settings()
+    tavily_api_key = local_env.value(TAVILY_API_KEY_ENV)
+    return {
+        "provider": settings.web_search_provider.value,
+        "max_search_calls_per_run": settings.web_search_max_calls_per_run,
+        "tavily_api_key_configured": bool(tavily_api_key),
+        "tavily_api_key_length": len(tavily_api_key),
+    }
+
+
+@app.get("/web-settings")
+def get_web_settings():
+    return _web_settings_response()
+
+
+@app.get("/web-settings/tavily-api-key")
+def tavily_api_key(request: Request):
+    provided_token = request.headers.get(RUNTIME_WRITE_TOKEN_HEADER, "")
+    if not secrets.compare_digest(provided_token, RUNTIME_WRITE_TOKEN):
+        raise HTTPException(403, "Runtime request token is required")
+    if not local_env.configured(TAVILY_API_KEY_ENV):
+        raise HTTPException(404, "Tavily API key is not configured")
+    return JSONResponse({"api_key": local_env.value(TAVILY_API_KEY_ENV)}, headers={"Cache-Control": "no-store"})
+
+
+@app.put("/web-settings")
+def save_web_settings(body: WebSettingsRequest):
+    current_key_configured = local_env.configured(TAVILY_API_KEY_ENV)
+    next_key_configured = (
+        True
+        if body.tavily_api_key is not None
+        else False
+        if body.clear_tavily_api_key
+        else current_key_configured
+    )
+    if body.provider is WebSearchProvider.TAVILY and not next_key_configured:
+        raise HTTPException(422, "Tavily API key must be configured before selecting Tavily")
+    try:
+        if body.tavily_api_key is not None:
+            local_env.set(TAVILY_API_KEY_ENV, body.tavily_api_key)
+        elif body.clear_tavily_api_key:
+            local_env.remove(TAVILY_API_KEY_ENV)
+        store.save_application_settings(
+            web_search_max_calls_per_run=body.max_search_calls_per_run,
+            web_search_provider=body.provider,
+        )
+    except OSError as exc:
+        logger.exception("Unable to persist local Web Access credentials")
+        raise HTTPException(500, "Unable to save local Web Access settings") from exc
+    return _web_settings_response()
+
+
+def _environment_settings_response() -> dict[str, Any]:
+    dedicated_names = _dedicated_environment_names()
+    return {
+        "variables": [
+            {
+                "name": name,
+                "configured": local_env.configured(name),
+                "value_length": len(local_env.value(name)),
+            }
+            for name in local_env.managed_names()
+            if name not in dedicated_names
+        ],
+        "storage": "local_runtime_env",
+    }
+
+
+def _dedicated_environment_names() -> set[str]:
+    """Keep credentials with product-specific validation in their own Settings page."""
+    return {TAVILY_API_KEY_ENV, *(profile.api_key_env for profile in store.model_profiles() if profile.api_key_env)}
+
+
+@app.get("/environment-settings")
+def get_environment_settings():
+    return _environment_settings_response()
+
+
+@app.get("/environment-settings/{name}/value")
+def get_environment_variable_value(name: str, request: Request):
+    provided_token = request.headers.get(RUNTIME_WRITE_TOKEN_HEADER, "")
+    if not secrets.compare_digest(provided_token, RUNTIME_WRITE_TOKEN):
+        raise HTTPException(403, "Runtime request token is required")
+    try:
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+            raise ValueError("Invalid environment variable name")
+        if name in _dedicated_environment_names():
+            raise HTTPException(409, "This environment variable is managed by a dedicated Settings page")
+        if name not in local_env.managed_names():
+            raise HTTPException(404, "Environment variable not found")
+        return JSONResponse({"value": local_env.value(name)}, headers={"Cache-Control": "no-store"})
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.put("/environment-settings")
+def save_environment_variable(body: EnvironmentVariableRequest):
+    if body.name in _dedicated_environment_names():
+        raise HTTPException(409, "This environment variable is managed by a dedicated Settings page")
+    try:
+        local_env.set(body.name, body.value)
+    except (OSError, ValueError) as exc:
+        logger.exception("Unable to persist local environment variable")
+        if isinstance(exc, ValueError):
+            raise HTTPException(422, str(exc)) from exc
+        raise HTTPException(500, "Unable to save local environment variable") from exc
+    return _environment_settings_response()
+
+
+@app.delete("/environment-settings/{name}")
+def delete_environment_variable(name: str):
+    try:
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+            raise ValueError("Invalid environment variable name")
+        if name in _dedicated_environment_names():
+            raise HTTPException(409, "This environment variable is managed by a dedicated Settings page")
+        local_env.remove(name)
+    except HTTPException:
+        raise
+    except (OSError, ValueError) as exc:
+        logger.exception("Unable to remove local environment variable")
+        if isinstance(exc, ValueError):
+            raise HTTPException(422, str(exc)) from exc
+        raise HTTPException(500, "Unable to remove local environment variable") from exc
+    return _environment_settings_response()
 
 
 def _skill_project(project_id: str | None):

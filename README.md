@@ -59,7 +59,11 @@ powershell -ExecutionPolicy Bypass -File scripts\stop-all.ps1
 
 `start-all.ps1` starts the Runtime, Vite, and the Tauri shell, waits on `/health`, and prints the data and log directories. By default logs are written under `%USERPROFILE%\.hyperagent\logs`; override with `HYPERAGENT_DATA_DIR` or `HYPERAGENT_LOG_DIR` when you want separate runtime data or diagnostic folders.
 
-In Model settings, add an OpenAI-compatible, Anthropic, or Gemini API URL, choose or enter a model ID, and save its API key. The key is written only to `%USERPROFILE%\.hyperagent\.env`; SQLite retains profile metadata and key-configured state, not the key itself. A saved key may be explicitly revealed in the local settings UI.
+In Model settings, add an OpenAI-compatible, Anthropic, or Gemini API URL, choose or enter a model ID, and save its API key. The key is written only to `%USERPROFILE%\.hyperagent\.env`; SQLite retains profile metadata and key-configured state, not the key itself. A saved model key may be explicitly revealed in the local settings UI.
+
+Web Access uses DuckDuckGo by default. To use Tavily, register at [Tavily](https://app.tavily.com), then paste the key in **Settings -> Web browser -> Web Access** and save. HyperAgent writes it to its managed local `.env`; users do not need to define a Windows environment variable. The key is never placed in SQLite, Run snapshots, chat history, tool output, or audit logs.
+
+For MCP and other local integrations, **Settings -> Environment** manages only generic variables without a dedicated Settings owner. Model and Tavily variables remain exclusively in their owning Settings pages. Values are never returned, and MCP entries can reference generic variables as `${VARIABLE_NAME}`.
 
 ### Isolated data root for development and review
 

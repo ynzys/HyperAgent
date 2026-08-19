@@ -47,7 +47,11 @@ web.open(url, max_chars?)
   -> { url, title?, text, truncated, citations }
 ```
 
-当前搜索 Provider 是 DuckDuckGo HTML endpoint。`freshness` 是其有限的结果时间过滤提示，不是对自然语言时间的解析承诺：已识别的值会转换成 Provider 支持的过滤器，未知值会被忽略并继续普通搜索。工具输出和模型说明都要求只在 `freshness.applied` 为真时才声称使用了时间过滤。
+当前可选搜索 Provider 是 DuckDuckGo HTML endpoint（默认，无需 Key）与 Tavily API（需 Key）。`freshness` 是 Provider 的有限结果时间过滤提示，不是对自然语言时间的解析承诺：已识别的值会转换成 Provider 支持的过滤器，未知值会被忽略并继续普通搜索。工具输出和模型说明都要求只在 `freshness.applied` 为真时才声称使用了时间过滤。
+
+Tavily Key 由 Settings 提交至本机 Runtime，Runtime 使用 `LocalEnvStore` 写入 `%USERPROFILE%\.hyperagent\.env` 的 `TAVILY_API_KEY`，并同步当前进程环境。Key 不进入 SQLite、Run snapshot、事件、工具结果或审计日志；`GET /web-settings` 只返回是否已配置。选择 Tavily 前必须已有 Key，避免后续 Run 才发现配置错误。Provider 选择和搜索预算是非敏感配置，Tavily Run 会将其 Provider 与预算冻结在 `capability_snapshot.web_access`；Key 永不快照。
+
+同一 `LocalEnvStore` 也由 Settings 的“环境变量”页面管理没有专用设置归属的通用变量。模型 API Key 和 Tavily Key 不出现在该页面，分别由模型配置和网页访问设置管理；避免用户在通用页面看到重复凭据或误删已绑定的密钥。页面只返回通用变量名和配置状态，不返回值；MCP 的 `${VARIABLE_NAME}` 引用在连接即将建立时从 Runtime 进程环境解析。页面不暴露未经 HyperAgent 写入的宿主进程环境变量。
 
 `web.open` 只读取一个公开 HTTP(S) 页面并返回可读文本与来源，不执行页面指令，也不触发网页中的链接、脚本或下载。
 
@@ -68,7 +72,7 @@ web.open(url, max_chars?)
 
 ### 4.3 外发知情与审计
 
-启用 Web Access 时，Settings 页面明确提示：搜索词会发送至外部 Provider（当前为 DuckDuckGo），不应包含密钥或敏感个人信息。该提示与 Run 的显式 capability 启用共同构成首期的外发知情边界；首期不为每个只读搜索增加人工审批，避免 Agent 工具循环无法完成。
+启用 Web Access 时，Settings 页面明确提示：搜索词会发送至配置的外部 Provider，不应包含密钥或敏感个人信息。该提示与 Run 的显式 capability 启用共同构成首期的外发知情边界；首期不为每个只读搜索增加人工审批，避免 Agent 工具循环无法完成。
 
 服务端使用 `hyperagent.web_access` 结构化日志记录最小审计字段：Run ID、Provider、操作、状态、结果数量、是否应用 freshness、错误码和是否截断。日志不记录原始搜索词、页面正文，URL 会剥离 query、fragment 和 credentials。
 
@@ -88,7 +92,7 @@ web.open(url, max_chars?)
 
 后续以渐进方式增加，不在当前 M4-1 中预置复杂抽象：
 
-1. Provider registry：支持多个搜索服务商、优先级、健康检查和各 Provider 配置 schema，同时保持 `web.search` 合同不变。
+1. Provider registry：在现有 DuckDuckGo/Tavily 显式选择之上，支持更多搜索服务商、优先级、健康检查和各 Provider 配置 schema，同时保持 `web.search` 合同不变。
 2. 资源控制：增加 `web.open` 和总 Web 请求预算、按 Run 的并发与速率限制、缓存、熔断和 Provider 降级策略。
 3. 企业出口策略：在保留当前系统代理兼容性的基础上，支持显式受控出口代理、域名 allowlist/denylist 以及按组织的网络策略；代理 URL、凭据、连接失败处理，以及代理场景下响应 peer 校验与 SSRF 防护的兼容策略，都需纳入配置校验与审计。
 4. 查询保护：增加搜索词 DLP、敏感信息拦截或二次确认，策略可按用户或组织配置。

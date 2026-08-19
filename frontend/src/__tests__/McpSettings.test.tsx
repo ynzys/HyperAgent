@@ -1,0 +1,203 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { McpSettings } from "../McpSettings";
+import { api, type McpCatalog, type McpDiscovery, type McpServerConfigDocument, type McpServerConfigValues, type McpServerDescriptor } from "../api";
+
+const server: McpServerDescriptor = {
+  server_id: "demo-server",
+  scope: "global",
+  source: "managed",
+  status: "ready",
+  transport: "stdio",
+  command: "npx",
+  args: ["-y", "demo-mcp"],
+  env_keys: ["ROOT", "TOKEN"],
+  header_keys: [],
+  enabled: true,
+  trusted: true,
+  tool_allowlist: [],
+  tool_denylist: [],
+  config_fingerprint: "demo-fingerprint",
+};
+
+const catalog: McpCatalog = { catalog_hash: "mcp-catalog", servers: [server] };
+const discovery: McpDiscovery = { server_id: server.server_id, scope: server.scope, status: "missing", discovery: null };
+
+const remoteServer: McpServerDescriptor = {
+  ...server,
+  server_id: "remote-demo",
+  transport: "streamable_http",
+  command: null,
+  args: [],
+  url: "https://example.test/mcp/${MCP_TOKEN}",
+  env_keys: ["MCP_TOKEN"],
+  header_keys: ["Authorization"],
+};
+
+function configDocument(env: Record<string, string>): McpServerConfigDocument {
+  return {
+    server_id: server.server_id,
+    scope: server.scope,
+    source: "managed",
+    config: {
+      type: "stdio",
+      command: "npx",
+      args: ["-y", "demo-mcp"],
+      env,
+      enabled: true,
+      trusted: true,
+    },
+    masked_env_keys: [],
+    masked_header_keys: [],
+  };
+}
+
+function values(env: Record<string, string>): McpServerConfigValues {
+  return {
+    server_id: server.server_id,
+    scope: server.scope,
+    env,
+    headers: {},
+    masked_env_keys: [],
+    masked_header_keys: [],
+  };
+}
+
+describe("McpSettings environment variables", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("edits repeatable environment values and refreshes both editors after each save", async () => {
+    const initialEnvironment = { ROOT: "C:/workspace", TOKEN: "${MCP_TOKEN}" };
+    const formEnvironment = { ROOT: "C:/workspace", DIRECT: "plain-value", REFERENCE: "${MCP_OTHER}" };
+    const jsonEnvironment = { JSON_DIRECT: "literal", JSON_REFERENCE: "${MCP_JSON_TOKEN}" };
+    vi.spyOn(api, "mcpServers").mockResolvedValue(catalog);
+    vi.spyOn(api, "mcpServerSettings")
+      .mockResolvedValueOnce(values(initialEnvironment))
+      .mockResolvedValueOnce(values(formEnvironment))
+      .mockResolvedValueOnce(values(jsonEnvironment));
+    vi.spyOn(api, "mcpServerConfig")
+      .mockResolvedValueOnce(configDocument(initialEnvironment))
+      .mockResolvedValueOnce(configDocument(formEnvironment))
+      .mockResolvedValueOnce(configDocument(jsonEnvironment));
+    vi.spyOn(api, "mcpServerDiscovery").mockResolvedValue(discovery);
+    const saveMcpServer = vi.spyOn(api, "saveMcpServer").mockResolvedValue(server);
+    const saveMcpServerConfig = vi.spyOn(api, "saveMcpServerConfig").mockResolvedValue(server);
+
+    render(<McpSettings project={null} />);
+    fireEvent.click(await screen.findByRole("button", { name: /demo-server/ }));
+    await screen.findByDisplayValue("C:/workspace");
+
+    fireEvent.click(screen.getByRole("button", { name: "Add environment variable" }));
+    let names = screen.getAllByLabelText("Name");
+    let valuesInputs = screen.getAllByLabelText("Value");
+    fireEvent.change(names[2], { target: { value: "DIRECT" } });
+    fireEvent.change(valuesInputs[2], { target: { value: "plain-value" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "Add environment variable" }));
+    names = screen.getAllByLabelText("Name");
+    valuesInputs = screen.getAllByLabelText("Value");
+    fireEvent.change(names[3], { target: { value: "REFERENCE" } });
+    fireEvent.change(valuesInputs[3], { target: { value: "${MCP_OTHER}" } });
+    fireEvent.click(screen.getAllByRole("button", { name: "Remove environment variable" })[1]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Save MCP server" }));
+    await waitFor(() => expect(saveMcpServer).toHaveBeenCalledWith(expect.objectContaining({ env: formEnvironment })));
+
+    fireEvent.click(screen.getByRole("tab", { name: "JSON configuration" }));
+    const editor = await screen.findByLabelText("Installed MCP server JSON");
+    expect((editor as HTMLTextAreaElement).value).toContain('"DIRECT": "plain-value"');
+    expect((editor as HTMLTextAreaElement).value).toContain('"REFERENCE": "${MCP_OTHER}"');
+
+    fireEvent.change(editor, { target: { value: JSON.stringify(configDocument(jsonEnvironment).config, null, 2) } });
+    fireEvent.click(screen.getByRole("button", { name: "Save installed JSON" }));
+    await waitFor(() => expect(saveMcpServerConfig).toHaveBeenCalledWith("global", "demo-server", expect.objectContaining({ env: jsonEnvironment }), undefined));
+
+    fireEvent.click(screen.getByRole("tab", { name: "Basic configuration" }));
+    await waitFor(() => expect(screen.getAllByLabelText("Name")[0]).toHaveValue("JSON_DIRECT"));
+    expect(screen.getAllByLabelText("Value")[1]).toHaveValue("${MCP_JSON_TOKEN}");
+  });
+
+  it("uses MCP-local variables for remote connection configuration", async () => {
+    const remoteCatalog: McpCatalog = { catalog_hash: "remote-catalog", servers: [remoteServer] };
+    const remoteDiscovery: McpDiscovery = { server_id: remoteServer.server_id, scope: remoteServer.scope, status: "missing", discovery: null };
+    const initialEnvironment = { MCP_TOKEN: "local-token" };
+    const savedEnvironment = { MCP_TOKEN: "local-token", REQUEST_ID: "local-request" };
+    const remoteConfig = (env: Record<string, string>): McpServerConfigDocument => ({
+      server_id: remoteServer.server_id,
+      scope: remoteServer.scope,
+      source: "managed",
+      config: {
+        type: "streamable_http",
+        url: "https://example.test/mcp/${MCP_TOKEN}",
+        env,
+        headers: { Authorization: "Bearer ${MCP_TOKEN}" },
+        enabled: true,
+        trusted: true,
+      },
+      masked_env_keys: [],
+      masked_header_keys: [],
+    });
+    const remoteValues = (env: Record<string, string>): McpServerConfigValues => ({
+      server_id: remoteServer.server_id,
+      scope: remoteServer.scope,
+      env,
+      headers: { Authorization: "Bearer ${MCP_TOKEN}" },
+      masked_env_keys: [],
+      masked_header_keys: [],
+    });
+    vi.spyOn(api, "mcpServers").mockResolvedValue(remoteCatalog);
+    vi.spyOn(api, "mcpServerSettings")
+      .mockResolvedValueOnce(remoteValues(initialEnvironment))
+      .mockResolvedValueOnce(remoteValues(savedEnvironment));
+    vi.spyOn(api, "mcpServerConfig")
+      .mockResolvedValueOnce(remoteConfig(initialEnvironment))
+      .mockResolvedValueOnce(remoteConfig(savedEnvironment));
+    vi.spyOn(api, "mcpServerDiscovery").mockResolvedValue(remoteDiscovery);
+    const saveMcpServer = vi.spyOn(api, "saveMcpServer").mockResolvedValue(remoteServer);
+
+    render(<McpSettings project={null} />);
+    fireEvent.click(await screen.findByRole("button", { name: /remote-demo/ }));
+    await screen.findByDisplayValue("local-token");
+
+    fireEvent.click(screen.getByRole("button", { name: "Add environment variable" }));
+    const names = screen.getAllByLabelText("Name");
+    const valueInputs = screen.getAllByLabelText("Value");
+    fireEvent.change(names[1], { target: { value: "REQUEST_ID" } });
+    fireEvent.change(valueInputs[1], { target: { value: "local-request" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save MCP server" }));
+
+    await waitFor(() => expect(saveMcpServer).toHaveBeenCalledWith(expect.objectContaining({
+      transport: "streamable_http",
+      env: savedEnvironment,
+      headers: { Authorization: "Bearer ${MCP_TOKEN}" },
+      replace_env: true,
+    })));
+
+    fireEvent.click(screen.getByRole("tab", { name: "JSON configuration" }));
+    await waitFor(() => expect((screen.getByLabelText("Installed MCP server JSON") as HTMLTextAreaElement).value).toContain('"REQUEST_ID": "local-request"'));
+  });
+
+  it("discards an editor draft when switching configuration modes", async () => {
+    vi.spyOn(api, "mcpServers").mockResolvedValue(catalog);
+    vi.spyOn(api, "mcpServerSettings").mockResolvedValue(values({ ROOT: "C:/workspace" }));
+    vi.spyOn(api, "mcpServerConfig").mockResolvedValue(configDocument({ ROOT: "C:/workspace" }));
+    vi.spyOn(api, "mcpServerDiscovery").mockResolvedValue(discovery);
+
+    render(<McpSettings project={null} />);
+    fireEvent.click(await screen.findByRole("button", { name: /demo-server/ }));
+    await screen.findByDisplayValue("npx");
+
+    fireEvent.change(screen.getByLabelText("Command"), { target: { value: "draft-command" } });
+    fireEvent.click(screen.getByRole("tab", { name: "JSON configuration" }));
+
+    expect(screen.queryByText("Save or discard the current form or JSON changes first")).not.toBeInTheDocument();
+    expect((await screen.findByLabelText("Installed MCP server JSON") as HTMLTextAreaElement).value).toContain('"command": "npx"');
+
+    const editor = screen.getByLabelText("Installed MCP server JSON");
+    fireEvent.change(editor, { target: { value: '{"type":"stdio","command":"json-draft"}' } });
+    fireEvent.click(screen.getByRole("tab", { name: "Basic configuration" }));
+
+    expect(screen.queryByText("Save or discard the current form or JSON changes first")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Command")).toHaveValue("npx");
+  });
+});

@@ -8,7 +8,9 @@ configuration or proxies arbitrary local addresses.
 from __future__ import annotations
 
 import ipaddress
+import json
 import logging
+import os
 import re
 import socket
 import threading
@@ -21,11 +23,17 @@ import httpx
 from langchain_core.tools import StructuredTool
 
 from .tooling import BUILTIN_TOOL_SOURCE, ToolBundle
-from .models import DEFAULT_WEB_SEARCH_MAX_CALLS_PER_RUN, MAX_WEB_SEARCH_MAX_CALLS_PER_RUN
+from .models import (
+    DEFAULT_WEB_SEARCH_MAX_CALLS_PER_RUN,
+    MAX_WEB_SEARCH_MAX_CALLS_PER_RUN,
+    WebSearchProvider,
+)
 
 
 WEB_ACCESS_CAPABILITY = "builtin:web-access"
-_SEARCH_ENDPOINT = "https://html.duckduckgo.com/html/"
+TAVILY_API_KEY_ENV = "TAVILY_API_KEY"
+_DUCKDUCKGO_SEARCH_ENDPOINT = "https://html.duckduckgo.com/html/"
+_TAVILY_SEARCH_ENDPOINT = "https://api.tavily.com/search"
 _MAX_REDIRECTS = 4
 _MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 _DEFAULT_OPEN_CHARS = 12_000
@@ -76,10 +84,17 @@ class WebSearchLimitError(WebAccessError):
     """The current Run has exhausted its configured search budget."""
 
 
+class WebProviderConfigurationError(WebAccessError):
+    """The selected web provider is missing a required local configuration."""
+
+
 def _tool_failure(exc: Exception, *, url: str | None = None) -> dict[str, Any]:
     """Return a model-visible failure without aborting the containing Run."""
 
-    if isinstance(exc, httpx.ReadTimeout):
+    if isinstance(exc, WebProviderConfigurationError):
+        code = "provider_not_configured"
+        message = str(exc)
+    elif isinstance(exc, httpx.ReadTimeout):
         code = "read_timeout"
         message = "The page did not respond within the time limit; try another result."
     elif isinstance(exc, httpx.ConnectTimeout):
@@ -303,6 +318,7 @@ class WebProvider:
         self,
         *,
         max_search_calls_per_run: int = DEFAULT_WEB_SEARCH_MAX_CALLS_PER_RUN,
+        search_provider: WebSearchProvider | str = WebSearchProvider.DUCKDUCKGO,
         run_id: str | None = None,
     ) -> None:
         if (
@@ -317,6 +333,10 @@ class WebProvider:
         self._search_calls = 0
         self._search_call_lock = threading.Lock()
         self._run_id = run_id
+        try:
+            self._search_provider = WebSearchProvider(search_provider)
+        except ValueError as exc:
+            raise WebAccessError(f"Unsupported Web search provider '{search_provider}'") from exc
         # Temporary M4 compatibility: an OS proxy can be a loopback peer.
         self._trust_env = True
         self._client = httpx.Client(
@@ -340,8 +360,9 @@ class WebProvider:
 
     def _audit(self, operation: str, *, status: str, **fields: Any) -> None:
         logger.info(
-            "web_access_audit run_id=%s provider=duckduckgo operation=%s status=%s fields=%s",
+            "web_access_audit run_id=%s provider=%s operation=%s status=%s fields=%s",
             self._run_id or "unknown",
+            self._search_provider.value,
             operation,
             status,
             {key: value for key, value in fields.items() if value is not None},
@@ -349,6 +370,29 @@ class WebProvider:
 
     def close(self) -> None:
         self._client.close()
+
+    @staticmethod
+    def _read_limited_response(response: httpx.Response) -> tuple[bytes, bool]:
+        content_length = response.headers.get("content-length")
+        if content_length is not None:
+            try:
+                declared_length = int(content_length)
+            except ValueError:
+                declared_length = None
+            if declared_length is not None and declared_length > _MAX_RESPONSE_BYTES:
+                raise WebAccessError("Web response exceeds the 2 MB limit")
+        chunks: list[bytes] = []
+        total = 0
+        truncated = False
+        for chunk in response.iter_bytes():
+            remaining = _MAX_RESPONSE_BYTES - total
+            if len(chunk) > remaining:
+                chunks.append(chunk[:max(remaining, 0)])
+                truncated = True
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+        return b"".join(chunks), truncated
 
     def _fetch(self, url: str) -> tuple[httpx.Response, bytes, bool]:
         current = _validated_url(url)
@@ -367,26 +411,8 @@ class WebProvider:
                     current = _validated_url(urljoin(current, location))
                     continue
                 response.raise_for_status()
-                content_length = response.headers.get("content-length")
-                if content_length is not None:
-                    try:
-                        declared_length = int(content_length)
-                    except ValueError:
-                        declared_length = None
-                    if declared_length is not None and declared_length > _MAX_RESPONSE_BYTES:
-                        raise WebAccessError("Web response exceeds the 2 MB limit")
-                chunks: list[bytes] = []
-                total = 0
-                truncated = False
-                for chunk in response.iter_bytes():
-                    remaining = _MAX_RESPONSE_BYTES - total
-                    if len(chunk) > remaining:
-                        chunks.append(chunk[:max(remaining, 0)])
-                        truncated = True
-                        break
-                    chunks.append(chunk)
-                    total += len(chunk)
-                return response, b"".join(chunks), truncated
+                content, truncated = self._read_limited_response(response)
+                return response, content, truncated
         raise WebAccessError("Web request exceeded the redirect limit")
 
     @staticmethod
@@ -396,6 +422,68 @@ class WebProvider:
             return content.decode(encoding, errors="replace")
         except LookupError:
             return content.decode("utf-8", errors="replace")
+
+    def _search_tavily(
+        self,
+        query: str,
+        *,
+        max_results: int,
+        domains: list[str],
+        freshness: str | None,
+    ) -> list[dict[str, str]]:
+        api_key = os.environ.get(TAVILY_API_KEY_ENV, "").strip()
+        if not api_key:
+            raise WebProviderConfigurationError(
+                "Tavily is selected but its API key is not configured; add it in Settings or select DuckDuckGo"
+            )
+        payload: dict[str, Any] = {
+            "api_key": api_key,
+            "query": query,
+            "max_results": max_results,
+            "search_depth": "basic",
+        }
+        if domains:
+            payload["include_domains"] = domains
+        if freshness:
+            payload["time_range"] = freshness
+        endpoint = _validated_url(_TAVILY_SEARCH_ENDPOINT)
+        with self._client.stream(
+            "POST",
+            endpoint,
+            json=payload,
+            headers={"Accept": "application/json"},
+        ) as response:
+            if not self._trust_env:
+                _validate_response_peer(response)
+            response.raise_for_status()
+            content, truncated = self._read_limited_response(response)
+        if truncated:
+            raise WebAccessError("Tavily search response exceeds the 2 MB limit")
+        data = json.loads(self._decode(response, content))
+        if not isinstance(data, dict) or not isinstance(data.get("results"), list):
+            raise WebAccessError("Tavily returned an invalid search response")
+        results: list[dict[str, str]] = []
+        for item in data["results"]:
+            if not isinstance(item, dict):
+                continue
+            title = _normalize_text(str(item.get("title") or ""))
+            snippet = _normalize_text(str(item.get("content") or ""))
+            raw_url = item.get("url")
+            if not isinstance(raw_url, str):
+                continue
+            try:
+                result_url = _validated_url(raw_url)
+            except (WebAccessError, TimeoutError):
+                continue
+            if domains:
+                host = (urlsplit(result_url).hostname or "").lower().rstrip(".")
+                if not any(host == domain or host.endswith(f".{domain}") for domain in domains):
+                    continue
+            if title and not any(result["url"] == result_url for result in results):
+                results.append({"title": title, "url": result_url, "snippet": snippet})
+            if len(results) >= max_results:
+                break
+        return results
 
     def search(
         self,
@@ -417,10 +505,15 @@ class WebProvider:
         if isinstance(freshness, str):
             freshness_key = re.sub(r"[\s_-]+", "", freshness.strip().lower())
         freshness_value = _FRESHNESS_FILTERS.get(freshness_key)
+        provider_freshness = (
+            {"d": "day", "w": "week", "m": "month", "y": "year"}.get(freshness_value)
+            if self._search_provider is WebSearchProvider.TAVILY
+            else freshness_value
+        )
         freshness_status = {
             "requested": freshness.strip() if isinstance(freshness, str) and freshness.strip() else None,
-            "applied": freshness_value is not None,
-            "provider_filter": freshness_value,
+            "applied": provider_freshness is not None,
+            "provider_filter": provider_freshness,
         }
         try:
             normalized_query = _normalize_text(query)
@@ -431,39 +524,51 @@ class WebProvider:
             if not isinstance(max_results, int) or isinstance(max_results, bool) or not 1 <= max_results <= _MAX_SEARCH_RESULTS:
                 raise WebAccessError(f"max_results must be an integer from 1 to {_MAX_SEARCH_RESULTS}")
             normalized_domains = _validated_domains(domains)
+            if self._search_provider is WebSearchProvider.TAVILY and not os.environ.get(TAVILY_API_KEY_ENV, "").strip():
+                raise WebProviderConfigurationError(
+                    "Tavily is selected but its API key is not configured; add it in Settings or select DuckDuckGo"
+                )
 
             if not self._reserve_search_call():
                 failure = _tool_failure(WebSearchLimitError())
                 self._audit("search", status="limited", error_code=failure["error"]["code"])
                 return {"query": normalized_query, "results": [], "freshness": freshness_status, **failure}
 
-            query_with_domains = " ".join([normalized_query, *(f"site:{domain}" for domain in normalized_domains)])
-            params = f"q={quote_plus(query_with_domains)}"
-            if freshness_value:
-                params += f"&df={freshness_value}"
-            response, content, _ = self._fetch(f"{_SEARCH_ENDPOINT}?{params}")
-        except (WebAccessError, httpx.HTTPError, TimeoutError) as exc:
+            if self._search_provider is WebSearchProvider.TAVILY:
+                results = self._search_tavily(
+                    normalized_query,
+                    max_results=max_results,
+                    domains=normalized_domains,
+                    freshness=provider_freshness,
+                )
+            else:
+                query_with_domains = " ".join([normalized_query, *(f"site:{domain}" for domain in normalized_domains)])
+                params = f"q={quote_plus(query_with_domains)}"
+                if freshness_value:
+                    params += f"&df={freshness_value}"
+                response, content, _ = self._fetch(f"{_DUCKDUCKGO_SEARCH_ENDPOINT}?{params}")
+                parser = _DuckDuckGoResultParser()
+                parser.feed(self._decode(response, content))
+                results = []
+                for item in parser.results:
+                    title = _normalize_text(item["title"])
+                    snippet = _normalize_text(item["snippet"])
+                    try:
+                        result_url = _validated_url(_search_result_url(item["href"]))
+                    except (WebAccessError, TimeoutError):
+                        continue
+                    if normalized_domains:
+                        host = (urlsplit(result_url).hostname or "").lower().rstrip(".")
+                        if not any(host == domain or host.endswith(f".{domain}") for domain in normalized_domains):
+                            continue
+                    if title and result_url and not any(result["url"] == result_url for result in results):
+                        results.append({"title": title, "url": result_url, "snippet": snippet})
+                    if len(results) >= max_results:
+                        break
+        except (WebAccessError, httpx.HTTPError, TimeoutError, ValueError) as exc:
             failure = _tool_failure(exc)
             self._audit("search", status="failed", error_code=failure["error"]["code"])
             return {"query": normalized_query, "results": [], "freshness": freshness_status, **failure}
-        parser = _DuckDuckGoResultParser()
-        parser.feed(self._decode(response, content))
-        results: list[dict[str, str]] = []
-        for item in parser.results:
-            title = _normalize_text(item["title"])
-            snippet = _normalize_text(item["snippet"])
-            try:
-                result_url = _validated_url(_search_result_url(item["href"]))
-            except (WebAccessError, TimeoutError):
-                continue
-            if normalized_domains:
-                host = (urlsplit(result_url).hostname or "").lower().rstrip(".")
-                if not any(host == domain or host.endswith(f".{domain}") for domain in normalized_domains):
-                    continue
-            if title and result_url and not any(result["url"] == result_url for result in results):
-                results.append({"title": title, "url": result_url, "snippet": snippet})
-            if len(results) >= max_results:
-                break
         self._audit(
             "search",
             status="completed",
@@ -521,7 +626,7 @@ class WebProvider:
                     "results before relying on them. The optional freshness hint accepts common forms such as "
                     "today, 24h, 7d, this week, month, or year; unknown hints are ignored. If the search fails, "
                     "inspect the returned freshness.applied flag before claiming that a time filter was used. "
-                    "Searches use the configured DuckDuckGo provider and are limited per Run; do not retry after "
+                    "Searches use the configured provider and are limited per Run; do not retry after "
                     "web_search_limit. "
                     "If the search fails, treat the returned error as a temporary unavailable provider and do not "
                     "claim search results. "
@@ -545,12 +650,17 @@ class WebProvider:
 def create_web_access_bundle(
     *,
     max_search_calls_per_run: int = DEFAULT_WEB_SEARCH_MAX_CALLS_PER_RUN,
+    search_provider: WebSearchProvider | str = WebSearchProvider.DUCKDUCKGO,
     run_id: str | None = None,
     **_kwargs: Any,
 ) -> ToolBundle:
     """Create a fresh, per-Run Web Access bundle with deterministic cleanup."""
 
-    provider = WebProvider(max_search_calls_per_run=max_search_calls_per_run, run_id=run_id)
+    provider = WebProvider(
+        max_search_calls_per_run=max_search_calls_per_run,
+        search_provider=search_provider,
+        run_id=run_id,
+    )
     return ToolBundle.from_tools(
         provider.tools(),
         source=BUILTIN_TOOL_SOURCE,

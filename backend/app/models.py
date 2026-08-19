@@ -37,7 +37,13 @@ class ProjectPermissionPreset(StrEnum):
     FULL_ACCESS = "full_access"
 
 
+class WebSearchProvider(StrEnum):
+    DUCKDUCKGO = "duckduckgo"
+    TAVILY = "tavily"
+
+
 DEFAULT_PROJECT_PERMISSION_PRESET = ProjectPermissionPreset.CONTROLLED
+DEFAULT_WEB_SEARCH_PROVIDER = WebSearchProvider.DUCKDUCKGO
 
 
 class PermissionPolicy(BaseModel):
@@ -317,13 +323,17 @@ def normalize_default_web_url(value: str) -> str:
 
 
 class ApplicationSettings(BaseModel):
-    """Global UI preferences and bounded Web Access runtime defaults."""
+    """Global UI preferences and non-secret Web Access runtime defaults."""
 
     model_config = ConfigDict(extra="forbid")
 
     default_web_url: str = DEFAULT_WEB_HOME_URL
     default_project_permission_preset: ProjectPermissionPreset = DEFAULT_PROJECT_PERMISSION_PRESET
     web_search_max_calls_per_run: int = Field(default=DEFAULT_WEB_SEARCH_MAX_CALLS_PER_RUN, ge=1, le=MAX_WEB_SEARCH_MAX_CALLS_PER_RUN)
+    # Kept on the internal settings model for Run snapshots; the legacy
+    # /application-settings response remains unchanged and /web-settings owns
+    # the public Web Access contract.
+    web_search_provider: WebSearchProvider = Field(default=DEFAULT_WEB_SEARCH_PROVIDER, exclude=True)
 
     @field_validator("default_web_url", mode="before")
     @classmethod

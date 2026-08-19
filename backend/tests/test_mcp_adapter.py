@@ -47,6 +47,33 @@ def test_connection_from_config_requires_secret_environment(monkeypatch):
         })
 
 
+def test_remote_local_environment_overrides_global_for_url_and_headers(monkeypatch):
+    monkeypatch.setenv("MCP_TOKEN", "global-token")
+    connection = connection_from_config({
+        "type": "streamable_http",
+        "url": "https://example.test/mcp/${MCP_TOKEN}",
+        "env": {"MCP_TOKEN": "local-token"},
+        "headers": {"Authorization": "Bearer ${MCP_TOKEN}"},
+    })
+
+    assert connection["url"] == "https://example.test/mcp/local-token"
+    assert connection["headers"] == {"Authorization": "Bearer local-token"}
+    assert "env" not in connection
+
+
+def test_remote_local_environment_can_reference_global_environment(monkeypatch):
+    monkeypatch.setenv("MCP_TOKEN", "global-token")
+    connection = connection_from_config({
+        "type": "sse",
+        "url": "https://example.test/sse",
+        "env": {"LOCAL_TOKEN": "${MCP_TOKEN}"},
+        "headers": {"Authorization": "Bearer ${LOCAL_TOKEN}"},
+    })
+
+    assert connection["headers"] == {"Authorization": "Bearer global-token"}
+    assert "env" not in connection
+
+
 def test_connection_from_config_passes_literal_remote_headers():
     connection = connection_from_config({
         "type": "streamable_http",

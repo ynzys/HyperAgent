@@ -11,7 +11,7 @@ ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 class LocalEnvStore:
-    """Small, Runtime-owned .env store for model credentials.
+    """Small, Runtime-owned .env store for local service credentials.
 
     Values are never stored in SQLite. A local-only API may explicitly request
     a value for this personal Runtime's settings screen.
@@ -27,6 +27,10 @@ class LocalEnvStore:
 
     def configured(self, name: str) -> bool:
         return bool(os.environ.get(name) or self.values.get(name))
+
+    def managed_names(self) -> list[str]:
+        """Return names persisted by this Runtime without exposing values."""
+        return sorted(self.values)
 
     def value(self, name: str) -> str:
         """Return a credential stored by this Runtime, never a process-only value."""
@@ -89,7 +93,7 @@ class LocalEnvStore:
 
     def _write(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        lines = ["# HyperAgent local model credentials. Do not commit this file."]
+        lines = ["# HyperAgent local credentials. Do not commit this file."]
         lines.extend(f"{name}={json.dumps(value)}" for name, value in sorted(self.values.items()))
         payload = "\n".join(lines) + "\n"
         with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=self.path.parent, delete=False) as temp:

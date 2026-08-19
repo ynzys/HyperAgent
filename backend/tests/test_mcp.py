@@ -20,10 +20,12 @@ def test_request_allows_literal_sensitive_headers():
         server_id="docs",
         transport="sse",
         url="https://example.test/sse",
+        env={"MCP_TOKEN": "local-token"},
         headers={"Authorization": "Bearer hard-coded-token"},
     )
 
     assert request.headers == {"Authorization": "Bearer hard-coded-token"}
+    assert request.to_server_config()["env"] == {"MCP_TOKEN": "local-token"}
 
 
 def test_npm_global_request_rejects_command_paths():
@@ -352,6 +354,38 @@ def test_remote_server_masks_and_preserves_literal_sensitive_headers(tmp_path: P
 
     persisted = json.loads((manager.global_root / "servers.json").read_text(encoding="utf-8"))
     assert persisted["mcpServers"]["remote"]["headers"] == {"Authorization": "Bearer direct-token"}
+
+
+def test_remote_server_persists_and_preserves_local_environment(tmp_path: Path):
+    manager = McpManager(tmp_path / "state")
+    manager.upsert(McpServerRequest(
+        scope="global",
+        server_id="remote",
+        transport="streamable_http",
+        url="https://example.test/mcp/${MCP_TOKEN}",
+        env={"MCP_TOKEN": "local-token"},
+        headers={"Authorization": "Bearer ${MCP_TOKEN}"},
+    ), None)
+
+    masked = manager.config_document("global", "remote")
+    assert masked.config["env"] == {"MCP_TOKEN": "***"}
+    assert masked.config["headers"] == {"Authorization": "***"}
+
+    manager.upsert(McpServerRequest(
+        scope="global",
+        server_id="remote",
+        transport="streamable_http",
+        url="https://example.test/mcp/${MCP_TOKEN}",
+        env={"MCP_TOKEN": "***"},
+        headers={"Authorization": "***"},
+        replace=True,
+        replace_env=True,
+        replace_headers=True,
+    ), None)
+
+    persisted = json.loads((manager.global_root / "servers.json").read_text(encoding="utf-8"))["mcpServers"]["remote"]
+    assert persisted["env"] == {"MCP_TOKEN": "local-token"}
+    assert persisted["headers"] == {"Authorization": "Bearer ${MCP_TOKEN}"}
 
 
 def test_editing_npm_global_server_preserves_its_launch_metadata(tmp_path: Path):

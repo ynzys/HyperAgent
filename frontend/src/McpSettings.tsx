@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { Eye, EyeOff, FileInput, FilePenLine, FolderOpen, Grid2X2Plus, Plus, RefreshCw, Save, Trash2, Wifi } from "lucide-react";
 import { api, McpCatalog, McpDiscovery, McpScope, McpServerConfigDocument, McpServerConfigValues, McpServerDescriptor, McpServerInput, McpTransport, Project } from "./api";
 import "./McpSettings.css";
@@ -8,6 +8,19 @@ type Selection = { scope: McpScope; serverId: string } | null;
 type AddMode = "manual" | "import";
 type EditMode = "form" | "json" | "catalog";
 type StdioLaunchMode = "npx" | "npm_global" | "custom";
+type MappingEntry = { id: number; key: string; value: string };
+type EditorSnapshot = {
+  server: McpServerDescriptor;
+  values?: { data: McpServerConfigValues; revealSensitive: boolean };
+  config?: { data: McpServerConfigDocument; revealSensitive: boolean };
+};
+
+let mappingEntryId = 0;
+
+function createMappingEntry(key = "", value = ""): MappingEntry {
+  mappingEntryId += 1;
+  return { id: mappingEntryId, key, value };
+}
 
 function scopeTitle(scope: McpScope, project: Project | null, translate: (key: MessageKey, values?: Record<string, string | number>) => string) {
   return scope === "global" ? translate("mcp.globalServers") : translate("mcp.projectServers", { suffix: project ? `: ${project.display_name}` : "" });
@@ -33,6 +46,21 @@ function parseMapping(value: string, translate: (key: MessageKey, values?: Recor
     const separator = line.indexOf("=");
     if (separator <= 0) throw new Error(translate("mcp.keyValueRequired", { line }));
     result[line.slice(0, separator).trim()] = line.slice(separator + 1).trim();
+  }
+  return result;
+}
+
+function mappingEntries(values: Record<string, string>) {
+  return Object.entries(values).map(([key, value]) => createMappingEntry(key, value));
+}
+
+function mappingRecord(entries: MappingEntry[], translate: (key: MessageKey, values?: Record<string, string | number>) => string) {
+  const result: Record<string, string> = {};
+  for (const entry of entries) {
+    const key = entry.key.trim();
+    if (!key) throw new Error(translate("mcp.environmentVariableNameRequired"));
+    if (Object.hasOwn(result, key)) throw new Error(translate("mcp.environmentVariableNameDuplicate", { name: key }));
+    result[key] = entry.value;
   }
   return result;
 }
@@ -109,7 +137,7 @@ export function McpSettings({ project }: { project: Project | null }) {
   const [command, setCommand] = useState("");
   const [args, setArgs] = useState("");
   const [url, setUrl] = useState("");
-  const [env, setEnv] = useState("");
+  const [env, setEnv] = useState<MappingEntry[]>([]);
   const [headers, setHeaders] = useState("");
   const [revealSensitive, setRevealSensitive] = useState(false);
   const [loadingValues, setLoadingValues] = useState(false);
@@ -128,6 +156,7 @@ export function McpSettings({ project }: { project: Project | null }) {
   const [importPath, setImportPath] = useState("");
   const [importText, setImportText] = useState("");
   const [discovery, setDiscovery] = useState<McpDiscovery | null>(null);
+  const editorSnapshot = useRef<EditorSnapshot | null>(null);
 
   const projectId = project?.id;
   const servers = useMemo(() => (catalog?.servers || []).filter((item) => item.scope === scope), [catalog, scope]);
@@ -159,7 +188,7 @@ export function McpSettings({ project }: { project: Project | null }) {
     setLaunchMode(next ? (next.launch_mode === "npm_global" ? "npm_global" : next.command === "npx" ? "npx" : "custom") : "npx");
     setNpmPackage(next?.npm_package || "");
     setUrl(next?.url || "");
-    setEnv("");
+    setEnv([]);
     setHeaders("");
     setRevealSensitive(false);
     setValuesDirty(false);
@@ -177,6 +206,7 @@ export function McpSettings({ project }: { project: Project | null }) {
   }
 
   function beginAdd(mode: AddMode = "manual") {
+    editorSnapshot.current = null;
     setSelection(null);
     setEditMode("form");
     resetForm();
@@ -197,6 +227,7 @@ export function McpSettings({ project }: { project: Project | null }) {
   }
 
   function selectServer(next: McpServerDescriptor) {
+    editorSnapshot.current = { server: next };
     setSelection({ scope: next.scope, serverId: next.server_id });
     setEditMode("form");
     resetForm(next);
@@ -205,7 +236,7 @@ export function McpSettings({ project }: { project: Project | null }) {
   }
 
   function applyServerValues(values: McpServerConfigValues, reveal: boolean) {
-    setEnv(formatMapping(values.env));
+    setEnv(mappingEntries(values.env));
     setHeaders(formatMapping(values.headers));
     setRevealSensitive(reveal);
     setValuesDirty(false);
@@ -216,6 +247,9 @@ export function McpSettings({ project }: { project: Project | null }) {
     setLoadingValues(true);
     try {
       const values = await api.mcpServerSettings(next.scope, next.server_id, next.scope === "project" ? projectId : undefined, reveal);
+      if (editorSnapshot.current?.server.scope === next.scope && editorSnapshot.current.server.server_id === next.server_id) {
+        editorSnapshot.current.values = { data: values, revealSensitive: reveal };
+      }
       applyServerValues(values, reveal);
     } catch (reason) {
       setError((reason as Error).message);
@@ -234,6 +268,9 @@ export function McpSettings({ project }: { project: Project | null }) {
     setLoadingConfig(true);
     try {
       const document = await api.mcpServerConfig(next.scope, next.server_id, next.scope === "project" ? projectId : undefined, reveal);
+      if (editorSnapshot.current?.server.scope === next.scope && editorSnapshot.current.server.server_id === next.server_id) {
+        editorSnapshot.current.config = { data: document, revealSensitive: reveal };
+      }
       applyServerConfig(document, reveal);
     } catch (reason) {
       setError((reason as Error).message);
@@ -249,6 +286,20 @@ export function McpSettings({ project }: { project: Project | null }) {
     } catch (reason) {
       setError((reason as Error).message);
     }
+  }
+
+  async function refreshSelectedServer(next: McpServerDescriptor) {
+    editorSnapshot.current = { server: next };
+    await load();
+    setSelection({ scope: next.scope, serverId: next.server_id });
+    setValuesDirty(false);
+    setFormDirty(false);
+    setConfigDirty(false);
+    await Promise.all([
+      loadServerValues(next, false),
+      loadServerConfig(next, false),
+      loadServerDiscovery(next),
+    ]);
   }
 
   async function toggleSensitiveValues() {
@@ -280,10 +331,7 @@ export function McpSettings({ project }: { project: Project | null }) {
     setError(null);
     try {
       const saved = await api.saveMcpServerConfig(selected.scope, selected.server_id, parsed as Record<string, unknown>, selected.scope === "project" ? projectId : undefined);
-      await load();
-      setSelection({ scope: saved.scope, serverId: saved.server_id });
-      setConfigDirty(false);
-      await loadServerDiscovery(saved);
+      await refreshSelectedServer(saved);
     } catch (reason) {
       setError((reason as Error).message);
     } finally {
@@ -306,10 +354,19 @@ export function McpSettings({ project }: { project: Project | null }) {
 
   function chooseEditMode(next: EditMode) {
     if (next === editMode) return;
+    const snapshot = editorSnapshot.current;
     if (formDirty || configDirty) {
-      setError(t("mcp.saveOrDiscardFirst"));
-      return;
+      // Each editor keeps the last persisted snapshot. Switching modes discards
+      // both drafts so the target mode never inherits unsaved changes.
+      if (snapshot) {
+        const persistedDiscovery = discovery;
+        resetForm(snapshot.server);
+        if (snapshot.values) applyServerValues(snapshot.values.data, snapshot.values.revealSensitive);
+        if (snapshot.config) applyServerConfig(snapshot.config.data, snapshot.config.revealSensitive);
+        setDiscovery(persistedDiscovery);
+      }
     }
+    setError(null);
     setEditMode(next);
   }
 
@@ -326,25 +383,20 @@ export function McpSettings({ project }: { project: Project | null }) {
         command: transport === "stdio" ? (launchMode === "npm_global" && !selection ? "npm-global-pending" : command.trim()) : undefined,
         args: transport === "stdio" ? splitLines(args) : [],
         url: transport === "stdio" ? undefined : url.trim(),
-        env: transport === "stdio" ? parseMapping(env, t) : {},
+        env: mappingRecord(env, t),
         headers: transport === "stdio" ? {} : parseMapping(headers, t),
         enabled,
         trusted,
         tool_allowlist: splitLines(allowlist),
         tool_denylist: splitLines(denylist),
         replace: Boolean(selection),
-        replace_env: Boolean(selection && transport === "stdio"),
+        replace_env: Boolean(selection),
         replace_headers: Boolean(selection && transport !== "stdio"),
       };
       const saved = transport === "stdio" && launchMode === "npm_global" && !selection
         ? await api.installMcpNpmGlobal({ package_name: npmPackage.trim(), ...(command.trim() ? { command: command.trim() } : {}), server: input })
         : await api.saveMcpServer(input);
-      await load();
-      setSelection({ scope, serverId: input.server_id });
-      setValuesDirty(false);
-      setFormDirty(false);
-      await Promise.all([loadServerValues(saved, false), loadServerDiscovery(saved)]);
-      if (!selection) await loadServerConfig(saved, false);
+      await refreshSelectedServer(saved);
     } catch (reason) {
       setError((reason as Error).message);
     } finally {
@@ -589,8 +641,8 @@ type McpServerFieldsProps = {
   setArgs: (value: string) => void;
   url: string;
   setUrl: (value: string) => void;
-  env: string;
-  setEnv: (value: string) => void;
+  env: MappingEntry[];
+  setEnv: (value: MappingEntry[]) => void;
   headers: string;
   setHeaders: (value: string) => void;
   canRevealSensitive: boolean;
@@ -644,6 +696,14 @@ function McpServerFields({
 }: McpServerFieldsProps) {
   const { t } = useI18n();
   const sensitiveTitle = valuesDirty ? t("mcp.saveEnvironmentFirst") : revealSensitive ? t("common.hide") : t("common.show");
+  function updateEnvironment(id: number, field: "key" | "value", value: string) {
+    setEnv(env.map((entry) => entry.id === id ? { ...entry, [field]: value } : entry));
+  }
+
+  function removeEnvironment(id: number) {
+    setEnv(env.filter((entry) => entry.id !== id));
+  }
+
   return <>
     <label>{t("mcp.serverId")}<input required pattern="[A-Za-z0-9][A-Za-z0-9._-]{0,127}" value={serverId} onChange={(event) => setServerId(event.target.value)} disabled={selected} placeholder="filesystem" /></label>
     <label>{t("mcp.transport")}<select value={transport} onChange={(event) => setTransport(event.target.value as McpTransport)}><option value="stdio">stdio</option><option value="sse">sse</option><option value="streamable_http">streamable_http</option></select></label>
@@ -654,12 +714,24 @@ function McpServerFields({
         setCommand(next === "npx" ? "npx" : "");
       }}><option value="npx">{t("mcp.npxDemand")}</option><option value="npm_global">{t("mcp.npmGlobal")}</option><option value="custom">{t("mcp.customCommand")}</option></select></label>}
       {launchMode === "npm_global" && !selected ? <><label>{t("mcp.npmPackage")}<input required value={npmPackage} onChange={(event) => setNpmPackage(event.target.value)} placeholder="@modelcontextprotocol/server-filesystem" /><small>{t("mcp.npmPackageHint")}</small></label><label>{t("mcp.executableCommand")}<input value={command} onChange={(event) => setCommand(event.target.value)} placeholder={t("mcp.detectExecutable")} /><small>{t("mcp.executableHint")}</small></label></> : <label>{t("mcp.command")}<input required value={command} onChange={(event) => setCommand(event.target.value)} placeholder={launchMode === "npx" ? "npx" : "mcp-server-filesystem"} /></label>}
-      <label>{t("mcp.arguments")}<textarea value={args} onChange={(event) => setArgs(event.target.value)} placeholder={launchMode === "npx" ? "-y&#10;@modelcontextprotocol/server-filesystem&#10;C:\\workspace" : "C:\\workspace"} /></label>
-      <label><span className="mcp-field-label">{t("mcp.environment")}{canRevealSensitive && <button type="button" className="mcp-inline-icon" onClick={onToggleSensitive} title={sensitiveTitle} aria-label={sensitiveTitle} disabled={loadingValues || valuesDirty}>{revealSensitive ? <EyeOff size={15} /> : <Eye size={15} />}</button>}</span><textarea value={env} onChange={(event) => setEnv(event.target.value)} placeholder="ROOT=C:\\workspace&#10;TOKEN=${MCP_TOKEN}" disabled={loadingValues} /><small>{t("mcp.sensitiveHint")}</small></label>
+      <label>{t("mcp.arguments")}<textarea value={args} onChange={(event) => setArgs(event.target.value)} placeholder={launchMode === "npx" ? "-y\n@modelcontextprotocol/server-filesystem\nC:\\workspace" : "C:\\workspace"} /></label>
     </> : <>
       <label>{t("mcp.serverUrl")}<input required type="url" value={url} onChange={(event) => setUrl(event.target.value)} placeholder="https://example.test/mcp" /></label>
-      <label><span className="mcp-field-label">{t("mcp.headers")}{canRevealSensitive && <button type="button" className="mcp-inline-icon" onClick={onToggleSensitive} title={valuesDirty ? t("mcp.saveHeadersFirst") : revealSensitive ? t("common.hide") : t("common.show")} aria-label={valuesDirty ? t("mcp.saveHeadersFirst") : revealSensitive ? t("common.hide") : t("common.show")} disabled={loadingValues || valuesDirty}>{revealSensitive ? <EyeOff size={15} /> : <Eye size={15} />}</button>}</span><textarea value={headers} onChange={(event) => setHeaders(event.target.value)} placeholder="Authorization=Bearer your-token" disabled={loadingValues} /><small>{t("mcp.headersHint")}</small></label>
     </>}
+    <section className="mcp-mapping-field" aria-labelledby="mcp-environment-label">
+      <div className="mcp-field-label"><span id="mcp-environment-label">{t("mcp.environment")}</span>{canRevealSensitive && <button type="button" className="mcp-inline-icon" onClick={onToggleSensitive} title={sensitiveTitle} aria-label={sensitiveTitle} disabled={loadingValues || valuesDirty}>{revealSensitive ? <EyeOff size={15} /> : <Eye size={15} />}</button>}</div>
+      <div className="mcp-mapping-head" aria-hidden="true"><span>{t("mcp.environmentVariableName")}</span><span>{t("mcp.environmentVariableValue")}</span></div>
+      <div className="mcp-mapping-list">
+        {env.map((entry) => <div className="mcp-mapping-row" key={entry.id}>
+          <input value={entry.key} onChange={(event) => updateEnvironment(entry.id, "key", event.target.value)} placeholder={t("mcp.environmentVariableNamePlaceholder")} aria-label={t("mcp.environmentVariableName")} disabled={loadingValues} />
+          <input value={entry.value} onChange={(event) => updateEnvironment(entry.id, "value", event.target.value)} placeholder={t("mcp.environmentVariableValuePlaceholder")} aria-label={t("mcp.environmentVariableValue")} disabled={loadingValues} />
+          <button type="button" className="mcp-inline-icon danger" onClick={() => removeEnvironment(entry.id)} title={t("mcp.removeEnvironmentVariable")} aria-label={t("mcp.removeEnvironmentVariable")} disabled={loadingValues}><Trash2 size={15} /></button>
+        </div>)}
+      </div>
+      <button type="button" className="mcp-add-mapping" onClick={() => setEnv([...env, createMappingEntry()])} disabled={loadingValues}><Plus size={14} />{t("mcp.addEnvironmentVariable")}</button>
+      <small>{t("mcp.environmentValueHint")}</small>
+    </section>
+    {transport !== "stdio" && <label><span className="mcp-field-label">{t("mcp.headers")}{canRevealSensitive && <button type="button" className="mcp-inline-icon" onClick={onToggleSensitive} title={valuesDirty ? t("mcp.saveHeadersFirst") : revealSensitive ? t("common.hide") : t("common.show")} aria-label={valuesDirty ? t("mcp.saveHeadersFirst") : revealSensitive ? t("common.hide") : t("common.show")} disabled={loadingValues || valuesDirty}>{revealSensitive ? <EyeOff size={15} /> : <Eye size={15} />}</button>}</span><textarea value={headers} onChange={(event) => setHeaders(event.target.value)} placeholder="Authorization=Bearer your-token" disabled={loadingValues} /><small>{t("mcp.headersHint")}</small></label>}
     <label className="mcp-check"><input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} /> {t("mcp.enabledFuture")}</label>
     <label className="mcp-check"><input type="checkbox" checked={trusted} onChange={(event) => setTrusted(event.target.checked)} /> {t("mcp.trustedConnect")}</label>
     <label>{t("mcp.allowlist")}<textarea value={allowlist} onChange={(event) => setAllowlist(event.target.value)} placeholder="read_file" /></label>

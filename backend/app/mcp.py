@@ -172,7 +172,7 @@ class McpServerRequest(BaseModel):
         if self.transport == "stdio":
             config.update(command=self.command or "", args=self.args, env=self.env)
         else:
-            config.update(url=self.url or "", headers=self.headers)
+            config.update(url=self.url or "", env=self.env, headers=self.headers)
         return config
 
 
@@ -371,7 +371,7 @@ def validate_server_config(server_id: str, config: Mapping[str, Any]) -> None:
         if not isinstance(url, str) or not url.strip():
             raise ValueError("Remote MCP servers require a URL")
         _validate_url("MCP URL", url)
-        mappings = (("headers", config.get("headers", {})),)
+        mappings = (("env", config.get("env", {})), ("headers", config.get("headers", {})))
     for field, values in mappings:
         if not isinstance(values, dict) or not all(isinstance(key, str) and isinstance(value, str) for key, value in values.items()):
             raise ValueError(f"MCP {field} must be a string mapping")
@@ -822,13 +822,13 @@ class McpManager:
                 imported = next((entry for entry in self._entries(body.scope, project_path) if entry.descriptor.server_id == target_id), None)
                 prior = imported.config if imported is not None else None
             if isinstance(prior, dict) and prior.get("type") == next_config.get("type"):
-                secret_field = "env" if next_config.get("type") == "stdio" else "headers"
-                replace_values = body.replace_env if secret_field == "env" else body.replace_headers
-                next_values = next_config.get(secret_field)
-                if replace_values and isinstance(next_values, dict):
-                    _restore_masked_mapping_values(next_values, prior.get(secret_field))
-                elif not next_values and prior.get(secret_field):
-                    next_config[secret_field] = dict(prior[secret_field])
+                for field, replace_values in (("env", body.replace_env), ("headers", body.replace_headers)):
+                    next_values = next_config.get(field)
+                    prior_values = prior.get(field)
+                    if replace_values and isinstance(next_values, dict):
+                        _restore_masked_mapping_values(next_values, prior_values)
+                    elif not replace_values and not next_values and prior_values:
+                        next_config[field] = dict(prior_values)
                 for metadata_field in ("launchMode", "npmPackage", "npmGlobalBin"):
                     if metadata_field not in next_config and prior.get(metadata_field):
                         next_config[metadata_field] = prior[metadata_field]

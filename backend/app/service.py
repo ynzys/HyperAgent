@@ -28,6 +28,7 @@ from .models import (
     ModelProfile,
     RunStatus,
     RuntimeEvent,
+    WebSearchProvider,
 )
 from .run_event_payloads import approval_event_payload, approval_tool_review_summaries, tool_action_summaries
 from .runtime import DeepAgentsAdapter, ManualCompactionResult, RunRequest, compaction_summary_text
@@ -121,10 +122,15 @@ class RuntimeService:
         return tuple(mcp_refs), tuple(builtin_refs)
 
     def _web_access_snapshot(self) -> dict[str, Any]:
-        return {
+        settings = self.store.application_settings()
+        snapshot: dict[str, Any] = {
             "version": "web_access.v1",
-            "max_search_calls_per_run": self.store.application_settings().web_search_max_calls_per_run,
+            "max_search_calls_per_run": settings.web_search_max_calls_per_run,
         }
+        if settings.web_search_provider is not WebSearchProvider.DUCKDUCKGO:
+            snapshot["version"] = "web_access.v2"
+            snapshot["search_provider"] = settings.web_search_provider.value
+        return snapshot
 
     def _lifecycle_lock(self, conversation_id: str) -> asyncio.Lock:
         return self._lifecycle_locks.setdefault(conversation_id, asyncio.Lock())
@@ -676,6 +682,7 @@ class RuntimeService:
                 )
                 web_access_snapshot = run.capability_snapshot.get("web_access")
                 web_search_limit = DEFAULT_WEB_SEARCH_MAX_CALLS_PER_RUN
+                web_search_provider = WebSearchProvider.DUCKDUCKGO
                 if isinstance(web_access_snapshot, dict):
                     configured_limit = web_access_snapshot.get("max_search_calls_per_run")
                     if (
@@ -684,6 +691,15 @@ class RuntimeService:
                         and 1 <= configured_limit <= MAX_WEB_SEARCH_MAX_CALLS_PER_RUN
                     ):
                         web_search_limit = configured_limit
+                    configured_provider = web_access_snapshot.get("search_provider")
+                    if isinstance(configured_provider, str):
+                        try:
+                            web_search_provider = WebSearchProvider(configured_provider)
+                        except ValueError:
+                            logger.warning(
+                                "Run %s has an unknown Web Access provider snapshot; using DuckDuckGo",
+                                run_id,
+                            )
                 request = RunRequest(
                     run_id=run_id,
                     thread_id=binding["thread_id"],
@@ -707,6 +723,7 @@ class RuntimeService:
                             builtin_capability_refs,
                             run_id=run_id,
                             max_search_calls_per_run=web_search_limit,
+                            search_provider=web_search_provider,
                         )
                         if builtin_capability_refs
                         else None

@@ -1,8 +1,10 @@
 import httpx
 import pytest
 import socket
+import json
 
 import app.web_access as web_access
+from app.models import WebSearchProvider
 from app.web_access import WebAccessError, WebProvider, _public_host, _validate_response_peer
 from app.runtime import _system_prompt_for_run
 
@@ -176,6 +178,61 @@ def test_search_parses_duckduckgo_result_titles_snippets_and_redirect_urls(monke
         }],
         "freshness": {"requested": None, "applied": False, "provider_filter": None},
     }
+
+
+def test_tavily_search_uses_managed_key_and_stable_result_contract(monkeypatch):
+    provider = WebProvider(search_provider=WebSearchProvider.TAVILY)
+    captured: dict[str, object] = {}
+    payload = {
+        "results": [
+            {"title": "Tavily result", "url": "https://93.184.216.34/article", "content": "Useful content"},
+        ],
+    }
+    response = _response(
+        "https://api.tavily.com/search",
+        json.dumps(payload).encode("utf-8"),
+        headers={"content-type": "application/json"},
+    )
+
+    def fake_stream(method, url, **kwargs):
+        captured.update({"method": method, "url": url, "json": kwargs["json"]})
+        return _StreamContext(response)
+
+    monkeypatch.setenv("TAVILY_API_KEY", "managed-secret")
+    monkeypatch.setattr(provider._client, "stream", fake_stream)
+    monkeypatch.setattr(web_access, "_validated_url", lambda value: value)
+    try:
+        result = provider.search("latest topic", freshness="week")
+    finally:
+        provider.close()
+
+    assert captured["method"] == "POST"
+    assert captured["url"] == "https://api.tavily.com/search"
+    assert captured["json"] == {
+        "api_key": "managed-secret",
+        "query": "latest topic",
+        "max_results": 5,
+        "search_depth": "basic",
+        "time_range": "week",
+    }
+    assert result == {
+        "query": "latest topic",
+        "results": [{"title": "Tavily result", "url": "https://93.184.216.34/article", "snippet": "Useful content"}],
+        "freshness": {"requested": "week", "applied": True, "provider_filter": "week"},
+    }
+
+
+def test_tavily_without_managed_key_returns_recoverable_configuration_error(monkeypatch):
+    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    provider = WebProvider(search_provider=WebSearchProvider.TAVILY)
+    try:
+        result = provider.search("anything")
+    finally:
+        provider.close()
+
+    assert result["ok"] is False
+    assert result["error"]["code"] == "provider_not_configured"
+    assert "API key" in result["error"]["message"]
 
 
 def test_open_extracts_html_text_title_and_citation(monkeypatch):

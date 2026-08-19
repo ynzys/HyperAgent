@@ -27,7 +27,7 @@ HyperAgent 的产品目标不是复制一个只会编程的 Coding Agent，而�
 3. 每个 Run 在启动前解析并冻结初始 `ResolvedCapabilitySet`、权限策略和模型引用；运行中只能在受控的能力升级边界创建新的不可变 revision，不能做不可审计的热插拔。
 4. DeepAgents/LangGraph 只作为可替换 RuntimeAdapter；它负责 graph、checkpoint、stream、interrupt 和工具执行映射，不负责 HyperAgent 的产品合同。
 5. `BaseChat` 是同一个 HyperAgent 的最小**运行 profile**，不是第二个产品或低配 Agent；当本次任务不需要任务型能力时，它显式不挂载文件、Shell、MCP、研究或子 Agent 工具。
-6. 先用一个真实的 MCP Server 管理与按需装配切片验证外部 Tool 来源；Web Research 作为其后的第一个 MCP 产品消费者；编码不反过来塑造 SDK 默认模型。
+6. 先用一个真实的 MCP Server 管理与按需装配切片验证外部 Tool 来源；M4 Web Access 已改为独立的内置工具 bundle（`builtin:web-access`），而非 MCP 产品消费者；编码不反过来塑造 SDK 默认模型。
 
 ## 2. 目标与非目标
 
@@ -139,7 +139,7 @@ HTTP/SSE 只是 HyperDesktop 对 Foundation service 的 transport adapter。浏�
 | Foundation RunService | `backend/app/service.py` | 保留现有锁和队列语义，增加 `RunContext` 与 adapter port |
 | DeepAgents adapter | `backend/app/runtime.py` | 让 `DeepAgentsAdapter` 实现新的 `RuntimeAdapter` protocol |
 | HyperDesktop resolver | 当前不存在 | 新增于 App 层，不放进 Store 或 DeepAgents adapter |
-| Skill/MCP providers | 当前不存在 | 新增 provider port；先做 MCP Server 管理、信任和按需装配，Web Research 在后续小切片验证 |
+| Skill/MCP providers | 当前不存在 | 新增 provider port；先做 MCP Server 管理、信任和按需装配。Web Access 由独立内置工具 bundle 提供，不经 MCP provider。 |
 | App API | `backend/app/main.py` | 保留现有路由兼容，新增 typed capability/approval/run routes |
 | App UI | `frontend/src/` | 沿用 `app-state`、`useWorkspaceNavigation`、`useRunLifecycle` 分工 |
 
@@ -742,12 +742,12 @@ UI 规则：
 
 退出条件：普通聊天不连接 MCP；MCP Run 的实际 Server、传输、工具、调用和审批可追溯。
 
-### Phase D.5：Web Research MCP 消费切片
+### Phase D.5：内置 Web Access 切片（已取代原 MCP 消费方案）
 
-- 选择受信任的 Web Research MCP，映射其 allow-list 内工具到 `web.search` / `web.open` 产品合同。
-- 来源、引用、失败与网络相关的审批复用 Phase D 的 MCP 链路。
+- 用户显式选择 `builtin:web-access`，由内部 Provider 提供稳定 `web.search` / `web.open` 产品合同。
+- 来源、引用、失败与网络边界写入 Run snapshot 和工具事件；不经 MCP Server、MCP session 或 MCP approval 链路。
 
-退出条件：普通聊天不联网；研究 Run 能解释实际使用的 MCP provider、来源和工具。
+退出条件：普通聊天不联网；启用 Web Access 的 Run 能解释实际 Provider、来源和工具。
 
 ### Phase E：文件/文档与编码 Capability
 
@@ -839,12 +839,12 @@ Phase A-F 是架构阶段；实际开发应按下面的“每片都能运行和�
 
 退出条件：普通聊天不连接 MCP；已选择 Server 的 Run 可恢复并解释实际使用的传输、MCP provider 和工具。
 
-#### Step 7：Web Research MCP 消费切片
+#### Step 7：内置 Web Access 切片（已取代原 MCP 消费方案）
 
-- 选择一个受信任的 Web Research MCP；在用户选择 `web.research` 时限制其工具 allow-list。
-- 映射 `web.search` / `web.open`、来源、引用和 Artifact，复用 MCP 的连接、权限和事件链路。
+- 用户选择 `builtin:web-access` 后装配内部 Provider，暴露 `web.search` / `web.open`、来源、引用和 Artifact。
+- 复用通用 Run snapshot、权限与事件合同，但不建立 MCP 连接或映射外部 MCP 工具。
 
-退出条件：研究 Run 可追溯来源与工具；普通聊天不联网。
+退出条件：启用 Web Access 的 Run 可追溯来源与工具；普通聊天不联网。
 
 #### Step 8：内建 Subagent profile
 
@@ -924,7 +924,7 @@ Phase A-F 是架构阶段；实际开发应按下面的“每片都能运行和�
 - 能力解析只返回启用且信任的 Capability。
 - Skill 未匹配时不读取完整 `SKILL.md`。
 - MCP 未激活时不连接、不暴露工具 schema。
-- MCP Run 的 snapshot、tool/approval/artifact 事件可从详情和事件接口读取；Web Research 后续在此基础上增加来源和引用。
+- MCP Run 的 snapshot、tool/approval/artifact 事件可从详情和事件接口读取；内置 Web Access 另以同一 Run 事件合同记录来源和引用。
 - 断线重连使用事件 cursor，不产生重复副作用。
 
 ### 16.3 前端测试
@@ -996,7 +996,7 @@ Phase A-F 是架构阶段；实际开发应按下面的“每片都能运行和�
 - Foundation SDK 可通过唯一 `storage_dir` 打开并独占管理自己的数据库和 artifacts。
 - HyperDesktop 不直接读 SDK SQLite，不直接调用 DeepAgents。
 - 普通 BaseChat 的实际工具清单为空，且连续对话/刷新/重启恢复不退化。
-- 一个真实 MCP Run 能完成 Server 解析、工具枚举、权限审批、Artifact 和标准事件持久化；Web Research 作为后续消费切片验证。
+- 一个真实 MCP Run 能完成 Server 解析、工具枚举、权限审批、Artifact 和标准事件持久化；内置 Web Access 作为独立工具 bundle 验证搜索、打开和来源引用。
 - MCP Run 刷新后可查看事件与决策，拒绝不会产生副作用，失败/取消可恢复为正确终态。
 - `FakeRuntimeAdapter` 覆盖核心状态机；DeepAgents 只在 adapter 集成测试和真实 smoke 中出现。
 - API key、MCP token、完整 Skill 正文和敏感工具输出不进入 SDK 数据库或前端响应。
@@ -1006,9 +1006,9 @@ Phase A-F 是架构阶段；实际开发应按下面的“每片都能运行和�
 
 > 状态（`v0.2.0`）：RunTimeline-lite、权限/能力摘要、标准目录 Skill M2 和 MCP M3 基础版已完成。以下旧清单仅保留设计背景；当前执行顺序以 [能力扩展研发指南](HyperAgent-能力扩展研发指南.md) 为准。
 
-M3 MCP 已完成；下一步选择 M4 Web Research 作为第一个 MCP 产品消费场景：
+M3 MCP 已完成；M4 已以独立内置 Web Access 交付基础闭环：
 
 1. 定义 MCP Server 的全局/项目配置、作用域、信任、传输和脱敏快照。
 2. 复用官方 MCP SDK 与 `langchain-mcp-adapters`，打通 stdio、SSE、Streamable HTTP 的枚举、连接、工具转换和 session 清理。
 3. 未选择时普通聊天不连接 MCP；选择后能解释实际 Server、工具、权限和可回放事件。
-4. MCP 管理稳定后，再以 Web Research 作为第一个产品消费切片；Capability Registry、版本化 Skill 运行时和复杂 subagent 继续后置。
+4. 以 `builtin:web-access` 提供 `web.search` / `web.open`；`research` 作为后续 Agent 编排工作流。Capability Registry、版本化 Skill 运行时和复杂 subagent 继续后置。

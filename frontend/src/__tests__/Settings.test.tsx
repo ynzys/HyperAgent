@@ -448,6 +448,7 @@ describe("Settings model capabilities", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Web browser" }));
     fireEvent.change(await screen.findByLabelText("Search provider"), { target: { value: "tavily" } });
+    expect(screen.getByText("When Web Access is enabled, search queries are sent to the configured external search provider (currently Tavily). Do not search for secrets or sensitive personal data.")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Tavily API key", { selector: "input" }), { target: { value: "test-tavily-key" } });
     fireEvent.click(screen.getByRole("button", { name: "Save Web Access settings" }));
 

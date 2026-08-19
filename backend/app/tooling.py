@@ -39,9 +39,11 @@ class ToolBinding:
 
 @dataclass
 class ToolBundle:
-    """Per-Run tools plus their source, approval, and cleanup metadata."""
+    """Per-Run tools plus their source, approval, base-chat, and cleanup metadata."""
 
     bindings: tuple[ToolBinding, ...] = ()
+    base_chat_tool_names: frozenset[str] = field(default_factory=frozenset)
+    system_prompt_instructions: tuple[str, ...] = ()
     close_callback: Callable[[], None] | None = field(default=None, repr=False, compare=False)
     _closed: bool = field(default=False, init=False, repr=False, compare=False)
     _close_lock: Lock = field(default_factory=Lock, init=False, repr=False, compare=False)
@@ -50,6 +52,16 @@ class ToolBundle:
         names = [binding.name for binding in self.bindings]
         if len(names) != len(set(names)):
             raise ValueError("A tool bundle cannot contain duplicate tool names")
+        if not all(isinstance(name, str) and name.strip() for name in self.base_chat_tool_names):
+            raise ValueError("Base-chat tool names must be non-empty strings")
+        self.base_chat_tool_names = frozenset(name.strip() for name in self.base_chat_tool_names)
+        if not self.base_chat_tool_names.issubset(names):
+            raise ValueError("Base-chat tools must belong to the same tool bundle")
+        if not all(isinstance(instruction, str) and instruction.strip() for instruction in self.system_prompt_instructions):
+            raise ValueError("Tool instructions must be non-empty strings")
+        self.system_prompt_instructions = tuple(
+            dict.fromkeys(instruction.strip() for instruction in self.system_prompt_instructions)
+        )
 
     @property
     def tools(self) -> list[Any]:
@@ -85,6 +97,8 @@ class ToolBundle:
         *,
         source: str,
         requires_approval: bool,
+        base_chat_tool_names: Iterable[str] = (),
+        system_prompt_instructions: Iterable[str] = (),
         close_callback: Callable[[], None] | None = None,
     ) -> "ToolBundle":
         return cls(
@@ -92,6 +106,8 @@ class ToolBundle:
                 ToolBinding(tool=tool, source=source, requires_approval=requires_approval)
                 for tool in tools
             ),
+            base_chat_tool_names=frozenset(base_chat_tool_names),
+            system_prompt_instructions=tuple(system_prompt_instructions),
             close_callback=close_callback,
         )
 
@@ -112,7 +128,16 @@ class ToolBundle:
             if first_error is not None:
                 raise first_error
 
-        return cls(bindings=bindings, close_callback=close_all if bundles else None)
+        return cls(
+            bindings=bindings,
+            base_chat_tool_names=frozenset(
+                name for bundle in bundles for name in bundle.base_chat_tool_names
+            ),
+            system_prompt_instructions=tuple(
+                instruction for bundle in bundles for instruction in bundle.system_prompt_instructions
+            ),
+            close_callback=close_all if bundles else None,
+        )
 
     def close(self) -> None:
         """Run the optional cleanup callback at most once, including on cancellation."""
@@ -150,10 +175,18 @@ class BuiltinToolCatalog:
 
     def resolve(self, capabilities: Iterable[str], **kwargs: Any) -> ToolBundle:
         bundles: list[ToolBundle] = []
-        for capability in capabilities:
-            try:
-                factory = self._factories[capability]
-            except KeyError as exc:
-                raise ValueError(f"Unknown built-in capability '{capability}'") from exc
-            bundles.append(factory(**kwargs))
-        return ToolBundle.combine(*bundles)
+        try:
+            for capability in capabilities:
+                try:
+                    factory = self._factories[capability]
+                except KeyError as exc:
+                    raise ValueError(f"Unknown built-in capability '{capability}'") from exc
+                bundles.append(factory(**kwargs))
+            return ToolBundle.combine(*bundles)
+        except Exception:
+            for bundle in reversed(bundles):
+                try:
+                    bundle.close()
+                except Exception:
+                    pass
+            raise

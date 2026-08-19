@@ -1,6 +1,6 @@
 # HyperAgent 最小核心模型与首个 App Demo 设计
 
-> 状态（`v0.2.0`）：BaseChat 数据与会话、工具权限管理、原生工具挂载、审批链路、Skill M2 与 MCP M3 基础体系均已实现；M3 已完成真实 stdio 用户手测及 stdio / Streamable HTTP 自动化验证。Web Research 后置为第一个 MCP 消费场景；通用 Capability Registry、MCP OAuth 与版本化 Skill 运行时仍待后续架构阶段。
+> 状态（`v0.2.0`）：BaseChat 数据与会话、工具权限管理、原生工具挂载、审批链路、Skill M2 与 MCP M3 基础体系均已实现；M3 已完成真实 stdio 用户手测及 stdio / Streamable HTTP 自动化验证。M4 已交付显式启用的内置 Web Access 基础闭环（`web.search` / `web.open`）；`research` 仍是后续 Agent 编排工作流，不是 MCP 消费场景。通用 Capability Registry、MCP OAuth 与版本化 Skill 运行时仍待后续架构阶段。
 > 范围：定义 HyperAgent SDK/Runtime v0 的最小稳定合同，以及其第一个消费者 HyperAgent Desktop Demo。  
 > 核心约束：每个会话必须归属于一个本地 Project（工作目录）；Deep Agents 是可替换的执行引擎，不是产品数据模型。
 
@@ -514,7 +514,7 @@ sequenceDiagram
 
 ## 12. 实施顺序与本轮设计决策
 
-> 本节保留最初的 v0 分阶段设计背景。当前实现已完成阶段 1 的数据/会话闭环、阶段 2 的项目工具与审批链路、Skill M2 扩展机制和 MCP M3 基础版；后续执行顺序以 [能力扩展研发指南](HyperAgent-能力扩展研发指南.md) 为准，下一步选择 M4 Web Research 作为第一个 MCP 消费场景。
+> 本节保留最初的 v0 分阶段设计背景。当前实现已完成阶段 1 的数据/会话闭环、阶段 2 的项目工具与审批链路、Skill M2 扩展机制、MCP M3 基础版与 M4 内置 Web Access 基础闭环；后续执行顺序以 [能力扩展研发指南](HyperAgent-能力扩展研发指南.md) 为准。
 
 ### 阶段 1：SDK 数据与只读会话闭环
 

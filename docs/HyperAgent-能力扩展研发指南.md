@@ -187,7 +187,7 @@ Skill 和 MCP 仍遵循按需加载：先根据用户任务匹配能力，再加
 
 ### 7.4 里程碑 M3：MCP 能力集成（基础版已完成）
 
-目标：完成可管理、可枚举、可按需加载的 MCP 集成基础，让 MCP 成为 Skill 之外的另一种能力来源。Web Research 继续后置，不为它单独实现一套临时联网工具。
+目标：完成可管理、可枚举、可按需加载的 MCP 集成基础，让 MCP 成为 Skill 之外的另一种能力来源。Web Access 作为后续 M4 内置能力，不为它在 M3 实现临时联网工具或外部 Server 映射。
 
 截至 2026-08-15，M3 基础版已完成：全局/项目 MCP 管理、标准 JSON 导入与外部复制识别、三种传输、npx/npm global/custom stdio 启动、持久化发现目录、Composer 按需选择、Run 装配、审批、取消清理和 Timeline 来源标识均已交付。用户已手测配置、安装、选择和真实 stdio MCP 工具调用；自动化覆盖真实 stdio 与 Streamable HTTP loopback 的握手、枚举、调用、取消和关闭。
 
@@ -244,11 +244,11 @@ Skill 和 MCP 仍遵循按需加载：先根据用户任务匹配能力，再加
 - 已完成标准 `mcpServers` 导入、外部复制识别，以及全局/项目同名 Server 的作用域区分。
 - 已完成普通聊天零 MCP tools；只有明确选择的可信 Server 才在 Run 启动时建立 session、枚举并注入 Deep Agents。
 - 已通过真实 stdio 与 Streamable HTTP loopback 完成枚举、调用、批准/拒绝、取消、刷新与 session/子进程清理验证，并完成真实 stdio MCP 用户手测。
-- 仍不实现 MCP 市场、OAuth 平台、多服务器编排、Prompt/Resource 执行桥或 Web Research 产品流程。
+- 仍不实现 MCP 市场、OAuth 平台、多服务器编排、Prompt/Resource 执行桥或 Web Research 智能体工作流。
 
 ### 7.5 运行时演进 R1：Conversation 级热运行时（条件性改造）
 
-状态：已列入计划；不阻塞 M3 收口或 M4 Web Research。
+状态：已列入计划；不阻塞 M3 收口或 M4 内置 Web Access。
 
 当前每个 Run 都重新创建 `create_deep_agent()`、模型 HTTP client 和所选 MCP session，但通过同一个内部 `thread_id` 与 LangGraph checkpoint 延续对话、上下文压缩和 interrupt/resume 状态。因此当前问题是连接/构建成本，而不是每轮对话丢失记忆。
 
@@ -256,7 +256,7 @@ R1 的目标是：在同一个 Conversation 的配置未变化时，复用已编
 
 #### 触发时机
 
-- M3 基础版已完成用户手测与真实 Server 验证；R1 仍不提前插入当前工作，先以 M4 的第一个 MCP 消费场景验证日常多轮使用。
+- M3 基础版已完成用户手测与真实 Server 验证；R1 仍不提前插入当前工作，先以 M4 内置 Web Access 验证日常多轮使用。
 - 当测量确认“同一 Conversation 中反复选择同一 MCP”造成可感知的启动/连接等待，或需要支持有价值的有状态 MCP 会话时，启动 R1 设计与实现。
 - 若 Server 启动成本尚可、用户主要是一次性任务，维持 Run 级生命周期；不要为了预期性能先引入常驻进程复杂度。
 
@@ -282,13 +282,13 @@ LangGraph checkpoint (持久化事实)
 - 取消、审批恢复、MCP 进程异常、应用重启和空闲回收均不会留下孤儿进程或污染下一 Run。
 - Run 审计、权限快照、工具事件和上下文恢复与当前合同一致；冷启动回退路径始终可用。
 
-### 7.6 里程碑 M4：Web Research（MCP 的首个产品消费者）
+### 7.6 里程碑 M4：内置 Web Access（基础闭环已完成）
 
-目标：在 M3 MCP 集成基础稳定后，用一个受信任的 Web Research MCP 验证“搜索/阅读/引用来源”的产品闭环。
+目标：提供显式启用、只读的内置 `builtin:web-access`，以稳定 `web.search` / `web.open` 合同完成“搜索/阅读/引用来源”的基础闭环。`research` 是未来 Agent 编排工作流，不是本阶段另一个工具合同或 MCP Server。
 
-- 用户选择的是 `web.research`，不是具体 MCP Server；Resolver 选择受信任的 Web Research MCP 并限制工具 allow-list。
-- 将 MCP 工具映射为稳定的 `web.search` / `web.open` 产品合同，记录来源、引用、工具事件和 CapabilitySnapshot。
-- 普通聊天不联网；联网研究的权限、失败、审批和回放复用 M3 的 MCP 链路。
+- 用户通过 Composer 的 Globe 显式选择 `builtin:web-access`；未选择时普通聊天不联网。
+- `WebProvider` 以 DuckDuckGo/Tavily 提供稳定 `web.search` / `web.open` 合同，Provider、搜索预算和 Tavily 本地密钥由 Web Settings 管理；Run snapshot、来源、引用和工具事件保持可追溯。
+- 这是 Runtime 内置工具 bundle，不经过 MCP resolver、MCP Server 信任或 MCP approval 链路；网络失败以可恢复工具结果返回，页面和搜索摘要始终按不可信外部数据处理。
 - 不扩展成通用浏览器自动化、登录、表单提交或发布操作。
 
 ### 7.7 里程碑 M5：coding-workspace / subagent 扩展
@@ -321,7 +321,7 @@ LangGraph checkpoint (持久化事实)
 下一次新会话建议从这里开始：
 
 1. 固定基线：确认当前是 `v0.2.0` 或其后续干净提交。
-2. 选择一个里程碑：M3 MCP 已完成手测收口，下一步以 M4 Web Research 验证实际消费场景；仅在多轮 MCP 使用的性能或状态需求有证据时启动 R1，不跳到 coding/subagent。
+2. 选择一个里程碑：M3 MCP 与 M4 内置 Web Access 基础闭环已完成；下一步先收口 Provider、安全和内置工具扩展边界。仅在多轮 MCP 使用的性能或状态需求有证据时启动 R1，不跳到 coding/subagent。
 3. 先做设计检查：确认是否需要 schema/API additive change。
 4. 再做最小实现：一个里程碑一个可手测闭环。
 5. 完成后提交、打必要 tag，并刷新 GitNexus 索引。

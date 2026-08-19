@@ -53,6 +53,26 @@ def test_tool_bundle_combines_and_closes_each_child_in_reverse_order():
     assert closed == ["second", "first"]
 
 
+def test_builtin_catalog_closes_previously_created_bundles_when_a_later_factory_fails():
+    closed: list[str] = []
+    catalog = BuiltinToolCatalog()
+    catalog.register(
+        "builtin:first",
+        lambda **_kwargs: ToolBundle.from_tools(
+            [_tool("first.tool")],
+            source="builtin",
+            requires_approval=False,
+            close_callback=lambda: closed.append("first"),
+        ),
+    )
+    catalog.register("builtin:failing", lambda **_kwargs: (_ for _ in ()).throw(RuntimeError("factory failed")))
+
+    with pytest.raises(RuntimeError, match="factory failed"):
+        catalog.resolve(("builtin:first", "builtin:failing"))
+
+    assert closed == ["first"]
+
+
 def test_tool_bundle_rejects_duplicate_or_unnamed_tools():
     with pytest.raises(ValueError, match="non-empty name"):
         ToolBinding(SimpleNamespace())

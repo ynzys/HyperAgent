@@ -101,7 +101,7 @@ export const settings = {
   "settings.webSearchMaxCalls": "每个 Run 的网页搜索次数",
   "settings.webSearchLimitHint": "默认：8。每个 Run 达到此限制后不再发起新的搜索（1-50）。",
   "settings.webSearchLimitError": "请输入 1 到 50 之间的整数网页搜索次数限制。",
-  "settings.webSearchPrivacyNotice": "启用网页访问后，搜索词会发送到配置的外部搜索服务（当前为 DuckDuckGo）。请勿搜索密钥或敏感个人信息。",
+  "settings.webSearchPrivacyNotice": "启用网页访问后，搜索词会发送到配置的外部搜索服务（当前为 {provider}）。请勿搜索密钥或敏感个人信息。",
   "settings.permissionsDescription": "为每个目录选择一种产品级访问模式。应用会将该级别映射为 DeepAgents 的允许、中断和拒绝规则。",
   "settings.defaultFutureDirectories": "新目录的默认策略",
   "settings.defaultFutureDirectoriesHint": "仅在首次注册文件夹时使用，不会更改现有目录。",

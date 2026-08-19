@@ -870,11 +870,16 @@ def list_mcp_servers(project_id: str | None = None, scope: Literal["global", "pr
 def mcp_server_settings(
     scope: Literal["global", "project"],
     server_id: str,
+    request: Request,
     project_id: str | None = None,
     reveal_sensitive: bool = False,
 ):
+    if reveal_sensitive:
+        provided_token = request.headers.get(RUNTIME_WRITE_TOKEN_HEADER, "")
+        if not secrets.compare_digest(provided_token, RUNTIME_WRITE_TOKEN):
+            raise HTTPException(403, "Runtime request token is required")
     try:
-        return mcp_manager.settings_values(
+        response = mcp_manager.settings_values(
             scope,
             server_id,
             _mcp_project(project_id),
@@ -882,17 +887,25 @@ def mcp_server_settings(
         ).model_dump(mode="json")
     except ValueError as exc:
         raise _mcp_http_error(exc) from exc
+    if reveal_sensitive:
+        return JSONResponse(response, headers={"Cache-Control": "no-store"})
+    return response
 
 
 @app.get("/mcp/servers/{scope}/{server_id}/config")
 def mcp_server_config(
     scope: Literal["global", "project"],
     server_id: str,
+    request: Request,
     project_id: str | None = None,
     reveal_sensitive: bool = False,
 ):
+    if reveal_sensitive:
+        provided_token = request.headers.get(RUNTIME_WRITE_TOKEN_HEADER, "")
+        if not secrets.compare_digest(provided_token, RUNTIME_WRITE_TOKEN):
+            raise HTTPException(403, "Runtime request token is required")
     try:
-        return mcp_manager.config_document(
+        response = mcp_manager.config_document(
             scope,
             server_id,
             _mcp_project(project_id),
@@ -900,6 +913,9 @@ def mcp_server_config(
         ).model_dump(mode="json")
     except ValueError as exc:
         raise _mcp_http_error(exc) from exc
+    if reveal_sensitive:
+        return JSONResponse(response, headers={"Cache-Control": "no-store"})
+    return response
 
 
 @app.post("/mcp/servers/{scope}/{server_id}/open-config")

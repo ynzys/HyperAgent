@@ -101,7 +101,7 @@ export const settings = {
   "settings.webSearchMaxCalls": "Web searches per Run",
   "settings.webSearchLimitHint": "Default: 8. Each Run stops making new searches after this limit (1-50).",
   "settings.webSearchLimitError": "Enter a whole-number Web search limit from 1 to 50.",
-  "settings.webSearchPrivacyNotice": "When Web Access is enabled, search queries are sent to the configured external search provider (currently DuckDuckGo). Do not search for secrets or sensitive personal data.",
+  "settings.webSearchPrivacyNotice": "When Web Access is enabled, search queries are sent to the configured external search provider (currently {provider}). Do not search for secrets or sensitive personal data.",
   "settings.permissionsDescription": "Choose one product-level access mode for each directory. The app maps the level to DeepAgents allow, interrupt, and deny rules.",
   "settings.defaultFutureDirectories": "Default for future directories",
   "settings.defaultFutureDirectoriesHint": "Used only when a folder is registered for the first time. It does not change existing directories.",

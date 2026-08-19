@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import os
 import threading
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -749,7 +750,7 @@ def test_base_chat_stream_guard_keeps_normal_streaming_text():
     assert "".join(visible) == text
 
 
-def test_base_chat_tool_policy_exposes_only_explicit_web_tools():
+def test_base_chat_tool_policy_exposes_only_registered_builtin_tools():
     class FakeRequest:
         def __init__(self, tools):
             self.tools = tools
@@ -760,15 +761,15 @@ def test_base_chat_tool_policy_exposes_only_explicit_web_tools():
     class FakeMiddleware:
         pass
 
-    available = [SimpleNamespace(name=name) for name in ("glob", "web.search", "web.open", "execute")]
-    enabled = runtime._base_chat_tool_policy(FakeMiddleware, web_access_enabled=True).wrap_model_call(
+    available = [SimpleNamespace(name=name) for name in ("glob", "builtin.custom", "web.open", "execute")]
+    enabled = runtime._base_chat_tool_policy(FakeMiddleware, builtin_tool_names=frozenset({"builtin.custom"})).wrap_model_call(
         FakeRequest(available), lambda value: value,
     )
     disabled = runtime._base_chat_tool_policy(FakeMiddleware).wrap_model_call(
         FakeRequest(available), lambda value: value,
     )
 
-    assert [tool.name for tool in enabled.tools] == ["web.search", "web.open"]
+    assert [tool.name for tool in enabled.tools] == ["builtin.custom"]
     assert disabled.tools == []
 
 
@@ -1401,6 +1402,11 @@ def test_builtin_tool_bundle_is_injected_and_closed(tmp_path: Path, monkeypatch)
         ),
     )
     adapter = DeepAgentsAdapter(tmp_path / "runtime")
+    stale_temp = tmp_path / "media" / ".hyperagent-vision-stale"
+    stale_temp.mkdir(parents=True)
+    (stale_temp / "image.png").write_bytes(b"stale")
+    old_timestamp = datetime.now(timezone.utc).timestamp() - runtime._TEMP_ATTACHMENT_MAX_AGE_SECONDS - 1
+    os.utime(stale_temp, (old_timestamp, old_timestamp))
     monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
     monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
     monkeypatch.setattr(
@@ -1423,6 +1429,7 @@ def test_builtin_tool_bundle_is_injected_and_closed(tmp_path: Path, monkeypatch)
     assert events[-1].kind == "completed"
     assert captured["agent"]["tools"] == [builtin_tool]
     assert lifecycle == ["close"]
+    assert not stale_temp.exists()
 
 
 def test_nonvisual_attachment_keeps_raw_mcp_tools_visible_and_resolves_the_model_reference(tmp_path: Path, monkeypatch):
@@ -1864,6 +1871,28 @@ def test_tool_run_event_callback_emits_failed_events():
     assert "parent_tool_call_id" not in events[1].payload
     assert events[1].payload["input"] == {"summary": "command=rm -rf /"}
     assert events[1].payload["error"] == {"code": "RuntimeError", "message": "permission denied"}
+
+
+def test_tool_run_event_callback_marks_recoverable_tool_results_as_failed_events():
+    events: list[Any] = []
+
+    def publish(kind: str, payload: Any = None) -> None:
+        assert kind == "runtime_event"
+        events.append(payload)
+
+    callback = runtime.ToolRunEventCallback(publish, publish_starts_immediately=True)
+    tool_run_id = uuid4()
+    callback.on_tool_start({"name": "web.open"}, '{"url":"https://example.test"}', run_id=tool_run_id)
+    callback.on_tool_end(
+        {"ok": False, "error": {"code": "read_timeout", "message": "The page did not respond within the time limit."}},
+        run_id=tool_run_id,
+    )
+
+    assert [event.kind for event in events] == ["tool.started", "tool.failed"]
+    assert events[1].payload["error"] == {
+        "code": "read_timeout",
+        "message": "The page did not respond within the time limit.",
+    }
 
 
 def test_tool_run_event_callback_keeps_parent_tool_call_id_for_nested_completion():

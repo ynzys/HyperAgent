@@ -96,6 +96,24 @@ def test_attachment_draft_cleanup_removes_bytes_and_metadata(tmp_path: Path):
         store.attachment(draft.id)
 
 
+def test_creating_a_draft_lazily_cleans_expired_drafts_in_a_long_lived_runtime(tmp_path: Path):
+    store, _project, conversation, attachments = attachment_context(tmp_path)
+    stale = attachments.create_image_draft(conversation.id, "stale.png", png_bytes())
+    stale_blob = attachments.storage.path_for(stale.storage_key)
+    store.conn.execute(
+        "UPDATE message_attachments SET created_at = ? WHERE id = ?",
+        ((datetime.now(UTC) - timedelta(days=2)).isoformat(), stale.id),
+    )
+    store.conn.commit()
+    attachments._last_draft_cleanup = float("-inf")
+
+    attachments.create_image_draft(conversation.id, "new.png", png_bytes())
+
+    assert not stale_blob.exists()
+    with pytest.raises(KeyError):
+        store.attachment(stale.id)
+
+
 def test_project_image_snapshot_is_scoped_to_the_conversation_project(tmp_path: Path):
     store, project, conversation, attachments = attachment_context(tmp_path)
     source = Path(project.canonical_path) / "chart.png"

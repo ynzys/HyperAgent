@@ -420,6 +420,30 @@ describe("api.environmentSettings", () => {
   });
 });
 
+describe("api MCP sensitive values", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("uses the Runtime token only when revealing MCP settings or JSON", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ env: { MCP_TOKEN: "***" }, headers: {}, masked_env_keys: ["MCP_TOKEN"], masked_header_keys: [] }), { status: 200 }))
+      .mockResolvedValueOnce(runtimeTokenResponse())
+      .mockResolvedValueOnce(new Response(JSON.stringify({ env: { MCP_TOKEN: "secret" }, headers: {}, masked_env_keys: ["MCP_TOKEN"], masked_header_keys: [] }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ server_id: "publisher", scope: "global", source: "managed", config: { env: { MCP_TOKEN: "secret" } }, masked_env_keys: ["MCP_TOKEN"], masked_header_keys: [] }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await api.mcpServerSettings("global", "publisher");
+    await api.mcpServerSettings("global", "publisher", undefined, true);
+    await api.mcpServerConfig("global", "publisher", undefined, true);
+
+    expect(fetchMock).toHaveBeenNthCalledWith(1, "http://127.0.0.1:8765/mcp/servers/global/publisher/settings?", undefined);
+    expect(fetchMock).toHaveBeenNthCalledWith(2, "http://127.0.0.1:8765/runtime/request-token");
+    expect(fetchMock).toHaveBeenNthCalledWith(3, "http://127.0.0.1:8765/mcp/servers/global/publisher/settings?reveal_sensitive=true", expect.anything());
+    expectRuntimeToken(fetchMock.mock.calls[2][1]);
+    expect(fetchMock).toHaveBeenNthCalledWith(4, "http://127.0.0.1:8765/mcp/servers/global/publisher/config?reveal_sensitive=true", expect.anything());
+    expectRuntimeToken(fetchMock.mock.calls[3][1]);
+  });
+});
+
 describe("api.chooseSkillDirectory", () => {
   afterEach(() => vi.unstubAllGlobals());
 

@@ -106,3 +106,33 @@ def test_tavily_api_key_reveal_requires_token_and_is_not_cached(client):
     assert revealed.status_code == 200
     assert revealed.json() == {"api_key": "tavily-secret"}
     assert revealed.headers["cache-control"] == "no-store"
+
+
+def test_mcp_sensitive_values_require_token_and_are_not_cached(client):
+    c, main = client
+    token = {"X-HyperAgent-Request-Token": main.RUNTIME_WRITE_TOKEN}
+    saved = c.post(
+        "/mcp/servers",
+        json={
+            "scope": "global",
+            "server_id": "publisher",
+            "transport": "streamhttp",
+            "url": "https://example.test/mcp",
+            "env": {"MCP_TOKEN": "mcp-secret"},
+            "headers": {"Authorization": "Bearer header-secret"},
+        },
+        headers=token,
+    )
+    assert saved.status_code == 200
+
+    settings_path = "/mcp/servers/global/publisher/settings?reveal_sensitive=true"
+    config_path = "/mcp/servers/global/publisher/config?reveal_sensitive=true"
+    assert c.get(settings_path, headers={"X-HyperAgent-Request-Token": "wrong-token"}).status_code == 403
+    assert c.get(config_path, headers={"X-HyperAgent-Request-Token": "wrong-token"}).status_code == 403
+
+    revealed_settings = c.get(settings_path, headers=token)
+    revealed_config = c.get(config_path, headers=token)
+    assert revealed_settings.json()["env"] == {"MCP_TOKEN": "mcp-secret"}
+    assert revealed_config.json()["config"]["headers"] == {"Authorization": "Bearer header-secret"}
+    assert revealed_settings.headers["cache-control"] == "no-store"
+    assert revealed_config.headers["cache-control"] == "no-store"

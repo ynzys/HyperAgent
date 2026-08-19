@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import hashlib
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from threading import Lock
 from uuid import uuid4
 
 from .image_validation import normalize_image
@@ -11,15 +13,21 @@ from .storage import AttachmentStorage
 from ..store import Store
 
 
+_DRAFT_CLEANUP_INTERVAL_SECONDS = 60 * 60
+
+
 class AttachmentService:
     """Attachment lifecycle orchestration, kept separate from the agent runtime."""
 
     def __init__(self, store: Store, runtime_dir: Path) -> None:
         self.store = store
         self.storage = AttachmentStorage(runtime_dir / "message-attachments")
-        self.cleanup_drafts()
+        self._draft_cleanup_lock = Lock()
+        self._last_draft_cleanup = float("-inf")
+        self.cleanup_drafts_if_due()
 
     def create_image_draft(self, conversation_id: str, original_name: str, content: bytes) -> StoredAttachment:
+        self.cleanup_drafts_if_due()
         self.store.conversation_summary(conversation_id)
         image = normalize_image(content)
         attachment_id = str(uuid4())
@@ -62,6 +70,26 @@ class AttachmentService:
             self.storage.delete(storage_key)
 
     def cleanup_drafts(self, max_age: timedelta = timedelta(days=1)) -> int:
+        with self._draft_cleanup_lock:
+            return self._cleanup_drafts(max_age)
+
+    def cleanup_drafts_if_due(
+        self,
+        max_age: timedelta = timedelta(days=1),
+        *,
+        interval_seconds: int = _DRAFT_CLEANUP_INTERVAL_SECONDS,
+    ) -> int:
+        """Clean expired drafts at startup and at most once per Runtime interval."""
+
+        with self._draft_cleanup_lock:
+            now = time.monotonic()
+            if now - self._last_draft_cleanup < interval_seconds:
+                return 0
+            count = self._cleanup_drafts(max_age)
+            self._last_draft_cleanup = now
+            return count
+
+    def _cleanup_drafts(self, max_age: timedelta) -> int:
         cutoff = datetime.now(UTC) - max_age
         expired = self.store.expired_draft_attachments(cutoff)
         for attachment in expired:

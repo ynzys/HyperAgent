@@ -1,6 +1,6 @@
 # HyperAgent：个人版 Agent 初步目标与方案
 
-> 状态（`v0.2.0`，2026-08-18）：BaseChat 会话、原生工具挂载与审批链路、Skill M2 和 MCP M3 基础版均已完成。M2 已交付目录发现、全局/项目安装、Settings 管理和 Run 按需加载；M3 已交付受信任 Server 管理、按需装配、审批、取消清理与 Timeline 溯源，并完成真实 stdio 用户手测及 stdio / Streamable HTTP 自动化验证。当前进入 M4 Web Research 选择与产品验证；通用 Capability Registry、MCP OAuth、可回放深度审计和版本化 Skill 运行时仍属后续架构阶段。
+> 状态（`v0.2.0`，2026-08-19）：BaseChat 会话、原生工具挂载与审批链路、Skill M2、MCP M3 基础版和 M4 内置 Web Access 基础闭环均已完成。M2 已交付目录发现、全局/项目安装、Settings 管理和 Run 按需加载；M3 已交付受信任 Server 管理、按需装配、审批、取消清理与 Timeline 溯源，并完成真实 stdio 用户手测及 stdio / Streamable HTTP 自动化验证；M4 以显式 `builtin:web-access` 提供 `web.search` / `web.open` 和 DuckDuckGo/Tavily 配置。通用 Capability Registry、MCP OAuth、可回放深度审计和版本化 Skill 运行时仍属后续架构阶段。
 > 目标：构建运行在个人电脑上的通用 Agent，并将编码作为可按需启用的核心能力，而不是将产品做成仅面向企业代码仓库的编码 Agent。
 >
 > 注：工具权限管理的实际实现路线与本文 §3 最初规划的 Skill 懒加载不同——当前采用 `Controlled access` / `Full access` PermissionPolicy 预设 + Deep Agents 原生工具直接挂载方式。Skill M2 与 MCP M3 已在此基础上落地，后续能力边界见 [能力扩展研发指南](HyperAgent-能力扩展研发指南.md)。
@@ -200,12 +200,12 @@ HyperAgent/
 
 - M2 与 M3 的功能闭环已完成。暂时无法稳定复现的问题不降级为“已修复”，也不反向阻塞已验证的阶段；应保留触发条件、日志、模型/Server 配置和最小复现，待可复现后进入单独缺陷处理。
 - 已明确的后续项不是当前功能缺陷：MCP-P1-02 的脱敏配置指纹、工具 schema hash、resolver version 与权限摘要；MCP OAuth、Prompt/Resource 执行桥、MCP 市场和远程安装。
-- 下一阶段先选择受信任的 Web Research MCP 验证产品闭环；仅在真实多轮 MCP 使用显示出连接成本或有状态会话需求后，再启动 Conversation 级热运行时改造。
+- 下一阶段先收口内置 Web Access 的 Provider、安全和容量边界；仅在真实多轮 MCP 使用显示出连接成本或有状态会话需求后，再启动 Conversation 级热运行时改造。
 
-### 阶段 3：Web Research（M4，第一个 MCP 消费场景）
+### 阶段 3：内置 Web Access（M4，基础闭环已完成）
 
-- 选择受信任的 Web Research MCP，将其工具映射为搜索、阅读和引用来源的产品体验；
-- 未启用时普通聊天不联网，启用后能解释实际研究能力和来源摘要；
+- 用户显式选择 `builtin:web-access`，以内部 `web.search` / `web.open` 提供搜索、阅读和引用来源的产品体验；
+- 未启用时普通聊天不联网，启用后能解释实际 Provider、来源摘要和工具事件；
 - 不扩展通用浏览器自动化、登录、表单提交或发布操作。
 
 ### 阶段 4：Capability Registry 与版本化 Skill 运行时（后续架构阶段）

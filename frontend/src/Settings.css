@@ -4,7 +4,7 @@
 
 .settings-navigation {
   min-width: 0;
-  padding: 16px 12px;
+  padding: 16px 12px 0;
   display: flex;
   flex-direction: column;
   border-right: 1px solid var(--border-subtle);
@@ -29,18 +29,18 @@
   gap: 8px;
   border-radius: var(--radius-sm);
   color: var(--text-control);
-  font-size: 14px;
+  font-size: var(--font-size-control);
   text-align: left;
 }
 
 .settings-back:hover { background: var(--surface-hover); }
 
 .settings-navigation-label {
-  margin: 30px 9px 9px;
+  margin: 12px 9px 9px;
   color: var(--text-muted);
-  font-size: 10px;
-  font-weight: 750;
-  letter-spacing: .08em;
+  font-size: var(--font-size-meta);
+  font-weight: 600;
+  letter-spacing: .04em;
 }
 
 .settings-navigation-list {
@@ -59,7 +59,7 @@
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: var(--font-size-control);
   text-align: left;
 }
 
@@ -72,11 +72,24 @@
 }
 
 .settings-navigation-foot {
-  margin: auto 9px 3px;
+  margin: auto 0 13px 1px;
   color: var(--text-subtle);
-  font-size: 11px;
-  letter-spacing: .08em;
+  font-size: var(--font-size-meta);
+  letter-spacing: .04em;
 }
+
+.settings-back-footer {
+  width: 100%;
+  min-height: 29px;
+  padding: 4px 0;
+  gap: 6px;
+  color: var(--text-link);
+  font-size: var(--font-size-control);
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+.settings-back-footer:hover { background: var(--surface-hover); color: var(--text-link-hover); }
 
 .settings-content {
   min-width: 0;
@@ -105,7 +118,7 @@
 .settings-page-header p {
   margin: 9px 0 0;
   color: var(--text-muted);
-  font-size: 13px;
+  font-size: var(--font-size-help);
 }
 
 .settings-page .profile-layout {
@@ -135,9 +148,9 @@
   align-items: center;
   justify-content: space-between;
   color: var(--text-muted);
-  font-size: 10px;
-  font-weight: 750;
-  letter-spacing: .08em;
+  font-size: var(--font-size-meta);
+  font-weight: 600;
+  letter-spacing: .04em;
 }
 
 .profile-list-head button {
@@ -168,21 +181,21 @@
 
 .profile-item-name {
   overflow: hidden;
-  font-size: 12px;
+  font-size: var(--font-size-control);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .profile-item-meta {
   color: var(--text-muted);
-  font-size: 10px;
+  font-size: var(--font-size-meta);
 }
 
 .profile-empty {
   padding: 12px 8px;
   color: var(--text-subtle);
-  font-size: 11px;
-  line-height: 1.5;
+  font-size: var(--font-size-help);
+  line-height: 1.55;
 }
 
 .profile-form {
@@ -201,8 +214,8 @@
 
 .form-heading h3 {
   margin: 4px 0 0;
-  font-size: 16px;
-  font-weight: 620;
+  font-size: 18px;
+  font-weight: 600;
 }
 
 .profile-actions {
@@ -212,7 +225,7 @@
 
 .profile-actions button {
   color: var(--text-secondary);
-  font-size: 11px;
+  font-size: var(--font-size-control);
 }
 
 .profile-actions .danger-text { color: var(--danger-text-secondary); }
@@ -222,7 +235,8 @@
   display: grid;
   gap: 6px;
   color: var(--text-secondary);
-  font-size: 11px;
+  font-size: var(--font-size-label);
+  line-height: 1.4;
 }
 
 .profile-form input,
@@ -236,7 +250,7 @@
   background: var(--canvas);
   color: var(--text-strong);
   font: inherit;
-  font-size: 11px;
+  font-size: var(--font-size-control);
 }
 
 .profile-form input:focus,
@@ -262,8 +276,8 @@
 .api-key-control button {
   position: absolute;
   top: 50%;
-  width: 28px;
-  height: 28px;
+  width: var(--icon-button-size-compact);
+  height: var(--icon-button-size-compact);
   padding: 5px;
   transform: translateY(-50%);
   border: 0;
@@ -315,11 +329,11 @@
   border-radius: var(--radius-md);
   background: var(--surface-elevated);
   color: var(--text-link);
-  font-size: 11px;
+  font-size: var(--font-size-control);
 }
 
 .model-field > button.model-remove { color: var(--text-secondary); }
-.model-field > button.model-remove:hover { color: var(--danger-text, #c85050); }
+.model-field > button.model-remove:hover { color: var(--danger-text); }
 
 .model-add-field {
   margin-top: 9px;
@@ -338,14 +352,14 @@
   border-radius: var(--radius-md);
   background: var(--surface-elevated);
   color: var(--text-link);
-  font-size: 11px;
+  font-size: var(--font-size-control);
 }
 
 .model-add-field > button:disabled { opacity: .4; }
 
 .model-capability-editor {
-  margin-top: 5px;
-  padding-top: 19px;
+  margin-top: 10px;
+  padding-top: 18px;
   display: grid;
   gap: 13px;
   border-top: 1px solid var(--border-subtle);
@@ -359,24 +373,24 @@
 }
 
 .model-capability-heading h3 {
-  margin: 4px 0 0;
+  margin: 0;
   color: var(--text-strong);
-  font-size: 14px;
-  font-weight: 620;
+  font-size: 18px;
+  font-weight: 600;
 }
 
 .model-capability-heading p {
   margin: 5px 0 0;
   color: var(--text-muted);
-  font-size: 11px;
-  line-height: 1.45;
+  font-size: var(--font-size-help);
+  line-height: 1.5;
 }
 
 .model-capability-source {
   max-width: 40%;
   overflow: hidden;
   color: var(--text-muted);
-  font-size: 10px;
+  font-size: var(--font-size-meta);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -395,8 +409,29 @@
   white-space: nowrap;
 }
 
-.model-capability-controls :is(select, input) {
-  height: 37px;
+.model-capability-controls > label:not(.model-capability-vision) {
+  display: grid;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: var(--font-size-label);
+  line-height: 1.4;
+}
+
+.model-capability-controls :is(select, input[type="number"]) {
+  width: 100%;
+  min-height: 38px;
+  padding: 9px;
+  border: 1px solid var(--border-input);
+  border-radius: var(--radius-md);
+  outline: none;
+  background: var(--canvas);
+  color: var(--text-strong);
+  font: inherit;
+  font-size: var(--font-size-control);
+}
+
+.model-capability-controls :is(select, input[type="number"]):focus {
+  border-color: var(--accent-muted);
 }
 
 .model-capability-controls .model-capability-vision {
@@ -407,8 +442,8 @@
   align-self: center;
   gap: 8px;
   color: var(--text-secondary);
-  font-size: 11px;
-  line-height: 1.3;
+  font-size: var(--font-size-help);
+  line-height: 1.4;
 }
 
 .model-capability-controls .model-capability-vision input {
@@ -426,14 +461,14 @@
 
 .model-capability-editor small {
   color: var(--text-muted);
-  font-size: 10px;
-  line-height: 1.35;
+  font-size: var(--font-size-help);
+  line-height: 1.45;
 }
 
 .catalog-count {
   margin-top: -5px;
   color: var(--text-muted);
-  font-size: 10px;
+  font-size: var(--font-size-meta);
 }
 
 .form-error {
@@ -442,15 +477,15 @@
   border-radius: var(--radius-md);
   background: var(--danger-surface-strong);
   color: var(--danger-text);
-  font-size: 11px;
-  line-height: 1.45;
+  font-size: var(--font-size-help);
+  line-height: 1.55;
 }
 
 .secret-note {
   margin: 0;
   color: var(--text-muted);
-  font-size: 11px;
-  line-height: 1.5;
+  font-size: var(--font-size-help);
+  line-height: 1.55;
 }
 
 .settings-save-footer {
@@ -474,15 +509,15 @@
 .permission-section-heading h2 {
   margin: 0;
   color: var(--text-strong);
-  font-size: 15px;
-  font-weight: 650;
+  font-size: 18px;
+  font-weight: 600;
 }
 
 .permission-section-heading p {
   margin: 7px 0 16px;
   color: var(--text-muted);
-  font-size: 11px;
-  line-height: 1.5;
+  font-size: var(--font-size-help);
+  line-height: 1.55;
 }
 
 .permission-section-heading p strong,
@@ -496,7 +531,7 @@
   overflow: hidden;
   color: var(--text-muted);
   font-family: inherit;
-  font-size: 10px;
+  font-size: var(--font-size-meta);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -536,16 +571,16 @@
 }
 
 .permission-preset-title {
-  font-size: 12px;
-  font-weight: 650;
+  font-size: var(--font-size-control);
+  font-weight: 600;
 }
 
 .permission-preset small,
 .permission-status,
 .permission-warning {
   color: var(--text-muted);
-  font-size: 10px;
-  line-height: 1.45;
+  font-size: var(--font-size-help);
+  line-height: 1.5;
 }
 
 .permission-policy-form {
@@ -613,14 +648,14 @@
 .accent-swatch-label {
   display: grid;
   gap: 3px;
-  font-size: 12px;
+  font-size: var(--font-size-control);
   font-weight: 600;
   line-height: 1.3;
 }
 
 .accent-swatch-label small {
   color: var(--text-muted);
-  font-size: 10px;
+  font-size: var(--font-size-meta);
   font-weight: 400;
 }
 
@@ -645,7 +680,7 @@
   display: grid;
   gap: 6px;
   color: var(--text-secondary);
-  font-size: 11px;
+  font-size: var(--font-size-label);
 }
 
 .context-settings-form input {
@@ -662,7 +697,7 @@
 
 .context-settings-form small {
   color: var(--text-muted);
-  font-size: 10px;
+  font-size: var(--font-size-meta);
   line-height: 1.4;
 }
 
@@ -682,8 +717,8 @@
 .web-settings-section-description {
   margin: -5px 0 16px;
   color: var(--text-muted);
-  font-size: 11px;
-  line-height: 1.5;
+  font-size: var(--font-size-help);
+  line-height: 1.55;
 }
 
 .web-settings-section form {
@@ -696,8 +731,34 @@
   max-width: 430px;
   gap: 6px;
   color: var(--text-secondary);
-  font-size: 11px;
+  font-size: var(--font-size-control);
 }
+
+.web-provider-field {
+  display: grid;
+  max-width: 430px;
+  gap: 7px;
+}
+
+.web-provider-link {
+  min-height: auto;
+  padding: 0;
+  border: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-self: end;
+  background: transparent;
+  gap: 6px;
+  color: var(--text-link);
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--font-size-control);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.web-provider-link:hover { color: var(--text-link-hover); }
+.web-provider-link:focus-visible { outline: 2px solid var(--accent-muted); outline-offset: 3px; }
 
 .web-settings-section input {
   width: 100%;
@@ -713,8 +774,8 @@
 
 .web-settings-section small {
   color: var(--text-muted);
-  font-size: 10px;
-  line-height: 1.4;
+  font-size: var(--font-size-help);
+  line-height: 1.5;
 }
 
 .web-settings-section .danger-text {
@@ -728,8 +789,8 @@
   background: transparent;
   color: var(--danger-text-secondary);
   font: inherit;
-  font-size: 11px;
-  line-height: 1.35;
+  font-size: var(--font-size-control);
+  line-height: 1.4;
   text-align: left;
 }
 
@@ -745,29 +806,25 @@
 .environment-settings-form { max-width: 620px; }
 .environment-variable-list { display: grid; gap: 6px; }
 .environment-variable-head,
-.environment-variable-row { display: grid; grid-template-columns: minmax(130px, .75fr) minmax(0, 1.25fr) 32px; gap: 6px; align-items: center; }
+.environment-variable-row { display: grid; grid-template-columns: minmax(130px, .75fr) minmax(0, 1.25fr); gap: 6px; align-items: center; }
 .environment-variable-head { padding: 0 1px; color: var(--text-muted); }
 .environment-variable-row input { min-width: 0; }
 .environment-variable-name { color: var(--text-strong); }
 .environment-variable-value { margin: 0; }
-.environment-variable-delete { width: 32px; height: 32px; padding: 0; display: inline-grid; place-items: center; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-control); color: var(--danger-text-secondary); }
-.environment-variable-delete:hover:not(:disabled) { border-color: var(--danger-accent); background: var(--danger-surface); color: var(--danger-text); }
-.environment-variable-delete:disabled { cursor: wait; opacity: .55; }
 .environment-status { margin: 0; color: var(--text-muted); }
 
 @media (max-width: 700px) {
   .environment-variable-head { display: none; }
-  .environment-variable-row { grid-template-columns: minmax(0, 1fr) 32px; }
+  .environment-variable-row { grid-template-columns: minmax(0, 1fr); }
   .environment-variable-name,
-  .environment-variable-value { grid-column: 1; }
-  .environment-variable-delete { grid-column: 2; grid-row: 1 / span 2; }
+  .environment-variable-value { grid-column: auto; }
 }
 
 .appearance-section h2 {
   margin: 0 0 13px;
   color: var(--text-strong);
-  font-size: 14px;
-  font-weight: 650;
+  font-size: 16px;
+  font-weight: 600;
 }
 
 .appearance-options {
@@ -803,16 +860,19 @@
 .appearance-options span {
   display: grid;
   gap: 4px;
-  font-size: 13px;
+  font-size: var(--font-size-control);
 }
 
 .appearance-options small {
   color: var(--text-muted);
-  font-size: 11px;
+  font-size: var(--font-size-help);
 }
 
 @media (max-width: 570px) {
-  .settings-shell { grid-template-columns: minmax(0, 1fr); }
+  .shell.settings-shell {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
 
   .settings-navigation {
     padding: 10px;
@@ -820,8 +880,14 @@
     border-bottom: 1px solid var(--border-subtle);
   }
 
-  .settings-navigation-label,
-  .settings-navigation-foot { display: none; }
+  .settings-navigation-label { display: none; }
+
+  .settings-navigation-foot {
+    margin: 12px 0 0;
+    padding-left: 3px;
+  }
+
+  .settings-back-footer { min-height: 29px; font-size: var(--font-size-control); }
 
   .settings-navigation-list {
     margin-top: 7px;
@@ -878,13 +944,15 @@
 .profile-form label small { font-size: var(--font-size-help); line-height: 1.55; }
 .profile-form input,
 .environment-variable-row input,
-.settings-select { min-height: 38px; font-size: var(--font-size-control); line-height: 1.4; }
+.settings-select { min-height: var(--control-height); font-size: var(--font-size-control); line-height: 1.4; }
 .model-field > button,
 .model-add-field > button { min-height: 38px; font-size: var(--font-size-control); }
-.model-capability-heading h3 { font-size: 16px; font-weight: 600; }
+.model-capability-heading h3 { font-size: 18px; font-weight: 600; }
 .model-capability-heading p { font-size: var(--font-size-help); line-height: 1.5; }
 .model-capability-source,
 .catalog-count { font-size: var(--font-size-meta); }
+.model-capability-controls > label:not(.model-capability-vision) { font-size: var(--font-size-label); line-height: 1.4; }
+.model-capability-controls :is(select, input[type="number"]) { min-height: var(--control-height); font-size: var(--font-size-control); line-height: 1.4; }
 .model-capability-controls .model-capability-vision { font-size: var(--font-size-help); line-height: 1.4; }
 .model-capability-editor small { font-size: var(--font-size-help); line-height: 1.45; }
 .form-error,
@@ -902,7 +970,7 @@
 .context-settings-form label,
 .web-settings-section label { font-size: var(--font-size-label); line-height: 1.4; }
 .context-settings-form input,
-.web-settings-section input { min-height: 38px; font-size: var(--font-size-control); line-height: 1.4; }
+.web-settings-section input { min-height: var(--control-height); font-size: var(--font-size-control); line-height: 1.4; }
 .context-settings-form small,
 .web-settings-section small,
 .web-settings-section-description { font-size: var(--font-size-help); line-height: 1.55; }

@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { ArrowLeft, Check, Copy, Eye, EyeOff, Gauge, Globe, Grid2X2Plus, KeyRound, Monitor, Moon, Palette, Settings2, ShieldCheck, Sun, Trash2, Undo2, Zap } from "lucide-react";
+import { Check, Copy, CornerDownLeft, ExternalLink, Eye, EyeOff, Gauge, Globe, Grid2X2Plus, KeyRound, Monitor, Moon, Palette, Settings2, ShieldCheck, Sun, Trash2, Undo2, Zap } from "lucide-react";
 import { api, ModelCatalog, ModelProvider, PermissionPolicy, Profile, Project, ProjectPermissionPreset, RequestProtocol, TransportMode, WebSearchProvider } from "./api";
 import type { AccentPreference, ThemePreference } from "./appearance-types";
 import { ModelCapabilityEditor } from "./ModelCapabilityEditor";
@@ -699,6 +699,15 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
     }
   }
 
+  async function openSearchProviderSite(url: string) {
+    setWebSettingsError(null);
+    try {
+      await api.openExternalUrl(url);
+    } catch (reason) {
+      setWebSettingsError((reason as Error).message);
+    }
+  }
+
   async function clearEnvironmentVariable(name: string) {
     setEnvironmentSettingsSaving(true);
     setEnvironmentSettingsError(null);
@@ -813,7 +822,6 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
 
   return <main className="shell settings-shell" data-theme={resolvedTheme} data-accent={accent}>
     <aside className="settings-navigation">
-      <button type="button" className="settings-back" onClick={onClose}><ArrowLeft size={16} /> {t("settings.backToApp")}</button>
         <span className="settings-navigation-label">{t("settings.title")}</span>
         <nav className="settings-navigation-list" aria-label={t("settings.sections")}>
           <button type="button" className={section === "models" ? "selected" : ""} onClick={() => setSection("models")} aria-current={section === "models" ? "page" : undefined}><Settings2 size={16} /><span>{t("settings.models")}</span></button>
@@ -825,7 +833,9 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
           <button type="button" className={section === "mcp" ? "selected" : ""} onClick={() => setSection("mcp")} aria-current={section === "mcp" ? "page" : undefined}><Grid2X2Plus size={16} /><span>{t("settings.mcp")}</span></button>
           <button type="button" className={section === "appearance" ? "selected" : ""} onClick={() => setSection("appearance")} aria-current={section === "appearance" ? "page" : undefined}><Palette size={16} /><span>{t("settings.appearance")}</span></button>
       </nav>
-      <span className="settings-navigation-foot">{t("settings.localPreferences")}</span>
+      <div className="settings-navigation-foot">
+        <button type="button" className="settings-back settings-back-footer" onClick={onClose}><CornerDownLeft size={16} /> <span>{t("settings.backToApp")}</span></button>
+      </div>
     </aside>
     <section className="settings-content" aria-label={t("settings.title")}>
       {section === "models" ? <section className="settings-page">
@@ -878,7 +888,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
             <h2 id="web-access-heading">{t("settings.webAccess")}</h2>
             <p className="web-settings-section-description">{t("settings.webAccessDescription")}</p>
             <form noValidate onSubmit={saveWebAccessSettings}>
-             <label>{t("settings.webSearchProvider")}<select className="settings-select" aria-label={t("settings.webSearchProvider")} value={webSearchProvider} onChange={(event) => setWebSearchProvider(event.target.value as WebSearchProvider)} disabled={webSettingsLoading}><option value="duckduckgo">DuckDuckGo</option><option value="tavily">Tavily</option></select></label>
+             <div className="web-provider-field"><label>{t("settings.webSearchProvider")}<select className="settings-select" aria-label={t("settings.webSearchProvider")} value={webSearchProvider} onChange={(event) => setWebSearchProvider(event.target.value as WebSearchProvider)} disabled={webSettingsLoading}><option value="duckduckgo">DuckDuckGo</option><option value="tavily">Tavily</option></select></label><button type="button" className="web-provider-link" onClick={() => void openSearchProviderSite(webSearchProvider === "tavily" ? "https://app.tavily.com/sign-in" : "https://duckduckgo.com/")}><ExternalLink size={16} aria-hidden="true" />{t(webSearchProvider === "tavily" ? "settings.tavilySignup" : "settings.duckduckgoHomepage")}</button></div>
              {webSearchProvider === "tavily" && <label>{t("settings.tavilyApiKey")}<div className={`api-key-control${tavilyApiKeyConfigured ? " has-clear-action" : ""}`}><input type={tavilyApiKeyVisible ? "text" : "password"} autoComplete="new-password" aria-label={t("settings.tavilyApiKey")} value={tavilyApiKey} onFocus={beginTavilyApiKeyEdit} onBlur={restoreTavilyApiKeyMask} onChange={(event) => { setTavilyApiKey(event.target.value); setTavilyApiKeyMasked(false); setClearTavilyApiKey(false); }} placeholder={t("settings.tavilyApiKeyPlaceholder")} disabled={webSettingsLoading || webSettingsSaving} /><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void copyTavilyApiKey()} title={t("settings.copyTavilyApiKey")} aria-label={t("settings.copyTavilyApiKey")} disabled={!tavilyApiKey || webSettingsLoading || webSettingsSaving}>{tavilyApiKeyCopied ? <Check size={16} /> : <Copy size={16} />}</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void toggleTavilyApiKeyVisible()} title={tavilyApiKeyVisible ? t("settings.hideTavilyApiKey") : t("settings.showTavilyApiKey")} aria-label={tavilyApiKeyVisible ? t("settings.hideTavilyApiKey") : t("settings.showTavilyApiKey")} disabled={webSettingsLoading || webSettingsSaving}>{tavilyApiKeyVisible ? <EyeOff size={16} /> : <Eye size={16} />}</button>{tavilyApiKeyConfigured && <button type="button" className="api-key-clear" onMouseDown={(event) => event.preventDefault()} onClick={() => setClearTavilyApiKey((current) => { const next = !current; if (next) { setTavilyApiKey(""); setTavilyApiKeyMasked(false); setTavilyApiKeyVisible(false); } else { setTavilyApiKey(apiKeyMask(tavilyApiKeyLength)); setTavilyApiKeyMasked(true); } return next; })} title={clearTavilyApiKey ? t("settings.undoClearTavilyKey") : t("settings.clearTavilyKey")} aria-label={clearTavilyApiKey ? t("settings.undoClearTavilyKey") : t("settings.clearTavilyKey")} disabled={webSettingsLoading || webSettingsSaving}>{clearTavilyApiKey ? <Undo2 size={16} aria-hidden="true" /> : <Trash2 size={16} aria-hidden="true" />}</button>}</div></label>}
              <label>{t("settings.webSearchMaxCalls")}<input aria-label={t("settings.webSearchMaxCalls")} required type="number" min="1" max="50" step="1" inputMode="numeric" value={webSearchMaxCalls} onChange={(event) => setWebSearchMaxCalls(event.target.value)} disabled={webSettingsLoading} /><small>{t("settings.webSearchLimitHint")}</small></label>
              <p className="secret-note">{t("settings.webSearchPrivacyNotice", { provider: webSearchProvider === "tavily" ? "Tavily" : "DuckDuckGo" })}</p>
@@ -894,15 +904,14 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
             <h2 id="environment-managed-heading">{t("settings.managedEnvironmentVariables")}</h2>
             <p className="web-settings-section-description">{t("settings.environmentStorageHint")}</p>
             {environmentSettingsLoading ? <p className="environment-status">{t("settings.loadingEnvironment")}</p> : environmentVariables.length ? <div className="environment-variable-list">
-              <div className="environment-variable-head" aria-hidden="true"><span>{t("settings.environmentVariableListName")}</span><span>{t("settings.environmentVariableListValue")}</span><span /></div>
+              <div className="environment-variable-head" aria-hidden="true"><span>{t("settings.environmentVariableListName")}</span><span>{t("settings.environmentVariableListValue")}</span></div>
               {environmentVariables.map((variable) => {
                 const valueVisible = Object.hasOwn(revealedEnvironmentValues, variable.name);
                 const value = valueVisible ? revealedEnvironmentValues[variable.name] : apiKeyMask(variable.value_length);
                 const valueLoading = Boolean(environmentValueLoading[variable.name]);
                 return <div className="environment-variable-row" key={variable.name}>
                   <input className="environment-variable-name" aria-label={t("settings.environmentVariableNameFor", { name: variable.name })} value={variable.name} readOnly />
-                  <div className="environment-variable-value api-key-control"><input aria-label={t("settings.environmentVariableValueFor", { name: variable.name })} type={valueVisible ? "text" : "password"} value={value} readOnly /><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void copyEnvironmentVariableValue(variable.name)} disabled={valueLoading || environmentSettingsSaving} title={t("settings.copyEnvironmentVariableValue", { name: variable.name })} aria-label={t("settings.copyEnvironmentVariableValue", { name: variable.name })}>{environmentValueCopied === variable.name ? <Check size={16} /> : <Copy size={16} />}</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void toggleEnvironmentVariableVisible(variable.name)} disabled={valueLoading || environmentSettingsSaving} title={valueVisible ? t("settings.hideEnvironmentVariableValue", { name: variable.name }) : t("settings.showEnvironmentVariableValue", { name: variable.name })} aria-label={valueVisible ? t("settings.hideEnvironmentVariableValue", { name: variable.name }) : t("settings.showEnvironmentVariableValue", { name: variable.name })}>{valueVisible ? <EyeOff size={16} /> : <Eye size={16} />}</button></div>
-                  <button type="button" className="environment-variable-delete" onClick={() => void clearEnvironmentVariable(variable.name)} disabled={environmentSettingsSaving} title={t("settings.deleteEnvironmentVariable", { name: variable.name })} aria-label={t("settings.deleteEnvironmentVariable", { name: variable.name })}><Trash2 size={15} /></button>
+                  <div className="environment-variable-value api-key-control has-clear-action"><input aria-label={t("settings.environmentVariableValueFor", { name: variable.name })} type={valueVisible ? "text" : "password"} value={value} readOnly /><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void copyEnvironmentVariableValue(variable.name)} disabled={valueLoading || environmentSettingsSaving} title={t("settings.copyEnvironmentVariableValue", { name: variable.name })} aria-label={t("settings.copyEnvironmentVariableValue", { name: variable.name })}>{environmentValueCopied === variable.name ? <Check size={16} /> : <Copy size={16} />}</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void toggleEnvironmentVariableVisible(variable.name)} disabled={valueLoading || environmentSettingsSaving} title={valueVisible ? t("settings.hideEnvironmentVariableValue", { name: variable.name }) : t("settings.showEnvironmentVariableValue", { name: variable.name })} aria-label={valueVisible ? t("settings.hideEnvironmentVariableValue", { name: variable.name }) : t("settings.showEnvironmentVariableValue", { name: variable.name })}>{valueVisible ? <EyeOff size={16} /> : <Eye size={16} />}</button><button type="button" className="api-key-clear" onMouseDown={(event) => event.preventDefault()} onClick={() => void clearEnvironmentVariable(variable.name)} disabled={environmentSettingsSaving} title={t("settings.deleteEnvironmentVariable", { name: variable.name })} aria-label={t("settings.deleteEnvironmentVariable", { name: variable.name })}><Trash2 size={16} /></button></div>
                 </div>;
               })}
             </div> : <p className="environment-status">{t("settings.noEnvironmentVariables")}</p>}

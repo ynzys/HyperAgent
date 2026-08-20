@@ -260,7 +260,7 @@ describe("Settings model capabilities", () => {
     expect([...modelList.options].map((option) => option.value).filter(Boolean)).toEqual(["gemini-3.5-pro", "gemini-2.5-pro"]);
     expect(screen.getByRole("button", { name: "Remove this model" })).toBeInTheDocument();
     expect(screen.getByText("This configuration has 2 cached models")).toBeInTheDocument();
-    expect(screen.getByText("MODEL CAPABILITY")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Model capabilities", level: 3 })).toBeInTheDocument();
   });
 
   it("hydrates the saved provider-native profile after profiles arrive asynchronously", async () => {
@@ -399,7 +399,7 @@ describe("Settings model capabilities", () => {
     const saveApplicationSettings = vi.spyOn(api, "saveApplicationSettings").mockResolvedValue({ default_web_url: "https://example.com", web_search_max_calls_per_run: 8 });
     renderSettings();
 
-    fireEvent.click(screen.getByRole("button", { name: "Web browser" }));
+    fireEvent.click(screen.getByRole("button", { name: "Web access" }));
     expect(await screen.findByRole("heading", { name: "Preview browser", level: 2 })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Web Access", level: 2 })).toBeInTheDocument();
     const address = await screen.findByLabelText("Default web address");
@@ -420,9 +420,12 @@ describe("Settings model capabilities", () => {
     const saveApplicationSettings = vi.spyOn(api, "saveApplicationSettings").mockResolvedValue({ default_web_url: "https://www.baidu.com", web_search_max_calls_per_run: 3 });
     renderSettings();
 
-    fireEvent.click(screen.getByRole("button", { name: "Web browser" }));
+    fireEvent.click(screen.getByRole("button", { name: "Web access" }));
     const limit = await screen.findByRole("spinbutton", { name: "Web searches per Run" });
     expect(limit).toHaveValue(8);
+    const openExternalUrl = vi.spyOn(api, "openExternalUrl").mockResolvedValue({ ok: true });
+    fireEvent.click(screen.getByRole("button", { name: "Visit DuckDuckGo" }));
+    await waitFor(() => expect(openExternalUrl).toHaveBeenCalledWith("https://duckduckgo.com/"));
     expect(screen.getByText("When Web Access is enabled, search queries are sent to the configured external search provider (currently DuckDuckGo). Do not search for secrets or sensitive personal data.")).toBeInTheDocument();
 
     fireEvent.change(limit, { target: { value: "3" } });
@@ -446,8 +449,11 @@ describe("Settings model capabilities", () => {
     const saveWebSettings = vi.spyOn(api, "saveWebSettings").mockResolvedValue({ provider: "tavily", max_search_calls_per_run: 8, tavily_api_key_configured: true, tavily_api_key_length: "test-tavily-key".length });
     renderSettings();
 
-    fireEvent.click(screen.getByRole("button", { name: "Web browser" }));
+    fireEvent.click(screen.getByRole("button", { name: "Web access" }));
     fireEvent.change(await screen.findByLabelText("Search provider"), { target: { value: "tavily" } });
+    const openExternalUrl = vi.spyOn(api, "openExternalUrl").mockResolvedValue({ ok: true });
+    fireEvent.click(screen.getByRole("button", { name: "Sign up for a Tavily API key" }));
+    await waitFor(() => expect(openExternalUrl).toHaveBeenCalledWith("https://app.tavily.com/sign-in"));
     expect(screen.getByText("When Web Access is enabled, search queries are sent to the configured external search provider (currently Tavily). Do not search for secrets or sensitive personal data.")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Tavily API key", { selector: "input" }), { target: { value: "test-tavily-key" } });
     fireEvent.click(screen.getByRole("button", { name: "Save Web Access settings" }));
@@ -469,7 +475,7 @@ describe("Settings model capabilities", () => {
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
     renderSettings();
 
-    fireEvent.click(screen.getByRole("button", { name: "Web browser" }));
+    fireEvent.click(screen.getByRole("button", { name: "Web access" }));
     const key = await screen.findByLabelText("Tavily API key", { selector: "input" });
     expect(key).toHaveAttribute("type", "password");
     expect(key).not.toHaveValue("saved-tavily-key");
@@ -494,6 +500,7 @@ describe("Settings model capabilities", () => {
     vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
     vi.spyOn(api, "environmentSettings").mockResolvedValue({ variables: [{ name: "MCP_TOKEN", configured: true, value_length: "secret-value".length }], storage: "local_runtime_env" });
     const environmentVariableValue = vi.spyOn(api, "environmentVariableValue").mockResolvedValue({ value: "secret-value" });
+    const deleteEnvironmentVariable = vi.spyOn(api, "deleteEnvironmentVariable").mockResolvedValue({ variables: [], storage: "local_runtime_env" });
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
     renderSettings();
@@ -522,6 +529,10 @@ describe("Settings model capabilities", () => {
     fireEvent.click(screen.getByRole("button", { name: "Hide value for MCP_TOKEN" }));
     expect(variableValue).toHaveAttribute("type", "password");
     expect(variableValue).not.toHaveValue("secret-value");
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete MCP_TOKEN" }));
+    await waitFor(() => expect(deleteEnvironmentVariable).toHaveBeenCalledWith("MCP_TOKEN"));
+    expect(screen.queryByLabelText("Name for MCP_TOKEN")).not.toBeInTheDocument();
   });
 
   it("saves the default preset and current project's preset without exposing native fields", async () => {

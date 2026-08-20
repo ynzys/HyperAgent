@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { LoaderCircle } from "lucide-react";
+import { useEffect, useState, type CSSProperties } from "react";
+import { Gauge, LoaderCircle } from "lucide-react";
 import { api, type ContextUsage } from "./api";
 import { useI18n } from "./i18n";
 
@@ -79,6 +79,8 @@ export function ContextUsageIndicator({ conversationId, draft, conversationRevis
   const promptTokens = tokenCount(usage?.estimated_prompt_tokens);
   const contextWindow = tokenWindow(usage?.context_window);
   const ratio = usage ? usageRatio(usage, contextWindow, promptTokens) : null;
+  const normalizedRatio = ratio === null ? null : Math.min(1, Math.max(0, ratio));
+  const progressStyle = normalizedRatio === null ? undefined : ({ "--context-usage-progress": `${normalizedRatio * 100}%` } as CSSProperties);
   const threshold = compactThreshold(usage?.auto_compact_threshold);
   const thresholdReached = ratio !== null && threshold !== null && ratio >= threshold;
   const ratioText = ratio === null ? null : `${Math.round(ratio * 100)}%`;
@@ -108,7 +110,9 @@ export function ContextUsageIndicator({ conversationId, draft, conversationRevis
       aria-label={compacting ? t("chat.compactingContext") : t("chat.compactContext")}
       aria-busy={compacting || undefined}
     >
-      <LoaderCircle className={compacting ? "icon-spin" : undefined} size={16} strokeWidth={1.8} aria-hidden="true" />
+      <span className={`context-usage-glyph${normalizedRatio === null ? "" : " has-progress"}`} style={progressStyle} aria-hidden="true">
+        {compacting ? <LoaderCircle className="icon-spin" size={16} strokeWidth={1.8} /> : normalizedRatio === null ? <Gauge size={16} strokeWidth={1.8} /> : null}
+      </span>
     </button>
   </div>;
 }

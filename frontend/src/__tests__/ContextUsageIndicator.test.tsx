@@ -29,6 +29,7 @@ describe("ContextUsageIndicator", () => {
 
     const trigger = screen.getByRole("button", { name: "Compact context" });
     expect(trigger).toHaveClass("context-usage-trigger");
+    expect(trigger.querySelector(".context-usage-glyph")).toHaveClass("has-progress");
     expect(trigger.closest(".context-usage")).not.toHaveClass("threshold-reached");
     expect(trigger.closest(".context-usage")).toHaveAttribute("data-tooltip", "Est. 24k / 32k context | 75%\nAuto compact: 80%\nClick to compact context");
 

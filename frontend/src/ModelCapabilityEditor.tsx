@@ -84,7 +84,6 @@ export function ModelCapabilityEditor({ profileId, profileName, defaultModelId, 
   return <section className="model-capability-editor" aria-labelledby="model-capability-heading">
     <div className="model-capability-heading">
       <div>
-        <span className="eyebrow">{t("chat.modelCapability")}</span>
         <h3 id="model-capability-heading">{t("chat.modelCapabilities")}</h3>
         <p>{t("chat.modelCapabilityDescription")}</p>
       </div>

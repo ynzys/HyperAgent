@@ -1,6 +1,7 @@
 .tree-row {
   width: 100%;
-  height: 27px;
+  min-height: 30px;
+  height: 30px;
   display: flex;
   align-items: center;
   gap: 5px;
@@ -8,7 +9,7 @@
   background: transparent;
   color: var(--text-secondary);
   text-align: left;
-  font-size: 12px;
+  font-size: var(--font-size-control);
 }
 
 .tree-row:hover {
@@ -24,5 +25,3 @@
 
 .folder { color: var(--text-control); }
 .file { color: var(--text-secondary); }
-
-.tree-row { min-height: 30px; height: 30px; font-size: var(--font-size-control); }

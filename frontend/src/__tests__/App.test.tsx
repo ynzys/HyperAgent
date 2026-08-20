@@ -600,14 +600,14 @@ describe("App transcript scrolling", () => {
 
     render(<App />);
     await screen.findByText("Existing chat");
-    fireEvent.change(screen.getByLabelText("Chat state"), { target: { value: "archived" } });
+    fireEvent.click(screen.getByRole("switch", { name: "Chat state" }));
     await screen.findByText("Archived chat");
 
     fireEvent.click(screen.getByRole("button", { name: "Chat actions for Archived chat" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Restore" }));
 
     await waitFor(() => expect(restoreConversation).toHaveBeenCalledWith(archivedConversation.id));
-    await waitFor(() => expect(screen.getByLabelText("Chat state")).toHaveValue("active"));
+    await waitFor(() => expect(screen.getByRole("switch", { name: "Chat state" })).toHaveAttribute("aria-checked", "true"));
     await screen.findByText("Archived chat");
     await waitFor(() => expect(conversations.mock.calls.some(([projectId, stateFilter]) => projectId === project.id && stateFilter === "archived")).toBe(true));
     await waitFor(() => expect(conversations.mock.calls.some(([projectId, stateFilter]) => projectId === project.id && stateFilter === "active")).toBe(true));

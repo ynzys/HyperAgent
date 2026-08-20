@@ -18,7 +18,7 @@ The complete factual storage and contract boundary is documented in [Current imp
 
 ### Skills, MCP, and images
 
-Version `0.2.0` includes the complete Skill extension workflow, the M3 MCP integration foundation, first-class image attachments, and the tightened Controlled/Full access permission model. Open **Settings → Skills** to manage Skills in either the global directory (`%USERPROFILE%\.hyperagent\skills`) or the current project's `.hyperagent\skills` directory. Skills can be discovered from directories copied into those locations, installed from a local folder, or installed from a Git repository with an optional ref and subdirectory.
+Version `0.2.1` is the current UI and documentation alignment patch on the `0.2.0` runtime baseline. It includes the complete Skill extension workflow, the M3 MCP integration foundation, first-class image attachments, the tightened Controlled/Full access permission model, and the unified typography/control baseline. Open **Settings → Skills** to manage Skills in either the global directory (`%USERPROFILE%\.hyperagent\skills`) or the current project's `.hyperagent\skills` directory. Skills can be discovered from directories copied into those locations, installed from a local folder, or installed from a Git repository with an optional ref and subdirectory.
 
 Select an installed Skill from the composer to add an explicit `/skill` request. HyperAgent reads the Skill and its bundled resources without project-file read approval; scripts and external commands still use the Run's ordinary tool permission. `Controlled access` asks for approval before every file, command, task, and MCP action; `Full access` runs them directly. Skill installation and runtime state are local to this HyperAgent instance and do not use `.claude/skills`.
 
@@ -61,7 +61,7 @@ powershell -ExecutionPolicy Bypass -File scripts\stop-all.ps1
 
 In Model settings, add an OpenAI-compatible, Anthropic, or Gemini API URL, choose or enter a model ID, and save its API key. The key is written only to `%USERPROFILE%\.hyperagent\.env`; SQLite retains profile metadata and key-configured state, not the key itself. A saved model key may be explicitly revealed in the local settings UI.
 
-Web Access uses DuckDuckGo by default. To use Tavily, register at [Tavily](https://app.tavily.com), then paste the key in **Settings -> Web browser -> Web Access** and save. HyperAgent writes it to its managed local `.env`; users do not need to define a Windows environment variable. The key is never placed in SQLite, Run snapshots, chat history, tool output, or audit logs.
+Web Access uses DuckDuckGo by default. To use Tavily, register at [Tavily](https://app.tavily.com), then paste the key in **Settings -> Web access** and save. HyperAgent writes it to its managed local `.env`; users do not need to define a Windows environment variable. The key is never placed in SQLite, Run snapshots, chat history, tool output, or audit logs.
 
 For MCP and other local integrations, **Settings -> Environment** manages only generic variables without a dedicated Settings owner. Model and Tavily variables remain exclusively in their owning Settings pages. Values are never returned, and MCP entries can reference generic variables as `${VARIABLE_NAME}`.
 

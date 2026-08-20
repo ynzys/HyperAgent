@@ -2,7 +2,7 @@
 
 > 后续能力研发的执行顺序和阶段状态见 [能力扩展研发指南](HyperAgent-能力扩展研发指南.md)；本文只记录代码已经实现的事实和持久化边界。
 
-> 状态：实现事实快照（`v0.2.0`，2026-08-18）。事实优先级：当前代码 > 本文；当代码与本文冲突时以代码为准。本文已复核 Skill M2、MCP M3、权限和持久化边界。
+> 状态：实现事实快照（`v0.2.1`，2026-08-20；UI 统一提交 `1ba6c0db`）。事实优先级：当前代码 > 本文；当代码与本文冲突时以代码为准。本文已复核 Skill M2、MCP M3、M4 Web Access、权限、持久化边界和 UI 基线。
 >
 > 用途：说明当前可运行系统的边界。其他设计文档描述目标架构或后续提案；两者冲突时，以本文件和代码为准。
 >
@@ -72,8 +72,9 @@ React 只通过本机 HTTP/SSE API 访问数据。它不读取 SQLite，不持�
 | 桌面开发壳 | 已完成 | Tauri 开发窗口、原生目录选择、与浏览器复用同一 HTTP/SSE API。 |
 | 项目与会话导航 | 已完成 | 嵌套会话、归档筛选、移除/恢复、删除、置顶与拖拽排序。 |
 | 工作区布局 | 已完成 | 左侧项目与会话，中央聊天与可调节 Shell 面板，右侧可收起资源预览；支持预览区最大化切换与 Native 预览安全加固。 |
-| 设置 | 已完成 | 模型配置、上下文阈值、外观设置；左下角保留快速主题切换。 |
+| 设置 | 已完成 | 模型配置、上下文阈值、外观设置、Skills、MCP、Web Access 和 Environment；左下角保留快速主题切换。 |
 | 模型选择与上下文显示 | 已完成 | Composer 模型菜单、Profile/模型能力编辑（含手动增删模型 ID）、模型 ID 溢出 hover、上下文估算。 |
+| UI 统一与本地化 | 已完成（`1ba6c0db`） | 全局字号 token、控件高度、圆角层级、开关主题状态、同类表单宽度、Lucide 图标和交互反馈已统一；工作区 Local 文案已 i18n 化。 |
 | 图片预览 | 已完成 | 缩放（滚轮/按钮/fit 模式）、拖拽平移、缩放徽章固定可见区右下角；无滚动条闪动。 |
 | 前端应用协调层 | 已完成本轮拆分 | `App` 仅负责页面装配与跨域 wiring；纯状态、项目导航和 Run 生命周期分别位于 `app-state`、`useWorkspaceNavigation`、`useRunLifecycle`。 |
 | 工具权限管理与原生工具挂载 | 已完成（`v0.2.0` 收口） | PermissionPolicy 持久化到 Project、Run 快照；两档预设：Controlled access / Full access。Controlled access 通过 `LocalShellBackend` 将文件、命令、子 Agent 和 MCP 调用全部置于 Approval，Full access 直接执行；历史 Chat only / Project full access 配置读取时收敛为 Controlled access。原生 interrupt → Approval → resume 完整链路及 Composer/Settings 双入口均已保留。 |

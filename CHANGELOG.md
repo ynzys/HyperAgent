@@ -6,7 +6,14 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
-- Reserve this section for changes after `v0.2.0`.
+- Reserve this section for changes after `v0.2.1`.
+
+## [0.2.1] - 2026-08-20
+
+- Unify UI typography, control heights, corner-radius levels, switch states, field widths, and interaction feedback across chat, sidebar, Settings, Skills, MCP, and preview surfaces.
+- Localize the workspace `Local` mode label and keep the Web Access provider configuration aligned with the current DuckDuckGo/Tavily implementation.
+- Align the current implementation snapshot, capability roadmap, product design notes, README, and version metadata with the shipped M2/M3/M4 capabilities and UI baseline.
+- UI implementation reference: `1ba6c0db`.
 
 ## [0.2.0] - 2026-08-18
 

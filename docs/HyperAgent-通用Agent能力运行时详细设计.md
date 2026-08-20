@@ -71,6 +71,8 @@ HyperAgent 的产品目标不是复制一个只会编程的 Coding Agent，而�
 
 ### 3.2 当前差距
 
+> 本节是 2026-08-03 设计起点的差距记录，不是当前实现清单。M1 权限/审批、M2 Skill、M3 MCP、M4 Web Access 和当前 UI 基线的现状，以本文件末尾状态说明及 [能力扩展研发指南](HyperAgent-能力扩展研发指南.md) 为准。
+
 - `Run.capability_snapshot` 目前只承载模型能力快照，没有通用 Capability 合同。
 - `events` 已持久化，但事件名称仍是 adapter 直接产生的内部风格，例如 `assistant_delta`、`completed`。
 - `approvals` 有存储方法，但没有完整的 runtime interrupt、决策、resume/reject/cancel API 与 UI。
@@ -1004,7 +1006,7 @@ Phase A-F 是架构阶段；实际开发应按下面的“每片都能运行和�
 
 ## 20. 当前下一步
 
-> 状态（`v0.2.0`）：RunTimeline-lite、权限/能力摘要、标准目录 Skill M2 和 MCP M3 基础版已完成。以下旧清单仅保留设计背景；当前执行顺序以 [能力扩展研发指南](HyperAgent-能力扩展研发指南.md) 为准。
+> 状态（`v0.2.1`）：RunTimeline-lite、权限/能力摘要、标准目录 Skill M2、MCP M3 基础版、M4 内置 Web Access 基础闭环和 UI 统一基线已完成。以下旧清单仅保留设计背景；当前执行顺序以 [能力扩展研发指南](HyperAgent-能力扩展研发指南.md) 为准。
 
 M3 MCP 已完成；M4 已以独立内置 Web Access 交付基础闭环：
 

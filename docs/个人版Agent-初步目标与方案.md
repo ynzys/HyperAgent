@@ -1,6 +1,6 @@
 # HyperAgent：个人版 Agent 初步目标与方案
 
-> 状态（`v0.2.0`，2026-08-19）：BaseChat 会话、原生工具挂载与审批链路、Skill M2、MCP M3 基础版和 M4 内置 Web Access 基础闭环均已完成。M2 已交付目录发现、全局/项目安装、Settings 管理和 Run 按需加载；M3 已交付受信任 Server 管理、按需装配、审批、取消清理与 Timeline 溯源，并完成真实 stdio 用户手测及 stdio / Streamable HTTP 自动化验证；M4 以显式 `builtin:web-access` 提供 `web.search` / `web.open` 和 DuckDuckGo/Tavily 配置。通用 Capability Registry、MCP OAuth、可回放深度审计和版本化 Skill 运行时仍属后续架构阶段。
+> 状态（`v0.2.1`，2026-08-20；UI 统一提交 `1ba6c0db`）：BaseChat 会话、原生工具挂载与审批链路、Skill M2、MCP M3 基础版、M4 内置 Web Access 基础闭环和全局 UI 统一均已完成。M2 已交付目录发现、全局/项目安装、Settings 管理和 Run 按需加载；M3 已交付受信任 Server 管理、按需装配、审批、取消清理与 Timeline 溯源，并完成真实 stdio 用户手测及 stdio / Streamable HTTP 自动化验证；M4 以显式 `builtin:web-access` 提供 `web.search` / `web.open` 和 DuckDuckGo/Tavily 配置。通用 Capability Registry、MCP OAuth、可回放深度审计和版本化 Skill 运行时仍属后续架构阶段。
 > 目标：构建运行在个人电脑上的通用 Agent，并将编码作为可按需启用的核心能力，而不是将产品做成仅面向企业代码仓库的编码 Agent。
 >
 > 注：工具权限管理的实际实现路线与本文 §3 最初规划的 Skill 懒加载不同——当前采用 `Controlled access` / `Full access` PermissionPolicy 预设 + Deep Agents 原生工具直接挂载方式。Skill M2 与 MCP M3 已在此基础上落地，后续能力边界见 [能力扩展研发指南](HyperAgent-能力扩展研发指南.md)。
@@ -226,6 +226,7 @@ HyperAgent/
 ### 阶段 6：个人 UI 与桌面封装（基础已完成，分发暂缓）
 
 - 聊天、工作区、审批和设置页面，以及 Tauri 开发壳已完成；
+- UI 统一基线已完成：字体层级、控件尺寸、圆角、主题开关、同类表单样式和交互反馈统一，并记录在 `AGENTS.md`；工作区模式文案已完成 i18n；
 - 浏览器与 Tauri 开发态继续作为日常手测入口；
 - sidecar、安装包、签名和自动更新仍暂缓，稳定后再评估可分发 Windows 桌面应用。
 

@@ -1,6 +1,6 @@
 # HyperAgent 最小核心模型与首个 App Demo 设计
 
-> 状态（`v0.2.0`）：BaseChat 数据与会话、工具权限管理、原生工具挂载、审批链路、Skill M2 与 MCP M3 基础体系均已实现；M3 已完成真实 stdio 用户手测及 stdio / Streamable HTTP 自动化验证。M4 已交付显式启用的内置 Web Access 基础闭环（`web.search` / `web.open`）；`research` 仍是后续 Agent 编排工作流，不是 MCP 消费场景。通用 Capability Registry、MCP OAuth 与版本化 Skill 运行时仍待后续架构阶段。
+> 状态（`v0.2.1`）：BaseChat 数据与会话、工具权限管理、原生工具挂载、审批链路、Skill M2、MCP M3 基础体系、M4 内置 Web Access 基础闭环和全局 UI 统一均已实现；M3 已完成真实 stdio 用户手测及 stdio / Streamable HTTP 自动化验证。M4 已交付显式启用的内置 Web Access 基础闭环（`web.search` / `web.open`）；`research` 仍是后续 Agent 编排工作流，不是 MCP 消费场景。通用 Capability Registry、MCP OAuth 与版本化 Skill 运行时仍待后续架构阶段。
 > 范围：定义 HyperAgent SDK/Runtime v0 的最小稳定合同，以及其第一个消费者 HyperAgent Desktop Demo。  
 > 核心约束：每个会话必须归属于一个本地 Project（工作目录）；Deep Agents 是可替换的执行引擎，不是产品数据模型。
 
@@ -482,7 +482,7 @@ sequenceDiagram
 5. Composer：当前 Run 运行时禁用发送；提供取消按钮。
 6. 最小设置：一个模型 Profile 选择器。API key 和高级 endpoint 在单独设置页，默认不出现在会话页。
 
-不做：多 Project 混合会话、连接器目录、Persona 选择、自动化、全量 MCP 面板、多人协作、Tauri 打包。Demo 先以 localhost Web UI 交付。
+不做：多 Project 混合会话、连接器目录、Persona 选择、自动化、多人协作、Tauri 打包。这里的“全量 MCP 面板”是初始 Demo 的范围限制；当前 `v0.2.1` 已交付 Settings → MCP 的 Server 管理闭环和 Tauri 开发壳，但仍不包含可分发 Tauri 打包。Demo 先以 localhost Web UI 交付。
 
 ### 10.2 最小 API
 

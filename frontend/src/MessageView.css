@@ -43,7 +43,7 @@
   padding: 0;
   overflow: hidden;
   border: 1px solid var(--border-subtle);
-  border-radius: 4px;
+  border-radius: var(--radius-md);
   background: var(--surface-raised);
   cursor: zoom-in;
 }
@@ -97,7 +97,7 @@
   margin: 0 0 22px;
   padding: 7px 10px;
   border: 1px solid var(--border-subtle);
-  border-radius: 4px;
+  border-radius: var(--radius-md);
   background: var(--surface-quiet);
 }
 

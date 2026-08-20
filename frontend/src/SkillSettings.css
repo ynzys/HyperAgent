@@ -14,7 +14,7 @@
   display: inline-grid;
   place-items: center;
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   background: var(--surface-control);
   color: var(--text-secondary);
 }
@@ -31,7 +31,7 @@
   display: inline-flex;
   overflow-x: auto;
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: var(--surface-rail);
 }
 
@@ -64,7 +64,9 @@
   min-height: 470px;
   display: grid;
   grid-template-columns: minmax(230px, .34fr) minmax(0, 1fr);
+  overflow: hidden;
   border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
   background: var(--surface-control);
 }
 
@@ -96,7 +98,7 @@
   display: inline-grid;
   place-items: center;
   border: 1px solid transparent;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   background: transparent;
   color: var(--text-link);
 }
@@ -111,7 +113,7 @@
   display: grid;
   gap: 6px;
   border: 1px solid transparent;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-secondary);
   text-align: left;
@@ -138,8 +140,8 @@
 .skill-detail-actions { flex: 0 0 auto; display: flex; gap: 5px; }
 
 .skill-metadata { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 13px; border-bottom: 1px solid var(--border-subtle); }
-.skill-metadata span { max-width: 180px; overflow: hidden; padding: 3px 6px; border: 1px solid var(--border-subtle); border-radius: 3px; color: var(--text-muted); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
-.skill-source-link { min-width: 0; max-width: 100%; flex: 1 0 100%; display: inline-flex; align-items: center; gap: 6px; padding: 4px 6px; border: 1px solid var(--border-subtle); border-radius: 3px; background: transparent; color: var(--text-link); text-align: left; }
+.skill-metadata span { max-width: 180px; overflow: hidden; padding: 3px 6px; border: 1px solid var(--border-subtle); border-radius: var(--radius-pill); color: var(--text-muted); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.skill-source-link { min-width: 0; max-width: 100%; flex: 1 0 100%; display: inline-flex; align-items: center; gap: 6px; padding: 4px 6px; border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: transparent; color: var(--text-link); text-align: left; }
 .skill-source-link:hover { border-color: var(--border-selected); background: var(--surface-hover); color: var(--text-strong); }
 .skill-source-link:disabled { cursor: wait; opacity: .6; }
 .skill-source-link svg { flex: 0 0 auto; }
@@ -154,6 +156,7 @@
 .skill-install-form input {
   width: 100%;
   border: 1px solid var(--border-input);
+  border-radius: var(--radius-md);
   outline: none;
   background: var(--canvas);
   color: var(--text-strong);

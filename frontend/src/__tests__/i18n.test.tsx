@@ -12,6 +12,7 @@ function LocaleProbe() {
     <output data-testid="locale">{locale}</output>
     <output data-testid="interpolation">{t("settings.cachedModels", { count: 3 })}</output>
     <output data-testid="scope-labels">{t("chat.globalScope")} {t("chat.projectScope")}</output>
+    <output data-testid="local-mode">{t("workspace.localMode")}</output>
     <output data-testid="date">{formatDateTime("2026-01-02T00:00:00Z", { dateStyle: "short", timeZone: "UTC" })}</output>
   </>;
 }
@@ -49,6 +50,7 @@ describe("i18n", () => {
     expect(screen.getByTestId("locale")).toHaveTextContent("zh-CN");
     expect(screen.getByTestId("interpolation")).not.toHaveTextContent("{count}");
     expect(screen.getByTestId("scope-labels")).toHaveTextContent("全局 项目");
+    expect(screen.getByTestId("local-mode")).toHaveTextContent("本地");
     expect(screen.getByTestId("date")).toHaveTextContent(new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeZone: "UTC" }).format(new Date("2026-01-02T00:00:00Z")));
   });
 

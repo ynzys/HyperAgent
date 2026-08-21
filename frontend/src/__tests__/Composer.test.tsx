@@ -407,7 +407,7 @@ describe("Composer Web Access", () => {
     />);
   }
 
-  it("does not include the built-in capability while the Globe toggle is off", async () => {
+  it("does not include a built-in network capability while the menu is off", async () => {
     const onSend = vi.fn().mockResolvedValue(undefined);
     renderWebComposer(onSend);
 
@@ -417,18 +417,26 @@ describe("Composer Web Access", () => {
     expect(onSend).not.toHaveBeenCalledWith(expect.anything(), expect.arrayContaining(["builtin:web-access"]));
   });
 
-  it("adds and removes builtin:web-access when the Globe toggle changes", async () => {
+  it("selects Web Access or Tavily Research as mutually exclusive network modes", async () => {
     const onSend = vi.fn().mockResolvedValue(undefined);
     renderWebComposer(onSend);
 
-    const toggle = screen.getByRole("button", { name: "Enable Web Access" });
-    fireEvent.click(toggle);
-    expect(screen.getByRole("button", { name: "Disable Web Access" })).toHaveAttribute("aria-pressed", "true");
+    const menu = screen.getByRole("button", { name: "Network capability: Off" });
+    fireEvent.click(menu);
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /Web search/ }));
+    expect(screen.getByRole("button", { name: "Network capability: Web search" })).toHaveAttribute("aria-pressed", "true");
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Search the web" } });
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
     await waitFor(() => expect(onSend).toHaveBeenLastCalledWith("Search the web", ["builtin:web-access"]));
 
-    fireEvent.click(screen.getByRole("button", { name: "Disable Web Access" }));
+    fireEvent.click(screen.getByRole("button", { name: "Network capability: Web search" }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /Deep research/ }));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Research the current options" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(onSend).toHaveBeenLastCalledWith("Research the current options", ["builtin:web-research"]));
+
+    fireEvent.click(screen.getByRole("button", { name: "Network capability: Deep research" }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /Off/ }));
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Answer from context" } });
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
     await waitFor(() => expect(onSend).toHaveBeenLastCalledWith("Answer from context"));
@@ -469,7 +477,8 @@ describe("Composer Web Access", () => {
     vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue(controlledPolicy);
     render(<Harness />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Enable Web Access" }));
+    fireEvent.click(screen.getByRole("button", { name: "Network capability: Off" }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /Web search/ }));
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Search with MCP context" } });
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
     await waitFor(() => expect(onSend).toHaveBeenCalledWith("Search with MCP context", ["mcp:global:research", "builtin:web-access"]));

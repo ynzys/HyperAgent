@@ -27,7 +27,7 @@ HyperAgent 的产品目标不是复制一个只会编程的 Coding Agent，而�
 3. 每个 Run 在启动前解析并冻结初始 `ResolvedCapabilitySet`、权限策略和模型引用；运行中只能在受控的能力升级边界创建新的不可变 revision，不能做不可审计的热插拔。
 4. DeepAgents/LangGraph 只作为可替换 RuntimeAdapter；它负责 graph、checkpoint、stream、interrupt 和工具执行映射，不负责 HyperAgent 的产品合同。
 5. `BaseChat` 是同一个 HyperAgent 的最小**运行 profile**，不是第二个产品或低配 Agent；当本次任务不需要任务型能力时，它显式不挂载文件、Shell、MCP、研究或子 Agent 工具。
-6. 先用一个真实的 MCP Server 管理与按需装配切片验证外部 Tool 来源；M4 Web Access 已改为独立的内置工具 bundle（`builtin:web-access`），而非 MCP 产品消费者；编码不反过来塑造 SDK 默认模型。
+6. 先用一个真实的 MCP Server 管理与按需装配切片验证外部 Tool 来源；M4 Web Access 与 Web Research 已由独立内置工具 bundle（`builtin:web-access`、`builtin:web-research`）交付，同时保留官方 Tavily MCP 作为外部备用通道；编码不反过来塑造 SDK 默认模型。
 
 ## 2. 目标与非目标
 
@@ -306,7 +306,7 @@ Descriptor 只用于候选发现和解析，不代表本次 Run 已经启用。
 Capability "mcp.server:global/docs"
   -> Trusted MCP provider "global/docs"
   -> Tools discovered from the Server allow-list
-  -> Optional later product capability "web.research"
+  -> Builtin capability "web.research" or selected Tavily MCP tools
 
 Capability "coding-workspace"
   -> Skill "coding-workspace"
@@ -744,9 +744,10 @@ UI 规则：
 
 退出条件：普通聊天不连接 MCP；MCP Run 的实际 Server、传输、工具、调用和审批可追溯。
 
-### Phase D.5：内置 Web Access 切片（已取代原 MCP 消费方案）
+### Phase D.5：内置 Web Access / Web Research 切片（已取代原 MCP 消费方案）
 
 - 用户显式选择 `builtin:web-access`，由内部 Provider 提供稳定 `web.search` / `web.open` 产品合同。
+- 用户可显式选择 `builtin:web-research`，由内部 Tavily adapter 提供一次 `web.research` 报告任务；官方 Tavily MCP 作为独立备用通道通过 M3 MCP 选择。
 - 来源、引用、失败与网络边界写入 Run snapshot 和工具事件；不经 MCP Server、MCP session 或 MCP approval 链路。
 
 退出条件：普通聊天不联网；启用 Web Access 的 Run 能解释实际 Provider、来源和工具。
@@ -841,9 +842,10 @@ Phase A-F 是架构阶段；实际开发应按下面的“每片都能运行和�
 
 退出条件：普通聊天不连接 MCP；已选择 Server 的 Run 可恢复并解释实际使用的传输、MCP provider 和工具。
 
-#### Step 7：内置 Web Access 切片（已取代原 MCP 消费方案）
+#### Step 7：内置 Web Access / Web Research 切片（已取代原 MCP 消费方案）
 
 - 用户选择 `builtin:web-access` 后装配内部 Provider，暴露 `web.search` / `web.open`、来源、引用和 Artifact。
+- 用户选择 `builtin:web-research` 后装配内部 Tavily adapter，暴露单次 `web.research` 报告；官方 Tavily MCP 可作为独立备用通道选择。
 - 复用通用 Run snapshot、权限与事件合同，但不建立 MCP 连接或映射外部 MCP 工具。
 
 退出条件：启用 Web Access 的 Run 可追溯来源与工具；普通聊天不联网。
@@ -1006,11 +1008,11 @@ Phase A-F 是架构阶段；实际开发应按下面的“每片都能运行和�
 
 ## 20. 当前下一步
 
-> 状态（`v0.2.1`）：RunTimeline-lite、权限/能力摘要、标准目录 Skill M2、MCP M3 基础版、M4 内置 Web Access 基础闭环和 UI 统一基线已完成。以下旧清单仅保留设计背景；当前执行顺序以 [能力扩展研发指南](HyperAgent-能力扩展研发指南.md) 为准。
+> 状态（`v0.2.1`）：RunTimeline-lite、权限/能力摘要、标准目录 Skill M2、MCP M3 基础版、M4 内置 Web Access/Web Research 基础闭环和 UI 统一基线已完成。以下旧清单仅保留设计背景；当前执行顺序以 [能力扩展研发指南](HyperAgent-能力扩展研发指南.md) 为准。
 
-M3 MCP 已完成；M4 已以独立内置 Web Access 交付基础闭环：
+M3 MCP 已完成；M4 已以独立内置 Web Access/Web Research 交付基础闭环，并保留官方 Tavily MCP 作为外部备用通道：
 
 1. 定义 MCP Server 的全局/项目配置、作用域、信任、传输和脱敏快照。
 2. 复用官方 MCP SDK 与 `langchain-mcp-adapters`，打通 stdio、SSE、Streamable HTTP 的枚举、连接、工具转换和 session 清理。
 3. 未选择时普通聊天不连接 MCP；选择后能解释实际 Server、工具、权限和可回放事件。
-4. 以 `builtin:web-access` 提供 `web.search` / `web.open`；`research` 作为后续 Agent 编排工作流。Capability Registry、版本化 Skill 运行时和复杂 subagent 继续后置。
+4. 以 `builtin:web-access` 提供 `web.search` / `web.open`，以 `builtin:web-research` 提供单次 Tavily 报告；官方 Tavily MCP 由通用 MCP 机制独立提供。跨 Provider Research 编排、Capability Registry、版本化 Skill 运行时和复杂 subagent 继续后置。

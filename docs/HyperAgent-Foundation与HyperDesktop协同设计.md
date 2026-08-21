@@ -369,7 +369,7 @@ HyperDesktop 不拥有 Foundation schema、迁移、artifact 路径、checkpoint
   -> 结束后关闭 session，保留关键事件与决策
 ```
 
-验收重点不是接入很多 MCP，而是证明即使未来配置 20 个 Skill、10 个 MCP，普通聊天实际传给模型的 tools/skills 仍是最小集合。Web Research 随后作为第一个 MCP 产品消费者，编码能力留在此后，作为另一个独立 Capability 进入，不反过来塑造 SDK 的默认模型。
+验收重点不是接入很多 MCP，而是证明即使未来配置 20 个 Skill、10 个 MCP，普通聊天实际传给模型的 tools/skills 仍是最小集合。Web Research 已同时具备内置受控入口和官方 Tavily MCP 外部备用入口；两者都是独立 Capability，编码能力留在此后，不反过来塑造 SDK 的默认模型。
 
 ## 10. 初始工程布局：`sdk/` 与 `apps/` 两个顶级工作区
 
@@ -393,7 +393,7 @@ HyperAgent/
 │  └─ hyperdesktop/
 │     ├─ server/                 # 组合 Foundation、adapter、HyperDesktop settings/routes
 │     ├─ web/                    # HyperDesktop 产品页面与状态管理
-│     ├─ capabilities/           # base-chat / MCP 管理 / 后续 web-research 等能力
+│     ├─ capabilities/           # base-chat / MCP 管理 / Web Access / Web Research
 │     └─ composition.py          # 唯一的组装点
 │
 └─ docs/
@@ -416,7 +416,7 @@ HyperAgent/
 | **S2：真实聊天** | Run 状态机、标准事件、FakeRuntimeAdapter 测试实现 | 模型设置、本机 FastAPI/SSE、聊天页 | 一次真实模型对话能流式显示并落为 Message + Run；普通 chat 无文件/shell/MCP/tool |
 | **S3：运行回放** | RunEvent、Artifact、失败/取消/崩溃恢复 | RunTimeline、错误和工具状态显示 | UI 不读取 raw LangGraph event，也能回放已完成 Run |
 | **S4：审批** | Approval 状态机、resume/reject/cancel 合同 | ApprovalCard、确认交互 | 刷新后审批仍存在；拒绝不执行副作用 |
-| **S5：按需能力** | capability contracts、snapshot 持久化、MCP provider 边界 | MCP Server 管理、信任、枚举和按需装配；后续 Web Research | 普通聊天没有 MCP 工具；已选择 Server 的工具、事件和决定可追溯 |
+| **S5：按需能力** | capability contracts、snapshot 持久化、MCP provider 边界 | MCP Server 管理、信任、枚举和按需装配；内置 Web Access/Web Research 与官方 Tavily MCP 备用通道 | 普通聊天没有额外网络工具；已选择能力的工具、事件和决定可追溯 |
 | **S6：提取与第二消费者检查** | 固化已证明稳定的 API/UI | 将重复组件移入 package；设计一个文档 Agent 消费样例 | 第二类 App 能只依赖公开接口完成纸面或最小 smoke 设计 |
 
 S0–S2 是第一个可用里程碑；S4–S5 才证明 Foundation 不是只有聊天壳的封装。

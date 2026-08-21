@@ -6,7 +6,7 @@
 >
 > 已接受边界：Run 按动态 `capability_refs` 在启动时解析配置，不承诺旧 MCP 配置的可重放执行；完整脱敏审计快照列为 MCP-P1-02 后续项。Prompt/Resource 当前只枚举和展示，不提供读取或注入桥。
 >
-> 当前路线：M3 先完成 MCP 的管理、发现、枚举、信任和按需装配；M4 已采用内置 Web Access（`builtin:web-access`）提供 `web.search` / `web.open`，不再作为 MCP 消费场景；`research` 保持为后续 Agent 编排工作流。
+> 当前路线：M3 已完成 MCP 的管理、发现、枚举、信任和按需装配；M4 以独立内置能力（`builtin:web-access`、`builtin:web-research`）提供受控 Web 搜索和深度研究。官方 Tavily MCP 也可通过本通用 MCP 能力作为外部备用通道，但不与内置合同合并，也不由 HyperAgent 自动编排。
 
 ## 1. 设计结论与当前基线
 
@@ -342,4 +342,4 @@ M3 基础版已完成：HyperAgent 能像管理 Skill 一样管理 MCP Server，
 
 M3 后续审计增强为 MCP-P1-02：记录可脱敏的配置指纹、工具 schema hash、resolver version 和权限摘要；它不改变当前动态引用与启动时解析最新可信配置的语义。Prompt/Resource 执行桥、MCP OAuth、市场、远程安装和沙箱同样不属于 M3 基础版。
 
-M4 已以受控的内置 Web Access（`builtin:web-access`）提供 `web.search` / `web.open`，验证搜索、单页阅读与来源引用的产品基础闭环；它不经过 MCP resolver 或 Server 信任链路。`research` 是未来基于这两个稳定工具合同的 Agent/Workflow 编排，不属于本阶段另一个 MCP 或工具合同。MCP OAuth、市场、远程安装和沙箱仍需单独增加里程碑，不扩大 M3 的闭环范围。
+M4 已以受控的内置 Web Access/Research（`builtin:web-access`、`builtin:web-research`）提供搜索、单页阅读、来源引用和单次深度研究闭环；它们不经过 MCP resolver 或 Server 信任链路。官方 Tavily MCP 可作为独立外部备用通道，沿用本章的 MCP 配置、信任和 Run 生命周期。HyperAgent 不在 M3/M4 之间增加自动 fallback 或跨 Provider Research 编排。MCP OAuth、市场、远程安装和沙箱仍需单独增加里程碑，不扩大 M3 的闭环范围。

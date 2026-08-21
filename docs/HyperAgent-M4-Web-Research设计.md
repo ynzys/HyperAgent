@@ -1,12 +1,12 @@
 # HyperAgent M4 Web Research 设计
 
-状态：M4-2 已实现；本文记录已落地的 Tavily Research 边界与后续非目标。
+状态：M4-2 已实现并冻结；本文记录已落地的内置 Tavily Research 边界、官方 Tavily MCP 备用通道与后续非目标。
 
-本文在 `docs/HyperAgent-M4-内置工具扩展设计.md` 的 Web Access 基础上，定义 Tavily Research 的接入边界。目标是提供一次可控的深度研究任务，而不是把 Tavily Search 或 Tavily MCP 直接暴露成另一组常驻工具。
+本文在 `docs/HyperAgent-M4-内置工具扩展设计.md` 的 Web Access 基础上，定义 Tavily Research 的接入边界。目标是提供一次可控的深度研究任务；官方 Tavily MCP 作为外部备用通道保留，但不被复制为内置工具合同，也不参与自动回退编排。
 
 ## 1. 决策
 
-第一阶段采用进程内的 first-party capability：
+内置主路径采用进程内的 first-party capability：
 
 ```text
 builtin:web-research
@@ -16,9 +16,9 @@ builtin:web-research
 
 `builtin:web-access` 保持现有合同，只提供 `web.search` 和 `web.open`。Research 是独立 capability，拥有独立的 Run 快照、预算、外发提示和失败边界。
 
-不采用以下形态作为主路径：
+官方 Tavily MCP 作为备用路径：
 
-- Tavily MCP：MCP 适合外部工具服务器；Research 是长时间、可轮询或 SSE 的远程任务，HyperAgent 需要掌握取消、超时、快照和审计生命周期。
+- Tavily MCP：通过 M3 的通用 MCP 设置、信任和按 Run 选择加载。它提供 Tavily 原生的搜索、打开、研究和爬取工具，适合需要完整供应商工具集的场景；它不复用 `builtin:web-research` 的单任务合同，也不与内置路径自动切换。
 - Tavily Skill：Skill 负责研究方法和提示，不负责 API key、任务状态和 HTTP 生命周期。
 - 额外 HyperAgent Agent：Tavily Research 本身已经是远程研究 Agent，第一阶段再包一层会重复规划、增加成本和取消复杂度。
 
@@ -95,9 +95,9 @@ Research 不提供任意 URL 抓取或附件上传；域名过滤只作为 Tavil
 
 ## 7. 非目标
 
-第一阶段不实现：
+当前冻结范围不实现：
 
-- Tavily MCP fallback 或动态 MCP 注册。
+- 内置工具与 Tavily MCP 之间的自动 fallback、动态 MCP 注册或结果合并。
 - Tavily Skill 作为执行层。
 - 自建 Research Agent、子 Agent 或并行研究编排。
 - SSE 进度流、断线重连、服务端任务删除。
@@ -111,6 +111,7 @@ Research 不提供任意 URL 抓取或附件上传；域名过滤只作为 Tavil
 - Tavily key 缺失、无效输入、超时、取消、429/5xx、供应商失败和成功报告都有稳定结构化结果。
 - 成功结果不包含 Tavily 来源 URL；服务端审计仍记录来源数量。
 - Run snapshot、恢复、取消和 ToolBundle 关闭不泄露 key，且不会改变已有 `web.search`/`web.open` 行为。
+- 官方 Tavily MCP 可作为独立备用通道配置、选择和调用，不改变内置 `web.research` 的合同。
 - 后端回归、前端测试/构建、`git diff --check` 和浏览器 smoke verification 全部通过。
 
 ## 9. 参考

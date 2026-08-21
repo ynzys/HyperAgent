@@ -283,14 +283,17 @@ LangGraph checkpoint (持久化事实)
 - 取消、审批恢复、MCP 进程异常、应用重启和空闲回收均不会留下孤儿进程或污染下一 Run。
 - Run 审计、权限快照、工具事件和上下文恢复与当前合同一致；冷启动回退路径始终可用。
 
-### 7.6 里程碑 M4：内置 Web Access（基础闭环已完成）
+### 7.6 里程碑 M4：内置 Web Access 与 Web Research（基础闭环已完成）
 
-目标：提供显式启用、只读的内置 `builtin:web-access`，以稳定 `web.search` / `web.open` 合同完成“搜索/阅读/引用来源”的基础闭环。`research` 是未来 Agent 编排工作流，不是本阶段另一个工具合同或 MCP Server。
+目标：提供显式启用、只读的内置 Web 能力，以稳定 `web.search` / `web.open` / `web.research` 合同完成“搜索/阅读/引用来源/深度研究”的基础闭环。官方 Tavily MCP 同时作为可配置的完整备用通道，由 M3 的通用 MCP 能力负责，不与内置合同合并。
 
-- 用户通过 Composer 的 Globe 显式选择 `builtin:web-access`；未选择时普通聊天不联网。
+- 用户通过 Composer 的 Globe 显式选择 `builtin:web-access` 与 `builtin:web-research`；未选择时普通聊天不联网，两项能力可以并行启用。
 - `WebProvider` 以 DuckDuckGo/Tavily 提供稳定 `web.search` / `web.open` 合同，Provider、搜索预算和 Tavily 本地密钥由 Web Settings 管理；Run snapshot、来源、引用和工具事件保持可追溯。
-- 这是 Runtime 内置工具 bundle，不经过 MCP resolver、MCP Server 信任或 MCP approval 链路；网络失败以可恢复工具结果返回，页面和搜索摘要始终按不可信外部数据处理。
+- `builtin:web-research` 使用 Runtime 管理的 Tavily Key 提供单次报告任务，负责输入校验、超时、取消、来源隐藏和稳定错误结果；内置 bundle 不经过 MCP resolver、MCP Server 信任或 MCP approval 链路。
+- Tavily 官方 MCP 通过 Settings 配置并按 Run 选择，提供 Tavily 原生的搜索、打开、研究和爬取工具；它是独立的外部备用通道，不自动与内置工具互相回退或重复编排。
+- 内置 Research Run 会注入“不要使用其他工具辅助访问、验证或调研公开网络”的提示；这是模型行为边界，不替代 Shell 外连的硬隔离。
 - 不扩展成通用浏览器自动化、登录、表单提交或发布操作。
+- M4 Research 能力已完成并冻结；后续只处理必要的兼容性、配置和安全修复，不继续自研跨 Provider Research Agent/Workflow。
 
 ### 7.7 里程碑 M5：coding-workspace / subagent 扩展
 
@@ -322,7 +325,7 @@ LangGraph checkpoint (持久化事实)
 下一次新会话建议从这里开始：
 
 1. 固定基线：确认当前是 `v0.2.1` 或其后续干净提交。
-2. 选择一个里程碑：M3 MCP 与 M4 内置 Web Access 基础闭环已完成；下一步先收口 Provider、安全和内置工具扩展边界。仅在多轮 MCP 使用的性能或状态需求有证据时启动 R1，不跳到 coding/subagent。
+2. 选择一个里程碑：M3 MCP 与 M4 Web Access/Web Research 基础闭环已完成；Research 不再进入自研编排主线。下一步按真实需求选择 M5 coding-workspace/subagent 或条件性启动 R1，不为预期需求提前扩展底座。
 3. 先做设计检查：确认是否需要 schema/API additive change。
 4. 再做最小实现：一个里程碑一个可手测闭环。
 5. 完成后提交、打必要 tag，并刷新 GitNexus 索引。

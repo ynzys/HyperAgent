@@ -3,7 +3,7 @@
 > 状态：持续维护的知识文档。
 > 用途：记录设计与实现过程中的常见疑问；本文优先解释边界和机制，不替代代码、测试或正式设计稿。
 > 当前系统的存储、合同与交付状态以 [当前实现与持久化边界](HyperAgent-当前实现与持久化边界.md) 为准。
-> 当前版本：`0.2.1`。Skill M2、MCP M3 基础版、M4 内置 Web Access 基础闭环和 UI 统一基线均已完成；`research` 仍是后续 Agent 编排工作流，不是 MCP 产品消费场景。MCP OAuth、可回放深度审计和版本化 Skill 运行时仍属后续项。
+> 当前版本：`0.2.1`。Skill M2、MCP M3 基础版、M4 内置 Web Access/Web Research 基础闭环和 UI 统一基线均已完成；官方 Tavily MCP 可作为 Web Research 的独立备用通道。跨 Provider Research 编排不是当前产品能力；MCP OAuth、可回放深度审计和版本化 Skill 运行时仍属后续项。
 
 ## 1. 先建立一个正确的心智模型
 

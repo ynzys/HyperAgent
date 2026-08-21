@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import json
 import os
 import threading
 from contextlib import contextmanager
@@ -678,6 +679,74 @@ def test_portable_history_policy_keeps_tool_images_when_image_input_is_allowed()
     middleware.wrap_model_call(request, handler)
 
     assert captured["messages"][0].content == image_content
+
+
+def test_tool_argument_repair_policy_decodes_double_encoded_tool_arguments():
+    class FakeMiddleware:
+        pass
+
+    broken_args = '{"todos": "[{\\"content\\": \\"整合材料\\", \\"status\\": \\"pending\\"}]"}'
+    broken = AIMessage(
+        content="",
+        tool_calls=[{
+            "name": "write_todos",
+            "args": {"todos": '[{"content": "整合材料", "status": "pending"}]'},
+            "id": "call-1",
+            "type": "tool_call",
+        }],
+        additional_kwargs={"tool_calls": [{
+            "id": "call-1",
+            "type": "function",
+            "function": {"name": "write_todos", "arguments": broken_args},
+        }]},
+    )
+    middleware = runtime._tool_argument_repair_policy(FakeMiddleware)
+
+    result = middleware.wrap_model_call(SimpleNamespace(), lambda _request: broken)
+
+    expected = {"todos": [{"content": "整合材料", "status": "pending"}]}
+    assert result.tool_calls[0]["args"] == expected
+    assert json.loads(result.additional_kwargs["tool_calls"][0]["function"]["arguments"]) == expected
+
+
+def test_tool_argument_repair_policy_decodes_stringified_args_objects():
+    class FakeMiddleware:
+        pass
+
+    broken = AIMessage(content="")
+    # langchain validates tool_calls at construction; weaker providers may still
+    # surface stringified args, so assign them the way a lenient parser would.
+    broken.tool_calls = [{
+        "name": "write_todos",
+        "args": '{"todos": [{"content": "整合材料", "status": "pending"}]}',
+        "id": "call-2",
+        "type": "tool_call",
+    }]
+    middleware = runtime._tool_argument_repair_policy(FakeMiddleware)
+
+    result = middleware.wrap_model_call(SimpleNamespace(), lambda _request: broken)
+
+    assert result.tool_calls[0]["args"] == {"todos": [{"content": "整合材料", "status": "pending"}]}
+
+
+def test_tool_argument_repair_policy_leaves_valid_arguments_untouched():
+    class FakeMiddleware:
+        pass
+
+    clean = AIMessage(
+        content="",
+        tool_calls=[{
+            "name": "write_todos",
+            "args": {"todos": [{"content": "整合材料", "status": "pending"}]},
+            "id": "call-3",
+            "type": "tool_call",
+        }],
+    )
+    middleware = runtime._tool_argument_repair_policy(FakeMiddleware)
+
+    result = middleware.wrap_model_call(SimpleNamespace(), lambda _request: clean)
+
+    assert result is clean
 
 
 def test_attachment_hydration_retries_once_with_text_details_after_endpoint_rejects_images():
@@ -3171,6 +3240,7 @@ def test_deep_agents_adapter_uses_global_compaction_only_when_context_is_known(
     # deepagents 0.6.12+ adds SummarizationMiddleware internally. Runtime adds
     # only request-safety middleware at this boundary.
     assert [type(item).__name__ for item in captured["middleware"]] == [
+        "ToolArgumentRepairMiddleware",
         "PortableHistoryMiddleware",
         "BaseChatToolPolicyMiddleware",
     ]

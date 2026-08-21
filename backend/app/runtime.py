@@ -1726,6 +1726,92 @@ def _portable_history_policy(
     return PortableHistoryMiddleware()
 
 
+def _coerce_double_encoded_json(value: Any) -> Any:
+    """Decode a JSON list/object that a provider serialized twice into a string."""
+    if not isinstance(value, str):
+        return value
+    stripped = value.strip()
+    if not stripped or stripped[0] not in "[{":
+        return value
+    try:
+        decoded = json.loads(stripped)
+    except (json.JSONDecodeError, ValueError):
+        return value
+    return decoded if isinstance(decoded, (list, dict)) else value
+
+
+def _repaired_tool_call_message(message: Any) -> Any:
+    tool_calls = getattr(message, "tool_calls", None)
+    if not isinstance(tool_calls, list) or not tool_calls:
+        return message
+    repaired_calls: list[Any] = []
+    changed = False
+    for call in tool_calls:
+        if not isinstance(call, dict):
+            repaired_calls.append(call)
+            continue
+        args = call.get("args")
+        repaired_args = args
+        if isinstance(args, str):
+            decoded = _coerce_double_encoded_json(args)
+            if isinstance(decoded, dict):
+                repaired_args = decoded
+        elif isinstance(args, dict):
+            decoded_args = {key: _coerce_double_encoded_json(value) for key, value in args.items()}
+            if decoded_args != args:
+                repaired_args = decoded_args
+        if repaired_args is not args:
+            changed = True
+            call = {**call, "args": repaired_args}
+        repaired_calls.append(call)
+    if not changed:
+        return message
+    update: dict[str, Any] = {"tool_calls": repaired_calls}
+    additional = getattr(message, "additional_kwargs", None)
+    raw_calls = additional.get("tool_calls") if isinstance(additional, dict) else None
+    if isinstance(raw_calls, list) and len(raw_calls) == len(repaired_calls):
+        repaired_raw = []
+        for raw, call in zip(raw_calls, repaired_calls):
+            if isinstance(raw, dict) and isinstance(raw.get("function"), dict):
+                raw = {
+                    **raw,
+                    "function": {
+                        **raw["function"],
+                        "arguments": json.dumps(call.get("args"), ensure_ascii=False),
+                    },
+                }
+            repaired_raw.append(raw)
+        update["additional_kwargs"] = {**additional, "tool_calls": repaired_raw}
+    model_copy = getattr(message, "model_copy", None)
+    if callable(model_copy):
+        return model_copy(update=update)
+    return message
+
+
+def _repaired_model_call_result(result: Any) -> Any:
+    if hasattr(result, "model_response") and getattr(result, "model_response", None) is not None:
+        model_response = _repaired_model_call_result(result.model_response)
+        if model_response is not result.model_response:
+            return replace(result, model_response=model_response)
+        return result
+    if hasattr(result, "result") and isinstance(getattr(result, "result", None), list):
+        repaired = [_repaired_tool_call_message(message) for message in result.result]
+        if any(new is not old for new, old in zip(repaired, result.result)):
+            return replace(result, result=repaired)
+        return result
+    return _repaired_tool_call_message(result)
+
+
+def _tool_argument_repair_policy(AgentMiddleware: Any) -> Any:
+    """Repair double-encoded JSON tool arguments emitted by weaker providers."""
+
+    class ToolArgumentRepairMiddleware(AgentMiddleware):
+        def wrap_model_call(self, model_request, handler):
+            return _repaired_model_call_result(handler(model_request))
+
+    return ToolArgumentRepairMiddleware()
+
+
 def _attachment_hydration_policy(
     AgentMiddleware: Any,
     *,
@@ -2344,6 +2430,7 @@ class DeepAgentsAdapter:
                                 tool_bundle.add_tools(mcp_tools, source="mcp", requires_approval=True)
 
                                 middleware: list[Any] = [
+                                    _tool_argument_repair_policy(AgentMiddleware),
                                     _portable_history_policy(
                                         AgentMiddleware,
                                         preserve_provider_blocks=preserve_provider_blocks,
@@ -2390,6 +2477,7 @@ class DeepAgentsAdapter:
                                     subagent = {
                                         **GeneralPurposeSubagent,
                                         "middleware": [
+                                            _tool_argument_repair_policy(AgentMiddleware),
                                             _portable_history_policy(
                                                 AgentMiddleware,
                                                 preserve_provider_blocks=preserve_provider_blocks,

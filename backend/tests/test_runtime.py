@@ -681,6 +681,19 @@ def test_portable_history_policy_keeps_tool_images_when_image_input_is_allowed()
     assert captured["messages"][0].content == image_content
 
 
+class FakeTodosSchema(BaseModel):
+    todos: list
+
+
+class FakeWriteFileSchema(BaseModel):
+    file_path: str
+    content: str
+
+
+def _fake_repair_request(*tool_schemas):
+    return SimpleNamespace(tools=[SimpleNamespace(name=name, args_schema=schema) for name, schema in tool_schemas])
+
+
 def test_tool_argument_repair_policy_decodes_double_encoded_tool_arguments():
     class FakeMiddleware:
         pass
@@ -701,8 +714,9 @@ def test_tool_argument_repair_policy_decodes_double_encoded_tool_arguments():
         }]},
     )
     middleware = runtime._tool_argument_repair_policy(FakeMiddleware)
+    request = _fake_repair_request(("write_todos", FakeTodosSchema))
 
-    result = middleware.wrap_model_call(SimpleNamespace(), lambda _request: broken)
+    result = middleware.wrap_model_call(request, lambda _request: broken)
 
     expected = {"todos": [{"content": "整合材料", "status": "pending"}]}
     assert result.tool_calls[0]["args"] == expected
@@ -724,9 +738,30 @@ def test_tool_argument_repair_policy_decodes_stringified_args_objects():
     }]
     middleware = runtime._tool_argument_repair_policy(FakeMiddleware)
 
-    result = middleware.wrap_model_call(SimpleNamespace(), lambda _request: broken)
+    result = middleware.wrap_model_call(_fake_repair_request(), lambda _request: broken)
 
     assert result.tool_calls[0]["args"] == {"todos": [{"content": "整合材料", "status": "pending"}]}
+
+
+def test_tool_argument_repair_policy_keeps_json_text_for_string_typed_parameters():
+    class FakeMiddleware:
+        pass
+
+    clean = AIMessage(
+        content="",
+        tool_calls=[{
+            "name": "write_file",
+            "args": {"file_path": "/config.json", "content": '{"name": "demo", "items": [1, 2]}'},
+            "id": "call-3",
+            "type": "tool_call",
+        }],
+    )
+    middleware = runtime._tool_argument_repair_policy(FakeMiddleware)
+    request = _fake_repair_request(("write_file", FakeWriteFileSchema))
+
+    result = middleware.wrap_model_call(request, lambda _request: clean)
+
+    assert result is clean
 
 
 def test_tool_argument_repair_policy_leaves_valid_arguments_untouched():
@@ -743,10 +778,37 @@ def test_tool_argument_repair_policy_leaves_valid_arguments_untouched():
         }],
     )
     middleware = runtime._tool_argument_repair_policy(FakeMiddleware)
+    request = _fake_repair_request(("write_todos", FakeTodosSchema))
 
-    result = middleware.wrap_model_call(SimpleNamespace(), lambda _request: clean)
+    result = middleware.wrap_model_call(request, lambda _request: clean)
 
     assert result is clean
+
+
+def test_tool_argument_repair_survives_checkpoint_round_trip():
+    from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
+
+    class FakeMiddleware:
+        pass
+
+    chunk = AIMessageChunk(
+        content="",
+        tool_call_chunks=[{
+            "name": "write_todos",
+            "args": '{"todos": "[{\\"content\\": \\"整合材料\\", \\"status\\": \\"pending\\"}]"}',
+            "id": "call-1",
+            "index": 0,
+        }],
+    )
+    middleware = runtime._tool_argument_repair_policy(FakeMiddleware)
+    request = _fake_repair_request(("write_todos", FakeTodosSchema))
+
+    repaired = middleware.wrap_model_call(request, lambda _request: chunk)
+
+    serde = JsonPlusSerializer()
+    restored = serde.loads_typed(serde.dumps_typed(repaired))
+
+    assert restored.tool_calls[0]["args"] == {"todos": [{"content": "整合材料", "status": "pending"}]}
 
 
 def test_attachment_hydration_retries_once_with_text_details_after_endpoint_rejects_images():

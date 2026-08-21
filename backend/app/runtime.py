@@ -1740,15 +1740,77 @@ def _coerce_double_encoded_json(value: Any) -> Any:
     return decoded if isinstance(decoded, (list, dict)) else value
 
 
-def _repaired_tool_call_message(message: Any) -> Any:
+def _schema_type_names(prop: Any) -> set[str]:
+    names: set[str] = set()
+
+    def visit(node: Any) -> None:
+        if not isinstance(node, dict):
+            return
+        node_type = node.get("type")
+        if isinstance(node_type, str):
+            names.add(node_type)
+        elif isinstance(node_type, list):
+            names.update(item for item in node_type if isinstance(item, str))
+        for key in ("anyOf", "allOf", "oneOf"):
+            for branch in node.get(key) or []:
+                visit(branch)
+
+    visit(prop)
+    return names
+
+
+def _decodable_field_names(tools: Any) -> dict[str, set[str]]:
+    """Map tool names to args whose schema expects array/object, never string.
+
+    Only those fields may be repaired: a string value that parses as JSON is
+    still legitimate for string-typed parameters (e.g. write_file content).
+    """
+    decodable: dict[str, set[str]] = {}
+    for tool in tools or []:
+        name = getattr(tool, "name", None)
+        if not isinstance(name, str) or name in decodable:
+            continue
+        schema = None
+        getter = getattr(tool, "get_input_schema", None)
+        if callable(getter):
+            try:
+                schema = getter()
+            except Exception:
+                schema = None
+        if schema is None:
+            schema = getattr(tool, "args_schema", None)
+        model_json_schema = getattr(schema, "model_json_schema", None)
+        json_schema = None
+        if callable(model_json_schema):
+            try:
+                json_schema = model_json_schema()
+            except Exception:
+                json_schema = None
+        if not isinstance(json_schema, dict):
+            continue
+        properties = json_schema.get("properties")
+        if not isinstance(properties, dict):
+            continue
+        fields = set()
+        for field_name, prop in properties.items():
+            types = _schema_type_names(prop)
+            if types and ("array" in types or "object" in types) and "string" not in types:
+                fields.add(field_name)
+        decodable[name] = fields
+    return decodable
+
+
+def _repaired_tool_call_message(message: Any, decodable_fields: dict[str, set[str]]) -> Any:
     tool_calls = getattr(message, "tool_calls", None)
     if not isinstance(tool_calls, list) or not tool_calls:
         return message
     repaired_calls: list[Any] = []
+    repaired_flags: list[bool] = []
     changed = False
     for call in tool_calls:
         if not isinstance(call, dict):
             repaired_calls.append(call)
+            repaired_flags.append(False)
             continue
         args = call.get("args")
         repaired_args = args
@@ -1757,13 +1819,21 @@ def _repaired_tool_call_message(message: Any) -> Any:
             if isinstance(decoded, dict):
                 repaired_args = decoded
         elif isinstance(args, dict):
-            decoded_args = {key: _coerce_double_encoded_json(value) for key, value in args.items()}
+            fields = decodable_fields.get(call.get("name"), set())
+            decoded_args = dict(args)
+            for key, value in args.items():
+                if key in fields and isinstance(value, str):
+                    decoded = _coerce_double_encoded_json(value)
+                    if decoded is not value:
+                        decoded_args[key] = decoded
             if decoded_args != args:
                 repaired_args = decoded_args
-        if repaired_args is not args:
+        call_changed = repaired_args is not args
+        if call_changed:
             changed = True
             call = {**call, "args": repaired_args}
         repaired_calls.append(call)
+        repaired_flags.append(call_changed)
     if not changed:
         return message
     update: dict[str, Any] = {"tool_calls": repaired_calls}
@@ -1771,8 +1841,8 @@ def _repaired_tool_call_message(message: Any) -> Any:
     raw_calls = additional.get("tool_calls") if isinstance(additional, dict) else None
     if isinstance(raw_calls, list) and len(raw_calls) == len(repaired_calls):
         repaired_raw = []
-        for raw, call in zip(raw_calls, repaired_calls):
-            if isinstance(raw, dict) and isinstance(raw.get("function"), dict):
+        for raw, call, flag in zip(raw_calls, repaired_calls, repaired_flags):
+            if flag and isinstance(raw, dict) and isinstance(raw.get("function"), dict):
                 raw = {
                     **raw,
                     "function": {
@@ -1782,24 +1852,32 @@ def _repaired_tool_call_message(message: Any) -> Any:
                 }
             repaired_raw.append(raw)
         update["additional_kwargs"] = {**additional, "tool_calls": repaired_raw}
+    chunks = getattr(message, "tool_call_chunks", None)
+    if isinstance(chunks, list) and len(chunks) == len(repaired_calls):
+        repaired_chunks = []
+        for chunk, call, flag in zip(chunks, repaired_calls, repaired_flags):
+            if flag and isinstance(chunk, dict) and isinstance(chunk.get("args"), str):
+                chunk = {**chunk, "args": json.dumps(call.get("args"), ensure_ascii=False)}
+            repaired_chunks.append(chunk)
+        update["tool_call_chunks"] = repaired_chunks
     model_copy = getattr(message, "model_copy", None)
     if callable(model_copy):
         return model_copy(update=update)
     return message
 
 
-def _repaired_model_call_result(result: Any) -> Any:
+def _repaired_model_call_result(result: Any, decodable_fields: dict[str, set[str]]) -> Any:
     if hasattr(result, "model_response") and getattr(result, "model_response", None) is not None:
-        model_response = _repaired_model_call_result(result.model_response)
+        model_response = _repaired_model_call_result(result.model_response, decodable_fields)
         if model_response is not result.model_response:
             return replace(result, model_response=model_response)
         return result
     if hasattr(result, "result") and isinstance(getattr(result, "result", None), list):
-        repaired = [_repaired_tool_call_message(message) for message in result.result]
+        repaired = [_repaired_tool_call_message(message, decodable_fields) for message in result.result]
         if any(new is not old for new, old in zip(repaired, result.result)):
             return replace(result, result=repaired)
         return result
-    return _repaired_tool_call_message(result)
+    return _repaired_tool_call_message(result, decodable_fields)
 
 
 def _tool_argument_repair_policy(AgentMiddleware: Any) -> Any:
@@ -1807,7 +1885,8 @@ def _tool_argument_repair_policy(AgentMiddleware: Any) -> Any:
 
     class ToolArgumentRepairMiddleware(AgentMiddleware):
         def wrap_model_call(self, model_request, handler):
-            return _repaired_model_call_result(handler(model_request))
+            decodable_fields = _decodable_field_names(getattr(model_request, "tools", None))
+            return _repaired_model_call_result(handler(model_request), decodable_fields)
 
     return ToolArgumentRepairMiddleware()
 

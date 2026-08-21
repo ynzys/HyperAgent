@@ -13,8 +13,8 @@ frontend/tsconfig.tsbuildinfo
 /test-tmp/
 /test-tmp-final/
 /test-tmp-responses/
-/output/
-/.playwright-cli/
+output/
+.playwright-cli/
 /deepagents/
 /deepagentsjs/
 .gitnexus

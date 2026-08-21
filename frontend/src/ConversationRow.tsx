@@ -27,8 +27,12 @@ export type ConversationRowProps = {
   onPinToTop: (item: Conversation) => void;
 };
 
-function time(value: string) {
-  return new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(new Date(value));
+function conversationStamp(value: string) {
+  const date = new Date(value);
+  const sameYear = date.getFullYear() === new Date().getFullYear();
+  return new Intl.DateTimeFormat(undefined, sameYear
+    ? { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }
+    : { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).format(date);
 }
 
 export function ConversationRow({
@@ -36,7 +40,7 @@ export function ConversationRow({
   onSelect, onToggleMenu, onOpenMenu, onBeginRename, onRename, onRenameValueChange,
   onCancelRename, onArchive, onRestore, onDelete, onPinToTop,
 }: ConversationRowProps) {
-  const { t, formatDateTime } = useI18n();
+  const { t } = useI18n();
   const archived = item.lifecycle_state === "archived";
   const runIsActive = runActive;
   const blockedActionMessage = t("workspace.blockedChatAction");
@@ -66,7 +70,7 @@ export function ConversationRow({
           </form>
         : <button type="button" className="conversation-select" onClick={() => void onSelect(item.id)}>
             <span className="conversation-title">{item.title}</span>
-            <span className="conversation-meta">{runIsActive ? t("workspace.running") : archived ? t("workspace.archived") : formatDateTime(item.updated_at, { hour: "2-digit", minute: "2-digit" })}</span>
+            <span className="conversation-meta">{runIsActive ? t("workspace.running") : archived ? t("workspace.archived") : conversationStamp(item.updated_at)}</span>
           </button>}
       <div className="conversation-menu-wrap" data-action-menu="conversation">
         <button type="button" ref={triggerRef} className="conversation-menu-trigger" aria-label={t("workspace.chatActionsFor", { name: item.title })} aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => onToggleMenu(item.id)} disabled={busy}><MoreHorizontal size={16} /></button>

@@ -150,11 +150,6 @@ class RuntimeService:
             "timeout_seconds": DEFAULT_WEB_RESEARCH_TIMEOUT_SECONDS,
         }
 
-    @staticmethod
-    def _validate_web_capability_selection(builtin_refs: tuple[str, ...]) -> None:
-        if WEB_ACCESS_CAPABILITY in builtin_refs and WEB_RESEARCH_CAPABILITY in builtin_refs:
-            raise ValueError("Web Access and Web Research are mutually exclusive for a Run")
-
     def _lifecycle_lock(self, conversation_id: str) -> asyncio.Lock:
         return self._lifecycle_locks.setdefault(conversation_id, asyncio.Lock())
 
@@ -268,7 +263,6 @@ class RuntimeService:
         project = self.store.project(conversation.project_id)
         permission_policy = self.store.project_permission_policy(project.id)
         mcp_refs, builtin_refs = self._partition_capability_refs(capability_refs)
-        self._validate_web_capability_selection(builtin_refs)
         queued_run = next((run for run in self.store.queued_runs(conversation_id) if run.id not in self._tasks), None)
         if queued_run:
             if mcp_refs or builtin_refs:
@@ -287,7 +281,6 @@ class RuntimeService:
                     builtin_snapshot = dict(existing_builtin) if isinstance(existing_builtin, dict) else {}
                     existing_refs = tuple(ref for ref in builtin_snapshot.get("refs", []) if isinstance(ref, str))
                     merged_refs = tuple(dict.fromkeys((*existing_refs, *builtin_refs)))
-                    self._validate_web_capability_selection(merged_refs)
                     if merged_refs != existing_refs:
                         builtin_snapshot.setdefault("version", "builtin_capability_refs.v1")
                         builtin_snapshot["refs"] = list(merged_refs)

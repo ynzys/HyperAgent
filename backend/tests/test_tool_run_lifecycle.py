@@ -4,7 +4,6 @@ import asyncio
 import importlib
 from pathlib import Path
 
-import pytest
 from fastapi.testclient import TestClient
 
 from app.models import ApprovalDecision, PermissionDecision, RunStatus, RuntimeEvent
@@ -108,16 +107,29 @@ def test_web_research_run_snapshots_its_independent_budget_and_model(tmp_path: P
     }
 
 
-def test_web_search_and_research_are_mutually_exclusive_for_a_run(tmp_path: Path):
-    service, _store, _project, conversation, _adapter = tool_runtime(tmp_path)
+def test_web_search_and_research_can_run_in_parallel_for_a_run(tmp_path: Path):
+    service, store, _project, conversation, _adapter = tool_runtime(tmp_path)
 
-    with pytest.raises(ValueError, match="mutually exclusive"):
-        service._prepare_start(
-            conversation.id,
-            "Use every web tool",
-            (WEB_ACCESS_CAPABILITY, WEB_RESEARCH_CAPABILITY),
-            (),
-        )
+    kind, _message, run = service._prepare_start(
+        conversation.id,
+        "Use every web tool",
+        (WEB_ACCESS_CAPABILITY, WEB_RESEARCH_CAPABILITY),
+        (),
+    )
+
+    assert kind == "begin"
+    assert run.capability_snapshot["builtin"] == {
+        "version": "builtin_capability_refs.v1",
+        "refs": [WEB_ACCESS_CAPABILITY, WEB_RESEARCH_CAPABILITY],
+    }
+    snapshot = store.run(run.id).capability_snapshot
+    assert snapshot["web_access"]["max_search_calls_per_run"] >= 1
+    assert snapshot["web_research"] == {
+        "version": "web_research.v1",
+        "max_research_calls_per_run": 1,
+        "model": "mini",
+        "timeout_seconds": 300.0,
+    }
 
 
 class InterruptingAdapter:

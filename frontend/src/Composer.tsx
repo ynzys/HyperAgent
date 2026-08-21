@@ -36,11 +36,10 @@ type ComposerProps = {
 export type ComposerSessionState = {
   draft: string;
   selectedMcpRefs: string[];
-  webMode?: WebCapabilityMode;
+  webSearchEnabled?: boolean;
+  webResearchEnabled?: boolean;
   pendingImageAttachments?: MessageAttachment[];
 };
-
-export type WebCapabilityMode = "search" | "research";
 
 const SKILL_ACTIVATION_PREFIX = /^\/skill\s+(?:(?:global|project)\/)?[a-z0-9]+(?:-[a-z0-9]+)*\s*\n?/;
 const MAX_IMAGE_ATTACHMENT_BYTES = 10 * 1024 * 1024;
@@ -82,7 +81,8 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
   const activeSessionState = usesExternalSessionState ? sessionState : localSessionState;
   const draft = activeSessionState.draft;
   const selectedMcpRefs = activeSessionState.selectedMcpRefs;
-  const webMode = activeSessionState.webMode;
+  const webSearchEnabled = Boolean(activeSessionState.webSearchEnabled);
+  const webResearchEnabled = Boolean(activeSessionState.webResearchEnabled);
   const pendingImageAttachments = activeSessionState.pendingImageAttachments || [];
 
   function updateSessionState(updater: (current: ComposerSessionState) => ComposerSessionState) {
@@ -107,8 +107,8 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
     }));
   }
 
-  function updateWebMode(mode: WebCapabilityMode | undefined) {
-    updateSessionState((current) => ({ ...current, webMode: mode }));
+  function updateWebCapability(key: "webSearchEnabled" | "webResearchEnabled", enabled: boolean) {
+    updateSessionState((current) => ({ ...current, [key]: enabled }));
   }
 
   function updatePendingImageAttachments(next: MessageAttachment[] | ((current: MessageAttachment[]) => MessageAttachment[])) {
@@ -263,12 +263,9 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
     const content = draft.trim();
     if ((!content && pendingImageAttachments.length === 0) || archived || attachmentUploadCount > 0) return;
     updateDraft("");
-    const webCapabilityRef = webMode === "search"
-      ? "builtin:web-access"
-      : webMode === "research"
-        ? "builtin:web-research"
-        : null;
-    const refs = webCapabilityRef ? [...selectedMcpRefs, webCapabilityRef] : selectedMcpRefs;
+    const refs = [...selectedMcpRefs];
+    if (webSearchEnabled) refs.push("builtin:web-access");
+    if (webResearchEnabled) refs.push("builtin:web-research");
     const attachments = pendingImageAttachments;
     updatePendingImageAttachments([]);
     setMcpMenuOpen(false);
@@ -382,11 +379,12 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
   const mcpRefFor = (server: McpServerDescriptor) => `mcp:${server.scope}:${server.server_id}`;
   const mcpSelectionDisabled = archived || !project || !projectPermissionPolicy || toolPolicyLoading || toolPolicySaving;
   const mcpSelectionTitle = t("chat.selectTrustedMcp");
-  const networkModeLabel = webMode === "search"
-    ? t("chat.networkModeSearch")
-    : webMode === "research"
-      ? t("chat.networkModeResearch")
-      : t("chat.networkModeOff");
+  const activeWebModeLabels = [
+    webSearchEnabled ? t("chat.networkModeSearch") : null,
+    webResearchEnabled ? t("chat.networkModeResearch") : null,
+  ].filter((label): label is string => label !== null);
+  const webCapabilitiesSelected = activeWebModeLabels.length > 0;
+  const networkModeLabel = webCapabilitiesSelected ? activeWebModeLabels.join(" + ") : t("chat.networkModeOff");
 
   return <form className="composer" onSubmit={submit}>
     <div className="composer-status-row">
@@ -441,22 +439,17 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
           </div>}
         </div>
         <div className="composer-skill-menu-anchor" ref={webMenuRef}>
-          <button type="button" className={`composer-skill-selector${webMode ? " selected" : ""}`} onClick={() => { setToolMenuOpen(false); setSkillMenuOpen(false); setMcpMenuOpen(false); setWebMenuOpen((current) => !current); }} disabled={archived} title={t("chat.networkCapabilities")} aria-label={t("chat.networkCapabilitySelection", { mode: networkModeLabel })} aria-pressed={Boolean(webMode)} aria-expanded={webMenuOpen} aria-haspopup="menu" aria-controls="network-capabilities-menu"><Globe size={17} aria-hidden="true" /></button>
+          <button type="button" className={`composer-skill-selector${webCapabilitiesSelected ? " selected" : ""}`} onClick={() => { setToolMenuOpen(false); setSkillMenuOpen(false); setMcpMenuOpen(false); setWebMenuOpen((current) => !current); }} disabled={archived} title={t("chat.networkCapabilities")} aria-label={t("chat.networkCapabilitySelection", { mode: networkModeLabel })} aria-pressed={webCapabilitiesSelected} aria-expanded={webMenuOpen} aria-haspopup="menu" aria-controls="network-capabilities-menu"><Globe size={17} aria-hidden="true" /></button>
           {webMenuOpen && <div id="network-capabilities-menu" className="composer-skill-menu composer-network-menu" role="menu" aria-label={t("chat.networkCapabilities")}>
-            <button type="button" className={`composer-skill-option composer-network-option${webMode === "search" ? " selected" : ""}`} role="menuitemradio" aria-checked={webMode === "search"} onClick={() => { updateWebMode("search"); setWebMenuOpen(false); }}>
+            <button type="button" className={`composer-skill-option composer-network-option${webSearchEnabled ? " selected" : ""}`} role="menuitemcheckbox" aria-checked={webSearchEnabled} onClick={() => updateWebCapability("webSearchEnabled", !webSearchEnabled)}>
               <Search size={16} aria-hidden="true" />
               <span><strong>{t("chat.networkModeSearch")}</strong><small>{t("chat.networkModeSearchDescription")}</small></span>
-              {webMode === "search" && <Check size={16} aria-hidden="true" />}
+              {webSearchEnabled && <Check size={16} aria-hidden="true" />}
             </button>
-            <button type="button" className={`composer-skill-option composer-network-option${webMode === "research" ? " selected" : ""}`} role="menuitemradio" aria-checked={webMode === "research"} onClick={() => { updateWebMode("research"); setWebMenuOpen(false); }}>
+            <button type="button" className={`composer-skill-option composer-network-option${webResearchEnabled ? " selected" : ""}`} role="menuitemcheckbox" aria-checked={webResearchEnabled} onClick={() => updateWebCapability("webResearchEnabled", !webResearchEnabled)}>
               <FileText size={16} aria-hidden="true" />
               <span><strong>{t("chat.networkModeResearch")}</strong><small>{t("chat.networkModeResearchDescription")}</small></span>
-              {webMode === "research" && <Check size={16} aria-hidden="true" />}
-            </button>
-            <button type="button" className={`composer-skill-option composer-network-option${webMode === undefined ? " selected" : ""}`} role="menuitemradio" aria-checked={webMode === undefined} onClick={() => { updateWebMode(undefined); setWebMenuOpen(false); }}>
-              <X size={16} aria-hidden="true" />
-              <span><strong>{t("chat.networkModeOff")}</strong><small>{t("chat.networkModeOffDescription")}</small></span>
-              {webMode === undefined && <Check size={16} aria-hidden="true" />}
+              {webResearchEnabled && <Check size={16} aria-hidden="true" />}
             </button>
           </div>}
         </div>

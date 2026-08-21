@@ -234,8 +234,9 @@ def test_web_research_instruction_limits_external_access_without_banning_local_t
     instruction = web_research.WEB_RESEARCH_SYSTEM_INSTRUCTION
 
     assert "external-research boundary" in instruction
-    assert "web.research is the only acquisition method" in instruction
-    assert "At any point in this Run, do not use execute" in instruction
+    assert "quick public-web lookups may use web.search and web.open" in instruction
+    assert "The enabled web tools are the only acquisition methods" in instruction
+    assert "at any point in this run, do not use execute" in instruction.lower()
     assert "This restriction applies only to external network access" in instruction
     assert "explicitly requested local task" in instruction
     assert "explicit current user request for external revalidation" in instruction

@@ -417,26 +417,30 @@ describe("Composer Web Access", () => {
     expect(onSend).not.toHaveBeenCalledWith(expect.anything(), expect.arrayContaining(["builtin:web-access"]));
   });
 
-  it("selects Web Access or Tavily Research as mutually exclusive network modes", async () => {
+  it("toggles Web Access and Tavily Research as parallel network capabilities", async () => {
     const onSend = vi.fn().mockResolvedValue(undefined);
     renderWebComposer(onSend);
 
     const menu = screen.getByRole("button", { name: "Network capability: Off" });
     fireEvent.click(menu);
-    fireEvent.click(screen.getByRole("menuitemradio", { name: /Web search/ }));
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: /Web search/ }));
     expect(screen.getByRole("button", { name: "Network capability: Web search" })).toHaveAttribute("aria-pressed", "true");
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Search the web" } });
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
     await waitFor(() => expect(onSend).toHaveBeenLastCalledWith("Search the web", ["builtin:web-access"]));
 
-    fireEvent.click(screen.getByRole("button", { name: "Network capability: Web search" }));
-    fireEvent.click(screen.getByRole("menuitemradio", { name: /Deep research/ }));
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: /Deep research/ }));
+    expect(screen.getByRole("button", { name: "Network capability: Web search + Deep research" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Search and research" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(onSend).toHaveBeenLastCalledWith("Search and research", ["builtin:web-access", "builtin:web-research"]));
+
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: /Web search/ }));
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Research the current options" } });
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
     await waitFor(() => expect(onSend).toHaveBeenLastCalledWith("Research the current options", ["builtin:web-research"]));
 
-    fireEvent.click(screen.getByRole("button", { name: "Network capability: Deep research" }));
-    fireEvent.click(screen.getByRole("menuitemradio", { name: /Off/ }));
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: /Deep research/ }));
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Answer from context" } });
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
     await waitFor(() => expect(onSend).toHaveBeenLastCalledWith("Answer from context"));
@@ -478,7 +482,7 @@ describe("Composer Web Access", () => {
     render(<Harness />);
 
     fireEvent.click(screen.getByRole("button", { name: "Network capability: Off" }));
-    fireEvent.click(screen.getByRole("menuitemradio", { name: /Web search/ }));
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: /Web search/ }));
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Search with MCP context" } });
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
     await waitFor(() => expect(onSend).toHaveBeenCalledWith("Search with MCP context", ["mcp:global:research", "builtin:web-access"]));

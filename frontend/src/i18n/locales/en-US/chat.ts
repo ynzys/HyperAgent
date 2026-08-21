@@ -107,7 +107,6 @@ export const chat = {
   "chat.networkModeResearch": "Deep research",
   "chat.networkModeResearchDescription": "Tavily gathers sources and writes a cited report. This may take longer and use credits.",
   "chat.networkModeOff": "Off",
-  "chat.networkModeOffDescription": "Do not add network tools to this Run.",
   "chat.queue": "Queue: {count} {noun}",
   "chat.queueMessage": "message",
   "chat.queueMessages": "messages",

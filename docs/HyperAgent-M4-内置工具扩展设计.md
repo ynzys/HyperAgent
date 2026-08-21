@@ -11,7 +11,7 @@ M4 的产品能力是受控的 Web Access，而不是另一个 MCP Server，也�
 - 首期只支持搜索、读取和来源引用；不支持登录、表单提交、发布、下载执行或浏览器自动化。
 - 独立的 `builtin:web-research` 提供 Tavily `web.research` 单任务能力；其 HTTP、超时、取消、来源与输出合同见 [M4 Web Research 设计](HyperAgent-M4-Web-Research设计.md)。它不是 Tavily MCP，也不把 Tavily Search 作为另一套常驻搜索工具。
 
-普通聊天没有网络工具。地球菜单在每次 Run 中互斥选择网页搜索（`builtin:web-access`）、深度研究（`builtin:web-research`）或关闭；运行时只创建被选中的 bundle。这与 MCP 配置分离，但复用同一份 capability reference、Run snapshot、事件和取消生命周期。
+普通聊天没有网络工具。地球菜单在每次 Run 中并列勾选网页搜索（`builtin:web-access`）与深度研究（`builtin:web-research`），两者可同时启用，也可全部关闭；运行时为每个被选中的 capability 创建对应 bundle。这与 MCP 配置分离，但复用同一份 capability reference、Run snapshot、事件和取消生命周期。
 
 ## 2. 物理结构
 

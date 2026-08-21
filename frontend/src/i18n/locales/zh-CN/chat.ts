@@ -107,7 +107,6 @@ export const chat = {
   "chat.networkModeResearch": "深度研究",
   "chat.networkModeResearchDescription": "Tavily 会收集来源并生成带引用的报告，可能耗时更长并消耗 credits。",
   "chat.networkModeOff": "关闭",
-  "chat.networkModeOffDescription": "本次 Run 不添加网络工具。",
   "chat.queue": "队列：{count} {noun}",
   "chat.queueMessage": "条消息",
   "chat.queueMessages": "条消息",

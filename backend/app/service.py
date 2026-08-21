@@ -37,6 +37,13 @@ from .mcp import McpManager
 from .store import Store
 from .tooling import BuiltinToolCatalog
 from .web_access import WEB_ACCESS_CAPABILITY, create_web_access_bundle
+from .web_research import (
+    DEFAULT_WEB_RESEARCH_MAX_CALLS_PER_RUN,
+    DEFAULT_WEB_RESEARCH_MODEL,
+    DEFAULT_WEB_RESEARCH_TIMEOUT_SECONDS,
+    WEB_RESEARCH_CAPABILITY,
+    create_web_research_bundle,
+)
 
 logger = logging.getLogger("hyperagent.service")
 
@@ -88,6 +95,8 @@ class RuntimeService:
         self.builtin_tool_catalog = builtin_tool_catalog or BuiltinToolCatalog()
         if WEB_ACCESS_CAPABILITY not in self.builtin_tool_catalog.capabilities:
             self.builtin_tool_catalog.register(WEB_ACCESS_CAPABILITY, create_web_access_bundle)
+        if WEB_RESEARCH_CAPABILITY not in self.builtin_tool_catalog.capabilities:
+            self.builtin_tool_catalog.register(WEB_RESEARCH_CAPABILITY, create_web_research_bundle)
         self.store.sanitize_model_profile_env_names()
         self.store.redact_legacy_model_key_references()
         self.store.interrupt_incomplete_runs()
@@ -131,6 +140,20 @@ class RuntimeService:
             snapshot["version"] = "web_access.v2"
             snapshot["search_provider"] = settings.web_search_provider.value
         return snapshot
+
+    @staticmethod
+    def _web_research_snapshot() -> dict[str, Any]:
+        return {
+            "version": "web_research.v1",
+            "max_research_calls_per_run": DEFAULT_WEB_RESEARCH_MAX_CALLS_PER_RUN,
+            "model": DEFAULT_WEB_RESEARCH_MODEL,
+            "timeout_seconds": DEFAULT_WEB_RESEARCH_TIMEOUT_SECONDS,
+        }
+
+    @staticmethod
+    def _validate_web_capability_selection(builtin_refs: tuple[str, ...]) -> None:
+        if WEB_ACCESS_CAPABILITY in builtin_refs and WEB_RESEARCH_CAPABILITY in builtin_refs:
+            raise ValueError("Web Access and Web Research are mutually exclusive for a Run")
 
     def _lifecycle_lock(self, conversation_id: str) -> asyncio.Lock:
         return self._lifecycle_locks.setdefault(conversation_id, asyncio.Lock())
@@ -245,6 +268,7 @@ class RuntimeService:
         project = self.store.project(conversation.project_id)
         permission_policy = self.store.project_permission_policy(project.id)
         mcp_refs, builtin_refs = self._partition_capability_refs(capability_refs)
+        self._validate_web_capability_selection(builtin_refs)
         queued_run = next((run for run in self.store.queued_runs(conversation_id) if run.id not in self._tasks), None)
         if queued_run:
             if mcp_refs or builtin_refs:
@@ -263,12 +287,15 @@ class RuntimeService:
                     builtin_snapshot = dict(existing_builtin) if isinstance(existing_builtin, dict) else {}
                     existing_refs = tuple(ref for ref in builtin_snapshot.get("refs", []) if isinstance(ref, str))
                     merged_refs = tuple(dict.fromkeys((*existing_refs, *builtin_refs)))
+                    self._validate_web_capability_selection(merged_refs)
                     if merged_refs != existing_refs:
                         builtin_snapshot.setdefault("version", "builtin_capability_refs.v1")
                         builtin_snapshot["refs"] = list(merged_refs)
                         capability_snapshot["builtin"] = builtin_snapshot
                     if WEB_ACCESS_CAPABILITY in merged_refs:
                         capability_snapshot["web_access"] = self._web_access_snapshot()
+                    if WEB_RESEARCH_CAPABILITY in merged_refs:
+                        capability_snapshot["web_research"] = self._web_research_snapshot()
                 if capability_snapshot != queued_run.capability_snapshot:
                     queued_run = self.store.update_run_capability_snapshot(queued_run.id, capability_snapshot)
             user_message = self.store.append_queued_run_input(queued_run.id, content, attachment_ids)
@@ -284,6 +311,8 @@ class RuntimeService:
             capability_snapshot["builtin"] = {"version": "builtin_capability_refs.v1", "refs": list(builtin_refs)}
         if WEB_ACCESS_CAPABILITY in builtin_refs:
             capability_snapshot["web_access"] = self._web_access_snapshot()
+        if WEB_RESEARCH_CAPABILITY in builtin_refs:
+            capability_snapshot["web_research"] = self._web_research_snapshot()
         skill_sources = self.skill_manager.sources_for_runtime(project)
         capability_snapshot["skills"] = skill_sources.audit_payload()
         user_message, run = self.store.begin_run(
@@ -700,6 +729,26 @@ class RuntimeService:
                                 "Run %s has an unknown Web Access provider snapshot; using DuckDuckGo",
                                 run_id,
                             )
+                web_research_snapshot = run.capability_snapshot.get("web_research")
+                research_max_calls = DEFAULT_WEB_RESEARCH_MAX_CALLS_PER_RUN
+                research_model = DEFAULT_WEB_RESEARCH_MODEL
+                research_timeout_seconds = DEFAULT_WEB_RESEARCH_TIMEOUT_SECONDS
+                if isinstance(web_research_snapshot, dict):
+                    configured_calls = web_research_snapshot.get("max_research_calls_per_run")
+                    if configured_calls == DEFAULT_WEB_RESEARCH_MAX_CALLS_PER_RUN:
+                        research_max_calls = configured_calls
+                    configured_model = web_research_snapshot.get("model")
+                    if configured_model in {"mini", "pro", "auto"}:
+                        research_model = configured_model
+                    elif configured_model is not None:
+                        logger.warning("Run %s has an unknown Web Research model snapshot; using mini", run_id)
+                    configured_timeout = web_research_snapshot.get("timeout_seconds")
+                    if (
+                        isinstance(configured_timeout, (int, float))
+                        and not isinstance(configured_timeout, bool)
+                        and configured_timeout > 0
+                    ):
+                        research_timeout_seconds = float(configured_timeout)
                 request = RunRequest(
                     run_id=run_id,
                     thread_id=binding["thread_id"],
@@ -724,6 +773,10 @@ class RuntimeService:
                             run_id=run_id,
                             max_search_calls_per_run=web_search_limit,
                             search_provider=web_search_provider,
+                            max_research_calls_per_run=research_max_calls,
+                            research_model=research_model,
+                            research_timeout_seconds=research_timeout_seconds,
+                            cancel_event=cancel_event,
                         )
                         if builtin_capability_refs
                         else None

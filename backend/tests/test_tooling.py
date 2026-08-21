@@ -6,6 +6,7 @@ from app.tooling import BUILTIN_TOOL_SOURCE, BuiltinToolCatalog, ToolBinding, To
 from app.service import RuntimeService
 from app.store import Store
 from app.web_access import WEB_ACCESS_CAPABILITY
+from app.web_research import WEB_RESEARCH_CAPABILITY
 
 
 def _tool(name: str):
@@ -109,3 +110,4 @@ def test_runtime_service_keeps_core_web_capability_when_catalog_is_injected(tmp_
     RuntimeService(Store(tmp_path / "foundation.sqlite3"), builtin_tool_catalog=catalog)
 
     assert WEB_ACCESS_CAPABILITY in catalog.capabilities
+    assert WEB_RESEARCH_CAPABILITY in catalog.capabilities

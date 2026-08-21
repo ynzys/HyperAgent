@@ -1,17 +1,17 @@
 # HyperAgent M4 内置工具扩展设计
 
-状态：M4-0 内置工具底座和 M4-1 Web Access 最小闭环已实现。本文记录现状、明确安全边界，并保留后续增项计划。
+状态：M4-0 内置工具底座、M4-1 Web Access 与 M4-2 Tavily Research 已实现。本文记录 Web Access 现状、明确安全边界，并链接独立的 Research 合同。
 
 ## 1. 目标与范围
 
 M4 的产品能力是受控的 Web Access，而不是另一个 MCP Server，也不是通用浏览器自动化。
 
-- 稳定工具合同：`web.search`、`web.open`。
+- Web Access 稳定工具合同：`web.search`、`web.open`。
 - 工具由 HyperAgent 进程内实现并直接注入 Deep Agents。
 - 首期只支持搜索、读取和来源引用；不支持登录、表单提交、发布、下载执行或浏览器自动化。
-- `web.research` 是后续基于这两个工具编排的 Agent/Workflow，不属于 M4 的工具层或首个 Provider 实现。
+- 独立的 `builtin:web-research` 提供 Tavily `web.research` 单任务能力；其 HTTP、超时、取消、来源与输出合同见 [M4 Web Research 设计](HyperAgent-M4-Web-Research设计.md)。它不是 Tavily MCP，也不把 Tavily Search 作为另一套常驻搜索工具。
 
-普通聊天没有网络工具。只有 Run 显式带上 `builtin:web-access` 时，运行时才创建并注入 `web.search` 与 `web.open`。这与 MCP 配置分离，但复用同一份 capability reference、Run snapshot、事件和取消生命周期。
+普通聊天没有网络工具。地球菜单在每次 Run 中互斥选择网页搜索（`builtin:web-access`）、深度研究（`builtin:web-research`）或关闭；运行时只创建被选中的 bundle。这与 MCP 配置分离，但复用同一份 capability reference、Run snapshot、事件和取消生命周期。
 
 ## 2. 物理结构
 
@@ -20,7 +20,9 @@ RuntimeService
   -> BuiltinToolCatalog (static first-party factories)
        -> builtin:web-access -> fresh WebProvider per Run
             -> web.search / web.open
-  -> Run capability_snapshot (including frozen web_access limits)
+       -> builtin:web-research -> fresh TavilyResearchProvider per Run
+            -> web.research
+  -> Run capability_snapshot (including frozen web_access or web_research limits)
 
 DeepAgentsAdapter
   -> merge built-in and MCP ToolBundle bindings
@@ -84,9 +86,9 @@ Tavily Key 由 Settings 提交至本机 Runtime，Runtime 使用 `LocalEnvStore`
 
 ## 6. 验收状态
 
-已验证：普通聊天无 Web 工具；显式 Web Access Run 获得新建工具 bundle；DuckDuckGo 搜索与单页打开返回结构化结果和来源；Provider 失败、超时、无效 freshness、SSRF 目标/重定向、响应大小、每 Run 配额与审计脱敏都有回归覆盖。
+已验证：普通聊天无 Web 工具；显式 Web Access Run 获得新建工具 bundle；DuckDuckGo 搜索与单页打开返回结构化结果和来源；Provider 失败、超时、无效 freshness、SSRF 目标/重定向、响应大小、每 Run 配额与审计脱敏都有回归覆盖。Tavily Research 的输入校验、缺少 key、暂态失败、超时、取消、来源规范化、每 Run 单任务预算和 bundle 清理也有回归覆盖。
 
-`web.research` 尚未实现，也不会伪装成工具。未来应以独立 Agent/Workflow 立项，基于已经稳定的 `web.search` / `web.open` 合同完成多步检索、交叉验证、引用组织与停止条件。
+`web.research` 现为 Tavily 托管的单次深度研究任务，不等于本地多 Agent 编排。若未来需要跨 Provider 的反复检索、交叉验证、来源质量判断和停止条件，应在稳定 capability 之上另立 Agent/Workflow，不改变现有单任务合同。
 
 ## 7. 后续需求与计划
 
@@ -97,4 +99,4 @@ Tavily Key 由 Settings 提交至本机 Runtime，Runtime 使用 `LocalEnvStore`
 3. 企业出口策略：在保留当前系统代理兼容性的基础上，支持显式受控出口代理、域名 allowlist/denylist 以及按组织的网络策略；代理 URL、凭据、连接失败处理，以及代理场景下响应 peer 校验与 SSRF 防护的兼容策略，都需纳入配置校验与审计。
 4. 查询保护：增加搜索词 DLP、敏感信息拦截或二次确认，策略可按用户或组织配置。
 5. 审计治理：持久化、权限受控的审计记录，以及保留期、检索和清理策略。
-6. Research workflow：以独立 Agent/Workflow 实现 `web.research`，定义来源质量、重复检索上限、引用完整性和失败降级。
+6. 跨 Provider Research workflow：以独立 Agent/Workflow 编排 Web Access 与 Tavily Research，定义来源质量、重复检索上限、引用完整性和失败降级，且不把该编排混入 `web.research` 单任务合同。

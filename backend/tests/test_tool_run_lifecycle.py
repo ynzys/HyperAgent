@@ -4,6 +4,7 @@ import asyncio
 import importlib
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.models import ApprovalDecision, PermissionDecision, RunStatus, RuntimeEvent
@@ -11,6 +12,7 @@ from app.run_event_payloads import approval_tool_review_summaries, tool_action_s
 from app.service import RuntimeService
 from app.store import Store
 from app.web_access import WEB_ACCESS_CAPABILITY
+from app.web_research import WEB_RESEARCH_CAPABILITY
 
 
 def test_approval_review_summaries_keep_full_redacted_commands():
@@ -81,6 +83,41 @@ def test_web_access_run_snapshots_the_configured_search_budget(tmp_path: Path):
 
     store.save_application_settings(web_search_max_calls_per_run=7)
     assert store.run(run.id).capability_snapshot["web_access"]["max_search_calls_per_run"] == 3
+
+
+def test_web_research_run_snapshots_its_independent_budget_and_model(tmp_path: Path):
+    service, _store, _project, conversation, _adapter = tool_runtime(tmp_path)
+
+    kind, _message, run = service._prepare_start(
+        conversation.id,
+        "Research the current options",
+        (WEB_RESEARCH_CAPABILITY,),
+        (),
+    )
+
+    assert kind == "begin"
+    assert run.capability_snapshot["builtin"] == {
+        "version": "builtin_capability_refs.v1",
+        "refs": [WEB_RESEARCH_CAPABILITY],
+    }
+    assert run.capability_snapshot["web_research"] == {
+        "version": "web_research.v1",
+        "max_research_calls_per_run": 1,
+        "model": "mini",
+        "timeout_seconds": 300.0,
+    }
+
+
+def test_web_search_and_research_are_mutually_exclusive_for_a_run(tmp_path: Path):
+    service, _store, _project, conversation, _adapter = tool_runtime(tmp_path)
+
+    with pytest.raises(ValueError, match="mutually exclusive"):
+        service._prepare_start(
+            conversation.id,
+            "Use every web tool",
+            (WEB_ACCESS_CAPABILITY, WEB_RESEARCH_CAPABILITY),
+            (),
+        )
 
 
 class InterruptingAdapter:

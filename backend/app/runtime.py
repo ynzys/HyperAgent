@@ -19,6 +19,7 @@ import tempfile
 
 import threading
 import time
+from types import SimpleNamespace
 import httpx
 from langchain_core.callbacks import BaseCallbackHandler
 from pathlib import Path
@@ -1891,6 +1892,159 @@ def _tool_argument_repair_policy(AgentMiddleware: Any) -> Any:
     return ToolArgumentRepairMiddleware()
 
 
+_TOOL_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
+
+
+def _sanitize_tool_name(name: str, taken: set[str]) -> str:
+    base = re.sub(r"[^A-Za-z0-9_-]", "_", name) or "tool"
+    candidate = base
+    counter = 2
+    while candidate in taken:
+        candidate = f"{base}_{counter}"
+        counter += 1
+    taken.add(candidate)
+    return candidate
+
+
+def _tool_name_mapping(tools: Any) -> dict[str, str]:
+    """Map provider-rejected tool names (e.g. dotted builtin names) to safe ones."""
+    taken: set[str] = set()
+    mapping: dict[str, str] = {}
+    for tool in tools or []:
+        name = getattr(tool, "name", None)
+        if not isinstance(name, str) or name in mapping:
+            continue
+        if _TOOL_NAME_PATTERN.fullmatch(name) and name not in taken:
+            taken.add(name)
+            continue
+        mapping[name] = _sanitize_tool_name(name, taken)
+    return mapping
+
+
+def _renamed_tool(tool: Any, new_name: str) -> Any:
+    model_copy = getattr(tool, "model_copy", None)
+    if callable(model_copy):
+        return model_copy(update={"name": new_name})
+    return SimpleNamespace(**{**vars(tool), "name": new_name})
+
+
+def _rewrite_message_tool_names(message: Any, replacements: list[tuple[str, str]]) -> Any:
+    content = getattr(message, "content", None)
+    rewritten: Any = None
+    if isinstance(content, str):
+        text = content
+        for old, new in replacements:
+            text = text.replace(old, new)
+        if text != content:
+            rewritten = text
+    elif isinstance(content, list):
+        changed = False
+        blocks = []
+        for block in content:
+            if isinstance(block, dict) and isinstance(block.get("text"), str):
+                text = block["text"]
+                for old, new in replacements:
+                    text = text.replace(old, new)
+                if text != block["text"]:
+                    changed = True
+                    block = {**block, "text": text}
+            blocks.append(block)
+        if changed:
+            rewritten = blocks
+    if rewritten is None:
+        return message
+    model_copy = getattr(message, "model_copy", None)
+    if callable(model_copy):
+        return model_copy(update={"content": rewritten})
+    return message
+
+
+def _restored_tool_call_message(message: Any, reverse: dict[str, str]) -> Any:
+    tool_calls = getattr(message, "tool_calls", None)
+    if not isinstance(tool_calls, list) or not tool_calls:
+        return message
+    restored_calls: list[Any] = []
+    restored_flags: list[bool] = []
+    changed = False
+    for call in tool_calls:
+        call_changed = False
+        if isinstance(call, dict) and call.get("name") in reverse:
+            call = {**call, "name": reverse[call["name"]]}
+            call_changed = True
+        restored_calls.append(call)
+        restored_flags.append(call_changed)
+        changed = changed or call_changed
+    if not changed:
+        return message
+    update: dict[str, Any] = {"tool_calls": restored_calls}
+    additional = getattr(message, "additional_kwargs", None)
+    raw_calls = additional.get("tool_calls") if isinstance(additional, dict) else None
+    if isinstance(raw_calls, list) and len(raw_calls) == len(restored_calls):
+        repaired_raw = []
+        for raw, call, flag in zip(raw_calls, restored_calls, restored_flags):
+            if flag and isinstance(raw, dict) and isinstance(raw.get("function"), dict):
+                raw = {**raw, "function": {**raw["function"], "name": call.get("name")}}
+            repaired_raw.append(raw)
+        update["additional_kwargs"] = {**additional, "tool_calls": repaired_raw}
+    chunks = getattr(message, "tool_call_chunks", None)
+    if isinstance(chunks, list) and len(chunks) == len(restored_calls):
+        repaired_chunks = []
+        for chunk, call, flag in zip(chunks, restored_calls, restored_flags):
+            if flag and isinstance(chunk, dict):
+                chunk = {**chunk, "name": call.get("name")}
+            repaired_chunks.append(chunk)
+        update["tool_call_chunks"] = repaired_chunks
+    model_copy = getattr(message, "model_copy", None)
+    if callable(model_copy):
+        return model_copy(update=update)
+    return message
+
+
+def _restored_model_call_result(result: Any, reverse: dict[str, str]) -> Any:
+    if hasattr(result, "model_response") and getattr(result, "model_response", None) is not None:
+        model_response = _restored_model_call_result(result.model_response, reverse)
+        if model_response is not result.model_response:
+            return replace(result, model_response=model_response)
+        return result
+    if hasattr(result, "result") and isinstance(getattr(result, "result", None), list):
+        restored = [_restored_tool_call_message(message, reverse) for message in result.result]
+        if any(new is not old for new, old in zip(restored, result.result)):
+            return replace(result, result=restored)
+        return result
+    return _restored_tool_call_message(result, reverse)
+
+
+def _tool_name_compatibility_policy(AgentMiddleware: Any) -> Any:
+    """Sanitize provider-rejected tool names at the model boundary.
+
+    Strict OpenAI-compatible endpoints only accept ^[A-Za-z0-9_-]+$ tool names,
+    while first-party capability tools use dotted names such as web.search.
+    Outbound requests see sanitized names (and matching instruction text); the
+    response is mapped back so state, approvals, and ToolNode keep the original
+    contract. Must stay innermost so outer tool policies filter original names.
+    """
+
+    class ToolNameCompatibilityMiddleware(AgentMiddleware):
+        def wrap_model_call(self, model_request, handler):
+            mapping = _tool_name_mapping(getattr(model_request, "tools", None))
+            if not mapping:
+                return handler(model_request)
+            reverse = {sanitized: original for original, sanitized in mapping.items()}
+            replacements = sorted(mapping.items(), key=lambda item: len(item[0]), reverse=True)
+            sanitized_tools = [
+                _renamed_tool(tool, mapping[tool.name]) if getattr(tool, "name", None) in mapping else tool
+                for tool in (getattr(model_request, "tools", None) or [])
+            ]
+            rewritten_messages = [
+                _rewrite_message_tool_names(message, replacements)
+                for message in model_request.messages
+            ]
+            outbound = model_request.override(tools=sanitized_tools, messages=rewritten_messages)
+            return _restored_model_call_result(handler(outbound), reverse)
+
+    return ToolNameCompatibilityMiddleware()
+
+
 def _attachment_hydration_policy(
     AgentMiddleware: Any,
     *,
@@ -2524,7 +2678,8 @@ class DeepAgentsAdapter:
                                     else _native_tool_policy(
                                         AgentMiddleware,
                                         policy,
-                                    )
+                                    ),
+                                    _tool_name_compatibility_policy(AgentMiddleware),
                                 ]
                                 attachment_hydration = _attachment_hydration_policy(
                                     AgentMiddleware,
@@ -2566,6 +2721,7 @@ class DeepAgentsAdapter:
                                                 AgentMiddleware,
                                                 policy,
                                             ),
+                                            _tool_name_compatibility_policy(AgentMiddleware),
                                         ],
                                     }
                                     if interrupts:

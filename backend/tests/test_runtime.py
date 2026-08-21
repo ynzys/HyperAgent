@@ -14,7 +14,7 @@ from uuid import uuid4
 
 import pytest
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
-from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, SystemMessage, ToolMessage
 from PIL import Image
 from pydantic import BaseModel
 
@@ -809,6 +809,98 @@ def test_tool_argument_repair_survives_checkpoint_round_trip():
     restored = serde.loads_typed(serde.dumps_typed(repaired))
 
     assert restored.tool_calls[0]["args"] == {"todos": [{"content": "整合材料", "status": "pending"}]}
+
+
+def test_tool_name_compatibility_sanitizes_dotted_names_and_restores_responses():
+    class FakeMiddleware:
+        pass
+
+    class FakeTool:
+        def __init__(self, name):
+            self.name = name
+
+        def model_copy(self, update):
+            return FakeTool(update.get("name", self.name))
+
+    class FakeRequest:
+        def __init__(self, tools, messages):
+            self.tools = tools
+            self.messages = messages
+
+        def override(self, **overrides):
+            return FakeRequest(overrides.get("tools", self.tools), overrides.get("messages", self.messages))
+
+    request = FakeRequest(
+        [FakeTool("web.search"), FakeTool("web.open"), FakeTool("safe_tool")],
+        [SystemMessage(content="Use web.search for quick lookups.")],
+    )
+    middleware = runtime._tool_name_compatibility_policy(FakeMiddleware)
+
+    def handler(model_request):
+        assert [tool.name for tool in model_request.tools] == ["web_search", "web_open", "safe_tool"]
+        assert model_request.messages[0].content == "Use web_search for quick lookups."
+        return AIMessage(
+            content="",
+            tool_calls=[{"name": "web_search", "args": {"query": "x"}, "id": "call-1", "type": "tool_call"}],
+            additional_kwargs={"tool_calls": [{
+                "id": "call-1",
+                "type": "function",
+                "function": {"name": "web_search", "arguments": "{}"},
+            }]},
+        )
+
+    result = middleware.wrap_model_call(request, handler)
+
+    assert result.tool_calls[0]["name"] == "web.search"
+    assert result.additional_kwargs["tool_calls"][0]["function"]["name"] == "web.search"
+
+
+def test_tool_name_compatibility_resolves_sanitized_name_collisions():
+    class FakeMiddleware:
+        pass
+
+    class FakeTool:
+        def __init__(self, name):
+            self.name = name
+
+        def model_copy(self, update):
+            return FakeTool(update.get("name", self.name))
+
+    class FakeRequest:
+        def __init__(self, tools, messages):
+            self.tools = tools
+            self.messages = messages
+
+        def override(self, **overrides):
+            return FakeRequest(overrides.get("tools", self.tools), overrides.get("messages", self.messages))
+
+    request = FakeRequest([FakeTool("web.search"), FakeTool("web_search")], [])
+    middleware = runtime._tool_name_compatibility_policy(FakeMiddleware)
+
+    def handler(model_request):
+        names = [tool.name for tool in model_request.tools]
+        assert len(set(names)) == 2
+        assert "web_search" in names
+        return AIMessage(content="ok")
+
+    middleware.wrap_model_call(request, handler)
+
+
+def test_tool_name_compatibility_is_a_noop_for_pattern_safe_names():
+    class FakeMiddleware:
+        pass
+
+    class FakeTool:
+        def __init__(self, name):
+            self.name = name
+
+    request = SimpleNamespace(tools=[FakeTool("safe_tool")], messages=[HumanMessage(content="hi")])
+    middleware = runtime._tool_name_compatibility_policy(FakeMiddleware)
+    response = AIMessage(content="ok")
+
+    result = middleware.wrap_model_call(request, lambda _request: response)
+
+    assert result is response
 
 
 def test_attachment_hydration_retries_once_with_text_details_after_endpoint_rejects_images():
@@ -3305,6 +3397,7 @@ def test_deep_agents_adapter_uses_global_compaction_only_when_context_is_known(
         "ToolArgumentRepairMiddleware",
         "PortableHistoryMiddleware",
         "BaseChatToolPolicyMiddleware",
+        "ToolNameCompatibilityMiddleware",
     ]
 
 

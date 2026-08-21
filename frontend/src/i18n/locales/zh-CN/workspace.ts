@@ -4,7 +4,6 @@ export const workspace = {
   "workspace.collapseSidebar": "收起侧边栏",
   "workspace.projects": "项目",
   "workspace.openLocalFolder": "打开本地文件夹",
-  "workspace.opening": "正在打开...",
   "workspace.projectState": "项目状态",
   "workspace.active": "活跃",
   "workspace.archived": "已归档",

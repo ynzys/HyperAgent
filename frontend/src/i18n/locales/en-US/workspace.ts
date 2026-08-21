@@ -4,7 +4,6 @@ export const workspace = {
   "workspace.collapseSidebar": "Collapse sidebar",
   "workspace.projects": "PROJECTS",
   "workspace.openLocalFolder": "Open local folder",
-  "workspace.opening": "Opening...",
   "workspace.projectState": "Project state",
   "workspace.active": "Active",
   "workspace.archived": "Archived",

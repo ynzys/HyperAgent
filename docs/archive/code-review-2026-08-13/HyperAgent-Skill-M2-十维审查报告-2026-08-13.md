@@ -7,7 +7,7 @@
 
 ## 审查方法与验证
 
-- 对照 [代码审查十轮维度模板](HyperAgent-代码审查维度计划.md) 逐轮检查。
+- 对照 [代码审查十轮维度模板](../../HyperAgent-代码审查维度计划.md) 逐轮检查。
 - 阅读实现与合同：`backend/app/skills.py`、`service.py`、`runtime.py`、`main.py`、相关测试、`SkillSettings.tsx`、`Composer.tsx`、`api.ts`、能力扩展指南。
 - 使用 GitNexus 核对关键调用面：历史快照入口曾影响启动、执行/恢复及快照测试；当前 `install_git` 的调用面包括安装、重新安装和其测试。
 - 定向故障注入和快照竞态结论保留为历史审查证据；每 Run 目录复制已移除，当前运行时直接挂载安装目录。

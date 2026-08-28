@@ -285,23 +285,33 @@ LangGraph checkpoint (持久化事实)
 
 ### 7.6 里程碑 M4：内置 Web Access 与 Web Research（基础闭环已完成）
 
-目标：提供显式启用、只读的内置 Web 能力，以稳定 `web.search` / `web.open` / `web.research` 合同完成“搜索/阅读/引用来源/深度研究”的基础闭环。官方 Tavily MCP 同时作为可配置的完整备用通道，由 M3 的通用 MCP 能力负责，不与内置合同合并。
+目标：提供显式启用、只读的内置 Web 能力，以稳定 `web_search` / `web_open` / `web_research` 合同完成“搜索/阅读/引用来源/深度研究”的基础闭环。官方 Tavily MCP 同时作为可配置的完整备用通道，由 M3 的通用 MCP 能力负责，不与内置合同合并。
 
 - 用户通过 Composer 的 Globe 显式选择 `builtin:web-access` 与 `builtin:web-research`；未选择时普通聊天不联网，两项能力可以并行启用。
-- `WebProvider` 以 DuckDuckGo/Tavily 提供稳定 `web.search` / `web.open` 合同，Provider、搜索预算和 Tavily 本地密钥由 Web Settings 管理；Run snapshot、来源、引用和工具事件保持可追溯。
+- `WebProvider` 以 DuckDuckGo/Tavily 提供稳定 `web_search` / `web_open` 合同，Provider、搜索预算和 Tavily 本地密钥由 Web Settings 管理；Run snapshot、来源、引用和工具事件保持可追溯。
 - `builtin:web-research` 使用 Runtime 管理的 Tavily Key 提供单次报告任务，负责输入校验、超时、取消、来源隐藏和稳定错误结果；内置 bundle 不经过 MCP resolver、MCP Server 信任或 MCP approval 链路。
 - Tavily 官方 MCP 通过 Settings 配置并按 Run 选择，提供 Tavily 原生的搜索、打开、研究和爬取工具；它是独立的外部备用通道，不自动与内置工具互相回退或重复编排。
 - 内置 Research Run 会注入“不要使用其他工具辅助访问、验证或调研公开网络”的提示；这是模型行为边界，不替代 Shell 外连的硬隔离。
 - 不扩展成通用浏览器自动化、登录、表单提交或发布操作。
 - M4 Research 能力已完成并冻结；后续只处理必要的兼容性、配置和安全修复，不继续自研跨 Provider Research Agent/Workflow。
 
-### 7.7 里程碑 M5：coding-workspace / subagent 扩展
+### 7.7 里程碑 M5：Agent Profile / Subagent 专家能力
 
-目标：在工具、Skill、MCP 的事件合同稳定后，再扩展更复杂的 coding-workspace 与 subagent 场景。
+状态：下一阶段主线；拆分为 M5a 通用 Agent Profile/Subagent 闭环与 M5b 插件 Tool 扩展。coding-workspace 不属于当前主线，放到后置阶段。
 
-- subagent 事件先映射到现有 Run/Event 体系，不引入第二套 Timeline。
-- coding-workspace 只在 capability、权限和持久事件可解释后推进。
-- 手测退出条件：复杂 Run 仍能用同一套 RunTimeline 解释；拒绝、取消、失败不会留下不可审批或不可恢复的卡片。
+目标：让 HyperAgent 支持可发现、可配置、可组合、可委派的 Agent Profile。用户可以按标准编写或安装 `AGENT.md`，HyperAgent 负责发现、解析和装配，DeepAgents 负责实际 agent loop。
+
+- Agent Profile 是独立执行主体的声明：instructions、model、工具/能力依赖、Skill 依赖和运行限制。
+- 显式运行：用户选择一个 Agent Profile，整次 Run 直接以该 profile 执行。
+- 自动委派：主 Agent 仅通过已纳入本次 Run 快照的 `task` 调用可用 Subagent。
+- 主 Agent 与每个 Subagent 分别计算工具集合；Agent Profile 不能扩大父 Run 权限。
+- M5a 的 `task` Subagent 是主 Run 内的 ephemeral invocation，复用现有 Run/Approval/取消/事件合同，不新增 child Run 或第二套 Timeline。
+- 首个验证 Agent 选择只读的 Research Analyst：使用 `builtin:web-access` 多轮搜索、阅读、比较并返回带引用的结构化报告。
+
+详细设计与实施计划见：
+
+- [HyperAgent M5 专家 Agent 详细设计](HyperAgent-M5-专家Agent详细设计.md)
+- [HyperAgent M5 专家 Agent 实施计划](HyperAgent-M5-专家Agent实施计划.md)
 
 ### 7.8 里程碑 M6：Foundation 提取与第二消费者检查
 
@@ -325,7 +335,7 @@ LangGraph checkpoint (持久化事实)
 下一次新会话建议从这里开始：
 
 1. 固定基线：确认当前是 `v0.2.1` 或其后续干净提交。
-2. 选择一个里程碑：M3 MCP 与 M4 Web Access/Web Research 基础闭环已完成；Research 不再进入自研编排主线。下一步按真实需求选择 M5 coding-workspace/subagent 或条件性启动 R1，不为预期需求提前扩展底座。
+2. 选择一个里程碑：M3 MCP 与 M4 Web Access/Web Research 基础闭环已完成；Research 的内置编排不再扩展。下一步进入 M5a Agent Profile/Subagent 闭环；coding-workspace、R1 和 M5b 插件 Tool 按真实需求后置，不为预期需求提前扩展底座。
 3. 先做设计检查：确认是否需要 schema/API additive change。
 4. 再做最小实现：一个里程碑一个可手测闭环。
 5. 完成后提交、打必要 tag，并刷新 GitNexus 索引。

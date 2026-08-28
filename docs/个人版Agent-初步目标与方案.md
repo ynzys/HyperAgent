@@ -204,21 +204,33 @@ HyperAgent/
 
 ### 阶段 3：内置 Web Access 与 Web Research（M4，基础闭环已完成）
 
-- 用户显式选择 `builtin:web-access`，以内部 `web.search` / `web.open` 提供搜索、阅读和引用来源的产品体验；
+- 用户显式选择 `builtin:web-access`，以内部 `web_search` / `web_open` 提供搜索、阅读和引用来源的产品体验；
 - 用户显式选择 `builtin:web-research`，以内部 Tavily adapter 提供一次深度研究报告；官方 Tavily MCP 可通过 M3 通用 MCP 作为独立备用通道；
 - 未启用时普通聊天不联网，启用后能解释实际 Provider、来源摘要和工具事件；
 - 内置 Research Run 注入禁止使用其他工具辅助访问或验证公开网络的提示；不自动在内置工具与 MCP 之间回退或合并结果；
 - 不扩展通用浏览器自动化、登录、表单提交或发布操作。
 
-### 阶段 4：Capability Registry 与版本化 Skill 运行时（后续架构阶段）
+### 阶段 4：Agent Profile / Subagent 专家能力（M5a，下一阶段）
 
-- 实现技能元数据、能力检索与激活；
-- 至少提供 `coding-workspace` Skill；Web Research 已由内置 capability 与官方 Tavily MCP 双通道提供，不再作为该阶段的待实现项；
-- Skill 内容只在激活后读取。
+- 用户按标准创建或安装 `AGENT.md`；
+- HyperAgent 发现并解析 Agent Profile，支持发行、全局和项目来源；
+- 支持显式运行和主 Agent 通过 `task` 自动委派；
+- Agent 可以组合现有内置工具、已信任 MCP、Skill 和目录脚本；
+- 主 Agent 与 Subagent 分别计算工具集合，不能扩大父 Run 权限；
+- 首个 Agent 采用只读 Research Analyst，验证多轮 Web 工具循环和结构化报告。
 
-**验收：** 启动请求不含完整 Skill 正文；切换到编码任务才出现编码工具和指令。
+**验收：** 用户可以直接运行 Research Analyst，或允许主 Agent 委派它；普通聊天不加载 Agent；缺失依赖、权限拒绝、取消和失败均有明确结果。
 
-### 阶段 5：MCP Gateway 扩展
+### 阶段 5：Agent Tool 插件与分发（M5b，后续）
+
+- 支持 Agent 静态注册自定义 Tool schema 和实现；
+- 增加插件代码信任、签名、隔离、生命周期和版本管理；
+- 将发行 Agent、市场 Agent 和用户 Agent 纳入统一安装与升级机制；
+- coding-workspace Agent 作为后置领域 Agent 实现。
+
+**验收：** 自定义 Tool 仍经过独立信任、权限、审批和取消边界；市场/发行更新不覆盖用户修改。
+
+### 阶段 6：MCP Gateway 扩展
 
 - 在 M3 的单机 MCP 管理基础上，再扩展 OAuth、更多远程 Server、复杂工具组和更高层能力解析；
 - 只绑定任务必要工具，并记录调用。

@@ -57,6 +57,7 @@ from .attachments.models import StoredAttachment
 logger = logging.getLogger("hyperagent.store")
 
 SCHEMA_VERSION = 12
+MIGRATION_BACKUP_DIR_NAME = "migration-backups"
 
 
 def now() -> str:
@@ -137,6 +138,52 @@ class Store:
         return conn
 
     def migrate(self) -> None:
+        """Apply schema migrations with a recoverable pre-migration snapshot."""
+
+        version = self.conn.execute("PRAGMA user_version").fetchone()[0]
+        if version > SCHEMA_VERSION:
+            raise RuntimeError(
+                f"Foundation database schema version {version} is newer than this Runtime supports ({SCHEMA_VERSION})"
+            )
+        if version == SCHEMA_VERSION:
+            self._migrate_schema()
+            return
+
+        backup_path = self._create_migration_backup(version)
+        try:
+            self._migrate_schema()
+        except Exception as exc:
+            self._restore_migration_backup(backup_path)
+            if isinstance(exc, RuntimeError) and "predates the v1 baseline" in str(exc):
+                raise
+            raise RuntimeError(
+                f"Foundation database migration from version {version} failed; "
+                f"the original database was restored from {backup_path}"
+            ) from exc
+
+    def _create_migration_backup(self, version: int) -> Path:
+        backup_dir = self.path.parent / MIGRATION_BACKUP_DIR_NAME
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
+        backup_path = backup_dir / f"{self.path.stem}.v{version}.{timestamp}.sqlite3"
+        backup_connection = sqlite3.connect(backup_path)
+        try:
+            self.conn.backup(backup_connection)
+            backup_connection.commit()
+        finally:
+            backup_connection.close()
+        return backup_path
+
+    def _restore_migration_backup(self, backup_path: Path) -> None:
+        self.conn.rollback()
+        backup_connection = sqlite3.connect(backup_path)
+        try:
+            backup_connection.backup(self.conn)
+            self.conn.commit()
+        finally:
+            backup_connection.close()
+
+    def _migrate_schema(self) -> None:
         version = self.conn.execute("PRAGMA user_version").fetchone()[0]
         if version > SCHEMA_VERSION:
             raise RuntimeError(

@@ -9,6 +9,9 @@ use tauri::{
     webview::PageLoadEvent, AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, State,
     WebviewBuilder, WebviewUrl,
 };
+use tauri_plugin_shell::process::CommandChild;
+#[cfg(not(debug_assertions))]
+use tauri_plugin_shell::{process::CommandEvent, ShellExt};
 
 const PREVIEW_WEBVIEW_PREFIX: &str = "preview-";
 const MAX_PREVIEW_WEBVIEWS: usize = 16;
@@ -60,6 +63,33 @@ struct PreviewWebviewState {
     webviews: HashMap<String, tauri::Webview>,
     active_label: Option<String>,
     latest_layout_epoch: u64,
+}
+
+#[derive(Default)]
+struct RuntimeSidecar(Mutex<Option<CommandChild>>);
+
+#[cfg(not(debug_assertions))]
+fn runtime_data_root() -> Result<std::path::PathBuf, String> {
+    let home = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(std::path::PathBuf::from)
+        .ok_or_else(|| "Unable to resolve the user home directory".to_string())?;
+    Ok(home.join(".hyperagent"))
+}
+
+#[cfg(not(debug_assertions))]
+fn wait_for_runtime(port: u16) -> Result<(), String> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
+    let address = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    loop {
+        if std::net::TcpStream::connect_timeout(&address, std::time::Duration::from_millis(500)).is_ok() {
+            return Ok(());
+        }
+        if std::time::Instant::now() >= deadline {
+            return Err(format!("HyperAgent Runtime did not become ready on port {port}"));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -389,7 +419,11 @@ pub fn run() {
     configure_webview2_loopback_resolution();
     tauri::Builder::default()
         .manage(PreviewWebviewRegistry::default())
+        .manage(RuntimeSidecar::default())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             preview_webview_create,
             preview_webview_layout,
@@ -399,6 +433,40 @@ pub fn run() {
             preview_webview_close,
         ])
         .setup(|app| {
+            #[cfg(not(debug_assertions))]
+            {
+                let data_root = runtime_data_root()?;
+                let log_root = data_root.join("logs");
+                std::fs::create_dir_all(&log_root)?;
+                let (mut events, child) = app
+                    .shell()
+                    .sidecar("hyperagent-runtime")
+                    .map_err(|error| error.to_string())?
+                    .env("HYPERAGENT_DATA_DIR", data_root.to_string_lossy().to_string())
+                    .env("HYPERAGENT_LOG_DIR", log_root.to_string_lossy().to_string())
+                    .env("HYPERAGENT_RUNTIME_PORT", "8765")
+                    .spawn()
+                    .map_err(|error| error.to_string())?;
+                if let Ok(mut sidecar) = app.state::<RuntimeSidecar>().0.lock() {
+                    *sidecar = Some(child);
+                }
+                std::thread::spawn(move || {
+                    while let Ok(event) = events.recv() {
+                        match event {
+                            CommandEvent::Stdout(line) => log::info!("Runtime: {line}"),
+                            CommandEvent::Stderr(line) => log::warn!("Runtime: {line}"),
+                            CommandEvent::Error(error) => log::error!("Runtime error: {error}"),
+                            CommandEvent::Terminated(payload) => {
+                                log::info!("Runtime terminated: {:?}", payload);
+                                break;
+                            }
+                            _ => {}
+                        }
+                    }
+                });
+                wait_for_runtime(8765)?;
+            }
+
             #[cfg(desktop)]
             if let Some(main_window) = app.get_webview_window("main") {
                 main_window.set_icon(tauri::image::Image::from_bytes(include_bytes!(
@@ -415,8 +483,17 @@ pub fn run() {
             }
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app_handle, event| {
+            if matches!(event, tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit) {
+                if let Ok(mut sidecar) = app_handle.state::<RuntimeSidecar>().0.lock() {
+                    if let Some(child) = sidecar.take() {
+                        let _ = child.kill();
+                    }
+                }
+            }
+        });
 }
 
 #[cfg(test)]

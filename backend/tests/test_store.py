@@ -619,3 +619,17 @@ def test_pre_baseline_database_requires_rebuilding_the_data_root(tmp_path: Path)
 
     with pytest.raises(RuntimeError, match="predates the v1 baseline"):
         Store(database)
+
+
+def test_migration_creates_recoverable_backup_for_older_schema(tmp_path: Path):
+    database = tmp_path / "state" / "foundation.sqlite3"
+    database.parent.mkdir(parents=True)
+    with sqlite3.connect(database) as conn:
+        conn.execute("PRAGMA user_version = 11")
+        conn.commit()
+
+    store = Store(database)
+    backups = list((database.parent / "migration-backups").glob("foundation.v11.*.sqlite3"))
+    assert backups
+    assert store.conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+    store.close()

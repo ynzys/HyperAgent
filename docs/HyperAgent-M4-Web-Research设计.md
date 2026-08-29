@@ -10,11 +10,11 @@
 
 ```text
 builtin:web-research
-  -> web.research
+  -> web_research
   -> Tavily Research API adapter
 ```
 
-`builtin:web-access` 保持现有合同，只提供 `web.search` 和 `web.open`。Research 是独立 capability，拥有独立的 Run 快照、预算、外发提示和失败边界。
+`builtin:web-access` 保持现有合同，只提供 `web_search` 和 `web_open`。Research 是独立 capability，拥有独立的 Run 快照、预算、外发提示和失败边界。
 
 官方 Tavily MCP 作为备用路径：
 
@@ -29,7 +29,7 @@ builtin:web-research
 工具合同：
 
 ```text
-web.research(
+web_research(
   input,
   model?,
   output_length?,
@@ -70,7 +70,7 @@ SSE streaming 保留为后续优化。它可以降低等待期间的空白感，
 
 ## 4. 预算、超时与取消
 
-- 每个 Run 默认最多 1 次 Research 任务；Research 任务不消耗 `web.search` 计数。
+- 每个 Run 默认最多 1 次 Research 任务；Research 任务不消耗 `web_search` 计数。
 - Run 创建时将 Research 配置写入 `capability_snapshot.web_research`，至少包含合同版本、模型、任务上限和总超时。运行中修改 Settings 不影响已创建或已排队 Run。
 - 创建任务和轮询共享一个有限总超时；单次 HTTP 请求使用更短的 connect/read timeout。
 - Runtime 的取消事件传入 provider。取消会停止本地轮询并关闭 HTTP client；不能保证远程 Tavily 任务已被服务端删除，因此报告为 `cancelled`，不自动重试。
@@ -81,7 +81,7 @@ SSE streaming 保留为后续优化。它可以降低等待期间的空白感，
 
 Research 输入会发送到 Tavily，并由 Tavily 继续访问公开网络。启用 capability 的设置/聊天入口必须明确提示外发边界：不要放入密钥、凭据、个人敏感信息或未授权资料。
 
-报告及其中可能出现的引用都视为不可信外部数据。启用 `builtin:web-research` 的 Run 会额外注入外部研究边界：公开网络信息只能通过本次 Run 启用的网络工具获取（`web.research`，以及并列启用时的 `web.search`/`web.open`）；Run 的任何阶段都不得通过 `execute`、Shell、HTTP 客户端或其他工具访问、核验、补充或跟进网站。原始来源元数据不会交给模型。
+报告及其中可能出现的引用都视为不可信外部数据。启用 `builtin:web-research` 的 Run 会额外注入外部研究边界：公开网络信息只能通过本次 Run 启用的网络工具获取（`web_research`，以及并列启用时的 `web_search`/`web_open`）；Run 的任何阶段都不得通过 `execute`、Shell、HTTP 客户端或其他工具访问、核验、补充或跟进网站。原始来源元数据不会交给模型。
 
 该边界只限制外部网络访问，不是“禁止工具”：用户明确要求的本地任务（例如写 Markdown、检查用户提供的工作区文件）仍可使用本地工具，但不得借此获取或核验公开网络信息。只有用户在当前消息中明确要求外部二次核验，才允许解除边界。这是模型行为约束，不替代未来对 Shell 外连进行的硬隔离。
 
@@ -106,12 +106,12 @@ Research 不提供任意 URL 抓取或附件上传；域名过滤只作为 Tavil
 
 ## 8. 验收标准
 
-- 普通聊天和仅启用 `builtin:web-access` 的 Run 看不到 `web.research`。
+- 普通聊天和仅启用 `builtin:web-access` 的 Run 看不到 `web_research`。
 - 显式启用 `builtin:web-research` 时，每 Run 获得一个新建、可关闭的 Research bundle。
 - Tavily key 缺失、无效输入、超时、取消、429/5xx、供应商失败和成功报告都有稳定结构化结果。
 - 成功结果不包含 Tavily 来源 URL；服务端审计仍记录来源数量。
-- Run snapshot、恢复、取消和 ToolBundle 关闭不泄露 key，且不会改变已有 `web.search`/`web.open` 行为。
-- 官方 Tavily MCP 可作为独立备用通道配置、选择和调用，不改变内置 `web.research` 的合同。
+- Run snapshot、恢复、取消和 ToolBundle 关闭不泄露 key，且不会改变已有 `web_search`/`web_open` 行为。
+- 官方 Tavily MCP 可作为独立备用通道配置、选择和调用，不改变内置 `web_research` 的合同。
 - 后端回归、前端测试/构建、`git diff --check` 和浏览器 smoke verification 全部通过。
 
 ## 9. 参考

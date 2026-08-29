@@ -190,7 +190,7 @@ def test_research_allows_only_one_task_per_run(monkeypatch):
         "status": "failed",
         "error": {
             "code": "web_research_limit",
-            "message": "This Run has reached its web.research limit; continue with the available information.",
+            "message": "This Run has reached its web_research limit; continue with the available information.",
         },
     }
 
@@ -222,9 +222,9 @@ def test_research_audit_excludes_research_input(monkeypatch, caplog):
 def test_research_bundle_exposes_a_read_only_base_chat_tool():
     bundle = create_web_research_bundle()
     try:
-        assert [tool.name for tool in bundle.tools] == ["web.research"]
+        assert [tool.name for tool in bundle.tools] == ["web_research"]
         assert bundle.approval_tool_names == set()
-        assert bundle.base_chat_tool_names == {"web.research"}
+        assert bundle.base_chat_tool_names == {"web_research"}
         assert bundle.system_prompt_instructions == (web_research.WEB_RESEARCH_SYSTEM_INSTRUCTION,)
     finally:
         bundle.close()
@@ -234,7 +234,8 @@ def test_web_research_instruction_limits_external_access_without_banning_local_t
     instruction = web_research.WEB_RESEARCH_SYSTEM_INSTRUCTION
 
     assert "external-research boundary" in instruction
-    assert "quick public-web lookups may use web.search and web.open" in instruction
+    assert "web_research runs one Tavily deep-research task per Run" in instruction
+    assert "quick public-web lookups may use web_search and web_open" in instruction
     assert "The enabled web tools are the only acquisition methods" in instruction
     assert "at any point in this run, do not use execute" in instruction.lower()
     assert "This restriction applies only to external network access" in instruction

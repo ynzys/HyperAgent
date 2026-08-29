@@ -13,6 +13,9 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 - Unify UI typography, control heights, corner-radius levels, switch states, field widths, and interaction feedback across chat, sidebar, Settings, Skills, MCP, and preview surfaces.
 - Localize the workspace `Local` mode label and keep the Web Access provider configuration aligned with the current DuckDuckGo/Tavily implementation.
 - Align the current implementation snapshot, capability roadmap, product design notes, README, and version metadata with the shipped M2/M3/M4 capabilities and UI baseline.
+- Normalize built-in Web tool names for strict OpenAI-compatible endpoints and preserve the original names in runtime events and approvals.
+- Run stdio MCP servers with the selected project as their native working directory.
+- Add the cross-platform beta release foundation: packaged Runtime sidecar entrypoint, Tauri bundle/updater integration, migration backups, and release CI contracts.
 - UI implementation reference: `1ba6c0db`.
 
 ## [0.2.0] - 2026-08-18

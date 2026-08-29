@@ -43,7 +43,9 @@ MCP_SERVER_SOURCE = textwrap.dedent(
     if __name__ == "__main__":
         mode = sys.argv[1]
         if mode == "stdio":
-            Path(sys.argv[2]).write_text(str(os.getpid()), encoding="utf-8")
+            pid_path = Path(sys.argv[2])
+            pid_path.write_text(str(os.getpid()), encoding="utf-8")
+            pid_path.with_suffix(".cwd").write_text(str(Path.cwd()), encoding="utf-8")
             server.run()
         else:
             uvicorn.run(
@@ -165,6 +167,9 @@ def test_stdio_mcp_server_starts_invokes_and_closes_without_child_residue(tmp_pa
         assert _tool_text(_tool(toolset, "mcp__global__integration__echo").invoke({"value": "hello"})) == "echo:hello"
         _wait_for(pid_file.exists)
         pid = int(pid_file.read_text(encoding="utf-8"))
+        cwd_file = pid_file.with_suffix(".cwd")
+        _wait_for(cwd_file.exists)
+        assert Path(cwd_file.read_text(encoding="utf-8")) == project_path
     finally:
         toolset.close()
 

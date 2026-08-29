@@ -2018,7 +2018,7 @@ def _tool_name_compatibility_policy(AgentMiddleware: Any) -> Any:
     """Sanitize provider-rejected tool names at the model boundary.
 
     Strict OpenAI-compatible endpoints only accept ^[A-Za-z0-9_-]+$ tool names,
-    while first-party capability tools use dotted names such as web.search.
+    while legacy or third-party capability tools may use dotted names such as web.search.
     Outbound requests see sanitized names (and matching instruction text); the
     response is mapped back so state, approvals, and ToolNode keep the original
     contract. Must stay innermost so outer tool policies filter original names.

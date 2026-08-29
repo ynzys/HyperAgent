@@ -52,11 +52,11 @@ def test_approval_review_summaries_redact_header_credentials():
 
 def test_tool_action_summaries_use_the_runtime_tool_source_mapping():
     summaries = tool_action_summaries(
-        [{"name": "web.open", "args": {"url": "https://example.test"}}],
-        tool_sources={"web.open": "builtin"},
+        [{"name": "web_open", "args": {"url": "https://example.test"}}],
+        tool_sources={"web_open": "builtin"},
     )
 
-    assert summaries[0]["tool"] == {"name": "web.open", "source": "builtin"}
+    assert summaries[0]["tool"] == {"name": "web_open", "source": "builtin"}
 
 
 def test_web_access_run_snapshots_the_configured_search_budget(tmp_path: Path):
@@ -320,10 +320,10 @@ def test_builtin_tool_source_is_preserved_across_approval_events(tmp_path: Path)
                     payload={
                         "interrupt": {
                             "action_requests": [
-                                {"name": "web.open", "args": {"url": "https://example.test"}},
+                                {"name": "web_open", "args": {"url": "https://example.test"}},
                             ],
                         },
-                        "tool_sources": {"web.open": "builtin"},
+                        "tool_sources": {"web_open": "builtin"},
                     },
                 )
                 return
@@ -338,14 +338,14 @@ def test_builtin_tool_source_is_preserved_across_approval_events(tmp_path: Path)
         await wait_for(lambda: store.run(run.id).status is RunStatus.WAITING_APPROVAL)
 
         approval = store.conversation_detail(conversation.id).approvals[0]
-        assert approval.action_payload["tool_sources"] == {"web.open": "builtin"}
-        assert approval.action_payload["tool_summaries"][0]["tool"] == {"name": "web.open", "source": "builtin"}
+        assert approval.action_payload["tool_sources"] == {"web_open": "builtin"}
+        assert approval.action_payload["tool_summaries"][0]["tool"] == {"name": "web_open", "source": "builtin"}
         required = next(payload for kind, payload in store.events_for_run(run.id) if kind == "approval_required")
-        assert required["tools"][0]["tool"] == {"name": "web.open", "source": "builtin"}
+        assert required["tools"][0]["tool"] == {"name": "web_open", "source": "builtin"}
 
         await service.decide_approval(approval.id, ApprovalDecision.APPROVE)
         resolved = next(payload for kind, payload in store.events_for_run(run.id) if kind == "approval_resolved")
-        assert resolved["tools"][0]["tool"] == {"name": "web.open", "source": "builtin"}
+        assert resolved["tools"][0]["tool"] == {"name": "web_open", "source": "builtin"}
 
     asyncio.run(scenario())
 

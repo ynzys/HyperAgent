@@ -270,6 +270,10 @@ class McpRunToolSet:
                 if not bool(config.get("trusted", False)):
                     raise McpConnectionError(f"MCP server '{server_id}' is not trusted")
                 connection = connection_from_config(config)
+                # MCP subprocesses receive a native project path; the agent's
+                # virtual filesystem root (/) is not meaningful to the host OS.
+                if connection["transport"] == "stdio":
+                    connection["cwd"] = self.project_path
                 self.server_transports[ref] = str(connection["transport"])
                 session = await self._stack.enter_async_context(create_session(connection))
                 await session.initialize()

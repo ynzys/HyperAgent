@@ -262,7 +262,7 @@ erDiagram
 
 ```python
 class CapabilityRef(BaseModel):
-    id: str                         # e.g. "web.research"
+    id: str                         # e.g. "web_research"
     version: str | None = None      # exact or compatible version
     source: str | None = None       # builtin / skill / mcp / app
     requested_by: str = "resolver"  # user / resolver / subagent
@@ -306,7 +306,7 @@ Descriptor 只用于候选发现和解析，不代表本次 Run 已经启用。
 Capability "mcp.server:global/docs"
   -> Trusted MCP provider "global/docs"
   -> Tools discovered from the Server allow-list
-  -> Builtin capability "web.research" or selected Tavily MCP tools
+  -> Builtin capability "web_research" or selected Tavily MCP tools
 
 Capability "coding-workspace"
   -> Skill "coding-workspace"
@@ -746,8 +746,8 @@ UI 规则：
 
 ### Phase D.5：内置 Web Access / Web Research 切片（已取代原 MCP 消费方案）
 
-- 用户显式选择 `builtin:web-access`，由内部 Provider 提供稳定 `web.search` / `web.open` 产品合同。
-- 用户可显式选择 `builtin:web-research`，由内部 Tavily adapter 提供一次 `web.research` 报告任务；官方 Tavily MCP 作为独立备用通道通过 M3 MCP 选择。
+- 用户显式选择 `builtin:web-access`，由内部 Provider 提供稳定 `web_search` / `web_open` 产品合同。
+- 用户可显式选择 `builtin:web-research`，由内部 Tavily adapter 提供一次 `web_research` 报告任务；官方 Tavily MCP 作为独立备用通道通过 M3 MCP 选择。
 - 来源、引用、失败与网络边界写入 Run snapshot 和工具事件；不经 MCP Server、MCP session 或 MCP approval 链路。
 
 退出条件：普通聊天不联网；启用 Web Access 的 Run 能解释实际 Provider、来源和工具。
@@ -844,8 +844,8 @@ Phase A-F 是架构阶段；实际开发应按下面的“每片都能运行和�
 
 #### Step 7：内置 Web Access / Web Research 切片（已取代原 MCP 消费方案）
 
-- 用户选择 `builtin:web-access` 后装配内部 Provider，暴露 `web.search` / `web.open`、来源、引用和 Artifact。
-- 用户选择 `builtin:web-research` 后装配内部 Tavily adapter，暴露单次 `web.research` 报告；官方 Tavily MCP 可作为独立备用通道选择。
+- 用户选择 `builtin:web-access` 后装配内部 Provider，暴露 `web_search` / `web_open`、来源、引用和 Artifact。
+- 用户选择 `builtin:web-research` 后装配内部 Tavily adapter，暴露单次 `web_research` 报告；官方 Tavily MCP 可作为独立备用通道选择。
 - 复用通用 Run snapshot、权限与事件合同，但不建立 MCP 连接或映射外部 MCP 工具。
 
 退出条件：启用 Web Access 的 Run 可追溯来源与工具；普通聊天不联网。
@@ -1015,4 +1015,4 @@ M3 MCP 已完成；M4 已以独立内置 Web Access/Web Research 交付基础闭
 1. 定义 MCP Server 的全局/项目配置、作用域、信任、传输和脱敏快照。
 2. 复用官方 MCP SDK 与 `langchain-mcp-adapters`，打通 stdio、SSE、Streamable HTTP 的枚举、连接、工具转换和 session 清理。
 3. 未选择时普通聊天不连接 MCP；选择后能解释实际 Server、工具、权限和可回放事件。
-4. 以 `builtin:web-access` 提供 `web.search` / `web.open`，以 `builtin:web-research` 提供单次 Tavily 报告；官方 Tavily MCP 由通用 MCP 机制独立提供。跨 Provider Research 编排、Capability Registry、版本化 Skill 运行时和复杂 subagent 继续后置。
+4. 以 `builtin:web-access` 提供 `web_search` / `web_open`，以 `builtin:web-research` 提供单次 Tavily 报告；官方 Tavily MCP 由通用 MCP 机制独立提供。跨 Provider Research 编排、Capability Registry、版本化 Skill 运行时和复杂 subagent 继续后置。

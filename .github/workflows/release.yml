@@ -67,7 +67,7 @@ jobs:
       - name: Verify updater artifacts
         shell: bash
         run: |
-          manifest="$(find frontend/src-tauri/target -type f \( -name 'latest.json' -o -name '*.json' \) | head -n 1)"
+          manifest="$(find frontend/src-tauri/target -path '*/release/bundle/*/latest.json' -print -quit)"
           if [ -z "$manifest" ]; then
             echo "No updater manifest generated"
             exit 1

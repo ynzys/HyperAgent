@@ -6,7 +6,12 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
-- Reserve this section for changes after `v0.2.2`.
+- Reserve this section for changes after `v0.2.3`.
+
+## [0.2.3] - 2026-08-29
+
+- Fix GitHub Actions updater-manifest discovery so macOS release jobs do not fail on the verification step.
+- Keep the release workflow and version metadata aligned for the 0.2.3 patch release.
 
 ## [0.2.2] - 2026-08-29
 

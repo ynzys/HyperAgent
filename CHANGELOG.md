@@ -6,7 +6,13 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
-- Reserve this section for changes after `v0.2.1`.
+- Reserve this section for changes after `v0.2.2`.
+
+## [0.2.2] - 2026-08-29
+
+- Add a cross-platform local release entrypoint for Tauri bundling and keep the Windows wrapper as a thin launcher.
+- Sync release metadata and documentation with the 0.2.2 patch release.
+- Keep signing and automatic updates deferred.
 
 ## [0.2.1] - 2026-08-20
 

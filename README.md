@@ -18,7 +18,7 @@ The complete factual storage and contract boundary is documented in [Current imp
 
 ### Skills, MCP, and images
 
-Version `0.2.1` is the current UI and documentation alignment patch on the `0.2.0` runtime baseline. It includes the complete Skill extension workflow, the M3 MCP integration foundation, first-class image attachments, the tightened Controlled/Full access permission model, and the unified typography/control baseline. Open **Settings → Skills** to manage Skills in either the global directory (`%USERPROFILE%\.hyperagent\skills`) or the current project's `.hyperagent\skills` directory. Skills can be discovered from directories copied into those locations, installed from a local folder, or installed from a Git repository with an optional ref and subdirectory.
+Version `0.2.2` is the current release packaging and toolchain patch on the `0.2.0` runtime baseline. It includes the complete Skill extension workflow, the M3 MCP integration foundation, first-class image attachments, the tightened Controlled/Full access permission model, the unified typography/control baseline, and the cross-platform local release entrypoint. Open **Settings → Skills** to manage Skills in either the global directory (`%USERPROFILE%\.hyperagent\skills`) or the current project's `.hyperagent\skills` directory. Skills can be discovered from directories copied into those locations, installed from a local folder, or installed from a Git repository with an optional ref and subdirectory.
 
 Select an installed Skill from the composer to add an explicit `/skill` request. HyperAgent reads the Skill and its bundled resources without project-file read approval; scripts and external commands still use the Run's ordinary tool permission. `Controlled access` asks for approval before every file, command, task, and MCP action; `Full access` runs them directly. Skill installation and runtime state are local to this HyperAgent instance and do not use `.claude/skills`.
 
@@ -48,7 +48,7 @@ Open [http://127.0.0.1:7173](http://127.0.0.1:7173). Browser development uses th
 npm run tauri dev
 ```
 
-The Tauri development shell uses the native Windows folder dialog and the same local HTTP/SSE contract. It is not yet a distributable application: Python sidecar packaging, installer creation, signing, automatic updates, and cross-platform packaging remain deferred.
+The Tauri development shell uses the native local dialog contract. Cross-platform release packaging is available through `python scripts/build-release.py` (or `powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1` on Windows). Signing and automatic updates remain deferred.
 
 For the Windows desktop development path, the repository also provides one-command scripts from the repo root:
 

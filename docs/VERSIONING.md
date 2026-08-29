@@ -1,12 +1,12 @@
 # HyperAgent 版本号规则
 
-HyperAgent 从 `0.1.0` 开始启用版本号规则。当前版本 `0.2.1` 是 `0.2.0` 运行时基线上的补丁版本，用于已验证的 UI 统一、本地化和文档对齐。
+HyperAgent 从 `0.1.0` 开始启用版本号规则。当前版本 `0.2.2` 是 `0.2.0` 运行时基线上的补丁版本，用于已验证的发布工具链、本地化和文档对齐。
 
 ## 当前基线
 
-- 当前版本：`0.2.1`
+- 当前版本：`0.2.2`
 - 发布基线提交：`1ba6c0db`（UI 统一功能提交的 8 位哈希）
-- Git tag：`v0.2.1`（待发布时创建）
+- Git tag：`v0.2.2`（待发布时创建）
 - Changelog：[`CHANGELOG.md`](../CHANGELOG.md)
 
 ## 版本格式
@@ -22,7 +22,7 @@ MAJOR.MINOR.PATCH
 ## 递增规则
 
 - `0.1.1` 至 `0.1.7`：修复 bug、补充文档、微小 UI 调整，或交付不改变核心数据模型和公开 API 边界的单一能力闭环。
-- `0.2.1`：在 `0.2.0` 基线上交付不改变核心数据模型和公开 API 边界的 UI、本地化、文档或小型体验修正。
+- `0.2.2`：在 `0.2.0` 基线上交付不改变核心数据模型和公开 API 边界的发布工具链、文档或小型体验修正。
 - `0.2.0`、`0.3.0`：调整核心流程、改变 API/持久化/权限/运行时边界，或引入多项需要重点回归的用户流程。
 - `1.0.0`：产品边界、核心数据模型、桌面壳和主要用户流程进入可长期兼容维护状态。
 
@@ -46,6 +46,13 @@ git tag -a vX.Y.Z -m "HyperAgent X.Y.Z"
 ```
 
 7. 推送时先推送提交，再推送 tag；推送前确认 tag 指向预期提交。
+
+## 本地发布入口
+
+- Windows：`powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1`
+- macOS / Linux：`python scripts/build-release.py`
+
+两者都会读取 `.env.release.local`，准备 Tauri 发布配置，重建 Runtime sidecar，并执行 Tauri bundle。
 
 ## 命名约定
 

@@ -5,6 +5,7 @@ backend/**/__pycache__/
 frontend/node_modules/
 frontend/dist/
 frontend/.env.local
+.env.release.local
 frontend/tsconfig.tsbuildinfo
 
 # Local test output and upstream source checkouts kept outside this repository.

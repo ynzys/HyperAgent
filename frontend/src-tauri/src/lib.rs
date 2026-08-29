@@ -450,11 +450,15 @@ pub fn run() {
                 if let Ok(mut sidecar) = app.state::<RuntimeSidecar>().0.lock() {
                     *sidecar = Some(child);
                 }
-                std::thread::spawn(move || {
-                    while let Ok(event) = events.recv() {
+                tauri::async_runtime::spawn(async move {
+                    while let Some(event) = events.recv().await {
                         match event {
-                            CommandEvent::Stdout(line) => log::info!("Runtime: {line}"),
-                            CommandEvent::Stderr(line) => log::warn!("Runtime: {line}"),
+                            CommandEvent::Stdout(line) => {
+                                log::info!("Runtime: {}", String::from_utf8_lossy(&line))
+                            }
+                            CommandEvent::Stderr(line) => {
+                                log::warn!("Runtime: {}", String::from_utf8_lossy(&line))
+                            }
                             CommandEvent::Error(error) => log::error!("Runtime error: {error}"),
                             CommandEvent::Terminated(payload) => {
                                 log::info!("Runtime terminated: {:?}", payload);

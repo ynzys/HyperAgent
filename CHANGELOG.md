@@ -6,7 +6,13 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
-- Reserve this section for changes after `v0.2.3`.
+- Reserve this section for changes after `v0.2.4`.
+
+## [0.2.4] - 2026-08-29
+
+- Generate the Tauri updater manifest during the publish job instead of expecting it from platform builds.
+- Normalize the macOS updater artifact name to avoid collisions and keep the release upload stable.
+- Keep the release workflow and version metadata aligned for the 0.2.4 patch release.
 
 ## [0.2.3] - 2026-08-29
 

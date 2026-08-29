@@ -61,18 +61,32 @@ jobs:
         working-directory: frontend
         run: npm run tauri build -- --target "${{ matrix.target }}"
 
+      - name: Normalize macOS updater artifact
+        if: matrix.platform == 'macos'
+        shell: bash
+        run: |
+          bundle_dir="frontend/src-tauri/target/${{ matrix.target }}/release/bundle/macos"
+          updater="$(find "$bundle_dir" -maxdepth 1 -name '*.app.tar.gz' -print -quit)"
+          if [ -z "$updater" ]; then
+            echo "No macOS updater bundle found"
+            exit 1
+          fi
+          renamed="$bundle_dir/HyperAgent_${{ matrix.target }}.app.tar.gz"
+          mv "$updater" "$renamed"
+          mv "$updater.sig" "$renamed.sig"
+
       - name: Verify release artifacts
         run: python scripts/verify-release-artifacts.py frontend/src-tauri/target/${{ matrix.target }}/release/bundle --platform "${{ matrix.platform }}"
 
       - name: Verify updater artifacts
         shell: bash
         run: |
-          manifest="$(find frontend/src-tauri/target -path '*/release/bundle/*/latest.json' -print -quit)"
-          if [ -z "$manifest" ]; then
-            echo "No updater manifest generated"
+          bundle_dir="frontend/src-tauri/target/${{ matrix.target }}/release/bundle"
+          updater="$(find "$bundle_dir" -type f \( -name '*.app.tar.gz' -o -name '*.exe' -o -name '*.msi' \) -print -quit)"
+          if [ -z "$updater" ] || [ ! -f "$updater.sig" ]; then
+            echo "No signed updater bundle found"
             exit 1
           fi
-          python scripts/test-upgrade-contract.py --manifest "$manifest"
 
       - name: Upload release artifacts
         uses: actions/upload-artifact@v4
@@ -90,6 +104,17 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: release-artifacts
+      - name: Generate updater manifest
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          python scripts/make-update-manifest.py \
+            --version "$version" \
+            --tag "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --dist release-artifacts \
+            --out release-artifacts/latest.json
+      - name: Verify updater manifest
+        run: python scripts/test-upgrade-contract.py --manifest release-artifacts/latest.json
       - uses: softprops/action-gh-release@v2
         with:
           files: release-artifacts/**

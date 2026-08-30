@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { Download, RefreshCw, Save } from "lucide-react";
+import { Download, ExternalLink, RefreshCw, Save } from "lucide-react";
+import { getVersion } from "@tauri-apps/api/app";
 import { isTauri } from "@tauri-apps/api/core";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { useI18n } from "./i18n";
@@ -13,6 +14,7 @@ import {
 
 export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: UpdateCheckInfo | null }) {
   const { t } = useI18n();
+  const [currentVersion, setCurrentVersion] = useState<string | null>(null);
   const [updateUrl, setUpdateUrl] = useState<string>(getConfiguredUpdateUrl());
   const [saved, setSaved] = useState(false);
   const [checking, setChecking] = useState(false);
@@ -22,10 +24,26 @@ export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: Updat
   const [error, setError] = useState<string | null>(null);
   const autoCheckedRef = useRef(false);
 
+  useEffect(() => {
+    if (!isTauri()) return;
+    void getVersion().then(setCurrentVersion).catch(() => {});
+  }, []);
+
   function saveUrl() {
     setConfiguredUpdateUrl(updateUrl);
     setSaved(true);
     window.setTimeout(() => setSaved(false), 2000);
+  }
+
+  function downloadPageUrl(): string | null {
+    if (!updateUrl) return null;
+    try {
+      const parsed = new URL(updateUrl);
+      parsed.pathname = parsed.pathname.replace(/\/[^/]*$/, "/download.html");
+      return parsed.toString();
+    } catch {
+      return null;
+    }
   }
 
   useEffect(() => {
@@ -83,6 +101,10 @@ export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: Updat
     </header>
     {!isTauri() && <p className="settings-status">{t("settings.updatesDesktopOnly")}</p>}
     {isTauri() && <div className="context-settings-form">
+      <div className="settings-status">
+        <strong>{t("settings.currentVersion")}</strong>
+        <p>{currentVersion ?? "…"}</p>
+      </div>
       <label>
         {t("settings.updateUrl")}
         <input
@@ -94,6 +116,12 @@ export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: Updat
         />
         <small>{t("settings.updateUrlHint")}</small>
       </label>
+      {downloadPageUrl() && <p className="settings-status">
+        <a href={downloadPageUrl() ?? undefined} target="_blank" rel="noreferrer">
+          <ExternalLink size={14} /> {t("settings.downloadPage")}
+        </a>
+        <small>{" "}{downloadPageUrl()}</small>
+      </p>}
       <footer className="settings-save-footer">
         <button type="button" onClick={saveUrl} disabled={checking || installing}>
           <Save size={16} /> {saved ? t("settings.saved") : t("settings.saveUpdateUrl")}

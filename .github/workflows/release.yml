@@ -125,6 +125,11 @@ jobs:
             --out release-artifacts/latest.json
       - name: Verify updater manifest
         run: python scripts/test-upgrade-contract.py --manifest release-artifacts/latest.json
+      - name: Generate download page
+        run: |
+          python scripts/make-download-page.py \
+            --manifest release-artifacts/latest.json \
+            --out release-artifacts/download.html
       - name: Upload release artifacts to Aliyun OSS
         run: |
           wget -q https://gosspublic.alicdn.com/ossutil/v2/2.2.1/ossutil-2.2.1-linux-amd64.zip -O /tmp/ossutil.zip
@@ -132,7 +137,7 @@ jobs:
           mv /tmp/ossutil2/ossutil-2.2.1-linux-amd64/ossutil /tmp/ossutil
           chmod +x /tmp/ossutil
 
-          find release-artifacts -type f | while read -r f; do
+          find release-artifacts -type f ! -name "download.html" | while read -r f; do
             NAME=$(basename "$f")
             /tmp/ossutil cp -f "$f" "oss://${OSS_BUCKET}/hyperagent/releases/${GITHUB_REF_NAME}/${NAME}" \
               -e "${OSS_ENDPOINT}" -i "${OSS_ACCESS_KEY_ID}" -k "${OSS_ACCESS_KEY_SECRET}" \
@@ -140,6 +145,10 @@ jobs:
           done
 
           /tmp/ossutil cp -f release-artifacts/latest.json "oss://${OSS_BUCKET}/hyperagent/latest.json" \
+            -e "${OSS_ENDPOINT}" -i "${OSS_ACCESS_KEY_ID}" -k "${OSS_ACCESS_KEY_SECRET}" \
+            --sign-version v4 --region "${OSS_REGION}"
+
+          /tmp/ossutil cp -f release-artifacts/download.html "oss://${OSS_BUCKET}/hyperagent/download.html" \
             -e "${OSS_ENDPOINT}" -i "${OSS_ACCESS_KEY_ID}" -k "${OSS_ACCESS_KEY_SECRET}" \
             --sign-version v4 --region "${OSS_REGION}"
       - uses: softprops/action-gh-release@v2

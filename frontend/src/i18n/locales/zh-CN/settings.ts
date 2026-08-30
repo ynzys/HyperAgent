@@ -20,6 +20,8 @@ export const settings = {
   "settings.updateUrlHint": "留空时不自动检查。修改地址或域名后只需在此更新配置,无需重新发布。",
   "settings.saveUpdateUrl": "保存更新源",
   "settings.saved": "已保存",
+  "settings.currentVersion": "当前版本",
+  "settings.downloadPage": "查看最新安装包下载页",
   "settings.checkForUpdates": "检查更新",
   "settings.checkingUpdates": "正在检查更新...",
   "settings.updateAvailable": "有可用更新。",

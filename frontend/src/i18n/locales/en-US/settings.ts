@@ -20,6 +20,8 @@ export const settings = {
   "settings.updateUrlHint": "Leave empty to skip automatic checks. Changing the address or domain later only requires updating this setting, not a new release.",
   "settings.saveUpdateUrl": "Save update source",
   "settings.saved": "Saved",
+  "settings.currentVersion": "Current version",
+  "settings.downloadPage": "View latest installer downloads",
   "settings.checkForUpdates": "Check for updates",
   "settings.checkingUpdates": "Checking for updates...",
   "settings.updateAvailable": "An update is available.",

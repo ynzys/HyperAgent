@@ -1,14 +1,50 @@
 import { useEffect, useState } from "react";
-import { isTauri } from "@tauri-apps/api/core";
-import { check, type Update } from "@tauri-apps/plugin-updater";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 
-export function useStartupUpdateCheck(): Update | null {
-  const [update, setUpdate] = useState<Update | null>(null);
+export type UpdateCheckInfo = {
+  available: boolean;
+  version: string | null;
+  currentVersion: string | null;
+  body: string | null;
+};
+
+export const UPDATE_URL_STORAGE_KEY = "hyperagent.updateUrl";
+
+export function getConfiguredUpdateUrl(): string {
+  try {
+    return window.localStorage.getItem(UPDATE_URL_STORAGE_KEY)?.trim() ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function setConfiguredUpdateUrl(url: string): void {
+  try {
+    window.localStorage.setItem(UPDATE_URL_STORAGE_KEY, url.trim());
+  } catch {
+    // Storage is best-effort; checks still work with a typed URL for the session.
+  }
+}
+
+export async function checkUpdate(url: string): Promise<UpdateCheckInfo | null> {
+  if (!isTauri() || !url) return null;
+  return await invoke<UpdateCheckInfo>("check_update", { url });
+}
+
+export async function installUpdate(url: string): Promise<void> {
+  if (!isTauri() || !url) return;
+  await invoke("install_update", { url });
+}
+
+export function useStartupUpdateCheck(): UpdateCheckInfo | null {
+  const [update, setUpdate] = useState<UpdateCheckInfo | null>(null);
   useEffect(() => {
     if (!isTauri()) return;
     const timer = setTimeout(() => {
-      void check()
-        .then((next) => { if (next) setUpdate(next); })
+      const url = getConfiguredUpdateUrl();
+      if (!url) return;
+      void checkUpdate(url)
+        .then((next) => { if (next?.available) setUpdate(next); })
         .catch(() => {
           // Startup update checks are best-effort and must not interrupt the workspace.
         });

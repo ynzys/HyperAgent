@@ -12,6 +12,7 @@ use tauri::{
 use tauri_plugin_shell::process::CommandChild;
 #[cfg(not(debug_assertions))]
 use tauri_plugin_shell::{process::CommandEvent, ShellExt};
+use tauri_plugin_updater::UpdaterExt;
 
 const PREVIEW_WEBVIEW_PREFIX: &str = "preview-";
 const MAX_PREVIEW_WEBVIEWS: usize = 16;
@@ -455,6 +456,58 @@ async fn preview_webview_close(
     Ok(())
 }
 
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateCheckInfo {
+    available: bool,
+    version: Option<String>,
+    current_version: Option<String>,
+    body: Option<String>,
+}
+
+fn build_updater(app: &AppHandle, url: &str) -> Result<tauri_plugin_updater::Updater, String> {
+    let parsed = tauri::Url::parse(url).map_err(|error| format!("Invalid update URL: {error}"))?;
+    app.updater_builder()
+        .endpoints(vec![parsed])
+        .map_err(|error| error.to_string())?
+        .build()
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn check_update(app: AppHandle, url: String) -> Result<UpdateCheckInfo, String> {
+    let updater = build_updater(&app, &url)?;
+    match updater.check().await {
+        Ok(Some(update)) => Ok(UpdateCheckInfo {
+            available: true,
+            version: Some(update.version.clone()),
+            current_version: Some(update.current_version.clone()),
+            body: update.body.clone(),
+        }),
+        Ok(None) => Ok(UpdateCheckInfo {
+            available: false,
+            version: None,
+            current_version: None,
+            body: None,
+        }),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+#[tauri::command]
+async fn install_update(app: AppHandle, url: String) -> Result<(), String> {
+    let updater = build_updater(&app, &url)?;
+    let update = updater
+        .check()
+        .await
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "No update available".to_string())?;
+    update
+        .download_and_install(|_, _| {}, || {})
+        .await
+        .map_err(|error| error.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     configure_webview2_loopback_resolution();
@@ -478,6 +531,8 @@ pub fn run() {
             preview_webview_reload,
             preview_webview_close_all,
             preview_webview_close,
+            check_update,
+            install_update,
         ])
         .setup(|app| {
             #[cfg(not(debug_assertions))]

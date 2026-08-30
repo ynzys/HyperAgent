@@ -1,27 +1,43 @@
 import { useEffect, useRef, useState } from "react";
-import { Download, RefreshCw } from "lucide-react";
+import { Download, RefreshCw, Save } from "lucide-react";
 import { isTauri } from "@tauri-apps/api/core";
-import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { useI18n } from "./i18n";
+import {
+  checkUpdate,
+  getConfiguredUpdateUrl,
+  installUpdate,
+  setConfiguredUpdateUrl,
+  type UpdateCheckInfo,
+} from "./useStartupUpdateCheck";
 
-export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: Update | null }) {
+export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: UpdateCheckInfo | null }) {
   const { t } = useI18n();
+  const [updateUrl, setUpdateUrl] = useState<string>(getConfiguredUpdateUrl());
+  const [saved, setSaved] = useState(false);
   const [checking, setChecking] = useState(false);
   const [installing, setInstalling] = useState(false);
-  const [update, setUpdate] = useState<Update | null>(initialUpdate);
-  const [message, setMessage] = useState<string | null>(initialUpdate ? t("settings.updateAvailable") : null);
+  const [update, setUpdate] = useState<UpdateCheckInfo | null>(initialUpdate);
+  const [message, setMessage] = useState<string | null>(initialUpdate?.available ? t("settings.updateAvailable") : null);
   const [error, setError] = useState<string | null>(null);
   const autoCheckedRef = useRef(false);
+
+  function saveUrl() {
+    setConfiguredUpdateUrl(updateUrl);
+    setSaved(true);
+    window.setTimeout(() => setSaved(false), 2000);
+  }
 
   useEffect(() => {
     if (!isTauri() || initialUpdate || autoCheckedRef.current) return;
     autoCheckedRef.current = true;
     void (async () => {
+      const url = getConfiguredUpdateUrl();
+      if (!url) return;
       try {
-        const nextUpdate = await check();
+        const nextUpdate = await checkUpdate(url);
         setUpdate(nextUpdate);
-        setMessage(nextUpdate ? t("settings.updateAvailable") : t("settings.upToDate"));
+        setMessage(nextUpdate?.available ? t("settings.updateAvailable") : t("settings.upToDate"));
       } catch {
         // Automatic checks are best-effort; manual checking remains available.
       }
@@ -34,9 +50,9 @@ export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: Updat
     setError(null);
     setMessage(null);
     try {
-      const nextUpdate = await check();
+      const nextUpdate = await checkUpdate(updateUrl);
       setUpdate(nextUpdate);
-      setMessage(nextUpdate ? t("settings.updateAvailable") : t("settings.upToDate"));
+      setMessage(nextUpdate?.available ? t("settings.updateAvailable") : t("settings.upToDate"));
     } catch (reason) {
       setError((reason as Error).message);
     } finally {
@@ -44,12 +60,12 @@ export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: Updat
     }
   }
 
-  async function installUpdate() {
+  async function installUpdateAndRelaunch() {
     if (!update) return;
     setInstalling(true);
     setError(null);
     try {
-      await update.downloadAndInstall();
+      await installUpdate(updateUrl);
       await relaunch();
     } catch (reason) {
       setError((reason as Error).message);
@@ -67,7 +83,23 @@ export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: Updat
     </header>
     {!isTauri() && <p className="settings-status">{t("settings.updatesDesktopOnly")}</p>}
     {isTauri() && <div className="context-settings-form">
-      {update && <div className="settings-status">
+      <label>
+        {t("settings.updateUrl")}
+        <input
+          type="url"
+          value={updateUrl}
+          placeholder={t("settings.updateUrlPlaceholder")}
+          onChange={(event) => setUpdateUrl(event.target.value)}
+          disabled={checking || installing}
+        />
+        <small>{t("settings.updateUrlHint")}</small>
+      </label>
+      <footer className="settings-save-footer">
+        <button type="button" onClick={saveUrl} disabled={checking || installing}>
+          <Save size={16} /> {saved ? t("settings.saved") : t("settings.saveUpdateUrl")}
+        </button>
+      </footer>
+      {update?.available && update.version && <div className="settings-status">
         <strong>{t("settings.updateVersion", { version: update.version })}</strong>
         {update.body && <p>{update.body}</p>}
       </div>}
@@ -77,7 +109,7 @@ export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: Updat
         <button type="button" onClick={() => void checkForUpdates()} disabled={checking || installing}>
           <RefreshCw size={16} /> {checking ? t("settings.checkingUpdates") : t("settings.checkForUpdates")}
         </button>
-        {update && <button type="button" className="primary" onClick={() => void installUpdate()} disabled={checking || installing}>
+        {update?.available && <button type="button" className="primary" onClick={() => void installUpdateAndRelaunch()} disabled={checking || installing}>
           <Download size={16} /> {installing ? t("settings.installingUpdate") : t("settings.installUpdate")}
         </button>}
       </footer>

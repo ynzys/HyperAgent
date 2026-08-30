@@ -6,7 +6,13 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
-- Reserve this section for changes after `v0.2.8`.
+- Reserve this section for changes after `v0.2.9`.
+
+## [0.2.9] - 2026-08-30
+
+- Upgrade GitHub Actions to their Node 24 based major versions to clear the Node.js 20 runtime deprecation warning.
+- Provide a checked-in updater plugin configuration so local `tauri dev` launches succeed without a release-injected config.
+- Fix the publish job so GitHub Releases publish automatically: restrict uploaded assets to uniquely named installers, signatures and manifests, and force a non-draft release (previously multi-platform duplicate files made the upload fail and left releases in Draft).
 
 ## [0.2.8] - 2026-08-30
 

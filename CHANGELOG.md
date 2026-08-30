@@ -6,7 +6,14 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
-- Reserve this section for changes after `v0.2.7`.
+- Reserve this section for changes after `v0.2.8`.
+
+## [0.2.8] - 2026-08-30
+
+- Make the update source URL configurable at runtime in the Updates settings page instead of embedding it at build time, so the update host or domain can change without a new release.
+- Generate an installer download index page (`download.html`) on every release, publish it alongside the updater manifest, and link it from the Updates settings page for manual downloads.
+- Show the current application version in the Updates settings page.
+- Publish release artifacts (updater manifest, installers, download page) to the Aliyun OSS update source under the `hyperagent/` prefix.
 
 ## [0.2.7] - 2026-08-30
 

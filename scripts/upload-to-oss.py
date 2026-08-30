@@ -18,7 +18,7 @@ def require_env(name: str) -> str:
 
 
 def upload_path(bucket: oss2.Bucket, local: Path, key: str, acl: str, flatten: bool) -> None:
-    headers = {"x-oss-object-acl": acl}
+    headers = {"x-oss-object-acl": acl} if acl else {}
     if local.is_file():
         bucket.put_object_from_file(key, str(local), headers=headers)
         print(f"uploaded {key} ({local.stat().st_size} bytes)")
@@ -40,7 +40,7 @@ def main() -> int:
     parser.add_argument("--local", required=True, type=Path, help="Local file or directory to upload")
     parser.add_argument("--bucket", default="", help="OSS bucket name (defaults to OSS_BUCKET env)")
     parser.add_argument("--prefix", required=True, help="OSS object key (file) or key prefix (directory)")
-    parser.add_argument("--acl", default="public-read", help="Object ACL, default public-read")
+    parser.add_argument("--acl", default="", help="Object ACL (e.g. public-read). Empty inherits the bucket ACL")
     parser.add_argument("--flatten", action="store_true", help="Flatten directory uploads to file names only")
     args = parser.parse_args()
 

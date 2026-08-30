@@ -102,15 +102,15 @@ jobs:
     runs-on: ubuntu-latest
     env:
       OSS_ENDPOINT: ${{ vars.OSS_ENDPOINT }}
+      OSS_REGION: ${{ vars.OSS_REGION }}
       OSS_ACCESS_KEY_ID: ${{ secrets.OSS_ACCESS_KEY_ID }}
       OSS_ACCESS_KEY_SECRET: ${{ secrets.OSS_ACCESS_KEY_SECRET }}
+      OSS_BUCKET: ${{ vars.OSS_BUCKET }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - name: Install upload dependencies
-        run: python -m pip install oss2
       - uses: actions/download-artifact@v4
         with:
           path: release-artifacts
@@ -127,15 +127,21 @@ jobs:
         run: python scripts/test-upgrade-contract.py --manifest release-artifacts/latest.json
       - name: Upload release artifacts to Aliyun OSS
         run: |
-          python scripts/upload-to-oss.py \
-            --local release-artifacts \
-            --bucket "${{ vars.OSS_BUCKET }}" \
-            --prefix "hyperagent/releases/${GITHUB_REF_NAME}" \
-            --flatten
-          python scripts/upload-to-oss.py \
-            --local release-artifacts/latest.json \
-            --bucket "${{ vars.OSS_BUCKET }}" \
-            --prefix "hyperagent/latest.json"
+          wget -q https://gosspublic.alicdn.com/ossutil/v2/2.2.1/ossutil-2.2.1-linux-amd64.zip -O /tmp/ossutil.zip
+          unzip -q /tmp/ossutil.zip -d /tmp/ossutil2
+          mv /tmp/ossutil2/ossutil-2.2.1-linux-amd64/ossutil /tmp/ossutil
+          chmod +x /tmp/ossutil
+
+          find release-artifacts -type f | while read -r f; do
+            NAME=$(basename "$f")
+            /tmp/ossutil cp -f "$f" "oss://${OSS_BUCKET}/hyperagent/releases/${GITHUB_REF_NAME}/${NAME}" \
+              -e "${OSS_ENDPOINT}" -i "${OSS_ACCESS_KEY_ID}" -k "${OSS_ACCESS_KEY_SECRET}" \
+              --sign-version v4 --region "${OSS_REGION}"
+          done
+
+          /tmp/ossutil cp -f release-artifacts/latest.json "oss://${OSS_BUCKET}/hyperagent/latest.json" \
+            -e "${OSS_ENDPOINT}" -i "${OSS_ACCESS_KEY_ID}" -k "${OSS_ACCESS_KEY_SECRET}" \
+            --sign-version v4 --region "${OSS_REGION}"
       - uses: softprops/action-gh-release@v2
         with:
           files: release-artifacts/**

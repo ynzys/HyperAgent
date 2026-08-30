@@ -153,5 +153,12 @@ jobs:
             --sign-version v4 --region "${OSS_REGION}"
       - uses: softprops/action-gh-release@v2
         with:
-          files: release-artifacts/**
+          files: |
+            release-artifacts/*.msi
+            release-artifacts/*-setup.exe
+            release-artifacts/*.app.tar.gz
+            release-artifacts/*.sig
+            release-artifacts/latest.json
+            release-artifacts/download.html
           generate_release_notes: true
+          draft: false

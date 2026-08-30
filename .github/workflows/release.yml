@@ -100,8 +100,17 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: build
     runs-on: ubuntu-latest
+    env:
+      OSS_ENDPOINT: ${{ vars.OSS_ENDPOINT }}
+      OSS_ACCESS_KEY_ID: ${{ secrets.OSS_ACCESS_KEY_ID }}
+      OSS_ACCESS_KEY_SECRET: ${{ secrets.OSS_ACCESS_KEY_SECRET }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install upload dependencies
+        run: python -m pip install oss2
       - uses: actions/download-artifact@v4
         with:
           path: release-artifacts
@@ -111,11 +120,22 @@ jobs:
           python scripts/make-update-manifest.py \
             --version "$version" \
             --tag "$GITHUB_REF_NAME" \
-            --repo "$GITHUB_REPOSITORY" \
+            --base-url "${{ vars.UPDATE_BASE_URL }}" \
             --dist release-artifacts \
             --out release-artifacts/latest.json
       - name: Verify updater manifest
         run: python scripts/test-upgrade-contract.py --manifest release-artifacts/latest.json
+      - name: Upload release artifacts to Aliyun OSS
+        run: |
+          python scripts/upload-to-oss.py \
+            --local release-artifacts \
+            --bucket "${{ vars.OSS_BUCKET }}" \
+            --prefix "hyperagent/releases/${GITHUB_REF_NAME}" \
+            --flatten
+          python scripts/upload-to-oss.py \
+            --local release-artifacts/latest.json \
+            --bucket "${{ vars.OSS_BUCKET }}" \
+            --prefix "hyperagent/latest.json"
       - uses: softprops/action-gh-release@v2
         with:
           files: release-artifacts/**

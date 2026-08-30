@@ -1,0 +1,64 @@
+name: Sync release to Aliyun OSS
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to sync to OSS (default: latest)"
+        required: false
+        default: latest
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    env:
+      OSS_ENDPOINT: ${{ vars.OSS_ENDPOINT }}
+      OSS_ACCESS_KEY_ID: ${{ secrets.OSS_ACCESS_KEY_ID }}
+      OSS_ACCESS_KEY_SECRET: ${{ secrets.OSS_ACCESS_KEY_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install upload dependencies
+        run: python -m pip install oss2
+      - name: Resolve release tag
+        id: resolve
+        run: |
+          TAG="${{ github.event.inputs.tag }}"
+          if [ -z "$TAG" ] || [ "$TAG" = "latest" ]; then
+            TAG="$(gh release view --repo "${{ github.repository }}" --json tagName --jq .tagName)"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Download release assets
+        run: |
+          gh release download "${{ steps.resolve.outputs.tag }}" --repo "${{ github.repository }}" --clobber --dir release-artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Generate updater manifest
+        run: |
+          python scripts/make-update-manifest.py \
+            --version "${{ steps.resolve.outputs.version }}" \
+            --tag "${{ steps.resolve.outputs.tag }}" \
+            --base-url "${{ vars.UPDATE_BASE_URL }}" \
+            --dist release-artifacts \
+            --out release-artifacts/latest.json
+      - name: Verify updater manifest
+        run: python scripts/test-upgrade-contract.py --manifest release-artifacts/latest.json
+      - name: Upload release artifacts to Aliyun OSS
+        run: |
+          python scripts/upload-to-oss.py \
+            --local release-artifacts \
+            --bucket "${{ vars.OSS_BUCKET }}" \
+            --prefix "hyperagent/releases/${{ steps.resolve.outputs.tag }}" \
+            --flatten
+          python scripts/upload-to-oss.py \
+            --local release-artifacts/latest.json \
+            --bucket "${{ vars.OSS_BUCKET }}" \
+            --prefix "hyperagent/latest.json"

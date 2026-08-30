@@ -77,6 +77,47 @@ fn runtime_data_root() -> Result<std::path::PathBuf, String> {
     Ok(home.join(".hyperagent"))
 }
 
+fn desktop_log_root() -> Option<std::path::PathBuf> {
+    let home = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(std::path::PathBuf::from)?;
+    Some(home.join(".hyperagent").join("logs"))
+}
+
+fn desktop_log_targets() -> Vec<tauri_plugin_log::Target> {
+    let mut targets = vec![tauri_plugin_log::Target::new(
+        tauri_plugin_log::TargetKind::Stdout,
+    )];
+    if let Some(path) = desktop_log_root() {
+        targets.push(tauri_plugin_log::Target::new(
+            tauri_plugin_log::TargetKind::Folder {
+                path,
+                file_name: Some("hyperagent-desktop.log".to_string()),
+            },
+        ));
+    }
+    targets
+}
+
+#[cfg(not(debug_assertions))]
+fn write_sidecar_log(
+    file: &mut Option<std::fs::File>,
+    started: std::time::Instant,
+    stream: &str,
+    text: &str,
+) {
+    use std::io::Write;
+    if let Some(file) = file {
+        let _ = writeln!(
+            file,
+            "[+{:.1}s] [{}] {}",
+            started.elapsed().as_secs_f32(),
+            stream,
+            text
+        );
+    }
+}
+
 #[cfg(not(debug_assertions))]
 fn wait_for_runtime(port: u16) -> Result<(), String> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
@@ -420,6 +461,12 @@ pub fn run() {
     tauri::Builder::default()
         .manage(PreviewWebviewRegistry::default())
         .manage(RuntimeSidecar::default())
+        .plugin(
+            tauri_plugin_log::Builder::new()
+                .level(log::LevelFilter::Info)
+                .targets(desktop_log_targets())
+                .build(),
+        )
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_shell::init())
@@ -438,6 +485,12 @@ pub fn run() {
                 let data_root = runtime_data_root()?;
                 let log_root = data_root.join("logs");
                 std::fs::create_dir_all(&log_root)?;
+                let sidecar_log = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(log_root.join("runtime-sidecar.log"))
+                    .ok();
+                let sidecar_started = std::time::Instant::now();
                 let (mut events, child) = app
                     .shell()
                     .sidecar("hyperagent-runtime")
@@ -451,17 +504,31 @@ pub fn run() {
                     *sidecar = Some(child);
                 }
                 tauri::async_runtime::spawn(async move {
+                    let mut sidecar_log = sidecar_log;
                     while let Some(event) = events.recv().await {
                         match event {
                             CommandEvent::Stdout(line) => {
-                                log::info!("Runtime: {}", String::from_utf8_lossy(&line))
+                                let text = String::from_utf8_lossy(&line);
+                                log::info!("Runtime: {}", text);
+                                write_sidecar_log(&mut sidecar_log, sidecar_started, "stdout", &text);
                             }
                             CommandEvent::Stderr(line) => {
-                                log::warn!("Runtime: {}", String::from_utf8_lossy(&line))
+                                let text = String::from_utf8_lossy(&line);
+                                log::warn!("Runtime: {}", text);
+                                write_sidecar_log(&mut sidecar_log, sidecar_started, "stderr", &text);
                             }
-                            CommandEvent::Error(error) => log::error!("Runtime error: {error}"),
+                            CommandEvent::Error(error) => {
+                                log::error!("Runtime error: {error}");
+                                write_sidecar_log(&mut sidecar_log, sidecar_started, "error", &error);
+                            }
                             CommandEvent::Terminated(payload) => {
                                 log::info!("Runtime terminated: {:?}", payload);
+                                write_sidecar_log(
+                                    &mut sidecar_log,
+                                    sidecar_started,
+                                    "terminated",
+                                    &format!("{:?}", payload),
+                                );
                                 break;
                             }
                             _ => {}
@@ -478,13 +545,6 @@ pub fn run() {
                 ))?)?;
             }
 
-            if cfg!(debug_assertions) {
-                app.handle().plugin(
-                    tauri_plugin_log::Builder::default()
-                        .level(log::LevelFilter::Info)
-                        .build(),
-                )?;
-            }
             Ok(())
         })
         .build(tauri::generate_context!())

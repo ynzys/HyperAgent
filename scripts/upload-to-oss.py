@@ -20,8 +20,11 @@ def require_env(name: str) -> str:
 def upload_path(bucket: oss2.Bucket, local: Path, key: str, acl: str, flatten: bool) -> None:
     headers = {"x-oss-object-acl": acl} if acl else {}
     if local.is_file():
-        bucket.put_object_from_file(key, str(local), headers=headers)
-        print(f"uploaded {key} ({local.stat().st_size} bytes)")
+        try:
+            bucket.put_object_from_file(key, str(local), headers=headers)
+            print(f"uploaded {key} ({local.stat().st_size} bytes)")
+        except oss2.exceptions.AccessDenied as exc:
+            report_denied(bucket, key, exc)
         return
     for candidate in sorted(local.rglob("*")):
         if not candidate.is_file():
@@ -31,8 +34,23 @@ def upload_path(bucket: oss2.Bucket, local: Path, key: str, acl: str, flatten: b
         else:
             relative = candidate.relative_to(local).as_posix()
             target_key = f"{key.rstrip('/')}/{relative}"
-        bucket.put_object_from_file(target_key, str(candidate), headers=headers)
-        print(f"uploaded {target_key} ({candidate.stat().st_size} bytes)")
+        try:
+            bucket.put_object_from_file(target_key, str(candidate), headers=headers)
+            print(f"uploaded {target_key} ({candidate.stat().st_size} bytes)")
+        except oss2.exceptions.AccessDenied as exc:
+            report_denied(bucket, target_key, exc)
+
+
+def report_denied(bucket: oss2.Bucket, key: str, exc: oss2.exceptions.AccessDenied) -> None:
+    try:
+        bucket_acl = bucket.get_bucket_acl().acl
+    except Exception as acl_error:
+        bucket_acl = f"<cannot read bucket ACL: {acl_error}>"
+    raise SystemExit(
+        f"AccessDenied uploading {key}: {exc.details.get('Message', str(exc))}\n"
+        f"Bucket ACL: {bucket_acl}\n"
+        "Check that the AccessKey identity has oss:PutObject permission on this bucket."
+    )
 
 
 def main() -> int:

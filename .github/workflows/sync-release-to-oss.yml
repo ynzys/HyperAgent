@@ -51,13 +51,26 @@ jobs:
             --out release-artifacts/latest.json
       - name: Verify updater manifest
         run: python scripts/test-upgrade-contract.py --manifest release-artifacts/latest.json
-      - name: Upload release artifacts to Aliyun OSS
+      - name: Diagnose OSS identity
+        run: |
+          echo "=== Buckets visible to this AccessKey ==="
+          /tmp/ossutil ls -e "${OSS_ENDPOINT}" -i "${OSS_ACCESS_KEY_ID}" -k "${OSS_ACCESS_KEY_SECRET}" \
+            --sign-version v4 --region "${OSS_REGION}" || echo "ossutil ls failed"
+        shell: bash
+      - name: Install ossutil
         run: |
           wget -q https://gosspublic.alicdn.com/ossutil/v2/2.2.1/ossutil-2.2.1-linux-amd64.zip -O /tmp/ossutil.zip
           unzip -q /tmp/ossutil.zip -d /tmp/ossutil2
           mv /tmp/ossutil2/ossutil-2.2.1-linux-amd64/ossutil /tmp/ossutil
           chmod +x /tmp/ossutil
-
+      - name: Diagnose OSS identity
+        run: |
+          echo "=== Buckets visible to this AccessKey ==="
+          /tmp/ossutil ls -e "${OSS_ENDPOINT}" -i "${OSS_ACCESS_KEY_ID}" -k "${OSS_ACCESS_KEY_SECRET}" \
+            --sign-version v4 --region "${OSS_REGION}" || echo "ossutil ls failed"
+        shell: bash
+      - name: Upload release artifacts to Aliyun OSS
+        run: |
           find release-artifacts -type f | while read -r f; do
             NAME=$(basename "$f")
             /tmp/ossutil cp -f "$f" "oss://${OSS_BUCKET}/hyperagent/releases/${{ steps.resolve.outputs.tag }}/${NAME}" \

@@ -6,7 +6,12 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
-- Reserve this section for changes after `v0.2.4`.
+- Reserve this section for changes after `v0.2.5`.
+
+## [0.2.5] - 2026-08-30
+
+- Replace the retired GitHub Actions `macos-13` Intel runner with the supported `macos-15-intel` label.
+- Keep the cross-platform release matrix and version metadata aligned for the 0.2.5 patch release.
 
 ## [0.2.4] - 2026-08-29
 

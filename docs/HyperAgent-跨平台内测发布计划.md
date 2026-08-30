@@ -244,7 +244,7 @@ push tag v0.2.1
   │     ├── build arm64 sidecar
   │     ├── build Tauri dmg
   │     └── install/start/smoke
-  └── macos-13 x86_64
+  └── macos-15-intel x86_64
         ├── build x86_64 sidecar
         ├── build Tauri dmg
         └── install/start/smoke

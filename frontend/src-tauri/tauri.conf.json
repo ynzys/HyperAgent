@@ -26,6 +26,14 @@
       "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http://127.0.0.1:* http://localhost:*; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost http://127.0.0.1:* http://localhost:* ws://127.0.0.1:*; media-src 'self' data: blob: http://127.0.0.1:* http://localhost:*; frame-src 'self' http://127.0.0.1:* http://localhost:*; object-src 'none'; base-uri 'self'"
     }
   },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDNBMjg1RkNBMEZBMjgwOUYKUldTZmdLSVB5bDhvT3RtbW54aFN4TmxFT1VxS2ZiVnRna0RtOTQvK0Nkc0VwYmUxTWk3cWxkcDEK",
+      "endpoints": [
+        "https://hdupdate.myseek.fun/hyperagent/latest.json"
+      ]
+    }
+  },
   "bundle": {
     "active": true,
     "externalBin": [

@@ -5,6 +5,7 @@ import { api, type ApprovalDecision, type Conversation, type Detail, type Messag
 import { ArchiveProjectDialog, DeleteConversationDialog, DeleteProjectDialog, RemoveProjectDialog } from "./DeleteDialog";
 import type { PendingDeletion } from "./DeleteDialog";
 import { Settings } from "./Settings";
+import { useStartupUpdateCheck } from "./useStartupUpdateCheck";
 import { MessageView } from "./MessageView";
 import { Composer, type ComposerSessionState } from "./Composer";
 import { ApprovalCard } from "./ApprovalCard";
@@ -152,6 +153,7 @@ export function App() {
   const activePreviewWorkspaceKey = previewWorkspaceKey(state.project?.id, state.selectedConversationId);
   const previewOpen = Boolean(activePreviewWorkspaceKey && state.previewOpenByWorkspace[activePreviewWorkspaceKey]);
   const previewOccluded = Boolean(state.showSettings || state.notice || state.pendingDeletion || pendingProjectDeletion || pendingProjectArchive || pendingProjectRemoval || activeProjectDragId || activeConversationDrag);
+  const startupUpdate = useStartupUpdateCheck();
 
   const workspace = useWorkspaceNavigation({
     state,
@@ -870,6 +872,7 @@ export function App() {
       theme={state.theme}
       resolvedTheme={resolvedTheme}
       accent={state.accent}
+      startupUpdate={startupUpdate}
       onClose={closeSettings}
       onThemeChange={(theme) => dispatch({ type: "SET_THEME", value: theme })}
       onAccentChange={(accent) => dispatch({ type: "SET_ACCENT", value: accent })}

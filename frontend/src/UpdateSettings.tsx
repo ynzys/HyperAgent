@@ -1,17 +1,32 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Download, RefreshCw } from "lucide-react";
 import { isTauri } from "@tauri-apps/api/core";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { useI18n } from "./i18n";
 
-export function UpdateSettings() {
+export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: Update | null }) {
   const { t } = useI18n();
   const [checking, setChecking] = useState(false);
   const [installing, setInstalling] = useState(false);
-  const [update, setUpdate] = useState<Update | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
+  const [update, setUpdate] = useState<Update | null>(initialUpdate);
+  const [message, setMessage] = useState<string | null>(initialUpdate ? t("settings.updateAvailable") : null);
   const [error, setError] = useState<string | null>(null);
+  const autoCheckedRef = useRef(false);
+
+  useEffect(() => {
+    if (!isTauri() || initialUpdate || autoCheckedRef.current) return;
+    autoCheckedRef.current = true;
+    void (async () => {
+      try {
+        const nextUpdate = await check();
+        setUpdate(nextUpdate);
+        setMessage(nextUpdate ? t("settings.updateAvailable") : t("settings.upToDate"));
+      } catch {
+        // Automatic checks are best-effort; manual checking remains available.
+      }
+    })();
+  }, []);
 
   async function checkForUpdates() {
     if (!isTauri()) return;

@@ -71,6 +71,15 @@
   color: var(--text-strong);
 }
 
+.settings-nav-update-dot {
+  width: 8px;
+  height: 8px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: var(--accent);
+  flex: none;
+}
+
 .settings-navigation-foot {
   margin: auto 0 13px 1px;
   color: var(--text-subtle);

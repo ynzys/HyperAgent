@@ -6,7 +6,13 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
-- Reserve this section for changes after `v0.2.6`.
+- Reserve this section for changes after `v0.2.7`.
+
+## [0.2.7] - 2026-08-30
+
+- Check for signed updates automatically at desktop startup and when the Updates settings page opens, and show a settings navigation indicator when an update is available.
+- Release 0.2.7 as the end-to-end verification patch for the signed auto-update pipeline from 0.2.6.
+- Keep the release workflow and version metadata aligned for the 0.2.7 patch release.
 
 ## [0.2.6] - 2026-08-30
 

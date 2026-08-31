@@ -6,7 +6,6 @@ import { ArchiveProjectDialog, DeleteConversationDialog, DeleteProjectDialog, Re
 import type { PendingDeletion } from "./DeleteDialog";
 import { Settings } from "./Settings";
 import { useStartupUpdateCheck } from "./useStartupUpdateCheck";
-import { useUpdateReadyReload } from "./useUpdateReadyReload";
 import { MessageView } from "./MessageView";
 import { Composer, type ComposerSessionState } from "./Composer";
 import { ApprovalCard } from "./ApprovalCard";
@@ -155,7 +154,6 @@ export function App() {
   const previewOpen = Boolean(activePreviewWorkspaceKey && state.previewOpenByWorkspace[activePreviewWorkspaceKey]);
   const previewOccluded = Boolean(state.showSettings || state.notice || state.pendingDeletion || pendingProjectDeletion || pendingProjectArchive || pendingProjectRemoval || activeProjectDragId || activeConversationDrag);
   const startupUpdate = useStartupUpdateCheck();
-  const updateReady = useUpdateReadyReload();
 
   const workspace = useWorkspaceNavigation({
     state,
@@ -862,7 +860,6 @@ export function App() {
     />
     {previewOpen && !previewMaximized && <div className="pane-resizer preview-resizer" role="separator" aria-orientation="vertical" aria-label={t("chat.resizePreview")} tabIndex={0} onPointerDown={beginPaneResize("preview")} onKeyDown={handlePaneResizeKey("preview")} />}
     {state.notice && <div className="notice" role="alert"><span>{state.notice}</span><button onClick={() => dispatch({ type: "SET", key: "notice", value: null })}>{t("chat.dismiss")}</button></div>}
-    {updateReady.ready.ready && <div className="notice update-ready" role="alert"><span>{t("settings.updateReadyRestart")}{updateReady.ready.update?.version ? ` (${updateReady.ready.update.version})` : ""}</span><button onClick={() => void updateReady.restart().catch((reason: Error) => dispatch({ type: "SET", key: "notice", value: reason.message }))}>{t("settings.restartNow")}</button></div>}
     {state.pendingDeletion && <DeleteConversationDialog conversation={state.pendingDeletion} deleting={state.conversationActionId === state.pendingDeletion.id} onCancel={() => dispatch({ type: "SET", key: "pendingDeletion", value: null })} onConfirm={deleteConversation} />}
     {pendingProjectArchive && <ArchiveProjectDialog project={pendingProjectArchive} archiving={state.projectActionId === pendingProjectArchive.id} onCancel={() => setPendingProjectArchive(null)} onConfirm={archiveProject} />}
     {pendingProjectRemoval && <RemoveProjectDialog project={pendingProjectRemoval} removing={state.projectActionId === pendingProjectRemoval.id} onCancel={() => setPendingProjectRemoval(null)} onConfirm={removeProject} />}

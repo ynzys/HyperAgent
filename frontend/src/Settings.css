@@ -503,6 +503,19 @@
   gap: 8px;
 }
 
+.settings-update-ready {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--danger-border);
+  border-radius: var(--radius-lg);
+  background: var(--danger-surface);
+  color: var(--danger-text);
+  font-size: var(--font-size-help);
+}
+
 .profile-form > .settings-save-footer {
   margin-top: 7px;
 }

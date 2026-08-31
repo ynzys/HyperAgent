@@ -6,7 +6,11 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
-- Reserve this section for changes after `v0.2.20`.
+- Reserve this section for changes after `v0.2.21`.
+
+## [0.2.21] - 2026-09-01
+
+- Keep the downloaded-update prompt inside Settings → Updates, with an explicit restart action and an automatic installation attempt when the application closes.
 
 ## [0.2.20] - 2026-08-31
 

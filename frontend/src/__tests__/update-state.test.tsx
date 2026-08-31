@@ -24,9 +24,11 @@ vi.mock("@tauri-apps/api/core", () => ({
 
 vi.mock("@tauri-apps/api/event", () => ({ listen: nativeUpdate.listen }));
 vi.mock("@tauri-apps/plugin-process", () => ({ relaunch: nativeUpdate.relaunch }));
+vi.mock("@tauri-apps/api/app", () => ({ getVersion: vi.fn().mockResolvedValue("0.2.20") }));
 
 import { useStartupUpdateCheck } from "../useStartupUpdateCheck";
 import { useUpdateReadyReload } from "../useUpdateReadyReload";
+import { UpdateSettings } from "../UpdateSettings";
 
 function UpdateReadyProbe() {
   const { ready, restart } = useUpdateReadyReload();
@@ -106,5 +108,22 @@ describe("update ready state", () => {
       downloaded: 50,
       total: 100,
     });
+  });
+
+  it("renders the restart action inside the Updates page", async () => {
+    nativeUpdate.invoke.mockImplementation((command: string) => {
+      if (command === "get_pending_update") {
+        return Promise.resolve({ version: "0.2.21", body: null });
+      }
+      return Promise.resolve(undefined);
+    });
+    render(<UpdateSettings
+      initialUpdate={{ available: true, version: "0.2.21", currentVersion: "0.2.20", body: null }}
+    />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Update downloaded (0.2.21)");
+    fireEvent.click(screen.getByRole("button", { name: "Restart to finish" }));
+    await waitFor(() => expect(nativeUpdate.invoke).toHaveBeenCalledWith("install_downloaded"));
+    expect(nativeUpdate.relaunch).toHaveBeenCalledTimes(1);
   });
 });

@@ -32,6 +32,7 @@ export const settings = {
   "settings.installingUpdate": "正在安装更新...",
   "settings.downloadingUpdate": "正在下载更新... {percent}%",
   "settings.updateReadyRestart": "更新已下载完成",
+  "settings.updateCloseToInstall": "关闭程序后将自动安装更新。",
   "settings.restartNow": "重启以完成更新",
   "settings.localPreferences": "本地偏好",
   "settings.runtime": "运行时",

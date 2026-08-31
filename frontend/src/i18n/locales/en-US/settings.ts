@@ -32,6 +32,7 @@ export const settings = {
   "settings.installingUpdate": "Installing update...",
   "settings.downloadingUpdate": "Downloading update... {percent}%",
   "settings.updateReadyRestart": "Update downloaded",
+  "settings.updateCloseToInstall": "Closing the app will install the update automatically.",
   "settings.restartNow": "Restart to finish",
   "settings.localPreferences": "LOCAL PREFERENCES",
   "settings.runtime": "RUNTIME",

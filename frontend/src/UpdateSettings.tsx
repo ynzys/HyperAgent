@@ -8,19 +8,17 @@ import {
   checkUpdate,
   clearUpdateProgress,
   downloadUpdate,
-  getPendingUpdate,
   getStoredUpdateProgress,
   getConfiguredUpdateUrl,
   onUpdateDownloadProgress,
-  onUpdateDownloaded,
   setConfiguredUpdateUrl,
   storeUpdateProgress,
   type UpdateCheckInfo,
   type UpdateDownloadProgress,
-  type UpdateDownloadedEvent,
 } from "./useStartupUpdateCheck";
 
 import { clearUpdateInstalling, UPDATE_INSTALLING_KEY } from "./useStartupUpdateCheck";
+import { useUpdateReadyReload } from "./useUpdateReadyReload";
 
 export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: UpdateCheckInfo | null }) {
   const { t } = useI18n();
@@ -41,38 +39,10 @@ export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: Updat
   const [message, setMessage] = useState<string | null>(initialUpdate?.available ? t("settings.updateAvailable") : null);
   const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState<UpdateDownloadProgress | null>(() => getStoredUpdateProgress());
-  const [ready, setReady] = useState<UpdateDownloadedEvent | null>(null);
+  const updateReady = useUpdateReadyReload();
   const autoCheckedRef = useRef(false);
 
   const [urlError, setUrlError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!isTauri()) return;
-    let disposed = false;
-    let unlisten: (() => void) | null = null;
-    void getPendingUpdate().then((pending) => {
-      if (disposed) return;
-      setReady(pending);
-      if (pending) {
-        clearUpdateProgress();
-        setInstalling(true);
-      }
-    }).catch((reason) => {
-      if (!disposed) setError((reason as Error).message);
-    });
-    void onUpdateDownloaded((pending) => {
-      if (disposed) return;
-      clearUpdateProgress();
-      setReady(pending);
-      setInstalling(true);
-    }).then((callback) => {
-      if (!disposed) unlisten = callback;
-    });
-    return () => {
-      disposed = true;
-      unlisten?.();
-    };
-  }, []);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -228,13 +198,21 @@ export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: Updat
         <p>{t("settings.downloadingUpdate", { percent: Math.round((progress.downloaded / progress.total) * 100) })}</p>
         <progress className="update-progress" value={progress.downloaded} max={progress.total} />
       </div>}
-      {ready && <div className="settings-status" role="status">{t("settings.updateReadyRestart")}</div>}
-      {installing && !ready && !progress?.total && <div className="settings-status" role="status">{t("settings.installingUpdate")}</div>}
+      {updateReady.ready.ready && <div className="settings-update-ready" role="alert">
+        <div>
+          <strong>{t("settings.updateReadyRestart")}{updateReady.ready.update?.version ? ` (${updateReady.ready.update.version})` : ""}</strong>
+          <p>{t("settings.updateCloseToInstall")}</p>
+        </div>
+        <button type="button" className="primary" onClick={() => {
+          void updateReady.restart().catch((reason: Error) => setError(reason.message));
+        }}>{t("settings.restartNow")}</button>
+      </div>}
+      {installing && !updateReady.ready.ready && !progress?.total && <div className="settings-status" role="status">{t("settings.installingUpdate")}</div>}
       <footer className="settings-save-footer">
         <button type="button" className="primary" onClick={() => void checkForUpdates()} disabled={checking || (installing && update?.available === true)}>
           <RefreshCw size={16} /> {checking ? t("settings.checkingUpdates") : t("settings.checkForUpdates")}
         </button>
-        {update?.available && !ready && <button type="button" className="primary" onClick={() => void installUpdateAndRelaunch()} disabled={checking || installing}>
+        {update?.available && !updateReady.ready.ready && <button type="button" className="primary" onClick={() => void installUpdateAndRelaunch()} disabled={checking || installing}>
           <Download size={16} /> {installing ? t("settings.installingUpdate") : t("settings.installUpdate")}
         </button>}
       </footer>

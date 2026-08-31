@@ -744,11 +744,8 @@ async fn download_update(
     Ok("downloaded".to_string())
 }
 
-#[tauri::command]
-async fn install_downloaded(
-    app: AppHandle,
-    state: State<'_, DownloadedUpdate>,
-) -> Result<(), String> {
+async fn install_pending_update(app: AppHandle) -> Result<(), String> {
+    let state = app.state::<DownloadedUpdate>();
     let _operation = state.begin_operation()?;
     let (metadata, archive) = read_pending_update(&app)?
         .ok_or_else(|| "No update has been downloaded".to_string())?;
@@ -776,6 +773,11 @@ async fn install_downloaded(
     update.install(bytes).map_err(|error| error.to_string())?;
     let files = pending_update_files(&app)?;
     remove_pending_update(&files)
+}
+
+#[tauri::command]
+async fn install_downloaded(app: AppHandle) -> Result<(), String> {
+    install_pending_update(app).await
 }
 
 fn kill_sidecar_tree(child: tauri_plugin_shell::process::CommandChild) {
@@ -897,11 +899,40 @@ pub fn run() {
         })
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(|app_handle, event| {
-            if matches!(event, tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit) {
-                if let Ok(mut sidecar) = app_handle.state::<RuntimeSidecar>().0.lock() {
-                    if let Some(child) = sidecar.take() {
-                        kill_sidecar_tree(child);
+        .run({
+            let mut exit_update_attempted = false;
+            move |app_handle, event| {
+                if let tauri::RunEvent::ExitRequested { api, .. } = &event {
+                    if !exit_update_attempted {
+                        match read_pending_update(app_handle) {
+                            Ok(Some(_)) => {
+                                exit_update_attempted = true;
+                                api.prevent_exit();
+                                if let Err(error) = tauri::async_runtime::block_on(
+                                    install_pending_update(app_handle.clone()),
+                                ) {
+                                    log::error!(
+                                        "Automatic update installation on exit failed: {error}"
+                                    );
+                                }
+                                app_handle.exit(0);
+                                return;
+                            }
+                            Ok(None) => {}
+                            Err(error) => {
+                                log::error!("Unable to inspect pending update on exit: {error}");
+                            }
+                        }
+                    }
+                }
+                if matches!(
+                    event,
+                    tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
+                ) {
+                    if let Ok(mut sidecar) = app_handle.state::<RuntimeSidecar>().0.lock() {
+                        if let Some(child) = sidecar.take() {
+                            kill_sidecar_tree(child);
+                        }
                     }
                 }
             }

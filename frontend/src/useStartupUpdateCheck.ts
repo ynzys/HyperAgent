@@ -129,7 +129,7 @@ export function useStartupUpdateCheck(): UpdateCheckInfo | null {
       if (disposed) callback();
       else unlisten = callback;
     });
-    const timer = setTimeout(() => {
+    const checkWhenIdle = () => {
       const url = getConfiguredUpdateUrl();
       void checkUpdate(url)
         .then((next) => {
@@ -155,12 +155,17 @@ export function useStartupUpdateCheck(): UpdateCheckInfo | null {
           }
         })
         .catch(() => {
-          // Startup update checks are best-effort and must not interrupt the workspace.
+          // Startup checks are best-effort and run only after the initial UI is idle.
         });
-    }, 3000);
+    };
+    const idleCallback = window.requestIdleCallback?.(checkWhenIdle, { timeout: 10_000 });
+    const fallbackTimer = idleCallback === undefined
+      ? window.setTimeout(checkWhenIdle, 5_000)
+      : null;
     return () => {
       disposed = true;
-      clearTimeout(timer);
+      if (idleCallback !== undefined) window.cancelIdleCallback?.(idleCallback);
+      if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
       unlisten?.();
     };
   }, []);

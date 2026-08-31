@@ -1,4 +1,4 @@
-"""Generate a download index page (download.html) from an updater manifest."""
+"""Generate a download index from one or more signed updater manifests."""
 
 from __future__ import annotations
 
@@ -20,143 +20,116 @@ PLATFORM_ICONS = {
 }
 
 
+def version_key(version: str) -> tuple[int, int, int]:
+    parts = version.split(".")
+    if len(parts) != 3 or any(not part.isdigit() for part in parts):
+        raise ValueError(f"Invalid SemVer version: {version}")
+    return tuple(int(part) for part in parts)  # type: ignore[return-value]
+
+
+def load_manifest(path: Path) -> dict[str, object]:
+    document = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(document, dict):
+        raise ValueError(f"Manifest must be an object: {path}")
+    version = document.get("version")
+    platforms = document.get("platforms")
+    if not isinstance(version, str) or not isinstance(platforms, dict):
+        raise ValueError(f"Manifest is missing version or platforms: {path}")
+    version_key(version)
+    return document
+
+
+def platform_cards(platforms: dict[str, object]) -> str:
+    cards: list[str] = []
+    for key in sorted(platforms):
+        entry = platforms[key]
+        if not isinstance(entry, dict):
+            continue
+        url = entry.get("url")
+        if not isinstance(url, str) or not url:
+            continue
+        label = PLATFORM_LABELS.get(key, key)
+        badge = PLATFORM_ICONS.get(key, key)
+        name = url.rsplit("/", 1)[-1]
+        cards.append(
+            f'''      <a class="dl-card" href="{html.escape(url, quote=True)}">
+        <span class="dl-badge">{html.escape(badge)}</span>
+        <span class="dl-body">
+          <span class="dl-title">{html.escape(label)}</span>
+          <span class="dl-file">{html.escape(name)}</span>
+        </span>
+        <span class="dl-action">Download</span>
+      </a>'''
+        )
+    return "\n".join(cards)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--manifest", required=True, type=Path, help="Path to latest.json")
+    parser.add_argument("--manifest", required=True, type=Path, action="append", help="Updater manifest; repeat for retained releases")
     parser.add_argument("--out", required=True, type=Path, help="Output download.html path")
     args = parser.parse_args()
 
-    document = json.loads(args.manifest.read_text(encoding="utf-8"))
-    version = document.get("version", "")
-    platforms = document.get("platforms", {})
-
-    items = []
-    for key, entry in platforms.items():
-        label = PLATFORM_LABELS.get(key, key)
-        badge = PLATFORM_ICONS.get(key, key)
-        url = entry.get("url", "")
-        name = url.rsplit("/", 1)[-1] if url else key
-        items.append(
-            f"""    <a class="dl-card" href="{html.escape(url, quote=True)}">
-      <span class="dl-badge">{html.escape(badge)}</span>
-      <span class="dl-body">
-        <span class="dl-title">{html.escape(label)}</span>
-        <span class="dl-file">{html.escape(name)}</span>
-      </span>
-      <span class="dl-action">Download</span>
-    </a>"""
+    manifests = [load_manifest(path) for path in args.manifest]
+    by_version = {str(document["version"]): document for document in manifests}
+    releases = sorted(by_version.values(), key=lambda document: version_key(str(document["version"])), reverse=True)
+    sections = []
+    for index, document in enumerate(releases):
+        version = str(document["version"])
+        platforms = document["platforms"]
+        assert isinstance(platforms, dict)
+        latest = " <span class=\"latest\">Latest</span>" if index == 0 else ""
+        sections.append(
+            f'''    <section class="release">
+      <h2>Version {html.escape(version)}{latest}</h2>
+      <div class="cards">
+{platform_cards(platforms)}
+      </div>
+    </section>'''
         )
 
-    page = f"""<!DOCTYPE html>
+    page = f'''<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>HyperAgent — Download</title>
+  <title>HyperAgent - Download</title>
   <style>
-    :root {{
-      --bg: #0f120f;
-      --surface: #171b17;
-      --border: #2a302a;
-      --text: #e6ebe6;
-      --text-muted: #94a394;
-      --accent: #b6e85b;
-      --accent-hover: #d8f78f;
-    }}
-    @media (prefers-color-scheme: light) {{
-      :root {{
-        --bg: #f6f8f5;
-        --surface: #ffffff;
-        --border: #dbe3d8;
-        --text: #1f2320;
-        --text-muted: #667066;
-        --accent: #466f25;
-        --accent-hover: #31591a;
-      }}
-    }}
-    * {{ box-sizing: border-box; }}
-    body {{
-      margin: 0;
-      min-height: 100vh;
-      display: grid;
-      place-items: center;
-      padding: 40px 16px;
-      background: var(--bg);
-      color: var(--text);
-      font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
-    }}
-    .wrap {{ width: 100%; max-width: 520px; }}
-    .brand {{ display: flex; align-items: center; gap: 12px; margin-bottom: 6px; }}
-    .logo {{
-      width: 40px; height: 40px; border-radius: 12px;
-      background: var(--accent);
-      display: grid; place-items: center;
-      color: #131712; font-weight: 800; font-size: 20px;
-    }}
-    h1 {{ margin: 0; font-size: 24px; letter-spacing: -0.02em; }}
-    .sub {{ color: var(--text-muted); margin: 4px 0 28px; font-size: 14px; }}
-    .version {{
-      display: inline-flex; align-items: center; gap: 8px;
-      margin-bottom: 22px;
-      padding: 6px 12px;
-      border: 1px solid var(--border);
-      border-radius: 999px;
-      font-size: 13px;
-      color: var(--text-muted);
-      background: var(--surface);
-    }}
-    .version b {{ color: var(--accent); font-weight: 700; }}
-    .cards {{ display: grid; gap: 12px; }}
-    a.dl-card {{
-      display: flex; align-items: center; gap: 14px;
-      padding: 14px 16px;
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      background: var(--surface);
-      text-decoration: none;
-      color: inherit;
-      transition: border-color .15s ease, transform .15s ease;
-    }}
-    a.dl-card:hover {{ border-color: var(--accent); transform: translateY(-1px); }}
-    .dl-badge {{
-      flex: 0 0 auto;
-      width: 42px; height: 42px;
-      border-radius: 10px;
-      display: grid; place-items: center;
-      background: color-mix(in srgb, var(--accent) 14%, transparent);
-      color: var(--accent);
-      font-size: 12px; font-weight: 700; letter-spacing: .03em;
-    }}
-    .dl-body {{ display: grid; gap: 2px; min-width: 0; }}
-    .dl-title {{ font-size: 15px; font-weight: 600; }}
-    .dl-file {{ font-size: 12px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}
-    .dl-action {{
-      margin-left: auto;
-      flex: 0 0 auto;
-      font-size: 13px; font-weight: 600;
-      color: var(--accent);
-    }}
-    footer {{ margin-top: 28px; text-align: center; color: var(--text-muted); font-size: 12px; }}
+    :root {{ --bg:#0f120f; --surface:#171b17; --border:#2a302a; --text:#e6ebe6; --muted:#94a394; --accent:#b6e85b; }}
+    @media (prefers-color-scheme: light) {{ :root {{ --bg:#f6f8f5; --surface:#fff; --border:#dbe3d8; --text:#1f2320; --muted:#667066; --accent:#466f25; }} }}
+    * {{ box-sizing:border-box; }}
+    body {{ margin:0; min-height:100vh; padding:40px 16px; background:var(--bg); color:var(--text); font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif; }}
+    .wrap {{ width:100%; max-width:560px; margin:0 auto; }}
+    .brand {{ display:flex; align-items:center; gap:12px; }}
+    .logo {{ width:40px; height:40px; display:grid; place-items:center; border-radius:12px; background:var(--accent); color:#131712; font-size:20px; font-weight:800; }}
+    h1 {{ margin:0; font-size:24px; letter-spacing:-.02em; }}
+    .sub {{ margin:8px 0 28px; color:var(--muted); font-size:14px; }}
+    .release {{ margin-top:24px; }}
+    h2 {{ margin:0 0 10px; font-size:16px; font-weight:650; }}
+    .latest {{ margin-left:8px; padding:2px 7px; border-radius:var(--radius-pill,999px); background:color-mix(in srgb,var(--accent) 18%,transparent); color:var(--accent); font-size:12px; font-weight:700; vertical-align:middle; }}
+    .cards {{ display:grid; gap:10px; }}
+    .dl-card {{ display:flex; align-items:center; gap:14px; padding:13px 15px; border:1px solid var(--border); border-radius:12px; background:var(--surface); color:inherit; text-decoration:none; }}
+    .dl-card:hover {{ border-color:var(--accent); }}
+    .dl-badge {{ flex:0 0 auto; width:42px; height:42px; display:grid; place-items:center; border-radius:10px; background:color-mix(in srgb,var(--accent) 14%,transparent); color:var(--accent); font-size:12px; font-weight:700; letter-spacing:.03em; }}
+    .dl-body {{ min-width:0; display:grid; gap:2px; }}
+    .dl-title {{ font-size:15px; font-weight:600; }}
+    .dl-file {{ overflow:hidden; color:var(--muted); font-size:12px; text-overflow:ellipsis; white-space:nowrap; }}
+    .dl-action {{ margin-left:auto; color:var(--accent); font-size:13px; font-weight:600; }}
+    footer {{ margin-top:28px; color:var(--muted); font-size:12px; text-align:center; }}
   </style>
 </head>
 <body>
   <div class="wrap">
-    <div class="brand">
-      <span class="logo">H</span>
-      <h1>HyperAgent</h1>
-    </div>
-    <p class="sub">Local-first agent runtime for your desktop.</p>
-    <span class="version">Latest version&nbsp; <b>{html.escape(str(version))}</b></span>
-    <div class="cards">
-{chr(10).join(items)}
-    </div>
-    <footer>HyperAgent • signed releases • updater-managed</footer>
+    <div class="brand"><span class="logo">H</span><h1>HyperAgent</h1></div>
+    <p class="sub">Signed installers for the latest three retained releases.</p>
+{chr(10).join(sections)}
+    <footer>HyperAgent - signed releases - updater-managed</footer>
   </div>
 </body>
 </html>
-"""
+'''
     args.out.write_text(page, encoding="utf-8")
-    print(f"wrote {args.out} for version {version}")
+    print(f"wrote {args.out} for {len(releases)} retained release(s)")
     return 0
 
 

@@ -6,7 +6,12 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
-- Reserve this section for changes after `v0.2.21`.
+- Reserve this section for changes after `v0.2.22`.
+
+## [0.2.22] - 2026-09-01
+
+- Defer automatic update checks until the desktop UI is idle, so startup rendering and workspace loading always take priority.
+- List installers for the three retained OSS releases on the download page instead of only the current release.
 
 ## [0.2.21] - 2026-09-01
 

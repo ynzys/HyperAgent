@@ -60,25 +60,34 @@ def main() -> int:
 
     # ossutil ls prints object lines whose first field is the key (it may
     # include or omit the oss:// scheme depending on version). Collect the
-    # distinct version-directory segment (vX.Y.Z) from each line by parsing
-    # the key directly, tolerant of either output form.
+    # distinct normalized version-directory (vX.Y.Z) from each line. Normalize
+    # by forcing a leading "v" so legacy dirs like "0.2.9/" and "v0.2.9/"
+    # collapse into one canonical version instead of being treated separately.
     listing = run(common + ["ls", f"{base}/"])
-    version_dirs: set[str] = set()
+    version_dirs: dict[tuple[int, int, int], str] = {}
     for line in listing.splitlines():
         stripped = line.strip()
         if not stripped:
             continue
         tokens = stripped.split()
-        # The object key is the last token (or the only token containing "oss://").
         key_candidate = next((t for t in tokens if "oss://" in t), tokens[-1] if tokens else "")
         for match in VERSION_DIR_RE.finditer(key_candidate):
-            version_dirs.add(f"{base}/{match.group(0)}/")
+            key = tuple(int(part) for part in match.groups())
+            canonical = f"v{match.group(0).lstrip('v')}"
+            # Keep the canonical "vX.Y.Z/" directory; prefer it if both exist.
+            candidate = f"{base}/{canonical}/"
+            current = version_dirs.get(key)
+            if current is None or candidate.endswith(canonical + "/"):
+                version_dirs[key] = candidate
 
     if not version_dirs:
         print("No version directories found under the releases prefix; nothing to prune")
         return 0
 
-    dirs = sorted(version_dirs, key=version_key)
+    dirs = sorted(version_dirs.values(), key=version_key)
+    print(f"Discovered {len(dirs)} distinct versions:")
+    for d in dirs:
+        print(f"  {d}")
     if len(dirs) <= args.keep:
         print(f"Keeping all {len(dirs)} version(s); nothing to prune")
         return 0
@@ -86,7 +95,6 @@ def main() -> int:
     to_remove = dirs[:-args.keep]
     print(f"Found {len(dirs)} version dirs; keeping newest {args.keep}, removing {len(to_remove)}:")
     for directory in to_remove:
-        print(f"  {directory}")
         if args.dry_run:
             continue
         run(common + ["rm", "-r", "-f", f"{directory}"])

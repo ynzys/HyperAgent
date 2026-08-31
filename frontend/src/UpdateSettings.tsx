@@ -173,7 +173,7 @@ export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: Updat
         </button>
       </p>}
       <footer className="settings-save-footer">
-        <button type="button" onClick={() => void saveUrl()} disabled={checking || installing}>
+        <button type="button" className="primary" onClick={() => void saveUrl()} disabled={checking || installing}>
           <Save size={16} /> {saved ? t("settings.saved") : t("settings.saveUpdateUrl")}
         </button>
       </footer>
@@ -190,7 +190,7 @@ export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: Updat
       </div>}
       {installing && !progress?.total && <div className="settings-status" role="status">{t("settings.installingUpdate")}</div>}
       <footer className="settings-save-footer">
-        <button type="button" onClick={() => void checkForUpdates()} disabled={checking || installing}>
+        <button type="button" className="primary" onClick={() => void checkForUpdates()} disabled={checking || installing}>
           <RefreshCw size={16} /> {checking ? t("settings.checkingUpdates") : t("settings.checkForUpdates")}
         </button>
         {update?.available && <button type="button" className="primary" onClick={() => void installUpdateAndRelaunch()} disabled={checking || installing}>

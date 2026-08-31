@@ -13,6 +13,12 @@ PLATFORM_LABELS = {
     "windows-x86_64": "Windows x64",
 }
 
+PLATFORM_ICONS = {
+    "darwin-aarch64": "M2",
+    "darwin-x86_64": "INTEL",
+    "windows-x86_64": "WIN",
+}
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
@@ -27,11 +33,18 @@ def main() -> int:
     items = []
     for key, entry in platforms.items():
         label = PLATFORM_LABELS.get(key, key)
+        badge = PLATFORM_ICONS.get(key, key)
         url = entry.get("url", "")
         name = url.rsplit("/", 1)[-1] if url else key
         items.append(
-            f'      <li><a href="{html.escape(url, quote=True)}">'
-            f"{html.escape(label)} &mdash; {html.escape(name)}</a></li>"
+            f"""    <a class="dl-card" href="{html.escape(url, quote=True)}">
+      <span class="dl-badge">{html.escape(badge)}</span>
+      <span class="dl-body">
+        <span class="dl-title">{html.escape(label)}</span>
+        <span class="dl-file">{html.escape(name)}</span>
+      </span>
+      <span class="dl-action">Download</span>
+    </a>"""
         )
 
     page = f"""<!DOCTYPE html>
@@ -39,23 +52,106 @@ def main() -> int:
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>HyperAgent Downloads</title>
+  <title>HyperAgent — Download</title>
   <style>
-    body {{ font-family: system-ui, sans-serif; max-width: 640px; margin: 40px auto; padding: 0 16px; color: #1f2328; }}
-    h1 {{ font-size: 24px; }}
-    .version {{ color: #57606a; margin-bottom: 24px; }}
-    ul {{ list-style: none; padding: 0; }}
-    li {{ padding: 8px 0; border-bottom: 1px solid #d0d7de; }}
-    a {{ color: #0969da; text-decoration: none; }}
-    a:hover {{ text-decoration: underline; }}
+    :root {{
+      --bg: #0f120f;
+      --surface: #171b17;
+      --border: #2a302a;
+      --text: #e6ebe6;
+      --text-muted: #94a394;
+      --accent: #b6e85b;
+      --accent-hover: #d8f78f;
+    }}
+    @media (prefers-color-scheme: light) {{
+      :root {{
+        --bg: #f6f8f5;
+        --surface: #ffffff;
+        --border: #dbe3d8;
+        --text: #1f2320;
+        --text-muted: #667066;
+        --accent: #466f25;
+        --accent-hover: #31591a;
+      }}
+    }}
+    * {{ box-sizing: border-box; }}
+    body {{
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 40px 16px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+    }}
+    .wrap {{ width: 100%; max-width: 520px; }}
+    .brand {{ display: flex; align-items: center; gap: 12px; margin-bottom: 6px; }}
+    .logo {{
+      width: 40px; height: 40px; border-radius: 12px;
+      background: var(--accent);
+      display: grid; place-items: center;
+      color: #131712; font-weight: 800; font-size: 20px;
+    }}
+    h1 {{ margin: 0; font-size: 24px; letter-spacing: -0.02em; }}
+    .sub {{ color: var(--text-muted); margin: 4px 0 28px; font-size: 14px; }}
+    .version {{
+      display: inline-flex; align-items: center; gap: 8px;
+      margin-bottom: 22px;
+      padding: 6px 12px;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      font-size: 13px;
+      color: var(--text-muted);
+      background: var(--surface);
+    }}
+    .version b {{ color: var(--accent); font-weight: 700; }}
+    .cards {{ display: grid; gap: 12px; }}
+    a.dl-card {{
+      display: flex; align-items: center; gap: 14px;
+      padding: 14px 16px;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      background: var(--surface);
+      text-decoration: none;
+      color: inherit;
+      transition: border-color .15s ease, transform .15s ease;
+    }}
+    a.dl-card:hover {{ border-color: var(--accent); transform: translateY(-1px); }}
+    .dl-badge {{
+      flex: 0 0 auto;
+      width: 42px; height: 42px;
+      border-radius: 10px;
+      display: grid; place-items: center;
+      background: color-mix(in srgb, var(--accent) 14%, transparent);
+      color: var(--accent);
+      font-size: 12px; font-weight: 700; letter-spacing: .03em;
+    }}
+    .dl-body {{ display: grid; gap: 2px; min-width: 0; }}
+    .dl-title {{ font-size: 15px; font-weight: 600; }}
+    .dl-file {{ font-size: 12px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}
+    .dl-action {{
+      margin-left: auto;
+      flex: 0 0 auto;
+      font-size: 13px; font-weight: 600;
+      color: var(--accent);
+    }}
+    footer {{ margin-top: 28px; text-align: center; color: var(--text-muted); font-size: 12px; }}
   </style>
 </head>
 <body>
-  <h1>HyperAgent</h1>
-  <p class="version">Latest version: {html.escape(str(version))}</p>
-  <ul>
+  <div class="wrap">
+    <div class="brand">
+      <span class="logo">H</span>
+      <h1>HyperAgent</h1>
+    </div>
+    <p class="sub">Local-first agent runtime for your desktop.</p>
+    <span class="version">Latest version&nbsp; <b>{html.escape(str(version))}</b></span>
+    <div class="cards">
 {chr(10).join(items)}
-  </ul>
+    </div>
+    <footer>HyperAgent • signed releases • updater-managed</footer>
+  </div>
 </body>
 </html>
 """

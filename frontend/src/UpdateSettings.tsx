@@ -4,6 +4,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { isTauri } from "@tauri-apps/api/core";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { useI18n } from "./i18n";
+import { api } from "./api";
 import {
   checkUpdate,
   getConfiguredUpdateUrl,
@@ -117,10 +118,9 @@ export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: Updat
         <small>{t("settings.updateUrlHint")}</small>
       </label>
       {downloadPageUrl() && <p className="settings-status">
-        <a href={downloadPageUrl() ?? undefined} target="_blank" rel="noreferrer">
-          <ExternalLink size={14} /> {t("settings.downloadPage")}
-        </a>
-        <small>{" "}{downloadPageUrl()}</small>
+        <button type="button" onClick={() => void api.openExternalUrl(downloadPageUrl()!)} className="web-provider-link">
+          <ExternalLink size={15} aria-hidden="true" /> {t("settings.downloadPage")}
+        </button>
       </p>}
       <footer className="settings-save-footer">
         <button type="button" onClick={saveUrl} disabled={checking || installing}>

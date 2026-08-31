@@ -64,6 +64,10 @@ jobs:
       - name: Prepare updater configuration
         run: python scripts/prepare-tauri-release-config.py
 
+      - name: Check Rust compiles for this platform
+        working-directory: frontend/src-tauri
+        run: cargo check
+
       - name: Build Runtime sidecar
         run: python scripts/build-sidecar.py --target "${{ matrix.target }}"
 

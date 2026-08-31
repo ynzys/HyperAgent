@@ -14,7 +14,7 @@ import {
   type UpdateDownloadProgress,
 } from "./useStartupUpdateCheck";
 
-export const UPDATE_INSTALLING_KEY = "hyperagent.updateInstalling";
+import { UPDATE_INSTALLING_KEY } from "./useStartupUpdateCheck";
 
 export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: UpdateCheckInfo | null }) {
   const { t } = useI18n();

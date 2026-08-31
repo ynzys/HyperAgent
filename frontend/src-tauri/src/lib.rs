@@ -544,13 +544,15 @@ async fn download_update(
     let version = update.version.clone();
     let body = update.body.clone();
     let emit_app = app.clone();
+    let mut downloaded = 0usize;
     let bytes = update
         .download(
             move |chunk_len, content_length| {
+                downloaded += chunk_len;
                 let _ = emit_app.emit(
                     "update-download-progress",
                     DownloadProgress {
-                        downloaded: chunk_len,
+                        downloaded,
                         total: content_length,
                     },
                 );

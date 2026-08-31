@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { relaunch } from "@tauri-apps/plugin-process";
 import {
+  clearUpdateInstalling,
   getConfiguredUpdateUrl,
   installDownloaded,
   onUpdateDownloaded,
@@ -33,6 +34,7 @@ export function useUpdateReadyReload(): {
   async function restart() {
     if (!isTauri()) return;
     await installDownloaded(getConfiguredUpdateUrl());
+    clearUpdateInstalling();
     await relaunch();
   }
 

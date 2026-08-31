@@ -20,7 +20,24 @@ export type UpdateDownloadedEvent = {
 };
 
 export const UPDATE_URL_STORAGE_KEY = "hyperagent.updateUrl";
+export const UPDATE_INSTALLING_KEY = "hyperagent.updateInstalling";
 export const DEFAULT_UPDATE_URL = "https://hdupdate.myseek.fun/hyperagent/latest.json";
+
+export function isUpdateInstalling(): boolean {
+  try {
+    return window.localStorage.getItem(UPDATE_INSTALLING_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function clearUpdateInstalling(): void {
+  try {
+    window.localStorage.removeItem(UPDATE_INSTALLING_KEY);
+  } catch {
+    // Storage is best-effort.
+  }
+}
 
 export function getConfiguredUpdateUrl(): string {
   try {
@@ -74,7 +91,16 @@ export function useStartupUpdateCheck(): UpdateCheckInfo | null {
     const timer = setTimeout(() => {
       const url = getConfiguredUpdateUrl();
       void checkUpdate(url)
-        .then((next) => { if (next?.available) setUpdate(next); })
+        .then((next) => {
+          if (next?.available) {
+            setUpdate(next);
+            if (isUpdateInstalling()) {
+              void downloadUpdate(url).catch(() => {
+                // A resumed download can be retried from the Updates page.
+              });
+            }
+          }
+        })
         .catch(() => {
           // Startup update checks are best-effort and must not interrupt the workspace.
         });

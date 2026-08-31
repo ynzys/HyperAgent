@@ -6,7 +6,15 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
-- Reserve this section for changes after `v0.2.11`.
+- Reserve this section for changes after `v0.2.12`.
+
+## [0.2.12] - 2026-08-31
+
+- Split the update flow into a background download (with a live progress bar and a completion event) and a separate install step, so a download keeps running after leaving the Updates page and finishes installation even from elsewhere.
+- Show a global "restart to finish" prompt when an update has finished downloading, and relaunch on confirm.
+- Persist the installing state across leaving the page and surface download progress; an interrupted install can be retried.
+- Validate the update source URL format when saving.
+- Check Rust compiles for each release platform before the long Tauri build, so platform-specific compilation errors fail fast.
 
 ## [0.2.11] - 2026-08-31
 

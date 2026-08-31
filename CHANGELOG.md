@@ -6,7 +6,11 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
-- Reserve this section for changes after `v0.2.18`.
+- Reserve this section for changes after `v0.2.19`.
+
+## [0.2.19] - 2026-08-31
+
+- Correct the release configuration JSON so all platform builds can prepare the updater configuration.
 
 ## [0.2.18] - 2026-08-31
 

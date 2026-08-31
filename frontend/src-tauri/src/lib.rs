@@ -508,7 +508,7 @@ async fn install_update(app: AppHandle, url: String) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
-fn kill_sidecar_tree(child: &tauri_plugin_shell::process::CommandChild) {
+fn kill_sidecar_tree(child: tauri_plugin_shell::process::CommandChild) {
     let pid = child.pid();
     #[cfg(target_os = "windows")]
     {
@@ -523,7 +523,7 @@ fn kill_sidecar_tree(child: &tauri_plugin_shell::process::CommandChild) {
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = child.clone().kill();
+        let _ = child.kill();
     }
 }
 
@@ -627,7 +627,7 @@ pub fn run() {
             if matches!(event, tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit) {
                 if let Ok(mut sidecar) = app_handle.state::<RuntimeSidecar>().0.lock() {
                     if let Some(child) = sidecar.take() {
-                        kill_sidecar_tree(&child);
+                        kill_sidecar_tree(child);
                     }
                 }
             }

@@ -6,7 +6,11 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
-- Reserve this section for changes after `v0.2.17`.
+- Reserve this section for changes after `v0.2.18`.
+
+## [0.2.18] - 2026-08-31
+
+- Persist the downloaded-update-ready state so reaching 100% reliably transitions to installation and survives leaving and returning to Updates.
 
 ## [0.2.17] - 2026-08-31
 

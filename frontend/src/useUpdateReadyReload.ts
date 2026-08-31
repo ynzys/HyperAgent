@@ -4,7 +4,9 @@ import { relaunch } from "@tauri-apps/plugin-process";
 import {
   clearUpdateInstalling,
   clearUpdateProgress,
+  clearUpdateReady,
   getConfiguredUpdateUrl,
+  getStoredUpdateReady,
   installDownloaded,
   onUpdateDownloaded,
   type UpdateDownloadedEvent,
@@ -19,7 +21,7 @@ export function useUpdateReadyReload(): {
   ready: UpdateReadyState;
   restart: () => Promise<void>;
 } {
-  const [update, setUpdate] = useState<UpdateDownloadedEvent | null>(null);
+  const [update, setUpdate] = useState<UpdateDownloadedEvent | null>(() => getStoredUpdateReady());
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -38,6 +40,7 @@ export function useUpdateReadyReload(): {
       await installDownloaded(getConfiguredUpdateUrl());
       clearUpdateInstalling();
       clearUpdateProgress();
+      clearUpdateReady();
       await relaunch();
     } catch (reason) {
       throw new Error((reason as Error).message || "Unable to install the downloaded update");

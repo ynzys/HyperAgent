@@ -9,12 +9,14 @@ import {
   clearUpdateProgress,
   downloadUpdate,
   getStoredUpdateProgress,
+  getStoredUpdateReady,
   getConfiguredUpdateUrl,
   onUpdateDownloadProgress,
   setConfiguredUpdateUrl,
   storeUpdateProgress,
   type UpdateCheckInfo,
   type UpdateDownloadProgress,
+  type UpdateDownloadedEvent,
 } from "./useStartupUpdateCheck";
 
 import { clearUpdateInstalling, UPDATE_INSTALLING_KEY } from "./useStartupUpdateCheck";
@@ -38,9 +40,16 @@ export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: Updat
   const [message, setMessage] = useState<string | null>(initialUpdate?.available ? t("settings.updateAvailable") : null);
   const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState<UpdateDownloadProgress | null>(() => getStoredUpdateProgress());
+  const [ready, setReady] = useState<UpdateDownloadedEvent | null>(() => getStoredUpdateReady());
   const autoCheckedRef = useRef(false);
 
   const [urlError, setUrlError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const onReady = () => setReady(getStoredUpdateReady());
+    window.addEventListener("hyperagent-update-ready", onReady);
+    return () => window.removeEventListener("hyperagent-update-ready", onReady);
+  }, []);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -139,7 +148,6 @@ export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: Updat
         // Storage is best-effort.
       }
       await downloadUpdate(updateUrl);
-      clearUpdateProgress();
     } catch (reason) {
       try {
         window.localStorage.removeItem(UPDATE_INSTALLING_KEY);
@@ -197,12 +205,13 @@ export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: Updat
         <p>{t("settings.downloadingUpdate", { percent: Math.round((progress.downloaded / progress.total) * 100) })}</p>
         <progress className="update-progress" value={progress.downloaded} max={progress.total} />
       </div>}
-      {installing && !progress?.total && <div className="settings-status" role="status">{t("settings.installingUpdate")}</div>}
+      {ready && <div className="settings-status" role="status">{t("settings.updateReadyRestart")}</div>}
+      {installing && !ready && !progress?.total && <div className="settings-status" role="status">{t("settings.installingUpdate")}</div>}
       <footer className="settings-save-footer">
         <button type="button" className="primary" onClick={() => void checkForUpdates()} disabled={checking || (installing && update?.available === true)}>
           <RefreshCw size={16} /> {checking ? t("settings.checkingUpdates") : t("settings.checkForUpdates")}
         </button>
-        {update?.available && <button type="button" className="primary" onClick={() => void installUpdateAndRelaunch()} disabled={checking || installing}>
+        {update?.available && !ready && <button type="button" className="primary" onClick={() => void installUpdateAndRelaunch()} disabled={checking || installing}>
           <Download size={16} /> {installing ? t("settings.installingUpdate") : t("settings.installUpdate")}
         </button>}
       </footer>

@@ -22,6 +22,7 @@ export type UpdateDownloadedEvent = {
 export const UPDATE_URL_STORAGE_KEY = "hyperagent.updateUrl";
 export const UPDATE_INSTALLING_KEY = "hyperagent.updateInstalling";
 export const UPDATE_PROGRESS_KEY = "hyperagent.updateProgress";
+export const UPDATE_READY_KEY = "hyperagent.updateReady";
 export const DEFAULT_UPDATE_URL = "https://hdupdate.myseek.fun/hyperagent/latest.json";
 
 export function isUpdateInstalling(): boolean {
@@ -69,6 +70,34 @@ export function clearUpdateProgress(): void {
   }
 }
 
+export function getStoredUpdateReady(): UpdateDownloadedEvent | null {
+  try {
+    const value = window.localStorage.getItem(UPDATE_READY_KEY);
+    if (!value) return null;
+    const ready = JSON.parse(value) as UpdateDownloadedEvent;
+    return typeof ready.version === "string" ? ready : null;
+  } catch {
+    return null;
+  }
+}
+
+export function storeUpdateReady(update: UpdateDownloadedEvent): void {
+  try {
+    window.localStorage.setItem(UPDATE_READY_KEY, JSON.stringify(update));
+    window.dispatchEvent(new Event("hyperagent-update-ready"));
+  } catch {
+    // Storage is best-effort.
+  }
+}
+
+export function clearUpdateReady(): void {
+  try {
+    window.localStorage.removeItem(UPDATE_READY_KEY);
+  } catch {
+    // Storage is best-effort.
+  }
+}
+
 export function getConfiguredUpdateUrl(): string {
   try {
     return window.localStorage.getItem(UPDATE_URL_STORAGE_KEY)?.trim() || DEFAULT_UPDATE_URL;
@@ -111,7 +140,10 @@ export function onUpdateDownloaded(
   handler: (payload: UpdateDownloadedEvent) => void,
 ): Promise<() => void> {
   if (!isTauri()) return Promise.resolve(() => {});
-  return listen<UpdateDownloadedEvent>("update-downloaded", (event) => handler(event.payload));
+  return listen<UpdateDownloadedEvent>("update-downloaded", (event) => {
+    storeUpdateReady(event.payload);
+    handler(event.payload);
+  });
 }
 
 export function useStartupUpdateCheck(): UpdateCheckInfo | null {

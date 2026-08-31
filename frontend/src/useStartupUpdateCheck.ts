@@ -9,12 +9,13 @@ export type UpdateCheckInfo = {
 };
 
 export const UPDATE_URL_STORAGE_KEY = "hyperagent.updateUrl";
+export const DEFAULT_UPDATE_URL = "https://hdupdate.myseek.fun/hyperagent/latest.json";
 
 export function getConfiguredUpdateUrl(): string {
   try {
-    return window.localStorage.getItem(UPDATE_URL_STORAGE_KEY)?.trim() ?? "";
+    return window.localStorage.getItem(UPDATE_URL_STORAGE_KEY)?.trim() || DEFAULT_UPDATE_URL;
   } catch {
-    return "";
+    return DEFAULT_UPDATE_URL;
   }
 }
 
@@ -42,7 +43,6 @@ export function useStartupUpdateCheck(): UpdateCheckInfo | null {
     if (!isTauri()) return;
     const timer = setTimeout(() => {
       const url = getConfiguredUpdateUrl();
-      if (!url) return;
       void checkUpdate(url)
         .then((next) => { if (next?.available) setUpdate(next); })
         .catch(() => {

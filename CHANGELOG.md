@@ -6,7 +6,11 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
-- Reserve this section for changes after `v0.2.14`.
+- Reserve this section for changes after `v0.2.15`.
+
+## [0.2.15] - 2026-08-31
+
+- Use per-machine NSIS installation to keep Windows upgrade shortcuts on the same desktop scope as the MSI installer.
 
 ## [0.2.14] - 2026-08-31
 

@@ -523,7 +523,7 @@ fn kill_sidecar_tree(child: &tauri_plugin_shell::process::CommandChild) {
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = child.kill();
+        let _ = child.clone().kill();
     }
 }
 

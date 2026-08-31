@@ -13,13 +13,23 @@ import {
   type UpdateCheckInfo,
 } from "./useStartupUpdateCheck";
 
+export const UPDATE_INSTALLING_KEY = "hyperagent.updateInstalling";
+
 export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: UpdateCheckInfo | null }) {
   const { t } = useI18n();
   const [currentVersion, setCurrentVersion] = useState<string | null>(null);
   const [updateUrl, setUpdateUrl] = useState<string>(getConfiguredUpdateUrl());
   const [saved, setSaved] = useState(false);
   const [checking, setChecking] = useState(false);
-  const [installing, setInstalling] = useState(false);
+  // Persisted so returning to this panel after switching away still shows the
+  // installing state instead of resetting to a fresh check.
+  const [installing, setInstalling] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(UPDATE_INSTALLING_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
   const [update, setUpdate] = useState<UpdateCheckInfo | null>(initialUpdate);
   const [message, setMessage] = useState<string | null>(initialUpdate?.available ? t("settings.updateAvailable") : null);
   const [error, setError] = useState<string | null>(null);
@@ -84,9 +94,19 @@ export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: Updat
     setInstalling(true);
     setError(null);
     try {
+      try {
+        window.localStorage.setItem(UPDATE_INSTALLING_KEY, "1");
+      } catch {
+        // Storage is best-effort.
+      }
       await installUpdate(updateUrl);
       await relaunch();
     } catch (reason) {
+      try {
+        window.localStorage.removeItem(UPDATE_INSTALLING_KEY);
+      } catch {
+        // Storage is best-effort.
+      }
       setError((reason as Error).message);
       setInstalling(false);
     }
@@ -133,6 +153,7 @@ export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: Updat
       </div>}
       {message && <div className="settings-status" role="status">{message}</div>}
       {error && <div className="form-error" role="alert">{error}</div>}
+      {installing && !update?.available && <div className="settings-status" role="status">{t("settings.installingUpdate")}</div>}
       <footer className="settings-save-footer">
         <button type="button" onClick={() => void checkForUpdates()} disabled={checking || installing}>
           <RefreshCw size={16} /> {checking ? t("settings.checkingUpdates") : t("settings.checkForUpdates")}

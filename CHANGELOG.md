@@ -6,7 +6,11 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
-- Reserve this section for changes after `v0.2.13`.
+- Reserve this section for changes after `v0.2.14`.
+
+## [0.2.14] - 2026-08-31
+
+- Restore the Intel macOS Tauri CLI native binding during release builds when npm omits the optional dependency.
 
 ## [0.2.13] - 2026-08-31
 

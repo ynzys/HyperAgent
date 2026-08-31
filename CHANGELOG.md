@@ -6,7 +6,11 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
-- Reserve this section for changes after `v0.2.16`.
+- Reserve this section for changes after `v0.2.17`.
+
+## [0.2.17] - 2026-08-31
+
+- Add consistent spacing between the update actions while reusing the shared primary button styles.
 
 ## [0.2.16] - 2026-08-31
 

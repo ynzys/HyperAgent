@@ -500,6 +500,7 @@
 .settings-save-footer {
   display: flex;
   justify-content: flex-end;
+  gap: 8px;
 }
 
 .profile-form > .settings-save-footer {

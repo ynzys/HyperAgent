@@ -6,7 +6,12 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
-- Reserve this section for changes after `v0.2.9`.
+- Reserve this section for changes after `v0.2.10`.
+
+## [0.2.10] - 2026-08-31
+
+- Default the update source URL to the Aliyun OSS mirror so new installs check for updates out of the box; the Updates settings page shows the default URL and still allows changing it.
+- Terminate the full Runtime sidecar process tree when the desktop app exits, fixing an orphaned `hyperagent-runtime.exe` left behind by the PyInstaller onefile bootloader after quitting.
 
 ## [0.2.9] - 2026-08-30
 

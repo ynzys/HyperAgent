@@ -2,15 +2,16 @@ import { useEffect, useRef, useState } from "react";
 import { Download, ExternalLink, RefreshCw, Save } from "lucide-react";
 import { getVersion } from "@tauri-apps/api/app";
 import { isTauri } from "@tauri-apps/api/core";
-import { relaunch } from "@tauri-apps/plugin-process";
 import { useI18n } from "./i18n";
 import { api } from "./api";
 import {
   checkUpdate,
+  downloadUpdate,
   getConfiguredUpdateUrl,
-  installUpdate,
+  onUpdateDownloadProgress,
   setConfiguredUpdateUrl,
   type UpdateCheckInfo,
+  type UpdateDownloadProgress,
 } from "./useStartupUpdateCheck";
 
 export const UPDATE_INSTALLING_KEY = "hyperagent.updateInstalling";
@@ -33,15 +34,30 @@ export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: Updat
   const [update, setUpdate] = useState<UpdateCheckInfo | null>(initialUpdate);
   const [message, setMessage] = useState<string | null>(initialUpdate?.available ? t("settings.updateAvailable") : null);
   const [error, setError] = useState<string | null>(null);
+  const [progress, setProgress] = useState<UpdateDownloadProgress | null>(null);
   const autoCheckedRef = useRef(false);
+
+  const [urlError, setUrlError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isTauri()) return;
     void getVersion().then(setCurrentVersion).catch(() => {});
   }, []);
 
-  function saveUrl() {
-    setConfiguredUpdateUrl(updateUrl);
+  async function saveUrl() {
+    const trimmed = updateUrl.trim();
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+        setUrlError(t("settings.updateUrlInvalid"));
+        return;
+      }
+    } catch {
+      setUrlError(t("settings.updateUrlInvalid"));
+      return;
+    }
+    setConfiguredUpdateUrl(trimmed);
+    setUrlError(null);
     setSaved(true);
     window.setTimeout(() => setSaved(false), 2000);
   }
@@ -73,6 +89,17 @@ export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: Updat
     })();
   }, []);
 
+  useEffect(() => {
+    if (!isTauri()) return;
+    let disposed = false;
+    const unlisteners: Array<() => void> = [];
+    void onUpdateDownloadProgress((nextProgress) => {
+      if (disposed) return;
+      setProgress(nextProgress);
+    }).then((unlisten) => { if (!disposed) unlisteners.push(unlisten); });
+    return () => { disposed = true; unlisteners.forEach((unlisten) => unlisten()); };
+  }, []);
+
   async function checkForUpdates() {
     if (!isTauri()) return;
     setChecking(true);
@@ -91,16 +118,19 @@ export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: Updat
 
   async function installUpdateAndRelaunch() {
     if (!update) return;
+    // Start the download in the background. It keeps running even if the user
+    // leaves this page; completion is surfaced via the update-downloaded event
+    // which App.tsx listens for to install and relaunch.
     setInstalling(true);
     setError(null);
+    setProgress(null);
     try {
       try {
         window.localStorage.setItem(UPDATE_INSTALLING_KEY, "1");
       } catch {
         // Storage is best-effort.
       }
-      await installUpdate(updateUrl);
-      await relaunch();
+      await downloadUpdate(updateUrl);
     } catch (reason) {
       try {
         window.localStorage.removeItem(UPDATE_INSTALLING_KEY);
@@ -143,17 +173,22 @@ export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: Updat
         </button>
       </p>}
       <footer className="settings-save-footer">
-        <button type="button" onClick={saveUrl} disabled={checking || installing}>
+        <button type="button" onClick={() => void saveUrl()} disabled={checking || installing}>
           <Save size={16} /> {saved ? t("settings.saved") : t("settings.saveUpdateUrl")}
         </button>
       </footer>
+      {urlError && <div className="form-error" role="alert">{urlError}</div>}
       {update?.available && update.version && <div className="settings-status">
         <strong>{t("settings.updateVersion", { version: update.version })}</strong>
         {update.body && <p>{update.body}</p>}
       </div>}
       {message && <div className="settings-status" role="status">{message}</div>}
       {error && <div className="form-error" role="alert">{error}</div>}
-      {installing && !update?.available && <div className="settings-status" role="status">{t("settings.installingUpdate")}</div>}
+      {installing && progress?.total && progress.total > 0 && <div className="settings-status" role="status">
+        <p>{t("settings.downloadingUpdate", { percent: Math.round((progress.downloaded / progress.total) * 100) })}</p>
+        <progress className="update-progress" value={progress.downloaded} max={progress.total} />
+      </div>}
+      {installing && !progress?.total && <div className="settings-status" role="status">{t("settings.installingUpdate")}</div>}
       <footer className="settings-save-footer">
         <button type="button" onClick={() => void checkForUpdates()} disabled={checking || installing}>
           <RefreshCw size={16} /> {checking ? t("settings.checkingUpdates") : t("settings.checkForUpdates")}

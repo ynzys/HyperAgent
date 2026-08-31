@@ -465,6 +465,41 @@ struct UpdateCheckInfo {
     body: Option<String>,
 }
 
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DownloadProgress {
+    downloaded: usize,
+    total: Option<u64>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateDownloaded {
+    version: String,
+    body: Option<String>,
+}
+
+/// Bytes downloaded by `download_update`, held until `install_downloaded` runs.
+#[derive(Default)]
+struct DownloadedUpdate(Mutex<Option<Vec<u8>>>);impl DownloadedUpdate {
+    fn store(&self, bytes: Vec<u8>) -> Result<(), String> {
+        let mut guard = self
+            .0
+            .lock()
+            .map_err(|_| "Update store is unavailable".to_string())?;
+        *guard = Some(bytes);
+        Ok(())
+    }
+
+    fn take(&self) -> Result<Vec<u8>, String> {
+        let mut guard = self
+            .0
+            .lock()
+            .map_err(|_| "Update store is unavailable".to_string())?;
+        guard.take().ok_or_else(|| "No update has been downloaded".to_string())
+    }
+}
+
 fn build_updater(app: &AppHandle, url: &str) -> Result<tauri_plugin_updater::Updater, String> {
     let parsed = tauri::Url::parse(url).map_err(|error| format!("Invalid update URL: {error}"))?;
     app.updater_builder()
@@ -495,17 +530,63 @@ async fn check_update(app: AppHandle, url: String) -> Result<UpdateCheckInfo, St
 }
 
 #[tauri::command]
-async fn install_update(app: AppHandle, url: String) -> Result<(), String> {
+async fn download_update(
+    app: AppHandle,
+    url: String,
+    state: State<'_, DownloadedUpdate>,
+) -> Result<String, String> {
     let updater = build_updater(&app, &url)?;
     let update = updater
         .check()
         .await
         .map_err(|error| error.to_string())?
         .ok_or_else(|| "No update available".to_string())?;
-    update
-        .download_and_install(|_, _| {}, || {})
+    let version = update.version.clone();
+    let body = update.body.clone();
+    let emit_app = app.clone();
+    let bytes = update
+        .download(
+            move |chunk_len, content_length| {
+                let _ = emit_app.emit(
+                    "update-download-progress",
+                    DownloadProgress {
+                        downloaded: chunk_len,
+                        total: content_length,
+                    },
+                );
+            },
+            || {},
+        )
         .await
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+    state.store(bytes)?;
+    app.emit(
+        "update-downloaded",
+        UpdateDownloaded {
+            version,
+            body,
+        },
+    )
+    .map_err(|error| error.to_string())?;
+    Ok("downloaded".to_string())
+}
+
+#[tauri::command]
+async fn install_downloaded(
+    app: AppHandle,
+    url: String,
+    state: State<'_, DownloadedUpdate>,
+) -> Result<(), String> {
+    // We re-check to obtain an Update instance (the downloaded bytes are stored
+    // separately), then install those bytes and let the frontend relaunch.
+    let updater = build_updater(&app, &url)?;
+    let update = updater
+        .check()
+        .await
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "No update available".to_string())?;
+    let bytes = state.take()?;
+    update.install(bytes).map_err(|error| error.to_string())
 }
 
 fn kill_sidecar_tree(child: tauri_plugin_shell::process::CommandChild) {
@@ -533,6 +614,7 @@ pub fn run() {
     tauri::Builder::default()
         .manage(PreviewWebviewRegistry::default())
         .manage(RuntimeSidecar::default())
+        .manage(DownloadedUpdate::default())
         .plugin(
             tauri_plugin_log::Builder::new()
                 .level(log::LevelFilter::Info)
@@ -551,7 +633,8 @@ pub fn run() {
             preview_webview_close_all,
             preview_webview_close,
             check_update,
-            install_update,
+            download_update,
+            install_downloaded,
         ])
         .setup(|app| {
             #[cfg(not(debug_assertions))]

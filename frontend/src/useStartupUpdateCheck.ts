@@ -1,10 +1,21 @@
 import { useEffect, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 
 export type UpdateCheckInfo = {
   available: boolean;
   version: string | null;
   currentVersion: string | null;
+  body: string | null;
+};
+
+export type UpdateDownloadProgress = {
+  downloaded: number;
+  total: number | null;
+};
+
+export type UpdateDownloadedEvent = {
+  version: string;
   body: string | null;
 };
 
@@ -32,9 +43,28 @@ export async function checkUpdate(url: string): Promise<UpdateCheckInfo | null> 
   return await invoke<UpdateCheckInfo>("check_update", { url });
 }
 
-export async function installUpdate(url: string): Promise<void> {
+export async function downloadUpdate(url: string): Promise<void> {
   if (!isTauri() || !url) return;
-  await invoke("install_update", { url });
+  await invoke("download_update", { url });
+}
+
+export async function installDownloaded(url: string): Promise<void> {
+  if (!isTauri() || !url) return;
+  await invoke("install_downloaded", { url });
+}
+
+export function onUpdateDownloadProgress(
+  handler: (progress: UpdateDownloadProgress) => void,
+): Promise<() => void> {
+  if (!isTauri()) return Promise.resolve(() => {});
+  return listen<UpdateDownloadProgress>("update-download-progress", (event) => handler(event.payload));
+}
+
+export function onUpdateDownloaded(
+  handler: (payload: UpdateDownloadedEvent) => void,
+): Promise<() => void> {
+  if (!isTauri()) return Promise.resolve(() => {});
+  return listen<UpdateDownloadedEvent>("update-downloaded", (event) => handler(event.payload));
 }
 
 export function useStartupUpdateCheck(): UpdateCheckInfo | null {

@@ -39,6 +39,18 @@ def load_manifest(path: Path) -> dict[str, object]:
     return document
 
 
+def installer_presentation(platform: str, url: str) -> tuple[str, str]:
+    label = PLATFORM_LABELS.get(platform, platform)
+    badge = PLATFORM_ICONS.get(platform, platform)
+    if platform != "windows-x86_64":
+        return label, badge
+    if url.lower().endswith(".msi"):
+        return f"{label} - MSI", "MSI"
+    if url.lower().endswith(".exe"):
+        return f"{label} - NSIS EXE", "EXE"
+    return label, badge
+
+
 def platform_cards(platforms: dict[str, object]) -> str:
     cards: list[str] = []
     for key in sorted(platforms):
@@ -48,8 +60,7 @@ def platform_cards(platforms: dict[str, object]) -> str:
         url = entry.get("url")
         if not isinstance(url, str) or not url:
             continue
-        label = PLATFORM_LABELS.get(key, key)
-        badge = PLATFORM_ICONS.get(key, key)
+        label, badge = installer_presentation(key, url)
         name = url.rsplit("/", 1)[-1]
         cards.append(
             f'''      <a class="dl-card" href="{html.escape(url, quote=True)}">

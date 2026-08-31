@@ -6,7 +6,11 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
-- Reserve this section for changes after `v0.2.24`.
+- Reserve this section for changes after `v0.2.25`.
+
+## [0.2.25] - 2026-09-01
+
+- Label each Windows download as MSI or NSIS EXE, including retained releases that use a different installer format.
 
 ## [0.2.24] - 2026-09-01
 

@@ -6,7 +6,11 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
-- Reserve this section for changes after `v0.2.23`.
+- Reserve this section for changes after `v0.2.24`.
+
+## [0.2.24] - 2026-09-01
+
+- Build and publish only the signed Windows NSIS installer, and preserve it as the updater artifact when MSI output is also available.
 
 ## [0.2.23] - 2026-09-01
 

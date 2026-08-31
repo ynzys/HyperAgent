@@ -82,7 +82,13 @@ jobs:
       - name: Build Runtime sidecar
         run: python scripts/build-sidecar.py --target "${{ matrix.target }}"
 
-      - name: Build Tauri bundle
+      - name: Build Tauri bundle (Windows)
+        if: matrix.platform == 'windows'
+        working-directory: frontend
+        run: npm run tauri build -- --target "${{ matrix.target }}" --bundles nsis
+
+      - name: Build Tauri bundle (macOS)
+        if: matrix.platform == 'macos'
         working-directory: frontend
         run: npm run tauri build -- --target "${{ matrix.target }}"
 

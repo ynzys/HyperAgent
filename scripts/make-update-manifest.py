@@ -48,6 +48,8 @@ def main() -> int:
 
     platforms: dict[str, dict[str, str]] = {}
     for platform, suffix, name_hint in SEARCH_ORDER:
+        if platform in platforms:
+            continue
         artifact = find_artifact(args.dist, suffix, name_hint)
         if artifact is None:
             continue

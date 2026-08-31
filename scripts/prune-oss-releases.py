@@ -58,11 +58,27 @@ def main() -> int:
         "--region", region,
     ]
 
+    # ossutil ls prints object lines whose first field is the key (it may
+    # include or omit the oss:// scheme depending on version). Collect the
+    # distinct version-directory segment (vX.Y.Z) from each line by parsing
+    # the key directly, tolerant of either output form.
     listing = run(common + ["ls", f"{base}/"])
-    dirs = sorted(
-        {line.split()[0] for line in listing.splitlines() if "oss://" in line},
-        key=version_key,
-    )
+    version_dirs: set[str] = set()
+    for line in listing.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        tokens = stripped.split()
+        # The object key is the last token (or the only token containing "oss://").
+        key_candidate = next((t for t in tokens if "oss://" in t), tokens[-1] if tokens else "")
+        for match in VERSION_DIR_RE.finditer(key_candidate):
+            version_dirs.add(f"{base}/{match.group(0)}/")
+
+    if not version_dirs:
+        print("No version directories found under the releases prefix; nothing to prune")
+        return 0
+
+    dirs = sorted(version_dirs, key=version_key)
     if len(dirs) <= args.keep:
         print(f"Keeping all {len(dirs)} version(s); nothing to prune")
         return 0

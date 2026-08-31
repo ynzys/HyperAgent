@@ -6,7 +6,12 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
-- Reserve this section for changes after `v0.2.10`.
+- Reserve this section for changes after `v0.2.11`.
+
+## [0.2.11] - 2026-08-31
+
+- Open the installer download page via the external URL handler and style it as a theme link, instead of a Tauri-blocked `<a target="_blank">`.
+- Persist the installing state so leaving and returning to the Updates settings page shows the in-progress install instead of resetting to a fresh check while the background download continues.
 
 ## [0.2.10] - 2026-08-31
 

@@ -508,6 +508,25 @@ async fn install_update(app: AppHandle, url: String) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
+fn kill_sidecar_tree(child: &tauri_plugin_shell::process::CommandChild) {
+    let pid = child.pid();
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        // PyInstaller --onefile runs a bootloader parent plus the real
+        // service child. child.kill() only terminates the bootloader, so
+        // terminate the whole process tree to stop the runtime.
+        let _ = std::process::Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+            .output();
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = child.kill();
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     configure_webview2_loopback_resolution();
@@ -608,7 +627,7 @@ pub fn run() {
             if matches!(event, tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit) {
                 if let Ok(mut sidecar) = app_handle.state::<RuntimeSidecar>().0.lock() {
                     if let Some(child) = sidecar.take() {
-                        let _ = child.kill();
+                        kill_sidecar_tree(&child);
                     }
                 }
             }

@@ -6,7 +6,11 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
-- Reserve this section for changes after `v0.2.15`.
+- Reserve this section for changes after `v0.2.16`.
+
+## [0.2.16] - 2026-08-31
+
+- Install optional npm dependencies directly from the lockfile during release builds without re-resolving the Tauri plugin dependency tree.
 
 ## [0.2.15] - 2026-08-31
 

@@ -59,12 +59,7 @@ jobs:
 
       - name: Install frontend dependencies
         working-directory: frontend
-        run: npm ci
-
-      - name: Restore Intel macOS Tauri CLI binding
-        if: matrix.target == 'x86_64-apple-darwin'
-        working-directory: frontend
-        run: npm install --no-save --package-lock=false @tauri-apps/cli-darwin-x64@2.11.4
+        run: npm ci --include=optional
 
       - name: Prepare updater configuration
         run: python scripts/prepare-tauri-release-config.py

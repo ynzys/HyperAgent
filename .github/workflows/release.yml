@@ -182,7 +182,9 @@ jobs:
       - name: Generate and upload retained download page
         run: |
           python scripts/collect-release-manifests.py --ossutil /tmp/ossutil --out release-manifests --keep 3
-          python scripts/make-download-page.py --manifest release-manifests/*.json --out release-artifacts/download.html
+          manifests=()
+          for manifest in release-manifests/*.json; do manifests+=(--manifest "$manifest"); done
+          python scripts/make-download-page.py "${manifests[@]}" --out release-artifacts/download.html
           /tmp/ossutil cp -f release-artifacts/download.html "oss://${OSS_BUCKET}/hyperagent/download.html" \
             -e "${OSS_ENDPOINT}" -i "${OSS_ACCESS_KEY_ID}" -k "${OSS_ACCESS_KEY_SECRET}" \
             --sign-version v4 --region "${OSS_REGION}"

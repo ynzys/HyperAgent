@@ -6,7 +6,11 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
-- Reserve this section for changes after `v0.2.22`.
+- Reserve this section for changes after `v0.2.23`.
+
+## [0.2.23] - 2026-09-01
+
+- Pass each retained updater manifest with its own command-line flag when generating the three-version download page.
 
 ## [0.2.22] - 2026-09-01
 

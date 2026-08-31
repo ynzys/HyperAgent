@@ -3,6 +3,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import { relaunch } from "@tauri-apps/plugin-process";
 import {
   clearUpdateInstalling,
+  clearUpdateProgress,
   getConfiguredUpdateUrl,
   installDownloaded,
   onUpdateDownloaded,
@@ -33,9 +34,14 @@ export function useUpdateReadyReload(): {
 
   async function restart() {
     if (!isTauri()) return;
-    await installDownloaded(getConfiguredUpdateUrl());
-    clearUpdateInstalling();
-    await relaunch();
+    try {
+      await installDownloaded(getConfiguredUpdateUrl());
+      clearUpdateInstalling();
+      clearUpdateProgress();
+      await relaunch();
+    } catch (reason) {
+      throw new Error((reason as Error).message || "Unable to install the downloaded update");
+    }
   }
 
   return { ready: { ready: update !== null, update }, restart };

@@ -6,10 +6,13 @@ import { useI18n } from "./i18n";
 import { api } from "./api";
 import {
   checkUpdate,
+  clearUpdateProgress,
   downloadUpdate,
+  getStoredUpdateProgress,
   getConfiguredUpdateUrl,
   onUpdateDownloadProgress,
   setConfiguredUpdateUrl,
+  storeUpdateProgress,
   type UpdateCheckInfo,
   type UpdateDownloadProgress,
 } from "./useStartupUpdateCheck";
@@ -34,7 +37,7 @@ export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: Updat
   const [update, setUpdate] = useState<UpdateCheckInfo | null>(initialUpdate);
   const [message, setMessage] = useState<string | null>(initialUpdate?.available ? t("settings.updateAvailable") : null);
   const [error, setError] = useState<string | null>(null);
-  const [progress, setProgress] = useState<UpdateDownloadProgress | null>(null);
+  const [progress, setProgress] = useState<UpdateDownloadProgress | null>(() => getStoredUpdateProgress());
   const autoCheckedRef = useRef(false);
 
   const [urlError, setUrlError] = useState<string | null>(null);
@@ -100,6 +103,7 @@ export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: Updat
     void onUpdateDownloadProgress((nextProgress) => {
       if (disposed) return;
       setProgress(nextProgress);
+      storeUpdateProgress(nextProgress);
     }).then((unlisten) => { if (!disposed) unlisteners.push(unlisten); });
     return () => { disposed = true; unlisteners.forEach((unlisten) => unlisten()); };
   }, []);
@@ -135,6 +139,7 @@ export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: Updat
         // Storage is best-effort.
       }
       await downloadUpdate(updateUrl);
+      clearUpdateProgress();
     } catch (reason) {
       try {
         window.localStorage.removeItem(UPDATE_INSTALLING_KEY);

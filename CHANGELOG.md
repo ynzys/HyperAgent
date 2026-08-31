@@ -6,7 +6,14 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
-- Reserve this section for changes after `v0.2.12`.
+- Reserve this section for changes after `v0.2.13`.
+
+## [0.2.13] - 2026-08-31
+
+- Persist download progress so returning to the Updates page restores the last known progress instead of resetting the display.
+- Clear stale installing state when the application is already up to date, keeping update controls usable.
+- Surface errors when installing a downloaded update from the global restart prompt.
+- Use themed Updates controls and publish a branded installer download page.
 
 ## [0.2.12] - 2026-08-31
 

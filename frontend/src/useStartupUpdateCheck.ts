@@ -21,6 +21,7 @@ export type UpdateDownloadedEvent = {
 
 export const UPDATE_URL_STORAGE_KEY = "hyperagent.updateUrl";
 export const UPDATE_INSTALLING_KEY = "hyperagent.updateInstalling";
+export const UPDATE_PROGRESS_KEY = "hyperagent.updateProgress";
 export const DEFAULT_UPDATE_URL = "https://hdupdate.myseek.fun/hyperagent/latest.json";
 
 export function isUpdateInstalling(): boolean {
@@ -34,6 +35,35 @@ export function isUpdateInstalling(): boolean {
 export function clearUpdateInstalling(): void {
   try {
     window.localStorage.removeItem(UPDATE_INSTALLING_KEY);
+  } catch {
+    // Storage is best-effort.
+  }
+}
+
+export function getStoredUpdateProgress(): UpdateDownloadProgress | null {
+  try {
+    const value = window.localStorage.getItem(UPDATE_PROGRESS_KEY);
+    if (!value) return null;
+    const progress = JSON.parse(value) as UpdateDownloadProgress;
+    return typeof progress.downloaded === "number" && (progress.total === null || typeof progress.total === "number")
+      ? progress
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export function storeUpdateProgress(progress: UpdateDownloadProgress): void {
+  try {
+    window.localStorage.setItem(UPDATE_PROGRESS_KEY, JSON.stringify(progress));
+  } catch {
+    // Storage is best-effort.
+  }
+}
+
+export function clearUpdateProgress(): void {
+  try {
+    window.localStorage.removeItem(UPDATE_PROGRESS_KEY);
   } catch {
     // Storage is best-effort.
   }

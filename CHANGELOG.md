@@ -6,7 +6,13 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
-- Reserve this section for changes after `v0.2.19`.
+- Reserve this section for changes after `v0.2.20`.
+
+## [0.2.20] - 2026-08-31
+
+- Persist downloaded updates with validated metadata so completed downloads survive app and page restarts, and only install when the staged version still matches the update source.
+- Persist active download progress from the application root so leaving Updates does not discard the latest progress.
+- Cache Cargo and pip dependencies in the release matrix, remove the redundant Rust pre-check, and validate the Tauri JSON configuration before release configuration injection.
 
 ## [0.2.19] - 2026-08-31
 

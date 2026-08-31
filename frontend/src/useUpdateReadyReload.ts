@@ -4,9 +4,7 @@ import { relaunch } from "@tauri-apps/plugin-process";
 import {
   clearUpdateInstalling,
   clearUpdateProgress,
-  clearUpdateReady,
-  getConfiguredUpdateUrl,
-  getStoredUpdateReady,
+  getPendingUpdate,
   installDownloaded,
   onUpdateDownloaded,
   type UpdateDownloadedEvent,
@@ -21,14 +19,20 @@ export function useUpdateReadyReload(): {
   ready: UpdateReadyState;
   restart: () => Promise<void>;
 } {
-  const [update, setUpdate] = useState<UpdateDownloadedEvent | null>(() => getStoredUpdateReady());
+  const [update, setUpdate] = useState<UpdateDownloadedEvent | null>(null);
 
   useEffect(() => {
     if (!isTauri()) return;
     let disposed = false;
     let unlisten: (() => void) | null = null;
+    void getPendingUpdate().then((pending) => {
+      if (disposed) return;
+      if (pending) clearUpdateProgress();
+      setUpdate(pending);
+    }).catch(() => {});
     void onUpdateDownloaded((payload) => {
       if (disposed) return;
+      clearUpdateProgress();
       setUpdate(payload);
     }).then((callback) => { if (!disposed) unlisten = callback; });
     return () => { disposed = true; unlisten?.(); };
@@ -37,12 +41,14 @@ export function useUpdateReadyReload(): {
   async function restart() {
     if (!isTauri()) return;
     try {
-      await installDownloaded(getConfiguredUpdateUrl());
+      await installDownloaded();
       clearUpdateInstalling();
       clearUpdateProgress();
-      clearUpdateReady();
       await relaunch();
     } catch (reason) {
+      const pending = await getPendingUpdate().catch(() => null);
+      setUpdate(pending);
+      if (!pending) clearUpdateInstalling();
       throw new Error((reason as Error).message || "Unable to install the downloaded update");
     }
   }

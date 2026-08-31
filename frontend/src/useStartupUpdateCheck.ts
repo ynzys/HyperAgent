@@ -22,7 +22,6 @@ export type UpdateDownloadedEvent = {
 export const UPDATE_URL_STORAGE_KEY = "hyperagent.updateUrl";
 export const UPDATE_INSTALLING_KEY = "hyperagent.updateInstalling";
 export const UPDATE_PROGRESS_KEY = "hyperagent.updateProgress";
-export const UPDATE_READY_KEY = "hyperagent.updateReady";
 export const DEFAULT_UPDATE_URL = "https://hdupdate.myseek.fun/hyperagent/latest.json";
 
 export function isUpdateInstalling(): boolean {
@@ -70,34 +69,6 @@ export function clearUpdateProgress(): void {
   }
 }
 
-export function getStoredUpdateReady(): UpdateDownloadedEvent | null {
-  try {
-    const value = window.localStorage.getItem(UPDATE_READY_KEY);
-    if (!value) return null;
-    const ready = JSON.parse(value) as UpdateDownloadedEvent;
-    return typeof ready.version === "string" ? ready : null;
-  } catch {
-    return null;
-  }
-}
-
-export function storeUpdateReady(update: UpdateDownloadedEvent): void {
-  try {
-    window.localStorage.setItem(UPDATE_READY_KEY, JSON.stringify(update));
-    window.dispatchEvent(new Event("hyperagent-update-ready"));
-  } catch {
-    // Storage is best-effort.
-  }
-}
-
-export function clearUpdateReady(): void {
-  try {
-    window.localStorage.removeItem(UPDATE_READY_KEY);
-  } catch {
-    // Storage is best-effort.
-  }
-}
-
 export function getConfiguredUpdateUrl(): string {
   try {
     return window.localStorage.getItem(UPDATE_URL_STORAGE_KEY)?.trim() || DEFAULT_UPDATE_URL;
@@ -124,9 +95,14 @@ export async function downloadUpdate(url: string): Promise<void> {
   await invoke("download_update", { url });
 }
 
-export async function installDownloaded(url: string): Promise<void> {
-  if (!isTauri() || !url) return;
-  await invoke("install_downloaded", { url });
+export async function installDownloaded(): Promise<void> {
+  if (!isTauri()) return;
+  await invoke("install_downloaded");
+}
+
+export async function getPendingUpdate(): Promise<UpdateDownloadedEvent | null> {
+  if (!isTauri()) return null;
+  return await invoke<UpdateDownloadedEvent | null>("get_pending_update");
 }
 
 export function onUpdateDownloadProgress(
@@ -140,16 +116,19 @@ export function onUpdateDownloaded(
   handler: (payload: UpdateDownloadedEvent) => void,
 ): Promise<() => void> {
   if (!isTauri()) return Promise.resolve(() => {});
-  return listen<UpdateDownloadedEvent>("update-downloaded", (event) => {
-    storeUpdateReady(event.payload);
-    handler(event.payload);
-  });
+  return listen<UpdateDownloadedEvent>("update-downloaded", (event) => handler(event.payload));
 }
 
 export function useStartupUpdateCheck(): UpdateCheckInfo | null {
   const [update, setUpdate] = useState<UpdateCheckInfo | null>(null);
   useEffect(() => {
     if (!isTauri()) return;
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    void onUpdateDownloadProgress(storeUpdateProgress).then((callback) => {
+      if (disposed) callback();
+      else unlisten = callback;
+    });
     const timer = setTimeout(() => {
       const url = getConfiguredUpdateUrl();
       void checkUpdate(url)
@@ -157,19 +136,33 @@ export function useStartupUpdateCheck(): UpdateCheckInfo | null {
           if (next?.available) {
             setUpdate(next);
             if (isUpdateInstalling()) {
-              void downloadUpdate(url).catch(() => {
-                // A resumed download can be retried from the Updates page.
-              });
+              void getPendingUpdate()
+                .then((pending) => {
+                  if (pending) {
+                    clearUpdateProgress();
+                    return;
+                  }
+                  clearUpdateProgress();
+                  return downloadUpdate(url);
+                })
+                .catch(() => {
+                  // A resumed download can be retried from the Updates page.
+                });
             }
           } else {
             clearUpdateInstalling();
+            clearUpdateProgress();
           }
         })
         .catch(() => {
           // Startup update checks are best-effort and must not interrupt the workspace.
         });
     }, 3000);
-    return () => clearTimeout(timer);
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+      unlisten?.();
+    };
   }, []);
   return update;
 }

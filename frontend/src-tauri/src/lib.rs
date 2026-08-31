@@ -1,10 +1,15 @@
 use std::{
     collections::HashMap,
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Instant,
 };
 
 use serde::Serialize;
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use tauri::{
     webview::PageLoadEvent, AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, State,
     WebviewBuilder, WebviewUrl,
@@ -472,32 +477,197 @@ struct DownloadProgress {
     total: Option<u64>,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct UpdateDownloaded {
     version: String,
     body: Option<String>,
 }
 
-/// Bytes downloaded by `download_update`, held until `install_downloaded` runs.
 #[derive(Default)]
-struct DownloadedUpdate(Mutex<Option<Vec<u8>>>);impl DownloadedUpdate {
-    fn store(&self, bytes: Vec<u8>) -> Result<(), String> {
-        let mut guard = self
-            .0
+struct DownloadedUpdate(Mutex<UpdateOperationState>);
+
+#[derive(Default)]
+struct UpdateOperationState {
+    busy: bool,
+}
+
+struct UpdateOperation<'a> {
+    owner: &'a DownloadedUpdate,
+}
+
+impl Drop for UpdateOperation<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut state) = self.owner.0.lock() {
+            state.busy = false;
+        }
+    }
+}
+
+impl DownloadedUpdate {
+    fn is_busy(&self) -> Result<bool, String> {
+        self.0
             .lock()
-            .map_err(|_| "Update store is unavailable".to_string())?;
-        *guard = Some(bytes);
-        Ok(())
+            .map(|state| state.busy)
+            .map_err(|_| "Update store is unavailable".to_string())
     }
 
-    fn take(&self) -> Result<Vec<u8>, String> {
-        let mut guard = self
+    fn begin_operation(&self) -> Result<UpdateOperation<'_>, String> {
+        let mut state = self
             .0
             .lock()
             .map_err(|_| "Update store is unavailable".to_string())?;
-        guard.take().ok_or_else(|| "No update has been downloaded".to_string())
+        if state.busy {
+            return Err("Another update operation is already in progress".to_string());
+        }
+        state.busy = true;
+        Ok(UpdateOperation { owner: self })
     }
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PendingUpdateMetadata {
+    version: String,
+    url: String,
+    body: Option<String>,
+    bytes: u64,
+    sha256: String,
+}
+
+struct PendingUpdateFiles {
+    archive: PathBuf,
+    metadata: PathBuf,
+}
+
+fn pending_update_files(app: &AppHandle) -> Result<PendingUpdateFiles, String> {
+    let directory = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?
+        .join("updates");
+    Ok(PendingUpdateFiles {
+        archive: directory.join("pending-update.bin"),
+        metadata: directory.join("pending-update.json"),
+    })
+}
+
+fn remove_pending_update(files: &PendingUpdateFiles) -> Result<(), String> {
+    for path in [&files.archive, &files.metadata] {
+        if path.exists() {
+            fs::remove_file(path).map_err(|error| error.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    let mut digest = Sha256::new();
+    digest.update(bytes);
+    hex::encode(digest.finalize())
+}
+
+fn pending_update_bytes_valid(metadata: &PendingUpdateMetadata, bytes: &[u8]) -> bool {
+    metadata.bytes == bytes.len() as u64 && metadata.sha256 == sha256_hex(bytes)
+}
+
+fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let file_name = path
+        .file_name()
+        .and_then(|value| value.to_str())
+        .ok_or_else(|| "Unable to resolve update file name".to_string())?;
+    let temporary = path.with_file_name(format!("{file_name}.tmp"));
+    if temporary.exists() {
+        fs::remove_file(&temporary).map_err(|error| error.to_string())?;
+    }
+    let mut file = fs::File::create(&temporary).map_err(|error| error.to_string())?;
+    file.write_all(bytes).map_err(|error| error.to_string())?;
+    file.sync_all().map_err(|error| error.to_string())?;
+    if path.exists() {
+        fs::remove_file(path).map_err(|error| error.to_string())?;
+    }
+    fs::rename(temporary, path).map_err(|error| error.to_string())
+}
+
+fn stage_pending_update(
+    app: &AppHandle,
+    version: String,
+    url: String,
+    body: Option<String>,
+    bytes: &[u8],
+) -> Result<(), String> {
+    let files = pending_update_files(app)?;
+    let directory = files
+        .archive
+        .parent()
+        .ok_or_else(|| "Unable to resolve update storage directory".to_string())?;
+    fs::create_dir_all(directory).map_err(|error| error.to_string())?;
+    let metadata = PendingUpdateMetadata {
+        version,
+        url,
+        body,
+        bytes: bytes.len() as u64,
+        sha256: sha256_hex(bytes),
+    };
+    write_atomic(&files.archive, bytes)?;
+    let serialized = serde_json::to_vec_pretty(&metadata).map_err(|error| error.to_string())?;
+    write_atomic(&files.metadata, &serialized)?;
+    Ok(())
+}
+
+fn read_pending_update(app: &AppHandle) -> Result<Option<(PendingUpdateMetadata, PathBuf)>, String> {
+    let files = pending_update_files(app)?;
+    if !files.archive.exists() && !files.metadata.exists() {
+        return Ok(None);
+    }
+    if !files.archive.exists() || !files.metadata.exists() {
+        remove_pending_update(&files)?;
+        return Ok(None);
+    }
+    let metadata_bytes = fs::read(&files.metadata).map_err(|error| error.to_string())?;
+    let metadata: PendingUpdateMetadata = match serde_json::from_slice(&metadata_bytes) {
+        Ok(metadata) => metadata,
+        Err(error) => {
+            remove_pending_update(&files)?;
+            return Err(format!("Invalid pending update metadata: {error}"));
+        }
+    };
+    let bytes = fs::read(&files.archive).map_err(|error| error.to_string())?;
+    let valid = !metadata.version.trim().is_empty()
+        && !metadata.url.trim().is_empty()
+        && pending_update_bytes_valid(&metadata, &bytes);
+    if !valid {
+        remove_pending_update(&files)?;
+        return Err("Pending update archive failed validation".to_string());
+    }
+    let current = semver::Version::parse(&app.package_info().version.to_string())
+        .map_err(|error| format!("Invalid current application version: {error}"))?;
+    let staged = match semver::Version::parse(&metadata.version) {
+        Ok(version) => version,
+        Err(error) => {
+            remove_pending_update(&files)?;
+            return Err(format!("Invalid pending update version: {error}"));
+        }
+    };
+    if staged <= current {
+        remove_pending_update(&files)?;
+        return Ok(None);
+    }
+    Ok(Some((metadata, files.archive)))
+}
+
+#[tauri::command]
+fn get_pending_update(
+    app: AppHandle,
+    state: State<'_, DownloadedUpdate>,
+) -> Result<Option<UpdateDownloaded>, String> {
+    if state.is_busy()? {
+        return Ok(None);
+    }
+    Ok(read_pending_update(&app)?.map(|(metadata, _)| UpdateDownloaded {
+        version: metadata.version,
+        body: metadata.body,
+    }))
 }
 
 fn build_updater(app: &AppHandle, url: &str) -> Result<tauri_plugin_updater::Updater, String> {
@@ -535,6 +705,7 @@ async fn download_update(
     url: String,
     state: State<'_, DownloadedUpdate>,
 ) -> Result<String, String> {
+    let _operation = state.begin_operation()?;
     let updater = build_updater(&app, &url)?;
     let update = updater
         .check()
@@ -561,7 +732,7 @@ async fn download_update(
         )
         .await
         .map_err(|error| error.to_string())?;
-    state.store(bytes)?;
+    stage_pending_update(&app, version.clone(), url.trim().to_string(), body.clone(), &bytes)?;
     app.emit(
         "update-downloaded",
         UpdateDownloaded {
@@ -576,19 +747,35 @@ async fn download_update(
 #[tauri::command]
 async fn install_downloaded(
     app: AppHandle,
-    url: String,
     state: State<'_, DownloadedUpdate>,
 ) -> Result<(), String> {
-    // We re-check to obtain an Update instance (the downloaded bytes are stored
-    // separately), then install those bytes and let the frontend relaunch.
-    let updater = build_updater(&app, &url)?;
-    let update = updater
-        .check()
-        .await
-        .map_err(|error| error.to_string())?
-        .ok_or_else(|| "No update available".to_string())?;
-    let bytes = state.take()?;
-    update.install(bytes).map_err(|error| error.to_string())
+    let _operation = state.begin_operation()?;
+    let (metadata, archive) = read_pending_update(&app)?
+        .ok_or_else(|| "No update has been downloaded".to_string())?;
+    let updater = build_updater(&app, &metadata.url)?;
+    let update = match updater.check().await.map_err(|error| error.to_string())? {
+        Some(update) => update,
+        None => {
+            let files = pending_update_files(&app)?;
+            remove_pending_update(&files)?;
+            return Err("No update available".to_string());
+        }
+    };
+    if update.version != metadata.version {
+        let files = pending_update_files(&app)?;
+        remove_pending_update(&files)?;
+        return Err(format!(
+            "Downloaded update version {} does not match the available version {}",
+            metadata.version, update.version
+        ));
+    }
+    let bytes = fs::read(&archive).map_err(|error| error.to_string())?;
+    if !pending_update_bytes_valid(&metadata, &bytes) {
+        return Err("Pending update archive failed validation".to_string());
+    }
+    update.install(bytes).map_err(|error| error.to_string())?;
+    let files = pending_update_files(&app)?;
+    remove_pending_update(&files)
 }
 
 fn kill_sidecar_tree(child: tauri_plugin_shell::process::CommandChild) {
@@ -604,6 +791,7 @@ fn kill_sidecar_tree(child: tauri_plugin_shell::process::CommandChild) {
             .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
             .output();
     }
+
     #[cfg(not(target_os = "windows"))]
     {
         let _ = child.kill();
@@ -635,6 +823,7 @@ pub fn run() {
             preview_webview_close_all,
             preview_webview_close,
             check_update,
+            get_pending_update,
             download_update,
             install_downloaded,
         ])
@@ -742,5 +931,27 @@ mod tests {
         assert!(!is_allowed_preview_url(&parsed(
             "data:text/html,<script></script>"
         )));
+    }
+
+    #[test]
+    fn hashes_pending_update_bytes() {
+        assert_eq!(
+            sha256_hex(b"hyperagent"),
+            "53026c4a7f19632060f32db4af7c8d8e4fe21287315ef26dc5164b8750c3142c"
+        );
+    }
+
+    #[test]
+    fn rejects_tampered_pending_update_bytes() {
+        let bytes = b"hyperagent";
+        let metadata = PendingUpdateMetadata {
+            version: "0.2.20".to_string(),
+            url: "https://updates.example.test/latest.json".to_string(),
+            body: None,
+            bytes: bytes.len() as u64,
+            sha256: sha256_hex(bytes),
+        };
+        assert!(pending_update_bytes_valid(&metadata, bytes));
+        assert!(!pending_update_bytes_valid(&metadata, b"tampered"));
     }
 }

@@ -8,10 +8,11 @@ import {
   checkUpdate,
   clearUpdateProgress,
   downloadUpdate,
+  getPendingUpdate,
   getStoredUpdateProgress,
-  getStoredUpdateReady,
   getConfiguredUpdateUrl,
   onUpdateDownloadProgress,
+  onUpdateDownloaded,
   setConfiguredUpdateUrl,
   storeUpdateProgress,
   type UpdateCheckInfo,
@@ -40,15 +41,37 @@ export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: Updat
   const [message, setMessage] = useState<string | null>(initialUpdate?.available ? t("settings.updateAvailable") : null);
   const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState<UpdateDownloadProgress | null>(() => getStoredUpdateProgress());
-  const [ready, setReady] = useState<UpdateDownloadedEvent | null>(() => getStoredUpdateReady());
+  const [ready, setReady] = useState<UpdateDownloadedEvent | null>(null);
   const autoCheckedRef = useRef(false);
 
   const [urlError, setUrlError] = useState<string | null>(null);
 
   useEffect(() => {
-    const onReady = () => setReady(getStoredUpdateReady());
-    window.addEventListener("hyperagent-update-ready", onReady);
-    return () => window.removeEventListener("hyperagent-update-ready", onReady);
+    if (!isTauri()) return;
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    void getPendingUpdate().then((pending) => {
+      if (disposed) return;
+      setReady(pending);
+      if (pending) {
+        clearUpdateProgress();
+        setInstalling(true);
+      }
+    }).catch((reason) => {
+      if (!disposed) setError((reason as Error).message);
+    });
+    void onUpdateDownloaded((pending) => {
+      if (disposed) return;
+      clearUpdateProgress();
+      setReady(pending);
+      setInstalling(true);
+    }).then((callback) => {
+      if (!disposed) unlisten = callback;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
   }, []);
 
   useEffect(() => {

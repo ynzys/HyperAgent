@@ -99,6 +99,8 @@ export function useStartupUpdateCheck(): UpdateCheckInfo | null {
                 // A resumed download can be retried from the Updates page.
               });
             }
+          } else {
+            clearUpdateInstalling();
           }
         })
         .catch(() => {

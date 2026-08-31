@@ -14,7 +14,7 @@ import {
   type UpdateDownloadProgress,
 } from "./useStartupUpdateCheck";
 
-import { UPDATE_INSTALLING_KEY } from "./useStartupUpdateCheck";
+import { clearUpdateInstalling, UPDATE_INSTALLING_KEY } from "./useStartupUpdateCheck";
 
 export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: UpdateCheckInfo | null }) {
   const { t } = useI18n();
@@ -83,6 +83,10 @@ export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: Updat
         const nextUpdate = await checkUpdate(url);
         setUpdate(nextUpdate);
         setMessage(nextUpdate?.available ? t("settings.updateAvailable") : t("settings.upToDate"));
+        if (!nextUpdate?.available) {
+          clearUpdateInstalling();
+          setInstalling(false);
+        }
       } catch {
         // Automatic checks are best-effort; manual checking remains available.
       }
@@ -163,7 +167,7 @@ export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: Updat
           value={updateUrl}
           placeholder={t("settings.updateUrlPlaceholder")}
           onChange={(event) => setUpdateUrl(event.target.value)}
-          disabled={checking || installing}
+          disabled={checking || (installing && update?.available === true)}
         />
         <small>{t("settings.updateUrlHint")}</small>
       </label>
@@ -173,7 +177,7 @@ export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: Updat
         </button>
       </p>}
       <footer className="settings-save-footer">
-        <button type="button" className="primary" onClick={() => void saveUrl()} disabled={checking || installing}>
+        <button type="button" className="primary" onClick={() => void saveUrl()} disabled={checking || (installing && update?.available === true)}>
           <Save size={16} /> {saved ? t("settings.saved") : t("settings.saveUpdateUrl")}
         </button>
       </footer>
@@ -190,7 +194,7 @@ export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: Updat
       </div>}
       {installing && !progress?.total && <div className="settings-status" role="status">{t("settings.installingUpdate")}</div>}
       <footer className="settings-save-footer">
-        <button type="button" className="primary" onClick={() => void checkForUpdates()} disabled={checking || installing}>
+        <button type="button" className="primary" onClick={() => void checkForUpdates()} disabled={checking || (installing && update?.available === true)}>
           <RefreshCw size={16} /> {checking ? t("settings.checkingUpdates") : t("settings.checkForUpdates")}
         </button>
         {update?.available && <button type="button" className="primary" onClick={() => void installUpdateAndRelaunch()} disabled={checking || installing}>

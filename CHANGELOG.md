@@ -6,7 +6,11 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
-- Reserve this section for changes after `v0.2.26`.
+- Reserve this section for changes after `v0.2.27`.
+
+## [0.2.27] - 2026-09-01
+
+- Align release metadata and documentation for the 0.2.27 patch release.
 
 ## [0.2.26] - 2026-09-01
 

@@ -1,6 +1,6 @@
 # HyperAgent 最小核心模型与首个 App Demo 设计
 
-> 状态（`v0.2.1`）：BaseChat 数据与会话、工具权限管理、原生工具挂载、审批链路、Skill M2、MCP M3 基础体系、M4 内置 Web Access/Web Research 基础闭环和全局 UI 统一均已实现；M3 已完成真实 stdio 用户手测及 stdio / Streamable HTTP 自动化验证。M4 已交付显式启用的内置 Web Access/Web Research 基础闭环（`web_search` / `web_open` / `web_research`），官方 Tavily MCP 可作为独立备用通道；跨 Provider Research 编排不在当前范围。通用 Capability Registry、MCP OAuth 与版本化 Skill 运行时仍待后续架构阶段。
+> 状态（`v0.2.27`）：BaseChat 数据与会话、工具权限管理、原生工具挂载、审批链路、Skill M2、MCP M3 基础体系、M4 内置 Web Access/Web Research 基础闭环、全局 UI 统一和自动升级第一阶段均已实现；M3 已完成真实 stdio 用户手测及 stdio / Streamable HTTP 自动化验证。M4 已交付显式启用的内置 Web Access/Web Research 基础闭环（`web_search` / `web_open` / `web_research`），官方 Tavily MCP 可作为独立备用通道；自动升级已完成签名 manifest、后台下载、进度恢复、持久化待安装状态、版本匹配校验和退出自动安装。跨 Provider Research 编排不在当前范围。通用 Capability Registry、MCP OAuth 与版本化 Skill 运行时仍待后续架构阶段。
 > 范围：定义 HyperAgent SDK/Runtime v0 的最小稳定合同，以及其第一个消费者 HyperAgent Desktop Demo。  
 > 核心约束：每个会话必须归属于一个本地 Project（工作目录）；Deep Agents 是可替换的执行引擎，不是产品数据模型。
 
@@ -551,4 +551,3 @@ sequenceDiagram
 3. Assistant 流式 Message 是每 token 落库还是采用 250-500ms 批量持久化？建议短周期批量，结束或暂停时强制 flush。
 4. Project 级模型设置是否允许覆盖全局默认？建议允许，但 UI 只显示当前实际模型，不展示完整 provider 复杂度。
 5. v0 是否把命令执行与文件写入都设置为审批？建议是；后续再增加受限的低风险自动允许策略。
-

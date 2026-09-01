@@ -10,7 +10,8 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [0.2.27] - 2026-09-01
 
-- Align release metadata and documentation for the 0.2.27 patch release.
+- Close the first automatic-upgrade phase with signed updater manifests, retained-release download pages, background download and recovery, persistent version-bound installation, Runtime shutdown before Windows installation, and automatic installation on application close.
+- Document that public Windows `-setup.exe` downloads and updater-launched temporary `-install` executables belong to separate paths and may use different filenames.
 
 ## [0.2.26] - 2026-09-01
 

@@ -1,8 +1,10 @@
 # HyperAgent 跨平台内测发布计划
 
-> 状态：**发布计划草案（待评审）**，2026-08-28。
+> 状态：**第一阶段已完成，本文保留作历史计划与验收基线**，2026-09-01。
 > 目标：在开始 M5 Agent Profile/Subagent 实现前，完成可供内测用户安装、升级和卸载的 Windows/macOS 完整发行闭环。
-> 发布定位：`HyperAgent 0.2.1 Internal Beta`，具备正式桌面发行能力，但不是最终公开稳定版。
+> 发布定位：已收口到 `HyperAgent 0.2.27` 自动升级第一阶段；后续阶段另行规划。
+
+> 阶段结论：第一阶段已完成版本元数据同步、跨平台 release workflow、Runtime sidecar 打包、签名 updater manifest、Aliyun OSS 发布、三版本下载页、后台下载与进度恢复、待安装状态持久化、版本匹配校验、Windows 安装前 Runtime 退出和应用关闭时自动安装。公开下载页中的 Windows `-setup.exe` 与 updater 本地临时 `-install` 可执行文件属于不同路径，文件名不要求一致。
 
 ## 1. 发布目标
 
@@ -18,9 +20,9 @@
 
 Windows 发行物需要完成代码签名。由于本阶段暂不购买 Apple Developer Program，macOS 内测发行物暂不做 Developer ID 签名和 notarization；必须在内测说明中提供明确、可验证的 Gatekeeper 放行步骤。macOS 正式公开分发前再补齐 Apple 签名和 notarization。
 
-## 2. 当前阻塞项
+## 2. 第一阶段前的历史阻塞项
 
-当前仓库仍是开发态，不能直接作为跨平台内测发行：
+以下条目记录第一阶段启动前的状态，当前不再作为现状判断：
 
 - `frontend/src-tauri/tauri.conf.json` 中 `bundle.active` 为 `false`；
 - `beforeDevCommand` 使用 Windows PowerShell 和 `Get-NetTCPConnection`，不能作为 macOS 启动方案；
@@ -269,7 +271,7 @@ push tag v0.2.1
 - 完整市场；
 - 对所有远古开发版本的无限兼容迁移。
 
-## 8. 发布完成定义
+## 8. 第一阶段完成定义（已达成）
 
 只有满足以下条件，才可以宣布跨平台内测版发布：
 

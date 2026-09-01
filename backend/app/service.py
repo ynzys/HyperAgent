@@ -15,6 +15,7 @@ from .compaction_quality import assess_compaction_summary
 from .context_usage import estimate_context_usage, measured_context_usage
 from .attachments.service import AttachmentService
 from .attachments.vision import attachment_marker
+from .agents import AgentManager, AgentProfile
 from pydantic import ValidationError
 
 from .models import (
@@ -32,7 +33,7 @@ from .models import (
 )
 from .run_event_payloads import approval_event_payload, approval_tool_review_summaries, tool_action_summaries
 from .runtime import DeepAgentsAdapter, ManualCompactionResult, RunRequest, compaction_summary_text
-from .skills import SkillManager
+from .skills import SkillManager, SkillSources, _tree_fingerprint
 from .mcp import McpManager
 from .store import Store
 from .tooling import BuiltinToolCatalog
@@ -88,10 +89,11 @@ def _approved_tool_action_signatures(snapshot: dict[str, Any]) -> set[str]:
 
 
 class RuntimeService:
-    def __init__(self, store: Store, skill_manager: SkillManager | None = None, mcp_manager: McpManager | None = None, attachment_service: AttachmentService | None = None, builtin_tool_catalog: BuiltinToolCatalog | None = None) -> None:
+    def __init__(self, store: Store, skill_manager: SkillManager | None = None, mcp_manager: McpManager | None = None, attachment_service: AttachmentService | None = None, builtin_tool_catalog: BuiltinToolCatalog | None = None, agent_manager: AgentManager | None = None) -> None:
         self.store = store
         self.skill_manager = skill_manager or SkillManager(store.path.parent)
         self.mcp_manager = mcp_manager or McpManager(store.path.parent)
+        self.agent_manager = agent_manager or AgentManager(store.path.parent)
         self.builtin_tool_catalog = builtin_tool_catalog or BuiltinToolCatalog()
         if WEB_ACCESS_CAPABILITY not in self.builtin_tool_catalog.capabilities:
             self.builtin_tool_catalog.register(WEB_ACCESS_CAPABILITY, create_web_access_bundle)
@@ -111,11 +113,12 @@ class RuntimeService:
         self._lifecycle_locks: dict[str, asyncio.Lock] = {}
         self._reconcile_checkpoint_compactions()
 
-    def _partition_capability_refs(self, capability_refs: tuple[str, ...]) -> tuple[tuple[str, ...], tuple[str, ...]]:
-        """Validate the shared capability input while keeping MCP and built-ins separate."""
+    def _partition_capability_refs(self, capability_refs: tuple[str, ...]) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
+        """Validate the shared capability input while keeping each capability type separate."""
 
         mcp_refs: list[str] = []
         builtin_refs: list[str] = []
+        agent_refs: list[str] = []
         for ref in dict.fromkeys(ref.strip() for ref in capability_refs if ref.strip()):
             if ref.startswith("mcp:"):
                 if ref.count(":") != 2:
@@ -127,8 +130,133 @@ class RuntimeService:
                     raise ValueError(f"Unknown built-in capability '{ref}'")
                 builtin_refs.append(ref)
                 continue
+            if ref.startswith("agent:"):
+                name = ref.removeprefix("agent:")
+                if ":" in name or not name:
+                    raise ValueError(f"Invalid Agent capability reference '{ref}'")
+                agent_refs.append(ref)
+                continue
             raise ValueError(f"Invalid capability reference '{ref}'")
-        return tuple(mcp_refs), tuple(builtin_refs)
+        if len(agent_refs) > 1:
+            raise ValueError("Only one explicit Agent capability may be selected for a Run")
+        return tuple(mcp_refs), tuple(builtin_refs), tuple(agent_refs)
+
+    def _agent_snapshot(
+        self,
+        profile: AgentProfile,
+        *,
+        mode: str,
+        skill_sources,
+        project,
+    ) -> dict[str, Any]:
+        """Freeze the resolved Profile and its declared dependency result at enqueue time."""
+        if mode not in {"direct", "delegate"}:
+            raise ValueError("Agent mode must be 'direct' or 'delegate'")
+
+        available_skills = {
+            f"{skill.scope}/{skill.name}": skill
+            for skill in skill_sources.effective_skills
+        }
+        missing: list[str] = []
+        optional_missing: list[str] = []
+
+        def resolve(ref: str, *, optional: bool, available: bool) -> bool:
+            if available:
+                return True
+            (optional_missing if optional else missing).append(ref)
+            return False
+
+        resolved_builtin = [
+            ref
+            for ref in (*profile.builtin_capability_refs, *profile.optional_builtin_capability_refs)
+            if resolve(
+                ref,
+                optional=ref in profile.optional_builtin_capability_refs,
+                available=ref in self.builtin_tool_catalog.capabilities,
+            )
+        ]
+        resolved_mcp: list[str] = []
+        for ref in (*profile.mcp_capability_refs, *profile.optional_mcp_capability_refs):
+            parts = ref.split(":", 2)
+            available = len(parts) == 3 and parts[1] in {"global", "project"}
+            if available:
+                try:
+                    config = self.mcp_manager.server_config(parts[1], parts[2], Path(project.canonical_path))
+                    available = bool(config.get("enabled", False)) and bool(config.get("trusted", False))
+                except (ValueError, TypeError):
+                    available = False
+            if resolve(ref, optional=ref in profile.optional_mcp_capability_refs, available=available):
+                resolved_mcp.append(ref)
+
+        resolved_skill_descriptors = []
+        for ref in (*profile.skill_refs, *profile.optional_skill_refs):
+            descriptor = available_skills.get(ref)
+            if resolve(ref, optional=ref in profile.optional_skill_refs, available=descriptor is not None):
+                resolved_skill_descriptors.append(descriptor)
+        if missing:
+            raise ValueError(f"Agent '{profile.name}' has missing or unavailable dependencies: {', '.join(missing)}")
+
+        agent_directory = self.agent_manager.agent_directory(profile.scope, profile.name, project)
+        script_resources: list[dict[str, Any]] = []
+        for raw_path in (*profile.script_paths, *profile.optional_script_paths):
+            target = (agent_directory / raw_path).resolve()
+            try:
+                target.relative_to(agent_directory.resolve())
+                content_hash, resource_count = _tree_fingerprint(target)
+                available = target.is_dir()
+            except (OSError, ValueError):
+                available = False
+                content_hash = ""
+                resource_count = 0
+            if not resolve(raw_path, optional=raw_path in profile.optional_script_paths, available=available):
+                continue
+            script_resources.append(
+                {
+                    "path": raw_path,
+                    "content_hash": content_hash,
+                    "resource_count": resource_count,
+                }
+            )
+
+        frozen_profile = profile.model_dump(mode="json")
+        frozen_profile["script_root"] = str(agent_directory)
+        frozen_profile["script_resources"] = script_resources
+        declared = {
+            "builtin": list(profile.builtin_capability_refs),
+            "mcp": list(profile.mcp_capability_refs),
+            "skills": list(profile.skill_refs),
+            "scripts": list(profile.script_paths),
+            "optional": {
+                "builtin": list(profile.optional_builtin_capability_refs),
+                "mcp": list(profile.optional_mcp_capability_refs),
+                "skills": list(profile.optional_skill_refs),
+                "scripts": list(profile.optional_script_paths),
+            },
+        }
+        return {
+            "version": "agent_capability_refs.v1",
+            "refs": [f"agent:{profile.name}"],
+            "mode": mode,
+            "profile": frozen_profile,
+            "effective_source": profile.source,
+            "scope": profile.scope,
+            "profile_version": profile.version,
+            "manifest_hash": profile.content_hash,
+            "capability_hash": profile.capability_hash,
+            "declared_capabilities": declared,
+            "requested_capabilities": [
+                *profile.builtin_capability_refs,
+                *profile.mcp_capability_refs,
+                *profile.skill_refs,
+            ],
+            "resolved_builtin_refs": resolved_builtin,
+            "resolved_mcp_refs": resolved_mcp,
+            "resolved_skills": [
+                descriptor.model_dump(mode="json")
+                for descriptor in resolved_skill_descriptors
+            ],
+            "optional_missing": optional_missing,
+        }
 
     def _web_access_snapshot(self) -> dict[str, Any]:
         settings = self.store.application_settings()
@@ -250,7 +378,15 @@ class RuntimeService:
             for lock in reversed(locks):
                 lock.release()
 
-    def _prepare_start(self, conversation_id: str, content: str, capability_refs: tuple[str, ...] = (), attachment_ids: tuple[str, ...] = ()):
+    def _prepare_start(
+        self,
+        conversation_id: str,
+        content: str,
+        capability_refs: tuple[str, ...] = (),
+        attachment_ids: tuple[str, ...] = (),
+        *,
+        agent_mode: str | None = None,
+    ):
         """Synchronous SQLite work for start(), run off the event loop."""
 
         self._record_checkpoint_compaction(
@@ -262,9 +398,25 @@ class RuntimeService:
         conversation = self.store.conversation_summary(conversation_id)
         project = self.store.project(conversation.project_id)
         permission_policy = self.store.project_permission_policy(project.id)
-        mcp_refs, builtin_refs = self._partition_capability_refs(capability_refs)
+        mcp_refs, builtin_refs, agent_refs = self._partition_capability_refs(capability_refs)
+        if agent_mode is not None and agent_mode not in {"direct", "delegate"}:
+            raise ValueError("Agent mode must be 'direct' or 'delegate'")
+        if agent_mode is not None and not agent_refs:
+            raise ValueError("Agent mode requires an Agent capability")
+        selected_agent_mode = agent_mode or "direct"
         queued_run = next((run for run in self.store.queued_runs(conversation_id) if run.id not in self._tasks), None)
         if queued_run:
+            if agent_refs:
+                existing_agent = queued_run.capability_snapshot.get("agent")
+                existing_refs = tuple(existing_agent.get("refs", []) if isinstance(existing_agent, dict) else [])
+                if tuple(agent_refs) != existing_refs:
+                    raise ValueError("An Agent Profile cannot be changed after a Run is queued")
+                if (
+                    agent_mode is not None
+                    and isinstance(existing_agent, dict)
+                    and selected_agent_mode != existing_agent.get("mode", "direct")
+                ):
+                    raise ValueError("An Agent Profile mode cannot be changed after a Run is queued")
             if mcp_refs or builtin_refs:
                 capability_snapshot = dict(queued_run.capability_snapshot)
                 if mcp_refs:
@@ -295,9 +447,23 @@ class RuntimeService:
             logger.info("Message joined queued Run %s for conversation %s", queued_run.id, conversation_id)
             return "queued_join", user_message, queued_run
 
+        agent_profile = None
+        if agent_refs:
+            agent_profile = self.agent_manager.resolve(agent_refs[0].removeprefix("agent:"), project)
         profile = self._profile_for_conversation(conversation)
+        if agent_profile and selected_agent_mode == "direct" and agent_profile.model and profile:
+            profile = profile.model_copy(update={"model": agent_profile.model})
         snapshot = self._snapshot(profile)
         capability_snapshot = self._capability_snapshot(profile, permission_policy)
+        skill_sources = self.skill_manager.sources_for_runtime(project)
+        if agent_profile:
+            agent_snapshot = self._agent_snapshot(
+                agent_profile,
+                mode=selected_agent_mode,
+                skill_sources=skill_sources,
+                project=project,
+            )
+            capability_snapshot["agent"] = agent_snapshot
         if mcp_refs:
             capability_snapshot["mcp"] = {"version": "mcp_capability_refs.v1", "refs": list(mcp_refs)}
         if builtin_refs:
@@ -306,7 +472,6 @@ class RuntimeService:
             capability_snapshot["web_access"] = self._web_access_snapshot()
         if WEB_RESEARCH_CAPABILITY in builtin_refs:
             capability_snapshot["web_research"] = self._web_research_snapshot()
-        skill_sources = self.skill_manager.sources_for_runtime(project)
         capability_snapshot["skills"] = skill_sources.audit_payload()
         user_message, run = self.store.begin_run(
             conversation_id,
@@ -318,11 +483,26 @@ class RuntimeService:
         )
         return "begin", user_message, run
 
-    async def start(self, conversation_id: str, content: str, capability_refs: tuple[str, ...] = (), attachment_ids: tuple[str, ...] = ()):
+    async def start(
+        self,
+        conversation_id: str,
+        content: str,
+        capability_refs: tuple[str, ...] = (),
+        attachment_ids: tuple[str, ...] = (),
+        *,
+        agent_mode: str | None = None,
+    ):
         """Persist a Run and start it when it reaches the front of the queue."""
 
         async with self._lifecycle_lock(conversation_id):
-            kind, user_message, run = await asyncio.to_thread(self._prepare_start, conversation_id, content, capability_refs, attachment_ids)
+            kind, user_message, run = await asyncio.to_thread(
+                self._prepare_start,
+                conversation_id,
+                content,
+                capability_refs,
+                attachment_ids,
+                agent_mode=agent_mode,
+            )
             if kind == "queued_join":
                 return user_message, run, True
 
@@ -535,6 +715,38 @@ class RuntimeService:
         profile = self._profile_for_run(run)
         return self.store.model_capability_for_profile(profile.id, profile.model) if profile else None
 
+    def _agent_skill_sources_for_run(self, agent_snapshot: dict[str, Any], project) -> SkillSources | None:
+        """Rebuild exactly the Skill set frozen for an Agent, never the live full catalog."""
+
+        resolved = agent_snapshot.get("resolved_skills")
+        if not isinstance(resolved, list):
+            return None
+        current = self.skill_manager.sources_for_runtime(project)
+        current_by_ref = {
+            f"{skill.scope}/{skill.name}": skill
+            for skill in current.effective_skills
+        }
+        selected = []
+        for item in resolved:
+            if not isinstance(item, dict):
+                raise RuntimeError("Agent Skill snapshot is invalid")
+            scope = item.get("scope")
+            name = item.get("name")
+            content_hash = item.get("content_hash")
+            if not isinstance(scope, str) or not isinstance(name, str) or not isinstance(content_hash, str):
+                raise RuntimeError("Agent Skill snapshot is invalid")
+            live = current_by_ref.get(f"{scope}/{name}")
+            if live is None or live.content_hash != content_hash:
+                raise RuntimeError(f"Frozen Agent Skill '{scope}/{name}' is no longer available unchanged")
+            selected.append(live)
+        return SkillSources(
+            global_root=current.global_root,
+            project_root=current.project_root,
+            catalog_hash=current.catalog_hash,
+            effective_skills=tuple(selected),
+            available_scopes=frozenset(skill.scope for skill in selected),
+        )
+
     def _auto_compact_threshold_for_run(self, run) -> float:
         snapshot = run.model_snapshot.get("context_settings")
         if isinstance(snapshot, dict):
@@ -698,10 +910,29 @@ class RuntimeService:
                 project = self.store.project(conversation.project_id)
                 binding = self.store.binding(conversation.id)
                 self.store.mark_run(run_id, RunStatus.RUNNING)
+                agent_snapshot = run.capability_snapshot.get("agent")
+                agent_mode = agent_snapshot.get("mode") if isinstance(agent_snapshot, dict) else None
+                agent_profile_snapshot = (
+                    agent_snapshot.get("profile")
+                    if isinstance(agent_snapshot, dict)
+                    and agent_mode in {"direct", "delegate"}
+                    and isinstance(agent_snapshot.get("profile"), dict)
+                    else None
+                )
                 builtin_capability_refs = tuple(
                     ref for ref in (run.capability_snapshot.get("builtin", {}).get("refs", []) if isinstance(run.capability_snapshot.get("builtin"), dict) else [])
                     if isinstance(ref, str)
                 )
+                agent_builtin_capability_refs: tuple[str, ...] = ()
+                if isinstance(agent_snapshot, dict) and agent_profile_snapshot is not None:
+                    agent_builtin_capability_refs = tuple(
+                        ref for ref in agent_snapshot.get("resolved_builtin_refs", [])
+                        if isinstance(ref, str)
+                    )
+                if agent_mode == "direct":
+                    builtin_capability_refs = tuple(
+                        agent_builtin_capability_refs
+                    )
                 web_access_snapshot = run.capability_snapshot.get("web_access")
                 web_search_limit = DEFAULT_WEB_SEARCH_MAX_CALLS_PER_RUN
                 web_search_provider = WebSearchProvider.DUCKDUCKGO
@@ -742,6 +973,22 @@ class RuntimeService:
                         and configured_timeout > 0
                     ):
                         research_timeout_seconds = float(configured_timeout)
+                mcp_capability_refs = tuple(
+                    ref for ref in (run.capability_snapshot.get("mcp", {}).get("refs", []) if isinstance(run.capability_snapshot.get("mcp"), dict) else [])
+                    if isinstance(ref, str)
+                )
+                agent_mcp_capability_refs: tuple[str, ...] = ()
+                agent_skill_sources = None
+                if isinstance(agent_snapshot, dict) and agent_profile_snapshot is not None:
+                    agent_mcp_capability_refs = tuple(
+                        ref for ref in agent_snapshot.get("resolved_mcp_refs", [])
+                        if isinstance(ref, str)
+                    )
+                    agent_skill_sources = self._agent_skill_sources_for_run(agent_snapshot, project)
+                if agent_mode == "direct":
+                    mcp_capability_refs = tuple(
+                        agent_mcp_capability_refs
+                    )
                 request = RunRequest(
                     run_id=run_id,
                     thread_id=binding["thread_id"],
@@ -755,10 +1002,7 @@ class RuntimeService:
                     cancel_event=cancel_event,
                     skill_sources=self.skill_manager.sources_for_runtime(project),
                     mcp_manager=self.mcp_manager,
-                    mcp_capability_refs=tuple(
-                        ref for ref in (run.capability_snapshot.get("mcp", {}).get("refs", []) if isinstance(run.capability_snapshot.get("mcp"), dict) else [])
-                        if isinstance(ref, str)
-                    ),
+                    mcp_capability_refs=mcp_capability_refs,
                     builtin_capability_refs=builtin_capability_refs,
                     builtin_tool_bundle=(
                         self.builtin_tool_catalog.resolve(
@@ -774,8 +1018,26 @@ class RuntimeService:
                         if builtin_capability_refs
                         else None
                     ),
+                    agent_builtin_tool_bundle=(
+                        self.builtin_tool_catalog.resolve(
+                            agent_builtin_capability_refs,
+                            run_id=run_id,
+                            max_search_calls_per_run=web_search_limit,
+                            search_provider=web_search_provider,
+                            max_research_calls_per_run=research_max_calls,
+                            research_model=research_model,
+                            research_timeout_seconds=research_timeout_seconds,
+                            cancel_event=cancel_event,
+                        )
+                        if agent_mode == "delegate" and agent_builtin_capability_refs
+                        else None
+                    ),
+                    agent_mcp_capability_refs=agent_mcp_capability_refs if agent_mode == "delegate" else (),
+                    agent_skill_sources=agent_skill_sources,
                     attachments=attachments,
                     attachment_reader=self.attachments.read,
+                    agent_profile=agent_profile_snapshot,
+                    agent_mode=agent_mode,
                 )
                 async for event in self.adapter.start(request):
                     if event.kind == "assistant_delta":

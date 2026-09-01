@@ -31,6 +31,39 @@ export type SkillCatalog = {
   effective_skills: SkillDescriptor[];
   catalog_hash: string;
 };
+export type AgentScope = "distribution" | "global" | "project";
+export type MutableAgentScope = "global" | "project";
+export type AgentSource = "builtin" | "external" | "local" | "git" | "market";
+export type AgentStatus = "ready" | "invalid";
+export type AgentDescriptor = {
+  name: string;
+  version: string;
+  description: string;
+  scope: AgentScope;
+  source: AgentSource;
+  status: AgentStatus;
+  content_hash: string;
+  capability_hash: string;
+  resource_count: number;
+  overrides?: AgentScope | null;
+  overridden_by?: AgentScope | null;
+  effective: boolean;
+  git_url?: string | null;
+  git_ref?: string | null;
+  git_subdirectory?: string | null;
+  git_revision?: string | null;
+  error?: string | null;
+};
+export type AgentCatalog = {
+  distribution_agents: AgentDescriptor[];
+  global_agents: AgentDescriptor[];
+  project_agents: AgentDescriptor[];
+  effective_agents: AgentDescriptor[];
+  catalog_hash: string;
+};
+export type AgentMode = "direct" | "delegate";
+export type LocalAgentInstall = { scope: MutableAgentScope; source_path: string; project_id?: string; replace?: boolean };
+export type GitAgentInstall = { scope: MutableAgentScope; url: string; ref?: string; subdirectory?: string; project_id?: string; replace?: boolean };
 export type McpScope = "global" | "project";
 export type McpSource = "managed" | "external";
 export type McpStatus = "ready" | "invalid";
@@ -512,11 +545,11 @@ async function chooseMcpFile(): Promise<string | null> {
   return typeof selectedPath === "string" ? selectedPath : null;
 }
 
-async function sendMessage(conversationId: string, content: string, capabilityRefs: string[] = [], attachmentIds: string[] = []): Promise<SendResult> {
+async function sendMessage(conversationId: string, content: string, capabilityRefs: string[] = [], attachmentIds: string[] = [], agentMode?: AgentMode): Promise<SendResult> {
   const result = await request<Partial<SendResult>>(`/conversations/${conversationId}/messages`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ content, capability_refs: capabilityRefs, attachment_ids: attachmentIds }),
+    body: JSON.stringify({ content, capability_refs: capabilityRefs, attachment_ids: attachmentIds, ...(agentMode ? { agent_mode: agentMode } : {}) }),
   });
   if (!result.message?.id || !result.run?.id || typeof result.queued !== "boolean") {
     throw new Error("The local Runtime returned an outdated message response. Restart the backend and try again.");
@@ -634,6 +667,14 @@ export const api = {
   installLocalSkill: (input: LocalSkillInstall) => request<SkillDescriptor>("/skills/install/local", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
   installGitSkill: (input: GitSkillInstall) => request<SkillDescriptor>("/skills/install/git", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
   refreshGitSkill: (scope: SkillScope, name: string, projectId?: string) => request<SkillDescriptor>(`/skills/${scope}/${encodeURIComponent(name)}/refresh`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ project_id: projectId }) }),
+  agents: (projectId?: string) => request<AgentCatalog>(`/agents${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`),
+  agent: (scope: AgentScope, name: string, projectId?: string) => request<{ content: string }>(`/agents/${scope}/${encodeURIComponent(name)}${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`),
+  saveAgent: (scope: MutableAgentScope, name: string, content: string, projectId?: string) => request<AgentDescriptor>(`/agents/${scope}/${encodeURIComponent(name)}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content, project_id: projectId }) }),
+  deleteAgent: (scope: MutableAgentScope, name: string, projectId?: string) => request<{ ok: boolean }>(`/agents/${scope}/${encodeURIComponent(name)}${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "DELETE" }),
+  openAgentDirectory: (scope: AgentScope, name: string, projectId?: string) => request<{ ok: boolean }>(`/agents/${scope}/${encodeURIComponent(name)}/open-directory${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "POST" }),
+  installLocalAgent: (input: LocalAgentInstall) => request<AgentDescriptor>("/agents/install/local", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
+  installGitAgent: (input: GitAgentInstall) => request<AgentDescriptor>("/agents/install/git", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
+  refreshGitAgent: (scope: MutableAgentScope, name: string, projectId?: string) => request<AgentDescriptor>(`/agents/${scope}/${encodeURIComponent(name)}/refresh`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ project_id: projectId }) }),
   mcpServers: (projectId?: string, scope?: McpScope) => request<McpCatalog>(`/mcp/servers?${new URLSearchParams({ ...(projectId ? { project_id: projectId } : {}), ...(scope ? { scope } : {}) }).toString()}`),
   mcpServerSettings: (scope: McpScope, serverId: string, projectId?: string, revealSensitive = false) => request<McpServerConfigValues>(`/mcp/servers/${scope}/${encodeURIComponent(serverId)}/settings?${new URLSearchParams({ ...(projectId ? { project_id: projectId } : {}), ...(revealSensitive ? { reveal_sensitive: "true" } : {}) }).toString()}`, undefined, false, revealSensitive),
   mcpServerConfig: (scope: McpScope, serverId: string, projectId?: string, revealSensitive = false) => request<McpServerConfigDocument>(`/mcp/servers/${scope}/${encodeURIComponent(serverId)}/config?${new URLSearchParams({ ...(projectId ? { project_id: projectId } : {}), ...(revealSensitive ? { reveal_sensitive: "true" } : {}) }).toString()}`, undefined, false, revealSensitive),

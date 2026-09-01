@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shutil
 import subprocess
@@ -59,7 +60,15 @@ def run_command(command: list[str], cwd: Path | None = None) -> None:
         raise SystemExit(completed.returncode)
 
 
-def build_release(target: str, skip_sidecar: bool) -> None:
+def current_version() -> str:
+    document = json.loads(TAURI_CONFIG.read_text(encoding="utf-8"))
+    version = document.get("version")
+    if not isinstance(version, str) or not version:
+        raise SystemExit("tauri.conf.json is missing a string version")
+    return version
+
+
+def build_release(target: str, skip_sidecar: bool, version: str) -> None:
     if not ENV_FILE.is_file():
         raise SystemExit("Missing .env.release.local. Copy .env.release.local.example and fill in the release values.")
 
@@ -73,12 +82,15 @@ def build_release(target: str, skip_sidecar: bool) -> None:
     shutil.copy2(TAURI_CONFIG, backup_path)
 
     try:
-        run_command([sys.executable, "scripts/prepare-tauri-release-config.py"], cwd=ROOT)
+        run_command([sys.executable, "scripts/prepare-tauri-release-config.py", "--version", version], cwd=ROOT)
         if not skip_sidecar:
             run_command([sys.executable, "scripts/build-sidecar.py", "--target", target], cwd=ROOT)
 
         npm_command = "npm.cmd" if os.name == "nt" else "npm"
-        run_command([npm_command, "run", "tauri", "build", "--", "--target", target], cwd=ROOT / "frontend")
+        tauri_args = [npm_command, "run", "tauri", "build", "--", "--target", target]
+        if target.endswith("-apple-darwin"):
+            tauri_args.extend(["--bundles", "dmg"])
+        run_command(tauri_args, cwd=ROOT / "frontend")
     finally:
         if backup_path.is_file():
             shutil.move(str(backup_path), str(TAURI_CONFIG))
@@ -88,8 +100,10 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--target", default="x86_64-pc-windows-msvc", help="Rust target triple used by Tauri")
     parser.add_argument("--skip-sidecar", action="store_true", help="Skip rebuilding the Runtime sidecar")
+    parser.add_argument("--version", default="", help="Release version; defaults to the version in tauri.conf.json")
     args = parser.parse_args()
-    build_release(args.target, args.skip_sidecar)
+    version = args.version or current_version()
+    build_release(args.target, args.skip_sidecar, version)
     return 0
 
 

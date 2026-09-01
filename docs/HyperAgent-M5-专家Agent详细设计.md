@@ -180,7 +180,7 @@ and return a concise structured report with citations.
 - `model` 未指定或为 `inherit` 时继承父 Run；SubAgent 编译前必须生成完整的 `model` 和 `tools` 字段，不能依赖 DeepAgents 的隐式继承。
 - `max_turns` 是运行时上限，达到上限后以稳定的受控失败/中止结果返回，不能无限循环。
 - Agent 不得声明扩大父 Run 的权限；`permission` 只允许收窄，且由 HyperAgent 在编译前校验。
-- 专家目录删除/编辑对已排队的 Run 语义：Run 入队时按 `agent:<name>` 引用；启动时重新解析最新可信配置（与 M3 的动态引用一致），并写入 `capability_snapshot`。
+- 专家目录删除/编辑对 Run 的语义：Run 入队时解析并冻结完整的有效 Agent Profile、依赖解析结果、来源、版本、hash、工具集合与降级项到 `capability_snapshot.agent`；启动、审批恢复和重试均只使用该不可变快照，不重新读取 `AGENT.md`。因此排队后编辑或删除专家不会改变已存在 Run 的执行事实；变更只作用于后续新 Run。
 - 覆盖语义：同名项按优先级（project > global > builtin）取最高者；删除同名项即回退到次高优先级来源。
 
 ## 4. 专家 Registry（对齐 `skills.py::SkillManager` 模式）

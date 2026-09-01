@@ -1,6 +1,6 @@
 import { ClipboardEvent, FormEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Check, ChevronDown, CircleArrowUp, CircleStop, FileText, Globe, Grid2X2Plus, Hand, ImagePlus, Search, ShieldAlert, X, Zap } from "lucide-react";
-import { api, type McpCatalog, type McpServerDescriptor, type MessageAttachment, type ModelCapability, type PermissionPolicy, type Profile, type Project, type ProjectPermissionPreset, type SkillCatalog, type SkillDescriptor } from "./api";
+import { Bot, Check, ChevronDown, CircleArrowUp, CircleStop, FileText, Globe, Grid2X2Plus, Hand, ImagePlus, Search, ShieldAlert, X, Zap } from "lucide-react";
+import { api, type AgentCatalog, type AgentDescriptor, type AgentMode, type McpCatalog, type McpServerDescriptor, type MessageAttachment, type ModelCapability, type PermissionPolicy, type Profile, type Project, type ProjectPermissionPreset, type SkillCatalog, type SkillDescriptor } from "./api";
 import { ContextUsageIndicator } from "./ContextUsageIndicator";
 import { ModelPicker } from "./ModelPicker";
 import { PERMISSION_PRESETS, presetForPolicy } from "./permissionPresets";
@@ -24,7 +24,7 @@ type ComposerProps = {
   modelSelectionDisabled: boolean;
   conversationRevision: string;
   projectPolicyVersion: number;
-  onSend: (content: string, capabilityRefs?: string[], attachments?: MessageAttachment[]) => Promise<void>;
+  onSend: (content: string, capabilityRefs?: string[], attachments?: MessageAttachment[], agentMode?: AgentMode) => Promise<void>;
   onCompact: () => Promise<void>;
   onCancel: () => void;
   onModelSelect: (profileId: string, modelId: string) => Promise<void>;
@@ -36,6 +36,8 @@ type ComposerProps = {
 export type ComposerSessionState = {
   draft: string;
   selectedMcpRefs: string[];
+  selectedAgent?: string | null;
+  agentMode?: AgentMode;
   webSearchEnabled?: boolean;
   webResearchEnabled?: boolean;
   pendingImageAttachments?: MessageAttachment[];
@@ -61,17 +63,22 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
   const [skillCatalog, setSkillCatalog] = useState<SkillCatalog | null>(null);
   const [skillCatalogLoading, setSkillCatalogLoading] = useState(false);
   const [skillCatalogError, setSkillCatalogError] = useState<string | null>(null);
+  const [agentCatalog, setAgentCatalog] = useState<AgentCatalog | null>(null);
+  const [agentCatalogLoading, setAgentCatalogLoading] = useState(false);
+  const [agentCatalogError, setAgentCatalogError] = useState<string | null>(null);
   const [mcpCatalog, setMcpCatalog] = useState<McpCatalog | null>(null);
   const [mcpCatalogLoading, setMcpCatalogLoading] = useState(false);
   const [mcpCatalogError, setMcpCatalogError] = useState<string | null>(null);
   const [mcpMenuOpen, setMcpMenuOpen] = useState(false);
   const [webMenuOpen, setWebMenuOpen] = useState(false);
+  const [agentMenuOpen, setAgentMenuOpen] = useState(false);
   const [attachmentUploadCount, setAttachmentUploadCount] = useState(0);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const toolMenuRef = useRef<HTMLDivElement>(null);
   const skillMenuRef = useRef<HTMLDivElement>(null);
   const mcpMenuRef = useRef<HTMLDivElement>(null);
   const webMenuRef = useRef<HTMLDivElement>(null);
+  const agentMenuRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const policyRequestVersionRef = useRef(0);
@@ -81,6 +88,8 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
   const activeSessionState = usesExternalSessionState ? sessionState : localSessionState;
   const draft = activeSessionState.draft;
   const selectedMcpRefs = activeSessionState.selectedMcpRefs;
+  const selectedAgent = activeSessionState.selectedAgent || null;
+  const agentMode = activeSessionState.agentMode || "direct";
   const webSearchEnabled = Boolean(activeSessionState.webSearchEnabled);
   const webResearchEnabled = Boolean(activeSessionState.webResearchEnabled);
   const pendingImageAttachments = activeSessionState.pendingImageAttachments || [];
@@ -131,6 +140,7 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
     setSkillMenuOpen(false);
     setMcpMenuOpen(false);
     setWebMenuOpen(false);
+    setAgentMenuOpen(false);
     setToolPolicyError(null);
     setAttachmentError(null);
   }, [conversationId, usesExternalSessionState]);
@@ -164,6 +174,17 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
   useEffect(() => {
     if (skillMenuOpen) loadSkillCatalog();
   }, [project?.id, skillMenuOpen]);
+
+  useEffect(() => {
+    if (!agentMenuOpen) return;
+    const projectId = project?.id;
+    setAgentCatalogLoading(true);
+    setAgentCatalogError(null);
+    void api.agents(projectId)
+      .then(setAgentCatalog)
+      .catch(() => { setAgentCatalog(null); setAgentCatalogError(t("chat.unableLoadAgents")); })
+      .finally(() => setAgentCatalogLoading(false));
+  }, [project?.id, agentMenuOpen]);
 
   useEffect(() => {
     if (!mcpMenuOpen) return;
@@ -235,13 +256,14 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
   }, [project?.id, toolMenuOpen, toolPolicySaving]);
 
   useEffect(() => {
-    if (!toolMenuOpen && !skillMenuOpen && !mcpMenuOpen && !webMenuOpen) return;
+    if (!toolMenuOpen && !skillMenuOpen && !mcpMenuOpen && !webMenuOpen && !agentMenuOpen) return;
     function closeOnOutsidePointer(event: PointerEvent) {
       if (!(event.target instanceof Node)) return;
       if (!toolMenuRef.current?.contains(event.target)) setToolMenuOpen(false);
       if (!skillMenuRef.current?.contains(event.target)) setSkillMenuOpen(false);
       if (!mcpMenuRef.current?.contains(event.target)) setMcpMenuOpen(false);
       if (!webMenuRef.current?.contains(event.target)) setWebMenuOpen(false);
+      if (!agentMenuRef.current?.contains(event.target)) setAgentMenuOpen(false);
     }
     function closeOnEscape(event: KeyboardEvent) {
       if (event.key !== "Escape") return;
@@ -249,6 +271,7 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
       setSkillMenuOpen(false);
       setMcpMenuOpen(false);
       setWebMenuOpen(false);
+      setAgentMenuOpen(false);
     }
     document.addEventListener("pointerdown", closeOnOutsidePointer);
     document.addEventListener("keydown", closeOnEscape);
@@ -256,7 +279,7 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
       document.removeEventListener("pointerdown", closeOnOutsidePointer);
       document.removeEventListener("keydown", closeOnEscape);
     };
-    }, [toolMenuOpen, skillMenuOpen, mcpMenuOpen, webMenuOpen]);
+    }, [toolMenuOpen, skillMenuOpen, mcpMenuOpen, webMenuOpen, agentMenuOpen]);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -264,14 +287,20 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
     if ((!content && pendingImageAttachments.length === 0) || archived || attachmentUploadCount > 0) return;
     updateDraft("");
     const refs = [...selectedMcpRefs];
+    if (selectedAgent) refs.push(`agent:${selectedAgent}`);
     if (webSearchEnabled) refs.push("builtin:web-access");
     if (webResearchEnabled) refs.push("builtin:web-research");
     const attachments = pendingImageAttachments;
     updatePendingImageAttachments([]);
     setMcpMenuOpen(false);
     try {
-      if (attachments.length) await onSend(content, refs, attachments);
-      else if (refs.length) await onSend(content, refs);
+      if (attachments.length) {
+        if (selectedAgent) await onSend(content, refs, attachments, agentMode);
+        else await onSend(content, refs, attachments);
+      } else if (refs.length) {
+        if (selectedAgent) await onSend(content, refs, [], agentMode);
+        else await onSend(content, refs);
+      }
       else await onSend(content);
     } catch {
       // Keep an unsent image available for retry after a transient Runtime error.
@@ -341,6 +370,11 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
     requestAnimationFrame(() => textareaRef.current?.focus());
   }
 
+  function selectAgent(agent: AgentDescriptor | null, mode: AgentMode = "direct") {
+    updateSessionState((current) => ({ ...current, selectedAgent: agent?.name || null, agentMode: agent ? mode : undefined }));
+    setAgentMenuOpen(false);
+  }
+
   async function setProjectPermissionPreset(preset: ProjectPermissionPreset) {
     if (!project || !projectPermissionPolicy || toolPolicySaving) return;
     if (presetForPolicy(projectPermissionPolicy) === preset) {
@@ -385,6 +419,8 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
   ].filter((label): label is string => label !== null);
   const webCapabilitiesSelected = activeWebModeLabels.length > 0;
   const networkModeLabel = webCapabilitiesSelected ? activeWebModeLabels.join(" + ") : t("chat.networkModeOff");
+  const effectiveAgents = agentCatalog?.effective_agents || [];
+  const selectedAgentDescriptor = effectiveAgents.find((agent) => agent.name === selectedAgent) || null;
 
   return <form className="composer" onSubmit={submit}>
     <div className="composer-status-row">
@@ -414,6 +450,22 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
               </button>
             )}
             {toolPolicyError && <div className="composer-capability-error" role="alert">{toolPolicyError}</div>}
+          </div>}
+        </div>
+        <div className="composer-skill-menu-anchor" ref={agentMenuRef}>
+          <button type="button" className={`composer-skill-selector${selectedAgent ? " selected" : ""}`} onClick={() => { setToolMenuOpen(false); setSkillMenuOpen(false); setMcpMenuOpen(false); setWebMenuOpen(false); setAgentMenuOpen((current) => !current); }} disabled={archived || !project} title={t("chat.selectAgent")} aria-label={t("chat.selectAgent")} aria-expanded={agentMenuOpen} aria-haspopup="menu" aria-controls="agent-menu"><Bot size={17} aria-hidden="true" />{selectedAgent && <span className="composer-selection-count">({selectedAgent})</span>}</button>
+          {agentMenuOpen && <div id="agent-menu" className="composer-skill-menu composer-agent-menu" role="menu" aria-label={t("chat.agents")}>
+            {agentCatalogLoading && <div className="composer-skill-menu-status" role="status">{t("chat.loadingAgents")}</div>}
+            {!agentCatalogLoading && agentCatalogError && <div className="composer-skill-menu-status error" role="alert">{agentCatalogError}</div>}
+            {!agentCatalogLoading && !agentCatalogError && effectiveAgents.length === 0 && <div className="composer-skill-menu-status">{t("chat.noAgents")}</div>}
+            {!agentCatalogLoading && effectiveAgents.map((agent) => <div className={`composer-agent-option${selectedAgent === agent.name ? " selected" : ""}`} key={agent.name}>
+              <div className="composer-agent-option-copy"><strong>{agent.name}</strong><small>{agent.description}</small><em>{agent.source} · v{agent.version}</em></div>
+              <div className="composer-agent-mode-actions">
+                <button type="button" role="menuitemradio" aria-checked={selectedAgent === agent.name && agentMode === "direct"} onClick={() => selectAgent(agent, "direct")}>{t("chat.agentDirect")}</button>
+                <button type="button" role="menuitemradio" aria-checked={selectedAgent === agent.name && agentMode === "delegate"} onClick={() => selectAgent(agent, "delegate")}>{t("chat.agentDelegate")}</button>
+              </div>
+            </div>)}
+            {selectedAgentDescriptor && <button type="button" className="composer-agent-clear" onClick={() => selectAgent(null)}>{t("chat.clearAgent")}</button>}
           </div>}
         </div>
         <div className="composer-skill-menu-anchor" ref={skillMenuRef}>

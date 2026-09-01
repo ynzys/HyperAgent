@@ -79,6 +79,21 @@ def assert_public_run_summary(payload):
     }
 
 
+def test_agent_catalog_exposes_distribution_profile(main_app):
+    client = TestClient(main_app.app)
+
+    response = client.get("/agents")
+    assert response.status_code == 200
+    catalog = response.json()
+    assert catalog["distribution_agents"][0]["name"] == "research-analyst"
+    assert catalog["distribution_agents"][0]["source"] == "builtin"
+    assert catalog["effective_agents"][0]["effective"] is True
+
+    manifest = client.get("/agents/distribution/research-analyst")
+    assert manifest.status_code == 200
+    assert "name: research-analyst" in manifest.json()["content"]
+
+
 def test_conversation_detail_returns_public_run_summaries(main_app, tmp_path):
     conversation, run = _project_conversation_run(main_app, tmp_path)
     main_app.store.add_event(run.id, "approval_required", {"version": "run_event.v1"})

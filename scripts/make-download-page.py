@@ -1,4 +1,4 @@
-"""Generate a download index from one or more signed updater manifests."""
+"""Generate a download index from updater manifests and installer artifacts."""
 
 from __future__ import annotations
 
@@ -18,6 +18,8 @@ PLATFORM_ICONS = {
     "darwin-x86_64": "INTEL",
     "windows-x86_64": "WIN",
 }
+
+UPDATER_NOTE = "Updater package (used by in-app auto-upgrade, not for manual install)"
 
 
 def version_key(version: str) -> tuple[int, int, int]:
@@ -51,33 +53,70 @@ def installer_presentation(platform: str, url: str) -> tuple[str, str]:
     return label, badge
 
 
-def platform_cards(platforms: dict[str, object]) -> str:
+def find_macos_installer(dist: Path, platform: str, version: str) -> Path | None:
+    architecture_hints = {
+        "darwin-aarch64": ("aarch64", "arm64"),
+        "darwin-x86_64": ("x64", "x86_64"),
+    }
+    candidates = [
+        candidate
+        for candidate in sorted(dist.rglob("*.dmg"))
+        if any(hint in candidate.name.lower() for hint in architecture_hints[platform])
+    ]
+    if not candidates:
+        return None
+    for candidate in candidates:
+        if version in candidate.name.lower():
+            return candidate
+    return candidates[0]
+
+
+def card(url: str, label: str, badge: str, note: str = "") -> str:
+    name = url.rsplit("/", 1)[-1]
+    note_html = f'\n          <span class="dl-note">{html.escape(note)}</span>' if note else ""
+    return f'''      <a class="dl-card" href="{html.escape(url, quote=True)}">
+        <span class="dl-badge">{html.escape(badge)}</span>
+        <span class="dl-body">
+          <span class="dl-title">{html.escape(label)}</span>
+          <span class="dl-file">{html.escape(name)}</span>{note_html}
+        </span>
+        <span class="dl-action">Download</span>
+      </a>'''
+
+
+def platform_cards(
+    platforms: dict[str, object],
+    version: str,
+    dist: Path,
+    base_url: str,
+    updater_note: str,
+) -> str:
     cards: list[str] = []
     for key in sorted(platforms):
         entry = platforms[key]
         if not isinstance(entry, dict):
             continue
-        url = entry.get("url")
-        if not isinstance(url, str) or not url:
+        updater_url = entry.get("url")
+        if not isinstance(updater_url, str) or not updater_url:
             continue
-        label, badge = installer_presentation(key, url)
-        name = url.rsplit("/", 1)[-1]
-        cards.append(
-            f'''      <a class="dl-card" href="{html.escape(url, quote=True)}">
-        <span class="dl-badge">{html.escape(badge)}</span>
-        <span class="dl-body">
-          <span class="dl-title">{html.escape(label)}</span>
-          <span class="dl-file">{html.escape(name)}</span>
-        </span>
-        <span class="dl-action">Download</span>
-      </a>'''
-        )
+        if not key.startswith("darwin-"):
+            label, badge = installer_presentation(key, updater_url)
+            cards.append(card(updater_url, label, badge))
+            continue
+        label = PLATFORM_LABELS.get(key, key)
+        installer = find_macos_installer(dist, key, version)
+        if installer is not None:
+            dmg_url = f"{base_url.rstrip('/')}/v{version}/{installer.name}"
+            cards.append(card(dmg_url, label, "DMG", "Install package (drag to Applications)"))
+        cards.append(card(updater_url, label, "UPDATER", updater_note))
     return "\n".join(cards)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", required=True, type=Path, action="append", help="Updater manifest; repeat for retained releases")
+    parser.add_argument("--dist", required=True, type=Path, help="Directory containing manual installer artifacts")
+    parser.add_argument("--base-url", required=True, help="Public base URL for installer artifacts")
     parser.add_argument("--out", required=True, type=Path, help="Output download.html path")
     args = parser.parse_args()
 
@@ -94,7 +133,7 @@ def main() -> int:
             f'''    <section class="release">
       <h2>Version {html.escape(version)}{latest}</h2>
       <div class="cards">
-{platform_cards(platforms)}
+{platform_cards(platforms, version, args.dist, args.base_url, UPDATER_NOTE)}
       </div>
     </section>'''
         )
@@ -125,6 +164,7 @@ def main() -> int:
     .dl-body {{ min-width:0; display:grid; gap:2px; }}
     .dl-title {{ font-size:15px; font-weight:600; }}
     .dl-file {{ overflow:hidden; color:var(--muted); font-size:12px; text-overflow:ellipsis; white-space:nowrap; }}
+    .dl-note {{ display:block; color:var(--muted); font-size:11px; }}
     .dl-action {{ margin-left:auto; color:var(--accent); font-size:13px; font-weight:600; }}
     footer {{ margin-top:28px; color:var(--muted); font-size:12px; text-align:center; }}
   </style>
@@ -132,7 +172,7 @@ def main() -> int:
 <body>
   <div class="wrap">
     <div class="brand"><span class="logo">H</span><h1>HyperAgent</h1></div>
-    <p class="sub">Signed installers for the latest three retained releases.</p>
+    <p class="sub">Installers for the latest three retained releases.</p>
 {chr(10).join(sections)}
     <footer>HyperAgent - signed releases - updater-managed</footer>
   </div>

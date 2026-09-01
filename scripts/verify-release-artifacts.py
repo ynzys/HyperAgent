@@ -24,10 +24,16 @@ def main() -> int:
     files = [path for path in args.directory.rglob("*") if path.is_file()]
     if args.platform == "windows":
         expected = [path for path in files if path.suffix.lower() in {".msi", ".exe"}]
+        if not expected:
+            raise SystemExit(f"No Windows release artifact found in {args.directory}")
     else:
-        expected = [path for path in files if path.suffix.lower() in {".dmg", ".app", ".tar.gz"}]
-    if not expected:
-        raise SystemExit(f"No {args.platform} release artifact found in {args.directory}")
+        dmg_artifacts = [path for path in files if path.suffix.lower() == ".dmg"]
+        updater_artifacts = [path for path in files if path.name.endswith(".app.tar.gz")]
+        if not dmg_artifacts:
+            raise SystemExit(f"No macOS DMG installer found in {args.directory}")
+        if not updater_artifacts:
+            raise SystemExit(f"No macOS updater artifact found in {args.directory}")
+        expected = [*dmg_artifacts, *updater_artifacts]
 
     for path in sorted(expected):
         print(f"{sha256(path)}  {path}")

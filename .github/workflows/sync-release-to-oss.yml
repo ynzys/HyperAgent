@@ -55,6 +55,8 @@ jobs:
         run: |
           python scripts/make-download-page.py \
             --manifest release-artifacts/latest.json \
+            --dist release-artifacts \
+            --base-url "${{ vars.UPDATE_BASE_URL }}" \
             --out release-artifacts/download.html
       - name: Install ossutil
         run: |

@@ -156,6 +156,11 @@ export function runEventTimelineLabel(event: RunEvent, translate: Translate = de
     case "runtime": {
       const phase = payloadString(payload, ["phase", "status"]);
       if (phase === "mcp_loaded") return mcpLoadedLabel(payload, translate);
+      if (phase === "agent_loaded") {
+        const name = payloadString(payload, ["name"]);
+        const mode = payloadString(payload, ["mode"]);
+        return `${translate("chat.agentLoaded")}${name ? `: ${name}` : ""}${mode ? ` (${mode})` : ""}`;
+      }
       return phase ? translate("chat.runtime", { phase }) : translate("chat.runtimeEvent");
     }
     case "context_compacted":
@@ -298,7 +303,7 @@ export function RunTimeline({ run, approvals }: { run: Run; approvals: Approval[
 
   const visibleEvents = useMemo(() => userVisibleTimelineEvents(events), [events]);
   const eventDepths = useMemo(() => toolEventDepths(visibleEvents), [visibleEvents]);
-  const hasToolTrace = visibleEvents.some((event) => event.kind.startsWith("tool.") || event.kind === "approval_required" || event.kind === "approval_resolved" || event.kind === "skill.loaded");
+  const hasToolTrace = visibleEvents.some((event) => event.kind.startsWith("tool.") || event.kind === "approval_required" || event.kind === "approval_resolved" || event.kind === "skill.loaded" || (event.kind === "runtime" && isRecord(event.payload) && event.payload.phase === "agent_loaded"));
 
   return <section className={`run-timeline ${tone}`} aria-label={t("chat.runTimeline", { sequence: run.sequence })}>
     <div className="run-timeline-summary">

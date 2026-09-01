@@ -1,5 +1,6 @@
 param(
     [string]$Target = "x86_64-pc-windows-msvc",
+    [string]$Version = "",
     [switch]$SkipSidecar
 )
 
@@ -13,6 +14,10 @@ if (-not (Test-Path -LiteralPath $python)) {
 Push-Location $root
 try {
     $args = @("scripts\build-release.py", "--target", $Target)
+    if ($Version) {
+        $args += "--version"
+        $args += $Version
+    }
     if ($SkipSidecar) {
         $args += "--skip-sidecar"
     }

@@ -32,7 +32,7 @@ logger = logging.getLogger("hyperagent.runtime")
 from .model_catalog import model_http_client
 from .models import DEFAULT_AUTO_COMPACT_THRESHOLD, ModelCapability, ModelProfile, ModelProvider, PermissionDecision, PermissionPolicy, RequestProtocol, RuntimeEvent, TransportMode, normalize_permission_policy
 from .run_event_payloads import DEFAULT_TOOL_SOURCE, safe_tool_arg_value, tool_event_payload, tool_input_summary
-from .skills import SkillSources
+from .skills import SkillSources, _tree_fingerprint
 from .mcp import McpManager
 from .mcp_adapter import McpRunToolSet
 from .tooling import ToolBundle
@@ -477,8 +477,15 @@ class RunRequest:
     mcp_manager: McpManager | None = None
     builtin_capability_refs: tuple[str, ...] = ()
     builtin_tool_bundle: ToolBundle | None = None
+    agent_mcp_capability_refs: tuple[str, ...] = ()
+    agent_builtin_tool_bundle: ToolBundle | None = None
+    agent_skill_sources: SkillSources | None = None
     attachments: tuple[StoredAttachment, ...] = ()
     attachment_reader: Callable[[str], bytes] | None = None
+    # This is the serialized Agent Profile frozen by RuntimeService at enqueue
+    # time. Runtime deliberately never reads AGENT.md.
+    agent_profile: dict[str, Any] | None = None
+    agent_mode: str | None = None
 
 
 @dataclass(frozen=True)
@@ -838,6 +845,8 @@ def _base_chat_tool_policy(
 def _native_tool_policy(
     AgentMiddleware: Any,
     policy: PermissionPolicy,
+    *,
+    allowed_tool_names: frozenset[str] | None = None,
 ) -> Any:
     """Filter Deep Agents' native tools without replacing their implementations."""
 
@@ -856,6 +865,7 @@ def _native_tool_policy(
                 tool
                 for tool in model_request.tools
                 if getattr(tool, "name", None) not in denied
+                and (allowed_tool_names is None or getattr(tool, "name", None) in allowed_tool_names)
             ]
             return handler(model_request.override(tools=tools))
 
@@ -1239,6 +1249,7 @@ def _local_shell_backend_for_policy(
     *,
     root_dir: Path,
     skill_sources: SkillSources | None = None,
+    agent_script_root: Path | None = None,
 ) -> Any:
     """Create a LocalShellBackend with execution-time DENY guardrails.
 
@@ -1395,6 +1406,8 @@ def _local_shell_backend_for_policy(
             skill_env["HYPERAGENT_SKILLS_PROJECT_ROOT"] = str(skill_sources.project_root)
         if skill_env:
             backend_options["env"] = skill_env
+    if agent_script_root is not None:
+        backend_options.setdefault("env", {})["HYPERAGENT_AGENT_ROOT"] = str(agent_script_root)
     return PolicyGuardedLocalShellBackend(**backend_options)
 
 
@@ -1410,15 +1423,48 @@ def _skill_scope_enabled(skill_sources: SkillSources, scope: str) -> bool:
     return scope in available_scopes
 
 
-def _read_only_skill_backend(FilesystemBackend: Any, *, root_dir: Path) -> Any:
+def _read_only_skill_backend(
+    FilesystemBackend: Any,
+    *,
+    root_dir: Path,
+    allowed_skill_names: frozenset[str] | None = None,
+) -> Any:
     """Create a virtual filesystem backend that exposes Skill resources read-only."""
 
     from deepagents.backends.protocol import EditResult, WriteResult
 
     class ReadOnlySkillFilesystemBackend(FilesystemBackend):
         @staticmethod
+        def _filter_root_entries(path: str, entries: list[dict[str, Any]] | None) -> list[dict[str, Any]] | None:
+            if allowed_skill_names is None or path.rstrip("/") not in {"", "."}:
+                return entries
+            return [
+                entry
+                for entry in entries or []
+                if Path(str(entry.get("path", ""))).name in allowed_skill_names
+            ]
+
+        @staticmethod
         def _readonly_error() -> str:
             return "Skill resources are read-only. Write generated files to the project workspace instead."
+
+        def ls(self, path: str):
+            result = super().ls(path)
+            if getattr(result, "error", None):
+                return result
+            if hasattr(result, "model_copy"):
+                return result.model_copy(update={"entries": self._filter_root_entries(path, result.entries)})
+            result.entries = self._filter_root_entries(path, result.entries)
+            return result
+
+        async def als(self, path: str):
+            result = await super().als(path)
+            if getattr(result, "error", None):
+                return result
+            if hasattr(result, "model_copy"):
+                return result.model_copy(update={"entries": self._filter_root_entries(path, result.entries)})
+            result.entries = self._filter_root_entries(path, result.entries)
+            return result
 
         def write(self, file_path: str, content: str) -> WriteResult:
             return WriteResult(error=self._readonly_error())
@@ -1427,6 +1473,63 @@ def _read_only_skill_backend(FilesystemBackend: Any, *, root_dir: Path) -> Any:
             return EditResult(error=self._readonly_error())
 
     return ReadOnlySkillFilesystemBackend(root_dir=root_dir, virtual_mode=True)
+
+
+def _agent_script_root(profile: dict[str, Any] | None) -> Path | None:
+    """Validate frozen script resources before exposing their root to LocalShell."""
+
+    if profile is None:
+        return None
+    resources = profile.get("script_resources")
+    if not resources:
+        return None
+    root_value = profile.get("script_root")
+    if not isinstance(root_value, str) or not root_value:
+        raise RuntimeError("Agent script snapshot is invalid")
+    root = Path(root_value).resolve()
+    if not root.is_dir():
+        raise RuntimeError("Frozen Agent script resources are no longer available")
+    for resource in resources:
+        if not isinstance(resource, dict):
+            raise RuntimeError("Agent script snapshot is invalid")
+        raw_path = resource.get("path")
+        expected_hash = resource.get("content_hash")
+        candidate = Path(raw_path) if isinstance(raw_path, str) else None
+        if (
+            candidate is None
+            or candidate.is_absolute()
+            or ".." in candidate.parts
+            or not isinstance(expected_hash, str)
+        ):
+            raise RuntimeError("Agent script snapshot is invalid")
+        target = (root / candidate).resolve()
+        try:
+            target.relative_to(root)
+            content_hash, _resource_count = _tree_fingerprint(target)
+        except (OSError, ValueError):
+            raise RuntimeError(f"Frozen Agent script resource '{raw_path}' is no longer available unchanged") from None
+        if not target.is_dir() or content_hash != expected_hash:
+            raise RuntimeError(f"Frozen Agent script resource '{raw_path}' is no longer available unchanged")
+    return root
+
+
+def _agent_turn_limit_middleware(AgentMiddleware: Any, max_turns: int | None) -> Any | None:
+    """Bound an Agent profile's model loop when DeepAgents has no per-spec limit."""
+
+    if max_turns is None:
+        return None
+
+    class AgentTurnLimitMiddleware(AgentMiddleware):
+        def __init__(self) -> None:
+            self._turns = 0
+
+        def wrap_model_call(self, model_request, handler):
+            self._turns += 1
+            if self._turns > max_turns:
+                raise RuntimeError(f"Agent reached its configured maximum of {max_turns} turns")
+            return handler(model_request)
+
+    return AgentTurnLimitMiddleware()
 
 
 def _bound_conversation_history(content: str) -> str:
@@ -2441,12 +2544,16 @@ class DeepAgentsAdapter:
             finally:
                 if request.builtin_tool_bundle is not None:
                     request.builtin_tool_bundle.close()
+                if request.agent_builtin_tool_bundle is not None:
+                    request.agent_builtin_tool_bundle.close()
             return
 
         api_key = os.environ.get(request.profile.api_key_env, "") if request.profile.api_key_env else ""
         if not api_key:
             if request.builtin_tool_bundle is not None:
                 request.builtin_tool_bundle.close()
+            if request.agent_builtin_tool_bundle is not None:
+                request.agent_builtin_tool_bundle.close()
             yield RuntimeEvent(kind="error", payload={"code": "model_not_configured", "message": f"Set {request.profile.api_key_env or 'an API key environment variable'} to run {request.profile.name}."})
             return
 
@@ -2467,6 +2574,19 @@ class DeepAgentsAdapter:
 
         log_timing("runtime_state_emitted")
         yield RuntimeEvent(kind="runtime", payload={"phase": "building", "adapter": "base-chat"})
+        if request.agent_profile is not None:
+            yield RuntimeEvent(
+                kind="runtime",
+                payload={
+                    "phase": "agent_loaded",
+                    "subtype": "agent_loaded",
+                    "name": request.agent_profile.get("name"),
+                    "version": request.agent_profile.get("version"),
+                    "scope": request.agent_profile.get("scope"),
+                    "source": request.agent_profile.get("source"),
+                    "mode": request.agent_mode or "direct",
+                },
+            )
 
         try:
             checkpoint_path = self.runtime_dir / "langgraph.sqlite3"
@@ -2512,18 +2632,22 @@ class DeepAgentsAdapter:
                     previous_context = self.effective_context(request.thread_id)
                     previous_fingerprint = previous_context.event_fingerprint if previous_context else None
                     tool_bundle = ToolBundle.combine(request.builtin_tool_bundle or ToolBundle())
-                    self._register_active_tool_bundle(request.run_id, tool_bundle)
+                    agent_tool_bundle = ToolBundle.combine(request.agent_builtin_tool_bundle or ToolBundle())
+                    active_tool_bundle = ToolBundle.combine(tool_bundle, agent_tool_bundle)
+                    self._register_active_tool_bundle(request.run_id, active_tool_bundle)
                     try:
                         create_deep_agent, StateBackend, FilesystemBackend, LocalShellBackend, AgentMiddleware, SummarizationMiddleware, GeneralPurposeSubagent, SqliteSaver = self._load_runtime_dependencies()
                     except RuntimeDependencyError as exc:
-                        tool_bundle.close()
-                        self._release_active_tool_bundle(request.run_id, tool_bundle)
+                        active_tool_bundle.close()
+                        self._release_active_tool_bundle(request.run_id, active_tool_bundle)
                         publish("runtime_event", RuntimeEvent(kind="error", payload={"code": "deepagents_unavailable", "message": str(exc)}))
                         return
                     log_timing("dependencies_loaded")
 
                     policy = normalize_permission_policy(request.permission_policy) if request.permission_policy is not None else None
                     base_chat = policy is None
+                    direct_agent = request.agent_profile is not None and request.agent_mode == "direct"
+                    delegate_agent = request.agent_profile is not None and request.agent_mode == "delegate"
                     base_chat_tool_names = tool_bundle.base_chat_tool_names if base_chat else frozenset()
                     tool_instructions = (
                         tool_bundle.system_prompt_instructions
@@ -2531,15 +2655,22 @@ class DeepAgentsAdapter:
                         else ()
                     )
                     local_shell = not base_chat
-                    skills_enabled = bool(request.skill_sources and request.skill_sources.enabled)
+                    parent_skills_enabled = bool(request.skill_sources and request.skill_sources.enabled and not direct_agent)
+                    agent_skills_enabled = bool(
+                        request.agent_skill_sources
+                        and request.agent_skill_sources.enabled
+                        and request.agent_profile is not None
+                    )
+                    skills_enabled = parent_skills_enabled or agent_skills_enabled
                     mcp_tools: list[Any] = []
+                    agent_mcp_tools: list[Any] = []
                     mcp_run_tools: McpRunToolSet | None = None
                     if skills_enabled:
                         try:
                             CompositeBackend, SkillsMiddleware = self._load_skill_runtime_dependencies()
                         except RuntimeDependencyError as exc:
-                            tool_bundle.close()
-                            self._release_active_tool_bundle(request.run_id, tool_bundle)
+                            active_tool_bundle.close()
+                            self._release_active_tool_bundle(request.run_id, active_tool_bundle)
                             publish("runtime_event", RuntimeEvent(kind="error", payload={"code": "deepagents_skills_unavailable", "message": str(exc)}))
                             return
                     if base_chat:
@@ -2549,23 +2680,43 @@ class DeepAgentsAdapter:
                             LocalShellBackend,
                             policy,
                             root_dir=request.project_path,
-                            skill_sources=request.skill_sources,
+                            skill_sources=request.skill_sources if parent_skills_enabled else None,
+                            agent_script_root=_agent_script_root(request.agent_profile),
                         )
                     if skills_enabled:
                         skill_routes = {}
                         skill_middleware_sources = []
-                        if _skill_scope_enabled(request.skill_sources, "global") and request.skill_sources.global_root.is_dir():
+                        agent_skill_middleware_sources = []
+                        if parent_skills_enabled and _skill_scope_enabled(request.skill_sources, "global") and request.skill_sources.global_root.is_dir():
                             skill_routes["/skills/global/"] = _read_only_skill_backend(
                                 FilesystemBackend,
                                 root_dir=request.skill_sources.global_root,
                             )
                             skill_middleware_sources.append(("/skills/global/", "HyperAgent Global"))
-                        if _skill_scope_enabled(request.skill_sources, "project") and request.skill_sources.project_root.is_dir():
+                        if parent_skills_enabled and _skill_scope_enabled(request.skill_sources, "project") and request.skill_sources.project_root.is_dir():
                             skill_routes["/skills/project/"] = _read_only_skill_backend(
                                 FilesystemBackend,
                                 root_dir=request.skill_sources.project_root,
                             )
                             skill_middleware_sources.append(("/skills/project/", "HyperAgent Project"))
+                        if agent_skills_enabled:
+                            for scope, root in (
+                                ("global", request.agent_skill_sources.global_root),
+                                ("project", request.agent_skill_sources.project_root),
+                            ):
+                                names = frozenset(
+                                    skill.name
+                                    for skill in request.agent_skill_sources.effective_skills
+                                    if skill.scope == scope
+                                )
+                                if names and root.is_dir():
+                                    route = f"/agent-skills/{scope}/"
+                                    skill_routes[route] = _read_only_skill_backend(
+                                        FilesystemBackend,
+                                        root_dir=root,
+                                        allowed_skill_names=names,
+                                    )
+                                    agent_skill_middleware_sources.append((route, f"Agent {scope.title()}"))
                         backend = CompositeBackend(
                             default=backend,
                             routes=skill_routes,
@@ -2573,8 +2724,8 @@ class DeepAgentsAdapter:
                     backend = _conversation_history_backend(FilesystemBackend, backend, runtime_dir=self.runtime_dir)
 
                     if request.cancel_event and request.cancel_event.is_set():
-                        tool_bundle.close()
-                        self._release_active_tool_bundle(request.run_id, tool_bundle)
+                        active_tool_bundle.close()
+                        self._release_active_tool_bundle(request.run_id, active_tool_bundle)
                         return
 
                     def request_started(_request: Any) -> None:
@@ -2585,8 +2736,8 @@ class DeepAgentsAdapter:
 
                     with self._thread_lock(request.thread_id):
                         if request.cancel_event and request.cancel_event.is_set():
-                            tool_bundle.close()
-                            self._release_active_tool_bundle(request.run_id, tool_bundle)
+                            active_tool_bundle.close()
+                            self._release_active_tool_bundle(request.run_id, active_tool_bundle)
                             return
                         with _model_transport(
                             request,
@@ -2607,11 +2758,9 @@ class DeepAgentsAdapter:
                                     if request.mcp_manager is None:
                                         raise RuntimeError("MCP manager is not configured")
                                     mcp_run_tools = McpRunToolSet(request.mcp_manager, request.mcp_capability_refs, request.project_path)
-                                    tool_bundle = ToolBundle.combine(
-                                        tool_bundle,
-                                        ToolBundle(close_callback=mcp_run_tools.close),
-                                    )
-                                    self._register_active_tool_bundle(request.run_id, tool_bundle)
+                                    tool_bundle = ToolBundle.combine(tool_bundle, ToolBundle(close_callback=mcp_run_tools.close))
+                                    active_tool_bundle = ToolBundle.combine(tool_bundle, agent_tool_bundle)
+                                    self._register_active_tool_bundle(request.run_id, active_tool_bundle)
                                     mcp_tools = mcp_run_tools.start()
                                     publish("runtime_event", RuntimeEvent(
                                         kind="runtime",
@@ -2619,6 +2768,31 @@ class DeepAgentsAdapter:
                                             request.mcp_capability_refs,
                                             mcp_tools,
                                             getattr(mcp_run_tools, "server_transports", None),
+                                        ),
+                                    ))
+                                if request.agent_mcp_capability_refs:
+                                    if base_chat:
+                                        raise RuntimeError("MCP servers require a project permission policy.")
+                                    if request.mcp_manager is None:
+                                        raise RuntimeError("MCP manager is not configured")
+                                    agent_mcp_run_tools = McpRunToolSet(
+                                        request.mcp_manager,
+                                        request.agent_mcp_capability_refs,
+                                        request.project_path,
+                                    )
+                                    agent_tool_bundle = ToolBundle.combine(
+                                        agent_tool_bundle,
+                                        ToolBundle(close_callback=agent_mcp_run_tools.close),
+                                    )
+                                    active_tool_bundle = ToolBundle.combine(tool_bundle, agent_tool_bundle)
+                                    self._register_active_tool_bundle(request.run_id, active_tool_bundle)
+                                    agent_mcp_tools = agent_mcp_run_tools.start()
+                                    publish("runtime_event", RuntimeEvent(
+                                        kind="runtime",
+                                        payload=_mcp_loaded_runtime_payload(
+                                            request.agent_mcp_capability_refs,
+                                            agent_mcp_tools,
+                                            getattr(agent_mcp_run_tools, "server_transports", None),
                                         ),
                                     ))
                                 preserve_provider_blocks = request.profile.provider is ModelProvider.GOOGLE_GENAI
@@ -2661,6 +2835,9 @@ class DeepAgentsAdapter:
                                 if request.cancel_event and request.cancel_event.is_set():
                                     return
                                 tool_bundle.add_tools(mcp_tools, source="mcp", requires_approval=True)
+                                agent_tool_bundle.add_tools(agent_mcp_tools, source="mcp", requires_approval=True)
+                                active_tool_bundle = ToolBundle.combine(tool_bundle, agent_tool_bundle)
+                                self._register_active_tool_bundle(request.run_id, active_tool_bundle)
 
                                 middleware: list[Any] = [
                                     _tool_argument_repair_policy(AgentMiddleware),
@@ -2671,13 +2848,20 @@ class DeepAgentsAdapter:
                                     ),
                                     _base_chat_tool_policy(
                                         AgentMiddleware,
-                                        skills_enabled=skills_enabled,
+                                        skills_enabled=(
+                                            agent_skills_enabled if direct_agent else parent_skills_enabled
+                                        ),
                                         builtin_tool_names=base_chat_tool_names,
                                     )
                                     if base_chat or policy is None
                                     else _native_tool_policy(
                                         AgentMiddleware,
                                         policy,
+                                        allowed_tool_names=(
+                                            frozenset(tool_bundle.tool_sources)
+                                            if direct_agent
+                                            else None
+                                        ),
                                     ),
                                     _tool_name_compatibility_policy(AgentMiddleware),
                                 ]
@@ -2691,7 +2875,7 @@ class DeepAgentsAdapter:
                                 )
                                 if attachment_hydration is not None:
                                     middleware.insert(0, attachment_hydration)
-                                if request.skill_sources and skills_enabled:
+                                if parent_skills_enabled:
                                     middleware.insert(
                                         1,
                                         _refreshing_skills_middleware(
@@ -2700,12 +2884,93 @@ class DeepAgentsAdapter:
                                             sources=skill_middleware_sources,
                                         ),
                                     )
-                                subagents = None
-                                permissions = _skill_only_permissions() if base_chat and skills_enabled else None
+                                if direct_agent and agent_skills_enabled:
+                                    middleware.insert(
+                                        1,
+                                        _refreshing_skills_middleware(
+                                            SkillsMiddleware,
+                                            backend=backend,
+                                            sources=agent_skill_middleware_sources,
+                                        ),
+                                    )
+                                if direct_agent:
+                                    turn_limit = request.agent_profile.get("max_turns")
+                                    agent_turn_limit = _agent_turn_limit_middleware(
+                                        AgentMiddleware,
+                                        turn_limit if isinstance(turn_limit, int) and not isinstance(turn_limit, bool) else None,
+                                    )
+                                    if agent_turn_limit is not None:
+                                        middleware.append(agent_turn_limit)
+                                # An empty list explicitly suppresses Deep Agents'
+                                # default general-purpose task subagent for direct
+                                # profiles, preventing recursive capability expansion.
+                                subagents = [] if direct_agent else None
+                                permissions = _skill_only_permissions() if base_chat and (
+                                    agent_skills_enabled if direct_agent else parent_skills_enabled
+                                ) else None
                                 interrupts = _native_interrupts(policy, local_shell=local_shell) if policy is not None and not base_chat else {}
                                 if policy is not None and not base_chat:
                                     interrupts.update(_external_tool_interrupts(policy, tool_bundle))
-                                if policy is not None and not base_chat:
+                                if delegate_agent:
+                                    agent_model = model
+                                    requested_model = request.agent_profile.get("model")
+                                    if isinstance(requested_model, str) and requested_model:
+                                        agent_profile = request.profile.model_copy(update={"model": requested_model})
+                                        agent_request = replace(request, profile=agent_profile)
+                                        agent_model = _build_chat_model(agent_request, api_key, http_client)
+                                        agent_model.profile = {
+                                            **(getattr(agent_model, "profile", None) or {}),
+                                            **capability_model_profile(request.capability),
+                                        }
+                                    agent_interrupts = (
+                                        _native_interrupts(policy, local_shell=local_shell)
+                                        if policy is not None and not base_chat
+                                        else {}
+                                    )
+                                    if policy is not None and not base_chat:
+                                        agent_interrupts.update(_external_tool_interrupts(policy, agent_tool_bundle))
+                                    agent_middleware: list[Any] = [
+                                        _tool_argument_repair_policy(AgentMiddleware),
+                                        _portable_history_policy(
+                                            AgentMiddleware,
+                                            preserve_provider_blocks=preserve_provider_blocks,
+                                            allow_image_input=allow_image_input,
+                                        ),
+                                        _native_tool_policy(
+                                            AgentMiddleware,
+                                            policy,
+                                            allowed_tool_names=frozenset(agent_tool_bundle.tool_sources),
+                                        )
+                                        if policy is not None and not base_chat
+                                        else _base_chat_tool_policy(AgentMiddleware),
+                                        _tool_name_compatibility_policy(AgentMiddleware),
+                                    ]
+                                    if agent_skills_enabled:
+                                        agent_middleware.insert(
+                                            1,
+                                            _refreshing_skills_middleware(
+                                                SkillsMiddleware,
+                                                backend=backend,
+                                                sources=agent_skill_middleware_sources,
+                                            ),
+                                        )
+                                    turn_limit = request.agent_profile.get("max_turns")
+                                    agent_turn_limit = _agent_turn_limit_middleware(
+                                        AgentMiddleware,
+                                        turn_limit if isinstance(turn_limit, int) and not isinstance(turn_limit, bool) else None,
+                                    )
+                                    if agent_turn_limit is not None:
+                                        agent_middleware.append(agent_turn_limit)
+                                    subagents = [{
+                                        "name": str(request.agent_profile.get("name", "")),
+                                        "description": str(request.agent_profile.get("description", "")),
+                                        "system_prompt": str(request.agent_profile.get("instructions", "")).strip(),
+                                        "model": agent_model,
+                                        "tools": agent_tool_bundle.tools,
+                                        "middleware": agent_middleware,
+                                        "interrupt_on": agent_interrupts or None,
+                                    }]
+                                elif policy is not None and not base_chat and not direct_agent:
                                     # Override the SDK default only to apply the same native
                                     # tool exposure and interrupt configuration to `task`.
                                     subagent = {
@@ -2739,7 +3004,7 @@ class DeepAgentsAdapter:
                                             publish,
                                             publish_starts_immediately=not interrupts or request.resume is not None,
                                             hyperagent_run_id=request.run_id,
-                                            tool_sources=tool_bundle.tool_sources,
+                                            tool_sources=active_tool_bundle.tool_sources,
                                         )
                                         agent = create_deep_agent(
                                             model=model,
@@ -2750,10 +3015,14 @@ class DeepAgentsAdapter:
                                             subagents=subagents,
                                             permissions=permissions,
                                             interrupt_on=interrupts or None,
-                                            system_prompt=_system_prompt_for_run(
-                                                policy,
-                                                skill_sources=request.skill_sources,
-                                                tool_instructions=tool_instructions,
+                                            system_prompt=(
+                                                str(request.agent_profile.get("instructions", "")).strip()
+                                                if direct_agent
+                                                else _system_prompt_for_run(
+                                                    policy,
+                                                    skill_sources=request.skill_sources,
+                                                    tool_instructions=tool_instructions,
+                                                )
                                             ),
                                         )
                                         log_timing("agent_ready")
@@ -2842,9 +3111,9 @@ class DeepAgentsAdapter:
                                 if http_client is not None:
                                     self._release_active_client(request.run_id, http_client)
                                 try:
-                                    tool_bundle.close()
+                                    active_tool_bundle.close()
                                 finally:
-                                    self._release_active_tool_bundle(request.run_id, tool_bundle)
+                                    self._release_active_tool_bundle(request.run_id, active_tool_bundle)
                 except Exception as exc:
                     publish("error", exc)
                 finally:

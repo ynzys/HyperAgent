@@ -26,6 +26,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .env_store import LocalEnvStore
+from .agents import AgentManager
 from .model_catalog import DiscoveredModel, fetch_provider_model_catalog, normalize_base_url
 from .mcp import (
     McpManager,
@@ -82,9 +83,10 @@ store = Store(STATE_ROOT / "foundation.sqlite3")
 local_env = LocalEnvStore(STATE_ROOT / ".env")
 local_env.load_into_process()
 skill_manager = SkillManager(STATE_ROOT)
+agent_manager = AgentManager(STATE_ROOT)
 mcp_manager = McpManager(STATE_ROOT)
 mcp_adapter = McpAdapter(mcp_manager)
-service = RuntimeService(store, skill_manager, mcp_manager)
+service = RuntimeService(store, skill_manager, mcp_manager, agent_manager=agent_manager)
 MAX_INLINE_RESOURCE_BYTES = 2 * 1024 * 1024
 RESOURCE_TREE_PAGE_SIZE = 250
 _TREE_CACHE: OrderedDict[tuple[str, str], tuple[int, float, list[Path]]] = OrderedDict()
@@ -256,6 +258,7 @@ class SendMessageRequest(BaseModel):
     content: str = Field(default="", max_length=100_000)
     capability_refs: list[str] = Field(default_factory=list, max_length=64)
     attachment_ids: list[str] = Field(default_factory=list, max_length=8)
+    agent_mode: Literal["direct", "delegate"] | None = None
 
     @model_validator(mode="after")
     def require_message_content_or_attachment(self) -> "SendMessageRequest":
@@ -501,6 +504,39 @@ class GitSkillInstallRequest(BaseModel):
 
 
 class SkillRefreshRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    project_id: str | None = None
+
+
+class AgentContentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    content: str = Field(min_length=1, max_length=256 * 1024)
+    project_id: str | None = None
+
+
+class LocalAgentInstallRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    scope: Literal["global", "project"]
+    source_path: str = Field(min_length=1, max_length=10_000)
+    project_id: str | None = None
+    replace: bool = False
+
+
+class GitAgentInstallRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    scope: Literal["global", "project"]
+    url: str = Field(min_length=1, max_length=10_000)
+    ref: str | None = Field(default=None, max_length=512)
+    subdirectory: str | None = Field(default=None, max_length=2_000)
+    project_id: str | None = None
+    replace: bool = False
+
+
+class AgentRefreshRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     project_id: str | None = None
@@ -843,6 +879,91 @@ def refresh_git_skill(scope: Literal["global", "project"], name: str, body: Skil
         return skill_manager.refresh_git(scope, name, _skill_project(body.project_id)).model_dump(mode="json")
     except ValueError as exc:
         raise _skill_http_error(exc) from exc
+
+
+def _agent_http_error(exc: ValueError) -> HTTPException:
+    return HTTPException(status_code=422, detail=api_error("agent_invalid", str(exc)))
+
+
+@app.get("/agents")
+def list_agents(project_id: str | None = None):
+    return agent_manager.catalog(_skill_project(project_id)).model_dump(mode="json")
+
+
+@app.get("/agents/{scope}/{name}")
+def get_agent(scope: Literal["distribution", "global", "project"], name: str, project_id: str | None = None):
+    try:
+        return {"content": agent_manager.read_agent(scope, name, _skill_project(project_id))}
+    except ValueError as exc:
+        raise _agent_http_error(exc) from exc
+
+
+@app.put("/agents/{scope}/{name}")
+def save_agent(scope: Literal["global", "project"], name: str, body: AgentContentRequest):
+    try:
+        return agent_manager.save_agent(scope, name, body.content, _skill_project(body.project_id)).model_dump(mode="json")
+    except ValueError as exc:
+        raise _agent_http_error(exc) from exc
+
+
+@app.delete("/agents/{scope}/{name}")
+def delete_agent(scope: Literal["global", "project"], name: str, project_id: str | None = None):
+    try:
+        agent_manager.delete_agent(scope, name, _skill_project(project_id))
+    except ValueError as exc:
+        raise _agent_http_error(exc) from exc
+    return {"ok": True}
+
+
+@app.post("/agents/{scope}/{name}/open-directory")
+def open_agent_directory(scope: Literal["distribution", "global", "project"], name: str, project_id: str | None = None):
+    try:
+        directory = agent_manager.agent_directory(scope, name, _skill_project(project_id))
+    except ValueError as exc:
+        raise _agent_http_error(exc) from exc
+    command = ["explorer.exe", str(directory)] if sys.platform == "win32" else ["open", str(directory)] if sys.platform == "darwin" else ["xdg-open", str(directory)]
+    try:
+        subprocess.Popen(command)
+    except OSError as exc:
+        logger.warning("Unable to open Agent directory %s", directory, exc_info=exc)
+        raise HTTPException(503, "Unable to open the Agent directory") from exc
+    return {"ok": True}
+
+
+@app.post("/agents/install/local")
+def install_local_agent(body: LocalAgentInstallRequest):
+    try:
+        return agent_manager.install_local(
+            body.scope,
+            body.source_path,
+            project=_skill_project(body.project_id),
+            replace=body.replace,
+        ).model_dump(mode="json")
+    except ValueError as exc:
+        raise _agent_http_error(exc) from exc
+
+
+@app.post("/agents/install/git")
+def install_git_agent(body: GitAgentInstallRequest):
+    try:
+        return agent_manager.install_git(
+            body.scope,
+            body.url,
+            ref=body.ref,
+            subdirectory=body.subdirectory,
+            project=_skill_project(body.project_id),
+            replace=body.replace,
+        ).model_dump(mode="json")
+    except ValueError as exc:
+        raise _agent_http_error(exc) from exc
+
+
+@app.post("/agents/{scope}/{name}/refresh")
+def refresh_git_agent(scope: Literal["global", "project"], name: str, body: AgentRefreshRequest):
+    try:
+        return agent_manager.refresh_git(scope, name, _skill_project(body.project_id)).model_dump(mode="json")
+    except ValueError as exc:
+        raise _agent_http_error(exc) from exc
 
 
 def _mcp_project(project_id: str | None):
@@ -1561,12 +1682,13 @@ async def delete_conversation(conversation_id: str):
 @app.post("/conversations/{conversation_id}/messages")
 async def send_message(conversation_id: str, body: SendMessageRequest):
     try:
-        if body.capability_refs or body.attachment_ids:
+        if body.capability_refs or body.attachment_ids or body.agent_mode:
             message, run, queued = await service.start(
                 conversation_id,
                 body.content,
                 tuple(body.capability_refs),
                 tuple(body.attachment_ids),
+                agent_mode=body.agent_mode,
             )
         else:
             # Preserve the legacy two-argument service seam for ordinary chat

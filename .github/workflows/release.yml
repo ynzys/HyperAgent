@@ -76,8 +76,20 @@ jobs:
       - name: Validate Tauri configuration
         run: python -c "import json; json.load(open('frontend/src-tauri/tauri.conf.json', encoding='utf-8'))"
 
+      - name: Resolve release version
+        id: resolve
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="$(gh release view --repo "${{ github.repository }}" --json tagName --jq .tagName)"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
       - name: Prepare updater configuration
-        run: python scripts/prepare-tauri-release-config.py
+        run: python scripts/prepare-tauri-release-config.py --version "${{ steps.resolve.outputs.version }}"
 
       - name: Build Runtime sidecar
         run: python scripts/build-sidecar.py --target "${{ matrix.target }}"
@@ -90,7 +102,7 @@ jobs:
       - name: Build Tauri bundle (macOS)
         if: matrix.platform == 'macos'
         working-directory: frontend
-        run: npm run tauri build -- --target "${{ matrix.target }}"
+        run: npm run tauri build -- --target "${{ matrix.target }}" --bundles dmg
 
       - name: Normalize macOS updater artifact
         if: matrix.platform == 'macos'
@@ -190,7 +202,10 @@ jobs:
           python scripts/collect-release-manifests.py --ossutil /tmp/ossutil --out release-manifests --keep 3
           manifests=()
           for manifest in release-manifests/*.json; do manifests+=(--manifest "$manifest"); done
-          python scripts/make-download-page.py "${manifests[@]}" --out release-artifacts/download.html
+          python scripts/make-download-page.py "${manifests[@]}" \
+            --dist release-artifacts \
+            --base-url "${{ vars.UPDATE_BASE_URL }}" \
+            --out release-artifacts/download.html
           /tmp/ossutil cp -f release-artifacts/download.html "oss://${OSS_BUCKET}/hyperagent/download.html" \
             -e "${OSS_ENDPOINT}" -i "${OSS_ACCESS_KEY_ID}" -k "${OSS_ACCESS_KEY_SECRET}" \
             --sign-version v4 --region "${OSS_REGION}"
@@ -199,6 +214,7 @@ jobs:
           files: |
             release-artifacts/**/*.msi
             release-artifacts/**/*-setup.exe
+            release-artifacts/**/*.dmg
             release-artifacts/**/*.app.tar.gz
             release-artifacts/**/*.sig
             release-artifacts/latest.json

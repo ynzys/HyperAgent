@@ -36,6 +36,208 @@ class _ToolBindingFakeModel(GenericFakeChatModel):
         return self
 
 
+def test_direct_agent_uses_frozen_instructions_and_declared_tools_only(tmp_path: Path, monkeypatch):
+    captured: dict[str, Any] = {}
+
+    class FakeStateBackend:
+        pass
+
+    class FakeLocalShellBackend:
+        def __init__(self, **_kwargs):
+            pass
+
+    class FakeAgentMiddleware:
+        pass
+
+    class FakeSummarizationMiddleware:
+        def __init__(self, **_kwargs):
+            pass
+
+    class FakeAgent:
+        def stream(self, *_args, **_kwargs):
+            return iter(())
+
+        def get_state(self, _config):
+            return SimpleNamespace(interrupts=[])
+
+    def fake_create_deep_agent(**kwargs):
+        captured["agent"] = kwargs
+        return FakeAgent()
+
+    @contextmanager
+    def fake_model_http_client(*_args, **_kwargs):
+        yield object()
+
+    @contextmanager
+    def fake_checkpointer(*_args, **_kwargs):
+        yield object()
+
+    now = datetime.now(timezone.utc)
+    declared_tool = SimpleNamespace(name="declared_tool")
+    request = RunRequest(
+        run_id="direct-agent",
+        thread_id="direct-agent-thread",
+        project_path=tmp_path,
+        prompt="Use the specialist",
+        profile=ModelProfile(
+            id="profile-1",
+            name="Test profile",
+            model="test-model",
+            api_key_env="HYPERAGENT_TEST_API_KEY",
+            api_key_configured=True,
+            created_at=now,
+            updated_at=now,
+        ),
+        permission_policy=permission_policy_for_preset(ProjectPermissionPreset.FULL_ACCESS),
+        builtin_tool_bundle=ToolBundle.from_tools(
+            [declared_tool],
+            source="builtin",
+            requires_approval=True,
+        ),
+        agent_profile={
+            "name": "research-analyst",
+            "version": "1.0.0",
+            "scope": "distribution",
+            "source": "builtin",
+            "instructions": "Frozen specialist instructions.",
+        },
+        agent_mode="direct",
+    )
+    adapter = DeepAgentsAdapter(tmp_path / "runtime")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
+    monkeypatch.setattr(
+        adapter,
+        "_load_runtime_dependencies",
+        lambda: (
+            fake_create_deep_agent,
+            FakeStateBackend,
+            object,
+            FakeLocalShellBackend,
+            FakeAgentMiddleware,
+            FakeSummarizationMiddleware,
+            {"name": "general-purpose", "description": "", "system_prompt": ""},
+            SimpleNamespace(from_conn_string=fake_checkpointer),
+        ),
+    )
+
+    events = asyncio.run(_collect_runtime_events(adapter, request))
+
+    assert events[1].payload["subtype"] == "agent_loaded"
+    assert captured["agent"]["system_prompt"] == "Frozen specialist instructions."
+    assert captured["agent"]["subagents"] == []
+    assert captured["agent"]["tools"] == [declared_tool]
+
+
+def test_delegate_agent_is_an_isolated_task_subagent(tmp_path: Path, monkeypatch):
+    captured: dict[str, Any] = {}
+
+    class FakeStateBackend:
+        pass
+
+    class FakeLocalShellBackend:
+        def __init__(self, **_kwargs):
+            pass
+
+    class FakeAgentMiddleware:
+        pass
+
+    class FakeSummarizationMiddleware:
+        def __init__(self, **_kwargs):
+            pass
+
+    class FakeAgent:
+        def stream(self, *_args, **_kwargs):
+            return iter(())
+
+        def get_state(self, _config):
+            return SimpleNamespace(interrupts=[])
+
+    @contextmanager
+    def fake_model_http_client(*_args, **_kwargs):
+        yield object()
+
+    @contextmanager
+    def fake_checkpointer(*_args, **_kwargs):
+        yield object()
+
+    now = datetime.now(timezone.utc)
+    parent_tool = SimpleNamespace(name="parent_tool")
+    agent_tool = SimpleNamespace(name="agent_tool")
+    request = RunRequest(
+        run_id="delegate-agent",
+        thread_id="delegate-agent-thread",
+        project_path=tmp_path,
+        prompt="Delegate this",
+        profile=ModelProfile(
+            id="profile-1",
+            name="Test profile",
+            model="test-model",
+            api_key_env="HYPERAGENT_TEST_API_KEY",
+            api_key_configured=True,
+            created_at=now,
+            updated_at=now,
+        ),
+        permission_policy=permission_policy_for_preset(ProjectPermissionPreset.FULL_ACCESS),
+        builtin_tool_bundle=ToolBundle.from_tools([parent_tool], source="builtin", requires_approval=True),
+        agent_builtin_tool_bundle=ToolBundle.from_tools([agent_tool], source="builtin", requires_approval=True),
+        agent_profile={
+            "name": "research-analyst",
+            "version": "1.0.0",
+            "scope": "distribution",
+            "source": "builtin",
+            "description": "Researches evidence.",
+            "instructions": "Frozen delegate instructions.",
+            "max_turns": 2,
+        },
+        agent_mode="delegate",
+    )
+    adapter = DeepAgentsAdapter(tmp_path / "runtime")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
+    monkeypatch.setattr(
+        adapter,
+        "_load_runtime_dependencies",
+        lambda: (
+            lambda **kwargs: captured.setdefault("agent", kwargs) and FakeAgent(),
+            FakeStateBackend,
+            object,
+            FakeLocalShellBackend,
+            FakeAgentMiddleware,
+            FakeSummarizationMiddleware,
+            {"name": "general-purpose", "description": "", "system_prompt": ""},
+            SimpleNamespace(from_conn_string=fake_checkpointer),
+        ),
+    )
+
+    asyncio.run(_collect_runtime_events(adapter, request))
+
+    configured = captured["agent"]
+    assert configured["tools"] == [parent_tool]
+    assert len(configured["subagents"]) == 1
+    specialist = configured["subagents"][0]
+    assert specialist["name"] == "research-analyst"
+    assert specialist["system_prompt"] == "Frozen delegate instructions."
+    assert specialist["tools"] == [agent_tool]
+    assert specialist["model"] is configured["model"]
+    assert "subagents" not in specialist
+    assert any(type(item).__name__ == "AgentTurnLimitMiddleware" for item in specialist["middleware"])
+
+
+def test_agent_turn_limit_fails_before_an_extra_model_call():
+    class FakeAgentMiddleware:
+        pass
+
+    middleware = runtime._agent_turn_limit_middleware(FakeAgentMiddleware, 2)
+    calls = []
+
+    assert middleware.wrap_model_call(None, lambda _request: calls.append("one")) is None
+    assert middleware.wrap_model_call(None, lambda _request: calls.append("two")) is None
+    with pytest.raises(RuntimeError, match="maximum of 2 turns"):
+        middleware.wrap_model_call(None, lambda _request: calls.append("three"))
+    assert calls == ["one", "two"]
+
+
 def _fake_compiled_agent(agent: Any) -> Any:
     agent.nodes = {
         "tools": SimpleNamespace(

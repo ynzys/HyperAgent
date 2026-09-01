@@ -791,13 +791,13 @@ fn stop_runtime_sidecar(app: &AppHandle) {
 }
 
 fn kill_sidecar_tree(child: tauri_plugin_shell::process::CommandChild) {
-    let pid = child.pid();
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
         // PyInstaller --onefile runs a bootloader parent plus the real
         // service child. child.kill() only terminates the bootloader, so
         // terminate the whole process tree to stop the runtime.
+        let pid = child.pid();
         let _ = std::process::Command::new("taskkill")
             .args(["/PID", &pid.to_string(), "/T", "/F"])
             .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
@@ -806,6 +806,16 @@ fn kill_sidecar_tree(child: tauri_plugin_shell::process::CommandChild) {
 
     #[cfg(not(target_os = "windows"))]
     {
+        // PyInstaller --onefile spawns a bootloader that forks the real
+        // service child. child.kill() only terminates the bootloader, which
+        // orphans the service; the orphan keeps holding the runtime port and
+        // makes the next launch fail to bind (address already in use), surfacing
+        // as "本地运行时不可用：Load failed". Kill descendants first, then the
+        // direct child.
+        let pid = child.pid();
+        let _ = std::process::Command::new("pkill")
+            .args(["-P", &pid.to_string()])
+            .output();
         let _ = child.kill();
     }
 }

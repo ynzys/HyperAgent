@@ -105,7 +105,15 @@ RUNTIME_API_HOST = "127.0.0.1"
 RUNTIME_API_PORT = os.environ.get("HYPERAGENT_RUNTIME_PORT", "8765")
 RUNTIME_WRITE_TOKEN_HEADER = "X-HyperAgent-Request-Token"
 RUNTIME_WRITE_TOKEN = secrets.token_urlsafe(32)
-ALLOWED_ORIGINS = ["http://127.0.0.1:7173", "http://localhost:7173", "http://tauri.localhost"]
+ALLOWED_ORIGINS = [
+    "http://127.0.0.1:7173",
+    "http://localhost:7173",
+    # Tauri v2 production webview origins: Windows uses http://tauri.localhost,
+    # macOS/Linux use the custom tauri:// scheme. Without the latter, the
+    # packaged app's fetches are blocked by CORS ("Load failed").
+    "http://tauri.localhost",
+    "tauri://localhost",
+]
 
 
 @asynccontextmanager

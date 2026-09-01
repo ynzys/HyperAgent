@@ -6,7 +6,11 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
-- Reserve this section for changes after `v0.2.25`.
+- Reserve this section for changes after `v0.2.26`.
+
+## [0.2.26] - 2026-09-01
+
+- Stop the Runtime sidecar in Tauri updater's Windows pre-exit hook before launching the temporary installer.
 
 ## [0.2.25] - 2026-09-01
 

@@ -672,9 +672,11 @@ fn get_pending_update(
 
 fn build_updater(app: &AppHandle, url: &str) -> Result<tauri_plugin_updater::Updater, String> {
     let parsed = tauri::Url::parse(url).map_err(|error| format!("Invalid update URL: {error}"))?;
+    let app_for_exit = app.clone();
     app.updater_builder()
         .endpoints(vec![parsed])
         .map_err(|error| error.to_string())?
+        .on_before_exit(move || stop_runtime_sidecar(&app_for_exit))
         .build()
         .map_err(|error| error.to_string())
 }
@@ -778,6 +780,14 @@ async fn install_pending_update(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 async fn install_downloaded(app: AppHandle) -> Result<(), String> {
     install_pending_update(app).await
+}
+
+fn stop_runtime_sidecar(app: &AppHandle) {
+    if let Ok(mut sidecar) = app.state::<RuntimeSidecar>().0.lock() {
+        if let Some(child) = sidecar.take() {
+            kill_sidecar_tree(child);
+        }
+    }
 }
 
 fn kill_sidecar_tree(child: tauri_plugin_shell::process::CommandChild) {
@@ -929,11 +939,7 @@ pub fn run() {
                     event,
                     tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
                 ) {
-                    if let Ok(mut sidecar) = app_handle.state::<RuntimeSidecar>().0.lock() {
-                        if let Some(child) = sidecar.take() {
-                            kill_sidecar_tree(child);
-                        }
-                    }
+                    stop_runtime_sidecar(app_handle);
                 }
             }
         });

@@ -1,6 +1,6 @@
 # HyperAgent：个人版 Agent 初步目标与方案
 
-> 状态（`v0.2.27`，2026-09-01；UI 统一提交 `1ba6c0db`）：BaseChat 会话、原生工具挂载与审批链路、Skill M2、MCP M3 基础版、M4 内置 Web Access/Web Research 基础闭环、全局 UI 统一和自动升级第一阶段均已完成。M2 已交付目录发现、全局/项目安装、Settings 管理和 Run 按需加载；M3 已交付受信任 Server 管理、按需装配、审批、取消清理与 Timeline 溯源，并完成真实 stdio 用户手测及 stdio / Streamable HTTP 自动化验证；M4 以显式 `builtin:web-access`、`builtin:web-research` 提供搜索、打开和 Tavily 深度研究，同时支持官方 Tavily MCP 作为独立备用通道。自动升级第一阶段已完成签名 manifest、后台下载、进度恢复、待安装状态持久化、版本匹配校验、Windows 安装前 Runtime 退出和退出自动安装。通用 Capability Registry、MCP OAuth、可回放深度审计和版本化 Skill 运行时仍属后续架构阶段。
+> 状态（`v0.2.29`，2026-09-02；UI 统一提交 `1ba6c0db`）：BaseChat 会话、原生工具挂载与审批链路、Skill M2、MCP M3 基础版、M4 内置 Web Access/Web Research 基础闭环、全局 UI 统一和自动升级第一阶段均已完成。M2 已交付目录发现、全局/项目安装、Settings 管理和 Run 按需加载；M3 已交付受信任 Server 管理、按需装配、审批、取消清理与 Timeline 溯源，并完成真实 stdio 用户手测及 stdio / Streamable HTTP 自动化验证；M4 以显式 `builtin:web-access`、`builtin:web-research` 提供搜索、打开和 Tavily 深度研究，同时支持官方 Tavily MCP 作为独立备用通道。自动升级第一阶段已完成签名 manifest、后台下载、进度恢复、待安装状态持久化、版本匹配校验、Windows 安装前 Runtime 退出和退出自动安装。通用 Capability Registry、MCP OAuth、可回放深度审计和版本化 Skill 运行时仍属后续架构阶段。M5 Agent Profile（内置 `research-analyst` agent、AgentSettings UI、Composer agent 选择器）与 macOS dmg 发布流已于 `0.2.29` 交付。
 > 目标：构建运行在个人电脑上的通用 Agent，并将编码作为可按需启用的核心能力，而不是将产品做成仅面向企业代码仓库的编码 Agent。
 >
 > 注：工具权限管理的实际实现路线与本文 §3 最初规划的 Skill 懒加载不同——当前采用 `Controlled access` / `Full access` PermissionPolicy 预设 + Deep Agents 原生工具直接挂载方式。Skill M2 与 MCP M3 已在此基础上落地，后续能力边界见 [能力扩展研发指南](HyperAgent-能力扩展研发指南.md)。

@@ -1,6 +1,6 @@
 # HyperAgent 最小核心模型与首个 App Demo 设计
 
-> 状态（`v0.2.27`）：BaseChat 数据与会话、工具权限管理、原生工具挂载、审批链路、Skill M2、MCP M3 基础体系、M4 内置 Web Access/Web Research 基础闭环、全局 UI 统一和自动升级第一阶段均已实现；M3 已完成真实 stdio 用户手测及 stdio / Streamable HTTP 自动化验证。M4 已交付显式启用的内置 Web Access/Web Research 基础闭环（`web_search` / `web_open` / `web_research`），官方 Tavily MCP 可作为独立备用通道；自动升级已完成签名 manifest、后台下载、进度恢复、持久化待安装状态、版本匹配校验和退出自动安装。跨 Provider Research 编排不在当前范围。通用 Capability Registry、MCP OAuth 与版本化 Skill 运行时仍待后续架构阶段。
+> 状态（`v0.2.29`）：BaseChat 数据与会话、工具权限管理、原生工具挂载、审批链路、Skill M2、MCP M3 基础体系、M4 内置 Web Access/Web Research 基础闭环、全局 UI 统一和自动升级第一阶段均已实现；M3 已完成真实 stdio 用户手测及 stdio / Streamable HTTP 自动化验证。M4 已交付显式启用的内置 Web Access/Web Research 基础闭环（`web_search` / `web_open` / `web_research`），官方 Tavily MCP 可作为独立备用通道；自动升级已完成签名 manifest、后台下载、进度恢复、持久化待安装状态、版本匹配校验和退出自动安装。跨 Provider Research 编排不在当前范围。通用 Capability Registry、MCP OAuth 与版本化 Skill 运行时仍待后续架构阶段。M5 Agent Profile（内置 `research-analyst` agent、AgentSettings UI、Composer agent 选择器）与 macOS dmg 发布流已于 `0.2.29` 交付。
 > 范围：定义 HyperAgent SDK/Runtime v0 的最小稳定合同，以及其第一个消费者 HyperAgent Desktop Demo。  
 > 核心约束：每个会话必须归属于一个本地 Project（工作目录）；Deep Agents 是可替换的执行引擎，不是产品数据模型。
 

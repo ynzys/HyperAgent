@@ -1,6 +1,6 @@
 # HyperAgent M3：MCP 能力集成详细设计
 
-> 状态：M3 MCP 基础版已闭环；首版随 `v0.1.7` 交付，当前以 `v0.2.27`（2026-09-01）为验证基线。后续 UI 统一提交为 `1ba6c0db`，不改变 MCP API、持久化或信任边界。自动升级第一阶段已在该版本完成，不改变 MCP API、持久化或信任边界。
+> 状态：M3 MCP 基础版已闭环；首版随 `v0.1.7` 交付，当前以 `v0.2.29`（2026-09-02）为验证基线。后续 UI 统一提交为 `1ba6c0db`，不改变 MCP API、持久化或信任边界；`v0.2.29` 新增 Agent Profile（M5）内置 `research-analyst` agent 与 macOS dmg 发布流。自动升级第一阶段已在该版本完成，不改变 MCP API、持久化或信任边界。
 >
 > 验证：用户已完成配置、安装、选择和真实 stdio MCP 工具调用手测；自动化覆盖真实 stdio 与 Streamable HTTP loopback 的握手、枚举、调用、取消、stdio 子进程退出，以及 MCP Tool 的批准/拒绝恢复。
 >

@@ -16,7 +16,10 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [0.2.28] - 2026-09-02
 
+- Add the Agent Profile (M5) feature: a built-in `research-analyst` Agent (`AGENT.md`-defined, declares `builtin:web-access`), an `AgentManager` catalog with distribution/global/project scopes, an AgentSettings UI, and a Composer agent selector + mode, wired to `deepagents`.
+- Add the macOS dmg release flow: bundle a `.dmg` manual installer alongside the updater `.app.tar.gz`, publish both on the retained download page, and require both in release verification.
 - Auto-build the Runtime sidecar binary in `start-all.ps1` when it is missing or newer than the backend sources, using the project `backend\.venv`; this fixes `tauri dev` failing on a missing `externalBin` sidecar after the binaries were untracked.
+- Fix macOS `tauri://localhost` CORS origin, webview link navigation, and loopback MCP proxy bypass.
 - Bump release version to `0.2.28`.
 
 ## [0.2.27] - 2026-09-01

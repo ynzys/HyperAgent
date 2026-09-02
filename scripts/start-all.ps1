@@ -37,6 +37,63 @@ function Show-LogTail([string]$path) {
     }
 }
 
+# ---- Sidecar (runtime 二进制) 自动构建守护：缺失或后端源码较新时重建 ----
+$sidecarTarget = "x86_64-pc-windows-msvc"
+$sidecarName = "hyperagent-runtime-$sidecarTarget.exe"
+$sidecarBin = Join-Path $root "frontend\src-tauri\binaries\$sidecarName"
+$sidecarLog = Join-Path $logRoot "sidecar.log"
+$sidecarErrorLog = Join-Path $logRoot "sidecar.error.log"
+
+function Get-NewestSourceTime([string]$dir) {
+    $times = @()
+    foreach ($sub in @("app", "tests")) {
+        $p = Join-Path $dir $sub
+        if (Test-Path -LiteralPath $p) {
+            $times += Get-ChildItem -Path $p -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { $_.LastWriteTime }
+        }
+    }
+    Get-ChildItem -Path $dir -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Extension -in @('.py', '.toml', '.lock', '.txt') } |
+        ForEach-Object { $times += $_.LastWriteTime }
+    if ($times.Count -gt 0) { return ($times | Measure-Object -Maximum).Maximum }
+    return [datetime]::MinValue
+}
+
+function Update-SidecarIfNeeded {
+    $needsRebuild = $false
+    if (-not (Test-Path -LiteralPath $sidecarBin)) {
+        $needsRebuild = $true
+        Write-Host "  [0/4] Sidecar 二进制缺失，开始构建..." -ForegroundColor Yellow
+    } else {
+        $binTime = (Get-Item -LiteralPath $sidecarBin).LastWriteTime
+        $srcTime = Get-NewestSourceTime (Join-Path $root "backend")
+        if ($srcTime -gt $binTime) {
+            $needsRebuild = $true
+            Write-Host "  [0/4] 后端源码较新，重建 Sidecar..." -ForegroundColor Yellow
+        }
+    }
+    if (-not $needsRebuild) {
+        Write-Host "  [0/4] Sidecar 已是最新，跳过构建。" -ForegroundColor DarkGray
+        return
+    }
+    $venvPython = Join-Path $root "backend\.venv\Scripts\python.exe"
+    if (Test-Path -LiteralPath $venvPython) {
+        $python = $venvPython
+        Write-Host "  [0/4] 使用 backend\.venv 构建（产物较小）..." -ForegroundColor DarkGray
+    } else {
+        $python = Resolve-Executable "python"
+        Write-Host "  [0/4] 未找到 venv，回退系统 Python（产物较大）..." -ForegroundColor DarkGray
+    }
+    Write-Host "  [0/4] 正在构建 Sidecar（PyInstaller，约数分钟）..." -ForegroundColor Yellow
+    & $python (Join-Path $root "scripts\build-sidecar.py") --target $sidecarTarget 1> $sidecarLog 2> $sidecarErrorLog
+    if ($LASTEXITCODE -ne 0) {
+        Show-LogTail $sidecarLog
+        Show-LogTail $sidecarErrorLog
+        throw "Sidecar 构建失败，退出码: $LASTEXITCODE"
+    }
+    Write-Host "  [0/4] Sidecar 构建完成 ✅" -ForegroundColor Green
+}
+
 function Wait-ForRuntime([int]$port, [int]$timeoutSeconds) {
     $deadline = (Get-Date).AddSeconds($timeoutSeconds)
     do {
@@ -61,6 +118,7 @@ $ownsBackend = $false
 $ownsVite = $false
 
 try {
+    Update-SidecarIfNeeded
     $backendPort = Get-NetTCPConnection -LocalPort 8765 -State Listen -ErrorAction SilentlyContinue
     if ($backendPort) {
         Write-Host "[1/3] 端口 8765 已被占用，复用已有后端..." -ForegroundColor Yellow

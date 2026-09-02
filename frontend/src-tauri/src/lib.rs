@@ -11,7 +11,7 @@ use serde::Serialize;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use tauri::{
-    webview::PageLoadEvent, AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, State,
+    webview::PageLoadEvent, AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Rect, State,
     WebviewBuilder, WebviewUrl,
 };
 use tauri_plugin_shell::process::CommandChild;
@@ -314,7 +314,7 @@ async fn preview_webview_create(
 
 #[tauri::command]
 async fn preview_webview_layout(
-    _app: AppHandle,
+    app: AppHandle,
     registry: State<'_, PreviewWebviewRegistry>,
     label: String,
     x: f64,
@@ -324,6 +324,7 @@ async fn preview_webview_layout(
     visible: bool,
     zoom: f64,
     epoch: u64,
+    viewport_height: f64,
 ) -> Result<(), String> {
     if !x.is_finite()
         || !y.is_finite()
@@ -351,6 +352,31 @@ async fn preview_webview_layout(
         .cloned()
         .ok_or_else(|| "Preview webview is no longer available".to_string())?;
 
+    // On macOS the content view extends under the title bar (fullsize content
+    // view), so `window.inner_size()` (e.g. 801pt) is taller than the webview's
+    // viewport that `getBoundingClientRect()` is measured against (e.g. 773pt).
+    // wry flips y against the content-view height, which would lift the child
+    // webview up by the title-bar height and overlap the address bar. Compensate
+    // the incoming y by that difference.
+    #[cfg(target_os = "macos")]
+    let y = {
+        let mut adjusted = y;
+        if viewport_height > 0.0 {
+            if let Some(window) = app.get_window("main") {
+                let scale = window.scale_factor().unwrap_or(1.0);
+                let inner_height = window.inner_size().unwrap_or_default().height as f64 / scale;
+                let offset = inner_height - viewport_height;
+                if offset > 0.0 && offset < 200.0 {
+                    adjusted += offset;
+                }
+            }
+        }
+        adjusted
+    };
+
+    #[cfg(not(target_os = "macos"))]
+    let y = y;
+
     let previous_active = if visible {
         state
             .active_label
@@ -366,33 +392,35 @@ async fn preview_webview_layout(
 
     if let Some(previous_active) = previous_active {
         previous_active
-            .set_position(LogicalPosition::new(
-                PARKED_PREVIEW_COORDINATE,
-                PARKED_PREVIEW_COORDINATE,
-            ))
-            .map_err(|error| error.to_string())?;
-        previous_active
-            .set_size(LogicalSize::new(1.0, 1.0))
+            .set_bounds(Rect {
+                position: LogicalPosition::new(
+                    PARKED_PREVIEW_COORDINATE,
+                    PARKED_PREVIEW_COORDINATE,
+                )
+                .into(),
+                size: LogicalSize::new(1.0, 1.0).into(),
+            })
             .map_err(|error| error.to_string())?;
     }
 
     if visible {
         webview
-            .set_position(LogicalPosition::new(x, y))
-            .map_err(|error| error.to_string())?;
-        webview
-            .set_size(LogicalSize::new(width, height))
+            .set_bounds(Rect {
+                position: LogicalPosition::new(x, y).into(),
+                size: LogicalSize::new(width, height).into(),
+            })
             .map_err(|error| error.to_string())?;
         webview.set_zoom(zoom).map_err(|error| error.to_string())
     } else {
         webview
-            .set_position(LogicalPosition::new(
-                PARKED_PREVIEW_COORDINATE,
-                PARKED_PREVIEW_COORDINATE,
-            ))
-            .map_err(|error| error.to_string())?;
-        webview
-            .set_size(LogicalSize::new(1.0, 1.0))
+            .set_bounds(Rect {
+                position: LogicalPosition::new(
+                    PARKED_PREVIEW_COORDINATE,
+                    PARKED_PREVIEW_COORDINATE,
+                )
+                .into(),
+                size: LogicalSize::new(1.0, 1.0).into(),
+            })
             .map_err(|error| error.to_string())
     }
 }

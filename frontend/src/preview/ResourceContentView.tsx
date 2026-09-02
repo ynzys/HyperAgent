@@ -205,6 +205,7 @@ export function WebContentView({ tabId, previewKey, title, url, active, visible,
         visible: shouldShow,
         zoom,
         epoch: layoutEpoch,
+        viewportHeight: window.innerHeight,
       };
       const signature = JSON.stringify(layout);
       if (signature === previousLayout) return;

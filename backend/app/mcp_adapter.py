@@ -11,12 +11,39 @@ from dataclasses import dataclass
 from contextlib import AsyncExitStack
 from pathlib import Path
 from typing import Any, AsyncIterator, Mapping
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from .mcp import McpManager, McpScope, McpTransport, normalize_transport
 
+try:
+    import httpx
+except ImportError:  # pragma: no cover - MCP HTTP transports require httpx
+    httpx = None  # type: ignore[assignment]
+
 _ENV_REF = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-(.*?))?\}")
+
+_LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost", "0.0.0.0", "[::1]"}
+
+
+def _is_loopback_url(value: str) -> bool:
+    """Whether an MCP endpoint points at the local machine.
+
+    Loopback endpoints must bypass any system proxy: routing them through a
+    local proxy (common on developer machines) yields a 502 for 127.0.0.1 and
+    breaks local HTTP MCP servers.
+    """
+    try:
+        host = (urlsplit(value).hostname or "").lower()
+    except ValueError:
+        return False
+    return host in _LOOPBACK_HOSTS
+
+
+def _loopback_http_client_factory(headers=None, timeout=None, auth=None):
+    """httpx.AsyncClient factory that ignores proxy environment for loopback MCP."""
+    return httpx.AsyncClient(headers=headers, timeout=timeout, auth=auth, trust_env=False)
 
 
 class McpToolDescriptor(BaseModel):
@@ -112,6 +139,9 @@ def connection_from_config(config: Mapping[str, Any]) -> dict[str, Any]:
     else:
         connection["url"] = _expand(str(config["url"]), field="url", variables=variables)
         connection["headers"] = _expanded_mapping(config.get("headers", {}), field="headers", variables=variables)
+        if httpx is not None and _is_loopback_url(connection["url"]):
+            # Local HTTP MCP servers must not be routed through a system proxy.
+            connection["httpx_client_factory"] = _loopback_http_client_factory
     return connection
 
 

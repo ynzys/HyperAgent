@@ -49,7 +49,10 @@ const PREVIEW_LINK_INTERCEPTOR: &str = r#"
     if (!(event.target instanceof Element)) return;
     const anchor = event.target.closest("a[href]");
     if (!(anchor instanceof HTMLAnchorElement) || anchor.hasAttribute("download")) return;
-    if (anchor.target && anchor.target.toLowerCase() !== "_self") return;
+    // Intercept every HTTP(S) link, including target="_blank". On macOS the
+    // WKWebView swallows native target="_blank" navigation (the new-window
+    // request is denied before on_new_window fires), so routing blank links
+    // through window.open keeps navigation consistent across platforms.
     const target = new URL(anchor.href, window.location.href);
     if (target.protocol !== "http:" && target.protocol !== "https:") return;
     const current = new URL(window.location.href);

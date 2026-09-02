@@ -331,6 +331,7 @@ def test_skill_api_installs_edits_and_deletes_in_global_and_project_scopes(main_
     assert client.get("/skills").json()["global_skills"][0]["name"] == "release-notes"
 
     opened = []
+    monkeypatch.setattr(main_app.sys, "platform", "win32")
     monkeypatch.setattr(main_app.subprocess, "Popen", lambda command: opened.append(command))
     opened_directory = client.post("/skills/global/release-notes/open-directory")
     assert opened_directory.status_code == 200

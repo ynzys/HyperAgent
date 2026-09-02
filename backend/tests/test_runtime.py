@@ -2,6 +2,7 @@ import asyncio
 import base64
 import json
 import os
+import sys
 import threading
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -1342,7 +1343,8 @@ def test_local_shell_backend_inherits_host_environment_and_injects_skill_roots(t
     assert backend._env["HYPERAGENT_TEST_HOST_CLI"] == "available"
     assert backend._env["HYPERAGENT_SKILLS_GLOBAL_ROOT"] == str(skill_sources.global_root)
     assert backend._env["HYPERAGENT_SKILLS_PROJECT_ROOT"] == str(skill_sources.project_root)
-    command_result = backend.execute("echo %HYPERAGENT_TEST_HOST_CLI%")
+    var_ref = "%HYPERAGENT_TEST_HOST_CLI%" if os.name == "nt" else "$HYPERAGENT_TEST_HOST_CLI"
+    command_result = backend.execute(f"echo {var_ref}")
     assert command_result.exit_code == 0
     assert "available" in command_result.output
 
@@ -2750,6 +2752,7 @@ def test_deep_agents_mcp_tool_interrupts_until_approved(tmp_path: Path, monkeypa
     assert lifecycle == ["start", "close", "start", "close"]
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows batch (.cmd) script test")
 def test_skill_shell_resource_executes_only_after_approval_and_resumes(tmp_path: Path, monkeypatch):
     import langchain_openai
 

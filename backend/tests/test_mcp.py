@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -55,7 +56,7 @@ def test_install_npm_global_resolves_the_single_executable(monkeypatch, tmp_path
 
     installed = install_npm_global("@modelcontextprotocol/server-filesystem")
     assert installed.command == "mcp-server-filesystem"
-    assert installed.bin_path == global_root
+    assert installed.bin_path == (global_root if os.name == "nt" else global_root / "bin")
     assert calls[0][1:] == ["install", "--global", "@modelcontextprotocol/server-filesystem"]
 
 

@@ -85,6 +85,7 @@ jobs:
             TAG="${GITHUB_REF_NAME}"
           fi
           echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
 
@@ -102,7 +103,7 @@ jobs:
       - name: Build Tauri bundle (macOS)
         if: matrix.platform == 'macos'
         working-directory: frontend
-        run: npm run tauri build -- --target "${{ matrix.target }}" --bundles dmg
+        run: npm run tauri build -- --target "${{ matrix.target }}" --bundles app,dmg
 
       - name: Normalize macOS updater artifact
         if: matrix.platform == 'macos'

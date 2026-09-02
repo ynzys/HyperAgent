@@ -198,7 +198,7 @@ jobs:
           /tmp/ossutil cp -f release-artifacts/latest.json "oss://${OSS_BUCKET}/hyperagent/latest.json" \
             -e "${OSS_ENDPOINT}" -i "${OSS_ACCESS_KEY_ID}" -k "${OSS_ACCESS_KEY_SECRET}" \
             --sign-version v4 --region "${OSS_REGION}" \
-            --meta Cache-Control:no-cache
+            --cache-control no-cache
       - name: Generate and upload retained download page
         run: |
           python scripts/collect-release-manifests.py --ossutil /tmp/ossutil --out release-manifests --keep 3
@@ -211,7 +211,7 @@ jobs:
           /tmp/ossutil cp -f release-artifacts/download.html "oss://${OSS_BUCKET}/hyperagent/download.html" \
             -e "${OSS_ENDPOINT}" -i "${OSS_ACCESS_KEY_ID}" -k "${OSS_ACCESS_KEY_SECRET}" \
             --sign-version v4 --region "${OSS_REGION}" \
-            --meta Cache-Control:no-cache
+            --cache-control no-cache
       - uses: softprops/action-gh-release@v2
         with:
           files: |

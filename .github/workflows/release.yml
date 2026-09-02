@@ -212,6 +212,12 @@ jobs:
             -e "${OSS_ENDPOINT}" -i "${OSS_ACCESS_KEY_ID}" -k "${OSS_ACCESS_KEY_SECRET}" \
             --sign-version v4 --region "${OSS_REGION}" \
             --cache-control no-cache
+      - name: Deduplicate generic macOS updater archives
+        shell: bash
+        run: |
+          find release-artifacts -type f -name 'HyperAgent.app.tar.gz*' -delete
+          echo "Remaining macOS updater archives:"
+          find release-artifacts -type f -name '*.app.tar.gz' -print
       - uses: softprops/action-gh-release@v2
         with:
           files: |

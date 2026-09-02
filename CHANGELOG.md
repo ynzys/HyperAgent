@@ -6,7 +6,13 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
-- Reserve this section for changes after `v0.2.28`.
+- Reserve this section for changes after `v0.2.29`.
+
+## [0.2.29] - 2026-09-02
+
+- Bundle the built-in `research-analyst` Agent into the runtime sidecar (`--add-data` in `build-sidecar.py`); the packaged app previously reported zero built-in Agents.
+- Upload `latest.json` and `download.html` with `Cache-Control: no-cache` so the CDN serves a fresh updater manifest, avoiding a stale manifest that hides the latest release.
+- Bump release version to `0.2.29`.
 
 ## [0.2.28] - 2026-09-02
 

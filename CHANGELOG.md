@@ -6,7 +6,13 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
-- Reserve this section for changes after `v0.2.29`.
+- Reserve this section for changes after `v0.2.30`.
+
+## [0.2.30] - 2026-09-02
+
+- Fix the macOS preview webview offset below the title bar.
+- Align the documentation and progress notes to v0.2.29.
+- Bump release version to `0.2.30`.
 
 ## [0.2.29] - 2026-09-02
 

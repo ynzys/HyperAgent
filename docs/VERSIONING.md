@@ -1,12 +1,12 @@
 # HyperAgent 版本号规则
 
-HyperAgent 从 `0.1.0` 开始启用版本号规则。当前版本 `0.2.29` 是 `0.2.0` 运行时基线上的补丁版本，用于修复内置 Agent 打包与发布更新缓存。
+HyperAgent 从 `0.1.0` 开始启用版本号规则。当前版本 `0.2.30` 是 `0.2.0` 运行时基线上的补丁版本，用于修复 macOS 预览偏移并同步文档。
 
 ## 当前基线
 
-- 当前版本：`0.2.29`
+- 当前版本：`0.2.30`
 - 发布基线提交：`1ba6c0db`（UI 统一功能提交的 8 位哈希）
-- Git tag：`v0.2.29`
+- Git tag：`v0.2.30`
 - Changelog：[`CHANGELOG.md`](../CHANGELOG.md)
 
 ## 版本格式
@@ -22,6 +22,7 @@ MAJOR.MINOR.PATCH
 ## 递增规则
 
 - `0.1.1` 至 `0.1.7`：修复 bug、补充文档、微小 UI 调整，或交付不改变核心数据模型和公开 API 边界的单一能力闭环。
+- `0.2.30`：修复 macOS 预览 webview 相对标题栏的偏移，并同步文档与进度基线到 `0.2.29`。
 - `0.2.29`：修复内置 Agent 未打包进 sidecar（`--add-data`），并为 `latest.json`/`download.html` 上传添加 `Cache-Control: no-cache` 避免 CDN 陈旧 manifest。
 - `0.2.28`：修复 Windows 一键启动构建流程——`start-all.ps1` 自动构建 Runtime sidecar 并优先使用 `backend\.venv`，解决 `externalBin` 缺失导致的 `tauri dev` 失败；同步版本。
 - `0.2.27`：在 `0.2.0` 基线上完成自动升级第一阶段：更新提示、签名 manifest、保留版本下载页、后台下载、进度恢复、更新持久化、版本绑定安装校验、Windows 安装前 Runtime 退出、退出自动安装、发布构建优化与文档同步。

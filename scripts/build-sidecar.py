@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import subprocess
 import sys
@@ -38,6 +39,8 @@ def main() -> int:
         "app.main",
         "--paths",
         str(ROOT / "backend"),
+        "--add-data",
+        f"{ROOT / 'backend' / 'app' / 'agents'}{os.pathsep}app/agents",
         "--distpath",
         str(dist_dir),
         "--workpath",

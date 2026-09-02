@@ -6,7 +6,12 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
-- Reserve this section for changes after `v0.2.27`.
+- Reserve this section for changes after `v0.2.28`.
+
+## [0.2.28] - 2026-09-02
+
+- Auto-build the Runtime sidecar binary in `start-all.ps1` when it is missing or newer than the backend sources, using the project `backend\.venv`; this fixes `tauri dev` failing on a missing `externalBin` sidecar after the binaries were untracked.
+- Bump release version to `0.2.28`.
 
 ## [0.2.27] - 2026-09-01
 

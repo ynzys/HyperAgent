@@ -63,12 +63,10 @@ def find_macos_installer(dist: Path, platform: str, version: str) -> Path | None
         for candidate in sorted(dist.rglob("*.dmg"))
         if any(hint in candidate.name.lower() for hint in architecture_hints[platform])
     ]
-    if not candidates:
-        return None
     for candidate in candidates:
         if version in candidate.name.lower():
             return candidate
-    return candidates[0]
+    return None
 
 
 def card(url: str, label: str, badge: str, note: str = "") -> str:

@@ -6,7 +6,15 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
-- Reserve this section for changes after `v0.2.30`.
+- Reserve this section for changes after `v0.2.31`.
+
+## [0.2.31] - 2026-09-03
+
+- Speed up normal desktop development startup by skipping the existing Runtime Sidecar build; allow an explicit `-RebuildSidecar` build when packaging needs to be refreshed.
+- Make local macOS releases generate and validate both the DMG installer and the signed updater archive.
+- Omit a macOS DMG card when a retained release has no version-matching installer, instead of linking its updater release to a newer DMG.
+- Mark mutable updater and download-page objects as `no-cache` in the OSS resynchronization workflow.
+- Bump release version to `0.2.31`.
 
 ## [0.2.30] - 2026-09-02
 

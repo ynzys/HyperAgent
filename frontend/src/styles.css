@@ -115,6 +115,60 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 
 .shell.shell-hidden { display: none; }
 
+.runtime-startup {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--canvas) 88%, transparent);
+  color: var(--text-strong);
+}
+
+.runtime-startup-card {
+  width: min(360px, calc(100% - 40px));
+  padding: 24px;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-elevated);
+  box-shadow: 0 12px 30px var(--shadow);
+}
+
+.runtime-startup-spinner {
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--border-control);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: icon-spin .8s linear infinite;
+}
+
+.runtime-startup-progress {
+  grid-column: 1 / -1;
+  height: 4px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--border-control);
+}
+
+.runtime-startup-progress span {
+  display: block;
+  width: 40%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  animation: runtime-startup-progress 1.2s ease-in-out infinite;
+}
+
+@keyframes runtime-startup-progress {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(350%); }
+}
+
 .shell.sidebar-collapsed {
   --sidebar-width: 0px;
 }

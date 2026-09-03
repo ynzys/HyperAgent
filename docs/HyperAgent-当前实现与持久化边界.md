@@ -2,7 +2,7 @@
 
 > 后续能力研发的执行顺序和阶段状态见 [能力扩展研发指南](HyperAgent-能力扩展研发指南.md)；本文只记录代码已经实现的事实和持久化边界。
 
-> 状态：实现事实快照（`v0.2.29`，2026-09-02；UI 统一提交 `1ba6c0db`）。事实优先级：当前代码 > 本文；当代码与本文冲突时以代码为准。本文已复核 Skill M2、MCP M3、M4 Web Access、权限、持久化边界、UI 基线和自动升级第一阶段，以及 Agent Profile（M5）内置 agent 与 macOS dmg 发布流。
+> 状态：实现事实快照（`v0.2.31`，2026-09-03；UI 统一提交 `1ba6c0db`）。事实优先级：当前代码 > 本文；当代码与本文冲突时以代码为准。本文已复核 Skill M2、MCP M3、M4 Web Access、权限、持久化边界、UI 基线和自动升级第一阶段，以及 Agent Profile（M5）内置 agent 与 macOS dmg 发布流。
 >
 > 用途：说明当前可运行系统的边界。其他设计文档描述目标架构或后续提案；两者冲突时，以本文件和代码为准。
 >
@@ -82,7 +82,7 @@ React 只通过本机 HTTP/SSE API 访问数据。它不读取 SQLite，不持�
 | MCP M3 基础版 | 已完成（`v0.1.7`） | 全局/项目受信任 Server 管理、标准 JSON 导入、stdio/SSE/Streamable HTTP、发现目录、Composer 按需选择、Run 级 session、Approval、取消清理和 `mcp_loaded` / `source=mcp` Timeline 溯源；已完成真实 stdio 用户手测及 stdio/Streamable HTTP 自动化验证。 |
 | 运行时复用/预热 | 暂缓 | 仍按 Run 构建 Agent、checkpointer 与 HTTP client；只完成了首轮运行状态反馈。 |
 | `canonical_path` 迁移 | 暂缓至 S6 | 尚未引入 `WorkspaceRef` 或 `WorkspaceBackend`。 |
-| 可分发桌面应用 | 第一阶段已完成 | 已包含 sidecar、安装包、签名更新包、发布下载页和自动升级；后续仍需继续完善跨版本迁移、失败回滚和更广泛的平台验收。 |
+| 可分发桌面应用 | 第一阶段已完成 | 已包含 sidecar、安装包、签名更新包、发布下载页和自动升级；后续仍需继续完善跨版本迁移、失败回滚和更广泛的平台验收。已记录待评估项：将 PyInstaller Runtime Sidecar 从 `--onefile` 迁移到 `--onedir`，以实测冷启动收益决定是否承担 Tauri 资源布局、跨平台安装和整包更新验证的额外复杂度。 |
 | 安全边界收拢（2026-08-07） | 已完成 | Host 白名单中间件（`HYPERAGENT_ALLOWED_HOSTS` 可配置派生，默认 `127.0.0.1:{port}`/`localhost:{port}`，非白名单 404）；写令牌对所有写方法无条件生效（不再按 hostname 放宽）；`GET /runtime/request-token` 带 Origin 校验；`GET /model-profiles/{id}/api-key` 纳入令牌保护；`store._profile_or_raise` 收敛为公共 `profile_or_raise`。 |
 | API 错误语义（2026-08-07） | 已完成 | permission-policy 部分显式字段与当前/默认策略合并、空 body 422；send_message 的 KeyError→404/ValueError→400/RuntimeError→409；run_events 建流前预检 404；SavedProfileRequest 的 model 非空校验前移到 API 层。 |
 | Run 状态恢复与 SSE 稳健（2026-08-07） | 已完成 | cancel 与 decide_approval 共用 lifecycle 锁；终态写入单调（旧恢复不能覆盖 CANCELLED/FAILED/SUCCEEDED）；SSE 事件带 `id:`、支持 `last-event-id` 头与 `after=` 续传；前端 onerror 不再即终态、finishRun try/finally、sequence 去重、ensureRunWatched 重订阅、JSON.parse/payload 防护。 |

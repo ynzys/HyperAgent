@@ -1,0 +1,83 @@
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def load_script(name: str):
+    path = ROOT / "scripts" / name
+    spec = importlib.util.spec_from_file_location(path.stem.replace("-", "_"), path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_macos_installer_must_match_its_release_version(tmp_path: Path) -> None:
+    download_page = load_script("make-download-page.py")
+    current = tmp_path / "HyperAgent_0.2.31_aarch64.dmg"
+    current.touch()
+
+    assert download_page.find_macos_installer(tmp_path, "darwin-aarch64", "0.2.30") is None
+    assert download_page.find_macos_installer(tmp_path, "darwin-aarch64", "0.2.31") == current
+
+
+def test_retained_release_omits_unavailable_macos_installer(tmp_path: Path) -> None:
+    download_page = load_script("make-download-page.py")
+    (tmp_path / "HyperAgent_0.2.31_aarch64.dmg").touch()
+    updater_url = "https://updates.example.test/hyperagent/releases/v0.2.30/HyperAgent_aarch64.app.tar.gz"
+
+    cards = download_page.platform_cards(
+        {"darwin-aarch64": {"url": updater_url, "signature": "signature"}},
+        "0.2.30",
+        tmp_path,
+        "https://updates.example.test/hyperagent/releases",
+        "Updater package",
+    )
+
+    assert updater_url in cards
+    assert ".dmg" not in cards
+
+
+def test_macos_updater_artifact_is_normalized_for_its_target(tmp_path: Path, monkeypatch) -> None:
+    build_release = load_script("build-release.py")
+    monkeypatch.setattr(build_release, "ROOT", tmp_path)
+    target = "aarch64-apple-darwin"
+    bundle_dir = build_release.release_bundle_dir(target) / "macos"
+    bundle_dir.mkdir(parents=True)
+    updater = bundle_dir / "HyperAgent.app.tar.gz"
+    signature = bundle_dir / "HyperAgent.app.tar.gz.sig"
+    updater.write_bytes(b"updater")
+    signature.write_text("signature", encoding="utf-8")
+
+    build_release.normalize_macos_updater_artifact(target)
+
+    normalized = bundle_dir / f"HyperAgent_{target}.app.tar.gz"
+    assert normalized.read_bytes() == b"updater"
+    assert normalized.with_name(f"{normalized.name}.sig").read_text(encoding="utf-8") == "signature"
+    assert not updater.exists()
+    assert not signature.exists()
+
+
+def test_local_macos_release_builds_installer_and_updater(tmp_path: Path, monkeypatch) -> None:
+    build_release = load_script("build-release.py")
+    config = tmp_path / "tauri.conf.json"
+    config.write_text('{"version":"0.2.30"}', encoding="utf-8")
+    monkeypatch.setattr(build_release, "ENV_FILE", tmp_path / ".env.release.local")
+    monkeypatch.setattr(build_release, "TAURI_CONFIG", config)
+    (tmp_path / ".env.release.local").write_text("", encoding="utf-8")
+    commands: list[list[str]] = []
+    monkeypatch.setattr(build_release, "import_local_env", lambda _path: None)
+    monkeypatch.setattr(build_release, "require_env", lambda _name: "value")
+    monkeypatch.setattr(build_release, "resolve_private_key", lambda _key: None)
+    monkeypatch.setattr(build_release, "run_command", lambda command, cwd=None: commands.append(command))
+    monkeypatch.setattr(build_release, "normalize_macos_updater_artifact", lambda _target: None)
+    monkeypatch.setattr(build_release, "verify_release_artifacts", lambda _target, _platform: None)
+
+    build_release.build_release("aarch64-apple-darwin", skip_sidecar=True, version="0.2.31")
+
+    tauri_command = next(command for command in commands if "tauri" in command)
+    assert tauri_command[-2:] == ["--bundles", "app,dmg"]

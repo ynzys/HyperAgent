@@ -492,6 +492,26 @@ async function request<T>(path: string, init?: RequestInit, retried = false, alw
   return validate ? validate(body) : body;
 }
 
+async function waitForRuntime(timeoutMs = 45_000): Promise<void> {
+  if (!("__TAURI_INTERNALS__" in window)) return;
+  const deadline = Date.now() + timeoutMs;
+  let delayMs = 100;
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch(`${API}/health`, { cache: "no-store" });
+      if (response.ok) {
+        const body = await response.json() as { ok?: unknown };
+        if (body.ok === true) return;
+      }
+    } catch (error) {
+      if (!(error instanceof TypeError)) throw error;
+    }
+    await new Promise((resolve) => window.setTimeout(resolve, delayMs));
+    delayMs = Math.min(delayMs * 2, 1_000);
+  }
+  throw new Error("Local Runtime did not become ready before the startup timeout");
+}
+
 async function chooseProjectFolder(): Promise<ChooseProjectResult> {
   if (SMOKE_PROJECT_PATH) {
     const result = await request<{ project: Project; conversations: Conversation[] }>("/projects/open", {
@@ -594,6 +614,7 @@ async function snapshotProjectImageAttachment(conversationId: string, projectId:
 }
 
 export const api = {
+  waitForRuntime,
   projects: (state: ProjectListState = "active") => request<Project[]>(`/projects?state=${state}`, undefined, false, false, (body) => expectArray(body, "project list response", validateProject)),
   reorderProjects: (state: ProjectListState, projectIds: string[]) => request<Project[]>("/projects/order", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state, project_ids: projectIds }) }, false, false, (body) => expectArray(body, "project order response", validateProject)),
   chooseProjectFolder,

@@ -3,7 +3,7 @@
 > 状态：持续维护的知识文档。
 > 用途：记录设计与实现过程中的常见疑问；本文优先解释边界和机制，不替代代码、测试或正式设计稿。
 > 当前系统的存储、合同与交付状态以 [当前实现与持久化边界](HyperAgent-当前实现与持久化边界.md) 为准。
-> 当前版本：`0.2.29`。Skill M2、MCP M3 基础版、M4 内置 Web Access/Web Research 基础闭环、UI 统一基线和自动升级第一阶段均已完成；官方 Tavily MCP 可作为 Web Research 的独立备用通道。自 `v0.2.27` 起新增 Agent Profile（M5）内置 `research-analyst` agent（AGENT.md 目录式、`builtin` 来源、AgentSettings UI 与 Composer agent 选择器）与 macOS dmg 发布流（dmg 手动安装 + updater `.app.tar.gz`）。跨 Provider Research 编排不是当前产品能力；MCP OAuth、可回放深度审计和版本化 Skill 运行时仍属后续项。
+> 当前版本：`0.2.31`。Skill M2、MCP M3 基础版、M4 内置 Web Access/Web Research 基础闭环、UI 统一基线和自动升级第一阶段均已完成；官方 Tavily MCP 可作为 Web Research 的独立备用通道。自 `v0.2.27` 起新增 Agent Profile（M5）内置 `research-analyst` agent（AGENT.md 目录式、`builtin` 来源、AgentSettings UI 与 Composer agent 选择器）与 macOS dmg 发布流（dmg 手动安装 + updater `.app.tar.gz`）。跨 Provider Research 编排不是当前产品能力；MCP OAuth、可回放深度审计和版本化 Skill 运行时仍属后续项。
 
 ## 1. 先建立一个正确的心智模型
 

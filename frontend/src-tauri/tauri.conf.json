@@ -1,12 +1,12 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "HyperAgent",
-  "version": "0.2.30",
+  "version": "0.2.31",
   "identifier": "com.hyperagent.desktop",
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://127.0.0.1:7173",
-    "beforeDevCommand": "node scripts/start-vite.mjs",
+    "beforeDevCommand": "powershell -NoProfile -Command \"if (Get-NetTCPConnection -LocalPort 7173 -State Listen -ErrorAction SilentlyContinue) { exit 0 }; npm run dev\"",
     "beforeBuildCommand": "npm run build"
   },
   "app": {

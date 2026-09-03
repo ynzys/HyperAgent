@@ -132,6 +132,7 @@ export function App() {
   const [pendingProjectRemoval, setPendingProjectRemoval] = useState<Project | null>(null);
   const [composerSessionStates, setComposerSessionStates] = useState<Record<string, ComposerSessionState>>({});
   const [messageImagePreview, setMessageImagePreview] = useState<(MessageImagePreview & { conversationId: string }) | null>(null);
+  const [runtimeReady, setRuntimeReady] = useState(false);
 
   const transcriptRef = useRef<HTMLDivElement>(null);
   const conversationDragOverlayRootRef = useRef<HTMLDivElement>(null);
@@ -416,12 +417,15 @@ export function App() {
 
   async function bootstrap() {
     try {
+      if (isTauri()) await api.waitForRuntime();
+      setRuntimeReady(true);
       const [savedProjects, savedProfiles] = await Promise.all([api.projects(), api.profiles()]);
       dispatch({ type: "SET", key: "projects", value: savedProjects });
       dispatch({ type: "SET", key: "profiles", value: savedProfiles });
       void loadCatalogs(savedProfiles);
       if (savedProjects[0]) await workspace.expandProject(savedProjects[0], true);
     } catch (error) {
+      setRuntimeReady(true);
       dispatch({ type: "SET", key: "notice", value: t("chat.localRuntimeUnavailable", { message: (error as Error).message }) });
     }
   }
@@ -766,6 +770,7 @@ export function App() {
 
   return <>
     <main className={`shell${previewOpen ? " preview-open" : ""}${previewMaximized ? " preview-maximized" : ""}${shellLayout.sidebarCollapsed ? " sidebar-collapsed" : ""}${state.showSettings ? " shell-hidden" : ""}`} style={shellStyle} data-theme={resolvedTheme} data-accent={state.accent} hidden={state.showSettings} aria-hidden={state.showSettings || undefined} onContextMenu={(event) => { if (shouldSuppressWorkspaceContextMenu(event.target)) event.preventDefault(); }}>
+    {isTauri() && !runtimeReady && <div className="runtime-startup" role="status" aria-live="polite" aria-busy="true"><div className="runtime-startup-card"><span className="runtime-startup-spinner" aria-hidden="true" /><strong>{t("chat.startingRuntime")}</strong><div className="runtime-startup-progress" aria-hidden="true"><span /></div></div></div>}
     <div ref={conversationDragOverlayRootRef} className="conversation-drag-overlay-root" />
     {!shellLayout.sidebarCollapsed && <WorkspaceSidebar projectListState={state.projectListState} isChoosingFolder={state.isChoosingFolder} isLoadingConversations={state.isLoadingConversations} conversationListState={state.conversationListState} theme={state.theme} resolvedTheme={resolvedTheme} onOpenProject={() => void workspace.openProject()} onProjectListStateChange={(nextState) => void workspace.changeProjectListState(nextState)} onConversationListStateChange={(nextState) => void workspace.changeConversationListState(nextState)} onOpenSettings={() => dispatch({ type: "SET", key: "showSettings", value: true })} onToggleTheme={toggleTheme} onCollapse={toggleSidebarCollapse}>
       <WorkspaceProjectList

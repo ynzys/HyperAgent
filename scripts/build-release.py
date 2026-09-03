@@ -68,6 +68,45 @@ def current_version() -> str:
     return version
 
 
+def release_bundle_dir(target: str) -> Path:
+    return ROOT / "frontend" / "src-tauri" / "target" / target / "release" / "bundle"
+
+
+def normalize_macos_updater_artifact(target: str) -> None:
+    bundle_dir = release_bundle_dir(target) / "macos"
+    updater = next(iter(sorted(bundle_dir.glob("*.app.tar.gz"))), None)
+    if updater is None:
+        raise SystemExit(f"No macOS updater bundle found in {bundle_dir}")
+    signature = updater.with_name(f"{updater.name}.sig")
+    if not signature.is_file():
+        raise SystemExit(f"No signature found for macOS updater bundle {updater}")
+
+    destination = bundle_dir / f"HyperAgent_{target}.app.tar.gz"
+    destination_signature = destination.with_name(f"{destination.name}.sig")
+    if updater == destination:
+        return
+    destination.unlink(missing_ok=True)
+    destination_signature.unlink(missing_ok=True)
+    shutil.move(str(updater), str(destination))
+    shutil.move(str(signature), str(destination_signature))
+
+
+def verify_release_artifacts(target: str, platform: str) -> None:
+    bundle_dir = release_bundle_dir(target)
+    run_command(
+        [sys.executable, "scripts/verify-release-artifacts.py", str(bundle_dir), "--platform", platform],
+        cwd=ROOT,
+    )
+    updater = next(
+        iter(sorted(path for path in bundle_dir.rglob("*") if path.is_file() and (
+            path.name.endswith(".app.tar.gz") or path.suffix.lower() in {".exe", ".msi"}
+        ))),
+        None,
+    )
+    if updater is None or not updater.with_name(f"{updater.name}.sig").is_file():
+        raise SystemExit(f"No signed updater bundle found in {bundle_dir}")
+
+
 def build_release(target: str, skip_sidecar: bool, version: str) -> None:
     if not ENV_FILE.is_file():
         raise SystemExit("Missing .env.release.local. Copy .env.release.local.example and fill in the release values.")
@@ -89,8 +128,15 @@ def build_release(target: str, skip_sidecar: bool, version: str) -> None:
         npm_command = "npm.cmd" if os.name == "nt" else "npm"
         tauri_args = [npm_command, "run", "tauri", "build", "--", "--target", target]
         if target.endswith("-apple-darwin"):
-            tauri_args.extend(["--bundles", "dmg"])
+            tauri_args.extend(["--bundles", "app,dmg"])
         run_command(tauri_args, cwd=ROOT / "frontend")
+        if target.endswith("-apple-darwin"):
+            normalize_macos_updater_artifact(target)
+            verify_release_artifacts(target, "macos")
+        elif target.endswith("-windows-msvc"):
+            verify_release_artifacts(target, "windows")
+        else:
+            raise SystemExit(f"Unsupported release target: {target}")
     finally:
         if backup_path.is_file():
             shutil.move(str(backup_path), str(TAURI_CONFIG))

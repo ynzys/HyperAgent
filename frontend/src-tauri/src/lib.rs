@@ -127,21 +127,6 @@ fn write_sidecar_log(
     }
 }
 
-#[cfg(not(debug_assertions))]
-fn wait_for_runtime(port: u16) -> Result<(), String> {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
-    let address = std::net::SocketAddr::from(([127, 0, 0, 1], port));
-    loop {
-        if std::net::TcpStream::connect_timeout(&address, std::time::Duration::from_millis(500)).is_ok() {
-            return Ok(());
-        }
-        if std::time::Instant::now() >= deadline {
-            return Err(format!("HyperAgent Runtime did not become ready on port {port}"));
-        }
-        std::thread::sleep(std::time::Duration::from_millis(250));
-    }
-}
-
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct PreviewWebviewNavigation {
@@ -936,7 +921,6 @@ pub fn run() {
                         }
                     }
                 });
-                wait_for_runtime(8765)?;
             }
 
             #[cfg(desktop)]

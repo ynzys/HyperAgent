@@ -62,7 +62,8 @@ try {
         Write-Host "[1/2] 端口 8765 已被占用，复用已有后端..." -ForegroundColor Yellow
     } else {
         Write-Host "[1/2] 启动后端 (port 8765)..." -ForegroundColor Yellow
-        $python = Resolve-Executable "python"
+        $venvPython = Join-Path $root "backend\.venv\Scripts\python.exe"
+        $python = if (Test-Path -LiteralPath $venvPython) { $venvPython } else { Resolve-Executable "python" }
         $backendProcess = Start-Process `
             -FilePath $python `
             -ArgumentList @("-m", "uvicorn", "app.main:app", "--app-dir", "backend", "--host", "127.0.0.1", "--port", "8765", "--reload") `

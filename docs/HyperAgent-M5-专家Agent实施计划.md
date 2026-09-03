@@ -1,6 +1,6 @@
 # HyperAgent M5：专家 Agent 实施计划
 
-> 状态：**实施计划草案（待评审）**，2026-08-28。
+> 状态：**可执行计划（M5a 持续实施）**，2026-09-03。
 > 关联设计：[HyperAgent-M5-专家Agent详细设计](HyperAgent-M5-专家Agent详细设计.md)。
 > 目标：在 HyperAgent 现有 Tool、Skill、MCP 和 Run/Approval 基础上，增加可发现、可配置、可组合、可委派的 Agent Profile 能力。
 
@@ -20,9 +20,42 @@ M5 首版（M5a）不是重新实现 Agent Runtime，而是完成以下产品闭
 
 M5a 的 Agent 是一次性执行主体。Composer 选择的是 Conversation 的工作模式，但每个新 Run 都冻结独立的 Agent Profile 快照。通过 `task` 委派的 SubAgent 是主 Run 内的 ephemeral invocation，不新增独立 child Run、独立 checkpoint 或第二套 Timeline。
 
-## 2. 首个 Agent 选择
+## 2. 当前实现基线（2026-09-03）
 
-### 2.1 选择：网络研究分析 Agent
+### 已完成
+
+- `AGENT.md` 目录发现、frontmatter 解析、UTF-8/路径安全校验和资源 fingerprint。
+- distribution / global / project 三层来源，以及 project > global > distribution 覆盖和删除回退。
+- 本地目录安装、Git 安装、编辑、删除、Git 刷新和来源 provenance 记录的后端 API。
+- `agent:<name>` 引用、Profile 解析、required/optional 依赖检查和不可变 Agent capability snapshot。
+- direct 顶层 Agent 运行与 delegate `task` Subagent 装配。
+- Agent 与主 Agent 的 Builtin、MCP、Skill 工具集合隔离，以及模型继承/覆盖。
+- Agent 脚本资源路径约束、最大轮数限制、权限/审批/取消边界复用和 `agent_loaded` Timeline 事件。
+- 内置 `research-analyst` Agent、Settings Agent 页面、Composer Agent 选择和 direct/delegate 模式。
+
+### 部分完成或尚未完成
+
+- AgentSettings 只有查看、编辑、删除和 Git 刷新；本地目录/Git 安装、replace 确认和依赖状态展示尚未补齐。
+- Research Analyst 的真实外部网络 direct/delegate 多轮手测尚未形成稳定验收记录。
+- 单 Run 当前只允许一个显式 Agent；多 Agent 注册、选择和协同委派尚未完成。
+- Agent 独立 child Run、独立历史、暂停/恢复/重试、长期状态和递归委派不属于当前 M5a 首版。
+- M5b 的静态自定义 Tool、信任/签名/沙箱、市场分发和 `coding-workspace` 尚未开始。
+
+## 3. 下一阶段可执行顺序
+
+按以下顺序推进，前一阶段验收通过后再进入后一阶段：
+
+1. **Research Analyst 真实验收**：验证 direct、delegate 和普通聊天三条路径；覆盖多轮 `web_search` / `web_open`、引用、失败、取消、审批和权限收窄。
+2. **补齐 Agent 管理 UI**：加入本地目录安装、Git 安装（URL/ref/子目录）、replace 确认、安装错误、依赖状态、覆盖关系和恢复发行版本提示。
+3. **收敛单 Agent 运行合同**：补齐模型覆盖、Skill/MCP/Builtin 快照可视化、脚本资源错误、最大轮数、取消、审批和失败清理的测试与 Timeline 展示。
+4. **实现多 Agent 委派**：允许一个 Run 声明多个可委派 Agent；限制 `task` 只能调用快照内 Agent，禁止未声明的递归委派，并验证父 Run 取消会停止所有委派。
+5. **进入 M5b 评估**：仅在 M5a 稳定后评估静态自定义 Tool、信任/签名/沙箱、市场分发、版本升级和 `coding-workspace`。
+
+近期唯一优先项是第 1 项；不要在真实验收完成前扩展 Agent 市场、独立 child Run 或自定义 Tool 插件。
+
+## 4. 首个 Agent 选择
+
+### 4.1 选择：网络研究分析 Agent
 
 首个 Agent 建议实现为 **Research Analyst（网络研究分析 Agent）**：
 
@@ -35,7 +68,7 @@ agent:research-analyst
   -> 返回带来源和不确定性说明的结构化报告
 ```
 
-### 2.2 选择理由
+### 4.2 选择理由
 
 1. **最能验证 Agent 的本质**：它必须根据搜索结果动态决定下一步，而不是执行固定的一次调用。
 2. **能验证工具循环**：至少包含搜索、打开、再搜索、交叉比较和最终汇总。
@@ -44,7 +77,7 @@ agent:research-analyst
 5. **风险较低**：只读、无文件写入、无 Shell、无发布操作，适合首先验证 Resolver、SubAgent、取消和审计。
 6. **与现有 M4 不重复**：不直接把 `builtin:web-research` 当作黑盒报告工具，而是使用 `web_search` / `web_open` 展示一个由 Agent 自主规划的多轮工作闭环。`builtin:web-research` 仍保留为单次托管研究能力。
 
-### 2.3 首个 Agent 的边界
+### 4.3 首个 Agent 的边界
 
 首版只负责：
 
@@ -61,9 +94,9 @@ agent:research-analyst
 - 递归创建其他 Agent；
 - 跨 Run 记忆和长期研究项目。
 
-## 3. 阶段划分
+## 5. 阶段划分
 
-### M5-0：合同与边界冻结
+### M5-0：合同与边界冻结（已完成）
 
 **目标**：在写代码前确定所有高扇出合同。
 
@@ -90,7 +123,7 @@ project > global > builtin
 - 设计文档中的 Profile、Resolver、Runtime、事件和安全边界无互相矛盾；
 - 可以用 Research Analyst 描述完整的发现、解析和执行路径。
 
-### M5-1：Agent Registry 与目录发现
+### M5-1：Agent Registry 与目录发现（已完成）
 
 **目标**：用户可以按标准创建、安装和管理 Agent。
 
@@ -114,7 +147,7 @@ project > global > builtin
 - 非法 frontmatter、目录越界、符号链接/reparse point 被拒绝；
 - 普通聊天不会因为扫描而连接 MCP、执行脚本或调用模型。
 
-### M5-2：Capability Resolver 与快照
+### M5-2：Capability Resolver 与快照（已完成）
 
 **目标**：把 Agent Profile 解析为本次 Run 的不可变能力计划。
 
@@ -153,7 +186,7 @@ project > global > builtin
 - 已排队 Run 的快照可解释；
 - 不允许通过 Agent Profile 获得父 Run 未授权的网络、文件或 MCP 能力。
 
-### M5-3：Runtime Adapter 与显式运行
+### M5-3：Runtime Adapter 与显式运行（已完成基础闭环）
 
 **目标**：用户可以直接把一个 Agent 当作本次 Run 的主执行主体。
 
@@ -177,7 +210,7 @@ project > global > builtin
 - Controlled access 下网络策略仍然有效；
 - 取消、超时和失败不会留下 MCP session 或 HTTP client 资源。
 
-### M5-4：自动委派与多 Agent Profile
+### M5-4：自动委派与多 Agent Profile（基础单 Agent 已完成，多 Agent 待实现）
 
 **目标**：主 Agent 可以根据 Agent description 自动委派任务。
 
@@ -201,7 +234,7 @@ project > global > builtin
 - 父 Run 取消时正在执行的 Agent 调用会停止；
 - 主 Agent 不能调用本次快照之外的 Agent。
 
-### M5-5：Agent 资源与 L2 脚本
+### M5-5：Agent 资源与 L2 脚本（基础接线已完成，待验收）
 
 **目标**：允许 Agent 携带资源和脚本，但不引入任意 Tool 插件。
 
@@ -222,7 +255,7 @@ project > global > builtin
 - Full access 也不能突破路径和运行时限制；
 - 删除或更新资源不会污染已完成 Run 的历史事实。
 
-### M5-6：前端与手测闭环
+### M5-6：前端与手测闭环（部分完成）
 
 **目标**：用户可以理解、选择和诊断 Agent。
 
@@ -245,7 +278,7 @@ project > global > builtin
 - 失败、取消、等待审批和恢复状态可解释；
 - 普通聊天仍保持轻量。
 
-## 4. 测试计划
+## 6. 测试计划
 
 ### 单元测试
 
@@ -280,7 +313,7 @@ project > global > builtin
 7. 在 Controlled access 下验证 Agent 不会绕过网络和工具权限。
 8. 普通聊天不选择 Agent，确认没有额外 Agent 或 Web 工具。
 
-## 5. 明确不纳入 M5a
+## 7. 明确不纳入 M5a
 
 - 独立 child Run 数据模型；
 - Agent 跨 Run 持久状态和热运行时；
@@ -292,7 +325,7 @@ project > global > builtin
 - 通用浏览器自动化；
 - 多租户、组织策略和云端执行。
 
-## 6. 后续 M5b
+## 8. 后续 M5b
 
 在 M5a 稳定后，再单独评估：
 
@@ -303,7 +336,7 @@ project > global > builtin
 - Agent 市场、发布者身份和版本升级；
 - coding-workspace Agent。
 
-## 7. 完成定义
+## 9. 完成定义
 
 M5a 只有同时满足以下条件才算完成：
 

@@ -6,7 +6,13 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
-- Reserve this section for changes after `v0.2.31`.
+- Reserve this section for changes after `v0.2.32`.
+
+## [0.2.32] - 2026-09-05
+
+- Replace the redundant built-in `research-analyst` Agent with the richer `industry-intelligence` profile and merge the shared evidence-handling guidance.
+- Align Agent runtime permissions, tool labels, tests, and M5 documentation.
+- Bump release version to `0.2.32`.
 
 ## [0.2.31] - 2026-09-03
 

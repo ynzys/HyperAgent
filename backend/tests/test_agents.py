@@ -1,4 +1,4 @@
-import asyncio
+﻿import asyncio
 import json
 import subprocess
 import sys
@@ -54,9 +54,9 @@ def test_catalog_discovers_builtin_global_and_project_agents_with_precedence(tmp
     project_directory = tmp_path / "project"
     project_directory.mkdir()
     project = SimpleNamespace(canonical_path=str(project_directory))
-    write_agent(distribution_root, "research-analyst", description="Built-in")
-    write_agent(manager.global_root, "research-analyst", description="Global override")
-    write_agent(manager.project_root(project), "research-analyst", description="Project override")
+    write_agent(distribution_root, "industry-intelligence", description="Built-in")
+    write_agent(manager.global_root, "industry-intelligence", description="Global override")
+    write_agent(manager.project_root(project), "industry-intelligence", description="Project override")
 
     catalog = manager.catalog(project)
 
@@ -70,20 +70,20 @@ def test_catalog_discovers_builtin_global_and_project_agents_with_precedence(tmp
         ("project", True, "global")
     ]
     assert [(item.name, item.description) for item in catalog.effective_agents] == [
-        ("research-analyst", "Project override")
+        ("industry-intelligence", "Project override")
     ]
 
 
 def test_deleting_override_falls_back_to_distribution_profile(tmp_path: Path):
     distribution_root = tmp_path / "distribution"
     manager = AgentManager(tmp_path / "data", distribution_root)
-    write_agent(distribution_root, "research-analyst", description="Built-in")
+    write_agent(distribution_root, "industry-intelligence", description="Built-in")
     manager.save_agent(
         "global",
-        "research-analyst",
+        "industry-intelligence",
         (
             "---\n"
-            "name: research-analyst\n"
+            "name: industry-intelligence\n"
             "version: 2.0.0\n"
             "description: Global override\n"
             "---\n\n"
@@ -91,10 +91,10 @@ def test_deleting_override_falls_back_to_distribution_profile(tmp_path: Path):
         ),
     )
 
-    assert manager.resolve("research-analyst").description == "Global override"
-    manager.delete_agent("global", "research-analyst")
+    assert manager.resolve("industry-intelligence").description == "Global override"
+    manager.delete_agent("global", "industry-intelligence")
 
-    profile = manager.resolve("research-analyst")
+    profile = manager.resolve("industry-intelligence")
     assert profile.source == "builtin"
     assert profile.version == "1.0.0"
     assert profile.instructions == "Follow the instructions."
@@ -138,14 +138,14 @@ def test_manifest_rejects_unsupported_tools_field(tmp_path: Path):
 
 def test_builtin_research_analyst_is_a_web_only_profile(tmp_path: Path):
     distribution_root = Path(__file__).parents[1] / "app" / "agents"
-    profile = AgentManager(tmp_path / "data", distribution_root).resolve("research-analyst")
+    profile = AgentManager(tmp_path / "data", distribution_root).resolve("industry-intelligence")
 
     assert profile.builtin_capability_refs == (WEB_ACCESS_CAPABILITY,)
-    assert profile.mcp_capability_refs == ()
-    assert profile.skill_refs == ()
-    assert profile.script_paths == ()
-    assert profile.max_turns == 20
-    assert "Compare at least two independent sources" in profile.instructions
+    assert profile.mcp_capability_refs == ("mcp:global:industry-context",)
+    assert profile.skill_refs == ("global/industry-research-method",)
+    assert profile.script_paths == ("scripts/",)
+    assert profile.max_turns == 24
+    assert "publication date from" in profile.instructions
     assert "Sources" in profile.instructions
 
 
@@ -280,7 +280,7 @@ def test_agent_run_snapshot_freezes_profile_and_rejects_missing_dependencies(tmp
     manager = AgentManager(state_root, distribution_root)
     source = write_agent(
         distribution_root,
-        "research-analyst",
+        "industry-intelligence",
         body="Original frozen instructions.",
     )
     store = Store(state_root / "foundation.sqlite3")
@@ -291,7 +291,7 @@ def test_agent_run_snapshot_freezes_profile_and_rejects_missing_dependencies(tmp
     kind, _message, run = service._prepare_start(
         conversation.id,
         "Research this",
-        ("agent:research-analyst", WEB_ACCESS_CAPABILITY),
+        ("agent:industry-intelligence", WEB_ACCESS_CAPABILITY),
         (),
     )
 
@@ -361,7 +361,7 @@ def test_delegate_snapshot_freezes_only_agent_skills_and_script_resources(tmp_pa
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     manager = AgentManager(state_root, distribution_root)
-    source = write_agent(distribution_root, "research-analyst", body="Use the frozen resources.")
+    source = write_agent(distribution_root, "industry-intelligence", body="Use the frozen resources.")
     (source / "scripts").mkdir()
     (source / "scripts" / "collect.py").write_text("print('collect')\n", encoding="utf-8")
     (source / "AGENT.md").write_text(
@@ -385,7 +385,7 @@ def test_delegate_snapshot_freezes_only_agent_skills_and_script_resources(tmp_pa
     _kind, _message, run = service._prepare_start(
         conversation.id,
         "Delegate research",
-        ("agent:research-analyst", WEB_ACCESS_CAPABILITY),
+        ("agent:industry-intelligence", WEB_ACCESS_CAPABILITY),
         (),
         agent_mode="delegate",
     )

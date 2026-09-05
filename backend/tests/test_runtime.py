@@ -101,7 +101,7 @@ def test_direct_agent_uses_frozen_instructions_declared_tools_and_verified_scrip
             requires_approval=True,
         ),
         agent_profile={
-            "name": "research-analyst",
+            "name": "industry-intelligence",
             "version": "1.0.0",
             "scope": "distribution",
             "source": "builtin",
@@ -237,7 +237,7 @@ def test_delegate_agent_is_an_isolated_task_subagent(tmp_path: Path, monkeypatch
         builtin_tool_bundle=ToolBundle.from_tools([parent_tool], source="builtin", requires_approval=True),
         agent_builtin_tool_bundle=ToolBundle.from_tools([agent_tool], source="builtin", requires_approval=True),
         agent_profile={
-            "name": "research-analyst",
+            "name": "industry-intelligence",
             "version": "1.0.0",
             "scope": "distribution",
             "source": "builtin",
@@ -306,7 +306,7 @@ def test_delegate_agent_is_an_isolated_task_subagent(tmp_path: Path, monkeypatch
         item for item in parent["middleware"] if isinstance(item, FakeSubAgentMiddleware)
     )
     assert parent_subagent_middleware.kwargs["backend"] is not specialist["backend"]
-    assert parent_subagent_middleware.kwargs["subagents"][0]["name"] == "research-analyst"
+    assert parent_subagent_middleware.kwargs["subagents"][0]["name"] == "industry-intelligence"
     assert parent_subagent_middleware.kwargs["subagents"][0]["runnable"] is not None
 
     def filtered_tool_names(middleware, tools):

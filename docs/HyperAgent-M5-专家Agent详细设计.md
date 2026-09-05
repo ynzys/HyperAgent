@@ -235,7 +235,7 @@ capability_refs 含 agent:<name>
        校验 name 存在于全局或项目 registry（否则 ValueError）
   -> capability_snapshot["agent"] = {
        "version": "agent_capability_refs.v1",
-       "refs": ["agent:research-analyst"],
+       "refs": ["agent:industry-intelligence"],
        "manifest_hash": <AGENT.md content hash>,
        "capability_hash": <frontmatter capabilities hash>,
      }
@@ -310,7 +310,7 @@ Composer 中的 Agent 选择表示当前 Conversation 的工作模式：用户�
   "version": "capability_snapshot.v1",
   "agent": {
     "version": "agent_capability_refs.v1",
-    "refs": ["agent:research-analyst"],
+    "refs": ["agent:industry-intelligence"],
     "mode": "delegate",
     "effective_source": "builtin",
     "profile_version": "1.0.0",
@@ -365,7 +365,7 @@ Composer：专家以 `agent:<name>` 作为可选高层能力项，展示 name、
 2. **发行源**：首次启动可发现发行源（source=builtin），与用户目录专家使用同一 Registry，无特权运行时。
 3. **覆盖与回退**：用户创建与发行/全局同名专家时，装配用更高优先级（project > global > builtin）；删除同名项后回退；Settings 正确显示覆盖状态（`overrides` / `overridden_by` / `effective`）。
 4. **升级语义**：应用升级更新发行源；用户覆盖项不被覆盖，Settings 提示差异并支持恢复默认。
-5. **显式运行**：Composer 选择 `agent:research-analyst`，Run 直接以 Agent Profile 执行，且只获得解析后的工具集合。
+5. **显式运行**：Composer 选择 `agent:industry-intelligence`，Run 直接以 Agent Profile 执行，且只获得解析后的工具集合。
 6. **自动委派**：主 Agent 只可通过 `task` 调用本次快照中可运行的 Agent；`task` 的审批/取消沿用父 Run 语义。
 7. **依赖处理**：required 依赖缺失时明确失败；optional 依赖缺失时可降级并显示；未信任 MCP 不得装配，不能静默回退。
 8. **工具隔离**：主 Agent 和每个 SubAgent 的工具集合独立计算；SubAgent 不能获得父 Run 未授权的工具。

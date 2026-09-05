@@ -1,6 +1,6 @@
 # HyperAgent 能力扩展研发指南
 
-> 状态：`v0.2.31` 当前能力扩展计划入口（2026-09-03）；自动升级第一阶段已完成；`0.2.29` 已交付 Agent Profile（M5）内置 `research-analyst` agent 与 macOS dmg 发布流，后续计划从此版本继续。
+> 状态：`v0.2.31` 当前能力扩展计划入口（2026-09-03）；自动升级第一阶段已完成；`0.2.29` 已交付 Agent Profile（M5）内置 `industry-intelligence` agent 与 macOS dmg 发布流，后续计划从此版本继续。
 
 ## 1. 目标与边界
 

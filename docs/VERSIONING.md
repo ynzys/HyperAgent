@@ -1,12 +1,12 @@
 # HyperAgent 版本号规则
 
-HyperAgent 从 `0.1.0` 开始启用版本号规则。当前版本 `0.2.31` 是 `0.2.0` 运行时基线上的补丁版本，收敛开发启动和发布链路。
+HyperAgent 从 `0.1.0` 开始启用版本号规则。当前版本 `0.2.32` 是 `0.2.0` 运行时基线上的补丁版本，收敛开发启动和发布链路。
 
 ## 当前基线
 
-- 当前版本：`0.2.31`
+- 当前版本：`0.2.32`
 - 发布基线提交：`1ba6c0db`（UI 统一功能提交的 8 位哈希）
-- Git tag：`v0.2.31`
+- Git tag：`v0.2.32`
 - Changelog：[`CHANGELOG.md`](../CHANGELOG.md)
 
 ## 版本格式
@@ -22,7 +22,7 @@ MAJOR.MINOR.PATCH
 ## 递增规则
 
 - `0.1.1` 至 `0.1.7`：修复 bug、补充文档、微小 UI 调整，或交付不改变核心数据模型和公开 API 边界的单一能力闭环。
-- `0.2.31`：开发启动默认跳过已有 Sidecar 的 PyInstaller 构建；修复本地 macOS 发布未生成 updater 归档、保留版本下载页可能指向错误 DMG，以及备用 OSS 同步流程缺失 `no-cache` 响应头的问题。
+- `0.2.32`：开发启动默认跳过已有 Sidecar 的 PyInstaller 构建；修复本地 macOS 发布未生成 updater 归档、保留版本下载页可能指向错误 DMG，以及备用 OSS 同步流程缺失 `no-cache` 响应头的问题。
 - `0.2.30`：修复 macOS 预览 webview 相对标题栏的偏移，并同步文档与进度基线到 `0.2.29`。
 - `0.2.29`：修复内置 Agent 未打包进 sidecar（`--add-data`），并为 `latest.json`/`download.html` 上传添加 `Cache-Control: no-cache` 避免 CDN 陈旧 manifest。
 - `0.2.28`：修复 Windows 一键启动构建流程——`start-all.ps1` 自动构建 Runtime sidecar 并优先使用 `backend\.venv`，解决 `externalBin` 缺失导致的 `tauri dev` 失败；同步版本。

@@ -31,7 +31,7 @@ M5a 的 Agent 是一次性执行主体。Composer 选择的是 Conversation 的�
 - direct 顶层 Agent 运行与 delegate `task` Subagent 装配（当前单 Agent）。
 - Agent 与主 Agent 的 Builtin、MCP、Skill 工具集合隔离，以及模型继承/覆盖。
 - Agent 脚本资源路径约束、最大轮数限制、显式运行与委派的权限/审批/取消边界复用和 `agent_loaded` Timeline 事件。
-- 内置 `research-analyst` Agent、Settings Agent 页面、Composer Agent 选择和 direct/delegate 模式。
+- 内置 `industry-intelligence` Agent、Settings Agent 页面、Composer Agent 选择和 direct/delegate 模式。
 
 ### 部分完成或尚未完成
 
@@ -60,7 +60,7 @@ M5a 的 Agent 是一次性执行主体。Composer 选择的是 Conversation 的�
 首个 Agent 建议实现为 **Research Analyst（网络研究分析 Agent）**：
 
 ```text
-agent:research-analyst
+agent:industry-intelligence
   -> builtin:web-access
   -> optional Skill: research-method
   -> web_search / web_open
@@ -168,7 +168,7 @@ project > global > builtin
 ```json
 {
   "version": "agent_capability_refs.v1",
-  "refs": ["agent:research-analyst"],
+  "refs": ["agent:industry-intelligence"],
   "mode": "delegate",
   "effective_source": "builtin",
   "profile_version": "1.0.0",
@@ -204,7 +204,7 @@ project > global > builtin
 
 验收：
 
-- Composer 选择 `agent:research-analyst` 后直接运行；
+- Composer 选择 `agent:industry-intelligence` 后直接运行；
 - Agent 能看到自己的 instructions 和 `web_search` / `web_open` schema；
 - 主 Agent 不会额外获得只属于显式 Agent 的工具；
 - Controlled access 下网络策略仍然有效；

@@ -465,6 +465,10 @@ class ToolRunEventCallback(BaseCallbackHandler):
     def on_tool_error(self, error: BaseException, *, run_id: UUID, parent_run_id: UUID | None = None, **_kwargs: Any) -> None:
         call_id = self._run_id(run_id)
         call = self._calls.pop(call_id, {})
+        from langgraph.errors import GraphInterrupt
+
+        if isinstance(error, GraphInterrupt):
+            return
         parent_tool_call_id = call.get("parent_tool_call_id")
         if not isinstance(parent_tool_call_id, str):
             parent_tool_call_id = self._parent_tool_call_id(parent_run_id, child_call_id=call_id)
@@ -887,6 +891,7 @@ def _native_tool_policy(
     if policy.execute is PermissionDecision.DENY:
         denied.add("execute")
         denied.add("task")
+        denied.add("run_agent_script")
 
     class RunToolPolicyMiddleware(AgentMiddleware):
         def wrap_model_call(self, model_request, handler):
@@ -1588,6 +1593,35 @@ def _agent_script_root(profile: dict[str, Any] | None) -> Path | None:
     return root
 
 
+def _terminate_agent_script_process(process: Any) -> bool:
+    """Stop a script process, escalating to kill if graceful termination stalls."""
+
+    try:
+        process.terminate()
+    except OSError as exc:
+        if process.poll() is not None:
+            return True
+        logger.warning("Unable to terminate Agent script process: %s", exc)
+    try:
+        process.wait(timeout=2)
+        return True
+    except subprocess.TimeoutExpired:
+        pass
+    try:
+        process.kill()
+    except OSError as exc:
+        if process.poll() is not None:
+            return True
+        logger.error("Unable to kill Agent script process: %s", exc)
+        return False
+    try:
+        process.wait(timeout=2)
+        return True
+    except subprocess.TimeoutExpired:
+        logger.error("Agent script process did not exit after kill")
+        return False
+
+
 def _builtin_agent_script_tool(
     *,
     profile: dict[str, Any],
@@ -1669,18 +1703,18 @@ def _builtin_agent_script_tool(
             started_at = time.monotonic()
             while process.poll() is None:
                 if cancel_event and cancel_event.is_set():
-                    process.terminate()
-                    process.wait(timeout=2)
-                    return "Script cancelled."
+                    cleanup = _terminate_agent_script_process(process)
+                    return "Script cancelled." if cleanup else "Script cancelled; process cleanup timed out."
                 if time.monotonic() - started_at >= timeout_seconds:
-                    process.terminate()
-                    process.wait(timeout=2)
-                    return f"Script timed out after {timeout_seconds} seconds."
+                    cleanup = _terminate_agent_script_process(process)
+                    suffix = "" if cleanup else "; process cleanup timed out"
+                    return f"Script timed out after {timeout_seconds} seconds{suffix}."
                 if os.path.getsize(output_path) > max_output_bytes:
-                    process.terminate()
-                    process.wait(timeout=2)
+                    cleanup = _terminate_agent_script_process(process)
                     with open(output_path, "rb") as output_file:
                         text = output_file.read(max_output_bytes).decode("utf-8", errors="replace")
+                    if not cleanup:
+                        text += "\n[process cleanup timed out]"
                     return text + "\n[output truncated]"
                 time.sleep(0.02)
             output = bytearray()
@@ -3039,6 +3073,26 @@ class DeepAgentsAdapter:
                         if agent_script_root is not None
                         else frozenset()
                     )
+                    script_runner_available = (
+                        delegate_agent
+                        and agent_script_root is not None
+                        and request.agent_profile.get("source") == "builtin"
+                        and policy is not None
+                        and not base_chat
+                        and policy.execute is not PermissionDecision.DENY
+                    )
+                    if script_runner_available and agent_script_root is not None:
+                        agent_tool_bundle.add_tools(
+                            [
+                                _builtin_agent_script_tool(
+                                    profile=request.agent_profile,
+                                    script_root=agent_script_root,
+                                    cancel_event=request.cancel_event,
+                                )
+                            ],
+                            source="builtin",
+                            requires_approval=policy.execute is PermissionDecision.INTERRUPT,
+                        )
                     base_chat_tool_names = tool_bundle.base_chat_tool_names if base_chat else frozenset()
                     tool_instructions = (
                         tool_bundle.system_prompt_instructions
@@ -3347,22 +3401,7 @@ class DeepAgentsAdapter:
                                             default=delegated_backend,
                                             routes=delegated_routes,
                                         )
-                                    script_runner_available = (
-                                        agent_script_root is not None
-                                        and request.agent_profile.get("source") == "builtin"
-                                    )
-                                    delegated_script_tool = (
-                                        _builtin_agent_script_tool(
-                                            profile=request.agent_profile,
-                                            script_root=agent_script_root,
-                                            cancel_event=request.cancel_event,
-                                        )
-                                        if script_runner_available and agent_script_root is not None
-                                        else None
-                                    )
                                     delegated_agent_tools = list(agent_tool_bundle.tools)
-                                    if delegated_script_tool is not None:
-                                        delegated_agent_tools.append(delegated_script_tool)
                                     delegated_native_tool_names = frozenset(
                                         {
                                             "ls",
@@ -3370,7 +3409,6 @@ class DeepAgentsAdapter:
                                             "glob",
                                             "grep",
                                             *agent_tool_bundle.tool_sources,
-                                            "run_agent_script",
                                         }
                                     )
                                     agent_middleware: list[Any] = [

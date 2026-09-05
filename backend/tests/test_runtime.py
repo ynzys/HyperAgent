@@ -374,6 +374,31 @@ def test_builtin_agent_script_tool_runs_only_declared_python_scripts(tmp_path: P
     assert "only declared relative .py scripts" in tool.invoke({"script_path": "../echo_args.py", "args": []})
 
 
+def test_agent_script_process_cleanup_escalates_after_termination_timeout():
+    class StubbornProcess:
+        def __init__(self):
+            self.killed = False
+
+        def terminate(self):
+            return None
+
+        def poll(self):
+            return -9 if self.killed else None
+
+        def wait(self, timeout):
+            if not self.killed:
+                raise runtime.subprocess.TimeoutExpired("script", timeout)
+            return -9
+
+        def kill(self):
+            self.killed = True
+
+    process = StubbornProcess()
+
+    assert runtime._terminate_agent_script_process(process) is True
+    assert process.killed is True
+
+
 def test_agent_turn_limit_fails_before_an_extra_model_call():
     class FakeAgentMiddleware:
         pass
@@ -1461,7 +1486,7 @@ def test_base_chat_tool_policy_exposes_only_registered_builtin_tools():
 def test_native_tool_policy_hides_denied_native_tools_without_replacing_them():
     class FakeRequest:
         def __init__(self):
-            self.tools = [SimpleNamespace(name=name) for name in ("ls", "read_file", "write_file", "edit_file", "delete", "glob", "grep", "execute", "task")]
+            self.tools = [SimpleNamespace(name=name) for name in ("ls", "read_file", "write_file", "edit_file", "delete", "glob", "grep", "execute", "task", "run_agent_script")]
 
         def override(self, *, tools):
             self.tools = tools
@@ -1553,6 +1578,21 @@ def test_mcp_tools_require_approval_unless_the_run_has_full_access():
     assert runtime._mcp_tool_interrupts(
         permission_policy_for_preset(ProjectPermissionPreset.FULL_ACCESS),
         tools,
+    ) == {}
+
+
+def test_builtin_agent_script_uses_the_existing_execute_approval_policy():
+    runner = SimpleNamespace(name="run_agent_script")
+    controlled = ToolBundle.from_tools([runner], source="builtin", requires_approval=True)
+    full_access = ToolBundle.from_tools([runner], source="builtin", requires_approval=False)
+
+    assert runtime._external_tool_interrupts(
+        permission_policy_for_preset(ProjectPermissionPreset.CONTROLLED),
+        controlled,
+    ) == {"run_agent_script": True}
+    assert runtime._external_tool_interrupts(
+        permission_policy_for_preset(ProjectPermissionPreset.FULL_ACCESS),
+        full_access,
     ) == {}
 
 
@@ -2557,6 +2597,24 @@ def test_tool_run_event_callback_emits_failed_events():
     assert "parent_tool_call_id" not in events[1].payload
     assert events[1].payload["input"] == {"summary": "command=rm -rf /"}
     assert events[1].payload["error"] == {"code": "RuntimeError", "message": "permission denied"}
+
+
+def test_tool_run_event_callback_does_not_report_approval_interrupt_as_failure():
+    from langgraph.errors import GraphInterrupt
+    from langgraph.types import Interrupt
+
+    events: list[Any] = []
+
+    def publish(kind: str, payload: Any = None) -> None:
+        assert kind == "runtime_event"
+        events.append(payload)
+
+    callback = runtime.ToolRunEventCallback(publish, publish_starts_immediately=False)
+    tool_run_id = uuid4()
+    callback.on_tool_start({"name": "task"}, "{}", run_id=tool_run_id)
+    callback.on_tool_error(GraphInterrupt([Interrupt(value={"action_requests": []})]), run_id=tool_run_id)
+
+    assert events == []
 
 
 def test_tool_run_event_callback_marks_recoverable_tool_results_as_failed_events():

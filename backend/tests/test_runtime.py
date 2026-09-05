@@ -286,11 +286,11 @@ def test_delegate_agent_is_an_isolated_task_subagent(tmp_path: Path, monkeypatch
     assert not [event for event in events if event.kind == "error"]
     assert len(created_agents) == 2
     specialist, parent = created_agents
-    assert specialist["tools"] == [agent_tool]
+    assert [tool.name for tool in specialist["tools"]] == ["agent_tool", "run_agent_script"]
     assert specialist["backend"].routes.keys() == {"/agent-scripts/scripts/"}
     assert specialist["subagents"] == []
     assert "Frozen delegate instructions." in specialist["system_prompt"]
-    assert "no shell access" in specialist["system_prompt"]
+    assert "run_agent_script" in specialist["system_prompt"]
     assert any(type(item).__name__ == "AgentTurnLimitMiddleware" for item in specialist["middleware"])
     assert parent["tools"] == []
     assert parent["checkpointer"] is not None
@@ -351,6 +351,27 @@ def test_delegated_agent_only_exposes_frozen_read_only_resources():
         "Follow the specialist instructions.",
         scripts_available=False,
     )
+
+
+def test_builtin_agent_script_tool_runs_only_declared_python_scripts(tmp_path: Path):
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    script = scripts / "echo_args.py"
+    script.write_text("import sys\nprint('|'.join(sys.argv[1:]))\n", encoding="utf-8")
+    script_hash, _resource_count = runtime._tree_fingerprint(scripts)
+    tool = runtime._builtin_agent_script_tool(
+        profile={"script_resources": [{"path": "scripts/", "content_hash": script_hash}]},
+        script_root=tmp_path,
+    )
+
+    result = tool.invoke({"script_path": "scripts/echo_args.py", "args": ["one", "two"]})
+
+    assert result.strip() == "one|two"
+    assert tool.invoke(
+        {"script_path": "scripts/echo_args.py", "args": "--source https://example.com/report"}
+    ).strip() == "--source|https://example.com/report"
+    assert "not declared" in tool.invoke({"script_path": "other.py", "args": []})
+    assert "only declared relative .py scripts" in tool.invoke({"script_path": "../echo_args.py", "args": []})
 
 
 def test_agent_turn_limit_fails_before_an_extra_model_call():

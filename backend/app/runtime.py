@@ -12,9 +12,11 @@ import logging
 import locale
 import os
 import re
+import shlex
 import sqlite3
 import subprocess
 import shutil
+import sys
 import tempfile
 
 import threading
@@ -1044,10 +1046,20 @@ def _delegated_agent_permissions(*, scripts_available: bool) -> list[Any]:
     return permissions
 
 
-def _delegated_agent_prompt(instructions: str, *, scripts_available: bool) -> str:
+def _delegated_agent_prompt(
+    instructions: str,
+    *,
+    scripts_available: bool,
+    script_runner_available: bool = False,
+) -> str:
     resource_note = (
-        "Frozen Agent script resources are readable only under /agent-scripts/. "
-        "Do not execute them: delegated Agents have no shell access."
+        (
+            "Declared builtin Python scripts may be run with run_agent_script; "
+            "use only a relative script_path and string args."
+            if script_runner_available
+            else "Frozen Agent script resources are readable only under /agent-scripts/. "
+            "Do not execute them: this Agent has no script runner."
+        )
         if scripts_available
         else "This delegated Agent has no script resources and no shell access."
     )
@@ -1574,6 +1586,130 @@ def _agent_script_root(profile: dict[str, Any] | None) -> Path | None:
         if not target.is_dir() or content_hash != expected_hash:
             raise RuntimeError(f"Frozen Agent script resource '{raw_path}' is no longer available unchanged")
     return root
+
+
+def _builtin_agent_script_tool(
+    *,
+    profile: dict[str, Any],
+    script_root: Path,
+    timeout_seconds: int = 30,
+    max_output_bytes: int = 32_000,
+    cancel_event: threading.Event | None = None,
+) -> Any:
+    """Build a non-shell runner for frozen Python scripts declared by a builtin Agent."""
+
+    from langchain_core.tools import StructuredTool
+    from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+    class RunAgentScriptInput(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+
+        script_path: str = Field(
+            description="Path to a declared Python script relative to the Agent root, for example scripts/validate_evidence.py.",
+        )
+        args: list[str] = Field(
+            default_factory=list,
+            description="String arguments passed to the script in order. Do not include the interpreter or script path.",
+        )
+
+        @field_validator("args", mode="before")
+        @classmethod
+        def normalize_args(cls, value: Any) -> Any:
+            if isinstance(value, str):
+                try:
+                    return shlex.split(value)
+                except ValueError as exc:
+                    raise ValueError("args must be a list or a shell-like argument string") from exc
+            return value
+
+    declared_paths = tuple(
+        Path(item["path"])
+        for item in profile.get("script_resources", [])
+        if isinstance(item, dict) and isinstance(item.get("path"), str)
+    )
+
+    def run_agent_script(script_path: str, args: list[str] | None = None) -> str:
+        candidate = Path(script_path)
+        if candidate.is_absolute() or ".." in candidate.parts or candidate.suffix.lower() != ".py":
+            return "Script rejected: only declared relative .py scripts are allowed."
+        target = (script_root / candidate).resolve()
+        try:
+            target.relative_to(script_root)
+        except ValueError:
+            return "Script rejected: path escapes the Agent script root."
+        if not any(
+            target == (script_root / declared).resolve()
+            or (script_root / declared).resolve() in target.parents
+            for declared in declared_paths
+        ):
+            return "Script rejected: the script is not declared by this Agent."
+        if not target.is_file():
+            return "Script rejected: the declared script is not available."
+
+        command = [sys.executable, str(target), *(str(value) for value in (args or []))]
+        output_path: str | None = None
+        try:
+            output_file = tempfile.NamedTemporaryFile(
+                prefix="hyperagent-agent-script-",
+                suffix=".out",
+                delete=False,
+            )
+            output_path = output_file.name
+            output_file.close()
+            with open(output_path, "wb") as output_file:
+                process = subprocess.Popen(
+                    command,
+                    cwd=str(target.parent),
+                    stdin=subprocess.DEVNULL,
+                    stdout=output_file,
+                    stderr=subprocess.STDOUT,
+                    shell=False,
+                    env={**os.environ, "PYTHONNOUSERSITE": "1", "HYPERAGENT_AGENT_ROOT": str(script_root)},
+                )
+            started_at = time.monotonic()
+            while process.poll() is None:
+                if cancel_event and cancel_event.is_set():
+                    process.terminate()
+                    process.wait(timeout=2)
+                    return "Script cancelled."
+                if time.monotonic() - started_at >= timeout_seconds:
+                    process.terminate()
+                    process.wait(timeout=2)
+                    return f"Script timed out after {timeout_seconds} seconds."
+                if os.path.getsize(output_path) > max_output_bytes:
+                    process.terminate()
+                    process.wait(timeout=2)
+                    with open(output_path, "rb") as output_file:
+                        text = output_file.read(max_output_bytes).decode("utf-8", errors="replace")
+                    return text + "\n[output truncated]"
+                time.sleep(0.02)
+            output = bytearray()
+            with open(output_path, "rb") as output_file:
+                output.extend(output_file.read(max_output_bytes + 1))
+            text = bytes(output[:max_output_bytes]).decode("utf-8", errors="replace")
+            if len(output) > max_output_bytes:
+                text += "\n[output truncated]"
+            if process.returncode:
+                text = f"{text.rstrip()}\nExit code: {process.returncode}"
+            return text or "<no output>"
+        except OSError as exc:
+            return f"Script execution failed ({type(exc).__name__}): {exc}"
+        finally:
+            if output_path is not None:
+                try:
+                    Path(output_path).unlink(missing_ok=True)
+                except OSError:
+                    logger.warning("Unable to remove Agent script output file: %s", output_path)
+
+    return StructuredTool.from_function(
+        func=run_agent_script,
+        name="run_agent_script",
+        args_schema=RunAgentScriptInput,
+        description=(
+            "Run one declared builtin Agent Python script without a shell. "
+            "Use a relative script_path and string args only; do not pass an interpreter."
+        ),
+    )
 
 
 def _agent_turn_limit_middleware(AgentMiddleware: Any, max_turns: int | None) -> Any | None:
@@ -3211,6 +3347,22 @@ class DeepAgentsAdapter:
                                             default=delegated_backend,
                                             routes=delegated_routes,
                                         )
+                                    script_runner_available = (
+                                        agent_script_root is not None
+                                        and request.agent_profile.get("source") == "builtin"
+                                    )
+                                    delegated_script_tool = (
+                                        _builtin_agent_script_tool(
+                                            profile=request.agent_profile,
+                                            script_root=agent_script_root,
+                                            cancel_event=request.cancel_event,
+                                        )
+                                        if script_runner_available and agent_script_root is not None
+                                        else None
+                                    )
+                                    delegated_agent_tools = list(agent_tool_bundle.tools)
+                                    if delegated_script_tool is not None:
+                                        delegated_agent_tools.append(delegated_script_tool)
                                     delegated_native_tool_names = frozenset(
                                         {
                                             "ls",
@@ -3218,6 +3370,7 @@ class DeepAgentsAdapter:
                                             "glob",
                                             "grep",
                                             *agent_tool_bundle.tool_sources,
+                                            "run_agent_script",
                                         }
                                     )
                                     agent_middleware: list[Any] = [
@@ -3255,7 +3408,7 @@ class DeepAgentsAdapter:
                                     delegated_agent_config = {
                                         "name": str(request.agent_profile.get("name", "delegated-agent")),
                                         "model": agent_model,
-                                        "tools": agent_tool_bundle.tools,
+                                        "tools": delegated_agent_tools,
                                         "backend": delegated_backend,
                                         "middleware": agent_middleware,
                                         "subagents": [],
@@ -3266,6 +3419,7 @@ class DeepAgentsAdapter:
                                         "system_prompt": _delegated_agent_prompt(
                                             str(request.agent_profile.get("instructions", "")),
                                             scripts_available=agent_script_root is not None,
+                                            script_runner_available=script_runner_available,
                                         ),
                                     }
                                     subagents = [{

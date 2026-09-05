@@ -128,10 +128,10 @@ class CapabilityRef(BaseModel):
 | 等级 | 表达 | 安全模型 | 归属 |
 |------|------|---------|------|
 | **L1 引用现有工具** | manifest `capabilities`（builtin / mcp 白名单） | 无新代码，信任链完整 | M5a |
-| **L2 自带目录脚本** | 专家目录 `scripts/`；显式运行时挂载专家根目录环境变量并经 `execute` 运行，委派时只读挂载到 `/agent-scripts/` | 显式运行走 Policy/审批；委派不开放宿主 Shell | M5a |
+| **L2 自带目录脚本** | 专家目录 `scripts/`；显式运行时挂载专家根目录环境变量并经 `execute` 运行，委派时由受限 `run_agent_script` 工具执行内建 Agent 的冻结 Python 脚本 | 显式运行走 Policy/审批；委派不开放宿主 Shell | M5a |
 | **L4 静态注册工具** | manifest 定义工具 schema + 实现，编译进 agent loop | 第三方代码成为一等工具，需独立 trust 评级 | M5b |
 
-L2 是"自带工具"的 M5a 形态——复用 Skill 已验证的目录脚本机制（`runtime.py` 已实现 Skill 根目录挂载 + `execute` Policy 守卫），专家目录同样支持 `scripts/`。显式运行会挂载 Agent 脚本根并按现有执行权限运行；委派运行使用预编译的独立后端，脚本仅作为 `/agent-scripts/` 下的冻结只读资源，且不开放宿主 Shell。若需委派 Agent 执行脚本，必须先接入真正的沙箱执行后端，不能用 `LocalShellBackend` 模拟隔离。
+L2 是"自带工具"的 M5a 形态——复用 Skill 已验证的目录脚本机制（`runtime.py` 已实现 Skill 根目录挂载 + `execute` Policy 守卫），专家目录同样支持 `scripts/`。显式运行会挂载 Agent 脚本根并按现有执行权限运行；委派运行使用预编译的独立后端，内建 Agent 可通过受限 `run_agent_script` 执行冻结的 `.py` 脚本，其他来源仍只读。该 Runner 不开放宿主 Shell，但第一阶段仍与宿主 Python 进程共享操作系统权限，完整 OS 沙箱后续再补。
 
 **覆盖与回退（用户已确认）**：
 - 解析优先级：**project > global > builtin**（同 source 内按安装顺序，后装者优先）。

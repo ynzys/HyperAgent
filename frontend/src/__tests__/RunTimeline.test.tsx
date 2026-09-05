@@ -130,7 +130,7 @@ describe("RunTimeline", () => {
     render(<RunTimeline run={run} approvals={[]} />);
     fireEvent.click(screen.getByRole("button", { name: "Show event log" }));
 
-    expect((await screen.findAllByText((_, element) => element?.textContent === "Parent Agent · Tool started: task"))[0]).toBeInTheDocument();
+    expect((await screen.findAllByText((_, element) => element?.textContent === "Main Agent · Tool started: task"))[0]).toBeInTheDocument();
     expect(screen.getAllByText((_, element) => element?.textContent === "Child Agent · Tool started: web_search")[0]).toBeInTheDocument();
   });
 

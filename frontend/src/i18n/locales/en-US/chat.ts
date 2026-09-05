@@ -148,7 +148,7 @@ export const chat = {
   "chat.toolStarted": "Tool started{tool}",
   "chat.toolCompleted": "Tool completed{tool}",
   "chat.toolFailed": "Tool failed{tool}{message}",
-  "chat.parentAgent": "Parent Agent",
+  "chat.parentAgent": "Main Agent",
   "chat.childAgent": "Child Agent",
   "chat.approvalRequested": "Approval requested{tool}",
   "chat.approvalResolved": "Approval resolved{decision}",

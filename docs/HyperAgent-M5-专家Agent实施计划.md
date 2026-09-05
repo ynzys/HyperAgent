@@ -1,6 +1,6 @@
 # HyperAgent M5：专家 Agent 实施计划
 
-> 状态：**可执行计划（M5a 持续实施）**，2026-09-03。
+> 状态：**M5a 基础闭环已实现，进入真实验收与 UI 补齐阶段**，2026-09-05。
 > 关联设计：[HyperAgent-M5-专家Agent详细设计](HyperAgent-M5-专家Agent详细设计.md)。
 > 目标：在 HyperAgent 现有 Tool、Skill、MCP 和 Run/Approval 基础上，增加可发现、可配置、可组合、可委派的 Agent Profile 能力。
 
@@ -20,7 +20,7 @@ M5 首版（M5a）不是重新实现 Agent Runtime，而是完成以下产品闭
 
 M5a 的 Agent 是一次性执行主体。Composer 选择的是 Conversation 的工作模式，但每个新 Run 都冻结独立的 Agent Profile 快照。通过 `task` 委派的 SubAgent 是主 Run 内的 ephemeral invocation，不新增独立 child Run、独立 checkpoint 或第二套 Timeline。
 
-## 2. 当前实现基线（2026-09-03）
+## 2. 当前实现基线（2026-09-05）
 
 ### 已完成
 
@@ -28,9 +28,9 @@ M5a 的 Agent 是一次性执行主体。Composer 选择的是 Conversation 的�
 - distribution / global / project 三层来源，以及 project > global > distribution 覆盖和删除回退。
 - 本地目录安装、Git 安装、编辑、删除、Git 刷新和来源 provenance 记录的后端 API。
 - `agent:<name>` 引用、Profile 解析、required/optional 依赖检查和不可变 Agent capability snapshot。
-- direct 顶层 Agent 运行与 delegate `task` Subagent 装配。
+- direct 顶层 Agent 运行与 delegate `task` Subagent 装配（当前单 Agent）。
 - Agent 与主 Agent 的 Builtin、MCP、Skill 工具集合隔离，以及模型继承/覆盖。
-- Agent 脚本资源路径约束、最大轮数限制、权限/审批/取消边界复用和 `agent_loaded` Timeline 事件。
+- Agent 脚本资源路径约束、最大轮数限制、显式运行与委派的权限/审批/取消边界复用和 `agent_loaded` Timeline 事件。
 - 内置 `research-analyst` Agent、Settings Agent 页面、Composer Agent 选择和 direct/delegate 模式。
 
 ### 部分完成或尚未完成
@@ -234,7 +234,7 @@ project > global > builtin
 - 父 Run 取消时正在执行的 Agent 调用会停止；
 - 主 Agent 不能调用本次快照之外的 Agent。
 
-### M5-5：Agent 资源与 L2 脚本（基础接线已完成，待验收）
+### M5-5：Agent 资源与 L2 脚本（基础闭环已完成，待验收）
 
 **目标**：允许 Agent 携带资源和脚本，但不引入任意 Tool 插件。
 

@@ -1,6 +1,6 @@
 # HyperAgent M5：专家 Agent（Agent Profile / Subagent）详细设计
 
-> 状态：**设计草案（已完成方案收敛，待实现评审）**，2026-08-28。
+> 状态：**M5a 基础闭环已实现，进入真实验收与 UI 补齐阶段**，2026-09-05。
 > 定位：M5 拆分为 **M5a Agent Profile / Subagent 闭环（本设计）** 与 **M5b coding-workspace（延后）**。coding 不是主目标，放到最后实现。
 > 前置：M1 能力显式化、M2 Skill、M3 MCP、M4 Web Access/Research 均已闭环。本设计复用三者的 registry / resolver / snapshot / 事件体系，不重造运行时。
 
@@ -61,7 +61,7 @@
 ├── 工具来源（专家允许调用现有工具，也可以携带资源）
 │     ├── L1 引用现有能力：builtin:* / mcp:<scope>:<name>
 │     ├── L2 依赖 Skill：加载 Skill 指令、参考资料和资源脚本
-│     ├── L3 资源脚本：显式运行时经既有 execute 工具运行；委派时仅可只读访问（M5a）
+│     ├── L3 资源脚本：显式运行时经既有 execute 工具运行；委派时经受限 Runner 执行（M5a）
 │     └── L4 静态注册工具：manifest 定义工具 schema + 实现，编译进 agent loop（M5b）
 └── 边界：父 Run 权限上限、信任策略、取消和资源预算
 
@@ -128,7 +128,7 @@ class CapabilityRef(BaseModel):
 | 等级 | 表达 | 安全模型 | 归属 |
 |------|------|---------|------|
 | **L1 引用现有工具** | manifest `capabilities`（builtin / mcp 白名单） | 无新代码，信任链完整 | M5a |
-| **L2 自带目录脚本** | 专家目录 `scripts/`；显式运行时挂载专家根目录环境变量并经 `execute` 运行，委派时由受限 `run_agent_script` 工具执行内建 Agent 的冻结 Python 脚本 | 显式运行走 Policy/审批；委派不开放宿主 Shell | M5a |
+| **L2 自带目录脚本** | 专家目录 `scripts/`；显式运行时挂载专家根目录环境变量并经 `execute` 运行，委派时由受限 `run_agent_script` 工具执行内建 Agent 的冻结 Python 脚本 | 显式运行和委派均复用 `execute` 的拒绝/审批/完全访问策略；不开放宿主 Shell | M5a |
 | **L4 静态注册工具** | manifest 定义工具 schema + 实现，编译进 agent loop | 第三方代码成为一等工具，需独立 trust 评级 | M5b |
 
 L2 是"自带工具"的 M5a 形态——复用 Skill 已验证的目录脚本机制（`runtime.py` 已实现 Skill 根目录挂载 + `execute` Policy 守卫），专家目录同样支持 `scripts/`。显式运行会挂载 Agent 脚本根并按现有执行权限运行；委派运行使用预编译的独立后端，内建 Agent 可通过受限 `run_agent_script` 执行冻结的 `.py` 脚本，且复用同一 `execute` 权限：受控访问触发审批，完全访问直接执行，拒绝时不暴露 Runner；其他来源仍只读。该 Runner 不开放宿主 Shell，但第一阶段仍与宿主 Python 进程共享操作系统权限，完整 OS 沙箱后续再补。
@@ -354,7 +354,7 @@ Composer：专家以 `agent:<name>` 作为可选高层能力项，展示 name、
 - `permission.native` 只允许收窄，不允许扩大；`interrupt` 只增不减。
 - 主 Agent 和每个 SubAgent 分别构造工具集合；不得把专家工具无条件合并为主 Agent 工具。
 - 专家的工具集合 = requested capabilities ∩ parent Run capabilities ∩ PermissionPolicy ∩ trust policy；任何工具都不因"被 Agent 声明"而绕过权限。
-- **L2 目录脚本**：与 Skill 脚本同等对待——是资源而非一等 Tool，经 `execute` 运行并受 Policy/审批约束；专家根目录挂载只提供脚本访问路径，不授予脚本额外权限。
+- **L2 目录脚本**：与 Skill 脚本同等对待——是资源而非一等 Tool；显式运行经 `execute`，委派经受限 `run_agent_script` Runner，二者均受同一 Policy/审批约束；专家根目录挂载只提供脚本访问路径，不授予脚本额外权限。
 - Agent 不能递归创建未在本次 Run 快照中声明的 Agent；首版不允许 Agent 动态扩大能力集合。
 - 模型覆盖（`model_profile`）只改变执行模型，不改变权限边界；密钥仍由 `LocalEnvStore` / 模型配置管理，不进 snapshot。
 - 目录安全：沿用 `_assert_tree_is_safe`（拒 symlink / reparse point / `.git`），大小与文件数上限照抄 Skill。

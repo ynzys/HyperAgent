@@ -71,6 +71,14 @@ function eventToolInputSummary(payload: Record<string, unknown>) {
   return summary;
 }
 
+function eventAgentLabel(payload: Record<string, unknown>, translate: Translate) {
+  const role = payloadString(payload, ["agent_role"]);
+  const name = payloadString(payload, ["agent_name"]);
+  if (!role && !name) return null;
+  const roleLabel = role === "child" ? translate("chat.childAgent") : translate("chat.parentAgent");
+  return `${roleLabel}${name ? `: ${name}` : ""}`;
+}
+
 function toolEventDepths(events: RunEvent[]) {
   const parentByCallId = new Map<string, string | null>();
   for (const event of events) {
@@ -98,6 +106,35 @@ function toolEventDepths(events: RunEvent[]) {
     }
     return depth;
   });
+}
+
+function delegatedToolCallIds(events: RunEvent[]) {
+  const calls = new Map<string, string | null>();
+  const delegateCallIds = new Set<string>();
+  for (const event of events) {
+    if (!event.kind.startsWith("tool.")) continue;
+    const payload = (isRecord(event.payload) ? event.payload : {}) as Record<string, unknown>;
+    const callId = payloadString(payload, ["tool_call_id"]);
+    if (!callId) continue;
+    const parentCallId = payloadString(payload, ["parent_tool_call_id"]);
+    calls.set(callId, parentCallId);
+    if (eventToolName(payload) === "task") delegateCallIds.add(callId);
+  }
+
+  const descendants = new Set<string>();
+  for (const [callId] of calls) {
+    let current = calls.get(callId);
+    const visited = new Set<string>();
+    while (current && !visited.has(current)) {
+      if (delegateCallIds.has(current)) {
+        descendants.add(callId);
+        break;
+      }
+      visited.add(current);
+      current = calls.get(current) ?? null;
+    }
+  }
+  return descendants;
 }
 
 function userVisibleTimelineEvents(events: RunEvent[]) {
@@ -303,6 +340,7 @@ export function RunTimeline({ run, approvals }: { run: Run; approvals: Approval[
 
   const visibleEvents = useMemo(() => userVisibleTimelineEvents(events), [events]);
   const eventDepths = useMemo(() => toolEventDepths(visibleEvents), [visibleEvents]);
+  const delegatedCallIds = useMemo(() => delegatedToolCallIds(visibleEvents), [visibleEvents]);
   const hasToolTrace = visibleEvents.some((event) => event.kind.startsWith("tool.") || event.kind === "approval_required" || event.kind === "approval_resolved" || event.kind === "skill.loaded" || (event.kind === "runtime" && isRecord(event.payload) && event.payload.phase === "agent_loaded"));
 
   return <section className={`run-timeline ${tone}`} aria-label={t("chat.runTimeline", { sequence: run.sequence })}>
@@ -337,7 +375,20 @@ export function RunTimeline({ run, approvals }: { run: Run; approvals: Approval[
           >
             <span title={event.sequence === null ? undefined : t("chat.eventSequence", { sequence: event.sequence })}>{index + 1}</span>
             <div style={depth ? { marginInlineStart: `${depth * 18}px` } : undefined}>
-              <strong>{runEventTimelineLabel(event, t)}</strong>
+            <strong>
+              {event.kind.startsWith("tool.") ? (() => {
+                const explicitLabel = eventAgentLabel(payload, t);
+                const label = explicitLabel || (
+                  delegatedCallIds.has(payloadString(payload, ["tool_call_id"]) || "")
+                    ? t("chat.childAgent")
+                    : eventToolName(payload) === "task"
+                      ? t("chat.parentAgent")
+                      : ""
+                );
+                return label ? `${label} · ` : "";
+              })() : ""}
+              {runEventTimelineLabel(event, t)}
+            </strong>
               {inputSummary && <code className="run-timeline-tool-input">{inputSummary}</code>}
             </div>
           </li>;

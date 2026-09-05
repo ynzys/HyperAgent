@@ -37,15 +37,15 @@ class _ToolBindingFakeModel(GenericFakeChatModel):
         return self
 
 
-def test_direct_agent_uses_frozen_instructions_and_declared_tools_only(tmp_path: Path, monkeypatch):
+def test_direct_agent_uses_frozen_instructions_declared_tools_and_verified_scripts_only(tmp_path: Path, monkeypatch):
     captured: dict[str, Any] = {}
 
     class FakeStateBackend:
         pass
 
     class FakeLocalShellBackend:
-        def __init__(self, **_kwargs):
-            pass
+        def __init__(self, **kwargs):
+            captured["backend"] = kwargs
 
     class FakeAgentMiddleware:
         pass
@@ -75,6 +75,11 @@ def test_direct_agent_uses_frozen_instructions_and_declared_tools_only(tmp_path:
 
     now = datetime.now(timezone.utc)
     declared_tool = SimpleNamespace(name="declared_tool")
+    script_root = tmp_path / "agent"
+    script_directory = script_root / "scripts"
+    script_directory.mkdir(parents=True)
+    (script_directory / "validate.py").write_text("print('validated')\n", encoding="utf-8")
+    script_hash, _resource_count = runtime._tree_fingerprint(script_directory)
     request = RunRequest(
         run_id="direct-agent",
         thread_id="direct-agent-thread",
@@ -101,6 +106,8 @@ def test_direct_agent_uses_frozen_instructions_and_declared_tools_only(tmp_path:
             "scope": "distribution",
             "source": "builtin",
             "instructions": "Frozen specialist instructions.",
+            "script_root": str(script_root),
+            "script_resources": [{"path": "scripts/", "content_hash": script_hash}],
         },
         agent_mode="direct",
     )
@@ -128,13 +135,39 @@ def test_direct_agent_uses_frozen_instructions_and_declared_tools_only(tmp_path:
     assert captured["agent"]["system_prompt"] == "Frozen specialist instructions."
     assert captured["agent"]["subagents"] == []
     assert captured["agent"]["tools"] == [declared_tool]
+    assert captured["backend"]["env"]["HYPERAGENT_AGENT_ROOT"] == str(script_root)
+    native_policy = next(
+        item
+        for item in captured["agent"]["middleware"]
+        if type(item).__name__ == "RunToolPolicyMiddleware"
+    )
+    native_tools = [
+        SimpleNamespace(name="declared_tool"),
+        SimpleNamespace(name="execute"),
+        SimpleNamespace(name="read_file"),
+    ]
+    model_request = SimpleNamespace(
+        tools=native_tools,
+        override=lambda **kwargs: SimpleNamespace(**kwargs),
+    )
+    filtered = native_policy.wrap_model_call(model_request, lambda request: request)
+    assert [tool.name for tool in filtered.tools] == ["declared_tool", "execute"]
 
 
 def test_delegate_agent_is_an_isolated_task_subagent(tmp_path: Path, monkeypatch):
-    captured: dict[str, Any] = {}
+    created_agents: list[dict[str, Any]] = []
 
     class FakeStateBackend:
         pass
+
+    class FakeFilesystemBackend:
+        def __init__(self, **_kwargs):
+            pass
+
+    class FakeCompositeBackend:
+        def __init__(self, *, default, routes):
+            self.default = default
+            self.routes = routes
 
     class FakeLocalShellBackend:
         def __init__(self, **_kwargs):
@@ -154,6 +187,22 @@ def test_delegate_agent_is_an_isolated_task_subagent(tmp_path: Path, monkeypatch
         def get_state(self, _config):
             return SimpleNamespace(interrupts=[])
 
+    def fake_create_deep_agent(**kwargs):
+        created_agents.append(kwargs)
+        return FakeAgent()
+
+    def fake_create_agent(model, **kwargs):
+        created_agents.append({"model": model, **kwargs})
+        return FakeAgent()
+
+    class FakeToolCallLimitMiddleware:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+    class FakeSubAgentMiddleware:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
     @contextmanager
     def fake_model_http_client(*_args, **_kwargs):
         yield object()
@@ -165,6 +214,11 @@ def test_delegate_agent_is_an_isolated_task_subagent(tmp_path: Path, monkeypatch
     now = datetime.now(timezone.utc)
     parent_tool = SimpleNamespace(name="parent_tool")
     agent_tool = SimpleNamespace(name="agent_tool")
+    script_root = tmp_path / "agent"
+    script_directory = script_root / "scripts"
+    script_directory.mkdir(parents=True)
+    (script_directory / "validate.py").write_text("print('validated')\n", encoding="utf-8")
+    script_hash, _resource_count = runtime._tree_fingerprint(script_directory)
     request = RunRequest(
         run_id="delegate-agent",
         thread_id="delegate-agent-thread",
@@ -190,6 +244,8 @@ def test_delegate_agent_is_an_isolated_task_subagent(tmp_path: Path, monkeypatch
             "description": "Researches evidence.",
             "instructions": "Frozen delegate instructions.",
             "max_turns": 2,
+            "script_root": str(script_root),
+            "script_resources": [{"path": "scripts/", "content_hash": script_hash}],
         },
         agent_mode="delegate",
     )
@@ -200,9 +256,9 @@ def test_delegate_agent_is_an_isolated_task_subagent(tmp_path: Path, monkeypatch
         adapter,
         "_load_runtime_dependencies",
         lambda: (
-            lambda **kwargs: captured.setdefault("agent", kwargs) and FakeAgent(),
+            fake_create_deep_agent,
             FakeStateBackend,
-            object,
+            FakeFilesystemBackend,
             FakeLocalShellBackend,
             FakeAgentMiddleware,
             FakeSummarizationMiddleware,
@@ -210,19 +266,91 @@ def test_delegate_agent_is_an_isolated_task_subagent(tmp_path: Path, monkeypatch
             SimpleNamespace(from_conn_string=fake_checkpointer),
         ),
     )
+    monkeypatch.setattr(
+        adapter,
+        "_load_skill_runtime_dependencies",
+        lambda: (FakeCompositeBackend, FakeAgentMiddleware),
+    )
+    monkeypatch.setattr(
+        adapter,
+        "_load_delegate_parent_dependencies",
+        lambda: (
+            fake_create_agent,
+            FakeToolCallLimitMiddleware,
+            FakeSubAgentMiddleware,
+        ),
+    )
 
-    asyncio.run(_collect_runtime_events(adapter, request))
+    events = asyncio.run(_collect_runtime_events(adapter, request))
 
-    configured = captured["agent"]
-    assert configured["tools"] == [parent_tool]
-    assert len(configured["subagents"]) == 1
-    specialist = configured["subagents"][0]
-    assert specialist["name"] == "research-analyst"
-    assert specialist["system_prompt"] == "Frozen delegate instructions."
+    assert not [event for event in events if event.kind == "error"]
+    assert len(created_agents) == 2
+    specialist, parent = created_agents
     assert specialist["tools"] == [agent_tool]
-    assert specialist["model"] is configured["model"]
-    assert "subagents" not in specialist
+    assert specialist["backend"].routes.keys() == {"/agent-scripts/scripts/"}
+    assert specialist["subagents"] == []
+    assert "Frozen delegate instructions." in specialist["system_prompt"]
+    assert "no shell access" in specialist["system_prompt"]
     assert any(type(item).__name__ == "AgentTurnLimitMiddleware" for item in specialist["middleware"])
+    assert parent["tools"] == []
+    assert parent["checkpointer"] is not None
+    parent_task_limit = next(
+        item for item in parent["middleware"] if isinstance(item, FakeToolCallLimitMiddleware)
+    )
+    assert parent_task_limit.kwargs == {
+        "tool_name": "task",
+        "run_limit": 1,
+        "exit_behavior": "continue",
+    }
+    parent_subagent_middleware = next(
+        item for item in parent["middleware"] if isinstance(item, FakeSubAgentMiddleware)
+    )
+    assert parent_subagent_middleware.kwargs["backend"] is not specialist["backend"]
+    assert parent_subagent_middleware.kwargs["subagents"][0]["name"] == "research-analyst"
+    assert parent_subagent_middleware.kwargs["subagents"][0]["runnable"] is not None
+
+    def filtered_tool_names(middleware, tools):
+        model_request = SimpleNamespace(
+            tools=tools,
+            override=lambda **kwargs: SimpleNamespace(**kwargs),
+        )
+        result = middleware.wrap_model_call(model_request, lambda request: request)
+        return [tool.name for tool in result.tools]
+
+    specialist_policy = next(
+        item
+        for item in specialist["middleware"]
+        if type(item).__name__ == "RunToolPolicyMiddleware"
+    )
+    assert filtered_tool_names(
+        specialist_policy,
+        [
+            agent_tool,
+            SimpleNamespace(name="read_file"),
+            SimpleNamespace(name="execute"),
+            SimpleNamespace(name="task"),
+            SimpleNamespace(name="write_file"),
+        ],
+    ) == ["agent_tool", "read_file"]
+
+
+def test_delegated_agent_only_exposes_frozen_read_only_resources():
+    permissions = runtime._delegated_agent_permissions(scripts_available=True)
+
+    assert [permission.__dict__ for permission in permissions] == [
+        {"operations": ["read"], "paths": ["/agent-skills/**"], "mode": "allow"},
+        {"operations": ["read"], "paths": ["/agent-scripts/**"], "mode": "allow"},
+        {"operations": ["read"], "paths": ["/**"], "mode": "deny"},
+        {"operations": ["write"], "paths": ["/**"], "mode": "deny"},
+    ]
+    assert "readable only under /agent-scripts/" in runtime._delegated_agent_prompt(
+        "Follow the specialist instructions.",
+        scripts_available=True,
+    )
+    assert "no shell access" in runtime._delegated_agent_prompt(
+        "Follow the specialist instructions.",
+        scripts_available=False,
+    )
 
 
 def test_agent_turn_limit_fails_before_an_extra_model_call():
@@ -257,6 +385,42 @@ def test_assistant_text_supports_responses_content_blocks():
     assert runtime.assistant_text(
         SimpleNamespace(content=[{"type": "text", "text": "Response"}, {"type": "tool_call", "name": "read_file"}, {"type": "text", "text": " text"}])
     ) == "Response text"
+
+
+def test_tool_events_include_explicit_agent_identity():
+    events = []
+    callback = runtime.ToolRunEventCallback(
+        lambda _topic, event: events.append(event),
+        publish_starts_immediately=True,
+        agent_name="parent-agent",
+    )
+    callback.on_tool_start(
+        {"name": "web_search"},
+        "{}",
+        run_id=uuid4(),
+        metadata={"lc_agent_name": "industry-intelligence", "ls_agent_type": "subagent"},
+    )
+
+    assert events[0].payload["agent_name"] == "industry-intelligence"
+    assert events[0].payload["agent_role"] == "child"
+
+
+def test_tool_events_infer_child_role_from_distinct_agent_name():
+    events = []
+    callback = runtime.ToolRunEventCallback(
+        lambda _topic, event: events.append(event),
+        publish_starts_immediately=True,
+        agent_name="parent-agent",
+    )
+    callback.on_tool_start(
+        {"name": "web_search"},
+        "{}",
+        run_id=uuid4(),
+        metadata={"lc_agent_name": "industry-intelligence"},
+    )
+
+    assert events[0].payload["agent_name"] == "industry-intelligence"
+    assert events[0].payload["agent_role"] == "child"
 
 
 def test_assistant_response_filter_excludes_tools_and_thinking_blocks():
@@ -884,8 +1048,13 @@ def test_portable_history_policy_keeps_tool_images_when_image_input_is_allowed()
     assert captured["messages"][0].content == image_content
 
 
+class FakeTodoSchema(BaseModel):
+    content: str
+    status: str
+
+
 class FakeTodosSchema(BaseModel):
-    todos: list
+    todos: list[FakeTodoSchema]
 
 
 class FakeWriteFileSchema(BaseModel):
@@ -924,6 +1093,29 @@ def test_tool_argument_repair_policy_decodes_double_encoded_tool_arguments():
     expected = {"todos": [{"content": "整合材料", "status": "pending"}]}
     assert result.tool_calls[0]["args"] == expected
     assert json.loads(result.additional_kwargs["tool_calls"][0]["function"]["arguments"]) == expected
+
+
+def test_tool_argument_repair_policy_normalizes_common_todo_active_form_shape():
+    class FakeMiddleware:
+        pass
+
+    broken = AIMessage(
+        content="",
+        tool_calls=[{
+            "name": "write_todos",
+            "args": {"todos": [{"active_form": "Collect sources", "completed": False}]},
+            "id": "call-active-form",
+            "type": "tool_call",
+        }],
+    )
+    middleware = runtime._tool_argument_repair_policy(FakeMiddleware)
+    request = _fake_repair_request(("write_todos", FakeTodosSchema))
+
+    result = middleware.wrap_model_call(request, lambda _request: broken)
+
+    assert result.tool_calls[0]["args"] == {
+        "todos": [{"active_form": "Collect sources", "content": "Collect sources", "status": "pending"}]
+    }
 
 
 def test_tool_argument_repair_policy_decodes_stringified_args_objects():
@@ -965,6 +1157,52 @@ def test_tool_argument_repair_policy_keeps_json_text_for_string_typed_parameters
     result = middleware.wrap_model_call(request, lambda _request: clean)
 
     assert result is clean
+
+
+def test_tool_argument_repair_policy_normalizes_path_to_file_path():
+    class FakeMiddleware:
+        pass
+
+    broken = AIMessage(
+        content="",
+        tool_calls=[{
+            "name": "read_file",
+            "args": {"path": "/agent-skills/global/industry-research-method/SKILL.md"},
+            "id": "call-path",
+            "type": "tool_call",
+        }],
+    )
+    middleware = runtime._tool_argument_repair_policy(FakeMiddleware)
+    request = _fake_repair_request(("read_file", FakeWriteFileSchema))
+
+    result = middleware.wrap_model_call(request, lambda _request: broken)
+
+    assert result.tool_calls[0]["args"] == {
+        "file_path": "/agent-skills/global/industry-research-method/SKILL.md"
+    }
+
+
+def test_tool_argument_repair_policy_normalizes_todo_title_to_content():
+    class FakeMiddleware:
+        pass
+
+    broken = AIMessage(
+        content="",
+        tool_calls=[{
+            "name": "write_todos",
+            "args": {"todos": [{"title": "Read the research skill", "status": "in_progress"}]},
+            "id": "call-todos",
+            "type": "tool_call",
+        }],
+    )
+    middleware = runtime._tool_argument_repair_policy(FakeMiddleware)
+    request = _fake_repair_request(("write_todos", FakeTodosSchema))
+
+    result = middleware.wrap_model_call(request, lambda _request: broken)
+
+    assert result.tool_calls[0]["args"] == {
+        "todos": [{"content": "Read the research skill", "status": "in_progress"}]
+    }
 
 
 def test_tool_argument_repair_policy_leaves_valid_arguments_untouched():

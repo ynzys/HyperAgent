@@ -71,6 +71,8 @@ type ToolRunEventPayload = {
   input?: { summary?: string } & Record<string, unknown>;
   output?: { summary?: string } & Record<string, unknown>;
   duration_ms?: number | null;
+  agent_name?: string;
+  agent_role?: "parent" | "child" | string;
   error?: { code?: string; message?: string } & Record<string, unknown>;
 } & Record<string, unknown>;
 type SkillLoadedEventPayload = {

@@ -148,6 +148,8 @@ export const chat = {
   "chat.toolStarted": "工具已开始{tool}",
   "chat.toolCompleted": "工具已完成{tool}",
   "chat.toolFailed": "工具失败{tool}{message}",
+  "chat.parentAgent": "父 Agent",
+  "chat.childAgent": "子 Agent",
   "chat.approvalRequested": "请求审批{tool}",
   "chat.approvalResolved": "审批已处理{decision}",
   "chat.skillLoaded": "已加载 Skill：{name}{scope}",

@@ -165,6 +165,8 @@ def tool_event_payload(
     error: dict[str, str] | None = None,
     duration_ms: float | None = None,
     source: str = DEFAULT_TOOL_SOURCE,
+    agent_name: str | None = None,
+    agent_role: str | None = None,
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "version": RUN_EVENT_PAYLOAD_VERSION,
@@ -175,6 +177,10 @@ def tool_event_payload(
     }
     if parent_tool_call_id:
         payload["parent_tool_call_id"] = parent_tool_call_id
+    if agent_name:
+        payload["agent_name"] = agent_name
+    if agent_role:
+        payload["agent_role"] = agent_role
     if input_summary is not None:
         payload["input"] = {"summary": input_summary}
     if output_summary is not None:

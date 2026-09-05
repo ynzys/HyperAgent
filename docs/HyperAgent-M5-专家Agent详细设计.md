@@ -61,14 +61,14 @@
 ├── 工具来源（专家允许调用现有工具，也可以携带资源）
 │     ├── L1 引用现有能力：builtin:* / mcp:<scope>:<name>
 │     ├── L2 依赖 Skill：加载 Skill 指令、参考资料和资源脚本
-│     ├── L3 资源脚本：专家目录 scripts/，经既有 execute 工具运行（M5a）
+│     ├── L3 资源脚本：显式运行时经既有 execute 工具运行；委派时仅可只读访问（M5a）
 │     └── L4 静态注册工具：manifest 定义工具 schema + 实现，编译进 agent loop（M5b）
 └── 边界：父 Run 权限上限、信任策略、取消和资源预算
 
 运行时形态（M5a 首版）
 = 显式运行：Agent Profile 直接装配为本次 Run 的顶层 Agent
-= 自动委派：Agent Profile 编译成 DeepAgents declarative SubAgent
-= 两种模式都由同一个 DeepAgents agent loop 执行
+= 自动委派：Agent Profile 预编译成拥有独立后端的 DeepAgents CompiledSubAgent
+= 两种模式都由同一个 DeepAgents agent loop 编排
 = 自动委派的 SubAgent 是主 Run 内的 ephemeral invocation；不新增 child Run 持久化模型
 ```
 
@@ -128,10 +128,10 @@ class CapabilityRef(BaseModel):
 | 等级 | 表达 | 安全模型 | 归属 |
 |------|------|---------|------|
 | **L1 引用现有工具** | manifest `capabilities`（builtin / mcp 白名单） | 无新代码，信任链完整 | M5a |
-| **L2 自带目录脚本** | 专家目录 `scripts/`，经 `execute` 工具运行；运行时挂载专家根目录环境变量（对齐 Skill 的 `HYPERAGENT_SKILLS_*_ROOT` 机制） | 与 Skill 一致：脚本是资源，执行走 Policy/审批 | M5a |
+| **L2 自带目录脚本** | 专家目录 `scripts/`；显式运行时挂载专家根目录环境变量并经 `execute` 运行，委派时只读挂载到 `/agent-scripts/` | 显式运行走 Policy/审批；委派不开放宿主 Shell | M5a |
 | **L4 静态注册工具** | manifest 定义工具 schema + 实现，编译进 agent loop | 第三方代码成为一等工具，需独立 trust 评级 | M5b |
 
-L2 是"自带工具"的 M5a 形态——复用 Skill 已验证的目录脚本机制（`runtime.py` 已实现 Skill 根目录挂载 + `execute` Policy 守卫），专家目录同样支持 `scripts/`，无需等 M5b。
+L2 是"自带工具"的 M5a 形态——复用 Skill 已验证的目录脚本机制（`runtime.py` 已实现 Skill 根目录挂载 + `execute` Policy 守卫），专家目录同样支持 `scripts/`。显式运行会挂载 Agent 脚本根并按现有执行权限运行；委派运行使用预编译的独立后端，脚本仅作为 `/agent-scripts/` 下的冻结只读资源，且不开放宿主 Shell。若需委派 Agent 执行脚本，必须先接入真正的沙箱执行后端，不能用 `LocalShellBackend` 模拟隔离。
 
 **覆盖与回退（用户已确认）**：
 - 解析优先级：**project > global > builtin**（同 source 内按安装顺序，后装者优先）。
@@ -170,7 +170,7 @@ Investigate the requested topic, compare multiple sources, identify uncertainty,
 and return a concise structured report with citations.
 ```
 
-> `source` 字段不属于用户可声明的 Agent 配置；它由 Registry 根据发行目录、安装 provenance 和作用域确定。`capabilities` 是声明/请求集合，不是最终授权结果；正文是 Agent system instructions，frontmatter 只承载可校验的元数据和运行配置。
+> `source` 字段不属于用户可声明的 Agent 配置；它由 Registry 根据发行目录、安装 provenance 和作用域确定。`capabilities` 是声明/请求集合，不是最终授权结果；正文是 Agent system instructions，frontmatter 只承载可校验的元数据和运行配置。`tools` 不是 manifest 字段：最终工具由 `builtin` / `mcp` 解析后，与父 Run capability、PermissionPolicy 和信任策略取交集生成；未知字段必须拒绝，不能静默忽略。
 
 ### 3.3 解析与校验规则
 
@@ -249,7 +249,7 @@ capability_refs 含 agent:<name>
 
 - **显式运行**：用户选择 `agent:<name>`，该 Agent Profile 成为本次 Run 的主执行配置；不再通过 `task` 委派自己。
 - **自动委派**：本次 Run 的主 Agent 保持主 prompt；只有经过 Resolver 纳入本次 Run 的 Agent Profile 才会编译成 `task` 可调用的 SubAgent。
-- 一个 Run 可以显式运行一个 Agent，也可以让主 Agent 委派多个 Agent；首版不支持显式 Agent 再递归委派其他 Agent，避免形成不可控的 Agent 树。
+- 一个 Run 可以显式运行一个 Agent；当前自动委派模式只暴露一个已选择的专家，并强制最多一次 `task` 调用。首版不支持显式 Agent 再递归委派其他 Agent，避免形成不可控的 Agent 树。
 
 Composer 中的 Agent 选择表示当前 Conversation 的工作模式：用户选择后，后续新 Run 默认沿用该模式；每个 Run 仍然保存不可变的 Agent Profile、版本、hash、工具和权限快照。取消选择后恢复普通主 Agent，不修改已经完成或排队中的 Run。
 
@@ -277,23 +277,18 @@ Composer 中的 Agent 选择表示当前 Conversation 的工作模式：用户�
          general_purpose_subagent=GeneralPurposeSubagentProfile(enabled=False),
        )
   -> 自动委派 mode=delegate：
-       create_deep_agent(
+       create_agent(
          model=parent_model,
-         tools=main_tools,
-         system_prompt=parent_instructions,
-         subagents=[{
-           "name": agent.name,
-           "description": agent.description,
-           "system_prompt": agent.instructions,
-           "model": agent.model or parent_model,
-           "tools": agent_tools,
-           "middleware": agent_middleware,
-           "interrupt_on": agent_interrupts,
-         }],
+         tools=[],
+         middleware=[
+           ToolCallLimitMiddleware(tool_name="task", run_limit=1),
+           SubAgentMiddleware(subagents=[compiled_agent]),
+         ],
        )
+       compiled_agent 使用独立只读后端、agent_tools 和 agent_middleware
 ```
 
-- **自动委派**：主 Agent 使用 `task` 工具，工具描述为 `agent.description`；模型判断任务匹配后调用。
+- **自动委派**：父编排器只拥有 `task` 和待办工具，不构造文件、Shell、主 Run 工具或默认 `general-purpose` SubAgent；`task` 仅可调用一次，调用目标为隔离的专家。
 - **显式运行**：整 Run 以 Agent Profile 的 instructions、model 和 main_tools 执行；不创建 `task` 委派入口。
 - 显式运行必须显式关闭 DeepAgents 默认的 `general-purpose` SubAgent；仅传入 `subagents=None` 不足以保证没有 `task`，因为 DeepAgents 默认可能自动添加该 SubAgent。
 - **缺失依赖**：required 依赖缺失时 Agent 不可运行并明确报告缺失项；optional 依赖缺失时允许运行但标记降级；禁止静默扩大权限、替换成其他能力或自动回退。

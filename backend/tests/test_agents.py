@@ -1,4 +1,7 @@
 import asyncio
+import json
+import subprocess
+import sys
 import threading
 from pathlib import Path
 from types import SimpleNamespace
@@ -6,9 +9,12 @@ from types import SimpleNamespace
 import pytest
 
 from app.agents import AgentManager
+from app.mcp import McpManager, McpServerRequest
+from app.mcp_adapter import McpRunToolSet
 from app.models import RuntimeEvent
 from app.runtime import _agent_script_root
 from app.service import RuntimeService
+from app.skills import SkillManager
 from app.store import Store
 from app.web_access import WEB_ACCESS_CAPABILITY
 
@@ -112,6 +118,158 @@ def test_manifest_rejects_invalid_capabilities_and_empty_instructions(tmp_path: 
 
     with pytest.raises(ValueError, match="capabilities"):
         manager.install_local("global", str(source))
+
+
+def test_manifest_rejects_unsupported_tools_field(tmp_path: Path):
+    manager = AgentManager(tmp_path / "data", tmp_path / "distribution")
+    source = write_agent(tmp_path / "source", "invalid-agent")
+    manifest = source / "AGENT.md"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace(
+            "scripts: []",
+            "scripts: []\ntools: [web_search]",
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="unsupported fields: tools"):
+        manager.install_local("global", str(source))
+
+
+def test_builtin_research_analyst_is_a_web_only_profile(tmp_path: Path):
+    distribution_root = Path(__file__).parents[1] / "app" / "agents"
+    profile = AgentManager(tmp_path / "data", distribution_root).resolve("research-analyst")
+
+    assert profile.builtin_capability_refs == (WEB_ACCESS_CAPABILITY,)
+    assert profile.mcp_capability_refs == ()
+    assert profile.skill_refs == ()
+    assert profile.script_paths == ()
+    assert profile.max_turns == 20
+    assert "Compare at least two independent sources" in profile.instructions
+    assert "Sources" in profile.instructions
+
+
+def test_industry_intelligence_experiment_resolves_required_skill_mcp_and_script(tmp_path: Path):
+    distribution_root = Path(__file__).parents[1] / "app" / "agents"
+    state_root = tmp_path / "state"
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    agent_manager = AgentManager(state_root, distribution_root)
+    skill_manager = SkillManager(state_root)
+    experiment_root = distribution_root / "industry-intelligence"
+    skill_manager.install_local(
+        "global",
+        str(experiment_root / "companion-skill" / "industry-research-method"),
+    )
+    mcp_manager = McpManager(state_root)
+    mcp_manager.upsert(
+        McpServerRequest(
+            scope="global",
+            server_id="industry-context",
+            transport="stdio",
+            command=sys.executable,
+            args=[str(experiment_root / "companion-mcp" / "industry_context_server.py")],
+            enabled=True,
+            trusted=True,
+        ),
+        None,
+    )
+    store = Store(state_root / "foundation.sqlite3")
+    project = store.open_project(str(workspace))
+    conversation = store.create_conversation(project.id)
+    service = RuntimeService(
+        store,
+        agent_manager=agent_manager,
+        skill_manager=skill_manager,
+        mcp_manager=mcp_manager,
+    )
+
+    _kind, _message, run = service._prepare_start(
+        conversation.id,
+        "Compare local AI Agent tools.",
+        ("agent:industry-intelligence",),
+        (),
+    )
+
+    frozen = run.capability_snapshot["agent"]
+    assert frozen["resolved_builtin_refs"] == [WEB_ACCESS_CAPABILITY]
+    assert frozen["resolved_mcp_refs"] == ["mcp:global:industry-context"]
+    assert [(item["scope"], item["name"]) for item in frozen["resolved_skills"]] == [
+        ("global", "industry-research-method")
+    ]
+    assert frozen["profile"]["script_resources"][0]["path"] == "scripts/"
+    assert frozen["profile"]["max_turns"] == 24
+    assert frozen["optional_missing"] == []
+
+
+def test_industry_intelligence_evidence_script_deduplicates_sources(tmp_path: Path):
+    script = (
+        Path(__file__).parents[1]
+        / "app"
+        / "agents"
+        / "industry-intelligence"
+        / "scripts"
+        / "validate_evidence.py"
+    )
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(script),
+            "--source",
+            "https://Example.test/report#summary",
+            "--source",
+            "https://example.test/report",
+            "--source",
+            "https://independent.test/analysis",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+    payload = json.loads(result.stdout)
+    assert payload["source_count"] == 2
+    assert payload["domains"] == {
+        "example.test": 1,
+        "independent.test": 1,
+    }
+    assert payload["warnings"] == []
+
+
+def test_industry_intelligence_companion_mcp_starts_and_returns_fixture_data(tmp_path: Path):
+    experiment_root = Path(__file__).parents[1] / "app" / "agents" / "industry-intelligence"
+    manager = McpManager(tmp_path / "state")
+    manager.upsert(
+        McpServerRequest(
+            scope="global",
+            server_id="industry-context",
+            transport="stdio",
+            command=sys.executable,
+            args=[str(experiment_root / "companion-mcp" / "industry_context_server.py")],
+            enabled=True,
+            trusted=True,
+        ),
+        None,
+    )
+    project_path = tmp_path / "project"
+    project_path.mkdir()
+    toolset = McpRunToolSet(manager, ("mcp:global:industry-context",), project_path)
+
+    try:
+        tools = toolset.start()
+        tool = next(tool for tool in tools if tool.name == "mcp__global__industry-context__industry_context")
+        result = tool.invoke({"topic": "local AI Agent tools"})
+    finally:
+        toolset.close()
+
+    text = result if isinstance(result, str) else "".join(
+        item.get("text", "")
+        for item in result
+        if isinstance(item, dict) and isinstance(item.get("text"), str)
+    )
+    payload = json.loads(text)
+    assert payload["topic"] == "local AI Agent tools"
+    assert payload["note"].startswith("This deterministic fixture")
 
 
 def test_agent_run_snapshot_freezes_profile_and_rejects_missing_dependencies(tmp_path: Path):

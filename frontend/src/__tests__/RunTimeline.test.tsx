@@ -117,6 +117,35 @@ describe("RunTimeline", () => {
     expect(screen.getByText("Tool completed: read_file").closest("li")).toHaveAttribute("data-depth", "0");
   });
 
+  it("labels delegated child tool calls separately from the parent task", async () => {
+    vi.spyOn(api, "events").mockImplementation((_runId, handler) => {
+      handler({ kind: "tool.started", sequence: 1, payload: { tool_call_id: "task", tool: { name: "task" } } });
+      handler({ kind: "tool.started", sequence: 2, payload: { tool_call_id: "search", parent_tool_call_id: "task", tool: { name: "web_search" } } });
+      handler({ kind: "tool.completed", sequence: 3, payload: { tool_call_id: "search", parent_tool_call_id: "task", tool: { name: "web_search" } } });
+      handler({ kind: "tool.completed", sequence: 4, payload: { tool_call_id: "task", tool: { name: "task" } } });
+      handler({ kind: "end", sequence: null, payload: {} });
+      return { close: vi.fn() };
+    });
+
+    render(<RunTimeline run={run} approvals={[]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Show event log" }));
+
+    expect((await screen.findAllByText((_, element) => element?.textContent === "Parent Agent · Tool started: task"))[0]).toBeInTheDocument();
+    expect(screen.getAllByText((_, element) => element?.textContent === "Child Agent · Tool started: web_search")[0]).toBeInTheDocument();
+  });
+
+  it("uses explicit agent identity from tool events", () => {
+    expect(runEventTimelineLabel({
+      kind: "tool.completed",
+      sequence: 1,
+      payload: {
+        tool: { name: "web_search" },
+        agent_role: "child",
+        agent_name: "industry-intelligence",
+      },
+    })).toBe("Tool completed: web_search");
+  });
+
   it("collapses the attachment MCP wrapper and transport events into one MCP call", async () => {
     const mcpTool = "mcp__global__mcp-hydrocoder-vision__extractText";
     vi.spyOn(api, "events").mockImplementation((_runId, handler) => {

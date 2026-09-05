@@ -43,6 +43,19 @@ _AGENT_NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _AGENT_VERSION = re.compile(r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$")
 _PROVENANCE_FILE = ".hyperagent-installations.json"
 _MAX_AGENT_TURNS = 100
+_AGENT_MANIFEST_FIELDS = frozenset(
+    {
+        "name",
+        "version",
+        "description",
+        "model",
+        "capabilities",
+        "skills",
+        "scripts",
+        "optional",
+        "max_turns",
+    }
+)
 
 
 class AgentDescriptor(BaseModel):
@@ -394,6 +407,12 @@ class AgentManager:
                 raise ValueError("AGENT.md is too large")
             content = content_override
         metadata = _parse_frontmatter(content)
+        unexpected_fields = sorted(set(metadata) - _AGENT_MANIFEST_FIELDS)
+        if unexpected_fields:
+            raise ValueError(
+                "AGENT.md frontmatter contains unsupported fields: "
+                + ", ".join(unexpected_fields)
+            )
         name = metadata.get("name")
         version = metadata.get("version")
         description = metadata.get("description")

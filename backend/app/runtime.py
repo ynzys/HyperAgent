@@ -267,11 +267,13 @@ class ToolRunEventCallback(BaseCallbackHandler):
         publish_starts_immediately: bool,
         hyperagent_run_id: str | None = None,
         tool_sources: Mapping[str, str] | None = None,
+        agent_name: str | None = None,
     ) -> None:
         self._publish = publish
         self._publish_starts_immediately = publish_starts_immediately
         self._hyperagent_run_id = hyperagent_run_id
         self._tool_sources = dict(tool_sources or {})
+        self._agent_name = agent_name
         self._calls: dict[str, dict[str, Any]] = {}
         self._tool_call_ids: set[str] = set()
         self._index = 0
@@ -323,6 +325,20 @@ class ToolRunEventCallback(BaseCallbackHandler):
         source = self._tool_sources.get(tool_name)
         return source if isinstance(source, str) and source else DEFAULT_TOOL_SOURCE
 
+    def _agent_identity(self, metadata: Any) -> tuple[str | None, str]:
+        metadata = metadata if isinstance(metadata, dict) else {}
+        name = metadata.get("lc_agent_name")
+        agent_name = name.strip() if isinstance(name, str) and name.strip() else self._agent_name
+        if agent_name is None:
+            return None, ""
+        role = (
+            "child"
+            if metadata.get("ls_agent_type") == "subagent"
+            or (self._agent_name is not None and agent_name != self._agent_name)
+            else "parent"
+        )
+        return agent_name, role
+
     @staticmethod
     def _result_failure(output: Any) -> dict[str, str] | None:
         """Recognize the stable recoverable-tool failure envelope."""
@@ -365,6 +381,7 @@ class ToolRunEventCallback(BaseCallbackHandler):
         self._index += 1
         tool_name = self._tool_name(serialized)
         source = self._tool_source(tool_name)
+        agent_name, agent_role = self._agent_identity(_kwargs.get("metadata"))
         input_summary = _tool_input_summary(tool_name, inputs, input_str)
         parent_tool_call_id = self._parent_tool_call_id(parent_run_id, child_call_id=call_id)
         call = {
@@ -374,6 +391,8 @@ class ToolRunEventCallback(BaseCallbackHandler):
             "started_at": time.perf_counter(),
             "tool_name": tool_name,
             "source": source,
+            "agent_name": agent_name,
+            "agent_role": agent_role,
             "input_summary": input_summary,
             "started_published": False,
             "started_payload": tool_event_payload(
@@ -384,6 +403,8 @@ class ToolRunEventCallback(BaseCallbackHandler):
                 index=self._index,
                 input_summary=input_summary,
                 source=source,
+                agent_name=agent_name,
+                agent_role=agent_role,
             ),
         }
         self._calls[call_id] = call
@@ -417,6 +438,8 @@ class ToolRunEventCallback(BaseCallbackHandler):
                     duration_ms=duration_ms,
                     error=failure,
                     source=call.get("source") if isinstance(call.get("source"), str) else DEFAULT_TOOL_SOURCE,
+                    agent_name=call.get("agent_name") if isinstance(call.get("agent_name"), str) else None,
+                    agent_role=call.get("agent_role") if isinstance(call.get("agent_role"), str) else None,
                 ),
             )
             return
@@ -432,6 +455,8 @@ class ToolRunEventCallback(BaseCallbackHandler):
                 output_summary=_short_tool_summary(output),
                 duration_ms=duration_ms,
                 source=call.get("source") if isinstance(call.get("source"), str) else DEFAULT_TOOL_SOURCE,
+                agent_name=call.get("agent_name") if isinstance(call.get("agent_name"), str) else None,
+                agent_role=call.get("agent_role") if isinstance(call.get("agent_role"), str) else None,
             ),
         )
 
@@ -456,6 +481,8 @@ class ToolRunEventCallback(BaseCallbackHandler):
                 duration_ms=duration_ms,
                 error={"code": type(error).__name__, "message": str(error)},
                 source=call.get("source") if isinstance(call.get("source"), str) else DEFAULT_TOOL_SOURCE,
+                agent_name=call.get("agent_name") if isinstance(call.get("agent_name"), str) else None,
+                agent_role=call.get("agent_role") if isinstance(call.get("agent_role"), str) else None,
             ),
         )
 
@@ -994,6 +1021,42 @@ def _skill_only_permissions() -> list[Any]:
         FilesystemPermission(operations=["read"], paths=["/**"], mode="deny"),
         FilesystemPermission(operations=["write"], paths=["/**"], mode="deny"),
     ]
+
+
+def _delegated_agent_permissions(*, scripts_available: bool) -> list[Any]:
+    """Restrict a compiled delegated Agent to its frozen read-only resources."""
+
+    from deepagents.middleware.filesystem import FilesystemPermission
+
+    permissions = [
+        FilesystemPermission(operations=["read"], paths=["/agent-skills/**"], mode="allow"),
+    ]
+    if scripts_available:
+        permissions.append(
+            FilesystemPermission(operations=["read"], paths=["/agent-scripts/**"], mode="allow")
+        )
+    permissions.extend(
+        [
+            FilesystemPermission(operations=["read"], paths=["/**"], mode="deny"),
+            FilesystemPermission(operations=["write"], paths=["/**"], mode="deny"),
+        ]
+    )
+    return permissions
+
+
+def _delegated_agent_prompt(instructions: str, *, scripts_available: bool) -> str:
+    resource_note = (
+        "Frozen Agent script resources are readable only under /agent-scripts/. "
+        "Do not execute them: delegated Agents have no shell access."
+        if scripts_available
+        else "This delegated Agent has no script resources and no shell access."
+    )
+    return (
+        f"{instructions.strip()}\n\n"
+        "Delegated-mode constraints: use only the tools and read-only resources exposed to you. "
+        "Do not inspect the host environment, run shell commands, access project files, or create files. "
+        f"{resource_note}"
+    )
 
 
 def _refreshing_skills_middleware(SkillsMiddleware: Any, *, backend: Any, sources: list[tuple[str, str]]) -> Any:
@@ -1904,7 +1967,135 @@ def _decodable_field_names(tools: Any) -> dict[str, set[str]]:
     return decodable
 
 
-def _repaired_tool_call_message(message: Any, decodable_fields: dict[str, set[str]]) -> Any:
+def _tool_argument_aliases(tools: Any) -> dict[str, dict[str, str]]:
+    """Map common provider aliases only when the target tool schema is unambiguous."""
+
+    aliases: dict[str, dict[str, str]] = {}
+    for tool in tools or []:
+        name = getattr(tool, "name", None)
+        if not isinstance(name, str) or name in aliases:
+            continue
+        schema = getattr(tool, "args_schema", None)
+        model_json_schema = getattr(schema, "model_json_schema", None)
+        if not callable(model_json_schema):
+            continue
+        json_schema = model_json_schema()
+        properties = json_schema.get("properties") if isinstance(json_schema, dict) else None
+        if not isinstance(properties, dict):
+            continue
+        if "file_path" in properties and "path" not in properties:
+            aliases[name] = {"path": "file_path"}
+    return aliases
+
+
+def _todo_content_alias_tools(tools: Any) -> frozenset[str]:
+    """Identify write_todos schemas whose item text is named content, not title."""
+
+    compatible: set[str] = set()
+    for tool in tools or []:
+        if getattr(tool, "name", None) != "write_todos":
+            continue
+        schema = getattr(tool, "args_schema", None)
+        model_json_schema = getattr(schema, "model_json_schema", None)
+        if not callable(model_json_schema):
+            continue
+        json_schema = model_json_schema()
+        properties = json_schema.get("properties") if isinstance(json_schema, dict) else None
+        todos_schema = properties.get("todos") if isinstance(properties, dict) else None
+        items = todos_schema.get("items") if isinstance(todos_schema, dict) else None
+        if isinstance(items, dict) and isinstance(items.get("$ref"), str):
+            definitions = json_schema.get("$defs")
+            reference = items["$ref"].removeprefix("#/$defs/")
+            items = definitions.get(reference) if isinstance(definitions, dict) else None
+        item_properties = items.get("properties") if isinstance(items, dict) else None
+        if isinstance(item_properties, dict) and "content" in item_properties and "title" not in item_properties:
+            compatible.add("write_todos")
+    return frozenset(compatible)
+
+
+def _todo_item_schema_aliases(tools: Any) -> dict[str, dict[str, bool]]:
+    """Identify todo fields that can be safely translated from common model formats."""
+
+    aliases: dict[str, dict[str, bool]] = {}
+    for tool in tools or []:
+        if getattr(tool, "name", None) != "write_todos":
+            continue
+        schema = getattr(tool, "args_schema", None)
+        model_json_schema = getattr(schema, "model_json_schema", None)
+        if not callable(model_json_schema):
+            continue
+        json_schema = model_json_schema()
+        properties = json_schema.get("properties") if isinstance(json_schema, dict) else None
+        todos_schema = properties.get("todos") if isinstance(properties, dict) else None
+        items = todos_schema.get("items") if isinstance(todos_schema, dict) else None
+        if isinstance(items, dict) and isinstance(items.get("$ref"), str):
+            definitions = json_schema.get("$defs")
+            reference = items["$ref"].removeprefix("#/$defs/")
+            items = definitions.get(reference) if isinstance(definitions, dict) else None
+        item_properties = items.get("properties") if isinstance(items, dict) else None
+        if isinstance(item_properties, dict):
+            aliases["write_todos"] = {
+                "has_content": "content" in item_properties,
+                "has_status": "status" in item_properties,
+            }
+    return aliases
+
+
+def _normalize_todo_item_titles(
+    args: dict[str, Any],
+    compatible_tools: frozenset[str],
+    item_aliases: dict[str, dict[str, bool]],
+    tool_name: Any,
+) -> bool:
+    if tool_name not in compatible_tools:
+        return False
+    todos = args.get("todos")
+    if not isinstance(todos, list):
+        return False
+    repaired_todos = []
+    changed = False
+    for todo in todos:
+        if (
+            isinstance(todo, dict)
+            and "content" not in todo
+            and isinstance(todo.get("title"), str)
+        ):
+            repaired_todo = dict(todo)
+            repaired_todo["content"] = repaired_todo.pop("title")
+            repaired_todos.append(repaired_todo)
+            changed = True
+        elif (
+            isinstance(todo, dict)
+            and item_aliases.get(str(tool_name), {}).get("has_content", False)
+            and "content" not in todo
+            and isinstance(todo.get("active_form"), str)
+        ):
+            repaired_todo = dict(todo)
+            repaired_todo["content"] = repaired_todo["active_form"]
+            repaired_todos.append(repaired_todo)
+            changed = True
+        else:
+            repaired_todos.append(todo)
+    if item_aliases.get(str(tool_name), {}).get("has_status", False):
+        for index, todo in enumerate(repaired_todos):
+            if not isinstance(todo, dict) or "status" in todo or "completed" not in todo:
+                continue
+            repaired_todo = dict(todo)
+            repaired_todo["status"] = "completed" if repaired_todo.pop("completed") else "pending"
+            repaired_todos[index] = repaired_todo
+            changed = True
+    if changed:
+        args["todos"] = repaired_todos
+    return changed
+
+
+def _repaired_tool_call_message(
+    message: Any,
+    decodable_fields: dict[str, set[str]],
+    argument_aliases: dict[str, dict[str, str]],
+    todo_content_alias_tools: frozenset[str],
+    todo_item_aliases: dict[str, dict[str, bool]],
+) -> Any:
     tool_calls = getattr(message, "tool_calls", None)
     if not isinstance(tool_calls, list) or not tool_calls:
         return message
@@ -1930,6 +2121,11 @@ def _repaired_tool_call_message(message: Any, decodable_fields: dict[str, set[st
                     decoded = _coerce_double_encoded_json(value)
                     if decoded is not value:
                         decoded_args[key] = decoded
+            for source, target in argument_aliases.get(call.get("name"), {}).items():
+                if source in decoded_args:
+                    decoded_args.setdefault(target, decoded_args[source])
+                    decoded_args.pop(source)
+            _normalize_todo_item_titles(decoded_args, todo_content_alias_tools, todo_item_aliases, call.get("name"))
             if decoded_args != args:
                 repaired_args = decoded_args
         call_changed = repaired_args is not args
@@ -1970,18 +2166,45 @@ def _repaired_tool_call_message(message: Any, decodable_fields: dict[str, set[st
     return message
 
 
-def _repaired_model_call_result(result: Any, decodable_fields: dict[str, set[str]]) -> Any:
+def _repaired_model_call_result(
+    result: Any,
+    decodable_fields: dict[str, set[str]],
+    argument_aliases: dict[str, dict[str, str]],
+    todo_content_alias_tools: frozenset[str],
+    todo_item_aliases: dict[str, dict[str, bool]],
+) -> Any:
     if hasattr(result, "model_response") and getattr(result, "model_response", None) is not None:
-        model_response = _repaired_model_call_result(result.model_response, decodable_fields)
+        model_response = _repaired_model_call_result(
+            result.model_response,
+            decodable_fields,
+            argument_aliases,
+            todo_content_alias_tools,
+            todo_item_aliases,
+        )
         if model_response is not result.model_response:
             return replace(result, model_response=model_response)
         return result
     if hasattr(result, "result") and isinstance(getattr(result, "result", None), list):
-        repaired = [_repaired_tool_call_message(message, decodable_fields) for message in result.result]
+        repaired = [
+            _repaired_tool_call_message(
+                message,
+                decodable_fields,
+                argument_aliases,
+                todo_content_alias_tools,
+                todo_item_aliases,
+            )
+            for message in result.result
+        ]
         if any(new is not old for new, old in zip(repaired, result.result)):
             return replace(result, result=repaired)
         return result
-    return _repaired_tool_call_message(result, decodable_fields)
+    return _repaired_tool_call_message(
+        result,
+        decodable_fields,
+        argument_aliases,
+        todo_content_alias_tools,
+        todo_item_aliases,
+    )
 
 
 def _tool_argument_repair_policy(AgentMiddleware: Any) -> Any:
@@ -1989,8 +2212,18 @@ def _tool_argument_repair_policy(AgentMiddleware: Any) -> Any:
 
     class ToolArgumentRepairMiddleware(AgentMiddleware):
         def wrap_model_call(self, model_request, handler):
-            decodable_fields = _decodable_field_names(getattr(model_request, "tools", None))
-            return _repaired_model_call_result(handler(model_request), decodable_fields)
+            tools = getattr(model_request, "tools", None)
+            decodable_fields = _decodable_field_names(tools)
+            argument_aliases = _tool_argument_aliases(tools)
+            todo_content_alias_tools = _todo_content_alias_tools(tools)
+            todo_item_aliases = _todo_item_schema_aliases(tools)
+            return _repaired_model_call_result(
+                handler(model_request),
+                decodable_fields,
+                argument_aliases,
+                todo_content_alias_tools,
+                todo_item_aliases,
+            )
 
     return ToolArgumentRepairMiddleware()
 
@@ -2536,6 +2769,18 @@ class DeepAgentsAdapter:
             raise RuntimeDependencyError(f"Deep Agents Skill support is not installed: {exc}") from exc
         return CompositeBackend, SkillsMiddleware
 
+    @staticmethod
+    def _load_delegate_parent_dependencies() -> tuple[Any, Any, Any]:
+        """Load the minimal primitives used by the isolated delegate orchestrator."""
+
+        try:
+            from langchain.agents import create_agent
+            from langchain.agents.middleware import ToolCallLimitMiddleware
+            from deepagents.middleware.subagents import SubAgentMiddleware
+        except ImportError as exc:
+            raise RuntimeDependencyError(f"Delegated Agent support is not installed: {exc}") from exc
+        return create_agent, ToolCallLimitMiddleware, SubAgentMiddleware
+
     async def start(self, request: RunRequest) -> AsyncIterator[RuntimeEvent]:
         if request.profile is None:
             try:
@@ -2648,6 +2893,16 @@ class DeepAgentsAdapter:
                     base_chat = policy is None
                     direct_agent = request.agent_profile is not None and request.agent_mode == "direct"
                     delegate_agent = request.agent_profile is not None and request.agent_mode == "delegate"
+                    agent_script_root = (
+                        _agent_script_root(request.agent_profile)
+                        if direct_agent or delegate_agent
+                        else None
+                    )
+                    agent_native_tool_names = (
+                        frozenset({"execute"})
+                        if agent_script_root is not None
+                        else frozenset()
+                    )
                     base_chat_tool_names = tool_bundle.base_chat_tool_names if base_chat else frozenset()
                     tool_instructions = (
                         tool_bundle.system_prompt_instructions
@@ -2655,7 +2910,12 @@ class DeepAgentsAdapter:
                         else ()
                     )
                     local_shell = not base_chat
-                    parent_skills_enabled = bool(request.skill_sources and request.skill_sources.enabled and not direct_agent)
+                    parent_skills_enabled = bool(
+                        request.skill_sources
+                        and request.skill_sources.enabled
+                        and not direct_agent
+                        and not delegate_agent
+                    )
                     agent_skills_enabled = bool(
                         request.agent_skill_sources
                         and request.agent_skill_sources.enabled
@@ -2665,7 +2925,7 @@ class DeepAgentsAdapter:
                     mcp_tools: list[Any] = []
                     agent_mcp_tools: list[Any] = []
                     mcp_run_tools: McpRunToolSet | None = None
-                    if skills_enabled:
+                    if skills_enabled or (delegate_agent and agent_script_root is not None):
                         try:
                             CompositeBackend, SkillsMiddleware = self._load_skill_runtime_dependencies()
                         except RuntimeDependencyError as exc:
@@ -2673,7 +2933,7 @@ class DeepAgentsAdapter:
                             self._release_active_tool_bundle(request.run_id, active_tool_bundle)
                             publish("runtime_event", RuntimeEvent(kind="error", payload={"code": "deepagents_skills_unavailable", "message": str(exc)}))
                             return
-                    if base_chat:
+                    if base_chat or delegate_agent:
                         backend = StateBackend()
                     else:
                         backend = _local_shell_backend_for_policy(
@@ -2681,8 +2941,9 @@ class DeepAgentsAdapter:
                             policy,
                             root_dir=request.project_path,
                             skill_sources=request.skill_sources if parent_skills_enabled else None,
-                            agent_script_root=_agent_script_root(request.agent_profile),
+                            agent_script_root=agent_script_root,
                         )
+                    agent_skill_routes = {}
                     if skills_enabled:
                         skill_routes = {}
                         skill_middleware_sources = []
@@ -2711,16 +2972,17 @@ class DeepAgentsAdapter:
                                 )
                                 if names and root.is_dir():
                                     route = f"/agent-skills/{scope}/"
-                                    skill_routes[route] = _read_only_skill_backend(
+                                    agent_skill_routes[route] = _read_only_skill_backend(
                                         FilesystemBackend,
                                         root_dir=root,
                                         allowed_skill_names=names,
                                     )
                                     agent_skill_middleware_sources.append((route, f"Agent {scope.title()}"))
-                        backend = CompositeBackend(
-                            default=backend,
-                            routes=skill_routes,
-                        )
+                        if skill_routes:
+                            backend = CompositeBackend(
+                                default=backend,
+                                routes=skill_routes,
+                            )
                     backend = _conversation_history_backend(FilesystemBackend, backend, runtime_dir=self.runtime_dir)
 
                     if request.cancel_event and request.cancel_event.is_set():
@@ -2750,7 +3012,7 @@ class DeepAgentsAdapter:
                                     return
                                 model = _build_chat_model(request, api_key, http_client)
                                 model.profile = {**(getattr(model, "profile", None) or {}), **capability_model_profile(request.capability)}
-                                if request.mcp_capability_refs:
+                                if request.mcp_capability_refs and not delegate_agent:
                                     if base_chat:
                                         raise RuntimeError("MCP servers require a project permission policy.")
                                     # The manager is injected by RuntimeService for the
@@ -2858,8 +3120,10 @@ class DeepAgentsAdapter:
                                         AgentMiddleware,
                                         policy,
                                         allowed_tool_names=(
-                                            frozenset(tool_bundle.tool_sources)
+                                            frozenset(tool_bundle.tool_sources) | agent_native_tool_names
                                             if direct_agent
+                                            else frozenset({"task", "write_todos"})
+                                            if delegate_agent
                                             else None
                                         ),
                                     ),
@@ -2929,6 +3193,33 @@ class DeepAgentsAdapter:
                                     )
                                     if policy is not None and not base_chat:
                                         agent_interrupts.update(_external_tool_interrupts(policy, agent_tool_bundle))
+                                    delegated_backend = StateBackend()
+                                    delegated_routes = dict(agent_skill_routes)
+                                    if agent_script_root is not None:
+                                        for resource in request.agent_profile.get("script_resources", []):
+                                            raw_path = resource.get("path") if isinstance(resource, dict) else None
+                                            if not isinstance(raw_path, str):
+                                                continue
+                                            relative_path = Path(raw_path)
+                                            route = f"/agent-scripts/{relative_path.as_posix().rstrip('/')}/"
+                                            delegated_routes[route] = _read_only_skill_backend(
+                                                FilesystemBackend,
+                                                root_dir=agent_script_root / relative_path,
+                                            )
+                                    if delegated_routes:
+                                        delegated_backend = CompositeBackend(
+                                            default=delegated_backend,
+                                            routes=delegated_routes,
+                                        )
+                                    delegated_native_tool_names = frozenset(
+                                        {
+                                            "ls",
+                                            "read_file",
+                                            "glob",
+                                            "grep",
+                                            *agent_tool_bundle.tool_sources,
+                                        }
+                                    )
                                     agent_middleware: list[Any] = [
                                         _tool_argument_repair_policy(AgentMiddleware),
                                         _portable_history_policy(
@@ -2939,7 +3230,7 @@ class DeepAgentsAdapter:
                                         _native_tool_policy(
                                             AgentMiddleware,
                                             policy,
-                                            allowed_tool_names=frozenset(agent_tool_bundle.tool_sources),
+                                            allowed_tool_names=delegated_native_tool_names,
                                         )
                                         if policy is not None and not base_chat
                                         else _base_chat_tool_policy(AgentMiddleware),
@@ -2950,7 +3241,7 @@ class DeepAgentsAdapter:
                                             1,
                                             _refreshing_skills_middleware(
                                                 SkillsMiddleware,
-                                                backend=backend,
+                                                backend=delegated_backend,
                                                 sources=agent_skill_middleware_sources,
                                             ),
                                         )
@@ -2961,14 +3252,25 @@ class DeepAgentsAdapter:
                                     )
                                     if agent_turn_limit is not None:
                                         agent_middleware.append(agent_turn_limit)
+                                    delegated_agent_config = {
+                                        "name": str(request.agent_profile.get("name", "delegated-agent")),
+                                        "model": agent_model,
+                                        "tools": agent_tool_bundle.tools,
+                                        "backend": delegated_backend,
+                                        "middleware": agent_middleware,
+                                        "subagents": [],
+                                        "permissions": _delegated_agent_permissions(
+                                            scripts_available=agent_script_root is not None,
+                                        ),
+                                        "interrupt_on": agent_interrupts or None,
+                                        "system_prompt": _delegated_agent_prompt(
+                                            str(request.agent_profile.get("instructions", "")),
+                                            scripts_available=agent_script_root is not None,
+                                        ),
+                                    }
                                     subagents = [{
                                         "name": str(request.agent_profile.get("name", "")),
                                         "description": str(request.agent_profile.get("description", "")),
-                                        "system_prompt": str(request.agent_profile.get("instructions", "")).strip(),
-                                        "model": agent_model,
-                                        "tools": agent_tool_bundle.tools,
-                                        "middleware": agent_middleware,
-                                        "interrupt_on": agent_interrupts or None,
                                     }]
                                 elif policy is not None and not base_chat and not direct_agent:
                                     # Override the SDK default only to apply the same native
@@ -3000,31 +3302,75 @@ class DeepAgentsAdapter:
                                 threshold_token = _AUTO_COMPACT_THRESHOLD.set(request.auto_compact_threshold)
                                 try:
                                     with SqliteSaver.from_conn_string(str(checkpoint_path)) as checkpointer:
+                                        if delegate_agent:
+                                            delegated_agent = create_deep_agent(
+                                                **delegated_agent_config,
+                                                checkpointer=checkpointer,
+                                            )
+                                            subagents[0]["runnable"] = delegated_agent
                                         tool_event_callback = ToolRunEventCallback(
                                             publish,
                                             publish_starts_immediately=not interrupts or request.resume is not None,
                                             hyperagent_run_id=request.run_id,
                                             tool_sources=active_tool_bundle.tool_sources,
-                                        )
-                                        agent = create_deep_agent(
-                                            model=model,
-                                            tools=tool_bundle.tools,
-                                            backend=backend,
-                                            checkpointer=checkpointer,
-                                            middleware=middleware,
-                                            subagents=subagents,
-                                            permissions=permissions,
-                                            interrupt_on=interrupts or None,
-                                            system_prompt=(
-                                                str(request.agent_profile.get("instructions", "")).strip()
-                                                if direct_agent
-                                                else _system_prompt_for_run(
-                                                    policy,
-                                                    skill_sources=request.skill_sources,
-                                                    tool_instructions=tool_instructions,
-                                                )
+                                            agent_name=(
+                                                str(request.agent_profile.get("name"))
+                                                if direct_agent and request.agent_profile.get("name")
+                                                else "parent-agent"
                                             ),
                                         )
+                                        if delegate_agent:
+                                            create_agent, ToolCallLimitMiddleware, SubAgentMiddleware = (
+                                                self._load_delegate_parent_dependencies()
+                                            )
+                                            agent = create_agent(
+                                                model,
+                                                tools=[],
+                                                checkpointer=checkpointer,
+                                                middleware=[
+                                                    ToolCallLimitMiddleware(
+                                                        tool_name="task",
+                                                        run_limit=1,
+                                                        exit_behavior="continue",
+                                                    ),
+                                                    SubAgentMiddleware(
+                                                        backend=backend,
+                                                        subagents=subagents,
+                                                    ),
+                                                    _tool_argument_repair_policy(AgentMiddleware),
+                                                    _portable_history_policy(
+                                                        AgentMiddleware,
+                                                        preserve_provider_blocks=preserve_provider_blocks,
+                                                        allow_image_input=allow_image_input,
+                                                    ),
+                                                    _tool_name_compatibility_policy(AgentMiddleware),
+                                                ],
+                                                system_prompt=(
+                                                    "Delegate the user request exactly once to the configured "
+                                                    "specialist Agent, then present its result without performing "
+                                                    "independent research."
+                                                ),
+                                            )
+                                        else:
+                                            agent = create_deep_agent(
+                                                model=model,
+                                                tools=tool_bundle.tools,
+                                                backend=backend,
+                                                checkpointer=checkpointer,
+                                                middleware=middleware,
+                                                subagents=subagents,
+                                                permissions=permissions,
+                                                interrupt_on=interrupts or None,
+                                                system_prompt=(
+                                                    str(request.agent_profile.get("instructions", "")).strip()
+                                                    if direct_agent
+                                                    else _system_prompt_for_run(
+                                                        policy,
+                                                        skill_sources=request.skill_sources,
+                                                        tool_instructions=tool_instructions,
+                                                    )
+                                                ),
+                                            )
                                         log_timing("agent_ready")
                                         first_chunk_received = False
                                         response_parts: list[str] = []

@@ -44,4 +44,5 @@ export const skills = {
   "skills.subdirectory": "Skill 子目录",
   "skills.installing": "正在安装",
   "skills.installSkill": "安装 Skill",
+  "skills.replaceConfirm": "已安装同名 Skill，是否覆盖？",
 } as const satisfies MessageCatalog;

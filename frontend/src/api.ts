@@ -294,8 +294,8 @@ function errorMessageFromBody(body: unknown, fallback: string) {
   if (typeof detail === "string" && detail) return detail;
   if (typeof detail === "object" && detail !== null && !Array.isArray(detail)) {
     const detailRecord = detail as Record<string, unknown>;
-    if (typeof detailRecord.code === "string" && detailRecord.code) return detailRecord.code;
     if (typeof detailRecord.detail === "string" && detailRecord.detail) return detailRecord.detail;
+    if (typeof detailRecord.code === "string" && detailRecord.code) return detailRecord.code;
   }
   return fallback;
 }

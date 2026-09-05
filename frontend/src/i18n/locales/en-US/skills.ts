@@ -44,4 +44,5 @@ export const skills = {
   "skills.subdirectory": "Skill subdirectory",
   "skills.installing": "Installing",
   "skills.installSkill": "Install Skill",
+  "skills.replaceConfirm": "This Skill is already installed. Replace it?",
 } as const satisfies MessageCatalog;

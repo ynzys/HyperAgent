@@ -5,6 +5,22 @@ import { useI18n } from "./i18n";
 export type PendingDeletion = Pick<Conversation, "id" | "title" | "project_id" | "lifecycle_state">;
 export type PendingProjectDeletion = Pick<Project, "id" | "display_name">;
 
+export function ConfirmDialog({ title, description, confirmLabel, confirming, onCancel, onConfirm }: { title: string; description: string; confirmLabel: string; confirming?: boolean; onCancel: () => void; onConfirm: () => void }) {
+  const { t } = useI18n();
+  return (
+    <div className="modal-backdrop" role="presentation">
+      <section className="conversation-confirmation" role="alertdialog" aria-modal="true" aria-labelledby="generic-confirmation-title">
+        <div className="confirmation-heading"><span className="eyebrow">{t("agents.title")}</span><h2 id="generic-confirmation-title">{title}</h2></div>
+        <p>{description}</p>
+        <footer>
+          <button type="button" onClick={onCancel} disabled={confirming}>{t("common.cancel")}</button>
+          <button type="button" className="danger" onClick={onConfirm} disabled={confirming}>{confirming ? t("common.saving") : confirmLabel}</button>
+        </footer>
+      </section>
+    </div>
+  );
+}
+
 export function DeleteConversationDialog({ conversation, deleting, onCancel, onConfirm }: { conversation: PendingDeletion; deleting: boolean; onCancel: () => void; onConfirm: () => Promise<void> }) {
   const { t } = useI18n();
   return (

@@ -152,15 +152,16 @@ export function SkillSettings({ project }: { project: Project | null }) {
     setInstalling(true);
     setError(null);
     try {
-      const descriptor = source === "local"
-        ? await api.installLocalSkill({ scope, source_path: localPath.trim(), ...(scope === "project" ? { project_id: projectId } : {}) })
-        : await api.installGitSkill(source === "link"
+      const requestInstall = (replace: boolean) => source === "local"
+        ? api.installLocalSkill({ scope, source_path: localPath.trim(), ...(scope === "project" ? { project_id: projectId } : {}), ...(replace ? { replace: true } : {}) })
+        : api.installGitSkill(source === "link"
           ? {
             scope,
             url: linkedGitSource!.repositoryUrl,
             ref: linkedGitSource!.ref,
             ...(linkedGitSource!.subdirectory ? { subdirectory: linkedGitSource!.subdirectory } : {}),
             ...(scope === "project" ? { project_id: projectId } : {}),
+            ...(replace ? { replace: true } : {}),
           }
           : {
             scope,
@@ -168,7 +169,16 @@ export function SkillSettings({ project }: { project: Project | null }) {
             ...(gitRef.trim() ? { ref: gitRef.trim() } : {}),
             ...(gitSubdirectory.trim() ? { subdirectory: gitSubdirectory.trim() } : {}),
             ...(scope === "project" ? { project_id: projectId } : {}),
+            ...(replace ? { replace: true } : {}),
           });
+      let descriptor;
+      try {
+        descriptor = await requestInstall(false);
+      } catch (reason) {
+        const message = (reason as Error).message;
+        if (!message.toLowerCase().includes("already exists") || !window.confirm(t("skills.replaceConfirm"))) throw reason;
+        descriptor = await requestInstall(true);
+      }
       if (await loadCatalog()) {
         setSelection({ scope: descriptor.scope, name: descriptor.name });
         setInstallMode(false);

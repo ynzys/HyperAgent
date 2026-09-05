@@ -153,7 +153,7 @@ export function App() {
   const resolvedTheme = state.theme === "system" ? systemTheme : state.theme;
   const activePreviewWorkspaceKey = previewWorkspaceKey(state.project?.id, state.selectedConversationId);
   const previewOpen = Boolean(activePreviewWorkspaceKey && state.previewOpenByWorkspace[activePreviewWorkspaceKey]);
-  const previewOccluded = Boolean(state.showSettings || state.notice || state.pendingDeletion || pendingProjectDeletion || pendingProjectArchive || pendingProjectRemoval || activeProjectDragId || activeConversationDrag);
+  const previewOccluded = Boolean(state.showSettings || state.pendingDeletion || pendingProjectDeletion || pendingProjectArchive || pendingProjectRemoval || activeProjectDragId || activeConversationDrag);
   const startupUpdate = useStartupUpdateCheck();
 
   const workspace = useWorkspaceNavigation({

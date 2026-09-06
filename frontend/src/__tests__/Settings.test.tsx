@@ -651,6 +651,43 @@ describe("Settings model capabilities", () => {
     }));
   });
 
+  it("confirms before replacing a Skill with the same name in the current scope", async () => {
+    const installed = {
+      name: "release-notes",
+      description: "Prepare release notes",
+      scope: "global" as const,
+      source: "local" as const,
+      status: "ready" as const,
+      content_hash: "updated",
+      resource_count: 0,
+    };
+    const emptyCatalog = { global_skills: [], project_skills: [], effective_skills: [], catalog_hash: "empty" };
+    vi.spyOn(api, "skills")
+      .mockResolvedValueOnce(emptyCatalog)
+      .mockResolvedValueOnce({ global_skills: [installed], project_skills: [], effective_skills: [installed], catalog_hash: "updated" });
+    vi.spyOn(api, "skill").mockResolvedValue({ content: "---\nname: release-notes\ndescription: Prepare release notes\n---\n" });
+    const installLocalSkill = vi.spyOn(api, "installLocalSkill")
+      .mockRejectedValueOnce(new Error("Skill 'release-notes' already exists in the global directory"))
+      .mockResolvedValueOnce(installed);
+
+    render(<SkillSettings project={project} />);
+    fireEvent.change(await screen.findByLabelText("Skill directory"), { target: { value: "C:/Skills/release-notes" } });
+    fireEvent.click(screen.getByRole("button", { name: "Install Skill" }));
+
+    expect(await screen.findByRole("alertdialog", { name: "Replace the installed Skill?" })).toBeInTheDocument();
+    expect(installLocalSkill).toHaveBeenNthCalledWith(1, {
+      scope: "global",
+      source_path: "C:/Skills/release-notes",
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Replace and install" }));
+    await waitFor(() => expect(installLocalSkill).toHaveBeenNthCalledWith(2, {
+      scope: "global",
+      source_path: "C:/Skills/release-notes",
+      replace: true,
+    }));
+  });
+
   it("keeps the newest project Skill catalog when an earlier request finishes late", async () => {
     const secondProject = { ...project, id: "project-2", display_name: "second project" };
     let resolveFirst!: (catalog: SkillCatalog) => void;

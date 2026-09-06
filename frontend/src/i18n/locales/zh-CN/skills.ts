@@ -44,5 +44,7 @@ export const skills = {
   "skills.subdirectory": "Skill 子目录",
   "skills.installing": "正在安装",
   "skills.installSkill": "安装 Skill",
-  "skills.replaceConfirm": "已安装同名 Skill，是否覆盖？",
+  "skills.replaceTitle": "覆盖已安装的 Skill？",
+  "skills.replaceDescription": "此操作将替换当前 scope 中已有的同名 Skill。",
+  "skills.replaceAction": "覆盖安装",
 } as const satisfies MessageCatalog;

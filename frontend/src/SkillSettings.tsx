@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { Download, ExternalLink, FileCode2, FolderOpen, GitBranch, Link2, Plus, RefreshCw, Save, Trash2 } from "lucide-react";
 import { api, type Project, type SkillCatalog, type SkillDescriptor, type SkillScope } from "./api";
+import { ConfirmDialog } from "./DeleteDialog";
 import "./SkillSettings.css";
 import { type MessageKey, useI18n } from "./i18n";
 
@@ -75,6 +76,7 @@ export function SkillSettings({ project }: { project: Project | null }) {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [installing, setInstalling] = useState(false);
+  const [pendingReplace, setPendingReplace] = useState(false);
   const [openingDirectory, setOpeningDirectory] = useState(false);
   const [openingGitSource, setOpeningGitSource] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -141,8 +143,8 @@ export function SkillSettings({ project }: { project: Project | null }) {
     setError(null);
   }
 
-  async function install(event: FormEvent) {
-    event.preventDefault();
+  async function installSkill(replace: boolean) {
+    setPendingReplace(false);
     if (scope === "project" && !projectId) return;
     const linkedGitSource = source === "link" ? parseHostedGitSource(skillLink) : null;
     if (source === "link" && !linkedGitSource) {
@@ -152,8 +154,8 @@ export function SkillSettings({ project }: { project: Project | null }) {
     setInstalling(true);
     setError(null);
     try {
-      const requestInstall = (replace: boolean) => source === "local"
-        ? api.installLocalSkill({ scope, source_path: localPath.trim(), ...(scope === "project" ? { project_id: projectId } : {}), ...(replace ? { replace: true } : {}) })
+      const requestInstall = (shouldReplace: boolean) => source === "local"
+        ? api.installLocalSkill({ scope, source_path: localPath.trim(), ...(scope === "project" ? { project_id: projectId } : {}), ...(shouldReplace ? { replace: true } : {}) })
         : api.installGitSkill(source === "link"
           ? {
             scope,
@@ -161,7 +163,7 @@ export function SkillSettings({ project }: { project: Project | null }) {
             ref: linkedGitSource!.ref,
             ...(linkedGitSource!.subdirectory ? { subdirectory: linkedGitSource!.subdirectory } : {}),
             ...(scope === "project" ? { project_id: projectId } : {}),
-            ...(replace ? { replace: true } : {}),
+            ...(shouldReplace ? { replace: true } : {}),
           }
           : {
             scope,
@@ -169,27 +171,31 @@ export function SkillSettings({ project }: { project: Project | null }) {
             ...(gitRef.trim() ? { ref: gitRef.trim() } : {}),
             ...(gitSubdirectory.trim() ? { subdirectory: gitSubdirectory.trim() } : {}),
             ...(scope === "project" ? { project_id: projectId } : {}),
-            ...(replace ? { replace: true } : {}),
+            ...(shouldReplace ? { replace: true } : {}),
           });
-      let descriptor;
       try {
-        descriptor = await requestInstall(false);
+        const descriptor = await requestInstall(replace);
+        if (await loadCatalog()) {
+          setSelection({ scope: descriptor.scope, name: descriptor.name });
+          setInstallMode(false);
+        }
+        if (source === "local") setLocalPath("");
+        if (source === "link") setSkillLink("");
       } catch (reason) {
         const message = (reason as Error).message;
-        if (!message.toLowerCase().includes("already exists") || !window.confirm(t("skills.replaceConfirm"))) throw reason;
-        descriptor = await requestInstall(true);
+        if (!replace && message.toLowerCase().includes("already exists")) setPendingReplace(true);
+        else throw reason;
       }
-      if (await loadCatalog()) {
-        setSelection({ scope: descriptor.scope, name: descriptor.name });
-        setInstallMode(false);
-      }
-      if (source === "local") setLocalPath("");
-      if (source === "link") setSkillLink("");
     } catch (reason) {
       setError((reason as Error).message);
     } finally {
       setInstalling(false);
     }
+  }
+
+  async function install(event: FormEvent) {
+    event.preventDefault();
+    await installSkill(false);
   }
 
   async function save() {
@@ -340,5 +346,6 @@ export function SkillSettings({ project }: { project: Project | null }) {
         </form>}
       </section>
     </div>
+    {pendingReplace && <ConfirmDialog title={t("skills.replaceTitle")} description={t("skills.replaceDescription")} confirmLabel={t("skills.replaceAction")} confirming={installing} onCancel={() => setPendingReplace(false)} onConfirm={() => void installSkill(true)} />}
   </section>;
 }

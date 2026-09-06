@@ -954,7 +954,10 @@ def _system_prompt_for_run(
         "to locate, copy, or convert them. "
         "For current project filesystem questions such as listing, reading, searching, or checking files, "
         "use the filesystem tools to verify the answer; if you rely only on prior conversation context, "
-        "state that the information may be stale."
+        "state that the information may be stale. "
+        "For file changes, use write_file to create a new file or replace its complete contents, and use edit_file "
+        "only for a local replacement. Every edit_file call MUST include file_path, old_string, and new_string; "
+        "before calling it, use read_file to obtain the exact existing text. Never call edit_file with only file_path."
     )
     if skill_instruction:
         prompt += skill_instruction
@@ -3005,18 +3008,6 @@ class DeepAgentsAdapter:
             raise RuntimeDependencyError(f"Deep Agents Skill support is not installed: {exc}") from exc
         return CompositeBackend, SkillsMiddleware
 
-    @staticmethod
-    def _load_delegate_parent_dependencies() -> tuple[Any, Any, Any]:
-        """Load the minimal primitives used by the isolated delegate orchestrator."""
-
-        try:
-            from langchain.agents import create_agent
-            from langchain.agents.middleware import ToolCallLimitMiddleware
-            from deepagents.middleware.subagents import SubAgentMiddleware
-        except ImportError as exc:
-            raise RuntimeDependencyError(f"Delegated Agent support is not installed: {exc}") from exc
-        return create_agent, ToolCallLimitMiddleware, SubAgentMiddleware
-
     async def start(self, request: RunRequest) -> AsyncIterator[RuntimeEvent]:
         if request.profile is None:
             try:
@@ -3159,7 +3150,7 @@ class DeepAgentsAdapter:
                             source="builtin",
                             requires_approval=policy.execute is PermissionDecision.INTERRUPT,
                         )
-                    if policy is not None and not base_chat and not delegate_agent:
+                    if policy is not None and not base_chat:
                         # DeepAgents 0.6.x has no native delete operation. Add
                         # the guarded HyperAgent implementation to the same
                         # bundle so events and approvals see it as a native tool.
@@ -3181,7 +3172,6 @@ class DeepAgentsAdapter:
                         request.skill_sources
                         and request.skill_sources.enabled
                         and not direct_agent
-                        and not delegate_agent
                     )
                     agent_skills_enabled = bool(
                         request.agent_skill_sources
@@ -3200,7 +3190,7 @@ class DeepAgentsAdapter:
                             self._release_active_tool_bundle(request.run_id, active_tool_bundle)
                             publish("runtime_event", RuntimeEvent(kind="error", payload={"code": "deepagents_skills_unavailable", "message": str(exc)}))
                             return
-                    if base_chat or delegate_agent:
+                    if base_chat:
                         backend = StateBackend()
                     else:
                         backend = _local_shell_backend_for_policy(
@@ -3279,7 +3269,7 @@ class DeepAgentsAdapter:
                                     return
                                 model = _build_chat_model(request, api_key, http_client)
                                 model.profile = {**(getattr(model, "profile", None) or {}), **capability_model_profile(request.capability)}
-                                if request.mcp_capability_refs and not delegate_agent:
+                                if request.mcp_capability_refs:
                                     if base_chat:
                                         raise RuntimeError("MCP servers require a project permission policy.")
                                     # The manager is injected by RuntimeService for the
@@ -3389,8 +3379,6 @@ class DeepAgentsAdapter:
                                         allowed_tool_names=(
                                             frozenset(tool_bundle.tool_sources) | agent_native_tool_names
                                             if direct_agent
-                                            else frozenset({"task", "write_todos"})
-                                            if delegate_agent
                                             else None
                                         ),
                                     ),
@@ -3589,62 +3577,25 @@ class DeepAgentsAdapter:
                                                 else "parent-agent"
                                             ),
                                         )
-                                        if delegate_agent:
-                                            create_agent, ToolCallLimitMiddleware, SubAgentMiddleware = (
-                                                self._load_delegate_parent_dependencies()
-                                            )
-                                            agent = create_agent(
-                                                model,
-                                                tools=[],
-                                                checkpointer=checkpointer,
-                                                middleware=[
-                                                    ToolCallLimitMiddleware(
-                                                        tool_name="task",
-                                                        run_limit=1,
-                                                        exit_behavior="continue",
-                                                    ),
-                                                    SubAgentMiddleware(
-                                                        backend=backend,
-                                                        subagents=subagents,
-                                                    ),
-                                                    _tool_argument_repair_policy(AgentMiddleware),
-                                                    _portable_history_policy(
-                                                        AgentMiddleware,
-                                                        preserve_provider_blocks=preserve_provider_blocks,
-                                                        allow_image_input=allow_image_input,
-                                                    ),
-                                                    _tool_name_compatibility_policy(AgentMiddleware),
-                                                ],
-                                                system_prompt=(
-                                                    "Delegate the user request exactly once to the configured "
-                                                    "specialist Agent, then present its result without performing "
-                                                    "independent research. The specialist is an isolated new "
-                                                    "conversation and cannot see this parent conversation. Your "
-                                                    "task invocation MUST include the complete original user request, "
-                                                    "all explicit constraints, desired output, relevant paths, and "
-                                                    "any context needed to complete the work. Do not summarize away "
-                                                    "requirements or assume the specialist can infer omitted context."
-                                                ),                                            )
-                                        else:
-                                            agent = create_deep_agent(
-                                                model=model,
-                                                tools=tool_bundle.tools,
-                                                backend=backend,
-                                                checkpointer=checkpointer,
-                                                middleware=middleware,
-                                                subagents=subagents,
-                                                permissions=permissions,
-                                                interrupt_on=interrupts or None,
-                                                system_prompt=(
-                                                    str(request.agent_profile.get("instructions", "")).strip()
-                                                    if direct_agent
-                                                    else _system_prompt_for_run(
-                                                        policy,
-                                                        skill_sources=request.skill_sources,
-                                                        tool_instructions=tool_instructions,
-                                                    )
-                                                ),
-                                            )
+                                        agent = create_deep_agent(
+                                            model=model,
+                                            tools=tool_bundle.tools,
+                                            backend=backend,
+                                            checkpointer=checkpointer,
+                                            middleware=middleware,
+                                            subagents=subagents,
+                                            permissions=permissions,
+                                            interrupt_on=interrupts or None,
+                                            system_prompt=(
+                                                str(request.agent_profile.get("instructions", "")).strip()
+                                                if direct_agent
+                                                else _system_prompt_for_run(
+                                                    policy,
+                                                    skill_sources=request.skill_sources,
+                                                    tool_instructions=tool_instructions,
+                                                )
+                                            ),
+                                        )
                                         log_timing("agent_ready")
                                         first_chunk_received = False
                                         response_parts: list[str] = []

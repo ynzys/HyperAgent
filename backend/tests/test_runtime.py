@@ -154,7 +154,7 @@ def test_direct_agent_uses_frozen_instructions_declared_tools_and_verified_scrip
     assert [tool.name for tool in filtered.tools] == ["declared_tool", "execute"]
 
 
-def test_delegate_agent_is_an_isolated_task_subagent(tmp_path: Path, monkeypatch):
+def test_delegate_agent_is_an_optional_task_subagent_with_parent_tools(tmp_path: Path, monkeypatch):
     created_agents: list[dict[str, Any]] = []
 
     class FakeStateBackend:
@@ -190,18 +190,6 @@ def test_delegate_agent_is_an_isolated_task_subagent(tmp_path: Path, monkeypatch
     def fake_create_deep_agent(**kwargs):
         created_agents.append(kwargs)
         return FakeAgent()
-
-    def fake_create_agent(model, **kwargs):
-        created_agents.append({"model": model, **kwargs})
-        return FakeAgent()
-
-    class FakeToolCallLimitMiddleware:
-        def __init__(self, **kwargs):
-            self.kwargs = kwargs
-
-    class FakeSubAgentMiddleware:
-        def __init__(self, **kwargs):
-            self.kwargs = kwargs
 
     @contextmanager
     def fake_model_http_client(*_args, **_kwargs):
@@ -271,16 +259,6 @@ def test_delegate_agent_is_an_isolated_task_subagent(tmp_path: Path, monkeypatch
         "_load_skill_runtime_dependencies",
         lambda: (FakeCompositeBackend, FakeAgentMiddleware),
     )
-    monkeypatch.setattr(
-        adapter,
-        "_load_delegate_parent_dependencies",
-        lambda: (
-            fake_create_agent,
-            FakeToolCallLimitMiddleware,
-            FakeSubAgentMiddleware,
-        ),
-    )
-
     events = asyncio.run(_collect_runtime_events(adapter, request))
 
     assert not [event for event in events if event.kind == "error"]
@@ -292,22 +270,11 @@ def test_delegate_agent_is_an_isolated_task_subagent(tmp_path: Path, monkeypatch
     assert "Frozen delegate instructions." in specialist["system_prompt"]
     assert "run_agent_script" in specialist["system_prompt"]
     assert any(type(item).__name__ == "AgentTurnLimitMiddleware" for item in specialist["middleware"])
-    assert parent["tools"] == []
+    assert [tool.name for tool in parent["tools"]] == ["parent_tool", "delete_file"]
     assert parent["checkpointer"] is not None
-    parent_task_limit = next(
-        item for item in parent["middleware"] if isinstance(item, FakeToolCallLimitMiddleware)
-    )
-    assert parent_task_limit.kwargs == {
-        "tool_name": "task",
-        "run_limit": 1,
-        "exit_behavior": "continue",
-    }
-    parent_subagent_middleware = next(
-        item for item in parent["middleware"] if isinstance(item, FakeSubAgentMiddleware)
-    )
-    assert parent_subagent_middleware.kwargs["backend"] is not specialist["backend"]
-    assert parent_subagent_middleware.kwargs["subagents"][0]["name"] == "industry-intelligence"
-    assert parent_subagent_middleware.kwargs["subagents"][0]["runnable"] is not None
+    assert parent["subagents"][0]["name"] == "industry-intelligence"
+    assert parent["subagents"][0]["runnable"] is not None
+    assert "Delegate the user request exactly once" not in parent["system_prompt"]
 
     def filtered_tool_names(middleware, tools):
         model_request = SimpleNamespace(
@@ -332,6 +299,21 @@ def test_delegate_agent_is_an_isolated_task_subagent(tmp_path: Path, monkeypatch
             SimpleNamespace(name="write_file"),
         ],
     ) == ["agent_tool", "read_file"]
+
+    parent_policy = next(
+        item
+        for item in parent["middleware"]
+        if type(item).__name__ == "RunToolPolicyMiddleware"
+    )
+    assert filtered_tool_names(
+        parent_policy,
+        [
+            parent_tool,
+            SimpleNamespace(name="read_file"),
+            SimpleNamespace(name="write_file"),
+            SimpleNamespace(name="task"),
+        ],
+    ) == ["parent_tool", "read_file", "write_file", "task"]
 
 
 def test_delegated_agent_only_exposes_frozen_read_only_resources():

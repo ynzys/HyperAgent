@@ -8,7 +8,7 @@ HyperAgent 是 Deep Agents 的可视化本地运行 Harness，不重建其已有
 
 Deep Agents 负责：
 
-- 原生文件、搜索、编辑和执行工具：`ls`、`read_file`、`glob`、`grep`、`write_file`、`edit_file`、`delete`、`execute`。
+- 原生文件、搜索、编辑和执行工具：`ls`、`read_file`、`glob`、`grep`、`write_file`、`edit_file`、`delete_file`、`execute`。
 - `task` 子 Agent。
 - LangGraph checkpoint、流式执行、上下文压缩与原生 HITL interrupt/resume。
 
@@ -84,7 +84,7 @@ Command(resume={ decisions })
 | 字段 | 作用的原生工具 |
 | --- | --- |
 | `filesystem_read` | `ls`、`read_file`、`glob`、`grep` |
-| `filesystem_write` | `write_file`、`edit_file`、`delete` |
+| `filesystem_write` | `write_file`、`edit_file`、`delete_file` |
 | `execute` | `execute` |
 | `execution_backend` | `filesystem` 或 `local_shell` |
 

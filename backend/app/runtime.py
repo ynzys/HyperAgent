@@ -887,7 +887,10 @@ def _native_tool_policy(
     if policy.filesystem_read is PermissionDecision.DENY:
         denied.update({"ls", "read_file", "glob", "grep"})
     if policy.filesystem_write is PermissionDecision.DENY:
-        denied.update({"write_file", "edit_file", "delete"})
+        # DeepAgents 0.6.x does not provide a delete tool. HyperAgent adds
+        # `delete_file` below; keep the historical `delete` spelling here so
+        # an older/future native tool cannot bypass the same policy.
+        denied.update({"write_file", "edit_file", "delete_file", "delete"})
     if policy.execute is PermissionDecision.DENY:
         denied.add("execute")
         denied.add("task")
@@ -941,9 +944,10 @@ def _system_prompt_for_run(
     prompt = (
         "You are HyperAgent. Use the native Deep Agents tools only when they help answer the user. "
         "Filesystem paths are relative to the selected project. Respect any tool approval interrupts. "
-        "The native filesystem virtual root `/` is the selected project root. Use paths such as `/test.txt` "
-        "or `/subdir/file.txt` for project files. Do not call `pwd` to discover the project path; the `execute` "
-        "tool already runs with the selected project as its working directory. When using `execute`, use paths "
+        "The native filesystem virtual root `/` is the selected project root. Write project files directly under "
+        "that root, using paths such as `/test.txt` or `/subdir/file.txt`. Do not call `pwd` to discover the project "
+        "path; the `execute` tool already runs with the selected "
+        "project as its working directory. When using `execute`, use paths "
         "relative to that working directory and do not pass host paths such as `/c/...` or `C:\\...` to native "
         "filesystem tools. "
         "Chat attachments are stored outside the selected project filesystem; do not use filesystem or shell tools "
@@ -1054,6 +1058,7 @@ def _delegated_agent_permissions(*, scripts_available: bool) -> list[Any]:
 def _delegated_agent_prompt(
     instructions: str,
     *,
+    original_request: str = "",
     scripts_available: bool,
     script_runner_available: bool = False,
 ) -> str:
@@ -1068,8 +1073,11 @@ def _delegated_agent_prompt(
         if scripts_available
         else "This delegated Agent has no script resources and no shell access."
     )
+    request_context = original_request.strip()
     return (
         f"{instructions.strip()}\n\n"
+        "Original user request (authoritative context):\n"
+        f"{request_context}\n\n"
         "Delegated-mode constraints: use only the tools and read-only resources exposed to you. "
         "Do not inspect the host environment, run shell commands, access project files, or create files. "
         f"{resource_note}"
@@ -1147,7 +1155,7 @@ def _native_interrupts(policy: PermissionPolicy, *, local_shell: bool) -> dict[s
         if policy.filesystem_read is PermissionDecision.INTERRUPT:
             interrupts.update({"ls": True, "read_file": True, "glob": True, "grep": True})
         if policy.filesystem_write is PermissionDecision.INTERRUPT:
-            interrupts.update({"write_file": True, "edit_file": True, "delete": True})
+            interrupts.update({"write_file": True, "edit_file": True, "delete_file": True, "delete": True})
     if policy.execute is PermissionDecision.INTERRUPT:
         interrupts["execute"] = True
         interrupts["task"] = True
@@ -1746,6 +1754,60 @@ def _builtin_agent_script_tool(
     )
 
 
+def _native_delete_file_tool(
+    *,
+    project_root: Path,
+    policy: PermissionPolicy,
+) -> Any:
+    """Build the project-rooted single-file delete tool absent from DA 0.6.x."""
+
+    from langchain_core.tools import StructuredTool
+    from pydantic import BaseModel, ConfigDict, Field
+
+    class DeleteFileInput(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+
+        file_path: str = Field(
+            description="Absolute virtual path to one file to delete under the selected project root.",
+        )
+
+    resolved_root = project_root.resolve()
+
+    def delete_file(file_path: str) -> str:
+        if policy.filesystem_write is PermissionDecision.DENY:
+            return "Permission denied by project policy: filesystem write is disabled for this Run."
+        if not isinstance(file_path, str) or not file_path.startswith("/"):
+            return "Error: file_path must be an absolute virtual path beginning with '/'."
+        virtual_path = Path(file_path.replace("/", os.sep))
+        if any(part in {"", ".", ".."} for part in virtual_path.parts):
+            return "Error: file_path must not contain '.', '..', or empty path segments."
+        lexical_target = resolved_root / Path(*virtual_path.parts[1:])
+        target = lexical_target.resolve(strict=False)
+        try:
+            target.relative_to(resolved_root)
+        except ValueError:
+            return "Error: file_path must stay within the selected project root."
+        if lexical_target.is_symlink():
+            lexical_target.unlink()
+            return f"Deleted {file_path}."
+        if not target.exists():
+            return f"Error: file not found: {file_path}"
+        if not target.is_file():
+            return f"Error: delete_file only deletes one file, not directories: {file_path}"
+        target.unlink()
+        return f"Deleted {file_path}."
+
+    return StructuredTool.from_function(
+        func=delete_file,
+        name="delete_file",
+        args_schema=DeleteFileInput,
+        description=(
+            "Delete one file under the selected project root. The path must be an absolute virtual path. "
+            "Directories are not deleted."
+        ),
+    )
+
+
 def _agent_turn_limit_middleware(AgentMiddleware: Any, max_turns: int | None) -> Any | None:
     """Bound an Agent profile's model loop when DeepAgents has no per-spec limit."""
 
@@ -2248,7 +2310,11 @@ def _normalize_todo_item_titles(
             repaired_todos.append(todo)
     if item_aliases.get(str(tool_name), {}).get("has_status", False):
         for index, todo in enumerate(repaired_todos):
-            if not isinstance(todo, dict) or "status" in todo or "completed" not in todo:
+            if (
+                not isinstance(todo, dict)
+                or "status" in todo
+                or not isinstance(todo.get("completed"), bool)
+            ):
                 continue
             repaired_todo = dict(todo)
             repaired_todo["status"] = "completed" if repaired_todo.pop("completed") else "pending"
@@ -3093,6 +3159,17 @@ class DeepAgentsAdapter:
                             source="builtin",
                             requires_approval=policy.execute is PermissionDecision.INTERRUPT,
                         )
+                    if policy is not None and not base_chat and not delegate_agent:
+                        # DeepAgents 0.6.x has no native delete operation. Add
+                        # the guarded HyperAgent implementation to the same
+                        # bundle so events and approvals see it as a native tool.
+                        tool_bundle.add_tools(
+                            [_native_delete_file_tool(project_root=request.project_path, policy=policy)],
+                            source=DEFAULT_TOOL_SOURCE,
+                            requires_approval=False,
+                        )
+                        active_tool_bundle = ToolBundle.combine(tool_bundle, agent_tool_bundle)
+                        self._register_active_tool_bundle(request.run_id, active_tool_bundle)
                     base_chat_tool_names = tool_bundle.base_chat_tool_names if base_chat else frozenset()
                     tool_instructions = (
                         tool_bundle.system_prompt_instructions
@@ -3456,6 +3533,7 @@ class DeepAgentsAdapter:
                                         "interrupt_on": agent_interrupts or None,
                                         "system_prompt": _delegated_agent_prompt(
                                             str(request.agent_profile.get("instructions", "")),
+                                            original_request=request.prompt,
                                             scripts_available=agent_script_root is not None,
                                             script_runner_available=script_runner_available,
                                         ),
@@ -3540,9 +3618,13 @@ class DeepAgentsAdapter:
                                                 system_prompt=(
                                                     "Delegate the user request exactly once to the configured "
                                                     "specialist Agent, then present its result without performing "
-                                                    "independent research."
-                                                ),
-                                            )
+                                                    "independent research. The specialist is an isolated new "
+                                                    "conversation and cannot see this parent conversation. Your "
+                                                    "task invocation MUST include the complete original user request, "
+                                                    "all explicit constraints, desired output, relevant paths, and "
+                                                    "any context needed to complete the work. Do not summarize away "
+                                                    "requirements or assume the specialist can infer omitted context."
+                                                ),                                            )
                                         else:
                                             agent = create_deep_agent(
                                                 model=model,

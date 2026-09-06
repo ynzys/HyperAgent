@@ -76,7 +76,8 @@ function eventAgentLabel(payload: Record<string, unknown>, translate: Translate)
   const name = payloadString(payload, ["agent_name"]);
   if (!role && !name) return null;
   const roleLabel = role === "child" ? translate("chat.childAgent") : translate("chat.parentAgent");
-  return `${roleLabel}${name ? `: ${name}` : ""}`;
+  const displayName = role !== "child" && name?.toLowerCase() === "parent-agent" ? null : name;
+  return `${roleLabel}${displayName ? `: ${displayName}` : ""}`;
 }
 
 function toolEventDepths(events: RunEvent[]) {

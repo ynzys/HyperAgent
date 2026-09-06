@@ -134,7 +134,7 @@ def test_direct_agent_uses_frozen_instructions_declared_tools_and_verified_scrip
     assert events[1].payload["subtype"] == "agent_loaded"
     assert captured["agent"]["system_prompt"] == "Frozen specialist instructions."
     assert captured["agent"]["subagents"] == []
-    assert captured["agent"]["tools"] == [declared_tool]
+    assert [tool.name for tool in captured["agent"]["tools"]] == ["declared_tool", "delete_file"]
     assert captured["backend"]["env"]["HYPERAGENT_AGENT_ROOT"] == str(script_root)
     native_policy = next(
         item
@@ -1164,6 +1164,30 @@ def test_tool_argument_repair_policy_normalizes_common_todo_active_form_shape():
     }
 
 
+def test_tool_argument_repair_policy_does_not_coerce_non_boolean_todo_completed():
+    class FakeMiddleware:
+        pass
+
+    broken = AIMessage(
+        content="",
+        tool_calls=[{
+            "name": "write_todos",
+            "args": {"todos": [
+                {"content": "String value", "completed": "false"},
+                {"content": "Integer value", "completed": 1},
+            ]},
+            "id": "call-non-boolean-completed",
+            "type": "tool_call",
+        }],
+    )
+    middleware = runtime._tool_argument_repair_policy(FakeMiddleware)
+    request = _fake_repair_request(("write_todos", FakeTodosSchema))
+
+    result = middleware.wrap_model_call(request, lambda _request: broken)
+
+    assert result is broken
+
+
 def test_tool_argument_repair_policy_decodes_stringified_args_objects():
     class FakeMiddleware:
         pass
@@ -1486,7 +1510,7 @@ def test_base_chat_tool_policy_exposes_only_registered_builtin_tools():
 def test_native_tool_policy_hides_denied_native_tools_without_replacing_them():
     class FakeRequest:
         def __init__(self):
-            self.tools = [SimpleNamespace(name=name) for name in ("ls", "read_file", "write_file", "edit_file", "delete", "glob", "grep", "execute", "task", "run_agent_script")]
+            self.tools = [SimpleNamespace(name=name) for name in ("ls", "read_file", "write_file", "edit_file", "delete_file", "delete", "glob", "grep", "execute", "task", "run_agent_script")]
 
         def override(self, *, tools):
             self.tools = tools
@@ -1537,6 +1561,21 @@ def test_native_tool_policy_keeps_loaded_mcp_tools_visible_to_the_model():
     ]
 
 
+def test_native_delete_file_tool_deletes_only_project_files(tmp_path: Path):
+    target = tmp_path / "remove-me.txt"
+    target.write_text("temporary", encoding="utf-8")
+    tool = runtime._native_delete_file_tool(
+        project_root=tmp_path,
+        policy=permission_policy_for_preset(ProjectPermissionPreset.FULL_ACCESS),
+    )
+
+    assert tool.invoke({"file_path": "/remove-me.txt"}) == "Deleted /remove-me.txt."
+    assert not target.exists()
+    assert "must not contain" in tool.invoke({"file_path": "/../outside.txt"})
+    (tmp_path / "new-directory").mkdir()
+    assert "only deletes one file" in tool.invoke({"file_path": "/new-directory"})
+
+
 def test_native_permissions_and_interrupts_match_deep_agents_modes():
     policy = permission_policy_for_preset(ProjectPermissionPreset.CONTROLLED)
 
@@ -1555,6 +1594,7 @@ def test_native_permissions_and_interrupts_match_deep_agents_modes():
         "grep": True,
         "write_file": True,
         "edit_file": True,
+        "delete_file": True,
         "delete": True,
         "execute": True,
         "task": True,
@@ -1752,6 +1792,7 @@ def test_skill_resource_backend_is_read_only(tmp_path: Path):
                 "grep": True,
                 "write_file": True,
                 "edit_file": True,
+                "delete_file": True,
                 "delete": True,
                 "execute": True,
                 "task": True,
@@ -2046,7 +2087,7 @@ def test_mcp_capability_refs_are_resolved_into_agent_tools_and_closed(tmp_path: 
 
     assert events[-1].kind == "completed"
     assert captured["mcp_init"][1] == ("mcp:global:docs",)
-    assert captured["agent"]["tools"] == [mcp_tool]
+    assert [tool.name for tool in captured["agent"]["tools"]] == ["delete_file", mcp_tool.name]
     assert lifecycle == ["start", "close"]
     assert next(event.payload for event in events if event.kind == "runtime" and event.payload.get("phase") == "mcp_loaded") == {
         "phase": "mcp_loaded",
@@ -2153,7 +2194,7 @@ def test_builtin_tool_bundle_is_injected_and_closed(tmp_path: Path, monkeypatch)
     events = asyncio.run(_collect_runtime_events(adapter, request))
 
     assert events[-1].kind == "completed"
-    assert captured["agent"]["tools"] == [builtin_tool]
+    assert [tool.name for tool in captured["agent"]["tools"]] == [builtin_tool.name, "delete_file"]
     assert lifecycle == ["close"]
     assert not stale_temp.exists()
 
@@ -2293,8 +2334,8 @@ def test_nonvisual_attachment_keeps_raw_mcp_tools_visible_and_resolves_the_model
 
     assert not [event for event in events if event.kind.startswith("tool.")]
     agent_tools = captured["agent"]["tools"]
-    assert [tool.name for tool in agent_tools] == [vision_tool.name, publisher_tool.name]
-    assert agent_tools[0].args_schema is VisionInputs
+    assert [tool.name for tool in agent_tools] == ["delete_file", vision_tool.name, publisher_tool.name]
+    assert agent_tools[1].args_schema is VisionInputs
 
     class FakeAttachmentRequest:
         def __init__(self, messages):
@@ -2312,7 +2353,7 @@ def test_nonvisual_attachment_keeps_raw_mcp_tools_visible_and_resolves_the_model
     assert "The user attached an image without a written request." in hydrated.messages[0].content
     assert "Image attachment unavailable" not in hydrated.messages[0].content
 
-    assert agent_tools[0].invoke({"image_base64": "attachment://current_image_1"}) == "A diagram with three connected stages."
+    assert agent_tools[1].invoke({"image_base64": "attachment://current_image_1"}) == "A diagram with three connected stages."
     assert vision_tool.calls == [{"image_base64": "cG5nIQ=="}]
 
     class FakeModelRequest:
@@ -2327,7 +2368,7 @@ def test_nonvisual_attachment_keeps_raw_mcp_tools_visible_and_resolves_the_model
         FakeModelRequest([SimpleNamespace(name="glob"), *agent_tools]),
         lambda model_request: model_request,
     )
-    assert [tool.name for tool in allowed.tools] == ["glob", vision_tool.name, publisher_tool.name]
+    assert [tool.name for tool in allowed.tools] == ["glob", "delete_file", vision_tool.name, publisher_tool.name]
 
 
 def test_deep_agents_adapter_records_visual_input_rejection_from_the_production_attachment_middleware(tmp_path: Path, monkeypatch):

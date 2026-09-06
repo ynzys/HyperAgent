@@ -134,6 +134,22 @@ describe("RunTimeline", () => {
     expect(screen.getAllByText((_, element) => element?.textContent === "Child Agent · Tool started: web_search")[0]).toBeInTheDocument();
   });
 
+  it("hides the default parent-agent name while preserving child agent names", async () => {
+    vi.spyOn(api, "events").mockImplementation((_runId, handler) => {
+      handler({ kind: "tool.started", sequence: 1, payload: { tool_call_id: "parent", tool: { name: "glob" }, agent_role: "parent", agent_name: "parent-agent" } });
+      handler({ kind: "tool.started", sequence: 2, payload: { tool_call_id: "child", tool: { name: "read_file" }, agent_role: "child", agent_name: "research-agent" } });
+      handler({ kind: "end", sequence: null, payload: {} });
+      return { close: vi.fn() };
+    });
+
+    render(<RunTimeline run={run} approvals={[]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Show event log" }));
+
+    expect(await screen.findByText("Main Agent · Tool started: glob")).toBeInTheDocument();
+    expect(screen.queryByText("Main Agent: parent-agent · Tool started: glob")).not.toBeInTheDocument();
+    expect(screen.getByText("Child Agent: research-agent · Tool started: read_file")).toBeInTheDocument();
+  });
+
   it("uses explicit agent identity from tool events", () => {
     expect(runEventTimelineLabel({
       kind: "tool.completed",

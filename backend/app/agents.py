@@ -431,7 +431,17 @@ class AgentManager:
             if len(content_override.encode("utf-8")) > _MAX_SKILL_FILE_BYTES:
                 raise ValueError("AGENT.md is too large")
             content = content_override
-        metadata = _parse_frontmatter(content)
+        try:
+            metadata = _parse_frontmatter(content)
+        except ValueError as exc:
+            agent_message = {
+                "SKILL.md must begin with YAML frontmatter": "AGENT.md must begin with YAML frontmatter",
+                "SKILL.md frontmatter is not valid YAML": "AGENT.md frontmatter is not valid YAML",
+                "SKILL.md frontmatter must be a mapping": "AGENT.md frontmatter must be a mapping",
+            }.get(str(exc))
+            if agent_message is None:
+                raise
+            raise ValueError(agent_message) from exc
         unexpected_fields = sorted(set(metadata) - _AGENT_MANIFEST_FIELDS)
         if unexpected_fields:
             raise ValueError(

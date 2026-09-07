@@ -150,6 +150,36 @@ def test_manifest_rejects_unsupported_tools_field(tmp_path: Path):
         manager.install_local("global", str(source))
 
 
+@pytest.mark.parametrize(
+    ("content", "expected_error"),
+    [
+        ("", "AGENT.md must begin with YAML frontmatter"),
+        (
+            "---\nname: [invalid\n---\n\nInstructions.\n",
+            "AGENT.md frontmatter is not valid YAML",
+        ),
+        (
+            "---\n- name\n- invalid-agent\n---\n\nInstructions.\n",
+            "AGENT.md frontmatter must be a mapping",
+        ),
+    ],
+)
+def test_manifest_frontmatter_errors_identify_agent_file(
+    tmp_path: Path,
+    content: str,
+    expected_error: str,
+):
+    manager = AgentManager(tmp_path / "data", tmp_path / "distribution")
+    source = tmp_path / "source" / "invalid-agent"
+    source.mkdir(parents=True)
+    (source / "AGENT.md").write_text(content, encoding="utf-8")
+
+    with pytest.raises(ValueError) as exc_info:
+        manager.install_local("global", str(source))
+
+    assert str(exc_info.value) == expected_error
+
+
 def test_builtin_research_analyst_is_a_web_only_profile(tmp_path: Path):
     distribution_root = Path(__file__).parents[1] / "app" / "agents"
     profile = AgentManager(tmp_path / "data", distribution_root).resolve("industry-intelligence")

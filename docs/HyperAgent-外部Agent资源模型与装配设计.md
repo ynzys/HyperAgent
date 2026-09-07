@@ -1,9 +1,9 @@
 # HyperAgent：外部 Agent 资源模型与 DeepAgents 装配设计
 
-> 状态：**目标结构已确认，尚未实现 v2**。  
+> 状态：**v2 基础解析与运行时装配已实现**；`scripts.external`、`cli`、独立脚本/CLI 注册表仍未实现。
 > 日期：2026-09-07。  
 > 目标：让可分享的外部 Agent 足够自包含，同时不允许 Agent 包安装 MCP、取得额外权限，或污染全局资源。  
-> 本文描述的 `schema_version: 2` 是建议中的后续格式；当前已实现格式见第 2 节，代码事实优先。
+> 本文描述 `schema_version: 2` 的目标边界；当前代码已支持其中的 `native`、`builtin`、`mcp`、`skills.bundled/external`、`scripts.bundled`。代码事实优先。
 
 ## 1. 要解决的问题
 
@@ -66,7 +66,7 @@ max_turns: 24
 
 这个格式的特点是使用精确的本地资源 ID：`builtin:*`、`mcp:<scope>:<name>` 与 `global/...` Skill。它适合 HyperAgent 自带、受控发布的 Agent，但会使分享给其他安装环境的 Agent 与本地命名、作用域和安装状态强耦合。
 
-本文提议的 v2 不是对当前格式做静默语义修改。迁移期间应继续支持 v1，并只在 `schema_version: 2` 时启用新的解析器。未知字段必须拒绝，不得静默忽略。
+v2 不会对旧格式做静默语义修改。迁移期间继续支持 v1，只有 `schema_version: 2` 启用新解析器。未知字段必须拒绝，不得静默忽略。
 
 ## 3. v2 的核心概念
 
@@ -332,7 +332,7 @@ industry-intelligence/
 
 1. 校验文件树、frontmatter、资源路径和来源信息。
 2. 将整个包保存到 Agent 自己的作用域目录（builtin/global/project 的 Agent 目录）。
-3. `bundled.skills` 和 `bundled.scripts` 只通过该 Agent 的私有根目录解析。
+3. `skills.bundled` 和 `scripts.bundled` 只通过该 Agent 的私有根目录解析。
 4. 不向 global/project Skill catalog 写入记录，不覆盖同名 Skill，不创建 MCP 配置，不写入密钥。
 5. 卸载 Agent 时，私有 bundle 随 Agent 一并移除；其他全局或项目资源不受影响。
 

@@ -176,6 +176,7 @@ class RuntimeService:
             )
         ]
         resolved_mcp: list[str] = []
+        resolved_mcp_tool_filters: dict[str, list[str]] = {}
         for ref in (*profile.mcp_capability_refs, *profile.optional_mcp_capability_refs):
             parts = ref.split(":", 2)
             available = len(parts) == 3 and parts[1] in {"global", "project"}
@@ -187,6 +188,32 @@ class RuntimeService:
                     available = False
             if resolve(ref, optional=ref in profile.optional_mcp_capability_refs, available=available):
                 resolved_mcp.append(ref)
+
+        def resolve_v2_mcp(requirement, *, optional: bool) -> None:
+            scopes = (requirement.scope,) if requirement.scope else ("project", "global")
+            resolved_ref = None
+            for scope in scopes:
+                try:
+                    config = self.mcp_manager.server_config(scope, requirement.server, Path(project.canonical_path))
+                    if bool(config.get("enabled", False)) and bool(config.get("trusted", False)):
+                        resolved_ref = f"mcp:{scope}:{requirement.server}"
+                        break
+                except (ValueError, TypeError):
+                    continue
+            display = f"mcp:{requirement.scope or 'auto'}:{requirement.server}"
+            if not resolve(display, optional=optional, available=resolved_ref is not None):
+                return
+            if resolved_ref is None:
+                return
+            if resolved_ref not in resolved_mcp:
+                resolved_mcp.append(resolved_ref)
+            if requirement.tools is not None:
+                resolved_mcp_tool_filters[resolved_ref] = list(requirement.tools)
+
+        for requirement in profile.mcp_requirements:
+            resolve_v2_mcp(requirement, optional=False)
+        for requirement in profile.optional_mcp_requirements:
+            resolve_v2_mcp(requirement, optional=True)
 
         resolved_skill_descriptors = []
         for ref in (*profile.skill_refs, *profile.optional_skill_refs):
@@ -218,13 +245,37 @@ class RuntimeService:
                 }
             )
 
+        bundled_skill_resources: list[dict[str, Any]] = []
+        for raw_path in profile.bundled_skill_paths:
+            target = (agent_directory / raw_path).resolve()
+            try:
+                target.relative_to(agent_directory.resolve())
+                content_hash, resource_count = _tree_fingerprint(target)
+                available = target.is_dir() and (target / "SKILL.md").is_file()
+            except (OSError, ValueError):
+                available = False
+                content_hash = ""
+                resource_count = 0
+            if not resolve(raw_path, optional=False, available=available):
+                continue
+            bundled_skill_resources.append(
+                {
+                    "path": raw_path,
+                    "name": Path(raw_path).name,
+                    "content_hash": content_hash,
+                    "resource_count": resource_count,
+                }
+            )
+
         frozen_profile = profile.model_dump(mode="json")
         frozen_profile["script_root"] = str(agent_directory)
         frozen_profile["script_resources"] = script_resources
+        frozen_profile["bundled_skill_resources"] = bundled_skill_resources
         declared = {
             "builtin": list(profile.builtin_capability_refs),
             "mcp": list(profile.mcp_capability_refs),
             "skills": list(profile.skill_refs),
+            "bundled_skills": list(profile.bundled_skill_paths),
             "scripts": list(profile.script_paths),
             "optional": {
                 "builtin": list(profile.optional_builtin_capability_refs),
@@ -251,6 +302,7 @@ class RuntimeService:
             ],
             "resolved_builtin_refs": resolved_builtin,
             "resolved_mcp_refs": resolved_mcp,
+            "resolved_mcp_tool_filters": resolved_mcp_tool_filters,
             "resolved_skills": [
                 descriptor.model_dump(mode="json")
                 for descriptor in resolved_skill_descriptors
@@ -930,8 +982,11 @@ class RuntimeService:
                         if isinstance(ref, str)
                     )
                 if agent_mode == "direct":
+                    inherits_parent = bool(agent_profile_snapshot.get("inherits_parent_capabilities", False))
                     builtin_capability_refs = tuple(
-                        agent_builtin_capability_refs
+                        dict.fromkeys((*builtin_capability_refs, *agent_builtin_capability_refs))
+                        if inherits_parent
+                        else agent_builtin_capability_refs
                     )
                 web_access_snapshot = run.capability_snapshot.get("web_access")
                 web_search_limit = DEFAULT_WEB_SEARCH_MAX_CALLS_PER_RUN
@@ -977,18 +1032,33 @@ class RuntimeService:
                     ref for ref in (run.capability_snapshot.get("mcp", {}).get("refs", []) if isinstance(run.capability_snapshot.get("mcp"), dict) else [])
                     if isinstance(ref, str)
                 )
+                mcp_tool_filters: dict[str, tuple[str, ...]] = {}
                 agent_mcp_capability_refs: tuple[str, ...] = ()
+                agent_mcp_tool_filters: dict[str, tuple[str, ...]] = {}
                 agent_skill_sources = None
                 if isinstance(agent_snapshot, dict) and agent_profile_snapshot is not None:
                     agent_mcp_capability_refs = tuple(
                         ref for ref in agent_snapshot.get("resolved_mcp_refs", [])
                         if isinstance(ref, str)
                     )
+                    raw_filters = agent_snapshot.get("resolved_mcp_tool_filters", {})
+                    if isinstance(raw_filters, dict):
+                        agent_mcp_tool_filters = {
+                            ref: tuple(tools)
+                            for ref, tools in raw_filters.items()
+                            if isinstance(ref, str)
+                            and isinstance(tools, list)
+                            and all(isinstance(tool, str) for tool in tools)
+                        }
                     agent_skill_sources = self._agent_skill_sources_for_run(agent_snapshot, project)
                 if agent_mode == "direct":
+                    inherits_parent = bool(agent_profile_snapshot.get("inherits_parent_capabilities", False))
                     mcp_capability_refs = tuple(
-                        agent_mcp_capability_refs
+                        dict.fromkeys((*mcp_capability_refs, *agent_mcp_capability_refs))
+                        if inherits_parent
+                        else agent_mcp_capability_refs
                     )
+                    mcp_tool_filters = agent_mcp_tool_filters if agent_mcp_tool_filters else {}
                 request = RunRequest(
                     run_id=run_id,
                     thread_id=binding["thread_id"],
@@ -1003,6 +1073,7 @@ class RuntimeService:
                     skill_sources=self.skill_manager.sources_for_runtime(project),
                     mcp_manager=self.mcp_manager,
                     mcp_capability_refs=mcp_capability_refs,
+                    mcp_tool_filters=mcp_tool_filters,
                     builtin_capability_refs=builtin_capability_refs,
                     builtin_tool_bundle=(
                         self.builtin_tool_catalog.resolve(
@@ -1033,6 +1104,7 @@ class RuntimeService:
                         else None
                     ),
                     agent_mcp_capability_refs=agent_mcp_capability_refs if agent_mode == "delegate" else (),
+                    agent_mcp_tool_filters=agent_mcp_tool_filters if agent_mode == "delegate" else {},
                     agent_skill_sources=agent_skill_sources,
                     attachments=attachments,
                     attachment_reader=self.attachments.read,

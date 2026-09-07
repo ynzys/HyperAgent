@@ -6,7 +6,7 @@ import contextvars
 from collections.abc import AsyncIterator, Callable
 from concurrent.futures import CancelledError as FutureCancelledError, TimeoutError as FutureTimeoutError
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 import json
 import logging
 import locale
@@ -507,10 +507,14 @@ class RunRequest:
     cancel_event: threading.Event | None = None
     skill_sources: SkillSources | None = None
     mcp_capability_refs: tuple[str, ...] = ()
+    mcp_tool_filters: dict[str, tuple[str, ...]] = field(default_factory=dict)
     mcp_manager: McpManager | None = None
     builtin_capability_refs: tuple[str, ...] = ()
     builtin_tool_bundle: ToolBundle | None = None
     agent_mcp_capability_refs: tuple[str, ...] = ()
+    # Ref -> allowed MCP tool names. Absent means the Agent may use the
+    # server's complete tool set after the MCP server's own policy applies.
+    agent_mcp_tool_filters: dict[str, tuple[str, ...]] = field(default_factory=dict)
     agent_builtin_tool_bundle: ToolBundle | None = None
     agent_skill_sources: SkillSources | None = None
     attachments: tuple[StoredAttachment, ...] = ()
@@ -999,6 +1003,29 @@ def _mcp_loaded_runtime_payload(
         "tool_count": len(tool_names),
         "servers": servers,
     }
+
+
+def _filter_mcp_tools_for_agent(
+    tools: list[Any], filters: Mapping[str, tuple[str, ...]]
+) -> list[Any]:
+    """Apply a v2 Agent MCP allowlist after the server has enumerated tools."""
+
+    prefixes = {
+        f"mcp__{parts[1]}__{parts[2]}__": set(allowed)
+        for ref, allowed in filters.items()
+        if len((parts := ref.split(":", 2))) == 3
+    }
+    if not prefixes:
+        return tools
+    filtered: list[Any] = []
+    for tool in tools:
+        name = getattr(tool, "name", None)
+        if not isinstance(name, str):
+            continue
+        matching = next((prefix for prefix in prefixes if name.startswith(prefix)), None)
+        if matching is None or name.removeprefix(matching) in prefixes[matching]:
+            filtered.append(tool)
+    return filtered
 
 
 def _native_permissions(policy: PermissionPolicy, *, skills_enabled: bool = False) -> list[Any]:
@@ -1602,6 +1629,50 @@ def _agent_script_root(profile: dict[str, Any] | None) -> Path | None:
         if not target.is_dir() or content_hash != expected_hash:
             raise RuntimeError(f"Frozen Agent script resource '{raw_path}' is no longer available unchanged")
     return root
+
+
+def _agent_bundled_skill_root(profile: dict[str, Any] | None) -> tuple[Path, frozenset[str]] | None:
+    """Validate and expose only the bundled Skills frozen with an Agent."""
+
+    if profile is None:
+        return None
+    resources = profile.get("bundled_skill_resources")
+    if not resources:
+        return None
+    root_value = profile.get("script_root")
+    if not isinstance(root_value, str) or not root_value:
+        raise RuntimeError("Agent bundled Skill snapshot is invalid")
+    root = Path(root_value).resolve()
+    parents: set[Path] = set()
+    names: set[str] = set()
+    for resource in resources:
+        if not isinstance(resource, dict):
+            raise RuntimeError("Agent bundled Skill snapshot is invalid")
+        raw_path = resource.get("path")
+        name = resource.get("name")
+        expected_hash = resource.get("content_hash")
+        candidate = Path(raw_path) if isinstance(raw_path, str) else None
+        if (
+            candidate is None
+            or candidate.is_absolute()
+            or ".." in candidate.parts
+            or not isinstance(name, str)
+            or not isinstance(expected_hash, str)
+        ):
+            raise RuntimeError("Agent bundled Skill snapshot is invalid")
+        target = (root / candidate).resolve()
+        try:
+            target.relative_to(root)
+            content_hash, _resource_count = _tree_fingerprint(target)
+        except (OSError, ValueError):
+            raise RuntimeError(f"Frozen Agent bundled Skill '{raw_path}' is no longer available unchanged") from None
+        if not target.is_dir() or not (target / "SKILL.md").is_file() or content_hash != expected_hash:
+            raise RuntimeError(f"Frozen Agent bundled Skill '{raw_path}' is no longer available unchanged")
+        parents.add(target.parent)
+        names.add(name)
+    if len(parents) != 1:
+        raise RuntimeError("Frozen Agent bundled Skills must share one directory")
+    return next(iter(parents)), frozenset(names)
 
 
 def _terminate_agent_script_process(process: Any) -> bool:
@@ -3125,10 +3196,25 @@ class DeepAgentsAdapter:
                         if direct_agent or delegate_agent
                         else None
                     )
+                    agent_bundled_skill = (
+                        _agent_bundled_skill_root(request.agent_profile)
+                        if direct_agent or delegate_agent
+                        else None
+                    )
+                    raw_native_allow = request.agent_profile.get("native_tool_allowlist") if request.agent_profile else None
+                    raw_native_deny = request.agent_profile.get("native_tool_denylist", []) if request.agent_profile else []
+                    native_allow = (
+                        frozenset(value for value in raw_native_allow if isinstance(value, str))
+                        if isinstance(raw_native_allow, list)
+                        else None
+                    )
+                    native_deny = frozenset(value for value in raw_native_deny if isinstance(value, str)) if isinstance(raw_native_deny, list) else frozenset()
+                    # v1 profiles preserve their historical script-only native
+                    # exposure. v2 profiles use an explicit allowlist.
                     agent_native_tool_names = (
-                        frozenset({"execute"})
-                        if agent_script_root is not None
-                        else frozenset()
+                        (native_allow or frozenset()) - native_deny
+                        if native_allow is not None
+                        else (frozenset({"execute"}) if agent_script_root is not None else frozenset())
                     )
                     script_runner_available = (
                         delegate_agent
@@ -3174,9 +3260,11 @@ class DeepAgentsAdapter:
                         and not direct_agent
                     )
                     agent_skills_enabled = bool(
-                        request.agent_skill_sources
-                        and request.agent_skill_sources.enabled
-                        and request.agent_profile is not None
+                        request.agent_profile is not None
+                        and (
+                            (request.agent_skill_sources and request.agent_skill_sources.enabled)
+                            or agent_bundled_skill is not None
+                        )
                     )
                     skills_enabled = parent_skills_enabled or agent_skills_enabled
                     mcp_tools: list[Any] = []
@@ -3235,6 +3323,19 @@ class DeepAgentsAdapter:
                                         allowed_skill_names=names,
                                     )
                                     agent_skill_middleware_sources.append((route, f"Agent {scope.title()}"))
+                            if agent_bundled_skill is not None:
+                                bundled_root, bundled_names = agent_bundled_skill
+                                route = "/agent-skills/bundled/"
+                                agent_skill_routes[route] = _read_only_skill_backend(
+                                    FilesystemBackend,
+                                    root_dir=bundled_root,
+                                    allowed_skill_names=bundled_names,
+                                )
+                                agent_skill_middleware_sources.append((route, "Agent Bundled"))
+                        if direct_agent:
+                            # Direct profiles share the main backend, so their
+                            # frozen Agent Skill routes must be mounted there.
+                            skill_routes.update(agent_skill_routes)
                         if skill_routes:
                             backend = CompositeBackend(
                                 default=backend,
@@ -3281,6 +3382,9 @@ class DeepAgentsAdapter:
                                     active_tool_bundle = ToolBundle.combine(tool_bundle, agent_tool_bundle)
                                     self._register_active_tool_bundle(request.run_id, active_tool_bundle)
                                     mcp_tools = mcp_run_tools.start()
+                                    mcp_tools = _filter_mcp_tools_for_agent(
+                                        mcp_tools, request.mcp_tool_filters
+                                    )
                                     publish("runtime_event", RuntimeEvent(
                                         kind="runtime",
                                         payload=_mcp_loaded_runtime_payload(
@@ -3306,6 +3410,9 @@ class DeepAgentsAdapter:
                                     active_tool_bundle = ToolBundle.combine(tool_bundle, agent_tool_bundle)
                                     self._register_active_tool_bundle(request.run_id, active_tool_bundle)
                                     agent_mcp_tools = agent_mcp_run_tools.start()
+                                    agent_mcp_tools = _filter_mcp_tools_for_agent(
+                                        agent_mcp_tools, request.agent_mcp_tool_filters
+                                    )
                                     publish("runtime_event", RuntimeEvent(
                                         kind="runtime",
                                         payload=_mcp_loaded_runtime_payload(
@@ -3466,15 +3573,20 @@ class DeepAgentsAdapter:
                                             default=delegated_backend,
                                             routes=delegated_routes,
                                         )
-                                    delegated_agent_tools = list(agent_tool_bundle.tools)
+                                    inherits_parent_capabilities = bool(
+                                        request.agent_profile.get("inherits_parent_capabilities", False)
+                                    )
+                                    delegated_agent_tools = list(
+                                        ToolBundle.combine(tool_bundle, agent_tool_bundle).tools
+                                        if inherits_parent_capabilities
+                                        else agent_tool_bundle.tools
+                                    )
+                                    delegated_native_tools = {"ls", "read_file", "glob", "grep"}
+                                    if native_allow is not None:
+                                        delegated_native_tools.intersection_update(native_allow)
+                                    delegated_native_tools.difference_update(native_deny)
                                     delegated_native_tool_names = frozenset(
-                                        {
-                                            "ls",
-                                            "read_file",
-                                            "glob",
-                                            "grep",
-                                            *agent_tool_bundle.tool_sources,
-                                        }
+                                        {*delegated_native_tools, *agent_tool_bundle.tool_sources}
                                     )
                                     agent_middleware: list[Any] = [
                                         _tool_argument_repair_policy(AgentMiddleware),

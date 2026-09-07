@@ -1,16 +1,29 @@
 ---
+schema_version: 2
 name: industry-intelligence
 version: 0.1.0
 description: Produces evidence-based industry intelligence briefs from public and configured sources.
 capabilities:
+  inherit: parent
+  native:
+    allow:
+      - read_file
+      - glob
+      - grep
   builtin:
-    - builtin:web-access
+    allow:
+      - builtin:web-access
   mcp:
-    - mcp:global:industry-context
+    requires:
+      - server: industry-context
+        tools:
+          - industry_context
 skills:
-  - global/industry-research-method
+  bundled:
+    - skills/industry-research-method
 scripts:
-  - scripts/
+  bundled:
+    - scripts/
 max_turns: 24
 ---
 

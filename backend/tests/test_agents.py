@@ -12,7 +12,7 @@ from app.agents import AgentManager
 from app.mcp import McpManager, McpServerRequest
 from app.mcp_adapter import McpRunToolSet
 from app.models import RuntimeEvent
-from app.runtime import _agent_script_root
+from app.runtime import _agent_script_root, _filter_mcp_tools_for_agent
 from app.service import RuntimeService
 from app.skills import SkillManager
 from app.store import Store
@@ -141,12 +141,172 @@ def test_builtin_research_analyst_is_a_web_only_profile(tmp_path: Path):
     profile = AgentManager(tmp_path / "data", distribution_root).resolve("industry-intelligence")
 
     assert profile.builtin_capability_refs == (WEB_ACCESS_CAPABILITY,)
-    assert profile.mcp_capability_refs == ("mcp:global:industry-context",)
-    assert profile.skill_refs == ("global/industry-research-method",)
+    assert profile.mcp_capability_refs == ()
+    assert [(item.server, item.tools) for item in profile.mcp_requirements] == [
+        ("industry-context", ("industry_context",)),
+    ]
+    assert profile.skill_refs == ()
+    assert profile.bundled_skill_paths == ("skills/industry-research-method",)
     assert profile.script_paths == ("scripts/",)
+    assert profile.native_tool_allowlist == ("read_file", "glob", "grep")
     assert profile.max_turns == 24
     assert "publication date from" in profile.instructions
     assert "Sources" in profile.instructions
+
+
+def test_v2_manifest_separates_native_external_and_bundled_resources(tmp_path: Path):
+    distribution_root = tmp_path / "distribution"
+    directory = distribution_root / "portable-research"
+    bundled_skill = directory / "skills" / "evidence-grading"
+    bundled_skill.mkdir(parents=True)
+    (bundled_skill / "SKILL.md").write_text(
+        "---\nname: evidence-grading\ndescription: Grade sources\n---\n\nGrade evidence.\n",
+        encoding="utf-8",
+    )
+    (directory / "scripts").mkdir()
+    (directory / "scripts" / "check.py").write_text("print('ok')\n", encoding="utf-8")
+    (directory / "AGENT.md").write_text(
+        """---
+schema_version: 2
+name: portable-research
+version: 1.0.0
+description: Portable research Agent
+capabilities:
+  inherit: parent
+  native:
+    allow: [read_file, glob]
+    deny: [write_file]
+  builtin:
+    allow: [builtin:web-access]
+  mcp:
+    requires:
+      - server: industry-context
+        tools: [search]
+skills:
+  external:
+    prefers: [global/research-method]
+  bundled: [skills/evidence-grading]
+scripts:
+  bundled: [scripts/]
+---
+
+Research carefully.
+""",
+        encoding="utf-8",
+    )
+
+    profile = AgentManager(tmp_path / "state", distribution_root).resolve("portable-research")
+
+    assert profile.native_tool_allowlist == ("read_file", "glob")
+    assert profile.native_tool_denylist == ("write_file",)
+    assert profile.inherits_parent_capabilities is True
+    assert profile.builtin_capability_refs == (WEB_ACCESS_CAPABILITY,)
+    assert profile.optional_skill_refs == ("global/research-method",)
+    assert profile.bundled_skill_paths == ("skills/evidence-grading",)
+    assert [(item.server, item.tools) for item in profile.mcp_requirements] == [
+        ("industry-context", ("search",)),
+    ]
+
+
+def test_v2_manifest_rejects_unmanaged_external_scripts(tmp_path: Path):
+    manager = AgentManager(tmp_path / "state", tmp_path / "distribution")
+    source = write_agent(tmp_path / "source", "invalid-agent")
+    (source / "AGENT.md").write_text(
+        """---
+schema_version: 2
+name: invalid-agent
+version: 1.0.0
+description: Invalid external scripts
+scripts:
+  external:
+    requires: [global/check]
+---
+
+Do not run.
+""",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="scripts.external is not supported"):
+        manager.install_local("global", str(source))
+
+
+def test_v2_mcp_tool_filter_does_not_expose_other_server_tools():
+    tools = [
+        SimpleNamespace(name="mcp__global__industry-context__search"),
+        SimpleNamespace(name="mcp__global__industry-context__admin"),
+        SimpleNamespace(name="mcp__global__other__read"),
+    ]
+
+    resolved = _filter_mcp_tools_for_agent(
+        tools,
+        {"mcp:global:industry-context": ("search",)},
+    )
+
+    assert [tool.name for tool in resolved] == [
+        "mcp__global__industry-context__search",
+        "mcp__global__other__read",
+    ]
+
+
+def test_v2_direct_agent_inherits_explicit_parent_builtin_capabilities(tmp_path: Path):
+    distribution_root = tmp_path / "distribution"
+    manager = AgentManager(tmp_path / "state", distribution_root)
+    manager.save_agent(
+        "global",
+        "portable-research",
+        """---
+schema_version: 2
+name: portable-research
+version: 1.0.0
+description: Portable research Agent
+capabilities:
+  inherit: parent
+---
+
+Research carefully.
+""",
+    )
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    store = Store(tmp_path / "state" / "foundation.sqlite3")
+    project = store.open_project(str(workspace))
+    conversation = store.create_conversation(project.id)
+    service = RuntimeService(store, agent_manager=manager)
+    _kind, _message, run = service._prepare_start(
+        conversation.id,
+        "Research this",
+        ("agent:portable-research", WEB_ACCESS_CAPABILITY),
+        (),
+    )
+
+    class CapturingAdapter:
+        def __init__(self):
+            self.request = None
+
+        def effective_context(self, _thread_id):
+            return None
+
+        async def start(self, request):
+            self.request = request
+            yield RuntimeEvent(kind="completed")
+
+    adapter = CapturingAdapter()
+    service.adapter = adapter
+    asyncio.run(
+        service._execute(
+            run.id,
+            "Research this",
+            service._profile_for_run(run),
+            service._capability_for_run(run),
+            run.permission_policy,
+            None,
+            threading.Event(),
+            (),
+        )
+    )
+
+    assert adapter.request.builtin_capability_refs == (WEB_ACCESS_CAPABILITY,)
 
 
 def test_industry_intelligence_experiment_resolves_required_skill_mcp_and_script(tmp_path: Path):
@@ -155,12 +315,7 @@ def test_industry_intelligence_experiment_resolves_required_skill_mcp_and_script
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     agent_manager = AgentManager(state_root, distribution_root)
-    skill_manager = SkillManager(state_root)
     experiment_root = distribution_root / "industry-intelligence"
-    skill_manager.install_local(
-        "global",
-        str(experiment_root / "companion-skill" / "industry-research-method"),
-    )
     mcp_manager = McpManager(state_root)
     mcp_manager.upsert(
         McpServerRequest(
@@ -180,7 +335,6 @@ def test_industry_intelligence_experiment_resolves_required_skill_mcp_and_script
     service = RuntimeService(
         store,
         agent_manager=agent_manager,
-        skill_manager=skill_manager,
         mcp_manager=mcp_manager,
     )
 
@@ -194,9 +348,11 @@ def test_industry_intelligence_experiment_resolves_required_skill_mcp_and_script
     frozen = run.capability_snapshot["agent"]
     assert frozen["resolved_builtin_refs"] == [WEB_ACCESS_CAPABILITY]
     assert frozen["resolved_mcp_refs"] == ["mcp:global:industry-context"]
-    assert [(item["scope"], item["name"]) for item in frozen["resolved_skills"]] == [
-        ("global", "industry-research-method")
-    ]
+    assert frozen["resolved_mcp_tool_filters"] == {
+        "mcp:global:industry-context": ["industry_context"]
+    }
+    assert frozen["resolved_skills"] == []
+    assert frozen["profile"]["bundled_skill_resources"][0]["path"] == "skills/industry-research-method"
     assert frozen["profile"]["script_resources"][0]["path"] == "scripts/"
     assert frozen["profile"]["max_turns"] == 24
     assert frozen["optional_missing"] == []

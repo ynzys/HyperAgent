@@ -18,6 +18,29 @@ def main_app(tmp_path, monkeypatch):
     return importlib.reload(main)
 
 
+@pytest.mark.parametrize("route,method,payload", [
+    ("/agents/install/local", "install_local", {"scope": "global", "source_path": "example", "replace": True}),
+    ("/agents/install/git", "install_git", {"scope": "global", "url": "https://example.com/agent.git", "replace": True}),
+    ("/agents/global/example/refresh", "refresh_git", {}),
+])
+@pytest.mark.parametrize("error,status,code", [
+    (PermissionError("Access denied"), 409, "agent_directory_unavailable"),
+    (OSError("Disk failure"), 500, "agent_installation_failed"),
+])
+def test_agent_installation_io_errors_are_readable_by_browser(main_app, monkeypatch, route, method, payload, error, status, code):
+    def fail(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(main_app.agent_manager, method, fail)
+    client = TestClient(main_app.app)
+    response = client.post(route, json=payload, headers={"Origin": "http://localhost:7173"})
+    assert response.status_code == status
+    assert response.headers["access-control-allow-origin"] == "http://localhost:7173"
+    assert response.json()["detail"]["code"] == code
+    if status == 409:
+        assert "File Explorer" in response.json()["detail"]["detail"]
+
+
 def _project_conversation_run(main_app, tmp_path):
     workspace = tmp_path / "workspace"
     workspace.mkdir(exist_ok=True)

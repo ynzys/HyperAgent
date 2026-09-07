@@ -132,7 +132,11 @@ def test_direct_agent_uses_frozen_instructions_declared_tools_and_verified_scrip
     events = asyncio.run(_collect_runtime_events(adapter, request))
 
     assert events[1].payload["subtype"] == "agent_loaded"
-    assert captured["agent"]["system_prompt"] == "Frozen specialist instructions."
+    assert captured["agent"]["system_prompt"].startswith("Frozen specialist instructions.")
+    assert "HYPERAGENT_AGENT_ROOT" in captured["agent"]["system_prompt"]
+    assert captured["agent"]["system_prompt"].count("Actual execution environment") == 1
+    assert str(script_root.resolve()) in captured["agent"]["system_prompt"]
+    assert "Do not use shell heredocs" in captured["agent"]["system_prompt"]
     assert captured["agent"]["subagents"] == []
     assert [tool.name for tool in captured["agent"]["tools"]] == ["declared_tool", "delete_file"]
     assert captured["backend"]["env"]["HYPERAGENT_AGENT_ROOT"] == str(script_root)
@@ -1104,6 +1108,10 @@ class FakeWriteFileSchema(BaseModel):
     content: str
 
 
+class FakeLsSchema(BaseModel):
+    path: str
+
+
 def _fake_repair_request(*tool_schemas):
     return SimpleNamespace(tools=[SimpleNamespace(name=name, args_schema=schema) for name, schema in tool_schemas])
 
@@ -1246,6 +1254,27 @@ def test_tool_argument_repair_policy_normalizes_path_to_file_path():
     assert result.tool_calls[0]["args"] == {
         "file_path": "/agent-skills/global/industry-research-method/SKILL.md"
     }
+
+
+def test_tool_argument_repair_policy_normalizes_file_path_to_path_for_ls():
+    class FakeMiddleware:
+        pass
+
+    broken = AIMessage(
+        content="",
+        tool_calls=[{
+            "name": "ls",
+            "args": {"file_path": "/html-slides"},
+            "id": "call-ls-path",
+            "type": "tool_call",
+        }],
+    )
+    middleware = runtime._tool_argument_repair_policy(FakeMiddleware)
+    request = _fake_repair_request(("ls", FakeLsSchema))
+
+    result = middleware.wrap_model_call(request, lambda _request: broken)
+
+    assert result.tool_calls[0]["args"] == {"path": "/html-slides"}
 
 
 def test_tool_argument_repair_policy_normalizes_todo_title_to_content():
@@ -1902,6 +1931,43 @@ def test_adapter_uses_native_backends_and_interrupt_configuration(
     ]) == expected_permissions
     assert captured["agent"]["interrupt_on"] == (expected_interrupts or None)
     assert captured["agent"]["subagents"] is not None
+    environment_prompt = captured["agent"]["system_prompt"]
+    assert environment_prompt.count("Actual execution environment") == 1
+    assert str(tmp_path.resolve()) in environment_prompt
+    assert "HYPERAGENT_AGENT_ROOT" not in environment_prompt
+
+
+@pytest.mark.parametrize("host", ["nt", "posix"])
+def test_execution_environment_describes_only_executor_platform(tmp_path: Path, monkeypatch, host):
+    monkeypatch.setattr(runtime, "os", SimpleNamespace(name=host, environ={"ComSpec": "C:\\Windows\\System32\\cmd.exe"}))
+    prompt = runtime._execution_environment_prompt(tmp_path, execute_available=True)
+    assert "not an isolated sandbox" in prompt
+    assert "shell-relative `dir/file`, not `/dir/file`" in prompt
+    assert str(tmp_path.resolve()) in prompt
+    assert len(prompt) < 1200
+    if host == "nt":
+        assert "shell: C:\\Windows\\System32\\cmd.exe" in prompt
+        assert "Use cmd syntax" in prompt
+        assert "/bin/sh" not in prompt
+    else:
+        assert "shell: /bin/sh" in prompt
+        assert "%VAR%" not in prompt
+        assert "cmd.exe" not in prompt
+
+
+def test_execution_environment_omitted_without_execute(tmp_path: Path):
+    assert runtime._execution_environment_prompt(
+        tmp_path, execute_available=False, agent_script_root=tmp_path / "agent",
+    ) == ""
+
+
+def test_execution_environment_includes_only_declared_agent_root(tmp_path: Path):
+    root = tmp_path / "Agent Package"
+    prompt = runtime._execution_environment_prompt(tmp_path, execute_available=True, agent_script_root=root)
+    assert f"HYPERAGENT_AGENT_ROOT={root.resolve()}" in prompt
+    assert "outside the virtual project root" in prompt
+    assert "Do not search the project or entire host" in prompt
+    assert len(prompt) < 1700
 
 
 def test_missing_policy_uses_base_chat_without_native_tools(tmp_path: Path, monkeypatch):

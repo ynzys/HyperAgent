@@ -938,6 +938,19 @@ def open_agent_directory(scope: Literal["distribution", "global", "project"], na
     return {"ok": True}
 
 
+def _agent_installation_io_error(exc: OSError) -> HTTPException:
+    logger.warning("Agent installation filesystem operation failed", exc_info=exc)
+    if isinstance(exc, PermissionError):
+        return HTTPException(409, detail=api_error(
+            "agent_directory_unavailable",
+            "Cannot replace or write the Agent directory. Close File Explorer windows/tabs "
+            "and terminals opened inside it, stop tools using it, and check directory permissions before retrying.",
+        ))
+    return HTTPException(500, detail=api_error(
+        "agent_installation_failed", "Agent installation failed during a filesystem operation. Check the runtime log.",
+    ))
+
+
 @app.post("/agents/install/local")
 def install_local_agent(body: LocalAgentInstallRequest):
     try:
@@ -949,6 +962,8 @@ def install_local_agent(body: LocalAgentInstallRequest):
         ).model_dump(mode="json")
     except ValueError as exc:
         raise _agent_http_error(exc) from exc
+    except OSError as exc:
+        raise _agent_installation_io_error(exc) from exc
 
 
 @app.post("/agents/install/git")
@@ -964,6 +979,8 @@ def install_git_agent(body: GitAgentInstallRequest):
         ).model_dump(mode="json")
     except ValueError as exc:
         raise _agent_http_error(exc) from exc
+    except OSError as exc:
+        raise _agent_installation_io_error(exc) from exc
 
 
 @app.post("/agents/{scope}/{name}/refresh")
@@ -972,6 +989,8 @@ def refresh_git_agent(scope: Literal["global", "project"], name: str, body: Agen
         return agent_manager.refresh_git(scope, name, _skill_project(body.project_id)).model_dump(mode="json")
     except ValueError as exc:
         raise _agent_http_error(exc) from exc
+    except OSError as exc:
+        raise _agent_installation_io_error(exc) from exc
 
 
 def _mcp_project(project_id: str | None):

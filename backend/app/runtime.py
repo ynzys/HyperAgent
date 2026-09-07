@@ -1128,6 +1128,53 @@ def _delegated_agent_prompt(
     )
 
 
+def _direct_agent_prompt(instructions: str) -> str:
+    """Add the runtime contract that external direct Agents cannot declare."""
+
+    return (
+        f"{instructions.strip()}\n\n"
+        "HyperAgent direct-mode runtime contract: you are the primary Agent in the selected project. "
+        "The native filesystem virtual root `/` is the project workspace; use native file tools for project files. "
+        "Full access is still governed by the tools exposed in this Run and does not mount the Agent package under `/`. "
+        "Use write_file for complete new-file contents and edit_file only with file_path, old_string, and new_string. "
+        "Native argument names are exact: ls, glob, and grep use path; read_file, write_file, edit_file, and delete_file use file_path; execute uses command. "
+        "Do not use shell heredocs or shell redirection to create or modify project files."
+    )
+
+
+def _execution_environment_prompt(
+    project_root: Path,
+    *,
+    execute_available: bool,
+    agent_script_root: Path | None = None,
+) -> str:
+    """Describe the local executor, not the user's terminal or a remote sandbox."""
+    if not execute_available:
+        return ""
+    if os.name == "nt":
+        shell = os.environ.get("ComSpec") or str(Path(os.environ.get("SystemRoot", "C:\\Windows")) / "System32" / "cmd.exe")
+        shell_note = f"Windows; shell: {shell}."
+        if shell.replace("\\", "/").rsplit("/", 1)[-1].lower() == "cmd.exe":
+            shell_note += " Use cmd syntax (%VAR%, &&), not PowerShell/Bash ($VAR, $?, ;)."
+    else:
+        shell_note = "POSIX; shell: /bin/sh (not necessarily Bash); variables: $VAR."
+    lines = [
+        "Actual execution environment (overrides generic sandbox wording):",
+        f"- execute runs on the local host, not an isolated sandbox. {shell_note}",
+        f"- Working directory: {project_root.resolve()}. File-tool `/` maps here; shell uses real paths. "
+        "For file-tool `/dir/file`, use shell-relative `dir/file`, not `/dir/file`. "
+        "Use file tools only with virtual project/mount paths, not host absolute paths.",
+    ]
+    if agent_script_root is not None:
+        lines.append(
+            f"- HYPERAGENT_AGENT_ROOT={agent_script_root.resolve()}. Agent package files are outside the virtual project root; "
+            'access them through execute using quoted host paths, e.g. python "<agent-root>/scripts/<name>.py" "dir". '
+            "Do not search the project or entire host for them."
+        )
+    lines.append("- On failure, use the returned error/exit code to correct the command; do not repeat unchanged attempts.")
+    return "\n\n" + "\n".join(lines)
+
+
 def _refreshing_skills_middleware(SkillsMiddleware: Any, *, backend: Any, sources: list[tuple[str, str]]) -> Any:
     """Reuse Deep Agents parsing while reloading metadata for every new Run.
 
@@ -2303,8 +2350,12 @@ def _tool_argument_aliases(tools: Any) -> dict[str, dict[str, str]]:
         properties = json_schema.get("properties") if isinstance(json_schema, dict) else None
         if not isinstance(properties, dict):
             continue
-        if "file_path" in properties and "path" not in properties:
+        expects_file_path = "file_path" in properties
+        expects_path = "path" in properties
+        if expects_file_path and not expects_path:
             aliases[name] = {"path": "file_path"}
+        elif expects_path and not expects_file_path:
+            aliases[name] = {"file_path": "path"}
     return aliases
 
 
@@ -3723,13 +3774,24 @@ class DeepAgentsAdapter:
                                             permissions=permissions,
                                             interrupt_on=interrupts or None,
                                             system_prompt=(
-                                                str(request.agent_profile.get("instructions", "")).strip()
+                                                _direct_agent_prompt(
+                                                    str(request.agent_profile.get("instructions", "")),
+                                                )
                                                 if direct_agent
                                                 else _system_prompt_for_run(
                                                     policy,
                                                     skill_sources=request.skill_sources,
                                                     tool_instructions=tool_instructions,
                                                 )
+                                            ) + _execution_environment_prompt(
+                                                request.project_path,
+                                                execute_available=(
+                                                    local_shell
+                                                    and policy is not None
+                                                    and policy.execute is not PermissionDecision.DENY
+                                                    and (not direct_agent or "execute" in agent_native_tool_names)
+                                                ),
+                                                agent_script_root=agent_script_root if direct_agent else None,
                                             ),
                                         )
                                         log_timing("agent_ready")

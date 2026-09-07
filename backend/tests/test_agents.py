@@ -60,6 +60,33 @@ def write_agent(
     return directory
 
 
+def test_replacement_denied_preserves_old_agent_and_can_be_retried(tmp_path: Path, monkeypatch):
+    import app.agents as agents
+
+    manager = AgentManager(tmp_path / "data", tmp_path / "distribution")
+    source = write_agent(tmp_path / "source", "example", body="Old instructions.")
+    manager.install_local("global", str(source))
+    destination = manager.global_root / "example"
+    before = (destination / "AGENT.md").read_bytes()
+    write_agent(tmp_path / "source", "example", body="Updated instructions.")
+    original_replace = agents.os.replace
+
+    def deny_destination(src, dst):
+        if Path(src) == destination:
+            raise PermissionError("Directory is open in File Explorer")
+        return original_replace(src, dst)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(agents.os, "replace", deny_destination)
+        with pytest.raises(PermissionError):
+            manager.install_local("global", str(source), replace=True)
+    assert (destination / "AGENT.md").read_bytes() == before
+    assert not (manager.global_root / ".example.backup").exists()
+    assert not list(manager.global_root.parent.glob("hyperagent-agent-install-*"))
+    manager.install_local("global", str(source), replace=True)
+    assert manager.resolve("example").instructions == "Updated instructions."
+
+
 def test_catalog_discovers_builtin_global_and_project_agents_with_precedence(tmp_path: Path):
     distribution_root = tmp_path / "distribution"
     manager = AgentManager(tmp_path / "data", distribution_root)

@@ -67,7 +67,6 @@ _AGENT_MANIFEST_FIELDS = frozenset(
         "capabilities",
         "skills",
         "scripts",
-        "optional",
         "max_turns",
     }
 )
@@ -113,18 +112,11 @@ class AgentProfile(AgentDescriptor):
     instructions: str
     model: str | None = None
     builtin_capability_refs: tuple[str, ...] = ()
-    mcp_capability_refs: tuple[str, ...] = ()
     skill_refs: tuple[str, ...] = ()
     script_paths: tuple[str, ...] = ()
-    optional_builtin_capability_refs: tuple[str, ...] = ()
-    optional_mcp_capability_refs: tuple[str, ...] = ()
     optional_skill_refs: tuple[str, ...] = ()
-    optional_script_paths: tuple[str, ...] = ()
-    # None keeps v1's existing runtime behavior. A v2 list is an explicit
-    # filter over the native tools the runtime would otherwise expose.
-    native_tool_allowlist: tuple[str, ...] | None = None
+    native_tool_allowlist: tuple[str, ...] = ()
     native_tool_denylist: tuple[str, ...] = ()
-    inherits_parent_capabilities: bool = False
     bundled_skill_paths: tuple[str, ...] = ()
     mcp_requirements: tuple[AgentMcpRequirement, ...] = ()
     optional_mcp_requirements: tuple[AgentMcpRequirement, ...] = ()
@@ -462,44 +454,20 @@ class AgentManager:
             model = None
         elif isinstance(model, str):
             model = model.strip()
-        schema_version = metadata.get("schema_version", 1)
-        if isinstance(schema_version, bool) or not isinstance(schema_version, int) or schema_version not in {1, 2}:
-            raise ValueError("AGENT.md frontmatter schema_version must be 1 or 2")
-        if schema_version == 2:
-            (
-                capabilities,
-                skills,
-                scripts,
-                optional,
-                native_allow,
-                native_deny,
-                bundled_skills,
-                mcp_requirements,
-                optional_mcp_requirements,
-            ) = _parse_v2_resources(metadata, directory)
-        else:
-            capabilities = _string_list_map(metadata.get("capabilities"), "capabilities", {"builtin", "mcp"})
-            skills = _string_list(metadata.get("skills"), "skills")
-            scripts = _string_list(metadata.get("scripts"), "scripts")
-            optional = _optional_dependency_lists(metadata.get("optional"))
-            native_allow = None
-            native_deny = []
-            bundled_skills = []
-            mcp_requirements = []
-            optional_mcp_requirements = []
-        for field, required in (
-            ("builtin", capabilities["builtin"]),
-            ("mcp", capabilities["mcp"]),
-            ("skills", skills),
-            ("scripts", scripts),
-        ):
-            overlap = set(required).intersection(optional[field])
-            if overlap:
-                raise ValueError(
-                    f"AGENT.md frontmatter {field} dependencies cannot be both required and optional: {', '.join(sorted(overlap))}"
-                )
-        _validate_script_paths(directory, scripts, "scripts")
-        _validate_script_paths(directory, optional["scripts"], "optional.scripts")
+        schema_version = metadata.get("schema_version")
+        if isinstance(schema_version, bool) or schema_version != 2:
+            raise ValueError("AGENT.md frontmatter requires schema_version: 2")
+        (
+            builtin_capabilities,
+            skills,
+            scripts,
+            optional_skills,
+            native_allow,
+            native_deny,
+            bundled_skills,
+            mcp_requirements,
+            optional_mcp_requirements,
+        ) = _parse_v2_resources(metadata, directory)
         max_turns = metadata.get("max_turns")
         if max_turns is not None and (isinstance(max_turns, bool) or not isinstance(max_turns, int) or not 1 <= max_turns <= _MAX_AGENT_TURNS):
             raise ValueError(f"AGENT.md frontmatter max_turns must be an integer from 1 to {_MAX_AGENT_TURNS}")
@@ -507,11 +475,11 @@ class AgentManager:
         capability_hash = hashlib.sha256(
             json.dumps(
                 {
-                    "builtin": capabilities["builtin"],
-                    "mcp": capabilities["mcp"],
+                    "schema_version": schema_version,
+                    "builtin": builtin_capabilities,
                     "skills": skills,
                     "scripts": scripts,
-                    "optional": optional,
+                    "optional_skills": optional_skills,
                     "native": {"allow": native_allow, "deny": native_deny},
                     "bundled_skills": bundled_skills,
                     "mcp_requirements": [item.model_dump(mode="json") for item in mcp_requirements],
@@ -537,17 +505,12 @@ class AgentManager:
             git_revision=_optional_string(provenance_data.get("revision")),
             instructions=_instructions_from_manifest(content),
             model=model,
-            builtin_capability_refs=tuple(capabilities["builtin"]),
-            mcp_capability_refs=tuple(capabilities["mcp"]),
+            builtin_capability_refs=tuple(builtin_capabilities),
             skill_refs=tuple(skills),
             script_paths=tuple(scripts),
-            optional_builtin_capability_refs=tuple(optional["builtin"]),
-            optional_mcp_capability_refs=tuple(optional["mcp"]),
-            optional_skill_refs=tuple(optional["skills"]),
-            optional_script_paths=tuple(optional["scripts"]),
-            native_tool_allowlist=tuple(native_allow) if native_allow is not None else None,
+            optional_skill_refs=tuple(optional_skills),
+            native_tool_allowlist=tuple(native_allow),
             native_tool_denylist=tuple(native_deny),
-            inherits_parent_capabilities=schema_version == 2,
             bundled_skill_paths=tuple(bundled_skills),
             mcp_requirements=tuple(mcp_requirements),
             optional_mcp_requirements=tuple(optional_mcp_requirements),
@@ -664,15 +627,6 @@ def _instructions_from_manifest(content: str) -> str:
     return instructions
 
 
-def _string_list_map(value: object, field: str, allowed_keys: set[str]) -> dict[str, list[str]]:
-    if value is None:
-        return {key: [] for key in allowed_keys}
-    if not isinstance(value, dict) or set(value) - allowed_keys:
-        keys = ", ".join(sorted(allowed_keys))
-        raise ValueError(f"AGENT.md frontmatter {field} must only contain: {keys}")
-    return {key: _string_list(value.get(key), f"{field}.{key}") for key in allowed_keys}
-
-
 def _string_list(value: object, field: str) -> list[str]:
     if value is None:
         return []
@@ -684,20 +638,17 @@ def _string_list(value: object, field: str) -> list[str]:
 def _parse_v2_resources(
     metadata: dict[str, object], directory: Path
 ) -> tuple[
-    dict[str, list[str]],
     list[str],
     list[str],
-    dict[str, list[str]],
+    list[str],
+    list[str],
     list[str],
     list[str],
     list[str],
     list[AgentMcpRequirement],
     list[AgentMcpRequirement],
 ]:
-    """Parse v2 resource groups into the stable v1 runtime contract."""
-
-    if metadata.get("optional") is not None:
-        raise ValueError("AGENT.md schema_version 2 uses requires/prefers inside each resource group, not optional")
+    """Parse the v2 resource groups into the runtime profile."""
     raw_capabilities = metadata.get("capabilities")
     if raw_capabilities is None:
         raw_capabilities = {}
@@ -744,10 +695,10 @@ def _parse_v2_resources(
     skills, optional_skills, bundled_skills = _v2_skills(metadata.get("skills"), directory)
     scripts = _v2_scripts(metadata.get("scripts"), directory)
     return (
-        {"builtin": builtin, "mcp": []},
+        builtin,
         skills,
         scripts,
-        {"builtin": [], "mcp": [], "skills": optional_skills, "scripts": []},
+        optional_skills,
         native_allow,
         native_deny,
         bundled_skills,
@@ -832,17 +783,6 @@ def _validate_bundled_skill_paths(directory: Path, paths: list[str]) -> None:
         if not target.is_dir() or not (target / "SKILL.md").is_file():
             raise ValueError(f"Bundled Agent Skill '{raw_path}' must be a directory containing SKILL.md")
         _assert_tree_is_safe(target)
-
-
-def _optional_dependency_lists(value: object) -> dict[str, list[str]]:
-    """Parse optional dependencies without changing the required-list contract."""
-
-    keys = {"builtin", "mcp", "skills", "scripts"}
-    if value is None:
-        return {key: [] for key in keys}
-    if not isinstance(value, dict) or set(value) - keys:
-        raise ValueError("AGENT.md frontmatter optional must only contain: builtin, mcp, skills, scripts")
-    return {key: _string_list(value.get(key), f"optional.{key}") for key in keys}
 
 
 def _validate_script_paths(directory: Path, paths: list[str], field: str) -> None:

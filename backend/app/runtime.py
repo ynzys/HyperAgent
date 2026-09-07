@@ -3201,20 +3201,22 @@ class DeepAgentsAdapter:
                         if direct_agent or delegate_agent
                         else None
                     )
-                    raw_native_allow = request.agent_profile.get("native_tool_allowlist") if request.agent_profile else None
+                    raw_native_allow = request.agent_profile.get("native_tool_allowlist") if request.agent_profile else []
+                    legacy_agent_snapshot = request.agent_profile is not None and not isinstance(raw_native_allow, list)
                     raw_native_deny = request.agent_profile.get("native_tool_denylist", []) if request.agent_profile else []
                     native_allow = (
                         frozenset(value for value in raw_native_allow if isinstance(value, str))
                         if isinstance(raw_native_allow, list)
-                        else None
+                        else frozenset()
                     )
                     native_deny = frozenset(value for value in raw_native_deny if isinstance(value, str)) if isinstance(raw_native_deny, list) else frozenset()
-                    # v1 profiles preserve their historical script-only native
-                    # exposure. v2 profiles use an explicit allowlist.
+                    # Persisted pre-v2 Run snapshots did not include a native
+                    # allowlist. Keep their frozen script validation behavior;
+                    # manifest parsing itself only creates explicit v2 profiles.
                     agent_native_tool_names = (
-                        (native_allow or frozenset()) - native_deny
-                        if native_allow is not None
-                        else (frozenset({"execute"}) if agent_script_root is not None else frozenset())
+                        frozenset({"execute"})
+                        if legacy_agent_snapshot and agent_script_root is not None
+                        else native_allow - native_deny
                     )
                     script_runner_available = (
                         delegate_agent
@@ -3573,16 +3575,13 @@ class DeepAgentsAdapter:
                                             default=delegated_backend,
                                             routes=delegated_routes,
                                         )
-                                    inherits_parent_capabilities = bool(
-                                        request.agent_profile.get("inherits_parent_capabilities", False)
-                                    )
                                     delegated_agent_tools = list(
-                                        ToolBundle.combine(tool_bundle, agent_tool_bundle).tools
-                                        if inherits_parent_capabilities
-                                        else agent_tool_bundle.tools
+                                        agent_tool_bundle.tools
+                                        if legacy_agent_snapshot
+                                        else ToolBundle.combine(tool_bundle, agent_tool_bundle).tools
                                     )
                                     delegated_native_tools = {"ls", "read_file", "glob", "grep"}
-                                    if native_allow is not None:
+                                    if not legacy_agent_snapshot:
                                         delegated_native_tools.intersection_update(native_allow)
                                     delegated_native_tools.difference_update(native_deny)
                                     delegated_native_tool_names = frozenset(

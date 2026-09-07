@@ -32,14 +32,26 @@ def write_agent(
     (directory / "AGENT.md").write_text(
         (
             "---\n"
+            "schema_version: 2\n"
             f"name: {name}\n"
             f"version: {version}\n"
             f"description: {description}\n"
             "capabilities:\n"
-            "  builtin: []\n"
-            "  mcp: []\n"
-            "skills: []\n"
-            "scripts: []\n"
+            "  inherit: parent\n"
+            "  native:\n"
+            "    allow: []\n"
+            "  builtin:\n"
+            "    allow: []\n"
+            "  mcp:\n"
+            "    requires: []\n"
+            "    prefers: []\n"
+            "skills:\n"
+            "  external:\n"
+            "    requires: []\n"
+            "    prefers: []\n"
+            "  bundled: []\n"
+            "scripts:\n"
+            "  bundled: []\n"
             "---\n\n"
             f"{body}\n"
         ),
@@ -83,6 +95,7 @@ def test_deleting_override_falls_back_to_distribution_profile(tmp_path: Path):
         "industry-intelligence",
         (
             "---\n"
+            "schema_version: 2\n"
             "name: industry-intelligence\n"
             "version: 2.0.0\n"
             "description: Global override\n"
@@ -104,9 +117,10 @@ def test_manifest_rejects_invalid_capabilities_and_empty_instructions(tmp_path: 
     manager = AgentManager(tmp_path / "data", tmp_path / "distribution")
     source = write_agent(tmp_path / "source", "invalid-agent", body="")
     (source / "AGENT.md").write_text(
-        (
-            "---\n"
-            "name: invalid-agent\n"
+            (
+                "---\n"
+                "schema_version: 2\n"
+                "name: invalid-agent\n"
             "version: 1.0.0\n"
             "description: Invalid capabilities\n"
             "capabilities:\n"
@@ -126,8 +140,8 @@ def test_manifest_rejects_unsupported_tools_field(tmp_path: Path):
     manifest = source / "AGENT.md"
     manifest.write_text(
         manifest.read_text(encoding="utf-8").replace(
-            "scripts: []",
-            "scripts: []\ntools: [web_search]",
+            "scripts:\n  bundled: []",
+            "scripts:\n  bundled: []\ntools: [web_search]",
         ),
         encoding="utf-8",
     )
@@ -141,7 +155,6 @@ def test_builtin_research_analyst_is_a_web_only_profile(tmp_path: Path):
     profile = AgentManager(tmp_path / "data", distribution_root).resolve("industry-intelligence")
 
     assert profile.builtin_capability_refs == (WEB_ACCESS_CAPABILITY,)
-    assert profile.mcp_capability_refs == ()
     assert [(item.server, item.tools) for item in profile.mcp_requirements] == [
         ("industry-context", ("industry_context",)),
     ]
@@ -199,7 +212,6 @@ Research carefully.
 
     assert profile.native_tool_allowlist == ("read_file", "glob")
     assert profile.native_tool_denylist == ("write_file",)
-    assert profile.inherits_parent_capabilities is True
     assert profile.builtin_capability_refs == (WEB_ACCESS_CAPABILITY,)
     assert profile.optional_skill_refs == ("global/research-method",)
     assert profile.bundled_skill_paths == ("skills/evidence-grading",)
@@ -228,6 +240,30 @@ Do not run.
     )
 
     with pytest.raises(ValueError, match="scripts.external is not supported"):
+        manager.install_local("global", str(source))
+
+
+def test_manifest_rejects_v1_or_missing_schema_version(tmp_path: Path):
+    manager = AgentManager(tmp_path / "state", tmp_path / "distribution")
+    source = write_agent(tmp_path / "source", "legacy-agent")
+    (source / "AGENT.md").write_text(
+        """---
+name: legacy-agent
+version: 1.0.0
+description: Legacy manifest
+capabilities:
+  builtin: []
+  mcp: []
+skills: []
+scripts: []
+---
+
+Do not load this manifest.
+""",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="requires schema_version: 2"):
         manager.install_local("global", str(source))
 
 
@@ -456,7 +492,7 @@ def test_agent_run_snapshot_freezes_profile_and_rejects_missing_dependencies(tmp
     assert frozen["mode"] == "direct"
     assert frozen["profile"]["instructions"] == "Original frozen instructions."
     assert frozen["manifest_hash"]
-    assert frozen["declared_capabilities"]["builtin"] == []
+    assert frozen["declared_capabilities"]["builtin"] == {"allow": []}
     assert run.capability_snapshot["builtin"]["refs"] == [WEB_ACCESS_CAPABILITY]
 
     (source / "AGENT.md").write_text(
@@ -494,12 +530,13 @@ def test_agent_run_snapshot_freezes_profile_and_rejects_missing_dependencies(tmp
     )
     assert adapter.request.agent_mode == "direct"
     assert adapter.request.agent_profile["instructions"] == "Original frozen instructions."
-    assert adapter.request.builtin_capability_refs == ()
+    assert adapter.request.builtin_capability_refs == (WEB_ACCESS_CAPABILITY,)
 
     bad = write_agent(distribution_root, "missing-tool", body="Use a missing tool.")
     (bad / "AGENT.md").write_text(
         (bad / "AGENT.md").read_text(encoding="utf-8").replace(
-            "builtin: []", "builtin: [builtin:not-installed]"
+            "  builtin:\n    allow: []",
+            "  builtin:\n    allow: [builtin:not-installed]",
         ),
         encoding="utf-8",
     )
@@ -521,10 +558,31 @@ def test_delegate_snapshot_freezes_only_agent_skills_and_script_resources(tmp_pa
     (source / "scripts").mkdir()
     (source / "scripts" / "collect.py").write_text("print('collect')\n", encoding="utf-8")
     (source / "AGENT.md").write_text(
-        (source / "AGENT.md").read_text(encoding="utf-8").replace(
-            "skills: []\nscripts: []",
-            "skills: [global/research-method]\nscripts: [scripts/]\noptional:\n  builtin: [builtin:not-installed]",
-        ),
+        """---
+schema_version: 2
+name: industry-intelligence
+version: 1.0.0
+description: Useful test Agent
+capabilities:
+  inherit: parent
+  native:
+    allow: []
+  builtin:
+    allow: []
+  mcp:
+    requires: []
+    prefers: []
+skills:
+  external:
+    requires: [global/research-method]
+    prefers: []
+  bundled: []
+scripts:
+  bundled: [scripts/]
+---
+
+Use the frozen resources.
+""",
         encoding="utf-8",
     )
     skill = state_root / "skills" / "research-method"
@@ -548,7 +606,7 @@ def test_delegate_snapshot_freezes_only_agent_skills_and_script_resources(tmp_pa
 
     frozen = run.capability_snapshot["agent"]
     assert frozen["mode"] == "delegate"
-    assert frozen["optional_missing"] == ["builtin:not-installed"]
+    assert frozen["optional_missing"] == []
     assert [(item["scope"], item["name"]) for item in frozen["resolved_skills"]] == [
         ("global", "research-method")
     ]

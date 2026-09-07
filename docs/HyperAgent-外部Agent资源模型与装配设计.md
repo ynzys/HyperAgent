@@ -66,7 +66,7 @@ max_turns: 24
 
 这个格式的特点是使用精确的本地资源 ID：`builtin:*`、`mcp:<scope>:<name>` 与 `global/...` Skill。它适合 HyperAgent 自带、受控发布的 Agent，但会使分享给其他安装环境的 Agent 与本地命名、作用域和安装状态强耦合。
 
-v2 不会对旧格式做静默语义修改。迁移期间继续支持 v1，只有 `schema_version: 2` 启用新解析器。未知字段必须拒绝，不得静默忽略。
+HyperAgent 只接受 v2 清单，`schema_version: 2` 必填。旧格式不会解析、不会自动迁移，也不会静默改变语义；未知字段必须拒绝，不得静默忽略。
 
 ## 3. v2 的核心概念
 
@@ -360,18 +360,15 @@ industry-intelligence/
 2. **外部 Agent 不能自我提权**：manifest 只能收窄或请求；最终策略由 Runtime 判定。
 3. **不自动安装外部依赖**：MCP、global/project Skill 和凭据必须由用户/App 显式管理。
 4. **包内资源私有**：bundled Skill/script 不污染 global/project 命名空间。
-5. **默认可分享**：最小 Agent 只需要 `name`、`description` 和 prompt；具体环境依赖是可选增量。
-6. **受控 Agent 与外部 Agent 可以并存**：当前 v1 精确资源 ID 继续服务内置 Agent；v2 面向可移植定义。
+5. **默认可分享**：最小 Agent 使用必填的 v2 身份字段和 prompt；具体环境依赖是可选增量。
+6. **统一资源模型**：内置 Agent 与外部 Agent 都使用 v2 清单；资源 ID 的解析和授权边界一致。
 7. **Run 可复现**：所有解析和授权结果在 Run 边界冻结。
 
 ### 11.2 仍需决定的事项
 
-1. `capabilities.native` / `builtin` 是否使用本节的 `allow` / `deny` 分组形式，还是保留当前简单字符串列表；前者更易表达筛选与展示。
-2. 是否为环境 MCP 增加“允许被 Agent 独立挂载”的显式管理员策略，防止所有已安装 MCP 都可被第三方 Agent 请求。
-3. 环境 Skill 是只支持精确引用，还是支持 `requires`；第一版建议只支持精确引用和 `prefers`，避免意外阻断一个可正常工作的 Agent。
-4. bundled script 的可信执行模型。当前不应把 Agent 包内任意代码自动视为安全；完整 OS 沙箱和第三方代码信任评级应独立设计。
-5. CLI 是否作为独立的一等资源：需要注册表、版本、参数 schema、工作目录策略、审批和可执行文件信任校验；不能退化为任意 shell 字符串。
-6. v1 到 v2 的迁移工具、UI 编辑器和安装时预检如何呈现，避免用户误解“声明”与“实际授权”。
+1. 是否为环境 MCP 增加“允许被 Agent 独立挂载”的显式管理员策略，防止所有已安装 MCP 都可被第三方 Agent 请求。
+2. bundled script 的可信执行模型。当前不应把 Agent 包内任意代码自动视为安全；完整 OS 沙箱和第三方代码信任评级应独立设计。
+3. CLI 是否作为独立的一等资源：需要注册表、版本、参数 schema、工作目录策略、审批和可执行文件信任校验；不能退化为任意 shell 字符串。
 
 ## 12. 结论
 

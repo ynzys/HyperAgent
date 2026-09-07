@@ -451,6 +451,20 @@ def test_tool_events_infer_child_role_from_distinct_agent_name():
     assert events[0].payload["agent_role"] == "child"
 
 
+def test_agent_mcp_loaded_event_identifies_the_delegated_agent():
+    payload = runtime._mcp_loaded_runtime_payload(
+        ("mcp:global:industry-context",),
+        [SimpleNamespace(name="mcp__global__industry_context__industry_context")],
+        {"mcp:global:industry-context": "stdio"},
+        agent_name="industry-intelligence",
+        agent_role="child",
+    )
+
+    assert payload["agent_name"] == "industry-intelligence"
+    assert payload["agent_role"] == "child"
+    assert payload["servers"][0]["server_id"] == "industry-context"
+
+
 def test_assistant_response_filter_excludes_tools_and_thinking_blocks():
     response_filter = runtime.AssistantResponseFilter()
 

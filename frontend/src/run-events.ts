@@ -78,7 +78,9 @@ type ToolRunEventPayload = {
 type SkillLoadedEventPayload = {
   version?: string;
   name?: string;
-  scope?: "global" | "project";
+  scope?: "global" | "project" | "bundled";
+  agent_name?: string;
+  agent_role?: "parent" | "child" | string;
 } & Record<string, unknown>;
 
 export type RunEvent =

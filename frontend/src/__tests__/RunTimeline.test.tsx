@@ -251,6 +251,27 @@ describe("runEventTimelineLabel", () => {
       },
     })).toBe("MCP loaded: hydro-publisher (22, stdio), weixin-publisher (20, streamable_http) - 42 tools");
     expect(runEventTimelineLabel({
+      kind: "runtime",
+      sequence: 9,
+      payload: {
+        phase: "mcp_loaded",
+        tool_count: 1,
+        agent_name: "industry-intelligence",
+        agent_role: "child",
+        servers: [{ server_id: "industry-context", tool_count: 1, transport: "stdio" }],
+      },
+    })).toBe("Child Agent industry-intelligence · MCP mounted: industry-context (1, stdio) - 1 tools");
+    expect(runEventTimelineLabel({
+      kind: "skill.loaded",
+      sequence: 10,
+      payload: {
+        name: "industry-research-method",
+        scope: "bundled",
+        agent_name: "industry-intelligence",
+        agent_role: "child",
+      },
+    })).toBe("Child Agent industry-intelligence · bundled Skill mounted: industry-research-method");
+    expect(runEventTimelineLabel({
       kind: "error",
       sequence: 10,
       payload: { code: "tool_rejected", message: "The tool request was rejected." },

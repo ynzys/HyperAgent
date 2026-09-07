@@ -25,7 +25,7 @@ from types import SimpleNamespace
 import httpx
 from langchain_core.callbacks import BaseCallbackHandler
 from pathlib import Path
-from typing import Any, Iterator, Mapping
+from typing import Any, Iterator, Literal, Mapping
 from urllib.parse import urlsplit, urlunsplit
 from uuid import UUID
 
@@ -293,6 +293,9 @@ class ToolRunEventCallback(BaseCallbackHandler):
             match = re.match(r"^/skills/(global|project)/([^/]+)/SKILL\.md$", normalized)
             if match:
                 return match.group(1), match.group(2)
+            match = re.match(r"^/agent-skills/bundled/([^/]+)/SKILL\.md$", normalized)
+            if match:
+                return "bundled", match.group(1)
         return None
 
     @staticmethod
@@ -413,7 +416,11 @@ class ToolRunEventCallback(BaseCallbackHandler):
         skill = self._skill_from_inputs(inputs)
         if skill:
             scope, name = skill
-            self._event("skill.loaded", {"version": "skill_event.v1", "name": name, "scope": scope})
+            payload = {"version": "skill_event.v1", "name": name, "scope": scope}
+            if agent_name:
+                payload["agent_name"] = agent_name
+                payload["agent_role"] = agent_role
+            self._event("skill.loaded", payload)
         if self._publish_starts_immediately:
             self._publish_start_if_needed(call)
 
@@ -978,6 +985,9 @@ def _mcp_loaded_runtime_payload(
     refs: tuple[str, ...],
     tools: list[Any],
     server_transports: dict[str, str] | None = None,
+    *,
+    agent_name: str | None = None,
+    agent_role: Literal["parent", "child"] | None = None,
 ) -> dict[str, Any]:
     """Produce a non-sensitive audit record for the MCP tools given to a Run."""
 
@@ -998,11 +1008,15 @@ def _mcp_loaded_runtime_payload(
             "tool_names": server_tools,
             **({"transport": server_transports[ref]} if server_transports and ref in server_transports else {}),
         })
-    return {
+    payload: dict[str, Any] = {
         "phase": "mcp_loaded",
         "tool_count": len(tool_names),
         "servers": servers,
     }
+    if agent_name:
+        payload["agent_name"] = agent_name
+        payload["agent_role"] = agent_role or "parent"
+    return payload
 
 
 def _filter_mcp_tools_for_agent(
@@ -3393,6 +3407,11 @@ class DeepAgentsAdapter:
                                             request.mcp_capability_refs,
                                             mcp_tools,
                                             getattr(mcp_run_tools, "server_transports", None),
+                                            agent_name=(
+                                                str(request.agent_profile.get("name"))
+                                                if direct_agent and request.agent_profile.get("name")
+                                                else None
+                                            ),
                                         ),
                                     ))
                                 if request.agent_mcp_capability_refs:
@@ -3421,6 +3440,12 @@ class DeepAgentsAdapter:
                                             request.agent_mcp_capability_refs,
                                             agent_mcp_tools,
                                             getattr(agent_mcp_run_tools, "server_transports", None),
+                                            agent_name=(
+                                                str(request.agent_profile.get("name"))
+                                                if request.agent_profile and request.agent_profile.get("name")
+                                                else None
+                                            ),
+                                            agent_role="child",
                                         ),
                                     ))
                                 preserve_provider_blocks = request.profile.provider is ModelProvider.GOOGLE_GENAI

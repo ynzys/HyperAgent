@@ -80,6 +80,15 @@ function eventAgentLabel(payload: Record<string, unknown>, translate: Translate)
   return `${roleLabel}${displayName ? `: ${displayName}` : ""}`;
 }
 
+function resourceAgentLabel(payload: Record<string, unknown>, translate: Translate) {
+  const role = payloadString(payload, ["agent_role"]);
+  const name = payloadString(payload, ["agent_name"]);
+  if (!role && !name) return null;
+  if (role === "child") return `${translate("chat.childAgent")}${name ? ` ${name}` : ""}`;
+  if (name && name.toLowerCase() !== "parent-agent") return `${translate("chat.agent")} ${name}`;
+  return translate("chat.parentAgent");
+}
+
 function toolEventDepths(events: RunEvent[]) {
   const parentByCallId = new Map<string, string | null>();
   for (const event of events) {
@@ -185,7 +194,11 @@ function mcpLoadedLabel(payload: Record<string, unknown>, translate: Translate) 
     })
     .filter((server): server is string => Boolean(server));
   const label = serverLabels.length ? serverLabels.join(", ") : translate("chat.mcpServers");
-  return translate("chat.mcpLoaded", { servers: label, count: toolCount === null ? "" : ` - ${toolCount} tools` });
+  const values = { servers: label, count: toolCount === null ? "" : ` - ${toolCount} tools` };
+  const agent = resourceAgentLabel(payload, translate);
+  return agent
+    ? translate("chat.agentMcpLoaded", { agent, ...values })
+    : translate("chat.mcpLoaded", values);
 }
 
 export function runEventTimelineLabel(event: RunEvent, translate: Translate = defaultTranslate) {
@@ -232,6 +245,14 @@ export function runEventTimelineLabel(event: RunEvent, translate: Translate = de
     case "skill.loaded": {
       const name = payloadString(payload, ["name"]);
       const scope = payloadString(payload, ["scope"]);
+      const agent = resourceAgentLabel(payload, translate);
+      if (name && agent) {
+        return translate("chat.agentSkillLoaded", {
+          agent,
+          name,
+          scope: scope ? `${scope} ` : "",
+        });
+      }
       return name ? translate("chat.skillLoaded", { name, scope: scope ? ` (${scope})` : "" }) : translate("chat.skillLoaded", { name: "", scope: "" });
     }
     case "capability.snapshot.updated":

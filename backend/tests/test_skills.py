@@ -376,3 +376,29 @@ def test_skill_loaded_event_is_emitted_when_the_native_read_tool_opens_skill_ins
     assert [event.kind for _kind, event in events] == ["skill.loaded", "tool.started"]
     assert events[0][0] == "runtime_event"
     assert events[0][1].payload == {"version": "skill_event.v1", "name": "release-notes", "scope": "project"}
+
+
+def test_bundled_skill_loaded_event_identifies_the_delegated_agent():
+    events = []
+    callback = runtime.ToolRunEventCallback(
+        lambda kind, event: events.append((kind, event)),
+        publish_starts_immediately=True,
+        hyperagent_run_id="run-1",
+        agent_name="parent-agent",
+    )
+
+    callback.on_tool_start(
+        {"name": "read_file"},
+        "",
+        run_id=uuid4(),
+        inputs={"file_path": "/agent-skills/bundled/industry-research-method/SKILL.md"},
+        metadata={"lc_agent_name": "industry-intelligence", "ls_agent_type": "subagent"},
+    )
+
+    assert events[0][1].payload == {
+        "version": "skill_event.v1",
+        "name": "industry-research-method",
+        "scope": "bundled",
+        "agent_name": "industry-intelligence",
+        "agent_role": "child",
+    }

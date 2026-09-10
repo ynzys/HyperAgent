@@ -297,13 +297,13 @@ LangGraph checkpoint (持久化事实)
 
 ### 7.7 里程碑 M5：Agent Profile / Subagent 专家能力
 
-状态：下一阶段主线；拆分为 M5a 通用 Agent Profile/Subagent 闭环与 M5b 插件 Tool 扩展。coding-workspace 不属于当前主线，放到后置阶段。
+状态：M5a 基础闭环已落地，含 direct 单选与 delegate 多选；M5b 插件 Tool 扩展和 coding-workspace 仍后置。委派时 Deep Agents 默认 `general-purpose` 尚未关闭。
 
 目标：让 HyperAgent 支持可发现、可配置、可组合、可委派的 Agent Profile。用户可以按标准编写或安装 `AGENT.md`，HyperAgent 负责发现、解析和装配，DeepAgents 负责实际 agent loop。
 
 - Agent Profile 是独立执行主体的声明：instructions、model、工具/能力依赖、Skill 依赖和运行限制。
-- 显式运行：用户选择一个 Agent Profile，整次 Run 直接以该 profile 执行。
-- 自动委派：主 Agent 仅通过已纳入本次 Run 快照的 `task` 调用可用 Subagent。
+- 显式运行：用户单选一个 Agent Profile，整次 Run 直接以该 profile 执行。
+- 自动委派：用户可勾选多个专家；主 Agent 仅通过已纳入本次 Run 快照的 `task` 调用这些 Subagent。
 - 主 Agent 与每个 Subagent 分别计算工具集合；Agent Profile 不能扩大父 Run 权限。
 - M5a 的 `task` Subagent 是主 Run 内的 ephemeral invocation，复用现有 Run/Approval/取消/事件合同，不新增 child Run 或第二套 Timeline。
 - 首个验证 Agent 选择只读的 Research Analyst：使用 `builtin:web-access` 多轮搜索、阅读、比较并返回带引用的结构化报告。

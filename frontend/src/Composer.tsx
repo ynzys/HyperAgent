@@ -37,6 +37,7 @@ export type ComposerSessionState = {
   draft: string;
   selectedMcpRefs: string[];
   selectedAgent?: string | null;
+  selectedAgents?: string[];
   agentMode?: AgentMode;
   webSearchEnabled?: boolean;
   webResearchEnabled?: boolean;
@@ -88,7 +89,10 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
   const activeSessionState = usesExternalSessionState ? sessionState : localSessionState;
   const draft = activeSessionState.draft;
   const selectedMcpRefs = activeSessionState.selectedMcpRefs;
-  const selectedAgent = activeSessionState.selectedAgent || null;
+  const selectedAgents = activeSessionState.selectedAgents?.length
+    ? activeSessionState.selectedAgents
+    : (activeSessionState.selectedAgent ? [activeSessionState.selectedAgent] : []);
+  const selectedAgent = selectedAgents[0] || null;
   const agentMode = activeSessionState.agentMode || "direct";
   const webSearchEnabled = Boolean(activeSessionState.webSearchEnabled);
   const webResearchEnabled = Boolean(activeSessionState.webResearchEnabled);
@@ -287,7 +291,7 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
     if ((!content && pendingImageAttachments.length === 0) || archived || attachmentUploadCount > 0) return;
     updateDraft("");
     const refs = [...selectedMcpRefs];
-    if (selectedAgent) refs.push(`agent:${selectedAgent}`);
+    for (const name of selectedAgents) refs.push(`agent:${name}`);
     if (webSearchEnabled) refs.push("builtin:web-access");
     if (webResearchEnabled) refs.push("builtin:web-research");
     const attachments = pendingImageAttachments;
@@ -295,10 +299,10 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
     setMcpMenuOpen(false);
     try {
       if (attachments.length) {
-        if (selectedAgent) await onSend(content, refs, attachments, agentMode);
+        if (selectedAgents.length) await onSend(content, refs, attachments, agentMode);
         else await onSend(content, refs, attachments);
       } else if (refs.length) {
-        if (selectedAgent) await onSend(content, refs, [], agentMode);
+        if (selectedAgents.length) await onSend(content, refs, [], agentMode);
         else await onSend(content, refs);
       }
       else await onSend(content);
@@ -370,9 +374,35 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
     requestAnimationFrame(() => textareaRef.current?.focus());
   }
 
+  function currentSelectedAgents(state: ComposerSessionState) {
+    if (state.selectedAgents?.length) return state.selectedAgents;
+    return state.selectedAgent ? [state.selectedAgent] : [];
+  }
+
   function selectAgent(agent: AgentDescriptor | null, mode: AgentMode = "direct") {
-    updateSessionState((current) => ({ ...current, selectedAgent: agent?.name || null, agentMode: agent ? mode : undefined }));
-    setAgentMenuOpen(false);
+    updateSessionState((current) => {
+      if (!agent) {
+        return { ...current, selectedAgent: null, selectedAgents: [], agentMode: undefined };
+      }
+      if (mode === "direct") {
+        return { ...current, selectedAgent: agent.name, selectedAgents: [agent.name], agentMode: "direct" };
+      }
+      const currentMode = current.agentMode || "direct";
+      const currentNames = currentSelectedAgents(current);
+      if (currentMode !== "delegate") {
+        return { ...current, selectedAgent: agent.name, selectedAgents: [agent.name], agentMode: "delegate" };
+      }
+      const next = currentNames.includes(agent.name)
+        ? currentNames.filter((name) => name !== agent.name)
+        : [...currentNames, agent.name];
+      return {
+        ...current,
+        selectedAgent: next[0] || null,
+        selectedAgents: next,
+        agentMode: next.length ? "delegate" : undefined,
+      };
+    });
+    if (mode === "direct" || !agent) setAgentMenuOpen(false);
   }
 
   async function setProjectPermissionPreset(preset: ProjectPermissionPreset) {
@@ -420,7 +450,7 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
   const webCapabilitiesSelected = activeWebModeLabels.length > 0;
   const networkModeLabel = webCapabilitiesSelected ? activeWebModeLabels.join(" + ") : t("chat.networkModeOff");
   const effectiveAgents = agentCatalog?.effective_agents || [];
-  const selectedAgentDescriptor = effectiveAgents.find((agent) => agent.name === selectedAgent) || null;
+  const selectedAgentLabel = selectedAgents.join(", ");
 
   return <form className="composer" onSubmit={submit}>
     <div className="composer-status-row">
@@ -453,19 +483,27 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
           </div>}
         </div>
         <div className="composer-skill-menu-anchor" ref={agentMenuRef}>
-          <button type="button" className={`composer-skill-selector${selectedAgent ? " selected" : ""}`} onClick={() => { setToolMenuOpen(false); setSkillMenuOpen(false); setMcpMenuOpen(false); setWebMenuOpen(false); setAgentMenuOpen((current) => !current); }} disabled={archived || !project} title={t("chat.selectAgent")} aria-label={t("chat.selectAgent")} aria-expanded={agentMenuOpen} aria-haspopup="menu" aria-controls="agent-menu"><Bot size={17} aria-hidden="true" />{selectedAgent && <span className="composer-selection-count">({selectedAgent})</span>}</button>
-          {agentMenuOpen && <div id="agent-menu" className="composer-skill-menu composer-agent-menu" role="menu" aria-label={t("chat.agents")}>
+          <button type="button" className={`composer-skill-selector${selectedAgents.length ? " selected" : ""}`} onClick={() => { setToolMenuOpen(false); setSkillMenuOpen(false); setMcpMenuOpen(false); setWebMenuOpen(false); setAgentMenuOpen((current) => !current); }} disabled={archived || !project} title={t("chat.selectAgent")} aria-label={t("chat.selectAgent")} aria-expanded={agentMenuOpen} aria-haspopup="true" aria-controls="agent-menu"><Bot size={17} aria-hidden="true" />{selectedAgentLabel && <span className="composer-selection-count">({selectedAgentLabel})</span>}</button>
+          {agentMenuOpen && <div id="agent-menu" className="composer-skill-menu composer-agent-menu" role="group" aria-label={t("chat.agents")}>
             {agentCatalogLoading && <div className="composer-skill-menu-status" role="status">{t("chat.loadingAgents")}</div>}
             {!agentCatalogLoading && agentCatalogError && <div className="composer-skill-menu-status error" role="alert">{agentCatalogError}</div>}
             {!agentCatalogLoading && !agentCatalogError && effectiveAgents.length === 0 && <div className="composer-skill-menu-status">{t("chat.noAgents")}</div>}
-            {!agentCatalogLoading && effectiveAgents.map((agent) => <div className={`composer-agent-option${selectedAgent === agent.name ? " selected" : ""}`} key={agent.name}>
-              <div className="composer-agent-option-copy"><strong>{agent.name}</strong><small>{agent.description}</small><em>{agent.source} · v{agent.version}</em></div>
-              <div className="composer-agent-mode-actions">
-                <button type="button" role="menuitemradio" aria-checked={selectedAgent === agent.name && agentMode === "direct"} onClick={() => selectAgent(agent, "direct")}>{t("chat.agentDirect")}</button>
-                <button type="button" role="menuitemradio" aria-checked={selectedAgent === agent.name && agentMode === "delegate"} onClick={() => selectAgent(agent, "delegate")}>{t("chat.agentDelegate")}</button>
-              </div>
-            </div>)}
-            {selectedAgentDescriptor && <button type="button" className="composer-agent-clear" onClick={() => selectAgent(null)}>{t("chat.clearAgent")}</button>}
+            {!agentCatalogLoading && effectiveAgents.map((agent) => {
+              const directSelected = agentMode === "direct" && selectedAgents.length === 1 && selectedAgent === agent.name;
+              const delegateSelected = agentMode === "delegate" && selectedAgents.includes(agent.name);
+              return (
+                <div className={`composer-agent-option${selectedAgents.includes(agent.name) ? " selected" : ""}`} key={agent.name}>
+                  <span className="composer-agent-option-name" title={agent.description || agent.name}>{agent.name}</span>
+                  <label className="composer-agent-control" title={t("chat.agentDirect")}>
+                    <input type="radio" name={`composer-agent-direct-${conversationId}`} aria-label={t("chat.agentDirect")} checked={directSelected} onChange={() => selectAgent(agent, "direct")} />
+                  </label>
+                  <label className="composer-agent-control" title={t("chat.agentDelegate")}>
+                    <input type="checkbox" aria-label={t("chat.agentDelegate")} checked={delegateSelected} onChange={() => selectAgent(agent, "delegate")} />
+                  </label>
+                </div>
+              );
+            })}
+            {selectedAgents.length > 0 && <button type="button" className="composer-agent-clear" onClick={() => selectAgent(null)}>{t("chat.clearAgent")}</button>}
           </div>}
         </div>
         <div className="composer-skill-menu-anchor" ref={skillMenuRef}>

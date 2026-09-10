@@ -23,7 +23,7 @@ import app.runtime as runtime
 from app.models import ModelCapability, ModelProfile, ModelProvider, PermissionDecision, PermissionPolicy, ProjectPermissionPreset, permission_policy_for_preset
 from app.runtime import DeepAgentsAdapter, EffectiveThreadContext, ManualCompactionResult, RunRequest
 from app.skills import SkillDescriptor, SkillSources
-from app.tooling import ToolBundle
+from app.tooling import ToolBinding, ToolBundle
 
 
 class _ToolBindingFakeModel(GenericFakeChatModel):
@@ -318,6 +318,151 @@ def test_delegate_agent_is_an_optional_task_subagent_with_parent_tools(tmp_path:
             SimpleNamespace(name="task"),
         ],
     ) == ["parent_tool", "read_file", "write_file", "task"]
+
+
+
+def test_delegate_mode_compiles_multiple_specialists_without_tool_leakage(tmp_path: Path, monkeypatch):
+    created_agents: list[dict[str, Any]] = []
+
+    class FakeStateBackend:
+        pass
+
+    class FakeFilesystemBackend:
+        def __init__(self, **_kwargs):
+            pass
+
+    class FakeCompositeBackend:
+        def __init__(self, *, default, routes):
+            self.default = default
+            self.routes = routes
+
+    class FakeLocalShellBackend:
+        def __init__(self, **_kwargs):
+            pass
+
+    class FakeAgentMiddleware:
+        pass
+
+    class FakeSummarizationMiddleware:
+        def __init__(self, **_kwargs):
+            pass
+
+    class FakeAgent:
+        def stream(self, *_args, **_kwargs):
+            return iter(())
+
+        def get_state(self, _config):
+            return SimpleNamespace(interrupts=[])
+
+    def fake_create_deep_agent(**kwargs):
+        created_agents.append(kwargs)
+        return FakeAgent()
+
+    @contextmanager
+    def fake_model_http_client(*_args, **_kwargs):
+        yield object()
+
+    @contextmanager
+    def fake_checkpointer(*_args, **_kwargs):
+        yield object()
+
+    now = datetime.now(timezone.utc)
+    parent_tool = SimpleNamespace(name="parent_tool")
+    first_tool = SimpleNamespace(name="web_search")
+    second_tool = SimpleNamespace(name="web_research")
+    script_root = tmp_path / "html-slide-simple"
+    script_directory = script_root / "scripts"
+    script_directory.mkdir(parents=True)
+    (script_directory / "validate.py").write_text("print('validated')\n", encoding="utf-8")
+    script_hash, _resource_count = runtime._tree_fingerprint(script_directory)
+    first_profile = {
+        "name": "html-slide-simple",
+        "version": "1.0.0",
+        "scope": "distribution",
+        "source": "builtin",
+        "description": "Makes simple HTML slides.",
+        "instructions": "Create a simple HTML slideshow.",
+        "script_root": str(script_root),
+        "script_resources": [{"path": "scripts/", "content_hash": script_hash}],
+        "resolved_builtin_refs": ["builtin:web-access"],
+    }
+    second_profile = {
+        "name": "html-slide-designer",
+        "version": "1.0.0",
+        "scope": "global",
+        "source": "local",
+        "description": "Designs richer HTML slides.",
+        "instructions": "Create a designed HTML slideshow.",
+        "resolved_builtin_refs": ["builtin:web-research"],
+    }
+    request = RunRequest(
+        run_id="delegate-multi-agent",
+        thread_id="delegate-multi-agent-thread",
+        project_path=tmp_path,
+        prompt="Make slides",
+        profile=ModelProfile(
+            id="profile-1",
+            name="Test profile",
+            model="test-model",
+            api_key_env="HYPERAGENT_TEST_API_KEY",
+            api_key_configured=True,
+            created_at=now,
+            updated_at=now,
+        ),
+        permission_policy=permission_policy_for_preset(ProjectPermissionPreset.FULL_ACCESS),
+        builtin_tool_bundle=ToolBundle.from_tools([parent_tool], source="builtin", requires_approval=True),
+        agent_builtin_tool_bundle=ToolBundle(
+            bindings=(
+                ToolBinding(tool=first_tool, source="builtin", requires_approval=True, capability_ref="builtin:web-access"),
+                ToolBinding(tool=second_tool, source="builtin", requires_approval=True, capability_ref="builtin:web-research"),
+            )
+        ),
+        agent_profile=first_profile,
+        agent_profiles=(first_profile, second_profile),
+        agent_mode="delegate",
+    )
+    adapter = DeepAgentsAdapter(tmp_path / "runtime")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
+    monkeypatch.setattr(
+        adapter,
+        "_load_runtime_dependencies",
+        lambda: (
+            fake_create_deep_agent,
+            FakeStateBackend,
+            FakeFilesystemBackend,
+            FakeLocalShellBackend,
+            FakeAgentMiddleware,
+            FakeSummarizationMiddleware,
+            {"name": "general-purpose", "description": "", "system_prompt": ""},
+            SimpleNamespace(from_conn_string=fake_checkpointer),
+        ),
+    )
+    monkeypatch.setattr(
+        adapter,
+        "_load_skill_runtime_dependencies",
+        lambda: (FakeCompositeBackend, FakeAgentMiddleware),
+    )
+    events = asyncio.run(_collect_runtime_events(adapter, request))
+
+    assert not [event for event in events if event.kind == "error"]
+    loaded = [
+        event.payload.get("name")
+        for event in events
+        if event.kind == "runtime" and event.payload.get("phase") == "agent_loaded"
+    ]
+    assert loaded == ["html-slide-simple", "html-slide-designer"]
+    assert len(created_agents) == 3
+    first, second, parent = created_agents
+    assert [tool.name for tool in first["tools"]] == ["web_search", "run_agent_script"]
+    assert [tool.name for tool in second["tools"]] == ["web_research"]
+    assert first["subagents"] == []
+    assert second["subagents"] == []
+    assert "Create a simple HTML slideshow." in first["system_prompt"]
+    assert "Create a designed HTML slideshow." in second["system_prompt"]
+    assert [item["name"] for item in parent["subagents"]] == ["html-slide-simple", "html-slide-designer"]
+    assert all(item["runnable"] is not None for item in parent["subagents"])
+    assert [tool.name for tool in parent["tools"]] == ["parent_tool", "delete_file"]
 
 
 def test_delegated_agent_only_exposes_frozen_read_only_resources():
@@ -1686,6 +1831,28 @@ def test_local_shell_backend_policy_denies_direct_backend_calls(tmp_path: Path):
     assert execute_result.exit_code == 1
     assert execute_result.output == "Permission denied by project policy: shell execute is disabled for this Run."
     assert not (tmp_path / "executed.txt").exists()
+
+
+def test_local_shell_backend_converts_grep_parser_failures_to_recoverable_errors(tmp_path: Path, monkeypatch):
+    from deepagents.backends import LocalShellBackend
+
+    policy = PermissionPolicy(
+        execution_backend="local_shell",
+        filesystem_read=PermissionDecision.ALLOW,
+        filesystem_write=PermissionDecision.DENY,
+        execute=PermissionDecision.DENY,
+    )
+    backend = runtime._local_shell_backend_for_policy(LocalShellBackend, policy, root_dir=tmp_path)
+
+    def broken_grep(*_args, **_kwargs):
+        raise AttributeError("'NoneType' object has no attribute 'splitlines'")
+
+    monkeypatch.setattr(LocalShellBackend, "grep", broken_grep)
+    result = backend.grep('class="slide"', path="/html-slides/delegate-test/index.html")
+
+    assert result.matches == []
+    assert "NoneType" in (result.error or "")
+    assert "splitlines" in (result.error or "")
 
 
 def test_local_shell_backend_inherits_host_environment_and_injects_skill_roots(tmp_path: Path, monkeypatch):

@@ -1,0 +1,117 @@
+---
+name: hyperagent-agent-authoring
+description: 编写、校验并安装 HyperAgent Agent（AGENT.md）。用于创建自定义专家、把一项工作做成可选择的 Agent，或从本地目录/Git 安装 Agent。不要用于编写普通 Skill，也不要用于只配置 MCP。
+---
+
+# HyperAgent Agent 开发指南
+
+用本 Skill 创建或安装一个可在 HyperAgent 中选择运行的 Agent。先判断是否真的需要 Agent；很多任务用 Skill 加 MCP 就够了。
+
+## 先选形态
+
+| 形态 | 是什么 | 什么时候用 |
+|------|--------|------------|
+| Skill | 方法、规范、模板 | 主对话需要一段可加载的专业知识 |
+| MCP | 外部工具来源 | 需要连接已配置的外部服务 |
+| Agent | 有名字的执行主体 | 用户要把整件事交给一个专家，由它按自己的提示词和工具闭环完成 |
+
+不要把 Agent 做成“带目录的长提示词”。Agent 的价值是：**身份 + 何时委派的描述 + 专属提示词 + 明确收窄的工具**。提示词能用一句话说清时，就写一句话。
+
+Composer 里每个 Agent 一行：名称、直接运行（单选）和允许委派（可多选）。`直接运行` 让该专家成为本轮主执行者；`允许委派` 可同时勾选多个专家，主 Agent 通过 `task` 按任务选择调用谁。委派不是强制的，是否调用、调用哪一个，取决于用户提示词和专家 `description`。
+
+## 最小可运行包
+
+一个 Agent 就是一个目录，目录名必须和 `name` 完全一致：
+
+```text
+my-agent/
+└── AGENT.md
+```
+
+最小 `AGENT.md`：
+
+```md
+---
+schema_version: 2
+name: my-agent
+version: 0.1.0
+description: 用一句话说明这个专家做什么、何时该交给它。
+capabilities:
+  inherit: parent
+  native:
+    allow:
+      - read_file
+      - glob
+      - write_file
+      - edit_file
+---
+
+用自然语言写清它该交付什么、写到哪里。
+```
+
+必填项只有 `schema_version: 2`、`name`、`version`、`description` 和 Markdown 正文。完整字段见 `references/manifest.md`。可直接复制 `templates/AGENT.md` 后改名。
+
+## 编写规则
+
+1. **UTF-8**，以 YAML frontmatter 开头。目录里不要放符号链接。
+2. **`name`** 只能是小写字母、数字和连字符，例如 `html-slide-simple`。
+3. **`version`** 使用语义化版本，例如 `0.1.0`。
+4. **`description`** 给主 Agent 看，用来决定要不要委派；写成可执行的专长，不要写成广告。
+5. **正文** 才是专家自己的系统提示词。先写交付物，再写必要约束。不要把 Skill、脚本、工作流和校验器堆进去，除非已经证明缺它们就会失败。
+6. **工具是白名单**。`capabilities.native.allow` 为空时，这个 Agent 没有文件/命令类 native 工具。需要写文件就必须显式允许 `write_file`。
+7. **声明不会扩大权限**。父 Run 是纯聊天或拒绝写入时，Agent 不能因为清单里写了 `write_file` 就获得写入权。
+8. **未知字段会被拒绝**。不要写 `tools`、`source`、`permissions`、`cli`。`scripts.external` 当前不可用。
+9. 需要网页时声明 `builtin:web-access`；需要已安装 MCP 时用 `capabilities.mcp.requires`。包内方法放 `skills.bundled`，包内脚本放 `scripts.bundled`。
+10. 文件工具的 `/` 是当前项目根目录，不是操作系统盘符。要写到项目里，使用 `/filename.html` 或 `/subdir/index.html`。
+
+需要写文件时，至少允许：
+
+```yaml
+native:
+  allow:
+    - read_file
+    - glob
+    - write_file
+    - edit_file
+```
+
+可选 native 工具只有：`ls`、`read_file`、`glob`、`grep`、`write_file`、`edit_file`、`delete_file`、`execute`、`task`。一般不要给专家 `task`；当前运行时也会阻止专家再委派。
+
+## 安装 Agent
+
+在 HyperAgent 中打开 **设置 → Agents**。
+
+1. 选择安装范围：**全局** 或 **项目**。内置范围只读，不能往里面安装。
+2. 点添加，选择 **本地目录** 或 **Git 仓库**。
+3. 本地安装时，选中包含 `AGENT.md` 的那个目录，不要选它的上级目录。
+4. Git 安装时填写仓库 URL；Agent 在子目录里时再填子目录。
+5. 同名已存在时，确认覆盖；否则会保留旧版本。
+6. 安装成功后，清单里应能看到该 Agent，状态为可用。
+
+解析优先级是 **项目 > 全局 > 内置**。删掉覆盖项后，会回到下一层同名版本。
+
+已排队的 Run 使用安装当时冻结的快照；之后再改 `AGENT.md` 只影响新的 Run。
+
+## 在对话里使用
+
+1. 打开一个项目对话。
+2. 在输入框工具栏点 **选择 Agent**。
+3. 找到刚安装的 Agent。名称过长会省略，悬停可看 `description`。
+4. 点右侧单选框 **直接运行**，或勾选 **允许委派**；委派可同时勾选多个专家。
+5. 发送任务。提示词要写清目标，必要时写明交给哪个专家、不要做什么。
+
+`直接运行`：本轮由该专家作为主 Agent 执行；一次只能选一个。
+`允许委派`：主 Agent 保留控制权，把勾选的专家注册为 `task` 目标。可以勾选多个，由主 Agent 按任务选择调用；也可以一个都不调用。
+
+编写 `description` 时写成“何时该交给它”，不要写成广告。委派模式下 Deep Agents 仍可能挂上默认 `general-purpose` 工人，主模型容易先调它。要测专家路由，提示词里写清只调用哪个专家、不要调用 `general-purpose`。简单日常任务不必做成 Agent。
+
+## 验收
+
+安装前先确认：
+
+- 目录名与 `name` 一致
+- `AGENT.md` 能被 HyperAgent 解析，而不是只有 Markdown 预览看起来正常
+- 正文能单独看懂交付物，不依赖未声明的工具
+- 若目标是生成文件，清单里已允许 `write_file`，且项目权限不是纯聊天
+
+安装后用一个真实小任务跑通：能被选中、能开始 Run、需要写文件时确实写出文件。失败时先看设置页的无效原因，再看 Run 时间线，不要先加更长的提示词。

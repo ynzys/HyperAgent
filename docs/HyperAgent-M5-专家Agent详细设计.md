@@ -249,7 +249,7 @@ capability_refs 含 agent:<name>
 
 - **显式运行**：用户选择 `agent:<name>`，该 Agent Profile 成为本次 Run 的主执行配置；不再通过 `task` 委派自己。
 - **自动委派**：本次 Run 的主 Agent 保持主 prompt；只有经过 Resolver 纳入本次 Run 的 Agent Profile 才会编译成 `task` 可调用的 SubAgent。
-- 一个 Run 可以显式运行一个 Agent；当前自动委派模式只暴露一个已选择的专家，并强制最多一次 `task` 调用。首版不支持显式 Agent 再递归委派其他 Agent，避免形成不可控的 Agent 树。
+- 一个 Run 只能显式运行一个 Agent。自动委派可同时暴露多个已勾选专家，由主 Agent 按任务决定调用哪个或哪几个，不强制发生 `task`。首版不支持专家再递归委派其他 Agent。
 
 Composer 中的 Agent 选择表示当前 Conversation 的工作模式：用户选择后，后续新 Run 默认沿用该模式；每个 Run 仍然保存不可变的 Agent Profile、版本、hash、工具和权限快照。取消选择后恢复普通主 Agent，不修改已经完成或排队中的 Run。
 
@@ -277,18 +277,19 @@ Composer 中的 Agent 选择表示当前 Conversation 的工作模式：用户�
          general_purpose_subagent=GeneralPurposeSubagentProfile(enabled=False),
        )
   -> 自动委派 mode=delegate：
-       create_agent(
+       create_deep_agent(
          model=parent_model,
-         tools=[],
-         middleware=[
-           ToolCallLimitMiddleware(tool_name="task", run_limit=1),
-           SubAgentMiddleware(subagents=[compiled_agent]),
+         tools=main_tools,
+         system_prompt=parent_prompt + DELEGATION_COORDINATION_PROMPT,
+         subagents=[
+           {name, description, runnable=compiled_agent}
+           for compiled_agent in selected_specialists
          ],
        )
-       compiled_agent 使用独立只读后端、agent_tools 和 agent_middleware
+       每个 compiled_agent 使用该专家冻结的 tools、backend 和 middleware
 ```
 
-- **自动委派**：父编排器只拥有 `task` 和待办工具，不构造文件、Shell、主 Run 工具或默认 `general-purpose` SubAgent；`task` 仅可调用一次，调用目标为隔离的专家。
+- **自动委派**：父 Agent 保留自身模型、工具和对话上下文；勾选的专家注册为 `task` 目标。主 Agent 可按任务调用其中一个或多个。Deep Agents 仍可能自动插入默认 `general-purpose`，提示词需要写清调用哪个专家。
 - **显式运行**：整 Run 以 Agent Profile 的 instructions、model 和 main_tools 执行；不创建 `task` 委派入口。
 - 显式运行必须显式关闭 DeepAgents 默认的 `general-purpose` SubAgent；仅传入 `subagents=None` 不足以保证没有 `task`，因为 DeepAgents 默认可能自动添加该 SubAgent。
 - **缺失依赖**：required 依赖缺失时 Agent 不可运行并明确报告缺失项；optional 依赖缺失时允许运行但标记降级；禁止静默扩大权限、替换成其他能力或自动回退。
@@ -339,12 +340,12 @@ Composer 中的 Agent 选择表示当前 Conversation 的工作模式：用户�
 | POST | `/agents/install-git` | Git 安装（复用 Skill git 逻辑） |
 | DELETE | `/agents/{scope}/{name}` | 删除 |
 
-Composer：专家以 `agent:<name>` 作为可选高层能力项，展示 name、description、来源和可用状态；显式选择后提交 `agent:<name>` 与运行模式。普通聊天固定不发专家引用。自动委派时仅把已解析且可运行的 Agent Profile 暴露给主 Agent。
+Composer：专家选择器只展示名称，右侧用单选表示直接运行、勾选表示允许委派；描述仅作悬停说明。直接运行提交单个 `agent:<name>` 且 mode=`direct`；委派可提交多个 `agent:<name>` 且 mode=`delegate`。普通聊天固定不发专家引用。自动委派时仅把本次勾选且可运行的 Agent Profile 暴露给主 Agent。
 
 ### 6.2 前端
 
 - Settings 新增 **Agents** 页签（镜像 Skills 页签）：Global / Project 作用域、来源、状态、资源数、Git 元数据；安装（本地/Git）、编辑 AGENT.md、刷新、删除。
-- Composer 能力菜单新增专家组；选中后显示 `agent:<name>` 标签。
+- Composer Agent 菜单为紧凑名单：名称 + 直接运行单选 + 允许委派多选；选中后工具栏显示已选名称。
 - RunTimeline：`agent_loaded` 事件渲染为"专家已加载"卡片；`task` 委派沿用工具事件展示。
 
 ## 7. 安全边界（M5a）
@@ -366,7 +367,7 @@ Composer：专家以 `agent:<name>` 作为可选高层能力项，展示 name、
 3. **覆盖与回退**：用户创建与发行/全局同名专家时，装配用更高优先级（project > global > builtin）；删除同名项后回退；Settings 正确显示覆盖状态（`overrides` / `overridden_by` / `effective`）。
 4. **升级语义**：应用升级更新发行源；用户覆盖项不被覆盖，Settings 提示差异并支持恢复默认。
 5. **显式运行**：Composer 选择 `agent:industry-intelligence`，Run 直接以 Agent Profile 执行，且只获得解析后的工具集合。
-6. **自动委派**：主 Agent 只可通过 `task` 调用本次快照中可运行的 Agent；`task` 的审批/取消沿用父 Run 语义。
+6. **自动委派**：主 Agent 只可通过 `task` 调用本次快照中已勾选且可运行的 Agent；一次可注册多个，是否调用由主模型决定；`task` 的审批/取消沿用父 Run 语义。
 7. **依赖处理**：required 依赖缺失时明确失败；optional 依赖缺失时可降级并显示；未信任 MCP 不得装配，不能静默回退。
 8. **工具隔离**：主 Agent 和每个 SubAgent 的工具集合独立计算；SubAgent 不能获得父 Run 未授权的工具。
 9. **L2 自带脚本**：专家目录 `scripts/` 的脚本可经 `execute` 运行，走 Policy/审批；脚本不能绕过权限。

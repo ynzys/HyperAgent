@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Composer, type ComposerSessionState } from "../Composer";
-import { api, type PermissionPolicy, type SkillCatalog } from "../api";
+import { api, type AgentCatalog, type PermissionPolicy, type SkillCatalog } from "../api";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -817,5 +817,96 @@ describe("Composer MCP selection", () => {
     expect(document.querySelector(".composer-mcp-count")).toHaveTextContent("(1)");
     fireEvent.click(screen.getByRole("button", { name: "Select trusted MCP servers" }));
     expect(await screen.findByRole("menuitemcheckbox", { name: /HydroOntology/i, checked: true })).toBeInTheDocument();
+  });
+});
+
+describe("Composer agent selection", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  const agentCatalog: AgentCatalog = {
+    distribution_agents: [],
+    global_agents: [],
+    project_agents: [],
+    effective_agents: [
+      { name: "html-slide-simple", version: "1.0.0", description: "Simple HTML slides", scope: "global", source: "local", status: "ready", content_hash: "simple", capability_hash: "simple", resource_count: 1, effective: true },
+      { name: "html-slide-designer", version: "1.0.0", description: "Designed HTML slides", scope: "global", source: "local", status: "ready", content_hash: "designer", capability_hash: "designer", resource_count: 1, effective: true },
+    ],
+    catalog_hash: "agents",
+  };
+
+  const controlledPolicy: PermissionPolicy = {
+    execution_backend: "local_shell",
+    filesystem_read: "interrupt",
+    filesystem_write: "interrupt",
+    execute: "interrupt",
+  };
+
+  it("lets delegate mode select multiple specialists and keeps direct exclusive", async () => {
+    vi.spyOn(api, "contextUsage").mockResolvedValue({});
+    vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue(controlledPolicy);
+    vi.spyOn(api, "agents").mockResolvedValue(agentCatalog);
+    const onSend = vi.fn().mockResolvedValue(undefined);
+
+    function Harness() {
+      const [state, setState] = useState<ComposerSessionState>({ draft: "", selectedMcpRefs: [] });
+      return (
+        <Composer
+          conversationId="conversation-1"
+          project={{ id: "project-1", canonical_path: "C:/workspace/demo", display_name: "Demo", trust_state: "trusted", archived: false, removed: false }}
+          queueCount={0}
+          archived={false}
+          runActive={false}
+          compacting={false}
+          cancelling={false}
+          canStop={false}
+          profiles={[]}
+          modelIdsByProfile={{}}
+          selectedProfileId=""
+          selectedModelId=""
+          contextCapabilityKey=""
+          modelSelectionDisabled={false}
+          conversationRevision="0"
+          projectPolicyVersion={0}
+          onSend={onSend}
+          onCompact={vi.fn().mockResolvedValue(undefined)}
+          onCancel={vi.fn()}
+          onModelSelect={vi.fn().mockResolvedValue(undefined)}
+          sessionState={state}
+          onSessionStateChange={(updater) => setState(updater)}
+        />
+      );
+    }
+
+    render(<Harness />);
+    fireEvent.click(screen.getByRole("button", { name: "Select Agent" }));
+    const delegateButtons = await screen.findAllByRole("checkbox", { name: "Allow delegation" });
+    fireEvent.click(delegateButtons[0]);
+    fireEvent.click(delegateButtons[1]);
+    expect(screen.getByRole("button", { name: "Select Agent" })).toHaveTextContent("html-slide-simple, html-slide-designer");
+    fireEvent.click(screen.getByRole("button", { name: "Select Agent" }));
+
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Make slides" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(onSend).toHaveBeenCalledWith(
+      "Make slides",
+      ["agent:html-slide-simple", "agent:html-slide-designer"],
+      [],
+      "delegate",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Select Agent" }));
+    const directButtons = await screen.findAllByRole("radio", { name: "Run directly" });
+    fireEvent.click(directButtons[1]);
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Use designer only" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
+    expect(onSend).toHaveBeenNthCalledWith(
+      2,
+      "Use designer only",
+      ["agent:html-slide-designer"],
+      [],
+      "direct",
+    );
   });
 });

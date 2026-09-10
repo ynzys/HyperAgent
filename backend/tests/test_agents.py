@@ -681,3 +681,94 @@ Use the frozen resources.
     )
     with pytest.raises(RuntimeError, match="no longer available unchanged"):
         service._agent_skill_sources_for_run(frozen, project)
+
+
+
+def test_delegate_snapshot_accepts_multiple_agent_refs(tmp_path: Path):
+    distribution_root = tmp_path / "distribution"
+    state_root = tmp_path / "state"
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    manager = AgentManager(state_root, distribution_root)
+    write_agent(distribution_root, "html-slide-simple", description="Simple HTML slides.")
+    write_agent(distribution_root, "html-slide-designer", description="Designed HTML slides.")
+    store = Store(state_root / "foundation.sqlite3")
+    project = store.open_project(str(workspace))
+    conversation = store.create_conversation(project.id)
+    service = RuntimeService(store, agent_manager=manager)
+
+    _kind, _message, run = service._prepare_start(
+        conversation.id,
+        "Make slides",
+        ("agent:html-slide-simple", "agent:html-slide-designer"),
+        (),
+        agent_mode="delegate",
+    )
+
+    frozen = run.capability_snapshot["agent"]
+    assert frozen["mode"] == "delegate"
+    assert frozen["refs"] == ["agent:html-slide-simple", "agent:html-slide-designer"]
+    assert frozen["profile"]["name"] == "html-slide-simple"
+    assert [item["name"] for item in frozen["profiles"]] == ["html-slide-simple", "html-slide-designer"]
+    assert frozen["profiles"][0]["resolved_builtin_refs"] == []
+    assert frozen["profiles"][1]["name"] == "html-slide-designer"
+
+
+def test_direct_snapshot_rejects_multiple_agent_refs(tmp_path: Path):
+    distribution_root = tmp_path / "distribution"
+    state_root = tmp_path / "state"
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    manager = AgentManager(state_root, distribution_root)
+    write_agent(distribution_root, "html-slide-simple")
+    write_agent(distribution_root, "html-slide-designer")
+    store = Store(state_root / "foundation.sqlite3")
+    project = store.open_project(str(workspace))
+    conversation = store.create_conversation(project.id)
+    service = RuntimeService(store, agent_manager=manager)
+
+    with pytest.raises(ValueError, match="Only one explicit Agent capability may be selected for a Run"):
+        service._prepare_start(
+            conversation.id,
+            "Make slides",
+            ("agent:html-slide-simple", "agent:html-slide-designer"),
+            (),
+            agent_mode="direct",
+        )
+    with pytest.raises(ValueError, match="Only one explicit Agent capability may be selected for a Run"):
+        service._prepare_start(
+            conversation.id,
+            "Make slides",
+            ("agent:html-slide-simple", "agent:html-slide-designer"),
+            (),
+        )
+
+
+def test_queued_delegate_run_rejects_changed_agent_set(tmp_path: Path):
+    distribution_root = tmp_path / "distribution"
+    state_root = tmp_path / "state"
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    manager = AgentManager(state_root, distribution_root)
+    write_agent(distribution_root, "html-slide-simple")
+    write_agent(distribution_root, "html-slide-designer")
+    store = Store(state_root / "foundation.sqlite3")
+    project = store.open_project(str(workspace))
+    conversation = store.create_conversation(project.id)
+    service = RuntimeService(store, agent_manager=manager)
+
+    service._prepare_start(
+        conversation.id,
+        "Make slides",
+        ("agent:html-slide-simple", "agent:html-slide-designer"),
+        (),
+        agent_mode="delegate",
+    )
+    with pytest.raises(ValueError, match="An Agent Profile cannot be changed after a Run is queued"):
+        service._prepare_start(
+            conversation.id,
+            "Also use one expert",
+            ("agent:html-slide-simple",),
+            (),
+            agent_mode="delegate",
+        )

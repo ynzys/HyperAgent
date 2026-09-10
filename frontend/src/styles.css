@@ -1611,17 +1611,63 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .composer-mcp-option-meta > svg { margin-top: 1px; color: var(--text-link); }
 .composer-skill-menu-status { padding: 11px 12px; color: var(--text-muted); font-size: var(--font-size-control); line-height: 1.4; }
 .composer-skill-menu-status.error { color: var(--danger-accent); }
-.composer-agent-menu { min-width: 310px; max-width: min(420px, calc(100vw - 24px)); }
-.composer-agent-option { padding: 9px 10px; display: grid; gap: 8px; border-bottom: 1px solid var(--border-subtle); }
+.composer-agent-menu {
+  width: min(280px, calc(100vw - 32px));
+  max-height: min(360px, 52vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.composer-agent-option {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: var(--control-height-compact);
+  padding: 0 6px 0 12px;
+}
+.composer-agent-option:hover { background: var(--surface-hover); }
 .composer-agent-option.selected { background: var(--surface-selected); }
-.composer-agent-option-copy { min-width: 0; display: grid; gap: 3px; }
-.composer-agent-option-copy strong { color: var(--text-strong); font-size: var(--font-size-control); }
-.composer-agent-option-copy small { color: var(--text-muted); font-size: var(--font-size-help); line-height: 1.4; }
-.composer-agent-option-copy em { color: var(--text-subtle); font-size: var(--font-size-meta); font-style: normal; }
-.composer-agent-mode-actions { display: flex; gap: 6px; }
-.composer-agent-mode-actions button, .composer-agent-clear { min-height: var(--control-height-inline); padding: 0 8px; border: 1px solid var(--border); border-radius: var(--radius-xs); background: var(--surface-control); color: var(--text-secondary); font-size: var(--font-size-meta); }
-.composer-agent-mode-actions button:hover, .composer-agent-mode-actions button[aria-checked="true"], .composer-agent-clear:hover { border-color: var(--border-selected); background: var(--surface-selected); color: var(--text-strong); }
-.composer-agent-clear { margin: 8px 10px; }
+.composer-agent-option-name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  color: var(--text-strong);
+  font-size: var(--font-size-control);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.composer-agent-control {
+  width: var(--icon-button-size-compact);
+  height: var(--icon-button-size-compact);
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  border-radius: var(--radius-xs);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.composer-agent-control:hover { background: var(--surface-hover); color: var(--text-strong); }
+.composer-agent-control:has(input:checked) { color: var(--text-link); }
+.composer-agent-control input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--text-link);
+  cursor: pointer;
+}
+.composer-agent-clear {
+  width: calc(100% - 16px);
+  min-height: var(--control-height-inline);
+  margin: 6px 8px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--font-size-control);
+  text-align: left;
+}
+.composer-agent-clear:hover { background: var(--surface-hover); color: var(--text-strong); }
 
 .composer-network-menu {
   right: 0;

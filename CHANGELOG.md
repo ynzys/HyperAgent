@@ -6,7 +6,9 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
-- Reserve this section for changes after `v0.2.32`.
+- Composer Agent 选择器改为紧凑名单：只显示名称，直接运行用单选，允许委派用复选，可同时勾选多个专家。
+- Delegate Run 冻结多个 Agent Profile；主 Agent 通过 `task` 按任务选择调用，专家不再递归委派。
+- 增加 `hyperagent-agent-authoring` Skill，说明如何编写、安装和选择 Agent。
 
 ## [0.2.32] - 2026-09-05
 

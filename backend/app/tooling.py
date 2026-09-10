@@ -24,6 +24,7 @@ class ToolBinding:
     tool: Any
     source: str = BUILTIN_TOOL_SOURCE
     requires_approval: bool = True
+    capability_ref: str | None = None
 
     def __post_init__(self) -> None:
         name = getattr(self.tool, "name", None)
@@ -100,10 +101,11 @@ class ToolBundle:
         base_chat_tool_names: Iterable[str] = (),
         system_prompt_instructions: Iterable[str] = (),
         close_callback: Callable[[], None] | None = None,
+        capability_ref: str | None = None,
     ) -> "ToolBundle":
         return cls(
             bindings=tuple(
-                ToolBinding(tool=tool, source=source, requires_approval=requires_approval)
+                ToolBinding(tool=tool, source=source, requires_approval=requires_approval, capability_ref=capability_ref)
                 for tool in tools
             ),
             base_chat_tool_names=frozenset(base_chat_tool_names),
@@ -181,7 +183,23 @@ class BuiltinToolCatalog:
                     factory = self._factories[capability]
                 except KeyError as exc:
                     raise ValueError(f"Unknown built-in capability '{capability}'") from exc
-                bundles.append(factory(**kwargs))
+                bundle = factory(**kwargs)
+                bundles.append(
+                    ToolBundle(
+                        bindings=tuple(
+                            ToolBinding(
+                                tool=binding.tool,
+                                source=binding.source,
+                                requires_approval=binding.requires_approval,
+                                capability_ref=capability,
+                            )
+                            for binding in bundle.bindings
+                        ),
+                        base_chat_tool_names=bundle.base_chat_tool_names,
+                        system_prompt_instructions=bundle.system_prompt_instructions,
+                        close_callback=bundle.close,
+                    )
+                )
             return ToolBundle.combine(*bundles)
         except Exception:
             for bundle in reversed(bundles):

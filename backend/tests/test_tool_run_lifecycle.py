@@ -153,6 +153,7 @@ class InterruptingAdapter:
             yield RuntimeEvent(
                 kind="tool_interrupt",
                 payload={
+                    "interrupt_id": "interrupt-1",
                     "interrupt": {
                         "action_requests": [
                             {"name": "read_file", "args": {"file_path": "/README.md"}},
@@ -187,6 +188,7 @@ class InterruptingAdapter:
             yield RuntimeEvent(
                 kind="tool_interrupt",
                 payload={
+                    "interrupt_id": "interrupt-1",
                     "interrupt": {
                         "action_requests": [
                             {"name": "read_file", "args": {"file_path": "/README.md"}},
@@ -473,7 +475,7 @@ def test_repeated_approved_tool_interrupt_stops_without_creating_a_new_approval(
             "error",
         ]
         assert events[-1][1]["code"] == "tool_approval_loop"
-        assert detail.messages[-1].content.startswith("Unable to continue: The model repeated an already-approved tool request")
+        assert detail.messages[-1].content.startswith("Unable to continue: The same approval interrupt reappeared")
 
     asyncio.run(scenario())
 

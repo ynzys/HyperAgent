@@ -1,0 +1,245 @@
+import asyncio
+import json
+import sys
+from contextlib import contextmanager
+from dataclasses import replace
+from datetime import datetime, timezone
+from types import SimpleNamespace
+
+import pytest
+from langchain_core.messages import AIMessage
+from langchain_core.tools import StructuredTool
+
+import app.runtime as runtime
+from app.models import ModelProfile, PermissionDecision, PermissionPolicy
+from app.runtime import DeepAgentsAdapter, RunRequest
+from app.tooling import ToolBundle
+from test_runtime import _ToolBindingFakeModel, _collect_runtime_events
+
+
+def call(name, args, identifier):
+    return AIMessage(content="", additional_kwargs={"tool_calls": [{
+        "type": "function", "id": identifier,
+        "function": {"name": name, "arguments": json.dumps(args)},
+    }]})
+
+
+@pytest.mark.parametrize("reject_child", [False, True])
+def test_service_approves_identical_parent_and_child_reads_independently(tmp_path, monkeypatch, reject_child):
+    from app.models import ApprovalDecision, RunStatus
+    from test_tool_run_lifecycle import tool_runtime, wait_for
+
+    service, store, project, conversation, _ = tool_runtime(tmp_path)
+    (tmp_path / "workspace/README.md").write_text("shared project file", encoding="utf-8")
+    parent_messages = iter([
+        call("read_file", {"file_path": "/README.md"}, "parent-read"),
+        call("task", {"subagent_type": "reader", "description": "Read README.md."}, "delegate"),
+        AIMessage(content="Done."),
+    ])
+    child_messages = iter([
+        call("read_file", {"file_path": "/README.md"}, "child-read"),
+        AIMessage(content="Read the shared file."),
+    ])
+
+    @contextmanager
+    def client(*_args, **_kwargs):
+        yield object()
+
+    monkeypatch.setattr(runtime, "model_http_client", client)
+    monkeypatch.setattr(runtime, "_build_chat_model", lambda request, *_args: _ToolBindingFakeModel(
+        messages=child_messages if request.profile.model == "child" else parent_messages,
+    ))
+    monkeypatch.setenv("TEST_DELEGATE_KEY", "test")
+    now = datetime.now(timezone.utc)
+    profile = ModelProfile(id="p", name="test", model="parent", api_key_env="TEST_DELEGATE_KEY", api_key_configured=True, created_at=now, updated_at=now)
+    adapter = DeepAgentsAdapter(tmp_path / "runtime")
+
+    class ServiceAdapter:
+        def effective_context(self, _thread_id):
+            return None
+
+        async def start(self, request):
+            request = replace(request, profile=profile,
+                permission_policy=PermissionPolicy(execution_backend="local_shell", filesystem_read="interrupt", filesystem_write="interrupt", execute="interrupt"),
+                agent_mode="delegate", agent_profile={"name": "reader", "model": "child", "source": "local", "description": "Read files", "instructions": "Read the requested file.", "native_tool_allowlist": ["read_file"]})
+            async for event in adapter.start(request):
+                yield event
+
+    service.adapter = ServiceAdapter()
+
+    async def scenario():
+        _, run, _ = await service.start(conversation.id, "Delegate a read")
+        ids = []
+        for index, name in enumerate(["read_file", "task", "read_file"]):
+            await wait_for(lambda: store.run(run.id).status is RunStatus.WAITING_APPROVAL)
+            approval = next(a for a in store.conversation_detail(conversation.id).approvals if a.status.value == "pending")
+            assert approval.action_payload["tools"][0]["name"] == name
+            interrupt_id = approval.action_payload["interrupt_id"]
+            assert interrupt_id and interrupt_id not in ids
+            ids.append(interrupt_id)
+            if index == 2:
+                reads = [p for k, p in store.events_for_run(run.id) if k == "tool.completed" and p["tool"]["name"] == "read_file"]
+                assert len(reads) == 1
+                assert reads[0]["agent_role"] == "parent"
+            decision = ApprovalDecision.REJECT if index == 2 and reject_child else ApprovalDecision.APPROVE
+            await service.decide_approval(approval.id, decision)
+        expected = RunStatus.INTERRUPTED if reject_child else RunStatus.SUCCEEDED
+        await wait_for(lambda: store.run(run.id).status is expected)
+        reads = [p for k, p in store.events_for_run(run.id) if k == "tool.completed" and p["tool"]["name"] == "read_file"]
+        assert len(reads) == (1 if reject_child else 2)
+        assert store.run(run.id).error_code == ("tool_rejected" if reject_child else None)
+        task_starts = [p for k, p in store.events_for_run(run.id) if k == "tool.started" and p["tool"]["name"] == "task"]
+        assert len(task_starts) == 1
+        if not reject_child:
+            task_ends = [p for k, p in store.events_for_run(run.id) if k == "tool.completed" and p["tool"]["name"] == "task"]
+            assert len(task_ends) == 1
+            assert task_ends[0]["tool_call_id"] == task_starts[0]["tool_call_id"]
+
+    asyncio.run(scenario())
+
+
+def test_task_events_use_model_identity_not_callback_attempt():
+    from uuid import uuid4
+
+    events = []
+    ids = []
+    for model_id in ("first", "first", "second"):
+        callback = runtime.ToolRunEventCallback(lambda kind, event: events.append(event), publish_starts_immediately=True)
+        attempt = uuid4()
+        callback.on_tool_start({"name": "task"}, "{}", run_id=attempt, tool_call_id=model_id)
+        callback.on_tool_end("done", run_id=attempt)
+        start, end = events[-2:]
+        assert start.payload["tool_call_id"] == end.payload["tool_call_id"]
+        ids.append(start.payload["tool_call_id"])
+    assert ids[0] == ids[1]
+    assert ids[0] != ids[2]
+
+
+def test_public_delegation_guidance_stays_compact():
+    prompt = runtime.DELEGATION_COORDINATION_PROMPT
+    assert len(prompt.split()) <= 65
+    assert "do not add deliverables" in prompt
+    assert "unless evidence is missing" in prompt
+
+
+@pytest.mark.parametrize("controlled", [False, True])
+def test_v2_delegate_writes_and_executes_with_parent_approval(tmp_path, monkeypatch, controlled):
+    package = tmp_path / "agent-package"
+    scripts = package / "scripts"
+    scripts.mkdir(parents=True)
+    (scripts / "validate.py").write_text(
+        "import os, pathlib, sys\n"
+        "assert pathlib.Path(os.environ['HYPERAGENT_AGENT_ROOT']) == pathlib.Path(__file__).parent.parent\n"
+        "assert pathlib.Path('deck/index.html').is_file()\n"
+        "pathlib.Path(sys.argv[1]).write_text('validated')\n", encoding="utf-8",
+    )
+    fingerprint, _ = runtime._tree_fingerprint(scripts)
+    parent_messages = iter([
+        call("task", {"subagent_type": "designer", "description": "Create the output and validate it."}, "task-1"),
+        AIMessage(content="Delivered."),
+    ])
+    child_messages = iter([
+        call("write_file", {"file_path": "/deck/index.html", "content": "<html>deck</html>"}, "write-1"),
+        call("execute", {"command": f'"{sys.executable}" "{scripts / "validate.py"}" validated.txt'}, "execute-1"),
+        AIMessage(content="Created /deck/index.html and validated it."),
+    ])
+
+    def model(request, *_args):
+        return _ToolBindingFakeModel(messages=child_messages if request.profile.model == "child" else parent_messages)
+
+    @contextmanager
+    def client(*_args, **_kwargs):
+        yield object()
+
+    monkeypatch.setattr(runtime, "_build_chat_model", model)
+    monkeypatch.setattr(runtime, "model_http_client", client)
+    monkeypatch.setenv("TEST_DELEGATE_KEY", "test")
+    now = datetime.now(timezone.utc)
+    decision = PermissionDecision.INTERRUPT if controlled else PermissionDecision.ALLOW
+    request = RunRequest(
+        run_id="run", thread_id="thread", project_path=tmp_path, prompt="Create a deck",
+        profile=ModelProfile(id="p", name="test", model="parent", api_key_env="TEST_DELEGATE_KEY", api_key_configured=True, created_at=now, updated_at=now),
+        permission_policy=PermissionPolicy(execution_backend="local_shell", filesystem_read="allow", filesystem_write=decision, execute=decision),
+        agent_mode="delegate",
+        builtin_tool_bundle=ToolBundle.from_tools([
+            StructuredTool.from_function(lambda: "parent", name="parent_only", description="Parent tool"),
+        ], source="builtin", requires_approval=True),
+        agent_builtin_tool_bundle=ToolBundle.from_tools([
+            StructuredTool.from_function(lambda: "declared", name="declared_mcp", description="Declared tool"),
+        ], source="mcp", requires_approval=True),
+        agent_profile={"name": "designer", "model": "child", "source": "local", "description": "Create slides", "instructions": "Create real files.", "native_tool_allowlist": ["write_file", "execute", "edit_file"], "native_tool_denylist": ["edit_file"],
+                       "script_root": str(package), "script_resources": [{"path": "scripts/", "content_hash": fingerprint}]},
+    )
+    adapter = DeepAgentsAdapter(tmp_path / "runtime")
+    dependencies = list(adapter._load_runtime_dependencies())
+    create = dependencies[0]
+    captured = []
+
+    def capture(**kwargs):
+        captured.append(kwargs)
+        return create(**kwargs)
+
+    dependencies[0] = capture
+    monkeypatch.setattr(adapter, "_load_runtime_dependencies", lambda: tuple(dependencies))
+    events = asyncio.run(_collect_runtime_events(adapter, request))
+    child = captured[0]
+    assert [tool.name for tool in child["tools"]] == ["declared_mcp"]
+    assert "Actual execution environment" in child["system_prompt"]
+    assert "Do not inspect the host environment" not in child["system_prompt"]
+    assert child["backend"].write("/agent-scripts/scripts/validate.py", "changed").error
+    guard = next(m for m in child["middleware"] if type(m).__name__ == "RunToolPolicyMiddleware")
+    assert guard.wrap_tool_call(SimpleNamespace(tool_call={"id": "bad", "name": "edit_file"}), lambda _: pytest.fail("Denied edit")).status == "error"
+    assert bool((child["interrupt_on"] or {}).get("declared_mcp")) == controlled
+    approved = []
+    for _ in range(4):
+        interrupts = [event for event in events if event.kind == "tool_interrupt"]
+        if not interrupts:
+            break
+        actions = interrupts[-1].payload["interrupt"]["action_requests"]
+        names = [action["name"] for action in actions]
+        if "write_file" in names:
+            assert not (tmp_path / "deck/index.html").exists()
+        if "execute" in names:
+            assert not (tmp_path / "validated.txt").exists()
+        approved.extend(names)
+        request = replace(request, resume={"decisions": [{"type": "approve"} for _ in actions]})
+        events = asyncio.run(_collect_runtime_events(adapter, request))
+    assert not [e.payload for e in events if e.kind == "error"]
+    assert events[-1].kind == "completed"
+    assert (tmp_path / "deck/index.html").read_text() == "<html>deck</html>"
+    assert "validated" in (tmp_path / "validated.txt").read_text()
+    assert approved == (["task", "write_file", "execute"] if controlled else [])
+
+
+@pytest.mark.parametrize("parent", ["allow", "interrupt", "deny"])
+def test_delegated_policy_never_elevates_parent(parent):
+    policy = PermissionPolicy(execution_backend="local_shell", filesystem_read=parent, filesystem_write=parent, execute=parent)
+    assert runtime._delegated_project_policy(policy, frozenset({"read_file", "write_file", "execute"})) == policy
+    restricted = runtime._delegated_project_policy(policy, frozenset({"read_file"}))
+    assert restricted.filesystem_read.value == parent
+    assert restricted.filesystem_write is PermissionDecision.DENY
+    assert restricted.execute is PermissionDecision.DENY
+    assert policy.filesystem_write.value == parent
+
+
+@pytest.mark.parametrize("name", ["write_file", "execute", "parent_only_mcp"])
+def test_tool_policy_rejects_undeclared_calls_sync_and_async(name):
+    policy = PermissionPolicy(execution_backend="local_shell", filesystem_read="allow", filesystem_write="allow", execute="allow")
+    guard = runtime._native_tool_policy(object, policy, allowed_tool_names=frozenset({"read_file"}))
+    request = SimpleNamespace(tool_call={"name": name, "args": {}, "id": "forbidden"})
+
+    def handler(_request):
+        pytest.fail("Forbidden tool must not execute")
+
+    result = guard.wrap_tool_call(request, handler)
+    assert result.status == "error"
+    assert result.tool_call_id == "forbidden"
+    assert asyncio.run(guard.awrap_tool_call(request, handler)).status == "error"
+
+
+def test_parent_deny_wins_over_agent_allow():
+    policy = PermissionPolicy(execution_backend="local_shell", filesystem_read="deny", filesystem_write="deny", execute="deny")
+    guard = runtime._native_tool_policy(object, policy, allowed_tool_names=frozenset({"write_file", "execute"}))
+    for name in ("write_file", "execute"):
+        result = guard.wrap_tool_call(SimpleNamespace(tool_call={"name": name, "id": name}), lambda _: pytest.fail("Denied"))
+        assert result.status == "error"

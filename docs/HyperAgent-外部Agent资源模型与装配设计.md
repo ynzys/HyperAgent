@@ -119,7 +119,7 @@ description: 用于行业、公司与市场的证据驱动研究。
 - 候选工具继承父会话资源，随后仍受子 Agent 运行时策略过滤。
 - 不引用环境 Skill，不加载额外 MCP，也不携带包内 Skill 或脚本。
 - `max_turns` 使用平台默认值。
-- 子 Agent 使用平台默认权限。当前策略为受限只读：没有项目文件写入、编辑、删除能力，也不允许递归委派。
+- 子 Agent 的有效工具与权限取父 Run 授权和 Agent 声明的交集；未声明的原生工具不开放，仍不允许递归委派。
 
 `name` 用于 `task` 的子 Agent 名称；`description` 是父 Agent 判断“何时应该委派给它”的依据；Markdown 正文成为子 Agent 的专属 system prompt。
 
@@ -278,7 +278,7 @@ child = create_deep_agent(
 )
 ```
 
-自动委派时，`child` 再作为父 Agent 的一个可选 `task` 目标注册：
+自动委派时，本次勾选的每个专家都作为父 Agent 的 `task` 目标注册：
 
 ```python
 parent = create_deep_agent(
@@ -291,26 +291,29 @@ parent = create_deep_agent(
             "description": resolved.description,
             "runnable": child,
         }
+        for resolved, child in selected_specialists
     ],
     # 其余参数由主 Run 自己的已冻结配置决定。
 )
 ```
 
-父 Agent 始终保留自身模型、工具、Backend 和对话上下文。`description` 只用于帮助父模型决定是否调用 `task`；它不强制委派，也不把父 Agent 替换成子 Agent。
+父 Agent 始终保留自身模型、工具、Backend 和对话上下文。`description` 只用于帮助父模型决定是否调用 `task`；它不强制委派，也不把父 Agent 替换成子 Agent。当前 Deep Agents 仍可能在名单前插入默认 `general-purpose`，除非运行时显式关闭。
 
 direct 模式则以同一个 `resolved` 结果直接创建顶层 Agent，不把它再注册为自身的 `task` 子 Agent。
 
 ## 8. 当前子 Agent 的强制安全边界
 
-截至本文编写时，委派子 Agent 的既定边界保持不变：
+V2 委派子 Agent 采用父 Run 授权与 Agent 声明的交集：
 
-- 不具备项目文件的写入、编辑和删除能力。
-- 使用隔离的 `StateBackend`，并仅将所需 Skill/script 路径以只读方式挂载。
-- 原生文件工具仅允许 `ls`、`read_file`、`glob`、`grep` 等读取类工具。
+- 项目读、写、编辑、删除和 shell 必须同时满足父 Run 权限及 `capabilities.native.allow/deny`；父级 deny 不可提升，interrupt 仍需审批。
+- 对话状态独立，项目目录共享；使用带权限检查的本机后端，所需 Skill/script 路径保持文件工具只读挂载。
+- 内建工具和 MCP 仅暴露该 Agent 已解析、获准的工具，不旁路继承父会话中未声明的工具；已配置 MCP 的按需加载行为不变。
+- 子 Agent 调用在执行前再次检查有效工具范围；父级批准 task 不代表批准后续写文件或执行命令。
+- 并行任务使用各自输出目录，返回产物路径与校验结果，避免主 Agent 再次传输和写入完整文件。
 - `subagents=[]`，不允许递归委派。
 - 外部 manifest 不能配置 `backend`、完整 `permissions`、`interrupt_on`、基础 middleware、checkpoint 或嵌套子 Agent。
 
-因此，即使 manifest 恶意声明 `native:write_file`，最终策略仍会将其排除；manifest 是资源请求，不是授权凭证。
+manifest 是资源请求，不是授权凭证。声明 `write_file` 不会越过父级写权限。宿主 `execute` 不是沙箱，文件工具只读规则不限制 shell 的真实访问能力；本阶段不新增沙箱。历史 Run 快照保持原有装配行为。
 
 ## 9. Agent 包安装语义
 
@@ -336,7 +339,7 @@ industry-intelligence/
 4. 不向 global/project Skill catalog 写入记录，不覆盖同名 Skill，不创建 MCP 配置，不写入密钥。
 5. 卸载 Agent 时，私有 bundle 随 Agent 一并移除；其他全局或项目资源不受影响。
 
-包内脚本“存在”不等于“可执行”。脚本执行仍须满足 Runtime 的执行策略、信任边界与审批要求；在当前委派子 Agent 的 read-only 策略下，不能借此获得文件写入或宿主 Shell 权限。
+包内脚本“存在”不等于“可执行”。外部 V2 Agent 必须声明 `execute`，并满足父 Run 的执行权限和审批要求，才能通过 runtime 提供的 Agent 资源路径运行脚本；不可凭脚本声明自行升级权限。
 
 ## 10. 诊断与用户可见性
 

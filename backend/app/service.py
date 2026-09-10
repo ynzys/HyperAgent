@@ -7,7 +7,7 @@ import logging
 import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -64,28 +64,6 @@ _ACTIVE_RUN_STATUSES = frozenset(
 )
 # Terminal writes may only transition from active statuses, keeping terminal states monotonic.
 _TERMINAL_FROM_STATUSES = tuple(_ACTIVE_RUN_STATUSES)
-def _tool_action_signature(action: Any) -> str:
-    """Return a stable non-secret signature for comparing repeated tool approvals."""
-
-    name = action.get("name") if isinstance(action, dict) else None
-    args = action.get("args") if isinstance(action, dict) else None
-    payload = {
-        "name": name if isinstance(name, str) and name else "unknown_tool",
-        "args": args if isinstance(args, dict) else {},
-    }
-    encoded = json.dumps(payload, sort_keys=True, default=str, separators=(",", ":")).encode("utf-8")
-    return f"{payload['name']}:{hashlib.sha256(encoded).hexdigest()}"
-
-
-def _tool_action_signatures(actions: list[Any]) -> list[str]:
-    return [_tool_action_signature(action) for action in actions]
-
-
-def _approved_tool_action_signatures(snapshot: dict[str, Any]) -> set[str]:
-    value = snapshot.get("approved_tool_action_signatures")
-    if not isinstance(value, list):
-        return set()
-    return {item for item in value if isinstance(item, str)}
 
 
 class RuntimeService:
@@ -137,8 +115,6 @@ class RuntimeService:
                 agent_refs.append(ref)
                 continue
             raise ValueError(f"Invalid capability reference '{ref}'")
-        if len(agent_refs) > 1:
-            raise ValueError("Only one explicit Agent capability may be selected for a Run")
         return tuple(mcp_refs), tuple(builtin_refs), tuple(agent_refs)
 
     def _agent_snapshot(
@@ -301,6 +277,96 @@ class RuntimeService:
             "optional_missing": optional_missing,
         }
 
+    def _profile_with_resolved_capabilities(self, snapshot: dict[str, Any]) -> dict[str, Any]:
+        """Copy snapshot-level resolved refs onto a frozen profile for self-contained compile."""
+
+        profile = dict(snapshot.get("profile") or {})
+        profile["resolved_builtin_refs"] = [ref for ref in snapshot.get("resolved_builtin_refs", []) if isinstance(ref, str)]
+        profile["resolved_mcp_refs"] = [ref for ref in snapshot.get("resolved_mcp_refs", []) if isinstance(ref, str)]
+        raw_filters = snapshot.get("resolved_mcp_tool_filters", {})
+        profile["resolved_mcp_tool_filters"] = (
+            {
+                ref: list(tools)
+                for ref, tools in raw_filters.items()
+                if isinstance(ref, str) and isinstance(tools, list) and all(isinstance(tool, str) for tool in tools)
+            }
+            if isinstance(raw_filters, dict)
+            else {}
+        )
+        profile["resolved_skills"] = [item for item in snapshot.get("resolved_skills", []) if isinstance(item, dict)]
+        profile["optional_missing"] = [item for item in snapshot.get("optional_missing", []) if isinstance(item, str)]
+        return profile
+
+    def _merge_mcp_tool_filters(
+        self,
+        filter_maps: list[tuple[list[Any], dict[str, Any]]],
+    ) -> dict[str, list[str]]:
+        unrestricted: set[str] = set()
+        merged: dict[str, list[str]] = {}
+        for resolved_refs, raw_filters in filter_maps:
+            for ref in resolved_refs:
+                if not isinstance(ref, str):
+                    continue
+                tools = raw_filters.get(ref) if isinstance(raw_filters, dict) else None
+                if not isinstance(tools, list):
+                    unrestricted.add(ref)
+                    continue
+                bucket = merged.setdefault(ref, [])
+                for tool in tools:
+                    if isinstance(tool, str) and tool not in bucket:
+                        bucket.append(tool)
+        return {ref: tools for ref, tools in merged.items() if ref not in unrestricted}
+
+    def _assemble_agent_snapshot(self, snapshots: list[dict[str, Any]]) -> dict[str, Any]:
+        """Keep the first snapshot for old readers and add `profiles` for multi-delegate."""
+
+        if not snapshots:
+            raise ValueError("Agent mode requires an Agent capability")
+        merged = dict(snapshots[0])
+        merged["refs"] = [ref for snapshot in snapshots for ref in snapshot.get("refs", []) if isinstance(ref, str)]
+        merged["profiles"] = [self._profile_with_resolved_capabilities(snapshot) for snapshot in snapshots]
+        if len(snapshots) == 1:
+            return merged
+
+        builtin: list[str] = []
+        mcp: list[str] = []
+        skills: list[dict[str, Any]] = []
+        skill_keys: set[tuple[Any, Any]] = set()
+        optional_missing: list[str] = []
+        requested: list[str] = []
+        filter_maps: list[tuple[list[Any], dict[str, Any]]] = []
+        for snapshot in snapshots:
+            for ref in snapshot.get("resolved_builtin_refs", []):
+                if isinstance(ref, str) and ref not in builtin:
+                    builtin.append(ref)
+            resolved_mcp = [ref for ref in snapshot.get("resolved_mcp_refs", []) if isinstance(ref, str)]
+            for ref in resolved_mcp:
+                if ref not in mcp:
+                    mcp.append(ref)
+            for skill in snapshot.get("resolved_skills", []):
+                if not isinstance(skill, dict):
+                    continue
+                key = (skill.get("scope"), skill.get("name"))
+                if key in skill_keys:
+                    continue
+                skill_keys.add(key)
+                skills.append(skill)
+            for item in snapshot.get("optional_missing", []):
+                if isinstance(item, str) and item not in optional_missing:
+                    optional_missing.append(item)
+            for item in snapshot.get("requested_capabilities", []):
+                if isinstance(item, str) and item not in requested:
+                    requested.append(item)
+            raw_filters = snapshot.get("resolved_mcp_tool_filters", {})
+            filter_maps.append((resolved_mcp, raw_filters if isinstance(raw_filters, dict) else {}))
+        merged["resolved_builtin_refs"] = builtin
+        merged["resolved_mcp_refs"] = mcp
+        merged["resolved_skills"] = skills
+        merged["optional_missing"] = optional_missing
+        merged["requested_capabilities"] = requested
+        merged["resolved_mcp_tool_filters"] = self._merge_mcp_tool_filters(filter_maps)
+        return merged
+
     def _web_access_snapshot(self) -> dict[str, Any]:
         settings = self.store.application_settings()
         snapshot: dict[str, Any] = {
@@ -447,6 +513,8 @@ class RuntimeService:
         if agent_mode is not None and not agent_refs:
             raise ValueError("Agent mode requires an Agent capability")
         selected_agent_mode = agent_mode or "direct"
+        if selected_agent_mode != "delegate" and len(agent_refs) > 1:
+            raise ValueError("Only one explicit Agent capability may be selected for a Run")
         queued_run = next((run for run in self.store.queued_runs(conversation_id) if run.id not in self._tasks), None)
         if queued_run:
             if agent_refs:
@@ -490,23 +558,29 @@ class RuntimeService:
             logger.info("Message joined queued Run %s for conversation %s", queued_run.id, conversation_id)
             return "queued_join", user_message, queued_run
 
-        agent_profile = None
-        if agent_refs:
-            agent_profile = self.agent_manager.resolve(agent_refs[0].removeprefix("agent:"), project)
+        agent_profiles = [
+            self.agent_manager.resolve(ref.removeprefix("agent:"), project)
+            for ref in agent_refs
+        ]
+        agent_profile = agent_profiles[0] if agent_profiles else None
         profile = self._profile_for_conversation(conversation)
         if agent_profile and selected_agent_mode == "direct" and agent_profile.model and profile:
             profile = profile.model_copy(update={"model": agent_profile.model})
         snapshot = self._snapshot(profile)
         capability_snapshot = self._capability_snapshot(profile, permission_policy)
         skill_sources = self.skill_manager.sources_for_runtime(project)
-        if agent_profile:
-            agent_snapshot = self._agent_snapshot(
-                agent_profile,
-                mode=selected_agent_mode,
-                skill_sources=skill_sources,
-                project=project,
+        if agent_profiles:
+            capability_snapshot["agent"] = self._assemble_agent_snapshot(
+                [
+                    self._agent_snapshot(
+                        item,
+                        mode=selected_agent_mode,
+                        skill_sources=skill_sources,
+                        project=project,
+                    )
+                    for item in agent_profiles
+                ]
             )
-            capability_snapshot["agent"] = agent_snapshot
         if mcp_refs:
             capability_snapshot["mcp"] = {"version": "mcp_capability_refs.v1", "refs": list(mcp_refs)}
         if builtin_refs:
@@ -617,10 +691,8 @@ class RuntimeService:
                 return decided, self.store.run(run.id)
 
             snapshot = dict(run.capability_snapshot)
-            approved_signatures = _approved_tool_action_signatures(snapshot)
-            for signature in _tool_action_signatures(actions):
-                approved_signatures.add(signature)
-            snapshot["approved_tool_action_signatures"] = sorted(approved_signatures)
+            # Track the checkpoint interrupt, not tool arguments shared by independent calls.
+            snapshot["approved_interrupt_id"] = approval.action_payload.get("interrupt_id")
             snapshot["native_resume"] = {
                 "decisions": [
                     {"type": decision.value}
@@ -940,6 +1012,17 @@ class RuntimeService:
             pending_compaction_summary: str | None = None
             compaction_detected = False
             resuming = resume is not None
+            previous_events = self.store.events_for_run(run_id) if resuming else []
+            started_tasks = {
+                payload.get("tool_call_id"): payload.get("started_at")
+                for kind, payload in previous_events
+                if kind == "tool.started" and payload.get("tool", {}).get("name") == "task"
+            }
+            loaded_agents = {
+                (payload.get("name"), payload.get("mode"))
+                for kind, payload in previous_events
+                if kind == "runtime" and payload.get("phase") == "agent_loaded"
+            }
             replay_remaining = 0
             if resuming:
                 detail = self.store.conversation_detail(run.conversation_id)
@@ -955,13 +1038,14 @@ class RuntimeService:
                 self.store.mark_run(run_id, RunStatus.RUNNING)
                 agent_snapshot = run.capability_snapshot.get("agent")
                 agent_mode = agent_snapshot.get("mode") if isinstance(agent_snapshot, dict) else None
-                agent_profile_snapshot = (
-                    agent_snapshot.get("profile")
-                    if isinstance(agent_snapshot, dict)
-                    and agent_mode in {"direct", "delegate"}
-                    and isinstance(agent_snapshot.get("profile"), dict)
-                    else None
-                )
+                agent_profile_snapshots: tuple[dict[str, Any], ...] = ()
+                if isinstance(agent_snapshot, dict) and agent_mode in {"direct", "delegate"}:
+                    raw_profiles = agent_snapshot.get("profiles")
+                    if isinstance(raw_profiles, list) and raw_profiles:
+                        agent_profile_snapshots = tuple(item for item in raw_profiles if isinstance(item, dict))
+                    elif isinstance(agent_snapshot.get("profile"), dict):
+                        agent_profile_snapshots = (agent_snapshot["profile"],)
+                agent_profile_snapshot = agent_profile_snapshots[0] if agent_profile_snapshots else None
                 builtin_capability_refs = tuple(
                     ref for ref in (run.capability_snapshot.get("builtin", {}).get("refs", []) if isinstance(run.capability_snapshot.get("builtin"), dict) else [])
                     if isinstance(ref, str)
@@ -1108,9 +1192,29 @@ class RuntimeService:
                     attachments=attachments,
                     attachment_reader=self.attachments.read,
                     agent_profile=agent_profile_snapshot,
+                    agent_profiles=agent_profile_snapshots if agent_mode == "delegate" else (),
                     agent_mode=agent_mode,
                 )
                 async for event in self.adapter.start(request):
+                    if event.kind == "runtime" and event.payload.get("phase") == "agent_loaded":
+                        identity = (event.payload.get("name"), event.payload.get("mode"))
+                        if identity in loaded_agents:
+                            continue
+                        loaded_agents.add(identity)
+                    if event.kind == "tool.started" and event.payload.get("tool", {}).get("name") == "task":
+                        call_id = event.payload.get("tool_call_id")
+                        if call_id and call_id in started_tasks:
+                            continue
+                        if call_id:
+                            started_at = datetime.now(timezone.utc).isoformat()
+                            started_tasks[call_id] = started_at
+                            event.payload["started_at"] = started_at
+                    if event.kind in {"tool.completed", "tool.failed"} and event.payload.get("tool", {}).get("name") == "task":
+                        started_at = started_tasks.get(event.payload.get("tool_call_id"))
+                        if isinstance(started_at, str):
+                            elapsed = datetime.now(timezone.utc) - datetime.fromisoformat(started_at)
+                            event.payload["duration_ms"] = round(max(0, elapsed.total_seconds() * 1000), 1)
+                            event.payload["duration_includes_approval_wait"] = True
                     if event.kind == "assistant_delta":
                         self.store.add_event(run_id, event.kind, event.payload)
                         text = event.payload["text"]
@@ -1135,15 +1239,18 @@ class RuntimeService:
                         actions = interrupt.get("action_requests", []) if isinstance(interrupt, dict) else []
                         if not actions:
                             raise RuntimeError("Deep Agents returned an invalid tool approval interrupt")
-                        approved_signatures = _approved_tool_action_signatures(run.capability_snapshot)
-                        repeated_signatures = approved_signatures.intersection(_tool_action_signatures(actions))
-                        if repeated_signatures:
-                            message = "The model repeated an already-approved tool request, so HyperAgent stopped this Run to prevent an approval loop."
+                        interrupt_id = event.payload.get("interrupt_id")
+                        if (
+                            isinstance(interrupt_id, str)
+                            and interrupt_id
+                            and interrupt_id == run.capability_snapshot.get("approved_interrupt_id")
+                        ):
+                            message = "The same approval interrupt reappeared after approval, so HyperAgent stopped this Run to prevent an approval loop."
                             logger.warning(
-                                "Repeated tool approval request stopped conversation_id=%s run_id=%s repeated_count=%s",
+                                "Repeated approval interrupt stopped conversation_id=%s run_id=%s interrupt_id=%s",
                                 run.conversation_id,
                                 run_id,
-                                len(repeated_signatures),
+                                interrupt_id,
                             )
                             error_event = RuntimeEvent(kind="error", payload={"code": "tool_approval_loop", "message": message})
                             self.store.add_event(run_id, error_event.kind, error_event.payload)
@@ -1172,6 +1279,7 @@ class RuntimeService:
                             "deepagents.tool-interrupt",
                             {
                                 "interrupt": interrupt,
+                                "interrupt_id": interrupt_id,
                                 "tools": actions,
                                 **({"tool_sources": tool_sources} if tool_sources else {}),
                                 "tool_summaries": tool_summaries,

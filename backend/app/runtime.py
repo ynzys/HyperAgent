@@ -310,7 +310,9 @@ class ToolRunEventCallback(BaseCallbackHandler):
         parent_call_id = self._run_id(value)
         if parent_call_id in {"unknown", child_call_id}:
             return None
-        return parent_call_id if parent_call_id in self._tool_call_ids else None
+        if parent_call_id not in self._tool_call_ids:
+            return None
+        return self._calls.get(parent_call_id, {}).get("id", parent_call_id)
 
     @staticmethod
     def _tool_name(serialized: dict[str, Any] | None) -> str:
@@ -387,10 +389,17 @@ class ToolRunEventCallback(BaseCallbackHandler):
         tool_name = self._tool_name(serialized)
         source = self._tool_source(tool_name)
         agent_name, agent_role = self._agent_identity(_kwargs.get("metadata"))
+        # Callback run IDs change on resume; the model's task call ID does not.
+        model_call_id = _kwargs.get("tool_call_id")
+        event_call_id = (
+            f"task:{agent_name}:{model_call_id}"
+            if tool_name == "task" and isinstance(model_call_id, str) and model_call_id
+            else call_id
+        )
         input_summary = _tool_input_summary(tool_name, inputs, input_str)
         parent_tool_call_id = self._parent_tool_call_id(parent_run_id, child_call_id=call_id)
         call = {
-            "id": call_id,
+            "id": event_call_id,
             "parent_tool_call_id": parent_tool_call_id,
             "index": self._index,
             "started_at": time.perf_counter(),
@@ -402,7 +411,7 @@ class ToolRunEventCallback(BaseCallbackHandler):
             "started_published": False,
             "started_payload": tool_event_payload(
                 run_id=self._hyperagent_run_id,
-                tool_call_id=call_id,
+                tool_call_id=event_call_id,
                 parent_tool_call_id=parent_tool_call_id,
                 tool_name=tool_name,
                 index=self._index,
@@ -427,6 +436,7 @@ class ToolRunEventCallback(BaseCallbackHandler):
     def on_tool_end(self, output: Any, *, run_id: UUID, parent_run_id: UUID | None = None, **_kwargs: Any) -> None:
         call_id = self._run_id(run_id)
         call = self._calls.pop(call_id, {})
+        call_id = call.get("id", call_id)
         parent_tool_call_id = call.get("parent_tool_call_id")
         if not isinstance(parent_tool_call_id, str):
             parent_tool_call_id = self._parent_tool_call_id(parent_run_id, child_call_id=call_id)
@@ -472,6 +482,7 @@ class ToolRunEventCallback(BaseCallbackHandler):
     def on_tool_error(self, error: BaseException, *, run_id: UUID, parent_run_id: UUID | None = None, **_kwargs: Any) -> None:
         call_id = self._run_id(run_id)
         call = self._calls.pop(call_id, {})
+        call_id = call.get("id", call_id)
         from langgraph.errors import GraphInterrupt
 
         if isinstance(error, GraphInterrupt):
@@ -529,6 +540,9 @@ class RunRequest:
     # This is the serialized Agent Profile frozen by RuntimeService at enqueue
     # time. Runtime deliberately never reads AGENT.md.
     agent_profile: dict[str, Any] | None = None
+    # Delegate mode may freeze several specialists; agent_profile remains the first
+    # for older readers and single-specialist Runs.
+    agent_profiles: tuple[dict[str, Any], ...] = ()
     agent_mode: str | None = None
 
 
@@ -907,6 +921,17 @@ def _native_tool_policy(
         denied.add("task")
         denied.add("run_agent_script")
 
+    def rejection(request):
+        from langchain_core.messages import ToolMessage
+
+        name = request.tool_call["name"]
+        if name in denied or (allowed_tool_names is not None and name not in allowed_tool_names):
+            return ToolMessage(
+                content=f"Permission denied: {name} is not allowed by this Run's effective tool policy.",
+                name=name, tool_call_id=request.tool_call["id"], status="error",
+            )
+        return None
+
     class RunToolPolicyMiddleware(AgentMiddleware):
         def wrap_model_call(self, model_request, handler):
             tools = [
@@ -916,6 +941,14 @@ def _native_tool_policy(
                 and (allowed_tool_names is None or getattr(tool, "name", None) in allowed_tool_names)
             ]
             return handler(model_request.override(tools=tools))
+
+        def wrap_tool_call(self, request, handler):
+            error = rejection(request)
+            return error if error is not None else handler(request)
+
+        async def awrap_tool_call(self, request, handler):
+            error = rejection(request)
+            return error if error is not None else await handler(request)
 
     return RunToolPolicyMiddleware()
 
@@ -1042,6 +1075,149 @@ def _filter_mcp_tools_for_agent(
     return filtered
 
 
+def _delegate_profiles(request: RunRequest) -> tuple[dict[str, Any], ...]:
+    """Specialists the parent may call through `task`. Direct mode returns none."""
+
+    if request.agent_mode != "delegate":
+        return ()
+    if request.agent_profiles:
+        return tuple(profile for profile in request.agent_profiles if isinstance(profile, dict))
+    if request.agent_profile is not None:
+        return (request.agent_profile,)
+    return ()
+
+
+def _skill_sources_for_agent_profile(profile: dict[str, Any], union: SkillSources | None) -> SkillSources | None:
+    """Narrow the frozen Skill union to one specialist; legacy profiles keep the union."""
+
+    resolved = profile.get("resolved_skills")
+    if not isinstance(resolved, list):
+        return union
+    if union is None:
+        return None
+    wanted = {
+        (item.get("scope"), item.get("name"))
+        for item in resolved
+        if isinstance(item, dict)
+    }
+    selected = tuple(skill for skill in union.effective_skills if (skill.scope, skill.name) in wanted)
+    return SkillSources(
+        global_root=union.global_root,
+        project_root=union.project_root,
+        catalog_hash=union.catalog_hash,
+        effective_skills=selected,
+        available_scopes=frozenset(skill.scope for skill in selected),
+    )
+
+
+def _native_tool_names_for_profile(profile: dict[str, Any], *, script_root: Path | None) -> tuple[frozenset[str], bool]:
+    raw_native_allow = profile.get("native_tool_allowlist")
+    legacy = not isinstance(raw_native_allow, list)
+    raw_native_deny = profile.get("native_tool_denylist", [])
+    native_allow = (
+        frozenset(value for value in raw_native_allow if isinstance(value, str))
+        if isinstance(raw_native_allow, list)
+        else frozenset()
+    )
+    native_deny = (
+        frozenset(value for value in raw_native_deny if isinstance(value, str))
+        if isinstance(raw_native_deny, list)
+        else frozenset()
+    )
+    names = frozenset({"execute"}) if legacy and script_root is not None else native_allow - native_deny
+    return names, legacy
+
+
+def _tools_for_delegated_profile(
+    profile: dict[str, Any],
+    *,
+    agent_tool_bundle: ToolBundle,
+    agent_mcp_tools: list[Any],
+) -> list[Any]:
+    """Give a specialist only its frozen builtin/MCP tools, never a sibling's."""
+
+    resolved_builtin = profile.get("resolved_builtin_refs")
+    resolved_mcp = profile.get("resolved_mcp_refs")
+    raw_filters = profile.get("resolved_mcp_tool_filters") or {}
+    filters: dict[str, tuple[str, ...]] = {}
+    if isinstance(raw_filters, dict):
+        filters = {
+            ref: tuple(tools)
+            for ref, tools in raw_filters.items()
+            if isinstance(ref, str) and isinstance(tools, list) and all(isinstance(tool, str) for tool in tools)
+        }
+
+    allowed_builtin = set(resolved_builtin) if isinstance(resolved_builtin, list) else None
+    allowed_mcp = set(resolved_mcp) if isinstance(resolved_mcp, list) else None
+    tools: list[Any] = []
+    seen: set[str] = set()
+
+    def add(tool: Any) -> None:
+        name = getattr(tool, "name", None)
+        if not isinstance(name, str) or name in seen or name == "run_agent_script":
+            return
+        seen.add(name)
+        tools.append(tool)
+
+    def include_mcp(tool: Any) -> bool:
+        if allowed_mcp is None:
+            return True
+        ref = _mcp_ref_from_tool_name(getattr(tool, "name", ""))
+        return ref in allowed_mcp
+
+    for binding in agent_tool_bundle.bindings:
+        if binding.name == "run_agent_script":
+            continue
+        is_mcp = binding.source == "mcp" or _mcp_ref_from_tool_name(binding.name) is not None
+        if is_mcp:
+            if include_mcp(binding.tool):
+                add(binding.tool)
+            continue
+        if allowed_builtin is None or binding.capability_ref is None or binding.capability_ref in allowed_builtin:
+            add(binding.tool)
+
+    for tool in agent_mcp_tools:
+        if include_mcp(tool):
+            add(tool)
+    if filters:
+        mcp_tools = [tool for tool in tools if _mcp_ref_from_tool_name(getattr(tool, "name", "")) is not None]
+        kept = [tool for tool in tools if _mcp_ref_from_tool_name(getattr(tool, "name", "")) is None]
+        tools = kept + _filter_mcp_tools_for_agent(mcp_tools, filters)
+    return tools
+
+
+def _delegated_skill_routes(
+    *,
+    FilesystemBackend: Any,
+    profile: dict[str, Any],
+    skill_sources: SkillSources | None,
+) -> tuple[dict[str, Any], list[tuple[str, str]]]:
+    routes: dict[str, Any] = {}
+    sources: list[tuple[str, str]] = []
+    if skill_sources and skill_sources.enabled:
+        for scope, root in (("global", skill_sources.global_root), ("project", skill_sources.project_root)):
+            names = frozenset(skill.name for skill in skill_sources.effective_skills if skill.scope == scope)
+            if names and root.is_dir():
+                route = f"/agent-skills/{scope}/"
+                routes[route] = _read_only_skill_backend(
+                    FilesystemBackend,
+                    root_dir=root,
+                    allowed_skill_names=names,
+                )
+                sources.append((route, f"Agent {scope.title()}"))
+    bundled = _agent_bundled_skill_root(profile)
+    if bundled is not None:
+        bundled_root, bundled_names = bundled
+        route = "/agent-skills/bundled/"
+        routes[route] = _read_only_skill_backend(
+            FilesystemBackend,
+            root_dir=bundled_root,
+            allowed_skill_names=bundled_names,
+        )
+        sources.append((route, "Agent Bundled"))
+    return routes, sources
+
+
 def _native_permissions(policy: PermissionPolicy, *, skills_enabled: bool = False) -> list[Any]:
     """Create the SDK's own typed filesystem permission rules."""
 
@@ -1099,13 +1275,34 @@ def _delegated_agent_permissions(*, scripts_available: bool) -> list[Any]:
     return permissions
 
 
+DELEGATION_COORDINATION_PROMPT = (
+    "When delegating, choose the matching specialist; you may use more than one. "
+    "Pass the user's goal and constraints faithfully; do not add deliverables. "
+    "Let the selected Agent follow its own workflow and use its bundled resources. "
+    "If its report includes artifact paths and validation results, summarize them without repeating the work, "
+    "unless evidence is missing, contradictory, or the user requests independent verification."
+)
+
+
 def _delegated_agent_prompt(
     instructions: str,
     *,
     original_request: str = "",
     scripts_available: bool,
     script_runner_available: bool = False,
+    project_access: bool = False,
 ) -> str:
+    if project_access:
+        return (
+            f"{instructions.strip()}\n\nOriginal user request (authoritative context):\n"
+            f"{original_request.strip()}\n\n"
+            "Delegated runtime: your tools are limited by both the parent Run policy and this Agent's declarations. "
+            "Use exposed file tools to read/write project files; Agent Skill/script mounts are read-only. "
+            "Use your assigned output directory to avoid concurrent edits with other tasks. "
+            "Return artifact paths and validation results, not complete file contents. "
+            "Execute is host shell access, not a sandbox, and follows the parent's approval policy."
+            + (" Declared scripts may also be called through run_agent_script." if script_runner_available else "")
+        )
     resource_note = (
         (
             "Declared builtin Python scripts may be run with run_agent_script; "
@@ -1126,6 +1323,14 @@ def _delegated_agent_prompt(
         "Do not inspect the host environment, run shell commands, access project files, or create files. "
         f"{resource_note}"
     )
+
+
+def _delegated_project_policy(policy: PermissionPolicy, native_tools: frozenset[str]) -> PermissionPolicy:
+    return policy.model_copy(update={
+        "filesystem_read": policy.filesystem_read if native_tools & {"ls", "read_file", "glob", "grep"} else PermissionDecision.DENY,
+        "filesystem_write": policy.filesystem_write if native_tools & {"write_file", "edit_file", "delete_file"} else PermissionDecision.DENY,
+        "execute": policy.execute if "execute" in native_tools else PermissionDecision.DENY,
+    })
 
 
 def _direct_agent_prompt(instructions: str) -> str:
@@ -1475,7 +1680,28 @@ def _local_shell_backend_for_policy(
         def grep(self, pattern: str, path: str | None = None, glob: str | None = None) -> GrepResult:
             if policy.filesystem_read is PermissionDecision.DENY:
                 return GrepResult(error=denied("filesystem read"), matches=None)
-            return super().grep(pattern, path=path, glob=glob)
+            try:
+                return super().grep(pattern, path=path, glob=glob)
+            except Exception as exc:  # noqa: BLE001
+                # DeepAgents' ripgrep parser can raise when a subprocess
+                # response has no stdout (for example, a transient process
+                # failure). Keep this a recoverable tool error so one grep
+                # cannot fail the whole Run.
+                return GrepResult(
+                    error=f"Error searching path '{path or '.'}': {type(exc).__name__}: {exc}",
+                    matches=[],
+                )
+
+        async def agrep(self, pattern: str, path: str | None = None, glob: str | None = None) -> GrepResult:
+            if policy.filesystem_read is PermissionDecision.DENY:
+                return GrepResult(error=denied("filesystem read"), matches=None)
+            try:
+                return await super().agrep(pattern, path=path, glob=glob)
+            except Exception as exc:  # noqa: BLE001
+                return GrepResult(
+                    error=f"Error searching path '{path or '.'}': {type(exc).__name__}: {exc}",
+                    matches=[],
+                )
 
         def ls_info(self, path: str) -> list[FileInfo]:
             if policy.filesystem_read is PermissionDecision.DENY:
@@ -3182,16 +3408,23 @@ class DeepAgentsAdapter:
 
         log_timing("runtime_state_emitted")
         yield RuntimeEvent(kind="runtime", payload={"phase": "building", "adapter": "base-chat"})
-        if request.agent_profile is not None:
+        loaded_profiles = (
+            request.agent_profiles
+            if request.agent_mode == "delegate" and request.agent_profiles
+            else ((request.agent_profile,) if request.agent_profile is not None else ())
+        )
+        for profile in loaded_profiles:
+            if not isinstance(profile, dict):
+                continue
             yield RuntimeEvent(
                 kind="runtime",
                 payload={
                     "phase": "agent_loaded",
                     "subtype": "agent_loaded",
-                    "name": request.agent_profile.get("name"),
-                    "version": request.agent_profile.get("version"),
-                    "scope": request.agent_profile.get("scope"),
-                    "source": request.agent_profile.get("source"),
+                    "name": profile.get("name"),
+                    "version": profile.get("version"),
+                    "scope": profile.get("scope"),
+                    "source": profile.get("source"),
                     "mode": request.agent_mode or "direct",
                 },
             )
@@ -3255,20 +3488,13 @@ class DeepAgentsAdapter:
                     policy = normalize_permission_policy(request.permission_policy) if request.permission_policy is not None else None
                     base_chat = policy is None
                     direct_agent = request.agent_profile is not None and request.agent_mode == "direct"
-                    delegate_agent = request.agent_profile is not None and request.agent_mode == "delegate"
-                    agent_script_root = (
-                        _agent_script_root(request.agent_profile)
-                        if direct_agent or delegate_agent
-                        else None
-                    )
-                    agent_bundled_skill = (
-                        _agent_bundled_skill_root(request.agent_profile)
-                        if direct_agent or delegate_agent
-                        else None
-                    )
-                    raw_native_allow = request.agent_profile.get("native_tool_allowlist") if request.agent_profile else []
-                    legacy_agent_snapshot = request.agent_profile is not None and not isinstance(raw_native_allow, list)
-                    raw_native_deny = request.agent_profile.get("native_tool_denylist", []) if request.agent_profile else []
+                    delegate_profiles = _delegate_profiles(request)
+                    delegate_agent = bool(delegate_profiles)
+                    agent_script_root = _agent_script_root(request.agent_profile) if direct_agent else None
+                    agent_bundled_skill = _agent_bundled_skill_root(request.agent_profile) if direct_agent else None
+                    raw_native_allow = request.agent_profile.get("native_tool_allowlist") if direct_agent and request.agent_profile else []
+                    legacy_agent_snapshot = direct_agent and request.agent_profile is not None and not isinstance(raw_native_allow, list)
+                    raw_native_deny = request.agent_profile.get("native_tool_denylist", []) if direct_agent and request.agent_profile else []
                     native_allow = (
                         frozenset(value for value in raw_native_allow if isinstance(value, str))
                         if isinstance(raw_native_allow, list)
@@ -3283,26 +3509,15 @@ class DeepAgentsAdapter:
                         if legacy_agent_snapshot and agent_script_root is not None
                         else native_allow - native_deny
                     )
-                    script_runner_available = (
-                        delegate_agent
-                        and agent_script_root is not None
-                        and request.agent_profile.get("source") == "builtin"
-                        and policy is not None
-                        and not base_chat
-                        and policy.execute is not PermissionDecision.DENY
-                    )
-                    if script_runner_available and agent_script_root is not None:
-                        agent_tool_bundle.add_tools(
-                            [
-                                _builtin_agent_script_tool(
-                                    profile=request.agent_profile,
-                                    script_root=agent_script_root,
-                                    cancel_event=request.cancel_event,
-                                )
-                            ],
-                            source="builtin",
-                            requires_approval=policy.execute is PermissionDecision.INTERRUPT,
-                        )
+                    script_runner_available = False
+                    delegate_child_needs_skill_runtime = False
+                    for profile in delegate_profiles:
+                        if _agent_script_root(profile) is not None or _agent_bundled_skill_root(profile) is not None:
+                            delegate_child_needs_skill_runtime = True
+                            continue
+                        child_skills = _skill_sources_for_agent_profile(profile, request.agent_skill_sources)
+                        if child_skills and child_skills.enabled:
+                            delegate_child_needs_skill_runtime = True
                     if policy is not None and not base_chat:
                         # DeepAgents 0.6.x has no native delete operation. Add
                         # the guarded HyperAgent implementation to the same
@@ -3327,7 +3542,8 @@ class DeepAgentsAdapter:
                         and not direct_agent
                     )
                     agent_skills_enabled = bool(
-                        request.agent_profile is not None
+                        direct_agent
+                        and request.agent_profile is not None
                         and (
                             (request.agent_skill_sources and request.agent_skill_sources.enabled)
                             or agent_bundled_skill is not None
@@ -3337,7 +3553,7 @@ class DeepAgentsAdapter:
                     mcp_tools: list[Any] = []
                     agent_mcp_tools: list[Any] = []
                     mcp_run_tools: McpRunToolSet | None = None
-                    if skills_enabled or (delegate_agent and agent_script_root is not None):
+                    if skills_enabled or delegate_child_needs_skill_runtime:
                         try:
                             CompositeBackend, SkillsMiddleware = self._load_skill_runtime_dependencies()
                         except RuntimeDependencyError as exc:
@@ -3616,107 +3832,183 @@ class DeepAgentsAdapter:
                                 if policy is not None and not base_chat:
                                     interrupts.update(_external_tool_interrupts(policy, tool_bundle))
                                 if delegate_agent:
-                                    agent_model = model
-                                    requested_model = request.agent_profile.get("model")
-                                    if isinstance(requested_model, str) and requested_model:
-                                        agent_profile = request.profile.model_copy(update={"model": requested_model})
-                                        agent_request = replace(request, profile=agent_profile)
-                                        agent_model = _build_chat_model(agent_request, api_key, http_client)
-                                        agent_model.profile = {
-                                            **(getattr(agent_model, "profile", None) or {}),
-                                            **capability_model_profile(request.capability),
-                                        }
-                                    agent_interrupts = (
-                                        _native_interrupts(policy, local_shell=local_shell)
-                                        if policy is not None and not base_chat
-                                        else {}
-                                    )
-                                    if policy is not None and not base_chat:
-                                        agent_interrupts.update(_external_tool_interrupts(policy, agent_tool_bundle))
-                                    delegated_backend = StateBackend()
-                                    delegated_routes = dict(agent_skill_routes)
-                                    if agent_script_root is not None:
-                                        for resource in request.agent_profile.get("script_resources", []):
-                                            raw_path = resource.get("path") if isinstance(resource, dict) else None
-                                            if not isinstance(raw_path, str):
-                                                continue
-                                            relative_path = Path(raw_path)
-                                            route = f"/agent-scripts/{relative_path.as_posix().rstrip('/')}/"
-                                            delegated_routes[route] = _read_only_skill_backend(
-                                                FilesystemBackend,
-                                                root_dir=agent_script_root / relative_path,
+                                    delegated_agent_configs: list[dict[str, Any]] = []
+                                    subagents = []
+                                    for profile in delegate_profiles:
+                                        agent_model = model
+                                        requested_model = profile.get("model")
+                                        if isinstance(requested_model, str) and requested_model:
+                                            agent_profile = request.profile.model_copy(update={"model": requested_model})
+                                            agent_request = replace(request, profile=agent_profile)
+                                            agent_model = _build_chat_model(agent_request, api_key, http_client)
+                                            agent_model.profile = {
+                                                **(getattr(agent_model, "profile", None) or {}),
+                                                **capability_model_profile(request.capability),
+                                            }
+                                        child_script_root = _agent_script_root(profile)
+                                        child_native_names, child_legacy = _native_tool_names_for_profile(
+                                            profile,
+                                            script_root=child_script_root,
+                                        )
+                                        child_script_runner = (
+                                            child_script_root is not None
+                                            and profile.get("source") == "builtin"
+                                            and policy is not None
+                                            and not base_chat
+                                            and policy.execute is not PermissionDecision.DENY
+                                            and (child_legacy or "execute" in child_native_names)
+                                        )
+                                        child_skill_sources = _skill_sources_for_agent_profile(profile, request.agent_skill_sources)
+                                        child_tools = _tools_for_delegated_profile(
+                                            profile,
+                                            agent_tool_bundle=agent_tool_bundle,
+                                            agent_mcp_tools=agent_mcp_tools,
+                                        )
+                                        if child_script_runner and child_script_root is not None:
+                                            child_tools.append(
+                                                _builtin_agent_script_tool(
+                                                    profile=profile,
+                                                    script_root=child_script_root,
+                                                    cancel_event=request.cancel_event,
+                                                )
                                             )
-                                    if delegated_routes:
-                                        delegated_backend = CompositeBackend(
-                                            default=delegated_backend,
-                                            routes=delegated_routes,
+                                        child_interrupts = (
+                                            _native_interrupts(policy, local_shell=local_shell)
+                                            if policy is not None and not base_chat
+                                            else {}
                                         )
-                                    delegated_agent_tools = list(
-                                        agent_tool_bundle.tools
-                                        if legacy_agent_snapshot
-                                        else ToolBundle.combine(tool_bundle, agent_tool_bundle).tools
-                                    )
-                                    delegated_native_tools = {"ls", "read_file", "glob", "grep"}
-                                    if not legacy_agent_snapshot:
-                                        delegated_native_tools.intersection_update(native_allow)
-                                    delegated_native_tools.difference_update(native_deny)
-                                    delegated_native_tool_names = frozenset(
-                                        {*delegated_native_tools, *agent_tool_bundle.tool_sources}
-                                    )
-                                    agent_middleware: list[Any] = [
-                                        _tool_argument_repair_policy(AgentMiddleware),
-                                        _portable_history_policy(
-                                            AgentMiddleware,
-                                            preserve_provider_blocks=preserve_provider_blocks,
-                                            allow_image_input=allow_image_input,
-                                        ),
-                                        _native_tool_policy(
-                                            AgentMiddleware,
-                                            policy,
-                                            allowed_tool_names=delegated_native_tool_names,
+                                        if policy is not None and not base_chat:
+                                            child_approval_names = {
+                                                name
+                                                for tool in child_tools
+                                                if isinstance((name := getattr(tool, "name", None)), str)
+                                            }
+                                            for name, required in _external_tool_interrupts(policy, agent_tool_bundle).items():
+                                                if name in child_approval_names:
+                                                    child_interrupts[name] = required
+                                            if child_script_runner and policy.execute is PermissionDecision.INTERRUPT:
+                                                child_interrupts["run_agent_script"] = True
+                                        delegated_project_access = policy is not None and not child_legacy
+                                        delegated_policy = (
+                                            _delegated_project_policy(policy, child_native_names)
+                                            if delegated_project_access else policy
                                         )
-                                        if policy is not None and not base_chat
-                                        else _base_chat_tool_policy(AgentMiddleware),
-                                        _tool_name_compatibility_policy(AgentMiddleware),
-                                    ]
-                                    if agent_skills_enabled:
-                                        agent_middleware.insert(
-                                            1,
-                                            _refreshing_skills_middleware(
-                                                SkillsMiddleware,
-                                                backend=delegated_backend,
-                                                sources=agent_skill_middleware_sources,
+                                        delegated_backend = (
+                                            _local_shell_backend_for_policy(
+                                                LocalShellBackend, delegated_policy,
+                                                root_dir=request.project_path,
+                                                skill_sources=child_skill_sources,
+                                                agent_script_root=child_script_root,
+                                            )
+                                            if delegated_project_access else StateBackend()
+                                        )
+                                        delegated_routes, child_skill_middleware_sources = _delegated_skill_routes(
+                                            FilesystemBackend=FilesystemBackend,
+                                            profile=profile,
+                                            skill_sources=child_skill_sources,
+                                        )
+                                        if child_script_root is not None:
+                                            for resource in profile.get("script_resources", []):
+                                                raw_path = resource.get("path") if isinstance(resource, dict) else None
+                                                if not isinstance(raw_path, str):
+                                                    continue
+                                                relative_path = Path(raw_path)
+                                                route = f"/agent-scripts/{relative_path.as_posix().rstrip('/')}/"
+                                                delegated_routes[route] = _read_only_skill_backend(
+                                                    FilesystemBackend,
+                                                    root_dir=child_script_root / relative_path,
+                                                )
+                                        if delegated_routes:
+                                            delegated_backend = CompositeBackend(
+                                                default=delegated_backend,
+                                                routes=delegated_routes,
+                                            )
+                                        delegated_native_tools = (
+                                            set(child_native_names) if delegated_project_access
+                                            else {"ls", "read_file", "glob", "grep"}
+                                        )
+                                        child_native_allow = (
+                                            frozenset(value for value in profile.get("native_tool_allowlist", []) if isinstance(value, str))
+                                            if isinstance(profile.get("native_tool_allowlist"), list)
+                                            else frozenset()
+                                        )
+                                        child_native_deny = (
+                                            frozenset(value for value in profile.get("native_tool_denylist", []) if isinstance(value, str))
+                                            if isinstance(profile.get("native_tool_denylist"), list)
+                                            else frozenset()
+                                        )
+                                        if not child_legacy and not delegated_project_access:
+                                            delegated_native_tools.intersection_update(child_native_allow)
+                                        delegated_native_tools.difference_update(child_native_deny)
+                                        if delegated_project_access and "delete_file" in delegated_native_tools:
+                                            child_tools.append(_native_delete_file_tool(
+                                                project_root=request.project_path, policy=delegated_policy,
+                                            ))
+                                        child_tool_names = {
+                                            name
+                                            for tool in child_tools
+                                            if isinstance((name := getattr(tool, "name", None)), str)
+                                        }
+                                        delegated_native_tool_names = frozenset({*delegated_native_tools, *child_tool_names})
+                                        agent_middleware: list[Any] = [
+                                            _tool_argument_repair_policy(AgentMiddleware),
+                                            _portable_history_policy(
+                                                AgentMiddleware,
+                                                preserve_provider_blocks=preserve_provider_blocks,
+                                                allow_image_input=allow_image_input,
                                             ),
+                                            _native_tool_policy(
+                                                AgentMiddleware,
+                                                delegated_policy,
+                                                allowed_tool_names=delegated_native_tool_names,
+                                            )
+                                            if policy is not None and not base_chat
+                                            else _base_chat_tool_policy(AgentMiddleware),
+                                            _tool_name_compatibility_policy(AgentMiddleware),
+                                        ]
+                                        if child_skill_middleware_sources:
+                                            agent_middleware.insert(
+                                                1,
+                                                _refreshing_skills_middleware(
+                                                    SkillsMiddleware,
+                                                    backend=delegated_backend,
+                                                    sources=child_skill_middleware_sources,
+                                                ),
+                                            )
+                                        turn_limit = profile.get("max_turns")
+                                        agent_turn_limit = _agent_turn_limit_middleware(
+                                            AgentMiddleware,
+                                            turn_limit if isinstance(turn_limit, int) and not isinstance(turn_limit, bool) else None,
                                         )
-                                    turn_limit = request.agent_profile.get("max_turns")
-                                    agent_turn_limit = _agent_turn_limit_middleware(
-                                        AgentMiddleware,
-                                        turn_limit if isinstance(turn_limit, int) and not isinstance(turn_limit, bool) else None,
-                                    )
-                                    if agent_turn_limit is not None:
-                                        agent_middleware.append(agent_turn_limit)
-                                    delegated_agent_config = {
-                                        "name": str(request.agent_profile.get("name", "delegated-agent")),
-                                        "model": agent_model,
-                                        "tools": delegated_agent_tools,
-                                        "backend": delegated_backend,
-                                        "middleware": agent_middleware,
-                                        "subagents": [],
-                                        "permissions": _delegated_agent_permissions(
-                                            scripts_available=agent_script_root is not None,
-                                        ),
-                                        "interrupt_on": agent_interrupts or None,
-                                        "system_prompt": _delegated_agent_prompt(
-                                            str(request.agent_profile.get("instructions", "")),
-                                            original_request=request.prompt,
-                                            scripts_available=agent_script_root is not None,
-                                            script_runner_available=script_runner_available,
-                                        ),
-                                    }
-                                    subagents = [{
-                                        "name": str(request.agent_profile.get("name", "")),
-                                        "description": str(request.agent_profile.get("description", "")),
-                                    }]
+                                        if agent_turn_limit is not None:
+                                            agent_middleware.append(agent_turn_limit)
+                                        delegated_agent_configs.append({
+                                            "name": str(profile.get("name", "delegated-agent")),
+                                            "model": agent_model,
+                                            "tools": child_tools,
+                                            "backend": delegated_backend,
+                                            "middleware": agent_middleware,
+                                            "subagents": [],
+                                            "permissions": None if delegated_project_access else _delegated_agent_permissions(
+                                                scripts_available=child_script_root is not None,
+                                            ),
+                                            "interrupt_on": child_interrupts or None,
+                                            "system_prompt": _delegated_agent_prompt(
+                                                str(profile.get("instructions", "")),
+                                                original_request=request.prompt,
+                                                scripts_available=child_script_root is not None,
+                                                script_runner_available=child_script_runner,
+                                                project_access=delegated_project_access,
+                                            ) + _execution_environment_prompt(
+                                                request.project_path,
+                                                execute_available=(delegated_project_access and delegated_policy.execute is not PermissionDecision.DENY),
+                                                agent_script_root=child_script_root,
+                                            ),
+                                        })
+                                        subagents.append({
+                                            "name": str(profile.get("name", "")),
+                                            "description": str(profile.get("description", "")),
+                                        })
                                 elif policy is not None and not base_chat and not direct_agent:
                                     # Override the SDK default only to apply the same native
                                     # tool exposure and interrupt configuration to `task`.
@@ -3748,11 +4040,12 @@ class DeepAgentsAdapter:
                                 try:
                                     with SqliteSaver.from_conn_string(str(checkpoint_path)) as checkpointer:
                                         if delegate_agent:
-                                            delegated_agent = create_deep_agent(
-                                                **delegated_agent_config,
-                                                checkpointer=checkpointer,
-                                            )
-                                            subagents[0]["runnable"] = delegated_agent
+                                            for index, delegated_agent_config in enumerate(delegated_agent_configs):
+                                                delegated_agent = create_deep_agent(
+                                                    **delegated_agent_config,
+                                                    checkpointer=checkpointer,
+                                                )
+                                                subagents[index]["runnable"] = delegated_agent
                                         tool_event_callback = ToolRunEventCallback(
                                             publish,
                                             publish_starts_immediately=not interrupts or request.resume is not None,
@@ -3783,7 +4076,7 @@ class DeepAgentsAdapter:
                                                     skill_sources=request.skill_sources,
                                                     tool_instructions=tool_instructions,
                                                 )
-                                            ) + _execution_environment_prompt(
+                                            ) + ("\n\n" + DELEGATION_COORDINATION_PROMPT if delegate_agent else "") + _execution_environment_prompt(
                                                 request.project_path,
                                                 execute_available=(
                                                     local_shell
@@ -3845,7 +4138,7 @@ class DeepAgentsAdapter:
                                             value = state.interrupts[0].value
                                             publish("runtime_event", RuntimeEvent(
                                                 kind="tool_interrupt",
-                                                payload={"interrupt": value, "tool_sources": tool_bundle.tool_sources},
+                                                payload={"interrupt": value, "interrupt_id": state.interrupts[0].id, "tool_sources": tool_bundle.tool_sources},
                                             ))
                                             return
                                         if latest_usage_payload is not None:

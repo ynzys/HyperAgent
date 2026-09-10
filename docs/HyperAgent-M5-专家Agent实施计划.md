@@ -1,6 +1,6 @@
 # HyperAgent M5：专家 Agent 实施计划
 
-> 状态：**M5a 基础闭环已实现，进入真实验收与 UI 补齐阶段**，2026-09-05。
+> 状态：**M5a 基础闭环已实现；Composer 已支持直接运行单选与委派多选**，2026-09-10。
 > 关联设计：[HyperAgent-M5-专家Agent详细设计](HyperAgent-M5-专家Agent详细设计.md)。
 > 目标：在 HyperAgent 现有 Tool、Skill、MCP 和 Run/Approval 基础上，增加可发现、可配置、可组合、可委派的 Agent Profile 能力。
 
@@ -28,16 +28,16 @@ M5a 的 Agent 是一次性执行主体。Composer 选择的是 Conversation 的�
 - distribution / global / project 三层来源，以及 project > global > distribution 覆盖和删除回退。
 - 本地目录安装、Git 安装、编辑、删除、Git 刷新和来源 provenance 记录的后端 API。
 - `agent:<name>` 引用、Profile 解析、required/optional 依赖检查和不可变 Agent capability snapshot。
-- direct 顶层 Agent 运行与 delegate `task` Subagent 装配（当前单 Agent）。
+- direct 顶层 Agent 运行与 delegate `task` 多专家装配（一次 Run 可冻结多个委派 Profile）。
 - Agent 与主 Agent 的 Builtin、MCP、Skill 工具集合隔离，以及模型继承/覆盖。
 - Agent 脚本资源路径约束、最大轮数限制、显式运行与委派的权限/审批/取消边界复用和 `agent_loaded` Timeline 事件。
-- 内置 `industry-intelligence` Agent、Settings Agent 页面、Composer Agent 选择和 direct/delegate 模式。
+- 内置 `industry-intelligence` Agent、Settings Agent 页面、Composer 紧凑选择器（名称 + 直接运行单选 + 允许委派多选）。
 
 ### 部分完成或尚未完成
 
 - AgentSettings 只有查看、编辑、删除和 Git 刷新；本地目录/Git 安装、replace 确认和依赖状态展示尚未补齐。
 - Research Analyst 的真实外部网络 direct/delegate 多轮手测尚未形成稳定验收记录。
-- 单 Run 当前只允许一个显式 Agent；多 Agent 注册、选择和协同委派尚未完成。
+- 委派模式下 Deep Agents 仍会自动插入默认 `general-purpose`；主模型可能优先调用它，需靠提示词约束，尚未在运行时关闭。
 - Agent 独立 child Run、独立历史、暂停/恢复/重试、长期状态和递归委派不属于当前 M5a 首版。
 - M5b 的静态自定义 Tool、信任/签名/沙箱、市场分发和 `coding-workspace` 尚未开始。
 
@@ -48,10 +48,10 @@ M5a 的 Agent 是一次性执行主体。Composer 选择的是 Conversation 的�
 1. **Research Analyst 真实验收**：验证 direct、delegate 和普通聊天三条路径；覆盖多轮 `web_search` / `web_open`、引用、失败、取消、审批和权限收窄。
 2. **补齐 Agent 管理 UI**：加入本地目录安装、Git 安装（URL/ref/子目录）、replace 确认、安装错误、依赖状态、覆盖关系和恢复发行版本提示。
 3. **收敛单 Agent 运行合同**：补齐模型覆盖、Skill/MCP/Builtin 快照可视化、脚本资源错误、最大轮数、取消、审批和失败清理的测试与 Timeline 展示。
-4. **实现多 Agent 委派**：允许一个 Run 声明多个可委派 Agent；限制 `task` 只能调用快照内 Agent，禁止未声明的递归委派，并验证父 Run 取消会停止所有委派。
+4. **关闭默认 general-purpose**：委派名单只保留用户勾选的专家，避免通用工人挤占路由。
 5. **进入 M5b 评估**：仅在 M5a 稳定后评估静态自定义 Tool、信任/签名/沙箱、市场分发、版本升级和 `coding-workspace`。
 
-近期唯一优先项是第 1 项；不要在真实验收完成前扩展 Agent 市场、独立 child Run 或自定义 Tool 插件。
+近期不要继续扩展子 Agent 框架、独立 child Run 或 Agent 市场；先用现有 direct / 多选 delegate 做真实任务验收。
 
 ## 4. 首个 Agent 选择
 
@@ -210,9 +210,11 @@ project > global > builtin
 - Controlled access 下网络策略仍然有效；
 - 取消、超时和失败不会留下 MCP session 或 HTTP client 资源。
 
-### M5-4：自动委派与多 Agent Profile（基础单 Agent 已完成，多 Agent 待实现）
+### M5-4：自动委派与多 Agent Profile（多选委派已完成，默认 general-purpose 仍在）
 
 **目标**：主 Agent 可以根据 Agent description 自动委派任务。
+
+已落地：Composer 可勾选多个专家，Run 快照写入 `profiles[]`，运行时为每个专家编译独立 `task` 目标。剩余缺口是 Deep Agents 默认 `general-purpose` 仍会插入名单。
 
 工作项：
 

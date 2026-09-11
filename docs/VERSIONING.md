@@ -1,12 +1,12 @@
 # HyperAgent 版本号规则
 
-HyperAgent 从 `0.1.0` 开始启用版本号规则。当前版本 `0.2.33` 是 `0.2.0` 运行时基线上的补丁版本，交付 Agent manifest v2 与 Composer 多选委派。
+HyperAgent 从 `0.1.0` 开始启用版本号规则。当前版本 `0.2.34` 是 `0.2.0` 运行时基线上的补丁版本，交付 Foundation schema 13 与可关闭的默认 general-purpose 工人。
 
 ## 当前基线
 
-- 当前版本：`0.2.33`
-- 发布基线提交：`2c8575e`（多选委派与紧凑选择器）
-- Git tag：`v0.2.33`
+- 当前版本：`0.2.34`
+- 发布基线提交：`14b64b7`（schema 13 与可关闭的 general-purpose 工人）
+- Git tag：`v0.2.34`
 - Changelog：[`CHANGELOG.md`](../CHANGELOG.md)
 
 ## 版本格式
@@ -22,6 +22,7 @@ MAJOR.MINOR.PATCH
 ## 递增规则
 
 - `0.1.1` 至 `0.1.7`：修复 bug、补充文档、微小 UI 调整，或交付不改变核心数据模型和公开 API 边界的单一能力闭环。
+- `0.2.34`：Foundation schema 13、Agents 设置中默认关闭的 Deep Agents general-purpose 工人，以及统一的 28x16 开关几何。
 - `0.2.33`：Agent manifest v2、一次 Run 可冻结多个委派专家、Composer 紧凑选择器（直接运行单选 / 允许委派多选），并补齐 Agent 开发指南。
 - `0.2.32`：保留 `industry-intelligence` 内置研究 Agent，对齐 Agent 运行时权限、工具标签、测试和 M5 文档。
 - `0.2.30`：修复 macOS 预览 webview 相对标题栏的偏移，并同步文档与进度基线到 `0.2.29`。

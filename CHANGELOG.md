@@ -6,9 +6,12 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.34] - 2026-09-11
+
 - Add an Agents setting for Deep Agents' default `general-purpose` worker, off by default, so ordinary chats work themselves and delegate mode only calls checked specialists.
 - Persist that setting in Foundation schema 13 so installed runtimes can open databases already migrated by development builds.
 - Unify the 28x16 toggle geometry so thumbs stay inside the track, and place the Agents refresh icon like Skills.
+- Bump release version to `0.2.34`.
 
 ## [0.2.33] - 2026-09-11
 

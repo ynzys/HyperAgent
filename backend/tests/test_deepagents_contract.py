@@ -68,6 +68,23 @@ def test_filesystem_permission_keeps_expected_fields_and_modes():
     assert FilesystemPermission(operations=["read"], paths=["/**"], mode="interrupt")
 
 
+def test_harness_profile_can_disable_the_default_general_purpose_subagent():
+    from deepagents.graph import _harness_profile_for_model
+    from deepagents.profiles.harness.harness_profiles import (
+        GeneralPurposeSubagentProfile,
+        HarnessProfile,
+        _merge_profiles,
+    )
+
+    assert callable(_harness_profile_for_model)
+    override = HarnessProfile(
+        general_purpose_subagent=GeneralPurposeSubagentProfile(enabled=False),
+    )
+    merged = _merge_profiles(HarnessProfile(), override)
+    assert merged.general_purpose_subagent is not None
+    assert merged.general_purpose_subagent.enabled is False
+
+
 def test_create_deep_agent_keeps_the_runtime_keywords():
     from deepagents import create_deep_agent
 

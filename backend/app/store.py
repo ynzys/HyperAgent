@@ -27,6 +27,7 @@ from .models import (
     DEFAULT_WEB_SEARCH_MAX_CALLS_PER_RUN,
     DEFAULT_PROJECT_PERMISSION_PRESET,
     DEFAULT_WEB_HOME_URL,
+    DEFAULT_ENABLE_GENERAL_PURPOSE_SUBAGENT,
     Message,
     MessageRole,
     ModelCapability,
@@ -56,7 +57,7 @@ from .attachments.models import StoredAttachment
 
 logger = logging.getLogger("hyperagent.store")
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 MIGRATION_BACKUP_DIR_NAME = "migration-backups"
 
 
@@ -226,6 +227,7 @@ class Store:
               default_web_url TEXT NOT NULL, default_project_permission_preset TEXT NOT NULL DEFAULT 'controlled',
               web_search_max_calls_per_run INTEGER NOT NULL DEFAULT 8,
               web_search_provider TEXT NOT NULL DEFAULT 'duckduckgo' CHECK (web_search_provider IN ('duckduckgo', 'tavily')),
+              enable_general_purpose_subagent INTEGER NOT NULL DEFAULT 0 CHECK (enable_general_purpose_subagent IN (0, 1)),
               updated_at TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS conversations (
@@ -316,6 +318,8 @@ class Store:
             self._migrate_application_settings_web_search_limit()
         if version < 12:
             self._migrate_application_settings_web_search_provider()
+        if version < 13:
+            self._migrate_application_settings_general_purpose_subagent()
         self._assert_baseline_schema()
         self.conn.execute(
             """INSERT OR IGNORE INTO context_settings (singleton, auto_compact_threshold, updated_at)
@@ -324,13 +328,14 @@ class Store:
         )
         self.conn.execute(
             """INSERT OR IGNORE INTO application_settings
-               (singleton, default_web_url, default_project_permission_preset, web_search_max_calls_per_run, web_search_provider, updated_at)
-               VALUES (1, ?, ?, ?, ?, ?)""",
+               (singleton, default_web_url, default_project_permission_preset, web_search_max_calls_per_run, web_search_provider, enable_general_purpose_subagent, updated_at)
+               VALUES (1, ?, ?, ?, ?, ?, ?)""",
             (
                 DEFAULT_WEB_HOME_URL,
                 DEFAULT_PROJECT_PERMISSION_PRESET,
                 DEFAULT_WEB_SEARCH_MAX_CALLS_PER_RUN,
                 DEFAULT_WEB_SEARCH_PROVIDER,
+                int(DEFAULT_ENABLE_GENERAL_PURPOSE_SUBAGENT),
                 now(),
             ),
         )
@@ -580,6 +585,15 @@ class Store:
                 "ALTER TABLE application_settings ADD COLUMN web_search_provider TEXT NOT NULL DEFAULT 'duckduckgo'"
             )
 
+    def _migrate_application_settings_general_purpose_subagent(self) -> None:
+        """Add the opt-in Deep Agents default worker, off unless the user enables it."""
+
+        columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(application_settings)")}
+        if "enable_general_purpose_subagent" not in columns:
+            self.conn.execute(
+                "ALTER TABLE application_settings ADD COLUMN enable_general_purpose_subagent INTEGER NOT NULL DEFAULT 0"
+            )
+
     def _assert_baseline_schema(self) -> None:
         """Fail fast when a pre-baseline development database is still in use."""
 
@@ -598,7 +612,8 @@ class Store:
             "context_settings": {"singleton", "auto_compact_threshold", "updated_at"},
             "application_settings": {
                 "singleton", "default_web_url", "default_project_permission_preset",
-                "web_search_max_calls_per_run", "web_search_provider", "updated_at",
+                "web_search_max_calls_per_run", "web_search_provider",
+                "enable_general_purpose_subagent", "updated_at",
             },
             "conversations": {
                 "id", "project_id", "title", "lifecycle_state", "model_profile_id", "model_id",
@@ -1956,7 +1971,8 @@ class Store:
 
     def application_settings(self) -> ApplicationSettings:
         row = self.conn.execute(
-            "SELECT default_web_url, default_project_permission_preset, web_search_max_calls_per_run, web_search_provider "
+            "SELECT default_web_url, default_project_permission_preset, web_search_max_calls_per_run, web_search_provider, "
+            "enable_general_purpose_subagent "
             "FROM application_settings WHERE singleton = 1"
         ).fetchone()
         if not row:
@@ -1966,6 +1982,7 @@ class Store:
             default_project_permission_preset=row["default_project_permission_preset"],
             web_search_max_calls_per_run=row["web_search_max_calls_per_run"],
             web_search_provider=row["web_search_provider"],
+            enable_general_purpose_subagent=bool(row["enable_general_purpose_subagent"]),
         )
         if row["default_project_permission_preset"] != settings.default_project_permission_preset.value:
             with self.transaction() as conn:
@@ -1981,6 +1998,7 @@ class Store:
         default_project_permission_preset: ProjectPermissionPreset | str | None = None,
         web_search_max_calls_per_run: int | None = None,
         web_search_provider: WebSearchProvider | str | None = None,
+        enable_general_purpose_subagent: bool | None = None,
     ) -> ApplicationSettings:
         current = self.application_settings()
         settings = ApplicationSettings(
@@ -1992,23 +2010,30 @@ class Store:
                 else current.web_search_max_calls_per_run
             ),
             web_search_provider=web_search_provider or current.web_search_provider,
+            enable_general_purpose_subagent=(
+                current.enable_general_purpose_subagent
+                if enable_general_purpose_subagent is None
+                else enable_general_purpose_subagent
+            ),
         )
         with self.transaction() as conn:
             conn.execute(
                 """INSERT INTO application_settings
-                   (singleton, default_web_url, default_project_permission_preset, web_search_max_calls_per_run, web_search_provider, updated_at)
-                   VALUES (1, ?, ?, ?, ?, ?)
+                   (singleton, default_web_url, default_project_permission_preset, web_search_max_calls_per_run, web_search_provider, enable_general_purpose_subagent, updated_at)
+                   VALUES (1, ?, ?, ?, ?, ?, ?)
                    ON CONFLICT(singleton) DO UPDATE SET
                       default_web_url = excluded.default_web_url,
                       default_project_permission_preset = excluded.default_project_permission_preset,
                       web_search_max_calls_per_run = excluded.web_search_max_calls_per_run,
                       web_search_provider = excluded.web_search_provider,
+                      enable_general_purpose_subagent = excluded.enable_general_purpose_subagent,
                       updated_at = excluded.updated_at""",
                 (
                     settings.default_web_url,
                     settings.default_project_permission_preset,
                     settings.web_search_max_calls_per_run,
                     settings.web_search_provider,
+                    int(settings.enable_general_purpose_subagent),
                     now(),
                 ),
             )

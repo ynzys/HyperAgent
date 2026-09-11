@@ -167,9 +167,23 @@ def test_run_snapshot_freezes_context_settings(tmp_path: Path):
     store.save_context_settings(0.75)
 
     assert run.model_snapshot["context_settings"] == {"auto_compact_threshold": 0.9}
+    assert run.model_snapshot["enable_general_purpose_subagent"] is False
     assert service._auto_compact_threshold_for_run(run) == 0.9
+    assert service._general_purpose_enabled_for_run(run) is False
     assert service._auto_compact_threshold_for_run(run.model_copy(update={"model_snapshot": {}})) == 0.75
+    assert service._general_purpose_enabled_for_run(run.model_copy(update={"model_snapshot": {}})) is False
     assert store.context_settings().auto_compact_threshold == 0.75
+    store.save_application_settings(enable_general_purpose_subagent=True)
+    _message, enabled_run = store.begin_run(
+        conversation.id,
+        "queued input with general-purpose",
+        service._snapshot(profile),
+        service._capability_snapshot(profile),
+    )
+    store.save_application_settings(enable_general_purpose_subagent=False)
+    assert enabled_run.model_snapshot["enable_general_purpose_subagent"] is True
+    assert service._general_purpose_enabled_for_run(enabled_run) is True
+    assert store.application_settings().enable_general_purpose_subagent is False
 
 
 def test_retired_context_fields_are_rejected_by_public_requests(tmp_path: Path, monkeypatch):

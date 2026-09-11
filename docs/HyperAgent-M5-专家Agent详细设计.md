@@ -289,9 +289,9 @@ Composer 中的 Agent 选择表示当前 Conversation 的工作模式：用户�
        每个 compiled_agent 使用该专家冻结的 tools、backend 和 middleware
 ```
 
-- **自动委派**：父 Agent 保留自身模型、工具和对话上下文；勾选的专家注册为 `task` 目标。主 Agent 可按任务调用其中一个或多个。Deep Agents 仍可能自动插入默认 `general-purpose`，提示词需要写清调用哪个专家。
+- **自动委派**：父 Agent 保留自身模型、工具和对话上下文；勾选的专家注册为 `task` 目标。主 Agent 可按任务调用其中一个或多个。默认不插入 `general-purpose`；若在 Settings → Agents 打开，主模型才可能把它当作额外工人。
 - **显式运行**：整 Run 以 Agent Profile 的 instructions、model 和 main_tools 执行；不创建 `task` 委派入口。
-- 显式运行必须显式关闭 DeepAgents 默认的 `general-purpose` SubAgent；仅传入 `subagents=None` 不足以保证没有 `task`，因为 DeepAgents 默认可能自动添加该 SubAgent。
+- 显式运行必须显式关闭 DeepAgents 默认的 `general-purpose` SubAgent；仅传入 `subagents=[]` / `None` 不够，运行时通过 harness `enabled=False` 落实。设置打开后，日常会话才会挂上这个通用工人。
 - **缺失依赖**：required 依赖缺失时 Agent 不可运行并明确报告缺失项；optional 依赖缺失时允许运行但标记降级；禁止静默扩大权限、替换成其他能力或自动回退。
 - **取消/终态清理**：`task` 子 Agent 是主 Run 内的 ephemeral invocation，沿用现有取消、工具事件和 Approval 语义；M5a 不新增独立 child Run、独立 checkpoint 或第二套 Timeline。
 

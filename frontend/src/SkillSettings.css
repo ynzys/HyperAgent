@@ -1,6 +1,7 @@
 .skill-settings-page { max-width: 1180px; }
 
-.skill-settings-header {
+.skill-settings-header,
+.agent-settings-header {
   display: flex;
   align-items: start;
   justify-content: space-between;
@@ -177,4 +178,30 @@
   .skill-detail-heading { flex-wrap: wrap; }
   .skill-detail-heading > div:first-child { flex-basis: 100%; }
   .skill-detail-actions { margin-left: auto; }
+}
+
+.agent-runtime-setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 0 0 18px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-control);
+}
+
+.agent-runtime-setting h2 {
+  margin: 0;
+  font-size: var(--font-size-label);
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.agent-runtime-setting p {
+  margin: 4px 0 0;
+  color: var(--text-muted);
+  font-size: var(--font-size-help);
+  line-height: 1.45;
 }

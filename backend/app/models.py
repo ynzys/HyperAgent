@@ -13,6 +13,7 @@ DEFAULT_AUTO_COMPACT_THRESHOLD = 0.85
 DEFAULT_WEB_HOME_URL = "https://www.baidu.com"
 DEFAULT_WEB_SEARCH_MAX_CALLS_PER_RUN = 8
 MAX_WEB_SEARCH_MAX_CALLS_PER_RUN = 50
+DEFAULT_ENABLE_GENERAL_PURPOSE_SUBAGENT = False
 
 
 class ProjectState(StrEnum):
@@ -330,6 +331,7 @@ class ApplicationSettings(BaseModel):
     default_web_url: str = DEFAULT_WEB_HOME_URL
     default_project_permission_preset: ProjectPermissionPreset = DEFAULT_PROJECT_PERMISSION_PRESET
     web_search_max_calls_per_run: int = Field(default=DEFAULT_WEB_SEARCH_MAX_CALLS_PER_RUN, ge=1, le=MAX_WEB_SEARCH_MAX_CALLS_PER_RUN)
+    enable_general_purpose_subagent: bool = DEFAULT_ENABLE_GENERAL_PURPOSE_SUBAGENT
     # Kept on the internal settings model for Run snapshots; the legacy
     # /application-settings response remains unchanged and /web-settings owns
     # the public Web Access contract.

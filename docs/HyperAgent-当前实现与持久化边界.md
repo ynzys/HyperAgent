@@ -79,7 +79,7 @@ React 只通过本机 HTTP/SSE API 访问数据。它不读取 SQLite，不持�
 | 前端应用协调层 | 已完成本轮拆分 | `App` 仅负责页面装配与跨域 wiring；纯状态、项目导航和 Run 生命周期分别位于 `app-state`、`useWorkspaceNavigation`、`useRunLifecycle`。 |
 | 工具权限管理与原生工具挂载 | 已完成（`v0.2.0` 收口） | PermissionPolicy 持久化到 Project、Run 快照；两档预设：Controlled access / Full access。Controlled access 通过 `LocalShellBackend` 将文件、命令、子 Agent 和 MCP 调用全部置于 Approval，Full access 直接执行；历史 Chat only / Project full access 配置读取时收敛为 Controlled access。原生 interrupt → Approval → resume 完整链路及 Composer/Settings 双入口均已保留。 |
 | Skill M2 扩展机制 | 已完成（`v0.1.6`） | 全局/项目目录发现、外部复制识别、本地/Git 安装、编辑、删除、Git 重新安装、目录打开、作用域选择、Run 按需加载与 `skill_sources.v1` 审计；Skill 资源使用实时安装目录，不创建每 Run 快照。 |
-| Agent Profile M5a | 已完成基础闭环 | `AGENT.md` 发现/安装、direct 单选、delegate 多选、Run 冻结 `profiles[]`、Timeline `agent_loaded`。委派时 Deep Agents 仍可能插入默认 `general-purpose`。 |
+| Agent Profile M5a | 已完成基础闭环 | `AGENT.md` 发现/安装、direct 单选、delegate 多选、Run 冻结 `profiles[]`、Timeline `agent_loaded`。委派时默认不插入 `general-purpose`，可在 Settings → Agents 打开。 |
 | MCP M3 基础版 | 已完成（`v0.1.7`） | 全局/项目受信任 Server 管理、标准 JSON 导入、stdio/SSE/Streamable HTTP、发现目录、Composer 按需选择、Run 级 session、Approval、取消清理和 `mcp_loaded` / `source=mcp` Timeline 溯源；已完成真实 stdio 用户手测及 stdio/Streamable HTTP 自动化验证。 |
 | 运行时复用/预热 | 暂缓 | 仍按 Run 构建 Agent、checkpointer 与 HTTP client；只完成了首轮运行状态反馈。 |
 | `canonical_path` 迁移 | 暂缓至 S6 | 尚未引入 `WorkspaceRef` 或 `WorkspaceBackend`。 |

@@ -192,7 +192,7 @@ def test_delegate_agent_is_an_optional_task_subagent_with_parent_tools(tmp_path:
             return SimpleNamespace(interrupts=[])
 
     def fake_create_deep_agent(**kwargs):
-        created_agents.append(kwargs)
+        created_agents.append({**kwargs, "_gp_enabled": runtime._GENERAL_PURPOSE_ENABLED.get()})
         return FakeAgent()
 
     @contextmanager
@@ -278,6 +278,7 @@ def test_delegate_agent_is_an_optional_task_subagent_with_parent_tools(tmp_path:
     assert parent["checkpointer"] is not None
     assert parent["subagents"][0]["name"] == "industry-intelligence"
     assert parent["subagents"][0]["runnable"] is not None
+    assert [item["_gp_enabled"] for item in created_agents] == [False, False]
     assert "Delegate the user request exactly once" not in parent["system_prompt"]
 
     def filtered_tool_names(middleware, tools):
@@ -2097,11 +2098,95 @@ def test_adapter_uses_native_backends_and_interrupt_configuration(
         for rule in captured_permissions
     ]) == expected_permissions
     assert captured["agent"]["interrupt_on"] == (expected_interrupts or None)
-    assert captured["agent"]["subagents"] is not None
+    assert captured["agent"]["subagents"] is None
     environment_prompt = captured["agent"]["system_prompt"]
     assert environment_prompt.count("Actual execution environment") == 1
     assert str(tmp_path.resolve()) in environment_prompt
     assert "HYPERAGENT_AGENT_ROOT" not in environment_prompt
+
+
+def test_enabled_general_purpose_subagent_is_injected_for_project_chat(tmp_path: Path, monkeypatch):
+    captured: dict[str, Any] = {}
+
+    class FakeStateBackend:
+        pass
+
+    class FakeFilesystemBackend:
+        def __init__(self, **_kwargs):
+            pass
+
+    class FakeLocalShellBackend:
+        def __init__(self, **kwargs):
+            captured["backend"] = kwargs
+
+    class FakeAgentMiddleware:
+        pass
+
+    class FakeSummarizationMiddleware:
+        def __init__(self, **_kwargs):
+            pass
+
+    class FakeAgent:
+        def stream(self, *_args, **_kwargs):
+            return iter(())
+
+        def get_state(self, _config):
+            return SimpleNamespace(interrupts=[])
+
+    def fake_create_deep_agent(**kwargs):
+        captured["agent"] = kwargs
+        captured["gp_enabled"] = runtime._GENERAL_PURPOSE_ENABLED.get()
+        return FakeAgent()
+
+    @contextmanager
+    def fake_model_http_client(*_args, **_kwargs):
+        yield object()
+
+    @contextmanager
+    def fake_checkpointer(*_args, **_kwargs):
+        yield object()
+
+    now = datetime.now(timezone.utc)
+    request = RunRequest(
+        run_id="run-gp",
+        thread_id="thread-gp",
+        project_path=tmp_path,
+        prompt="inspect files",
+        profile=ModelProfile(
+            id="profile-1",
+            name="Test profile",
+            model="test-model",
+            api_key_env="HYPERAGENT_TEST_API_KEY",
+            api_key_configured=True,
+            created_at=now,
+            updated_at=now,
+        ),
+        permission_policy=permission_policy_for_preset(ProjectPermissionPreset.FULL_ACCESS),
+        enable_general_purpose_subagent=True,
+    )
+    adapter = DeepAgentsAdapter(tmp_path / "runtime")
+    monkeypatch.setenv("HYPERAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
+    monkeypatch.setattr(
+        adapter,
+        "_load_runtime_dependencies",
+        lambda: (
+            fake_create_deep_agent,
+            FakeStateBackend,
+            FakeFilesystemBackend,
+            FakeLocalShellBackend,
+            FakeAgentMiddleware,
+            FakeSummarizationMiddleware,
+            {"name": "general-purpose", "description": "", "system_prompt": ""},
+            SimpleNamespace(from_conn_string=fake_checkpointer),
+        ),
+    )
+
+    events = asyncio.run(_collect_runtime_events(adapter, request))
+
+    assert events[-1].kind == "completed"
+    assert captured["gp_enabled"] is True
+    assert captured["agent"]["subagents"][0]["name"] == "general-purpose"
 
 
 @pytest.mark.parametrize("host", ["nt", "posix"])

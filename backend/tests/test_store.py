@@ -328,6 +328,7 @@ def test_schema_v10_adds_the_web_search_budget_with_a_safe_default(tmp_path: Pat
 
     assert migrated.conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
     assert migrated.application_settings().web_search_max_calls_per_run == 8
+    assert migrated.application_settings().enable_general_purpose_subagent is False
 
 
 def test_store_close_releases_the_current_thread_connection(tmp_path: Path):
@@ -633,3 +634,16 @@ def test_migration_creates_recoverable_backup_for_older_schema(tmp_path: Path):
     assert backups
     assert store.conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
     store.close()
+
+
+def test_application_settings_persist_the_general_purpose_toggle(tmp_path: Path):
+    store = Store(tmp_path / "foundation.sqlite3")
+
+    assert store.application_settings().enable_general_purpose_subagent is False
+    saved = store.save_application_settings(enable_general_purpose_subagent=True)
+    assert saved.enable_general_purpose_subagent is True
+    assert store.application_settings().enable_general_purpose_subagent is True
+    store.save_application_settings(default_web_url="https://example.com/workspace")
+    assert store.application_settings().enable_general_purpose_subagent is True
+    store.save_application_settings(enable_general_purpose_subagent=False)
+    assert store.application_settings().enable_general_purpose_subagent is False

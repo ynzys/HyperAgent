@@ -103,7 +103,7 @@ native:
 `直接运行`：本轮由该专家作为主 Agent 执行；一次只能选一个。
 `允许委派`：主 Agent 保留控制权，把勾选的专家注册为 `task` 目标。可以勾选多个，由主 Agent 按任务选择调用；也可以一个都不调用。
 
-编写 `description` 时写成“何时该交给它”，不要写成广告。委派模式下 Deep Agents 仍可能挂上默认 `general-purpose` 工人，主模型容易先调它。要测专家路由，提示词里写清只调用哪个专家、不要调用 `general-purpose`。简单日常任务不必做成 Agent。
+编写 `description` 时写成“何时该交给它”，不要写成广告。委派模式默认不挂 `general-purpose` 工人。若在 Settings → Agents 打开该开关，主模型可能先调它而不是专家；测专家路由时请保持关闭。简单日常任务不必做成 Agent。
 
 ## 验收
 

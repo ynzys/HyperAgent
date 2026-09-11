@@ -796,7 +796,10 @@ class RuntimeService:
         return profile
 
     def _snapshot(self, profile):
-        snapshot = {"context_settings": self.store.context_settings().model_dump(mode="json")}
+        snapshot = {
+            "context_settings": self.store.context_settings().model_dump(mode="json"),
+            "enable_general_purpose_subagent": self.store.application_settings().enable_general_purpose_subagent,
+        }
         if profile:
             # API keys remain in LocalEnvStore. The remaining profile data is
             # required to execute an already-accepted queued Run even if the
@@ -870,6 +873,12 @@ class RuntimeService:
             except ValidationError:
                 logger.warning("Run %s has invalid context settings; using the current settings", run.id)
         return self.store.context_settings().auto_compact_threshold
+
+    def _general_purpose_enabled_for_run(self, run) -> bool:
+        snapshot = run.model_snapshot
+        if isinstance(snapshot, dict) and "enable_general_purpose_subagent" in snapshot:
+            return bool(snapshot["enable_general_purpose_subagent"])
+        return self.store.application_settings().enable_general_purpose_subagent
 
     def _launch_run(self, run) -> None:
         cancel_event = threading.Event()
@@ -1194,6 +1203,7 @@ class RuntimeService:
                     agent_profile=agent_profile_snapshot,
                     agent_profiles=agent_profile_snapshots if agent_mode == "delegate" else (),
                     agent_mode=agent_mode,
+                    enable_general_purpose_subagent=self._general_purpose_enabled_for_run(run),
                 )
                 async for event in self.adapter.start(request):
                     if event.kind == "runtime" and event.payload.get("phase") == "agent_loaded":

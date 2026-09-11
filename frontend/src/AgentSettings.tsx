@@ -3,6 +3,7 @@ import { Download, FileCode2, FolderOpen, GitBranch, Plus, RefreshCw, Save, Tras
 import { api, type AgentCatalog, type AgentDescriptor, type AgentScope, type Project } from "./api";
 import { ConfirmDialog } from "./DeleteDialog";
 import { type MessageKey, useI18n } from "./i18n";
+import "./SkillSettings.css";
 
 function scopeTitle(scope: AgentScope, t: (key: MessageKey) => string) {
   if (scope === "distribution") return t("agents.distribution");
@@ -32,6 +33,8 @@ export function AgentSettings({ project }: { project: Project | null }) {
   const [installing, setInstalling] = useState(false);
   const [pendingReplace, setPendingReplace] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [generalPurposeEnabled, setGeneralPurposeEnabled] = useState(false);
+  const [generalPurposeSaving, setGeneralPurposeSaving] = useState(false);
   const projectId = project?.id;
   const agents = useMemo(() => scopeAgents(catalog, scope), [catalog, scope]);
 
@@ -53,6 +56,27 @@ export function AgentSettings({ project }: { project: Project | null }) {
     setContent("");
     void load();
   }, [projectId]);
+
+  useEffect(() => {
+    void api.applicationSettings()
+      .then((settings) => setGeneralPurposeEnabled(Boolean(settings.enable_general_purpose_subagent)))
+      .catch((reason) => setError((reason as Error).message));
+  }, []);
+
+  async function saveGeneralPurpose(enabled: boolean) {
+    setGeneralPurposeEnabled(enabled);
+    setGeneralPurposeSaving(true);
+    setError(null);
+    try {
+      const saved = await api.saveApplicationSettings({ enable_general_purpose_subagent: enabled });
+      setGeneralPurposeEnabled(Boolean(saved.enable_general_purpose_subagent));
+    } catch (reason) {
+      setGeneralPurposeEnabled(!enabled);
+      setError((reason as Error).message);
+    } finally {
+      setGeneralPurposeSaving(false);
+    }
+  }
 
   async function select(agent: AgentDescriptor) {
     setSelection(agent);
@@ -140,6 +164,15 @@ export function AgentSettings({ project }: { project: Project | null }) {
       <div><span className="eyebrow">{t("agents.eyebrow")}</span><h1>{t("agents.title")}</h1><p>{t("agents.description")}</p></div>
       <button type="button" className="skill-icon-button" onClick={() => void load()} disabled={loading} title={t("agents.refresh")} aria-label={t("agents.refresh")}><RefreshCw size={16} /></button>
     </header>
+    <div className="agent-runtime-setting">
+      <div>
+        <h2>{t("agents.generalPurpose")}</h2>
+        <p>{t("agents.generalPurposeHint")}</p>
+      </div>
+      <button type="button" className={`settings-toggle${generalPurposeEnabled ? " enabled" : ""}`} role="switch" aria-checked={generalPurposeEnabled} aria-label={t("agents.generalPurposeToggle")} title={t("agents.generalPurposeToggle")} disabled={generalPurposeSaving} onClick={() => void saveGeneralPurpose(!generalPurposeEnabled)}>
+        <span />
+      </button>
+    </div>
     <div className="skill-scope-tabs" role="tablist" aria-label={t("agents.scope")}>
       {(["global", "project", "distribution"] as AgentScope[]).map((item) => <button type="button" role="tab" key={item} aria-selected={scope === item} className={scope === item ? "selected" : ""} disabled={item === "project" && !projectId} onClick={() => { setScope(item); setSelection(null); setContent(""); }}>{scopeTitle(item, t)}</button>)}
     </div>

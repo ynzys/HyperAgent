@@ -37,7 +37,7 @@ M5a 的 Agent 是一次性执行主体。Composer 选择的是 Conversation 的�
 
 - AgentSettings 只有查看、编辑、删除和 Git 刷新；本地目录/Git 安装、replace 确认和依赖状态展示尚未补齐。
 - Research Analyst 的真实外部网络 direct/delegate 多轮手测尚未形成稳定验收记录。
-- 委派模式下 Deep Agents 仍会自动插入默认 `general-purpose`；主模型可能优先调用它，需靠提示词约束，尚未在运行时关闭。
+- 委派模式下 Deep Agents 的默认 `general-purpose` 工人可通过 Settings → Agents 开关控制，默认关闭；打开后才会插入通用工人。
 - Agent 独立 child Run、独立历史、暂停/恢复/重试、长期状态和递归委派不属于当前 M5a 首版。
 - M5b 的静态自定义 Tool、信任/签名/沙箱、市场分发和 `coding-workspace` 尚未开始。
 
@@ -48,7 +48,7 @@ M5a 的 Agent 是一次性执行主体。Composer 选择的是 Conversation 的�
 1. **Research Analyst 真实验收**：验证 direct、delegate 和普通聊天三条路径；覆盖多轮 `web_search` / `web_open`、引用、失败、取消、审批和权限收窄。
 2. **补齐 Agent 管理 UI**：加入本地目录安装、Git 安装（URL/ref/子目录）、replace 确认、安装错误、依赖状态、覆盖关系和恢复发行版本提示。
 3. **收敛单 Agent 运行合同**：补齐模型覆盖、Skill/MCP/Builtin 快照可视化、脚本资源错误、最大轮数、取消、审批和失败清理的测试与 Timeline 展示。
-4. **关闭默认 general-purpose**：委派名单只保留用户勾选的专家，避免通用工人挤占路由。
+4. **默认关闭 general-purpose**：委派名单只保留用户勾选的专家；需要 Deep Agents 默认工人时再在设置中打开。
 5. **进入 M5b 评估**：仅在 M5a 稳定后评估静态自定义 Tool、信任/签名/沙箱、市场分发、版本升级和 `coding-workspace`。
 
 近期不要继续扩展子 Agent 框架、独立 child Run 或 Agent 市场；先用现有 direct / 多选 delegate 做真实任务验收。
@@ -198,7 +198,7 @@ project > global > builtin
 - 解析 Agent instructions、tools、Skill 和 middleware；
 - 主 Agent 与 Agent 的工具集合分别计算；
 - 显式运行模式直接使用 Agent Profile 的顶层 model、instructions 和 tools，不创建 `task` 委派入口；
-- 显式运行必须关闭 DeepAgents 默认 `general-purpose` SubAgent，不能仅依赖 `subagents=None`；
+- 显式运行必须关闭 DeepAgents 默认 `general-purpose` SubAgent，不能仅依赖 `subagents=[]` / `None`；运行时通过 harness `enabled=False` 落实，并可用设置打开；
 - 复用现有 Run 状态机、Approval、取消和错误处理；
 - 记录 `runtime` 事件 `subtype=agent_loaded`。
 
@@ -210,11 +210,11 @@ project > global > builtin
 - Controlled access 下网络策略仍然有效；
 - 取消、超时和失败不会留下 MCP session 或 HTTP client 资源。
 
-### M5-4：自动委派与多 Agent Profile（多选委派已完成，默认 general-purpose 仍在）
+### M5-4：自动委派与多 Agent Profile（多选委派已完成，默认 general-purpose 可配置）
 
 **目标**：主 Agent 可以根据 Agent description 自动委派任务。
 
-已落地：Composer 可勾选多个专家，Run 快照写入 `profiles[]`，运行时为每个专家编译独立 `task` 目标。剩余缺口是 Deep Agents 默认 `general-purpose` 仍会插入名单。
+已落地：Composer 可勾选多个专家，Run 快照写入 `profiles[]`，运行时为每个专家编译独立 `task` 目标。Deep Agents 默认 `general-purpose` 由 Settings → Agents 控制，默认关闭。
 
 工作项：
 

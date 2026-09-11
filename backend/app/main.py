@@ -309,6 +309,7 @@ class ApplicationSettingsRequest(BaseModel):
     default_web_url: str | None = None
     default_project_permission_preset: ProjectPermissionPreset | None = None
     web_search_max_calls_per_run: int | None = Field(default=None, ge=1, le=MAX_WEB_SEARCH_MAX_CALLS_PER_RUN)
+    enable_general_purpose_subagent: bool | None = None
 
     @field_validator("default_web_url")
     @classmethod
@@ -615,6 +616,7 @@ def save_application_settings(body: ApplicationSettingsRequest):
         body.default_web_url,
         body.default_project_permission_preset,
         body.web_search_max_calls_per_run,
+        enable_general_purpose_subagent=body.enable_general_purpose_subagent,
     ).model_dump(mode="json")
 
 

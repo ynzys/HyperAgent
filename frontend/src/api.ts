@@ -216,6 +216,7 @@ export type ApplicationSettings = {
   default_web_url: string;
   default_project_permission_preset?: ProjectPermissionPreset;
   web_search_max_calls_per_run?: number;
+  enable_general_purpose_subagent?: boolean;
 };
 export type WebSettings = {
   provider: WebSearchProvider;

@@ -297,7 +297,7 @@ parent = create_deep_agent(
 )
 ```
 
-父 Agent 始终保留自身模型、工具、Backend 和对话上下文。`description` 只用于帮助父模型决定是否调用 `task`；它不强制委派，也不把父 Agent 替换成子 Agent。当前 Deep Agents 仍可能在名单前插入默认 `general-purpose`，除非运行时显式关闭。
+父 Agent 始终保留自身模型、工具、Backend 和对话上下文。`description` 只用于帮助父模型决定是否调用 `task`；它不强制委派，也不把父 Agent 替换成子 Agent。默认关闭 Deep Agents 的 `general-purpose` 工人；Settings → Agents 打开后才会插入。
 
 direct 模式则以同一个 `resolved` 结果直接创建顶层 Agent，不把它再注册为自身的 `task` 子 Agent。
 

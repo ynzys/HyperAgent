@@ -64,7 +64,11 @@ _GOOGLE_GENAI_API_VERSION_SEGMENTS = frozenset({"v1", "v1alpha", "v1beta"})
 _AUTO_COMPACT_THRESHOLD: contextvars.ContextVar[float | None] = contextvars.ContextVar(
     "hyperagent_auto_compact_threshold", default=None
 )
+_GENERAL_PURPOSE_ENABLED: contextvars.ContextVar[bool | None] = contextvars.ContextVar(
+    "hyperagent_general_purpose_enabled", default=None
+)
 _summarization_override_installed = False
+_general_purpose_override_installed = False
 
 
 def _install_summarization_override() -> None:
@@ -117,6 +121,51 @@ def _install_summarization_override() -> None:
         _build_summary_without_archive_path._hyperagent_hidden_history_path = True  # type: ignore[attr-defined]
         _summ_mod.SummarizationMiddleware._build_new_messages_with_path = _build_summary_without_archive_path
     _summarization_override_installed = True
+
+
+def _install_general_purpose_override() -> None:
+    """Honor the per-Run general-purpose toggle without a process-wide harness registration."""
+
+    global _general_purpose_override_installed
+    if _general_purpose_override_installed:
+        return
+    import deepagents.graph as graph_mod
+    from deepagents.profiles.harness.harness_profiles import (
+        GeneralPurposeSubagentProfile,
+        HarnessProfile,
+        _merge_profiles,
+    )
+
+    original = graph_mod._harness_profile_for_model
+    if getattr(original, "_hyperagent_wrapped", False):
+        _general_purpose_override_installed = True
+        return
+
+    def _wrapped(model: Any, spec: str | None = None) -> Any:
+        profile = original(model, spec)
+        enabled = _GENERAL_PURPOSE_ENABLED.get()
+        if enabled is None:
+            return profile
+        override = HarnessProfile(
+            general_purpose_subagent=GeneralPurposeSubagentProfile(enabled=enabled),
+        )
+        return _merge_profiles(profile, override)
+
+    _wrapped._hyperagent_wrapped = True  # type: ignore[attr-defined]
+    graph_mod._harness_profile_for_model = _wrapped
+    _general_purpose_override_installed = True
+
+
+@contextmanager
+def _general_purpose_subagent_enabled(enabled: bool) -> Iterator[None]:
+    """Apply the Deep Agents default-worker policy for one create_deep_agent call."""
+
+    _install_general_purpose_override()
+    token = _GENERAL_PURPOSE_ENABLED.set(enabled)
+    try:
+        yield
+    finally:
+        _GENERAL_PURPOSE_ENABLED.reset(token)
 
 
 _STREAM_QUEUE_MAXSIZE = 128
@@ -544,6 +593,7 @@ class RunRequest:
     # for older readers and single-specialist Runs.
     agent_profiles: tuple[dict[str, Any], ...] = ()
     agent_mode: str | None = None
+    enable_general_purpose_subagent: bool = False
 
 
 @dataclass(frozen=True)
@@ -3821,9 +3871,9 @@ class DeepAgentsAdapter:
                                     )
                                     if agent_turn_limit is not None:
                                         middleware.append(agent_turn_limit)
-                                # An empty list explicitly suppresses Deep Agents'
-                                # default general-purpose task subagent for direct
-                                # profiles, preventing recursive capability expansion.
+                                # Direct profiles pass an empty list so they do not
+                                # inherit parent specialists. The SDK still auto-adds
+                                # general-purpose unless the harness profile disables it.
                                 subagents = [] if direct_agent else None
                                 permissions = _skill_only_permissions() if base_chat and (
                                     agent_skills_enabled if direct_agent else parent_skills_enabled
@@ -4009,7 +4059,12 @@ class DeepAgentsAdapter:
                                             "name": str(profile.get("name", "")),
                                             "description": str(profile.get("description", "")),
                                         })
-                                elif policy is not None and not base_chat and not direct_agent:
+                                elif (
+                                    request.enable_general_purpose_subagent
+                                    and policy is not None
+                                    and not base_chat
+                                    and not direct_agent
+                                ):
                                     # Override the SDK default only to apply the same native
                                     # tool exposure and interrupt configuration to `task`.
                                     subagent = {
@@ -4041,10 +4096,11 @@ class DeepAgentsAdapter:
                                     with SqliteSaver.from_conn_string(str(checkpoint_path)) as checkpointer:
                                         if delegate_agent:
                                             for index, delegated_agent_config in enumerate(delegated_agent_configs):
-                                                delegated_agent = create_deep_agent(
-                                                    **delegated_agent_config,
-                                                    checkpointer=checkpointer,
-                                                )
+                                                with _general_purpose_subagent_enabled(False):
+                                                    delegated_agent = create_deep_agent(
+                                                        **delegated_agent_config,
+                                                        checkpointer=checkpointer,
+                                                    )
                                                 subagents[index]["runnable"] = delegated_agent
                                         tool_event_callback = ToolRunEventCallback(
                                             publish,
@@ -4057,7 +4113,11 @@ class DeepAgentsAdapter:
                                                 else "parent-agent"
                                             ),
                                         )
-                                        agent = create_deep_agent(
+                                        parent_general_purpose = (
+                                            request.enable_general_purpose_subagent and not direct_agent
+                                        )
+                                        with _general_purpose_subagent_enabled(parent_general_purpose):
+                                            agent = create_deep_agent(
                                             model=model,
                                             tools=tool_bundle.tools,
                                             backend=backend,
@@ -4340,21 +4400,22 @@ class DeepAgentsAdapter:
                             }
 
                     with SqliteSaver.from_conn_string(str(checkpoint_path)) as checkpointer:
-                        agent = create_deep_agent(
-                            model=model,
-                            backend=backend,
-                            checkpointer=checkpointer,
-                            middleware=[
-                                _portable_history_policy(
-                                    AgentMiddleware,
-                                    preserve_provider_blocks=preserve_provider_blocks,
-                                    allow_image_input=allow_image_input,
-                                ),
-                                _base_chat_tool_policy(AgentMiddleware),
-                                ManualCompactionMiddleware(),
-                            ],
-                            system_prompt=BASE_CHAT_SYSTEM_PROMPT,
-                        )
+                        with _general_purpose_subagent_enabled(False):
+                            agent = create_deep_agent(
+                                model=model,
+                                backend=backend,
+                                checkpointer=checkpointer,
+                                middleware=[
+                                    _portable_history_policy(
+                                        AgentMiddleware,
+                                        preserve_provider_blocks=preserve_provider_blocks,
+                                        allow_image_input=allow_image_input,
+                                    ),
+                                    _base_chat_tool_policy(AgentMiddleware),
+                                    ManualCompactionMiddleware(),
+                                ],
+                                system_prompt=BASE_CHAT_SYSTEM_PROMPT,
+                            )
                         for _ in agent.stream(
                             {"messages": []},
                             config={"configurable": {"thread_id": request.thread_id}},

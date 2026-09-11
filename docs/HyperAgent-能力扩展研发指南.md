@@ -297,7 +297,7 @@ LangGraph checkpoint (持久化事实)
 
 ### 7.7 里程碑 M5：Agent Profile / Subagent 专家能力
 
-状态：M5a 基础闭环已落地，含 direct 单选与 delegate 多选；M5b 插件 Tool 扩展和 coding-workspace 仍后置。委派时 Deep Agents 默认 `general-purpose` 尚未关闭。
+状态：M5a 基础闭环已落地，含 direct 单选与 delegate 多选；M5b 插件 Tool 扩展和 coding-workspace 仍后置。委派时 Deep Agents 默认 `general-purpose` 由 Settings → Agents 控制，默认关闭。
 
 目标：让 HyperAgent 支持可发现、可配置、可组合、可委派的 Agent Profile。用户可以按标准编写或安装 `AGENT.md`，HyperAgent 负责发现、解析和装配，DeepAgents 负责实际 agent loop。
 

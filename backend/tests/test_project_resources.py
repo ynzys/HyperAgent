@@ -136,6 +136,7 @@ def test_runtime_origin_writes_require_the_instance_request_token(tmp_path: Path
         "default_web_url": "https://example.com/accepted",
         "default_project_permission_preset": "controlled",
         "web_search_max_calls_per_run": 8,
+        "enable_general_purpose_subagent": False,
     }
 
 
@@ -264,6 +265,7 @@ def test_application_settings_persist_the_default_web_address(tmp_path: Path, mo
         "default_web_url": "https://www.baidu.com",
         "default_project_permission_preset": "controlled",
         "web_search_max_calls_per_run": 8,
+        "enable_general_purpose_subagent": False,
     }
     saved = client.put(
         "/application-settings",
@@ -275,9 +277,14 @@ def test_application_settings_persist_the_default_web_address(tmp_path: Path, mo
         "default_web_url": "https://example.com/workspace",
         "default_project_permission_preset": "controlled",
         "web_search_max_calls_per_run": 3,
+        "enable_general_purpose_subagent": False,
     }
     assert client.put("/application-settings", json={"default_web_url": "file:///C:/secret.txt"}).status_code == 422
     assert client.put("/application-settings", json={"web_search_max_calls_per_run": 0}).status_code == 422
+    enabled = client.put("/application-settings", json={"enable_general_purpose_subagent": True})
+    assert enabled.status_code == 200
+    assert enabled.json()["enable_general_purpose_subagent"] is True
+    assert client.get("/application-settings").json()["enable_general_purpose_subagent"] is True
 
 
 def test_web_settings_write_tavily_key_to_runtime_env_without_exposing_it(tmp_path: Path, monkeypatch):

@@ -8,6 +8,7 @@ const catalog: AgentCatalog = {
   global_agents: [],
   project_agents: [],
   effective_agents: [],
+  catalog_hash: 'agents',
 };
 
 describe("AgentSettings general-purpose toggle", () => {

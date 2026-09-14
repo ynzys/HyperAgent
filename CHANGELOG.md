@@ -6,6 +6,17 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.35] - 2026-09-14
+
+- Add explicit `@agent` delegation: in delegate mode the composer completes `@` mentions from the selected Agents, and the mentioned specialist is frozen on the Run so the coordinator must hand the request to it.
+- Reject an explicit Agent outside delegate mode, when it is not selected for the Run, or when it changes after a Run is already queued.
+- Fix a data-loss bug where terminal Runs compacted after the retention window had their assistant text deleted instead of merged, so reopening an old conversation showed only the tool log; adjacent assistant deltas now merge into one `assistant.segment` event that keeps its original position among the tool events.
+- Publish `RESOLVING` for a queued Run before its worker is scheduled, so an enqueue response no longer reports an already-launched Run as queued.
+- Prewarm the runtime dependency stack during backend startup instead of on the first Run.
+- Accept and label `assistant.segment` frames in the Run timeline so compacted Runs stop rendering as an unknown event.
+- Fix a stale `api.test.ts` assertion that expected the error code where the API surfaces the detail text.
+- Bump release version to `0.2.35`.
+
 ## [0.2.34] - 2026-09-11
 
 - Add an Agents setting for Deep Agents' default `general-purpose` worker, off by default, so ordinary chats work themselves and delegate mode only calls checked specialists.

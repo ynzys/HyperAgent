@@ -139,6 +139,7 @@ export const chat = {
   "chat.noAgents": "No available Agents",
   "chat.agentDirect": "Run directly",
   "chat.agentDelegate": "Allow delegation",
+  "chat.explicitDelegate": "Delegate explicitly",
   "chat.clearAgent": "Clear Agent",
   "chat.unableLoadAgents": "Unable to load Agents",
   "chat.contextCompacted": "Context compacted",

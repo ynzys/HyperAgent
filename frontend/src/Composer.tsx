@@ -24,7 +24,7 @@ type ComposerProps = {
   modelSelectionDisabled: boolean;
   conversationRevision: string;
   projectPolicyVersion: number;
-  onSend: (content: string, capabilityRefs?: string[], attachments?: MessageAttachment[], agentMode?: AgentMode) => Promise<void>;
+  onSend: (content: string, capabilityRefs?: string[], attachments?: MessageAttachment[], agentMode?: AgentMode, explicitAgent?: string) => Promise<void>;
   onCompact: () => Promise<void>;
   onCancel: () => void;
   onModelSelect: (profileId: string, modelId: string) => Promise<void>;
@@ -47,6 +47,15 @@ export type ComposerSessionState = {
 const SKILL_ACTIVATION_PREFIX = /^\/skill\s+(?:(?:global|project)\/)?[a-z0-9]+(?:-[a-z0-9]+)*\s*\n?/;
 const MAX_IMAGE_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 const SUPPORTED_IMAGE_MEDIA_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
+
+function escapeRegex(value: string) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function explicitDelegateFor(content: string, selectedAgents: string[], agentMode: AgentMode) {
+  if (agentMode !== "delegate") return undefined;
+  return selectedAgents.find((name) => new RegExp(`(?:^|\\s)@${escapeRegex(name)}(?=$|\\s|[.,!?，。！？])`, "i").test(content));
+}
 
 function fileNames(files: File[]) {
   return files.map((file) => file.name || "unnamed image").join(", ");
@@ -94,6 +103,10 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
     : (activeSessionState.selectedAgent ? [activeSessionState.selectedAgent] : []);
   const selectedAgent = selectedAgents[0] || null;
   const agentMode = activeSessionState.agentMode || "direct";
+  const delegateMention = agentMode === "delegate" ? /(?:^|\s)@([a-z0-9-]*)$/i.exec(draft) : null;
+  const delegateMentionCandidates = delegateMention
+    ? selectedAgents.filter((name) => name.toLowerCase().startsWith(delegateMention[1].toLowerCase()))
+    : [];
   const webSearchEnabled = Boolean(activeSessionState.webSearchEnabled);
   const webResearchEnabled = Boolean(activeSessionState.webResearchEnabled);
   const pendingImageAttachments = activeSessionState.pendingImageAttachments || [];
@@ -292,6 +305,7 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
     updateDraft("");
     const refs = [...selectedMcpRefs];
     for (const name of selectedAgents) refs.push(`agent:${name}`);
+    const explicitAgent = explicitDelegateFor(content, selectedAgents, agentMode);
     if (webSearchEnabled) refs.push("builtin:web-access");
     if (webResearchEnabled) refs.push("builtin:web-research");
     const attachments = pendingImageAttachments;
@@ -299,10 +313,16 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
     setMcpMenuOpen(false);
     try {
       if (attachments.length) {
-        if (selectedAgents.length) await onSend(content, refs, attachments, agentMode);
+        if (selectedAgents.length) {
+          if (explicitAgent) await onSend(content, refs, attachments, agentMode, explicitAgent);
+          else await onSend(content, refs, attachments, agentMode);
+        }
         else await onSend(content, refs, attachments);
       } else if (refs.length) {
-        if (selectedAgents.length) await onSend(content, refs, [], agentMode);
+        if (selectedAgents.length) {
+          if (explicitAgent) await onSend(content, refs, [], agentMode, explicitAgent);
+          else await onSend(content, refs, [], agentMode);
+        }
         else await onSend(content, refs);
       }
       else await onSend(content);
@@ -405,6 +425,11 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
     if (mode === "direct" || !agent) setAgentMenuOpen(false);
   }
 
+  function completeDelegateMention(agentName: string) {
+    updateDraft((current) => current.replace(/(?:^|\s)@[a-z0-9-]*$/i, (match) => `${match.startsWith(" ") ? " " : ""}@${agentName} `));
+    requestAnimationFrame(() => textareaRef.current?.focus());
+  }
+
   async function setProjectPermissionPreset(preset: ProjectPermissionPreset) {
     if (!project || !projectPermissionPolicy || toolPolicySaving) return;
     if (presetForPolicy(projectPermissionPolicy) === preset) {
@@ -459,6 +484,13 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
     </div>
     <div className="composer-input-wrap">
       <textarea ref={textareaRef} value={draft} onChange={(event) => updateDraft(event.target.value)} onPaste={pasteImages} placeholder={archived ? t("chat.restoreToContinue") : runActive ? t("chat.queueReply") : t("chat.askProject")} disabled={archived} rows={1} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} />
+      {delegateMention && delegateMentionCandidates.length > 0 && <div className="composer-delegate-mention-menu" role="listbox" aria-label={t("chat.explicitDelegate")}>
+        {delegateMentionCandidates.map((agentName) => <button type="button" key={agentName} role="option" aria-selected={false} onMouseDown={(event) => event.preventDefault()} onClick={() => completeDelegateMention(agentName)}>
+          <Bot size={16} aria-hidden="true" />
+          <span>@{agentName}</span>
+          <small>{t("chat.explicitDelegate")}</small>
+        </button>)}
+      </div>}
       {(pendingImageAttachments.length > 0 || attachmentUploadCount > 0 || attachmentError) && <div className="composer-image-attachments" aria-live="polite">
         {pendingImageAttachments.map((attachment) => <div className="composer-image-attachment" key={attachment.id}>
           <img src={api.attachmentBlobUrl(attachment.id)} alt={attachment.original_name} />

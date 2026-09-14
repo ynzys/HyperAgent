@@ -495,6 +495,7 @@ class RuntimeService:
         attachment_ids: tuple[str, ...] = (),
         *,
         agent_mode: str | None = None,
+        explicit_agent: str | None = None,
     ):
         """Synchronous SQLite work for start(), run off the event loop."""
 
@@ -513,6 +514,11 @@ class RuntimeService:
         if agent_mode is not None and not agent_refs:
             raise ValueError("Agent mode requires an Agent capability")
         selected_agent_mode = agent_mode or "direct"
+        if explicit_agent is not None:
+            if selected_agent_mode != "delegate":
+                raise ValueError("An explicit Agent is available only in delegate mode")
+            if f"agent:{explicit_agent}" not in agent_refs:
+                raise ValueError("The explicit Agent must be selected for this Run")
         if selected_agent_mode != "delegate" and len(agent_refs) > 1:
             raise ValueError("Only one explicit Agent capability may be selected for a Run")
         queued_run = next((run for run in self.store.queued_runs(conversation_id) if run.id not in self._tasks), None)
@@ -528,6 +534,9 @@ class RuntimeService:
                     and selected_agent_mode != existing_agent.get("mode", "direct")
                 ):
                     raise ValueError("An Agent Profile mode cannot be changed after a Run is queued")
+                existing_explicit_agent = existing_agent.get("explicit_agent") if isinstance(existing_agent, dict) else None
+                if explicit_agent != existing_explicit_agent:
+                    raise ValueError("The explicit Agent cannot be changed after a Run is queued")
             if mcp_refs or builtin_refs:
                 capability_snapshot = dict(queued_run.capability_snapshot)
                 if mcp_refs:
@@ -570,7 +579,7 @@ class RuntimeService:
         capability_snapshot = self._capability_snapshot(profile, permission_policy)
         skill_sources = self.skill_manager.sources_for_runtime(project)
         if agent_profiles:
-            capability_snapshot["agent"] = self._assemble_agent_snapshot(
+            agent_snapshot = self._assemble_agent_snapshot(
                 [
                     self._agent_snapshot(
                         item,
@@ -581,6 +590,9 @@ class RuntimeService:
                     for item in agent_profiles
                 ]
             )
+            if explicit_agent is not None:
+                agent_snapshot["explicit_agent"] = explicit_agent
+            capability_snapshot["agent"] = agent_snapshot
         if mcp_refs:
             capability_snapshot["mcp"] = {"version": "mcp_capability_refs.v1", "refs": list(mcp_refs)}
         if builtin_refs:
@@ -608,6 +620,7 @@ class RuntimeService:
         attachment_ids: tuple[str, ...] = (),
         *,
         agent_mode: str | None = None,
+        explicit_agent: str | None = None,
     ):
         """Persist a Run and start it when it reaches the front of the queue."""
 
@@ -619,6 +632,7 @@ class RuntimeService:
                 capability_refs,
                 attachment_ids,
                 agent_mode=agent_mode,
+                explicit_agent=explicit_agent,
             )
             if kind == "queued_join":
                 return user_message, run, True
@@ -1055,6 +1069,7 @@ class RuntimeService:
                     elif isinstance(agent_snapshot.get("profile"), dict):
                         agent_profile_snapshots = (agent_snapshot["profile"],)
                 agent_profile_snapshot = agent_profile_snapshots[0] if agent_profile_snapshots else None
+                explicit_agent = agent_snapshot.get("explicit_agent") if isinstance(agent_snapshot, dict) else None
                 builtin_capability_refs = tuple(
                     ref for ref in (run.capability_snapshot.get("builtin", {}).get("refs", []) if isinstance(run.capability_snapshot.get("builtin"), dict) else [])
                     if isinstance(ref, str)
@@ -1203,6 +1218,7 @@ class RuntimeService:
                     agent_profile=agent_profile_snapshot,
                     agent_profiles=agent_profile_snapshots if agent_mode == "delegate" else (),
                     agent_mode=agent_mode,
+                    explicit_agent_name=explicit_agent if isinstance(explicit_agent, str) else None,
                     enable_general_purpose_subagent=self._general_purpose_enabled_for_run(run),
                 )
                 async for event in self.adapter.start(request):

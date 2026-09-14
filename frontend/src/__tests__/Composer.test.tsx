@@ -895,14 +895,29 @@ describe("Composer agent selection", () => {
       "delegate",
     );
 
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "@html-slide-d" } });
+    fireEvent.click(await screen.findByRole("option", { name: /@html-slide-designer/i }));
+    expect(screen.getByRole("textbox")).toHaveValue("@html-slide-designer ");
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "@html-slide-designer Make a polished deck" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
+    expect(onSend).toHaveBeenNthCalledWith(
+      2,
+      "@html-slide-designer Make a polished deck",
+      ["agent:html-slide-simple", "agent:html-slide-designer"],
+      [],
+      "delegate",
+      "html-slide-designer",
+    );
+
     fireEvent.click(screen.getByRole("button", { name: "Select Agent" }));
     const directButtons = await screen.findAllByRole("radio", { name: "Run directly" });
     fireEvent.click(directButtons[1]);
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Use designer only" } });
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
-    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(3));
     expect(onSend).toHaveBeenNthCalledWith(
-      2,
+      3,
       "Use designer only",
       ["agent:html-slide-designer"],
       [],

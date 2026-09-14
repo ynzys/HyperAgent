@@ -593,6 +593,8 @@ class RunRequest:
     # for older readers and single-specialist Runs.
     agent_profiles: tuple[dict[str, Any], ...] = ()
     agent_mode: str | None = None
+    # Delegate-only user routing instruction, validated against frozen profiles.
+    explicit_agent_name: str | None = None
     enable_general_purpose_subagent: bool = False
 
 
@@ -1332,6 +1334,16 @@ DELEGATION_COORDINATION_PROMPT = (
     "If its report includes artifact paths and validation results, summarize them without repeating the work, "
     "unless evidence is missing, contradictory, or the user requests independent verification."
 )
+
+
+def _explicit_delegation_prompt(agent_name: str | None) -> str:
+    if not agent_name:
+        return ""
+    return (
+        f"The user explicitly selected the `{agent_name}` specialist for this Run. "
+        f"You MUST delegate the request to `{agent_name}` using the task tool before responding. "
+        "Do not replace that specialist with a different one or answer the request yourself first."
+    )
 
 
 def _delegated_agent_prompt(
@@ -4136,7 +4148,7 @@ class DeepAgentsAdapter:
                                                     skill_sources=request.skill_sources,
                                                     tool_instructions=tool_instructions,
                                                 )
-                                            ) + ("\n\n" + DELEGATION_COORDINATION_PROMPT if delegate_agent else "") + _execution_environment_prompt(
+                                            ) + ("\n\n" + DELEGATION_COORDINATION_PROMPT if delegate_agent else "") + ("\n\n" + _explicit_delegation_prompt(request.explicit_agent_name) if delegate_agent and request.explicit_agent_name else "") + _execution_environment_prompt(
                                                 request.project_path,
                                                 execute_available=(
                                                     local_shell

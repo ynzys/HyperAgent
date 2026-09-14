@@ -714,6 +714,67 @@ def test_delegate_snapshot_accepts_multiple_agent_refs(tmp_path: Path):
     assert frozen["profiles"][1]["name"] == "html-slide-designer"
 
 
+def test_delegate_snapshot_freezes_explicit_agent_and_passes_it_to_runtime(tmp_path: Path):
+    distribution_root = tmp_path / "distribution"
+    state_root = tmp_path / "state"
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    manager = AgentManager(state_root, distribution_root)
+    write_agent(distribution_root, "html-slide-simple")
+    write_agent(distribution_root, "html-slide-designer")
+    store = Store(state_root / "foundation.sqlite3")
+    project = store.open_project(str(workspace))
+    conversation = store.create_conversation(project.id)
+    service = RuntimeService(store, agent_manager=manager)
+
+    _kind, _message, run = service._prepare_start(
+        conversation.id,
+        "@html-slide-designer Make slides",
+        ("agent:html-slide-simple", "agent:html-slide-designer"),
+        (),
+        agent_mode="delegate",
+        explicit_agent="html-slide-designer",
+    )
+
+    assert run.capability_snapshot["agent"]["explicit_agent"] == "html-slide-designer"
+
+    class CapturingAdapter:
+        def effective_context(self, _thread_id):
+            return None
+
+        async def start(self, request):
+            self.request = request
+            yield RuntimeEvent(kind="completed")
+
+    adapter = CapturingAdapter()
+    service.adapter = adapter
+    asyncio.run(
+        service._execute(
+            run.id,
+            "@html-slide-designer Make slides",
+            service._profile_for_run(run),
+            service._capability_for_run(run),
+            run.permission_policy,
+            None,
+            threading.Event(),
+            (),
+        )
+    )
+    assert adapter.request.agent_mode == "delegate"
+    assert adapter.request.explicit_agent_name == "html-slide-designer"
+
+    invalid_conversation = store.create_conversation(project.id)
+    with pytest.raises(ValueError, match="available only in delegate mode"):
+        service._prepare_start(
+            invalid_conversation.id,
+            "@html-slide-designer Make slides",
+            ("agent:html-slide-designer",),
+            (),
+            agent_mode="direct",
+            explicit_agent="html-slide-designer",
+        )
+
+
 def test_direct_snapshot_rejects_multiple_agent_refs(tmp_path: Path):
     distribution_root = tmp_path / "distribution"
     state_root = tmp_path / "state"

@@ -267,6 +267,7 @@ class SendMessageRequest(BaseModel):
     capability_refs: list[str] = Field(default_factory=list, max_length=64)
     attachment_ids: list[str] = Field(default_factory=list, max_length=8)
     agent_mode: Literal["direct", "delegate"] | None = None
+    explicit_agent: str | None = Field(default=None, min_length=1, max_length=128)
 
     @model_validator(mode="after")
     def require_message_content_or_attachment(self) -> "SendMessageRequest":
@@ -1711,13 +1712,14 @@ async def delete_conversation(conversation_id: str):
 @app.post("/conversations/{conversation_id}/messages")
 async def send_message(conversation_id: str, body: SendMessageRequest):
     try:
-        if body.capability_refs or body.attachment_ids or body.agent_mode:
+        if body.capability_refs or body.attachment_ids or body.agent_mode or body.explicit_agent:
             message, run, queued = await service.start(
                 conversation_id,
                 body.content,
                 tuple(body.capability_refs),
                 tuple(body.attachment_ids),
                 agent_mode=body.agent_mode,
+                explicit_agent=body.explicit_agent,
             )
         else:
             # Preserve the legacy two-argument service seam for ordinary chat

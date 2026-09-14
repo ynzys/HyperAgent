@@ -139,6 +139,7 @@ export const chat = {
   "chat.noAgents": "暂无可用 Agent",
   "chat.agentDirect": "直接运行",
   "chat.agentDelegate": "允许委派",
+  "chat.explicitDelegate": "显式委派",
   "chat.clearAgent": "清除 Agent",
   "chat.unableLoadAgents": "无法加载 Agent",
   "chat.contextCompacted": "上下文已压缩",

@@ -1371,6 +1371,35 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 
 .composer-input-wrap:focus-within { border-color: var(--accent-muted); }
 
+.composer-delegate-mention-menu {
+  width: min(360px, calc(100% - 24px));
+  max-height: 192px;
+  margin: -4px 12px 8px;
+  overflow: auto;
+  border: 1px solid var(--border-input);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  box-shadow: 0 10px 24px var(--shadow);
+}
+.composer-delegate-mention-menu button {
+  width: 100%;
+  min-height: var(--control-height-compact);
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  text-align: left;
+}
+.composer-delegate-mention-menu button:hover { background: var(--surface-hover); color: var(--text-strong); }
+.composer-delegate-mention-menu svg { color: var(--text-link); }
+.composer-delegate-mention-menu span { overflow: hidden; color: var(--text-strong); font-size: var(--font-size-control); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.composer-delegate-mention-menu small { color: var(--text-muted); font-size: var(--font-size-meta); }
+
 .composer-image-attachments {
   display: flex;
   flex-wrap: wrap;

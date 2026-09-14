@@ -286,7 +286,7 @@ export function useRunLifecycle({
     }
   }
 
-  async function send(content: string, capabilityRefs: string[] = [], attachments: MessageAttachment[] = [], agentMode?: AgentMode) {
+  async function send(content: string, capabilityRefs: string[] = [], attachments: MessageAttachment[] = [], agentMode?: AgentMode, explicitAgent?: string) {
     if (!state.conversation || (!content.trim() && attachments.length === 0) || state.isLoadingConversation || isArchivedConversation) return;
     const conversationId = state.conversation.conversation.id;
     const messageContent = content.trim();
@@ -294,7 +294,7 @@ export function useRunLifecycle({
     const optimistic: Message = { id: `temp-${Date.now()}`, role: "user", content: messageContent, state: "complete", created_at: new Date().toISOString(), attachments };
     dispatch({ type: "SET_CONVERSATION", value: null, transform: (current) => current.conversation.id === conversationId ? { ...current, messages: [...current.messages, optimistic] } : current });
     try {
-      const result = await api.send(conversationId, messageContent, capabilityRefs, attachments.map((attachment) => attachment.id), agentMode);
+      const result = await api.send(conversationId, messageContent, capabilityRefs, attachments.map((attachment) => attachment.id), agentMode, explicitAgent);
       const runResult = result.run;
       if (!result.message?.id || !runResult?.id) throw new Error(t("chat.invalidRuntimeResponse"));
       if (pendingConversationResultsRef) {

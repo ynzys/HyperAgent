@@ -147,7 +147,7 @@ describe("api response validation", () => {
         detail: { code: "conversation_unavailable", detail: "Archived conversations cannot start a Run" },
       }), { status: 409 })));
 
-    await expect(api.send(conversation.id, "hello")).rejects.toThrow("conversation_unavailable");
+    await expect(api.send(conversation.id, "hello")).rejects.toThrow("Archived conversations cannot start a Run");
   });
 
   it("falls back to a structured Runtime error code when no detail text is provided", async () => {

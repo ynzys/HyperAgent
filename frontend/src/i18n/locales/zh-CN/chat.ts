@@ -163,6 +163,8 @@ export const chat = {
   "chat.runCancelled": "任务已取消",
   "chat.runFailedDetail": "任务失败{message}",
   "chat.assistantStreamed": "助手文本已流式输出",
+  "chat.assistantSegment": "助手回复正文",
+  "chat.assistantSegmentCompacted": "（已压缩）",
   "chat.eventReplayEnded": "事件重放已结束",
   "chat.unknownEvent": "未知事件",
   "chat.resuming": "继续中",

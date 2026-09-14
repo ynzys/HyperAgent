@@ -1425,22 +1425,62 @@ class Store:
         return payload if isinstance(payload, dict) else None
 
     def prune_terminal_assistant_deltas(self, *, max_age: timedelta = timedelta(days=1)) -> int:
-        """Bound the durable streaming log after clients can no longer resume it."""
+        """Compact old stream chunks into durable text segments without losing order."""
 
         cutoff = (datetime.now(UTC) - max_age).isoformat()
         terminal = (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED, RunStatus.INTERRUPTED)
         placeholders = ", ".join("?" for _ in terminal)
         with self.transaction() as conn:
-            cursor = conn.execute(
-                f"""DELETE FROM events
-                    WHERE kind = 'assistant_delta'
-                      AND run_id IN (
-                        SELECT id FROM runs
-                        WHERE status IN ({placeholders}) AND finished_at IS NOT NULL AND finished_at < ?
-                      )""",
+            run_rows = conn.execute(
+                f"""SELECT DISTINCT events.run_id
+                    FROM events
+                    JOIN runs ON runs.id = events.run_id
+                    WHERE events.kind = 'assistant_delta'
+                      AND runs.status IN ({placeholders})
+                      AND runs.finished_at IS NOT NULL
+                      AND runs.finished_at < ?""",
                 (*terminal, cutoff),
-            )
-        return cursor.rowcount
+            ).fetchall()
+            compacted = 0
+            for run_row in run_rows:
+                rows = conn.execute(
+                    "SELECT id, sequence, kind, payload_json FROM events WHERE run_id = ? ORDER BY sequence",
+                    (run_row["run_id"],),
+                ).fetchall()
+                group: list[Any] = []
+
+                def compact_group() -> None:
+                    nonlocal compacted, group
+                    if not group:
+                        return
+                    text = ""
+                    for row in group:
+                        try:
+                            payload = json.loads(row["payload_json"])
+                        except json.JSONDecodeError:
+                            payload = {}
+                        if isinstance(payload, dict) and isinstance(payload.get("text"), str):
+                            text += payload["text"]
+                    first, *rest = group
+                    if text:
+                        conn.execute(
+                            "UPDATE events SET kind = 'assistant.segment', payload_json = ? WHERE id = ?",
+                            (json.dumps({"text": text, "compacted": True}), first["id"]),
+                        )
+                    else:
+                        conn.execute("DELETE FROM events WHERE id = ?", (first["id"],))
+                    if rest:
+                        conn.executemany("DELETE FROM events WHERE id = ?", ((row["id"],) for row in rest))
+                    compacted += len(group)
+                    group = []
+
+                for row in rows:
+                    if row["kind"] == "assistant_delta":
+                        group.append(row)
+                    else:
+                        compact_group()
+                compact_group()
+        return compacted
 
     def reconcile_terminal_pending_approvals(self) -> int:
         """Close approvals that can no longer be decided because their Run is terminal."""

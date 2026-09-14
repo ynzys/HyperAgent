@@ -118,9 +118,26 @@ ALLOWED_ORIGINS = [
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    async def prewarm_runtime_dependencies() -> None:
+        """Load the optional agent stack while the API is already starting."""
+
+        try:
+            await asyncio.to_thread(service.adapter._load_runtime_dependencies)
+        except Exception:
+            # A missing optional dependency is still reported by the first Run;
+            # it must not make the health endpoint fail during startup.
+            logger.debug("Runtime dependency prewarm failed", exc_info=True)
+
+    prewarm_task = asyncio.create_task(prewarm_runtime_dependencies())
     try:
         yield
     finally:
+        if not prewarm_task.done():
+            prewarm_task.cancel()
+            try:
+                await prewarm_task
+            except asyncio.CancelledError:
+                pass
         store.close()
 
 

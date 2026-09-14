@@ -271,6 +271,10 @@ export function runEventTimelineLabel(event: RunEvent, translate: Translate = de
     }
     case "assistant_delta":
       return translate("chat.assistantStreamed");
+    case "assistant.segment": {
+      const compacted = payload.compacted === true;
+      return `${translate("chat.assistantSegment")}${compacted ? translate("chat.assistantSegmentCompacted") : ""}`;
+    }
     case "end":
       return translate("chat.eventReplayEnded");
     default:

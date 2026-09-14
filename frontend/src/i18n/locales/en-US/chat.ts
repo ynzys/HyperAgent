@@ -163,6 +163,8 @@ export const chat = {
   "chat.runCancelled": "Run cancelled",
   "chat.runFailedDetail": "Run failed{message}",
   "chat.assistantStreamed": "Assistant text streamed",
+  "chat.assistantSegment": "Assistant reply",
+  "chat.assistantSegmentCompacted": " (compacted)",
   "chat.eventReplayEnded": "Event replay ended",
   "chat.unknownEvent": "Unknown event",
   "chat.resuming": "Resuming",

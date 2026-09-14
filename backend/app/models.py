@@ -158,6 +158,7 @@ class RuntimeEventKind(StrEnum):
 
     RUNTIME = "runtime"
     ASSISTANT_DELTA = "assistant_delta"
+    ASSISTANT_SEGMENT = "assistant.segment"
     CONTEXT_COMPACTED = "context_compacted"
     CONTEXT_SUMMARY = "context_summary"
     TOOL_STARTED = "tool.started"

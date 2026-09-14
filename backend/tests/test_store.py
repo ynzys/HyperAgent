@@ -435,7 +435,36 @@ def test_terminal_assistant_deltas_are_pruned_without_losing_run_lifecycle_event
     store.mark_run(run.id, RunStatus.SUCCEEDED)
 
     assert store.prune_terminal_assistant_deltas(max_age=timedelta(0)) == 1
-    assert [kind for kind, _payload in store.events_for_run(run.id)] == ["runtime", "completed"]
+    events = store.events_for_run(run.id)
+    assert [kind for kind, _payload in events] == ["runtime", "assistant.segment", "completed"]
+    assert events[1][1] == {"text": "transient stream data", "compacted": True}
+
+
+def test_terminal_assistant_deltas_compact_into_ordered_segments(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    store = Store(tmp_path / "state" / "foundation.sqlite3")
+    project = store.open_project(str(workspace))
+    conversation = store.create_conversation(project.id)
+    _message, run = store.begin_run(conversation.id, "first", {"mode": "demo"})
+    store.add_event(run.id, "assistant_delta", {"text": "alpha"})
+    store.add_event(run.id, "assistant_delta", {"text": " beta"})
+    store.add_event(run.id, "tool.started", {"tool": {"name": "read"}})
+    store.add_event(run.id, "assistant_delta", {"text": "gamma"})
+    store.add_event(run.id, "assistant_delta", {})
+    store.add_event(run.id, "completed", {})
+    store.mark_run(run.id, RunStatus.SUCCEEDED)
+
+    assert store.prune_terminal_assistant_deltas(max_age=timedelta(0)) == 4
+    events = store.events_for_run(run.id)
+    assert [kind for kind, _payload in events] == [
+        "assistant.segment",
+        "tool.started",
+        "assistant.segment",
+        "completed",
+    ]
+    assert events[0][1] == {"text": "alpha beta", "compacted": True}
+    assert events[2][1] == {"text": "gamma", "compacted": True}
 
 
 def test_invalid_model_env_name_is_sanitized_and_incomplete_runs_are_interrupted(tmp_path: Path):

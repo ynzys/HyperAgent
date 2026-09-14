@@ -1,6 +1,6 @@
 # RunEvent 当前合同
 
-> 复核日期：2026-08-10。本文只描述当前实现可依赖的公开 Run 事件合同；DeepAgents / LangGraph 原始事件结构不属于前端合同。
+> 复核日期：2026-09-14。本文只描述当前实现可依赖的公开 Run 事件合同；DeepAgents / LangGraph 原始事件结构不属于前端合同。
 
 ## 公开事件边界
 
@@ -10,6 +10,7 @@
 |---|---|---|
 | `runtime` | Runtime 阶段提示 | 否 |
 | `assistant_delta` | 助手可见文本增量 | 是 |
+| `assistant.segment` | 助手流式文本压缩后的正文段落 | 是（与 `assistant_delta` 同等） |
 | `context_compacted` | 自动上下文压缩发生 | 否 |
 | `context_summary` | 自动压缩摘要已记录 | 否 |
 | `tool.started` | 工具调用开始 | 否 |
@@ -17,7 +18,9 @@
 | `tool.failed` | 工具调用失败 | 否 |
 | `approval_required` | 需要用户审批 | 否 |
 | `approval_resolved` | 审批已批准或拒绝 | 否 |
+| `skill.loaded` | Skill 加载审计 | 否 |
 | `capability.snapshot.updated` | 能力快照 revision 更新 | 否 |
+| `vision_input_rejected` | 图片输入被拒绝并降级为纯文本 | 否 |
 | `completed` | Run 正常完成 | 否 |
 | `error` | Run 失败 | 否 |
 | `cancelled` | Run 被取消 | 否 |
@@ -102,6 +105,27 @@
   "error": { "code": "RuntimeError", "message": "permission denied" }
 }
 ```
+
+## `assistant.segment` payload v1
+
+`assistant.segment` 是 `assistant_delta` 的**存储压缩形态**，由 `Store.prune_terminal_assistant_deltas` 为已终态且超过保留期的 Run 生成：
+
+- 按 `sequence` 顺序扫描该 Run 的事件，把**相邻连续**的 `assistant_delta` 合并成一段；
+- 段内文本按顺序拼接，写入段内**第一条**事件（`kind` 原地改为 `assistant.segment`），其余行删除；
+- 拼接结果为空时整段删除，不产生 `assistant.segment`；
+- 被工具事件等非 delta 事件隔开的文本会形成**多个段**，因此段与工具行之间的先后顺序被完整保留。
+
+```json
+{
+  "text": "concatenated assistant text",
+  "compacted": true
+}
+```
+
+- 前端把 `assistant.segment` 视为**必须可解析的公开事件**：它已加入 `RUN_EVENT_SOURCE_KINDS`，无法解析的事件帧会被整帧丢弃，那等于把压缩后的正文又丢一次。
+- 渲染差异：`assistant_delta` 是瞬态流，不进 Run 事件时间线（`RunTimeline` 的 `userVisibleTimelineEvents` 显式过滤）；`assistant.segment` 是持久正文，会作为一条时间线行显示，标签为「助手回复正文（已压缩）」，与工具行按 `sequence` 同序。
+- 进行中的 Run 不会产生 `assistant.segment`，流式路径仍只消费 `assistant_delta`；压缩只发生在 Run 终态且超过保留期之后。
+- 该事件不计入 `side_effect_event_count`，压缩不会改变 Run 是否展示工具痕迹。
 
 ## 当前限制
 

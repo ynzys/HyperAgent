@@ -309,5 +309,15 @@ describe("runEventTimelineLabel", () => {
       sequence: 14,
       payload: { code: "vision_input_rejected", message: "The selected model endpoint rejected image input, so HyperAgent continued once with text-only image details." },
     })).toBe("The selected model endpoint rejected image input, so HyperAgent continued once with text-only image details.");
+    expect(runEventTimelineLabel({
+      kind: "assistant.segment",
+      sequence: 15,
+      payload: { text: "concatenated reply", compacted: true },
+    })).toBe("Assistant reply (compacted)");
+    expect(runEventTimelineLabel({
+      kind: "assistant.segment",
+      sequence: 16,
+      payload: { text: "concatenated reply" },
+    })).toBe("Assistant reply");
   });
 });

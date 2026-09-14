@@ -638,6 +638,8 @@ class RuntimeService:
                 return user_message, run, True
 
             started_run = self._start_next_queued_run_locked(conversation_id)
+            if started_run is not None and started_run.id == run.id:
+                run = self.store.run(run.id)
             queued = started_run is None or started_run.id != run.id
             logger.info("Run %s %s for conversation %s", run.id, "queued" if queued else "started", conversation_id)
             return user_message, run, queued
@@ -908,6 +910,9 @@ class RuntimeService:
             "Treat later messages as clarifications and answer them together.\n\n"
             + "\n\n".join(f"Message {index}:\n{message_prompt(message)}" for index, message in enumerate(inputs, start=1))
         )
+        # Publish the real lifecycle state before scheduling the worker so the
+        # message response cannot briefly report a Run as queued after launch.
+        run = self.store.mark_run(run.id, RunStatus.RESOLVING)
         self._cancel_events[run.id] = cancel_event
         attachments = tuple(self.store.attachments_for_conversation(run.conversation_id))
         resume = run.capability_snapshot.get("native_resume")

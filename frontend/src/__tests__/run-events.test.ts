@@ -62,6 +62,18 @@ describe("parseRunEventFrame", () => {
     });
   });
 
+  it("accepts compacted assistant segment frames", () => {
+    expect(parseRunEventFrame("assistant.segment", {
+      kind: "assistant.segment",
+      sequence: 12,
+      payload: { text: "concatenated reply", compacted: true },
+    })).toEqual({
+      kind: "assistant.segment",
+      sequence: 12,
+      payload: { text: "concatenated reply", compacted: true },
+    });
+  });
+
   it("rejects unknown or malformed frames", () => {
     expect(parseRunEventFrame("mystery", { payload: {} })).toBeNull();
     expect(parseRunEventFrame("assistant_delta", "not-an-object")).toBeNull();

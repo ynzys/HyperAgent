@@ -24,3 +24,7 @@ output/
 /deepagentsjs/
 .gitnexus
 /.pnpm-store/
+
+# Ad-hoc test-run logs redirected into the repository root; never committed.
+/_pytest_*.txt
+/_vitest_*.txt

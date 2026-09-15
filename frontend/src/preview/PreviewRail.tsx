@@ -111,7 +111,7 @@ function resourceTabIcon(tab: ResourceTab) {
   }
 }
 
-export function PreviewRail({ project, workspaceKey, open, occluded = false, onNotice, onRecognizeImage, canRecognizeImages = false, messageImagePreview = null }: PreviewRailProps) {
+export function PreviewRail({ project, workspaceKey, open, occluded = false, onClose, onNotice, onRecognizeImage, canRecognizeImages = false, messageImagePreview = null }: PreviewRailProps) {
   const { t } = useI18n();
   const [workspaces, setWorkspaces] = useState<Record<string, ProjectPreviewWorkspace>>({});
   const [resourceMenu, setResourceMenu] = useState<ResourceMenuState | null>(null);
@@ -335,6 +335,7 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onN
     const tab = tabs.find((item) => item.id === id);
     if (tab?.kind === "file" && contents[tab.path]?.dirty && !window.confirm(t("preview.discardChanges", { name: tab.name }))) return;
     if (!project) return;
+    const closesLastTab = tabs.length === 1 && tabs[0]?.id === id;
     updateCurrentWorkspace((current) => {
       const index = current.tabs.findIndex((item) => item.id === id);
       const next = current.tabs.filter((item) => item.id !== id);
@@ -345,6 +346,7 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onN
       const { [id]: _imageZoom, ...imageZooms } = current.imageZooms || {};
       return { ...current, tabs: next, activeId: current.activeId === id ? next[index]?.id || next[index - 1]?.id || null : current.activeId, editing: current.activeId === id ? false : current.editing, webDrafts, webFrameKeys, webZooms, imageFits, imageZooms };
     });
+    if (closesLastTab) onClose?.();
   }
 
   function updateContent(targetWorkspaceKey: string, targetProjectId: string, path: string, value: string) {

@@ -55,8 +55,9 @@ describe("PreviewRail", () => {
     vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [{ name: "notes.md", path: "notes.md", kind: "file" }] });
     vi.spyOn(api, "resourceContent").mockResolvedValue({ path: "notes.md", name: "notes.md", media_type: "text/markdown", content: "# Notes", revision: "1" });
     const openExternally = vi.spyOn(api, "openResourceExternally").mockResolvedValue({ ok: true });
+    const onClose = vi.fn();
 
-    render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
+    render(<PreviewRail project={project} open onClose={onClose} onNotice={vi.fn()} />);
     const file = await screen.findByRole("button", { name: "notes.md" });
     fireEvent.click(file);
     await screen.findByRole("tab", { name: "notes.md" });
@@ -68,6 +69,23 @@ describe("PreviewRail", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Close notes.md" }));
     expect(screen.queryByRole("tab", { name: "notes.md" })).not.toBeInTheDocument();
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the preview open while another tab remains", async () => {
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [{ name: "first.md", path: "first.md", kind: "file" }, { name: "second.md", path: "second.md", kind: "file" }] });
+    vi.spyOn(api, "resourceContent").mockResolvedValue({ path: "first.md", name: "first.md", media_type: "text/markdown", content: "# First", revision: "1" });
+    const onClose = vi.fn();
+
+    render(<PreviewRail project={project} open onClose={onClose} onNotice={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "first.md" }));
+    fireEvent.click(screen.getByRole("button", { name: "second.md" }));
+    await screen.findByRole("tab", { name: "second.md" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Close second.md" }));
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Close first.md" }));
+    expect(onClose).toHaveBeenCalledOnce();
   });
 
   it("opens the project root from the files toolbar", async () => {

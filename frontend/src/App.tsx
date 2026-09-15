@@ -792,6 +792,9 @@ export function App() {
       workspaceKey={activePreviewWorkspaceKey}
       open={previewOpen}
       occluded={previewOccluded}
+      onClose={() => {
+        if (activePreviewWorkspaceKey) dispatch({ type: "SET_PREVIEW_OPEN", workspaceKey: activePreviewWorkspaceKey, value: false });
+      }}
       onNotice={(message) => dispatch({ type: "SET", key: "notice", value: message })}
       onRecognizeImage={recognizePreviewImage}
       canRecognizeImages={Boolean(state.conversation && state.conversation.conversation.lifecycle_state === "active" && selectedModelCapability?.vision_input)}

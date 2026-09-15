@@ -1,0 +1,32 @@
+import { CircleArrowUp, CircleStop } from "lucide-react";
+import type { ModelCapability, Profile } from "./api";
+import { ModelPicker } from "./ModelPicker";
+import { useI18n } from "./i18n";
+
+type ComposerActionsProps = {
+  conversationId: string;
+  profiles: Profile[];
+  modelIdsByProfile: Record<string, string[]>;
+  selectedProfileId: string;
+  selectedModelId: string;
+  selectedModelCapability?: ModelCapability;
+  modelSelectionDisabled: boolean;
+  onModelSelect: (profileId: string, modelId: string) => Promise<void>;
+  onVisionInputChange?: (profileId: string, modelId: string, visionInput: boolean) => Promise<void>;
+  runActive: boolean;
+  cancelling: boolean;
+  canStop: boolean;
+  submitDisabled: boolean;
+  onCancel: () => void;
+};
+
+export function ComposerActions({ conversationId, profiles, modelIdsByProfile, selectedProfileId, selectedModelId, selectedModelCapability, modelSelectionDisabled, onModelSelect, onVisionInputChange, runActive, cancelling, canStop, submitDisabled, onCancel }: ComposerActionsProps) {
+  const { t } = useI18n();
+  return <>
+    <div className="composer-controls-spacer" />
+    <ModelPicker conversationId={conversationId} profiles={profiles} modelIdsByProfile={modelIdsByProfile} selectedProfileId={selectedProfileId} selectedModelId={selectedModelId} selectedModelCapability={selectedModelCapability} disabled={modelSelectionDisabled} onSelect={onModelSelect} onVisionInputChange={onVisionInputChange} />
+    {runActive
+      ? (cancelling ? <span className="composer-btn cancelling">{t("chat.stopping")}</span> : <button type="button" className="composer-btn stop" onClick={onCancel} disabled={!canStop} title={t("chat.stopRun")} aria-label={t("chat.stopRun")}><CircleStop size={28} strokeWidth={1.5} /></button>)
+      : <button type="submit" className="composer-btn send" disabled={submitDisabled} title={t("chat.sendMessage")} aria-label={t("chat.sendMessage")}><CircleArrowUp size={28} strokeWidth={1.5} /></button>}
+  </>;
+}

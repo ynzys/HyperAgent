@@ -1,15 +1,12 @@
-import { Fragment, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
-import { Monitor, Moon, PanelLeftOpen, PanelRightClose, PanelRightOpen, Scan, SquareMinus, Sun } from "lucide-react";
+import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { api, type ApprovalDecision, type Conversation, type Detail, type Message, type MessageAttachment, type ModelCapability, type Profile, type Project, type ProjectListState, type Run } from "./api";
+import { api, type ApprovalDecision, type Conversation, type Detail, type MessageAttachment, type ModelCapability, type Profile, type Project, type ProjectListState } from "./api";
 import { ArchiveProjectDialog, DeleteConversationDialog, DeleteProjectDialog, RemoveProjectDialog } from "./DeleteDialog";
 import type { PendingDeletion } from "./DeleteDialog";
 import { Settings } from "./Settings";
 import { useStartupUpdateCheck } from "./useStartupUpdateCheck";
-import { MessageView } from "./MessageView";
-import { Composer, type ComposerSessionState } from "./Composer";
-import { ApprovalCard } from "./ApprovalCard";
-import { RunTimeline } from "./RunTimeline";
+import { type ComposerSessionState } from "./Composer";
+import { ConversationWorkbench } from "./ConversationWorkbench";
 import { modelCapabilityVersionKey } from "./model-capability-key";
 import { PreviewRail, type MessageImagePreview } from "./preview/PreviewRail";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
@@ -18,33 +15,16 @@ import { shouldSuppressWorkspaceContextMenu } from "./workspace-context-menu";
 import { appReducer, createInitialState, previewWorkspaceKey, THEME_STORAGE_KEY, ACCENT_STORAGE_KEY } from "./app-state";
 import { useWorkspaceNavigation } from "./useWorkspaceNavigation";
 import { LatestOrderWriteQueue } from "./order-write-queue";
-import { activeRun, activeRunId, runAnchorMessageId, useRunLifecycle, type PendingConversationResult } from "./useRunLifecycle";
+import { activeRun, activeRunId, useRunLifecycle, type PendingConversationResult } from "./useRunLifecycle";
 import { useManualCompaction } from "./useManualCompaction";
-import { type MessageKey, useI18n } from "./i18n";
+import { useI18n } from "./i18n";
 
 const LAYOUT_STORAGE_KEY = "hyperagent-shell-layout-v1";
 const DEFAULT_SIDEBAR_WIDTH = 280;
 const DEFAULT_PREVIEW_WIDTH = 420;
 const PANE_RESIZER_WIDTH = 8;
 const DESKTOP_LAYOUT_FALLBACK_WIDTH = 1440;
-const RUN_TIMELINE_TERMINAL_VISIBLE_STATUSES = new Set(["failed", "cancelled", "interrupted"]);
 const EMPTY_COMPOSER_SESSION_STATE: ComposerSessionState = { draft: "", selectedMcpRefs: [] };
-
-function shouldShowRunTimeline(run: Run) {
-  if (RUN_TIMELINE_TERMINAL_VISIBLE_STATUSES.has(run.status)) return true;
-  if (run.error_code || run.error_message) return true;
-  if (typeof run.side_effect_event_count !== "number") return true;
-  return run.side_effect_event_count > 0;
-}
-
-function runActivityDetail(status: string | null | undefined, translate: (key: MessageKey) => string) {
-  if (status === "queued") return translate("chat.queuedRuntime");
-  if (status === "resolving") return translate("chat.startingRuntime");
-  if (status === "running") return translate("chat.modelResponding");
-  if (status === "waiting_approval") return translate("chat.waitingApproval");
-  if (status === "resuming") return translate("chat.resumingApproval");
-  return translate("chat.runInProgress");
-}
 
 export function mergePendingConversationResults(detail: Detail, results: PendingConversationResult[]): Detail {
   if (results.length === 0) return detail;
@@ -63,15 +43,6 @@ export function mergePendingConversationResults(detail: Detail, results: Pending
     messages: [...detail.messages, ...missingMessages],
     runs: [...detail.runs, ...missingRuns].sort((left, right) => right.sequence - left.sequence),
   };
-}
-
-function RunActivityIndicator({ status }: { status?: string | null }) {
-  const { t } = useI18n();
-  return <div className="run-activity-indicator" role="status" aria-live="polite">
-    <span className="pulse" aria-hidden="true" />
-    <strong>{t("chat.runActive")}</strong>
-    <span>{runActivityDetail(status, t)}</span>
-  </div>;
 }
 
 type ShellLayoutPrefs = {
@@ -134,10 +105,8 @@ export function App() {
   const [messageImagePreview, setMessageImagePreview] = useState<(MessageImagePreview & { conversationId: string }) | null>(null);
   const [runtimeReady, setRuntimeReady] = useState(false);
 
-  const transcriptRef = useRef<HTMLDivElement>(null);
   const conversationDragOverlayRootRef = useRef<HTMLDivElement>(null);
   const shouldFollowTranscriptRef = useRef(true);
-  const visiblePendingApprovalKeysRef = useRef(new Set<string>());
   const selectedConversationIdRef = useRef<string | null>(null);
   const selectionRequestIdRef = useRef(0);
   const pendingConversationResultsRef = useRef<Map<string, PendingConversationResult[]>>(new Map());
@@ -174,18 +143,6 @@ export function App() {
     dispatch({ type: "SET_THEME", value: resolvedTheme === "dark" ? "light" : "dark" });
   }
 
-  const approvableRunIds = useMemo(() => new Set(
-    state.conversation?.runs
-      .filter((run) => run.status === "waiting_approval")
-      .map((run) => run.id) || [],
-  ), [state.conversation?.runs]);
-  const visiblePendingApprovals = useMemo(() => state.conversation?.approvals.filter(
-    (approval) => approval.status === "pending" && approvableRunIds.has(approval.run_id),
-  ) || [], [approvableRunIds, state.conversation?.approvals]);
-  const visiblePendingApprovalCount = visiblePendingApprovals.length;
-  const visiblePendingApprovalKey = visiblePendingApprovals.map((approval) => approval.id).sort().join("\u0000");
-
-  const transcriptTail = state.conversation?.messages.at(-1);
   const isArchivedConversation = state.conversation?.conversation.lifecycle_state === "archived";
   const selectedConversationActiveRunId = state.conversation && state.conversation.conversation.id === state.selectedConversationId
     ? state.activeRunIdsByConversation[state.conversation.conversation.id] || activeRunId(state.conversation.runs)
@@ -193,28 +150,6 @@ export function App() {
   const currentRun = state.conversation && selectedConversationActiveRunId
     ? state.conversation.runs.find((run) => run.id === selectedConversationActiveRunId) || activeRun(state.conversation.runs)
     : null;
-  const runTimelineGroups = useMemo(() => {
-    const byMessage = new Map<string, Run[]>();
-    const orphaned: Run[] = [];
-    if (!state.conversation) return { byMessage, orphaned };
-    const messageIds = new Set(state.conversation.messages.map((message) => message.id));
-    const sortedRuns = [...state.conversation.runs].sort((a, b) => a.sequence - b.sequence);
-    for (const run of sortedRuns) {
-      if (!shouldShowRunTimeline(run)) continue;
-      const anchorId = runAnchorMessageId(run, state.conversation.messages);
-      if (messageIds.has(anchorId)) {
-        byMessage.set(anchorId, [...(byMessage.get(anchorId) || []), run]);
-      } else {
-        orphaned.push(run);
-      }
-    }
-    return { byMessage, orphaned };
-  }, [state.conversation]);
-  const queuedMessageCount = state.conversation?.messages.filter((message) => (
-    message.role === "user" && state.conversation?.runs.some((run) => (
-      run.status === "queued" && (message.run_id === run.id || message.id === run.trigger_message_id)
-    ))
-  )).length || 0;
   const isSelectedConversationRunning = Boolean(
     state.conversation
       && state.conversation.conversation.id === state.selectedConversationId
@@ -235,10 +170,6 @@ export function App() {
   }
 
   const shellLayout = useMemo(() => clampLayoutPrefs(layoutPrefs, viewportWidth, previewOpen), [layoutPrefs, previewOpen, viewportWidth]);
-
-  function updateTranscriptFollowState(transcript: HTMLDivElement) {
-    shouldFollowTranscriptRef.current = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight <= 48;
-  }
 
   function toggleSidebarCollapse() {
     setLayoutPrefs((current) => ({ ...current, sidebarCollapsed: !current.sidebarCollapsed }));
@@ -401,19 +332,6 @@ export function App() {
       // localStorage is unavailable in some test or private contexts.
     }
   }, [layoutPrefs]);
-
-  useLayoutEffect(() => {
-    const pendingApprovalKeys = new Set(visiblePendingApprovals.map((approval) => approval.id));
-    const hasNewPendingApproval = [...pendingApprovalKeys].some((id) => !visiblePendingApprovalKeysRef.current.has(id));
-    visiblePendingApprovalKeysRef.current = pendingApprovalKeys;
-    if (hasNewPendingApproval) shouldFollowTranscriptRef.current = true;
-    if (state.showSettings || !state.conversation || !shouldFollowTranscriptRef.current) return;
-    const frame = window.requestAnimationFrame(() => {
-      const transcript = transcriptRef.current;
-      if (transcript) transcript.scrollTop = transcript.scrollHeight;
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [state.showSettings, state.conversation?.conversation.id, state.conversation?.messages.length, transcriptTail?.content, isSelectedConversationRunning, visiblePendingApprovalKey]);
 
   async function bootstrap() {
     try {
@@ -688,12 +606,6 @@ export function App() {
     ? state.conversation?.conversation.model_id || selectedProfile?.model || availableModelIds[0] || ""
     : selectedProfile?.model || availableModelIds[0] || "";
   const selectedModelCapability = state.catalogs[selectedProfileId]?.capabilities?.find((capability) => capability.model_id === selectedModelId);
-  const activeRunStatus = currentRun?.status || state.conversation?.conversation.active_run_status;
-  const showRunActivityIndicator = Boolean(
-    isSelectedConversationRunning
-      && visiblePendingApprovalCount === 0
-      && (!currentRun || !shouldShowRunTimeline(currentRun)),
-  );
   const contextCapabilityKey = modelCapabilityVersionKey(selectedProfileId, selectedModelId, selectedModelCapability);
   const contextTail = state.conversation?.messages.at(-1);
   const contextRevision = `${state.conversation?.messages.length || 0}:${contextTail?.id || ""}:${contextTail?.state || ""}:${contextTail?.content.length || 0}:${currentRun?.status || ""}`;
@@ -830,29 +742,54 @@ export function App() {
     </WorkspaceSidebar>
     }
     {!shellLayout.sidebarCollapsed && <div className="pane-resizer sidebar-resizer" role="separator" aria-orientation="vertical" aria-label={t("chat.resizeSidebar")} tabIndex={0} onPointerDown={beginPaneResize("sidebar")} onKeyDown={handlePaneResizeKey("sidebar")} />}
-    <section className="workbench">
-      <header className={`conversation-header${shellLayout.sidebarCollapsed ? " sidebar-collapsed" : ""}`}>
-        {shellLayout.sidebarCollapsed && <button type="button" className="sidebar-expand-button" onClick={toggleSidebarCollapse} title={t("chat.expandSidebar")} aria-label={t("chat.expandSidebar")}><PanelLeftOpen size={17} /></button>}
-        <div className="conversation-title"><span className="eyebrow">{state.project ? state.project.display_name : t("chat.localWorkspace")}</span><h1>{state.conversation?.conversation.title || t("chat.workspaceChats")}</h1></div>
-        <div className="header-actions">
-          {previewOpen && <button type="button" className="preview-maximize-toggle" onClick={togglePreviewMaximized} title={previewMaximized ? t("chat.restorePreviewSize") : t("chat.maximizePreview")} aria-label={previewMaximized ? t("chat.restorePreviewSize") : t("chat.maximizePreview")} aria-pressed={previewMaximized}>{previewMaximized ? <SquareMinus size={16} /> : <Scan size={16} />}</button>}
-          <button type="button" className="preview-toggle" onClick={() => void workspace.togglePreview()} title={previewOpen ? t("chat.closePreview") : t("chat.openPreview")} aria-label={previewOpen ? t("chat.closePreview") : t("chat.openPreview")} aria-pressed={previewOpen}>{previewOpen ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}</button>
-          <button type="button" className="theme-toggle mobile-theme-toggle" onClick={toggleTheme} aria-label={t("workspace.switchTheme", { theme: resolvedTheme === "dark" ? t("workspace.lightTheme") : t("workspace.darkTheme") })} aria-pressed={resolvedTheme === "light"} title={t("workspace.switchTheme", { theme: resolvedTheme === "dark" ? t("workspace.lightTheme") : t("workspace.darkTheme") })}>{state.theme === "system" ? <Monitor size={16} /> : resolvedTheme === "dark" ? <Sun size={16} /> : <Moon size={16} />}</button>
-        </div>
-      </header>
-      {state.isLoadingConversation ? <section className="empty-stage" role="status"><div className="empty-index">...</div><h2>{t("chat.loadingChat")}</h2></section> : !state.conversation ? <section className="empty-stage"><div className="empty-index">01</div><h2>{t("chat.startInProject")}</h2><p>{state.project ? t("chat.createChatDescription") : t("chat.welcome")}</p>{state.project && <button className="primary" onClick={() => void createConversation()}>{t("workspace.newChat")}</button>}</section> : <>
-        {isArchivedConversation && <div className="archived-conversation-notice" role="status">{t("chat.archivedNotice")}</div>}
-        <div className="transcript" ref={transcriptRef} onScroll={(event) => updateTranscriptFollowState(event.currentTarget)}>
-          {state.conversation.messages.length
-            ? state.conversation.messages.map((message) => <Fragment key={message.id}><MessageView message={message} onPreviewImage={previewMessageImage} />{runTimelineGroups.byMessage.get(message.id)?.map((run) => <RunTimeline key={run.id} run={run} approvals={state.conversation!.approvals} />)}</Fragment>)
-            : <div className="start-copy">{t("chat.ready")}</div>}
-          {runTimelineGroups.orphaned.map((run) => <RunTimeline key={run.id} run={run} approvals={state.conversation!.approvals} />)}
-          {showRunActivityIndicator && <RunActivityIndicator status={activeRunStatus} />}
-          {visiblePendingApprovals.map((approval) => <ApprovalCard key={approval.id} approval={approval} deciding={decidingApprovalId === approval.id} onDecide={decideApproval} />)}
-        </div>
-        <Composer conversationId={state.conversation.conversation.id} project={state.project} queueCount={queuedMessageCount} archived={isArchivedConversation} runActive={isSelectedConversationRunning} compacting={isCompacting} cancelling={isCancellingSelectedRun} canStop={Boolean(selectedConversationActiveRunId)} profiles={state.profiles} modelIdsByProfile={modelIdsByProfile} selectedProfileId={selectedProfileId} selectedModelId={selectedModelId} selectedModelCapability={selectedModelCapability} contextCapabilityKey={contextCapabilityKey} modelSelectionDisabled={state.isLoadingConversation || isSelectedConversationRunning || isArchivedConversation || state.isChangingModel || isCompacting} conversationRevision={contextRevision} projectPolicyVersion={state.projectPolicyVersion} onSend={send} onCompact={compactConversation} onCancel={() => void cancel()} onModelSelect={updateConversationModel} onVisionInputChange={updateModelVisionInput} sessionState={composerSessionState} onSessionStateChange={updateComposerSessionState} />
-      </>}
-    </section>
+    <ConversationWorkbench
+      project={state.project}
+      detail={state.conversation}
+      loading={state.isLoadingConversation}
+      hidden={state.showSettings}
+      sidebarCollapsed={shellLayout.sidebarCollapsed}
+      previewOpen={previewOpen}
+      previewMaximized={previewMaximized}
+      resolvedTheme={resolvedTheme}
+      theme={state.theme}
+      isRunning={isSelectedConversationRunning}
+      activeRunId={selectedConversationActiveRunId}
+      decidingApprovalId={decidingApprovalId}
+      transcriptFollowRef={shouldFollowTranscriptRef}
+      composerProps={{
+        conversationId: state.conversation?.conversation.id || "",
+        project: state.project,
+        queueCount: 0,
+        archived: Boolean(isArchivedConversation),
+        runActive: isSelectedConversationRunning,
+        compacting: isCompacting,
+        cancelling: isCancellingSelectedRun,
+        canStop: Boolean(selectedConversationActiveRunId),
+        profiles: state.profiles,
+        modelIdsByProfile,
+        selectedProfileId,
+        selectedModelId,
+        selectedModelCapability,
+        contextCapabilityKey,
+        modelSelectionDisabled: state.isLoadingConversation || isSelectedConversationRunning || Boolean(isArchivedConversation) || state.isChangingModel || isCompacting,
+        conversationRevision: contextRevision,
+        projectPolicyVersion: state.projectPolicyVersion,
+        onSend: send,
+        onCompact: compactConversation,
+        onCancel: () => void cancel(),
+        onModelSelect: updateConversationModel,
+        onVisionInputChange: updateModelVisionInput,
+        sessionState: composerSessionState,
+        onSessionStateChange: updateComposerSessionState,
+      }}
+      onCreateConversation={() => void createConversation()}
+      onPreviewImage={previewMessageImage}
+      onDecideApproval={(approvalId, decision) => void decideApproval(approvalId, decision)}
+      onToggleSidebar={toggleSidebarCollapse}
+      onTogglePreview={() => void workspace.togglePreview()}
+      onTogglePreviewMaximized={togglePreviewMaximized}
+      onToggleTheme={toggleTheme}
+    />
     <PreviewRail
       project={state.project}
       workspaceKey={activePreviewWorkspaceKey}

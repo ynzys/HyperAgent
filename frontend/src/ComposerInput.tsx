@@ -1,0 +1,42 @@
+import type { ClipboardEvent, RefObject } from "react";
+import { Bot, X } from "lucide-react";
+import { api, type MessageAttachment } from "./api";
+import { useI18n } from "./i18n";
+
+type ComposerInputProps = {
+  draft: string;
+  archived: boolean;
+  runActive: boolean;
+  textareaRef: RefObject<HTMLTextAreaElement | null>;
+  onDraftChange: (value: string) => void;
+  onPaste: (event: ClipboardEvent<HTMLTextAreaElement>) => void;
+  delegateMentionCandidates: string[];
+  onCompleteDelegateMention: (agentName: string) => void;
+  pendingImageAttachments: MessageAttachment[];
+  attachmentUploadCount: number;
+  attachmentError: string | null;
+  onRemoveImage: (attachment: MessageAttachment) => void;
+};
+
+export function ComposerInput({ draft, archived, runActive, textareaRef, onDraftChange, onPaste, delegateMentionCandidates, onCompleteDelegateMention, pendingImageAttachments, attachmentUploadCount, attachmentError, onRemoveImage }: ComposerInputProps) {
+  const { t } = useI18n();
+  return <>
+    <textarea ref={textareaRef} value={draft} onChange={(event) => onDraftChange(event.target.value)} onPaste={onPaste} placeholder={archived ? t("chat.restoreToContinue") : runActive ? t("chat.queueReply") : t("chat.askProject")} disabled={archived} rows={1} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} />
+    {delegateMentionCandidates.length > 0 && <div className="composer-delegate-mention-menu" role="listbox" aria-label={t("chat.explicitDelegate")}>
+      {delegateMentionCandidates.map((agentName) => <button type="button" key={agentName} role="option" aria-selected={false} onMouseDown={(event) => event.preventDefault()} onClick={() => onCompleteDelegateMention(agentName)}>
+        <Bot size={16} aria-hidden="true" />
+        <span>@{agentName}</span>
+        <small>{t("chat.explicitDelegate")}</small>
+      </button>)}
+    </div>}
+    {(pendingImageAttachments.length > 0 || attachmentUploadCount > 0 || attachmentError) && <div className="composer-image-attachments" aria-live="polite">
+      {pendingImageAttachments.map((attachment) => <div className="composer-image-attachment" key={attachment.id}>
+        <img src={api.attachmentBlobUrl(attachment.id)} alt={attachment.original_name} />
+        <span title={`${attachment.original_name} (${attachment.width}x${attachment.height})`}>{attachment.original_name}</span>
+        <button type="button" onClick={() => onRemoveImage(attachment)} title={t("chat.removeAttachment", { name: attachment.original_name })} aria-label={t("chat.removeAttachment", { name: attachment.original_name })}><X size={13} /></button>
+      </div>)}
+      {attachmentUploadCount > 0 && <span className="composer-image-uploading">{t("chat.addingImage")}</span>}
+      {attachmentError && <span className="composer-image-error" role="alert">{attachmentError}</span>}
+    </div>}
+  </>;
+}

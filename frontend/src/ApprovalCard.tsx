@@ -1,6 +1,7 @@
 import type { Approval, ApprovalDecision } from "./api";
 import { approvalToolActions, approvalToolDetails, approvalToolName, approvalToolSummary } from "./approval-details";
 import { useI18n } from "./i18n";
+import "./ApprovalCard.css";
 
 type ApprovalCardProps = {
   approval: Approval;

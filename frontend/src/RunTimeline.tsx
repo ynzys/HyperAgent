@@ -3,6 +3,7 @@ import { api, type Approval, type Run, type RunEvent } from "./api";
 import { approvalToolActions, approvalToolListSummary } from "./approval-details";
 import { type MessageKey, useI18n } from "./i18n";
 import { enUS } from "./i18n/locales/en-US";
+import "./RunTimeline.css";
 
 type Translate = (key: MessageKey, values?: Record<string, string | number>) => string;
 

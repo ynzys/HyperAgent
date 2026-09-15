@@ -750,8 +750,6 @@ export function App() {
       sidebarCollapsed={shellLayout.sidebarCollapsed}
       previewOpen={previewOpen}
       previewMaximized={previewMaximized}
-      resolvedTheme={resolvedTheme}
-      theme={state.theme}
       isRunning={isSelectedConversationRunning}
       activeRunId={selectedConversationActiveRunId}
       decidingApprovalId={decidingApprovalId}
@@ -788,7 +786,6 @@ export function App() {
       onToggleSidebar={toggleSidebarCollapse}
       onTogglePreview={() => void workspace.togglePreview()}
       onTogglePreviewMaximized={togglePreviewMaximized}
-      onToggleTheme={toggleTheme}
     />
     <PreviewRail
       project={state.project}

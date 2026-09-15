@@ -485,9 +485,9 @@
 .model-picker-empty { margin: 0; padding: 12px 8px; color: var(--text-muted); font-size: var(--font-size-help); }
 
 .composer-btn:disabled { cursor: not-allowed; opacity: .35; }
-.composer-btn.send { color: var(--text-muted); }
+.composer-btn.send { color: var(--accent); }
 .icon-spin { animation: icon-spin .9s linear infinite; }
-.composer-btn.send:not(:disabled):hover { color: var(--accent); }
+.composer-btn.send:not(:disabled):hover { color: var(--accent-hover); }
 .composer-btn.stop { color: var(--accent); }
 .composer-btn.stop svg rect { fill: currentColor; stroke: none; }
 .composer-btn.stop:not(:disabled):hover { color: var(--danger-accent); }

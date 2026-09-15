@@ -1,5 +1,5 @@
 import { Fragment, type ComponentProps, type MutableRefObject, useLayoutEffect, useMemo, useRef } from "react";
-import { Monitor, Moon, PanelLeftOpen, PanelRightClose, PanelRightOpen, Scan, SquareMinus, Sun } from "lucide-react";
+import { PanelLeftOpen, PanelRightClose, PanelRightOpen, Scan, SquareMinus } from "lucide-react";
 import type { Approval, ApprovalDecision, Detail, MessageAttachment, Project, Run } from "./api";
 import { ApprovalCard } from "./ApprovalCard";
 import { Composer } from "./Composer";
@@ -43,8 +43,6 @@ type ConversationWorkbenchProps = {
   sidebarCollapsed: boolean;
   previewOpen: boolean;
   previewMaximized: boolean;
-  resolvedTheme: "dark" | "light";
-  theme: "dark" | "light" | "system";
   isRunning: boolean;
   activeRunId: string | null;
   decidingApprovalId: string | null;
@@ -56,10 +54,9 @@ type ConversationWorkbenchProps = {
   onToggleSidebar: () => void;
   onTogglePreview: () => void;
   onTogglePreviewMaximized: () => void;
-  onToggleTheme: () => void;
 };
 
-export function ConversationWorkbench({ project, detail, loading, hidden, sidebarCollapsed, previewOpen, previewMaximized, resolvedTheme, theme, isRunning, activeRunId, decidingApprovalId, transcriptFollowRef: shouldFollowTranscriptRef, composerProps, onCreateConversation, onPreviewImage, onDecideApproval, onToggleSidebar, onTogglePreview, onTogglePreviewMaximized, onToggleTheme }: ConversationWorkbenchProps) {
+export function ConversationWorkbench({ project, detail, loading, hidden, sidebarCollapsed, previewOpen, previewMaximized, isRunning, activeRunId, decidingApprovalId, transcriptFollowRef: shouldFollowTranscriptRef, composerProps, onCreateConversation, onPreviewImage, onDecideApproval, onToggleSidebar, onTogglePreview, onTogglePreviewMaximized }: ConversationWorkbenchProps) {
   const { t } = useI18n();
   const transcriptRef = useRef<HTMLDivElement>(null);
   const visiblePendingApprovalKeysRef = useRef(new Set<string>());
@@ -116,7 +113,6 @@ export function ConversationWorkbench({ project, detail, loading, hidden, sideba
       <div className="header-actions">
         {previewOpen && <button type="button" className="preview-maximize-toggle" onClick={onTogglePreviewMaximized} title={previewMaximized ? t("chat.restorePreviewSize") : t("chat.maximizePreview")} aria-label={previewMaximized ? t("chat.restorePreviewSize") : t("chat.maximizePreview")} aria-pressed={previewMaximized}>{previewMaximized ? <SquareMinus size={16} /> : <Scan size={16} />}</button>}
         <button type="button" className="preview-toggle" onClick={onTogglePreview} title={previewOpen ? t("chat.closePreview") : t("chat.openPreview")} aria-label={previewOpen ? t("chat.closePreview") : t("chat.openPreview")} aria-pressed={previewOpen}>{previewOpen ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}</button>
-        <button type="button" className="theme-toggle mobile-theme-toggle" onClick={onToggleTheme} aria-label={t("workspace.switchTheme", { theme: resolvedTheme === "dark" ? t("workspace.lightTheme") : t("workspace.darkTheme") })} aria-pressed={resolvedTheme === "light"} title={t("workspace.switchTheme", { theme: resolvedTheme === "dark" ? t("workspace.lightTheme") : t("workspace.darkTheme") })}>{theme === "system" ? <Monitor size={16} /> : resolvedTheme === "dark" ? <Sun size={16} /> : <Moon size={16} />}</button>
       </div>
     </header>
     {loading ? <section className="empty-stage" role="status"><div className="empty-index">...</div><h2>{t("chat.loadingChat")}</h2></section> : !detail ? <section className="empty-stage"><div className="empty-index">01</div><h2>{t("chat.startInProject")}</h2><p>{project ? t("chat.createChatDescription") : t("chat.welcome")}</p>{project && <button className="primary" onClick={onCreateConversation}>{t("workspace.newChat")}</button>}</section> : <>

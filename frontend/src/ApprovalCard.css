@@ -1,0 +1,108 @@
+.approval-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin: 10px 0;
+  padding: 12px;
+  border: 1px solid var(--border-input);
+  border-left: 2px solid var(--accent);
+  border-radius: var(--radius-lg);
+  background: var(--surface-running);
+}
+
+.approval-card-summary {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+
+.approval-card-summary strong { color: var(--text-strong); font-size: var(--font-size-control); }
+
+.approval-card-summary span {
+  overflow-wrap: anywhere;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-help);
+}
+
+.approval-card-tools {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.approval-card-tool {
+  display: grid;
+  gap: 3px;
+}
+
+.approval-card-tool-summary {
+  overflow-wrap: anywhere;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-code);
+}
+
+.approval-card-tool-details {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin: 0;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-meta);
+}
+
+.approval-card-tool-details div {
+  display: flex;
+  gap: 3px;
+  min-width: 0;
+}
+
+.approval-card-tool-details dt { color: var(--text); }
+.approval-card-tool-details dd { margin: 0; overflow-wrap: anywhere; }
+
+.approval-card-tool-details .approval-card-tool-command {
+  display: grid;
+  flex-basis: 100%;
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+.approval-card-tool-details .approval-card-tool-command dd {
+  max-block-size: 9rem;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+
+.approval-card-actions {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.approval-card-actions button {
+  min-height: 30px;
+  padding: 5px 8px;
+  border: 1px solid var(--border-input);
+  border-radius: var(--radius-md);
+  color: var(--text);
+  background: var(--surface);
+  font-size: var(--font-size-control);
+}
+
+.approval-card-actions button:hover:not(:disabled) { border-color: var(--accent-muted); }
+.approval-card-actions .approval-reject { color: var(--danger-accent); }
+
+@media (max-width: 700px) {
+  .approval-card {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .approval-card-actions { justify-content: flex-start; }
+}

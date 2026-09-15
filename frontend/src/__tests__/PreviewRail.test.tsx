@@ -368,6 +368,30 @@ describe("PreviewRail", () => {
     expect(address).toHaveValue("https://example.com/start");
   });
 
+  it("opens one tab when the native bridge reports the same link request twice", async () => {
+    nativePreview.enabled = true;
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
+    vi.spyOn(api, "applicationSettings").mockResolvedValue({ default_web_url: "https://example.com/start" });
+
+    render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Open web page" }));
+    const createCall = await waitFor(() => {
+      const call = nativePreview.invoke.mock.calls.find(([command]) => command === "preview_webview_create");
+      expect(call).toBeDefined();
+      return call!;
+    });
+    const label = (createCall[1] as { label: string }).label;
+    await waitFor(() => expect(nativePreview.listeners.get("preview-webview-open-request")?.size).toBe(1));
+
+    for (const handler of nativePreview.listeners.get("preview-webview-open-request") || []) {
+      handler({ payload: { label, url: "https://example.com/next" } });
+      handler({ payload: { label, url: "https://example.com/next" } });
+    }
+
+    await waitFor(() => expect(screen.getAllByRole("tab", { name: "example.com" })).toHaveLength(2));
+    expect(nativePreview.invoke.mock.calls.filter(([command, args]) => command === "preview_webview_create" && (args as { url?: string }).url === "https://example.com/next")).toHaveLength(1);
+  });
+
   it("opens Markdown web links in a new web tab instead of navigating the application", async () => {
     nativePreview.enabled = true;
     vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [{ name: "notes.md", path: "notes.md", kind: "file" }] });

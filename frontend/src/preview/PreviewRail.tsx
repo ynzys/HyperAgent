@@ -42,6 +42,7 @@ const EXPLORER_DEFAULT_WIDTH = 190;
 const EXPLORER_RESIZE_STEP = 16;
 const EXPLORER_RESIZE_LARGE_STEP = 40;
 const MAX_HANDLED_MESSAGE_IMAGE_REQUESTS = 100;
+const NATIVE_WEB_OPEN_REQUEST_DEDUP_WINDOW_MS = 300;
 // Cap retained preview workspaces so switching across many project/conversation
 // pairs cannot grow this map without bound. The active workspace is never evicted.
 const MAX_WORKSPACES = 12;
@@ -119,6 +120,7 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onC
   const nativeLayoutEpochRef = useRef({ scope: "", value: 0 });
   const resourceBodyRef = useRef<HTMLDivElement | null>(null);
   const explorerResizePointerRef = useRef<number | null>(null);
+  const recentNativeWebOpenRequestsRef = useRef(new Map<string, number>());
   const projectId = project?.id || null;
   const activeWorkspaceKey = workspaceKey || (projectId ? `${projectId}:` : null);
   const workspace = projectId && activeWorkspaceKey ? workspaces[activeWorkspaceKey] || createProjectPreviewWorkspace(projectId) : createProjectPreviewWorkspace();
@@ -318,6 +320,20 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onC
       webExplorerVisible: false,
       webDrafts: { ...current.webDrafts, [id]: displayWebAddress(tabUrl) },
     }));
+  }
+
+  function openNativeWebAtUrl(sourceTabId: string, url: string) {
+    const normalizedUrl = normalizeWebNavigationUrl(url);
+    if (!normalizedUrl) return;
+    const now = Date.now();
+    const requestKey = `${sourceTabId}\u0000${normalizedUrl}`;
+    const previousRequestAt = recentNativeWebOpenRequestsRef.current.get(requestKey);
+    if (previousRequestAt !== undefined && now - previousRequestAt < NATIVE_WEB_OPEN_REQUEST_DEDUP_WINDOW_MS) return;
+    recentNativeWebOpenRequestsRef.current.set(requestKey, now);
+    window.setTimeout(() => {
+      if (recentNativeWebOpenRequestsRef.current.get(requestKey) === now) recentNativeWebOpenRequestsRef.current.delete(requestKey);
+    }, NATIVE_WEB_OPEN_REQUEST_DEDUP_WINDOW_MS);
+    openWebAtUrl(normalizedUrl);
   }
 
   async function openWeb() {
@@ -555,9 +571,9 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onC
     const ownerContent = tab.kind === "file" ? ownerWorkspace.contents[tab.path] : undefined;
     return <div className={`resource-tab-content${active ? "" : " resource-content-hidden"}`} key={`${ownerWorkspaceKey}:${tab.id}`} aria-hidden={!active}>
       {tab.kind === "web"
-        ? <WebContentView tabId={tab.id} previewKey={`${ownerWorkspaceKey}:${tab.id}`} title={tab.name} url={tab.url || ""} active={active} visible={active && open && !occluded && !resourceMenu} layoutEpoch={nativeLayoutEpoch} reloadKey={ownerWorkspace.webFrameKeys[tab.id] || 0} zoom={ownerWorkspace.webZooms?.[tab.id] || 1} sandbox="allow-forms allow-popups allow-scripts" onWebNavigation={(url) => reflectWebNavigation(ownerWorkspaceKey, ownerWorkspace.projectId, tab.id, url)} onWebOpenRequest={openWebAtUrl} onWebTitleChange={(title) => reflectWebTitle(ownerWorkspaceKey, ownerWorkspace.projectId, tab.id, title)} onNativeError={onNotice} />
+        ? <WebContentView tabId={tab.id} previewKey={`${ownerWorkspaceKey}:${tab.id}`} title={tab.name} url={tab.url || ""} active={active} visible={active && open && !occluded && !resourceMenu} layoutEpoch={nativeLayoutEpoch} reloadKey={ownerWorkspace.webFrameKeys[tab.id] || 0} zoom={ownerWorkspace.webZooms?.[tab.id] || 1} sandbox="allow-forms allow-popups allow-scripts" onWebNavigation={(url) => reflectWebNavigation(ownerWorkspaceKey, ownerWorkspace.projectId, tab.id, url)} onWebOpenRequest={(url) => openNativeWebAtUrl(`${ownerWorkspaceKey}:${tab.id}`, url)} onWebTitleChange={(title) => reflectWebTitle(ownerWorkspaceKey, ownerWorkspace.projectId, tab.id, title)} onNativeError={onNotice} />
         : ownerKind === "html"
-          ? <><WebContentView tabId={tab.id} previewKey={`${ownerWorkspaceKey}:${tab.id}`} title={tab.name} url={api.resourcePreviewUrl(ownerWorkspace.projectId, tab.path)} active={active && !ownerWorkspace.editing} visible={active && !ownerWorkspace.editing && open && !occluded && !resourceMenu} layoutEpoch={nativeLayoutEpoch} reloadKey={ownerWorkspace.webFrameKeys[tab.id] || 0} zoom={ownerWorkspace.webZooms?.[tab.id] || 1} sandbox="allow-forms allow-popups allow-scripts" onWebNavigation={(url) => reflectWebNavigation(ownerWorkspaceKey, ownerWorkspace.projectId, tab.id, url)} onWebOpenRequest={openWebAtUrl} onNativeError={onNotice} />{active && ownerWorkspace.editing && <ResourceContentView projectId={ownerWorkspace.projectId} tab={tab} content={ownerContent?.content || ""} loading={Boolean(ownerContent?.loading)} error={ownerContent?.error || null} editing onContentChange={(value) => updateContent(ownerWorkspaceKey, ownerWorkspace.projectId, tab.path, value)} onOpenExternal={() => void openResourceExternally(ownerWorkspace.projectId, tab.path)} onWebOpenRequest={openWebAtUrl} />}</>
+          ? <><WebContentView tabId={tab.id} previewKey={`${ownerWorkspaceKey}:${tab.id}`} title={tab.name} url={api.resourcePreviewUrl(ownerWorkspace.projectId, tab.path)} active={active && !ownerWorkspace.editing} visible={active && !ownerWorkspace.editing && open && !occluded && !resourceMenu} layoutEpoch={nativeLayoutEpoch} reloadKey={ownerWorkspace.webFrameKeys[tab.id] || 0} zoom={ownerWorkspace.webZooms?.[tab.id] || 1} sandbox="allow-forms allow-popups allow-scripts" onWebNavigation={(url) => reflectWebNavigation(ownerWorkspaceKey, ownerWorkspace.projectId, tab.id, url)} onWebOpenRequest={(url) => openNativeWebAtUrl(`${ownerWorkspaceKey}:${tab.id}`, url)} onNativeError={onNotice} />{active && ownerWorkspace.editing && <ResourceContentView projectId={ownerWorkspace.projectId} tab={tab} content={ownerContent?.content || ""} loading={Boolean(ownerContent?.loading)} error={ownerContent?.error || null} editing onContentChange={(value) => updateContent(ownerWorkspaceKey, ownerWorkspace.projectId, tab.path, value)} onOpenExternal={() => void openResourceExternally(ownerWorkspace.projectId, tab.path)} onWebOpenRequest={openWebAtUrl} />}</>
           : <ResourceContentView projectId={ownerWorkspace.projectId} tab={tab} content={ownerContent?.content || ""} loading={Boolean(ownerContent?.loading)} error={ownerContent?.error || null} editing={active && ownerWorkspace.editing} imageFit={ownerWorkspace.imageFits?.[tab.id] ?? true} imageZoom={ownerWorkspace.imageZooms?.[tab.id] || 1} onContentChange={(value) => updateContent(ownerWorkspaceKey, ownerWorkspace.projectId, tab.path, value)} onImageZoom={(zoom) => updateWorkspace(ownerWorkspaceKey, ownerWorkspace.projectId, (current) => ({ ...current, imageFits: { ...(current.imageFits || {}), [tab.id]: false }, imageZooms: { ...(current.imageZooms || {}), [tab.id]: Math.round(Math.min(IMAGE_ZOOM_MAX, Math.max(IMAGE_ZOOM_MIN, zoom)) * 100) / 100 } }))} onOpenExternal={() => void openResourceExternally(ownerWorkspace.projectId, tab.path)} onWebOpenRequest={openWebAtUrl} />}
     </div>;
   }));

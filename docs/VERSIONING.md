@@ -5,7 +5,7 @@ HyperAgent 从 `0.1.0` 开始启用版本号规则。当前版本 `0.2.35` 是 `
 ## 当前基线
 
 - 当前版本：`0.2.35`
-- 发布基线提交：`5044d9a`（显式 @ 委派与 assistant.segment 压缩修复）
+- 发布基线提交：`c20c44e`（`v0.2.35` release；包含显式 `@` 委派与 `assistant.segment` 压缩修复）
 - Git tag：`v0.2.35`
 - Changelog：[`CHANGELOG.md`](../CHANGELOG.md)
 

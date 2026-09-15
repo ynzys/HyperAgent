@@ -1,6 +1,6 @@
 # HyperAgent：个人版 Agent 初步目标与方案
 
-> 状态（`v0.2.29`，2026-09-02；UI 统一提交 `1ba6c0db`）：BaseChat 会话、原生工具挂载与审批链路、Skill M2、MCP M3 基础版、M4 内置 Web Access/Web Research 基础闭环、全局 UI 统一和自动升级第一阶段均已完成。M2 已交付目录发现、全局/项目安装、Settings 管理和 Run 按需加载；M3 已交付受信任 Server 管理、按需装配、审批、取消清理与 Timeline 溯源，并完成真实 stdio 用户手测及 stdio / Streamable HTTP 自动化验证；M4 以显式 `builtin:web-access`、`builtin:web-research` 提供搜索、打开和 Tavily 深度研究，同时支持官方 Tavily MCP 作为独立备用通道。自动升级第一阶段已完成签名 manifest、后台下载、进度恢复、待安装状态持久化、版本匹配校验、Windows 安装前 Runtime 退出和退出自动安装。通用 Capability Registry、MCP OAuth、可回放深度审计和版本化 Skill 运行时仍属后续架构阶段。M5 Agent Profile（内置 `research-analyst` agent、AgentSettings UI、Composer agent 选择器）与 macOS dmg 发布流已于 `0.2.29` 交付。
+> 状态（`v0.2.35`，2026-09-15；UI 统一提交 `1ba6c0db`）：BaseChat 会话、原生工具挂载与审批链路、Skill M2、MCP M3 基础版、M4 内置 Web Access/Web Research 基础闭环、全局 UI 统一、自动升级第一阶段和 M5a Agent Profile/Subagent 基础闭环均已完成。M2 已交付目录发现、全局/项目安装、Settings 管理和 Run 按需加载；M3 已交付受信任 Server 管理、按需装配、审批、取消清理与 Timeline 溯源，并完成真实 stdio 用户手测及 stdio / Streamable HTTP 自动化验证；M4 以显式 `builtin:web-access`、`builtin:web-research` 提供搜索、打开和 Tavily 深度研究，同时支持官方 Tavily MCP 作为独立备用通道。M5a 已交付内置 `industry-intelligence` Agent、AgentSettings、本地/Git 安装、直接运行、委派多选和显式 `@agent` 委派；终态 Run 的旧助手正文压缩为 `assistant.segment` 保留。通用 Capability Registry、MCP OAuth、可回放深度审计、版本化 Skill 运行时和 M5b 自定义 Tool 仍属后续架构阶段。
 > 目标：构建运行在个人电脑上的通用 Agent，并将编码作为可按需启用的核心能力，而不是将产品做成仅面向企业代码仓库的编码 Agent。
 >
 > 注：工具权限管理的实际实现路线与本文 §3 最初规划的 Skill 懒加载不同——当前采用 `Controlled access` / `Full access` PermissionPolicy 预设 + Deep Agents 原生工具直接挂载方式。Skill M2 与 MCP M3 已在此基础上落地，后续能力边界见 [能力扩展研发指南](HyperAgent-能力扩展研发指南.md)。
@@ -210,16 +210,16 @@ HyperAgent/
 - 内置 Research Run 注入禁止使用其他工具辅助访问或验证公开网络的提示；不自动在内置工具与 MCP 之间回退或合并结果；
 - 不扩展通用浏览器自动化、登录、表单提交或发布操作。
 
-### 阶段 4：Agent Profile / Subagent 专家能力（M5a，下一阶段）
+### 阶段 4：Agent Profile / Subagent 专家能力（M5a，已完成）
 
-- 用户按标准创建或安装 `AGENT.md`；
+- 用户可按标准创建或从本地目录/Git 安装 `AGENT.md`；
 - HyperAgent 发现并解析 Agent Profile，支持发行、全局和项目来源；
-- 支持显式运行和主 Agent 通过 `task` 自动委派；
+- 支持直接运行、主 Agent 通过 `task` 自动委派，以及 delegate 模式中的显式 `@agent` 指定；
 - Agent 可以组合现有内置工具、已信任 MCP、Skill 和目录脚本；
 - 主 Agent 与 Subagent 分别计算工具集合，不能扩大父 Run 权限；
-- 首个 Agent 采用只读 Research Analyst，验证多轮 Web 工具循环和结构化报告。
+- 首个内置 Agent 为只读 `industry-intelligence`，用于多轮 Web 工具循环和结构化报告。
 
-**验收：** 用户可以直接运行 Research Analyst，或允许主 Agent 委派它；普通聊天不加载 Agent；缺失依赖、权限拒绝、取消和失败均有明确结果。
+**验收：** 用户可以直接运行 `industry-intelligence`，允许主 Agent 委派它，或在 delegate 模式中显式 `@industry-intelligence`；普通聊天不加载 Agent；缺失依赖、权限拒绝、取消和失败均有明确结果。
 
 ### 阶段 5：Agent Tool 插件与分发（M5b，后续）
 
@@ -237,12 +237,12 @@ HyperAgent/
 
 **验收：** 即使配置多个 MCP，普通对话首轮上下文仍保持很小；只有用户明确选择的 MCP Server 或对应产品能力才连接/暴露 MCP 工具。
 
-### 阶段 6：个人 UI 与桌面封装（基础已完成，分发暂缓）
+### 阶段 6：个人 UI 与桌面封装（基础与首期分发已完成）
 
 - 聊天、工作区、审批和设置页面，以及 Tauri 开发壳已完成；
 - UI 统一基线已完成：字体层级、控件尺寸、圆角、主题开关、同类表单样式和交互反馈统一，并记录在 `AGENTS.md`；工作区模式文案已完成 i18n；
 - 浏览器与 Tauri 开发态继续作为日常手测入口；
-- sidecar、安装包、签名和自动更新仍暂缓，稳定后再评估可分发 Windows 桌面应用。
+- 已交付 sidecar、Windows/macOS 安装包、签名更新包、发布下载页和自动升级第一阶段；后续再评估跨版本迁移、失败回滚和更广泛的平台验收。
 
 ## 7. 当前不做的事项
 

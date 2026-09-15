@@ -1,6 +1,6 @@
 # HyperAgent M5：专家 Agent 实施计划
 
-> 状态：**M5a 基础闭环已实现；Composer 已支持直接运行单选与委派多选**，2026-09-10。
+> 状态：**M5a 基础闭环已实现；Composer 已支持直接运行单选、委派多选与显式 `@agent` 指定**，2026-09-15。
 > 关联设计：[HyperAgent-M5-专家Agent详细设计](HyperAgent-M5-专家Agent详细设计.md)。
 > 目标：在 HyperAgent 现有 Tool、Skill、MCP 和 Run/Approval 基础上，增加可发现、可配置、可组合、可委派的 Agent Profile 能力。
 
@@ -31,12 +31,12 @@ M5a 的 Agent 是一次性执行主体。Composer 选择的是 Conversation 的�
 - direct 顶层 Agent 运行与 delegate `task` 多专家装配（一次 Run 可冻结多个委派 Profile）。
 - Agent 与主 Agent 的 Builtin、MCP、Skill 工具集合隔离，以及模型继承/覆盖。
 - Agent 脚本资源路径约束、最大轮数限制、显式运行与委派的权限/审批/取消边界复用和 `agent_loaded` Timeline 事件。
-- 内置 `industry-intelligence` Agent、Settings Agent 页面、Composer 紧凑选择器（名称 + 直接运行单选 + 允许委派多选）。
+- 内置 `industry-intelligence` Agent、Settings Agent 页面、Composer 紧凑选择器（名称 + 直接运行单选 + 允许委派多选）及 delegate 模式 `@agent` 候选补全和 Run 级冻结。
 
-### 部分完成或尚未完成
+### 后续验收与未开始项
 
-- AgentSettings 只有查看、编辑、删除和 Git 刷新；本地目录/Git 安装、replace 确认和依赖状态展示尚未补齐。
-- Research Analyst 的真实外部网络 direct/delegate 多轮手测尚未形成稳定验收记录。
+- AgentSettings 已支持本地目录/Git 安装、replace 确认、查看、编辑、删除和 Git 刷新；依赖状态、覆盖关系和恢复发行版本提示仍可继续完善。
+- `industry-intelligence` 的真实外部网络 direct/delegate 多轮手测尚未形成稳定验收记录。
 - 委派模式下 Deep Agents 的默认 `general-purpose` 工人可通过 Settings → Agents 开关控制，默认关闭；打开后才会插入通用工人。
 - Agent 独立 child Run、独立历史、暂停/恢复/重试、长期状态和递归委派不属于当前 M5a 首版。
 - M5b 的静态自定义 Tool、信任/签名/沙箱、市场分发和 `coding-workspace` 尚未开始。
@@ -45,11 +45,11 @@ M5a 的 Agent 是一次性执行主体。Composer 选择的是 Conversation 的�
 
 按以下顺序推进，前一阶段验收通过后再进入后一阶段：
 
-1. **Research Analyst 真实验收**：验证 direct、delegate 和普通聊天三条路径；覆盖多轮 `web_search` / `web_open`、引用、失败、取消、审批和权限收窄。
-2. **补齐 Agent 管理 UI**：加入本地目录安装、Git 安装（URL/ref/子目录）、replace 确认、安装错误、依赖状态、覆盖关系和恢复发行版本提示。
+1. **industry-intelligence 真实验收**：验证 direct、delegate、显式 `@agent` 与普通聊天四条路径；覆盖多轮 `web_search` / `web_open`、引用、失败、取消、审批和权限收窄。
+2. **补齐 Agent 管理 UI**：完善依赖状态、覆盖关系和恢复发行版本提示；本地目录/Git 安装（URL/ref/子目录）、replace 确认和安装错误已交付。
 3. **收敛单 Agent 运行合同**：补齐模型覆盖、Skill/MCP/Builtin 快照可视化、脚本资源错误、最大轮数、取消、审批和失败清理的测试与 Timeline 展示。
-4. **默认关闭 general-purpose**：委派名单只保留用户勾选的专家；需要 Deep Agents 默认工人时再在设置中打开。
-5. **进入 M5b 评估**：仅在 M5a 稳定后评估静态自定义 Tool、信任/签名/沙箱、市场分发、版本升级和 `coding-workspace`。
+4. **保持默认关闭 general-purpose**：该开关已经交付；回归验证应确保委派名单只保留用户勾选的专家，且仅在 Settings → Agents 主动打开后才插入 Deep Agents 默认工人。
+5. **进入 M5b 评估**：仅在上述 M5a 真实验收稳定后评估静态自定义 Tool、信任/签名/沙箱、市场分发、版本升级和 `coding-workspace`。
 
 近期不要继续扩展子 Agent 框架、独立 child Run 或 Agent 市场；先用现有 direct / 多选 delegate 做真实任务验收。
 
@@ -57,7 +57,7 @@ M5a 的 Agent 是一次性执行主体。Composer 选择的是 Conversation 的�
 
 ### 4.1 选择：网络研究分析 Agent
 
-首个 Agent 建议实现为 **Research Analyst（网络研究分析 Agent）**：
+首个已实现的 Agent 为 **`industry-intelligence`（Research Analyst / 网络研究分析 Agent）**：
 
 ```text
 agent:industry-intelligence

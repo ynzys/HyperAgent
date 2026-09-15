@@ -1,6 +1,6 @@
 # HyperAgent M5：专家 Agent（Agent Profile / Subagent）详细设计
 
-> 状态：**M5a 基础闭环已实现，进入真实验收与 UI 补齐阶段**，2026-09-05。
+> 状态：**M5a 基础闭环已实现；直接运行、委派多选和显式 `@agent` 指定均已交付，进入真实验收与剩余 UI 状态补齐阶段**，2026-09-15。
 > 定位：M5 拆分为 **M5a Agent Profile / Subagent 闭环（本设计）** 与 **M5b coding-workspace（延后）**。coding 不是主目标，放到最后实现。
 > 前置：M1 能力显式化、M2 Skill、M3 MCP、M4 Web Access/Research 均已闭环。本设计复用三者的 registry / resolver / snapshot / 事件体系，不重造运行时。
 

@@ -45,6 +45,7 @@ export const chat = {
   "chat.previewAttachment": "Preview {name}",
   "chat.attachmentUnavailable": "Attachment data is no longer available: {name}",
   "chat.attachmentDataUnavailable": "Attachment data unavailable",
+  "chat.openReference": "Open {value}",
   "chat.runActive": "Run active",
   "chat.queuedRuntime": "Queued for the Runtime",
   "chat.startingRuntime": "Starting the Runtime",

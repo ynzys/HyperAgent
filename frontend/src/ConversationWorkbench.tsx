@@ -7,6 +7,7 @@ import { type MessageKey, useI18n } from "./i18n";
 import { MessageView } from "./MessageView";
 import { RunTimeline } from "./RunTimeline";
 import { runAnchorMessageId } from "./useRunLifecycle";
+import type { ChatReference } from "./ChatLinkedText";
 
 const RUN_TIMELINE_TERMINAL_VISIBLE_STATUSES = new Set(["failed", "cancelled", "interrupted"]);
 
@@ -50,13 +51,14 @@ type ConversationWorkbenchProps = {
   composerProps: ComponentProps<typeof Composer>;
   onCreateConversation: () => void;
   onPreviewImage: (attachment: MessageAttachment) => void;
+  onOpenReference: (reference: ChatReference) => void;
   onDecideApproval: (approvalId: string, decision: ApprovalDecision) => void;
   onToggleSidebar: () => void;
   onTogglePreview: () => void;
   onTogglePreviewMaximized: () => void;
 };
 
-export function ConversationWorkbench({ project, detail, loading, hidden, sidebarCollapsed, previewOpen, previewMaximized, isRunning, activeRunId, decidingApprovalId, transcriptFollowRef: shouldFollowTranscriptRef, composerProps, onCreateConversation, onPreviewImage, onDecideApproval, onToggleSidebar, onTogglePreview, onTogglePreviewMaximized }: ConversationWorkbenchProps) {
+export function ConversationWorkbench({ project, detail, loading, hidden, sidebarCollapsed, previewOpen, previewMaximized, isRunning, activeRunId, decidingApprovalId, transcriptFollowRef: shouldFollowTranscriptRef, composerProps, onCreateConversation, onPreviewImage, onOpenReference, onDecideApproval, onToggleSidebar, onTogglePreview, onTogglePreviewMaximized }: ConversationWorkbenchProps) {
   const { t } = useI18n();
   const transcriptRef = useRef<HTMLDivElement>(null);
   const visiblePendingApprovalKeysRef = useRef(new Set<string>());
@@ -119,7 +121,7 @@ export function ConversationWorkbench({ project, detail, loading, hidden, sideba
       {archived && <div className="archived-conversation-notice" role="status">{t("chat.archivedNotice")}</div>}
       <div className="transcript" ref={transcriptRef} onScroll={(event) => updateTranscriptFollowState(event.currentTarget)}>
         {detail.messages.length
-          ? detail.messages.map((message) => <Fragment key={message.id}><MessageView message={message} onPreviewImage={onPreviewImage} />{runTimelineGroups.byMessage.get(message.id)?.map((run) => <RunTimeline key={run.id} run={run} approvals={detail.approvals} />)}</Fragment>)
+          ? detail.messages.map((message) => <Fragment key={message.id}><MessageView message={message} onPreviewImage={onPreviewImage} onOpenReference={onOpenReference} />{runTimelineGroups.byMessage.get(message.id)?.map((run) => <RunTimeline key={run.id} run={run} approvals={detail.approvals} />)}</Fragment>)
           : <div className="start-copy">{t("chat.ready")}</div>}
         {runTimelineGroups.orphaned.map((run) => <RunTimeline key={run.id} run={run} approvals={detail.approvals} />)}
         {showRunActivityIndicator && <RunActivityIndicator status={currentRun?.status || detail.conversation.active_run_status} />}

@@ -11,6 +11,7 @@ import { useI18n } from "../i18n";
 type ResourceContentViewProps = {
   projectId: string;
   tab: ResourceTab | null;
+  blobUrl?: string;
   content: string;
   loading: boolean;
   error: string | null;
@@ -340,12 +341,12 @@ function ImageContentView({ src, alt, fit, zoom, unavailableTitle, unavailableDe
   }} onError={() => setFailedSource(src)} /></div></div><div className="resource-image-zoom-badge" aria-label={t("preview.imageZoom")}>{Math.round(effectiveZoom * 100)}%</div></div>;
 }
 
-export function ResourceContentView({ projectId, tab, content, loading, error, editing, imageFit = true, imageZoom = 1, onContentChange, onImageZoom, onOpenExternal, onWebOpenRequest }: ResourceContentViewProps) {
+export function ResourceContentView({ projectId, tab, blobUrl: suppliedBlobUrl, content, loading, error, editing, imageFit = true, imageZoom = 1, onContentChange, onImageZoom, onOpenExternal, onWebOpenRequest }: ResourceContentViewProps) {
   const { t } = useI18n();
   if (!tab) return <div className="resource-empty"><Globe2 size={24} /><strong>{t("preview.selectFile")}</strong><span>{t("preview.tabsHint")}</span></div>;
   if (tab.kind === "web") return null;
   const kind = resourceKind(tab.path);
-  const blobUrl = tab.previewUrl || api.resourceBlobUrl(projectId, tab.path);
+  const blobUrl = tab.previewUrl || suppliedBlobUrl || api.resourceBlobUrl(projectId, tab.path);
   if (kind === "image") {
     const isMessageAttachment = Boolean(tab.previewUrl);
     return <ImageContentView src={blobUrl} alt={tab.name} fit={imageFit} zoom={imageZoom} unavailableTitle={isMessageAttachment ? t("preview.attachmentUnavailable") : t("preview.imageUnavailable")} unavailableDetail={isMessageAttachment ? t("preview.originalAttachmentMissing") : t("preview.imageCouldNotLoad")} onZoomRequest={onImageZoom} />;

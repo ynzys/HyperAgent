@@ -87,6 +87,13 @@ describe("api response validation", () => {
     await expect(api.projects()).rejects.toThrow("invalid project list response");
   });
 
+  it("validates project resource metadata before routing a chat path", async () => {
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ name: "notes.md", path: "notes.md", kind: "other" }), { status: 200 })));
+
+    await expect(api.resourceMetadata(project.id, "notes.md")).rejects.toThrow("invalid project resource response");
+  });
+
   it("rejects malformed chat detail responses before updating UI state", async () => {
     vi.stubGlobal("fetch", vi.fn()
       .mockResolvedValueOnce(new Response(JSON.stringify({

@@ -1,9 +1,12 @@
+export type ResourceSource = "project" | "local" | "attachment";
+
 export type ResourceTab = {
   id: string;
   kind: "file" | "web";
   path: string;
   name: string;
   url?: string;
+  source?: ResourceSource;
   // Message attachments are preview-only blobs, never project files.
   previewUrl?: string;
 };

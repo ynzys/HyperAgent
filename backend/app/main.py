@@ -153,7 +153,7 @@ app.add_middleware(
 
 def is_preview_resource_request(request: Request) -> bool:
     parts = request.url.path.split("/")
-    return (
+    project_preview = (
         request.method in {"GET", "HEAD"}
         and len(parts) >= 6
         and parts[1] == "projects"
@@ -162,6 +162,14 @@ def is_preview_resource_request(request: Request) -> bool:
         and parts[4] == "preview"
         and bool(parts[5])
     )
+    local_preview = (
+        request.method in {"GET", "HEAD"}
+        and len(parts) >= 4
+        and parts[1] == "local-preview"
+        and parts[2] == "preview"
+        and any(parts[3:])
+    )
+    return project_preview or local_preview
 
 
 def allowed_runtime_hosts() -> set[str]:
@@ -1450,6 +1458,19 @@ def project_resource_path(project_id: str, path: str) -> tuple[Path, Path]:
     return root, target
 
 
+def local_preview_path(path: str) -> Path:
+    """Resolve an arbitrary local path for the read-only preview surface."""
+
+    try:
+        candidate = Path(path).expanduser()
+        if not candidate.is_absolute():
+            raise ValueError("Local preview paths must be absolute")
+        target = candidate.resolve(strict=True)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(404, "Local path not found") from exc
+    return target
+
+
 def resource_revision(path: Path) -> str:
     stat = path.stat()
     return f"{stat.st_mtime_ns}:{stat.st_size}"
@@ -1457,6 +1478,22 @@ def resource_revision(path: Path) -> str:
 
 def is_text_resource(path: Path, media_type: str | None) -> bool:
     return path.suffix.lower() in TEXT_RESOURCE_SUFFIXES or bool(media_type and (media_type.startswith("text/") or media_type in {"application/json", "application/xml", "application/javascript"}))
+
+
+@app.get("/projects/{project_id}/resources/metadata")
+def resource_metadata(project_id: str, path: str = Query(min_length=1, max_length=2_000)):
+    root, target = project_resource_path(project_id, path)
+    return {
+        "name": target.name,
+        "path": target.relative_to(root).as_posix(),
+        "kind": "directory" if target.is_dir() else "file",
+    }
+
+
+@app.get("/local-preview/metadata")
+def local_preview_metadata(path: str = Query(min_length=1, max_length=2_000)):
+    target = local_preview_path(path)
+    return {"name": target.name, "path": str(target), "kind": "directory" if target.is_dir() else "file"}
 
 
 def open_external_path(path: Path) -> None:
@@ -1504,6 +1541,23 @@ def resource_content(project_id: str, path: str):
     }
 
 
+@app.get("/local-preview/content")
+def local_preview_content(path: str = Query(min_length=1, max_length=2_000)):
+    target = local_preview_path(path)
+    if not target.is_file():
+        raise HTTPException(400, "Path is not a file")
+    media_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+    if not is_text_resource(target, media_type):
+        raise HTTPException(415, "This resource is not a supported text file")
+    if target.stat().st_size > MAX_INLINE_RESOURCE_BYTES:
+        raise HTTPException(413, "Text files larger than 2 MB must be opened externally")
+    try:
+        content = target.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise HTTPException(415, "This text resource is not UTF-8 encoded") from exc
+    return {"path": str(target), "name": target.name, "media_type": media_type, "content": content, "revision": resource_revision(target)}
+
+
 @app.put("/projects/{project_id}/resources/content")
 def save_resource_content(project_id: str, body: ResourceContentRequest):
     with resource_write_lock:
@@ -1542,6 +1596,14 @@ def resource_blob(project_id: str, path: str):
     return FileResponse(target, media_type=mimetypes.guess_type(target.name)[0] or "application/octet-stream")
 
 
+@app.get("/local-preview/blob")
+def local_preview_blob(path: str = Query(min_length=1, max_length=2_000)):
+    target = local_preview_path(path)
+    if not target.is_file():
+        raise HTTPException(400, "Path is not a file")
+    return FileResponse(target, media_type=mimetypes.guess_type(target.name)[0] or "application/octet-stream")
+
+
 @app.get("/projects/{project_id}/resources/preview/{path:path}")
 def resource_preview(project_id: str, path: str):
     """Serve a project resource from its directory so HTML relative URLs resolve correctly."""
@@ -1554,6 +1616,18 @@ def resource_preview(project_id: str, path: str):
         "X-Content-Type-Options": "nosniff",
         "Content-Security-Policy": "base-uri 'self'; object-src 'none'",
     }
+    return FileResponse(target, media_type=media_type, headers=headers)
+
+
+@app.get("/local-preview/preview/{path:path}")
+def local_preview_resource(path: str):
+    """Serve a local file from its directory so external HTML assets resolve normally."""
+
+    target = local_preview_path(path)
+    if not target.is_file():
+        raise HTTPException(400, "Path is not a file")
+    media_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+    headers = {"X-Content-Type-Options": "nosniff", "Content-Security-Policy": "base-uri 'self'; object-src 'none'"}
     return FileResponse(target, media_type=media_type, headers=headers)
 
 
@@ -1601,6 +1675,17 @@ def open_resource_externally(project_id: str, body: ResourceOpenRequest):
     except OSError as exc:
         logger.warning("Unable to open resource externally %s", target, exc_info=exc)
         raise HTTPException(503, "Unable to open the resource externally") from exc
+    return {"ok": True}
+
+
+@app.post("/local-preview/open")
+def open_local_preview_path(body: ResourceOpenRequest):
+    target = local_preview_path(body.path)
+    try:
+        open_external_path(target)
+    except OSError as exc:
+        logger.warning("Unable to open local preview path %s", target, exc_info=exc)
+        raise HTTPException(503, "Unable to open the local path externally") from exc
     return {"ok": True}
 
 

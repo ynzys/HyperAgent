@@ -3,6 +3,7 @@ import { useState } from "react";
 import { api, type Message, type MessageAttachment } from "./api";
 import "./MessageView.css";
 import { useI18n } from "./i18n";
+import { ChatLinkedText, type ChatReference } from "./ChatLinkedText";
 
 function trimLeadingBlankLines(content: string) {
   return content.replace(/^(?:[ \t]*\r?\n)+/, "");
@@ -64,7 +65,7 @@ function formatMessageTimestamp(timestamp: string) {
   }).format(date);
 }
 
-export function MessageView({ message, onPreviewImage }: { message: Message; onPreviewImage?: (attachment: MessageAttachment) => void }) {
+export function MessageView({ message, onPreviewImage, onOpenReference }: { message: Message; onPreviewImage?: (attachment: MessageAttachment) => void; onOpenReference?: (reference: ChatReference) => void }) {
   const { t, formatDateTime } = useI18n();
   const [unavailableAttachmentIds, setUnavailableAttachmentIds] = useState<Set<string>>(() => new Set());
   if (message.role === "system") {
@@ -81,7 +82,7 @@ export function MessageView({ message, onPreviewImage }: { message: Message; onP
         <span className="message-role-label">{assistant ? t("chat.assistant") : t("chat.you")}</span>
       </div>
       <div className="message-content">
-        {content || (message.state === "streaming" ? <span className="typing">{t("chat.thinking")}</span> : null)}
+        {content ? <ChatLinkedText content={content} onOpenReference={onOpenReference} referenceLabel={(value) => t("chat.openReference", { value })} /> : message.state === "streaming" ? <span className="typing">{t("chat.thinking")}</span> : null}
         {message.attachments && message.attachments.length > 0 && <div className="message-image-attachments">
           {message.attachments.map((attachment) => {
             const unavailable = unavailableAttachmentIds.has(attachment.id);

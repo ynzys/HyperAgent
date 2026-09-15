@@ -5,12 +5,13 @@ import { ResourceContentView, WebContentView } from "./ResourceContentView";
 import { ResourceContextMenu } from "./ResourceContextMenu";
 import { ResourceTree } from "./ResourceTree";
 import { isEditableResource, resourceKind, type ResourceTab } from "./resource-types";
+import type { PreviewOpenRequest } from "./preview-target";
 import { useI18n } from "../i18n";
 import "./PreviewRail.css";
 
 type CachedContent = { content: string; revision: string | null; loading: boolean; error: string | null; dirty: boolean };
 export type MessageImagePreview = { id: string; name: string; url: string; requestId: string };
-type PreviewRailProps = { project: Project | null; workspaceKey?: string | null; open: boolean; occluded?: boolean; onClose?: () => void; onNotice: (message: string) => void; onRecognizeImage?: (path: string) => Promise<void>; canRecognizeImages?: boolean; messageImagePreview?: MessageImagePreview | null };
+type PreviewRailProps = { project: Project | null; workspaceKey?: string | null; open: boolean; occluded?: boolean; onClose?: () => void; onNotice: (message: string) => void; onRecognizeImage?: (path: string) => Promise<void>; canRecognizeImages?: boolean; messageImagePreview?: MessageImagePreview | null; previewOpenRequest?: PreviewOpenRequest | null };
 type ResourceMenuState = { item: TreeItem; position: { x: number; y: number } };
 type ProjectPreviewWorkspace = {
   projectId: string;
@@ -34,14 +35,14 @@ type ProjectPreviewWorkspace = {
   explorerWidth: number;
 };
 
-const tabId = (path: string) => `file:${path}`;
+const tabId = (path: string, source = "project") => `file:${source}:${path}`;
 const IMAGE_ZOOM_STEP = 0.05;
 const IMAGE_ZOOM_MIN = 0.25;
 const IMAGE_ZOOM_MAX = 3;
 const EXPLORER_DEFAULT_WIDTH = 190;
 const EXPLORER_RESIZE_STEP = 16;
 const EXPLORER_RESIZE_LARGE_STEP = 40;
-const MAX_HANDLED_MESSAGE_IMAGE_REQUESTS = 100;
+const MAX_HANDLED_PREVIEW_REQUESTS = 100;
 const NATIVE_WEB_OPEN_REQUEST_DEDUP_WINDOW_MS = 300;
 // Cap retained preview workspaces so switching across many project/conversation
 // pairs cannot grow this map without bound. The active workspace is never evicted.
@@ -112,11 +113,12 @@ function resourceTabIcon(tab: ResourceTab) {
   }
 }
 
-export function PreviewRail({ project, workspaceKey, open, occluded = false, onClose, onNotice, onRecognizeImage, canRecognizeImages = false, messageImagePreview = null }: PreviewRailProps) {
+export function PreviewRail({ project, workspaceKey, open, occluded = false, onClose, onNotice, onRecognizeImage, canRecognizeImages = false, messageImagePreview = null, previewOpenRequest = null }: PreviewRailProps) {
   const { t } = useI18n();
   const [workspaces, setWorkspaces] = useState<Record<string, ProjectPreviewWorkspace>>({});
   const [resourceMenu, setResourceMenu] = useState<ResourceMenuState | null>(null);
   const handledMessageImageRequestsRef = useRef(new Set<string>());
+  const handledPreviewOpenRequestsRef = useRef(new Set<string>());
   const nativeLayoutEpochRef = useRef({ scope: "", value: 0 });
   const resourceBodyRef = useRef<HTMLDivElement | null>(null);
   const explorerResizePointerRef = useRef<number | null>(null);
@@ -205,7 +207,7 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onC
     if (!messageImagePreview || !projectId || !activeWorkspaceKey) return;
     if (handledMessageImageRequestsRef.current.has(messageImagePreview.requestId)) return;
     handledMessageImageRequestsRef.current.add(messageImagePreview.requestId);
-    if (handledMessageImageRequestsRef.current.size > MAX_HANDLED_MESSAGE_IMAGE_REQUESTS) {
+    if (handledMessageImageRequestsRef.current.size > MAX_HANDLED_PREVIEW_REQUESTS) {
       const oldest = handledMessageImageRequestsRef.current.values().next().value;
       if (oldest) handledMessageImageRequestsRef.current.delete(oldest);
     }
@@ -217,6 +219,7 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onC
         kind: "file",
         path: messageImagePreview.name,
         name: messageImagePreview.name,
+        source: "attachment",
         previewUrl: messageImagePreview.url,
       }],
       activeId: id,
@@ -226,12 +229,28 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onC
   }, [messageImagePreview?.requestId, projectId, activeWorkspaceKey]);
 
   useEffect(() => {
-    if (!project || !activeWorkspaceKey || !activeTab || activeTab.kind !== "file") return;
+    if (!previewOpenRequest || !projectId || !activeWorkspaceKey) return;
+    if (handledPreviewOpenRequestsRef.current.has(previewOpenRequest.requestId)) return;
+    handledPreviewOpenRequestsRef.current.add(previewOpenRequest.requestId);
+    if (handledPreviewOpenRequestsRef.current.size > MAX_HANDLED_PREVIEW_REQUESTS) {
+      const oldest = handledPreviewOpenRequestsRef.current.values().next().value;
+      if (oldest) handledPreviewOpenRequestsRef.current.delete(oldest);
+    }
+    if (previewOpenRequest.kind === "web") {
+      openWebAtUrl(previewOpenRequest.url);
+      return;
+    }
+    void openPathInPreview(previewOpenRequest.path);
+  }, [previewOpenRequest?.requestId, projectId, activeWorkspaceKey]);
+
+  useEffect(() => {
+    if (!project || !activeWorkspaceKey || !activeTab || activeTab.kind !== "file" || activeTab.source === "attachment") return;
     const activePath = activeTab.path;
     const kind = resourceKind(activeTab.path);
     if (!["markdown", "html", "text"].includes(kind) || contents[activePath]) return;
     updateWorkspace(activeWorkspaceKey, project.id, (current) => ({ ...current, contents: { ...current.contents, [activePath]: { content: "", revision: null, loading: true, error: null, dirty: false } } }));
-    void api.resourceContent(project.id, activePath)
+    const loadContent = activeTab.source === "local" ? api.localPreviewContent(activePath) : api.resourceContent(project.id, activePath);
+    void loadContent
       .then((result) => updateWorkspace(activeWorkspaceKey, project.id, (current) => ({ ...current, contents: { ...current.contents, [activePath]: { content: result.content, revision: result.revision, loading: false, error: null, dirty: false } } })))
       .catch((error) => updateWorkspace(activeWorkspaceKey, project.id, (current) => ({ ...current, contents: { ...current.contents, [activePath]: { content: "", revision: null, loading: false, error: (error as Error).message, dirty: false } } })));
   }, [activeTab?.id, project?.id, activeWorkspaceKey]);
@@ -294,10 +313,72 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onC
     const id = tabId(item.path);
     updateCurrentWorkspace((current) => ({
       ...current,
-      tabs: current.tabs.some((tab) => tab.id === id) ? current.tabs : [...current.tabs, { id, kind: "file", path: item.path, name: item.name }],
+      tabs: current.tabs.some((tab) => tab.id === id) ? current.tabs : [...current.tabs, { id, kind: "file", path: item.path, name: item.name, source: "project" }],
       activeId: id,
       editing: false,
     }));
+  }
+
+  function openLocalFile(path: string, name: string) {
+    if (!project) return;
+    if (["office", "unknown"].includes(resourceKind(path))) {
+      void openLocalPathExternally(path);
+      return;
+    }
+    const id = tabId(path, "local");
+    updateCurrentWorkspace((current) => ({
+      ...current,
+      tabs: current.tabs.some((tab) => tab.id === id) ? current.tabs : [...current.tabs, { id, kind: "file", path, name, source: "local" }],
+      activeId: id,
+      editing: false,
+    }));
+  }
+
+  async function openPathInPreview(path: string) {
+    if (!project) return;
+    let lastError: unknown;
+    try {
+      const resource = await api.resourceMetadata(project.id, path);
+      if (resource.kind === "directory") {
+        await openResourceExternally(project.id, resource.path);
+        return;
+      }
+      openFile(resource);
+      return;
+    } catch (error) {
+      lastError = error;
+    }
+    try {
+      const resource = await api.localPreviewMetadata(path);
+      if (resource.kind === "directory") {
+        await openLocalPathExternally(resource.path);
+        return;
+      }
+      openLocalFile(resource.path, resource.name);
+      return;
+    } catch (error) {
+      lastError = error;
+    }
+
+    // Chat messages can prefix a project-relative path with a slash. Only
+    // attempt this fallback after resolving the original path as a local path,
+    // so POSIX absolute paths (for example /Users/me/notes.md) keep working.
+    const projectRelativePath = path.replace(/^[\\/]+/, "");
+    if (projectRelativePath && projectRelativePath !== path) {
+      try {
+        const resource = await api.resourceMetadata(project.id, projectRelativePath);
+        if (resource.kind === "directory") {
+          await openResourceExternally(project.id, resource.path);
+          return;
+        }
+        openFile(resource);
+        return;
+      } catch (error) {
+        lastError = error;
+      }
+    }
+
+    onNotice((lastError as Error)?.message || "Unable to open preview path");
   }
 
   function openWebAtUrl(url: string, allowInitialUrl = false) {
@@ -373,7 +454,7 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onC
   }
 
   async function saveActiveContent() {
-    if (!project || !activeTab || activeTab.kind !== "file" || !activeContent?.dirty) return;
+    if (!project || !activeTab || activeTab.kind !== "file" || activeTab.source === "local" || !activeContent?.dirty) return;
     try {
       const result = await api.saveResourceContent(project.id, activeTab.path, activeContent.content, activeContent.revision);
       updateCurrentWorkspace((current) => {
@@ -406,6 +487,14 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onC
     }
   }
 
+  async function copyLocalPath(path: string) {
+    try {
+      await navigator.clipboard.writeText(path);
+    } catch {
+      onNotice(t("preview.unableCopyPath"));
+    }
+  }
+
   async function copyResourcePath(path: string) {
     if (!project) return;
     const separator = project.canonical_path.includes("\\") ? "\\" : "/";
@@ -422,6 +511,14 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onC
     try {
       if (reveal) await api.revealResource(targetProjectId, path);
       else await api.openResourceExternally(targetProjectId, path);
+    } catch (error) {
+      onNotice((error as Error).message);
+    }
+  }
+
+  async function openLocalPathExternally(path: string) {
+    try {
+      await api.openLocalPathExternally(path);
     } catch (error) {
       onNotice((error as Error).message);
     }
@@ -444,10 +541,10 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onC
     try {
       const renamed = await api.renameResource(project.id, item.path, newName);
       updateCurrentWorkspace((current) => {
-        const tabs = current.tabs.map((tab) => tab.kind === "file" && !tab.previewUrl ? { ...tab, path: remapResourcePath(tab.path, item.path, renamed.path), name: resourcePathContains(tab.path, item.path) && tab.path === item.path ? renamed.name : tab.name, id: tabId(remapResourcePath(tab.path, item.path, renamed.path)) } : tab);
+        const tabs = current.tabs.map((tab) => tab.kind === "file" && tab.source !== "local" && !tab.previewUrl ? { ...tab, path: remapResourcePath(tab.path, item.path, renamed.path), name: resourcePathContains(tab.path, item.path) && tab.path === item.path ? renamed.name : tab.name, id: tabId(remapResourcePath(tab.path, item.path, renamed.path)) } : tab);
         const contents = Object.fromEntries(Object.entries(current.contents).map(([path, content]) => [remapResourcePath(path, item.path, renamed.path), content]));
-        const remapTabState = <T,>(values: Record<string, T>) => Object.fromEntries(Object.entries(values).map(([id, value]) => [id.startsWith("file:") ? tabId(remapResourcePath(id.slice(5), item.path, renamed.path)) : id, value]));
-        const activeId = current.activeId?.startsWith("file:") ? tabId(remapResourcePath(current.activeId.slice(5), item.path, renamed.path)) : current.activeId;
+        const remapTabState = <T,>(values: Record<string, T>) => Object.fromEntries(Object.entries(values).map(([id, value]) => [id.startsWith("file:project:") ? tabId(remapResourcePath(id.slice("file:project:".length), item.path, renamed.path)) : id, value]));
+        const activeId = current.activeId?.startsWith("file:project:") ? tabId(remapResourcePath(current.activeId.slice("file:project:".length), item.path, renamed.path)) : current.activeId;
         return { ...current, tabs, activeId, contents, webFrameKeys: remapTabState(current.webFrameKeys), webZooms: remapTabState(current.webZooms), imageFits: remapTabState(current.imageFits || {}), imageZooms: remapTabState(current.imageZooms || {}), tree: [], treeLoaded: false, children: {}, nextOffsets: {}, expanded: new Set() };
       });
       void refreshRoot(project.id);
@@ -462,7 +559,7 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onC
     try {
       await api.deleteResource(project.id, item.path);
       updateCurrentWorkspace((current) => {
-        const removedTabIds = new Set(current.tabs.filter((tab) => tab.kind === "file" && !tab.previewUrl && resourcePathContains(tab.path, item.path)).map((tab) => tab.id));
+        const removedTabIds = new Set(current.tabs.filter((tab) => tab.kind === "file" && tab.source !== "local" && !tab.previewUrl && resourcePathContains(tab.path, item.path)).map((tab) => tab.id));
         const tabs = current.tabs.filter((tab) => !removedTabIds.has(tab.id));
         const contents = Object.fromEntries(Object.entries(current.contents).filter(([path]) => !resourcePathContains(path, item.path)));
         const webFrameKeys = Object.fromEntries(Object.entries(current.webFrameKeys).filter(([id]) => !removedTabIds.has(id)));
@@ -489,7 +586,8 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onC
       }
       return;
     }
-    if (project) await openResourceExternally(project.id, activeTab.path);
+    if (activeTab.source === "local") await openLocalPathExternally(activeTab.path);
+    else if (project) await openResourceExternally(project.id, activeTab.path);
   }
 
   function updateWebDraft(tabId: string, url: string) {
@@ -573,25 +671,28 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onC
       {tab.kind === "web"
         ? <WebContentView tabId={tab.id} previewKey={`${ownerWorkspaceKey}:${tab.id}`} title={tab.name} url={tab.url || ""} active={active} visible={active && open && !occluded && !resourceMenu} layoutEpoch={nativeLayoutEpoch} reloadKey={ownerWorkspace.webFrameKeys[tab.id] || 0} zoom={ownerWorkspace.webZooms?.[tab.id] || 1} sandbox="allow-forms allow-popups allow-scripts" onWebNavigation={(url) => reflectWebNavigation(ownerWorkspaceKey, ownerWorkspace.projectId, tab.id, url)} onWebOpenRequest={(url) => openNativeWebAtUrl(`${ownerWorkspaceKey}:${tab.id}`, url)} onWebTitleChange={(title) => reflectWebTitle(ownerWorkspaceKey, ownerWorkspace.projectId, tab.id, title)} onNativeError={onNotice} />
         : ownerKind === "html"
-          ? <><WebContentView tabId={tab.id} previewKey={`${ownerWorkspaceKey}:${tab.id}`} title={tab.name} url={api.resourcePreviewUrl(ownerWorkspace.projectId, tab.path)} active={active && !ownerWorkspace.editing} visible={active && !ownerWorkspace.editing && open && !occluded && !resourceMenu} layoutEpoch={nativeLayoutEpoch} reloadKey={ownerWorkspace.webFrameKeys[tab.id] || 0} zoom={ownerWorkspace.webZooms?.[tab.id] || 1} sandbox="allow-forms allow-popups allow-scripts" onWebNavigation={(url) => reflectWebNavigation(ownerWorkspaceKey, ownerWorkspace.projectId, tab.id, url)} onWebOpenRequest={(url) => openNativeWebAtUrl(`${ownerWorkspaceKey}:${tab.id}`, url)} onNativeError={onNotice} />{active && ownerWorkspace.editing && <ResourceContentView projectId={ownerWorkspace.projectId} tab={tab} content={ownerContent?.content || ""} loading={Boolean(ownerContent?.loading)} error={ownerContent?.error || null} editing onContentChange={(value) => updateContent(ownerWorkspaceKey, ownerWorkspace.projectId, tab.path, value)} onOpenExternal={() => void openResourceExternally(ownerWorkspace.projectId, tab.path)} onWebOpenRequest={openWebAtUrl} />}</>
-          : <ResourceContentView projectId={ownerWorkspace.projectId} tab={tab} content={ownerContent?.content || ""} loading={Boolean(ownerContent?.loading)} error={ownerContent?.error || null} editing={active && ownerWorkspace.editing} imageFit={ownerWorkspace.imageFits?.[tab.id] ?? true} imageZoom={ownerWorkspace.imageZooms?.[tab.id] || 1} onContentChange={(value) => updateContent(ownerWorkspaceKey, ownerWorkspace.projectId, tab.path, value)} onImageZoom={(zoom) => updateWorkspace(ownerWorkspaceKey, ownerWorkspace.projectId, (current) => ({ ...current, imageFits: { ...(current.imageFits || {}), [tab.id]: false }, imageZooms: { ...(current.imageZooms || {}), [tab.id]: Math.round(Math.min(IMAGE_ZOOM_MAX, Math.max(IMAGE_ZOOM_MIN, zoom)) * 100) / 100 } }))} onOpenExternal={() => void openResourceExternally(ownerWorkspace.projectId, tab.path)} onWebOpenRequest={openWebAtUrl} />}
+          ? <><WebContentView tabId={tab.id} previewKey={`${ownerWorkspaceKey}:${tab.id}`} title={tab.name} url={tab.source === "local" ? api.localPreviewUrl(tab.path) : api.resourcePreviewUrl(ownerWorkspace.projectId, tab.path)} active={active && !ownerWorkspace.editing} visible={active && !ownerWorkspace.editing && open && !occluded && !resourceMenu} layoutEpoch={nativeLayoutEpoch} reloadKey={ownerWorkspace.webFrameKeys[tab.id] || 0} zoom={ownerWorkspace.webZooms?.[tab.id] || 1} sandbox="allow-forms allow-popups allow-scripts" onWebNavigation={(url) => reflectWebNavigation(ownerWorkspaceKey, ownerWorkspace.projectId, tab.id, url)} onWebOpenRequest={(url) => openNativeWebAtUrl(`${ownerWorkspaceKey}:${tab.id}`, url)} onNativeError={onNotice} />{active && ownerWorkspace.editing && <ResourceContentView projectId={ownerWorkspace.projectId} tab={tab} content={ownerContent?.content || ""} loading={Boolean(ownerContent?.loading)} error={ownerContent?.error || null} editing onContentChange={(value) => updateContent(ownerWorkspaceKey, ownerWorkspace.projectId, tab.path, value)} onOpenExternal={() => void openResourceExternally(ownerWorkspace.projectId, tab.path)} onWebOpenRequest={openWebAtUrl} />}</>
+          : <ResourceContentView projectId={ownerWorkspace.projectId} tab={tab} blobUrl={tab.source === "local" ? api.localPreviewBlobUrl(tab.path) : undefined} content={ownerContent?.content || ""} loading={Boolean(ownerContent?.loading)} error={ownerContent?.error || null} editing={active && ownerWorkspace.editing && tab.source !== "local"} imageFit={ownerWorkspace.imageFits?.[tab.id] ?? true} imageZoom={ownerWorkspace.imageZooms?.[tab.id] || 1} onContentChange={(value) => updateContent(ownerWorkspaceKey, ownerWorkspace.projectId, tab.path, value)} onImageZoom={(zoom) => updateWorkspace(ownerWorkspaceKey, ownerWorkspace.projectId, (current) => ({ ...current, imageFits: { ...(current.imageFits || {}), [tab.id]: false }, imageZooms: { ...(current.imageZooms || {}), [tab.id]: Math.round(Math.min(IMAGE_ZOOM_MAX, Math.max(IMAGE_ZOOM_MIN, zoom)) * 100) / 100 } }))} onOpenExternal={() => void (tab.source === "local" ? openLocalPathExternally(tab.path) : openResourceExternally(ownerWorkspace.projectId, tab.path))} onWebOpenRequest={openWebAtUrl} />}
     </div>;
   }));
 
   const activeFileActions = activeTab?.kind === "file" && !activeTab.previewUrl ? <>
+    {activeTab.source !== "local" && <>
     <button type="button" onClick={() => updateCurrentWorkspace((current) => ({ ...current, editing: !current.editing }))} disabled={!activeKind || !isEditableResource(activeKind)} title={editing ? t("preview.viewRendered") : t("preview.editSource")} aria-label={editing ? t("preview.viewRendered") : t("preview.editSource")}>{editing ? <Eye size={15} /> : <Pencil size={15} />}</button>
     {activeContent?.dirty && <button type="button" onClick={() => void saveActiveContent()} title={t("preview.saveFile")} aria-label={t("preview.saveFile")}><Save size={15} /></button>}
     <button type="button" onClick={() => void copyActivePath()} title={t("preview.copyRelative")} aria-label={t("preview.copyRelative")}><Copy size={15} /></button>
+    </>}
+    {activeTab.source === "local" && <button type="button" onClick={() => void copyLocalPath(activeTab.path)} title={t("preview.copyPath")} aria-label={t("preview.copyPath")}><Copy size={15} /></button>}
   </> : null;
 
-  const activePageActions = activePage && project && activeTab ? <>
+  const activePageActions = activePage && activeTab ? <>
     <button type="button" onClick={() => setWebZoom(activeTab.id, activePageZoom - 0.1)} disabled={activePageZoom <= 0.5} title={t("preview.zoomOut", { percent: Math.round(activePageZoom * 100) })} aria-label={t("preview.zoomOutShort")}><ZoomOut size={15} /></button>
     <button type="button" onClick={() => setWebZoom(activeTab.id, 1)} disabled={activePageZoom === 1} title={t("preview.resetZoom")} aria-label={t("preview.resetZoomShort")}><RotateCcw size={15} /></button>
     <button type="button" onClick={() => setWebZoom(activeTab.id, activePageZoom + 0.1)} disabled={activePageZoom >= 2} title={t("preview.zoomIn", { percent: Math.round(activePageZoom * 100) })} aria-label={t("preview.zoomInShort")}><ZoomIn size={15} /></button>
     {activeTab.kind === "file" && <button type="button" onClick={() => refreshWeb(activeTab.id)} title={t("preview.reloadPreview")} aria-label={t("preview.reloadPreview")}><RefreshCw size={15} /></button>}
   </> : null;
 
-  const activeImageActions = activeImage && project && activeTab ? <>
+  const activeImageActions = activeImage && activeTab ? <>
     <button type="button" onClick={() => setImageZoom(activeTab.id, activeImageFit ? 1 - IMAGE_ZOOM_STEP : activeImageZoom - IMAGE_ZOOM_STEP)} disabled={!activeImageFit && activeImageZoom <= IMAGE_ZOOM_MIN} title={t("preview.zoomOut", { percent: activeImageFit ? 100 : Math.round(activeImageZoom * 100) })} aria-label={t("preview.zoomOutShort")}><ZoomOut size={15} /></button>
     <button type="button" onClick={() => setImageZoom(activeTab.id, activeImageFit ? 1 + IMAGE_ZOOM_STEP : activeImageZoom + IMAGE_ZOOM_STEP)} disabled={!activeImageFit && activeImageZoom >= IMAGE_ZOOM_MAX} title={t("preview.zoomIn", { percent: activeImageFit ? 100 : Math.round(activeImageZoom * 100) })} aria-label={t("preview.zoomInShort")}><ZoomIn size={15} /></button>
     <button type="button" onClick={() => fitImageToView(activeTab.id)} disabled={activeImageFit} title={t("preview.fitImage")} aria-label={t("preview.fitImage")}><RotateCcw size={15} /></button>
@@ -606,13 +707,13 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onC
       <button type="button" className="resource-tab-add" onClick={() => void openWeb()} title={t("preview.openWebPage")} aria-label={t("preview.openWebPage")}><Plus size={16} /></button>
     </div>
     <div className="resource-context-bar">
-      {activeTab?.kind === "web" ? <form className="resource-web-toolbar" onSubmit={(event) => { event.preventDefault(); navigateWeb(activeTab.id, (workspace.webDrafts[activeTab.id] ?? activeTab.url ?? "").trim()); }}><button className="resource-web-control" type="button" onClick={() => refreshWeb(activeTab.id)} disabled={!activeTab.url} title={t("preview.refreshPage")} aria-label={t("preview.refreshPage")}><RefreshCw size={15} /></button><input aria-label={t("preview.webAddress")} value={workspace.webDrafts[activeTab.id] ?? activeTab.url ?? ""} onChange={(event) => updateWebDraft(activeTab.id, event.target.value)} placeholder="https://example.com" /><button className="resource-web-control" type="submit" title={t("preview.goToAddress")} aria-label={t("preview.goToAddress")}><ArrowRight size={15} /></button></form> : activeTab?.kind === "file" ? <div className="resource-breadcrumb">{[...(activeTab.previewUrl ? [t("preview.chatAttachment"), activeTab.name] : [project?.display_name, ...breadcrumb])].filter(Boolean).map((part, index) => <span key={`${part}-${index}`}>{index ? <b>/</b> : null}{part}</span>)}</div> : <div className="resource-breadcrumb">{t("preview.files")}</div>}
+      {activeTab?.kind === "web" ? <form className="resource-web-toolbar" onSubmit={(event) => { event.preventDefault(); navigateWeb(activeTab.id, (workspace.webDrafts[activeTab.id] ?? activeTab.url ?? "").trim()); }}><button className="resource-web-control" type="button" onClick={() => refreshWeb(activeTab.id)} disabled={!activeTab.url} title={t("preview.refreshPage")} aria-label={t("preview.refreshPage")}><RefreshCw size={15} /></button><input aria-label={t("preview.webAddress")} value={workspace.webDrafts[activeTab.id] ?? activeTab.url ?? ""} onChange={(event) => updateWebDraft(activeTab.id, event.target.value)} placeholder="https://example.com" /><button className="resource-web-control" type="submit" title={t("preview.goToAddress")} aria-label={t("preview.goToAddress")}><ArrowRight size={15} /></button></form> : activeTab?.kind === "file" ? <div className="resource-breadcrumb">{[...(activeTab.previewUrl ? [t("preview.chatAttachment"), activeTab.name] : activeTab.source === "local" ? [activeTab.path] : [project?.display_name, ...breadcrumb])].filter(Boolean).map((part, index) => <span key={`${part}-${index}`}>{index ? <b>/</b> : null}{part}</span>)}</div> : <div className="resource-breadcrumb">{t("preview.files")}</div>}
       <div className="resource-actions">
         {activeFileActions}
         {activePageActions}
         {activeImageActions}
         {activeTab && !activeTab.previewUrl && <button type="button" onClick={() => void openActiveExternally()} title={t("preview.openExternally")} aria-label={t("preview.openExternally")}><ExternalLink size={15} /></button>}
-        {activeTab?.kind === "file" && !activeTab.previewUrl && <button type="button" onClick={() => project && void openResourceExternally(project.id, activeTab.path, true)} title={t("preview.revealExplorer")} aria-label={t("preview.revealExplorer")}><FolderOpen size={16} /></button>}
+        {activeTab?.kind === "file" && activeTab.source !== "local" && !activeTab.previewUrl && <button type="button" onClick={() => project && void openResourceExternally(project.id, activeTab.path, true)} title={t("preview.revealExplorer")} aria-label={t("preview.revealExplorer")}><FolderOpen size={16} /></button>}
         <button type="button" onClick={() => updateCurrentWorkspace((current) => activeTab?.kind === "web" ? { ...current, webExplorerVisible: !current.webExplorerVisible } : { ...current, explorerVisible: !current.explorerVisible })} title={explorerVisible ? t("preview.hideExplorer") : t("preview.showExplorer")} aria-label={explorerVisible ? t("preview.hideExplorer") : t("preview.showExplorer")}>{explorerVisible ? <ChevronsRight size={16} /> : <ChevronsLeft size={16} />}</button>
       </div>
     </div>
@@ -662,7 +763,7 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onC
         />}
         <section id="resource-file-explorer" className="resource-explorer" style={{ "--resource-explorer-width": `${explorerWidth}px` } as CSSProperties}>
           <header><strong><button type="button" onClick={() => void openProjectFolder()} disabled={!project} title={t("preview.openProjectFolder")} aria-label={t("preview.openProjectFolder")}><FolderOpen size={15} /></button> {t("preview.files")}</strong><span className="resource-explorer-actions"><button type="button" onClick={() => updateCurrentWorkspace((current) => ({ ...current, showHiddenFiles: !current.showHiddenFiles }))} title={workspace.showHiddenFiles ? t("preview.hideHidden") : t("preview.showHidden")} aria-label={workspace.showHiddenFiles ? t("preview.hideHidden") : t("preview.showHidden")}>{workspace.showHiddenFiles ? <Eye size={15} /> : <EyeOff size={15} />}</button><button type="button" onClick={() => void refreshRoot()} title={t("preview.refreshFiles")} aria-label={t("preview.refreshFiles")}><RefreshCw size={15} /></button></span></header>
-          <nav>{project ? <ResourceTree items={tree} expanded={expanded} children={children} nextOffsets={workspace.nextOffsets} selectedPath={activeTab?.kind === "file" && !activeTab.previewUrl ? activeTab.path : null} showHiddenFiles={workspace.showHiddenFiles} onToggleDirectory={(item) => void toggleDirectory(item)} onOpenFile={openFile} onContextMenu={(item, position) => setResourceMenu({ item, position })} onLoadMore={(path) => void loadMoreResources(path)} /> : <div className="resource-explorer-empty">{t("preview.selectProject")}</div>}</nav>
+          <nav>{project ? <ResourceTree items={tree} expanded={expanded} children={children} nextOffsets={workspace.nextOffsets} selectedPath={activeTab?.kind === "file" && activeTab.source !== "local" && !activeTab.previewUrl ? activeTab.path : null} showHiddenFiles={workspace.showHiddenFiles} onToggleDirectory={(item) => void toggleDirectory(item)} onOpenFile={openFile} onContextMenu={(item, position) => setResourceMenu({ item, position })} onLoadMore={(path) => void loadMoreResources(path)} /> : <div className="resource-explorer-empty">{t("preview.selectProject")}</div>}</nav>
         </section>
       </>}
     </div>

@@ -223,6 +223,85 @@ describe("PreviewRail", () => {
     expect(document.querySelector(".resource-explorer")).toBeInTheDocument();
   });
 
+  it("opens generic project file and web requests with the existing preview renderers", async () => {
+    nativePreview.enabled = true;
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
+    vi.spyOn(api, "resourceContent").mockResolvedValue({ path: "notes.md", name: "notes.md", media_type: "text/markdown", content: "# Notes", revision: "1" });
+
+    vi.spyOn(api, "resourceMetadata").mockResolvedValue({ kind: "file", path: "notes.md", name: "notes.md" });
+    const { rerender } = render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} previewOpenRequest={{ kind: "path", path: "notes.md", requestId: "file-request" }} />);
+    expect(await screen.findByRole("tab", { name: "notes.md" })).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByRole("heading", { name: "Notes" })).toBeInTheDocument();
+
+    rerender(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} previewOpenRequest={{ kind: "web", url: "https://example.com/docs", requestId: "web-request" }} />);
+    expect(await screen.findByRole("tab", { name: "example.com" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("textbox", { name: "Web address" })).toHaveValue("https://example.com/docs");
+  });
+
+  it("uses the independent local preview source without enabling project editing", async () => {
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
+    vi.spyOn(api, "resourceMetadata").mockRejectedValue(new Error("Project or path not found"));
+    vi.spyOn(api, "localPreviewMetadata").mockResolvedValue({ kind: "file", path: "C:\\Users\\me\\notes.md", name: "notes.md" });
+    vi.spyOn(api, "localPreviewContent").mockResolvedValue({ path: "C:\\Users\\me\\notes.md", name: "notes.md", media_type: "text/markdown", content: "# External notes", revision: "1" });
+
+    render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} previewOpenRequest={{ kind: "path", path: "C:\\Users\\me\\notes.md", requestId: "local-file-request" }} />);
+
+    expect(await screen.findByRole("tab", { name: "notes.md" })).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByRole("heading", { name: "External notes" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Edit source" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Copy path" })).toBeInTheDocument();
+  });
+
+  it("accepts slash-prefixed project-relative paths from chat messages", async () => {
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
+    const resourceMetadata = vi.spyOn(api, "resourceMetadata").mockImplementation(async (_projectId, path) => {
+      if (path === "html-slides/china-ess-integrator-landscape-2025-2026/index.html") {
+        return { kind: "file", path, name: "index.html" };
+      }
+      throw new Error("Project or path not found");
+    });
+    vi.spyOn(api, "localPreviewMetadata").mockRejectedValue(new Error("Local path not found"));
+    vi.spyOn(api, "resourcePreviewUrl").mockReturnValue("about:blank");
+    const resourceContent = vi.spyOn(api, "resourceContent").mockResolvedValue({
+      path: "html-slides/china-ess-integrator-landscape-2025-2026/index.html",
+      name: "index.html",
+      media_type: "text/html",
+      content: "<h1>China ESS</h1>",
+      revision: "1",
+    });
+
+    render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} previewOpenRequest={{ kind: "path", path: "/html-slides/china-ess-integrator-landscape-2025-2026/index.html", requestId: "slash-prefixed-project-path" }} />);
+
+    expect(await screen.findByRole("tab", { name: "index.html" })).toHaveAttribute("aria-selected", "true");
+    await waitFor(() => expect(resourceMetadata).toHaveBeenNthCalledWith(2, project.id, "html-slides/china-ess-integrator-landscape-2025-2026/index.html"));
+    await waitFor(() => expect(resourceContent).toHaveBeenCalledWith(project.id, "html-slides/china-ess-integrator-landscape-2025-2026/index.html"));
+  });
+
+  it("prefers POSIX local paths before trying the project-relative fallback", async () => {
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
+    const resourceMetadata = vi.spyOn(api, "resourceMetadata").mockRejectedValue(new Error("Project or path not found"));
+    vi.spyOn(api, "localPreviewMetadata").mockResolvedValue({ kind: "file", path: "/Users/me/notes.md", name: "notes.md" });
+    vi.spyOn(api, "localPreviewContent").mockResolvedValue({ path: "/Users/me/notes.md", name: "notes.md", media_type: "text/markdown", content: "# POSIX note", revision: "1" });
+
+    render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} previewOpenRequest={{ kind: "path", path: "/Users/me/notes.md", requestId: "posix-local-path" }} />);
+
+    expect(await screen.findByRole("heading", { name: "POSIX note" })).toBeInTheDocument();
+    expect(resourceMetadata).toHaveBeenCalledWith(project.id, "/Users/me/notes.md");
+    expect(resourceMetadata).not.toHaveBeenCalledWith(project.id, "Users/me/notes.md");
+  });
+
+  it("opens independent local directories with the system file manager", async () => {
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
+    vi.spyOn(api, "resourceMetadata").mockRejectedValue(new Error("Project or path not found"));
+    vi.spyOn(api, "localPreviewMetadata").mockResolvedValue({ kind: "directory", path: "C:\\Users\\me\\documents", name: "documents" });
+    const openLocalPathExternally = vi.spyOn(api, "openLocalPathExternally").mockResolvedValue({ ok: true });
+
+    render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} previewOpenRequest={{ kind: "path", path: "C:\\Users\\me\\documents", requestId: "local-directory-request" }} />);
+
+    await waitFor(() => expect(openLocalPathExternally).toHaveBeenCalledWith("C:\\Users\\me\\documents"));
+    expect(screen.queryByRole("tab", { name: "documents" })).not.toBeInTheDocument();
+  });
+
   it("shows a clear status when a chat attachment preview can no longer load", async () => {
     vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
 

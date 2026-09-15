@@ -346,6 +346,17 @@ function validateConversation(value: unknown, label = "chat response"): Conversa
   };
 }
 
+function validateTreeItem(value: unknown, label = "project resource response"): TreeItem {
+  const record = expectRecord(value, label);
+  const kind = expectString(record, "kind", label);
+  if (kind !== "directory" && kind !== "file") invalidRuntimeResponse(label);
+  return {
+    name: expectString(record, "name", label),
+    path: expectString(record, "path", label),
+    kind,
+  };
+}
+
 function validateMessage(value: unknown, label = "message response"): Message {
   const record = expectRecord(value, label);
   const role = expectString(record, "role", label);
@@ -633,14 +644,20 @@ export const api = {
   conversations: (projectId: string, state: ConversationState) => request<Conversation[]>(`/projects/${projectId}/conversations?state=${encodeURIComponent(state)}`, undefined, false, false, (body) => expectArray(body, "chat list response", validateConversation)),
   reorderConversations: (projectId: string, state: ConversationState, conversationIds: string[]) => request<Conversation[]>(`/projects/${projectId}/conversations/order`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state, conversation_ids: conversationIds }) }, false, false, (body) => expectArray(body, "chat order response", validateConversation)),
   tree: (id: string, path = "", offset = 0) => request<TreePage>(`/projects/${id}/tree?path=${encodeURIComponent(path)}&offset=${offset}`),
+  resourceMetadata: (projectId: string, path: string) => request<TreeItem>(`/projects/${projectId}/resources/metadata?path=${encodeURIComponent(path)}`, undefined, false, false, validateTreeItem),
+  localPreviewMetadata: (path: string) => request<TreeItem>(`/local-preview/metadata?path=${encodeURIComponent(path)}`, undefined, false, false, validateTreeItem),
   resourceContent: (projectId: string, path: string) => request<ResourceContent>(`/projects/${projectId}/resources/content?path=${encodeURIComponent(path)}`),
+  localPreviewContent: (path: string) => request<ResourceContent>(`/local-preview/content?path=${encodeURIComponent(path)}`),
   saveResourceContent: (projectId: string, path: string, content: string, expectedRevision: string | null) => request<{ path: string; revision: string }>(`/projects/${projectId}/resources/content`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path, content, expected_revision: expectedRevision }) }),
   resourceBlobUrl: (projectId: string, path: string) => `${API}/projects/${projectId}/resources/blob?path=${encodeURIComponent(path)}`,
+  localPreviewBlobUrl: (path: string) => `${API}/local-preview/blob?path=${encodeURIComponent(path)}`,
   attachmentBlobUrl: (attachmentId: string) => `${API}/attachments/${attachmentId}/blob`,
   resourcePreviewUrl: (projectId: string, path: string) => `${PREVIEW_API.origin}/projects/${projectId}/resources/preview/${path.split("/").map(encodeURIComponent).join("/")}`,
+  localPreviewUrl: (path: string) => `${PREVIEW_API.origin}/local-preview/preview/${path.replaceAll("\\", "/").split("/").map(encodeURIComponent).join("/")}`,
   renameResource: (projectId: string, path: string, newName: string) => request<TreeItem>(`/projects/${projectId}/resources/rename`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path, new_name: newName }) }),
   deleteResource: (projectId: string, path: string) => request<{ ok: boolean }>(`/projects/${projectId}/resources?path=${encodeURIComponent(path)}`, { method: "DELETE" }),
   openResourceExternally: (projectId: string, path: string) => request<{ ok: boolean }>(`/projects/${projectId}/resources/open`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) }),
+  openLocalPathExternally: (path: string) => request<{ ok: boolean }>("/local-preview/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) }),
   openExternalUrl: (url: string) => request<{ ok: boolean }>("/external/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url }) }),
   revealResource: (projectId: string, path: string) => request<{ ok: boolean }>(`/projects/${projectId}/resources/reveal`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) }),
   createConversation: (projectId: string, model?: { model_profile_id: string; model_id?: string | null }) => request<Conversation>(`/projects/${projectId}/conversations`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(model || {}) }, false, false, validateConversation),

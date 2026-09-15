@@ -48,6 +48,70 @@ def test_resource_content_is_project_scoped_and_versioned(tmp_path: Path, monkey
     assert saved.json()["revision"] != loaded.json()["revision"]
 
 
+def test_resource_metadata_resolves_project_files_and_directories_without_escaping(tmp_path: Path, monkeypatch):
+    client = resource_client(tmp_path, monkeypatch)
+    workspace = tmp_path / "workspace"
+    project = create_project(client, workspace)
+    directory = workspace / "notes"
+    directory.mkdir()
+    document = directory / "draft.md"
+    document.write_text("draft", encoding="utf-8")
+    outside = tmp_path / "outside.txt"
+    outside.write_text("private", encoding="utf-8")
+
+    file_response = client.get(f"/projects/{project['id']}/resources/metadata", params={"path": str(document)})
+    directory_response = client.get(f"/projects/{project['id']}/resources/metadata", params={"path": "notes"})
+    escaped_response = client.get(f"/projects/{project['id']}/resources/metadata", params={"path": str(outside)})
+
+    assert file_response.status_code == 200
+    assert file_response.json() == {"name": "draft.md", "path": "notes/draft.md", "kind": "file"}
+    assert directory_response.status_code == 200
+    assert directory_response.json() == {"name": "notes", "path": "notes", "kind": "directory"}
+    assert escaped_response.status_code == 404
+
+
+def test_local_preview_resources_are_read_only_and_independent_of_projects(tmp_path: Path, monkeypatch):
+    client = resource_client(tmp_path, monkeypatch)
+    outside = tmp_path / "outside"
+    assets = outside / "assets"
+    assets.mkdir(parents=True)
+    document = outside / "notes.md"
+    document.write_text("# External notes", encoding="utf-8")
+    image = assets / "photo.png"
+    image.write_bytes(b"png")
+    page = outside / "index.html"
+    page.write_text('<img src="assets/photo.png">', encoding="utf-8")
+
+    metadata = client.get("/local-preview/metadata", params={"path": str(document)})
+    content = client.get("/local-preview/content", params={"path": str(document)})
+    blob = client.get("/local-preview/blob", params={"path": str(image)})
+    preview = client.get(f"/local-preview/preview/{page.as_posix()}", headers={"host": "localhost"})
+    asset_preview = client.get(f"/local-preview/preview/{image.as_posix()}", headers={"host": "localhost"})
+    relative = client.get("/local-preview/metadata", params={"path": "notes.md"})
+
+    assert metadata.json() == {"name": "notes.md", "path": str(document.resolve()), "kind": "file"}
+    assert content.json()["content"] == "# External notes"
+    assert blob.status_code == 200
+    assert preview.status_code == 200
+    assert preview.headers["x-content-type-options"] == "nosniff"
+    assert asset_preview.status_code == 200
+    assert relative.status_code == 404
+
+
+def test_local_preview_directories_open_with_the_platform_shell(tmp_path: Path, monkeypatch):
+    client = resource_client(tmp_path, monkeypatch)
+    directory = tmp_path / "outside"
+    directory.mkdir()
+    import app.main as main
+
+    opened: list[str] = []
+    monkeypatch.setattr(main.sys, "platform", "darwin")
+    monkeypatch.setattr(main.subprocess, "Popen", lambda command: opened.append(command))
+
+    assert client.post("/local-preview/open", json={"path": str(directory)}).status_code == 200
+    assert opened == [["open", str(directory.resolve())]]
+
+
 def test_resource_external_open_and_reveal_use_the_project_resource(tmp_path: Path, monkeypatch):
     client = resource_client(tmp_path, monkeypatch)
     workspace = tmp_path / "workspace"

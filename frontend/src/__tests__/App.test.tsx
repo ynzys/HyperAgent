@@ -226,6 +226,35 @@ describe("App transcript scrolling", () => {
     expect(document.querySelector<HTMLIFrameElement>('iframe[title="Web"]')).toBe(frame);
   });
 
+  it("routes chat folders to the file manager and files to the preview rail", async () => {
+    const linkedDetail: Detail = {
+      ...detail,
+      messages: [{ ...detail.messages[0], content: "Open docs/guides or docs/readme.md" }],
+    };
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
+    vi.spyOn(api, "conversation").mockResolvedValue(linkedDetail);
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
+    vi.spyOn(api, "resourceContent").mockResolvedValue({ path: "docs/readme.md", name: "readme.md", media_type: "text/markdown", content: "# Readme", revision: "1" });
+    vi.spyOn(api, "resourceMetadata").mockImplementation(async (_projectId, path) => path === "docs/guides"
+      ? { name: "guides", path: "docs/guides", kind: "directory" }
+      : { name: "readme.md", path: "docs/readme.md", kind: "file" });
+    const openResourceExternally = vi.spyOn(api, "openResourceExternally").mockResolvedValue({ ok: true });
+
+    render(<App />);
+    const projectExpander = await screen.findByLabelText(/(Expand|Collapse) chats for Demo/);
+    if (projectExpander.getAttribute("aria-label")?.startsWith("Expand")) fireEvent.click(projectExpander);
+    fireEvent.click((await screen.findByText("Existing chat")).closest("button")!);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Open docs/guides" }));
+    await waitFor(() => expect(openResourceExternally).toHaveBeenCalledWith(project.id, "docs/guides"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Open docs/readme.md" }));
+    expect(await screen.findByRole("tab", { name: "readme.md" })).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByRole("heading", { name: "Readme" })).toBeInTheDocument();
+  });
+
   it("hides pending approvals whose runs are no longer waiting for approval", async () => {
     const staleApproval = {
       id: "approval-1",

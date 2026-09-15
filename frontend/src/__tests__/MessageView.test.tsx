@@ -32,6 +32,49 @@ describe("MessageView", () => {
     expect(document.querySelector("time")?.dateTime).toBe("2026-08-12T01:02:05.000Z");
   });
 
+  it("routes web URLs and project paths from user and assistant messages", () => {
+    const onOpenReference = vi.fn();
+    const userMessage = { id: "references-user", role: "user" as const, content: "Open frontend/src/App.tsx:93 and https://example.com/docs.", state: "complete", created_at: new Date().toISOString() };
+    const assistantMessage = { id: "references-assistant", role: "assistant" as const, content: "See [documentation](https://example.com/help) and `notes/project plan.md`.", state: "complete", created_at: new Date().toISOString() };
+
+    const { rerender } = render(<MessageView message={userMessage} onOpenReference={onOpenReference} />);
+    fireEvent.click(screen.getByRole("button", { name: "Open frontend/src/App.tsx" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open https://example.com/docs" }));
+
+    rerender(<MessageView message={assistantMessage} onOpenReference={onOpenReference} />);
+    fireEvent.click(screen.getByRole("button", { name: "Open https://example.com/help" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open notes/project plan.md" }));
+
+    expect(onOpenReference.mock.calls.map(([reference]) => reference)).toEqual([
+      { kind: "path", value: "frontend/src/App.tsx" },
+      { kind: "url", value: "https://example.com/docs" },
+      { kind: "url", value: "https://example.com/help" },
+      { kind: "path", value: "notes/project plan.md" },
+    ]);
+  });
+
+  it("does not treat ordinary slash-separated Chinese phrases as paths", () => {
+    const onOpenReference = vi.fn();
+    const message = { id: "slash-phrases", role: "assistant" as const, content: "文件/目录可以保留/删除；真正的路径是 中文/说明.md 和 中文/资料/。", state: "complete", created_at: new Date().toISOString() };
+
+    render(<MessageView message={message} onOpenReference={onOpenReference} />);
+
+    expect(screen.queryByRole("button", { name: "Open 文件/目录" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open 保留/删除" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open 中文/说明.md" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open 中文/资料/" })).toBeInTheDocument();
+  });
+
+  it("recognizes home-relative paths for macOS local preview", () => {
+    const onOpenReference = vi.fn();
+    const message = { id: "home-path", role: "assistant" as const, content: "Open ~/Documents/notes.md.", state: "complete", created_at: new Date().toISOString() };
+
+    render(<MessageView message={message} onOpenReference={onOpenReference} />);
+    fireEvent.click(screen.getByRole("button", { name: "Open ~/Documents/notes.md" }));
+
+    expect(onOpenReference).toHaveBeenCalledWith({ kind: "path", value: "~/Documents/notes.md" });
+  });
+
   it("does not render blank lines before an assistant response", () => {
     const message = {
       id: "leading-blank-line",

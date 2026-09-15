@@ -9,6 +9,7 @@ import { type ComposerSessionState } from "./Composer";
 import { ConversationWorkbench } from "./ConversationWorkbench";
 import { modelCapabilityVersionKey } from "./model-capability-key";
 import { PreviewRail, type MessageImagePreview } from "./preview/PreviewRail";
+import type { PreviewOpenRequest } from "./preview/preview-target";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
 import { WorkspaceProjectList } from "./WorkspaceProjectList";
 import { shouldSuppressWorkspaceContextMenu } from "./workspace-context-menu";
@@ -18,6 +19,7 @@ import { LatestOrderWriteQueue } from "./order-write-queue";
 import { activeRun, activeRunId, useRunLifecycle, type PendingConversationResult } from "./useRunLifecycle";
 import { useManualCompaction } from "./useManualCompaction";
 import { useI18n } from "./i18n";
+import type { ChatReference } from "./ChatLinkedText";
 
 const LAYOUT_STORAGE_KEY = "hyperagent-shell-layout-v1";
 const DEFAULT_SIDEBAR_WIDTH = 280;
@@ -103,6 +105,7 @@ export function App() {
   const [pendingProjectRemoval, setPendingProjectRemoval] = useState<Project | null>(null);
   const [composerSessionStates, setComposerSessionStates] = useState<Record<string, ComposerSessionState>>({});
   const [messageImagePreview, setMessageImagePreview] = useState<(MessageImagePreview & { conversationId: string }) | null>(null);
+  const [previewOpenRequest, setPreviewOpenRequest] = useState<(PreviewOpenRequest & { conversationId: string }) | null>(null);
   const [runtimeReady, setRuntimeReady] = useState(false);
 
   const conversationDragOverlayRootRef = useRef<HTMLDivElement>(null);
@@ -191,6 +194,18 @@ export function App() {
       requestId: crypto.randomUUID(),
       conversationId,
     });
+  }
+
+  function openMessageReference(reference: ChatReference) {
+    const conversationId = state.conversation?.conversation.id;
+    if (!conversationId || !activePreviewWorkspaceKey) return;
+    if (reference.kind === "url") {
+      dispatch({ type: "SET_PREVIEW_OPEN", workspaceKey: activePreviewWorkspaceKey, value: true });
+      setPreviewOpenRequest({ kind: "web", url: reference.value, requestId: crypto.randomUUID(), conversationId });
+      return;
+    }
+    dispatch({ type: "SET_PREVIEW_OPEN", workspaceKey: activePreviewWorkspaceKey, value: true });
+    setPreviewOpenRequest({ kind: "path", path: reference.value, requestId: crypto.randomUUID(), conversationId });
   }
 
   function beginPaneResize(target: PaneResizeTarget) {
@@ -782,6 +797,7 @@ export function App() {
       }}
       onCreateConversation={() => void createConversation()}
       onPreviewImage={previewMessageImage}
+      onOpenReference={(reference) => void openMessageReference(reference)}
       onDecideApproval={(approvalId, decision) => void decideApproval(approvalId, decision)}
       onToggleSidebar={toggleSidebarCollapse}
       onTogglePreview={() => void workspace.togglePreview()}
@@ -799,6 +815,7 @@ export function App() {
       onRecognizeImage={recognizePreviewImage}
       canRecognizeImages={Boolean(state.conversation && state.conversation.conversation.lifecycle_state === "active" && selectedModelCapability?.vision_input)}
       messageImagePreview={messageImagePreview?.conversationId === state.conversation?.conversation.id ? messageImagePreview : null}
+      previewOpenRequest={previewOpenRequest?.conversationId === state.conversation?.conversation.id ? previewOpenRequest : null}
     />
     {previewOpen && !previewMaximized && <div className="pane-resizer preview-resizer" role="separator" aria-orientation="vertical" aria-label={t("chat.resizePreview")} tabIndex={0} onPointerDown={beginPaneResize("preview")} onKeyDown={handlePaneResizeKey("preview")} />}
     {state.notice && <div className="notice" role="alert"><span>{state.notice}</span><button onClick={() => dispatch({ type: "SET", key: "notice", value: null })}>{t("chat.dismiss")}</button></div>}

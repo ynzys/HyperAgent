@@ -600,14 +600,13 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onC
         <button type="button" onClick={() => updateCurrentWorkspace((current) => activeTab?.kind === "web" ? { ...current, webExplorerVisible: !current.webExplorerVisible } : { ...current, explorerVisible: !current.explorerVisible })} title={explorerVisible ? t("preview.hideExplorer") : t("preview.showExplorer")} aria-label={explorerVisible ? t("preview.hideExplorer") : t("preview.showExplorer")}>{explorerVisible ? <ChevronsRight size={16} /> : <ChevronsLeft size={16} />}</button>
       </div>
     </div>
-    <div className="resource-body" ref={resourceBodyRef}>
-      <main className="resource-canvas">
+    <div className={`resource-body${activeTab ? "" : " resource-body-explorer-only"}`} ref={resourceBodyRef}>
+      <main className={`resource-canvas${activeTab ? "" : " resource-canvas-hidden"}`} aria-hidden={!activeTab}>
         {persistentTabContents}
-        {!activeTab && <ResourceContentView projectId="" tab={null} content="" loading={false} error={null} editing={false} onContentChange={() => undefined} onOpenExternal={() => undefined} />}
         {resourceMenu && <div className="resource-context-menu-canvas-dismiss" aria-hidden="true" onPointerDown={() => setResourceMenu(null)} onContextMenu={(event) => { event.preventDefault(); setResourceMenu(null); }} />}
       </main>
       {explorerVisible && <>
-        <div
+        {activeTab && <div
           className="resource-explorer-resizer"
           role="separator"
           aria-orientation="vertical"
@@ -644,7 +643,7 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onC
               setExplorerWidth(explorerWidth - step);
             }
           }}
-        />
+        />}
         <section id="resource-file-explorer" className="resource-explorer" style={{ "--resource-explorer-width": `${explorerWidth}px` } as CSSProperties}>
           <header><strong><button type="button" onClick={() => void openProjectFolder()} disabled={!project} title={t("preview.openProjectFolder")} aria-label={t("preview.openProjectFolder")}><FolderOpen size={15} /></button> {t("preview.files")}</strong><span className="resource-explorer-actions"><button type="button" onClick={() => updateCurrentWorkspace((current) => ({ ...current, showHiddenFiles: !current.showHiddenFiles }))} title={workspace.showHiddenFiles ? t("preview.hideHidden") : t("preview.showHidden")} aria-label={workspace.showHiddenFiles ? t("preview.hideHidden") : t("preview.showHidden")}>{workspace.showHiddenFiles ? <Eye size={15} /> : <EyeOff size={15} />}</button><button type="button" onClick={() => void refreshRoot()} title={t("preview.refreshFiles")} aria-label={t("preview.refreshFiles")}><RefreshCw size={15} /></button></span></header>
           <nav>{project ? <ResourceTree items={tree} expanded={expanded} children={children} nextOffsets={workspace.nextOffsets} selectedPath={activeTab?.kind === "file" && !activeTab.previewUrl ? activeTab.path : null} showHiddenFiles={workspace.showHiddenFiles} onToggleDirectory={(item) => void toggleDirectory(item)} onOpenFile={openFile} onContextMenu={(item, position) => setResourceMenu({ item, position })} onLoadMore={(path) => void loadMoreResources(path)} /> : <div className="resource-explorer-empty">{t("preview.selectProject")}</div>}</nav>

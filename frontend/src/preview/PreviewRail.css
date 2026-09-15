@@ -109,6 +109,8 @@
 
 .resource-body { min-width: 0; min-height: 0; flex: 1 1 0; display: flex; overflow: hidden; }
 .resource-canvas { position: relative; min-width: 0; min-height: 0; height: 100%; flex: 1 1 0; display: flex; overflow: hidden; background: var(--surface); }
+.resource-canvas-hidden { display: none; }
+.resource-body-explorer-only .resource-explorer { width: 100%; flex: 1 1 0; }
 .resource-explorer-resizer { position: relative; z-index: 1; flex: 0 0 0; width: 0; cursor: ew-resize; touch-action: none; user-select: none; }
 .resource-explorer-resizer::before { position: absolute; z-index: 1; top: 0; bottom: 0; left: 0; width: 1px; background: var(--border-subtle); content: ""; opacity: .9; }
 .resource-explorer-resizer::after { position: absolute; top: 0; bottom: 0; left: -4px; width: 8px; background: transparent; content: ""; }

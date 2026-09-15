@@ -98,10 +98,30 @@ describe("PreviewRail", () => {
     await waitFor(() => expect(openProjectDirectory).toHaveBeenCalledWith(project.id));
   });
 
-  it("resizes the file explorer only within the preview workspace bounds", async () => {
-    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
+  it("uses the whole preview body for the file explorer until a tab is opened", async () => {
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [{ name: "notes.md", path: "notes.md", kind: "file" }] });
+    vi.spyOn(api, "resourceContent").mockResolvedValue({ path: "notes.md", name: "notes.md", media_type: "text/markdown", content: "# Notes", revision: "1" });
 
     render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
+    const body = document.querySelector<HTMLElement>(".resource-body")!;
+    expect(body).toHaveClass("resource-body-explorer-only");
+    expect(document.querySelector(".resource-canvas")).toHaveClass("resource-canvas-hidden");
+    expect(screen.queryByRole("separator", { name: "Resize file explorer" })).not.toBeInTheDocument();
+
+    fireEvent.click(await screen.findByRole("button", { name: "notes.md" }));
+    await screen.findByRole("tab", { name: "notes.md" });
+    expect(body).not.toHaveClass("resource-body-explorer-only");
+    expect(document.querySelector(".resource-canvas")).not.toHaveClass("resource-canvas-hidden");
+    expect(screen.getByRole("separator", { name: "Resize file explorer" })).toBeInTheDocument();
+  });
+
+  it("resizes the file explorer only within the preview workspace bounds", async () => {
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [{ name: "notes.md", path: "notes.md", kind: "file" }] });
+    vi.spyOn(api, "resourceContent").mockResolvedValue({ path: "notes.md", name: "notes.md", media_type: "text/markdown", content: "# Notes", revision: "1" });
+
+    render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "notes.md" }));
+    await screen.findByRole("tab", { name: "notes.md" });
     await screen.findByRole("button", { name: "Refresh files" });
     const body = document.querySelector<HTMLDivElement>(".resource-body")!;
     vi.spyOn(body, "getBoundingClientRect").mockReturnValue({ left: 0, right: 600, top: 0, bottom: 400, width: 600, height: 400, x: 0, y: 0, toJSON: () => ({}) } as DOMRect);

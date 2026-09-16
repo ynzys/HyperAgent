@@ -1365,6 +1365,7 @@ class RuntimeService:
                 self.store.clear_manual_compaction_notices(run.conversation_id)
 
     _POLL_BACKOFF = (0.05, 0.1, 0.2, 0.5)
+    _CANCEL_JOIN_TIMEOUT_SECONDS = 2.0
 
     async def events(self, run_id: str, after_sequence: int = 0) -> AsyncIterator[RuntimeEvent]:
         next_sequence = after_sequence
@@ -1384,6 +1385,25 @@ class RuntimeService:
             # durable log gives every SSE subscriber an independent cursor.
             await asyncio.sleep(self._POLL_BACKOFF[min(empty_polls, len(self._POLL_BACKOFF) - 1)])
 
+    async def _interrupt_run_transport(self, run_id: str, task: asyncio.Task[None] | None) -> None:
+        """Best-effort interrupt that must not pin the cancel HTTP request."""
+
+        timeout = self._CANCEL_JOIN_TIMEOUT_SECONDS
+        cancel_adapter = getattr(self.adapter, "cancel_run", None)
+        if callable(cancel_adapter):
+            try:
+                await asyncio.wait_for(asyncio.to_thread(cancel_adapter, run_id), timeout=timeout)
+            except TimeoutError:
+                logger.warning("Adapter cancel_run timed out run_id=%s", run_id)
+        if task is None or task.done():
+            return
+        try:
+            await asyncio.wait_for(task, timeout=timeout)
+        except TimeoutError:
+            logger.warning("Run worker did not stop after cancel run_id=%s", run_id)
+        except asyncio.CancelledError:
+            pass
+
     async def cancel(self, run_id: str):
         run = self.store.run(run_id)
         # Serialize with decide_approval/resume so a queued resume cannot race a cancellation.
@@ -1398,16 +1418,10 @@ class RuntimeService:
                 cancel_event.set()
             if task and not task.done():
                 task.cancel()
-            cancel_adapter = getattr(self.adapter, "cancel_run", None)
-            if callable(cancel_adapter):
-                await asyncio.to_thread(cancel_adapter, run_id)
-            if task and not task.done():
-                try:
-                    await task
-                except asyncio.CancelledError:
-                    pass
-
+            # Persist cancellation before joining the worker. Close/HTTP can block
+            # in a thread that asyncio cancellation cannot interrupt.
             self._record_cancellation(run_id)
+            await self._interrupt_run_transport(run_id, task)
             run = self.store.run(run_id)
             if run.status != RunStatus.CANCELLED:
                 raise RuntimeError("Run finished before it could be cancelled")

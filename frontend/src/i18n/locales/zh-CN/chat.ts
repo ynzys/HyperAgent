@@ -129,6 +129,7 @@ export const chat = {
   "chat.projectScope": "项目",
   "chat.attachImage": "附加图片",
   "chat.stopping": "正在停止...",
+  "chat.stopTimedOut": "停止没有完成，可以再试一次。",
   "chat.stopRun": "停止任务",
   "chat.sendMessage": "发送消息",
   "chat.runtime": "运行时：{phase}",

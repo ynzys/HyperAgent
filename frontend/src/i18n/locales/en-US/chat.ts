@@ -129,6 +129,7 @@ export const chat = {
   "chat.projectScope": "Project",
   "chat.attachImage": "Attach image",
   "chat.stopping": "Stopping...",
+  "chat.stopTimedOut": "Stop did not finish. You can try again.",
   "chat.stopRun": "Stop run",
   "chat.sendMessage": "Send message",
   "chat.runtime": "Runtime: {phase}",

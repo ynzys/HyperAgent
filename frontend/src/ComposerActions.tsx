@@ -26,7 +26,9 @@ export function ComposerActions({ conversationId, profiles, modelIdsByProfile, s
     <div className="composer-controls-spacer" />
     <ModelPicker conversationId={conversationId} profiles={profiles} modelIdsByProfile={modelIdsByProfile} selectedProfileId={selectedProfileId} selectedModelId={selectedModelId} selectedModelCapability={selectedModelCapability} disabled={modelSelectionDisabled} onSelect={onModelSelect} onVisionInputChange={onVisionInputChange} />
     {runActive
-      ? (cancelling ? <span className="composer-btn cancelling">{t("chat.stopping")}</span> : <button type="button" className="composer-btn stop" onClick={onCancel} disabled={!canStop} title={t("chat.stopRun")} aria-label={t("chat.stopRun")}><CircleStop size={28} strokeWidth={1.5} /></button>)
+      ? (cancelling
+        ? <button type="button" className="composer-btn cancelling" disabled title={t("chat.stopping")} aria-label={t("chat.stopping")}>{t("chat.stopping")}</button>
+        : <button type="button" className="composer-btn stop" onClick={onCancel} disabled={!canStop} title={t("chat.stopRun")} aria-label={t("chat.stopRun")}><CircleStop size={28} strokeWidth={1.5} /></button>)
       : <button type="submit" className="composer-btn send" disabled={submitDisabled} title={t("chat.sendMessage")} aria-label={t("chat.sendMessage")}><CircleArrowUp size={28} strokeWidth={1.5} /></button>}
   </>;
 }

@@ -1,6 +1,8 @@
 import asyncio
 import importlib
 import sqlite3
+import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -29,6 +31,26 @@ class BlockingAdapter:
 
     def cancel_run(self, run_id: str) -> None:
         self.cancelled_run_ids.append(run_id)
+
+
+class BlockingCancelAdapter:
+    """cancel_run blocks in a thread, matching a stuck HTTP/tool close."""
+
+    def __init__(self) -> None:
+        self.started = asyncio.Event()
+        self.cancel_entered = threading.Event()
+        self.release_cancel = threading.Event()
+        self.cancelled_run_ids: list[str] = []
+
+    async def start(self, _request):
+        self.started.set()
+        yield RuntimeEvent(kind="assistant_delta", payload={"text": "Partial reply"})
+        await asyncio.Event().wait()
+
+    def cancel_run(self, run_id: str) -> None:
+        self.cancelled_run_ids.append(run_id)
+        self.cancel_entered.set()
+        self.release_cancel.wait(timeout=30)
 
 
 class SequencedAdapter:
@@ -544,3 +566,33 @@ def test_cancel_endpoint_rejects_missing_and_finished_runs(tmp_path: Path, monke
     assert client.post("/runs/missing/cancel").status_code == 404
     assert client.post(f"/runs/{run.id}/cancel").status_code == 409
     assert client.get("/runs/missing/events").status_code == 404
+
+
+def test_cancel_returns_when_adapter_close_blocks(tmp_path: Path):
+    async def scenario() -> None:
+        service, store, conversation_id = runtime_service(tmp_path)
+        adapter = BlockingCancelAdapter()
+        service.adapter = adapter
+        service._CANCEL_JOIN_TIMEOUT_SECONDS = 0.05
+
+        _message, run, _queued = await service.start(conversation_id, "keep working")
+        await adapter.started.wait()
+        await wait_for(
+            lambda: any(
+                message.run_id == run.id and message.content == "Partial reply"
+                for message in store.conversation_detail(conversation_id).messages
+            )
+        )
+
+        started = time.perf_counter()
+        cancelled = await service.cancel(run.id)
+        elapsed = time.perf_counter() - started
+        adapter.release_cancel.set()
+
+        assert cancelled.status == RunStatus.CANCELLED
+        assert elapsed < 1.0
+        assert adapter.cancel_entered.wait(timeout=1)
+        assert adapter.cancelled_run_ids == [run.id]
+        assert store.run(run.id).status == RunStatus.CANCELLED
+
+    asyncio.run(scenario())

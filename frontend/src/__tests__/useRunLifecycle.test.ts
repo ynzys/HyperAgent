@@ -122,6 +122,8 @@ function ApprovalLifecycleHarness({ sendRef }: { sendRef: { current: ((content: 
     "div",
     null,
     ...(state.conversation?.runs.map((item) => createElement("span", { key: item.id }, `${item.id}:side-effects:${item.side_effect_event_count}`)) || []),
+    ...(state.conversation?.runs.map((item) => createElement("span", { key: `${item.id}-status` }, `${item.id}:${item.status}`)) || []),
+    ...(state.conversation?.messages.filter((item) => item.role === "assistant").map((item) => createElement("span", { key: item.id }, `${item.id}:${item.state}`)) || []),
     ...(state.conversation?.approvals.map((item) => createElement("span", { key: item.id }, `${item.id}:${item.status}`)) || []),
     state.notice && createElement("span", { role: "alert" }, state.notice),
   );
@@ -231,5 +233,39 @@ describe("approval lifecycle recovery", () => {
 
     await act(async () => { resolveFirstRefresh!(detail(approval)); });
     expect(screen.getByText("approval-1:approved")).toBeInTheDocument();
+  });
+
+  it("stops the thinking placeholder when approval is required even if refresh fails", async () => {
+    const approval: Approval = {
+      id: "approval-1",
+      run_id: runId,
+      status: "pending",
+      action_kind: "deepagents.tool-interrupt",
+      action_payload: { tools: [{ name: "read_file" }] },
+      requested_at: "2026-07-29T00:00:01Z",
+    };
+    const sendRef: { current: ((content: string) => Promise<void>) | null } = { current: null };
+    let eventHandler: ((event: RunEvent) => void) | null = null;
+    vi.spyOn(api, "send").mockResolvedValue({
+      message: { id: "message-1", run_id: runId, role: "user", content: "Read the file", state: "complete", created_at: "2026-07-29T00:00:00Z" },
+      run: { id: runId, trigger_message_id: "message-1", status: "resolving", sequence: 1, capability_summary: null, side_effect_event_count: 0 },
+      queued: false,
+    });
+    vi.spyOn(api, "events").mockImplementation((_runId, handler) => {
+      eventHandler = handler;
+      return { close: vi.fn() };
+    });
+    vi.spyOn(api, "conversation").mockRejectedValue(new Error("offline"));
+
+    render(createElement(ApprovalLifecycleHarness, { sendRef }));
+    await act(async () => { await sendRef.current!("Read the file"); });
+    await waitFor(() => expect(eventHandler).not.toBeNull());
+    await act(async () => { eventHandler!({ kind: "assistant_delta", sequence: 1, payload: { text: "\n\n" } }); });
+    expect(await screen.findByText("stream-run-1:streaming")).toBeInTheDocument();
+    await act(async () => { eventHandler!({ kind: "approval_required", sequence: 2, payload: { approval } }); });
+
+    expect(await screen.findByText("stream-run-1:complete")).toBeInTheDocument();
+    expect(screen.getByText("run-1:waiting_approval")).toBeInTheDocument();
+    expect(screen.getByText("approval-1:pending")).toBeInTheDocument();
   });
 });

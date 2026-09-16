@@ -3,6 +3,8 @@ import { PRODUCT_NAME, RUNTIME_WRITE_TOKEN_HEADER, viteEnvName } from "./product
 
 const API = (import.meta.env[viteEnvName("API_URL")] as string | undefined) || "http://127.0.0.1:8765";
 const SMOKE_PROJECT_PATH = (import.meta.env[viteEnvName("SMOKE_PROJECT_PATH")] as string | undefined)?.trim();
+export const CANCEL_REQUEST_TIMEOUT_MS = 8_000;
+export const EVENT_STREAM_STALL_MS = 8_000;
 const PREVIEW_API = new URL(API);
 
 // Project HTML runs on localhost, a separate origin from the Runtime API on 127.0.0.1.
@@ -674,7 +676,7 @@ export const api = {
   compactConversation: (id: string) => request<CompactionResult>(`/conversations/${id}/compact`, { method: "POST" }),
   send: sendMessage,
   decideApproval: (id: string, decision: ApprovalDecision) => request<{ approval: Approval; run: Run }>(`/approvals/${id}/decision`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ decision }) }),
-  cancel: (id: string) => request(`/runs/${id}/cancel`, { method: "POST" }),
+  cancel: (id: string) => request(`/runs/${id}/cancel`, { method: "POST", signal: AbortSignal.timeout(CANCEL_REQUEST_TIMEOUT_MS) }),
   profiles: () => request<Profile[]>("/model-profiles"),
   saveProfile: (profile: ProfileInput) => request<Profile>("/model-profiles", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(profile) }),
   setDefaultProfile: (id: string) => request<Profile>(`/model-profiles/${id}/default`, { method: "POST" }),
@@ -731,8 +733,24 @@ export const api = {
   mcpServerDiscovery: (scope: McpScope, serverId: string, projectId?: string) => request<McpDiscovery>(`/mcp/servers/${scope}/${encodeURIComponent(serverId)}/discovery${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`),
   events: (runId: string, handler: (event: RunEvent) => void): RunEventStream => {
     const stream = new EventSource(`${API}/runs/${runId}/events`);
+    let ended = false;
+    let stallTimer: number | undefined;
+    const clearStallTimer = () => {
+      if (stallTimer !== undefined) {
+        window.clearTimeout(stallTimer);
+        stallTimer = undefined;
+      }
+    };
+    const finish = () => {
+      if (ended) return;
+      ended = true;
+      clearStallTimer();
+      if (stream.readyState !== EventSource.CLOSED) stream.close();
+      handler({ kind: "end", sequence: null, payload: {} });
+    };
     for (const kind of RUN_EVENT_SOURCE_KINDS) {
       stream.addEventListener(kind, (event) => {
+        clearStallTimer();
         try {
           const parsed = parseRunEventFrame(kind, JSON.parse((event as MessageEvent).data));
           if (parsed) handler(parsed);
@@ -743,9 +761,20 @@ export const api = {
     }
     stream.onerror = () => {
       // Transient failures stay CONNECTING: the browser reconnects with Last-Event-ID.
-      // Only a server-closed stream without a terminal event is treated as end.
-      if (stream.readyState === EventSource.CLOSED) handler({ kind: "end", sequence: null, payload: {} });
+      // A stream that never reopens is treated as end so Stop/event log cannot hang.
+      if (stream.readyState === EventSource.CLOSED) {
+        finish();
+        return;
+      }
+      if (stallTimer !== undefined) return;
+      stallTimer = window.setTimeout(finish, EVENT_STREAM_STALL_MS);
     };
-    return stream;
+    return {
+      close: () => {
+        ended = true;
+        clearStallTimer();
+        stream.close();
+      },
+    };
   },
 };

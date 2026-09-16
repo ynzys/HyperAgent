@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { createElement, useReducer, useRef } from "react";
-import { describe, expect, it, vi } from "vitest";
-import { api, type Detail, type Message, type Run, type RunEvent } from "../api";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { api, CANCEL_REQUEST_TIMEOUT_MS, EVENT_STREAM_STALL_MS, type Detail, type Message, type Run, type RunEvent } from "../api";
 import { appReducer, createInitialState } from "../app-state";
 import { useRunLifecycle } from "../useRunLifecycle";
 
@@ -49,6 +49,27 @@ describe("SSE stream robustness", () => {
     source.readyState = FakeEventSource.CLOSED;
     source.onerror?.();
     expect(kinds).toEqual(["end"]);
+  });
+
+  it("ends a stream that stays reconnecting after an error", () => {
+    vi.useFakeTimers();
+    try {
+      (globalThis as unknown as { EventSource: unknown }).EventSource = FakeEventSource;
+      FakeEventSource.instances = [];
+      const kinds: string[] = [];
+      api.events(runId, (event) => { kinds.push(event.kind); });
+      const source = FakeEventSource.instances.at(-1)!;
+
+      source.readyState = FakeEventSource.CONNECTING;
+      source.onerror?.();
+      expect(kinds).toEqual([]);
+
+      vi.advanceTimersByTime(EVENT_STREAM_STALL_MS);
+      expect(kinds).toEqual(["end"]);
+      expect(source.close).toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -132,5 +153,71 @@ describe("run recovery", () => {
     await act(async () => { eventHandler!({ kind: "end", sequence: null, payload: {} }); });
     await waitFor(() => expect(screen.getByTestId("active")).toHaveTextContent("false"));
     expect(screen.getByRole("alert")).toHaveTextContent("could not be refreshed");
+  });
+});
+
+function CancelHarness({ hooksRef }: { hooksRef: { current: ReturnType<typeof useRunLifecycle> | null } }) {
+  const [state, dispatch] = useReducer(appReducer, {
+    ...createInitialState(),
+    selectedConversationId: conversationId,
+    conversation: detail([runningRun]),
+  });
+  const selectedConversationIdRef = useRef<string | null>(conversationId);
+  const watchedRunIdsRef = useRef(new Set<string>());
+  const shouldFollowTranscriptRef = useRef(false);
+  const lifecycle = useRunLifecycle({
+    state,
+    dispatch,
+    selectedConversationIdRef,
+    watchedRunIdsRef,
+    shouldFollowTranscriptRef,
+    refreshConversationList: vi.fn().mockResolvedValue(undefined),
+    isArchivedConversation: false,
+    selectedConversationActiveRunId: runId,
+    isCancellingSelectedRun: state.cancellingRunIds.has(runId),
+  });
+  hooksRef.current = lifecycle;
+
+  return createElement(
+    "div",
+    null,
+    createElement("span", { "data-testid": "cancelling" }, String(state.cancellingRunIds.has(runId))),
+    createElement("span", { "data-testid": "active" }, String(Boolean(state.activeRunIdsByConversation[conversationId]))),
+    createElement("span", { "data-testid": "run-status" }, state.conversation?.runs[0]?.status || ""),
+    createElement("span", { "data-testid": "assistant-state" }, state.conversation?.messages.find((message) => message.role === "assistant")?.state || "none"),
+    state.notice && createElement("span", { role: "alert" }, state.notice),
+  );
+}
+
+describe("run cancellation recovery", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("clears stopping state after a successful cancel even without an SSE end event", async () => {
+    vi.spyOn(api, "cancel").mockResolvedValue(undefined);
+    vi.spyOn(api, "conversation").mockResolvedValue(detail([{ ...runningRun, status: "cancelled" }]));
+    const hooksRef: { current: ReturnType<typeof useRunLifecycle> | null } = { current: null };
+    render(createElement(CancelHarness, { hooksRef }));
+
+    await act(async () => { await hooksRef.current!.cancel(); });
+    expect(screen.getByTestId("cancelling")).toHaveTextContent("false");
+    expect(screen.getByTestId("active")).toHaveTextContent("false");
+    expect(screen.getByTestId("run-status")).toHaveTextContent("cancelled");
+  });
+
+  it("restores the stop button if cancel never returns", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(api, "cancel").mockReturnValue(new Promise(() => {}));
+    vi.spyOn(api, "conversation").mockResolvedValue(detail([runningRun]));
+    const hooksRef: { current: ReturnType<typeof useRunLifecycle> | null } = { current: null };
+    render(createElement(CancelHarness, { hooksRef }));
+
+    const pending = hooksRef.current!.cancel();
+    await act(async () => { vi.advanceTimersByTime(CANCEL_REQUEST_TIMEOUT_MS); await pending; });
+    expect(screen.getByTestId("cancelling")).toHaveTextContent("false");
+    expect(screen.getByRole("alert")).toHaveTextContent("Stop did not finish");
+    vi.useRealTimers();
   });
 });

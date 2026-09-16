@@ -1,5 +1,5 @@
 import { useEffect, useRef, type Dispatch, type MutableRefObject } from "react";
-import { api, type AgentMode, type Approval, type Message, type MessageAttachment, type Run, type RunEventStream } from "./api";
+import { api, CANCEL_REQUEST_TIMEOUT_MS, type AgentMode, type Approval, type Message, type MessageAttachment, type Run, type RunEventStream } from "./api";
 import type { AppAction, AppState } from "./app-state";
 import { useI18n } from "./i18n";
 
@@ -185,6 +185,22 @@ export function useRunLifecycle({
     }});
   }
 
+  function settleLiveAssistant(conversationId: string, runId: string, runStatus?: string) {
+    dispatch({ type: "SET_CONVERSATION", value: null, transform: (current) => {
+      if (current.conversation.id !== conversationId) return current;
+      const messages = current.messages.map((message) => (
+        message.run_id === runId && message.role === "assistant" && message.state === "streaming"
+          ? { ...message, state: "complete", completed_at: message.completed_at || new Date().toISOString() }
+          : message
+      ));
+      const runs = runStatus
+        ? current.runs.map((run) => run.id === runId && ACTIVE_RUN_STATUSES.has(run.status) ? { ...run, status: runStatus } : run)
+        : current.runs;
+      const conversation = runStatus ? { ...current.conversation, active_run_status: runStatus } : current.conversation;
+      return { ...current, messages, runs, conversation };
+    }});
+  }
+
   function applyApprovalEvent(conversationId: string, runId: string, kind: "approval_required" | "approval_resolved", payload: unknown) {
     const approval = approvalFromEventPayload(payload, runId, kind);
     if (!approval || approval.run_id !== runId) {
@@ -235,6 +251,7 @@ export function useRunLifecycle({
     const finishRun = async () => {
       if (finished) return;
       finished = true;
+      settleLiveAssistant(conversationId, runId);
       stream.close();
       activeStreamsRef.current.delete(runId);
       watchedRunIdsRef.current.delete(runId);
@@ -269,6 +286,7 @@ export function useRunLifecycle({
       }
       if (LIVE_SIDE_EFFECT_RUN_EVENT_KINDS.has(event.kind)) markRunSideEffect(conversationId, runId);
       if (event.kind === "approval_required" || event.kind === "approval_resolved") {
+        if (event.kind === "approval_required") settleLiveAssistant(conversationId, runId, "waiting_approval");
         applyApprovalEvent(conversationId, runId, event.kind, event.payload);
         return;
       }
@@ -323,13 +341,38 @@ export function useRunLifecycle({
 
   async function cancel() {
     if (!state.conversation || !selectedConversationActiveRunId || isCancellingSelectedRun) return;
+    const conversationId = state.conversation.conversation.id;
     const runId = selectedConversationActiveRunId;
     dispatch({ type: "SET", key: "cancellingRunIds", value: new Set(state.cancellingRunIds).add(runId) });
+    let timer = 0;
+    const timedOut = new Promise<never>((_, reject) => {
+      timer = window.setTimeout(() => reject(Object.assign(new Error(t("chat.stopTimedOut")), { name: "AbortError" })), CANCEL_REQUEST_TIMEOUT_MS);
+    });
+    let cancelError: Error | null = null;
     try {
-      await api.cancel(runId);
+      await Promise.race([api.cancel(runId), timedOut]);
     } catch (error) {
-      dispatch({ type: "SET", key: "notice", value: (error as Error).message });
+      cancelError = error as Error;
+    } finally {
+      window.clearTimeout(timer);
+    }
+    try {
+      const refreshed = await api.conversation(conversationId);
+      if (selectedConversationIdRef.current === conversationId) dispatch({ type: "SET_CONVERSATION", value: refreshed });
+      const nextRun = activeRun(refreshed.runs);
+      if (!nextRun || nextRun.id !== runId) {
+        dispatch({ type: "MARK_CONVERSATION_RUN", conversationId, active: false, runId });
+        cancelError = null;
+      } else {
+        settleLiveAssistant(conversationId, runId);
+      }
+    } catch {
+      settleLiveAssistant(conversationId, runId);
+    } finally {
       dispatch({ type: "SET", key: "cancellingRunIds", value: (() => { const next = new Set(state.cancellingRunIds); next.delete(runId); return next; })() });
+      if (cancelError && selectedConversationIdRef.current === conversationId) {
+        dispatch({ type: "SET", key: "notice", value: cancelError.name === "AbortError" ? t("chat.stopTimedOut") : cancelError.message });
+      }
     }
   }
 

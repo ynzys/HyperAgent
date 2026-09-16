@@ -8,7 +8,9 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [0.2.36] - 2026-09-16
 
-- Rename the shipped product identity from HyperAgent to HydroAgent. The display name, app identifier, data directory, environment variables, request-token header, sidecar, updater URL, and OSS prefix are now defined in product.config.json. Existing local .hyperagent profiles are adopted into .hydroagent on first launch. GitHub updater variables now point at the hydroagent OSS prefix. The GitHub repository is now ynzys/HydroAgent; the old HyperAgent URL redirects.
+- Rename the shipped product identity from HyperAgent to HydroAgent. The app identifier, data directory, environment variables, request-token header, sidecar, updater URL, and OSS prefix are now defined in product.config.json. Existing local .hyperagent profiles are adopted into .hydroagent on first launch. GitHub updater variables now point at the hydroagent OSS prefix. The GitHub repository is now ynzys/HydroAgent; the old HyperAgent URL redirects.
+- Show Hydro Desktop only in the sidebar brand; the window title, installer, download artifacts, and updater stay HydroAgent.
+- Clear stale Tauri debug caches after a checkout folder rename so local start/stop scripts stay on this repo.
 - Bump release version to `0.2.36`.
 
 ## [0.2.35] - 2026-09-14

@@ -2,6 +2,7 @@ import productConfig from "../../product.config.json";
 
 export const PRODUCT = productConfig;
 export const PRODUCT_NAME = productConfig.productName;
+export const PRODUCT_DISPLAY_NAME = productConfig.displayName || productConfig.productName;
 export const PRODUCT_NAME_UPPER = productConfig.productName.toUpperCase();
 export const PRODUCT_SLUG = productConfig.slug;
 export const TECHNICAL_PREFIX = productConfig.technicalPrefix;

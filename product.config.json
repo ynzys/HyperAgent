@@ -1,5 +1,6 @@
 {
   "productName": "HydroAgent",
+  "displayName": "Hydro Desktop",
   "slug": "hydroagent",
   "technicalPrefix": "HYDROAGENT",
   "appIdentifier": "com.hydroagent.desktop",

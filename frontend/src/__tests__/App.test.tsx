@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App, mergePendingConversationResults } from "../App";
+import { PRODUCT_DISPLAY_NAME } from "../product";
 import { api, type Conversation, type Detail, type Project } from "../api";
 import { createInitialState } from "../app-state";
 
@@ -352,7 +353,7 @@ describe("App transcript scrolling", () => {
     vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
 
     render(<App />);
-    await screen.findByText("HydroAgent");
+    await screen.findByText(PRODUCT_DISPLAY_NAME);
 
     fireEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }));
 
@@ -373,7 +374,7 @@ describe("App transcript scrolling", () => {
     vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
 
     render(<App />);
-    await screen.findByText("HydroAgent");
+    await screen.findByText(PRODUCT_DISPLAY_NAME);
     const shell = document.querySelector<HTMLElement>(".shell")!;
 
     fireEvent.pointerDown(screen.getByRole("separator", { name: "Resize sidebar" }), { button: 0, clientX: 300, pointerId: 1 });
@@ -398,7 +399,7 @@ describe("App transcript scrolling", () => {
     vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
 
     render(<App />);
-    await screen.findByText("HydroAgent");
+    await screen.findByText(PRODUCT_DISPLAY_NAME);
 
     const shell = document.querySelector<HTMLElement>(".shell")!;
     expect(shell).toHaveAttribute("data-theme", "light");
@@ -413,7 +414,7 @@ describe("App transcript scrolling", () => {
     vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
 
     render(<App />);
-    await screen.findByText("HydroAgent");
+    await screen.findByText(PRODUCT_DISPLAY_NAME);
 
     const shell = document.querySelector<HTMLElement>(".shell")!;
     expect(shell).toHaveAttribute("data-theme", "light");
@@ -428,7 +429,7 @@ describe("App transcript scrolling", () => {
     vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
 
     const first = render(<App />);
-    await screen.findByText("HydroAgent");
+    await screen.findByText(PRODUCT_DISPLAY_NAME);
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     await screen.findByRole("heading", { name: "Model configurations" });
     fireEvent.click(screen.getByRole("button", { name: "Appearance" }));
@@ -442,7 +443,7 @@ describe("App transcript scrolling", () => {
 
     first.unmount();
     render(<App />);
-    await screen.findByText("HydroAgent");
+    await screen.findByText(PRODUCT_DISPLAY_NAME);
     const shell = document.querySelector<HTMLElement>(".shell")!;
     expect(shell).toHaveAttribute("data-theme", "light");
     expect(shell).toHaveAttribute("data-accent", "neutral");
@@ -455,7 +456,7 @@ describe("App transcript scrolling", () => {
     vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
 
     render(<App />);
-    await screen.findByText("HydroAgent");
+    await screen.findByText(PRODUCT_DISPLAY_NAME);
     fireEvent.click(screen.getByRole("button", { name: "Open preview" }));
     const shell = document.querySelector<HTMLElement>(".shell")!;
 

@@ -3,8 +3,16 @@ $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "product.ps1")
 $ErrorActionPreference = "SilentlyContinue"
 
+$root = Split-Path -Parent $PSScriptRoot
+$rootPrefix = [IO.Path]::GetFullPath($root).TrimEnd("\") + "\"
+
 Write-Host "=== $($Product.productName) 停止 ===" -ForegroundColor Cyan
 $stopFailed = $false
+
+function Test-CurrentRepoApp([System.Diagnostics.Process]$process) {
+    if (-not $process.Path) { return $false }
+    return $process.Path.StartsWith($rootPrefix, [StringComparison]::OrdinalIgnoreCase)
+}
 
 function Test-PortFree([int]$port) {
     return -not (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue)
@@ -41,7 +49,7 @@ if ($uvicornProcs) {
 # 2. 停止 Tauri app.exe + tauri dev 进程链
 Write-Host "[2/3] 停止 Tauri App..." -ForegroundColor Yellow
 $tauriProcs = Get-Process -Name "app" -ErrorAction SilentlyContinue |
-    Where-Object { $_.Path -like "*HydroAgent*" -or $_.Path -like "*HyperAgent*" }
+    Where-Object { Test-CurrentRepoApp $_ }
 if ($tauriProcs) {
     $tauriProcs | ForEach-Object {
         Write-Host "  停止 PID $($_.Id) (Tauri App)" -ForegroundColor Gray
@@ -49,7 +57,7 @@ if ($tauriProcs) {
     }
     Start-Sleep -Milliseconds 500
     $remainingApp = Get-Process -Name "app" -ErrorAction SilentlyContinue |
-        Where-Object { $_.Path -like "*HydroAgent*" -or $_.Path -like "*HyperAgent*" }
+        Where-Object { Test-CurrentRepoApp $_ }
     if ($remainingApp) {
         Write-Host "  Tauri App 仍有进程残留" -ForegroundColor Red
         $stopFailed = $true

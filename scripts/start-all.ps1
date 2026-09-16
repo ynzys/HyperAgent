@@ -87,6 +87,29 @@ function Update-SidecarIfNeeded {
     Write-Host "  [0/4] Sidecar 构建完成 ✅" -ForegroundColor Green
 }
 
+function Clear-StaleTauriTarget {
+    $srcTauri = Join-Path $root "frontend\src-tauri"
+    $depFile = Join-Path $srcTauri "target\debug\app.d"
+    if (-not (Test-Path -LiteralPath $depFile)) { return }
+    $expected = [IO.Path]::GetFullPath($srcTauri)
+    $line = Get-Content -LiteralPath $depFile -TotalCount 1 -ErrorAction SilentlyContinue
+    if (-not $line) { return }
+    if ($line.IndexOf($expected, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return }
+    Write-Host "  检测到 Tauri 构建缓存仍指向旧目录，正在清理..." -ForegroundColor Yellow
+    if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
+        throw "Tauri 构建缓存来自其他目录，但未找到 cargo，无法自动清理。"
+    }
+    Push-Location $srcTauri
+    try {
+        & cargo clean
+        if ($LASTEXITCODE -ne 0) {
+            throw "cargo clean 失败，退出码: $LASTEXITCODE"
+        }
+    } finally {
+        Pop-Location
+    }
+}
+
 function Wait-ForRuntime([int]$port, [int]$timeoutSeconds) {
     $deadline = (Get-Date).AddSeconds($timeoutSeconds)
     do {
@@ -197,6 +220,7 @@ try {
     Write-Host "  Vite 页面可用 ✅" -ForegroundColor Green
 
     Write-Host "[3/3] 启动 Tauri App..." -ForegroundColor Yellow
+    Clear-StaleTauriTarget
     Push-Location (Join-Path $root "frontend")
     try {
         npm.cmd run tauri dev

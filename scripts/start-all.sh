@@ -129,6 +129,17 @@ wait_for_port() {
   return 1
 }
 
+clear_stale_tauri_target() {
+  local src_tauri="$ROOT/frontend/src-tauri"
+  local dep_file="$src_tauri/target/debug/app.d"
+  [ -f "$dep_file" ] || return 0
+  if grep -F "$src_tauri" "$dep_file" >/dev/null 2>&1; then
+    return 0
+  fi
+  printf "${C_YELLOW}  检测到 Tauri 构建缓存仍指向旧目录，正在清理...${C_NC}\n"
+  (cd "$src_tauri" && cargo clean)
+}
+
 cleanup() {
   printf "\n${C_CYAN}=== 关闭中 ===${C_NC}\n"
   if [ "$OWNS_VITE" = "1" ] && [ -n "$VITE_PID" ] && kill -0 "$VITE_PID" 2>/dev/null; then
@@ -209,6 +220,7 @@ fi
 printf "  ${C_GREEN}前端已就绪 ✅${C_NC}\n"
 
 printf "${C_YELLOW}[3/3] 启动 Tauri App...${C_NC}\n"
+clear_stale_tauri_target
 (
   cd "$ROOT/frontend" || exit 1
   "$NPM" run tauri dev

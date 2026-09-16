@@ -29,6 +29,7 @@ def _load() -> dict[str, Any]:
 
 PRODUCT = _load()
 PRODUCT_NAME = str(PRODUCT["productName"])
+DISPLAY_NAME = str(PRODUCT.get("displayName") or PRODUCT["productName"])
 PRODUCT_SLUG = str(PRODUCT["slug"])
 TECHNICAL_PREFIX = str(PRODUCT["technicalPrefix"])
 APP_IDENTIFIER = str(PRODUCT["appIdentifier"])

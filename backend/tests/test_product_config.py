@@ -11,6 +11,7 @@ from app.product import (
     LEGACY_DATA_DIR_NAME,
     LEGACY_PROJECT_DIR_NAME,
     LEGACY_TECHNICAL_PREFIX,
+    DISPLAY_NAME,
     PRODUCT_NAME,
     PRODUCT_SLUG,
     PROJECT_DIR_NAME,
@@ -44,11 +45,38 @@ def test_product_config_matches_packaging_identity() -> None:
     assert package["name"] == config["packages"]["frontend"]
     assert f'name = "{config["packages"]["backend"]}"' in pyproject
     assert PRODUCT_NAME == config["productName"]
+    assert DISPLAY_NAME == config["displayName"]
+    assert DISPLAY_NAME == "Hydro Desktop"
+    assert " " not in config["productName"]
+    assert config["update"]["ossPrefix"] == "hydroagent"
+    assert "/hydroagent/" in config["update"]["defaultUrl"]
+    assert "hyperagent" not in config["update"]["defaultUrl"]
     assert PRODUCT_SLUG == config["slug"]
     assert APP_IDENTIFIER == config["appIdentifier"]
     assert SIDECAR_NAME == config["runtime"]["sidecarName"]
     assert DEFAULT_UPDATE_URL == config["update"]["defaultUrl"]
     assert ATTACHMENT_MARKER_PREFIX == config["runtime"]["attachmentMarkerPrefix"]
+
+
+def test_display_name_stays_out_of_packaging() -> None:
+    tauri = json.loads((ROOT / "frontend" / "src-tauri" / "tauri.conf.json").read_text(encoding="utf-8"))
+    prepare = (ROOT / "scripts" / "prepare-tauri-release-config.py").read_text(encoding="utf-8")
+    download_page = (ROOT / "scripts" / "make-download-page.py").read_text(encoding="utf-8")
+    build_release = (ROOT / "scripts" / "build-release.py").read_text(encoding="utf-8")
+    release_yml = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    sidebar = (ROOT / "frontend" / "src" / "WorkspaceSidebar.tsx").read_text(encoding="utf-8")
+    config = json.loads((ROOT / "product.config.json").read_text(encoding="utf-8"))
+
+    assert tauri["productName"] == config["productName"]
+    assert tauri["app"]["windows"][0]["title"] == config["productName"]
+    assert tauri["productName"] != config["displayName"]
+    assert 'windows[0]["title"] = product["productName"]' in prepare
+    assert "displayName" not in prepare
+    assert 'PRODUCT_NAME = PRODUCT["productName"]' in download_page
+    assert 'PRODUCT_NAME = PRODUCT["productName"]' in build_release
+    assert "python scripts/product-config.py productName" in release_yml
+    assert "displayName" not in release_yml
+    assert "PRODUCT_DISPLAY_NAME" in sidebar
 
 
 def test_env_name_uses_technical_prefix() -> None:

@@ -1,7 +1,7 @@
 import { ExternalLink, FileWarning, Globe2 } from "lucide-react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { type CSSProperties, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type WheelEvent as ReactWheelEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { api } from "../api";
@@ -15,6 +15,7 @@ type ResourceContentViewProps = {
   content: string;
   loading: boolean;
   error: string | null;
+  encoding?: string | null;
   editing: boolean;
   imageFit?: boolean;
   imageZoom?: number;
@@ -341,8 +342,10 @@ function ImageContentView({ src, alt, fit, zoom, unavailableTitle, unavailableDe
   }} onError={() => setFailedSource(src)} /></div></div><div className="resource-image-zoom-badge" aria-label={t("preview.imageZoom")}>{Math.round(effectiveZoom * 100)}%</div></div>;
 }
 
-export function ResourceContentView({ projectId, tab, blobUrl: suppliedBlobUrl, content, loading, error, editing, imageFit = true, imageZoom = 1, onContentChange, onImageZoom, onOpenExternal, onWebOpenRequest }: ResourceContentViewProps) {
+export function ResourceContentView({ projectId, tab, blobUrl: suppliedBlobUrl, content, loading, error, encoding, editing, imageFit = true, imageZoom = 1, onContentChange, onImageZoom, onOpenExternal, onWebOpenRequest }: ResourceContentViewProps) {
   const { t } = useI18n();
+  const encodingNote = encoding && encoding !== "utf-8" && encoding !== "utf-8-sig" ? <p className="resource-encoding-note">{t("preview.encodingKeptOnSave", { encoding })}</p> : null;
+  const wrapDocument = (body: ReactNode) => encodingNote ? <div className="resource-document">{encodingNote}{body}</div> : body;
   if (!tab) return <div className="resource-empty"><Globe2 size={24} /><strong>{t("preview.selectFile")}</strong><span>{t("preview.tabsHint")}</span></div>;
   if (tab.kind === "web") return null;
   const kind = resourceKind(tab.path);
@@ -358,7 +361,7 @@ export function ResourceContentView({ projectId, tab, blobUrl: suppliedBlobUrl, 
   if (loading) return <div className="resource-empty">{t("preview.loadingFile")}</div>;
   if (error) return <div className="resource-empty"><FileWarning size={24} /><strong>{t("preview.unableLoadFile")}</strong><span>{error}</span></div>;
   if (editing) return <textarea className="resource-editor" aria-label={t("preview.editFile", { name: tab.name })} value={content} onChange={(event) => onContentChange(event.target.value)} spellCheck={false} />;
-  if (kind === "markdown") return <article className="resource-markdown" onClickCapture={(event) => {
+  if (kind === "markdown") return wrapDocument(<article className="resource-markdown" onClickCapture={(event) => {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     if (!(event.target instanceof Element)) return;
     const link = event.target.closest<HTMLAnchorElement>("a[href]");
@@ -370,6 +373,6 @@ export function ResourceContentView({ projectId, tab, blobUrl: suppliedBlobUrl, 
     } catch {
       // Markdown links must never navigate the application shell.
     }
-  }}><ReactMarkdown remarkPlugins={[remarkGfm]}>{content}</ReactMarkdown></article>;
-  return <pre className="resource-text"><code>{content}</code></pre>;
+  }}><ReactMarkdown remarkPlugins={[remarkGfm]}>{content}</ReactMarkdown></article>);
+  return wrapDocument(<pre className="resource-text"><code>{content}</code></pre>);
 }

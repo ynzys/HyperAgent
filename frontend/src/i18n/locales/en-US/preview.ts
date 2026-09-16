@@ -27,6 +27,7 @@ export const preview = {
   "preview.fileTypeHint": "Use the system application to inspect this resource.",
   "preview.loadingFile": "Loading file...",
   "preview.unableLoadFile": "Unable to load this file",
+  "preview.encodingKeptOnSave": "This file is {encoding}-encoded. Saving keeps the original encoding.",
   "preview.editFile": "Edit {name}",
   "preview.imageZoom": "Image zoom",
   "preview.web": "Web",

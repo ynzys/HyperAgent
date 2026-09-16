@@ -31,3 +31,7 @@ export function resourceKind(path: string): ResourceKind {
 export function isEditableResource(kind: ResourceKind) {
   return kind === "markdown" || kind === "html" || kind === "text";
 }
+
+export function isEditableTextEncoding(encoding?: string | null) {
+  return !encoding || encoding === "utf-8" || encoding === "utf-8-sig" || encoding === "gbk" || encoding === "gb18030" || encoding === "utf-16";
+}

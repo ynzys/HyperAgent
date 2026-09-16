@@ -49,6 +49,65 @@ def test_resource_content_is_project_scoped_and_versioned(tmp_path: Path, monkey
     assert saved.json()["revision"] != loaded.json()["revision"]
 
 
+def test_text_preview_decodes_legacy_encodings_and_reports_them(tmp_path: Path, monkeypatch):
+    client = resource_client(tmp_path, monkeypatch)
+    workspace = tmp_path / "workspace"
+    project = create_project(client, workspace)
+    gbk_document = workspace / "urls.txt"
+    utf16_document = workspace / "wide.txt"
+    bom_document = workspace / "bom.txt"
+    binary_document = workspace / "binary.txt"
+    gbk_text = "四信水利演示网站\r\nhttp://example.com\n"
+    gbk_document.write_bytes(gbk_text.encode("gbk"))
+    utf16_document.write_bytes("wide note".encode("utf-16"))
+    bom_document.write_bytes(b"\xef\xbb\xbfhello")
+    binary_document.write_bytes(b"abc\x00def")
+
+    gbk_loaded = client.get(f"/projects/{project['id']}/resources/content", params={"path": "urls.txt"})
+    utf16_loaded = client.get(f"/projects/{project['id']}/resources/content", params={"path": "wide.txt"})
+    bom_loaded = client.get(f"/projects/{project['id']}/resources/content", params={"path": "bom.txt"})
+    binary_loaded = client.get(f"/projects/{project['id']}/resources/content", params={"path": "binary.txt"})
+    local_gbk = client.get("/local-preview/content", params={"path": str(gbk_document)})
+
+    assert gbk_loaded.status_code == 200
+    assert gbk_loaded.json()["content"] == gbk_text
+    assert gbk_loaded.json()["encoding"] == "gbk"
+    assert utf16_loaded.status_code == 200
+    assert utf16_loaded.json()["content"] == "wide note"
+    assert utf16_loaded.json()["encoding"] == "utf-16"
+    assert bom_loaded.status_code == 200
+    assert bom_loaded.json()["content"] == "hello"
+    assert bom_loaded.json()["encoding"] == "utf-8"
+    assert binary_loaded.status_code == 415
+    assert local_gbk.status_code == 200
+    assert local_gbk.json()["content"] == gbk_text
+    assert local_gbk.json()["encoding"] == "gbk"
+
+
+def test_resource_content_saves_gbk_files_in_the_original_encoding(tmp_path: Path, monkeypatch):
+    client = resource_client(tmp_path, monkeypatch)
+    workspace = tmp_path / "workspace"
+    project = create_project(client, workspace)
+    document = workspace / "urls.txt"
+    original = "四信水利演示网站\r\nhttp://example.com\r\n"
+    document.write_bytes(original.encode("gbk"))
+
+    loaded = client.get(f"/projects/{project['id']}/resources/content", params={"path": "urls.txt"})
+    saved = client.put(
+        f"/projects/{project['id']}/resources/content",
+        json={"path": "urls.txt", "content": "四信水利测试网站\nhttp://example.com\n", "expected_revision": loaded.json()["revision"]},
+    )
+    rejected = client.put(
+        f"/projects/{project['id']}/resources/content",
+        json={"path": "urls.txt", "content": "四信水利测试网站 😀", "expected_revision": saved.json()["revision"]},
+    )
+
+    assert saved.status_code == 200
+    assert document.read_bytes() == "四信水利测试网站\r\nhttp://example.com\r\n".encode("gbk")
+    assert rejected.status_code == 415
+    assert document.read_bytes() == "四信水利测试网站\r\nhttp://example.com\r\n".encode("gbk")
+
+
 def test_resource_metadata_resolves_project_files_and_directories_without_escaping(tmp_path: Path, monkeypatch):
     client = resource_client(tmp_path, monkeypatch)
     workspace = tmp_path / "workspace"

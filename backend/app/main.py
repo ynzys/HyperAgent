@@ -1492,6 +1492,53 @@ def is_text_resource(path: Path, media_type: str | None) -> bool:
     return path.suffix.lower() in TEXT_RESOURCE_SUFFIXES or bool(media_type and (media_type.startswith("text/") or media_type in {"application/json", "application/xml", "application/javascript"}))
 
 
+def decode_text_bytes(data: bytes) -> tuple[str, str]:
+    """Decode previewable text, preferring UTF-8 then common Windows encodings."""
+
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return data.decode("utf-16"), "utf-16"
+    if b"\x00" in data:
+        raise UnicodeDecodeError("utf-8", data, 0, 1, "NUL bytes in text resource")
+    try:
+        return data.decode("utf-8-sig"), "utf-8"
+    except UnicodeDecodeError:
+        pass
+    try:
+        return data.decode("gbk"), "gbk"
+    except UnicodeDecodeError:
+        return data.decode("gb18030"), "gb18030"
+
+
+def text_newline(data: bytes) -> str:
+    if b"\r\n" in data:
+        return "\r\n"
+    if b"\r" in data:
+        return "\r"
+    return "\n"
+
+
+def encode_text_bytes(content: str, encoding: str, newline: str) -> bytes:
+    normalized = content.replace("\r\n", "\n").replace("\r", "\n")
+    if newline != "\n":
+        normalized = normalized.replace("\n", newline)
+    return normalized.encode(encoding)
+
+
+def load_inline_text_resource(target: Path) -> tuple[str, str, str]:
+    if not target.is_file():
+        raise HTTPException(400, "Path is not a file")
+    media_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+    if not is_text_resource(target, media_type):
+        raise HTTPException(415, "This resource is not a supported text file")
+    if target.stat().st_size > MAX_INLINE_RESOURCE_BYTES:
+        raise HTTPException(413, "Text files larger than 2 MB must be opened externally")
+    try:
+        content, encoding = decode_text_bytes(target.read_bytes())
+    except UnicodeDecodeError as exc:
+        raise HTTPException(415, "This text resource could not be decoded") from exc
+    return content, media_type, encoding
+
+
 @app.get("/projects/{project_id}/resources/metadata")
 def resource_metadata(project_id: str, path: str = Query(min_length=1, max_length=2_000)):
     root, target = project_resource_path(project_id, path)
@@ -1533,22 +1580,13 @@ def open_external_url(url: str) -> None:
 @app.get("/projects/{project_id}/resources/content")
 def resource_content(project_id: str, path: str):
     root, target = project_resource_path(project_id, path)
-    if not target.is_file():
-        raise HTTPException(400, "Path is not a file")
-    media_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
-    if not is_text_resource(target, media_type):
-        raise HTTPException(415, "This resource is not a supported text file")
-    if target.stat().st_size > MAX_INLINE_RESOURCE_BYTES:
-        raise HTTPException(413, "Text files larger than 2 MB must be opened externally")
-    try:
-        content = target.read_text(encoding="utf-8")
-    except UnicodeDecodeError as exc:
-        raise HTTPException(415, f"Only UTF-8 text files can be edited in {PRODUCT_NAME}") from exc
+    content, media_type, encoding = load_inline_text_resource(target)
     return {
         "path": target.relative_to(root).as_posix(),
         "name": target.name,
         "media_type": media_type,
         "content": content,
+        "encoding": encoding,
         "revision": resource_revision(target),
     }
 
@@ -1556,18 +1594,8 @@ def resource_content(project_id: str, path: str):
 @app.get("/local-preview/content")
 def local_preview_content(path: str = Query(min_length=1, max_length=2_000)):
     target = local_preview_path(path)
-    if not target.is_file():
-        raise HTTPException(400, "Path is not a file")
-    media_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
-    if not is_text_resource(target, media_type):
-        raise HTTPException(415, "This resource is not a supported text file")
-    if target.stat().st_size > MAX_INLINE_RESOURCE_BYTES:
-        raise HTTPException(413, "Text files larger than 2 MB must be opened externally")
-    try:
-        content = target.read_text(encoding="utf-8")
-    except UnicodeDecodeError as exc:
-        raise HTTPException(415, "This text resource is not UTF-8 encoded") from exc
-    return {"path": str(target), "name": target.name, "media_type": media_type, "content": content, "revision": resource_revision(target)}
+    content, media_type, encoding = load_inline_text_resource(target)
+    return {"path": str(target), "name": target.name, "media_type": media_type, "content": content, "encoding": encoding, "revision": resource_revision(target)}
 
 
 @app.put("/projects/{project_id}/resources/content")
@@ -1585,11 +1613,23 @@ def save_resource_content(project_id: str, body: ResourceContentRequest):
         if body.expected_revision and body.expected_revision != current_revision:
             raise HTTPException(409, f"The file changed outside {PRODUCT_NAME}. Reload it before saving.")
 
+        current_bytes = target.read_bytes()
+        try:
+            _, encoding = decode_text_bytes(current_bytes)
+        except UnicodeDecodeError as exc:
+            raise HTTPException(415, "This text resource could not be decoded") from exc
+        try:
+            payload = encode_text_bytes(body.content, encoding, text_newline(current_bytes))
+        except UnicodeEncodeError as exc:
+            raise HTTPException(415, f"This file is {encoding}-encoded and cannot store some of the edited characters") from exc
+        if len(payload) > MAX_INLINE_RESOURCE_BYTES:
+            raise HTTPException(413, "Text files larger than 2 MB must be opened externally")
+
         descriptor, temporary_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent)
         temporary_path = Path(temporary_name)
         try:
-            with os.fdopen(descriptor, "w", encoding="utf-8") as temporary_file:
-                temporary_file.write(body.content)
+            with os.fdopen(descriptor, "wb") as temporary_file:
+                temporary_file.write(payload)
                 temporary_file.flush()
                 os.fsync(temporary_file.fileno())
             shutil.copymode(target, temporary_path)

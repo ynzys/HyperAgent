@@ -252,6 +252,26 @@ describe("PreviewRail", () => {
     expect(screen.getByRole("button", { name: "Copy path" })).toBeInTheDocument();
   });
 
+  it("previews GBK project text from chat and keeps editing available", async () => {
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
+    vi.spyOn(api, "resourceMetadata").mockResolvedValue({ kind: "file", path: "urls.txt", name: "urls.txt" });
+    vi.spyOn(api, "resourceContent").mockResolvedValue({
+      path: "urls.txt",
+      name: "urls.txt",
+      media_type: "text/plain",
+      content: "四信水利演示网站\nhttp://example.com",
+      revision: "1",
+      encoding: "gbk",
+    });
+
+    render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} previewOpenRequest={{ kind: "path", path: "urls.txt", requestId: "gbk-file" }} />);
+
+    expect(await screen.findByRole("tab", { name: "urls.txt" })).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByText(/四信水利演示网站/)).toBeInTheDocument();
+    expect(screen.getByText("This file is gbk-encoded. Saving keeps the original encoding.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Edit source" })).toBeEnabled();
+  });
+
   it("accepts slash-prefixed project-relative paths from chat messages", async () => {
     vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
     const resourceMetadata = vi.spyOn(api, "resourceMetadata").mockImplementation(async (_projectId, path) => {

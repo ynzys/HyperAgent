@@ -175,7 +175,7 @@ export type RunEventStream = Pick<EventSource, "close">;
 export type { RunEvent };
 export type TreeItem = { name: string; path: string; kind: "directory" | "file" };
 export type TreePage = { path: string; items: TreeItem[]; next_offset?: number | null };
-export type ResourceContent = { path: string; name: string; media_type: string; content: string; revision: string };
+export type ResourceContent = { path: string; name: string; media_type: string; content: string; revision: string; encoding?: string };
 export type ModelProvider = "openai_compatible" | "anthropic" | "google_genai";
 export type TransportMode = "system" | "direct" | "proxy";
 export type RequestProtocol = "chat_completions" | "responses" | "provider_native";

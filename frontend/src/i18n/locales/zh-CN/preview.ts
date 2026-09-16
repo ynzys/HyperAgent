@@ -27,6 +27,7 @@ export const preview = {
   "preview.fileTypeHint": "使用系统应用查看此资源。",
   "preview.loadingFile": "正在加载文件...",
   "preview.unableLoadFile": "无法加载此文件",
+  "preview.encodingKeptOnSave": "此文件为 {encoding} 编码，保存时会按原编码写回。",
   "preview.editFile": "编辑{name}",
   "preview.imageZoom": "图片缩放",
   "preview.web": "网页",

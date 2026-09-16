@@ -1,12 +1,12 @@
 # HydroAgent 版本号规则
 
-HydroAgent 从 `0.1.0` 开始启用版本号规则。当前版本 `0.2.36` 是 `0.2.0` 运行时基线上的补丁版本，将已发布产品身份从 HyperAgent 切换为 HydroAgent；侧栏品牌为 Hydro Desktop，安装包与窗口标题仍为 HydroAgent。
+HydroAgent 从 `0.1.0` 开始启用版本号规则。当前版本 `0.2.37` 是 `0.2.0` 运行时基线上的补丁版本，用于在 HydroAgent 更新通道上验证从 0.2.36 的应用内升级。
 
 ## 当前基线
 
-- 当前版本：`0.2.36`
+- 当前版本：`0.2.37`
 - 发布基线提交：`dfd9715`（HydroAgent 产品身份改名）
-- Git tag：`v0.2.36`
+- Git tag：`v0.2.37`
 - Changelog：[`CHANGELOG.md`](../CHANGELOG.md)
 
 ## 版本格式
@@ -22,6 +22,7 @@ MAJOR.MINOR.PATCH
 ## 递增规则
 
 - `0.1.1` 至 `0.1.7`：修复 bug、补充文档、微小 UI 调整，或交付不改变核心数据模型和公开 API 边界的单一能力闭环。
+- `0.2.37`：在 HydroAgent 更新通道上发布首个后续补丁，供 0.2.36 安装包验证应用内升级。
 - `0.2.36`：将已发布产品身份从 HyperAgent 切换为 HydroAgent，统一应用标识、数据目录、环境变量、sidecar、更新通道和 OSS 前缀；侧栏品牌显示为 Hydro Desktop，安装包与窗口标题仍为 HydroAgent。
 - `0.2.35`：显式 `@` 委派（Composer 候选补全与 Run 级指定），以及把超过保留窗口的旧 Run 助手正文由删除改为压缩为 `assistant.segment`。
 - `0.2.34`：Foundation schema 13、Agents 设置中默认关闭的 Deep Agents general-purpose 工人，以及统一的 28x16 开关几何。

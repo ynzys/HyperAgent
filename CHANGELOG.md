@@ -6,6 +6,11 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.37] - 2026-09-16
+
+- Publish the first signed update on the HydroAgent updater channel so 0.2.36 installations can upgrade in-app.
+- Bump release version to `0.2.37`.
+
 ## [0.2.36] - 2026-09-16
 
 - Rename the shipped product identity from HyperAgent to HydroAgent. The app identifier, data directory, environment variables, request-token header, sidecar, updater URL, and OSS prefix are now defined in product.config.json. Existing local .hyperagent profiles are adopted into .hydroagent on first launch. GitHub updater variables now point at the hydroagent OSS prefix. The GitHub repository is now ynzys/HydroAgent; the old HyperAgent URL redirects.

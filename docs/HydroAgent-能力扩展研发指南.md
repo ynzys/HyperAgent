@@ -1,6 +1,6 @@
 # HydroAgent 能力扩展研发指南
 
-> 状态：`v0.2.36` 当前能力扩展计划入口（2026-09-16）；自动升级第一阶段和 M5a Agent Profile/Subagent 基础闭环均已完成。当前版本将已发布产品身份切换为 HydroAgent。此前 `v0.2.35` 补齐显式 `@agent` 委派，并将超过保留窗口的助手正文压缩为 `assistant.segment` 而非删除；M5b 插件 Tool 与 `coding-workspace` 仍后置。
+> 状态：`v0.2.37` 当前能力扩展计划入口（2026-09-16）；自动升级第一阶段和 M5a Agent Profile/Subagent 基础闭环均已完成。当前版本在 HydroAgent 更新通道上验证从 0.2.36 的应用内升级。此前 `v0.2.36` 将已发布产品身份切换为 HydroAgent；`v0.2.35` 补齐显式 `@agent` 委派，并将超过保留窗口的助手正文压缩为 `assistant.segment` 而非删除；M5b 插件 Tool 与 `coding-workspace` 仍后置。
 
 ## 1. 目标与边界
 

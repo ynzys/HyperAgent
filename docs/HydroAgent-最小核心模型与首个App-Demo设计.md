@@ -1,6 +1,6 @@
 # HydroAgent 最小核心模型与首个 App Demo 设计
 
-> 状态（`v0.2.36`）：BaseChat 数据与会话、工具权限管理、原生工具挂载、审批链路、Skill M2、MCP M3 基础体系、M4 内置 Web Access/Web Research 基础闭环、全局 UI 统一和自动升级第一阶段均已实现；M3 已完成真实 stdio 用户手测及 stdio / Streamable HTTP 自动化验证。M4 已交付显式启用的内置 Web Access/Web Research 基础闭环（`web_search` / `web_open` / `web_research`），官方 Tavily MCP 可作为独立备用通道；自动升级已完成签名 manifest、后台下载、进度恢复、持久化待安装状态、版本匹配校验和退出自动安装。M5a Agent Profile 已交付内置 `industry-intelligence` agent、AgentSettings、直接运行、委派多选及显式 `@agent` 委派；超过保留窗口的助手正文压缩为 `assistant.segment` 保留在 Timeline 中。跨 Provider Research 编排、通用 Capability Registry、MCP OAuth、版本化 Skill 运行时和 M5b 自定义 Tool 仍属后续架构阶段。
+> 状态（`v0.2.37`）：BaseChat 数据与会话、工具权限管理、原生工具挂载、审批链路、Skill M2、MCP M3 基础体系、M4 内置 Web Access/Web Research 基础闭环、全局 UI 统一和自动升级第一阶段均已实现；M3 已完成真实 stdio 用户手测及 stdio / Streamable HTTP 自动化验证。M4 已交付显式启用的内置 Web Access/Web Research 基础闭环（`web_search` / `web_open` / `web_research`），官方 Tavily MCP 可作为独立备用通道；自动升级已完成签名 manifest、后台下载、进度恢复、持久化待安装状态、版本匹配校验和退出自动安装。M5a Agent Profile 已交付内置 `industry-intelligence` agent、AgentSettings、直接运行、委派多选及显式 `@agent` 委派；超过保留窗口的助手正文压缩为 `assistant.segment` 保留在 Timeline 中。跨 Provider Research 编排、通用 Capability Registry、MCP OAuth、版本化 Skill 运行时和 M5b 自定义 Tool 仍属后续架构阶段。
 > 范围：定义 HydroAgent SDK/Runtime v0 的最小稳定合同，以及其第一个消费者 HydroAgent Desktop Demo。
 > 核心约束：每个会话必须归属于一个本地 Project（工作目录）；Deep Agents 是可替换的执行引擎，不是产品数据模型。
 

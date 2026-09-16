@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import importlib.util
+import json
+import sys
 from pathlib import Path
 
 
@@ -81,3 +83,41 @@ def test_local_macos_release_builds_installer_and_updater(tmp_path: Path, monkey
 
     tauri_command = next(command for command in commands if "tauri" in command)
     assert tauri_command[-2:] == ["--bundles", "app,dmg"]
+
+
+def test_download_page_keeps_long_badge_labels_on_one_line(tmp_path: Path) -> None:
+    download_page = load_script("make-download-page.py")
+    manifest = tmp_path / "latest.json"
+    payload = {
+        "version": "0.2.37",
+        "platforms": {
+            "darwin-aarch64": {
+                "url": "https://updates.example.test/hydroagent/releases/v0.2.37/HydroAgent_aarch64-apple-darwin.app.tar.gz",
+                "signature": "signature",
+            }
+        },
+    }
+    manifest.write_text(json.dumps(payload) + chr(10), encoding="utf-8")
+    out = tmp_path / "download.html"
+    old = sys.argv
+    sys.argv = [
+        "make-download-page.py",
+        "--manifest",
+        str(manifest),
+        "--dist",
+        str(tmp_path),
+        "--base-url",
+        "https://updates.example.test/hydroagent/releases",
+        "--out",
+        str(out),
+    ]
+    try:
+        assert download_page.main() == 0
+    finally:
+        sys.argv = old
+    html = out.read_text(encoding="utf-8")
+    badge_css = html.split(".dl-badge", 1)[1].split(".dl-body", 1)[0]
+    assert "min-width:42px" in badge_css
+    assert "white-space:nowrap" in badge_css
+    assert " width:42px" not in badge_css
+    assert ">UPDATER<" in html

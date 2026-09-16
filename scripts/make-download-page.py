@@ -162,7 +162,7 @@ def main() -> int:
     .cards {{ display:grid; gap:10px; }}
     .dl-card {{ display:flex; align-items:center; gap:14px; padding:13px 15px; border:1px solid var(--border); border-radius:12px; background:var(--surface); color:inherit; text-decoration:none; }}
     .dl-card:hover {{ border-color:var(--accent); }}
-    .dl-badge {{ flex:0 0 auto; width:42px; height:42px; display:grid; place-items:center; border-radius:10px; background:color-mix(in srgb,var(--accent) 14%,transparent); color:var(--accent); font-size:12px; font-weight:700; letter-spacing:.03em; }}
+    .dl-badge {{ flex:0 0 auto; box-sizing:border-box; min-width:42px; height:42px; padding:0 8px; display:grid; place-items:center; border-radius:10px; background:color-mix(in srgb,var(--accent) 14%,transparent); color:var(--accent); font-size:12px; font-weight:700; letter-spacing:.02em; line-height:1; white-space:nowrap; }}
     .dl-body {{ min-width:0; display:grid; gap:2px; }}
     .dl-title {{ font-size:15px; font-weight:600; }}
     .dl-file {{ overflow:hidden; color:var(--muted); font-size:12px; text-overflow:ellipsis; white-space:nowrap; }}

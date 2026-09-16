@@ -6,6 +6,8 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+- Keep download-page platform badges from overflowing long labels such as UPDATER.
+
 ## [0.2.37] - 2026-09-16
 
 - Publish the first signed update on the HydroAgent updater channel so 0.2.36 installations can upgrade in-app.

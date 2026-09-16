@@ -85,6 +85,26 @@ def test_local_macos_release_builds_installer_and_updater(tmp_path: Path, monkey
     assert tauri_command[-2:] == ["--bundles", "app,dmg"]
 
 
+def test_update_manifest_notes_come_from_changelog_section(tmp_path: Path) -> None:
+    manifest_tool = load_script("make-update-manifest.py")
+    changelog = tmp_path / "CHANGELOG.md"
+    changelog.write_text(
+        "# Changelog\n\n"
+        "## [Unreleased]\n\n"
+        "## [0.2.38] - 2026-09-16\n\n"
+        "- Fix Run cancellation recovery.\n"
+        "- Preview GBK text files.\n\n"
+        "## [0.2.37] - 2026-09-16\n\n"
+        "- Older entry.\n",
+        encoding="utf-8",
+    )
+
+    notes = manifest_tool.changelog_notes(changelog, "0.2.38")
+
+    assert notes == "- Fix Run cancellation recovery.\n- Preview GBK text files."
+    assert manifest_tool.changelog_notes(changelog, "0.2.99") == ""
+
+
 def test_download_page_keeps_long_badge_labels_on_one_line(tmp_path: Path) -> None:
     download_page = load_script("make-download-page.py")
     manifest = tmp_path / "latest.json"

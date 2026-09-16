@@ -6,7 +6,13 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.38] - 2026-09-16
+
+- Recover Stop and the event log when a Run cancellation hangs: cancellation is recorded before joining the worker, adapter close times out, the frontend clears a stuck stopping state, ends a stalled SSE stream, and settles the thinking placeholder when approval is required.
+- Preview and save GBK/GB18030/UTF-16 text files in their original encoding instead of failing on the previous UTF-8-only resource APIs.
 - Keep download-page platform badges from overflowing long labels such as UPDATER.
+- Fill the updater manifest `notes` from the CHANGELOG section of the released version.
+- Bump release version to `0.2.38`.
 
 ## [0.2.37] - 2026-09-16
 

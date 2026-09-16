@@ -189,6 +189,7 @@ jobs:
             --tag "${{ steps.resolve.outputs.tag }}" \
             --base-url "${{ vars.UPDATE_BASE_URL }}" \
             --dist release-artifacts \
+            --changelog CHANGELOG.md \
             --out release-artifacts/latest.json
       - name: Verify updater manifest
         run: python scripts/test-upgrade-contract.py --manifest release-artifacts/latest.json

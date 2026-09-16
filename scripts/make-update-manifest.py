@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import re
 from pathlib import Path
 
 
@@ -14,6 +15,20 @@ SEARCH_ORDER = (
     ("windows-x86_64", "-setup.exe", "x64"),
     ("windows-x86_64", ".msi", "x64"),
 )
+
+
+def changelog_notes(changelog: Path, version: str) -> str:
+    """Extract the bullet list of one version section from CHANGELOG.md."""
+    text = changelog.read_text(encoding="utf-8")
+    match = re.search(
+        rf"^## \[{re.escape(version)}\][^\n]*\n(.*?)(?=^## \[|\Z)",
+        text,
+        re.MULTILINE | re.DOTALL,
+    )
+    if match is None:
+        return ""
+    bullets = [line.strip() for line in match.group(1).splitlines() if line.strip().startswith("- ")]
+    return "\n".join(bullets)
 
 
 def find_artifact(dist: Path, suffix: str, name_hint: str) -> Path | None:
@@ -39,12 +54,17 @@ def main() -> int:
     parser.add_argument("--dist", required=True, type=Path)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--notes", default="")
+    parser.add_argument("--changelog", default="", type=Path, help="CHANGELOG.md path; the section for --version fills empty --notes.")
     args = parser.parse_args()
 
     if not args.tag:
         raise SystemExit("--tag is required")
     if not args.base_url and not args.repo:
         raise SystemExit("Provide --base-url, or --repo for the GitHub Releases fallback")
+
+    notes = args.notes
+    if not notes and args.changelog and args.changelog.is_file():
+        notes = changelog_notes(args.changelog, args.version)
 
     platforms: dict[str, dict[str, str]] = {}
     for platform, suffix, name_hint in SEARCH_ORDER:
@@ -70,7 +90,7 @@ def main() -> int:
 
     manifest = {
         "version": args.version,
-        "notes": args.notes,
+        "notes": notes,
         "pub_date": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
         "platforms": platforms,
     }

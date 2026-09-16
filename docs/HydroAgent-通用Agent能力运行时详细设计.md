@@ -1008,7 +1008,7 @@ Phase A-F 是架构阶段；实际开发应按下面的“每片都能运行和�
 
 ## 20. 当前下一步
 
-> 状态（`v0.2.38`）：RunTimeline-lite、权限/能力摘要、标准目录 Skill M2、MCP M3 基础版、M4 内置 Web Access/Web Research 基础闭环、UI 统一基线、自动升级第一阶段和 M5a Agent Profile/Subagent 基础闭环均已完成。M5a 包含内置 `industry-intelligence` agent、AgentSettings、本地/Git 安装、直接运行、委派多选与显式 `@agent` 指定；终态 Run 的旧助手正文压缩为 `assistant.segment` 保留。以下旧清单仅保留设计背景；当前执行顺序以 [能力扩展研发指南](HydroAgent-能力扩展研发指南.md) 为准。
+> 状态（`v0.2.39`）：RunTimeline-lite、权限/能力摘要、标准目录 Skill M2、MCP M3 基础版、M4 内置 Web Access/Web Research 基础闭环、UI 统一基线、自动升级第一阶段和 M5a Agent Profile/Subagent 基础闭环均已完成。M5a 包含内置 `industry-intelligence` agent、AgentSettings、本地/Git 安装、直接运行、委派多选与显式 `@agent` 指定；终态 Run 的旧助手正文压缩为 `assistant.segment` 保留。以下旧清单仅保留设计背景；当前执行顺序以 [能力扩展研发指南](HydroAgent-能力扩展研发指南.md) 为准。
 
 M3 MCP 已完成；M4 已以独立内置 Web Access/Web Research 交付基础闭环，并保留官方 Tavily MCP 作为外部备用通道：
 

@@ -689,13 +689,23 @@ fn get_pending_update(
     }))
 }
 
+fn prepare_for_update_exit(app: &AppHandle) {
+    stop_runtime_sidecar(app);
+
+    // The Windows installer replaces app.exe after this process exits. Give the
+    // sidecar and Tauri child processes a bounded window to release inherited
+    // handles before the updater invokes the installer.
+    #[cfg(target_os = "windows")]
+    std::thread::sleep(std::time::Duration::from_millis(750));
+}
+
 fn build_updater(app: &AppHandle, url: &str) -> Result<tauri_plugin_updater::Updater, String> {
     let parsed = tauri::Url::parse(url).map_err(|error| format!("Invalid update URL: {error}"))?;
     let app_for_exit = app.clone();
     app.updater_builder()
         .endpoints(vec![parsed])
         .map_err(|error| error.to_string())?
-        .on_before_exit(move || stop_runtime_sidecar(&app_for_exit))
+        .on_before_exit(move || prepare_for_update_exit(&app_for_exit))
         .build()
         .map_err(|error| error.to_string())
 }

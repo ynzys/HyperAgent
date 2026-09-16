@@ -6,6 +6,12 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.39] - 2026-09-16
+
+- Reduce intermittent Windows update failures by stopping the Runtime sidecar and waiting briefly for inherited process handles to close before launching the installer.
+- Keep the update-exit delay Windows-only; macOS continues replacing the application bundle without an unnecessary pause.
+- Bump release version to `0.2.39`.
+
 ## [0.2.38] - 2026-09-16
 
 - Recover Stop and the event log when a Run cancellation hangs: cancellation is recorded before joining the worker, adapter close times out, the frontend clears a stuck stopping state, ends a stalled SSE stream, and settles the thinking placeholder when approval is required.

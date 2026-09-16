@@ -1,12 +1,12 @@
 # HydroAgent 版本号规则
 
-HydroAgent 从 `0.1.0` 开始启用版本号规则。当前版本 `0.2.38` 是 `0.2.0` 运行时基线上的补丁版本，也是首个正式对外发布版本，包含 Run 取消恢复、GBK/GB18030/UTF-16 文本预览与保存修复，以及从 CHANGELOG 自动填充 updater manifest 的发布说明。
+HydroAgent 从 `0.1.0` 开始启用版本号规则。当前版本 `0.2.39` 是 `0.2.0` 运行时基线上的补丁版本，修复 Windows 更新安装器启动前应用进程句柄偶发未及时释放的问题。
 
 ## 当前基线
 
-- 当前版本：`0.2.38`
+- 当前版本：`0.2.39`
 - 发布基线提交：`dfd9715`（HydroAgent 产品身份改名）
-- Git tag：`v0.2.38`
+- Git tag：`v0.2.39`
 - Changelog：[`CHANGELOG.md`](../CHANGELOG.md)
 
 ## 版本格式
@@ -22,6 +22,7 @@ MAJOR.MINOR.PATCH
 ## 递增规则
 
 - `0.1.1` 至 `0.1.7`：修复 bug、补充文档、微小 UI 调整，或交付不改变核心数据模型和公开 API 边界的单一能力闭环。
+- `0.2.39`：Windows 更新安装器启动前停止 Runtime sidecar，并短暂等待继承的进程句柄释放，降低 `app.exe` 尚未退出导致的偶发升级失败；等待仅应用于 Windows。
 - `0.2.38`：首个正式对外发布补丁：Run 取消卡死时恢复 Stop 与事件日志、按原始编码预览和保存 GBK/GB18030/UTF-16 文本、下载页徽章防溢出，并从 CHANGELOG 自动填充 updater manifest 的发布说明。
 - `0.2.37`：在 HydroAgent 更新通道上发布首个后续补丁，供 0.2.36 安装包验证应用内升级。
 - `0.2.36`：将已发布产品身份从 HyperAgent 切换为 HydroAgent，统一应用标识、数据目录、环境变量、sidecar、更新通道和 OSS 前缀；侧栏品牌显示为 Hydro Desktop，安装包与窗口标题仍为 HydroAgent。

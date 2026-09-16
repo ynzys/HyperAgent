@@ -1,4 +1,4 @@
-# HyperAgent M5：专家 Agent（Agent Profile / Subagent）详细设计
+# HydroAgent M5：专家 Agent（Agent Profile / Subagent）详细设计
 
 > 状态：**M5a 基础闭环已实现；直接运行、委派多选和显式 `@agent` 指定均已交付，进入真实验收与剩余 UI 状态补齐阶段**，2026-09-15。
 > 定位：M5 拆分为 **M5a Agent Profile / Subagent 闭环（本设计）** 与 **M5b coding-workspace（延后）**。coding 不是主目标，放到最后实现。
@@ -91,7 +91,7 @@ builtin:web-research     # 现有：内置 Web Research
 agent:research           # 新增：显式运行或纳入自动委派的 Agent Profile
 ```
 
-### 2.1 CapabilityRef 扩展（对齐 `HyperAgent-通用Agent能力运行时详细设计.md` §7.1）
+### 2.1 CapabilityRef 扩展（对齐 `HydroAgent-通用Agent能力运行时详细设计.md` §7.1）
 
 ```python
 class CapabilityRef(BaseModel):
@@ -105,7 +105,7 @@ class CapabilityRef(BaseModel):
 
 ## 3. 专家 Manifest（磁盘格式）
 
-专家采用 Claude Code 同款"目录即注册"模式：**用户按标准编写 `AGENT.md` 放进标准目录即被发现**。发现由 HyperAgent 的 Registry 完成，DeepAgents 不负责扫描；目录是唯一内容源，可含 `scripts/`、模板、参考资料。
+专家采用 Claude Code 同款"目录即注册"模式：**用户按标准编写 `AGENT.md` 放进标准目录即被发现**。发现由 HydroAgent 的 Registry 完成，DeepAgents 不负责扫描；目录是唯一内容源，可含 `scripts/`、模板、参考资料。
 
 ### 3.1 来源模型与目录布局（已确认：单一 Agent 概念）
 
@@ -114,13 +114,13 @@ class CapabilityRef(BaseModel):
 ```text
 # 发行源（source=builtin；只读原始模板，不直接由用户编辑）
 <backend 打包资源>/agents/<name>/AGENT.md
-%USERPROFILE%\.hyperagent\agents\<name>\AGENT.md   # 用户全局（source 按安装方式）
-<project>\.hyperagent\agents\<name>\AGENT.md       # 项目（source 按安装方式）
+%USERPROFILE%\.hydroagent\agents\<name>\AGENT.md   # 用户全局（source 按安装方式）
+<project>\.hydroagent\agents\<name>\AGENT.md       # 项目（source 按安装方式）
 ```
 
 **来源与生命周期（统一语义）**：
 - **发行预装**：应用首次启动/升级时，将发行源纳入 Registry；如需用户编辑，创建对应的用户覆盖项，不能修改发行源本身。
-- **市场安装（将来）**：从 HyperAgent 市场拉取，走**同一套安装机制**，`source=market`。市场管控 = 管 market/builtin 的发布与信任，不引入新架构。
+- **市场安装（将来）**：从 HydroAgent 市场拉取，走**同一套安装机制**，`source=market`。市场管控 = 管 market/builtin 的发布与信任，不引入新架构。
 - **用户自写/本地/Git**：`source=local` / `git` / `external`，目录即注册。
 
 **工具来源（已确认：专家允许调用其他工具，也允许自带工具）**：
@@ -141,7 +141,7 @@ L2 是"自带工具"的 M5a 形态——复用 Skill 已验证的目录脚本机
 
 **升级语义**：应用升级时更新发行源；用户覆盖项不被覆盖，Settings 可提示“发行版本已更新，你的版本仍保留”，并提供差异查看/恢复默认入口。
 
-`AGENT.md` 必须 UTF-8、带 YAML frontmatter；`name` 为小写 kebab-case 且与目录名一致；`description` 非空。安装/来源记录与 Skill 相同（`.hyperagent-installations.json` 复制机制）。
+`AGENT.md` 必须 UTF-8、带 YAML frontmatter；`name` 为小写 kebab-case 且与目录名一致；`description` 非空。安装/来源记录与 Skill 相同（`.hydroagent-installations.json` 复制机制）。
 
 ### 3.2 frontmatter 字段
 
@@ -179,7 +179,7 @@ and return a concise structured report with citations.
 - Agent Profile 的 `capabilities` 是请求集合，不是授权结果；实际工具必须经过父 Run capability、PermissionPolicy 和信任策略的交集解析。
 - `model` 未指定或为 `inherit` 时继承父 Run；SubAgent 编译前必须生成完整的 `model` 和 `tools` 字段，不能依赖 DeepAgents 的隐式继承。
 - `max_turns` 是运行时上限，达到上限后以稳定的受控失败/中止结果返回，不能无限循环。
-- Agent 不得声明扩大父 Run 的权限；`permission` 只允许收窄，且由 HyperAgent 在编译前校验。
+- Agent 不得声明扩大父 Run 的权限；`permission` 只允许收窄，且由 HydroAgent 在编译前校验。
 - 专家目录删除/编辑对 Run 的语义：Run 入队时解析并冻结完整的有效 Agent Profile、依赖解析结果、来源、版本、hash、工具集合与降级项到 `capability_snapshot.agent`；启动、审批恢复和重试均只使用该不可变快照，不重新读取 `AGENT.md`。因此排队后编辑或删除专家不会改变已存在 Run 的执行事实；变更只作用于后续新 Run。
 - 覆盖语义：同名项按优先级（project > global > builtin）取最高者；删除同名项即回退到次高优先级来源。
 

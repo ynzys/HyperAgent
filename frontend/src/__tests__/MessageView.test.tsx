@@ -28,7 +28,7 @@ describe("MessageView", () => {
     };
     render(<MessageView message={message} />);
     expect(screen.getByText("Hi there!")).toBeInTheDocument();
-    expect(screen.getByText("HYPERAGENT")).toBeInTheDocument();
+    expect(screen.getByText("HYDROAGENT")).toBeInTheDocument();
     expect(document.querySelector("time")?.dateTime).toBe("2026-08-12T01:02:05.000Z");
   });
 
@@ -158,7 +158,7 @@ describe("MessageView", () => {
 
     expect(screen.getByText("Context compacted. Full chat history is retained.")).toBeInTheDocument();
     expect(screen.queryByText("YOU")).not.toBeInTheDocument();
-    expect(screen.queryByText("HYPERAGENT")).not.toBeInTheDocument();
+    expect(screen.queryByText("HYDROAGENT")).not.toBeInTheDocument();
   });
 
   it("applies correct CSS classes for roles", () => {

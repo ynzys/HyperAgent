@@ -18,7 +18,7 @@ def load_script(name: str):
 
 def test_macos_installer_must_match_its_release_version(tmp_path: Path) -> None:
     download_page = load_script("make-download-page.py")
-    current = tmp_path / "HyperAgent_0.2.31_aarch64.dmg"
+    current = tmp_path / "HydroAgent_0.2.31_aarch64.dmg"
     current.touch()
 
     assert download_page.find_macos_installer(tmp_path, "darwin-aarch64", "0.2.30") is None
@@ -27,14 +27,14 @@ def test_macos_installer_must_match_its_release_version(tmp_path: Path) -> None:
 
 def test_retained_release_omits_unavailable_macos_installer(tmp_path: Path) -> None:
     download_page = load_script("make-download-page.py")
-    (tmp_path / "HyperAgent_0.2.31_aarch64.dmg").touch()
-    updater_url = "https://updates.example.test/hyperagent/releases/v0.2.30/HyperAgent_aarch64.app.tar.gz"
+    (tmp_path / "HydroAgent_0.2.31_aarch64.dmg").touch()
+    updater_url = "https://updates.example.test/hydroagent/releases/v0.2.30/HydroAgent_aarch64.app.tar.gz"
 
     cards = download_page.platform_cards(
         {"darwin-aarch64": {"url": updater_url, "signature": "signature"}},
         "0.2.30",
         tmp_path,
-        "https://updates.example.test/hyperagent/releases",
+        "https://updates.example.test/hydroagent/releases",
         "Updater package",
     )
 
@@ -48,14 +48,14 @@ def test_macos_updater_artifact_is_normalized_for_its_target(tmp_path: Path, mon
     target = "aarch64-apple-darwin"
     bundle_dir = build_release.release_bundle_dir(target) / "macos"
     bundle_dir.mkdir(parents=True)
-    updater = bundle_dir / "HyperAgent.app.tar.gz"
-    signature = bundle_dir / "HyperAgent.app.tar.gz.sig"
+    updater = bundle_dir / "HydroAgent.app.tar.gz"
+    signature = bundle_dir / "HydroAgent.app.tar.gz.sig"
     updater.write_bytes(b"updater")
     signature.write_text("signature", encoding="utf-8")
 
     build_release.normalize_macos_updater_artifact(target)
 
-    normalized = bundle_dir / f"HyperAgent_{target}.app.tar.gz"
+    normalized = bundle_dir / f"HydroAgent_{target}.app.tar.gz"
     assert normalized.read_bytes() == b"updater"
     assert normalized.with_name(f"{normalized.name}.sig").read_text(encoding="utf-8") == "signature"
     assert not updater.exists()

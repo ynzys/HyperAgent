@@ -1,8 +1,8 @@
-# HyperAgent M4 Web Research 设计
+# HydroAgent M4 Web Research 设计
 
 状态：M4-2 已实现并冻结；本文记录已落地的内置 Tavily Research 边界、官方 Tavily MCP 备用通道与后续非目标。
 
-本文在 `docs/HyperAgent-M4-内置工具扩展设计.md` 的 Web Access 基础上，定义 Tavily Research 的接入边界。目标是提供一次可控的深度研究任务；官方 Tavily MCP 作为外部备用通道保留，但不被复制为内置工具合同，也不参与自动回退编排。
+本文在 `docs/HydroAgent-M4-内置工具扩展设计.md` 的 Web Access 基础上，定义 Tavily Research 的接入边界。目标是提供一次可控的深度研究任务；官方 Tavily MCP 作为外部备用通道保留，但不被复制为内置工具合同，也不参与自动回退编排。
 
 ## 1. 决策
 
@@ -20,7 +20,7 @@ builtin:web-research
 
 - Tavily MCP：通过 M3 的通用 MCP 设置、信任和按 Run 选择加载。它提供 Tavily 原生的搜索、打开、研究和爬取工具，适合需要完整供应商工具集的场景；它不复用 `builtin:web-research` 的单任务合同，也不与内置路径自动切换。
 - Tavily Skill：Skill 负责研究方法和提示，不负责 API key、任务状态和 HTTP 生命周期。
-- 额外 HyperAgent Agent：Tavily Research 本身已经是远程研究 Agent，第一阶段再包一层会重复规划、增加成本和取消复杂度。
+- 额外 HydroAgent Agent：Tavily Research 本身已经是远程研究 Agent，第一阶段再包一层会重复规划、增加成本和取消复杂度。
 
 ## 2. 运行合同
 
@@ -38,7 +38,7 @@ web_research(
 )
 ```
 
-首期只接受非空 `input`、`model`（`mini`、`pro`、`auto`）、`output_length`，以及 `include_domains`、`exclude_domains` 两组各最多 20 个域名。两个域名参数的模型可见 Schema 都是字符串数组，并明确要求传入实际 JSON 数组、无筛选时省略字段；Adapter 额外兼容可解析为数组的 JSON 字符串，普通字符串仍按类型错误拒绝。`output_schema`、`citation_format`、`files` 和用户可控的完整 Tavily payload 暂不暴露，避免把供应商合同泄漏到 HyperAgent 的稳定工具合同中。
+首期只接受非空 `input`、`model`（`mini`、`pro`、`auto`）、`output_length`，以及 `include_domains`、`exclude_domains` 两组各最多 20 个域名。两个域名参数的模型可见 Schema 都是字符串数组，并明确要求传入实际 JSON 数组、无筛选时省略字段；Adapter 额外兼容可解析为数组的 JSON 字符串，普通字符串仍按类型错误拒绝。`output_schema`、`citation_format`、`files` 和用户可控的完整 Tavily payload 暂不暴露，避免把供应商合同泄漏到 HydroAgent 的稳定工具合同中。
 
 稳定输出：
 
@@ -75,7 +75,7 @@ SSE streaming 保留为后续优化。它可以降低等待期间的空白感，
 - 创建任务和轮询共享一个有限总超时；单次 HTTP 请求使用更短的 connect/read timeout。
 - Runtime 的取消事件传入 provider。取消会停止本地轮询并关闭 HTTP client；不能保证远程 Tavily 任务已被服务端删除，因此报告为 `cancelled`，不自动重试。
 - 只有连接失败、HTTP 429/5xx 等明确暂态错误可进行一次短延迟重试；参数错误、无 key、余额不足、权限错误和 Tavily `failed` 状态不重试。
-- Tavily 官方 Research 创建限制和 credits 属于外部服务约束；HyperAgent 只做本地任务数和总超时保护，不假装精确预测 credits。
+- Tavily 官方 Research 创建限制和 credits 属于外部服务约束；HydroAgent 只做本地任务数和总超时保护，不假装精确预测 credits。
 
 ## 5. 安全与外发知情
 
@@ -85,7 +85,7 @@ Research 输入会发送到 Tavily，并由 Tavily 继续访问公开网络。�
 
 该边界只限制外部网络访问，不是“禁止工具”：用户明确要求的本地任务（例如写 Markdown、检查用户提供的工作区文件）仍可使用本地工具，但不得借此获取或核验公开网络信息。只有用户在当前消息中明确要求外部二次核验，才允许解除边界。这是模型行为约束，不替代未来对 Shell 外连进行的硬隔离。
 
-Research 不提供任意 URL 抓取或附件上传；域名过滤只作为 Tavily 请求约束，不能替代 HyperAgent 的 URL 安全校验。
+Research 不提供任意 URL 抓取或附件上传；域名过滤只作为 Tavily 请求约束，不能替代 HydroAgent 的 URL 安全校验。
 
 ## 6. 事件与持久化
 

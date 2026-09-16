@@ -36,6 +36,7 @@ from .runtime import DeepAgentsAdapter, ManualCompactionResult, RunRequest, comp
 from .skills import SkillManager, SkillSources, _tree_fingerprint
 from .mcp import McpManager
 from .store import Store
+from .product import PRODUCT_NAME
 from .tooling import BuiltinToolCatalog
 from .web_access import WEB_ACCESS_CAPABILITY, create_web_access_bundle
 from .web_research import (
@@ -46,7 +47,7 @@ from .web_research import (
     create_web_research_bundle,
 )
 
-logger = logging.getLogger("hyperagent.service")
+logger = logging.getLogger("hydroagent.service")
 
 
 class CheckpointCleanupError(Exception):
@@ -1276,7 +1277,7 @@ class RuntimeService:
                             and interrupt_id
                             and interrupt_id == run.capability_snapshot.get("approved_interrupt_id")
                         ):
-                            message = "The same approval interrupt reappeared after approval, so HyperAgent stopped this Run to prevent an approval loop."
+                            message = f"The same approval interrupt reappeared after approval, so {PRODUCT_NAME} stopped this Run to prevent an approval loop."
                             logger.warning(
                                 "Repeated approval interrupt stopped conversation_id=%s run_id=%s interrupt_id=%s",
                                 run.conversation_id,

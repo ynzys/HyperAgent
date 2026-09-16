@@ -3,8 +3,9 @@ import type { Conversation } from "./api";
 import type { AccentPreference, ThemePreference } from "./appearance-types";
 import type { PendingDeletion } from "./DeleteDialog";
 
-export const THEME_STORAGE_KEY = "hyperagent-theme";
-export const ACCENT_STORAGE_KEY = "hyperagent-accent";
+import { ACCENT_STORAGE_KEY, LEGACY_ACCENT_STORAGE_KEY, LEGACY_THEME_STORAGE_KEY, THEME_STORAGE_KEY, readStorageItem } from "./product";
+
+export { ACCENT_STORAGE_KEY, THEME_STORAGE_KEY } from "./product";
 
 export function previewWorkspaceKey(projectId: string | null | undefined, conversationId: string | null | undefined) {
   return projectId ? `${projectId}:${conversationId || ""}` : null;
@@ -105,7 +106,7 @@ export function createInitialState(): AppState {
     theme: (() => {
       if (typeof window === "undefined") return "dark" as ThemePreference;
       try {
-        const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+        const saved = readStorageItem(window.localStorage, THEME_STORAGE_KEY, LEGACY_THEME_STORAGE_KEY);
         return saved === "light" || saved === "system" ? saved as ThemePreference : "dark" as ThemePreference;
       } catch {
         return "dark" as ThemePreference;
@@ -114,7 +115,7 @@ export function createInitialState(): AppState {
     accent: (() => {
       if (typeof window === "undefined") return "neutral" as AccentPreference;
       try {
-        const saved = window.localStorage.getItem(ACCENT_STORAGE_KEY);
+        const saved = readStorageItem(window.localStorage, ACCENT_STORAGE_KEY, LEGACY_ACCENT_STORAGE_KEY);
         const valid: string[] = ["mono", "neutral", "teal", "green", "rose", "purple", "coral", "warm"];
         return valid.includes(saved ?? "") ? saved as AccentPreference : "mono" as AccentPreference;
       } catch {

@@ -12,6 +12,7 @@ from app.context_usage import estimate_context_usage
 from app.models import DEFAULT_AUTO_COMPACT_THRESHOLD, Message, MessageRole, RunStatus
 from app.service import RuntimeService
 from app.store import Store
+from app.product import env_name
 
 
 def test_context_usage_uses_the_full_context_window_as_input_budget():
@@ -78,7 +79,7 @@ def test_context_usage_uses_the_same_counter_as_runtime_compaction():
     )
 
     expected = count_tokens_approximately([
-        SystemMessage(content="You are HyperAgent in base chat mode. Answer from the conversation only. This Run has no filesystem, shell, web, MCP, or subagent tools. Do not claim to inspect project files, execute commands, or change local data."),
+        SystemMessage(content="You are HydroAgent in base chat mode. Answer from the conversation only. This Run has no filesystem, shell, web, MCP, or subagent tools. Do not claim to inspect project files, execute commands, or change local data."),
         *messages,
         HumanMessage(content=draft),
     ])
@@ -187,7 +188,7 @@ def test_run_snapshot_freezes_context_settings(tmp_path: Path):
 
 
 def test_retired_context_fields_are_rejected_by_public_requests(tmp_path: Path, monkeypatch):
-    monkeypatch.setenv("HYPERAGENT_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
     import app.main as main
 
     main = importlib.reload(main)
@@ -207,7 +208,7 @@ def test_retired_context_fields_are_rejected_by_public_requests(tmp_path: Path, 
 
 
 def test_context_settings_api_reads_updates_and_validates_the_singleton(tmp_path: Path, monkeypatch):
-    monkeypatch.setenv("HYPERAGENT_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
     import app.main as main
 
     main = importlib.reload(main)
@@ -225,7 +226,7 @@ def test_context_settings_api_reads_updates_and_validates_the_singleton(tmp_path
 
 
 def test_context_usage_api_uses_the_active_conversation_model_context_window(tmp_path: Path, monkeypatch):
-    monkeypatch.setenv("HYPERAGENT_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
     import app.main as main
 
     main = importlib.reload(main)
@@ -274,7 +275,7 @@ def test_context_usage_api_uses_the_active_conversation_model_context_window(tmp
 
 
 def test_context_usage_api_prefers_the_latest_provider_usage(tmp_path: Path, monkeypatch):
-    monkeypatch.setenv("HYPERAGENT_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
     import app.main as main
 
     main = importlib.reload(main)
@@ -315,7 +316,7 @@ def test_context_usage_api_prefers_the_latest_provider_usage(tmp_path: Path, mon
 
 
 def test_context_usage_ignores_provider_usage_recorded_before_compaction(tmp_path: Path, monkeypatch):
-    monkeypatch.setenv("HYPERAGENT_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
     import app.main as main
 
     main = importlib.reload(main)
@@ -364,7 +365,7 @@ def test_context_usage_ignores_provider_usage_recorded_before_compaction(tmp_pat
 
 
 def test_context_usage_is_isolated_between_profiles_sharing_a_base_url(tmp_path: Path, monkeypatch):
-    monkeypatch.setenv("HYPERAGENT_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
     import app.main as main
 
     main = importlib.reload(main)
@@ -406,7 +407,7 @@ def test_context_usage_is_isolated_between_profiles_sharing_a_base_url(tmp_path:
 
 
 def test_context_usage_reports_unknown_when_the_selected_model_has_no_capability(tmp_path: Path, monkeypatch):
-    monkeypatch.setenv("HYPERAGENT_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
     import app.main as main
 
     main = importlib.reload(main)

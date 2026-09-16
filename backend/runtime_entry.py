@@ -1,18 +1,18 @@
-"""Packaged entry point for the HyperAgent Runtime sidecar."""
+"""Packaged entry point for the HydroAgent Runtime sidecar."""
 
 from __future__ import annotations
 
-import os
-
 import uvicorn
+
+from app.product import env
 
 
 def main() -> None:
     uvicorn.run(
         "app.main:app",
         host="127.0.0.1",
-        port=int(os.environ.get("HYPERAGENT_RUNTIME_PORT", "8765")),
-        log_level=os.environ.get("HYPERAGENT_LOG_LEVEL", "info"),
+        port=int(env("RUNTIME_PORT", "8765") or "8765"),
+        log_level=env("LOG_LEVEL", "info") or "info",
     )
 
 

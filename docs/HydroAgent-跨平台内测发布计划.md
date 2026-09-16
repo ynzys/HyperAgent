@@ -1,8 +1,8 @@
-# HyperAgent 跨平台内测发布计划
+# HydroAgent 跨平台内测发布计划
 
 > 状态：**第一阶段已完成，本文保留作历史计划与验收基线**，2026-09-01。
 > 目标：在开始 M5 Agent Profile/Subagent 实现前，完成可供内测用户安装、升级和卸载的 Windows/macOS 完整发行闭环。
-> 发布定位：已收口到 `HyperAgent 0.2.29` 自动升级第一阶段；`0.2.29` 起 macOS 同时发布 dmg 手动安装包与 updater `.app.tar.gz`，后续阶段另行规划。
+> 发布定位：已收口到 `HydroAgent 0.2.29` 自动升级第一阶段；`0.2.29` 起 macOS 同时发布 dmg 手动安装包与 updater `.app.tar.gz`，后续阶段另行规划。
 
 > 阶段结论：第一阶段已完成版本元数据同步、跨平台 release workflow、Runtime sidecar 打包、签名 updater manifest、Aliyun OSS 发布、三版本下载页、后台下载与进度恢复、待安装状态持久化、版本匹配校验、Windows 安装前 Runtime 退出和应用关闭时自动安装。公开下载页中的 Windows `-setup.exe` 与 updater 本地临时 `-install` 可执行文件属于不同路径，文件名不要求一致。
 
@@ -73,8 +73,8 @@ Tauri 负责桌面窗口和生命周期；Python sidecar 负责本机 Runtime。
 发行版继续使用平台用户目录语义：
 
 ```text
-Windows: %USERPROFILE%\.hyperagent
-macOS:   $HOME/.hyperagent
+Windows: %USERPROFILE%\.hydroagent
+macOS:   $HOME/.hydroagent
 ```
 
 应用数据、模型密钥、Tavily Key、MCP 配置、Skill 和日志都属于用户本地数据，不随卸载删除，除非用户显式执行清理。

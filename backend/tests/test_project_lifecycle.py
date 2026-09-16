@@ -5,10 +5,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.models import RunStatus
+from app.product import env_name
 
 
 def runtime_client(tmp_path: Path, monkeypatch) -> TestClient:
-    monkeypatch.setenv("HYPERAGENT_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
     import app.main as main
 
     return TestClient(importlib.reload(main).app)

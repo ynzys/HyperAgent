@@ -1,5 +1,5 @@
 import { createServer } from "node:net";
-import { createWriteStream } from "node:fs";
+import { createWriteStream, readFileSync } from "node:fs";
 import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import os from "node:os";
@@ -10,7 +10,14 @@ import { chromium } from "playwright";
 const frontendDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const repositoryDir = path.resolve(frontendDir, "..");
 const python = path.join(repositoryDir, "backend", ".venv", "Scripts", "python.exe");
-const appExecutable = process.env.HYPERAGENT_TAURI_APP_EXECUTABLE || path.join(frontendDir, "src-tauri", "target", "debug", "app.exe");
+const product = JSON.parse(readFileSync(path.join(repositoryDir, "product.config.json"), "utf8"));
+const technicalPrefix = product.technicalPrefix;
+const viteApiUrlKey = `VITE_${technicalPrefix}_API_URL`;
+const viteSmokePathKey = `VITE_${technicalPrefix}_SMOKE_PROJECT_PATH`;
+const dataDirEnv = `${technicalPrefix}_DATA_DIR`;
+const logDirEnv = `${technicalPrefix}_LOG_DIR`;
+const runtimePortEnv = `${technicalPrefix}_RUNTIME_PORT`;
+const appExecutable = process.env[`${technicalPrefix}_TAURI_APP_EXECUTABLE`] || path.join(frontendDir, "src-tauri", "target", "debug", "app.exe");
 
 function reservePort() {
   return new Promise((resolve, reject) => {
@@ -118,7 +125,7 @@ async function stop(child) {
   await new Promise((resolve) => killer.once("exit", resolve));
 }
 
-const dataRoot = await mkdtemp(path.join(os.tmpdir(), "hyperagent-tauri-smoke-"));
+const dataRoot = await mkdtemp(path.join(os.tmpdir(), "hydroagent-tauri-smoke-"));
 const workspace = path.join(dataRoot, "workspace");
 const logRoot = path.join(dataRoot, "logs");
 await mkdir(logRoot);
@@ -146,8 +153,8 @@ try {
   await writeFile(
     viteEnvPath,
     [
-      `VITE_HYPERAGENT_API_URL=http://127.0.0.1:${apiPort}`,
-      `VITE_HYPERAGENT_SMOKE_PROJECT_PATH=${workspace.replaceAll("\\", "/")}`,
+      `${viteApiUrlKey}=http://127.0.0.1:${apiPort}`,
+      `${viteSmokePathKey}=${workspace.replaceAll("\\", "/")}`,
       "",
     ].join("\n"),
     "utf8",
@@ -156,9 +163,9 @@ try {
     cwd: repositoryDir,
     env: {
       ...process.env,
-      HYPERAGENT_DATA_DIR: path.join(dataRoot, "data"),
-      HYPERAGENT_LOG_DIR: logRoot,
-      HYPERAGENT_RUNTIME_PORT: String(apiPort),
+      [dataDirEnv]: path.join(dataRoot, "data"),
+      [logDirEnv]: logRoot,
+      [runtimePortEnv]: String(apiPort),
     },
     logPath: path.join(logRoot, "backend.log"),
   });
@@ -171,8 +178,8 @@ try {
 
   const smokeEnv = {
     ...process.env,
-    VITE_HYPERAGENT_API_URL: `http://127.0.0.1:${apiPort}`,
-    VITE_HYPERAGENT_SMOKE_PROJECT_PATH: workspace,
+    [viteApiUrlKey]: `http://127.0.0.1:${apiPort}`,
+    [viteSmokePathKey]: workspace,
   };
   const buildCommand = process.platform === "win32" ? process.env.ComSpec || "cmd.exe" : "npm";
   const buildArgs = process.platform === "win32"

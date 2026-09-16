@@ -1,12 +1,12 @@
-# HyperAgent：个人版 Agent 初步目标与方案
+# HydroAgent：个人版 Agent 初步目标与方案
 
 > 状态（`v0.2.35`，2026-09-15；UI 统一提交 `1ba6c0db`）：BaseChat 会话、原生工具挂载与审批链路、Skill M2、MCP M3 基础版、M4 内置 Web Access/Web Research 基础闭环、全局 UI 统一、自动升级第一阶段和 M5a Agent Profile/Subagent 基础闭环均已完成。M2 已交付目录发现、全局/项目安装、Settings 管理和 Run 按需加载；M3 已交付受信任 Server 管理、按需装配、审批、取消清理与 Timeline 溯源，并完成真实 stdio 用户手测及 stdio / Streamable HTTP 自动化验证；M4 以显式 `builtin:web-access`、`builtin:web-research` 提供搜索、打开和 Tavily 深度研究，同时支持官方 Tavily MCP 作为独立备用通道。M5a 已交付内置 `industry-intelligence` Agent、AgentSettings、本地/Git 安装、直接运行、委派多选和显式 `@agent` 委派；终态 Run 的旧助手正文压缩为 `assistant.segment` 保留。通用 Capability Registry、MCP OAuth、可回放深度审计、版本化 Skill 运行时和 M5b 自定义 Tool 仍属后续架构阶段。
 > 目标：构建运行在个人电脑上的通用 Agent，并将编码作为可按需启用的核心能力，而不是将产品做成仅面向企业代码仓库的编码 Agent。
 >
-> 注：工具权限管理的实际实现路线与本文 §3 最初规划的 Skill 懒加载不同——当前采用 `Controlled access` / `Full access` PermissionPolicy 预设 + Deep Agents 原生工具直接挂载方式。Skill M2 与 MCP M3 已在此基础上落地，后续能力边界见 [能力扩展研发指南](HyperAgent-能力扩展研发指南.md)。
+> 注：工具权限管理的实际实现路线与本文 §3 最初规划的 Skill 懒加载不同——当前采用 `Controlled access` / `Full access` PermissionPolicy 预设 + Deep Agents 原生工具直接挂载方式。Skill M2 与 MCP M3 已在此基础上落地，后续能力边界见 [能力扩展研发指南](HydroAgent-能力扩展研发指南.md)。
 ## 1. 产品定位与边界
 
-HyperAgent 是一个**本机优先的个人 Agent**：用户通过浏览器（后续可封装为桌面窗口）与它交互，Agent 在本机管理会话、技能、MCP 和指定工作区，并按需调用用户配置的大模型 API。
+HydroAgent 是一个**本机优先的个人 Agent**：用户通过浏览器（后续可封装为桌面窗口）与它交互，Agent 在本机管理会话、技能、MCP 和指定工作区，并按需调用用户配置的大模型 API。
 
 首期不以企业编码 Agent 为目标，因此不引入以下复杂度：
 
@@ -37,7 +37,7 @@ HyperAgent 是一个**本机优先的个人 Agent**：用户通过浏览器（�
 
 ## 3. 关键设计原则
 
-> 注：§3.2 的 Skill 目录发现与按需加载已由 M2 落地；§3.3 的 MCP 管理、发现和按需装配基础已由 M3 落地。工具权限管理采用 PermissionPolicy 预设 + Deep Agents 原生工具挂载，详见 [能力扩展研发指南](HyperAgent-能力扩展研发指南.md)。
+> 注：§3.2 的 Skill 目录发现与按需加载已由 M2 落地；§3.3 的 MCP 管理、发现和按需装配基础已由 M3 落地。工具权限管理采用 PermissionPolicy 预设 + Deep Agents 原生工具挂载，详见 [能力扩展研发指南](HydroAgent-能力扩展研发指南.md)。
 
 ### 3.1 轻量启动上下文
 
@@ -127,7 +127,7 @@ Deep Agents + LangGraph
 ## 5. 推荐代码结构
 
 ```text
-HyperAgent/
+HydroAgent/
 ├─ backend/
 │  ├─ app/
 │  │  ├─ api.py                 # FastAPI：会话、流式聊天、配置
@@ -154,7 +154,7 @@ HyperAgent/
 
 ## 6. MVP 实施顺序与验收
 
-> 注：以下阶段最初以 Skill Registry / MCP Gateway 路线规划。实际第一阶段实现了 PermissionPolicy 预设 + Deep Agents 原生工具挂载 + 审批链路，详见 [能力扩展研发指南](HyperAgent-能力扩展研发指南.md)。后续 Skill/MCP 按需加载将在此基础上叠加。
+> 注：以下阶段最初以 Skill Registry / MCP Gateway 路线规划。实际第一阶段实现了 PermissionPolicy 预设 + Deep Agents 原生工具挂载 + 审批链路，详见 [能力扩展研发指南](HydroAgent-能力扩展研发指南.md)。后续 Skill/MCP 按需加载将在此基础上叠加。
 
 ### 阶段 0：模型与会话技术验证（已完成）
 
@@ -213,7 +213,7 @@ HyperAgent/
 ### 阶段 4：Agent Profile / Subagent 专家能力（M5a，已完成）
 
 - 用户可按标准创建或从本地目录/Git 安装 `AGENT.md`；
-- HyperAgent 发现并解析 Agent Profile，支持发行、全局和项目来源；
+- HydroAgent 发现并解析 Agent Profile，支持发行、全局和项目来源；
 - 支持直接运行、主 Agent 通过 `task` 自动委派，以及 delegate 模式中的显式 `@agent` 指定；
 - Agent 可以组合现有内置工具、已信任 MCP、Skill 和目录脚本；
 - 主 Agent 与 Subagent 分别计算工具集合，不能扩大父 Run 权限；

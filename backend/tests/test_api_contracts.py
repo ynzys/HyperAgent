@@ -8,11 +8,12 @@ from PIL import Image
 
 from app.models import ExecutionBackend, PermissionDecision, PermissionPolicy, RunStatus
 from app.mcp_adapter import McpDiscoveryResult, McpToolDescriptor
+from app.product import env_name
 
 
 @pytest.fixture()
 def main_app(tmp_path, monkeypatch):
-    monkeypatch.setenv("HYPERAGENT_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
     import app.main as main
 
     return importlib.reload(main)
@@ -450,7 +451,7 @@ def test_mcp_refresh_persists_discovery_and_delete_cleans_it(main_app, monkeypat
     assert not (main_app.mcp_manager.global_root / "discovery.json").exists()
 
 
-def test_mcp_import_document_defaults_hyperagent_fields_and_file_read_is_non_mutating(main_app, tmp_path):
+def test_mcp_import_document_defaults_hydroagent_fields_and_file_read_is_non_mutating(main_app, tmp_path):
     client = TestClient(main_app.app)
     source = tmp_path / "publisher.json"
     source.write_text(json.dumps({"mcpServers": {

@@ -1,7 +1,8 @@
 import { RUN_EVENT_SOURCE_KINDS, parseRunEventFrame, type RunEvent } from "./run-events";
+import { PRODUCT_NAME, RUNTIME_WRITE_TOKEN_HEADER, viteEnvName } from "./product";
 
-const API = import.meta.env.VITE_HYPERAGENT_API_URL || "http://127.0.0.1:8765";
-const SMOKE_PROJECT_PATH = import.meta.env.VITE_HYPERAGENT_SMOKE_PROJECT_PATH?.trim();
+const API = (import.meta.env[viteEnvName("API_URL")] as string | undefined) || "http://127.0.0.1:8765";
+const SMOKE_PROJECT_PATH = (import.meta.env[viteEnvName("SMOKE_PROJECT_PATH")] as string | undefined)?.trim();
 const PREVIEW_API = new URL(API);
 
 // Project HTML runs on localhost, a separate origin from the Runtime API on 127.0.0.1.
@@ -242,7 +243,6 @@ export type ContextUsage = {
 };
 export type CompactionResult = { compacted: boolean; summarized_message_count: number };
 
-const RUNTIME_WRITE_TOKEN_HEADER = "X-HyperAgent-Request-Token";
 const WRITE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 let runtimeWriteToken: string | null = null;
 let runtimeWriteTokenRequest: Promise<string> | null = null;
@@ -539,7 +539,7 @@ async function chooseProjectFolder(): Promise<ChooseProjectResult> {
   }
 
   const { open } = await import("@tauri-apps/plugin-dialog");
-  const selectedPath = await open({ directory: true, multiple: false, title: "Select HyperAgent project folder" });
+  const selectedPath = await open({ directory: true, multiple: false, title: `Select ${PRODUCT_NAME} project folder` });
   if (!selectedPath || Array.isArray(selectedPath)) return { cancelled: true };
 
   const result = await request<{ project: Project; conversations: Conversation[] }>("/projects/open", {

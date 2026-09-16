@@ -1,8 +1,7 @@
-"""Build a platform-specific HyperAgent Runtime sidecar with PyInstaller."""
-
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shutil
 import subprocess
@@ -13,6 +12,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 ENTRYPOINT = ROOT / "backend" / "runtime_entry.py"
 OUTPUT_DIR = ROOT / "frontend" / "src-tauri" / "binaries"
+PRODUCT = json.loads((ROOT / "product.config.json").read_text(encoding="utf-8"))
+SIDECAR_NAME = PRODUCT["runtime"]["sidecarName"]
 
 
 def main() -> int:
@@ -34,13 +35,15 @@ def main() -> int:
         "--noconfirm",
         "--onefile",
         "--name",
-        "hyperagent-runtime",
+        SIDECAR_NAME,
         "--hidden-import",
         "app.main",
         "--paths",
         str(ROOT / "backend"),
         "--add-data",
         f"{ROOT / 'backend' / 'app' / 'agents'}{os.pathsep}app/agents",
+        "--add-data",
+        f"{ROOT / 'product.config.json'}{os.pathsep}.",
         "--distpath",
         str(dist_dir),
         "--workpath",
@@ -54,12 +57,12 @@ def main() -> int:
         return completed.returncode
 
     suffix = ".exe" if args.target.endswith("-windows-msvc") else ""
-    built = dist_dir / f"hyperagent-runtime{suffix}"
+    built = dist_dir / f"{SIDECAR_NAME}{suffix}"
     if not built.is_file():
         print(f"PyInstaller did not produce {built}", file=sys.stderr)
         return 1
 
-    destination = OUTPUT_DIR / f"hyperagent-runtime-{args.target}{suffix}"
+    destination = OUTPUT_DIR / f"{SIDECAR_NAME}-{args.target}{suffix}"
     shutil.copy2(built, destination)
     print(f"Built {destination}")
     return 0

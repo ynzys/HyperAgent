@@ -52,7 +52,7 @@ export const workspace = {
   "workspace.deleteChatDescription": "{name}及其本地聊天历史将被永久删除。",
   "workspace.deleting": "正在删除...",
   "workspace.deleteProjectData": "删除项目数据？",
-  "workspace.deleteProjectDescription": "{name}及该项目的所有 HyperAgent 聊天、运行、审批、产物和运行时历史将被永久删除。",
+  "workspace.deleteProjectDescription": "{name}及该项目的所有 {productName} 聊天、运行、审批、产物和运行时历史将被永久删除。",
   "workspace.sourceFolderUnchanged": "本地源文件夹不会被更改。",
   "workspace.archiveProject": "归档项目？",
   "workspace.archiveProjectDescription": "{name}将从活跃项目列表中移出。恢复后，其聊天和文件仍可用。",

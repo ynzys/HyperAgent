@@ -26,6 +26,15 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .env_store import LocalEnvStore
+from .product import (
+    LOGGER_NAME,
+    PRODUCT_NAME,
+    RUNTIME_WRITE_TOKEN_HEADER as PRODUCT_WRITE_TOKEN_HEADER,
+    adopt_legacy_process_env,
+    env,
+    resolve_log_root,
+    resolve_state_root,
+)
 from .agents import AgentManager
 from .model_catalog import DiscoveredModel, fetch_provider_model_catalog, normalize_base_url
 from .mcp import (
@@ -60,7 +69,7 @@ from .skills import SkillManager
 from .store import Store
 from .web_access import TAVILY_API_KEY_ENV
 
-logger = logging.getLogger("hyperagent.api")
+logger = logging.getLogger(f"{LOGGER_NAME}.api")
 
 if TYPE_CHECKING:
     from .models import Run
@@ -73,15 +82,18 @@ def api_error(code: str, detail: str) -> dict[str, str]:
 def run_summary_response(run: "Run") -> RunSummary:
     return RunSummary.from_run(run, side_effect_event_count=store.side_effect_event_count_for_run(run.id))
 
-# HYPERAGENT_DATA_DIR names the exact local state directory. Keep DATA_ROOT as
+# env_name("DATA_DIR") names the exact local state directory. Keep DATA_ROOT as
 # a public health-check alias while the runtime state lives directly beneath it.
-STATE_ROOT = Path(os.environ.get("HYPERAGENT_DATA_DIR", Path.home() / ".hyperagent"))
+adopt_legacy_process_env()
+STATE_ROOT = resolve_state_root()
 DATA_ROOT = STATE_ROOT
-LOG_ROOT = Path(os.environ.get("HYPERAGENT_LOG_DIR", STATE_ROOT / "logs"))
+LOG_ROOT = resolve_log_root(STATE_ROOT)
 LOG_ROOT.mkdir(parents=True, exist_ok=True)
 store = Store(STATE_ROOT / "foundation.sqlite3")
 local_env = LocalEnvStore(STATE_ROOT / ".env")
+local_env.migrate_legacy_prefix()
 local_env.load_into_process()
+store.migrate_legacy_api_key_env()
 skill_manager = SkillManager(STATE_ROOT)
 agent_manager = AgentManager(STATE_ROOT)
 mcp_manager = McpManager(STATE_ROOT)
@@ -102,8 +114,8 @@ TEXT_RESOURCE_SUFFIXES = {
 }
 
 RUNTIME_API_HOST = "127.0.0.1"
-RUNTIME_API_PORT = os.environ.get("HYPERAGENT_RUNTIME_PORT", "8765")
-RUNTIME_WRITE_TOKEN_HEADER = "X-HyperAgent-Request-Token"
+RUNTIME_API_PORT = env("RUNTIME_PORT", "8765") or "8765"
+RUNTIME_WRITE_TOKEN_HEADER = PRODUCT_WRITE_TOKEN_HEADER
 RUNTIME_WRITE_TOKEN = secrets.token_urlsafe(32)
 ALLOWED_ORIGINS = [
     "http://127.0.0.1:7173",
@@ -141,7 +153,7 @@ async def lifespan(_app: FastAPI):
         store.close()
 
 
-app = FastAPI(title="HyperAgent Runtime", lifespan=lifespan)
+app = FastAPI(title=f"{PRODUCT_NAME} Runtime", lifespan=lifespan)
 app.state.runtime_write_token = RUNTIME_WRITE_TOKEN
 app.add_middleware(
     CORSMiddleware,
@@ -175,7 +187,7 @@ def is_preview_resource_request(request: Request) -> bool:
 def allowed_runtime_hosts() -> set[str]:
     """Loopback hosts plus operator-configured extras; config-driven so future access modes only change config."""
 
-    extra = [h.strip().lower() for h in os.environ.get("HYPERAGENT_ALLOWED_HOSTS", "").split(",") if h.strip()]
+    extra = [h.strip().lower() for h in (env("ALLOWED_HOSTS", "") or "").split(",") if h.strip()]
     return {
         RUNTIME_API_HOST,
         f"{RUNTIME_API_HOST}:{RUNTIME_API_PORT}",
@@ -1279,7 +1291,7 @@ def choose_project_folder():
         root.withdraw()
         root.attributes("-topmost", True)
         try:
-            selected_path = filedialog.askdirectory(parent=root, title="Select HyperAgent project folder")
+            selected_path = filedialog.askdirectory(parent=root, title=f"Select {PRODUCT_NAME} project folder")
         finally:
             root.destroy()
     except Exception as exc:
@@ -1531,7 +1543,7 @@ def resource_content(project_id: str, path: str):
     try:
         content = target.read_text(encoding="utf-8")
     except UnicodeDecodeError as exc:
-        raise HTTPException(415, "Only UTF-8 text files can be edited in HyperAgent") from exc
+        raise HTTPException(415, f"Only UTF-8 text files can be edited in {PRODUCT_NAME}") from exc
     return {
         "path": target.relative_to(root).as_posix(),
         "name": target.name,
@@ -1571,7 +1583,7 @@ def save_resource_content(project_id: str, body: ResourceContentRequest):
             raise HTTPException(413, "Text files larger than 2 MB must be opened externally")
         current_revision = resource_revision(target)
         if body.expected_revision and body.expected_revision != current_revision:
-            raise HTTPException(409, "The file changed outside HyperAgent. Reload it before saving.")
+            raise HTTPException(409, f"The file changed outside {PRODUCT_NAME}. Reload it before saving.")
 
         descriptor, temporary_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent)
         temporary_path = Path(temporary_name)

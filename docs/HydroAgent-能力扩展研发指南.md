@@ -1,10 +1,10 @@
-# HyperAgent 能力扩展研发指南
+# HydroAgent 能力扩展研发指南
 
 > 状态：`v0.2.35` 当前能力扩展计划入口（2026-09-15）；自动升级第一阶段和 M5a Agent Profile/Subagent 基础闭环均已完成。当前版本补齐显式 `@agent` 委派，并将超过保留窗口的助手正文压缩为 `assistant.segment` 而非删除；M5b 插件 Tool 与 `coding-workspace` 仍后置。
 
 ## 1. 目标与边界
 
-HyperAgent 是 Deep Agents 的可视化本地运行 Harness，不重建其已有的编码 Agent 工具体系。
+HydroAgent 是 Deep Agents 的可视化本地运行 Harness，不重建其已有的编码 Agent 工具体系。
 
 Deep Agents 负责：
 
@@ -12,7 +12,7 @@ Deep Agents 负责：
 - `task` 子 Agent。
 - LangGraph checkpoint、流式执行、上下文压缩与原生 HITL interrupt/resume。
 
-HyperAgent 负责：
+HydroAgent 负责：
 
 - Project、Conversation、Message、Run、Approval 的产品数据和持久化。
 - 选择 Project 根目录、为每一个新 Run 冻结权限策略。
@@ -159,7 +159,7 @@ Skill 和 MCP 仍遵循按需加载：先根据用户任务匹配能力，再加
 
 #### 目录与规范
 
-- 全局 Skill 根目录为 `~/.hyperagent/skills/<skill-name>/SKILL.md`；项目 Skill 根目录为 `<project>/.hyperagent/skills/<skill-name>/SKILL.md`。不读取或共享 `~/.claude/skills`，也不依赖 `~/.hyperagent/hyperagent` 这样的双层状态目录。
+- 全局 Skill 根目录为 `~/.hydroagent/skills/<skill-name>/SKILL.md`；项目 Skill 根目录为 `<project>/.hydroagent/skills/<skill-name>/SKILL.md`。不读取或共享 `~/.claude/skills`，也不依赖 `~/.hydroagent/hyperagent` 这样的双层状态目录。
 - Skill 目录是唯一内容源，目录可包含 `scripts/`、模板、参考资料和其他资源。`SKILL.md` 必须是 UTF-8、带 YAML frontmatter，且其小写 kebab-case `name` 必须与目录名一致，并声明非空 `description`。
 - Skill 根及其内容树必须是所属容器内的普通物理目录；symbolic link、Windows junction 或其他 reparse point 会被拒绝，不会被发现、编辑、删除或挂载给 Runtime。
 - 外部直接复制进根目录的标准 Skill 会在下次目录扫描时自动发现，标记为 `external`；不要求先通过应用安装。
@@ -170,15 +170,15 @@ Skill 和 MCP 仍遵循按需加载：先根据用户任务匹配能力，再加
 - Settings 增加 Skills 页签，按 Global / 当前 Project 明确区分作用域，展示来源、状态、附属资源数量和 Git 元数据。
 - 添加操作支持从本地 Skill 目录复制安装，或从 Git URL 克隆安装；Git 安装可指定 ref 和仓库内 Skill 子目录。
 - HTTP(S) Git 地址不得嵌入用户名或令牌；使用 SSH 地址或 Git Credential Manager 完成认证。旧安装来源和历史 Run 审计中的 HTTP(S) userinfo 会在读取/启动迁移时被清除。
-- 支持读取和编辑已安装 `SKILL.md`、刷新 Git 来源、删除 Skill。安装来源记录在 Skill 根目录的 `.hyperagent-installations.json`，只用于刷新和来源展示，不替代目录发现。
+- 支持读取和编辑已安装 `SKILL.md`、刷新 Git 来源、删除 Skill。安装来源记录在 Skill 根目录的 `.hydroagent-installations.json`，只用于刷新和来源展示，不替代目录发现。
 - Git 刷新保留原 URL、ref 和子目录。M2 不提供 Skill 市场、自动拉取、自动依赖安装或信任评分。
 
 #### Run 加载、资源与权限
 
 - 新 Run 在启动时记录当时有效 Skill 的清单和内容哈希用于审计；Skill 资源不再按 Run 复制，Runtime 直接从全局和项目 Skill 目录读取。编辑、重新安装与审批恢复之间的版本固定将在独立的 Skill 版本管理机制中处理。
-- 使用 Deep Agents 原生 `SkillsMiddleware` 做渐进式发现和 `SKILL.md` 加载，不在 HyperAgent 重新实现 Skill prompt 解析器。`CompositeBackend` 将当前 Skill 根目录同时挂载为 `/skills/global/` 和 `/skills/project/`；HyperAgent 在其元数据加载层保留两个来源并加作用域名称，避免 Deep Agents 的同名去重隐藏其中一项。
+- 使用 Deep Agents 原生 `SkillsMiddleware` 做渐进式发现和 `SKILL.md` 加载，不在 HydroAgent 重新实现 Skill prompt 解析器。`CompositeBackend` 将当前 Skill 根目录同时挂载为 `/skills/global/` 和 `/skills/project/`；HydroAgent 在其元数据加载层保留两个来源并加作用域名称，避免 Deep Agents 的同名去重隐藏其中一项。
 - Controlled access Run 可读取已挂载的 Skill 资源；项目文件、命令和其他原生工具调用仍按同一 Run 的 Approval 决策执行。Skill 不建立旁路执行通道。
-- Full access 的本地 Shell Run 通过 `HYPERAGENT_SKILLS_GLOBAL_ROOT` 和 `HYPERAGENT_SKILLS_PROJECT_ROOT` 访问当前 Skill 目录中的资源程序。执行仍由既有 `execute` 工具和审批策略控制，不为 Skill 建立旁路执行通道。
+- Full access 的本地 Shell Run 通过 `HYDROAGENT_SKILLS_GLOBAL_ROOT` 和 `HYDROAGENT_SKILLS_PROJECT_ROOT` 访问当前 Skill 目录中的资源程序。执行仍由既有 `execute` 工具和审批策略控制，不为 Skill 建立旁路执行通道。
 
 #### 审计与退出条件
 
@@ -194,19 +194,19 @@ Skill 和 MCP 仍遵循按需加载：先根据用户任务匹配能力，再加
 
 完整可回放 MCP 审计快照是 MCP-P1-02 后续项，不阻塞 M3 基础版：当前 Run 在入队时保存能力引用，并在启动时解析最新可信配置；`mcp_loaded` 与标注 `source=mcp` 的 `tool.*` 事件记录实际加载和调用事实。
 
-详细实现边界见 [HyperAgent M3 MCP 能力集成详细设计](HyperAgent-M3-MCP能力集成详细设计.md)。
+详细实现边界见 [HydroAgent M3 MCP 能力集成详细设计](HydroAgent-M3-MCP能力集成详细设计.md)。
 
 #### 复用 Deep Agents 能力
 
 - 不自研 MCP 协议、JSON-RPC、传输实现、工具调用循环或连接重试机制。
 - 优先复用 Deep Agents Code 已验证的 MCP loader/session/trust 设计，以及其依赖的官方 `mcp` 与 `langchain-mcp-adapters`。
-- 当前 HyperAgent 使用 `deepagents==0.6.12`，而本地 Deep Agents Code 快照面向 `0.7.0b2`；实现前必须先做依赖兼容性检查。若不能直接依赖 `deepagents-code`，只实现一个薄的 HyperAgent adapter，调用官方 MCP client/adapter，不复制 Deep Agents Code 的 TUI、命令系统或产品状态。
+- 当前 HydroAgent 使用 `deepagents==0.6.12`，而本地 Deep Agents Code 快照面向 `0.7.0b2`；实现前必须先做依赖兼容性检查。若不能直接依赖 `deepagents-code`，只实现一个薄的 HydroAgent adapter，调用官方 MCP client/adapter，不复制 Deep Agents Code 的 TUI、命令系统或产品状态。
 - 运行时仍由 `create_deep_agent()` 负责 Agent loop；MCP 工具在 Run 创建/恢复边界加载后，通过 `tools=` 传入 Deep Agents。
 
 #### MCP 配置与发现
 
-- MCP 采用 HyperAgent 独立存储，不自动共享 Claude 或 Deep Agents 的配置目录。
-- 全局配置和项目配置分层管理，例如：`%USERPROFILE%\\.hyperagent\\mcp\\servers.json` 与 `<project>\\.hyperagent\\mcp\\servers.json`。
+- MCP 采用 HydroAgent 独立存储，不自动共享 Claude 或 Deep Agents 的配置目录。
+- 全局配置和项目配置分层管理，例如：`%USERPROFILE%\\.hydroagent\\mcp\\servers.json` 与 `<project>\\.hydroagent\\mcp\\servers.json`。
 - 支持标准 `mcpServers` JSON 结构的新增、编辑、删除、启用/禁用和导入；外部复制到受管目录的配置文件在刷新/扫描时可被识别。
 - `stdio` 启动方式提供 `npx`、`npm global` 和 `custom command` 三种入口。`npm global` 在保存时执行一次全局 npm 安装，自动解析包的 executable，并保留用户填写的 args/env；运行时继承宿主环境并优先使用 npm 全局 bin 目录。
 - 每个服务器保留作用域、来源、配置指纹、启用状态和信任状态；最近一次 Refresh 的 Tools、Prompts、Resources 目录保存至同作用域的 `discovery.json`。全局/项目同名服务器不静默覆盖，UI 使用 `global/<name>`、`project/<name>` 标识。
@@ -299,7 +299,7 @@ LangGraph checkpoint (持久化事实)
 
 状态：M5a 基础闭环已落地，含 direct 单选、delegate 多选和 delegate 模式中的显式 `@agent` 指定；M5b 插件 Tool 扩展和 `coding-workspace` 仍后置。委派时 Deep Agents 默认 `general-purpose` 由 Settings → Agents 控制，默认关闭。
 
-目标：让 HyperAgent 支持可发现、可配置、可组合、可委派的 Agent Profile。用户可以按标准编写或安装 `AGENT.md`，HyperAgent 负责发现、解析和装配，DeepAgents 负责实际 agent loop。
+目标：让 HydroAgent 支持可发现、可配置、可组合、可委派的 Agent Profile。用户可以按标准编写或安装 `AGENT.md`，HydroAgent 负责发现、解析和装配，DeepAgents 负责实际 agent loop。
 
 - Agent Profile 是独立执行主体的声明：instructions、model、工具/能力依赖、Skill 依赖和运行限制。
 - 显式运行：用户单选一个 Agent Profile，整次 Run 直接以该 profile 执行。
@@ -310,8 +310,8 @@ LangGraph checkpoint (持久化事实)
 
 详细设计与实施计划见：
 
-- [HyperAgent M5 专家 Agent 详细设计](HyperAgent-M5-专家Agent详细设计.md)
-- [HyperAgent M5 专家 Agent 实施计划](HyperAgent-M5-专家Agent实施计划.md)
+- [HydroAgent M5 专家 Agent 详细设计](HydroAgent-M5-专家Agent详细设计.md)
+- [HydroAgent M5 专家 Agent 实施计划](HydroAgent-M5-专家Agent实施计划.md)
 
 ### 7.8 里程碑 M6：Foundation 提取与第二消费者检查
 
@@ -345,7 +345,7 @@ LangGraph checkpoint (持久化事实)
 状态：已实现，作为 M3 后的运行时安全性补强。
 
 - `ModelCapability` 增加 additive 的 `vision_input` 标识，按 Profile + Model ID 持久化；设置页由用户明确勾选 `Supports vision input`。该值会进入 Run capability snapshot，因此已创建的 Run 按创建时能力执行。
-- 图片是消息的一等附件，而不是项目资源：输入框支持文件选择、截图粘贴和复制图片；预览区对 PNG/JPEG/WebP 提供 `Recognize image`。附件二进制仅放在 `~/.hyperagent/runtime/message-attachments/`，数据库只保存元数据和消息引用，不会写回用户项目目录。
+- 图片是消息的一等附件，而不是项目资源：输入框支持文件选择、截图粘贴和复制图片；预览区对 PNG/JPEG/WebP 提供 `Recognize image`。附件二进制仅放在 `~/.hydroagent/runtime/message-attachments/`，数据库只保存元数据和消息引用，不会写回用户项目目录。
 - 上传仅接受 PNG、JPEG、WebP，限制为 10 MB 和 20 MP；服务端重编码并去除 EXIF。消息创建时在同一 SQLite 事务中认领草稿附件，失败不产生半绑定消息；未发送草稿 24 小时后自动清理，删除会话或项目也会同时删除附件二进制。
 - Run 和 checkpoint 仅保存轻量的附件标记。模型调用边界的 Middleware 临时读取并注入标准图片块，避免 Base64 进入持久化历史、上下文估算或项目工作区。
 - 未启用视觉能力的模型一律接收文字化的图片说明。启用了视觉能力但端点明确拒绝图片内容格式时，当前模型调用会只重试一次文字化输入，不创建新 Run、不重复工具调用，并在 Run Timeline 记录降级原因。

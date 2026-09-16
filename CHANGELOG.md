@@ -1,10 +1,12 @@
 # Changelog
 
-All notable changes to HyperAgent are tracked here.
+All notable changes to HydroAgent are tracked here.
 
 This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ## [Unreleased]
+
+- Rename the shipped product identity from HyperAgent to HydroAgent. The display name, app identifier, data directory, environment variables, request-token header, sidecar, updater URL, and OSS prefix are now defined in product.config.json. Existing local .hyperagent profiles are adopted into .hydroagent on first launch. GitHub updater variables now point at the hydroagent OSS prefix. The GitHub repository is now ynzys/HydroAgent; the old HyperAgent URL redirects.
 
 ## [0.2.35] - 2026-09-14
 
@@ -29,7 +31,7 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 - Require Agent manifest v2 and freeze multiple delegated Agent Profiles in one Run.
 - Compact the Composer Agent picker to name plus a direct-run radio and multi-select delegate checkboxes.
-- Add the `hyperagent-agent-authoring` Skill for writing, installing, and selecting Agents.
+- Add the `hydroagent-agent-authoring` Skill for writing, installing, and selecting Agents.
 - Fix Agent install errors, frontmatter diagnostics, resource labels, replacement confirmation, and delegated context/tool isolation.
 - Align Agent resource-model and M5 documentation with the current direct/delegate contract.
 - Bump release version to `0.2.33`.
@@ -151,7 +153,7 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 ## [0.2.10] - 2026-08-31
 
 - Default the update source URL to the Aliyun OSS mirror so new installs check for updates out of the box; the Updates settings page shows the default URL and still allows changing it.
-- Terminate the full Runtime sidecar process tree when the desktop app exits, fixing an orphaned `hyperagent-runtime.exe` left behind by the PyInstaller onefile bootloader after quitting.
+- Terminate the full Runtime sidecar process tree when the desktop app exits, fixing an orphaned `hydroagent-runtime.exe` left behind by the PyInstaller onefile bootloader after quitting.
 
 ## [0.2.9] - 2026-08-30
 
@@ -164,7 +166,7 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 - Make the update source URL configurable at runtime in the Updates settings page instead of embedding it at build time, so the update host or domain can change without a new release.
 - Generate an installer download index page (`download.html`) on every release, publish it alongside the updater manifest, and link it from the Updates settings page for manual downloads.
 - Show the current application version in the Updates settings page.
-- Publish release artifacts (updater manifest, installers, download page) to the Aliyun OSS update source under the `hyperagent/` prefix.
+- Publish release artifacts (updater manifest, installers, download page) to the Aliyun OSS update source under the `hydroagent/` prefix.
 
 ## [0.2.7] - 2026-08-30
 
@@ -262,6 +264,6 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [0.1.0] - 2026-08-08
 
-- Establish the first stable HyperAgent baseline as `0.1.0`.
+- Establish the first stable HydroAgent baseline as `0.1.0`.
 - Align release tagging around the annotated Git tag `v0.1.0`.
 - Treat this release as the starting point for future patch and minor version increments.

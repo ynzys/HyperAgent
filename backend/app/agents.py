@@ -22,6 +22,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from .models import Project
+from .product import PRODUCT_NAME, provenance_path, project_state_dir
 from .skills import (
     _MAX_SKILL_FILE_BYTES,
     _assert_skill_root_is_safe,
@@ -42,7 +43,6 @@ AgentStatus = Literal["ready", "invalid"]
 _AGENT_NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _AGENT_VERSION = re.compile(r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$")
 _MCP_SERVER_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
-_PROVENANCE_FILE = ".hyperagent-installations.json"
 _MAX_AGENT_TURNS = 100
 _NATIVE_AGENT_TOOLS = frozenset(
     {
@@ -156,7 +156,7 @@ class AgentManager:
 
     @staticmethod
     def project_root(project: Project) -> Path:
-        return Path(project.canonical_path) / ".hyperagent" / "agents"
+        return project_state_dir(project.canonical_path) / "agents"
 
     def catalog(self, project: Project | None = None) -> AgentCatalogResponse:
         found_by_scope = {
@@ -267,7 +267,7 @@ class AgentManager:
     ) -> AgentDescriptor:
         with self._mutation_lock(scope, project):
             normalized_url = _validated_git_repository_url(url)
-            with tempfile.TemporaryDirectory(prefix="hyperagent-agent-git-") as temporary:
+            with tempfile.TemporaryDirectory(prefix=f"{PRODUCT_NAME.lower()}-agent-git-") as temporary:
                 checkout = Path(temporary) / "repository"
                 command = ["git", "clone", "--depth", "1"]
                 if ref and ref.strip():
@@ -346,7 +346,7 @@ class AgentManager:
             _assert_tree_is_safe(destination)
         if source.resolve() == destination.resolve():
             raise ValueError("An Agent cannot be installed from its destination directory")
-        with tempfile.TemporaryDirectory(prefix="hyperagent-agent-install-", dir=root.parent) as temporary:
+        with tempfile.TemporaryDirectory(prefix=f"{PRODUCT_NAME.lower()}-agent-install-", dir=root.parent) as temporary:
             staged = Path(temporary) / profile.name
             _copy_skill_tree(source, staged)
             self._parse_directory(staged, scope)
@@ -569,7 +569,7 @@ class AgentManager:
         if scope == "distribution":
             return {}
         root = self._root_for(scope, project)
-        path = root / _PROVENANCE_FILE
+        path = provenance_path(root)
         if not path.is_file():
             return {}
         try:
@@ -586,7 +586,7 @@ class AgentManager:
     @staticmethod
     def _write_provenance(root: Path, entries: dict[str, dict[str, object]]) -> None:
         root.mkdir(parents=True, exist_ok=True)
-        target = root / _PROVENANCE_FILE
+        target = provenance_path(root, for_write=True)
         temporary = target.with_suffix(".tmp")
         temporary.write_text(
             json.dumps({"version": 1, "agents": entries}, indent=2, sort_keys=True),

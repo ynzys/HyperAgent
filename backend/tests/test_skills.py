@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 
 import app.runtime as runtime
 from app.skills import SkillManager
+from app.product import env_name
 
 
 def write_skill(directory: Path, name: str, *, description: str = "Useful test Skill", body: str = "Use the bundled resource.") -> Path:
@@ -126,7 +127,7 @@ def test_git_install_and_refresh_retain_subdirectory_provenance(tmp_path: Path):
     repository = tmp_path / "skill-repository"
     repository.mkdir()
     git(repository, "init")
-    git(repository, "config", "user.name", "HyperAgent Test")
+    git(repository, "config", "user.name", "HydroAgent Test")
     git(repository, "config", "user.email", "test@example.invalid")
     write_skill(repository / "nested", "release-notes", body="First revision.")
     git(repository, "add", ".")
@@ -138,7 +139,7 @@ def test_git_install_and_refresh_retain_subdirectory_provenance(tmp_path: Path):
     assert installed.source == "git"
     assert installed.git_ref == branch
     assert installed.git_subdirectory == "nested/release-notes"
-    provenance = json.loads((manager.global_root / ".hyperagent-installations.json").read_text(encoding="utf-8"))
+    provenance = json.loads((manager.global_root / ".hydroagent-installations.json").read_text(encoding="utf-8"))
     assert provenance["skills"]["release-notes"]["subdirectory"] == "nested/release-notes"
     cataloged = manager.catalog().global_skills[0]
     assert cataloged.git_subdirectory == "nested/release-notes"
@@ -157,7 +158,7 @@ def test_git_install_from_repository_root_excludes_git_metadata(tmp_path: Path):
     repository = tmp_path / "release-notes"
     repository.mkdir()
     git(repository, "init")
-    git(repository, "config", "user.name", "HyperAgent Test")
+    git(repository, "config", "user.name", "HydroAgent Test")
     git(repository, "config", "user.email", "test@example.invalid")
     (repository / "SKILL.md").write_text(
         "---\nname: release-notes\ndescription: Useful test Skill\n---\n\nRead scripts/render.py.\n",
@@ -183,7 +184,7 @@ def test_git_install_rejects_http_credentials_and_redacts_legacy_provenance(tmp_
         manager.install_git("global", "https://user:secret@example.test/skills.git")
 
     legacy = write_skill(manager.global_root, "release-notes")
-    provenance_path = manager.global_root / ".hyperagent-installations.json"
+    provenance_path = manager.global_root / ".hydroagent-installations.json"
     provenance_path.write_text(
         json.dumps(
             {
@@ -238,7 +239,7 @@ def test_project_skill_root_junction_is_not_discovered_or_mounted(tmp_path: Path
     project = SimpleNamespace(canonical_path=str(project_directory))
     external_root = tmp_path / "outside-project-skills"
     write_skill(external_root, "outside-skill")
-    make_junction(project_directory / ".hyperagent" / "skills", external_root)
+    make_junction(project_directory / ".hydroagent" / "skills", external_root)
 
     catalog = manager.catalog(project)
     assert catalog.project_skills == []
@@ -295,7 +296,7 @@ def test_native_deep_agents_skills_middleware_discovers_live_skill_roots(tmp_pat
     middleware = runtime._refreshing_skills_middleware(
         SkillsMiddleware,
         backend=backend,
-        sources=[("/skills/global/", "HyperAgent Global"), ("/skills/project/", "HyperAgent Project")],
+        sources=[("/skills/global/", "HydroAgent Global"), ("/skills/project/", "HydroAgent Project")],
     )
     update = middleware.before_agent({}, runtime=None, config={})
 
@@ -315,7 +316,7 @@ def test_native_deep_agents_skills_middleware_discovers_live_skill_roots(tmp_pat
 
 @pytest.fixture()
 def main_app(tmp_path, monkeypatch):
-    monkeypatch.setenv("HYPERAGENT_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
     import app.main as main
 
     return importlib.reload(main)
@@ -363,7 +364,7 @@ def test_skill_loaded_event_is_emitted_when_the_native_read_tool_opens_skill_ins
     callback = runtime.ToolRunEventCallback(
         lambda kind, event: events.append((kind, event)),
         publish_starts_immediately=True,
-        hyperagent_run_id="run-1",
+        runtime_run_id="run-1",
     )
 
     callback.on_tool_start(
@@ -383,7 +384,7 @@ def test_bundled_skill_loaded_event_identifies_the_delegated_agent():
     callback = runtime.ToolRunEventCallback(
         lambda kind, event: events.append((kind, event)),
         publish_starts_immediately=True,
-        hyperagent_run_id="run-1",
+        runtime_run_id="run-1",
         agent_name="parent-agent",
     )
 

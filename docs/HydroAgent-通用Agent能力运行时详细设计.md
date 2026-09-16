@@ -1,8 +1,8 @@
-# HyperAgent 通用 Agent 能力运行时详细设计（历史方案）
+# HydroAgent 通用 Agent 能力运行时详细设计（历史方案）
 
 > 历史状态：本文保留了 2026-08-04 之前的长期规划，特别是自定义 `ToolRegistry`、`workspace.*` 工具和客户端 `tool_ids` 的方案。它们已经不再是当前实现方向，不能作为新功能的实现依据。
 >
-> 当前实现合同见 [HyperAgent-能力扩展研发指南](HyperAgent-能力扩展研发指南.md)：HyperAgent 直接复用 Deep Agents 的原生文件、搜索、编辑、执行和 `task` 工具；权限采用 `allow` / `interrupt` / `deny`，审批只由真实工具调用的 LangGraph interrupt 触发；消息接口只提交 `content`。
+> 当前实现合同见 [HydroAgent-能力扩展研发指南](HydroAgent-能力扩展研发指南.md)：HydroAgent 直接复用 Deep Agents 的原生文件、搜索、编辑、执行和 `task` 工具；权限采用 `allow` / `interrupt` / `deny`，审批只由真实工具调用的 LangGraph interrupt 触发；消息接口只提交 `content`。
 
 > 版本：v1.0-draft
 >
@@ -10,13 +10,13 @@
 >
 > 状态：实施前设计基线。本文定义下一阶段能力运行时、SDK/App 数据边界和增量迁移方案；不代表所有目标模块已经落盘。
 >
-> 当前可执行顺序、范围和验收标准以 [能力扩展研发指南](HyperAgent-能力扩展研发指南.md) 为准。
+> 当前可执行顺序、范围和验收标准以 [能力扩展研发指南](HydroAgent-能力扩展研发指南.md) 为准。
 >
 > 适用范围：现有 `backend/` + `frontend/` + `frontend/src-tauri/` 单体工程，以及将来从其中提取的 Foundation SDK。
 
 ## 1. 摘要
 
-HyperAgent 的产品目标不是复制一个只会编程的 Coding Agent，而是做成类似 Codex App 的**本机优先通用 Agent 工作台**。聊天是入口，编程只是按需启用的一种能力。通用能力还包括网页研究、文档处理、文件处理、外部 MCP 服务和受控子 Agent。
+HydroAgent 的产品目标不是复制一个只会编程的 Coding Agent，而是做成类似 Codex App 的**本机优先通用 Agent 工作台**。聊天是入口，编程只是按需启用的一种能力。通用能力还包括网页研究、文档处理、文件处理、外部 MCP 服务和受控子 Agent。
 
 本设计采用增量路线：保留当前 FastAPI + Pydantic + SQLite + `RuntimeService` + `RuntimeAdapter` + React/Vite/Tauri 技术栈，在其上建立能力解析、Skill/MCP 装配、权限审批、标准事件和 Artifact 合同。不会先把工程物理拆成多个仓库，也不会为了抽象而推翻当前可用的会话、消息、Run 和恢复基础。
 
@@ -25,8 +25,8 @@ HyperAgent 的产品目标不是复制一个只会编程的 Coding Agent，而�
 1. Foundation SDK 自己拥有数据库、迁移、写锁、运行事实和恢复合同；App 不直接读写 SDK 数据库。
 2. HyperDesktop/App 拥有产品策略、能力目录、Skill 来源、MCP 配置、模型 Profile、个人设置和 UI 偏好；这些不是 SDK 的通用业务事实。
 3. 每个 Run 在启动前解析并冻结初始 `ResolvedCapabilitySet`、权限策略和模型引用；运行中只能在受控的能力升级边界创建新的不可变 revision，不能做不可审计的热插拔。
-4. DeepAgents/LangGraph 只作为可替换 RuntimeAdapter；它负责 graph、checkpoint、stream、interrupt 和工具执行映射，不负责 HyperAgent 的产品合同。
-5. `BaseChat` 是同一个 HyperAgent 的最小**运行 profile**，不是第二个产品或低配 Agent；当本次任务不需要任务型能力时，它显式不挂载文件、Shell、MCP、研究或子 Agent 工具。
+4. DeepAgents/LangGraph 只作为可替换 RuntimeAdapter；它负责 graph、checkpoint、stream、interrupt 和工具执行映射，不负责 HydroAgent 的产品合同。
+5. `BaseChat` 是同一个 HydroAgent 的最小**运行 profile**，不是第二个产品或低配 Agent；当本次任务不需要任务型能力时，它显式不挂载文件、Shell、MCP、研究或子 Agent 工具。
 6. 先用一个真实的 MCP Server 管理与按需装配切片验证外部 Tool 来源；M4 Web Access 与 Web Research 已由独立内置工具 bundle（`builtin:web-access`、`builtin:web-research`）交付，同时保留官方 Tavily MCP 作为外部备用通道；编码不反过来塑造 SDK 默认模型。
 
 ## 2. 目标与非目标
@@ -71,7 +71,7 @@ HyperAgent 的产品目标不是复制一个只会编程的 Coding Agent，而�
 
 ### 3.2 当前差距
 
-> 本节是 2026-08-03 设计起点的差距记录，不是当前实现清单。M1 权限/审批、M2 Skill、M3 MCP、M4 Web Access 和当前 UI 基线的现状，以本文件末尾状态说明及 [能力扩展研发指南](HyperAgent-能力扩展研发指南.md) 为准。
+> 本节是 2026-08-03 设计起点的差距记录，不是当前实现清单。M1 权限/审批、M2 Skill、M3 MCP、M4 Web Access 和当前 UI 基线的现状，以本文件末尾状态说明及 [能力扩展研发指南](HydroAgent-能力扩展研发指南.md) 为准。
 
 - `Run.capability_snapshot` 目前只承载模型能力快照，没有通用 Capability 合同。
 - `events` 已持久化，但事件名称仍是 adapter 直接产生的内部风格，例如 `assistant_delta`、`completed`。
@@ -124,7 +124,7 @@ HyperDesktop App -> Foundation public API -> RuntimeAdapter -> DeepAgents/LangGr
 
 ```python
 foundation = Foundation.open(
-    storage_dir=hyperdesktop_data_root / "hyperagent",
+    storage_dir=hyperdesktop_data_root / "hydroagent",
     runtime_adapter=deepagents_adapter,
     secret_provider=local_env,
 )
@@ -158,7 +158,7 @@ HTTP/SSE 只是 HyperDesktop 对 Foundation service 的 transport adapter。浏�
 │  ├─ skills/                            # 本地 Skill source/manifest
 │  └─ settings/                          # 非秘密 UI/app 设置
 │
-└─ hyperagent/                            # Foundation owned
+└─ hydroagent/                            # Foundation owned
    ├─ foundation.sqlite3                 # 规范业务事实
    ├─ runtime/
    │  └─ langgraph.sqlite3               # adapter/checkpoint private state
@@ -169,7 +169,7 @@ HTTP/SSE 只是 HyperDesktop 对 Foundation service 的 transport adapter。浏�
       └─ writer.lock
 ```
 
-当前 `%USERPROFILE%\.hyperagent\hyperagent\foundation.sqlite3` 已经承担了两类责任；迁移期间允许继续使用它，但新增代码必须通过 ownership facade 访问，不能继续扩大混合边界。
+当前 `%USERPROFILE%\.hydroagent\foundation.sqlite3` 已经承担了两类责任；迁移期间允许继续使用它，但新增代码必须通过 ownership facade 访问，不能继续扩大混合边界。
 
 ### 5.2 SDK 数据库原则
 
@@ -320,7 +320,7 @@ Tool 必须同时支持内部和外部来源，并在编译为 `ToolDescriptor` 
 
 | Tool 来源 | 例子 | 接入规则 |
 | --- | --- | --- |
-| **内建 Tool** | 工作区读写、Shell、Git、Artifact writer | 由 HyperAgent/SDK adapter 实现；仍需要 PermissionEngine |
+| **内建 Tool** | 工作区读写、Shell、Git、Artifact writer | 由 HydroAgent/SDK adapter 实现；仍需要 PermissionEngine |
 | **第一方 provider** | 内部网页检索、文档转换服务 | 由 App 注册 provider；记录版本和配置 fingerprint |
 | **外部 MCP Tool** | 用户配置的数据库、日历、知识库 MCP | MCP Gateway 转为 ToolDescriptor；server/tool allow-list 与权限校验必需 |
 | **外部 adapter Tool** | 专有 HTTP API、客户本机 CLI 的安全 wrapper | 必须实现 ToolProvider contract；不能把任意代码对象直接塞给模型 |
@@ -387,13 +387,13 @@ class ResolvedCapabilitySet(BaseModel):
 
 一条 Run 可有多个不可变 CapabilitySnapshot revision：revision `1` 是初始计划，revision `n + 1` 是一次经过策略和可选审批的能力升级。每个工具调用、Approval、Artifact 和 RunEvent 都带 `capability_revision`，因此历史查看可以回答“这次调用当时为什么有这个权限”。这不是任意热插拔：adapter 必须在工具调用之间或 DeepAgents interrupt 等安全边界重新编译/恢复图，不能在一个正在执行的 tool call 中改变权限。
 
-### 7.6 一个 HyperAgent，不是两种产品
+### 7.6 一个 HydroAgent，不是两种产品
 
-HyperAgent 始终是同一个个人通用 Agent：同一 App、同一 Conversation、同一模型设置、同一消息历史和同一 Run/审计体系。`BaseChat` 只是内部名称，表示某次 Run 的能力集合为空；它不是用户需要另外启动、安装或切换到的“基础版”。
+HydroAgent 始终是同一个个人通用 Agent：同一 App、同一 Conversation、同一模型设置、同一消息历史和同一 Run/审计体系。`BaseChat` 只是内部名称，表示某次 Run 的能力集合为空；它不是用户需要另外启动、安装或切换到的“基础版”。
 
 每次 Run 由 CapabilityResolver 决定实际 profile。用户显式选择的模式优先；未显式选择时，resolver 依据任务和安全策略给出候选。产品 UI 应显示本次实际启用的能力，例如“研究”“工作区读取”或“编码”，而不是暴露“基础 Agent / 升级 Agent”的产品分裂。
 
-| 用户任务 | 同一 HyperAgent 的本次 Run profile | 典型实际能力 |
+| 用户任务 | 同一 HydroAgent 的本次 Run profile | 典型实际能力 |
 | --- | --- | --- |
 | 解释、写作、日常讨论 | `BaseChat` | 无外部工具 |
 | “使用已配置的文档 MCP” | `mcp.server:global/docs` | 该 Server allow-list 内的工具；连接与副作用按策略审批 |
@@ -622,11 +622,11 @@ Agent 挂载分为三类，统一由 `AgentProfileDescriptor` / `AgentProvider` 
 
 | 类型 | 例子 | 本阶段支持方式 |
 | --- | --- | --- |
-| **内建 Agent profile** | BaseChat、研究助手、代码审阅子 Agent | HyperAgent 随产品提供；由 DeepAgents adapter 编译 |
-| **用户定义 profile** | 用户自定义的“论文整理助手”或“项目审阅助手” | 声明式配置模型、系统指令引用、Skill/Tool/Agent 引用、预算和权限上限；运行在 HyperAgent runtime 内 |
+| **内建 Agent profile** | BaseChat、研究助手、代码审阅子 Agent | HydroAgent 随产品提供；由 DeepAgents adapter 编译 |
+| **用户定义 profile** | 用户自定义的“论文整理助手”或“项目审阅助手” | 声明式配置模型、系统指令引用、Skill/Tool/Agent 引用、预算和权限上限；运行在 HydroAgent runtime 内 |
 | **外部 Agent provider** | 客户自己的本机 Agent、远程 Agent 服务、未来 A2A adapter | 通过受限 adapter contract 接入；不直接注入宿主 graph 或数据库 |
 
-第一阶段先支持前两类。用户定义 profile 是配置，不允许上传任意 Python/Node 代码到 HyperAgent 进程。它复用 HyperAgent 的权限、审批、事件和 Artifact 合同，因此最容易审计和恢复。
+第一阶段先支持前两类。用户定义 profile 是配置，不允许上传任意 Python/Node 代码到 HydroAgent 进程。它复用 HydroAgent 的权限、审批、事件和 Artifact 合同，因此最容易审计和恢复。
 
 外部 Agent provider 是后续扩展点，不应做成“把客户 Agent 的全部工具和密钥挂到主 Agent”。外部 provider 只接收脱敏的 `DelegatedRunContext`、已缩小的 CapabilitySet、预算和可选一次性工具授权；它返回标准 `RunEvent`、Approval 请求和 Artifact 描述。任何 A2A 或厂商协议都只实现这个 adapter port，不能成为 Foundation 的公开依赖。
 
@@ -852,7 +852,7 @@ Phase A-F 是架构阶段；实际开发应按下面的“每片都能运行和�
 
 #### Step 8：内建 Subagent profile
 
-- 先支持 HyperAgent 自己提供的受限 profile，例如 `research-summarizer`。
+- 先支持 HydroAgent 自己提供的受限 profile，例如 `research-summarizer`。
 - child Run 使用独立 RuntimeSession、预算和 CapabilitySet 子集。
 - 父 Run 取消、权限收窄或 scope 失效时，子 Run 一并停止。
 
@@ -1008,7 +1008,7 @@ Phase A-F 是架构阶段；实际开发应按下面的“每片都能运行和�
 
 ## 20. 当前下一步
 
-> 状态（`v0.2.35`）：RunTimeline-lite、权限/能力摘要、标准目录 Skill M2、MCP M3 基础版、M4 内置 Web Access/Web Research 基础闭环、UI 统一基线、自动升级第一阶段和 M5a Agent Profile/Subagent 基础闭环均已完成。M5a 包含内置 `industry-intelligence` agent、AgentSettings、本地/Git 安装、直接运行、委派多选与显式 `@agent` 指定；终态 Run 的旧助手正文压缩为 `assistant.segment` 保留。以下旧清单仅保留设计背景；当前执行顺序以 [能力扩展研发指南](HyperAgent-能力扩展研发指南.md) 为准。
+> 状态（`v0.2.35`）：RunTimeline-lite、权限/能力摘要、标准目录 Skill M2、MCP M3 基础版、M4 内置 Web Access/Web Research 基础闭环、UI 统一基线、自动升级第一阶段和 M5a Agent Profile/Subagent 基础闭环均已完成。M5a 包含内置 `industry-intelligence` agent、AgentSettings、本地/Git 安装、直接运行、委派多选与显式 `@agent` 指定；终态 Run 的旧助手正文压缩为 `assistant.segment` 保留。以下旧清单仅保留设计背景；当前执行顺序以 [能力扩展研发指南](HydroAgent-能力扩展研发指南.md) 为准。
 
 M3 MCP 已完成；M4 已以独立内置 Web Access/Web Research 交付基础闭环，并保留官方 Tavily MCP 作为外部备用通道：
 

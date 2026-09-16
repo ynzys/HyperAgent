@@ -1,4 +1,4 @@
-# HyperAgent M3：MCP 能力集成详细设计
+# HydroAgent M3：MCP 能力集成详细设计
 
 > 状态：M3 MCP 基础版已闭环；首版随 `v0.1.7` 交付，当前以 `v0.2.29`（2026-09-02）为验证基线。后续 UI 统一提交为 `1ba6c0db`，不改变 MCP API、持久化或信任边界；`v0.2.29` 新增 Agent Profile（M5）内置 `research-analyst` agent 与 macOS dmg 发布流。自动升级第一阶段已在该版本完成，不改变 MCP API、持久化或信任边界。
 >
@@ -6,24 +6,24 @@
 >
 > 已接受边界：Run 按动态 `capability_refs` 在启动时解析配置，不承诺旧 MCP 配置的可重放执行；完整脱敏审计快照列为 MCP-P1-02 后续项。Prompt/Resource 当前只枚举和展示，不提供读取或注入桥。
 >
-> 当前路线：M3 已完成 MCP 的管理、发现、枚举、信任和按需装配；M4 以独立内置能力（`builtin:web-access`、`builtin:web-research`）提供受控 Web 搜索和深度研究。官方 Tavily MCP 也可通过本通用 MCP 能力作为外部备用通道，但不与内置合同合并，也不由 HyperAgent 自动编排。
+> 当前路线：M3 已完成 MCP 的管理、发现、枚举、信任和按需装配；M4 以独立内置能力（`builtin:web-access`、`builtin:web-research`）提供受控 Web 搜索和深度研究。官方 Tavily MCP 也可通过本通用 MCP 能力作为外部备用通道，但不与内置合同合并，也不由 HydroAgent 自动编排。
 
 ## 1. 设计结论与当前基线
 
-MCP 是 HyperAgent 的一种外部工具来源，不是另一套 Agent Runtime。
+MCP 是 HydroAgent 的一种外部工具来源，不是另一套 Agent Runtime。
 
 ```text
 MCP Server
   -> tools/list、prompts/list、resources/list
-  -> HyperAgent 校验、作用域解析、信任和 allow-list
+  -> HydroAgent 校验、作用域解析、信任和 allow-list
   -> langchain-mcp-adapters 转换 MCP Tools
   -> create_deep_agent(tools=[...])
   -> DeepAgents Agent loop 调用工具
 ```
 
-HyperAgent 不实现 MCP 协议、JSON-RPC、stdio/SSE/Streamable HTTP 传输或工具调用循环。实现应优先使用官方 `mcp` Python SDK 与 `langchain-mcp-adapters`。
+HydroAgent 不实现 MCP 协议、JSON-RPC、stdio/SSE/Streamable HTTP 传输或工具调用循环。实现应优先使用官方 `mcp` Python SDK 与 `langchain-mcp-adapters`。
 
-`deepagents-code` 是 Deep Agents 的独立终端产品，不作为 HyperAgent 的运行时依赖。我们参考它在 `mcp_tools.py`、`mcp_config.py` 和 MCP provider 中验证过的配置发现、会话管理、传输规范化、工具枚举和信任策略；只实现适配 HyperAgent 产品合同所需的薄 Adapter。
+`deepagents-code` 是 Deep Agents 的独立终端产品，不作为 HydroAgent 的运行时依赖。我们参考它在 `mcp_tools.py`、`mcp_config.py` 和 MCP provider 中验证过的配置发现、会话管理、传输规范化、工具枚举和信任策略；只实现适配 HydroAgent 产品合同所需的薄 Adapter。
 
 ## 2. 目标与非目标
 
@@ -49,7 +49,7 @@ HyperAgent 不实现 MCP 协议、JSON-RPC、stdio/SSE/Streamable HTTP 传输或
 
 ## 3. 与 DeepAgents 的分工
 
-| 层 | HyperAgent | DeepAgents / 官方适配器 |
+| 层 | HydroAgent | DeepAgents / 官方适配器 |
 | --- | --- | --- |
 | 配置 | 全局/项目文件、CRUD、作用域、来源和指纹 | 不负责产品配置目录 |
 | 发现 | 扫描配置文件、校验 schema、展示候选 | `deepagents-code` 的发现逻辑只作为参考 |
@@ -58,20 +58,20 @@ HyperAgent 不实现 MCP 协议、JSON-RPC、stdio/SSE/Streamable HTTP 传输或
 | Agent | 在 Run 边界决定实际暴露哪些工具 | `create_deep_agent(tools=[...])` 运行模型和工具循环 |
 | Prompt | 仅持久化与展示目录元数据；读取/注入后置 | MCP `prompts/list`；后续才使用 `prompts/get` |
 | Resource | 仅持久化与展示目录元数据；读取能力后置 | MCP `resources/list`；后续才使用读取 API |
-| 审计 | `mcp_loaded`、通用 Tool 事件、Approval 和脱敏目录；完整审计快照后置 | 只返回协议结果，不拥有 HyperAgent 产品数据库 |
+| 审计 | `mcp_loaded`、通用 Tool 事件、Approval 和脱敏目录；完整审计快照后置 | 只返回协议结果，不拥有 HydroAgent 产品数据库 |
 
 ## 4. 物理目录与配置来源
 
 MCP 配置独立于 Skill 存储，但沿用全局/项目作用域：
 
 ```text
-%USERPROFILE%\\.hyperagent\\mcp\\
-├─ servers.json                 # HyperAgent 管理的全局配置
+%USERPROFILE%\\.hydroagent\\mcp\\
+├─ servers.json                 # HydroAgent 管理的全局配置
 ├─ discovery.json               # 持久化的 Tools/Prompts/Resources 目录
 └─ imports\\                     # 外部复制/导入的只读来源
 
-<project>\\.hyperagent\\mcp\\
-├─ servers.json                 # HyperAgent 管理的项目配置
+<project>\\.hydroagent\\mcp\\
+├─ servers.json                 # HydroAgent 管理的项目配置
 ├─ discovery.json               # 该项目作用域的发现目录
 └─ imports\\                     # 项目外部复制/导入的只读来源
 ```
@@ -88,7 +88,7 @@ MCP 配置独立于 Skill 存储，但沿用全局/项目作用域：
       "command": "npx",
       "args": ["-y", "@modelcontextprotocol/server-filesystem", "C:/workspace/demo"],
       "env": {
-        "API_KEY": "${HYPERAGENT_FILESYSTEM_API_KEY}"
+        "API_KEY": "${HYDROAGENT_FILESYSTEM_API_KEY}"
       },
       "enabled": true,
       "toolAllowlist": ["list_directory", "read_file"]
@@ -98,7 +98,7 @@ MCP 配置独立于 Skill 存储，但沿用全局/项目作用域：
       "command": "mcp-server-filesystem",
       "args": ["C:/workspace/demo"],
       "env": {
-        "API_KEY": "${HYPERAGENT_FILESYSTEM_API_KEY}"
+        "API_KEY": "${HYDROAGENT_FILESYSTEM_API_KEY}"
       },
       "launchMode": "npm_global",
       "npmPackage": "@modelcontextprotocol/server-filesystem",
@@ -122,7 +122,7 @@ MCP 配置独立于 Skill 存储，但沿用全局/项目作用域：
 - `type`、`command`、`args`、`url`、`env`、`headers` 遵循 MCP/Deep Agents Code 的输入习惯。
 - `stdio` 启动方式支持三种产品入口：`npx`（按需下载/缓存）、`npm_global`（保存时执行一次 `npm install --global`）和 `custom`（用户提供命令）。npm 全局方式会从已安装包的 `package.json` 解析 executable；包暴露多个 executable 时由用户指定。
 - npm 全局方式只负责安装和解析 command，仍支持用户填写 `args` 与 `env`；运行时将记录的 npm 全局 bin 目录优先加入宿主 `PATH`。
-- `enabled`、`toolAllowlist`、`toolDenylist` 以及 `launchMode`、`npmPackage`、`npmGlobalBin` 是 HyperAgent 管理元数据，传给 MCP Client 前必须移除；前三个字段用于产品状态和工具筛选，后三个字段只用于复现 npm global 启动方式。
+- `enabled`、`toolAllowlist`、`toolDenylist` 以及 `launchMode`、`npmPackage`、`npmGlobalBin` 是 HydroAgent 管理元数据，传给 MCP Client 前必须移除；前三个字段用于产品状态和工具筛选，后三个字段只用于复现 npm global 启动方式。
 - 密钥不写入 SQLite、Run snapshot 或 SSE；当前本机受管 MCP 配置允许直接保存 Header 值，Settings 默认遮罩。`${ENV_VAR}` 引用继续受支持，后续可迁移到 `secret_ref`。
 - URL 禁止 userinfo；包含长期 token 的 Header 属于本机敏感配置，不应提交、导出或共享。
 - 写入采用临时文件 + 原子替换，并保留配置 schema version。
@@ -161,7 +161,7 @@ mcp__project__filesystem__read_file
 
 - “测试连接”只建立临时 session，执行 initialize 和 `tools/list`，展示工具数和错误；结束后关闭 session。
 - “刷新工具”重新建立临时 session，更新当前服务器的工具、Prompt、Resource 元数据和 fingerprint；不等于重新安装 Server，也不修改 Run 中已有工具。
-- M3 首版中，Run 内的 session 在加载时创建一次，后续工具调用复用；Run 终态、取消、失败或恢复边界关闭。这是有意选择的资源与隔离边界，不是 MCP 协议要求：HyperAgent 仍以同一个 LangGraph `thread_id` 跨 Run 延续对话状态。Conversation 级热 session 复用作为研发指南中的 R1 条件性演进项，须在 M3/M4 真实使用验证后再引入。
+- M3 首版中，Run 内的 session 在加载时创建一次，后续工具调用复用；Run 终态、取消、失败或恢复边界关闭。这是有意选择的资源与隔离边界，不是 MCP 协议要求：HydroAgent 仍以同一个 LangGraph `thread_id` 跨 Run 延续对话状态。Conversation 级热 session 复用作为研发指南中的 R1 条件性演进项，须在 M3/M4 真实使用验证后再引入。
 
 ## 6. MCP 能力模型
 
@@ -174,7 +174,7 @@ McpServer
   └─ Resources   -> 可枚举、持久化并在 Settings 展示；受控读取桥后置
 ```
 
-工具由模型自主匹配，但只限于当前 Run 已装配的工具。模型不能自行发现未启用 Server，也不能请求 HyperAgent 直接暴露整个 MCP 目录。
+工具由模型自主匹配，但只限于当前 Run 已装配的工具。模型不能自行发现未启用 Server，也不能请求 HydroAgent 直接暴露整个 MCP 目录。
 
 MCP Prompt 不自动成为 system prompt：M3 只保存 `prompts/list` 的目录元数据，未实现用户选择、`prompts/get` 或 Run 注入。将来增加该桥接时，必须把结果转换为明确的用户任务上下文并写入 Run 审计，避免恶意 Server 借 Prompt 隐藏修改系统指令。
 
@@ -225,7 +225,7 @@ RuntimeService.start
   -> create_deep_agent(tools=[原生工具 + MCP LangChain Tools])
   -> DeepAgents 模型自主匹配工具
   -> MCP Tool wrapper 调用 ClientSession.call_tool
-  -> HyperAgent 持久化 runtime:mcp_loaded 与 source=mcp 的 tool.* 事件
+  -> HydroAgent 持久化 runtime:mcp_loaded 与 source=mcp 的 tool.* 事件
 ```
 
 MCP 工具的异常必须映射为普通 Tool failure；不能让 Server 自己改变 Run 权限、插入隐藏工具或跳过 Approval。连接失败时 Run 明确失败或进入可恢复的 `waiting_configuration`，不能静默退回到更宽的工具集合。
@@ -251,7 +251,7 @@ MCP Server 返回的工具没有可靠的统一副作用标记时，默认按未
 
 M3 使用文件作为配置和发现目录的唯一事实来源，不在 Foundation SQLite 新增 MCP Record 表：
 
-- `servers.json` 保存受管 Server 配置和 HyperAgent 管理字段。
+- `servers.json` 保存受管 Server 配置和 HydroAgent 管理字段。
 - `imports/` 保存或识别外部复制/导入的来源。
 - `discovery.json` 保存最近一次 Refresh 成功取得的 Tools、Prompts、Resources 目录；Server 配置变更或删除时清理相应条目。
 
@@ -338,8 +338,8 @@ Composer 只显示已配置且可用的 MCP Server/能力引用，不显示每�
 
 ## 12. 退出条件与后续
 
-M3 基础版已完成：HyperAgent 能像管理 Skill 一样管理 MCP Server，但不会把 MCP Server 当作 Skill，也不会把所有已启用服务器自动注入普通聊天。
+M3 基础版已完成：HydroAgent 能像管理 Skill 一样管理 MCP Server，但不会把 MCP Server 当作 Skill，也不会把所有已启用服务器自动注入普通聊天。
 
 M3 后续审计增强为 MCP-P1-02：记录可脱敏的配置指纹、工具 schema hash、resolver version 和权限摘要；它不改变当前动态引用与启动时解析最新可信配置的语义。Prompt/Resource 执行桥、MCP OAuth、市场、远程安装和沙箱同样不属于 M3 基础版。
 
-M4 已以受控的内置 Web Access/Research（`builtin:web-access`、`builtin:web-research`）提供搜索、单页阅读、来源引用和单次深度研究闭环；它们不经过 MCP resolver 或 Server 信任链路。官方 Tavily MCP 可作为独立外部备用通道，沿用本章的 MCP 配置、信任和 Run 生命周期。HyperAgent 不在 M3/M4 之间增加自动 fallback 或跨 Provider Research 编排。MCP OAuth、市场、远程安装和沙箱仍需单独增加里程碑，不扩大 M3 的闭环范围。
+M4 已以受控的内置 Web Access/Research（`builtin:web-access`、`builtin:web-research`）提供搜索、单页阅读、来源引用和单次深度研究闭环；它们不经过 MCP resolver 或 Server 信任链路。官方 Tavily MCP 可作为独立外部备用通道，沿用本章的 MCP 配置、信任和 Run 生命周期。HydroAgent 不在 M3/M4 之间增加自动 fallback 或跨 Provider Research 编排。MCP OAuth、市场、远程安装和沙箱仍需单独增加里程碑，不扩大 M3 的闭环范围。

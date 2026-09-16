@@ -1,7 +1,7 @@
 [project]
-name = "hyperagent-runtime"
+name = "hydroagent-runtime"
 version = "0.2.35"
-description = "Local-first HyperAgent SDK and demo runtime"
+description = "Local-first HydroAgent SDK and desktop runtime"
 requires-python = ">=3.11"
 dependencies = [
   "fastapi>=0.115,<1",

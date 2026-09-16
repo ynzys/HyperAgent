@@ -352,7 +352,7 @@ describe("App transcript scrolling", () => {
     vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
 
     render(<App />);
-    await screen.findByText("HyperAgent");
+    await screen.findByText("HydroAgent");
 
     fireEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }));
 
@@ -373,7 +373,7 @@ describe("App transcript scrolling", () => {
     vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
 
     render(<App />);
-    await screen.findByText("HyperAgent");
+    await screen.findByText("HydroAgent");
     const shell = document.querySelector<HTMLElement>(".shell")!;
 
     fireEvent.pointerDown(screen.getByRole("separator", { name: "Resize sidebar" }), { button: 0, clientX: 300, pointerId: 1 });
@@ -387,10 +387,10 @@ describe("App transcript scrolling", () => {
     fireEvent.pointerUp(document, { pointerId: 2 });
 
     await waitFor(() => expect(shell.style.getPropertyValue("--preview-width")).toBe("500px"));
-    expect(JSON.parse(window.localStorage.getItem("hyperagent-shell-layout-v1") || "{}")).toMatchObject({ sidebarWidth: 400, previewWidth: 500 });
+    expect(JSON.parse(window.localStorage.getItem("hydroagent-shell-layout-v1") || "{}")).toMatchObject({ sidebarWidth: 400, previewWidth: 500 });
   });
 
-  it("restores the selected theme and accent from local preferences", async () => {
+  it("restores appearance from legacy HyperAgent storage keys", async () => {
     window.localStorage.setItem("hyperagent-theme", "light");
     window.localStorage.setItem("hyperagent-accent", "neutral");
     vi.spyOn(api, "projects").mockResolvedValue([project]);
@@ -398,7 +398,22 @@ describe("App transcript scrolling", () => {
     vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
 
     render(<App />);
-    await screen.findByText("HyperAgent");
+    await screen.findByText("HydroAgent");
+
+    const shell = document.querySelector<HTMLElement>(".shell")!;
+    expect(shell).toHaveAttribute("data-theme", "light");
+    expect(shell).toHaveAttribute("data-accent", "neutral");
+  });
+
+  it("restores the selected theme and accent from local preferences", async () => {
+    window.localStorage.setItem("hydroagent-theme", "light");
+    window.localStorage.setItem("hydroagent-accent", "neutral");
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
+
+    render(<App />);
+    await screen.findByText("HydroAgent");
 
     const shell = document.querySelector<HTMLElement>(".shell")!;
     expect(shell).toHaveAttribute("data-theme", "light");
@@ -413,7 +428,7 @@ describe("App transcript scrolling", () => {
     vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
 
     const first = render(<App />);
-    await screen.findByText("HyperAgent");
+    await screen.findByText("HydroAgent");
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     await screen.findByRole("heading", { name: "Model configurations" });
     fireEvent.click(screen.getByRole("button", { name: "Appearance" }));
@@ -421,13 +436,13 @@ describe("App transcript scrolling", () => {
     fireEvent.click(screen.getByRole("radio", { name: /^Neutral/ }));
 
     await waitFor(() => {
-      expect(window.localStorage.getItem("hyperagent-theme")).toBe("light");
-      expect(window.localStorage.getItem("hyperagent-accent")).toBe("neutral");
+      expect(window.localStorage.getItem("hydroagent-theme")).toBe("light");
+      expect(window.localStorage.getItem("hydroagent-accent")).toBe("neutral");
     });
 
     first.unmount();
     render(<App />);
-    await screen.findByText("HyperAgent");
+    await screen.findByText("HydroAgent");
     const shell = document.querySelector<HTMLElement>(".shell")!;
     expect(shell).toHaveAttribute("data-theme", "light");
     expect(shell).toHaveAttribute("data-accent", "neutral");
@@ -440,7 +455,7 @@ describe("App transcript scrolling", () => {
     vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
 
     render(<App />);
-    await screen.findByText("HyperAgent");
+    await screen.findByText("HydroAgent");
     fireEvent.click(screen.getByRole("button", { name: "Open preview" }));
     const shell = document.querySelector<HTMLElement>(".shell")!;
 

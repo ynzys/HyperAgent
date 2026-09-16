@@ -1,10 +1,11 @@
 import importlib
 
 from fastapi.testclient import TestClient
+from app.product import env_name
 
 
 def test_tauri_webview_origin_can_complete_project_preflight(tmp_path, monkeypatch):
-    monkeypatch.setenv("HYPERAGENT_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
     import app.main as main
 
     main = importlib.reload(main)

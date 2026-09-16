@@ -1,6 +1,8 @@
 import { type Locale, type LocalePreference, SUPPORTED_LOCALES } from "./types";
 
-export const LOCALE_STORAGE_KEY = "hyperagent-locale-preference-v1";
+import { LEGACY_LOCALE_STORAGE_KEY, LOCALE_STORAGE_KEY, readStorageItem } from "../product";
+
+export { LOCALE_STORAGE_KEY } from "../product";
 export const DEFAULT_LOCALE: Locale = "en-US";
 
 function supportedLocale(value: string): Locale | null {
@@ -28,7 +30,7 @@ export function resolveLocale(preference: LocalePreference, systemLocales: reado
 }
 
 export function readLocalePreference(storage: Storage | null): LocalePreference {
-  const stored = storage?.getItem(LOCALE_STORAGE_KEY);
+  const stored = readStorageItem(storage, LOCALE_STORAGE_KEY, LEGACY_LOCALE_STORAGE_KEY);
   return stored === "system" || Boolean(supportedLocale(stored || "")) ? stored as LocalePreference : "system";
 }
 

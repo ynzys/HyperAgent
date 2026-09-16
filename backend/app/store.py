@@ -54,8 +54,9 @@ from .models import (
 )
 from .model_catalog import DiscoveredModel
 from .attachments.models import StoredAttachment
+from .product import LOGGER_NAME, TECHNICAL_PREFIX, rename_legacy_env_name
 
-logger = logging.getLogger("hyperagent.store")
+logger = logging.getLogger(f"{LOGGER_NAME}.store")
 
 SCHEMA_VERSION = 13
 MIGRATION_BACKUP_DIR_NAME = "migration-backups"
@@ -117,7 +118,21 @@ class Store:
         self._connections_by_thread: dict[int, sqlite3.Connection] = {}
         self._closed_connection_ids: set[int] = set()
         self._connections.conn = self._connect()
+
         self.migrate()
+
+    def migrate_legacy_api_key_env(self) -> None:
+        rows = self.conn.execute("SELECT id, api_key_env FROM model_profiles").fetchall()
+        updates = []
+        for row in rows:
+            current = row["api_key_env"] or ""
+            renamed = rename_legacy_env_name(current)
+            if renamed != current:
+                updates.append((renamed, row["id"]))
+        if not updates:
+            return
+        with self.transaction() as conn:
+            conn.executemany("UPDATE model_profiles SET api_key_env = ? WHERE id = ?", updates)
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.path, check_same_thread=False)
@@ -666,7 +681,7 @@ class Store:
             missing.append("model_catalog.profile_id REFERENCES model_profiles(id) ON DELETE CASCADE")
         if missing:
             raise RuntimeError(
-                "Foundation database predates the v1 baseline; rebuild the HyperAgent data root. "
+                "Foundation database predates the v1 baseline; rebuild the HydroAgent data root. "
                 f"Missing schema entries: {'; '.join(missing)}"
             )
 
@@ -1882,7 +1897,7 @@ class Store:
             (profile_id,),
         ).fetchone()
         provider = normalize_model_provider(data["provider"] if "provider" in data else (existing["provider"] if existing else ModelProvider.OPENAI_COMPATIBLE))
-        api_key_env = data.get("api_key_env") or (existing["api_key_env"] if existing else f"HYPERAGENT_MODEL_{profile_id.replace('-', '_').upper()}_API_KEY")
+        api_key_env = data.get("api_key_env") or (existing["api_key_env"] if existing else f"{TECHNICAL_PREFIX}_MODEL_{profile_id.replace('-', '_').upper()}_API_KEY")
         base_url = normalize_profile_base_url(data["base_url"] if "base_url" in data else (existing["base_url"] if existing else ""))
         transport_mode, proxy_url = normalize_transport_settings(
             data["transport_mode"] if "transport_mode" in data else (existing["transport_mode"] if existing else TransportMode.SYSTEM),

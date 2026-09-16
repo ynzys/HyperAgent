@@ -19,10 +19,9 @@ export type UpdateDownloadedEvent = {
   body: string | null;
 };
 
-export const UPDATE_URL_STORAGE_KEY = "hyperagent.updateUrl";
-export const UPDATE_INSTALLING_KEY = "hyperagent.updateInstalling";
-export const UPDATE_PROGRESS_KEY = "hyperagent.updateProgress";
-export const DEFAULT_UPDATE_URL = "https://hdupdate.myseek.fun/hyperagent/latest.json";
+import { DEFAULT_UPDATE_URL, LEGACY_UPDATE_URL_STORAGE_KEY, UPDATE_INSTALLING_KEY, UPDATE_PROGRESS_KEY, UPDATE_URL_STORAGE_KEY, readStorageItem } from "./product";
+
+export { DEFAULT_UPDATE_URL, UPDATE_INSTALLING_KEY, UPDATE_PROGRESS_KEY, UPDATE_URL_STORAGE_KEY } from "./product";
 
 export function isUpdateInstalling(): boolean {
   try {
@@ -71,7 +70,7 @@ export function clearUpdateProgress(): void {
 
 export function getConfiguredUpdateUrl(): string {
   try {
-    return window.localStorage.getItem(UPDATE_URL_STORAGE_KEY)?.trim() || DEFAULT_UPDATE_URL;
+    return readStorageItem(window.localStorage, UPDATE_URL_STORAGE_KEY, LEGACY_UPDATE_URL_STORAGE_KEY)?.trim() || DEFAULT_UPDATE_URL;
   } catch {
     return DEFAULT_UPDATE_URL;
   }

@@ -7,6 +7,10 @@ import html
 import json
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[1]
+PRODUCT = json.loads((ROOT / "product.config.json").read_text(encoding="utf-8"))
+PRODUCT_NAME = PRODUCT["productName"]
+
 PLATFORM_LABELS = {
     "darwin-aarch64": "macOS (Apple Silicon)",
     "darwin-x86_64": "macOS (Intel)",
@@ -141,7 +145,7 @@ def main() -> int:
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>HyperAgent - Download</title>
+  <title>{html.escape(PRODUCT_NAME)} - Download</title>
   <style>
     :root {{ --bg:#0f120f; --surface:#171b17; --border:#2a302a; --text:#e6ebe6; --muted:#94a394; --accent:#b6e85b; }}
     @media (prefers-color-scheme: light) {{ :root {{ --bg:#f6f8f5; --surface:#fff; --border:#dbe3d8; --text:#1f2320; --muted:#667066; --accent:#466f25; }} }}
@@ -169,10 +173,10 @@ def main() -> int:
 </head>
 <body>
   <div class="wrap">
-    <div class="brand"><span class="logo">H</span><h1>HyperAgent</h1></div>
+    <div class="brand"><span class="logo">H</span><h1>{html.escape(PRODUCT_NAME)}</h1></div>
     <p class="sub">Installers for the latest three retained releases.</p>
 {chr(10).join(sections)}
-    <footer>HyperAgent - signed releases - updater-managed</footer>
+    <footer>{html.escape(PRODUCT_NAME)} - signed releases - updater-managed</footer>
   </div>
 </body>
 </html>

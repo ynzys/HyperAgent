@@ -29,7 +29,7 @@ MCP_SERVER_SOURCE = textwrap.dedent(
     import uvicorn
     from mcp.server.fastmcp import FastMCP
 
-    server = FastMCP("HyperAgent integration server")
+    server = FastMCP("HydroAgent integration server")
 
     @server.tool()
     def echo(value: str) -> str:

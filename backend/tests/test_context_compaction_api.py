@@ -3,10 +3,11 @@ import importlib
 from fastapi.testclient import TestClient
 
 from app.models import RuntimeEvent
+from app.product import env_name
 
 
 def test_run_event_endpoint_preserves_compaction_event_order(tmp_path, monkeypatch):
-    monkeypatch.setenv("HYPERAGENT_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
     import app.main as main
 
     main = importlib.reload(main)

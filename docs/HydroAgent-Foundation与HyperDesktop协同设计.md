@@ -1,6 +1,6 @@
-# HyperAgent Foundation 与 HyperDesktop 协同设计
+# HydroAgent Foundation 与 HyperDesktop 协同设计
 
-> 状态说明（2026-07-29）：本文描述目标架构，不是当前物理存储实现。当前 `model_profiles`、`model_catalog` 与 `context_settings` 仍和业务表共处 `foundation.sqlite3`；主题存于 WebView `localStorage`。当前事实与迁移边界见 [当前实现与持久化边界](HyperAgent-当前实现与持久化边界.md)。
+> 状态说明（2026-07-29）：本文描述目标架构，不是当前物理存储实现。当前 `model_profiles`、`model_catalog` 与 `context_settings` 仍和业务表共处 `foundation.sqlite3`；主题存于 WebView `localStorage`。当前事实与迁移边界见 [当前实现与持久化边界](HydroAgent-当前实现与持久化边界.md)。
 
 > 状态：设计提案，S0-S2 切片（存储骨架 / 项目与会话 / 真实聊天）已实现；S3-S6 待实施。当前工程布局为 `backend/` + `frontend/` 单体，尚未拆分为 `sdk/` + `apps/`。  
 > 目标：让 **HyperDesktop** 成为 Foundation SDK 的第一个真实消费者，并以它的真实用户路径决定 SDK 的最小、稳定边界。
@@ -73,7 +73,7 @@ Foundation Core 不依赖 HyperDesktop，DeepAgents adapter 不依赖 HyperDeskt
 │  ├─ app.sqlite3                    # 可选：个人领域数据、UI 偏好
 │  └─ settings/                      # App 配置（不含 Foundation 内部文件）
 │
-└─ hyperagent/                       # 传给 Foundation.open(storage_dir=...)
+└─ hydroagent/                       # 传给 Foundation.open(storage_dir=...)
    ├─ foundation.sqlite3             # Foundation 的规范业务数据
    ├─ runtime/
    │  └─ langgraph.sqlite3           # DeepAgents / LangGraph checkpoint
@@ -88,7 +88,7 @@ Foundation Core 不依赖 HyperDesktop，DeepAgents adapter 不依赖 HyperDeskt
 
 ```python
 foundation = await Foundation.open(
-    storage_dir=hyperdesktop_data_root / "hyperagent",
+    storage_dir=hyperdesktop_data_root / "hydroagent",
 )
 ```
 
@@ -341,7 +341,7 @@ HyperDesktop 不拥有 Foundation schema、迁移、artifact 路径、checkpoint
 ```text
 首次启动
   -> 用户在 HyperDesktop 配置模型
-  -> HyperDesktop 打开自己的 <data>/hyperagent/ 目录
+  -> HyperDesktop 打开自己的 <data>/hydroagent/ 目录
   -> 创建或打开“个人” Project
   -> 新建 / 继续 Thread
   -> 发送普通消息
@@ -381,7 +381,7 @@ HyperDesktop 不拥有 Foundation schema、迁移、artifact 路径、checkpoint
 这样“SDK 是什么、产品是什么”在目录、依赖、测试和将来的发布上都一目了然。初期仍可在同一 workspace 同步开发，不急于拆成多个 Git 仓库或发布多个 PyPI/npm 包；`sdk/` 内的子目录是 SDK 的内部包边界，不是与 `apps/` 并列的产品工程。
 
 ```text
-HyperAgent/
+HydroAgent/
 ├─ sdk/                           # 可独立构建、测试、版本化的 SDK 工程
 │  ├─ foundation-py/             # entities、SQLite、migrations、RunService、contracts ports
 │  ├─ runtime-deepagents-py/     # DeepAgents / LangGraph adapter
@@ -411,7 +411,7 @@ HyperAgent/
 
 | 切片 | Foundation / adapter 交付 | HyperDesktop 交付 | 退出条件 |
 | --- | --- | --- | --- |
-| **S0：存储骨架** | `Foundation.open(storage_dir)`、目录约束、迁移、写锁、诊断 | 解析 HyperDesktop data root；仅传入 `hyperagent/` | App 数据与 SDK 数据互不读取；重复打开同目录的写入者被拒绝 |
+| **S0：存储骨架** | `Foundation.open(storage_dir)`、目录约束、迁移、写锁、诊断 | 解析 HyperDesktop data root；仅传入 `hydroagent/` | App 数据与 SDK 数据互不读取；重复打开同目录的写入者被拒绝 |
 | **S1：项目与会话** | Project / Thread / Message CRUD、结构化消息、恢复 | 项目/会话列表、创建会话、消息历史 | 重启后标题、顺序、内容正确；App 无 SQLite 直连 |
 | **S2：真实聊天** | Run 状态机、标准事件、FakeRuntimeAdapter 测试实现 | 模型设置、本机 FastAPI/SSE、聊天页 | 一次真实模型对话能流式显示并落为 Message + Run；普通 chat 无文件/shell/MCP/tool |
 | **S3：运行回放** | RunEvent、Artifact、失败/取消/崩溃恢复 | RunTimeline、错误和工具状态显示 | UI 不读取 raw LangGraph event，也能回放已完成 Run |

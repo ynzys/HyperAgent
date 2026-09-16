@@ -19,7 +19,7 @@ BuiltinToolFactory = Callable[..., "ToolBundle"]
 
 @dataclass(frozen=True)
 class ToolBinding:
-    """A tool together with the information HyperAgent needs around it."""
+    """A tool together with the information HydroAgent needs around it."""
 
     tool: Any
     source: str = BUILTIN_TOOL_SOURCE

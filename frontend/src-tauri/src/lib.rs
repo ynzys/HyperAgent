@@ -19,6 +19,9 @@ use tauri_plugin_shell::process::CommandChild;
 use tauri_plugin_shell::{process::CommandEvent, ShellExt};
 use tauri_plugin_updater::UpdaterExt;
 
+mod product;
+use product::{env_name, home_data_dir, product};
+
 const PREVIEW_WEBVIEW_PREFIX: &str = "preview-";
 const MAX_PREVIEW_WEBVIEWS: usize = 16;
 const PARKED_PREVIEW_COORDINATE: f64 = -10_000.0;
@@ -83,14 +86,14 @@ fn runtime_data_root() -> Result<std::path::PathBuf, String> {
         .or_else(|| std::env::var_os("HOME"))
         .map(std::path::PathBuf::from)
         .ok_or_else(|| "Unable to resolve the user home directory".to_string())?;
-    Ok(home.join(".hyperagent"))
+    Ok(home_data_dir(&home))
 }
 
 fn desktop_log_root() -> Option<std::path::PathBuf> {
     let home = std::env::var_os("USERPROFILE")
         .or_else(|| std::env::var_os("HOME"))
         .map(std::path::PathBuf::from)?;
-    Some(home.join(".hyperagent").join("logs"))
+    Some(home_data_dir(&home).join("logs"))
 }
 
 fn desktop_log_targets() -> Vec<tauri_plugin_log::Target> {
@@ -101,7 +104,7 @@ fn desktop_log_targets() -> Vec<tauri_plugin_log::Target> {
         targets.push(tauri_plugin_log::Target::new(
             tauri_plugin_log::TargetKind::Folder {
                 path,
-                file_name: Some("hyperagent-desktop.log".to_string()),
+                file_name: Some(product().paths.log_file_name.clone()),
             },
         ));
     }
@@ -879,11 +882,11 @@ pub fn run() {
                 let sidecar_started = std::time::Instant::now();
                 let (mut events, child) = app
                     .shell()
-                    .sidecar("hyperagent-runtime")
+                    .sidecar(&product().runtime.sidecar_name)
                     .map_err(|error| error.to_string())?
-                    .env("HYPERAGENT_DATA_DIR", data_root.to_string_lossy().to_string())
-                    .env("HYPERAGENT_LOG_DIR", log_root.to_string_lossy().to_string())
-                    .env("HYPERAGENT_RUNTIME_PORT", "8765")
+                    .env(env_name("DATA_DIR"), data_root.to_string_lossy().to_string())
+                    .env(env_name("LOG_DIR"), log_root.to_string_lossy().to_string())
+                    .env(env_name("RUNTIME_PORT"), "8765")
                     .spawn()
                     .map_err(|error| error.to_string())?;
                 if let Ok(mut sidecar) = app.state::<RuntimeSidecar>().0.lock() {
@@ -998,14 +1001,14 @@ mod tests {
     #[test]
     fn hashes_pending_update_bytes() {
         assert_eq!(
-            sha256_hex(b"hyperagent"),
-            "53026c4a7f19632060f32db4af7c8d8e4fe21287315ef26dc5164b8750c3142c"
+            sha256_hex(b"hydroagent"),
+            "acd2676af4ea815782cc53cbca7ea4323a3cafeba29ba7f40bf0aa65eeadc575"
         );
     }
 
     #[test]
     fn rejects_tampered_pending_update_bytes() {
-        let bytes = b"hyperagent";
+        let bytes = b"hydroagent";
         let metadata = PendingUpdateMetadata {
             version: "0.2.20".to_string(),
             url: "https://updates.example.test/latest.json".to_string(),

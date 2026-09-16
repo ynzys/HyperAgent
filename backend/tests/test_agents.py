@@ -82,7 +82,7 @@ def test_replacement_denied_preserves_old_agent_and_can_be_retried(tmp_path: Pat
             manager.install_local("global", str(source), replace=True)
     assert (destination / "AGENT.md").read_bytes() == before
     assert not (manager.global_root / ".example.backup").exists()
-    assert not list(manager.global_root.parent.glob("hyperagent-agent-install-*"))
+    assert not list(manager.global_root.parent.glob("hydroagent-agent-install-*"))
     manager.install_local("global", str(source), replace=True)
     assert manager.resolve("example").instructions == "Updated instructions."
 

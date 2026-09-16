@@ -8,6 +8,7 @@ import re
 from PIL import Image
 
 from .models import StoredAttachment
+from ..product import ATTACHMENT_MARKER_PREFIX, LEGACY_ATTACHMENT_MARKER_PREFIX, PRODUCT_NAME
 
 
 IMAGE_INPUT_REJECTION_MARKERS = (
@@ -19,7 +20,9 @@ IMAGE_INPUT_REJECTION_MARKERS = (
     "vision is not supported",
     "does not support image",
 )
-_ATTACHMENT_MARKER = re.compile(r"\[\[hyperagent-image-attachment:([0-9a-f-]{36})\]\]")
+_ATTACHMENT_MARKER = re.compile(
+    rf"\[\[(?:{re.escape(ATTACHMENT_MARKER_PREFIX)}|{re.escape(LEGACY_ATTACHMENT_MARKER_PREFIX)}):([0-9a-f-]{{36}})\]\]"
+)
 DEFAULT_VISION_ANALYSIS_PROMPT = (
     "The user attached an image without a written request. Describe its main visual content, layout, and all readable "
     "text. Use an appropriate loaded MCP tool that accepts an image input before answering."
@@ -28,7 +31,7 @@ DEFAULT_DIRECT_IMAGE_ANALYSIS_PROMPT = "请识别理解这张图。"
 
 
 def attachment_marker(attachment_id: str) -> str:
-    return f"[[hyperagent-image-attachment:{attachment_id}]]"
+    return f"[[{ATTACHMENT_MARKER_PREFIX}:{attachment_id}]]"
 
 
 def attachment_ids_in_content(content: str) -> tuple[str, ...]:
@@ -117,5 +120,5 @@ def image_rejection_message(error: BaseException) -> str | None:
 
     text = str(error).lower()
     if any(marker in text for marker in IMAGE_INPUT_REJECTION_MARKERS):
-        return "The selected model endpoint rejected image input, so HyperAgent continued once with text-only image details."
+        return f"The selected model endpoint rejected image input, so {PRODUCT_NAME} continued once with text-only image details."
     return None

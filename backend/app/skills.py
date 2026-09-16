@@ -26,13 +26,13 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
 from .models import Project
+from .product import PRODUCT_NAME, provenance_path, project_state_dir
 
 SkillScope = Literal["global", "project"]
 SkillSource = Literal["external", "local", "git"]
 SkillStatus = Literal["ready", "invalid"]
 
 _SKILL_NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
-_PROVENANCE_FILE = ".hyperagent-installations.json"
 _MAX_SKILL_FILE_BYTES = 256 * 1024
 _MAX_SKILL_TREE_BYTES = 20 * 1024 * 1024
 _MAX_SKILL_TREE_FILES = 1_000
@@ -123,7 +123,7 @@ class SkillManager:
 
     @staticmethod
     def project_root(project: Project) -> Path:
-        return Path(project.canonical_path) / ".hyperagent" / "skills"
+        return project_state_dir(project.canonical_path) / "skills"
 
     def catalog(self, project: Project | None = None) -> SkillCatalogResponse:
         _global_root, global_skills, _global_available = self._scope_entries("global", None)
@@ -212,7 +212,7 @@ class SkillManager:
     ) -> SkillDescriptor:
         with self._mutation_lock(scope, project):
             normalized_url = _validated_git_repository_url(url)
-            with tempfile.TemporaryDirectory(prefix="hyperagent-skill-git-") as temporary:
+            with tempfile.TemporaryDirectory(prefix=f"{PRODUCT_NAME.lower()}-skill-git-") as temporary:
                 checkout = Path(temporary) / "repository"
                 command = ["git", "clone", "--depth", "1"]
                 if ref and ref.strip():
@@ -326,7 +326,7 @@ class SkillManager:
         if source == destination_resolved:
             raise ValueError("A Skill cannot be installed from its destination directory")
 
-        with tempfile.TemporaryDirectory(prefix="hyperagent-skill-install-", dir=root.parent) as temporary:
+        with tempfile.TemporaryDirectory(prefix=f"{PRODUCT_NAME.lower()}-skill-install-", dir=root.parent) as temporary:
             staged = Path(temporary) / descriptor.name
             _copy_skill_tree(source, staged)
             self._parse_directory(staged, scope)
@@ -489,7 +489,7 @@ class SkillManager:
 
     @staticmethod
     def _load_provenance(root: Path) -> dict[str, dict[str, object]]:
-        path = root / _PROVENANCE_FILE
+        path = provenance_path(root)
         if not path.is_file():
             return {}
         try:
@@ -509,7 +509,7 @@ class SkillManager:
     @staticmethod
     def _write_provenance(root: Path, entries: dict[str, dict[str, object]]) -> None:
         root.mkdir(parents=True, exist_ok=True)
-        target = root / _PROVENANCE_FILE
+        target = provenance_path(root, for_write=True)
         temporary = target.with_suffix(".tmp")
         payload = {"version": 1, "skills": entries}
         temporary.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8", newline="\n")

@@ -1,4 +1,4 @@
-# HyperAgent 运行时生命周期、预热与复用设计
+# HydroAgent 运行时生命周期、预热与复用设计
 
 > 状态：暂缓的设计提案。实现前基线为 `a1d8f7829746b5c98979d1e8d2c067d17f385acb`；截至 `bd2189d5b9bbe7317e52f14d48428c12cff0b370` 尚未实现 Runtime Registry 或 Agent 池化。
 > 范围：DeepAgents/LangGraph 运行时的冷启动、资源复用、取消、并发隔离与观测。
@@ -170,7 +170,7 @@ sequenceDiagram
 
 ## 8. 观测与判定
 
-已经具备的 `HYPERAGENT_TIMING_LOGS=1` 应扩展为稳定的、脱敏的阶段指标：
+已经具备的 `HYDROAGENT_TIMING_LOGS=1` 应扩展为稳定的、脱敏的阶段指标：
 
 ```text
 run_accepted
@@ -197,7 +197,7 @@ lane_released / lane_retired
 | 切换 profile 或模型后的首轮 | RuntimeKey 的隔离是否正确 |
 | 取消一个 Run 与另一 Conversation 同时运行 | 取消是否隔离、Lane 是否被错误复用 |
 
-如果 `model_http_request_started -> response_headers` 或 `response_headers -> first_stream_chunk` 仍占主要时间，瓶颈在服务端队列、模型 prefill 或网络，不应把它误归因于 HyperAgent 运行时。反之，如果 `dependency_ready -> agent_ready` 仍高，Lane 复用有明确收益。
+如果 `model_http_request_started -> response_headers` 或 `response_headers -> first_stream_chunk` 仍占主要时间，瓶颈在服务端队列、模型 prefill 或网络，不应把它误归因于 HydroAgent 运行时。反之，如果 `dependency_ready -> agent_ready` 仍高，Lane 复用有明确收益。
 
 ## 9. 分阶段实施
 

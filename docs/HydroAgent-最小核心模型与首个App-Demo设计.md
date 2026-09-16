@@ -1,7 +1,7 @@
-# HyperAgent 最小核心模型与首个 App Demo 设计
+# HydroAgent 最小核心模型与首个 App Demo 设计
 
 > 状态（`v0.2.35`）：BaseChat 数据与会话、工具权限管理、原生工具挂载、审批链路、Skill M2、MCP M3 基础体系、M4 内置 Web Access/Web Research 基础闭环、全局 UI 统一和自动升级第一阶段均已实现；M3 已完成真实 stdio 用户手测及 stdio / Streamable HTTP 自动化验证。M4 已交付显式启用的内置 Web Access/Web Research 基础闭环（`web_search` / `web_open` / `web_research`），官方 Tavily MCP 可作为独立备用通道；自动升级已完成签名 manifest、后台下载、进度恢复、持久化待安装状态、版本匹配校验和退出自动安装。M5a Agent Profile 已交付内置 `industry-intelligence` agent、AgentSettings、直接运行、委派多选及显式 `@agent` 委派；超过保留窗口的助手正文压缩为 `assistant.segment` 保留在 Timeline 中。跨 Provider Research 编排、通用 Capability Registry、MCP OAuth、版本化 Skill 运行时和 M5b 自定义 Tool 仍属后续架构阶段。
-> 范围：定义 HyperAgent SDK/Runtime v0 的最小稳定合同，以及其第一个消费者 HyperAgent Desktop Demo。  
+> 范围：定义 HydroAgent SDK/Runtime v0 的最小稳定合同，以及其第一个消费者 HydroAgent Desktop Demo。
 > 核心约束：每个会话必须归属于一个本地 Project（工作目录）；Deep Agents 是可替换的执行引擎，不是产品数据模型。
 
 ## 1. 本次要解决的问题
@@ -49,9 +49,9 @@ thread_id    = LangGraph checkpoint 的键
 
 ```mermaid
 flowchart TB
-    UI["HyperAgent Desktop Demo\nReact Web UI"]
+    UI["HydroAgent Desktop Demo\nReact Web UI"]
     API["Local App API\nHTTP + SSE"]
-    CORE["HyperAgent SDK / Runtime\n业务模型、事务、事件、审批"]
+    CORE["HydroAgent SDK / Runtime\n业务模型、事务、事件、审批"]
     RESOLVER["Capability Resolver\n仅在匹配任务时加载 Skill/MCP"]
     ADAPTER["Deep Agents Adapter\n图执行、stream、checkpoint、interrupt"]
     DATA["SDK storage_dir\nSQLite + checkpoint SQLite + artifacts"]
@@ -235,9 +235,9 @@ Event 是不可变追加日志。大输出不完整塞入 `payload_json`：保�
 每个使用 SDK 的 App 给出独立 `storage_dir`。首个 Demo 使用：
 
 ```text
-<HyperAgent data root>/
+<HydroAgent data root>/
 ├─ app/                         # Demo 自己的窗口、主题等偏好
-└─ hyperagent/                  # 仅由 SDK 管理
+└─ hydroagent/                  # 仅由 SDK 管理
    ├─ foundation.sqlite3         # Project/Conversation/Run/Message/Event/Approval/Artifact
    ├─ runtime/
    │  └─ langgraph.sqlite3       # Deep Agents / LangGraph checkpointer
@@ -249,7 +249,7 @@ Event 是不可变追加日志。大输出不完整塞入 `payload_json`：保�
 
 | 数据 | 真正所有者 | 读取方式 |
 | --- | --- | --- |
-| Project、会话列表、消息、Run、审批、Artifact 元数据 | HyperAgent SDK | SDK repository / public API |
+| Project、会话列表、消息、Run、审批、Artifact 元数据 | HydroAgent SDK | SDK repository / public API |
 | LangGraph state、interrupt、checkpoint | Deep Agents adapter + checkpointer | adapter，按 `thread_id` 恢复 |
 | 项目真实文件与 Git | 用户 Project | 经受控 backend / 工具读取 |
 | API Key、OAuth token | App 的 SecretProvider 或系统凭据库 | 运行时按需读取，绝不写入 SDK 表 |
@@ -461,7 +461,7 @@ sequenceDiagram
 ┌────────────────────┬─────────────────────────────────────────────────┐
 │ Project             │ Conversation                                    │
 │ [打开文件夹]        │ 标题                         [模型] [取消 Run] │
-│ HyperAgent/         │ ─────────────────────────────────────────────── │
+│ HydroAgent/         │ ─────────────────────────────────────────────── │
 │ ├─ backend/         │ 用户消息                                          │
 │ ├─ docs/            │ Agent 文本、工具过程、审批卡、Diff、结果          │
 │ └─ ...              │                                                   │
@@ -514,7 +514,7 @@ sequenceDiagram
 
 ## 12. 实施顺序与本轮设计决策
 
-> 本节保留最初的 v0 分阶段设计背景。当前实现已完成阶段 1 的数据/会话闭环、阶段 2 的项目工具与审批链路、Skill M2 扩展机制、MCP M3 基础版与 M4 内置 Web Access 基础闭环；后续执行顺序以 [能力扩展研发指南](HyperAgent-能力扩展研发指南.md) 为准。
+> 本节保留最初的 v0 分阶段设计背景。当前实现已完成阶段 1 的数据/会话闭环、阶段 2 的项目工具与审批链路、Skill M2 扩展机制、MCP M3 基础版与 M4 内置 Web Access 基础闭环；后续执行顺序以 [能力扩展研发指南](HydroAgent-能力扩展研发指南.md) 为准。
 
 ### 阶段 1：SDK 数据与只读会话闭环
 

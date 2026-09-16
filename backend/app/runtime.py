@@ -29,7 +29,9 @@ from typing import Any, Iterator, Literal, Mapping
 from urllib.parse import urlsplit, urlunsplit
 from uuid import UUID
 
-logger = logging.getLogger("hyperagent.runtime")
+from .product import LOGGER_NAME, PRODUCT_NAME, TEMP_ATTACHMENT_PREFIX, env_name
+
+logger = logging.getLogger(f"{LOGGER_NAME}.runtime")
 
 from .model_catalog import model_http_client
 from .models import DEFAULT_AUTO_COMPACT_THRESHOLD, ModelCapability, ModelProfile, ModelProvider, PermissionDecision, PermissionPolicy, RequestProtocol, RuntimeEvent, TransportMode, normalize_permission_policy
@@ -62,10 +64,10 @@ _GOOGLE_GENAI_API_VERSION_SEGMENTS = frozenset({"v1", "v1alpha", "v1beta"})
 
 
 _AUTO_COMPACT_THRESHOLD: contextvars.ContextVar[float | None] = contextvars.ContextVar(
-    "hyperagent_auto_compact_threshold", default=None
+    f"{PRODUCT_NAME.lower()}_auto_compact_threshold", default=None
 )
 _GENERAL_PURPOSE_ENABLED: contextvars.ContextVar[bool | None] = contextvars.ContextVar(
-    "hyperagent_general_purpose_enabled", default=None
+    f"{PRODUCT_NAME.lower()}_general_purpose_enabled", default=None
 )
 _summarization_override_installed = False
 _general_purpose_override_installed = False
@@ -85,7 +87,7 @@ def _install_summarization_override() -> None:
         return
     from deepagents.middleware import summarization as _summ_mod
 
-    if getattr(_summ_mod.compute_summarization_defaults, "_hyperagent_wrapped", False):
+    if getattr(_summ_mod.compute_summarization_defaults, "_product_runtime_wrapped", False):
         _summarization_override_installed = True
         return
     _original = _summ_mod.compute_summarization_defaults
@@ -106,19 +108,19 @@ def _install_summarization_override() -> None:
                 ts["keep"] = ("fraction", _AUTO_COMPACT_KEEP_FRACTION)
         return defaults
 
-    _wrapped._hyperagent_wrapped = True  # type: ignore[attr-defined]
+    _wrapped._product_runtime_wrapped = True  # type: ignore[attr-defined]
     _summ_mod.compute_summarization_defaults = _wrapped
 
     # Deep Agents includes the physical archive path in every summary message.
-    # The archive remains available to HyperAgent's recovery code, but exposing
+    # The archive remains available to HydroAgent's recovery code, but exposing
     # the path to the model makes it repeatedly spend tool calls listing and
     # rereading internal conversation history on later turns.
     original_build_summary = _summ_mod.SummarizationMiddleware._build_new_messages_with_path
-    if not getattr(original_build_summary, "_hyperagent_hidden_history_path", False):
+    if not getattr(original_build_summary, "_product_hidden_history_path", False):
         def _build_summary_without_archive_path(self: Any, summary: str, _file_path: str | None) -> list[Any]:
             return original_build_summary(self, summary, None)
 
-        _build_summary_without_archive_path._hyperagent_hidden_history_path = True  # type: ignore[attr-defined]
+        _build_summary_without_archive_path._product_hidden_history_path = True  # type: ignore[attr-defined]
         _summ_mod.SummarizationMiddleware._build_new_messages_with_path = _build_summary_without_archive_path
     _summarization_override_installed = True
 
@@ -137,7 +139,7 @@ def _install_general_purpose_override() -> None:
     )
 
     original = graph_mod._harness_profile_for_model
-    if getattr(original, "_hyperagent_wrapped", False):
+    if getattr(original, "_product_runtime_wrapped", False):
         _general_purpose_override_installed = True
         return
 
@@ -151,7 +153,7 @@ def _install_general_purpose_override() -> None:
         )
         return _merge_profiles(profile, override)
 
-    _wrapped._hyperagent_wrapped = True  # type: ignore[attr-defined]
+    _wrapped._product_runtime_wrapped = True  # type: ignore[attr-defined]
     graph_mod._harness_profile_for_model = _wrapped
     _general_purpose_override_installed = True
 
@@ -172,7 +174,7 @@ _STREAM_QUEUE_MAXSIZE = 128
 _STREAM_BATCH_CHARACTERS = 256
 _STREAM_BATCH_INTERVAL_SECONDS = 0.05
 BASE_CHAT_SYSTEM_PROMPT = (
-    "You are HyperAgent in base chat mode. Answer from the conversation only. "
+    f"You are {PRODUCT_NAME} in base chat mode. Answer from the conversation only. "
     "This Run has no filesystem, shell, web, MCP, or subagent tools. "
     "Do not claim to inspect project files, execute commands, or change local data."
 )
@@ -309,20 +311,20 @@ def _tool_input_summary(tool_name: str, inputs: dict[str, Any] | None, input_str
 
 
 class ToolRunEventCallback(BaseCallbackHandler):
-    """Convert LangChain tool callbacks into HyperAgent public Run events."""
+    """Convert LangChain tool callbacks into HydroAgent public Run events."""
 
     def __init__(
         self,
         publish,
         *,
         publish_starts_immediately: bool,
-        hyperagent_run_id: str | None = None,
+        runtime_run_id: str | None = None,
         tool_sources: Mapping[str, str] | None = None,
         agent_name: str | None = None,
     ) -> None:
         self._publish = publish
         self._publish_starts_immediately = publish_starts_immediately
-        self._hyperagent_run_id = hyperagent_run_id
+        self._runtime_run_id = runtime_run_id
         self._tool_sources = dict(tool_sources or {})
         self._agent_name = agent_name
         self._calls: dict[str, dict[str, Any]] = {}
@@ -459,7 +461,7 @@ class ToolRunEventCallback(BaseCallbackHandler):
             "input_summary": input_summary,
             "started_published": False,
             "started_payload": tool_event_payload(
-                run_id=self._hyperagent_run_id,
+                run_id=self._runtime_run_id,
                 tool_call_id=event_call_id,
                 parent_tool_call_id=parent_tool_call_id,
                 tool_name=tool_name,
@@ -497,7 +499,7 @@ class ToolRunEventCallback(BaseCallbackHandler):
             self._event(
                 "tool.failed",
                 tool_event_payload(
-                    run_id=self._hyperagent_run_id,
+                    run_id=self._runtime_run_id,
                     tool_call_id=call_id,
                     parent_tool_call_id=parent_tool_call_id,
                     tool_name=call.get("tool_name") or "unknown_tool",
@@ -514,7 +516,7 @@ class ToolRunEventCallback(BaseCallbackHandler):
         self._event(
             "tool.completed",
             tool_event_payload(
-                run_id=self._hyperagent_run_id,
+                run_id=self._runtime_run_id,
                 tool_call_id=call_id,
                 parent_tool_call_id=parent_tool_call_id,
                 tool_name=call.get("tool_name") or "unknown_tool",
@@ -545,7 +547,7 @@ class ToolRunEventCallback(BaseCallbackHandler):
         self._event(
             "tool.failed",
             tool_event_payload(
-                run_id=self._hyperagent_run_id,
+                run_id=self._runtime_run_id,
                 tool_call_id=call_id,
                 parent_tool_call_id=parent_tool_call_id,
                 tool_name=call.get("tool_name") or "unknown_tool",
@@ -723,14 +725,14 @@ def _temporary_attachment_path(
 ) -> tuple[Path, Path]:
     media_root = project_path / "media"
     media_root.mkdir(parents=True, exist_ok=True)
-    temp_root = Path(tempfile.mkdtemp(prefix=".hyperagent-vision-", dir=media_root))
+    temp_root = Path(tempfile.mkdtemp(prefix=TEMP_ATTACHMENT_PREFIX, dir=media_root))
     suffix = Path(original_name or attachment.original_name).suffix.lower() or ".bin"
     target = temp_root / f"{attachment.id}{suffix}"
     target.write_bytes(content)
     return temp_root, target
 
 
-_TEMP_ATTACHMENT_DIRECTORY_PREFIX = ".hyperagent-vision-"
+_TEMP_ATTACHMENT_DIRECTORY_PREFIX = TEMP_ATTACHMENT_PREFIX
 _TEMP_ATTACHMENT_MAX_AGE_SECONDS = 24 * 60 * 60
 
 
@@ -964,7 +966,7 @@ def _native_tool_policy(
     if policy.filesystem_read is PermissionDecision.DENY:
         denied.update({"ls", "read_file", "glob", "grep"})
     if policy.filesystem_write is PermissionDecision.DENY:
-        # DeepAgents 0.6.x does not provide a delete tool. HyperAgent adds
+        # DeepAgents 0.6.x does not provide a delete tool. HydroAgent adds
         # `delete_file` below; keep the historical `delete` spelling here so
         # an older/future native tool cannot bypass the same policy.
         denied.update({"write_file", "edit_file", "delete_file", "delete"})
@@ -1031,14 +1033,14 @@ def _system_prompt_for_run(
             exceptions.append("use the explicitly enabled built-in tools according to their instructions")
         exception_text = ", except that you may " + " and ".join(exceptions)
         return (
-            f"You are HyperAgent in base chat mode. Answer from the conversation{exception_text}. "
+            f"You are {PRODUCT_NAME} in base chat mode. Answer from the conversation{exception_text}. "
             "This Run has no project filesystem, shell, MCP, or subagent tools. "
             "Do not claim to inspect project files, execute commands, or change local data. "
             f"{' '.join(tool_instructions)}"
             f"{skill_instruction}"
         )
     prompt = (
-        "You are HyperAgent. Use the native Deep Agents tools only when they help answer the user. "
+        f"You are {PRODUCT_NAME}. Use the native Deep Agents tools only when they help answer the user. "
         "Filesystem paths are relative to the selected project. Respect any tool approval interrupts. "
         "The native filesystem virtual root `/` is the selected project root. Write project files directly under "
         "that root, using paths such as `/test.txt` or `/subdir/file.txt`. Do not call `pwd` to discover the project "
@@ -1058,8 +1060,8 @@ def _system_prompt_for_run(
     if skill_instruction:
         prompt += skill_instruction
         prompt += (
-            " When executing a Skill resource, use its Skill name under the HYPERAGENT_SKILLS_GLOBAL_ROOT or "
-            "HYPERAGENT_SKILLS_PROJECT_ROOT environment variable; do not modify those directories."
+            f" When executing a Skill resource, use its Skill name under the {env_name('SKILLS_GLOBAL_ROOT')} or "
+            f"{env_name('SKILLS_PROJECT_ROOT')} environment variable; do not modify those directories."
         )
     if tool_instructions:
         prompt += " " + " ".join(tool_instructions)
@@ -1400,7 +1402,7 @@ def _direct_agent_prompt(instructions: str) -> str:
 
     return (
         f"{instructions.strip()}\n\n"
-        "HyperAgent direct-mode runtime contract: you are the primary Agent in the selected project. "
+        f"{PRODUCT_NAME} direct-mode runtime contract: you are the primary Agent in the selected project. "
         "The native filesystem virtual root `/` is the project workspace; use native file tools for project files. "
         "Full access is still governed by the tools exposed in this Run and does not mount the Agent package under `/`. "
         "Use write_file for complete new-file contents and edit_file only with file_path, old_string, and new_string. "
@@ -1434,7 +1436,7 @@ def _execution_environment_prompt(
     ]
     if agent_script_root is not None:
         lines.append(
-            f"- HYPERAGENT_AGENT_ROOT={agent_script_root.resolve()}. Agent package files are outside the virtual project root; "
+            f"- {env_name('AGENT_ROOT')}={agent_script_root.resolve()}. Agent package files are outside the virtual project root; "
             'access them through execute using quoted host paths, e.g. python "<agent-root>/scripts/<name>.py" "dir". '
             "Do not search the project or entire host for them."
         )
@@ -1446,7 +1448,7 @@ def _refreshing_skills_middleware(SkillsMiddleware: Any, *, backend: Any, source
     """Reuse Deep Agents parsing while reloading metadata for every new Run.
 
     Skill metadata lives in a LangGraph checkpoint.  The native middleware
-    intentionally keeps that value for a session, but HyperAgent must notice
+    intentionally keeps that value for a session, but HydroAgent must notice
     users copying or changing a Skill before the next Run.
     """
 
@@ -1546,7 +1548,7 @@ def _mcp_tool_interrupts(policy: PermissionPolicy, tools: list[Any]) -> dict[str
 def _strip_google_genai_api_version(base_url: str) -> str:
     """Adapt stored Gemini REST base URLs to the endpoint shape google-genai expects.
 
-    Older HyperAgent profiles, or user-entered Gemini REST URLs, may include an
+    Older HydroAgent profiles, or user-entered Gemini REST URLs, may include an
     API version such as ``/v1beta``. LangChain's Google GenAI adapter forwards
     ``base_url`` to google-genai as an API endpoint, and that client appends its
     own API version. Passing the versioned URL verbatim therefore produces
@@ -1868,13 +1870,13 @@ def _local_shell_backend_for_policy(
     if skill_sources and skill_sources.enabled:
         skill_env: dict[str, str] = {}
         if _skill_scope_enabled(skill_sources, "global"):
-            skill_env["HYPERAGENT_SKILLS_GLOBAL_ROOT"] = str(skill_sources.global_root)
+            skill_env[env_name("SKILLS_GLOBAL_ROOT")] = str(skill_sources.global_root)
         if _skill_scope_enabled(skill_sources, "project"):
-            skill_env["HYPERAGENT_SKILLS_PROJECT_ROOT"] = str(skill_sources.project_root)
+            skill_env[env_name("SKILLS_PROJECT_ROOT")] = str(skill_sources.project_root)
         if skill_env:
             backend_options["env"] = skill_env
     if agent_script_root is not None:
-        backend_options.setdefault("env", {})["HYPERAGENT_AGENT_ROOT"] = str(agent_script_root)
+        backend_options.setdefault("env", {})[env_name("AGENT_ROOT")] = str(agent_script_root)
     return PolicyGuardedLocalShellBackend(**backend_options)
 
 
@@ -2115,7 +2117,7 @@ def _builtin_agent_script_tool(
         output_path: str | None = None
         try:
             output_file = tempfile.NamedTemporaryFile(
-                prefix="hyperagent-agent-script-",
+                prefix=f"{PRODUCT_NAME.lower()}-agent-script-",
                 suffix=".out",
                 delete=False,
             )
@@ -2129,7 +2131,7 @@ def _builtin_agent_script_tool(
                     stdout=output_file,
                     stderr=subprocess.STDOUT,
                     shell=False,
-                    env={**os.environ, "PYTHONNOUSERSITE": "1", "HYPERAGENT_AGENT_ROOT": str(script_root)},
+                    env={**os.environ, "PYTHONNOUSERSITE": "1", env_name("AGENT_ROOT"): str(script_root)},
                 )
             started_at = time.monotonic()
             while process.poll() is None:
@@ -2251,12 +2253,12 @@ def _agent_turn_limit_middleware(AgentMiddleware: Any, max_turns: int | None) ->
 
 
 def _bound_conversation_history(content: str) -> str:
-    """Keep the SDK's append-only archive within HyperAgent's retention bound."""
+    """Keep the SDK's append-only archive within HydroAgent's retention bound."""
 
     encoded = content.encode("utf-8")
     if len(encoded) <= _CONVERSATION_HISTORY_MAX_BYTES:
         return content
-    prefix = "[Older conversation history trimmed by HyperAgent.]\n\n"
+    prefix = f"[Older conversation history trimmed by {PRODUCT_NAME}.]\n\n"
     byte_budget = _CONVERSATION_HISTORY_MAX_BYTES - len(prefix.encode("utf-8"))
     if byte_budget <= 0:
         return prefix.encode("utf-8")[:_CONVERSATION_HISTORY_MAX_BYTES].decode("utf-8", errors="ignore")
@@ -2270,7 +2272,7 @@ def _bound_conversation_history(content: str) -> str:
 
 
 def _conversation_history_backend(FilesystemBackend: Any, default: Any, *, runtime_dir: Path) -> Any:
-    """Route Deep Agents' conversation archives into HyperAgent-owned state.
+    """Route Deep Agents' conversation archives into HydroAgent-owned state.
 
     Deep Agents always addresses these files as ``/conversation_history/...``.
     Keeping that virtual path means the summary can still tell the model how to
@@ -3142,7 +3144,7 @@ def _summarization_middleware(
 
 
 class DeepAgentsAdapter:
-    """Maps a HyperAgent Run to Deep Agents while retaining SDK-owned state."""
+    """Maps a HydroAgent Run to Deep Agents while retaining SDK-owned state."""
 
     def __init__(self, runtime_dir: Path) -> None:
         self.runtime_dir = runtime_dir
@@ -3454,7 +3456,7 @@ class DeepAgentsAdapter:
             return
 
         started_at = time.perf_counter()
-        timing_logs_enabled = os.environ.get("HYPERAGENT_TIMING_LOGS") == "1"
+        timing_logs_enabled = os.environ.get(env_name("TIMING_LOGS")) == "1"
 
         def log_timing(stage: str, **fields: object) -> None:
             if not timing_logs_enabled:
@@ -3582,7 +3584,7 @@ class DeepAgentsAdapter:
                             delegate_child_needs_skill_runtime = True
                     if policy is not None and not base_chat:
                         # DeepAgents 0.6.x has no native delete operation. Add
-                        # the guarded HyperAgent implementation to the same
+                        # the guarded HydroAgent implementation to the same
                         # bundle so events and approvals see it as a native tool.
                         tool_bundle.add_tools(
                             [_native_delete_file_tool(project_root=request.project_path, policy=policy)],
@@ -3643,13 +3645,13 @@ class DeepAgentsAdapter:
                                 FilesystemBackend,
                                 root_dir=request.skill_sources.global_root,
                             )
-                            skill_middleware_sources.append(("/skills/global/", "HyperAgent Global"))
+                            skill_middleware_sources.append(("/skills/global/", f"{PRODUCT_NAME} Global"))
                         if parent_skills_enabled and _skill_scope_enabled(request.skill_sources, "project") and request.skill_sources.project_root.is_dir():
                             skill_routes["/skills/project/"] = _read_only_skill_backend(
                                 FilesystemBackend,
                                 root_dir=request.skill_sources.project_root,
                             )
-                            skill_middleware_sources.append(("/skills/project/", "HyperAgent Project"))
+                            skill_middleware_sources.append(("/skills/project/", f"{PRODUCT_NAME} Project"))
                         if agent_skills_enabled:
                             for scope, root in (
                                 ("global", request.agent_skill_sources.global_root),
@@ -4117,7 +4119,7 @@ class DeepAgentsAdapter:
                                         tool_event_callback = ToolRunEventCallback(
                                             publish,
                                             publish_starts_immediately=not interrupts or request.resume is not None,
-                                            hyperagent_run_id=request.run_id,
+                                            runtime_run_id=request.run_id,
                                             tool_sources=active_tool_bundle.tool_sources,
                                             agent_name=(
                                                 str(request.agent_profile.get("name"))

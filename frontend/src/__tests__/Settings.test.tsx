@@ -319,7 +319,7 @@ describe("Settings model capabilities", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Refresh" }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("Cannot reach the local HyperAgent Runtime");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Cannot reach the local HydroAgent Runtime");
   });
 
   it("does not overwrite edited connection fields when the selected profile refreshes", async () => {
@@ -480,7 +480,7 @@ describe("Settings model capabilities", () => {
     expect(key).toHaveAttribute("type", "password");
     expect(key).not.toHaveValue("saved-tavily-key");
     expect(key).toHaveValue("*".repeat("saved-tavily-key".length));
-    expect(screen.queryByText("DuckDuckGo works without an account. Tavily uses the key stored in HyperAgent's local Runtime `.env`.")).not.toBeInTheDocument();
+    expect(screen.queryByText("DuckDuckGo works without an account. Tavily uses the key stored in HydroAgent's local Runtime `.env`.")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Clear Tavily key" })).toHaveClass("api-key-clear");
 
     fireEvent.click(screen.getByRole("button", { name: "Copy Tavily API key" }));

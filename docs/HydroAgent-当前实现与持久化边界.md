@@ -1,6 +1,6 @@
-# HyperAgent 当前实现与持久化边界
+# HydroAgent 当前实现与持久化边界
 
-> 后续能力研发的执行顺序和阶段状态见 [能力扩展研发指南](HyperAgent-能力扩展研发指南.md)；本文只记录代码已经实现的事实和持久化边界。
+> 后续能力研发的执行顺序和阶段状态见 [能力扩展研发指南](HydroAgent-能力扩展研发指南.md)；本文只记录代码已经实现的事实和持久化边界。
 
 > 状态：实现事实快照（`v0.2.35`，2026-09-15）。事实优先级：当前代码 > 本文；当代码与本文冲突时以代码为准。本文已复核 Skill M2、MCP M3、M4 Web Access、权限、持久化边界、UI 基线、自动升级第一阶段，以及 M5a Agent Profile 的安装、直接运行、多选委派和显式 `@agent` 指定。
 >
@@ -18,7 +18,7 @@ flowchart LR
     Service --> Adapter["DeepAgents adapter"]
     Adapter --> Graph["LangGraph / Deep Agents"]
     Graph --> Checkpoint["runtime/langgraph.sqlite3"]
-    UI --> Theme["WebView localStorage\nhyperagent-theme"]
+    UI --> Theme["WebView localStorage\nhydroagent-theme"]
     API --> Secrets[".env\nmodel API keys"]
 ```
 
@@ -28,14 +28,14 @@ React 只通过本机 HTTP/SSE API 访问数据。它不读取 SQLite，不持�
 
 ## 2. 本机持久化
 
-当前数据根为 `%USERPROFILE%\.hyperagent`。物理上有两个 SQLite 文件，另有两类非 SQLite 本机数据。
+当前数据根为 `%USERPROFILE%\.hydroagent`。物理上有两个 SQLite 文件，另有两类非 SQLite 本机数据。
 
 | 位置 | 所有者与内容 | 当前结论 |
 |---|---|---|
 | `foundation.sqlite3` | 业务记录及当前运行/模型配置 | 当前唯一的业务 SQLite；Foundation 与 HyperDesktop 仍是逻辑分层，尚未物理拆库。 |
 | `runtime/langgraph.sqlite3` | LangGraph 的 `checkpoints`、`writes` 等运行时状态 | LangGraph 管理的内部文件，不作为 App 查询合同。 |
 | `.env` | Model Profile 引用的 API key | 只由本机 Runtime 读写；SQLite 不保存明文 key。 |
-| WebView `localStorage` | `hyperagent-theme` | `dark`、`light`、`system` 三种外观偏好；默认 `dark`。 |
+| WebView `localStorage` | `hydroagent-theme` | `dark`、`light`、`system` 三种外观偏好；默认 `dark`。 |
 
 ### 2.1 `foundation.sqlite3` 表与逻辑边界
 
@@ -85,7 +85,7 @@ React 只通过本机 HTTP/SSE API 访问数据。它不读取 SQLite，不持�
 | 运行时复用/预热 | 部分完成 | 后端启动时预热 Runtime 依赖栈，避免首个 Run 才加载；仍按 Run 构建 Agent、checkpointer 与 HTTP client，尚未实现 Runtime Registry 或池化。 |
 | `canonical_path` 迁移 | 暂缓至 S6 | 尚未引入 `WorkspaceRef` 或 `WorkspaceBackend`。 |
 | 可分发桌面应用 | 第一阶段已完成 | 已包含 sidecar、安装包、签名更新包、发布下载页和自动升级；后续仍需继续完善跨版本迁移、失败回滚和更广泛的平台验收。已记录待评估项：将 PyInstaller Runtime Sidecar 从 `--onefile` 迁移到 `--onedir`，以实测冷启动收益决定是否承担 Tauri 资源布局、跨平台安装和整包更新验证的额外复杂度。 |
-| 安全边界收拢（2026-08-07） | 已完成 | Host 白名单中间件（`HYPERAGENT_ALLOWED_HOSTS` 可配置派生，默认 `127.0.0.1:{port}`/`localhost:{port}`，非白名单 404）；写令牌对所有写方法无条件生效（不再按 hostname 放宽）；`GET /runtime/request-token` 带 Origin 校验；`GET /model-profiles/{id}/api-key` 纳入令牌保护；`store._profile_or_raise` 收敛为公共 `profile_or_raise`。 |
+| 安全边界收拢（2026-08-07） | 已完成 | Host 白名单中间件（`HYDROAGENT_ALLOWED_HOSTS` 可配置派生，默认 `127.0.0.1:{port}`/`localhost:{port}`，非白名单 404）；写令牌对所有写方法无条件生效（不再按 hostname 放宽）；`GET /runtime/request-token` 带 Origin 校验；`GET /model-profiles/{id}/api-key` 纳入令牌保护；`store._profile_or_raise` 收敛为公共 `profile_or_raise`。 |
 | API 错误语义（2026-08-07） | 已完成 | permission-policy 部分显式字段与当前/默认策略合并、空 body 422；send_message 的 KeyError→404/ValueError→400/RuntimeError→409；run_events 建流前预检 404；SavedProfileRequest 的 model 非空校验前移到 API 层。 |
 | Run 状态恢复与 SSE 稳健（2026-08-07） | 已完成 | cancel 与 decide_approval 共用 lifecycle 锁；终态写入单调（旧恢复不能覆盖 CANCELLED/FAILED/SUCCEEDED）；SSE 事件带 `id:`、支持 `last-event-id` 头与 `after=` 续传；前端 onerror 不再即终态、finishRun try/finally、sequence 去重、ensureRunWatched 重订阅、JSON.parse/payload 防护。 |
 | 运行时正确性（2026-08-07） | 已完成 | 移除全局 monkeypatch，改为一次安装 + ContextVar 传阈值的 wrapper（并发不互染）；`service.start` 同步段经 `asyncio.to_thread` 执行，任务派发保留在事件循环。 |

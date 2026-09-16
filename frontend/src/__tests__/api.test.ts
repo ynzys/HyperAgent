@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { RUNTIME_WRITE_TOKEN_HEADER, viteEnvName } from "../product";
 
 let api: (typeof import("../api"))["api"];
 
@@ -13,7 +14,7 @@ function runtimeTokenResponse() {
 }
 
 function expectRuntimeToken(init: RequestInit | undefined) {
-  expect(new Headers(init?.headers).get("X-HyperAgent-Request-Token")).toBe(runtimeToken);
+  expect(new Headers(init?.headers).get(RUNTIME_WRITE_TOKEN_HEADER)).toBe(runtimeToken);
 }
 
 beforeEach(async () => {
@@ -349,7 +350,7 @@ describe("api.chooseProjectFolder", () => {
   });
 
   it("uses the build-time smoke workspace instead of opening a native dialog", async () => {
-    vi.stubEnv("VITE_HYPERAGENT_SMOKE_PROJECT_PATH", "C:/workspace/smoke");
+    vi.stubEnv(viteEnvName("SMOKE_PROJECT_PATH"), "C:/workspace/smoke");
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(runtimeTokenResponse())
       .mockResolvedValueOnce(new Response(JSON.stringify({
@@ -482,6 +483,6 @@ describe("api runtime request tokens", () => {
 
     await expect(api.saveApplicationSettings({ default_web_url: "https://example.com" })).resolves.toEqual({ default_web_url: "https://example.com" });
     expect(fetchMock).toHaveBeenNthCalledWith(3, "http://127.0.0.1:8765/runtime/request-token");
-    expect(new Headers((fetchMock.mock.calls[3][1] as RequestInit).headers).get("X-HyperAgent-Request-Token")).toBe("after-restart");
+    expect(new Headers((fetchMock.mock.calls[3][1] as RequestInit).headers).get(RUNTIME_WRITE_TOKEN_HEADER)).toBe("after-restart");
   });
 });

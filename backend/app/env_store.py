@@ -6,6 +6,8 @@ import re
 import tempfile
 from pathlib import Path
 
+from .product import PRODUCT_NAME, rename_legacy_env_name
+
 
 ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
@@ -20,6 +22,13 @@ class LocalEnvStore:
     def __init__(self, path: Path) -> None:
         self.path = path
         self.values = self._read()
+
+    def migrate_legacy_prefix(self) -> None:
+        migrated = {rename_legacy_env_name(name): value for name, value in self.values.items()}
+        if migrated == self.values:
+            return
+        self.values = migrated
+        self._write()
 
     def load_into_process(self) -> None:
         for name, value in self.values.items():
@@ -93,7 +102,7 @@ class LocalEnvStore:
 
     def _write(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        lines = ["# HyperAgent local credentials. Do not commit this file."]
+        lines = [f"# {PRODUCT_NAME} local credentials. Do not commit this file."]
         lines.extend(f"{name}={json.dumps(value)}" for name, value in sorted(self.values.items()))
         payload = "\n".join(lines) + "\n"
         with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=self.path.parent, delete=False) as temp:

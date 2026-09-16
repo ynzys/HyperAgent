@@ -1,1 +1,1 @@
-"""First-class message attachment support for HyperAgent."""
+"""First-class message attachment support for HydroAgent."""

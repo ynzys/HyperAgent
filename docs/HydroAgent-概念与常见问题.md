@@ -1,14 +1,14 @@
-# HyperAgent 概念与常见问题
+# HydroAgent 概念与常见问题
 
 > 状态：持续维护的知识文档。
 > 用途：记录设计与实现过程中的常见疑问；本文优先解释边界和机制，不替代代码、测试或正式设计稿。
-> 当前系统的存储、合同与交付状态以 [当前实现与持久化边界](HyperAgent-当前实现与持久化边界.md) 为准。
+> 当前系统的存储、合同与交付状态以 [当前实现与持久化边界](HydroAgent-当前实现与持久化边界.md) 为准。
 > 当前版本：`0.2.35`。Skill M2、MCP M3 基础版、M4 内置 Web Access/Web Research 基础闭环、UI 统一基线和自动升级第一阶段均已完成；官方 Tavily MCP 可作为 Web Research 的独立备用通道。M5a 已提供 `industry-intelligence` 内置 Agent（AGENT.md 目录式、`builtin` 来源）、AgentSettings、直接运行、委派多选和 delegate 模式中的显式 `@agent` 指定；macOS 同时发布 dmg 手动安装包与 updater `.app.tar.gz`。跨 Provider Research 编排不是当前产品能力；MCP OAuth、可回放深度审计、版本化 Skill 运行时和 M5b 自定义 Tool 仍属后续项。
 
 ## 1. 先建立一个正确的心智模型
 
 ```text
-Project = 一个已显式打开的本地工作目录，以及它在 HyperAgent 中的稳定身份
+Project = 一个已显式打开的本地工作目录，以及它在 HydroAgent 中的稳定身份
 Conversation = Project 下的一条独立聊天历史
 Run = 用户发送一条消息后触发的一次完整 Agent 执行
 thread_id = 该 Conversation 在 LangGraph 中恢复 checkpoint 的键
@@ -43,7 +43,7 @@ flowchart LR
 
 ## 3. Agent 如何自动知道当前工程目录？
 
-它不是让模型猜目录，也不是从 `thread_id` 推导目录。每次 Run 都由 HyperAgent 显式传入：
+它不是让模型猜目录，也不是从 `thread_id` 推导目录。每次 Run 都由 HydroAgent 显式传入：
 
 ```text
 conversation_id
@@ -82,7 +82,7 @@ agent = create_deep_agent(backend=backend, checkpointer=checkpointer, middleware
 
 不知道。
 
-`thread_id` 是 LangGraph checkpoint 的键，用于让同一 Conversation 在下一次 Run 恢复自己的 Agent 状态和历史。它不包含目录路径，也不能反查 Project；这种关联由 HyperAgent 的 SQLite 数据模型保存：
+`thread_id` 是 LangGraph checkpoint 的键，用于让同一 Conversation 在下一次 Run 恢复自己的 Agent 状态和历史。它不包含目录路径，也不能反查 Project；这种关联由 HydroAgent 的 SQLite 数据模型保存：
 
 ```text
 Conversation.id -> Conversation.project_id -> Project.canonical_path
@@ -107,7 +107,7 @@ backend = StateBackend()
 agent = create_deep_agent(model=model, backend=backend, middleware=[no_tools_policy])
 ```
 
-未来若引入 `LocalShellBackend(root_dir=project_path, virtual_mode=True)`，它也不等于操作系统级 Shell 沙箱；危险命令拦截、用户审批和容器隔离仍属于 HyperAgent 的责任。
+未来若引入 `LocalShellBackend(root_dir=project_path, virtual_mode=True)`，它也不等于操作系统级 Shell 沙箱；危险命令拦截、用户审批和容器隔离仍属于 HydroAgent 的责任。
 
 ## 6. Conversation、Run 与模型调用是一回事吗？
 
@@ -157,16 +157,16 @@ ProjectMemory
 
 项目记忆不能替代真实文件状态。例如“接口在 `src/api.ts`”这类记忆必须带路径与版本/时间信息；实际 Run 仍应读取当前文件再作判断。
 
-## 9. Deep Agents、LangGraph 与 HyperAgent 分别负责什么？
+## 9. Deep Agents、LangGraph 与 HydroAgent 分别负责什么？
 
 | 层 | 责任 |
 | --- | --- |
 | Deep Agents | Agent harness、文件/命令工具接入、子 Agent、上下文压缩等原语 |
 | LangGraph | 执行状态、stream、checkpoint、interrupt 恢复 |
-| HyperAgent SDK/Runtime | Project、Conversation、Run、审批、Artifact、模型配置、持久化、工作目录与安全策略 |
-| HyperAgent App | 文件树、会话列表、聊天界面、配置界面与用户审批体验 |
+| HydroAgent SDK/Runtime | Project、Conversation、Run、审批、Artifact、模型配置、持久化、工作目录与安全策略 |
+| HydroAgent App | 文件树、会话列表、聊天界面、配置界面与用户审批体验 |
 
-因此 Deep Agents 不是完整的 Codex 式产品 SDK；HyperAgent 的产品数据模型和工作区治理仍由我们定义。
+因此 Deep Agents 不是完整的 Codex 式产品 SDK；HydroAgent 的产品数据模型和工作区治理仍由我们定义。
 
 ## 10. 当前已实现与待建设项
 
@@ -205,9 +205,9 @@ ProjectMemory
 
 ## 12. 相关文档
 
-- [最小核心模型与首个 App Demo 设计](HyperAgent-最小核心模型与首个App-Demo设计.md)
+- [最小核心模型与首个 App Demo 设计](HydroAgent-最小核心模型与首个App-Demo设计.md)
 - [Deep Agents 技术与能力图](DeepAgents-技术与能力图.md)
-- [HyperAgent Foundation 与 HyperDesktop 协同设计](HyperAgent-Foundation与HyperDesktop协同设计.md)
+- [HydroAgent Foundation 与 HyperDesktop 协同设计](HydroAgent-Foundation与HyperDesktop协同设计.md)
 
 ## 13. 维护约定
 

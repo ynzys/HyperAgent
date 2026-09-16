@@ -1,6 +1,6 @@
 # Agent 清单字段
 
-本文是 `hyperagent-agent-authoring` 的字段手册。编写时以 HyperAgent 当前运行时为准：只接受 `schema_version: 2`，未知字段拒绝解析。
+本文是 `hydroagent-agent-authoring` 的字段手册。编写时以 HydroAgent 当前运行时为准：只接受 `schema_version: 2`，未知字段拒绝解析。
 
 ## 允许出现的 frontmatter
 
@@ -75,4 +75,4 @@ scripts:
 - 专家不能再声明子 Agent；运行时禁止递归委派。
 - 文件工具的 `/` 映射到当前项目根。
 - `execute` 是宿主 shell，不是沙箱；能不用命令写文件时，优先用 `write_file` / `edit_file`。
-- 安装来源由 HyperAgent 记录，用户不能在清单里自称 `builtin`。
+- 安装来源由 HydroAgent 记录，用户不能在清单里自称 `builtin`。

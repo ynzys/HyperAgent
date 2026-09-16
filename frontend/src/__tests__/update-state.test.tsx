@@ -104,7 +104,7 @@ describe("update ready state", () => {
       listener({ payload: { downloaded: 50, total: 100 } });
     }
 
-    expect(JSON.parse(window.localStorage.getItem("hyperagent.updateProgress") || "null")).toEqual({
+    expect(JSON.parse(window.localStorage.getItem("hydroagent.updateProgress") || "null")).toEqual({
       downloaded: 50,
       total: 100,
     });

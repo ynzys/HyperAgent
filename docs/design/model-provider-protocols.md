@@ -2,7 +2,7 @@
 
 ## Scope
 
-HyperAgent stores a model profile as a provider protocol plus the minimum fields needed to build a Deep Agents chat model. The provider protocol is intentionally small in the first implementation:
+HydroAgent stores a model profile as a provider protocol plus the minimum fields needed to build a Deep Agents chat model. The provider protocol is intentionally small in the first implementation:
 
 - `openai_compatible`: OpenAI API-compatible `/v1` endpoints, including OpenAI, OpenRouter, LiteLLM, and local gateways.
 - `anthropic`: Anthropic native Claude message format through LangChain/Deep Agents.

@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+import json
 
 VERSION_DIR_RE = re.compile(r"v?(\d+)\.(\d+)\.(\d+)")
 
@@ -43,7 +44,8 @@ def main() -> int:
     access_key_id = require_env("OSS_ACCESS_KEY_ID")
     access_key_secret = require_env("OSS_ACCESS_KEY_SECRET")
     bucket = require_env("OSS_BUCKET")
-    base = f"oss://{bucket}/hyperagent/releases"
+    oss_prefix = json.loads((Path(__file__).resolve().parents[1] / "product.config.json").read_text(encoding="utf-8"))["update"]["ossPrefix"]
+    base = f"oss://{bucket}/{oss_prefix}/releases"
 
     ossutil = Path("/tmp/ossutil")
     if not ossutil.is_file():

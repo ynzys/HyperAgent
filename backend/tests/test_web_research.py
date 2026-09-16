@@ -210,7 +210,7 @@ def test_research_audit_excludes_research_input(monkeypatch, caplog):
         })
 
     monkeypatch.setattr(provider._client, "request", request)
-    caplog.set_level(logging.INFO, logger="hyperagent.web_research")
+    caplog.set_level(logging.INFO, logger="hydroagent.web_research")
     try:
         provider.research("do not retain this research phrase")
     finally:

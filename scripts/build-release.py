@@ -14,6 +14,8 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
+PRODUCT = json.loads((ROOT / "product.config.json").read_text(encoding="utf-8"))
+PRODUCT_NAME = PRODUCT["productName"]
 ENV_FILE = ROOT / ".env.release.local"
 TAURI_CONFIG = ROOT / "frontend" / "src-tauri" / "tauri.conf.json"
 REQUIRED_ENV_VARS = (
@@ -81,7 +83,7 @@ def normalize_macos_updater_artifact(target: str) -> None:
     if not signature.is_file():
         raise SystemExit(f"No signature found for macOS updater bundle {updater}")
 
-    destination = bundle_dir / f"HyperAgent_{target}.app.tar.gz"
+    destination = bundle_dir / f"{PRODUCT_NAME}_{target}.app.tar.gz"
     destination_signature = destination.with_name(f"{destination.name}.sig")
     if updater == destination:
         return
@@ -117,7 +119,7 @@ def build_release(target: str, skip_sidecar: bool, version: str) -> None:
     resolve_private_key(require_env("TAURI_SIGNING_PRIVATE_KEY"))
 
     backup_dir = Path(tempfile.gettempdir())
-    backup_path = backup_dir / f"hyperagent-tauri.conf.{uuid.uuid4().hex}.json"
+    backup_path = backup_dir / f"{PRODUCT['slug']}-tauri.conf.{uuid.uuid4().hex}.json"
     shutil.copy2(TAURI_CONFIG, backup_path)
 
     try:

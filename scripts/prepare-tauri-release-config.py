@@ -1,4 +1,4 @@
-"""Inject the release version and protected updater configuration into the release Tauri config."""
+"""Inject the release version, product identity, and protected updater configuration into the release Tauri config."""
 
 from __future__ import annotations
 
@@ -10,11 +10,22 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / "frontend" / "src-tauri" / "tauri.conf.json"
+PRODUCT_CONFIG = ROOT / "product.config.json"
+
+
+def apply_product_identity(document: dict) -> None:
+    product = json.loads(PRODUCT_CONFIG.read_text(encoding="utf-8"))
+    document["productName"] = product["productName"]
+    document["identifier"] = product["appIdentifier"]
+    windows = document.setdefault("app", {}).setdefault("windows", [])
+    if windows:
+        windows[0]["title"] = product["productName"]
+    document.setdefault("bundle", {})["externalBin"] = [f"binaries/{product['runtime']['sidecarName']}"]
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--version", required=True, help="Release version to write into tauri.conf.json (e.g. 0.2.28)")
+    parser.add_argument("--version", required=True, help="Release version to write into tauri.conf.json")
     args = parser.parse_args()
 
     public_key = os.environ.get("TAURI_UPDATER_PUBLIC_KEY", "").strip()
@@ -23,6 +34,7 @@ def main() -> None:
         raise SystemExit("TAURI_UPDATER_PUBLIC_KEY and TAURI_UPDATER_ENDPOINT are required")
 
     document = json.loads(CONFIG.read_text(encoding="utf-8"))
+    apply_product_identity(document)
     document["version"] = args.version
     plugins = document.setdefault("plugins", {})
     plugins["updater"] = {

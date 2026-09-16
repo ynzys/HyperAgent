@@ -3,6 +3,7 @@ import { browserLocales, LOCALE_STORAGE_KEY, readLocalePreference, resolveLocale
 import { enUS } from "./locales/en-US";
 import { zhCN } from "./locales/zh-CN";
 import { type Locale, type LocalePreference, type MessageCatalog, type MessageValues } from "./types";
+import { PRODUCT_NAME } from "../product";
 
 export type MessageKey = keyof typeof enUS;
 
@@ -21,8 +22,8 @@ const catalogs: Record<Locale, MessageCatalog> = {
 };
 
 function formatMessage(template: string, values?: MessageValues): string {
-  if (!values) return template;
-  return template.replace(/\{([A-Za-z0-9_]+)\}/g, (token, name: string) => name in values ? String(values[name]) : token);
+  const merged: MessageValues = { productName: PRODUCT_NAME, productNameUpper: PRODUCT_NAME.toUpperCase(), ...values };
+  return template.replace(/\{([A-Za-z0-9_]+)\}/g, (token, name: string) => name in merged ? String(merged[name]) : token);
 }
 
 // A stable English fallback keeps isolated component consumers usable in tests

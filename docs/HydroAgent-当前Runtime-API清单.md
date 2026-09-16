@@ -1,4 +1,4 @@
-# HyperAgent 当前 Runtime API 清单
+# HydroAgent 当前 Runtime API 清单
 
 > 事实来源：`backend/app/main.py` 路由与 `frontend/src/api.ts` 的实际消费。
 > 复核日期：2026-08-07。当前版本带 `id:` 前缀与 `last-event-id`/`after` 续传的 SSE 事件流（见 [B3 修复]）。
@@ -7,8 +7,8 @@
 
 ## 1. 鉴权与数据根
 
-- 写令牌：所有写方法（POST/PUT/PATCH/DELETE）需要 `X-HyperAgent-Request-Token` 头，令牌来自 `GET /runtime/request-token`。Host 白名单默认 `127.0.0.1:{port}`、`localhost:{port}`，可用 `HYPERAGENT_ALLOWED_HOSTS` 追加。
-- 数据根：`HYPERAGENT_DATA_DIR`（默认 `%USERPROFILE%\.hyperagent`）下的 `hyperagent/` 子目录。
+- 写令牌：所有写方法（POST/PUT/PATCH/DELETE）需要 `X-HydroAgent-Request-Token` 头，令牌来自 `GET /runtime/request-token`。Host 白名单默认 `127.0.0.1:{port}`、`localhost:{port}`，可用 `HYDROAGENT_ALLOWED_HOSTS` 追加。
+- 数据根：`HYDROAGENT_DATA_DIR`（默认 `%USERPROFILE%\.hydroagent`），业务库为该目录下的 `foundation.sqlite3`。
 
 ## 2. 运行与系统
 

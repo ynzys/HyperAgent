@@ -14,6 +14,7 @@ import app.runtime as runtime
 from app.models import ModelProfile, PermissionDecision, PermissionPolicy
 from app.runtime import DeepAgentsAdapter, RunRequest
 from app.tooling import ToolBundle
+from app.product import env_name
 from test_runtime import _ToolBindingFakeModel, _collect_runtime_events
 
 
@@ -129,7 +130,7 @@ def test_v2_delegate_writes_and_executes_with_parent_approval(tmp_path, monkeypa
     scripts.mkdir(parents=True)
     (scripts / "validate.py").write_text(
         "import os, pathlib, sys\n"
-        "assert pathlib.Path(os.environ['HYPERAGENT_AGENT_ROOT']) == pathlib.Path(__file__).parent.parent\n"
+        f"assert pathlib.Path(os.environ[{env_name('AGENT_ROOT')!r}]) == pathlib.Path(__file__).parent.parent\n"
         "assert pathlib.Path('deck/index.html').is_file()\n"
         "pathlib.Path(sys.argv[1]).write_text('validated')\n", encoding="utf-8",
     )

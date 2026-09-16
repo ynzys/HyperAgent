@@ -1,7 +1,16 @@
 #!/usr/bin/env bash
-# HyperAgent 一键停止：后端 + Tauri App + 前端（macOS/Linux）
+# 一键停止：后端 + Tauri App + 前端（macOS/Linux）
 # 与 scripts/stop-all.ps1 等价的 shell 版本
 set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(dirname "$SCRIPT_DIR")"
+PRODUCT_NAME="HydroAgent"
+if command -v python3 >/dev/null 2>&1; then
+  PRODUCT_NAME="$(python3 "$ROOT/scripts/product-config.py" productName 2>/dev/null || printf "%s" "$PRODUCT_NAME")"
+elif command -v python >/dev/null 2>&1; then
+  PRODUCT_NAME="$(python "$ROOT/scripts/product-config.py" productName 2>/dev/null || printf "%s" "$PRODUCT_NAME")"
+fi
 
 C_RED=$'\033[0;31m'
 C_GREEN=$'\033[0;32m'
@@ -27,7 +36,7 @@ kill_tree() {
   kill "$pid" 2>/dev/null
 }
 
-printf "${C_CYAN}=== HyperAgent 停止 ===${C_NC}\n"
+printf "${C_CYAN}=== %s 停止 ===${C_NC}\n" "$PRODUCT_NAME"
 
 # 1. 停止后端 uvicorn (port 8765)
 printf "${C_YELLOW}[1/3] 停止后端 (port 8765)...${C_NC}\n"

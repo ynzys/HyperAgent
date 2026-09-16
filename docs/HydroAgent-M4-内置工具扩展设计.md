@@ -1,4 +1,4 @@
-# HyperAgent M4 内置工具扩展设计
+# HydroAgent M4 内置工具扩展设计
 
 状态：M4-0 内置工具底座、M4-1 Web Access 与 M4-2 Tavily Research 已实现并冻结。本文记录内置 Web 能力现状、明确安全边界，并链接独立的 Research 合同。
 
@@ -7,9 +7,9 @@
 M4 的产品能力是受控的内置 Web Access/Research，而不是另一个 MCP Server，也不是通用浏览器自动化。Tavily 官方 MCP 作为 M3 通用 MCP 的独立备用通道存在；它不改变内置能力的合同和生命周期。
 
 - Web Access 稳定工具合同：`web_search`、`web_open`。
-- 工具由 HyperAgent 进程内实现并直接注入 Deep Agents。
+- 工具由 HydroAgent 进程内实现并直接注入 Deep Agents。
 - 首期只支持搜索、读取和来源引用；不支持登录、表单提交、发布、下载执行或浏览器自动化。
-- 独立的 `builtin:web-research` 提供 Tavily `web_research` 单任务能力；其 HTTP、超时、取消、来源与输出合同见 [M4 Web Research 设计](HyperAgent-M4-Web-Research设计.md)。它与 Tavily 官方 MCP 并存，但不把 MCP 工具复制成另一套内置合同。
+- 独立的 `builtin:web-research` 提供 Tavily `web_research` 单任务能力；其 HTTP、超时、取消、来源与输出合同见 [M4 Web Research 设计](HydroAgent-M4-Web-Research设计.md)。它与 Tavily 官方 MCP 并存，但不把 MCP 工具复制成另一套内置合同。
 
 普通聊天没有网络工具。地球菜单在每次 Run 中并列勾选网页搜索（`builtin:web-access`）与深度研究（`builtin:web-research`），两者可同时启用，也可全部关闭；Tavily 官方 MCP 则通过 MCP 设置单独选择。运行时为每个被选中的 capability 创建对应 bundle；内置能力与 MCP 配置分离，但复用同一份 capability reference、Run snapshot、事件和取消生命周期。
 
@@ -53,9 +53,9 @@ web_open(url, max_chars?)
 
 当前可选搜索 Provider 是 DuckDuckGo HTML endpoint（默认，无需 Key）与 Tavily API（需 Key）。`freshness` 是 Provider 的有限结果时间过滤提示，不是对自然语言时间的解析承诺：已识别的值会转换成 Provider 支持的过滤器，未知值会被忽略并继续普通搜索。工具输出和模型说明都要求只在 `freshness.applied` 为真时才声称使用了时间过滤。
 
-Tavily Key 由 Settings 提交至本机 Runtime，Runtime 使用 `LocalEnvStore` 写入 `%USERPROFILE%\.hyperagent\.env` 的 `TAVILY_API_KEY`，并同步当前进程环境。Key 不进入 SQLite、Run snapshot、事件、工具结果或审计日志；`GET /web-settings` 只返回是否已配置。选择 Tavily 前必须已有 Key，避免后续 Run 才发现配置错误。Provider 选择和搜索预算是非敏感配置，Tavily Run 会将其 Provider 与预算冻结在 `capability_snapshot.web_access`；Key 永不快照。
+Tavily Key 由 Settings 提交至本机 Runtime，Runtime 使用 `LocalEnvStore` 写入 `%USERPROFILE%\.hydroagent\.env` 的 `TAVILY_API_KEY`，并同步当前进程环境。Key 不进入 SQLite、Run snapshot、事件、工具结果或审计日志；`GET /web-settings` 只返回是否已配置。选择 Tavily 前必须已有 Key，避免后续 Run 才发现配置错误。Provider 选择和搜索预算是非敏感配置，Tavily Run 会将其 Provider 与预算冻结在 `capability_snapshot.web_access`；Key 永不快照。
 
-同一 `LocalEnvStore` 也由 Settings 的“环境变量”页面管理没有专用设置归属的通用变量。模型 API Key 和 Tavily Key 不出现在该页面，分别由模型配置和网页访问设置管理；避免用户在通用页面看到重复凭据或误删已绑定的密钥。页面只返回通用变量名和配置状态，不返回值；MCP 的 `${VARIABLE_NAME}` 引用在连接即将建立时从 Runtime 进程环境解析。页面不暴露未经 HyperAgent 写入的宿主进程环境变量。
+同一 `LocalEnvStore` 也由 Settings 的“环境变量”页面管理没有专用设置归属的通用变量。模型 API Key 和 Tavily Key 不出现在该页面，分别由模型配置和网页访问设置管理；避免用户在通用页面看到重复凭据或误删已绑定的密钥。页面只返回通用变量名和配置状态，不返回值；MCP 的 `${VARIABLE_NAME}` 引用在连接即将建立时从 Runtime 进程环境解析。页面不暴露未经 HydroAgent 写入的宿主进程环境变量。
 
 `web_open` 只读取一个公开 HTTP(S) 页面并返回可读文本与来源，不执行页面指令，也不触发网页中的链接、脚本或下载。
 
@@ -78,7 +78,7 @@ Tavily Key 由 Settings 提交至本机 Runtime，Runtime 使用 `LocalEnvStore`
 
 启用 Web Access 时，Settings 页面明确提示：搜索词会发送至配置的外部 Provider，不应包含密钥或敏感个人信息。该提示与 Run 的显式 capability 启用共同构成首期的外发知情边界；首期不为每个只读搜索增加人工审批，避免 Agent 工具循环无法完成。
 
-服务端使用 `hyperagent.web_access` 结构化日志记录最小审计字段：Run ID、Provider、操作、状态、结果数量、是否应用 freshness、错误码和是否截断。日志不记录原始搜索词、页面正文，URL 会剥离 query、fragment 和 credentials。
+服务端使用 `hydroagent.web_access` 结构化日志记录最小审计字段：Run ID、Provider、操作、状态、结果数量、是否应用 freshness、错误码和是否截断。日志不记录原始搜索词、页面正文，URL 会剥离 query、fragment 和 credentials。
 
 ## 5. 权限与生命周期
 

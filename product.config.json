@@ -1,0 +1,58 @@
+{
+  "productName": "HydroAgent",
+  "slug": "hydroagent",
+  "technicalPrefix": "HYDROAGENT",
+  "appIdentifier": "com.hydroagent.desktop",
+  "loggerName": "hydroagent",
+  "paths": {
+    "dataDirName": ".hydroagent",
+    "projectDirName": ".hydroagent",
+    "logFileName": "hydroagent-desktop.log",
+    "provenanceFile": ".hydroagent-installations.json"
+  },
+  "runtime": {
+    "sidecarName": "hydroagent-runtime",
+    "writeTokenHeader": "X-HydroAgent-Request-Token",
+    "attachmentMarkerPrefix": "hydroagent-image-attachment",
+    "tempAttachmentPrefix": ".hydroagent-vision-"
+  },
+  "packages": {
+    "frontend": "hydroagent-desktop",
+    "backend": "hydroagent-runtime"
+  },
+  "storage": {
+    "theme": "hydroagent-theme",
+    "accent": "hydroagent-accent",
+    "layout": "hydroagent-shell-layout-v1",
+    "locale": "hydroagent-locale-preference-v1",
+    "updateUrl": "hydroagent.updateUrl",
+    "updateInstalling": "hydroagent.updateInstalling",
+    "updateProgress": "hydroagent.updateProgress"
+  },
+  "update": {
+    "defaultUrl": "https://hdupdate.myseek.fun/hydroagent/latest.json",
+    "ossPrefix": "hydroagent"
+  },
+  "web": {
+    "userAgent": "HydroAgent-WebAccess/0.1 (+https://github.com/ynzys/HydroAgent)"
+  },
+  "migration": {
+    "legacyProductName": "HyperAgent",
+    "legacySlug": "hyperagent",
+    "legacyTechnicalPrefix": "HYPERAGENT",
+    "legacyAppIdentifier": "com.hyperagent.desktop",
+    "legacyDataDirName": ".hyperagent",
+    "legacyProjectDirName": ".hyperagent",
+    "legacySidecarName": "hyperagent-runtime",
+    "legacyWriteTokenHeader": "X-HyperAgent-Request-Token",
+    "legacyAttachmentMarkerPrefix": "hyperagent-image-attachment",
+    "legacyProvenanceFile": ".hyperagent-installations.json",
+    "legacyTheme": "hyperagent-theme",
+    "legacyAccent": "hyperagent-accent",
+    "legacyLayout": "hyperagent-shell-layout-v1",
+    "legacyLocale": "hyperagent-locale-preference-v1",
+    "legacyUpdateUrl": "hyperagent.updateUrl",
+    "legacyUpdateInstalling": "hyperagent.updateInstalling",
+    "legacyUpdateProgress": "hyperagent.updateProgress"
+  }
+}

@@ -12,6 +12,7 @@ from app.service import RuntimeService
 from app.store import Store
 from app.web_access import WEB_ACCESS_CAPABILITY
 from app.web_research import WEB_RESEARCH_CAPABILITY
+from app.product import env_name
 
 
 def test_approval_review_summaries_keep_full_redacted_commands():
@@ -481,7 +482,7 @@ def test_repeated_approved_tool_interrupt_stops_without_creating_a_new_approval(
 
 
 def test_message_api_does_not_accept_client_supplied_tool_ids(tmp_path: Path, monkeypatch):
-    monkeypatch.setenv("HYPERAGENT_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
     import app.main as main
 
     main = importlib.reload(main)

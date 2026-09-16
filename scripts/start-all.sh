@@ -1,19 +1,55 @@
 #!/usr/bin/env bash
-# HyperAgent 一键启动：后端 + Vite + Tauri App（macOS/Linux）
+# 一键启动：后端 + Vite + Tauri App（macOS/Linux）
 # 与 scripts/start-all.ps1 等价的 shell 版本
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(dirname "$SCRIPT_DIR")"
 
-DATA_ROOT="${HYPERAGENT_DATA_DIR:-$HOME/.hyperagent}"
+if command -v python3 >/dev/null 2>&1; then
+  PRODUCT_PYTHON="$(command -v python3)"
+elif command -v python >/dev/null 2>&1; then
+  PRODUCT_PYTHON="$(command -v python)"
+else
+  printf "未找到 python3/python。\n" >&2
+  exit 1
+fi
+
+PRODUCT_NAME="$("$PRODUCT_PYTHON" "$ROOT/scripts/product-config.py" productName)"
+TECHNICAL_PREFIX="$("$PRODUCT_PYTHON" "$ROOT/scripts/product-config.py" technicalPrefix)"
+DATA_DIR_NAME="$("$PRODUCT_PYTHON" "$ROOT/scripts/product-config.py" paths.dataDirName)"
+LEGACY_DATA_DIR_NAME="$("$PRODUCT_PYTHON" "$ROOT/scripts/product-config.py" migration.legacyDataDirName)"
+DATA_DIR_ENV="${TECHNICAL_PREFIX}_DATA_DIR"
+LOG_DIR_ENV="${TECHNICAL_PREFIX}_LOG_DIR"
+RUNTIME_PORT_ENV="${TECHNICAL_PREFIX}_RUNTIME_PORT"
+LEGACY_PREFIX="$("$PRODUCT_PYTHON" "$ROOT/scripts/product-config.py" migration.legacyTechnicalPrefix)"
+LEGACY_DATA_DIR_ENV="${LEGACY_PREFIX}_DATA_DIR"
+
+CURRENT_DEFAULT="$HOME/$DATA_DIR_NAME"
+LEGACY_DEFAULT="$HOME/$LEGACY_DATA_DIR_NAME"
+if [ -n "${!DATA_DIR_ENV:-}" ]; then
+  DATA_ROOT="${!DATA_DIR_ENV}"
+elif [ -n "${!LEGACY_DATA_DIR_ENV:-}" ]; then
+  DATA_ROOT="${!LEGACY_DATA_DIR_ENV}"
+else
+  if [ ! -e "$CURRENT_DEFAULT" ] && [ -e "$LEGACY_DEFAULT" ]; then
+    mv "$LEGACY_DEFAULT" "$CURRENT_DEFAULT"
+  fi
+  DATA_ROOT="$CURRENT_DEFAULT"
+fi
+if [ "$DATA_ROOT" = "$LEGACY_DEFAULT" ]; then
+  if [ ! -e "$CURRENT_DEFAULT" ] && [ -e "$LEGACY_DEFAULT" ]; then
+    mv "$LEGACY_DEFAULT" "$CURRENT_DEFAULT"
+  fi
+  DATA_ROOT="$CURRENT_DEFAULT"
+fi
 STATE_ROOT="$DATA_ROOT"
-LOG_ROOT="${HYPERAGENT_LOG_DIR:-$STATE_ROOT/logs}"
+LOG_ROOT="${!LOG_DIR_ENV:-$STATE_ROOT/logs}"
 mkdir -p "$LOG_ROOT"
 
-export HYPERAGENT_DATA_DIR="$DATA_ROOT"
-export HYPERAGENT_LOG_DIR="$LOG_ROOT"
-export HYPERAGENT_RUNTIME_PORT="8765"
+export "${DATA_DIR_ENV}=${DATA_ROOT}"
+export "${LOG_DIR_ENV}=${LOG_ROOT}"
+export "${RUNTIME_PORT_ENV}=8765"
 
 BACKEND_LOG="$LOG_ROOT/backend.log"
 BACKEND_ERR="$LOG_ROOT/backend.error.log"
@@ -106,7 +142,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-printf "${C_CYAN}=== HyperAgent 一键启动 ===${C_NC}\n"
+printf "${C_CYAN}=== %s 一键启动 ===${C_NC}\n" "$PRODUCT_NAME"
 printf "${C_GRAY}数据目录: %s${C_NC}\n" "$DATA_ROOT"
 printf "${C_GRAY}日志目录: %s${C_NC}\n" "$LOG_ROOT"
 
@@ -138,7 +174,7 @@ fi
 if [ -z "$HEALTH" ]; then
   show_log_tail "$BACKEND_LOG"
   show_log_tail "$BACKEND_ERR"
-  printf "${C_RED}HyperAgent Runtime 启动失败或超时。${C_NC}\n"
+  printf "${C_RED}%s Runtime 启动失败或超时。${C_NC}\n" "$PRODUCT_NAME"
   exit 1
 fi
 printf "  ${C_GREEN}后端已就绪 ✅${C_NC}\n"

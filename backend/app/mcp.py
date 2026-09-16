@@ -21,6 +21,8 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from .product import project_state_dir
+
 McpScope = Literal["global", "project"]
 McpSource = Literal["managed", "external"]
 McpStatus = Literal["ready", "invalid"]
@@ -216,7 +218,7 @@ def _npm_global_root() -> Path:
             timeout=15,
         )
     except FileNotFoundError as exc:
-        raise ValueError("npm was not found on PATH. Install Node.js, then restart HyperAgent.") from exc
+        raise ValueError("npm was not found on PATH. Install Node.js, then restart HydroAgent.") from exc
     except subprocess.TimeoutExpired as exc:
         raise ValueError("npm did not respond while locating its global installation directory") from exc
     if result.returncode != 0 or not result.stdout.strip():
@@ -235,7 +237,7 @@ def _npm_global_bin() -> Path:
             timeout=15,
         )
     except FileNotFoundError as exc:
-        raise ValueError("npm was not found on PATH. Install Node.js, then restart HyperAgent.") from exc
+        raise ValueError("npm was not found on PATH. Install Node.js, then restart HydroAgent.") from exc
     except subprocess.TimeoutExpired as exc:
         raise ValueError("npm did not respond while locating its global executable directory") from exc
     if result.returncode != 0 or not result.stdout.strip():
@@ -293,7 +295,7 @@ def install_npm_global(package_name: str, command: str | None = None) -> NpmGlob
             timeout=180,
         )
     except FileNotFoundError as exc:
-        raise ValueError("npm was not found on PATH. Install Node.js, then restart HyperAgent.") from exc
+        raise ValueError("npm was not found on PATH. Install Node.js, then restart HydroAgent.") from exc
     except subprocess.TimeoutExpired as exc:
         raise ValueError("npm global installation timed out after 180 seconds") from exc
     if result.returncode != 0:
@@ -411,7 +413,7 @@ def _safe_json(path: Path) -> dict[str, Any]:
 
 
 def _with_default_management_fields(config: Mapping[str, Any]) -> dict[str, Any]:
-    """Add HyperAgent-only defaults to otherwise standard MCP entries."""
+    """Add HydroAgent-only defaults to otherwise standard MCP entries."""
 
     normalized = dict(config)
     normalized.setdefault("enabled", True)
@@ -519,7 +521,7 @@ class McpManager:
 
     @staticmethod
     def project_root(project_path: Path) -> Path:
-        return project_path / ".hyperagent" / "mcp"
+        return project_state_dir(project_path) / "mcp"
 
     def _root(self, scope: McpScope, project_path: Path | None) -> Path:
         if scope == "project":

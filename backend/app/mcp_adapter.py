@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, ConfigDict, Field
 
 from .mcp import McpManager, McpScope, McpTransport, normalize_transport
+from .product import lookup_env_value
 
 try:
     import httpx
@@ -88,7 +89,7 @@ def _expand(value: str, *, field: str, variables: Mapping[str, str] | None = Non
 
     def replace(match: re.Match[str]) -> str:
         name, default = match.group(1), match.group(2)
-        resolved = context.get(name)
+        resolved = lookup_env_value(name, context)
         if resolved:
             return resolved
         if default is not None:
@@ -106,7 +107,7 @@ def _expanded_mapping(values: Mapping[str, Any], *, field: str, variables: Mappi
 
 
 def _environment_context(config: Mapping[str, Any]) -> tuple[dict[str, str], dict[str, str]]:
-    """Resolve one MCP's local variables over HyperAgent/host environment."""
+    """Resolve one MCP's local variables over HydroAgent/host environment."""
 
     baseline = dict(os.environ)
     local_values = config.get("env", {})
@@ -238,7 +239,7 @@ class McpRunToolSet:
     def start(self) -> list[Any]:
         if not self.refs:
             return []
-        self._thread = threading.Thread(target=self._thread_main, name="hyperagent-mcp-run", daemon=True)
+        self._thread = threading.Thread(target=self._thread_main, name="hydroagent-mcp-run", daemon=True)
         self._thread.start()
         if not self._ready.wait(timeout=30):
             self.close()

@@ -307,8 +307,8 @@ describe("runEventTimelineLabel", () => {
     expect(runEventTimelineLabel({
       kind: "vision_input_rejected",
       sequence: 14,
-      payload: { code: "vision_input_rejected", message: "The selected model endpoint rejected image input, so HyperAgent continued once with text-only image details." },
-    })).toBe("The selected model endpoint rejected image input, so HyperAgent continued once with text-only image details.");
+      payload: { code: "vision_input_rejected", message: "The selected model endpoint rejected image input, so HydroAgent continued once with text-only image details." },
+    })).toBe("The selected model endpoint rejected image input, so HydroAgent continued once with text-only image details.");
     expect(runEventTimelineLabel({
       kind: "assistant.segment",
       sequence: 15,

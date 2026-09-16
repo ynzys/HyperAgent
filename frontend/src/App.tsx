@@ -14,6 +14,7 @@ import { WorkspaceSidebar } from "./WorkspaceSidebar";
 import { WorkspaceProjectList } from "./WorkspaceProjectList";
 import { shouldSuppressWorkspaceContextMenu } from "./workspace-context-menu";
 import { appReducer, createInitialState, previewWorkspaceKey, THEME_STORAGE_KEY, ACCENT_STORAGE_KEY } from "./app-state";
+import { LAYOUT_STORAGE_KEY, LEGACY_LAYOUT_STORAGE_KEY, readStorageItem } from "./product";
 import { useWorkspaceNavigation } from "./useWorkspaceNavigation";
 import { LatestOrderWriteQueue } from "./order-write-queue";
 import { activeRun, activeRunId, useRunLifecycle, type PendingConversationResult } from "./useRunLifecycle";
@@ -21,7 +22,6 @@ import { useManualCompaction } from "./useManualCompaction";
 import { useI18n } from "./i18n";
 import type { ChatReference } from "./ChatLinkedText";
 
-const LAYOUT_STORAGE_KEY = "hyperagent-shell-layout-v1";
 const DEFAULT_SIDEBAR_WIDTH = 280;
 const DEFAULT_PREVIEW_WIDTH = 420;
 const PANE_RESIZER_WIDTH = 8;
@@ -70,7 +70,7 @@ function layoutMinimums(viewportWidth: number) {
 function readLayoutPrefs(): ShellLayoutPrefs {
   if (typeof window === "undefined") return { sidebarWidth: DEFAULT_SIDEBAR_WIDTH, previewWidth: DEFAULT_PREVIEW_WIDTH, sidebarCollapsed: false };
   try {
-    const saved = window.localStorage.getItem(LAYOUT_STORAGE_KEY);
+    const saved = readStorageItem(window.localStorage, LAYOUT_STORAGE_KEY, LEGACY_LAYOUT_STORAGE_KEY);
     if (!saved) return { sidebarWidth: DEFAULT_SIDEBAR_WIDTH, previewWidth: DEFAULT_PREVIEW_WIDTH, sidebarCollapsed: false };
     const parsed = JSON.parse(saved) as Partial<ShellLayoutPrefs>;
     return {

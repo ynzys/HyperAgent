@@ -1,12 +1,13 @@
 import importlib
 
 import pytest
+from app.product import RUNTIME_WRITE_TOKEN_HEADER, env_name
 from fastapi.testclient import TestClient
 
 
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
-    monkeypatch.setenv("HYPERAGENT_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
     import app.main as main
 
     main = importlib.reload(main)
@@ -29,7 +30,7 @@ def test_write_without_token_is_forbidden(client):
     response = c.post(
         "/projects/open",
         json={"path": "C:/tmp/x"},
-        headers={"X-HyperAgent-Request-Token": "wrong-token"},
+        headers={RUNTIME_WRITE_TOKEN_HEADER: "wrong-token"},
     )
     assert response.status_code == 403
 
@@ -41,7 +42,7 @@ def test_write_with_token_passes_security_gates(client, tmp_path):
     response = c.post(
         "/projects/open",
         json={"path": str(target)},
-        headers={"X-HyperAgent-Request-Token": main.RUNTIME_WRITE_TOKEN},
+        headers={RUNTIME_WRITE_TOKEN_HEADER: main.RUNTIME_WRITE_TOKEN},
     )
     assert response.status_code == 200
 
@@ -60,7 +61,7 @@ def test_request_token_allows_known_origin_and_absent_origin(client):
 
 def test_api_key_reveal_requires_token(client):
     c, main = client
-    token = {"X-HyperAgent-Request-Token": main.RUNTIME_WRITE_TOKEN}
+    token = {RUNTIME_WRITE_TOKEN_HEADER: main.RUNTIME_WRITE_TOKEN}
     created = c.post(
         "/model-profiles",
         json={"name": "p", "base_url": "https://api.example/v1", "model": "m", "api_key": "sk-test"},
@@ -70,7 +71,7 @@ def test_api_key_reveal_requires_token(client):
     profile_id = created.json()["id"]
     missing = c.get(
         f"/model-profiles/{profile_id}/api-key",
-        headers={"X-HyperAgent-Request-Token": "wrong-token"},
+        headers={RUNTIME_WRITE_TOKEN_HEADER: "wrong-token"},
     )
     assert missing.status_code == 403
     revealed = c.get(f"/model-profiles/{profile_id}/api-key", headers=token)
@@ -80,11 +81,11 @@ def test_api_key_reveal_requires_token(client):
 
 def test_environment_variable_reveal_requires_token_and_excludes_dedicated_values(client):
     c, main = client
-    token = {"X-HyperAgent-Request-Token": main.RUNTIME_WRITE_TOKEN}
+    token = {RUNTIME_WRITE_TOKEN_HEADER: main.RUNTIME_WRITE_TOKEN}
     saved = c.put("/environment-settings", json={"name": "MCP_TOKEN", "value": "mcp-secret"}, headers=token)
     assert saved.status_code == 200
 
-    missing = c.get("/environment-settings/MCP_TOKEN/value", headers={"X-HyperAgent-Request-Token": "wrong-token"})
+    missing = c.get("/environment-settings/MCP_TOKEN/value", headers={RUNTIME_WRITE_TOKEN_HEADER: "wrong-token"})
     assert missing.status_code == 403
     revealed = c.get("/environment-settings/MCP_TOKEN/value", headers=token)
     assert revealed.status_code == 200
@@ -98,10 +99,10 @@ def test_environment_variable_reveal_requires_token_and_excludes_dedicated_value
 
 def test_tavily_api_key_reveal_requires_token_and_is_not_cached(client):
     c, main = client
-    token = {"X-HyperAgent-Request-Token": main.RUNTIME_WRITE_TOKEN}
+    token = {RUNTIME_WRITE_TOKEN_HEADER: main.RUNTIME_WRITE_TOKEN}
     main.local_env.set("TAVILY_API_KEY", "tavily-secret")
 
-    assert c.get("/web-settings/tavily-api-key", headers={"X-HyperAgent-Request-Token": "wrong-token"}).status_code == 403
+    assert c.get("/web-settings/tavily-api-key", headers={RUNTIME_WRITE_TOKEN_HEADER: "wrong-token"}).status_code == 403
     revealed = c.get("/web-settings/tavily-api-key", headers=token)
     assert revealed.status_code == 200
     assert revealed.json() == {"api_key": "tavily-secret"}
@@ -110,7 +111,7 @@ def test_tavily_api_key_reveal_requires_token_and_is_not_cached(client):
 
 def test_mcp_sensitive_values_require_token_and_are_not_cached(client):
     c, main = client
-    token = {"X-HyperAgent-Request-Token": main.RUNTIME_WRITE_TOKEN}
+    token = {RUNTIME_WRITE_TOKEN_HEADER: main.RUNTIME_WRITE_TOKEN}
     saved = c.post(
         "/mcp/servers",
         json={
@@ -127,8 +128,8 @@ def test_mcp_sensitive_values_require_token_and_are_not_cached(client):
 
     settings_path = "/mcp/servers/global/publisher/settings?reveal_sensitive=true"
     config_path = "/mcp/servers/global/publisher/config?reveal_sensitive=true"
-    assert c.get(settings_path, headers={"X-HyperAgent-Request-Token": "wrong-token"}).status_code == 403
-    assert c.get(config_path, headers={"X-HyperAgent-Request-Token": "wrong-token"}).status_code == 403
+    assert c.get(settings_path, headers={RUNTIME_WRITE_TOKEN_HEADER: "wrong-token"}).status_code == 403
+    assert c.get(config_path, headers={RUNTIME_WRITE_TOKEN_HEADER: "wrong-token"}).status_code == 403
 
     revealed_settings = c.get(settings_path, headers=token)
     revealed_config = c.get(config_path, headers=token)

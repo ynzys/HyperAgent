@@ -2,10 +2,11 @@ import importlib
 from pathlib import Path
 
 from fastapi.testclient import TestClient
+from app.product import env_name
 
 
 def test_conversation_model_profile_can_be_selected_and_changed_via_api(tmp_path: Path, monkeypatch):
-    monkeypatch.setenv("HYPERAGENT_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
     import app.main as main
 
     main = importlib.reload(main)
@@ -57,7 +58,7 @@ def test_conversation_model_profile_can_be_selected_and_changed_via_api(tmp_path
 
 
 def test_model_profile_transport_is_validated_and_used_for_model_discovery(tmp_path: Path, monkeypatch):
-    monkeypatch.setenv("HYPERAGENT_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
     import app.main as main
 
     main = importlib.reload(main)
@@ -122,7 +123,7 @@ def test_model_profile_transport_is_validated_and_used_for_model_discovery(tmp_p
 
 
 def test_provider_native_profiles_save_and_use_provider_model_refresh(tmp_path: Path, monkeypatch):
-    monkeypatch.setenv("HYPERAGENT_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
     import app.main as main
 
     main = importlib.reload(main)
@@ -193,7 +194,7 @@ def test_provider_native_profiles_save_and_use_provider_model_refresh(tmp_path: 
 
 
 def test_unsaved_profile_preview_does_not_persist_a_catalog_or_change_saved_profiles(tmp_path: Path, monkeypatch):
-    monkeypatch.setenv("HYPERAGENT_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
     import app.main as main
 
     main = importlib.reload(main)
@@ -244,7 +245,7 @@ def test_unsaved_profile_preview_does_not_persist_a_catalog_or_change_saved_prof
 
 
 def test_saved_profile_preview_uses_current_form_settings_and_falls_back_to_its_saved_key(tmp_path: Path, monkeypatch):
-    monkeypatch.setenv("HYPERAGENT_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
     import app.main as main
 
     main = importlib.reload(main)
@@ -283,7 +284,7 @@ def test_saved_profile_preview_uses_current_form_settings_and_falls_back_to_its_
 
 
 def test_saved_profile_key_is_revealed_only_by_its_explicit_local_endpoint(tmp_path: Path, monkeypatch):
-    monkeypatch.setenv("HYPERAGENT_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
     import app.main as main
 
     main = importlib.reload(main)

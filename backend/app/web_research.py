@@ -20,6 +20,7 @@ import httpx
 from langchain_core.tools import StructuredTool
 from pydantic import BeforeValidator, Field
 
+from .product import LOGGER_NAME
 from .tooling import BUILTIN_TOOL_SOURCE, ToolBundle
 
 
@@ -40,7 +41,7 @@ _HTTP_TIMEOUT_SECONDS = 30.0
 _HTTP_CONNECT_TIMEOUT_SECONDS = 8.0
 _DOMAIN_PATTERN = re.compile(r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$", re.IGNORECASE)
 _WHITESPACE = re.compile(r"\s+")
-logger = logging.getLogger("hyperagent.web_research")
+logger = logging.getLogger(f"{LOGGER_NAME}.web_research")
 
 WEB_RESEARCH_SYSTEM_INSTRUCTION = (
     f"This Run has an external-research boundary. {WEB_RESEARCH_TOOL_NAME} runs one Tavily deep-research task per Run; use it only "

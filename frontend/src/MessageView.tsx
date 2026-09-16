@@ -1,3 +1,4 @@
+import { ATTACHMENT_MARKER_PREFIX, LEGACY_ATTACHMENT_MARKER_PREFIX } from "./product";
 import { Bot, User } from "lucide-react";
 import { useState } from "react";
 import { api, type Message, type MessageAttachment } from "./api";
@@ -10,7 +11,7 @@ function trimLeadingBlankLines(content: string) {
 }
 
 const THINKING_BLOCK = /<think(?:ing)?\b[^>]*>[\s\S]*?<\/think(?:ing)?>/gi;
-const INTERNAL_ATTACHMENT_MARKERS = /\[\[hyperagent-image-attachment:[0-9a-f-]{36}\]\]/gi;
+const INTERNAL_ATTACHMENT_MARKERS = new RegExp(`\\[\\[(?:${ATTACHMENT_MARKER_PREFIX}|${LEGACY_ATTACHMENT_MARKER_PREFIX}):[0-9a-f-]{36}\\]\\]`, "gi");
 
 function stripThinkingBlocks(content: string) {
   return content.replace(THINKING_BLOCK, "").trim();

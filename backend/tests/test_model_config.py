@@ -20,23 +20,24 @@ from app.model_catalog import (
 )
 from app.models import ModelCapabilitySource, ModelProvider, RequestProtocol, TransportMode, official_base_url_for_provider
 from app.store import SCHEMA_VERSION, Store
+from app.product import env_name
 
 
 def test_local_env_store_persists_key_without_exposing_it(tmp_path: Path, monkeypatch):
-    env_name = "HYPERAGENT_TEST_MODEL_KEY"
-    monkeypatch.delenv(env_name, raising=False)
+    key_name = "HYDROAGENT_TEST_MODEL_KEY"
+    monkeypatch.delenv(key_name, raising=False)
     path = tmp_path / ".env"
     secrets = LocalEnvStore(path)
 
-    secrets.set(env_name, "test-secret")
+    secrets.set(key_name, "test-secret")
 
-    assert secrets.configured(env_name)
-    assert os.environ[env_name] == "test-secret"
+    assert secrets.configured(key_name)
+    assert os.environ[key_name] == "test-secret"
     assert "test-secret" in path.read_text(encoding="utf-8")
     reloaded = LocalEnvStore(path)
-    assert reloaded.configured(env_name)
-    reloaded.remove(env_name)
-    assert not reloaded.configured(env_name)
+    assert reloaded.configured(key_name)
+    reloaded.remove(key_name)
+    assert not reloaded.configured(key_name)
 
 
 def test_model_catalog_is_cached_per_profile(tmp_path: Path):
@@ -61,7 +62,7 @@ def test_saving_a_profile_seeds_its_default_model_catalog_entry(tmp_path: Path):
 
 
 def test_saving_a_profile_persists_its_previewed_model_catalog(tmp_path: Path, monkeypatch):
-    monkeypatch.setenv("HYPERAGENT_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
     import app.main as main
 
     main = importlib.reload(main)

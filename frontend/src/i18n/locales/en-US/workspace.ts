@@ -52,7 +52,7 @@ export const workspace = {
   "workspace.deleteChatDescription": "{name} and its local chat history will be permanently removed.",
   "workspace.deleting": "Deleting...",
   "workspace.deleteProjectData": "Delete project data?",
-  "workspace.deleteProjectDescription": "{name} and all HyperAgent chats, runs, approvals, artifacts, and runtime history for this project will be permanently removed.",
+  "workspace.deleteProjectDescription": "{name} and all {productName} chats, runs, approvals, artifacts, and runtime history for this project will be permanently removed.",
   "workspace.sourceFolderUnchanged": "The local source folder will not be changed.",
   "workspace.archiveProject": "Archive project?",
   "workspace.archiveProjectDescription": "{name} will move out of the active project list. Its chats and files remain available if you restore it.",

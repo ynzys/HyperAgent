@@ -23,6 +23,7 @@ import httpx
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, ConfigDict, Field
 
+from .product import LOGGER_NAME, USER_AGENT as _USER_AGENT
 from .tooling import BUILTIN_TOOL_SOURCE, ToolBundle
 from .models import (
     DEFAULT_WEB_SEARCH_MAX_CALLS_PER_RUN,
@@ -51,7 +52,6 @@ _DEFAULT_OPEN_CHARS = 12_000
 _MAX_OPEN_CHARS = 30_000
 _DEFAULT_SEARCH_RESULTS = 5
 _MAX_SEARCH_RESULTS = 10
-_USER_AGENT = "HyperAgent-WebAccess/0.1 (+https://github.com/hyperagent)"
 _WEB_TIMEOUT_SECONDS = 12.0
 _WEB_CONNECT_TIMEOUT_SECONDS = 5.0
 
@@ -115,7 +115,7 @@ _FRESHNESS_FILTERS = {
 }
 _WHITESPACE = re.compile(r"\s+")
 _DOMAIN_PATTERN = re.compile(r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$", re.IGNORECASE)
-logger = logging.getLogger("hyperagent.web_access")
+logger = logging.getLogger(f"{LOGGER_NAME}.web_access")
 
 
 class WebAccessError(ValueError):

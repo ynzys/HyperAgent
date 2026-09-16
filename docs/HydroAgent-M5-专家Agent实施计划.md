@@ -1,8 +1,8 @@
-# HyperAgent M5：专家 Agent 实施计划
+# HydroAgent M5：专家 Agent 实施计划
 
 > 状态：**M5a 基础闭环已实现；Composer 已支持直接运行单选、委派多选与显式 `@agent` 指定**，2026-09-15。
-> 关联设计：[HyperAgent-M5-专家Agent详细设计](HyperAgent-M5-专家Agent详细设计.md)。
-> 目标：在 HyperAgent 现有 Tool、Skill、MCP 和 Run/Approval 基础上，增加可发现、可配置、可组合、可委派的 Agent Profile 能力。
+> 关联设计：[HydroAgent-M5-专家Agent详细设计](HydroAgent-M5-专家Agent详细设计.md)。
+> 目标：在 HydroAgent 现有 Tool、Skill、MCP 和 Run/Approval 基础上，增加可发现、可配置、可组合、可委派的 Agent Profile 能力。
 
 ## 1. 实施目标
 
@@ -10,7 +10,7 @@ M5 首版（M5a）不是重新实现 Agent Runtime，而是完成以下产品闭
 
 ```text
 用户编写或安装 AGENT.md
-  -> HyperAgent Registry 发现 Agent Profile
+  -> HydroAgent Registry 发现 Agent Profile
   -> Resolver 解析来源、作用域、依赖、权限和版本
   -> Runtime Adapter 按模式装配：
        显式运行：Agent Profile -> 顶层 Agent
@@ -343,7 +343,7 @@ project > global > builtin
 M5a 只有同时满足以下条件才算完成：
 
 - 用户可以按标准创建或安装 Agent；
-- HyperAgent 可以发现、解析、选择和装配 Agent；
+- HydroAgent 可以发现、解析、选择和装配 Agent；
 - Agent 可以直接运行并自主完成多轮工具任务；
 - 主 Agent 可以通过 `task` 委派 Agent；
 - Agent 工具集合与主 Agent 隔离；

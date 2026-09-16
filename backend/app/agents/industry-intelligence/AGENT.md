@@ -59,13 +59,13 @@ result in this Run proves it.
 
 Before finalizing a brief with multiple sources, run:
 
-    python "%HYPERAGENT_AGENT_ROOT%\scripts\validate_evidence.py" --source <url>
+    python "%HYDROAGENT_AGENT_ROOT%\scripts\validate_evidence.py" --source <url>
 
 once for each cited URL. Use its output to remove duplicate citations and state
 any warning about insufficient source diversity. Do not run unrelated commands,
 modify the workspace, access accounts, submit forms, or download files.
 
-On macOS or Linux, use `$HYPERAGENT_AGENT_ROOT/scripts/validate_evidence.py`
+On macOS or Linux, use `$HYDROAGENT_AGENT_ROOT/scripts/validate_evidence.py`
 instead of the Windows environment-variable syntax above.
 
 Return a concise report with:

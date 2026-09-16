@@ -1,4 +1,4 @@
-# HyperAgent
+# HydroAgent
 
 Local-first agent runtime and its first project-scoped desktop application.
 
@@ -6,7 +6,7 @@ Local-first agent runtime and its first project-scoped desktop application.
 
 The current application is a local personal workflow, not a hosted multi-user service.
 
-- Projects are registered from existing local directories. The project list supports active, archived, and removed states; removal hides the project without deleting its data, while deletion clears HyperAgent data and LangGraph checkpoints but never deletes the source directory.
+- Projects are registered from existing local directories. The project list supports active, archived, and removed states; removal hides the project without deleting its data, while deletion clears HydroAgent data and LangGraph checkpoints but never deletes the source directory.
 - Conversations belong to one Project. Their active and archived lists can be reordered independently, and each Conversation has an internal LangGraph thread binding that is never returned to the UI API.
 - The desktop workbench combines project and chat navigation on the left, the transcript and composer in the center, and an optional file preview panel on the right.
 - Model profiles are OpenAI-compatible local connections. A Profile owns its cached model catalog; each `(profile, model)` capability can optionally record a context window.
@@ -14,13 +14,13 @@ The current application is a local personal workflow, not a hosted multi-user se
 - Appearance is a local WebView preference (`dark`, `light`, or `system`), stored in browser/WebView local storage rather than SQLite.
 - Browser and Tauri clients use the local FastAPI/SSE API. They do not open SQLite and do not retain model API keys.
 
-The complete factual storage and contract boundary is documented in [Current implementation and persistence boundary](docs/HyperAgent-当前实现与持久化边界.md).
+The complete factual storage and contract boundary is documented in [Current implementation and persistence boundary](docs/HydroAgent-当前实现与持久化边界.md).
 
 ### Skills, MCP, and images
 
-Version `0.2.35` is the current patch on the `0.2.0` runtime baseline. The first automatic-upgrade phase is complete: signed updater manifests, the retained-release download page, background download with progress recovery, persistent downloaded-update state, version-bound installation validation, Runtime shutdown before Windows installation, and automatic installation on application close are all in place. The public download page may show a `-setup.exe` filename, while the updater can launch a temporary `-install` executable; these are separate publication and installation paths. Open **Settings → Skills** to manage Skills in either the global directory (`%USERPROFILE%\.hyperagent\skills`) or the current project's `.hyperagent\skills` directory. Skills can be discovered from directories copied into those locations, installed from a local folder, or installed from a Git repository with an optional ref and subdirectory. Since `0.2.28`, HyperAgent has added the Agent Profile (M5) `industry-intelligence` built-in agent (defined by an `AGENT.md`, `builtin` source, with an AgentSettings UI and a compact Composer picker for direct run or multi-select delegate), a macOS `.dmg` installer published alongside the updater archive, and a self-healing `start-all.ps1` that builds the Runtime sidecar when it is missing or explicitly requested.
+Version `0.2.35` is the current patch on the `0.2.0` runtime baseline. The first automatic-upgrade phase is complete: signed updater manifests, the retained-release download page, background download with progress recovery, persistent downloaded-update state, version-bound installation validation, Runtime shutdown before Windows installation, and automatic installation on application close are all in place. The public download page may show a `-setup.exe` filename, while the updater can launch a temporary `-install` executable; these are separate publication and installation paths. Open **Settings → Skills** to manage Skills in either the global directory (`%USERPROFILE%\.hydroagent\skills`) or the current project's `.hydroagent\skills` directory. Skills can be discovered from directories copied into those locations, installed from a local folder, or installed from a Git repository with an optional ref and subdirectory. Since `0.2.28`, HydroAgent has added the Agent Profile (M5) `industry-intelligence` built-in agent (defined by an `AGENT.md`, `builtin` source, with an AgentSettings UI and a compact Composer picker for direct run or multi-select delegate), a macOS `.dmg` installer published alongside the updater archive, and a self-healing `start-all.ps1` that builds the Runtime sidecar when it is missing or explicitly requested.
 
-Select an installed Skill from the composer to add an explicit `/skill` request. HyperAgent reads the Skill and its bundled resources without project-file read approval; scripts and external commands still use the Run's ordinary tool permission. `Controlled access` asks for approval before every file, command, task, and MCP action; `Full access` runs them directly. Skill installation and runtime state are local to this HyperAgent instance and do not use `.claude/skills`.
+Select an installed Skill from the composer to add an explicit `/skill` request. HydroAgent reads the Skill and its bundled resources without project-file read approval; scripts and external commands still use the Run's ordinary tool permission. `Controlled access` asks for approval before every file, command, task, and MCP action; `Full access` runs them directly. Skill installation and runtime state are local to this HydroAgent instance and do not use `.claude/skills`.
 
 Open **Settings → MCP** to manage trusted Global or Project MCP servers. They are loaded only when selected for a Run. The composer also supports PNG, JPEG, and WebP attachments through file selection, paste, or clipboard copy; visual input is sent only to models whose capability explicitly enables it.
 
@@ -57,38 +57,38 @@ powershell -ExecutionPolicy Bypass -File scripts\start-all.ps1
 powershell -ExecutionPolicy Bypass -File scripts\stop-all.ps1
 ```
 
-`start-all.ps1` starts the Runtime, Vite, and the Tauri shell, waits on `/health`, and prints the data and log directories. It only builds the Runtime sidecar when the binary is missing, so normal development startup does not run the multi-minute PyInstaller build. When backend changes need to be packaged into the sidecar, run `powershell -ExecutionPolicy Bypass -File scripts\start-all.ps1 -RebuildSidecar`. By default logs are written under `%USERPROFILE%\.hyperagent\logs`; override with `HYPERAGENT_DATA_DIR` or `HYPERAGENT_LOG_DIR` when you want separate runtime data or diagnostic folders.
+`start-all.ps1` starts the Runtime, Vite, and the Tauri shell, waits on `/health`, and prints the data and log directories. It only builds the Runtime sidecar when the binary is missing, so normal development startup does not run the multi-minute PyInstaller build. When backend changes need to be packaged into the sidecar, run `powershell -ExecutionPolicy Bypass -File scripts\start-all.ps1 -RebuildSidecar`. By default logs are written under `%USERPROFILE%\.hydroagent\logs`; override with `HYDROAGENT_DATA_DIR` or `HYDROAGENT_LOG_DIR` when you want separate runtime data or diagnostic folders.
 
-In Model settings, add an OpenAI-compatible, Anthropic, or Gemini API URL, choose or enter a model ID, and save its API key. The key is written only to `%USERPROFILE%\.hyperagent\.env`; SQLite retains profile metadata and key-configured state, not the key itself. A saved model key may be explicitly revealed in the local settings UI.
+In Model settings, add an OpenAI-compatible, Anthropic, or Gemini API URL, choose or enter a model ID, and save its API key. The key is written only to `%USERPROFILE%\.hydroagent\.env`; SQLite retains profile metadata and key-configured state, not the key itself. A saved model key may be explicitly revealed in the local settings UI.
 
-Web Access uses DuckDuckGo by default. To use Tavily, register at [Tavily](https://app.tavily.com), then paste the key in **Settings -> Web access** and save. HyperAgent writes it to its managed local `.env`; users do not need to define a Windows environment variable. The key is never placed in SQLite, Run snapshots, chat history, tool output, or audit logs.
+Web Access uses DuckDuckGo by default. To use Tavily, register at [Tavily](https://app.tavily.com), then paste the key in **Settings -> Web access** and save. HydroAgent writes it to its managed local `.env`; users do not need to define a Windows environment variable. The key is never placed in SQLite, Run snapshots, chat history, tool output, or audit logs.
 
 For MCP and other local integrations, **Settings -> Environment** manages only generic variables without a dedicated Settings owner. Model and Tavily variables remain exclusively in their owning Settings pages. Values are never returned, and MCP entries can reference generic variables as `${VARIABLE_NAME}`.
 
 ### Isolated data root for development and review
 
-The default data root is `%USERPROFILE%\.hyperagent` (configurable via `HYPERAGENT_DATA_DIR`). `HYPERAGENT_DATA_DIR` is the exact state directory. Testing, smoke runs, and code review should set it to a temporary directory so temporary data never mixes with the real local profile:
+The default data root is `%USERPROFILE%\.hydroagent` (configurable via `HYDROAGENT_DATA_DIR`). `HYDROAGENT_DATA_DIR` is the exact state directory. Testing, smoke runs, and code review should set it to a temporary directory so temporary data never mixes with the real local profile:
 
 ```powershell
-$env:HYPERAGENT_DATA_DIR = "$env:TEMP\hyperagent-dev"
+$env:HYDROAGENT_DATA_DIR = "$env:TEMP\hydroagent-dev"
 python -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8765
 ```
 
-The data root holds two SQLite files (`foundation.sqlite3` and `runtime/langgraph.sqlite3`) plus `.env`. See [Current implementation and persistence boundary](docs/HyperAgent-当前实现与持久化边界.md) for the full boundary.
+The data root holds two SQLite files (`foundation.sqlite3` and `runtime/langgraph.sqlite3`) plus `.env`. See [Current implementation and persistence boundary](docs/HydroAgent-当前实现与持久化边界.md) for the full boundary.
 
 ### v1 storage baseline and old development data
 
-HyperAgent is still pre-release. The current storage schema is treated as the v1 development baseline, and older development databases are not automatically migrated. If the Runtime fails to start with a message that the Foundation database predates the v1 baseline, rebuild the data root instead of adding compatibility code.
+HydroAgent is still pre-release. The current storage schema is treated as the v1 development baseline, and older development databases are not automatically migrated. If the Runtime fails to start with a message that the Foundation database predates the v1 baseline, rebuild the data root instead of adding compatibility code.
 
 Recommended safe reset:
 
 ```powershell
 # Stop the Runtime first.
-$backup = "$env:USERPROFILE\.hyperagent.backup.$(Get-Date -Format yyyyMMdd-HHmmss)"
-Move-Item "$env:USERPROFILE\.hyperagent" $backup
+$backup = "$env:USERPROFILE\.hydroagent.backup.$(Get-Date -Format yyyyMMdd-HHmmss)"
+Move-Item "$env:USERPROFILE\.hydroagent" $backup
 ```
 
-Then start HyperAgent again; it will create a fresh `.hyperagent` data root. Keep or delete the backup only after checking whether you still need anything from it. The `.env` file may contain model API keys, so do not delete or share it casually.
+Then start HydroAgent again; it will create a fresh `.hydroagent` data root. Keep or delete the backup only after checking whether you still need anything from it. The `.env` file may contain model API keys, so do not delete or share it casually.
 
 Revealing or copying a saved API key is a sensitive local-only operation. It is served by the local Runtime only for the configured host (`127.0.0.1`/`localhost`) and requires the Runtime write token; it is not a safe capability to expose beyond a trusted local machine.
 
@@ -114,14 +114,14 @@ npm run build
 
 ## Documentation
 
-- [Code review dimension plan](docs/HyperAgent-代码审查维度计划.md)
-- [Capability extension development guide](docs/HyperAgent-能力扩展研发指南.md)
-- [Current implementation and persistence boundary](docs/HyperAgent-当前实现与持久化边界.md)
-- [Current Runtime API list](docs/HyperAgent-当前Runtime-API清单.md)
-- [General Agent capability runtime detailed design](docs/HyperAgent-通用Agent能力运行时详细设计.md)
-- [Desktopization and contract-cleanup plan](docs/HyperAgent-桌面化与合同清理-优化计划.md)
-- [Foundation and HyperDesktop collaborative design](docs/HyperAgent-Foundation与HyperDesktop协同设计.md)
-- [Runtime lifecycle and reuse design (deferred proposal)](docs/HyperAgent-运行时生命周期与预热设计.md)
-- [Concepts and frequently asked questions](docs/HyperAgent-概念与常见问题.md)
-- [Core model and first App Demo design](docs/HyperAgent-最小核心模型与首个App-Demo设计.md)
+- [Code review dimension plan](docs/HydroAgent-代码审查维度计划.md)
+- [Capability extension development guide](docs/HydroAgent-能力扩展研发指南.md)
+- [Current implementation and persistence boundary](docs/HydroAgent-当前实现与持久化边界.md)
+- [Current Runtime API list](docs/HydroAgent-当前Runtime-API清单.md)
+- [General Agent capability runtime detailed design](docs/HydroAgent-通用Agent能力运行时详细设计.md)
+- [Desktopization and contract-cleanup plan](docs/HydroAgent-桌面化与合同清理-优化计划.md)
+- [Foundation and HyperDesktop collaborative design](docs/HydroAgent-Foundation与HyperDesktop协同设计.md)
+- [Runtime lifecycle and reuse design (deferred proposal)](docs/HydroAgent-运行时生命周期与预热设计.md)
+- [Concepts and frequently asked questions](docs/HydroAgent-概念与常见问题.md)
+- [Core model and first App Demo design](docs/HydroAgent-最小核心模型与首个App-Demo设计.md)
 - [Deep Agents technology and capability map](docs/DeepAgents-技术与能力图.md)

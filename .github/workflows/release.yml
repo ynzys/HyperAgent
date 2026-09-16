@@ -73,6 +73,12 @@ jobs:
         working-directory: frontend
         run: npm ci --include=optional
 
+      - name: Load product identity
+        id: product
+        shell: bash
+        run: |
+          echo "name=$(python scripts/product-config.py productName)" >> "$GITHUB_OUTPUT"
+          echo "ossPrefix=$(python scripts/product-config.py update.ossPrefix)" >> "$GITHUB_OUTPUT"
       - name: Validate Tauri configuration
         run: python -c "import json; json.load(open('frontend/src-tauri/tauri.conf.json', encoding='utf-8'))"
 
@@ -115,7 +121,7 @@ jobs:
             echo "No macOS updater bundle found"
             exit 1
           fi
-          renamed="$bundle_dir/HyperAgent_${{ matrix.target }}.app.tar.gz"
+          renamed="$bundle_dir/${{ steps.product.outputs.name }}_${{ matrix.target }}.app.tar.gz"
           mv "$updater" "$renamed"
           mv "$updater.sig" "$renamed.sig"
 
@@ -135,7 +141,7 @@ jobs:
       - name: Upload release artifacts
         uses: actions/upload-artifact@v5
         with:
-          name: HyperAgent-${{ matrix.target }}
+          name: ${{ steps.product.outputs.name }}-${{ matrix.target }}
           path: |
             frontend/src-tauri/target/${{ matrix.target }}/release/bundle/**
             frontend/src-tauri/target/${{ matrix.target }}/release/*.sig
@@ -155,6 +161,12 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
+      - name: Load product identity
+        id: product
+        shell: bash
+        run: |
+          echo "name=$(python scripts/product-config.py productName)" >> "$GITHUB_OUTPUT"
+          echo "ossPrefix=$(python scripts/product-config.py update.ossPrefix)" >> "$GITHUB_OUTPUT"
       - name: Resolve release tag
         id: resolve
         run: |
@@ -190,12 +202,12 @@ jobs:
         run: |
           find release-artifacts -type f | while read -r f; do
             NAME=$(basename "$f")
-            /tmp/ossutil cp -f "$f" "oss://${OSS_BUCKET}/hyperagent/releases/${{ steps.resolve.outputs.tag }}/${NAME}" \
+            /tmp/ossutil cp -f "$f" "oss://${OSS_BUCKET}/${{ steps.product.outputs.ossPrefix }}/releases/${{ steps.resolve.outputs.tag }}/${NAME}" \
               -e "${OSS_ENDPOINT}" -i "${OSS_ACCESS_KEY_ID}" -k "${OSS_ACCESS_KEY_SECRET}" \
               --sign-version v4 --region "${OSS_REGION}"
           done
 
-          /tmp/ossutil cp -f release-artifacts/latest.json "oss://${OSS_BUCKET}/hyperagent/latest.json" \
+          /tmp/ossutil cp -f release-artifacts/latest.json "oss://${OSS_BUCKET}/${{ steps.product.outputs.ossPrefix }}/latest.json" \
             -e "${OSS_ENDPOINT}" -i "${OSS_ACCESS_KEY_ID}" -k "${OSS_ACCESS_KEY_SECRET}" \
             --sign-version v4 --region "${OSS_REGION}" \
             --cache-control no-cache
@@ -208,14 +220,14 @@ jobs:
             --dist release-artifacts \
             --base-url "${{ vars.UPDATE_BASE_URL }}" \
             --out release-artifacts/download.html
-          /tmp/ossutil cp -f release-artifacts/download.html "oss://${OSS_BUCKET}/hyperagent/download.html" \
+          /tmp/ossutil cp -f release-artifacts/download.html "oss://${OSS_BUCKET}/${{ steps.product.outputs.ossPrefix }}/download.html" \
             -e "${OSS_ENDPOINT}" -i "${OSS_ACCESS_KEY_ID}" -k "${OSS_ACCESS_KEY_SECRET}" \
             --sign-version v4 --region "${OSS_REGION}" \
             --cache-control no-cache
       - name: Deduplicate generic macOS updater archives
         shell: bash
         run: |
-          find release-artifacts -type f -name 'HyperAgent.app.tar.gz*' -delete
+          find release-artifacts -type f -name '${{ steps.product.outputs.name }}.app.tar.gz*' -delete
           echo "Remaining macOS updater archives:"
           find release-artifacts -type f -name '*.app.tar.gz' -print
       - uses: softprops/action-gh-release@v2

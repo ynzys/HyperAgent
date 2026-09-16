@@ -1,14 +1,17 @@
-﻿# HyperAgent 开发模式启动：后端 + 前端（不含 Tauri App，适合浏览器调试）
+﻿# 开发模式启动：后端 + 前端（不含 Tauri App，适合浏览器调试）
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot "product.ps1")
 
-$dataRoot = if ($env:HYPERAGENT_DATA_DIR) { $env:HYPERAGENT_DATA_DIR } else { Join-Path $env:USERPROFILE ".hyperagent" }
+$dataRoot = Resolve-ProductStateRoot
 $stateRoot = $dataRoot
-$logRoot = if ($env:HYPERAGENT_LOG_DIR) { $env:HYPERAGENT_LOG_DIR } else { Join-Path $stateRoot "logs" }
+$logRoot = Get-ProductEnvValue "LOG_DIR"
+if (-not $logRoot) { $logRoot = Get-LegacyProductEnvValue "LOG_DIR" }
+if (-not $logRoot) { $logRoot = Join-Path $stateRoot "logs" }
 New-Item -ItemType Directory -Force -Path $logRoot | Out-Null
-$env:HYPERAGENT_DATA_DIR = $dataRoot
-$env:HYPERAGENT_LOG_DIR = $logRoot
-$env:HYPERAGENT_RUNTIME_PORT = "8765"
+Set-ProductEnvValue "DATA_DIR" $dataRoot
+Set-ProductEnvValue "LOG_DIR" $logRoot
+Set-ProductEnvValue "RUNTIME_PORT" "8765"
 
 $backendLog = Join-Path $logRoot "backend.log"
 $backendErrorLog = Join-Path $logRoot "backend.error.log"
@@ -49,7 +52,7 @@ function Wait-ForRuntime([int]$timeoutSeconds) {
     return $null
 }
 
-Write-Host "=== HyperAgent 开发模式 ===" -ForegroundColor Cyan
+Write-Host "=== $($Product.productName) 开发模式 ===" -ForegroundColor Cyan
 Write-Host "数据目录: $dataRoot" -ForegroundColor DarkGray
 Write-Host "日志目录: $logRoot" -ForegroundColor DarkGray
 
@@ -79,7 +82,7 @@ try {
     if (-not $health) {
         Show-LogTail $backendLog
         Show-LogTail $backendErrorLog
-        throw "HyperAgent Runtime 启动失败或超时。"
+        throw "$($Product.productName) Runtime 启动失败或超时。"
     }
     Write-Host "  后端已就绪 ✅" -ForegroundColor Green
 

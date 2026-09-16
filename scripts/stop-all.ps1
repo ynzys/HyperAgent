@@ -1,7 +1,9 @@
-﻿# HyperAgent 一键停止：后端 + Tauri App + 前端
+﻿# 一键停止：后端 + Tauri App + 前端
+$ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "product.ps1")
 $ErrorActionPreference = "SilentlyContinue"
 
-Write-Host "=== HyperAgent 停止 ===" -ForegroundColor Cyan
+Write-Host "=== $($Product.productName) 停止 ===" -ForegroundColor Cyan
 $stopFailed = $false
 
 function Test-PortFree([int]$port) {
@@ -39,7 +41,7 @@ if ($uvicornProcs) {
 # 2. 停止 Tauri app.exe + tauri dev 进程链
 Write-Host "[2/3] 停止 Tauri App..." -ForegroundColor Yellow
 $tauriProcs = Get-Process -Name "app" -ErrorAction SilentlyContinue |
-    Where-Object { $_.Path -like "*HyperAgent*" }
+    Where-Object { $_.Path -like "*HydroAgent*" -or $_.Path -like "*HyperAgent*" }
 if ($tauriProcs) {
     $tauriProcs | ForEach-Object {
         Write-Host "  停止 PID $($_.Id) (Tauri App)" -ForegroundColor Gray
@@ -47,7 +49,7 @@ if ($tauriProcs) {
     }
     Start-Sleep -Milliseconds 500
     $remainingApp = Get-Process -Name "app" -ErrorAction SilentlyContinue |
-        Where-Object { $_.Path -like "*HyperAgent*" }
+        Where-Object { $_.Path -like "*HydroAgent*" -or $_.Path -like "*HyperAgent*" }
     if ($remainingApp) {
         Write-Host "  Tauri App 仍有进程残留" -ForegroundColor Red
         $stopFailed = $true

@@ -11,6 +11,7 @@ from app.models import RunStatus, RuntimeEvent
 from app.runtime import EffectiveThreadContext, ManualCompactionResult
 from app.service import RuntimeService
 from app.store import Store
+from app.product import env_name
 
 
 class BlockingAdapter:
@@ -528,7 +529,7 @@ async def _collect_event_kinds(events) -> list[str]:
 
 
 def test_cancel_endpoint_rejects_missing_and_finished_runs(tmp_path: Path, monkeypatch):
-    monkeypatch.setenv("HYPERAGENT_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
     import app.main as main
 
     main = importlib.reload(main)

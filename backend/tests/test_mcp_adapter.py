@@ -26,6 +26,20 @@ def test_connection_from_config_inherits_host_environment_and_expands_values(mon
     assert connection["env"].get("PATH") == os.environ.get("PATH")
 
 
+def test_connection_from_config_expands_legacy_product_environment(monkeypatch):
+    from app.product import LEGACY_TECHNICAL_PREFIX, env_name
+
+    monkeypatch.delenv(f"{LEGACY_TECHNICAL_PREFIX}_FILESYSTEM_API_KEY", raising=False)
+    monkeypatch.setenv(env_name("FILESYSTEM_API_KEY"), "migrated-secret")
+    connection = connection_from_config({
+        "type": "stdio",
+        "command": "node",
+        "args": ["server.js"],
+        "env": {"TOKEN": f"${{{LEGACY_TECHNICAL_PREFIX}_FILESYSTEM_API_KEY}}"},
+    })
+    assert connection["env"]["TOKEN"] == "migrated-secret"
+
+
 def test_connection_from_config_prepends_recorded_npm_global_bin(monkeypatch):
     monkeypatch.setenv("PATH", "host-path")
     connection = connection_from_config({

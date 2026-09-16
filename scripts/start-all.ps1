@@ -1,17 +1,20 @@
-﻿# HyperAgent 一键启动：后端 + Vite + Tauri App
+﻿# HydroAgent 一键启动：后端 + Vite + Tauri App
 param(
     [switch]$RebuildSidecar
 )
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot "product.ps1")
 
-$dataRoot = if ($env:HYPERAGENT_DATA_DIR) { $env:HYPERAGENT_DATA_DIR } else { Join-Path $env:USERPROFILE ".hyperagent" }
+$dataRoot = Resolve-ProductStateRoot
 $stateRoot = $dataRoot
-$logRoot = if ($env:HYPERAGENT_LOG_DIR) { $env:HYPERAGENT_LOG_DIR } else { Join-Path $stateRoot "logs" }
+$logRoot = Get-ProductEnvValue "LOG_DIR"
+if (-not $logRoot) { $logRoot = Get-LegacyProductEnvValue "LOG_DIR" }
+if (-not $logRoot) { $logRoot = Join-Path $stateRoot "logs" }
 New-Item -ItemType Directory -Force -Path $logRoot | Out-Null
-$env:HYPERAGENT_DATA_DIR = $dataRoot
-$env:HYPERAGENT_LOG_DIR = $logRoot
-$env:HYPERAGENT_RUNTIME_PORT = "8765"
+Set-ProductEnvValue "DATA_DIR" $dataRoot
+Set-ProductEnvValue "LOG_DIR" $logRoot
+Set-ProductEnvValue "RUNTIME_PORT" "8765"
 
 $backendLog = Join-Path $logRoot "backend.log"
 $backendErrorLog = Join-Path $logRoot "backend.error.log"
@@ -42,7 +45,7 @@ function Show-LogTail([string]$path) {
 
 # ---- Sidecar (runtime 二进制) 构建：默认只在缺失时构建 ----
 $sidecarTarget = "x86_64-pc-windows-msvc"
-$sidecarName = "hyperagent-runtime-$sidecarTarget.exe"
+$sidecarName = "$($Product.runtime.sidecarName)-$sidecarTarget.exe"
 $sidecarBin = Join-Path $root "frontend\src-tauri\binaries\$sidecarName"
 $sidecarLog = Join-Path $logRoot "sidecar.log"
 $sidecarErrorLog = Join-Path $logRoot "sidecar.error.log"
@@ -116,7 +119,7 @@ function Wait-ViteWarmed([int]$port, [int]$timeoutSeconds) {
     return $false
 }
 
-Write-Host "=== HyperAgent 一键启动 ===" -ForegroundColor Cyan
+Write-Host "=== $($Product.productName) 一键启动 ===" -ForegroundColor Cyan
 Write-Host "数据目录: $dataRoot" -ForegroundColor DarkGray
 Write-Host "日志目录: $logRoot" -ForegroundColor DarkGray
 
@@ -149,7 +152,7 @@ try {
     if (-not $health) {
         Show-LogTail $backendLog
         Show-LogTail $backendErrorLog
-        throw "HyperAgent Runtime 启动失败或超时。"
+        throw "$($Product.productName) Runtime 启动失败或超时。"
     }
     Write-Host "  后端已就绪 ✅" -ForegroundColor Green
     Write-Host "  Runtime data_root: $($health.data_root)" -ForegroundColor DarkGray

@@ -25,6 +25,11 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
+      - name: Load product identity
+        id: product
+        shell: bash
+        run: |
+          echo "ossPrefix=$(python scripts/product-config.py update.ossPrefix)" >> "$GITHUB_OUTPUT"
       - name: Resolve release tag
         id: resolve
         run: |
@@ -68,21 +73,21 @@ jobs:
         run: |
           find release-artifacts -type f ! -name "download.html" | while read -r f; do
             NAME=$(basename "$f")
-            /tmp/ossutil cp -f "$f" "oss://${OSS_BUCKET}/hyperagent/releases/${{ steps.resolve.outputs.tag }}/${NAME}" \
+            /tmp/ossutil cp -f "$f" "oss://${OSS_BUCKET}/${{ steps.product.outputs.ossPrefix }}/releases/${{ steps.resolve.outputs.tag }}/${NAME}" \
               -e "${OSS_ENDPOINT}" -i "${OSS_ACCESS_KEY_ID}" -k "${OSS_ACCESS_KEY_SECRET}" \
               --sign-version v4 --region "${OSS_REGION}"
           done
 
-          /tmp/ossutil cp -f release-artifacts/latest.json "oss://${OSS_BUCKET}/hyperagent/latest.json" \
+          /tmp/ossutil cp -f release-artifacts/latest.json "oss://${OSS_BUCKET}/${{ steps.product.outputs.ossPrefix }}/latest.json" \
             -e "${OSS_ENDPOINT}" -i "${OSS_ACCESS_KEY_ID}" -k "${OSS_ACCESS_KEY_SECRET}" \
             --sign-version v4 --region "${OSS_REGION}" \
             --cache-control no-cache
 
-          /tmp/ossutil cp -f release-artifacts/download.html "oss://${OSS_BUCKET}/hyperagent/download.html" \
+          /tmp/ossutil cp -f release-artifacts/download.html "oss://${OSS_BUCKET}/${{ steps.product.outputs.ossPrefix }}/download.html" \
             -e "${OSS_ENDPOINT}" -i "${OSS_ACCESS_KEY_ID}" -k "${OSS_ACCESS_KEY_SECRET}" \
             --sign-version v4 --region "${OSS_REGION}" \
             --cache-control no-cache
 
-          /tmp/ossutil ls "oss://${OSS_BUCKET}/hyperagent/releases/${{ steps.resolve.outputs.tag }}/" \
+          /tmp/ossutil ls "oss://${OSS_BUCKET}/${{ steps.product.outputs.ossPrefix }}/releases/${{ steps.resolve.outputs.tag }}/" \
             -e "${OSS_ENDPOINT}" -i "${OSS_ACCESS_KEY_ID}" -k "${OSS_ACCESS_KEY_SECRET}" \
             --sign-version v4 --region "${OSS_REGION}"

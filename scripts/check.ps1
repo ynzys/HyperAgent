@@ -1,8 +1,9 @@
-# HyperAgent quality gate: backend pytest + frontend test/build
+# Quality gate: backend pytest + frontend test/build
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot "product.ps1")
 
-Write-Host "=== HyperAgent Quality Gate ===" -ForegroundColor Cyan
+Write-Host "=== $($Product.productName) Quality Gate ===" -ForegroundColor Cyan
 
 # --- Backend ---
 Write-Host "[1/3] Backend pytest..." -ForegroundColor Yellow

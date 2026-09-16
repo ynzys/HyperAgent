@@ -1,6 +1,6 @@
-# HyperAgent 版本号规则
+# HydroAgent 版本号规则
 
-HyperAgent 从 `0.1.0` 开始启用版本号规则。当前版本 `0.2.35` 是 `0.2.0` 运行时基线上的补丁版本，交付显式 `@` 委派，并把旧 Run 的助手正文由删除改为压缩保留。
+HydroAgent 从 `0.1.0` 开始启用版本号规则。当前版本 `0.2.35` 是 `0.2.0` 运行时基线上的补丁版本，交付显式 `@` 委派，并把旧 Run 的助手正文由删除改为压缩保留。
 
 ## 当前基线
 
@@ -17,7 +17,7 @@ HyperAgent 从 `0.1.0` 开始启用版本号规则。当前版本 `0.2.35` 是 `
 MAJOR.MINOR.PATCH
 ```
 
-在 `0.x` 阶段，HyperAgent 仍处于产品边界快速收敛期，因此版本语义按下面规则执行。
+在 `0.x` 阶段，HydroAgent 仍处于产品边界快速收敛期，因此版本语义按下面规则执行。
 
 ## 递增规则
 
@@ -49,7 +49,7 @@ MAJOR.MINOR.PATCH
 6. 创建 annotated tag：
 
 ```powershell
-git tag -a vX.Y.Z -m "HyperAgent X.Y.Z"
+git tag -a vX.Y.Z -m "HydroAgent X.Y.Z"
 ```
 
 7. 推送时先推送提交，再推送 tag；推送前确认 tag 指向预期提交。

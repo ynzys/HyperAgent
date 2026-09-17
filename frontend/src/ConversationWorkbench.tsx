@@ -1,10 +1,10 @@
-import { Fragment, type ComponentProps, type MutableRefObject, useLayoutEffect, useMemo, useRef } from "react";
+import { Fragment, type ComponentProps, type MutableRefObject, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { PanelLeftOpen, PanelRightClose, PanelRightOpen, Scan, SquareMinus } from "lucide-react";
 import type { Approval, ApprovalDecision, Detail, MessageAttachment, Project, Run } from "./api";
 import { ApprovalCard } from "./ApprovalCard";
 import { Composer } from "./Composer";
 import { type MessageKey, useI18n } from "./i18n";
-import { MessageView } from "./MessageView";
+import { MessageView, visibleUserMessageContent } from "./MessageView";
 import { RunTimeline } from "./RunTimeline";
 import { runAnchorMessageId } from "./useRunLifecycle";
 import type { ChatReference } from "./ChatLinkedText";
@@ -62,6 +62,7 @@ export function ConversationWorkbench({ project, detail, loading, hidden, sideba
   const { t } = useI18n();
   const transcriptRef = useRef<HTMLDivElement>(null);
   const visiblePendingApprovalKeysRef = useRef(new Set<string>());
+  const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const approvableRunIds = useMemo(() => new Set(
     detail?.runs.filter((run) => run.status === "waiting_approval").map((run) => run.id) || [],
   ), [detail?.runs]);
@@ -88,12 +89,25 @@ export function ConversationWorkbench({ project, detail, loading, hidden, sideba
   )).length || 0;
   const archived = detail?.conversation.lifecycle_state === "archived";
   const showRunActivityIndicator = isRunning && visiblePendingApprovals.length === 0 && (!currentRun || !shouldShowRunTimeline(currentRun));
+  const latestUserMessage = [...(detail?.messages || [])].reverse().find((message) => message.role === "user");
+  const messageHistory = useMemo(() => [...(detail?.messages || [])]
+    .reverse()
+    .filter((message) => message.role === "user")
+    .map((message) => visibleUserMessageContent(message.content))
+    .filter(Boolean), [detail?.messages]);
+  const editableMessageId = !isRunning && !archived && latestUserMessage && visibleUserMessageContent(latestUserMessage.content)
+    ? latestUserMessage.id
+    : undefined;
 
   useLayoutEffect(() => {
     const pendingApprovalKeys = new Set(visiblePendingApprovals.map((approval) => approval.id));
     if ([...pendingApprovalKeys].some((id) => !visiblePendingApprovalKeysRef.current.has(id))) shouldFollowTranscriptRef.current = true;
     visiblePendingApprovalKeysRef.current = pendingApprovalKeys;
   }, [pendingApprovalKey]);
+
+  useLayoutEffect(() => {
+    setEditingMessageId(null);
+  }, [detail?.conversation.id]);
 
   useLayoutEffect(() => {
     if (hidden || !detail || !shouldFollowTranscriptRef.current) return;
@@ -121,13 +135,13 @@ export function ConversationWorkbench({ project, detail, loading, hidden, sideba
       {archived && <div className="archived-conversation-notice" role="status">{t("chat.archivedNotice")}</div>}
       <div className="transcript" ref={transcriptRef} onScroll={(event) => updateTranscriptFollowState(event.currentTarget)}>
         {detail.messages.length
-          ? detail.messages.map((message) => <Fragment key={message.id}><MessageView message={message} onPreviewImage={onPreviewImage} onOpenReference={onOpenReference} />{runTimelineGroups.byMessage.get(message.id)?.map((run) => <RunTimeline key={run.id} run={run} approvals={detail.approvals} />)}</Fragment>)
+          ? detail.messages.map((message) => <Fragment key={message.id}><MessageView message={message} onPreviewImage={onPreviewImage} onOpenReference={onOpenReference} editable={message.id === editableMessageId} editing={message.id === editingMessageId} onStartEdit={() => setEditingMessageId(message.id)} onCancelEdit={() => setEditingMessageId(null)} onSubmitEdit={async (content) => { await composerProps.onSend(content); setEditingMessageId(null); }} />{runTimelineGroups.byMessage.get(message.id)?.map((run) => <RunTimeline key={run.id} run={run} approvals={detail.approvals} />)}</Fragment>)
           : <div className="start-copy">{t("chat.ready")}</div>}
         {runTimelineGroups.orphaned.map((run) => <RunTimeline key={run.id} run={run} approvals={detail.approvals} />)}
         {showRunActivityIndicator && <RunActivityIndicator status={currentRun?.status || detail.conversation.active_run_status} />}
         {visiblePendingApprovals.map((approval: Approval) => <ApprovalCard key={approval.id} approval={approval} deciding={decidingApprovalId === approval.id} onDecide={onDecideApproval} />)}
       </div>
-      <Composer {...composerProps} queueCount={queuedMessageCount} archived={archived} />
+      <Composer {...composerProps} queueCount={queuedMessageCount} archived={archived} messageHistory={messageHistory} />
     </>}
   </section>;
 }

@@ -1210,7 +1210,7 @@ def test_portable_history_policy_textifies_tool_images_for_text_only_models():
     converted = captured["messages"][0]
     assert converted.tool_call_id == "call-read-preview"
     assert converted.content == (
-        "Preview generated.[Image omitted for this text-only model: "
+        "Preview generated.[Image omitted from tool result: "
         "/wxpub_output/sjtu-cover.jpg (image/jpeg)]"
     )
 
@@ -1239,6 +1239,50 @@ def test_portable_history_policy_keeps_tool_images_when_image_input_is_allowed()
     middleware.wrap_model_call(request, handler)
 
     assert captured["messages"][0].content == image_content
+
+
+def test_portable_history_policy_textifies_tool_image_urls_for_chat_completions():
+    captured: dict[str, Any] = {}
+
+    class FakeRequest:
+        def __init__(self, messages):
+            self.messages = messages
+
+        def override(self, **overrides):
+            return FakeRequest(overrides.get("messages", self.messages))
+
+    class FakeMiddleware:
+        pass
+
+    user_image = [{"type": "image_url", "image_url": {"url": "data:image/png;base64,user-image"}}]
+    tool_image = [
+        {"type": "text", "text": "Preview generated."},
+        {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,tool-image"}},
+    ]
+    request = FakeRequest([
+        HumanMessage(content=user_image),
+        ToolMessage(
+            content=tool_image,
+            tool_call_id="call-read-preview",
+            additional_kwargs={"read_file_path": "/wxpub_output/sjtu-cover.jpg"},
+        ),
+    ])
+    middleware = runtime._portable_history_policy(
+        FakeMiddleware,
+        allow_image_input=True,
+        textify_tool_images=True,
+    )
+
+    def handler(model_request):
+        captured["messages"] = model_request.messages
+        return AIMessage(content="Preview ready.")
+
+    middleware.wrap_model_call(request, handler)
+
+    assert captured["messages"][0].content == user_image
+    assert captured["messages"][1].content == (
+        "Preview generated.[Image omitted from tool result: /wxpub_output/sjtu-cover.jpg (image/jpeg)]"
+    )
 
 
 class FakeTodoSchema(BaseModel):

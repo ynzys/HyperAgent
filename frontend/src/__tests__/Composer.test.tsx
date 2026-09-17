@@ -252,6 +252,94 @@ describe("Composer project tool permissions", () => {
   });
 });
 
+describe("Composer message history", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("browses the current conversation's user messages and restores an unsent draft", () => {
+    vi.spyOn(api, "contextUsage").mockResolvedValue({});
+    vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue({ execution_backend: "local_shell", filesystem_read: "interrupt", filesystem_write: "interrupt", execute: "interrupt" });
+
+    render(<Composer
+      conversationId="conversation-1"
+      project={{ id: "project-1", canonical_path: "C:/workspace/demo", display_name: "Demo", trust_state: "trusted", archived: false, removed: false }}
+      queueCount={0}
+      archived={false}
+      runActive={false}
+      compacting={false}
+      cancelling={false}
+      canStop={false}
+      profiles={[]}
+      modelIdsByProfile={{}}
+      selectedProfileId=""
+      selectedModelId=""
+      contextCapabilityKey=""
+      modelSelectionDisabled={false}
+      conversationRevision="0"
+      projectPolicyVersion={0}
+      messageHistory={["Newest message", "Older message"]}
+      onSend={vi.fn().mockResolvedValue(undefined)}
+      onCompact={vi.fn().mockResolvedValue(undefined)}
+      onCancel={vi.fn()}
+      onModelSelect={vi.fn().mockResolvedValue(undefined)}
+    />);
+
+    const input = screen.getByRole("textbox") as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: "Unsent draft" } });
+    input.setSelectionRange(0, 0);
+    fireEvent.keyDown(input, { key: "ArrowUp" });
+    expect(input).toHaveValue("Newest message");
+
+    input.setSelectionRange(0, 0);
+    fireEvent.keyDown(input, { key: "ArrowUp" });
+    expect(input).toHaveValue("Older message");
+
+    input.setSelectionRange(input.value.length, input.value.length);
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(input).toHaveValue("Newest message");
+
+    input.setSelectionRange(input.value.length, input.value.length);
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(input).toHaveValue("Unsent draft");
+  });
+
+  it("keeps native multiline navigation when the caret is not at an input boundary", () => {
+    vi.spyOn(api, "contextUsage").mockResolvedValue({});
+    vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue({ execution_backend: "local_shell", filesystem_read: "interrupt", filesystem_write: "interrupt", execute: "interrupt" });
+
+    render(<Composer
+      conversationId="conversation-1"
+      project={{ id: "project-1", canonical_path: "C:/workspace/demo", display_name: "Demo", trust_state: "trusted", archived: false, removed: false }}
+      queueCount={0}
+      archived={false}
+      runActive={false}
+      compacting={false}
+      cancelling={false}
+      canStop={false}
+      profiles={[]}
+      modelIdsByProfile={{}}
+      selectedProfileId=""
+      selectedModelId=""
+      contextCapabilityKey=""
+      modelSelectionDisabled={false}
+      conversationRevision="0"
+      projectPolicyVersion={0}
+      messageHistory={["Newest message"]}
+      onSend={vi.fn().mockResolvedValue(undefined)}
+      onCompact={vi.fn().mockResolvedValue(undefined)}
+      onCancel={vi.fn()}
+      onModelSelect={vi.fn().mockResolvedValue(undefined)}
+    />);
+
+    const input = screen.getByRole("textbox") as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: "Line one\nLine two" } });
+    input.setSelectionRange(5, 5);
+    const result = fireEvent.keyDown(input, { key: "ArrowUp" });
+
+    expect(result).toBe(true);
+    expect(input).toHaveValue("Line one\nLine two");
+  });
+});
+
 describe("Composer image attachments", () => {
   afterEach(() => vi.restoreAllMocks());
 

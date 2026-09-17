@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { MessageView } from "../MessageView";
 
@@ -30,6 +30,36 @@ describe("MessageView", () => {
     expect(screen.getByText("Hi there!")).toBeInTheDocument();
     expect(screen.getByText("HYDROAGENT")).toBeInTheDocument();
     expect(document.querySelector("time")?.dateTime).toBe("2026-08-12T01:02:05.000Z");
+  });
+
+  it("copies visible user and assistant message text from the metadata row", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    const userMessage = { id: "copy-user", role: "user" as const, content: "Copy this request", state: "complete", created_at: new Date().toISOString() };
+    const assistantMessage = { id: "copy-assistant", role: "assistant" as const, content: "<think>hidden</think>Copy this answer", state: "complete", created_at: new Date().toISOString() };
+
+    const { rerender } = render(<MessageView message={userMessage} />);
+    fireEvent.click(screen.getByRole("button", { name: "Copy message" }));
+    await waitFor(() => expect(writeText).toHaveBeenLastCalledWith("Copy this request"));
+    expect(screen.getByRole("button", { name: "Copied" })).toBeInTheDocument();
+
+    rerender(<MessageView message={assistantMessage} />);
+    fireEvent.click(screen.getByRole("button", { name: "Copy message" }));
+    await waitFor(() => expect(writeText).toHaveBeenLastCalledWith("Copy this answer"));
+  });
+
+  it("edits visible user text in place and submits the replacement", async () => {
+    const onSubmitEdit = vi.fn().mockResolvedValue(undefined);
+    const message = { id: "edit-user", role: "user" as const, content: "Repeat this request [[hydroagent-image-attachment:6c08a0a0-68e0-4d1d-8e1a-9cece1c933ee]]", state: "complete", created_at: new Date().toISOString() };
+
+    const { rerender } = render(<MessageView message={message} editable onStartEdit={vi.fn()} onSubmitEdit={onSubmitEdit} />);
+    fireEvent.click(screen.getByRole("button", { name: "Edit message" }));
+    rerender(<MessageView message={message} editable editing onSubmitEdit={onSubmitEdit} />);
+    expect(screen.getByRole("textbox", { name: "Edit message" })).toHaveValue("Repeat this request");
+    fireEvent.change(screen.getByRole("textbox", { name: "Edit message" }), { target: { value: "Use this revised request" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send edited message" }));
+
+    await waitFor(() => expect(onSubmitEdit).toHaveBeenCalledWith("Use this revised request"));
   });
 
   it("routes web URLs and project paths from user and assistant messages", () => {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { ArrowRight, ChevronsLeft, ChevronsRight, Copy, ExternalLink, Eye, EyeOff, File, FileAudio, FileImage, FileText, FileVideo, FolderOpen, Globe, Pencil, Plus, RefreshCw, RotateCcw, Save, X, ZoomIn, ZoomOut } from "lucide-react";
 import { api, type Project, type TreeItem } from "../api";
 import { ResourceContentView, WebContentView } from "./ResourceContentView";
@@ -117,6 +117,9 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onC
   const { t } = useI18n();
   const [workspaces, setWorkspaces] = useState<Record<string, ProjectPreviewWorkspace>>({});
   const [resourceMenu, setResourceMenu] = useState<ResourceMenuState | null>(null);
+  const [renameTarget, setRenameTarget] = useState<TreeItem | null>(null);
+  const [renameValue, setRenameValue] = useState("");
+  const [renamingResource, setRenamingResource] = useState(false);
   const handledMessageImageRequestsRef = useRef(new Set<string>());
   const handledPreviewOpenRequestsRef = useRef(new Set<string>());
   const nativeLayoutEpochRef = useRef({ scope: "", value: 0 });
@@ -190,6 +193,7 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onC
     open ? "open" : "closed",
     occluded ? "occluded" : "clear",
     resourceMenu ? "menu" : "clear-menu",
+    renameTarget ? "rename" : "clear-rename",
   ].join(":");
   if (nativeLayoutEpochRef.current.scope !== nativeLayoutScope) {
     nativeLayoutEpochRef.current = { scope: nativeLayoutScope, value: nativeLayoutEpochRef.current.value + 1 };
@@ -201,7 +205,12 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onC
     void refreshRoot(project.id, activeWorkspaceKey);
   }, [open, project?.id, activeWorkspaceKey, workspace.treeLoaded]);
 
-  useEffect(() => setResourceMenu(null), [projectId, activeWorkspaceKey]);
+  useEffect(() => {
+    setResourceMenu(null);
+    setRenameTarget(null);
+    setRenameValue("");
+    setRenamingResource(false);
+  }, [projectId, activeWorkspaceKey]);
 
   useEffect(() => {
     if (!messageImagePreview || !projectId || !activeWorkspaceKey) return;
@@ -533,11 +542,28 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onC
     }
   }
 
-  async function renameResource(item: TreeItem) {
-    if (!project) return;
+  function beginResourceRename(item: TreeItem) {
     setResourceMenu(null);
-    const newName = window.prompt(t("preview.renamePrompt", { name: item.name }), item.name)?.trim();
-    if (!newName || newName === item.name) return;
+    setRenameTarget(item);
+    setRenameValue(item.name);
+  }
+
+  function cancelResourceRename() {
+    if (renamingResource) return;
+    setRenameTarget(null);
+    setRenameValue("");
+  }
+
+  async function submitResourceRename(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const item = renameTarget;
+    const newName = renameValue.trim();
+    if (!project || !item || renamingResource) return;
+    if (!newName || newName === item.name) {
+      cancelResourceRename();
+      return;
+    }
+    setRenamingResource(true);
     try {
       const renamed = await api.renameResource(project.id, item.path, newName);
       updateCurrentWorkspace((current) => {
@@ -548,8 +574,12 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onC
         return { ...current, tabs, activeId, contents, webFrameKeys: remapTabState(current.webFrameKeys), webZooms: remapTabState(current.webZooms), imageFits: remapTabState(current.imageFits || {}), imageZooms: remapTabState(current.imageZooms || {}), tree: [], treeLoaded: false, children: {}, nextOffsets: {}, expanded: new Set() };
       });
       void refreshRoot(project.id);
+      setRenameTarget(null);
+      setRenameValue("");
     } catch (error) {
       onNotice((error as Error).message);
+    } finally {
+      setRenamingResource(false);
     }
   }
 
@@ -669,9 +699,9 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onC
     const ownerContent = tab.kind === "file" ? ownerWorkspace.contents[tab.path] : undefined;
     return <div className={`resource-tab-content${active ? "" : " resource-content-hidden"}`} key={`${ownerWorkspaceKey}:${tab.id}`} aria-hidden={!active}>
       {tab.kind === "web"
-        ? <WebContentView tabId={tab.id} previewKey={`${ownerWorkspaceKey}:${tab.id}`} title={tab.name} url={tab.url || ""} active={active} visible={active && open && !occluded && !resourceMenu} layoutEpoch={nativeLayoutEpoch} reloadKey={ownerWorkspace.webFrameKeys[tab.id] || 0} zoom={ownerWorkspace.webZooms?.[tab.id] || 1} sandbox="allow-forms allow-popups allow-scripts" onWebNavigation={(url) => reflectWebNavigation(ownerWorkspaceKey, ownerWorkspace.projectId, tab.id, url)} onWebOpenRequest={(url) => openNativeWebAtUrl(`${ownerWorkspaceKey}:${tab.id}`, url)} onWebTitleChange={(title) => reflectWebTitle(ownerWorkspaceKey, ownerWorkspace.projectId, tab.id, title)} onNativeError={onNotice} />
+        ? <WebContentView tabId={tab.id} previewKey={`${ownerWorkspaceKey}:${tab.id}`} title={tab.name} url={tab.url || ""} active={active} visible={active && open && !occluded && !resourceMenu && !renameTarget} layoutEpoch={nativeLayoutEpoch} reloadKey={ownerWorkspace.webFrameKeys[tab.id] || 0} zoom={ownerWorkspace.webZooms?.[tab.id] || 1} sandbox="allow-forms allow-popups allow-scripts" onWebNavigation={(url) => reflectWebNavigation(ownerWorkspaceKey, ownerWorkspace.projectId, tab.id, url)} onWebOpenRequest={(url) => openNativeWebAtUrl(`${ownerWorkspaceKey}:${tab.id}`, url)} onWebTitleChange={(title) => reflectWebTitle(ownerWorkspaceKey, ownerWorkspace.projectId, tab.id, title)} onNativeError={onNotice} />
         : ownerKind === "html"
-          ? <><WebContentView tabId={tab.id} previewKey={`${ownerWorkspaceKey}:${tab.id}`} title={tab.name} url={tab.source === "local" ? api.localPreviewUrl(tab.path) : api.resourcePreviewUrl(ownerWorkspace.projectId, tab.path)} active={active && !ownerWorkspace.editing} visible={active && !ownerWorkspace.editing && open && !occluded && !resourceMenu} layoutEpoch={nativeLayoutEpoch} reloadKey={ownerWorkspace.webFrameKeys[tab.id] || 0} zoom={ownerWorkspace.webZooms?.[tab.id] || 1} sandbox="allow-forms allow-popups allow-scripts" onWebNavigation={(url) => reflectWebNavigation(ownerWorkspaceKey, ownerWorkspace.projectId, tab.id, url)} onWebOpenRequest={(url) => openNativeWebAtUrl(`${ownerWorkspaceKey}:${tab.id}`, url)} onNativeError={onNotice} />{active && ownerWorkspace.editing && <ResourceContentView projectId={ownerWorkspace.projectId} tab={tab} content={ownerContent?.content || ""} loading={Boolean(ownerContent?.loading)} error={ownerContent?.error || null} encoding={ownerContent?.encoding} editing onContentChange={(value) => updateContent(ownerWorkspaceKey, ownerWorkspace.projectId, tab.path, value)} onOpenExternal={() => void openResourceExternally(ownerWorkspace.projectId, tab.path)} onWebOpenRequest={openWebAtUrl} />}</>
+          ? <><WebContentView tabId={tab.id} previewKey={`${ownerWorkspaceKey}:${tab.id}`} title={tab.name} url={tab.source === "local" ? api.localPreviewUrl(tab.path) : api.resourcePreviewUrl(ownerWorkspace.projectId, tab.path)} active={active && !ownerWorkspace.editing} visible={active && !ownerWorkspace.editing && open && !occluded && !resourceMenu && !renameTarget} layoutEpoch={nativeLayoutEpoch} reloadKey={ownerWorkspace.webFrameKeys[tab.id] || 0} zoom={ownerWorkspace.webZooms?.[tab.id] || 1} sandbox="allow-forms allow-popups allow-scripts" onWebNavigation={(url) => reflectWebNavigation(ownerWorkspaceKey, ownerWorkspace.projectId, tab.id, url)} onWebOpenRequest={(url) => openNativeWebAtUrl(`${ownerWorkspaceKey}:${tab.id}`, url)} onNativeError={onNotice} />{active && ownerWorkspace.editing && <ResourceContentView projectId={ownerWorkspace.projectId} tab={tab} content={ownerContent?.content || ""} loading={Boolean(ownerContent?.loading)} error={ownerContent?.error || null} encoding={ownerContent?.encoding} editing onContentChange={(value) => updateContent(ownerWorkspaceKey, ownerWorkspace.projectId, tab.path, value)} onOpenExternal={() => void openResourceExternally(ownerWorkspace.projectId, tab.path)} onWebOpenRequest={openWebAtUrl} />}</>
           : <ResourceContentView projectId={ownerWorkspace.projectId} tab={tab} blobUrl={tab.source === "local" ? api.localPreviewBlobUrl(tab.path) : undefined} content={ownerContent?.content || ""} loading={Boolean(ownerContent?.loading)} error={ownerContent?.error || null} encoding={ownerContent?.encoding} editing={active && ownerWorkspace.editing && tab.source !== "local"} imageFit={ownerWorkspace.imageFits?.[tab.id] ?? true} imageZoom={ownerWorkspace.imageZooms?.[tab.id] || 1} onContentChange={(value) => updateContent(ownerWorkspaceKey, ownerWorkspace.projectId, tab.path, value)} onImageZoom={(zoom) => updateWorkspace(ownerWorkspaceKey, ownerWorkspace.projectId, (current) => ({ ...current, imageFits: { ...(current.imageFits || {}), [tab.id]: false }, imageZooms: { ...(current.imageZooms || {}), [tab.id]: Math.round(Math.min(IMAGE_ZOOM_MAX, Math.max(IMAGE_ZOOM_MIN, zoom)) * 100) / 100 } }))} onOpenExternal={() => void (tab.source === "local" ? openLocalPathExternally(tab.path) : openResourceExternally(ownerWorkspace.projectId, tab.path))} onWebOpenRequest={openWebAtUrl} />}
     </div>;
   }));
@@ -767,6 +797,17 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onC
         </section>
       </>}
     </div>
-    {resourceMenu && <ResourceContextMenu item={resourceMenu.item} position={resourceMenu.position} onClose={() => setResourceMenu(null)} onRename={() => void renameResource(resourceMenu.item)} onCopyPath={() => void copyResourcePath(resourceMenu.item.path)} onRecognizeImage={() => { const path = resourceMenu.item.path; setResourceMenu(null); if (onRecognizeImage) void onRecognizeImage(path); else onNotice(t("preview.recognizeChat")); }} imageRecognitionDisabled={!canRecognizeImages} onDelete={() => void deleteResource(resourceMenu.item)} onOpenExternally={() => { setResourceMenu(null); if (project) void openResourceExternally(project.id, resourceMenu.item.path, resourceMenu.item.kind === "directory"); }} />}
+    {resourceMenu && <ResourceContextMenu item={resourceMenu.item} position={resourceMenu.position} onClose={() => setResourceMenu(null)} onRename={() => beginResourceRename(resourceMenu.item)} onCopyPath={() => void copyResourcePath(resourceMenu.item.path)} onRecognizeImage={() => { const path = resourceMenu.item.path; setResourceMenu(null); if (onRecognizeImage) void onRecognizeImage(path); else onNotice(t("preview.recognizeChat")); }} imageRecognitionDisabled={!canRecognizeImages} onDelete={() => void deleteResource(resourceMenu.item)} onOpenExternally={() => { setResourceMenu(null); if (project) void openResourceExternally(project.id, resourceMenu.item.path, resourceMenu.item.kind === "directory"); }} />}
+    {renameTarget && <div className="resource-rename-backdrop" role="presentation" onPointerDown={(event) => { if (event.target === event.currentTarget) cancelResourceRename(); }}>
+      <form className="resource-rename-dialog" role="dialog" aria-modal="true" aria-labelledby="resource-rename-title" onSubmit={(event) => void submitResourceRename(event)} onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); cancelResourceRename(); } }}>
+        <h2 id="resource-rename-title">{t("preview.renameResource", { name: renameTarget.name })}</h2>
+        <label htmlFor="resource-rename-name">{t("preview.resourceName")}</label>
+        <input id="resource-rename-name" value={renameValue} onChange={(event) => setRenameValue(event.target.value)} onFocus={(event) => event.currentTarget.select()} autoFocus disabled={renamingResource} />
+        <div className="resource-rename-actions">
+          <button type="button" onClick={cancelResourceRename} disabled={renamingResource}>{t("common.cancel")}</button>
+          <button type="submit" className="primary" disabled={renamingResource || !renameValue.trim()}>{renamingResource ? t("preview.renamingResource") : t("common.save")}</button>
+        </div>
+      </form>
+    </div>}
   </aside>;
 }

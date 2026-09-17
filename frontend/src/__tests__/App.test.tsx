@@ -106,6 +106,43 @@ describe("App transcript scrolling", () => {
     if (scrollTop) Object.defineProperty(HTMLDivElement.prototype, "scrollTop", scrollTop);
   });
 
+  it("edits only the latest user message in place and sends its replacement", async () => {
+    const reusableDetail: Detail = {
+      ...detail,
+      messages: [
+        { id: "message-user-1", role: "user", content: "Earlier request", state: "complete", created_at: "2026-07-29T00:00:00Z" },
+        { id: "message-assistant-1", role: "assistant", content: "Earlier response", state: "complete", created_at: "2026-07-29T00:00:01Z" },
+        { id: "message-user-2", role: "user", content: "Latest request", state: "complete", created_at: "2026-07-29T00:00:02Z" },
+        { id: "message-assistant-2", role: "assistant", content: "Latest response", state: "complete", created_at: "2026-07-29T00:00:03Z" },
+      ],
+    };
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
+    vi.spyOn(api, "conversation").mockResolvedValue(reusableDetail);
+    const send = vi.spyOn(api, "send").mockResolvedValue({
+      message: { id: "message-user-3", role: "user", content: "Revised request", state: "complete", created_at: "2026-07-29T00:00:04Z", run_id: "run-2" },
+      run: { id: "run-2", trigger_message_id: "message-user-3", status: "queued", sequence: 2, capability_summary: null, side_effect_event_count: 0 },
+      queued: true,
+    });
+
+    render(<App />);
+    const projectExpander = await screen.findByLabelText(/(Expand|Collapse) chats for Demo/);
+    if (projectExpander.getAttribute("aria-label")?.startsWith("Expand")) fireEvent.click(projectExpander);
+    fireEvent.click((await screen.findByText("Existing chat")).closest("button")!);
+
+    const editButtons = await screen.findAllByRole("button", { name: "Edit message" });
+    expect(editButtons).toHaveLength(1);
+    fireEvent.click(editButtons[0]);
+    const editor = screen.getByRole("textbox", { name: "Edit message" });
+    expect(editor).toHaveValue("Latest request");
+    fireEvent.change(editor, { target: { value: "Revised request" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send edited message" }));
+
+    await waitFor(() => expect(send).toHaveBeenCalledWith(conversation.id, "Revised request", [], [], undefined, undefined));
+    expect(screen.queryByRole("textbox", { name: "Edit message" })).not.toBeInTheDocument();
+  });
+
   it("returns an existing chat to the bottom after closing settings", async () => {
     const scrollTo = vi.fn();
     Object.defineProperties(HTMLDivElement.prototype, {
@@ -192,6 +229,7 @@ describe("App transcript scrolling", () => {
     });
 
     expect(await screen.findByRole("button", { name: "Approve" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText("Awaiting tool approval")).toBeInTheDocument());
     await waitFor(() => expect(scrollTo).toHaveBeenCalledWith(900));
   });
 

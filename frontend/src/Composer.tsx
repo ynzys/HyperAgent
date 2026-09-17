@@ -1,4 +1,4 @@
-import { type ClipboardEvent, type FormEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ClipboardEvent, type FormEvent, type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, type AgentMode, type MessageAttachment, type ModelCapability, type Profile, type Project } from "./api";
 import { ComposerActions } from "./ComposerActions";
 import { ComposerCapabilities } from "./ComposerCapabilities";
@@ -27,6 +27,7 @@ type ComposerProps = {
   modelSelectionDisabled: boolean;
   conversationRevision: string;
   projectPolicyVersion: number;
+  messageHistory?: string[];
   onSend: (content: string, capabilityRefs?: string[], attachments?: MessageAttachment[], agentMode?: AgentMode, explicitAgent?: string) => Promise<void>;
   onCompact: () => Promise<void>;
   onCancel: () => void;
@@ -48,7 +49,7 @@ function fileNames(files: File[]) {
   return files.map((file) => file.name || "unnamed image").join(", ");
 }
 
-export function Composer({ conversationId, project, queueCount, archived, runActive, compacting, cancelling, canStop, profiles, modelIdsByProfile, selectedProfileId, selectedModelId, selectedModelCapability, contextCapabilityKey, modelSelectionDisabled, conversationRevision, projectPolicyVersion, onSend, onCompact, onCancel, onModelSelect, onVisionInputChange, sessionState, onSessionStateChange }: ComposerProps) {
+export function Composer({ conversationId, project, queueCount, archived, runActive, compacting, cancelling, canStop, profiles, modelIdsByProfile, selectedProfileId, selectedModelId, selectedModelCapability, contextCapabilityKey, modelSelectionDisabled, conversationRevision, projectPolicyVersion, messageHistory = [], onSend, onCompact, onCancel, onModelSelect, onVisionInputChange, sessionState, onSessionStateChange }: ComposerProps) {
   const { t } = useI18n();
   const [localSessionState, setLocalSessionState] = useState<ComposerSessionState>({ draft: "", selectedMcpRefs: [] });
   const [attachmentUploadCount, setAttachmentUploadCount] = useState(0);
@@ -56,6 +57,8 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
   const [submissionId, setSubmissionId] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
+  const historyIndexRef = useRef<number | null>(null);
+  const draftBeforeHistoryRef = useRef("");
   const usesExternalSessionState = sessionState !== undefined && onSessionStateChange !== undefined;
   const activeSessionState = usesExternalSessionState ? sessionState : localSessionState;
   const draft = activeSessionState.draft;
@@ -65,6 +68,7 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
   const delegateMentionCandidates = delegateMention ? selectedAgents.filter((name) => name.toLowerCase().startsWith(delegateMention[1].toLowerCase())) : [];
   const pendingImageAttachments = activeSessionState.pendingImageAttachments || [];
   const contextModelKey = `${selectedProfileId}:${selectedModelId}:${contextCapabilityKey}`;
+  const messageHistoryKey = messageHistory.join("\u0000");
 
   const updateSessionState: ComposerSessionUpdater = (updater) => {
     if (usesExternalSessionState) onSessionStateChange!(updater);
@@ -82,12 +86,60 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
   useEffect(() => {
     if (!usesExternalSessionState) setLocalSessionState({ draft: "", selectedMcpRefs: [] });
     setAttachmentError(null);
+    historyIndexRef.current = null;
+    draftBeforeHistoryRef.current = "";
   }, [conversationId, usesExternalSessionState]);
+  useEffect(() => {
+    historyIndexRef.current = null;
+    draftBeforeHistoryRef.current = "";
+  }, [messageHistoryKey]);
+
+  function updateHistoryDraft(value: string) {
+    updateDraft(value);
+    requestAnimationFrame(() => {
+      const textarea = textareaRef.current;
+      if (textarea) textarea.setSelectionRange(value.length, value.length);
+    });
+  }
+
+  function navigateMessageHistory(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if ((event.key !== "ArrowUp" && event.key !== "ArrowDown") || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !messageHistory.length) return false;
+    const textarea = event.currentTarget;
+    if (textarea.selectionStart !== textarea.selectionEnd) return false;
+    if (event.key === "ArrowUp" && textarea.selectionStart !== 0) return false;
+    if (event.key === "ArrowDown" && textarea.selectionEnd !== textarea.value.length) return false;
+
+    if (event.key === "ArrowUp") {
+      if (historyIndexRef.current === null) draftBeforeHistoryRef.current = draft;
+      const nextIndex = Math.min((historyIndexRef.current ?? -1) + 1, messageHistory.length - 1);
+      historyIndexRef.current = nextIndex;
+      updateHistoryDraft(messageHistory[nextIndex]);
+      event.preventDefault();
+      return true;
+    }
+
+    if (historyIndexRef.current === null) return false;
+    const nextIndex = historyIndexRef.current - 1;
+    historyIndexRef.current = nextIndex >= 0 ? nextIndex : null;
+    updateHistoryDraft(nextIndex >= 0 ? messageHistory[nextIndex] : draftBeforeHistoryRef.current);
+    event.preventDefault();
+    return true;
+  }
+
+  function handleDraftChange(value: string) {
+    if (historyIndexRef.current !== null) {
+      historyIndexRef.current = null;
+      draftBeforeHistoryRef.current = "";
+    }
+    updateDraft(value);
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     const content = draft.trim();
     if ((!content && pendingImageAttachments.length === 0) || archived || attachmentUploadCount > 0) return;
+    historyIndexRef.current = null;
+    draftBeforeHistoryRef.current = "";
     updateDraft("");
     const refs = [...activeSessionState.selectedMcpRefs, ...selectedAgents.map((name) => `agent:${name}`)];
     if (activeSessionState.webSearchEnabled) refs.push("builtin:web-access");
@@ -152,7 +204,7 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
   return <form className="composer" onSubmit={submit}>
     <div className="composer-status-row"><div className="queue-status" role="status">{t("chat.queue", { count: queueCount, noun: queueCount === 1 ? t("chat.queueMessage") : t("chat.queueMessages") })}</div><ContextUsageIndicator conversationId={conversationId} draft={draft} conversationRevision={conversationRevision} modelSelectionKey={contextModelKey} canCompact={!archived && !runActive} compacting={compacting} onCompact={() => void onCompact()} /></div>
     <div className="composer-input-wrap">
-      <ComposerInput draft={draft} archived={archived} runActive={runActive} textareaRef={textareaRef} onDraftChange={updateDraft} onPaste={pasteImages} delegateMentionCandidates={delegateMentionCandidates} onCompleteDelegateMention={completeDelegateMention} pendingImageAttachments={pendingImageAttachments} attachmentUploadCount={attachmentUploadCount} attachmentError={attachmentError} onRemoveImage={(attachment) => void removeImageAttachment(attachment)} />
+      <ComposerInput draft={draft} archived={archived} runActive={runActive} textareaRef={textareaRef} onDraftChange={handleDraftChange} onPaste={pasteImages} onHistoryNavigate={navigateMessageHistory} delegateMentionCandidates={delegateMentionCandidates} onCompleteDelegateMention={completeDelegateMention} pendingImageAttachments={pendingImageAttachments} attachmentUploadCount={attachmentUploadCount} attachmentError={attachmentError} onRemoveImage={(attachment) => void removeImageAttachment(attachment)} />
       <div className="composer-controls">
         <ComposerCapabilities conversationId={conversationId} project={project} archived={archived} projectPolicyVersion={projectPolicyVersion} submissionId={submissionId} sessionState={activeSessionState} onSessionStateChange={updateSessionState} imageInputRef={imageInputRef} attachmentUploadCount={attachmentUploadCount} attachmentLimitReached={pendingImageAttachments.length >= 8} onImageFiles={(files) => void addImageFiles(files)} onFocusDraft={() => textareaRef.current?.focus()} />
         <ComposerActions conversationId={conversationId} profiles={profiles} modelIdsByProfile={modelIdsByProfile} selectedProfileId={selectedProfileId} selectedModelId={selectedModelId} selectedModelCapability={selectedModelCapability} modelSelectionDisabled={modelSelectionDisabled} onModelSelect={onModelSelect} onVisionInputChange={onVisionInputChange} runActive={runActive} cancelling={cancelling} canStop={canStop} submitDisabled={(!draft.trim() && pendingImageAttachments.length === 0) || archived || attachmentUploadCount > 0} onCancel={onCancel} />

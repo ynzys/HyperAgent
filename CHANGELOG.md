@@ -6,6 +6,8 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+- Replace the default app / shortcut icon with a rounded H mark on a cyan-to-green gradient, and drop the H from the sidebar title so that row is text-only.
+
 ## [0.2.39] - 2026-09-16
 
 - 修复 Windows 升级时偶发安装器提示 app.exe 尚未退出的问题：启动安装器前先停止 Runtime sidecar，并短暂等待继承的进程句柄释放。

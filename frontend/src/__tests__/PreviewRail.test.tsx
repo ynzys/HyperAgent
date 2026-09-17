@@ -369,6 +369,25 @@ describe("PreviewRail", () => {
     expect(screen.queryByRole("menu", { name: "Actions for notes.md" })).not.toBeInTheDocument();
   });
 
+  it("renames resources in an application dialog instead of a native prompt", async () => {
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [{ name: "notes.md", path: "notes.md", kind: "file" }] });
+    const renameResource = vi.spyOn(api, "renameResource").mockResolvedValue({ name: "renamed.md", path: "renamed.md", kind: "file" });
+
+    render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
+    fireEvent.contextMenu(await screen.findByRole("button", { name: "notes.md" }), { clientX: 20, clientY: 20 });
+    fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
+
+    const dialog = screen.getByRole("dialog", { name: "Rename notes.md" });
+    const input = screen.getByRole("textbox", { name: "Name" });
+    expect(input).toHaveValue("notes.md");
+
+    fireEvent.change(input, { target: { value: "renamed.md" } });
+    fireEvent.submit(dialog);
+
+    await waitFor(() => expect(renameResource).toHaveBeenCalledWith(project.id, "notes.md", "renamed.md"));
+    expect(screen.queryByRole("dialog", { name: "Rename notes.md" })).not.toBeInTheDocument();
+  });
+
   it("keeps the fallback local HTML preview mounted while editing its source", async () => {
     vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [{ name: "site/index.html", path: "site/index.html", kind: "file" }] });
     vi.spyOn(api, "resourceContent").mockResolvedValue({ path: "site/index.html", name: "index.html", media_type: "text/html", content: "<h1>Preview</h1>", revision: "1" });

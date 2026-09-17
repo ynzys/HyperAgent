@@ -1,6 +1,6 @@
 import { ATTACHMENT_MARKER_PREFIX, LEGACY_ATTACHMENT_MARKER_PREFIX } from "./product";
-import { Bot, User } from "lucide-react";
-import { useState } from "react";
+import { Bot, Check, Copy, Pencil, User, X } from "lucide-react";
+import { type FormEvent, useState } from "react";
 import { api, type Message, type MessageAttachment } from "./api";
 import "./MessageView.css";
 import { useI18n } from "./i18n";
@@ -17,7 +17,7 @@ function stripThinkingBlocks(content: string) {
   return content.replace(THINKING_BLOCK, "").trim();
 }
 
-function visibleUserContent(content: string) {
+export function visibleUserMessageContent(content: string) {
   return content.replace(INTERNAL_ATTACHMENT_MARKERS, "").trim();
 }
 
@@ -66,16 +66,49 @@ function formatMessageTimestamp(timestamp: string) {
   }).format(date);
 }
 
-export function MessageView({ message, onPreviewImage, onOpenReference }: { message: Message; onPreviewImage?: (attachment: MessageAttachment) => void; onOpenReference?: (reference: ChatReference) => void }) {
+export function MessageView({ message, onPreviewImage, onOpenReference, editable = false, editing = false, onStartEdit, onCancelEdit, onSubmitEdit }: { message: Message; onPreviewImage?: (attachment: MessageAttachment) => void; onOpenReference?: (reference: ChatReference) => void; editable?: boolean; editing?: boolean; onStartEdit?: () => void; onCancelEdit?: () => void; onSubmitEdit?: (content: string) => Promise<void> }) {
   const { t, formatDateTime } = useI18n();
   const [unavailableAttachmentIds, setUnavailableAttachmentIds] = useState<Set<string>>(() => new Set());
+  const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState("");
+  const [submittingEdit, setSubmittingEdit] = useState(false);
   if (message.role === "system") {
     return <article className="message system" role="status"><div className="message-content">{message.content}</div></article>;
   }
 
   const assistant = message.role === "assistant";
-  const content = assistant ? visibleAssistantContent(message.content) : visibleUserContent(message.content);
+  const content = assistant ? visibleAssistantContent(message.content) : visibleUserMessageContent(message.content);
   const timestamp = messageTimestamp(message);
+  const copied = copiedMessageId === message.id;
+
+  async function copyMessage() {
+    if (!content) return;
+    try {
+      await navigator.clipboard.writeText(content);
+      setCopiedMessageId(message.id);
+      window.setTimeout(() => setCopiedMessageId((current) => current === message.id ? null : current), 2_000);
+    } catch {
+      // Clipboard access can be unavailable in an embedded or non-secure surface.
+    }
+  }
+
+  function startEdit() {
+    setEditDraft(content);
+    onStartEdit?.();
+  }
+
+  async function submitEdit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const nextContent = editDraft.trim();
+    if (!nextContent || submittingEdit || !onSubmitEdit) return;
+    setSubmittingEdit(true);
+    try {
+      await onSubmitEdit(nextContent);
+    } finally {
+      setSubmittingEdit(false);
+    }
+  }
+
   return (
     <article className={`message ${message.role}`}>
       <div className="message-role">
@@ -83,7 +116,15 @@ export function MessageView({ message, onPreviewImage, onOpenReference }: { mess
         <span className="message-role-label">{assistant ? t("chat.assistant") : t("chat.you")}</span>
       </div>
       <div className="message-content">
-        {content ? <ChatLinkedText content={content} onOpenReference={onOpenReference} referenceLabel={(value) => t("chat.openReference", { value })} /> : message.state === "streaming" ? <span className="typing">{t("chat.thinking")}</span> : null}
+        {editing
+          ? <form className="message-inline-editor" onSubmit={submitEdit}>
+            <textarea value={editDraft} onChange={(event) => setEditDraft(event.target.value)} aria-label={t("chat.editMessage")} autoFocus disabled={submittingEdit} rows={2} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} />
+            <div className="message-inline-editor-actions">
+              <button type="button" onClick={onCancelEdit} disabled={submittingEdit} title={t("chat.cancelEditMessage")} aria-label={t("chat.cancelEditMessage")}><X size={15} aria-hidden="true" /></button>
+              <button type="submit" disabled={!editDraft.trim() || submittingEdit} title={submittingEdit ? t("chat.sendingEditedMessage") : t("chat.sendEditedMessage")} aria-label={submittingEdit ? t("chat.sendingEditedMessage") : t("chat.sendEditedMessage")}><Check size={15} aria-hidden="true" /></button>
+            </div>
+          </form>
+          : content ? <ChatLinkedText content={content} onOpenReference={onOpenReference} referenceLabel={(value) => t("chat.openReference", { value })} /> : message.state === "streaming" ? <span className="typing">{t("chat.thinking")}</span> : null}
         {message.attachments && message.attachments.length > 0 && <div className="message-image-attachments">
           {message.attachments.map((attachment) => {
             const unavailable = unavailableAttachmentIds.has(attachment.id);
@@ -95,7 +136,15 @@ export function MessageView({ message, onPreviewImage, onOpenReference }: { mess
           })}
         </div>}
       </div>
-      {timestamp && <time className="message-timestamp" dateTime={timestamp}>{formatDateTime(timestamp, { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}</time>}
+      {timestamp && <div className="message-meta">
+        <time className="message-timestamp" dateTime={timestamp}>{formatDateTime(timestamp, { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}</time>
+        {!editing && content && <button type="button" className="message-copy" onClick={() => void copyMessage()} title={copied ? t("chat.copiedMessage") : t("chat.copyMessage")} aria-label={copied ? t("chat.copiedMessage") : t("chat.copyMessage")}>
+          {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+        </button>}
+        {!editing && editable && content && <button type="button" className="message-edit" onClick={startEdit} title={t("chat.editMessage")} aria-label={t("chat.editMessage")}>
+          <Pencil size={14} aria-hidden="true" />
+        </button>}
+      </div>}
     </article>
   );
 }

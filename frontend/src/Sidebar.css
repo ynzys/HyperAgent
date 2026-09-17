@@ -42,18 +42,6 @@
   color: var(--text-strong);
 }
 
-.brand-mark {
-  width: 22px;
-  height: 22px;
-  display: grid;
-  place-items: center;
-  border-radius: var(--radius-sm);
-  background: var(--accent);
-  color: var(--accent-text);
-  font-size: var(--font-size-control);
-  font-weight: 800;
-}
-
 .beta {
   margin-left: auto;
   color: var(--text-muted);

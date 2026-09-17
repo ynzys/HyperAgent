@@ -199,6 +199,7 @@ export function useRunLifecycle({
       const conversation = runStatus ? { ...current.conversation, active_run_status: runStatus } : current.conversation;
       return { ...current, messages, runs, conversation };
     }});
+    if (runStatus) dispatch({ type: "SET_CONVERSATION_RUN_STATUS", conversationId, status: runStatus });
   }
 
   function applyApprovalEvent(conversationId: string, runId: string, kind: "approval_required" | "approval_resolved", payload: unknown) {
@@ -216,7 +217,10 @@ export function useRunLifecycle({
         if (
           selectedConversationIdRef.current === conversationId
           && approvalEventVersionsRef.current.get(conversationId) === refreshVersion
-        ) dispatch({ type: "SET_CONVERSATION", value: refreshed });
+        ) {
+          dispatch({ type: "SET_CONVERSATION", value: refreshed });
+          dispatch({ type: "SET_CONVERSATION_RUN_STATUS", conversationId, status: refreshed.conversation.active_run_status || activeRun(refreshed.runs)?.status || null });
+        }
       })
       .catch(() => {
         if (

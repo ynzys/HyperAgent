@@ -10,6 +10,7 @@ export type ConversationRowProps = {
   item: Conversation;
   selected: boolean;
   runActive: boolean;
+  runStatus?: string | null;
   menuOpen: boolean;
   renaming: boolean;
   renameValue: string;
@@ -27,23 +28,21 @@ export type ConversationRowProps = {
   onPinToTop: (item: Conversation) => void;
 };
 
-function conversationStamp(value: string) {
-  const date = new Date(value);
-  const sameYear = date.getFullYear() === new Date().getFullYear();
-  return new Intl.DateTimeFormat(undefined, sameYear
-    ? { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }
-    : { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).format(date);
+function conversationUpdatedAt(value: string) {
+  return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
 }
 
 export function ConversationRow({
-  item, selected, runActive, menuOpen, renaming, renameValue, busy,
+  item, selected, runActive, runStatus, menuOpen, renaming, renameValue, busy,
   onSelect, onToggleMenu, onOpenMenu, onBeginRename, onRename, onRenameValueChange,
   onCancelRename, onArchive, onRestore, onDelete, onPinToTop,
 }: ConversationRowProps) {
   const { t } = useI18n();
   const archived = item.lifecycle_state === "archived";
   const runIsActive = runActive;
+  const waitingForToolApproval = runStatus === "waiting_approval";
   const blockedActionMessage = t("workspace.blockedChatAction");
+  const updatedAt = conversationUpdatedAt(item.updated_at);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const opensUp = useMenuOpensUp(menuOpen, menuRef);
@@ -68,9 +67,9 @@ export function ConversationRow({
               <button type="button" onClick={onCancelRename} disabled={busy}>{t("common.cancel")}</button>
             </div>
           </form>
-        : <button type="button" className="conversation-select" onClick={() => void onSelect(item.id)}>
+        : <button type="button" className="conversation-select" onClick={() => void onSelect(item.id)} title={t("workspace.chatUpdatedAt", { name: item.title, time: updatedAt })} aria-label={t("workspace.chatUpdatedAt", { name: item.title, time: updatedAt })}>
             <span className="conversation-title">{item.title}</span>
-            <span className="conversation-meta">{runIsActive ? t("workspace.running") : archived ? t("workspace.archived") : conversationStamp(item.updated_at)}</span>
+            {runIsActive && <span className={`conversation-status${waitingForToolApproval ? " awaiting-approval" : ""}`}>{waitingForToolApproval ? t("workspace.awaitingToolApproval") : t("workspace.running")}</span>}
           </button>}
       <div className="conversation-menu-wrap" data-action-menu="conversation">
         <button type="button" ref={triggerRef} className="conversation-menu-trigger" aria-label={t("workspace.chatActionsFor", { name: item.title })} aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => onToggleMenu(item.id)} disabled={busy}><MoreHorizontal size={16} /></button>

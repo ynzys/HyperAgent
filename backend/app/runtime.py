@@ -1588,7 +1588,7 @@ def _portable_text_content(content: Any) -> str | None:
 
 
 def _portable_image_placeholder(block: dict[str, Any], message: Any) -> str | None:
-    """Describe an image block without replaying its binary payload to a text model."""
+    """Describe an image block without replaying its binary payload to the model."""
 
     if block.get("type") not in {"image", "image_url", "input_image"}:
         return None
@@ -1610,7 +1610,7 @@ def _portable_image_placeholder(block: dict[str, Any], message: Any) -> str | No
     details = source_path or media_type or "image data"
     if source_path and media_type:
         details = f"{source_path} ({media_type})"
-    return f"[Image omitted for this text-only model: {details}]"
+    return f"[Image omitted from tool result: {details}]"
 
 
 def _portable_image_content(message: Any) -> str | None:
@@ -1644,6 +1644,7 @@ def _portable_message(
     *,
     preserve_provider_blocks: bool = False,
     allow_image_input: bool = True,
+    textify_tool_images: bool = False,
 ) -> Any:
     """Remove provider-private text block metadata before cross-provider replay.
 
@@ -1655,7 +1656,9 @@ def _portable_message(
     """
 
     content = getattr(message, "content", None)
-    portable_image = None if allow_image_input else _portable_image_content(message)
+    is_tool_message = getattr(message, "type", None) == "tool"
+    should_textify_images = not allow_image_input or (textify_tool_images and is_tool_message)
+    portable_image = _portable_image_content(message) if should_textify_images else None
     if portable_image is not None:
         model_copy = getattr(message, "model_copy", None)
         if callable(model_copy):
@@ -1680,12 +1683,14 @@ def _portable_messages(
     *,
     preserve_provider_blocks: bool = False,
     allow_image_input: bool = True,
+    textify_tool_images: bool = False,
 ) -> list[Any]:
     return [
         _portable_message(
             message,
             preserve_provider_blocks=preserve_provider_blocks,
             allow_image_input=allow_image_input,
+            textify_tool_images=textify_tool_images,
         )
         for message in messages
     ]
@@ -2496,12 +2501,14 @@ def _portable_model_call_result(
     *,
     preserve_provider_blocks: bool = False,
     allow_image_input: bool = True,
+    textify_tool_images: bool = False,
 ) -> Any:
     if hasattr(result, "model_response") and getattr(result, "model_response", None) is not None:
         model_response = _portable_model_call_result(
             result.model_response,
             preserve_provider_blocks=preserve_provider_blocks,
             allow_image_input=allow_image_input,
+            textify_tool_images=textify_tool_images,
         )
         if model_response is not result.model_response:
             return replace(result, model_response=model_response)
@@ -2512,6 +2519,7 @@ def _portable_model_call_result(
             result.result,
             preserve_provider_blocks=preserve_provider_blocks,
             allow_image_input=allow_image_input,
+            textify_tool_images=textify_tool_images,
         )
         if portable_result != result.result:
             return replace(result, result=portable_result)
@@ -2521,6 +2529,7 @@ def _portable_model_call_result(
         result,
         preserve_provider_blocks=preserve_provider_blocks,
         allow_image_input=allow_image_input,
+        textify_tool_images=textify_tool_images,
     )
 
 
@@ -2529,8 +2538,14 @@ def _portable_history_policy(
     *,
     preserve_provider_blocks: bool = False,
     allow_image_input: bool = True,
+    textify_tool_images: bool = False,
 ) -> Any:
-    """Normalize provider history and remove unsupported image input at the model boundary."""
+    """Normalize provider history and remove unsupported image input at the model boundary.
+
+    Chat Completions permits visual user input but does not accept image content
+    blocks in ``role: tool`` messages, so those tool results are textified even
+    for visual-capable models when ``textify_tool_images`` is enabled.
+    """
 
     class PortableHistoryMiddleware(AgentMiddleware):
         def wrap_model_call(self, model_request, handler):
@@ -2538,6 +2553,7 @@ def _portable_history_policy(
                 model_request.messages,
                 preserve_provider_blocks=preserve_provider_blocks,
                 allow_image_input=allow_image_input,
+                textify_tool_images=textify_tool_images,
             )
             if portable_messages != model_request.messages:
                 model_request = model_request.override(messages=portable_messages)
@@ -2545,6 +2561,7 @@ def _portable_history_policy(
                 handler(model_request),
                 preserve_provider_blocks=preserve_provider_blocks,
                 allow_image_input=allow_image_input,
+                textify_tool_images=textify_tool_images,
             )
 
     return PortableHistoryMiddleware()
@@ -3781,6 +3798,10 @@ class DeepAgentsAdapter:
                                     ))
                                 preserve_provider_blocks = request.profile.provider is ModelProvider.GOOGLE_GENAI
                                 allow_image_input = _allow_image_input(request.capability)
+                                textify_tool_images = (
+                                    request.profile.provider is ModelProvider.OPENAI_COMPATIBLE
+                                    and request.profile.request_protocol is RequestProtocol.CHAT_COMPLETIONS
+                                )
                                 vision_fallback_used = False
 
                                 def record_vision_rejection(message: str) -> bool:
@@ -3829,6 +3850,7 @@ class DeepAgentsAdapter:
                                         AgentMiddleware,
                                         preserve_provider_blocks=preserve_provider_blocks,
                                         allow_image_input=allow_image_input,
+                                        textify_tool_images=textify_tool_images,
                                     ),
                                     _base_chat_tool_policy(
                                         AgentMiddleware,
@@ -4020,6 +4042,7 @@ class DeepAgentsAdapter:
                                                 AgentMiddleware,
                                                 preserve_provider_blocks=preserve_provider_blocks,
                                                 allow_image_input=allow_image_input,
+                                                textify_tool_images=textify_tool_images,
                                             ),
                                             _native_tool_policy(
                                                 AgentMiddleware,
@@ -4089,6 +4112,7 @@ class DeepAgentsAdapter:
                                                 AgentMiddleware,
                                                 preserve_provider_blocks=preserve_provider_blocks,
                                                 allow_image_input=allow_image_input,
+                                                textify_tool_images=textify_tool_images,
                                             ),
                                             _native_tool_policy(
                                                 AgentMiddleware,
@@ -4366,6 +4390,10 @@ class DeepAgentsAdapter:
                     model.profile = {**(getattr(model, "profile", None) or {}), **capability_model_profile(request.capability)}
                     preserve_provider_blocks = request.profile.provider is ModelProvider.GOOGLE_GENAI
                     allow_image_input = _allow_image_input(request.capability)
+                    textify_tool_images = (
+                        request.profile.provider is ModelProvider.OPENAI_COMPATIBLE
+                        and request.profile.request_protocol is RequestProtocol.CHAT_COMPLETIONS
+                    )
                     backend = _conversation_history_backend(FilesystemBackend, StateBackend(), runtime_dir=self.runtime_dir)
                     _install_summarization_override()
                     summarization = _summarization_middleware(
@@ -4387,6 +4415,7 @@ class DeepAgentsAdapter:
                                 summarization._apply_event_to_messages(messages, previous_event),
                                 preserve_provider_blocks=preserve_provider_blocks,
                                 allow_image_input=allow_image_input,
+                                textify_tool_images=textify_tool_images,
                             )
                             cutoff_index = summarization._determine_cutoff_index(effective_messages)
                             if cutoff_index <= 0:
@@ -4424,6 +4453,7 @@ class DeepAgentsAdapter:
                                         AgentMiddleware,
                                         preserve_provider_blocks=preserve_provider_blocks,
                                         allow_image_input=allow_image_input,
+                                        textify_tool_images=textify_tool_images,
                                     ),
                                     _base_chat_tool_policy(AgentMiddleware),
                                     ManualCompactionMiddleware(),

@@ -3,9 +3,9 @@
   position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr) 26px;
-  align-items: start;
+  align-items: center;
   gap: 2px;
-  padding: 4px;
+  padding: 2px 4px;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -22,9 +22,11 @@
 
 .conversation-select {
   min-width: 0;
-  padding: 5px;
-  display: grid;
-  gap: 4px;
+  min-height: var(--control-height-inline);
+  padding: 0 5px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
   border: 0;
   border-radius: var(--radius-xs);
   background: transparent;
@@ -35,16 +37,21 @@
 .conversation-select:hover { color: var(--text-strong); }
 
 .conversation-title {
+  min-width: 0;
+  flex: 1 1 auto;
   overflow: hidden;
   font-size: var(--font-size-control);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.conversation-meta {
+.conversation-status {
+  flex: 0 0 auto;
   color: var(--text-muted);
   font-size: var(--font-size-meta);
 }
+
+.conversation-status.awaiting-approval { color: var(--context-warning); }
 
 .conversation-menu-wrap { position: relative; }
 

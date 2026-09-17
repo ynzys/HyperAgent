@@ -99,18 +99,93 @@
   overflow-wrap: anywhere;
 }
 
-.message-timestamp {
-  margin-top: 5px;
+.message-inline-editor {
+  width: min(480px, 100%);
+  display: grid;
+  gap: 6px;
+}
+
+.message-inline-editor textarea {
+  width: 100%;
+  min-height: 66px;
   display: block;
+  resize: vertical;
+  padding: 8px 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--text);
+  font: inherit;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
+.message-inline-editor textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.message-inline-editor-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 3px;
+}
+
+.message-inline-editor-actions button {
+  width: 28px;
+  height: 28px;
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.message-inline-editor-actions button[type="submit"] { color: var(--accent); }
+.message-inline-editor-actions button:hover:not(:disabled) { background: var(--surface-hover); color: var(--text); }
+.message-inline-editor-actions button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.message-inline-editor-actions button:disabled { opacity: .55; cursor: default; }
+
+.message-meta {
+  margin-top: 5px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: fit-content;
+  color: var(--text-muted);
+}
+
+.message-timestamp {
   color: var(--text-muted);
   font-size: var(--font-size-meta);
   line-height: 1.4;
 }
 
-.message.user .message-timestamp {
+.message.user .message-meta {
   margin-left: auto;
-  width: fit-content;
 }
+
+.message-copy,
+.message-edit {
+  width: 24px;
+  height: 24px;
+  display: inline-grid;
+  place-items: center;
+  margin: -4px -4px -4px 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.message-copy:hover,
+.message-edit:hover { background: var(--surface-hover); color: var(--text); }
+.message-copy:focus-visible,
+.message-edit:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.message-copy:active,
+.message-edit:active { color: var(--accent); }
 
 .message.system {
   margin: 0 0 22px;

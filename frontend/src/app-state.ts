@@ -55,6 +55,7 @@ export type AppAction =
   | { type: "SET_CONVERSATIONS"; value: Conversation[] | ((prev: Conversation[]) => Conversation[]) }
   | { type: "SET_PROJECT_CONVERSATIONS"; projectId: string; stateFilter: ConversationState; items: Conversation[] }
   | { type: "PATCH_CACHED_CONVERSATION"; value: Conversation }
+  | { type: "SET_CONVERSATION_RUN_STATUS"; conversationId: string; status: string | null }
   | { type: "SET_EXPANDED_PROJECTS"; value: Set<string> }
   | { type: "SET_LOADING_CONVERSATION_PROJECTS"; value: Set<string> }
   | { type: "SET_CATALOGS"; value: Record<string, ModelCatalog> }
@@ -175,6 +176,22 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         ? conversationLists[state.project.id]?.[state.conversationListState] || state.conversations
         : state.conversations;
       return { ...state, conversationLists, conversations: visibleConversations };
+    }
+
+    case "SET_CONVERSATION_RUN_STATUS": {
+      const patchStatus = (item: Conversation) => item.id === action.conversationId ? { ...item, active_run_status: action.status } : item;
+      const conversationLists = Object.fromEntries(Object.entries(state.conversationLists).map(([projectId, lists]) => [
+        projectId,
+        Object.fromEntries(Object.entries(lists).map(([stateFilter, items]) => [stateFilter, items?.map(patchStatus)])),
+      ]));
+      return {
+        ...state,
+        conversationLists,
+        conversations: state.conversations.map(patchStatus),
+        conversation: state.conversation?.conversation.id === action.conversationId
+          ? { ...state.conversation, conversation: patchStatus(state.conversation.conversation) }
+          : state.conversation,
+      };
     }
 
     case "SET_EXPANDED_PROJECTS":

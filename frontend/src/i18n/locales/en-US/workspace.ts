@@ -45,6 +45,8 @@ export const workspace = {
   "workspace.openFolderToAddProject": "Open a local folder to add a project.",
   "workspace.chatName": "Chat name",
   "workspace.running": "Running",
+  "workspace.awaitingToolApproval": "Awaiting tool approval",
+  "workspace.chatUpdatedAt": "{name}, updated {time}",
   "workspace.chatActionsFor": "Chat actions for {name}",
   "workspace.blockedChatAction": "Cancel the active Run before archiving or deleting this chat.",
   "workspace.cancelActiveRun": "Cancel the active Run before archiving or deleting.",

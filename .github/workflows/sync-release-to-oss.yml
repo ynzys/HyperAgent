@@ -57,13 +57,6 @@ jobs:
             --out release-artifacts/latest.json
       - name: Verify updater manifest
         run: python scripts/test-upgrade-contract.py --manifest release-artifacts/latest.json
-      - name: Generate download page
-        run: |
-          python scripts/make-download-page.py \
-            --manifest release-artifacts/latest.json \
-            --dist release-artifacts \
-            --base-url "${{ vars.UPDATE_BASE_URL }}" \
-            --out release-artifacts/download.html
       - name: Install ossutil
         run: |
           wget -q https://gosspublic.alicdn.com/ossutil/v2/2.2.1/ossutil-2.2.1-linux-amd64.zip -O /tmp/ossutil.zip
@@ -83,6 +76,15 @@ jobs:
             -e "${OSS_ENDPOINT}" -i "${OSS_ACCESS_KEY_ID}" -k "${OSS_ACCESS_KEY_SECRET}" \
             --sign-version v4 --region "${OSS_REGION}" \
             --cache-control no-cache
+      - name: Generate and upload retained download page
+        run: |
+          python scripts/collect-release-manifests.py --ossutil /tmp/ossutil --out release-manifests --keep 3
+          manifests=()
+          for manifest in release-manifests/*.json; do manifests+=(--manifest "$manifest"); done
+          python scripts/make-download-page.py "${manifests[@]}" \
+            --dist release-artifacts \
+            --base-url "${{ vars.UPDATE_BASE_URL }}" \
+            --out release-artifacts/download.html
 
           /tmp/ossutil cp -f release-artifacts/download.html "oss://${OSS_BUCKET}/${{ steps.product.outputs.ossPrefix }}/download.html" \
             -e "${OSS_ENDPOINT}" -i "${OSS_ACCESS_KEY_ID}" -k "${OSS_ACCESS_KEY_SECRET}" \

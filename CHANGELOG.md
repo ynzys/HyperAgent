@@ -8,9 +8,9 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [0.2.39] - 2026-09-16
 
-- Reduce intermittent Windows update failures by stopping the Runtime sidecar and waiting briefly for inherited process handles to close before launching the installer.
-- Keep the update-exit delay Windows-only; macOS continues replacing the application bundle without an unnecessary pause.
-- Bump release version to `0.2.39`.
+- 修复 Windows 升级时偶发安装器提示 app.exe 尚未退出的问题：启动安装器前先停止 Runtime sidecar，并短暂等待继承的进程句柄释放。
+- 退出前等待仅应用于 Windows；macOS 直接替换应用包，不引入额外延迟。
+- 版本号升级到 `0.2.39`。
 
 ## [0.2.38] - 2026-09-16
 

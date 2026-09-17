@@ -6,6 +6,7 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+- Stop treating ordinary slash-separated chat text as file or folder links. Only URLs, explicit markdown/code references, known file suffixes, trailing-slash directories, and anchored filesystem paths stay clickable.
 - Replace the default app / shortcut icon with a rounded H mark on a cyan-to-green gradient, and drop the H from the sidebar title so that row is text-only.
 
 ## [0.2.39] - 2026-09-16

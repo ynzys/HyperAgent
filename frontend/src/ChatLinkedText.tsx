@@ -12,8 +12,19 @@ const RESOURCE_SUFFIXES = new Set([
   "aac", "avi", "bmp", "c", "cfg", "conf", "cpp", "css", "csv", "doc", "docx", "env", "flac", "gif", "gitignore", "go", "h", "hpp", "htm", "html", "ico", "ini", "java", "jpeg", "jpg", "js", "json", "jsx", "log", "m4a", "md", "mdx", "mkv", "mov", "mp3", "mp4", "odp", "ods", "odt", "ogg", "pdf", "png", "ppt", "pptx", "ps1", "py", "rs", "scss", "sh", "sql", "svg", "toml", "ts", "tsx", "txt", "wav", "webm", "webp", "xls", "xlsx", "xml", "yaml", "yml",
 ]);
 
+const POSIX_ROOT_SEGMENTS = new Set([
+  "applications", "bin", "data", "dev", "etc", "home", "library", "mnt", "opt", "private", "proc", "root", "sbin", "tmp", "usr", "users", "var", "volumes",
+]);
+
+const LINGUISTIC_SLASH_PHRASES = new Set([
+  "a/b", "and/or", "c/o", "either/or", "he/she", "her/his", "him/her", "his/her", "i/o", "in/out", "input/output", "left/right", "max/min", "min/max", "n/a", "on/off", "output/input", "pass/fail", "plus/minus", "r/w", "read/write", "s/t", "she/he", "start/end", "tcp/ip", "true/false", "up/down", "w/o", "w/r", "write/read", "y/n", "yes/no",
+  "上/下", "前/后", "成功/失败", "是/否", "文件/目录", "开/关", "开始/结束", "左/右", "保留/删除", "男/女", "输入/输出", "读/写",
+]);
+
 const CHAT_REFERENCE_PATTERN = /\[([^\]\r\n]+)\]\(([^)\r\n]+)\)|`([^`\r\n]+)`|https?:\/\/[^\s<>"`]+|[A-Za-z]:[\\/][^\s<>"`|?*]+|~[\\/][^\s<>"`|?*]+|\/[^\s<>"`|?*]+|(?:\.{1,2}[\\/])?[\p{L}\p{N}_@().-]+(?:[\\/][^\s<>"`|?*]+)+|[\p{L}\p{N}_@()-]+\.[A-Za-z][A-Za-z0-9]{0,9}/giu;
 const TERMINAL_PUNCTUATION = /[.,;!?，。；！？、]+$/u;
+const MIME_TYPE_PATTERN = /^(application|audio|font|image|message|model|multipart|text|video)\/[a-z0-9!#$&^_.+-]+$/i;
+const NUMERIC_SLASH_PATTERN = /^\d{1,4}[/-]\d{1,2}(?:[/-]\d{1,4})?$/;
 
 function trimUnbalancedClosers(value: string) {
   let result = value;
@@ -42,6 +53,47 @@ function normalizePathReference(value: string) {
   return value.replace(/#L\d+(?:C\d+)?$/i, "").replace(/:\d+(?::\d+)?$/, "");
 }
 
+function pathSegments(path: string) {
+  return path.replace(/^[\\/]+/, "").replace(/[\\/]+$/, "").split(/[\\/]+/).filter((segment) => segment && segment !== "." && segment !== "~");
+}
+
+function resourceSuffix(path: string) {
+  const last = pathSegments(path).at(-1) || "";
+  if (last.startsWith(".") && !last.slice(1).includes(".") && RESOURCE_SUFFIXES.has(last.slice(1).toLowerCase())) {
+    return last.slice(1).toLowerCase();
+  }
+  const dot = last.lastIndexOf(".");
+  if (dot <= 0) return "";
+  const suffix = last.slice(dot + 1).toLowerCase();
+  return RESOURCE_SUFFIXES.has(suffix) ? suffix : "";
+}
+
+function isAnchoredPath(path: string) {
+  if (/^[A-Za-z]:[\\/]/.test(path) || path.startsWith("~/") || path.startsWith("~\\") || /^\.{1,2}[\\/]/.test(path)) return true;
+  if (!path.startsWith("/")) return false;
+  const root = pathSegments(path)[0]?.toLowerCase();
+  return Boolean(root && POSIX_ROOT_SEGMENTS.has(root));
+}
+
+function isLinguisticSlashPhrase(path: string) {
+  const normalized = path.replace(/[\\/]+$/, "").toLowerCase();
+  if (LINGUISTIC_SLASH_PHRASES.has(normalized)) return true;
+  const segments = pathSegments(path);
+  return segments.length === 2 && segments.every((segment) => /^[A-Za-z0-9]{1,2}$/.test(segment));
+}
+
+function isLikelyPath(path: string, explicit: boolean) {
+  if (!path || MIME_TYPE_PATTERN.test(path) || NUMERIC_SLASH_PATTERN.test(path) || isLinguisticSlashPhrase(path)) return false;
+  if (/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(path)) return false;
+  const suffix = resourceSuffix(path);
+  const hasSeparator = path.includes("/") || path.includes("\\");
+  if (suffix) return true;
+  if (!hasSeparator) return false;
+  if (isAnchoredPath(path)) return true;
+  if (/[\\/]$/.test(path) && pathSegments(path).length >= 2) return true;
+  return explicit && pathSegments(path).length >= 2;
+}
+
 function classifyReference(value: string, explicit = false): ChatReference | null {
   const normalized = normalizeCandidate(value.trim());
   if (/^https?:\/\//i.test(normalized)) {
@@ -54,14 +106,7 @@ function classifyReference(value: string, explicit = false): ChatReference | nul
   }
 
   const path = normalizePathReference(normalized);
-  const suffix = path.split(/[\\/]/).pop()?.split(".").pop()?.toLowerCase() || "";
-  const hasPathSeparator = path.includes("/") || path.includes("\\");
-  if (/^\d{1,4}[/-]\d{1,2}[/-]\d{1,4}$/.test(path)) return null;
-  if (!hasPathSeparator && !RESOURCE_SUFFIXES.has(suffix)) return null;
-  if (/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(path)) return null;
-  const isAbsoluteOrExplicit = /^[A-Za-z]:[\\/]/.test(path) || path.startsWith("~/") || path.startsWith("~\\") || path.startsWith("/") || /^\.{1,2}[\\/]/.test(path);
-  if (!explicit && !isAbsoluteOrExplicit && /[^\x00-\x7F]/.test(path) && !RESOURCE_SUFFIXES.has(suffix) && !/[\\/]$/.test(path)) return null;
-  return { kind: "path", value: path };
+  return isLikelyPath(path, explicit) ? { kind: "path", value: path } : null;
 }
 
 export function parseChatText(content: string): ChatTextSegment[] {

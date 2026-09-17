@@ -95,6 +95,19 @@ describe("MessageView", () => {
     expect(screen.getByRole("button", { name: "Open 中文/资料/" })).toBeInTheDocument();
   });
 
+  it("does not treat slash-separated words or MIME types as paths", () => {
+    const onOpenReference = vi.fn();
+    const message = { id: "slash-words", role: "assistant" as const, content: "Use and/or with I/O; MIME is text/html and image/png. Real file: frontend/src/App.tsx", state: "complete", created_at: new Date().toISOString() };
+
+    render(<MessageView message={message} onOpenReference={onOpenReference} />);
+
+    expect(screen.queryByRole("button", { name: "Open and/or" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open I/O" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open text/html" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open image/png" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open frontend/src/App.tsx" })).toBeInTheDocument();
+  });
+
   it("recognizes home-relative paths for macOS local preview", () => {
     const onOpenReference = vi.fn();
     const message = { id: "home-path", role: "assistant" as const, content: "Open ~/Documents/notes.md.", state: "complete", created_at: new Date().toISOString() };

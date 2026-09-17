@@ -101,48 +101,59 @@
 
 .message-inline-editor {
   width: min(480px, 100%);
-  display: grid;
-  gap: 6px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--border-input);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
 }
 
 .message-inline-editor textarea {
+  box-sizing: border-box;
   width: 100%;
-  min-height: 66px;
+  min-height: 64px;
+  max-height: min(320px, 42vh);
+  flex: 1 1 auto;
   display: block;
-  resize: vertical;
-  padding: 8px 9px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface-raised);
-  color: var(--text);
-  font: inherit;
-  line-height: 1.6;
+  resize: none;
+  padding: 13px;
+  overflow-y: auto;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text-strong);
+  font-size: var(--font-size-body);
+  line-height: 1.5;
   white-space: pre-wrap;
 }
 
-.message-inline-editor textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.message-inline-editor:focus-within { border-color: var(--accent-muted); }
 
 .message-inline-editor-actions {
+  min-height: 42px;
   display: flex;
+  align-items: center;
   justify-content: flex-end;
-  gap: 3px;
+  gap: 6px;
+  padding: 4px 6px 6px;
 }
 
 .message-inline-editor-actions button {
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   display: inline-grid;
   place-items: center;
   padding: 0;
   border: 0;
-  border-radius: var(--radius-xs);
+  border-radius: 50%;
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
 }
 
 .message-inline-editor-actions button[type="submit"] { color: var(--accent); }
-.message-inline-editor-actions button:hover:not(:disabled) { background: var(--surface-hover); color: var(--text); }
+.message-inline-editor-actions button:hover:not(:disabled) { background: var(--surface-hover); color: var(--text-strong); }
 .message-inline-editor-actions button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .message-inline-editor-actions button:disabled { opacity: .55; cursor: default; }
 

@@ -127,7 +127,7 @@ export function MessageView({ message, onPreviewImage, onOpenReference, editable
           </form>
           : content
             ? assistant
-              ? <ChatMarkdown content={content} onOpenReference={onOpenReference} referenceLabel={(value) => t("chat.openReference", { value })} imageLabel={(value) => t("chat.openImage", { value })} copyLabel={t("chat.copyCode")} copiedLabel={t("chat.copiedCode")} />
+              ? <ChatMarkdown content={content} streaming={message.state === "streaming"} onOpenReference={onOpenReference} referenceLabel={(value) => t("chat.openReference", { value })} imageLabel={(value) => t("chat.openImage", { value })} copyLabel={t("chat.copyCode")} copiedLabel={t("chat.copiedCode")} />
               : <ChatLinkedText content={content} onOpenReference={onOpenReference} referenceLabel={(value) => t("chat.openReference", { value })} />
             : message.state === "streaming" ? <span className="typing">{t("chat.thinking")}</span> : null}
         {message.attachments && message.attachments.length > 0 && <div className="message-image-attachments">

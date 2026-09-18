@@ -1,4 +1,4 @@
-import { Children, createContext, useContext, useMemo, useState, type ReactNode } from "react";
+import { Children, createContext, memo, useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import { Check, Copy } from "lucide-react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -6,23 +6,32 @@ import { ChatReferenceText, classifyChatReference, type ChatReference } from "./
 
 type OpenReference = (reference: ChatReference) => void;
 
-interface ChatMarkdownContextValue {
+/** Latest callbacks, read through a stable identity so memoized pieces never re-render for a new closure. */
+interface ChatMarkdownActions {
   onOpenReference?: OpenReference | undefined;
   referenceLabel: (value: string) => string;
   imageLabel: (value: string) => string;
+}
+
+interface ChatMarkdownLabels {
   copyLabel: string;
   copiedLabel: string;
 }
 
-const ChatMarkdownContext = createContext<ChatMarkdownContextValue>({
+const ChatMarkdownActionsContext = createContext<ChatMarkdownActions>({
   referenceLabel: (value) => value,
   imageLabel: (value) => value,
+});
+
+const ChatMarkdownLabelsContext = createContext<ChatMarkdownLabels>({
   copyLabel: "Copy code",
   copiedLabel: "Copied",
 });
 
 function useMarkdownActions() {
-  return useContext(ChatMarkdownContext);
+  const actions = useContext(ChatMarkdownActionsContext);
+  const { copyLabel, copiedLabel } = useContext(ChatMarkdownLabelsContext);
+  return { ...actions, copyLabel, copiedLabel };
 }
 
 function transformChatUrl(value: string) {
@@ -30,6 +39,49 @@ function transformChatUrl(value: string) {
 }
 
 const REMARK_PLUGINS = [remarkGfm];
+
+/** A list item, blockquote, table row, or indented continuation: never a cut point. */
+const STRUCTURAL_LINE = /^(?:(?:[-*+]|\d+[.)])\s|>|\||(?:\t| {4,})\S)/;
+const FENCE_LINE = /^(`{3,}|~{3,})/;
+
+/**
+ * End offset of the last block that can no longer change while text streams in,
+ * or 0 when nothing is stable yet.
+ *
+ * Only blank-line and closing-fence boundaries are used, and only between plain
+ * blocks: a list, table, or blockquote can continue across a blank line, so those
+ * are skipped. The final block always stays unstable because appended text can
+ * still reshape it.
+ */
+export function frozenBoundary(text: string): number {
+  const candidates: number[] = [];
+  const lines = text.split("\n");
+  let fence: { marker: string; length: number } | null = null;
+  let offset = 0;
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index] ?? "";
+    offset += line.length + 1;
+    const fenceMatch = FENCE_LINE.exec(line.trimStart());
+    if (fenceMatch) {
+      const run = fenceMatch[1]!;
+      if (fence === null) fence = { marker: run[0]!, length: run.length };
+      else if (run[0] === fence.marker && run.length >= fence.length) {
+        fence = null;
+        // A closed fence is a complete block; the next block stays unstable.
+        candidates.push(offset);
+      }
+      continue;
+    }
+    if (fence !== null) continue;
+    if (line.trim() !== "") continue;
+    const previous = lines[index - 1] ?? "";
+    const next = lines.slice(index + 1).find((candidate) => candidate.trim() !== "");
+    if (next === undefined) continue;
+    if (STRUCTURAL_LINE.test(previous) || STRUCTURAL_LINE.test(next)) continue;
+    candidates.push(offset);
+  }
+  return candidates.length > 0 ? candidates[candidates.length - 1]! : 0;
+}
 
 function codeText(children: ReactNode) {
   return Children.toArray(children)
@@ -236,25 +288,78 @@ const MARKDOWN_COMPONENTS: Components = {
   img: MarkdownImage,
 };
 
-export function ChatMarkdown({ content, onOpenReference, referenceLabel, imageLabel, copyLabel, copiedLabel }: {
+/** A block of text that can no longer change; memoized so appends never re-parse it. */
+const FrozenPiece = memo(function FrozenPiece({ text }: { text: string }) {
+  return (
+    <ReactMarkdown remarkPlugins={REMARK_PLUGINS} skipHtml urlTransform={transformChatUrl} components={MARKDOWN_COMPONENTS}>
+      {text}
+    </ReactMarkdown>
+  );
+});
+
+export function ChatMarkdown({ content, streaming = false, onOpenReference, referenceLabel, imageLabel, copyLabel, copiedLabel }: {
   content: string;
+  /** Grow this document incrementally: only the unstable tail re-parses per update. */
+  streaming?: boolean;
   onOpenReference?: OpenReference | undefined;
   referenceLabel: (value: string) => string;
   imageLabel: (value: string) => string;
   copyLabel: string;
   copiedLabel: string;
 }) {
-  const value = useMemo<ChatMarkdownContextValue>(
-    () => ({ onOpenReference, referenceLabel, imageLabel, copyLabel, copiedLabel }),
-    [onOpenReference, referenceLabel, imageLabel, copyLabel, copiedLabel],
-  );
-  return (
-    <ChatMarkdownContext.Provider value={value}>
-      <div className="message-markdown">
+  // Callbacks arrive as fresh closures from the parent; keep the provider value
+  // stable and read the latest through a ref, otherwise every memoized piece
+  // re-renders on each streaming update and the freeze buys nothing.
+  const actionsRef = useRef<ChatMarkdownActions>({ onOpenReference, referenceLabel, imageLabel });
+  actionsRef.current = { onOpenReference, referenceLabel, imageLabel };
+  const actionsValue = useMemo<ChatMarkdownActions>(() => ({
+    get onOpenReference() {
+      return actionsRef.current.onOpenReference;
+    },
+    referenceLabel: (value: string) => actionsRef.current.referenceLabel(value),
+    imageLabel: (value: string) => actionsRef.current.imageLabel(value),
+  }), []);
+  const labelsValue = useMemo<ChatMarkdownLabels>(() => ({ copyLabel, copiedLabel }), [copyLabel, copiedLabel]);
+  // Frozen pieces and how much source they cover. Refs, not state: advancing the
+  // boundary is part of the render that already happens for the new chunk.
+  const piecesRef = useRef<string[]>([]);
+  const frozenLengthRef = useRef(0);
+  let body: ReactNode;
+  if (!streaming) {
+    // Settled text is parsed once, in one pass, exactly like an unstreamed reply.
+    piecesRef.current = [];
+    frozenLengthRef.current = 0;
+    body = (
+      <ReactMarkdown remarkPlugins={REMARK_PLUGINS} skipHtml urlTransform={transformChatUrl} components={MARKDOWN_COMPONENTS}>
+        {content}
+      </ReactMarkdown>
+    );
+  } else {
+    if (frozenLengthRef.current > 0 && !content.startsWith(piecesRef.current.join(""))) {
+      // The text was rewritten (edit or resend) rather than appended: start over.
+      piecesRef.current = [];
+      frozenLengthRef.current = 0;
+    }
+    const boundary = frozenBoundary(content);
+    if (boundary > frozenLengthRef.current) {
+      piecesRef.current = [...piecesRef.current, content.slice(frozenLengthRef.current, boundary)];
+      frozenLengthRef.current = boundary;
+    }
+    const tail = content.slice(frozenLengthRef.current);
+    body = (
+      <>
+        {piecesRef.current.map((piece, index) => <FrozenPiece key={index} text={piece} />)}
         <ReactMarkdown remarkPlugins={REMARK_PLUGINS} skipHtml urlTransform={transformChatUrl} components={MARKDOWN_COMPONENTS}>
-          {content}
+          {tail}
         </ReactMarkdown>
-      </div>
-    </ChatMarkdownContext.Provider>
+      </>
+    );
+  }
+  return (
+    <ChatMarkdownActionsContext.Provider value={actionsValue}>
+      <ChatMarkdownLabelsContext.Provider value={labelsValue}>
+        <div className="message-markdown">{body}</div>
+      </ChatMarkdownLabelsContext.Provider>
+    </ChatMarkdownActionsContext.Provider>
   );
 }

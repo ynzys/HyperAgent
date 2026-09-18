@@ -6,6 +6,16 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+- Render assistant replies as GitHub-flavored Markdown: headings, lists, tables, and fenced code with a language label and copy button. User messages stay plain text bubbles.
+- Turn each Run into one timeline of `user -> reasoning -> tool rows -> answer` instead of a separate event log: tool rows show status, duration, path, and errors, the row itself toggles its result, and file tools carry a bounded card (4000 chars / 40 lines / 12-line read preview, flagged when truncated).
+- Show provider reasoning as a collapsible "Thought" row. Reasoning gets its own channel and never enters the assistant body; OpenAI-compatible endpoints are read from the SSE bytes the client drops, Anthropic and Gemini fall back to content blocks.
+- Keep long streamed replies responsive: the settled prefix of the message is frozen, so only the unstable tail re-parses as text arrives.
+- Keep the reader's place. Content that grows above the viewport no longer drags the view down, a floating control returns to the newest answer and resumes following, and opening a row keeps that row under the pointer.
+- Add a chat display preference under Settings -> Appearance: Standard follows a running task, Compact leaves the process collapsed until asked.
+- Refresh the preview explorer and open file tabs when a tool may have changed files, without overwriting unsaved edits and without collapsing expanded folders.
+- Default new sessions to web search on, with per-capability switches under Settings -> Web access -> New session defaults.
+- Drop the redundant "Local" badge from the sidebar brand row.
+- Review follow-ups from a five-round audit: streaming and settled rendering now agree for lists and indented fences, reasoning is published before the text it preceded, tool card content is redacted like the argument summary, and the process strip and row toggles share one type size.
 - Stop treating ordinary slash-separated chat text as file or folder links. Only URLs, explicit markdown/code references, known file suffixes, trailing-slash directories, and anchored filesystem paths stay clickable.
 - Replace the default app / shortcut icon with a rounded H mark on a cyan-to-green gradient, and drop the H from the sidebar title so that row is text-only.
 

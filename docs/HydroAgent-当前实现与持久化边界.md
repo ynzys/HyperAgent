@@ -2,7 +2,7 @@
 
 > 后续能力研发的执行顺序和阶段状态见 [能力扩展研发指南](HydroAgent-能力扩展研发指南.md)；本文只记录代码已经实现的事实和持久化边界。
 
-> 状态：实现事实快照（`v0.2.39`，2026-09-16）。事实优先级：当前代码 > 本文；当代码与本文冲突时以代码为准。本文已复核 Skill M2、MCP M3、M4 Web Access、权限、持久化边界、UI 基线、自动升级第一阶段，以及 M5a Agent Profile 的安装、直接运行、多选委派和显式 `@agent` 指定。
+> 状态：实现事实快照（`v0.2.39` 发布版 + 未发布改动，2026-09-18）。事实优先级：当前代码 > 本文；当代码与本文冲突时以代码为准。本文已复核 Skill M2、MCP M3、M4 Web Access、权限、持久化边界、UI 基线、自动升级第一阶段、M5a Agent Profile 的安装、直接运行、多选委派和显式 `@agent` 指定，以及聊天区显示改造（正文 GFM、工具行时间线、推理通道、流式与滚动、显示偏好）、预览区与工具联动和网页能力默认。
 >
 > 用途：说明当前可运行系统的边界。其他设计文档描述目标架构或后续提案；两者冲突时，以本文件和代码为准。
 >
@@ -74,7 +74,7 @@ React 只通过本机 HTTP/SSE API 访问数据。它不读取 SQLite，不持�
 | 工作区布局 | 已完成 | 左侧项目与会话，中央聊天与可调节 Shell 面板，右侧可收起资源预览；支持预览区最大化切换与 Native 预览安全加固。 |
 | 设置 | 已完成 | 模型配置、上下文阈值、外观设置、Skills、MCP、Web Access 和 Environment；左下角保留快速主题切换。 |
 | 模型选择与上下文显示 | 已完成 | Composer 模型菜单、Profile/模型能力编辑（含手动增删模型 ID）、模型 ID 溢出 hover、上下文估算。 |
-| UI 统一与本地化 | 已完成（`1ba6c0db`） | 全局字号 token、控件高度、圆角层级、开关主题状态、同类表单宽度、Lucide 图标和交互反馈已统一；工作区 Local 文案已 i18n 化。 |
+| UI 统一与本地化 | 已完成（`1ba6c0db`） | 全局字号 token、控件高度、圆角层级、开关主题状态、同类表单宽度、Lucide 图标和交互反馈已统一。 |
 | 图片预览 | 已完成 | 缩放（滚轮/按钮/fit 模式）、拖拽平移、缩放徽章固定可见区右下角；无滚动条闪动。 |
 | 前端应用协调层 | 已完成本轮拆分 | `App` 仅负责页面装配与跨域 wiring；纯状态、项目导航和 Run 生命周期分别位于 `app-state`、`useWorkspaceNavigation`、`useRunLifecycle`。 |
 | 工具权限管理与原生工具挂载 | 已完成（`v0.2.0` 收口） | PermissionPolicy 持久化到 Project、Run 快照；两档预设：Controlled access / Full access。Controlled access 通过 `LocalShellBackend` 将文件、命令、子 Agent 和 MCP 调用全部置于 Approval，Full access 直接执行；历史 Chat only / Project full access 配置读取时收敛为 Controlled access。原生 interrupt → Approval → resume 完整链路及 Composer/Settings 双入口均已保留。 |
@@ -92,6 +92,11 @@ React 只通过本机 HTTP/SSE API 访问数据。它不读取 SQLite，不持�
 | DENY 执行期兜底（2026-08-07） | 已完成 | local_shell 后端包装为策略守卫子类：execute/filesystem read/write 的 DENY 在执行前返回拒绝结果，不触碰宿主；异步路径经协议层默认委托到 sync 覆盖同样生效。 |
 | 容量与索引（2026-08-07） | 已完成 | context usage 不走完整 detail、只读估算所需消息（`conversation_user_assistant_messages`）；预计算 `system_tokens` 模块常量 + 算术求和消除重复 tokenize（`count_tokens_approximately` 可加性）；tree 同路径 mtime 短期缓存 sorted entries（256 条上限整表清空）；SQLite 补 5 个二级索引（messages/approvals/artifacts/conversations）；SSE 空轮询退避 0.05→0.5s。 |
 | 质量门禁与可复现（2026-08-07） | 已完成 | 根级 `scripts/check.ps1`（backend pytest + frontend test/build）固化正确 cwd；README 验证命令改正；vitest setup 拦截未 mock fetch/EventSource；依赖固定为 lockfile 实际版本，typescript/vite 移入 devDependencies。 |
+| 聊天区显示：正文与过程时间线（2026-09-18） | 已完成 | 助手正文按 GFM 渲染（标题/列表/表格/围栏代码，代码块带语言与复制），用户消息保持纯文本气泡；一轮变成 `用户 → 推理行 → 工具行* → 正文` 的时间线，工具行按调用合并显示状态、耗时、路径与错误，行本身可收展，文件类行携带**有界**结果卡片（4000 字符 / 40 行 / 读取预览 12 行，超出标 `truncated`）；旧的独立事件日志视图已移除。路径与 URL 命中收紧后仍可点击，点击路径打开右侧预览且不顺带展开卡片。 |
+| 聊天区显示：推理通道（2026-09-18） | 已完成 | 推理与可见正文在后端分流（`AssistantResponseFilter`），以 `assistant_reasoning` 事件落库并在前端合并成「已思考 / 思考中」折叠行，**推理不进入助手正文**；openai 兼容两种协议由 SSE 旁路（`backend/app/reasoning_tap.py`，只读线上字节、原样透传，仅包装同步 `httpx.Client`）恢复被客户端丢弃的字段，anthropic / gemini 走内容块兜底；终态 Run 的推理按 1 天回收（`prune_terminal_reasoning`）。 |
+| 聊天区显示：流式、滚动与显示偏好（2026-09-18） | 已完成 | 长回复流式渲染只重解析不稳定的尾部（冻结已完成块，围栏与容器感知），并在正文达批处理阈值前先冲刷推理以保证流序；内容高度变化由 `ResizeObserver` 驱动，读者在底部时贴底、翻上去后保持阅读位置（含小数修正余量），点开某行时以被点控件为锚；底部悬浮「回到最新」按钮可一键到底并恢复跟随；设置 → 外观新增「对话显示」（标准 / 紧凑），紧凑下运行中不自动展开过程。 |
+| 预览区与工具联动、网页能力默认（2026-09-18） | 已完成 | 工具改过文件后（`write` / `edit` / `shell`，以及无法分类的工具）预览区自行重读根目录与**已展开**的目录并保留展开状态，同时刷新未编辑的文件标签内容，绝不覆盖未保存的编辑；预览区关闭时只标失效、打开时重读；网页能力默认（`webSearchEnabled` / `webResearchEnabled`）作为设备偏好保存，可在设置 → 网页访问 → 「新会话默认」开关，新会话按此预置输入区能力。 |
+| Tool 事件 payload 的 detail（2026-09-18） | 已完成 | 文件类工具额外携带有界 `detail`（模型给出的写入/替换内容或工具返回的读取预览），**shell 输出永不进入任何字段**；内容文本按文件语法脱敏（敏感词必须是键结尾、认证 scheme 被消费），参数摘要仍只进脱敏的 `input.summary`；`tool.started` 与 `tool.completed` 各自自包含地携带同一份 detail。合同见 [RunEvent 当前合同](RunEvent-当前合同.md)。 |
 
 ## 5. 审查结论与后续守门
 

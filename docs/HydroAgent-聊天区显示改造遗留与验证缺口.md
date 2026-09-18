@@ -2,7 +2,7 @@
 
 状态：2026-09-18 记录。来源为「聊天区显示大改造」交付前的定向五轮代码审查（16 个提交、58 个文件、+4208/−386）。
 
-本文只收录**未能证实为缺陷**、**未覆盖的验证**、以及**已确认但属刻意取舍**的条目。已证实并修复的问题不在此列（见对应提交与测试）。
+本文只收录**未能证实为缺陷**、**未覆盖的验证**、以及**已确认但属刻意取舍**的条目。已证实并修复的问题不在此列：它们见提交 `42175ce`（审查修正）及其测试，涉及 `frontend/src/ChatMarkdown.tsx`、`frontend/src/RunTimeline.css`、`backend/app/runtime.py`、`backend/app/run_event_payloads.py`、`backend/app/reasoning_tap.py`、`docs/RunEvent-当前合同.md`。
 
 ## 一、未证实为缺陷，但已知脆弱
 

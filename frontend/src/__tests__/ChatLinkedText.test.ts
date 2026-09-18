@@ -36,4 +36,10 @@ describe("parseChatText", () => {
     expect(references("文件/目录可以保留/删除；frontend/src is a folder without evidence.")).toEqual([]);
     expect(references("`and/or` and [label](text/html) stay plain.")).toEqual([]);
   });
+
+  it("does not treat packages, git refs, hostnames, or fragment links as files", () => {
+    expect(references("`@scope/pkg` and `origin/main` plus `example.com/docs`.")).toEqual([]);
+    expect(references("See [section](#heading) and javascript:alert(1).")).toEqual([]);
+    expect(references("Open feat/login without a file suffix.")).toEqual([]);
+  });
 });

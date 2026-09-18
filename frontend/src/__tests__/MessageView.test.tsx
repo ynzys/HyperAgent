@@ -95,6 +95,65 @@ describe("MessageView", () => {
     expect(screen.getByRole("button", { name: "Open 中文/资料/" })).toBeInTheDocument();
   });
 
+  it("opens windows directories and inline html files from assistant markdown", () => {
+    const onOpenReference = vi.fn();
+    const message = {
+      id: "daily-html",
+      role: "assistant" as const,
+      content: "已保存为 `test.html`，在 `C:\\workspace\\work\\daily` 目录下，双击即可在浏览器打开。",
+      state: "complete",
+      created_at: new Date().toISOString(),
+    };
+
+    render(<MessageView message={message} onOpenReference={onOpenReference} />);
+    fireEvent.click(screen.getByRole("button", { name: "Open test.html" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open C:\\workspace\\work\\daily" }));
+
+    expect(onOpenReference.mock.calls.map(([reference]) => reference)).toEqual([
+      { kind: "path", value: "test.html" },
+      { kind: "path", value: "C:\\workspace\\work\\daily" },
+    ]);
+  });
+
+  it("renders assistant markdown without turning fenced code into path openers", () => {
+    const onOpenReference = vi.fn();
+    const message = {
+      id: "markdown-fence",
+      role: "assistant" as const,
+      content: "Done.\n\n```ts\nimport { App } from \"frontend/src/App.tsx\";\n```\n\nOpen `frontend/src/App.tsx`.",
+      state: "complete",
+      created_at: new Date().toISOString(),
+    };
+
+    render(<MessageView message={message} onOpenReference={onOpenReference} />);
+
+    expect(screen.getByText("Done.")).toBeInTheDocument();
+    expect(screen.getByText('import { App } from "frontend/src/App.tsx";')).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Open frontend/src/App.tsx" })).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Open frontend/src/App.tsx" }));
+    expect(onOpenReference).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not open javascript, fragments, packages, or git refs from assistant markdown", () => {
+    const onOpenReference = vi.fn();
+    const message = {
+      id: "markdown-false-positives",
+      role: "assistant" as const,
+      content: "See [bad](javascript:alert(1)), [section](#heading), `origin/main`, `@scope/pkg`, and [docs](https://example.com/help).",
+      state: "complete",
+      created_at: new Date().toISOString(),
+    };
+
+    render(<MessageView message={message} onOpenReference={onOpenReference} />);
+
+    expect(screen.queryByRole("button", { name: "Open javascript:alert(1)" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open #heading" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open origin/main" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open @scope/pkg" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open https://example.com/help" }));
+    expect(onOpenReference).toHaveBeenCalledWith({ kind: "url", value: "https://example.com/help" });
+  });
+
   it("does not treat slash-separated words or MIME types as paths", () => {
     const onOpenReference = vi.fn();
     const message = { id: "slash-words", role: "assistant" as const, content: "Use and/or with I/O; MIME is text/html and image/png. Real file: frontend/src/App.tsx", state: "complete", created_at: new Date().toISOString() };

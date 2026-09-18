@@ -16,12 +16,19 @@ const POSIX_ROOT_SEGMENTS = new Set([
   "applications", "bin", "data", "dev", "etc", "home", "library", "mnt", "opt", "private", "proc", "root", "sbin", "tmp", "usr", "users", "var", "volumes",
 ]);
 
+const GIT_REF_ROOTS = new Set(["origin", "heads", "remotes", "refs", "upstream"]);
+
 const LINGUISTIC_SLASH_PHRASES = new Set([
   "a/b", "and/or", "c/o", "either/or", "he/she", "her/his", "him/her", "his/her", "i/o", "in/out", "input/output", "left/right", "max/min", "min/max", "n/a", "on/off", "output/input", "pass/fail", "plus/minus", "r/w", "read/write", "s/t", "she/he", "start/end", "tcp/ip", "true/false", "up/down", "w/o", "w/r", "write/read", "y/n", "yes/no",
   "上/下", "前/后", "成功/失败", "是/否", "文件/目录", "开/关", "开始/结束", "左/右", "保留/删除", "男/女", "输入/输出", "读/写",
 ]);
 
-const CHAT_REFERENCE_PATTERN = /\[([^\]\r\n]+)\]\(([^)\r\n]+)\)|`([^`\r\n]+)`|https?:\/\/[^\s<>"`]+|[A-Za-z]:[\\/][^\s<>"`|?*]+|~[\\/][^\s<>"`|?*]+|\/[^\s<>"`|?*]+|(?:\.{1,2}[\\/])?[\p{L}\p{N}_@().-]+(?:[\\/][^\s<>"`|?*]+)+|[\p{L}\p{N}_@()-]+\.[A-Za-z][A-Za-z0-9]{0,9}/giu;
+const BARE_CANDIDATE_PATTERN = /https?:\/\/[^\s<>"`]+|[A-Za-z]:[\\/][^\s<>"`|?*]+|~[\\/][^\s<>"`|?*]+|\/[^\s<>"`|?*]+|(?:\.{1,2}[\\/])?[\p{L}\p{N}_@().-]+(?:[\\/][^\s<>"`|?*]+)+|[\p{L}\p{N}_@()-]+\.[A-Za-z][A-Za-z0-9]{0,9}/giu;
+const CHAT_REFERENCE_PATTERN = new RegExp(
+  String.raw`\[([^\]\r\n]+)\]\(([^)\r\n]+)\)` + "|`([^`\\r\\n]+)`|" + BARE_CANDIDATE_PATTERN.source,
+  "giu",
+);
+const HOSTNAME_PATTERN = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}$/i;
 const TERMINAL_PUNCTUATION = /[.,;!?，。；！？、]+$/u;
 const MIME_TYPE_PATTERN = /^(application|audio|font|image|message|model|multipart|text|video)\/[a-z0-9!#$&^_.+-]+$/i;
 const NUMERIC_SLASH_PATTERN = /^\d{1,4}[/-]\d{1,2}(?:[/-]\d{1,4})?$/;
@@ -82,20 +89,28 @@ function isLinguisticSlashPhrase(path: string) {
   return segments.length === 2 && segments.every((segment) => /^[A-Za-z0-9]{1,2}$/.test(segment));
 }
 
+function looksLikeHostname(segment: string) {
+  return Boolean(segment) && !resourceSuffix(segment) && HOSTNAME_PATTERN.test(segment);
+}
+
 function isLikelyPath(path: string, explicit: boolean) {
   if (!path || MIME_TYPE_PATTERN.test(path) || NUMERIC_SLASH_PATTERN.test(path) || isLinguisticSlashPhrase(path)) return false;
   if (/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(path)) return false;
+  const segments = pathSegments(path);
+  const first = segments[0] || "";
+  if (first.startsWith("@") || GIT_REF_ROOTS.has(first.toLowerCase()) || looksLikeHostname(first)) return false;
   const suffix = resourceSuffix(path);
   const hasSeparator = path.includes("/") || path.includes("\\");
   if (suffix) return true;
   if (!hasSeparator) return false;
   if (isAnchoredPath(path)) return true;
-  if (/[\\/]$/.test(path) && pathSegments(path).length >= 2) return true;
-  return explicit && pathSegments(path).length >= 2;
+  if (/[\\/]$/.test(path) && segments.length >= 2) return true;
+  return explicit && segments.length >= 2;
 }
 
-function classifyReference(value: string, explicit = false): ChatReference | null {
+export function classifyChatReference(value: string, explicit = false): ChatReference | null {
   const normalized = normalizeCandidate(value.trim());
+  if (!normalized || normalized.startsWith("#")) return null;
   if (/^https?:\/\//i.test(normalized)) {
     try {
       const url = new URL(normalized);
@@ -109,10 +124,10 @@ function classifyReference(value: string, explicit = false): ChatReference | nul
   return isLikelyPath(path, explicit) ? { kind: "path", value: path } : null;
 }
 
-export function parseChatText(content: string): ChatTextSegment[] {
+function parseReferenceText(content: string, pattern: RegExp): ChatTextSegment[] {
   const segments: ChatTextSegment[] = [];
   let cursor = 0;
-  for (const match of content.matchAll(CHAT_REFERENCE_PATTERN)) {
+  for (const match of content.matchAll(new RegExp(pattern.source, pattern.flags))) {
     const index = match.index;
     if (index > cursor) segments.push({ text: content.slice(cursor, index) });
     const markdownLabel = match[1];
@@ -120,7 +135,7 @@ export function parseChatText(content: string): ChatTextSegment[] {
     const codeTarget = match[3];
     const raw = match[0];
     const candidate = markdownTarget || codeTarget || raw;
-    const reference = classifyReference(candidate, Boolean(markdownTarget || codeTarget));
+    const reference = classifyChatReference(candidate, Boolean(markdownTarget || codeTarget));
     if (!reference) {
       segments.push({ text: raw });
     } else if (markdownTarget) {
@@ -137,11 +152,57 @@ export function parseChatText(content: string): ChatTextSegment[] {
   return segments;
 }
 
-export function ChatLinkedText({ content, onOpenReference, referenceLabel }: { content: string; onOpenReference?: (reference: ChatReference) => void; referenceLabel: (value: string) => string }) {
+export function parseChatText(content: string): ChatTextSegment[] {
+  return parseReferenceText(content, CHAT_REFERENCE_PATTERN);
+}
+
+export function parseProseChatText(content: string): ChatTextSegment[] {
+  return parseReferenceText(content, BARE_CANDIDATE_PATTERN);
+}
+
+export function ChatReferenceText({
+  content,
+  mode = "plain",
+  onOpenReference,
+  referenceLabel,
+}: {
+  content: string;
+  mode?: "plain" | "prose";
+  onOpenReference?: (reference: ChatReference) => void;
+  referenceLabel: (value: string) => string;
+}) {
   if (!onOpenReference) return <>{content}</>;
-  const nodes: ReactNode[] = parseChatText(content).map((segment, index) => {
+  const segments = mode === "prose" ? parseProseChatText(content) : parseChatText(content);
+  const nodes: ReactNode[] = segments.map((segment, index) => {
     if (!segment.reference) return segment.text;
-    return <button type="button" className={`message-content-link${segment.code ? " message-content-link-code" : ""}`} key={`${segment.reference.kind}:${segment.reference.value}:${index}`} onClick={() => onOpenReference(segment.reference!)} title={referenceLabel(segment.reference.value)} aria-label={referenceLabel(segment.reference.value)}>{segment.text}</button>;
+    return (
+      <button
+        type="button"
+        className={`message-content-link${segment.code ? " message-content-link-code" : ""}`}
+        key={`${segment.reference.kind}:${segment.reference.value}:${index}`}
+        onClick={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          onOpenReference(segment.reference!);
+        }}
+        title={referenceLabel(segment.reference.value)}
+        aria-label={referenceLabel(segment.reference.value)}
+      >
+        {segment.text}
+      </button>
+    );
   });
   return <>{nodes}</>;
+}
+
+export function ChatLinkedText({
+  content,
+  onOpenReference,
+  referenceLabel,
+}: {
+  content: string;
+  onOpenReference?: (reference: ChatReference) => void;
+  referenceLabel: (value: string) => string;
+}) {
+  return <ChatReferenceText content={content} mode="plain" onOpenReference={onOpenReference} referenceLabel={referenceLabel} />;
 }

@@ -52,6 +52,8 @@ export const chat = {
   "chat.attachmentUnavailable": "附件数据不再可用：{name}",
   "chat.attachmentDataUnavailable": "附件数据不可用",
   "chat.openReference": "打开 {value}",
+  "chat.copyCode": "复制代码",
+  "chat.copiedCode": "已复制",
   "chat.runActive": "任务正在运行",
   "chat.queuedRuntime": "已排队，等待运行时",
   "chat.startingRuntime": "正在启动运行时",

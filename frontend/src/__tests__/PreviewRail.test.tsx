@@ -306,8 +306,41 @@ describe("PreviewRail", () => {
     render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} previewOpenRequest={{ kind: "path", path: "/Users/me/notes.md", requestId: "posix-local-path" }} />);
 
     expect(await screen.findByRole("heading", { name: "POSIX note" })).toBeInTheDocument();
-    expect(resourceMetadata).toHaveBeenCalledWith(project.id, "/Users/me/notes.md");
     expect(resourceMetadata).not.toHaveBeenCalledWith(project.id, "Users/me/notes.md");
+  });
+
+  it("opens a windows project folder from an absolute chat path", async () => {
+    const dailyProject: Project = { ...project, canonical_path: "C:\\workspace\\work\\daily" };
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
+    vi.spyOn(api, "resourceMetadata").mockRejectedValue(new Error("Project or path not found"));
+    vi.spyOn(api, "localPreviewMetadata").mockRejectedValue(new Error("Local path not found"));
+    const openProjectDirectory = vi.spyOn(api, "openProjectDirectory").mockResolvedValue({ ok: true });
+
+    render(<PreviewRail project={dailyProject} open onClose={vi.fn()} onNotice={vi.fn()} previewOpenRequest={{ kind: "path", path: "C:\\workspace\\work\\daily", requestId: "project-root-dir" }} />);
+
+    await waitFor(() => expect(openProjectDirectory).toHaveBeenCalledWith(dailyProject.id));
+  });
+
+  it("opens a basename html file through the project-root local fallback", async () => {
+    const dailyProject: Project = { ...project, canonical_path: "C:\\workspace\\work\\daily" };
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
+    vi.spyOn(api, "resourceMetadata").mockRejectedValue(new Error("Project or path not found"));
+    vi.spyOn(api, "localPreviewMetadata").mockImplementation(async (path) => {
+      if (path === "C:\\workspace\\work\\daily\\test.html") return { kind: "file", path, name: "test.html" };
+      throw new Error("Local path not found");
+    });
+    vi.spyOn(api, "localPreviewContent").mockResolvedValue({
+      path: "C:\\workspace\\work\\daily\\test.html",
+      name: "test.html",
+      media_type: "text/html",
+      content: "<h1>Saved</h1>",
+      revision: "1",
+    });
+    vi.spyOn(api, "localPreviewUrl").mockReturnValue("about:blank");
+
+    render(<PreviewRail project={dailyProject} open onClose={vi.fn()} onNotice={vi.fn()} previewOpenRequest={{ kind: "path", path: "test.html", requestId: "html-basename" }} />);
+
+    expect(await screen.findByRole("tab", { name: "test.html" })).toHaveAttribute("aria-selected", "true");
   });
 
   it("opens independent local directories with the system file manager", async () => {

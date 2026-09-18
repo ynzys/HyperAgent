@@ -29,6 +29,164 @@
   line-height: 1.72;
 }
 
+.message.assistant .message-content {
+  white-space: normal;
+}
+
+.message-markdown {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.message-markdown > :first-child { margin-top: 0; }
+.message-markdown > :last-child { margin-bottom: 0; }
+
+.message-markdown p,
+.message-markdown ul,
+.message-markdown ol,
+.message-markdown pre,
+.message-markdown table,
+.message-markdown blockquote {
+  margin: 0 0 12px;
+}
+
+.message-markdown p:last-child,
+.message-markdown ul:last-child,
+.message-markdown ol:last-child,
+.message-markdown blockquote:last-child,
+.message-markdown table:last-child,
+.message-markdown .message-code-block:last-child {
+  margin-bottom: 0;
+}
+
+.message-markdown h1,
+.message-markdown h2,
+.message-markdown h3,
+.message-markdown h4,
+.message-markdown h5,
+.message-markdown h6 {
+  margin: 16px 0 8px;
+  color: var(--text-strong);
+  font-weight: 650;
+  line-height: 1.35;
+}
+
+.message-markdown h1 { font-size: 18px; }
+.message-markdown h2 { font-size: 16px; }
+.message-markdown h3,
+.message-markdown h4,
+.message-markdown h5,
+.message-markdown h6 { font-size: var(--font-size-body); }
+
+.message-markdown ul,
+.message-markdown ol {
+  padding-left: 1.4em;
+}
+
+.message-markdown li { margin: 4px 0; }
+
+.message-markdown blockquote {
+  padding: 0 0 0 12px;
+  border-left: 2px solid var(--border-hover);
+  color: var(--text-secondary);
+}
+
+.message-markdown hr {
+  margin: 14px 0;
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.message-markdown table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+
+.message-markdown th,
+.message-markdown td {
+  padding: 6px 8px;
+  border: 1px solid var(--border-subtle);
+  font-size: var(--font-size-body);
+  text-align: left;
+}
+
+.message-markdown th {
+  background: var(--surface-hover);
+  color: var(--text-strong);
+  font-weight: 650;
+}
+
+.message-markdown :not(pre) > code {
+  padding: 1px 5px;
+  border-radius: var(--radius-xs);
+  background: var(--surface-hover);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-code);
+}
+
+.message-code-block {
+  margin: 0 0 12px;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+}
+
+.message-code-block-chrome {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 28px;
+  padding: 4px 6px 0 10px;
+}
+
+.message-code-block-lang {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-meta);
+  line-height: 1.4;
+}
+
+.message-code-block-copy {
+  width: 28px;
+  height: 28px;
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.message-code-block-copy:hover { background: var(--surface-hover); color: var(--text); }
+.message-code-block-copy:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.message-code-block pre {
+  margin: 0;
+  padding: 8px 12px 12px;
+  overflow: auto;
+  background: transparent;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-code);
+  line-height: 1.55;
+}
+
+.message-code-block code {
+  font-family: inherit;
+  font-size: inherit;
+}
+
+.message-markdown img {
+  max-width: 100%;
+  height: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+
 .message-content-link {
   margin: 0;
   padding: 0;
@@ -46,7 +204,13 @@
 
 .message-content-link:hover { color: var(--text-link-hover); }
 .message-content-link:focus-visible { border-radius: var(--radius-xs); outline: 2px solid var(--accent); outline-offset: 2px; }
-.message-content-link-code { font-family: var(--font-mono); font-size: var(--font-size-code); }
+.message-content-link-code {
+  padding: 1px 5px;
+  border-radius: var(--radius-xs);
+  background: var(--surface-hover);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-code);
+}
 
 .message-image-attachments {
   display: flex;

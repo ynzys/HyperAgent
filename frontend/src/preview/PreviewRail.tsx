@@ -5,7 +5,7 @@ import { ResourceContentView, WebContentView } from "./ResourceContentView";
 import { ResourceContextMenu } from "./ResourceContextMenu";
 import { ResourceTree } from "./ResourceTree";
 import { isEditableResource, isEditableTextEncoding, resourceKind, type ResourceTab } from "./resource-types";
-import type { PreviewOpenRequest } from "./preview-target";
+import { chatPreviewPathCandidates, isAbsoluteChatPath, type PreviewOpenRequest } from "./preview-target";
 import { useI18n } from "../i18n";
 import "./PreviewRail.css";
 
@@ -249,8 +249,11 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onC
       openWebAtUrl(previewOpenRequest.url);
       return;
     }
-    void openPathInPreview(previewOpenRequest.path);
-  }, [previewOpenRequest?.requestId, projectId, activeWorkspaceKey]);
+    const path = previewOpenRequest.path;
+    void openPathInPreview(path).catch((error) => {
+      onNotice(error instanceof Error ? error.message : "Unable to open preview path");
+    });
+  }, [previewOpenRequest, projectId, activeWorkspaceKey]);
 
   useEffect(() => {
     if (!project || !activeWorkspaceKey || !activeTab || activeTab.kind !== "file" || activeTab.source === "attachment") return;
@@ -343,44 +346,39 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onC
     }));
   }
 
+  async function openResolvedResource(resource: TreeItem, local: boolean) {
+    if (resource.kind === "directory") {
+      if (!local && (resource.path === "." || resource.path === project?.canonical_path)) {
+        await openProjectFolder();
+        return;
+      }
+      if (local) await openLocalPathExternally(resource.path);
+      else await openResourceExternally(project!.id, resource.path);
+      return;
+    }
+    if (local) openLocalFile(resource.path, resource.name);
+    else openFile(resource);
+  }
+
   async function openPathInPreview(path: string) {
     if (!project) return;
     let lastError: unknown;
-    try {
-      const resource = await api.resourceMetadata(project.id, path);
-      if (resource.kind === "directory") {
-        await openResourceExternally(project.id, resource.path);
+    const candidates = chatPreviewPathCandidates(path, project.canonical_path);
+    for (const candidate of candidates) {
+      if (candidate === ".") {
+        await openProjectFolder();
         return;
       }
-      openFile(resource);
-      return;
-    } catch (error) {
-      lastError = error;
-    }
-    try {
-      const resource = await api.localPreviewMetadata(path);
-      if (resource.kind === "directory") {
-        await openLocalPathExternally(resource.path);
-        return;
-      }
-      openLocalFile(resource.path, resource.name);
-      return;
-    } catch (error) {
-      lastError = error;
-    }
-
-    // Chat messages can prefix a project-relative path with a slash. Only
-    // attempt this fallback after resolving the original path as a local path,
-    // so POSIX absolute paths (for example /Users/me/notes.md) keep working.
-    const projectRelativePath = path.replace(/^[\\/]+/, "");
-    if (projectRelativePath && projectRelativePath !== path) {
-      try {
-        const resource = await api.resourceMetadata(project.id, projectRelativePath);
-        if (resource.kind === "directory") {
-          await openResourceExternally(project.id, resource.path);
+      if (isAbsoluteChatPath(candidate)) {
+        try {
+          await openResolvedResource(await api.localPreviewMetadata(candidate), true);
           return;
+        } catch (error) {
+          lastError = error;
         }
-        openFile(resource);
+      }
+      try {
+        await openResolvedResource(await api.resourceMetadata(project.id, candidate), false);
         return;
       } catch (error) {
         lastError = error;

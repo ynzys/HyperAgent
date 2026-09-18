@@ -268,7 +268,7 @@ describe("App transcript scrolling", () => {
   it("routes chat folders to the file manager and files to the preview rail", async () => {
     const linkedDetail: Detail = {
       ...detail,
-      messages: [{ ...detail.messages[0], content: "Open docs/guides or docs/readme.md" }],
+      messages: [{ ...detail.messages[0], content: "Open `docs/guides` or docs/readme.md" }],
     };
     vi.spyOn(api, "projects").mockResolvedValue([project]);
     vi.spyOn(api, "profiles").mockResolvedValue([]);

@@ -5,6 +5,7 @@ import { api, type Message, type MessageAttachment } from "./api";
 import "./MessageView.css";
 import { useI18n } from "./i18n";
 import { ChatLinkedText, type ChatReference } from "./ChatLinkedText";
+import { ChatMarkdown } from "./ChatMarkdown";
 
 function trimLeadingBlankLines(content: string) {
   return content.replace(/^(?:[ \t]*\r?\n)+/, "");
@@ -124,7 +125,11 @@ export function MessageView({ message, onPreviewImage, onOpenReference, editable
               <button type="submit" disabled={!editDraft.trim() || submittingEdit} title={submittingEdit ? t("chat.sendingEditedMessage") : t("chat.sendEditedMessage")} aria-label={submittingEdit ? t("chat.sendingEditedMessage") : t("chat.sendEditedMessage")}><Check size={15} aria-hidden="true" /></button>
             </div>
           </form>
-          : content ? <ChatLinkedText content={content} onOpenReference={onOpenReference} referenceLabel={(value) => t("chat.openReference", { value })} /> : message.state === "streaming" ? <span className="typing">{t("chat.thinking")}</span> : null}
+          : content
+            ? assistant
+              ? <ChatMarkdown content={content} onOpenReference={onOpenReference} referenceLabel={(value) => t("chat.openReference", { value })} copyLabel={t("chat.copyCode")} copiedLabel={t("chat.copiedCode")} />
+              : <ChatLinkedText content={content} onOpenReference={onOpenReference} referenceLabel={(value) => t("chat.openReference", { value })} />
+            : message.state === "streaming" ? <span className="typing">{t("chat.thinking")}</span> : null}
         {message.attachments && message.attachments.length > 0 && <div className="message-image-attachments">
           {message.attachments.map((attachment) => {
             const unavailable = unavailableAttachmentIds.has(attachment.id);

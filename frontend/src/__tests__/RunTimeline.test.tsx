@@ -285,12 +285,17 @@ describe("RunTimeline", () => {
       },
     ] });
 
-    render(<RunTimeline run={{ ...run, side_effect_event_count: 1 }} approvals={[]} />);
+    const { container } = render(<RunTimeline run={{ ...run, side_effect_event_count: 1 }} approvals={[]} />);
     fireEvent.click(screen.getByRole("button", { name: "Show process" }));
 
+    // Content is present but collapsed until asked for.
     expect(await screen.findByText("app.tsx")).toBeInTheDocument();
+    const details = container.querySelector<HTMLDetailsElement>(".run-tool-card");
+    expect(details).not.toBeNull();
+    expect(details?.open).toBe(false);
     expect(screen.getByText(/- const a = 1;/)).toBeInTheDocument();
     expect(screen.getByText(/\+ const a = 2;/)).toBeInTheDocument();
+    expect(screen.getByText("-1 +1")).toBeInTheDocument();
   });
 
   it("opens a read card's path through the preview pipeline", async () => {
@@ -307,10 +312,18 @@ describe("RunTimeline", () => {
     ] });
     const onOpenPath = vi.fn();
 
-    render(<RunTimeline run={{ ...run, side_effect_event_count: 1 }} approvals={[]} onOpenPath={onOpenPath} />);
+    const { container } = render(<RunTimeline run={{ ...run, side_effect_event_count: 1 }} approvals={[]} onOpenPath={onOpenPath} />);
     fireEvent.click(screen.getByRole("button", { name: "Show process" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Open src/App.tsx" }));
 
+    // The disclosure stays closed; open-file lives on its own button so the
+    // summary keeps no nested interactive element.
+    expect(await screen.findByText("src/App.tsx")).toBeInTheDocument();
+    const details = container.querySelector<HTMLDetailsElement>(".run-tool-card");
+    expect(details).not.toBeNull();
+    expect(details?.hasAttribute("open")).toBe(false);
+    const openButton = screen.getByRole("button", { name: "Open src/App.tsx" });
+    expect(container.querySelector(".run-tool-card")?.contains(openButton)).toBe(false);
+    fireEvent.click(openButton);
     expect(onOpenPath).toHaveBeenCalledWith("src/App.tsx");
     expect(screen.getByText(/export const App = 1;/)).toBeInTheDocument();
   });

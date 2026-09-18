@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { ChevronRight } from "lucide-react";
 import { api, type Approval, type Run, type RunEvent } from "./api";
 import { approvalToolActions, approvalToolListSummary } from "./approval-details";
 import { type MessageKey, useI18n } from "./i18n";
@@ -470,7 +471,8 @@ function ToolDetailBody({ detail, onOpenPath, openLabel }: {
       </div>
     );
   }
-  // File-class cards: the path opens in the preview, the content shows as a diff or preview.
+  // File-class cards: the path opens in the preview, the content stays collapsed
+  // until asked for, so a long process list reads as a list of actions.
   const lines = detail.kind === "read"
     ? (detail.preview ?? []).map((line) => ({ sign: " ", line }))
     : detail.kind === "write"
@@ -479,19 +481,39 @@ function ToolDetailBody({ detail, onOpenPath, openLabel }: {
         ...detail.removed.map((line) => ({ sign: "-", line })),
         ...detail.added.map((line) => ({ sign: "+", line })),
       ];
+  const meta = detail.kind === "write"
+    ? `+${detail.added_lines || detail.added.length}`
+    : detail.kind === "read" && detail.lines !== undefined
+      ? `${detail.lines} lines`
+      : detail.kind === "edit"
+        ? `-${detail.removed.length} +${detail.added.length}`
+        : "";
   return (
     <div className="run-tool-detail run-tool-file">
-      <div className="run-tool-file-head">
-        {onOpenPath
-          ? <button type="button" className="run-tool-path" onClick={() => onOpenPath(detail.path)} title={openLabel(detail.path)} aria-label={openLabel(detail.path)}>{detail.path}</button>
-          : <code className="run-tool-path-static">{detail.path}</code>}
-        {detail.kind === "write" && <span className="run-tool-meta">+{detail.added_lines || detail.added.length}</span>}
-        {detail.kind === "read" && detail.lines !== undefined && <span className="run-tool-meta">{detail.lines} lines</span>}
-      </div>
-      {lines.length > 0 && <pre className="run-tool-diff">{lines.map((entry, index) => (
-        <span key={index} className={entry.sign === "+" ? "added" : entry.sign === "-" ? "removed" : "context"}>{entry.sign} {entry.line}{"\n"}</span>
-      ))}</pre>}
-      {detail.truncated && <span className="run-tool-meta">truncated</span>}
+      {lines.length === 0 ? (
+        <div className="run-tool-file-head">
+          {onOpenPath
+            ? <button type="button" className="run-tool-path" onClick={(event) => { event.stopPropagation(); onOpenPath(detail.path); }} title={openLabel(detail.path)} aria-label={openLabel(detail.path)}>{detail.path}</button>
+            : <code className="run-tool-path-static">{detail.path}</code>}
+          {meta && <span className="run-tool-meta">{meta}</span>}
+          {detail.truncated && <span className="run-tool-meta">truncated</span>}
+        </div>
+      ) : (
+        <div className="run-tool-file-row">
+          <details className="run-tool-card">
+            <summary className="run-tool-file-head">
+              <span className="run-tool-chevron" aria-hidden="true" />
+              <span className="run-tool-path">{detail.path}</span>
+              {meta && <span className="run-tool-meta">{meta}</span>}
+            </summary>
+            <pre className="run-tool-diff">{lines.map((entry, index) => (
+              <span key={index} className={entry.sign === "+" ? "added" : entry.sign === "-" ? "removed" : "context"}>{entry.sign} {entry.line}{"\n"}</span>
+            ))}</pre>
+          </details>
+          {onOpenPath && <button type="button" className="run-tool-open" onClick={() => onOpenPath(detail.path)} title={openLabel(detail.path)} aria-label={openLabel(detail.path)}><ChevronRight size={14} aria-hidden="true" /></button>}
+        </div>
+      )}
+      {detail.truncated && lines.length > 0 && <span className="run-tool-meta">truncated</span>}
     </div>
   );
 }

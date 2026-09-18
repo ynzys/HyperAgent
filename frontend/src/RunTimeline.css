@@ -18,10 +18,10 @@
 .run-timeline-process { flex: 1 1 100%; min-width: 0; border-top: 1px solid var(--border-subtle); padding-top: 8px; }
 .run-timeline-process-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 6px; color: var(--text-muted); font-size: var(--font-size-meta); }
 .run-timeline-process p { margin: 0; color: var(--text-muted); }
-.run-process-note { display: flex; align-items: baseline; gap: 8px; min-width: 0; color: var(--text-secondary); }
+.run-process-note { display: flex; align-items: baseline; gap: var(--run-tool-row-gap); min-width: 0; color: var(--text-secondary); }
 .run-process-reasoning { min-width: 0; }
 .run-reasoning { min-width: 0; }
-.run-reasoning > summary { display: flex; align-items: baseline; gap: 8px; min-width: 0; cursor: pointer; color: var(--text-secondary); list-style: none; }
+.run-reasoning > summary { display: flex; align-items: baseline; gap: var(--run-tool-row-gap); min-width: 0; cursor: pointer; color: var(--text-secondary); list-style: none; }
 .run-reasoning > summary::-webkit-details-marker { display: none; }
 .run-reasoning > summary strong { flex: 0 0 auto; font-weight: 550; }
 .run-reasoning > summary:hover strong { color: var(--text-strong); }
@@ -36,7 +36,7 @@
   -webkit-line-clamp: 1;
 }
 .run-reasoning-body {
-  margin: 6px 0 0 15px;
+  margin: 8px 0 0 var(--run-tool-indent);
   padding: 8px 10px;
   max-height: 260px;
   overflow: auto;
@@ -54,14 +54,27 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
 }
-.run-tool-rows { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
-.run-tool-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; }
-.run-tool-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; }
+.run-tool-rows {
+  /* One marker column: chevron slot + ring, with the row gap between and after. */
+  --run-tool-chevron-slot: 14px;
+  --run-tool-ring: 7px;
+  --run-tool-row-gap: 10px;
+  --run-tool-indent: calc(var(--run-tool-chevron-slot) + var(--run-tool-ring) + var(--run-tool-row-gap) * 2);
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--font-size-control);
+  line-height: 1.55;
+}
+.run-tool-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px var(--run-tool-row-gap); min-width: 0; }
+.run-tool-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px var(--run-tool-row-gap); min-width: 0; }
 .run-tool-toggle {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 4px 8px;
+  gap: 4px var(--run-tool-row-gap);
   min-width: 0;
   padding: 0;
   border: 0;
@@ -73,38 +86,45 @@
 }
 .run-tool-toggle:hover strong { color: var(--text-strong); }
 .run-tool-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--radius-xs); }
+.run-tool-chevron {
+  color: color-mix(in srgb, var(--text-muted) 65%, transparent);
+  transition: transform 120ms ease;
+}
+/* Ring markers share one column, so rows with and without a chevron still line up. */
+.run-tool-chevron-slot {
+  width: var(--run-tool-chevron-slot);
+  height: var(--run-tool-chevron-slot);
+  flex: 0 0 auto;
+  align-self: center;
+  display: grid;
+  place-items: center;
+}
 .run-tool-chevron[data-open] { transform: rotate(90deg); }
+.run-tool-toggle:hover .run-tool-chevron { color: var(--text-secondary); }
+/* Status dots are hollow rings: a row already states its state in words, so solid
+   marks would turn a dense process list into a colour grid. */
+.run-tool-dot {
+  width: var(--run-tool-ring);
+  height: var(--run-tool-ring);
+  flex: 0 0 auto;
+  align-self: center;
+  border: 1px solid color-mix(in srgb, var(--text-muted) 60%, transparent);
+  border-radius: 100%;
+}
+.run-tool-dot.running { border-color: color-mix(in srgb, var(--accent) 80%, transparent); }
+.run-tool-dot.completed { border-color: color-mix(in srgb, var(--positive) 70%, transparent); }
+.run-tool-dot.failed { border-color: var(--danger-accent); }
 .run-tool-shell, .run-tool-search { color: var(--text-secondary); }
-.run-tool-dot { width: 7px; height: 7px; flex: 0 0 auto; align-self: center; border-radius: 100%; background: var(--text-muted); }
-.run-tool-dot.running { background: var(--accent); }
-.run-tool-dot.completed { background: var(--positive); }
-.run-tool-dot.failed { background: var(--danger-accent); }
 .run-tool-row strong { min-width: 0; color: var(--text-secondary); font-weight: 550; overflow-wrap: anywhere; }
-.run-tool-state { color: var(--text-muted); font-size: var(--font-size-meta); }
+.run-tool-state { color: var(--text-muted); font-size: var(--font-size-help); }
 .run-tool-state.failed { color: var(--danger-accent); }
-.run-tool-duration { color: var(--text-muted); font-size: var(--font-size-meta); font-family: var(--font-mono); }
-.run-tool-detail { flex: 1 1 100%; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 2px 0 4px 15px; }
-.run-tool-meta { color: var(--text-muted); font-size: var(--font-size-meta); }
-.run-tool-exit { padding: 1px 6px; border-radius: var(--radius-pill); border: 1px solid var(--border-input); font-family: var(--font-mono); font-size: var(--font-size-meta); }
+.run-tool-duration { color: var(--text-muted); font-size: var(--font-size-help); font-family: var(--font-mono); }
+.run-tool-detail { flex: 1 1 100%; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 2px 0 4px var(--run-tool-indent); }
+.run-tool-meta { color: var(--text-muted); font-size: var(--font-size-help); }
+.run-tool-exit { padding: 1px 6px; border-radius: var(--radius-pill); border: 1px solid var(--border-input); font-family: var(--font-mono); font-size: var(--font-size-help); }
 .run-tool-exit.ok { border-color: color-mix(in srgb, var(--positive) 38%, var(--border-input)); color: var(--positive); }
 .run-tool-exit.failed { border-color: var(--danger-accent); color: var(--danger-accent); }
 .run-tool-pattern { color: var(--text-secondary); font-family: var(--font-mono); font-size: var(--font-size-code); }
-.run-tool-file { flex-direction: column; align-items: stretch; }
-.run-tool-file-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.run-tool-file-row { display: flex; align-items: flex-start; gap: 4px; min-width: 0; }
-.run-tool-card { flex: 1 1 auto; min-width: 0; }
-.run-tool-card > summary { list-style: none; cursor: pointer; }
-.run-tool-card > summary::-webkit-details-marker { display: none; }
-.run-tool-card > summary:hover .run-tool-path { color: var(--text-link-hover); }.run-tool-card > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--radius-xs); }
-.run-tool-chevron {
-  width: 0;
-  height: 0;
-  flex: 0 0 auto;
-  border-top: 4px solid transparent;
-  border-bottom: 4px solid transparent;
-  border-left: 5px solid var(--text-muted);
-  transition: transform 120ms ease;
-}
 .run-tool-path {
   min-width: 0;
   padding: 0;
@@ -122,10 +142,11 @@
 }
 button.run-tool-path:hover { color: var(--text-link-hover); }
 button.run-tool-path:focus-visible { border-radius: var(--radius-xs); outline: 2px solid var(--accent); outline-offset: 2px; }
-.run-tool-card > summary .run-tool-path { cursor: pointer; }
 .run-tool-path-static { color: var(--text-secondary); font-family: var(--font-mono); font-size: var(--font-size-code); overflow-wrap: anywhere; }
 .run-tool-diff {
-  margin: 0;
+  flex: 1 1 100%;
+  min-width: 0;
+  margin: 4px 0 0 var(--run-tool-indent);
   max-height: 220px;
   overflow: auto;
   padding: 8px 10px;
@@ -134,13 +155,13 @@ button.run-tool-path:focus-visible { border-radius: var(--radius-xs); outline: 2
   background: var(--surface-rail);
   font-family: var(--font-mono);
   font-size: var(--font-size-code);
-  line-height: 1.5;
+  line-height: 1.6;
   white-space: pre;
 }
 .run-tool-diff .added { color: var(--positive); }
 .run-tool-diff .removed { color: var(--danger-accent); }
 .run-tool-diff .context { color: var(--text-secondary); }
-.run-timeline-tool-input { color: var(--text-muted); font-family: var(--font-mono); font-size: var(--font-size-meta); overflow-wrap: anywhere; }
+.run-timeline-tool-input { color: var(--text-muted); font-family: var(--font-mono); font-size: var(--font-size-help); overflow-wrap: anywhere; }
 .run-timeline-error { color: var(--danger-accent); }
 .run-timeline, .run-timeline-toggle { font-size: var(--font-size-help); }
-.run-timeline-badge, .run-timeline-permissions-label, .run-timeline-permission, .run-timeline-tool-input { font-size: var(--font-size-meta); }
+.run-timeline-badge, .run-timeline-permissions-label, .run-timeline-permission { font-size: var(--font-size-meta); }

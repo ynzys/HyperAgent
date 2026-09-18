@@ -76,7 +76,7 @@
 - 上限：单字段 4000 字符、40 行（读取预览 12 行），超出时置 `truncated: true`，不静默截断。
 - 覆盖范围：`write` / `create` / `edit` / `str_replace_editor` 的内容来自**模型自己给出的参数**；`read_file` 的 `preview` 来自工具返回值。
 - **shell 输出不进入 payload**：命令输出可能包含任何机器上的内容，没有任何模式能可靠脱敏，因此 `execute` / `bash` / `pwsh` 等只发布 `{"kind":"shell","output_lines":N,"exit_code":N|null}` 这类结构信息。
-- 搜索类（`grep` / `glob` / `ls`）只发布 `{"kind":"search","pattern":...,"matches":N}`。
+- 搜索类（`grep` / `glob` / `fs_search` / `ls`）只发布 `{"kind":"search","pattern":...,"matches":N}`。`matches` 是**工具输出的非空行数**，不是"匹配到 N 个"这种结论：对 `grep` 是匹配行数，对 `glob` / `fs_search` 是结果行数，对 `ls` 就是目录输出行数（`ls` 没有 `pattern`，字段为 `null`）。Chat 侧因此按工具名给出对应说法（匹配 / 结果 / 输出行），不要把它渲染成统一的 "matches"。
 - 参数本身仍只进 `input.summary`（脱敏 + 截断）；凭证类参数不会出现在任何字段中，这条由测试守护。
 
 `detail` 形状：

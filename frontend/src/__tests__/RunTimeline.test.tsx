@@ -344,8 +344,24 @@ describe("RunTimeline", () => {
     fireEvent.click(screen.getByRole("button", { name: "Show process" }));
 
     expect(await screen.findByText("exit 2")).toBeInTheDocument();
-    expect(screen.getByText("12 lines")).toBeInTheDocument();
+    expect(screen.getByText("12 output lines")).toBeInTheDocument();
     expect(document.querySelector(".run-tool-diff")).toBeNull();
+  });
+
+  it("names the count by what the tool lists", async () => {
+    vi.spyOn(api, "runEventLog").mockResolvedValue({ events: [
+      { kind: "tool.completed", sequence: 1, payload: { tool_call_id: "c1", tool: { name: "ls" }, detail: { kind: "search", pattern: null, matches: 1 } } },
+      { kind: "tool.completed", sequence: 2, payload: { tool_call_id: "c2", tool: { name: "grep" }, detail: { kind: "search", pattern: "TODO", matches: 3 } } },
+      { kind: "tool.completed", sequence: 3, payload: { tool_call_id: "c3", tool: { name: "glob" }, detail: { kind: "search", pattern: "**/*.ts", matches: 2 } } },
+    ] });
+
+    render(<RunTimeline run={{ ...run, side_effect_event_count: 3 }} approvals={[]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Show process" }));
+
+    // A directory listing has output lines, not matches; English also stays singular at 1.
+    expect(await screen.findByText("1 output line")).toBeInTheDocument();
+    expect(screen.getByText("3 matches")).toBeInTheDocument();
+    expect(screen.getByText("2 results")).toBeInTheDocument();
   });
 
   it("falls back to the input summary when a tool carries no detail", async () => {

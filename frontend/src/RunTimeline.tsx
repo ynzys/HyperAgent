@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useState } from "react";
+import { ChevronRight } from "lucide-react";
 import { api, type Approval, type Run, type RunEvent } from "./api";
 import { approvalToolActions, approvalToolListSummary } from "./approval-details";
 import { type MessageKey, useI18n } from "./i18n";
@@ -486,21 +487,42 @@ export function toolCardParts(detail: ToolDetail): ToolCardParts {
   };
 }
 
+/** `matches` is a count of output lines; the noun depends on what the tool lists. */
+const SEARCH_COUNT_UNITS: Record<string, CountUnit> = {
+  grep: "matches",
+  glob: "results",
+  fs_search: "results",
+  ls: "outputLines",
+};
+
+type CountUnit = "matches" | "results" | "outputLines";
+
+const COUNT_UNIT_KEYS: Record<CountUnit, { one: MessageKey; other: MessageKey }> = {
+  matches: { one: "chat.toolCountMatchesOne", other: "chat.toolCountMatches" },
+  results: { one: "chat.toolCountResultsOne", other: "chat.toolCountResults" },
+  outputLines: { one: "chat.toolCountOutputLinesOne", other: "chat.toolCountOutputLines" },
+};
+
+function countLabel(t: Translate, unit: CountUnit, count: number): string {
+  return t(count === 1 ? COUNT_UNIT_KEYS[unit].one : COUNT_UNIT_KEYS[unit].other, { count });
+}
+
 /** Structural facts for tools whose result carries no file content. */
-function ToolDetailBody({ detail }: { detail: ToolDetail }) {
+function ToolDetailBody({ detail, toolName, t }: { detail: ToolDetail; toolName: string | null; t: Translate }) {
   if (detail.kind === "shell") {
     return (
       <div className="run-tool-detail run-tool-shell">
         {detail.exit_code !== null && <span className={`run-tool-exit ${detail.exit_code === 0 ? "ok" : "failed"}`}>exit {detail.exit_code}</span>}
-        {detail.output_lines !== null && <span className="run-tool-meta">{detail.output_lines} lines</span>}
+        {detail.output_lines !== null && <span className="run-tool-meta">{countLabel(t, "outputLines", detail.output_lines)}</span>}
       </div>
     );
   }
   if (detail.kind === "search") {
+    const unit = (toolName && SEARCH_COUNT_UNITS[toolName]) || "results";
     return (
       <div className="run-tool-detail run-tool-search">
         {detail.pattern && <code className="run-tool-pattern">{detail.pattern}</code>}
-        {detail.matches !== null && <span className="run-tool-meta">{detail.matches} matches</span>}
+        {detail.matches !== null && <span className="run-tool-meta">{countLabel(t, unit, detail.matches)}</span>}
       </div>
     );
   }
@@ -508,21 +530,24 @@ function ToolDetailBody({ detail }: { detail: ToolDetail }) {
 }
 
 /** One tool row: the row toggles its result, the path opens the file. */
-const ToolRow = memo(function ToolRow({ row, parts, onOpenPath, labels }: {
+const ToolRow = memo(function ToolRow({ row, parts, onOpenPath, t }: {
   row: ToolCallRow;
   parts: ToolCardParts | null;
   onOpenPath?: ((path: string) => void) | undefined;
-  labels: { state: string; toolCall: string; openReference: (value: string) => string };
+  t: Translate;
 }) {
   const [open, setOpen] = useState(false);
   const collapsible = parts !== null && parts.lines.length > 0;
   const contentId = `tool-result-${row.callId}`;
+  const stateLabel = row.status === "running" ? t("chat.toolStateRunning") : row.status === "failed" ? t("chat.toolStateFailed") : t("chat.toolStateCompleted");
   const head = (
     <>
-      {collapsible && <span className="run-tool-chevron" aria-hidden="true" data-open={open || undefined} />}
+      <span className="run-tool-chevron-slot" aria-hidden="true">
+        {collapsible && <ChevronRight className="run-tool-chevron" size={14} strokeWidth={2} data-open={open || undefined} />}
+      </span>
       <span className={`run-tool-dot ${row.status}`} aria-hidden="true" />
-      <strong>{row.agent ? `${row.agent} · ` : ""}{row.name || labels.toolCall}</strong>
-      <span className={`run-tool-state ${row.status}`}>{labels.state}</span>
+      <strong>{row.agent ? `${row.agent} · ` : ""}{row.name || t("chat.toolCall")}</strong>
+      <span className={`run-tool-state ${row.status}`}>{stateLabel}</span>
       {row.durationMs !== null && <span className="run-tool-duration">{formatDuration(row.durationMs)}</span>}
     </>
   );
@@ -546,8 +571,8 @@ const ToolRow = memo(function ToolRow({ row, parts, onOpenPath, labels }: {
             type="button"
             className="run-tool-path"
             onClick={() => onOpenPath(path)}
-            title={labels.openReference(path)}
-            aria-label={labels.openReference(path)}
+            title={t("chat.openReference", { value: path })}
+            aria-label={t("chat.openReference", { value: path })}
           >
             {path}
           </button>
@@ -558,7 +583,7 @@ const ToolRow = memo(function ToolRow({ row, parts, onOpenPath, labels }: {
         {!row.detail && row.inputSummary && <code className="run-timeline-tool-input">{row.inputSummary}</code>}
         {row.error && <span className="run-timeline-error">{row.error}</span>}
       </div>
-      {row.detail && !collapsible && <ToolDetailBody detail={row.detail} />}
+      {row.detail && !collapsible && <ToolDetailBody detail={row.detail} toolName={row.name} t={t} />}
       {collapsible && parts && (
         <pre id={contentId} className="run-tool-diff" hidden={!open}>{parts.lines.map((entry, index) => (
           <span key={index} className={entry.sign === "+" ? "added" : entry.sign === "-" ? "removed" : "context"}>{entry.sign} {entry.line}{"\n"}</span>
@@ -747,14 +772,7 @@ export function RunTimeline({ run, approvals, onOpenPath }: { run: Run; approval
           if (item.row) {
             const row = item.row;
             const parts = row.detail ? toolCardParts(row.detail) : null;
-            const stateLabel = row.status === "running" ? t("chat.toolStateRunning") : row.status === "failed" ? t("chat.toolStateFailed") : t("chat.toolStateCompleted");
-            return <ToolRow
-              key={item.key}
-              row={row}
-              parts={parts}
-              onOpenPath={onOpenPath}
-              labels={{ state: stateLabel, toolCall: t("chat.toolCall"), openReference: (value) => t("chat.openReference", { value }) }}
-            />;
+            return <ToolRow key={item.key} row={row} parts={parts} onOpenPath={onOpenPath} t={t} />;
           }
           if (item.reasoning) {
             const group = item.reasoning;
@@ -762,6 +780,7 @@ export function RunTimeline({ run, approvals, onOpenPath }: { run: Run; approval
             return <li key={item.key} className="run-process-reasoning">
               <details className="run-reasoning">
                 <summary>
+                  <span className="run-tool-chevron-slot" aria-hidden="true" />
                   <span className="run-tool-dot note" aria-hidden="true" />
                   <strong>{streaming ? t("chat.reasoningRunning") : t("chat.reasoningTitle")}</strong>
                   <span className="run-reasoning-summary">{streaming ? lastLine(group.text) : firstLine(group.text)}</span>
@@ -773,6 +792,7 @@ export function RunTimeline({ run, approvals, onOpenPath }: { run: Run; approval
           const event = item.event!;
           const dot = event.kind === "error" || event.kind === "vision_input_rejected" ? "failed" : event.kind === "approval_required" ? "running" : "note";
           return <li key={item.key} className="run-process-note">
+            <span className="run-tool-chevron-slot" aria-hidden="true" />
             <span className={`run-tool-dot ${dot}`} aria-hidden="true" />
             <span>{runEventTimelineLabel(event, t)}</span>
           </li>;

@@ -285,17 +285,16 @@ describe("RunTimeline", () => {
       },
     ] });
 
-    const { container } = render(<RunTimeline run={{ ...run, side_effect_event_count: 1 }} approvals={[]} />);
+    render(<RunTimeline run={{ ...run, side_effect_event_count: 1 }} approvals={[]} />);
     fireEvent.click(screen.getByRole("button", { name: "Show process" }));
 
-    // Content is present but collapsed until asked for.
     expect(await screen.findByText("app.tsx")).toBeInTheDocument();
-    const details = container.querySelector<HTMLDetailsElement>(".run-tool-card");
-    expect(details).not.toBeNull();
-    expect(details?.open).toBe(false);
-    expect(screen.getByText(/- const a = 1;/)).toBeInTheDocument();
-    expect(screen.getByText(/\+ const a = 2;/)).toBeInTheDocument();
     expect(screen.getByText("-1 +1")).toBeInTheDocument();
+    // The result is present but collapsed until the row is activated.
+    const diff = screen.getByText(/- const a = 1;/).closest("pre");
+    expect(diff?.hasAttribute("hidden")).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: /edit/ }));
+    expect(diff?.hasAttribute("hidden")).toBe(false);
   });
 
   it("opens a read card's path through the preview pipeline", async () => {
@@ -312,20 +311,20 @@ describe("RunTimeline", () => {
     ] });
     const onOpenPath = vi.fn();
 
-    const { container } = render(<RunTimeline run={{ ...run, side_effect_event_count: 1 }} approvals={[]} onOpenPath={onOpenPath} />);
+    render(<RunTimeline run={{ ...run, side_effect_event_count: 1 }} approvals={[]} onOpenPath={onOpenPath} />);
     fireEvent.click(screen.getByRole("button", { name: "Show process" }));
 
-    // The disclosure stays closed; open-file lives on its own button so the
-    // summary keeps no nested interactive element.
-    expect(await screen.findByText("src/App.tsx")).toBeInTheDocument();
-    const details = container.querySelector<HTMLDetailsElement>(".run-tool-card");
-    expect(details).not.toBeNull();
-    expect(details?.hasAttribute("open")).toBe(false);
-    const openButton = screen.getByRole("button", { name: "Open src/App.tsx" });
-    expect(container.querySelector(".run-tool-card")?.contains(openButton)).toBe(false);
-    fireEvent.click(openButton);
+    // The path itself is the affordance, exactly like an inline mention.
+    fireEvent.click(await screen.findByRole("button", { name: "Open src/App.tsx" }));
     expect(onOpenPath).toHaveBeenCalledWith("src/App.tsx");
-    expect(screen.getByText(/export const App = 1;/)).toBeInTheDocument();
+
+    // Opening the file does not expand the result.
+    const diff = screen.getByText(/export const App = 1;/).closest("pre");
+    expect(diff?.hasAttribute("hidden")).toBe(true);
+
+    // The row itself toggles the result.
+    fireEvent.click(screen.getByRole("button", { name: /read_file/ }));
+    expect(diff?.hasAttribute("hidden")).toBe(false);
   });
 
   it("shows only structural facts for a shell card", async () => {

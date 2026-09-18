@@ -57,7 +57,23 @@
 .run-tool-rows { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .run-tool-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; }
 .run-tool-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; }
-.run-tool-card > summary.run-tool-summary { cursor: pointer; }
+.run-tool-toggle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.run-tool-toggle:hover strong { color: var(--text-strong); }
+.run-tool-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--radius-xs); }
+.run-tool-chevron[data-open] { transform: rotate(90deg); }
 .run-tool-shell, .run-tool-search { color: var(--text-secondary); }
 .run-tool-dot { width: 7px; height: 7px; flex: 0 0 auto; align-self: center; border-radius: 100%; background: var(--text-muted); }
 .run-tool-dot.running { background: var(--accent); }
@@ -89,22 +105,6 @@
   border-left: 5px solid var(--text-muted);
   transition: transform 120ms ease;
 }
-.run-tool-card[open] > summary .run-tool-chevron { transform: rotate(90deg); }
-.run-tool-open {
-  width: 24px;
-  height: 24px;
-  flex: 0 0 auto;
-  display: inline-grid;
-  place-items: center;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-}
-.run-tool-open:hover { background: var(--surface-hover); color: var(--text-secondary); }
-.run-tool-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .run-tool-path {
   min-width: 0;
   padding: 0;

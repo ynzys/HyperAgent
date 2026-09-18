@@ -12,7 +12,6 @@ export const workspace = {
   "workspace.chatState": "Chat state",
   "workspace.settings": "Settings",
   "workspace.reloadApp": "Refresh app",
-  "workspace.localMode": "LOCAL",
   "workspace.lightTheme": "light",
   "workspace.darkTheme": "dark",
   "workspace.switchTheme": "Switch to {theme} theme",

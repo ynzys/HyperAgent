@@ -542,7 +542,6 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 }
 
 /* Typography baseline: shared UI text uses the same readable scale. */
-.beta { font-size: var(--font-size-meta); letter-spacing: .05em; }
 .rail-head,
 .chat-navigation-head { font-size: var(--font-size-meta); font-weight: 600; letter-spacing: .04em; }
 .rail-head button,

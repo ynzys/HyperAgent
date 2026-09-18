@@ -27,7 +27,7 @@
 .sidebar-collapse-button {
   width: 28px;
   height: 28px;
-  margin-left: 2px;
+  margin-left: auto;
   display: inline-grid;
   place-items: center;
   border: 1px solid transparent;
@@ -40,13 +40,6 @@
   border-color: var(--border-control);
   background: var(--surface-hover);
   color: var(--text-strong);
-}
-
-.beta {
-  margin-left: auto;
-  color: var(--text-muted);
-  font-size: var(--font-size-meta);
-  letter-spacing: .05em;
 }
 
 .rail-head {

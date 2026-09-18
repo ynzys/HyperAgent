@@ -12,7 +12,6 @@ export const workspace = {
   "workspace.chatState": "聊天状态",
   "workspace.settings": "设置",
   "workspace.reloadApp": "刷新应用",
-  "workspace.localMode": "本地",
   "workspace.lightTheme": "浅色",
   "workspace.darkTheme": "深色",
   "workspace.switchTheme": "切换至{theme}主题",

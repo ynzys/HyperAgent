@@ -6,6 +6,12 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.41] - 2026-09-18
+
+- 修复会话内消息越多、每次更新越慢的问题：`ChatMarkdown`、`MessageView`、`RunTimeline` 加 `memo`，并让传入的回调保持稳定身份（App 的引用/图片回调、工作台按消息 id 缓存的编辑回调、`RunTimeline` 的 `onOpenPath`），父级每次渲染不再重新解析全部 markdown。真机同口径实测：10/50/150 条助手消息时最坏长任务由 163/494/923ms 降到 0/117/162ms；切主题的全应用重绘由 286/728/1439/3135ms 降到 96/226/420/633ms。
+- 安装包与卸载程序改用应用图标：为 NSIS 配置 `installerIcon` / `uninstallerIcon`。此前未配置时回退到 NSIS 默认图标，setup.exe、安装向导与卸载程序的图标与应用图标（青绿渐变圆角 H 标记）不一致。
+- 版本号升级到 `0.2.41`。
+
 ## [0.2.40] - 2026-09-18
 
 - 助手正文按 GFM 渲染：标题、列表、表格和围栏代码块（带语言标签与复制），用户消息保持纯文本气泡。

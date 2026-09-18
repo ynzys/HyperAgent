@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "HydroAgent",
-  "version": "0.2.40",
+  "version": "0.2.41",
   "identifier": "com.hydroagent.desktop",
   "build": {
     "frontendDist": "../dist",
@@ -38,7 +38,9 @@
     "active": true,
     "windows": {
       "nsis": {
-        "installMode": "perMachine"
+        "installMode": "perMachine",
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico"
       }
     },
     "externalBin": [

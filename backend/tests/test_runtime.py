@@ -698,6 +698,21 @@ def test_assistant_response_filter_keeps_reasoning_from_tool_call_steps():
     assert response_filter.finish() == []
 
 
+def test_assistant_response_filter_reads_gemini_reasoning_blocks():
+    """Gemini delivers thoughts as a provider content block (observed shape)."""
+
+    response_filter = runtime.AssistantResponseFilter()
+
+    parts = response_filter.feed(AIMessageChunk(content=[
+        {"type": "reasoning", "reasoning": "Determining equivalence of the two masses"},
+        {"type": "text", "text": "Neither is heavier."},
+    ]))
+    parts.extend(response_filter.finish())
+
+    assert "".join(part.text for part in parts if part.kind == "reasoning") == "Determining equivalence of the two masses"
+    assert "".join(part.text for part in parts if part.kind == "visible") == "Neither is heavier."
+
+
 def test_assistant_response_filter_excludes_tool_call_chunks_but_keeps_text():
     response_filter = runtime.AssistantResponseFilter()
 
@@ -3808,7 +3823,10 @@ def test_deep_agents_adapter_streams_with_sync_sqlite_checkpointer(tmp_path: Pat
         transport_calls.append({"transport_mode": transport_mode, "proxy_url": proxy_url, "timeout": timeout})
         assert event_hooks is not None
         assert set(event_hooks) == {"request", "response"}
-        assert all(len(callbacks) == 1 for callbacks in event_hooks.values())
+        # One request hook, and the response hooks are the timing log plus the
+        # reasoning tap that recovers provider reasoning fields.
+        assert len(event_hooks["request"]) == 1
+        assert len(event_hooks["response"]) == 2
         yield scoped_client
 
     monkeypatch.setattr(runtime, "_init_langchain_chat_model", build_model)

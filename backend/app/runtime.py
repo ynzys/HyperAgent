@@ -36,6 +36,7 @@ logger = logging.getLogger(f"{LOGGER_NAME}.runtime")
 from .model_catalog import model_http_client
 from .models import DEFAULT_AUTO_COMPACT_THRESHOLD, ModelCapability, ModelProfile, ModelProvider, PermissionDecision, PermissionPolicy, RequestProtocol, RuntimeEvent, TransportMode, normalize_permission_policy
 from .run_event_payloads import DEFAULT_TOOL_SOURCE, safe_tool_arg_value, tool_event_payload, tool_input_summary
+from .reasoning_tap import ReasoningTap
 from .skills import SkillSources, _tree_fingerprint
 from .mcp import McpManager
 from .mcp_adapter import McpRunToolSet
@@ -3801,6 +3802,10 @@ class DeepAgentsAdapter:
                     def response_headers_received(response: Any) -> None:
                         log_timing("model_http_response_headers", status=response.status_code)
 
+                    # langchain-openai drops provider reasoning fields while
+                    # parsing, so the wire bytes are tapped as they stream.
+                    reasoning_tap = ReasoningTap(lambda text: publish("reasoning", text))
+
                     with self._thread_lock(request.thread_id):
                         if request.cancel_event and request.cancel_event.is_set():
                             active_tool_bundle.close()
@@ -3808,7 +3813,10 @@ class DeepAgentsAdapter:
                             return
                         with _model_transport(
                             request,
-                            event_hooks={"request": [request_started], "response": [response_headers_received]},
+                            event_hooks={
+                                "request": [request_started],
+                                "response": [response_headers_received, reasoning_tap.response_hook],
+                            },
                         ) as http_client:
                             if http_client is not None:
                                 self._register_active_client(request.run_id, http_client)
@@ -4303,13 +4311,18 @@ class DeepAgentsAdapter:
                                                 parts = response_filter.feed(message)
                                                 for part in parts:
                                                     if part.kind == "reasoning":
-                                                        publish("reasoning", part.text)
+                                                        # The wire tap already published what this
+                                                        # stream carries; the parsed message would
+                                                        # only duplicate it.
+                                                        if not reasoning_tap.captured:
+                                                            publish("reasoning", part.text)
                                                     else:
                                                         response_parts.append(part.text)
                                                         publish("chunk", (part.text, {}))
                                             for part in response_filter.finish():
                                                 if part.kind == "reasoning":
-                                                    publish("reasoning", part.text)
+                                                    if not reasoning_tap.captured:
+                                                        publish("reasoning", part.text)
                                                 else:
                                                     response_parts.append(part.text)
                                                     publish("chunk", (part.text, {}))
@@ -4318,7 +4331,8 @@ class DeepAgentsAdapter:
                                             # reporting the worker error so the tail is not lost (R-8).
                                             for part in response_filter.finish():
                                                 if part.kind == "reasoning":
-                                                    publish("reasoning", part.text)
+                                                    if not reasoning_tap.captured:
+                                                        publish("reasoning", part.text)
                                                 else:
                                                     response_parts.append(part.text)
                                                     publish("chunk", (part.text, {}))
@@ -4376,6 +4390,7 @@ class DeepAgentsAdapter:
             last_metadata: Any = {}
             pending_delta = ""
             pending_metadata: Any = {}
+            pending_reasoning = ""
 
             def flush_visible_text() -> Iterator[RuntimeEvent]:
                 """Yield any buffered assistant text, including the stream guard tail."""
@@ -4389,6 +4404,13 @@ class DeepAgentsAdapter:
                     pending_delta = ""
                     pending_metadata = last_metadata
 
+            def flush_reasoning() -> Iterator[RuntimeEvent]:
+                """Yield buffered reasoning; the tap emits it in small chunks."""
+                nonlocal pending_reasoning
+                if pending_reasoning:
+                    yield RuntimeEvent(kind="assistant_reasoning", payload={"text": pending_reasoning})
+                    pending_reasoning = ""
+
             get_chunk = asyncio.create_task(chunks.get())
             try:
                 while True:
@@ -4397,6 +4419,8 @@ class DeepAgentsAdapter:
                         if pending_delta:
                             yield RuntimeEvent(kind="assistant_delta", payload={"text": pending_delta, "metadata": pending_metadata})
                             pending_delta = ""
+                        for event in flush_reasoning():
+                            yield event
                         continue
 
                     kind, payload = get_chunk.result()
@@ -4418,11 +4442,16 @@ class DeepAgentsAdapter:
                             yield RuntimeEvent(kind="assistant_delta", payload={"text": pending_delta, "metadata": pending_metadata})
                             pending_delta = ""
                         if isinstance(payload, str) and payload:
-                            yield RuntimeEvent(kind="assistant_reasoning", payload={"text": payload})
+                            pending_reasoning += payload
+                            if len(pending_reasoning) >= _STREAM_BATCH_CHARACTERS:
+                                for event in flush_reasoning():
+                                    yield event
                     elif kind == "runtime_event":
                         if pending_delta:
                             yield RuntimeEvent(kind="assistant_delta", payload={"text": pending_delta, "metadata": pending_metadata})
                             pending_delta = ""
+                        for event in flush_reasoning():
+                            yield event
                         yield payload
                         if payload.kind in {"error", "tool_interrupt"}:
                             # Flush the guard tail before ending so trailing text is not lost.
@@ -4436,9 +4465,13 @@ class DeepAgentsAdapter:
                         # Flush the guard tail before propagating the worker error.
                         for event in flush_visible_text():
                             yield event
+                        for event in flush_reasoning():
+                            yield event
                         await worker
                         raise payload
                     else:
+                        for event in flush_reasoning():
+                            yield event
                         await worker
                         break
             finally:

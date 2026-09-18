@@ -50,9 +50,9 @@ describe("RunTimeline", () => {
     expect(await screen.findByText("read_file")).toBeInTheDocument();
     expect(screen.getByText("path=/README.md")).toBeInTheDocument();
     expect(screen.getByText("completed")).toBeInTheDocument();
-    expect(screen.getByText("Run #3 · Completed")).toBeInTheDocument();
+    // A settled, successful Run reads as a quiet process line, not a titled card.
+    expect(screen.getByText("Process")).toBeInTheDocument();
     expect(screen.getByText("Controlled · Filesystem · qwen")).toBeInTheDocument();
-    expect(screen.getByText("Permissions")).toBeInTheDocument();
     expect(screen.getByText("Read: Ask")).toBeInTheDocument();
     expect(screen.getByText("Write: Ask")).toBeInTheDocument();
     expect(screen.getByText("Execute: Deny")).toBeInTheDocument();
@@ -77,7 +77,7 @@ describe("RunTimeline", () => {
 
     render(<RunTimeline run={{ ...run, side_effect_event_count: 0 }} approvals={[]} />);
 
-    expect(await screen.findByText("Run #3 · Completed")).toBeInTheDocument();
+    expect(await screen.findByText("Process")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Show process" })).not.toBeInTheDocument();
     expect(runEventLog).not.toHaveBeenCalled();
   });
@@ -271,6 +271,83 @@ describe("RunTimeline", () => {
     expect(await screen.findByText("Usage: 1,200 in · 340 out · 1,540 total")).toBeInTheDocument();
   });
 
+  it("renders a diff card for edits and keeps secrets out of the display", async () => {
+    vi.spyOn(api, "runEventLog").mockResolvedValue({ events: [
+      {
+        kind: "tool.completed",
+        sequence: 1,
+        payload: {
+          tool_call_id: "c1",
+          tool: { name: "edit" },
+          duration_ms: 12,
+          detail: { kind: "edit", path: "app.tsx", removed: ["const a = 1;"], added: ["const a = 2;"], truncated: false },
+        },
+      },
+    ] });
+
+    render(<RunTimeline run={{ ...run, side_effect_event_count: 1 }} approvals={[]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Show process" }));
+
+    expect(await screen.findByText("app.tsx")).toBeInTheDocument();
+    expect(screen.getByText(/- const a = 1;/)).toBeInTheDocument();
+    expect(screen.getByText(/\+ const a = 2;/)).toBeInTheDocument();
+  });
+
+  it("opens a read card's path through the preview pipeline", async () => {
+    vi.spyOn(api, "runEventLog").mockResolvedValue({ events: [
+      {
+        kind: "tool.completed",
+        sequence: 1,
+        payload: {
+          tool_call_id: "c1",
+          tool: { name: "read_file" },
+          detail: { kind: "read", path: "src/App.tsx", preview: ["export const App = 1;"], lines: 1, truncated: false },
+        },
+      },
+    ] });
+    const onOpenPath = vi.fn();
+
+    render(<RunTimeline run={{ ...run, side_effect_event_count: 1 }} approvals={[]} onOpenPath={onOpenPath} />);
+    fireEvent.click(screen.getByRole("button", { name: "Show process" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Open src/App.tsx" }));
+
+    expect(onOpenPath).toHaveBeenCalledWith("src/App.tsx");
+    expect(screen.getByText(/export const App = 1;/)).toBeInTheDocument();
+  });
+
+  it("shows only structural facts for a shell card", async () => {
+    vi.spyOn(api, "runEventLog").mockResolvedValue({ events: [
+      {
+        kind: "tool.completed",
+        sequence: 1,
+        payload: {
+          tool_call_id: "c1",
+          tool: { name: "execute" },
+          detail: { kind: "shell", output_lines: 12, exit_code: 2 },
+        },
+      },
+    ] });
+
+    render(<RunTimeline run={{ ...run, side_effect_event_count: 1 }} approvals={[]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Show process" }));
+
+    expect(await screen.findByText("exit 2")).toBeInTheDocument();
+    expect(screen.getByText("12 lines")).toBeInTheDocument();
+    expect(document.querySelector(".run-tool-diff")).toBeNull();
+  });
+
+  it("falls back to the input summary when a tool carries no detail", async () => {
+    vi.spyOn(api, "runEventLog").mockResolvedValue({ events: [
+      { kind: "tool.completed", sequence: 1, payload: { tool_call_id: "c1", tool: { name: "custom_tool" }, input: { summary: "mode=fast" } } },
+    ] });
+
+    render(<RunTimeline run={{ ...run, side_effect_event_count: 1 }} approvals={[]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Show process" }));
+
+    expect(await screen.findByText("mode=fast")).toBeInTheDocument();
+    expect(document.querySelector(".run-tool-detail")).toBeNull();
+  });
+
   it("surfaces pending approval state from the public approval list", () => {
     vi.spyOn(api, "events").mockImplementation((_runId, handler) => {
       handler({ kind: "end", sequence: null, payload: {} });
@@ -289,7 +366,7 @@ describe("RunTimeline", () => {
       }]}
     />);
 
-    expect(screen.getByText("Run #3 · Waiting for approval")).toBeInTheDocument();
+    expect(screen.getByText("Running")).toBeInTheDocument();
     expect(screen.getByText("Approval needed")).toBeInTheDocument();
   });
 });

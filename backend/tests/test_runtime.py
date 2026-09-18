@@ -3021,7 +3021,7 @@ def test_deep_agents_adapter_streams_only_visible_assistant_text(tmp_path: Path,
     assert events[2].payload["text"] == "Visible reply"
 
 
-def test_tool_run_event_callback_buffers_starts_and_sanitizes_payloads():
+def test_tool_run_event_callback_buffers_starts_and_keeps_secrets_out_of_payloads():
     events: list[Any] = []
 
     def publish(kind: str, payload: Any = None) -> None:
@@ -3039,7 +3039,7 @@ def test_tool_run_event_callback_buffers_starts_and_sanitizes_payloads():
     )
     assert events == []
 
-    callback.on_tool_end({"content": "secret file contents"}, run_id=tool_run_id)
+    callback.on_tool_end({"content": "# README\nbody line"}, run_id=tool_run_id)
 
     assert [event.kind for event in events] == ["tool.started", "tool.completed"]
     assert events[0].payload == {
@@ -3049,13 +3049,24 @@ def test_tool_run_event_callback_buffers_starts_and_sanitizes_payloads():
         "tool": {"name": "read_file", "source": "deepagents.native"},
         "call": {"id": str(tool_run_id), "index": 1},
         "input": {"summary": "path=/README.md"},
+        # File-class tools carry their own file content so Chat can draw a card.
+        "detail": {"kind": "read", "path": "/README.md"},
     }
     assert events[1].payload["tool"] == {"name": "read_file", "source": "deepagents.native"}
     assert events[1].payload["run_id"] is None
     assert events[1].payload["tool_call_id"] == str(tool_run_id)
     assert events[1].payload["input"] == {"summary": "path=/README.md"}
     assert events[1].payload["output"] == {"summary": "object keys: content"}
-    assert "secret file contents" not in str(events[1].payload)
+    assert events[1].payload["detail"] == {
+        "kind": "read",
+        "path": "/README.md",
+        "preview": ["# README", "body line"],
+        "lines": 2,
+        "truncated": False,
+    }
+    # Arguments are still summarized only: a credential in the args never lands in the payload.
+    assert "secret" not in str(events[0].payload)
+    assert "secret" not in str(events[1].payload)
 
 
 def test_tool_run_event_callback_emits_failed_events():

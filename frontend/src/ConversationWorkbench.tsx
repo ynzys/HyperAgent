@@ -1,6 +1,6 @@
 import { Fragment, type ComponentProps, type MutableRefObject, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { PanelLeftOpen, PanelRightClose, PanelRightOpen, Scan, SquareMinus } from "lucide-react";
-import type { Approval, ApprovalDecision, Detail, MessageAttachment, Project, Run } from "./api";
+import type { Approval, ApprovalDecision, Detail, Message, MessageAttachment, Project, Run } from "./api";
 import { ApprovalCard } from "./ApprovalCard";
 import { Composer } from "./Composer";
 import { type MessageKey, useI18n } from "./i18n";
@@ -84,6 +84,27 @@ export function ConversationWorkbench({ project, detail, loading, hidden, sideba
     }
     return { byMessage, orphaned };
   }, [detail]);
+  // A Run owns its own answer: the assistant text it produced reads directly
+  // under the Run's process line instead of as an unrelated transcript row.
+  const turnsByMessage = useMemo(() => {
+    const map = new Map<string, { run: Run; answers: Message[] }[]>();
+    const owned = new Set<string>();
+    if (!detail) return { map, owned };
+    const answersByRun = new Map<string, Message[]>();
+    for (const message of detail.messages) {
+      if (message.role !== "assistant" || !message.run_id) continue;
+      answersByRun.set(message.run_id, [...(answersByRun.get(message.run_id) || []), message]);
+    }
+    for (const [anchorId, runs] of runTimelineGroups.byMessage) {
+      const turns = runs.map((run) => {
+        const answers = answersByRun.get(run.id) || [];
+        for (const answer of answers) owned.add(answer.id);
+        return { run, answers };
+      });
+      map.set(anchorId, turns);
+    }
+    return { map, owned };
+  }, [detail, runTimelineGroups]);
   const queuedMessageCount = detail?.messages.filter((message) => (
     message.role === "user" && detail.runs.some((run) => run.status === "queued" && (message.run_id === run.id || message.id === run.trigger_message_id))
   )).length || 0;
@@ -135,9 +156,19 @@ export function ConversationWorkbench({ project, detail, loading, hidden, sideba
       {archived && <div className="archived-conversation-notice" role="status">{t("chat.archivedNotice")}</div>}
       <div className="transcript" ref={transcriptRef} onScroll={(event) => updateTranscriptFollowState(event.currentTarget)}>
         {detail.messages.length
-          ? detail.messages.map((message) => <Fragment key={message.id}><MessageView message={message} onPreviewImage={onPreviewImage} onOpenReference={onOpenReference} editable={message.id === editableMessageId} editing={message.id === editingMessageId} onStartEdit={() => setEditingMessageId(message.id)} onCancelEdit={() => setEditingMessageId(null)} onSubmitEdit={async (content) => { await composerProps.onSend(content); setEditingMessageId(null); }} />{runTimelineGroups.byMessage.get(message.id)?.map((run) => <RunTimeline key={run.id} run={run} approvals={detail.approvals} />)}</Fragment>)
+          ? detail.messages.map((message) => {
+            if (turnsByMessage.owned.has(message.id)) return null;
+            const turns = turnsByMessage.map.get(message.id) || [];
+            return <Fragment key={message.id}>
+              <MessageView message={message} onPreviewImage={onPreviewImage} onOpenReference={onOpenReference} editable={message.id === editableMessageId} editing={message.id === editingMessageId} onStartEdit={() => setEditingMessageId(message.id)} onCancelEdit={() => setEditingMessageId(null)} onSubmitEdit={async (content) => { await composerProps.onSend(content); setEditingMessageId(null); }} />
+              {turns.map(({ run, answers }) => <Fragment key={run.id}>
+                <RunTimeline run={run} approvals={detail.approvals} onOpenPath={(path) => onOpenReference({ kind: "path", value: path })} />
+                {answers.map((answer) => <MessageView key={answer.id} message={answer} onPreviewImage={onPreviewImage} onOpenReference={onOpenReference} />)}
+              </Fragment>)}
+            </Fragment>;
+          })
           : <div className="start-copy">{t("chat.ready")}</div>}
-        {runTimelineGroups.orphaned.map((run) => <RunTimeline key={run.id} run={run} approvals={detail.approvals} />)}
+          {runTimelineGroups.orphaned.map((run) => <RunTimeline key={run.id} run={run} approvals={detail.approvals} onOpenPath={(path) => onOpenReference({ kind: "path", value: path })} />)}
         {showRunActivityIndicator && <RunActivityIndicator status={currentRun?.status || detail.conversation.active_run_status} />}
         {visiblePendingApprovals.map((approval: Approval) => <ApprovalCard key={approval.id} approval={approval} deciding={decidingApprovalId === approval.id} onDecide={onDecideApproval} />)}
       </div>

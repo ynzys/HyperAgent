@@ -71,6 +71,24 @@
 
 真实工具执行由 Runtime 受控生产者转换为公开 Run 事件，payload 只放稳定摘要，不暴露原始参数、文件内容或密钥。
 
+**`detail` 例外（2026-09-18 起）**：文件类工具会额外携带 `detail`，让 Chat 能画出真实卡片；它是**有界、按类型**的，且不来自磁盘读取。
+
+- 上限：单字段 4000 字符、40 行（读取预览 12 行），超出时置 `truncated: true`，不静默截断。
+- 覆盖范围：`write` / `create` / `edit` / `str_replace_editor` 的内容来自**模型自己给出的参数**；`read_file` 的 `preview` 来自工具返回值。
+- **shell 输出不进入 payload**：命令输出可能包含任何机器上的内容，没有任何模式能可靠脱敏，因此 `execute` / `bash` / `pwsh` 等只发布 `{"kind":"shell","output_lines":N,"exit_code":N|null}` 这类结构信息。
+- 搜索类（`grep` / `glob` / `ls`）只发布 `{"kind":"search","pattern":...,"matches":N}`。
+- 参数本身仍只进 `input.summary`（脱敏 + 截断）；凭证类参数不会出现在任何字段中，这条由测试守护。
+
+`detail` 形状：
+
+```json
+{ "kind": "write", "path": "/notes.md", "added": ["line"], "added_lines": 1, "truncated": false }
+{ "kind": "edit", "path": "a.tsx", "removed": ["old"], "added": ["new"], "truncated": false }
+{ "kind": "read", "path": "/README.md", "preview": ["line"], "lines": 1, "truncated": false }
+{ "kind": "shell", "output_lines": 3, "exit_code": 0 }
+{ "kind": "search", "pattern": "needle", "matches": 2 }
+```
+
 `tool.started`：
 
 ```json

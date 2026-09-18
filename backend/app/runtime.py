@@ -35,7 +35,16 @@ logger = logging.getLogger(f"{LOGGER_NAME}.runtime")
 
 from .model_catalog import model_http_client
 from .models import DEFAULT_AUTO_COMPACT_THRESHOLD, ModelCapability, ModelProfile, ModelProvider, PermissionDecision, PermissionPolicy, RequestProtocol, RuntimeEvent, TransportMode, normalize_permission_policy
-from .run_event_payloads import DEFAULT_TOOL_SOURCE, safe_tool_arg_value, tool_event_payload, tool_input_summary
+from .run_event_payloads import (
+    DEFAULT_TOOL_SOURCE,
+    file_tool_detail,
+    file_tool_read_result,
+    safe_tool_arg_value,
+    search_tool_detail,
+    shell_tool_detail,
+    tool_event_payload,
+    tool_input_summary,
+)
 from .reasoning_tap import ReasoningTap
 from .skills import SkillSources, _tree_fingerprint
 from .mcp import McpManager
@@ -483,6 +492,7 @@ class ToolRunEventCallback(BaseCallbackHandler):
             else call_id
         )
         input_summary = _tool_input_summary(tool_name, inputs, input_str)
+        detail = file_tool_detail(tool_name, inputs)
         parent_tool_call_id = self._parent_tool_call_id(parent_run_id, child_call_id=call_id)
         call = {
             "id": event_call_id,
@@ -494,6 +504,8 @@ class ToolRunEventCallback(BaseCallbackHandler):
             "agent_name": agent_name,
             "agent_role": agent_role,
             "input_summary": input_summary,
+            "detail": detail,
+            "inputs": inputs if isinstance(inputs, dict) else None,
             "started_published": False,
             "started_payload": tool_event_payload(
                 run_id=self._runtime_run_id,
@@ -502,6 +514,7 @@ class ToolRunEventCallback(BaseCallbackHandler):
                 tool_name=tool_name,
                 index=self._index,
                 input_summary=input_summary,
+                detail=detail,
                 source=source,
                 agent_name=agent_name,
                 agent_role=agent_role,
@@ -530,6 +543,12 @@ class ToolRunEventCallback(BaseCallbackHandler):
         started_at = call.get("started_at")
         duration_ms = round((time.perf_counter() - started_at) * 1000, 1) if isinstance(started_at, float) else None
         failure = self._result_failure(output)
+        tool_name = call.get("tool_name") or "unknown_tool"
+        detail = call.get("detail") if isinstance(call.get("detail"), dict) else None
+        if failure is None and detail is not None:
+            detail = file_tool_read_result(detail, output)
+        elif failure is None:
+            detail = shell_tool_detail(tool_name, output) or search_tool_detail(tool_name, call.get("inputs"), output)
         if failure is not None:
             self._event(
                 "tool.failed",
@@ -537,9 +556,10 @@ class ToolRunEventCallback(BaseCallbackHandler):
                     run_id=self._runtime_run_id,
                     tool_call_id=call_id,
                     parent_tool_call_id=parent_tool_call_id,
-                    tool_name=call.get("tool_name") or "unknown_tool",
+                    tool_name=tool_name,
                     index=call.get("index") if isinstance(call.get("index"), int) else None,
                     input_summary=call.get("input_summary") if isinstance(call.get("input_summary"), str) else None,
+                    detail=detail,
                     duration_ms=duration_ms,
                     error=failure,
                     source=call.get("source") if isinstance(call.get("source"), str) else DEFAULT_TOOL_SOURCE,
@@ -554,9 +574,10 @@ class ToolRunEventCallback(BaseCallbackHandler):
                 run_id=self._runtime_run_id,
                 tool_call_id=call_id,
                 parent_tool_call_id=parent_tool_call_id,
-                tool_name=call.get("tool_name") or "unknown_tool",
+                tool_name=tool_name,
                 index=call.get("index") if isinstance(call.get("index"), int) else None,
                 input_summary=call.get("input_summary") if isinstance(call.get("input_summary"), str) else None,
+                detail=detail,
                 output_summary=_short_tool_summary(output),
                 duration_ms=duration_ms,
                 source=call.get("source") if isinstance(call.get("source"), str) else DEFAULT_TOOL_SOURCE,

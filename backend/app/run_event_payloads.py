@@ -45,6 +45,169 @@ _SENSITIVE_POWERSHELL_HEADER = re.compile(
 )
 _MCP_TOOL_NAME = re.compile(r"^mcp__(?:global|project)__")
 
+# Bounded tool detail: file-class tools may carry their own file content so the
+# Chat surface can draw a real card. The caps keep a single event small, and the
+# truncation flag lets the UI say so honestly.
+DETAIL_MAX_CHARS = 4000
+DETAIL_MAX_LINES = 40
+DETAIL_PREVIEW_LINES = 12
+
+FILE_WRITE_TOOLS = {"write", "create", "write_file"}
+FILE_EDIT_TOOLS = {"edit", "str_replace", "str_replace_editor", "apply_patch"}
+FILE_READ_TOOLS = {"read_file", "read", "read_image"}
+SHELL_TOOLS = {"execute", "bash", "pwsh", "shell", "terminal_send"}
+SEARCH_TOOLS = {"grep", "glob", "ls", "fs_search"}
+
+
+def _text_lines(value: Any) -> list[str]:
+    """Split file content into lines without a trailing empty element."""
+
+    if not isinstance(value, str) or not value:
+        return []
+    return value.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+
+
+def _bounded_lines(lines: list[str], *, limit: int) -> tuple[list[str], bool]:
+    if len(lines) <= limit:
+        return lines, False
+    return lines[:limit], True
+
+
+def _bounded_text(lines: list[str], *, char_budget: int) -> tuple[list[str], bool]:
+    """Keep whole lines until the character budget is reached."""
+
+    kept: list[str] = []
+    used = 0
+    for line in lines:
+        if used + len(line) > char_budget and kept:
+            return kept, True
+        kept.append(line)
+        used += len(line) + 1
+    return kept, False
+
+
+def file_tool_detail(tool_name: str, inputs: Any) -> dict[str, Any] | None:
+    """Describe a file-class tool call from its arguments alone.
+
+    Only the file content the model itself supplied (a write payload or an edit
+    replacement) is carried; nothing is read from disk here.
+    """
+
+    if not isinstance(inputs, dict):
+        return None
+    path = safe_tool_arg_value(inputs.get("file_path") or inputs.get("path"), truncate=False)
+    if not path:
+        return None
+    command = inputs.get("command") if tool_name == "str_replace_editor" else None
+    if tool_name in FILE_WRITE_TOOLS or command == "create":
+        content = inputs.get("content") if "content" in inputs else inputs.get("file_text")
+        if not isinstance(content, str):
+            return None
+        lines = _text_lines(content)
+        added, truncated = _bounded_text(lines, char_budget=DETAIL_MAX_CHARS)
+        added, line_truncated = _bounded_lines(added, limit=DETAIL_MAX_LINES)
+        return {
+            "kind": "write",
+            "path": path,
+            "added": added,
+            "added_lines": len(lines),
+            "truncated": truncated or line_truncated,
+        }
+    if tool_name in FILE_EDIT_TOOLS:
+        removed_source = inputs.get("old_string") if "old_string" in inputs else inputs.get("old_str")
+        added_source = inputs.get("new_string") if "new_string" in inputs else inputs.get("new_str")
+        if not isinstance(removed_source, str) or not isinstance(added_source, str):
+            return None
+        removed, removed_truncated = _bounded_text(_text_lines(removed_source), char_budget=DETAIL_MAX_CHARS // 2)
+        added, added_truncated = _bounded_text(_text_lines(added_source), char_budget=DETAIL_MAX_CHARS // 2)
+        removed, removed_line_truncated = _bounded_lines(removed, limit=DETAIL_MAX_LINES // 2)
+        added, added_line_truncated = _bounded_lines(added, limit=DETAIL_MAX_LINES // 2)
+        return {
+            "kind": "edit",
+            "path": path,
+            "removed": removed,
+            "added": added,
+            "truncated": removed_truncated or added_truncated or removed_line_truncated or added_line_truncated,
+        }
+    if tool_name in FILE_READ_TOOLS:
+        return {"kind": "read", "path": path}
+    return None
+
+
+def _output_text(output: Any) -> str | None:
+    """Read result text from the shapes LangChain callbacks actually deliver."""
+
+    if isinstance(output, str):
+        return output
+    if isinstance(output, dict):
+        content = output.get("content")
+        return content if isinstance(content, str) else None
+    content = getattr(output, "content", None)
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = [
+            block.get("text")
+            for block in content
+            if isinstance(block, dict) and isinstance(block.get("text"), str)
+        ]
+        return "".join(parts) if parts else None
+    return None
+
+
+def file_tool_read_result(detail: dict[str, Any] | None, output: Any) -> dict[str, Any] | None:
+    """Attach the file content a read returned, bounded and truncated visibly."""
+
+    if not isinstance(detail, dict) or detail.get("kind") != "read":
+        return detail
+    content = _output_text(output)
+    if content is None:
+        return detail
+    lines = _text_lines(content)
+    preview, char_truncated = _bounded_text(lines, char_budget=DETAIL_MAX_CHARS)
+    preview, line_truncated = _bounded_lines(preview, limit=DETAIL_PREVIEW_LINES)
+    return {
+        **detail,
+        "preview": preview,
+        "lines": len(lines),
+        "truncated": char_truncated or line_truncated,
+    }
+
+
+def shell_tool_detail(tool_name: str, output: Any) -> dict[str, Any] | None:
+    """Describe a shell result without carrying its output text.
+
+    Command output can contain anything the machine holds, including credentials
+    that no pattern can reliably redact, so the payload stays structural: line
+    count and exit status only.
+    """
+
+    if tool_name not in SHELL_TOOLS:
+        return None
+    text = _output_text(output)
+    if not isinstance(text, str):
+        return {"kind": "shell", "output_lines": None, "exit_code": None}
+    lines = _text_lines(text)
+    exit_code = None
+    match = re.search(r"(?im)^\s*(?:exit code|exit status|exitcode)\s*[:=]\s*(-?\d+)\s*$", text)
+    if match:
+        exit_code = int(match.group(1))
+    return {"kind": "shell", "output_lines": len(lines), "exit_code": exit_code}
+
+
+def search_tool_detail(tool_name: str, inputs: Any, output: Any) -> dict[str, Any] | None:
+    """Describe a search result by shape, not by content."""
+
+    if tool_name not in SEARCH_TOOLS:
+        return None
+    pattern = safe_tool_arg_value(
+        inputs.get("pattern") if isinstance(inputs, dict) else None,
+        truncate=False,
+    )
+    text = _output_text(output)
+    matches = len(_text_lines(text)) if isinstance(text, str) else None
+    return {"kind": "search", "pattern": pattern, "matches": matches}
+
 
 def redact_shell_command(value: str) -> str:
     """Keep commands auditable without persisting common credential forms."""
@@ -162,6 +325,7 @@ def tool_event_payload(
     index: int | None,
     input_summary: str | None = None,
     output_summary: str | None = None,
+    detail: dict[str, Any] | None = None,
     error: dict[str, str] | None = None,
     duration_ms: float | None = None,
     source: str = DEFAULT_TOOL_SOURCE,
@@ -185,6 +349,8 @@ def tool_event_payload(
         payload["input"] = {"summary": input_summary}
     if output_summary is not None:
         payload["output"] = {"summary": output_summary}
+    if detail is not None:
+        payload["detail"] = detail
     if error is not None:
         payload["error"] = error
     if duration_ms is not None:

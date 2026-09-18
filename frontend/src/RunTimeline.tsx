@@ -236,19 +236,21 @@ export function runEventTimelineLabel(event: RunEvent, translate: Translate = de
   }
 }
 
-function runStatusLabel(status: string, translate: Translate) {
-  if (status === "waiting_approval") return translate("chat.waitingApproval");
-  if (status === "resuming") return translate("chat.resuming");
-  if (status === "interrupted") return translate("chat.stopped");
-  return titleCase(status);
-}
-
 function statusTone(status: string) {
   if (status === "failed" || status === "interrupted") return "failed";
   if (status === "cancelled") return "cancelled";
   if (status === "completed" || status === "succeeded") return "completed";
   if (ACTIVE_RUN_STATUSES.has(status)) return "active";
   return "neutral";
+}
+
+/** Collapsed turn-process label: quiet for a normal answer, explicit when abnormal. */
+function runStatusHeadline(run: Run, translate: Translate) {
+  if (ACTIVE_RUN_STATUSES.has(run.status)) return translate("chat.turnProcessActive");
+  if (run.status === "failed") return translate("chat.turnProcessFailed");
+  if (run.status === "cancelled") return translate("chat.turnProcessStopped");
+  if (run.status === "interrupted") return translate("chat.turnProcessInterrupted");
+  return translate("chat.turnProcess");
 }
 
 function capabilitySummary(run: Run, translate: Translate) {
@@ -281,11 +283,69 @@ function capabilityPermissions(run: Run) {
 }
 
 export type ToolCallRowStatus = "running" | "completed" | "failed";
+
+/** Bounded tool detail carried by file-class and structural tool events. */
+export type ToolDetail =
+  | { kind: "write"; path: string; added: string[]; added_lines: number; truncated: boolean }
+  | { kind: "edit"; path: string; removed: string[]; added: string[]; truncated: boolean }
+  | { kind: "read"; path: string; preview?: string[]; lines?: number; truncated?: boolean }
+  | { kind: "shell"; output_lines: number | null; exit_code: number | null }
+  | { kind: "search"; pattern: string | null; matches: number | null };
+
+function readToolDetail(payload: Record<string, unknown>): ToolDetail | null {
+  const detail = payload.detail;
+  if (!isRecord(detail)) return null;
+  const kind = detail.kind;
+  if (kind === "write" && typeof detail.path === "string" && Array.isArray(detail.added)) {
+    return {
+      kind: "write",
+      path: detail.path,
+      added: detail.added.filter((line): line is string => typeof line === "string"),
+      added_lines: typeof detail.added_lines === "number" ? detail.added_lines : 0,
+      truncated: detail.truncated === true,
+    };
+  }
+  if (kind === "edit" && typeof detail.path === "string") {
+    return {
+      kind: "edit",
+      path: detail.path,
+      removed: Array.isArray(detail.removed) ? detail.removed.filter((line): line is string => typeof line === "string") : [],
+      added: Array.isArray(detail.added) ? detail.added.filter((line): line is string => typeof line === "string") : [],
+      truncated: detail.truncated === true,
+    };
+  }
+  if (kind === "read" && typeof detail.path === "string") {
+    return {
+      kind: "read",
+      path: detail.path,
+      preview: Array.isArray(detail.preview) ? detail.preview.filter((line): line is string => typeof line === "string") : undefined,
+      lines: typeof detail.lines === "number" ? detail.lines : undefined,
+      truncated: detail.truncated === true,
+    };
+  }
+  if (kind === "shell") {
+    return {
+      kind: "shell",
+      output_lines: typeof detail.output_lines === "number" ? detail.output_lines : null,
+      exit_code: typeof detail.exit_code === "number" ? detail.exit_code : null,
+    };
+  }
+  if (kind === "search") {
+    return {
+      kind: "search",
+      pattern: typeof detail.pattern === "string" ? detail.pattern : null,
+      matches: typeof detail.matches === "number" ? detail.matches : null,
+    };
+  }
+  return null;
+}
+
 export interface ToolCallRow {
   callId: string;
   /** Sequence of the call's first event, used to order the process list. */
   seq: number;
   name: string | null;
+  detail: ToolDetail | null;
   agent: string | null;
   status: ToolCallRowStatus;
   durationMs: number | null;
@@ -297,7 +357,6 @@ export interface ToolCallRow {
 interface ToolCallDraft extends ToolCallRow {
   parent: string | null;
 }
-
 function formatDuration(milliseconds: number) {
   return milliseconds < 1000 ? `${Math.round(milliseconds)}ms` : `${(milliseconds / 1000).toFixed(1)}s`;
 }
@@ -390,6 +449,53 @@ function toolCallFallback() {
   };
 }
 
+function ToolDetailBody({ detail, onOpenPath, openLabel }: {
+  detail: ToolDetail;
+  onOpenPath?: ((path: string) => void) | undefined;
+  openLabel: (value: string) => string;
+}) {
+  if (detail.kind === "shell") {
+    return (
+      <div className="run-tool-detail run-tool-shell">
+        {detail.exit_code !== null && <span className={`run-tool-exit ${detail.exit_code === 0 ? "ok" : "failed"}`}>exit {detail.exit_code}</span>}
+        {detail.output_lines !== null && <span className="run-tool-meta">{detail.output_lines} lines</span>}
+      </div>
+    );
+  }
+  if (detail.kind === "search") {
+    return (
+      <div className="run-tool-detail run-tool-search">
+        {detail.pattern && <code className="run-tool-pattern">{detail.pattern}</code>}
+        {detail.matches !== null && <span className="run-tool-meta">{detail.matches} matches</span>}
+      </div>
+    );
+  }
+  // File-class cards: the path opens in the preview, the content shows as a diff or preview.
+  const lines = detail.kind === "read"
+    ? (detail.preview ?? []).map((line) => ({ sign: " ", line }))
+    : detail.kind === "write"
+      ? detail.added.map((line) => ({ sign: "+", line }))
+      : [
+        ...detail.removed.map((line) => ({ sign: "-", line })),
+        ...detail.added.map((line) => ({ sign: "+", line })),
+      ];
+  return (
+    <div className="run-tool-detail run-tool-file">
+      <div className="run-tool-file-head">
+        {onOpenPath
+          ? <button type="button" className="run-tool-path" onClick={() => onOpenPath(detail.path)} title={openLabel(detail.path)} aria-label={openLabel(detail.path)}>{detail.path}</button>
+          : <code className="run-tool-path-static">{detail.path}</code>}
+        {detail.kind === "write" && <span className="run-tool-meta">+{detail.added_lines || detail.added.length}</span>}
+        {detail.kind === "read" && detail.lines !== undefined && <span className="run-tool-meta">{detail.lines} lines</span>}
+      </div>
+      {lines.length > 0 && <pre className="run-tool-diff">{lines.map((entry, index) => (
+        <span key={index} className={entry.sign === "+" ? "added" : entry.sign === "-" ? "removed" : "context"}>{entry.sign} {entry.line}{"\n"}</span>
+      ))}</pre>}
+      {detail.truncated && <span className="run-tool-meta">truncated</span>}
+    </div>
+  );
+}
+
 /** Collapse tool.started/completed/failed events into one row per call. */
 export function toolCallRows(events: RunEvent[], translate: Translate): ToolCallRow[] {
   const order: string[] = [];
@@ -402,10 +508,12 @@ export function toolCallRows(events: RunEvent[], translate: Translate): ToolCall
     if (!callId) continue;
     let draft = drafts.get(callId);
     if (!draft) {
-      draft = { callId, seq: event.sequence ?? Number.MAX_SAFE_INTEGER, name: null, agent: null, status: "running", durationMs: null, inputSummary: null, error: null, depth: 0, parent: null };
+      draft = { callId, seq: event.sequence ?? Number.MAX_SAFE_INTEGER, name: null, detail: null, agent: null, status: "running", durationMs: null, inputSummary: null, error: null, depth: 0, parent: null };
       drafts.set(callId, draft);
       order.push(callId);
     }
+    const detail = readToolDetail(payload);
+    if (detail) draft.detail = detail;
     const parent = payloadString(payload, ["parent_tool_call_id"]);
     if (parent) draft.parent = parent;
     const label = eventToolLabel(payload);
@@ -453,7 +561,7 @@ export function toolCallRows(events: RunEvent[], translate: Translate): ToolCall
   });
 }
 
-export function RunTimeline({ run, approvals }: { run: Run; approvals: Approval[] }) {
+export function RunTimeline({ run, approvals, onOpenPath }: { run: Run; approvals: Approval[]; onOpenPath?: (path: string) => void }) {
   const { t } = useI18n();
   const active = ACTIVE_RUN_STATUSES.has(run.status);
   const [processOpen, setProcessOpen] = useState(active || run.status === "failed" || run.status === "interrupted");
@@ -542,22 +650,24 @@ export function RunTimeline({ run, approvals }: { run: Run; approvals: Approval[
     <div className="run-timeline-summary">
       <div className="run-timeline-title">
         {ACTIVE_RUN_STATUSES.has(run.status) && <span className="pulse" aria-hidden="true" />}
-        <strong>{t("chat.runTitle", { sequence: run.sequence, status: runStatusLabel(run.status, t) })}</strong>
+        <strong>{runStatusHeadline(run, t)}</strong>
         {pendingApproval && <span className="run-timeline-badge">{t("chat.approvalNeeded")}</span>}
       </div>
-      <span>{capabilitySummary(run, t)}</span>
-      {permissions.length > 0 && <div className="run-timeline-permissions" aria-label={t("chat.permissions")}>
-        <span className="run-timeline-permissions-label">{t("chat.permissions")}</span>
-        {permissions.map((permission) => <span key={permission.id} className={`run-timeline-permission ${permission.decision}`}>
-          {toolPermissionName(permission.id, t)}: {permissionDecisionLabel(permission.decision, t)}
-        </span>)}
-      </div>}
-      {run.error_message && <span className="run-timeline-error">{run.error_message}</span>}
+      {(ACTIVE_RUN_STATUSES.has(run.status) || run.error_message) && <span className="run-timeline-detail-line">{capabilitySummary(run, t)}{run.error_message ? ` · ${run.error_message}` : ""}</span>}
     </div>
     {mayHaveProcess && <button type="button" className="run-timeline-toggle" aria-expanded={processOpen} onClick={() => setProcessOpen((value) => !value)}>
       {processOpen ? t("chat.hideProcess", { count: processItems.length }) : t("chat.showProcess")}
     </button>}
     {processOpen && <div className="run-timeline-process">
+      {(permissions.length > 0 || run.error_message) && <div className="run-timeline-process-meta">
+        {capabilitySummary(run, t)}
+        {permissions.length > 0 && <span className="run-timeline-permissions" aria-label={t("chat.permissions")}>
+          {permissions.map((permission) => <span key={permission.id} className={`run-timeline-permission ${permission.decision}`}>
+            {toolPermissionName(permission.id, t)}: {permissionDecisionLabel(permission.decision, t)}
+          </span>)}
+        </span>}
+        {run.error_message && <span className="run-timeline-error">{run.error_message}</span>}
+      </div>}
       {loading && !processItems.length && <p>{t("chat.loadingEventLog")}</p>}
       {!loading && loaded && !processItems.length && <p>{t("chat.noToolEvents")}</p>}
       {processItems.length > 0 && <ol className="run-tool-rows">
@@ -569,8 +679,9 @@ export function RunTimeline({ run, approvals }: { run: Run; approvals: Approval[
               <strong>{row.agent ? `${row.agent} · ` : ""}{row.name || t("chat.toolCall")}</strong>
               <span className={`run-tool-state ${row.status}`}>{row.status === "running" ? t("chat.toolStateRunning") : row.status === "failed" ? t("chat.toolStateFailed") : t("chat.toolStateCompleted")}</span>
               {row.durationMs !== null && <span className="run-tool-duration">{formatDuration(row.durationMs)}</span>}
-              {row.inputSummary && <code className="run-timeline-tool-input">{row.inputSummary}</code>}
+              {!row.detail && row.inputSummary && <code className="run-timeline-tool-input">{row.inputSummary}</code>}
               {row.error && <span className="run-timeline-error">{row.error}</span>}
+              {row.detail && <ToolDetailBody detail={row.detail} onOpenPath={onOpenPath} openLabel={(value) => t("chat.openReference", { value })} />}
             </li>;
           }
           if (item.reasoning) {

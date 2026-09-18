@@ -40,8 +40,12 @@ function transformChatUrl(value: string) {
 
 const REMARK_PLUGINS = [remarkGfm];
 
-/** A list item, blockquote, table row, or indented continuation: never a cut point. */
-const STRUCTURAL_LINE = /^(?:(?:[-*+]|\d+[.)])\s|>|\||(?:\t| {4,})\S)/;
+/**
+ * A list item, blockquote, table row, or indented continuation: never a cut point.
+ * CommonMark allows up to three leading spaces before a list or quote marker, and
+ * nested lists use them, so they have to be recognised as structural too.
+ */
+const STRUCTURAL_LINE = /^(?: {0,3}(?:[-*+]|\d+[.)])(?:\s|$)| {0,3}>| {0,3}\||(?:\t| {4,})\S)/;
 const FENCE_LINE = /^(`{3,}|~{3,})/;
 
 /**
@@ -56,7 +60,7 @@ const FENCE_LINE = /^(`{3,}|~{3,})/;
 export function frozenBoundary(text: string): number {
   const candidates: number[] = [];
   const lines = text.split("\n");
-  let fence: { marker: string; length: number } | null = null;
+  let fence: { marker: string; length: number; topLevel: boolean } | null = null;
   let offset = 0;
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index] ?? "";
@@ -64,11 +68,15 @@ export function frozenBoundary(text: string): number {
     const fenceMatch = FENCE_LINE.exec(line.trimStart());
     if (fenceMatch) {
       const run = fenceMatch[1]!;
-      if (fence === null) fence = { marker: run[0]!, length: run.length };
+      const topLevel = line === line.trimStart();
+      if (fence === null) fence = { marker: run[0]!, length: run.length, topLevel };
       else if (run[0] === fence.marker && run.length >= fence.length) {
+        const openedTopLevel = fence.topLevel;
         fence = null;
-        // A closed fence is a complete block; the next block stays unstable.
-        candidates.push(offset);
+        // A closed fence is a complete block, but only when both fences sit outside
+        // any container: an indented fence belongs to the list or quote it is in, and
+        // cutting after it would split that container into two.
+        if (openedTopLevel && topLevel) candidates.push(offset);
       }
       continue;
     }

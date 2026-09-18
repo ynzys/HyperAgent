@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import httpx
@@ -145,7 +145,11 @@ class ReasoningTap:
         self._publish(text)
 
     def response_hook(self, response: httpx.Response) -> None:
-        """httpx response hook: tap SSE bodies without changing them."""
+        """httpx response hook: tap SSE bodies without changing them.
+
+        Only the sync stream is wrapped: the model transport is a sync ``httpx.Client``
+        (an async one exists solely for MCP loopback, which installs no hook).
+        """
 
         content_type = response.headers.get("content-type", "")
         if SSE_CONTENT_TYPE not in content_type:
@@ -153,8 +157,6 @@ class ReasoningTap:
         stream = response.stream
         if isinstance(stream, httpx.SyncByteStream):
             response.stream = _TappedSyncStream(stream, self.feed)
-        elif isinstance(stream, httpx.AsyncByteStream):
-            response.stream = _TappedAsyncStream(stream, self.feed)
 
 
 class _TappedSyncStream(httpx.SyncByteStream):
@@ -174,22 +176,3 @@ class _TappedSyncStream(httpx.SyncByteStream):
 
     def close(self) -> None:
         self._inner.close()
-
-
-class _TappedAsyncStream(httpx.AsyncByteStream):
-    """Async counterpart of :class:`_TappedSyncStream`."""
-
-    def __init__(self, inner: httpx.AsyncByteStream, tap: Callable[[bytes], None]) -> None:
-        self._inner = inner
-        self._on_chunk = tap
-
-    async def __aiter__(self) -> AsyncIterator[bytes]:
-        async for chunk in self._inner:
-            try:
-                self._on_chunk(chunk)
-            except Exception:  # noqa: BLE001 - tapping must never break the stream
-                logger.debug("Reasoning tap failed to read a chunk", exc_info=True)
-            yield chunk
-
-    async def aclose(self) -> None:
-        await self._inner.aclose()

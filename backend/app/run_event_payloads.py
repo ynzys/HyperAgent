@@ -45,6 +45,18 @@ _SENSITIVE_POWERSHELL_HEADER = re.compile(
 )
 _MCP_TOOL_NAME = re.compile(r"^mcp__(?:global|project)__")
 
+# File content has a different grammar from a shell command: configuration files write
+# `KEY=value` or `key: value`, and models paste bare tokens into code. These patterns are
+# deliberately precise so ordinary prose and paths stay readable.
+_SENSITIVE_CONTENT_ASSIGNMENT = re.compile(
+    r"(?i)\b([a-z0-9_-]*?(?:api[_-]?key|token|secret|password|passwd|credential|authorization))"
+    r"(\s*[:=]\s*)([\"']?)((?:bearer|basic|digest)\s+)?([^\s\"',;]+)"
+)
+_KNOWN_TOKEN_SHAPES = re.compile(
+    r"(?i)\b(?:sk-[a-z0-9_-]{8,}|gh[pousr]_[a-z0-9]{10,}|github_pat_[a-z0-9_]{10,}"
+    r"|AKIA[0-9A-Z]{12,}|xox[baprs]-[a-z0-9-]{8,}|eyJ[a-zA-Z0-9_-]{8,}\.eyJ[a-zA-Z0-9_-]{8,}\.[a-zA-Z0-9_-]+)"
+)
+
 # Bounded tool detail: file-class tools may carry their own file content so the
 # Chat surface can draw a real card. The caps keep a single event small, and the
 # truncation flag lets the UI say so honestly.
@@ -86,6 +98,26 @@ def _bounded_text(lines: list[str], *, char_budget: int) -> tuple[list[str], boo
     return kept, False
 
 
+def redact_detail_lines(lines: list[str]) -> list[str]:
+    """Mask credential forms in file content carried by a card.
+
+    Tool arguments are redacted into ``input.summary`` before they are stored, so the
+    file content a card shows must not re-introduce what that summary hides: reading
+    or writing a ``.env`` would otherwise persist its secrets verbatim.
+
+    The key must *end* with the sensitive word, not merely contain it, so ordinary code
+    such as ``tokenCount = 3`` stays readable in a diff card.
+    """
+
+    return [
+        _SENSITIVE_CONTENT_ASSIGNMENT.sub(
+            r"\1\2\3\4[REDACTED]",
+            _KNOWN_TOKEN_SHAPES.sub("[REDACTED]", line),
+        )
+        for line in lines
+    ]
+
+
 def file_tool_detail(tool_name: str, inputs: Any) -> dict[str, Any] | None:
     """Describe a file-class tool call from its arguments alone.
 
@@ -104,7 +136,7 @@ def file_tool_detail(tool_name: str, inputs: Any) -> dict[str, Any] | None:
         if not isinstance(content, str):
             return None
         lines = _text_lines(content)
-        added, truncated = _bounded_text(lines, char_budget=DETAIL_MAX_CHARS)
+        added, truncated = _bounded_text(redact_detail_lines(lines), char_budget=DETAIL_MAX_CHARS)
         added, line_truncated = _bounded_lines(added, limit=DETAIL_MAX_LINES)
         return {
             "kind": "write",
@@ -118,8 +150,8 @@ def file_tool_detail(tool_name: str, inputs: Any) -> dict[str, Any] | None:
         added_source = inputs.get("new_string") if "new_string" in inputs else inputs.get("new_str")
         if not isinstance(removed_source, str) or not isinstance(added_source, str):
             return None
-        removed, removed_truncated = _bounded_text(_text_lines(removed_source), char_budget=DETAIL_MAX_CHARS // 2)
-        added, added_truncated = _bounded_text(_text_lines(added_source), char_budget=DETAIL_MAX_CHARS // 2)
+        removed, removed_truncated = _bounded_text(redact_detail_lines(_text_lines(removed_source)), char_budget=DETAIL_MAX_CHARS // 2)
+        added, added_truncated = _bounded_text(redact_detail_lines(_text_lines(added_source)), char_budget=DETAIL_MAX_CHARS // 2)
         removed, removed_line_truncated = _bounded_lines(removed, limit=DETAIL_MAX_LINES // 2)
         added, added_line_truncated = _bounded_lines(added, limit=DETAIL_MAX_LINES // 2)
         return {
@@ -164,7 +196,7 @@ def file_tool_read_result(detail: dict[str, Any] | None, output: Any) -> dict[st
     if content is None:
         return detail
     lines = _text_lines(content)
-    preview, char_truncated = _bounded_text(lines, char_budget=DETAIL_MAX_CHARS)
+    preview, char_truncated = _bounded_text(redact_detail_lines(lines), char_budget=DETAIL_MAX_CHARS)
     preview, line_truncated = _bounded_lines(preview, limit=DETAIL_PREVIEW_LINES)
     return {
         **detail,

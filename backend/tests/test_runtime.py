@@ -3021,6 +3021,88 @@ def test_deep_agents_adapter_streams_only_visible_assistant_text(tmp_path: Path,
     assert events[2].payload["text"] == "Visible reply"
 
 
+def test_adapter_publishes_reasoning_before_a_batched_visible_delta(tmp_path: Path, monkeypatch):
+    """Reasoning that arrived first must not be published after the text it preceded.
+
+    A short thought stays batched while a long answer crosses the batch threshold, so the
+    flush order at the threshold is what keeps the process view in stream order.
+    """
+
+    class FakeStateBackend:
+        pass
+
+    class FakeAgentMiddleware:
+        pass
+
+    class FakeSummarizationMiddleware:
+        def __init__(self, **_kwargs):
+            pass
+
+    class FakeChatOpenAI:
+        def __init__(self, **_kwargs):
+            self.profile = None
+
+    long_reply = "Answer " * 60
+
+    class FakeAgent:
+        def stream(self, *_args, **_kwargs):
+            yield AIMessageChunk(content="<think>short thought</think>"), {}
+            yield AIMessage(content=long_reply), {}
+
+    def fake_create_deep_agent(**_kwargs):
+        return _fake_compiled_agent(FakeAgent())
+
+    @contextmanager
+    def fake_model_http_client(*_args, **_kwargs):
+        yield object()
+
+    @contextmanager
+    def fake_checkpointer(*_args, **_kwargs):
+        yield object()
+
+    now = datetime.now(timezone.utc)
+    request = RunRequest(
+        run_id="run-1",
+        thread_id="thread-1",
+        project_path=tmp_path,
+        prompt="inspect files",
+        profile=ModelProfile(
+            id="profile-1",
+            name="Test profile",
+            model="test-model",
+            api_key_env="HYDROAGENT_TEST_API_KEY",
+            api_key_configured=True,
+            created_at=now,
+            updated_at=now,
+        ),
+        permission_policy=None,
+    )
+    adapter = DeepAgentsAdapter(tmp_path / "runtime")
+    monkeypatch.setenv("HYDROAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
+    monkeypatch.setattr(
+        adapter,
+        "_load_runtime_dependencies",
+        lambda: (
+            fake_create_deep_agent,
+            FakeStateBackend,
+            object,
+            object,
+            FakeAgentMiddleware,
+            FakeSummarizationMiddleware,
+            {"name": "general-purpose", "description": "", "system_prompt": ""},
+            SimpleNamespace(from_conn_string=fake_checkpointer),
+        ),
+    )
+
+    events = asyncio.run(_collect_runtime_events(adapter, request))
+    kinds = [event.kind for event in events]
+
+    assert "assistant_reasoning" in kinds and "assistant_delta" in kinds
+    assert kinds.index("assistant_reasoning") < kinds.index("assistant_delta")
+    assert events[kinds.index("assistant_reasoning")].payload["text"] == "short thought"
+
+
 def test_tool_run_event_callback_buffers_starts_and_keeps_secrets_out_of_payloads():
     events: list[Any] = []
 

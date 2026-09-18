@@ -10,12 +10,14 @@
 |---|---|---|
 | `runtime` | Runtime 阶段提示 | 否 |
 | `assistant_delta` | 助手可见文本增量 | 是 |
+| `assistant_reasoning` | 助手推理增量（走推理通道披露，不进入正文） | 否 |
 | `assistant.segment` | 助手流式文本压缩后的正文段落 | 是（与 `assistant_delta` 同等） |
 | `context_compacted` | 自动上下文压缩发生 | 否 |
 | `context_summary` | 自动压缩摘要已记录 | 否 |
 | `tool.started` | 工具调用开始 | 否 |
 | `tool.completed` | 工具调用完成 | 否 |
 | `tool.failed` | 工具调用失败 | 否 |
+| `model_usage` | 本步模型用量（输入/输出/合计） | 否 |
 | `approval_required` | 需要用户审批 | 否 |
 | `approval_resolved` | 审批已批准或拒绝 | 否 |
 | `skill.loaded` | Skill 加载审计 | 否 |
@@ -75,9 +77,10 @@
 
 - 上限：单字段 4000 字符、40 行（读取预览 12 行），超出时置 `truncated: true`，不静默截断。
 - 覆盖范围：`write` / `create` / `edit` / `str_replace_editor` 的内容来自**模型自己给出的参数**；`read_file` 的 `preview` 来自工具返回值。
+- `tool.started` 与 `tool.completed` **各自自包含**：两者都携带同一份 `detail`（写/改类完全一致，读类专业在 completed 阶段补齐 `preview`），这样单看其中任一条事件都能画出卡片；代价是同一内容存两份。
 - **shell 输出不进入 payload**：命令输出可能包含任何机器上的内容，没有任何模式能可靠脱敏，因此 `execute` / `bash` / `pwsh` 等只发布 `{"kind":"shell","output_lines":N,"exit_code":N|null}` 这类结构信息。
 - 搜索类（`grep` / `glob` / `fs_search` / `ls`）只发布 `{"kind":"search","pattern":...,"matches":N}`。`matches` 是**工具输出的非空行数**，不是"匹配到 N 个"这种结论：对 `grep` 是匹配行数，对 `glob` / `fs_search` 是结果行数，对 `ls` 就是目录输出行数（`ls` 没有 `pattern`，字段为 `null`）。Chat 侧因此按工具名给出对应说法（匹配 / 结果 / 输出行），不要把它渲染成统一的 "matches"。
-- 参数本身仍只进 `input.summary`（脱敏 + 截断）；凭证类参数不会出现在任何字段中，这条由测试守护。
+- 参数摘要仍只进 `input.summary`（脱敏 + 截断）。`detail` 携带的是**模型自己给出的文件内容或工具返回的读取预览**，因此它对内容文本同样套用脱敏（凭据赋值、已知 token 形态、Bearer 头），且要求敏感词是键的结尾，避免把 `tokenCount = 3` 这类普通代码误伤。shell 输出仍然永不进入任何字段。
 
 `detail` 形状：
 

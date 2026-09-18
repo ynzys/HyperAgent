@@ -59,6 +59,22 @@ describe("frozenBoundary", () => {
     const quote = "intro\n\n> quoted\n\n> more";
     expect(frozenBoundary(quote)).toBe(0);
   });
+
+  it("treats an indented list or quote marker as structural too", () => {
+    // CommonMark allows up to three leading spaces, and nested lists use them.
+    expect(frozenBoundary("intro\n\n  - nested one\n\n  - nested two")).toBe(0);
+    expect(frozenBoundary("intro\n\n  > nested quote\n\n  > more")).toBe(0);
+    expect(frozenBoundary("intro\n\n  1. nested\n\n  2. nested")).toBe(0);
+  });
+
+  it("does not cut after a fence that sits inside a container", () => {
+    const indented = "- step one\n\n  ```ts\n  const a = 1;\n  ```\n\n- step two";
+    expect(frozenBoundary(indented)).toBe(0);
+
+    // A top-level fence is still a complete block.
+    const topLevel = "# Title\n\n```ts\nconst a = 1;\n```\n\nnext paragraph";
+    expect(frozenBoundary(topLevel)).toBe(topLevel.length - "next paragraph".length);
+  });
 });
 
 describe("ChatMarkdown streaming", () => {
@@ -100,5 +116,30 @@ describe("ChatMarkdown streaming", () => {
 
   it("renders an empty stream without a stale piece", () => {
     expect(renderInto("", true)).toBe(renderInto("", false));
+  });
+
+  it("matches the settled rendering for documents that span list and fence containers", () => {
+    // Each of these puts a container around a candidate cut point; a wrong cut splits
+    // one list into two, which is visible as an extra gap and a changed nesting shape.
+    const documents = [
+      "- 第一步\n\n  ```ts\n  const a = 1;\n  ```\n\n- 第二步\n",
+      "- 父\n\n  - 子一\n\n  - 子二\n",
+      "- 父\n\n  1. 子一\n\n  2. 子二\n",
+      "> 引用\n>\n> 第二段\n\n尾段。\n",
+      "    code line\n\n    code line two\n\n尾段。\n",
+      "```ts\na\n```\n\n```ts\nb\n```\n\n尾段。\n",
+    ];
+    for (const document of documents) {
+      const { container, rerender } = render(<ChatMarkdown content="" streaming {...props} />);
+      let streamed = "";
+      for (let cursor = 3; cursor < document.length; cursor += 3) {
+        rerender(<ChatMarkdown content={document.slice(0, cursor)} streaming {...props} />);
+        streamed = canonical(container.querySelector(".message-markdown")?.innerHTML ?? "");
+      }
+      rerender(<ChatMarkdown content={document} streaming {...props} />);
+      streamed = canonical(container.querySelector(".message-markdown")?.innerHTML ?? "");
+      container.remove();
+      expect(streamed, document).toBe(renderInto(document, false));
+    }
   });
 });

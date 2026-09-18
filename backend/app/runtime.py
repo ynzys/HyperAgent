@@ -4456,6 +4456,11 @@ class DeepAgentsAdapter:
                                 pending_delta += safe_text
                                 pending_metadata = metadata
                                 if len(pending_delta) >= _STREAM_BATCH_CHARACTERS:
+                                    # Reasoning that arrived before this text must be
+                                    # published first, or the process view shows the
+                                    # answer above the thought that produced it.
+                                    for event in flush_reasoning():
+                                        yield event
                                     yield RuntimeEvent(kind="assistant_delta", payload={"text": pending_delta, "metadata": pending_metadata})
                                     pending_delta = ""
                     elif kind == "reasoning":

@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import pytest
+
 from app.run_event_payloads import (
     DETAIL_MAX_CHARS,
     DETAIL_MAX_LINES,
     file_tool_detail,
     file_tool_read_result,
+    redact_detail_lines,
     search_tool_detail,
     shell_tool_detail,
     tool_event_payload,
+    tool_input_summary,
 )
 
 
@@ -114,6 +118,57 @@ def test_search_detail_is_structural():
 
     assert detail == {"kind": "search", "pattern": "needle", "matches": 2}
     assert search_tool_detail("read_file", {}, "text") is None
+
+
+def test_file_detail_masks_credentials_that_the_argument_summary_hides():
+    """A card must not re-introduce what ``input.summary`` redacts."""
+
+    inputs = {"path": ".env", "content": "OPENAI_API_KEY=sk-live-2f9a8b7c6d5e4f3a\nDB_PASSWORD=hunter2\n"}
+    detail = file_tool_detail("write_file", inputs)
+
+    assert "sk-live-2f9a8b7c6d5e4f3a" not in str(detail)
+    assert "hunter2" not in str(detail)
+    assert detail["added"][:2] == ["OPENAI_API_KEY=[REDACTED]", "DB_PASSWORD=[REDACTED]"]
+    # The argument summary already hid these; the card now hides them too.
+    assert "sk-live-2f9a8b7c6d5e4f3a" not in str(tool_input_summary(inputs))
+
+    read_detail = file_tool_read_result(file_tool_detail("read_file", {"path": ".env"}), inputs["content"])
+    assert "sk-live-2f9a8b7c6d5e4f3a" not in str(read_detail)
+
+    edit_detail = file_tool_detail("str_replace", {"path": "a.yaml", "old_string": "token: old", "new_string": "token: ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ012345"})
+    assert "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ012345" not in str(edit_detail)
+
+
+@pytest.mark.parametrize("line", [
+    "const tokenCount = 3;",
+    "def tokenize(text):",
+    "- 环境变量: PATH",
+    "path = /notes/file-1.md",
+    "| 字段 | 说明 |",
+    "timeout: 30",
+    "# 每日模板",
+])
+def test_file_detail_keeps_ordinary_lines_readable(line: str):
+    """Redaction must not turn normal code or prose into noise in a diff card."""
+
+    assert redact_detail_lines([line]) == [line]
+
+
+@pytest.mark.parametrize("line,secret", [
+    ("OPENAI_API_KEY=sk-live-2f9a8b7c6d5e4f3a", "sk-live-2f9a8b7c6d5e4f3a"),
+    ("token: ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ012345", "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ012345"),
+    ('api_key: "abc123def456"', "abc123def456"),
+    ("DB_PASSWORD = hunter2", "hunter2"),
+    ("password: plainword", "plainword"),
+    ("client_secret = s3cr3t", "s3cr3t"),
+    # The auth scheme must be consumed, not treated as the value: otherwise the token
+    # behind it survives no matter which rule runs first.
+    ("Authorization: Bearer sometokenvalue", "sometokenvalue"),
+    ("authorization=Bearer anothertoken", "anothertoken"),
+    ("curl -H 'Authorization: Bearer headertoken'", "headertoken"),
+])
+def test_redact_detail_lines_removes_the_secret_itself(line: str, secret: str):
+    assert secret not in redact_detail_lines([line])[0]
 
 
 def test_tool_event_payload_includes_detail_only_when_present():

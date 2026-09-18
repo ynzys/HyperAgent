@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { Bot, Check, Copy, CornerDownLeft, ExternalLink, Eye, EyeOff, Gauge, Globe, Grid2X2Plus, KeyRound, Monitor, Moon, Palette, Settings2, ShieldCheck, Sun, Trash2, Undo2, Zap, Download } from "lucide-react";
+import { Bot, Check, Copy, CornerDownLeft, ExternalLink, Eye, EyeOff, Gauge, Globe, Grid2X2Plus, KeyRound, ListCollapse, Monitor, Moon, Palette, Rows3, Settings2, ShieldCheck, Sun, Trash2, Undo2, Zap, Download } from "lucide-react";
 import { api, ModelCatalog, ModelProvider, PermissionPolicy, Profile, Project, ProjectPermissionPreset, RequestProtocol, TransportMode, WebSearchProvider } from "./api";
-import type { AccentPreference, ThemePreference } from "./appearance-types";
+import type { AccentPreference, ChatDensity, ThemePreference } from "./appearance-types";
 import { ModelCapabilityEditor } from "./ModelCapabilityEditor";
 import { PERMISSION_PRESETS, presetForPolicy } from "./permissionPresets";
 import { SkillSettings } from "./SkillSettings";
@@ -95,16 +95,18 @@ type SettingsProps = {
   theme: ThemePreference;
   resolvedTheme: Exclude<ThemePreference, "system">;
   accent: AccentPreference;
+  chatDensity: ChatDensity;
   startupUpdate?: UpdateCheckInfo | null;
   onClose: () => void;
   onThemeChange: (theme: ThemePreference) => void;
   onAccentChange: (accent: AccentPreference) => void;
+  onChatDensityChange: (density: ChatDensity) => void;
   onSaved: () => Promise<void>;
   onModelCapabilitySaved?: (profileId: string, capability: ModelCatalog["capabilities"][number]) => void;
   onPermissionSaved: () => void;
 };
 
-export function Settings({ profiles, catalogs = {}, project = null, theme, resolvedTheme, accent, startupUpdate = null, onClose, onThemeChange, onAccentChange, onSaved, onModelCapabilitySaved, onPermissionSaved }: SettingsProps) {
+export function Settings({ profiles, catalogs = {}, project = null, theme, resolvedTheme, accent, chatDensity, startupUpdate = null, onClose, onThemeChange, onAccentChange, onChatDensityChange, onSaved, onModelCapabilitySaved, onPermissionSaved }: SettingsProps) {
   const { preference, setPreference, t } = useI18n();
   const permissionTitle = (preset: ProjectPermissionPreset) => preset === "controlled" ? t("settings.permissionControlled") : t("settings.permissionFullAccess");
   const permissionDetail = (preset: ProjectPermissionPreset) => preset === "controlled" ? t("settings.permissionControlledDetail") : t("settings.permissionFullAccessDetail");
@@ -968,6 +970,10 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
           <button type="button" className={theme === "system" ? "selected" : ""} onClick={() => onThemeChange("system")} role="radio" aria-checked={theme === "system"}><Monitor size={18} /><span>{t("settings.followSystem")}<small>{t("settings.currently", { theme: resolvedTheme === "dark" ? t("settings.dark") : t("settings.light") })}</small></span></button>
           <button type="button" className={theme === "dark" ? "selected" : ""} onClick={() => onThemeChange("dark")} role="radio" aria-checked={theme === "dark"}><Moon size={18} /><span>{t("settings.dark")}<small>{t("settings.darkWorkspace")}</small></span></button>
           <button type="button" className={theme === "light" ? "selected" : ""} onClick={() => onThemeChange("light")} role="radio" aria-checked={theme === "light"}><Sun size={18} /><span>{t("settings.light")}<small>{t("settings.lightWorkspace")}</small></span></button>
+        </div></section>
+        <section className="appearance-section" aria-labelledby="density-heading"><h2 id="density-heading">{t("settings.chatDensity")}</h2><div className="appearance-options" role="radiogroup" aria-label={t("settings.chatDensityPreference")}>
+          <button type="button" className={chatDensity === "standard" ? "selected" : ""} onClick={() => onChatDensityChange("standard")} role="radio" aria-checked={chatDensity === "standard"}><Rows3 size={18} /><span>{t("settings.chatDensityStandard")}<small>{t("settings.chatDensityStandardHint")}</small></span></button>
+          <button type="button" className={chatDensity === "compact" ? "selected" : ""} onClick={() => onChatDensityChange("compact")} role="radio" aria-checked={chatDensity === "compact"}><ListCollapse size={18} /><span>{t("settings.chatDensityCompact")}<small>{t("settings.chatDensityCompactHint")}</small></span></button>
         </div></section>
         <section className="appearance-section accent-section" aria-labelledby="accent-heading">
           <h2 id="accent-heading">{t("settings.accentColor")}</h2>

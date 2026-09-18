@@ -1,11 +1,13 @@
-import { Fragment, type ComponentProps, type MutableRefObject, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { PanelLeftOpen, PanelRightClose, PanelRightOpen, Scan, SquareMinus } from "lucide-react";
+import { Fragment, type ComponentProps, type MouseEvent, type MutableRefObject, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ArrowDown, PanelLeftOpen, PanelRightClose, PanelRightOpen, Scan, SquareMinus } from "lucide-react";
 import type { Approval, ApprovalDecision, Detail, Message, MessageAttachment, Project, Run } from "./api";
+import type { ChatDensity } from "./appearance-types";
 import { ApprovalCard } from "./ApprovalCard";
 import { Composer } from "./Composer";
 import { type MessageKey, useI18n } from "./i18n";
 import { MessageView, visibleUserMessageContent } from "./MessageView";
 import { RunTimeline } from "./RunTimeline";
+import { anchorCorrection, captureAnchor, captureVisibleAnchor, isPinnedToBottom, isUsableAnchor, type TranscriptAnchor } from "./transcript-anchor";
 import { runAnchorMessageId } from "./useRunLifecycle";
 import type { ChatReference } from "./ChatLinkedText";
 
@@ -48,6 +50,7 @@ type ConversationWorkbenchProps = {
   activeRunId: string | null;
   decidingApprovalId: string | null;
   transcriptFollowRef: MutableRefObject<boolean>;
+  chatDensity: ChatDensity;
   composerProps: ComponentProps<typeof Composer>;
   onCreateConversation: () => void;
   onPreviewImage: (attachment: MessageAttachment) => void;
@@ -58,9 +61,18 @@ type ConversationWorkbenchProps = {
   onTogglePreviewMaximized: () => void;
 };
 
-export function ConversationWorkbench({ project, detail, loading, hidden, sidebarCollapsed, previewOpen, previewMaximized, isRunning, activeRunId, decidingApprovalId, transcriptFollowRef: shouldFollowTranscriptRef, composerProps, onCreateConversation, onPreviewImage, onOpenReference, onDecideApproval, onToggleSidebar, onTogglePreview, onTogglePreviewMaximized }: ConversationWorkbenchProps) {
+export function ConversationWorkbench({ project, detail, loading, hidden, sidebarCollapsed, previewOpen, previewMaximized, isRunning, activeRunId, decidingApprovalId, transcriptFollowRef: shouldFollowTranscriptRef, chatDensity, composerProps, onCreateConversation, onPreviewImage, onOpenReference, onDecideApproval, onToggleSidebar, onTogglePreview, onTogglePreviewMaximized }: ConversationWorkbenchProps) {
   const { t } = useI18n();
   const transcriptRef = useRef<HTMLDivElement>(null);
+  const transcriptContentRef = useRef<HTMLDivElement>(null);
+  const clickedAnchorRef = useRef<TranscriptAnchor | null>(null);
+  const readerAnchorRef = useRef<TranscriptAnchor | null>(null);
+  const smoothScrollRef = useRef(false);
+  const lastScrollTopRef = useRef(0);
+  /** The browser quantizes scrollTop to whole device pixels, so a fractional
+   *  correction applied alone is silently lost; carry it into the next one. */
+  const correctionRemainderRef = useRef(0);
+  const [atBottom, setAtBottom] = useState(true);
   const visiblePendingApprovalKeysRef = useRef(new Set<string>());
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const approvableRunIds = useMemo(() => new Set(
@@ -131,16 +143,97 @@ export function ConversationWorkbench({ project, detail, loading, hidden, sideba
   }, [detail?.conversation.id]);
 
   useLayoutEffect(() => {
+    clickedAnchorRef.current = null;
+    readerAnchorRef.current = null;
+    correctionRemainderRef.current = 0;
+  }, [detail?.conversation.id]);
+
+  useLayoutEffect(() => {
     if (hidden || !detail || !shouldFollowTranscriptRef.current) return;
     const frame = window.requestAnimationFrame(() => {
       const transcript = transcriptRef.current;
-      if (transcript) transcript.scrollTop = transcript.scrollHeight;
+      if (!transcript) return;
+      transcript.scrollTop = transcript.scrollHeight;
+      setFollowState(true);
     });
     return () => window.cancelAnimationFrame(frame);
   }, [hidden, detail?.conversation.id, detail?.messages.length, detail?.messages.at(-1)?.content, isRunning, pendingApprovalKey]);
 
+  // Content height changes must be caught by the layout, not by this component's own
+  // render: expanding a tool row re-renders RunTimeline alone, so a commit-time effect
+  // here never runs. The observer also covers growth below a following reader.
+  useLayoutEffect(() => {
+    const transcript = transcriptRef.current;
+    const content = transcriptContentRef.current;
+    if (!transcript || !content || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (hidden) return;
+      // A just-clicked control outranks following: the reader asked to open that row.
+      if (!isUsableAnchor(clickedAnchorRef.current)) clickedAnchorRef.current = null;
+      const anchor = clickedAnchorRef.current;
+      if (anchor) {
+        const correction = anchorCorrection(transcript, anchor);
+        if (!correction) return;
+        applyCorrection(transcript, correction);
+        setFollowState(isPinnedToBottom(transcript));
+        if (anchor === clickedAnchorRef.current) clickedAnchorRef.current = null;
+        return;
+      }
+      if (shouldFollowTranscriptRef.current) {
+        transcript.scrollTop = transcript.scrollHeight;
+        return;
+      }
+      const correction = anchorCorrection(transcript, readerAnchorRef.current);
+      if (!correction) return;
+      applyCorrection(transcript, correction);
+      setFollowState(isPinnedToBottom(transcript));
+    });
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, [hidden, detail?.conversation.id]);
+
+  /** The reader's place is decided in two places at once: a ref shared with the run
+   *  lifecycle, and render state that decides whether the "to the bottom" button shows. */
+  function setFollowState(following: boolean) {
+    shouldFollowTranscriptRef.current = following;
+    setAtBottom((current) => (current === following ? current : following));
+  }
+
+  /** Keeps the reader where they were. Corrections are whole pixels, and the fraction
+   *  carries over so repeated streaming growth cannot creep the view. */
+  function applyCorrection(transcript: HTMLDivElement, correction: number) {
+    if (!correction) return;
+    const total = correction + correctionRemainderRef.current;
+    const whole = Math.trunc(total);
+    correctionRemainderRef.current = total - whole;
+    if (whole) transcript.scrollTop += whole;
+  }
+
   function updateTranscriptFollowState(transcript: HTMLDivElement) {
-    shouldFollowTranscriptRef.current = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight <= 48;
+    const pinned = isPinnedToBottom(transcript);
+    // A smooth jump to the bottom passes through "not at the bottom": keep following
+    // until it lands, and let a scroll back up abandon it.
+    if (pinned || (smoothScrollRef.current && transcript.scrollTop < lastScrollTopRef.current)) smoothScrollRef.current = false;
+    lastScrollTopRef.current = transcript.scrollTop;
+    const following = pinned || smoothScrollRef.current;
+    setFollowState(following);
+    clickedAnchorRef.current = null;
+    const content = transcriptContentRef.current;
+    readerAnchorRef.current = !following && content ? captureVisibleAnchor(content, transcript) : null;
+  }
+
+  function scrollTranscriptToBottom() {
+    const transcript = transcriptRef.current;
+    if (!transcript) return;
+    smoothScrollRef.current = true;
+    setFollowState(true);
+    if (typeof transcript.scrollTo === "function") transcript.scrollTo({ top: transcript.scrollHeight, behavior: "smooth" });
+    else transcript.scrollTop = transcript.scrollHeight;
+  }
+
+  // The clicked control stays under the pointer, so a toggle never yanks the row away.
+  function rememberClickedAnchor(event: MouseEvent<HTMLDivElement>) {
+    clickedAnchorRef.current = captureAnchor(event.currentTarget, event.target as Element | null);
   }
 
   return <section className="workbench">
@@ -154,23 +247,28 @@ export function ConversationWorkbench({ project, detail, loading, hidden, sideba
     </header>
     {loading ? <section className="empty-stage" role="status"><div className="empty-index">...</div><h2>{t("chat.loadingChat")}</h2></section> : !detail ? <section className="empty-stage"><div className="empty-index">01</div><h2>{t("chat.startInProject")}</h2><p>{project ? t("chat.createChatDescription") : t("chat.welcome")}</p>{project && <button className="primary" onClick={onCreateConversation}>{t("workspace.newChat")}</button>}</section> : <>
       {archived && <div className="archived-conversation-notice" role="status">{t("chat.archivedNotice")}</div>}
-      <div className="transcript" ref={transcriptRef} onScroll={(event) => updateTranscriptFollowState(event.currentTarget)}>
-        {detail.messages.length
-          ? detail.messages.map((message) => {
-            if (turnsByMessage.owned.has(message.id)) return null;
-            const turns = turnsByMessage.map.get(message.id) || [];
-            return <Fragment key={message.id}>
-              <MessageView message={message} onPreviewImage={onPreviewImage} onOpenReference={onOpenReference} editable={message.id === editableMessageId} editing={message.id === editingMessageId} onStartEdit={() => setEditingMessageId(message.id)} onCancelEdit={() => setEditingMessageId(null)} onSubmitEdit={async (content) => { await composerProps.onSend(content); setEditingMessageId(null); }} />
-              {turns.map(({ run, answers }) => <Fragment key={run.id}>
-                <RunTimeline run={run} approvals={detail.approvals} onOpenPath={(path) => onOpenReference({ kind: "path", value: path })} />
-                {answers.map((answer) => <MessageView key={answer.id} message={answer} onPreviewImage={onPreviewImage} onOpenReference={onOpenReference} />)}
-              </Fragment>)}
-            </Fragment>;
-          })
-          : <div className="start-copy">{t("chat.ready")}</div>}
-          {runTimelineGroups.orphaned.map((run) => <RunTimeline key={run.id} run={run} approvals={detail.approvals} onOpenPath={(path) => onOpenReference({ kind: "path", value: path })} />)}
-        {showRunActivityIndicator && <RunActivityIndicator status={currentRun?.status || detail.conversation.active_run_status} />}
-        {visiblePendingApprovals.map((approval: Approval) => <ApprovalCard key={approval.id} approval={approval} deciding={decidingApprovalId === approval.id} onDecide={onDecideApproval} />)}
+      <div className="transcript-shell">
+        <div className="transcript" ref={transcriptRef} onScroll={(event) => updateTranscriptFollowState(event.currentTarget)} onClickCapture={rememberClickedAnchor}>
+          <div className="transcript-content" ref={transcriptContentRef}>
+          {detail.messages.length
+            ? detail.messages.map((message) => {
+              if (turnsByMessage.owned.has(message.id)) return null;
+              const turns = turnsByMessage.map.get(message.id) || [];
+              return <Fragment key={message.id}>
+                <MessageView message={message} onPreviewImage={onPreviewImage} onOpenReference={onOpenReference} editable={message.id === editableMessageId} editing={message.id === editingMessageId} onStartEdit={() => setEditingMessageId(message.id)} onCancelEdit={() => setEditingMessageId(null)} onSubmitEdit={async (content) => { await composerProps.onSend(content); setEditingMessageId(null); }} />
+                {turns.map(({ run, answers }) => <Fragment key={run.id}>
+                  <RunTimeline run={run} approvals={detail.approvals} density={chatDensity} onOpenPath={(path) => onOpenReference({ kind: "path", value: path })} />
+                  {answers.map((answer) => <MessageView key={answer.id} message={answer} onPreviewImage={onPreviewImage} onOpenReference={onOpenReference} />)}
+                </Fragment>)}
+              </Fragment>;
+            })
+            : <div className="start-copy">{t("chat.ready")}</div>}
+          {runTimelineGroups.orphaned.map((run) => <RunTimeline key={run.id} run={run} approvals={detail.approvals} density={chatDensity} onOpenPath={(path) => onOpenReference({ kind: "path", value: path })} />)}
+          {showRunActivityIndicator && <RunActivityIndicator status={currentRun?.status || detail.conversation.active_run_status} />}
+          {visiblePendingApprovals.map((approval: Approval) => <ApprovalCard key={approval.id} approval={approval} deciding={decidingApprovalId === approval.id} onDecide={onDecideApproval} />)}
+          </div>
+        </div>
+        {!atBottom && <button type="button" className="transcript-scroll-bottom" onClick={scrollTranscriptToBottom} title={t("chat.scrollToBottom")} aria-label={t("chat.scrollToBottom")}><ArrowDown size={16} aria-hidden="true" /></button>}
       </div>
       <Composer {...composerProps} queueCount={queuedMessageCount} archived={archived} messageHistory={messageHistory} />
     </>}

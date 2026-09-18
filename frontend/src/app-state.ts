@@ -1,11 +1,11 @@
 import type { ConversationState, Detail, ModelCapability, ModelCatalog, Profile, Project, ProjectListState } from "./api";
 import type { Conversation } from "./api";
-import type { AccentPreference, ThemePreference } from "./appearance-types";
+import type { AccentPreference, ChatDensity, ThemePreference } from "./appearance-types";
 import type { PendingDeletion } from "./DeleteDialog";
 
-import { ACCENT_STORAGE_KEY, LEGACY_ACCENT_STORAGE_KEY, LEGACY_THEME_STORAGE_KEY, THEME_STORAGE_KEY, readStorageItem } from "./product";
+import { ACCENT_STORAGE_KEY, CHAT_DENSITY_STORAGE_KEY, LEGACY_ACCENT_STORAGE_KEY, LEGACY_THEME_STORAGE_KEY, THEME_STORAGE_KEY, readStorageItem } from "./product";
 
-export { ACCENT_STORAGE_KEY, THEME_STORAGE_KEY } from "./product";
+export { ACCENT_STORAGE_KEY, CHAT_DENSITY_STORAGE_KEY, THEME_STORAGE_KEY } from "./product";
 
 export function previewWorkspaceKey(projectId: string | null | undefined, conversationId: string | null | undefined) {
   return projectId ? `${projectId}:${conversationId || ""}` : null;
@@ -46,6 +46,7 @@ export type AppState = {
   pendingDeletion: PendingDeletion | null;
   theme: ThemePreference;
   accent: AccentPreference;
+  chatDensity: ChatDensity;
   projectPolicyVersion: number;
 };
 
@@ -64,6 +65,7 @@ export type AppAction =
   | { type: "CLEAR_SELECTED_CONVERSATION"; conversationId: string }
   | { type: "SET_THEME"; value: ThemePreference }
   | { type: "SET_ACCENT"; value: AccentPreference }
+  | { type: "SET_CHAT_DENSITY"; value: ChatDensity }
   | { type: "SET_PREVIEW_OPEN"; workspaceKey: string; value: boolean }
   | { type: "CLEAR_WORKSPACE" }
   | { type: "RESET_WORKSPACE"; project: Project; conversations: Conversation[] }
@@ -121,6 +123,14 @@ export function createInitialState(): AppState {
         return valid.includes(saved ?? "") ? saved as AccentPreference : "mono" as AccentPreference;
       } catch {
         return "neutral" as AccentPreference;
+      }
+    })(),
+    chatDensity: (() => {
+      if (typeof window === "undefined") return "standard" as ChatDensity;
+      try {
+        return readStorageItem(window.localStorage, CHAT_DENSITY_STORAGE_KEY) === "compact" ? "compact" : "standard";
+      } catch {
+        return "standard" as ChatDensity;
       }
     })(),
   };
@@ -252,6 +262,9 @@ export function appReducer(state: AppState, action: AppAction): AppState {
 
     case "SET_ACCENT":
       return { ...state, accent: action.value };
+
+    case "SET_CHAT_DENSITY":
+      return { ...state, chatDensity: action.value };
 
     case "SET_PREVIEW_OPEN":
       return {

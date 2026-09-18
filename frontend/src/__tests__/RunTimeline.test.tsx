@@ -70,8 +70,7 @@ describe("RunTimeline", () => {
     expect(screen.queryByRole("button", { name: /event log/i })).not.toBeInTheDocument();
   });
 
-  it("hides the process disclosure for a Run without recorded activity", async () => {
-    const runEventLog = vi.spyOn(api, "runEventLog").mockResolvedValue({ events: [
+  it("hides the process disclosure for a Run without recorded activity", async () => {    const runEventLog = vi.spyOn(api, "runEventLog").mockResolvedValue({ events: [
       { kind: "runtime", sequence: 1, payload: { phase: "building" } },
     ] });
 
@@ -96,6 +95,42 @@ describe("RunTimeline", () => {
     expect(screen.getByText("Run failed: tool_rejected")).toBeInTheDocument();
     const items = await screen.findAllByRole("listitem");
     expect(items[0]).toHaveTextContent("ls");
+  });
+
+  it("opens the process while a task runs and folds it once the task settles", async () => {
+    vi.spyOn(api, "events").mockImplementation((_runId, handler) => {
+      handler({ kind: "tool.started", sequence: 1, payload: { tool_call_id: "c1", tool: { name: "execute" } } });
+      return { close: vi.fn() };
+    });
+    const { rerender } = render(<RunTimeline run={{ ...run, status: "running" }} approvals={[]} density="standard" />);
+
+    // Standard density follows a live task, then drops back to the answer alone.
+    expect(await screen.findByRole("button", { name: "Hide process (1)" })).toBeInTheDocument();
+    rerender(<RunTimeline run={{ ...run, status: "completed" }} approvals={[]} density="standard" />);
+    expect(await screen.findByRole("button", { name: "Show process" })).toBeInTheDocument();
+    expect(screen.queryByText("execute")).not.toBeInTheDocument();
+  });
+
+  it("keeps the process collapsed in compact density until the reader asks", async () => {
+    vi.spyOn(api, "events");
+    render(<RunTimeline run={{ ...run, status: "running" }} approvals={[]} density="compact" />);
+
+    expect(screen.getByRole("button", { name: "Show process" })).toBeInTheDocument();
+    expect(api.events).not.toHaveBeenCalled();
+  });
+
+  it("keeps a failed process collapsed in compact density", async () => {
+    vi.spyOn(api, "runEventLog").mockResolvedValue({ events: [
+      { kind: "error", sequence: 1, payload: { message: "tool_rejected" } },
+    ] });
+
+    // The failing headline and error line are already visible, so compact does not
+    // spend the reader's screen on the process as well.
+    render(<RunTimeline run={{ ...run, status: "failed", error_message: "tool_rejected", side_effect_event_count: 1 }} approvals={[]} density="compact" />);
+
+    expect(screen.getByRole("button", { name: "Show process" })).toBeInTheDocument();
+    expect(screen.getByText("Run failed")).toBeInTheDocument();
+    expect(screen.queryByText("tool_rejected", { selector: ".run-timeline-error" })).not.toBeInTheDocument();
   });
 
   it("renders one status row per tool call with duration, nesting, and errors", async () => {
@@ -348,8 +383,7 @@ describe("RunTimeline", () => {
     expect(document.querySelector(".run-tool-diff")).toBeNull();
   });
 
-  it("names the count by what the tool lists", async () => {
-    vi.spyOn(api, "runEventLog").mockResolvedValue({ events: [
+  it("names the count by what the tool lists", async () => {    vi.spyOn(api, "runEventLog").mockResolvedValue({ events: [
       { kind: "tool.completed", sequence: 1, payload: { tool_call_id: "c1", tool: { name: "ls" }, detail: { kind: "search", pattern: null, matches: 1 } } },
       { kind: "tool.completed", sequence: 2, payload: { tool_call_id: "c2", tool: { name: "grep" }, detail: { kind: "search", pattern: "TODO", matches: 3 } } },
       { kind: "tool.completed", sequence: 3, payload: { tool_call_id: "c3", tool: { name: "glob" }, detail: { kind: "search", pattern: "**/*.ts", matches: 2 } } },

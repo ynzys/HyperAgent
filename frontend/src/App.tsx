@@ -13,7 +13,7 @@ import type { PreviewOpenRequest } from "./preview/preview-target";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
 import { WorkspaceProjectList } from "./WorkspaceProjectList";
 import { shouldSuppressWorkspaceContextMenu } from "./workspace-context-menu";
-import { appReducer, createInitialState, previewWorkspaceKey, THEME_STORAGE_KEY, ACCENT_STORAGE_KEY } from "./app-state";
+import { appReducer, createInitialState, previewWorkspaceKey, THEME_STORAGE_KEY, ACCENT_STORAGE_KEY, CHAT_DENSITY_STORAGE_KEY } from "./app-state";
 import { LAYOUT_STORAGE_KEY, LEGACY_LAYOUT_STORAGE_KEY, readStorageItem } from "./product";
 import { useWorkspaceNavigation } from "./useWorkspaceNavigation";
 import { LatestOrderWriteQueue } from "./order-write-queue";
@@ -313,6 +313,14 @@ export function App() {
       // localStorage is unavailable in some test or private contexts.
     }
   }, [state.accent]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(CHAT_DENSITY_STORAGE_KEY, state.chatDensity);
+    } catch {
+      // localStorage is unavailable in some test or private contexts.
+    }
+  }, [state.chatDensity]);
 
   useEffect(() => {
     const media = window.matchMedia("(prefers-color-scheme: light)");
@@ -768,6 +776,7 @@ export function App() {
       isRunning={isSelectedConversationRunning}
       activeRunId={selectedConversationActiveRunId}
       decidingApprovalId={decidingApprovalId}
+      chatDensity={state.chatDensity}
       transcriptFollowRef={shouldFollowTranscriptRef}
       composerProps={{
         conversationId: state.conversation?.conversation.id || "",
@@ -831,10 +840,12 @@ export function App() {
       theme={state.theme}
       resolvedTheme={resolvedTheme}
       accent={state.accent}
+      chatDensity={state.chatDensity}
       startupUpdate={startupUpdate}
       onClose={closeSettings}
       onThemeChange={(theme) => dispatch({ type: "SET_THEME", value: theme })}
       onAccentChange={(accent) => dispatch({ type: "SET_ACCENT", value: accent })}
+      onChatDensityChange={(density) => dispatch({ type: "SET_CHAT_DENSITY", value: density })}
       onSaved={refreshProfiles}
       onModelCapabilitySaved={applyModelCapability}
       onPermissionSaved={() => dispatch({ type: "INCREMENT_PROJECT_POLICY_VERSION" })}

@@ -1,6 +1,7 @@
 import { memo, useEffect, useMemo, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { api, type Approval, type Run, type RunEvent } from "./api";
+import type { ChatDensity } from "./appearance-types";
 import { approvalToolActions, approvalToolListSummary } from "./approval-details";
 import { type MessageKey, useI18n } from "./i18n";
 import { enUS } from "./i18n/locales/en-US";
@@ -658,10 +659,15 @@ export function toolCallRows(events: RunEvent[], translate: Translate): ToolCall
   });
 }
 
-export function RunTimeline({ run, approvals, onOpenPath }: { run: Run; approvals: Approval[]; onOpenPath?: (path: string) => void }) {
+export function RunTimeline({ run, approvals, onOpenPath, density = "standard" }: { run: Run; approvals: Approval[]; onOpenPath?: (path: string) => void; density?: ChatDensity }) {
   const { t } = useI18n();
   const active = ACTIVE_RUN_STATUSES.has(run.status);
-  const [processOpen, setProcessOpen] = useState(active || run.status === "failed" || run.status === "interrupted");
+  /** Compact shows the answer and leaves the process one click away; failures stay
+   *  collapsed there too, because the headline and error line already say why. */
+  const defaultProcessOpen = density === "compact"
+    ? false
+    : ACTIVE_RUN_STATUSES.has(run.status) || run.status === "failed" || run.status === "interrupted";
+  const [processOpen, setProcessOpen] = useState(defaultProcessOpen);
   const [events, setEvents] = useState<RunEvent[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -672,8 +678,8 @@ export function RunTimeline({ run, approvals, onOpenPath }: { run: Run; approval
   const permissions = capabilityPermissions(run);
 
   useEffect(() => {
-    setProcessOpen(ACTIVE_RUN_STATUSES.has(run.status) || run.status === "failed" || run.status === "interrupted");
-  }, [run.id, run.status]);
+    setProcessOpen(defaultProcessOpen);
+  }, [run.id, run.status, defaultProcessOpen]);
 
   useEffect(() => {
     if (!processOpen) return;

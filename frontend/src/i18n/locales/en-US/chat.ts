@@ -61,6 +61,7 @@ export const chat = {
   "chat.turnProcessInterrupted": "Interrupted",
   "chat.showProcess": "Show process",
   "chat.hideProcess": "Hide process ({count})",
+  "chat.scrollToBottom": "Go to the latest",
   "chat.toolStateRunning": "running",
   "chat.toolStateCompleted": "completed",
   "chat.toolStateFailed": "failed",

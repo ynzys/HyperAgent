@@ -143,6 +143,102 @@ describe("App transcript scrolling", () => {
     expect(screen.queryByRole("textbox", { name: "Edit message" })).not.toBeInTheDocument();
   });
 
+  it("keeps the reader's place when a process row above them expands", async () => {
+    const scrollTo = vi.fn();
+    let scrollTopValue = 0;
+    Object.defineProperties(HTMLDivElement.prototype, {
+      scrollHeight: { configurable: true, get: () => 3000 },
+      clientHeight: { configurable: true, get: () => 400 },
+      scrollTop: {
+        configurable: true,
+        get: () => scrollTopValue,
+        set: (value: number) => { scrollTopValue = value; scrollTo(value); },
+      },
+    });
+    // An expanded disclosure pushes everything after it 200px down the page.
+    Element.prototype.getBoundingClientRect = function (this: Element) {
+      const expanded = this.getAttribute("aria-expanded") === "true";
+      const top = expanded ? 300 : 100;
+      return { top, bottom: top + 20, left: 0, right: 100, width: 100, height: 20, x: 0, y: top, toJSON: () => ({}) } as DOMRect;
+    };
+    // The transcript reacts to content resizes, which the test delivers by hand.
+    const resizeCallbacks: ResizeObserverCallback[] = [];
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback: ResizeObserverCallback) { resizeCallbacks.push(callback); }
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+    });
+    const runDetail: Detail = {
+      ...detail,
+      runs: [{ id: "run-1", trigger_message_id: "message-1", status: "completed", sequence: 1, capability_summary: null, side_effect_event_count: 1 }],
+    };
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
+    vi.spyOn(api, "conversation").mockResolvedValue(runDetail);
+    vi.spyOn(api, "runEventLog").mockResolvedValue({ events: [
+      { kind: "tool.completed", sequence: 1, payload: { tool_call_id: "c1", tool: { name: "read_file" } } },
+    ] });
+
+    render(<App />);
+    const projectExpander = await screen.findByLabelText(/(Expand|Collapse) chats for Demo/);
+    if (projectExpander.getAttribute("aria-label")?.startsWith("Expand")) fireEvent.click(projectExpander);
+    fireEvent.click((await screen.findByText("Existing chat")).closest("button")!);
+    await screen.findByText("Existing response");
+
+    // The reader has scrolled away from the bottom, then opens the process above them.
+    const transcript = document.querySelector<HTMLDivElement>(".transcript")!;
+    scrollTopValue = 500;
+    fireEvent.scroll(transcript);
+    scrollTo.mockClear();
+    fireEvent.click(await screen.findByRole("button", { name: "Show process" }));
+    expect(document.querySelector(".run-timeline-toggle")).toHaveAttribute("aria-expanded", "true");
+
+    // The row grew, so the reader's place is restored instead of drifting 200px down.
+    for (const callback of resizeCallbacks) callback([], {} as ResizeObserver);
+    expect(scrollTo).toHaveBeenCalledWith(700);
+  });
+
+  it("offers a jump to the bottom only after the reader scrolls away", async () => {
+    const scrolledTo = vi.fn();
+    let scrollTopValue = 0;
+    Object.defineProperties(HTMLDivElement.prototype, {
+      scrollHeight: { configurable: true, get: () => 3000 },
+      clientHeight: { configurable: true, get: () => 400 },
+      scrollTop: {
+        configurable: true,
+        get: () => scrollTopValue,
+        set: (value: number) => { scrollTopValue = value; scrolledTo(value); },
+      },
+    });
+    vi.stubGlobal("ResizeObserver", class {
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+    });
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
+    vi.spyOn(api, "conversation").mockResolvedValue(detail);
+
+    render(<App />);
+    const projectExpander = await screen.findByLabelText(/(Expand|Collapse) chats for Demo/);
+    if (projectExpander.getAttribute("aria-label")?.startsWith("Expand")) fireEvent.click(projectExpander);
+    fireEvent.click((await screen.findByText("Existing chat")).closest("button")!);
+    await screen.findByText("Existing response");
+
+    // Reading at the bottom needs no affordance.
+    expect(screen.queryByRole("button", { name: "Go to the latest" })).not.toBeInTheDocument();
+
+    const transcript = document.querySelector<HTMLDivElement>(".transcript")!;
+    scrollTopValue = 500;
+    fireEvent.scroll(transcript);
+    fireEvent.click(await screen.findByRole("button", { name: "Go to the latest" }));
+
+    expect(scrolledTo).toHaveBeenCalledWith(3000);
+  });
+
   it("returns an existing chat to the bottom after closing settings", async () => {
     const scrollTo = vi.fn();
     Object.defineProperties(HTMLDivElement.prototype, {

@@ -61,6 +61,7 @@ export const chat = {
   "chat.turnProcessInterrupted": "已中断",
   "chat.showProcess": "显示过程",
   "chat.hideProcess": "收起过程（{count}）",
+  "chat.scrollToBottom": "回到最新",
   "chat.toolStateRunning": "运行中",
   "chat.toolStateCompleted": "已完成",
   "chat.toolStateFailed": "失败",

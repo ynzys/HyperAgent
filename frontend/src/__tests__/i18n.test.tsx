@@ -56,7 +56,7 @@ describe("i18n", () => {
 
   it("switches the rendered Settings language and persists the choice", () => {
     localStorage.setItem(LOCALE_STORAGE_KEY, "en-US");
-    render(<I18nProvider><Settings profiles={[]} theme="dark" resolvedTheme="dark" accent="neutral" onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()} /></I18nProvider>);
+    render(<I18nProvider><Settings profiles={[]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onChatDensityChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()} /></I18nProvider>);
 
     fireEvent.click(screen.getByRole("button", { name: "Appearance" }));
     expect(screen.getByRole("heading", { name: "Language" })).toBeInTheDocument();

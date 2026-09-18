@@ -825,6 +825,7 @@ export function App() {
       canRecognizeImages={Boolean(state.conversation && state.conversation.conversation.lifecycle_state === "active" && selectedModelCapability?.vision_input)}
       messageImagePreview={messageImagePreview?.conversationId === state.conversation?.conversation.id ? messageImagePreview : null}
       previewOpenRequest={previewOpenRequest?.conversationId === state.conversation?.conversation.id ? previewOpenRequest : null}
+      workspaceRevision={state.workspaceRevision}
     />
     {previewOpen && !previewMaximized && <div className="pane-resizer preview-resizer" role="separator" aria-orientation="vertical" aria-label={t("chat.resizePreview")} tabIndex={0} onPointerDown={beginPaneResize("preview")} onKeyDown={handlePaneResizeKey("preview")} />}
     {state.notice && <div className="notice" role="alert"><span>{state.notice}</span><button onClick={() => dispatch({ type: "SET", key: "notice", value: null })}>{t("chat.dismiss")}</button></div>}

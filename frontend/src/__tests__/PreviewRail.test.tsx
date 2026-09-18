@@ -51,6 +51,57 @@ describe("PreviewRail", () => {
     vi.restoreAllMocks();
   });
 
+  it("re-reads the explorer when a tool may have changed files, keeping folders open", async () => {
+    const tree = vi.spyOn(api, "tree").mockImplementation(async (_projectId, path?: string) => (
+      path
+        ? { path, items: [{ name: "index.ts", path: `${path}/index.ts`, kind: "file" as const }] }
+        : { path: "", items: [{ name: "src", path: "src", kind: "directory" as const }] }
+    ));
+    const { rerender } = render(<PreviewRail project={project} open workspaceRevision={0} onClose={vi.fn()} onNotice={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "src" }));
+    await screen.findByRole("button", { name: "index.ts" });
+    const rootReads = () => tree.mock.calls.filter(([, path]) => !path).length;
+    expect(rootReads()).toBe(1);
+
+    rerender(<PreviewRail project={project} open workspaceRevision={1} onClose={vi.fn()} onNotice={vi.fn()} />);
+
+    await waitFor(() => expect(rootReads()).toBe(2));
+    // The open folder is re-read in place rather than collapsed by the refresh.
+    expect(tree.mock.calls.filter(([, path]) => path === "src")).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "index.ts" })).toBeInTheDocument();
+  });
+
+  it("never overwrites a buffer the reader is editing when files change underneath", async () => {
+    const tree = vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [{ name: "notes.md", path: "notes.md", kind: "file" }] });
+    const content = vi.spyOn(api, "resourceContent").mockResolvedValue({ path: "notes.md", name: "notes.md", media_type: "text/markdown", content: "# Notes", revision: "1" });
+    const { rerender } = render(<PreviewRail project={project} open workspaceRevision={0} onClose={vi.fn()} onNotice={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "notes.md" }));
+    await screen.findByRole("tab", { name: "notes.md" });
+    fireEvent.click(screen.getByRole("button", { name: "Edit source" }));
+    fireEvent.change(await screen.findByRole("textbox"), { target: { value: "# Notes edited by hand" } });
+    const readsBefore = content.mock.calls.length;
+
+    rerender(<PreviewRail project={project} open workspaceRevision={1} onClose={vi.fn()} onNotice={vi.fn()} />);
+    await waitFor(() => expect(tree.mock.calls.filter(([, path]) => !path)).toHaveLength(2));
+
+    expect(screen.getByRole("textbox")).toHaveValue("# Notes edited by hand");
+    expect(content.mock.calls).toHaveLength(readsBefore);
+  });
+
+  it("picks up a rewritten file in an untouched tab", async () => {
+    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [{ name: "notes.md", path: "notes.md", kind: "file" }] });
+    const content = vi.spyOn(api, "resourceContent")
+      .mockResolvedValueOnce({ path: "notes.md", name: "notes.md", media_type: "text/markdown", content: "# Notes", revision: "1" })
+      .mockResolvedValue({ path: "notes.md", name: "notes.md", media_type: "text/markdown", content: "# Notes rewritten by the model", revision: "2" });
+    const { rerender } = render(<PreviewRail project={project} open workspaceRevision={0} onClose={vi.fn()} onNotice={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "notes.md" }));
+    await screen.findByRole("heading", { name: "Notes" });
+
+    rerender(<PreviewRail project={project} open workspaceRevision={1} onClose={vi.fn()} onNotice={vi.fn()} />);
+
+    expect(await screen.findByRole("heading", { name: "Notes rewritten by the model" })).toBeInTheDocument();
+  });
+
   it("opens one tab per file and routes its active actions to the resource API", async () => {
     vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [{ name: "notes.md", path: "notes.md", kind: "file" }] });
     vi.spyOn(api, "resourceContent").mockResolvedValue({ path: "notes.md", name: "notes.md", media_type: "text/markdown", content: "# Notes", revision: "1" });

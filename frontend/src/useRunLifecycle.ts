@@ -2,6 +2,7 @@ import { useEffect, useRef, type Dispatch, type MutableRefObject } from "react";
 import { api, CANCEL_REQUEST_TIMEOUT_MS, type AgentMode, type Approval, type Message, type MessageAttachment, type Run, type RunEventStream } from "./api";
 import type { AppAction, AppState } from "./app-state";
 import { useI18n } from "./i18n";
+import { toolMayChangeWorkspace } from "./workspace-mutation";
 
 const ACTIVE_RUN_STATUSES = new Set(["queued", "resolving", "running", "waiting_approval", "resuming"]);
 const EXECUTING_RUN_STATUSES = new Set(["resolving", "running", "waiting_approval", "resuming"]);
@@ -260,6 +261,8 @@ export function useRunLifecycle({
       activeStreamsRef.current.delete(runId);
       watchedRunIdsRef.current.delete(runId);
       lastEventSequenceRef.current.delete(runId);
+      // A Run is the last chance to notice files we could not attribute to one tool call.
+      dispatch({ type: "INCREMENT_WORKSPACE_REVISION" });
       try {
         const refreshed = await api.conversation(conversationId);
         if (selectedConversationIdRef.current === conversationId) dispatch({ type: "SET_CONVERSATION", value: refreshed });
@@ -294,7 +297,11 @@ export function useRunLifecycle({
         applyApprovalEvent(conversationId, runId, event.kind, event.payload);
         return;
       }
-      if (event.kind === "tool.started" || event.kind === "tool.completed" || event.kind === "tool.failed") return;
+      if (event.kind === "tool.completed") {
+        if (toolMayChangeWorkspace(event)) dispatch({ type: "INCREMENT_WORKSPACE_REVISION" });
+        return;
+      }
+      if (event.kind === "tool.started" || event.kind === "tool.failed") return;
       if (event.kind === "error") dispatch({ type: "SET", key: "notice", value: typeof event.payload.message === "string" ? event.payload.message : t("chat.runFailed") });
       if (event.kind === "end") void finishRun();
     });

@@ -113,6 +113,7 @@ function Harness({ hooksRef }: { hooksRef: { current: ReturnType<typeof useRunLi
     null,
     createElement("span", { "data-testid": "transcript" }, state.conversation?.messages.map((message) => message.content).join("|") || ""),
     createElement("span", { "data-testid": "active" }, String(Boolean(state.activeRunIdsByConversation[conversationId]))),
+    createElement("span", { "data-testid": "workspace-revision" }, String(state.workspaceRevision)),
     state.notice && createElement("span", { role: "alert" }, state.notice),
   );
 }
@@ -137,8 +138,38 @@ describe("run recovery", () => {
     expect(screen.getByTestId("transcript")).toHaveTextContent("Continue|Hello");
   });
 
-  it("clears the active marker and notifies when the finish refresh fails", async () => {
+  it("tells the preview when a finished tool call may have changed files", async () => {
     let eventHandler: ((event: RunEvent) => void) | null = null;
+    vi.spyOn(api, "events").mockImplementation((_runId, handler) => {
+      eventHandler = handler;
+      return { close: vi.fn() };
+    });
+    vi.spyOn(api, "conversation").mockResolvedValue(detail([runningRun]));
+
+    const hooksRef: { current: ReturnType<typeof useRunLifecycle> | null } = { current: null };
+    render(createElement(Harness, { hooksRef }));
+    await act(async () => { hooksRef.current!.ensureRunWatched(conversationId, [runningRun]); });
+    expect(screen.getByTestId("workspace-revision")).toHaveTextContent("0");
+
+    await act(async () => {
+      eventHandler!({ kind: "tool.completed", sequence: 1, payload: { tool_call_id: "c1", tool: { name: "write_file" }, detail: { kind: "write", path: "a.md" } } });
+    });
+    expect(screen.getByTestId("workspace-revision")).toHaveTextContent("1");
+
+    // A read cannot have moved the ground under the explorer.
+    await act(async () => {
+      eventHandler!({ kind: "tool.completed", sequence: 2, payload: { tool_call_id: "c2", tool: { name: "read_file" }, detail: { kind: "read", path: "a.md" } } });
+    });
+    expect(screen.getByTestId("workspace-revision")).toHaveTextContent("1");
+
+    // Unclassified tools (MCP, custom) may still write, so they count.
+    await act(async () => {
+      eventHandler!({ kind: "tool.completed", sequence: 3, payload: { tool_call_id: "c3", tool: { name: "publish_site" } } });
+    });
+    expect(screen.getByTestId("workspace-revision")).toHaveTextContent("2");
+  });
+
+  it("clears the active marker and notifies when the finish refresh fails", async () => {    let eventHandler: ((event: RunEvent) => void) | null = null;
     vi.spyOn(api, "events").mockImplementation((_runId, handler) => {
       eventHandler = handler;
       return { close: vi.fn() };

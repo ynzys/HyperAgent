@@ -11,7 +11,7 @@ import "./PreviewRail.css";
 
 type CachedContent = { content: string; revision: string | null; loading: boolean; error: string | null; dirty: boolean; encoding?: string | null };
 export type MessageImagePreview = { id: string; name: string; url: string; requestId: string };
-type PreviewRailProps = { project: Project | null; workspaceKey?: string | null; open: boolean; occluded?: boolean; onClose?: () => void; onNotice: (message: string) => void; onRecognizeImage?: (path: string) => Promise<void>; canRecognizeImages?: boolean; messageImagePreview?: MessageImagePreview | null; previewOpenRequest?: PreviewOpenRequest | null };
+type PreviewRailProps = { project: Project | null; workspaceKey?: string | null; open: boolean; occluded?: boolean; workspaceRevision?: number; onClose?: () => void; onNotice: (message: string) => void; onRecognizeImage?: (path: string) => Promise<void>; canRecognizeImages?: boolean; messageImagePreview?: MessageImagePreview | null; previewOpenRequest?: PreviewOpenRequest | null };
 type ResourceMenuState = { item: TreeItem; position: { x: number; y: number } };
 type ProjectPreviewWorkspace = {
   projectId: string;
@@ -44,6 +44,8 @@ const EXPLORER_RESIZE_STEP = 16;
 const EXPLORER_RESIZE_LARGE_STEP = 40;
 const MAX_HANDLED_PREVIEW_REQUESTS = 100;
 const NATIVE_WEB_OPEN_REQUEST_DEDUP_WINDOW_MS = 300;
+/** Tool calls arrive in bursts, and each refresh re-reads the project; coalesce them. */
+const WORKSPACE_REFRESH_DEBOUNCE_MS = 300;
 // Cap retained preview workspaces so switching across many project/conversation
 // pairs cannot grow this map without bound. The active workspace is never evicted.
 const MAX_WORKSPACES = 12;
@@ -113,7 +115,7 @@ function resourceTabIcon(tab: ResourceTab) {
   }
 }
 
-export function PreviewRail({ project, workspaceKey, open, occluded = false, onClose, onNotice, onRecognizeImage, canRecognizeImages = false, messageImagePreview = null, previewOpenRequest = null }: PreviewRailProps) {
+export function PreviewRail({ project, workspaceKey, open, occluded = false, workspaceRevision = 0, onClose, onNotice, onRecognizeImage, canRecognizeImages = false, messageImagePreview = null, previewOpenRequest = null }: PreviewRailProps) {
   const { t } = useI18n();
   const [workspaces, setWorkspaces] = useState<Record<string, ProjectPreviewWorkspace>>({});
   const [resourceMenu, setResourceMenu] = useState<ResourceMenuState | null>(null);
@@ -122,6 +124,8 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onC
   const [renamingResource, setRenamingResource] = useState(false);
   const handledMessageImageRequestsRef = useRef(new Set<string>());
   const handledPreviewOpenRequestsRef = useRef(new Set<string>());
+  const appliedWorkspaceRevisionRef = useRef(workspaceRevision);
+  const workspacesRef = useRef(workspaces);
   const nativeLayoutEpochRef = useRef({ scope: "", value: 0 });
   const resourceBodyRef = useRef<HTMLDivElement | null>(null);
   const explorerResizePointerRef = useRef<number | null>(null);
@@ -199,6 +203,25 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onC
     nativeLayoutEpochRef.current = { scope: nativeLayoutScope, value: nativeLayoutEpochRef.current.value + 1 };
   }
   const nativeLayoutEpoch = nativeLayoutEpochRef.current.value;
+
+  useEffect(() => {
+    workspacesRef.current = workspaces;
+  });
+
+  useEffect(() => {
+    if (appliedWorkspaceRevisionRef.current === workspaceRevision) return;
+    appliedWorkspaceRevisionRef.current = workspaceRevision;
+    if (!projectId) return;
+    // While the rail is closed there is nothing to keep current: let it reload on open.
+    if (!open || !activeWorkspaceKey) {
+      invalidateWorkspaces();
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void refreshWorkspaceAfterMutation(activeWorkspaceKey, projectId);
+    }, WORKSPACE_REFRESH_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [workspaceRevision]);
 
   useEffect(() => {
     if (!open || !project || !activeWorkspaceKey || workspace.treeLoaded) return;
@@ -314,6 +337,89 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, onC
     } catch (error) {
       onNotice((error as Error).message);
     }
+  }
+
+  /** Re-reads the root and every directory the reader has open, keeping the expansion. */
+  async function refreshWorkspaceAfterMutation(targetWorkspaceKey: string, targetProjectId: string) {
+    const expandedPaths = [...(workspacesRef.current[targetWorkspaceKey]?.expanded ?? [])];
+    try {
+      const root = await api.tree(targetProjectId);
+      const folders = await Promise.all(expandedPaths.map(async (path) => ({ path, result: await api.tree(targetProjectId, path) })));
+      updateWorkspace(targetWorkspaceKey, targetProjectId, (current) => ({
+        ...current,
+        tree: root.items,
+        treeLoaded: true,
+        children: Object.fromEntries(folders.map((folder) => [folder.path, folder.result.items])),
+        nextOffsets: {
+          "": root.next_offset ?? null,
+          ...Object.fromEntries(folders.map((folder) => [folder.path, folder.result.next_offset ?? null])),
+        },
+      }));
+    } catch {
+      // A listing can fail while the model is mid-write; the next tool call retries.
+      return;
+    }
+    await reloadOpenContents(targetWorkspaceKey, targetProjectId);
+    markOtherWorkspacesStale(targetWorkspaceKey);
+  }
+
+  /** Replaces cached file contents the model may have rewritten, never a dirty buffer. */
+  async function reloadOpenContents(targetWorkspaceKey: string, targetProjectId: string) {
+    const current = workspacesRef.current[targetWorkspaceKey];
+    if (!current) return;
+    const targets = current.tabs.filter((tab) => tab.kind === "file"
+      && (tab.source ?? "project") === "project"
+      && !tab.previewUrl
+      && ["markdown", "html", "text"].includes(resourceKind(tab.path))
+      && current.contents[tab.path]
+      && !current.contents[tab.path].dirty);
+    await Promise.all(targets.map(async (tab) => {
+      try {
+        const result = await api.resourceContent(targetProjectId, tab.path);
+        updateWorkspace(targetWorkspaceKey, targetProjectId, (workspaceState) => {
+          const existing = workspaceState.contents[tab.path];
+          if (!existing || existing.dirty || existing.content === result.content) return workspaceState;
+          return {
+            ...workspaceState,
+            contents: {
+              ...workspaceState.contents,
+              [tab.path]: { ...existing, content: result.content, revision: result.revision, loading: false, error: null, encoding: result.encoding || "utf-8" },
+            },
+          };
+        });
+      } catch {
+        // The file may be gone; the tree refresh is what reports the deletion.
+      }
+    }));
+  }
+
+  /** Another conversation's explorer is cached too, and the same Run can invalidate it. */
+  function markOtherWorkspacesStale(keepWorkspaceKey: string) {
+    setWorkspaces((current) => {
+      let changed = false;
+      const next: Record<string, ProjectPreviewWorkspace> = {};
+      for (const [key, value] of Object.entries(current)) {
+        if (key === keepWorkspaceKey || !value.treeLoaded) {
+          next[key] = value;
+          continue;
+        }
+        changed = true;
+        next[key] = { ...value, treeLoaded: false, children: {}, nextOffsets: {} };
+      }
+      return changed ? next : current;
+    });
+  }
+
+  function invalidateWorkspaces() {
+    setWorkspaces((current) => {
+      let changed = false;
+      const next: Record<string, ProjectPreviewWorkspace> = {};
+      for (const [key, value] of Object.entries(current)) {
+        if (value.treeLoaded) changed = true;
+        next[key] = { ...value, treeLoaded: false, children: {}, nextOffsets: {} };
+      }
+      return changed ? next : current;
+    });
   }
 
   function openFile(item: TreeItem) {

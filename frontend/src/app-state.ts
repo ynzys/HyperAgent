@@ -48,6 +48,8 @@ export type AppState = {
   accent: AccentPreference;
   chatDensity: ChatDensity;
   projectPolicyVersion: number;
+  /** Bumped when a tool may have changed files, so the preview can re-read the project. */
+  workspaceRevision: number;
 };
 
 export type AppAction =
@@ -69,7 +71,8 @@ export type AppAction =
   | { type: "SET_PREVIEW_OPEN"; workspaceKey: string; value: boolean }
   | { type: "CLEAR_WORKSPACE" }
   | { type: "RESET_WORKSPACE"; project: Project; conversations: Conversation[] }
-  | { type: "INCREMENT_PROJECT_POLICY_VERSION" };
+  | { type: "INCREMENT_PROJECT_POLICY_VERSION" }
+  | { type: "INCREMENT_WORKSPACE_REVISION" };
 
 export function createInitialState(): AppState {
   return {
@@ -106,6 +109,7 @@ export function createInitialState(): AppState {
     conversationActionId: null,
     pendingDeletion: null,
     projectPolicyVersion: 0,
+    workspaceRevision: 0,
     theme: (() => {
       if (typeof window === "undefined") return "dark" as ThemePreference;
       try {
@@ -295,6 +299,9 @@ export function appReducer(state: AppState, action: AppAction): AppState {
 
     case "INCREMENT_PROJECT_POLICY_VERSION":
       return { ...state, projectPolicyVersion: state.projectPolicyVersion + 1 };
+
+    case "INCREMENT_WORKSPACE_REVISION":
+      return { ...state, workspaceRevision: state.workspaceRevision + 1 };
 
     default:
       return state;

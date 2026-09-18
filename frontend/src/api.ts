@@ -1,4 +1,4 @@
-import { RUN_EVENT_SOURCE_KINDS, parseRunEventFrame, type RunEvent } from "./run-events";
+import { isRunEventKind, RUN_EVENT_SOURCE_KINDS, parseRunEventFrame, type RunEvent } from "./run-events";
 import { PRODUCT_NAME, RUNTIME_WRITE_TOKEN_HEADER, viteEnvName } from "./product";
 
 const API = (import.meta.env[viteEnvName("API_URL")] as string | undefined) || "http://127.0.0.1:8765";
@@ -359,6 +359,21 @@ function validateTreeItem(value: unknown, label = "project resource response"): 
   };
 }
 
+function validateRunEventLog(value: unknown, label = "run event log response"): { events: RunEvent[] } {
+  const record = expectRecord(value, label);
+  const entries = expectArray(record.events, `${label} events`, (item, itemLabel) => expectRecord(item, itemLabel));
+  const events: RunEvent[] = [];
+  for (const entry of entries) {
+    const kind = expectString(entry, "kind", `${label} event`);
+    // Forward compatibility: persisted kinds this client does not model are skipped, not fatal.
+    if (!isRunEventKind(kind)) continue;
+    const event = parseRunEventFrame(kind, entry);
+    if (!event) invalidRuntimeResponse(`${label} event`);
+    events.push(event);
+  }
+  return { events };
+}
+
 function validateMessage(value: unknown, label = "message response"): Message {
   const record = expectRecord(value, label);
   const role = expectString(record, "role", label);
@@ -647,6 +662,7 @@ export const api = {
   reorderConversations: (projectId: string, state: ConversationState, conversationIds: string[]) => request<Conversation[]>(`/projects/${projectId}/conversations/order`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state, conversation_ids: conversationIds }) }, false, false, (body) => expectArray(body, "chat order response", validateConversation)),
   tree: (id: string, path = "", offset = 0) => request<TreePage>(`/projects/${id}/tree?path=${encodeURIComponent(path)}&offset=${offset}`),
   resourceMetadata: (projectId: string, path: string) => request<TreeItem>(`/projects/${projectId}/resources/metadata?path=${encodeURIComponent(path)}`, undefined, false, false, validateTreeItem),
+  runEventLog: (runId: string) => request<{ events: RunEvent[] }>(`/runs/${runId}/event-log`, undefined, false, false, validateRunEventLog),
   localPreviewMetadata: (path: string) => request<TreeItem>(`/local-preview/metadata?path=${encodeURIComponent(path)}`, undefined, false, false, validateTreeItem),
   resourceContent: (projectId: string, path: string) => request<ResourceContent>(`/projects/${projectId}/resources/content?path=${encodeURIComponent(path)}`),
   localPreviewContent: (path: string) => request<ResourceContent>(`/local-preview/content?path=${encodeURIComponent(path)}`),

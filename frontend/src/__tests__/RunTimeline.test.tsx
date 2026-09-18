@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, type Run } from "../api";
 import { RunTimeline, runEventTimelineLabel } from "../RunTimeline";
@@ -33,121 +33,167 @@ describe("RunTimeline", () => {
     vi.restoreAllMocks();
   });
 
-  it("replays stable Run events only after expansion", async () => {
-    const close = vi.fn();
-    const events = vi.spyOn(api, "events").mockImplementation((runId, handler) => {
-      expect(runId).toBe("run-1");
-      handler({ kind: "tool.completed", sequence: 1, payload: { tool_id: "read_file", input: { summary: "path=/README.md" } } });
-      handler({ kind: "completed", sequence: 2, payload: {} });
-      handler({ kind: "end", sequence: null, payload: {} });
-      return { close };
-    });
+  it("loads settled Run events from the event log only after expansion", async () => {
+    const events = vi.spyOn(api, "events");
+    const runEventLog = vi.spyOn(api, "runEventLog").mockResolvedValue({ events: [
+      { kind: "tool.completed", sequence: 1, payload: { tool_id: "read_file", input: { summary: "path=/README.md" } } },
+      { kind: "completed", sequence: 2, payload: {} },
+    ] });
 
-    render(<RunTimeline run={run} approvals={[]} />);
+    render(<RunTimeline run={{ ...run, side_effect_event_count: 1 }} approvals={[]} />);
 
     expect(events).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Show event log" }));
+    expect(runEventLog).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Show process" }));
 
-    expect(await screen.findByText("Tool completed: read_file")).toBeInTheDocument();
+    expect(await screen.findByText("read_file")).toBeInTheDocument();
     expect(screen.getByText("path=/README.md")).toBeInTheDocument();
-    expect(screen.getByText("Run completed")).toBeInTheDocument();
-    expect(screen.getByText("1")).toHaveAttribute("title", "Runtime event sequence 1");
-    expect(screen.getByText("2")).toHaveAttribute("title", "Runtime event sequence 2");
+    expect(screen.getByText("completed")).toBeInTheDocument();
     expect(screen.getByText("Run #3 · Completed")).toBeInTheDocument();
     expect(screen.getByText("Controlled · Filesystem · qwen")).toBeInTheDocument();
     expect(screen.getByText("Permissions")).toBeInTheDocument();
     expect(screen.getByText("Read: Ask")).toBeInTheDocument();
     expect(screen.getByText("Write: Ask")).toBeInTheDocument();
     expect(screen.getByText("Execute: Deny")).toBeInTheDocument();
-    await waitFor(() => expect(close).toHaveBeenCalled());
+    expect(events).not.toHaveBeenCalled();
   });
 
-  it("shows contiguous visible numbering even when hidden assistant deltas create event sequence gaps", async () => {
+  it("shows a single process disclosure without the legacy event log", async () => {
+    vi.spyOn(api, "runEventLog").mockResolvedValue({ events: [
+      { kind: "tool.started", sequence: 1, payload: { tool_call_id: "c1", tool: { name: "ls" } } },
+    ] });
+
+    render(<RunTimeline run={{ ...run, side_effect_event_count: 1 }} approvals={[]} />);
+
+    expect(screen.getByRole("button", { name: "Show process" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /event log/i })).not.toBeInTheDocument();
+  });
+
+  it("hides the process disclosure for a Run without recorded activity", async () => {
+    const runEventLog = vi.spyOn(api, "runEventLog").mockResolvedValue({ events: [
+      { kind: "runtime", sequence: 1, payload: { phase: "building" } },
+    ] });
+
+    render(<RunTimeline run={{ ...run, side_effect_event_count: 0 }} approvals={[]} />);
+
+    expect(await screen.findByText("Run #3 · Completed")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Show process" })).not.toBeInTheDocument();
+    expect(runEventLog).not.toHaveBeenCalled();
+  });
+
+  it("lists approvals, Skill loads, and run errors inline with tool rows", async () => {
+    vi.spyOn(api, "runEventLog").mockResolvedValue({ events: [
+      { kind: "tool.completed", sequence: 1, payload: { tool_call_id: "c1", tool: { name: "ls" } } },
+      { kind: "skill.loaded", sequence: 2, payload: { name: "release-notes", scope: "project" } },
+      { kind: "error", sequence: 3, payload: { message: "tool_rejected" } },
+    ] });
+
+    render(<RunTimeline run={{ ...run, status: "failed", side_effect_event_count: 1 }} approvals={[]} />);
+
+    expect(await screen.findByText("ls")).toBeInTheDocument();
+    expect(screen.getByText("Skill loaded: release-notes (project)")).toBeInTheDocument();
+    expect(screen.getByText("Run failed: tool_rejected")).toBeInTheDocument();
+    const items = await screen.findAllByRole("listitem");
+    expect(items[0]).toHaveTextContent("ls");
+  });
+
+  it("renders one status row per tool call with duration, nesting, and errors", async () => {
+    vi.spyOn(api, "runEventLog").mockResolvedValue({ events: [
+      { kind: "tool.started", sequence: 1, payload: { tool_call_id: "parent", tool: { name: "read_file" }, input: { summary: "path=/a.md" } } },
+      { kind: "tool.started", sequence: 2, payload: { tool_call_id: "child", parent_tool_call_id: "parent", tool: { name: "parse_document" } } },
+      { kind: "tool.failed", sequence: 3, payload: { tool_call_id: "child", parent_tool_call_id: "parent", tool: { name: "parse_document" }, error: { message: "boom" } } },
+      { kind: "tool.completed", sequence: 4, payload: { tool_call_id: "parent", tool: { name: "read_file" }, duration_ms: 1200 } },
+    ] });
+
+    render(<RunTimeline run={{ ...run, side_effect_event_count: 1 }} approvals={[]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Show process" }));
+
+    const parentRow = (await screen.findByText("read_file")).closest("li")!;
+    expect(parentRow.className).toContain("completed");
+    expect(parentRow).toHaveTextContent("1.2s");
+    expect(parentRow).toHaveTextContent("path=/a.md");
+    const childRow = screen.getByText("parse_document").closest("li")!;
+    expect(childRow.className).toContain("failed");
+    expect(childRow).toHaveTextContent("boom");
+    expect(childRow.style.marginInlineStart).toBe("18px");
+    expect(screen.getByRole("button", { name: "Hide process (2)" })).toBeInTheDocument();
+  });
+
+  it("streams tool rows for active Runs without opening the event log", async () => {
     vi.spyOn(api, "events").mockImplementation((_runId, handler) => {
-      handler({ kind: "runtime", sequence: 1, payload: { phase: "building" } });
-      handler({ kind: "assistant_delta", sequence: 2, payload: { text: "hidden from timeline" } });
-      handler({ kind: "completed", sequence: 3, payload: {} });
-      handler({ kind: "end", sequence: null, payload: {} });
+      handler({ kind: "tool.started", sequence: 1, payload: { tool_call_id: "c1", tool: { name: "execute" } } });
       return { close: vi.fn() };
     });
 
-    render(<RunTimeline run={run} approvals={[]} />);
-    fireEvent.click(screen.getByRole("button", { name: "Show event log" }));
+    render(<RunTimeline run={{ ...run, status: "running" }} approvals={[]} />);
 
-    expect(await screen.findByText("Runtime: building")).toBeInTheDocument();
-    expect(screen.getByText("Run completed")).toBeInTheDocument();
-    expect(screen.getByText("1")).toHaveAttribute("title", "Runtime event sequence 1");
-    expect(screen.getByText("2")).toHaveAttribute("title", "Runtime event sequence 3");
-    expect(screen.queryByText("3")).not.toBeInTheDocument();
-    expect(screen.getByText("No tool calls or Skill loads were recorded for this Run.")).toBeInTheDocument();
+    expect(await screen.findByText("execute")).toBeInTheDocument();
+    expect(screen.getByText("running")).toBeInTheDocument();
   });
 
-  it("shows safe execute command summaries while hiding legacy structural summaries", async () => {
-    vi.spyOn(api, "events").mockImplementation((_runId, handler) => {
-      handler({ kind: "tool.started", sequence: 1, payload: { tool: { name: "execute" }, input: { summary: "command=wop account list" } } });
-      handler({ kind: "tool.completed", sequence: 2, payload: { tool: { name: "read_file" }, input: { summary: "object keys: file_path" } } });
-      handler({ kind: "end", sequence: null, payload: {} });
-      return { close: vi.fn() };
-    });
+  it("hides assistant deltas and structural input summaries from the process list", async () => {
+    vi.spyOn(api, "runEventLog").mockResolvedValue({ events: [
+      { kind: "tool.started", sequence: 1, payload: { tool_call_id: "c1", tool: { name: "execute" }, input: { summary: "command=wop account list" } } },
+      { kind: "tool.completed", sequence: 2, payload: { tool_call_id: "c2", tool: { name: "read_file" }, input: { summary: "object keys: file_path" } } },
+      { kind: "assistant_delta", sequence: 3, payload: { text: "hidden from the process list" } },
+    ] });
 
-    render(<RunTimeline run={run} approvals={[]} />);
-    fireEvent.click(screen.getByRole("button", { name: "Show event log" }));
+    render(<RunTimeline run={{ ...run, side_effect_event_count: 2 }} approvals={[]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Show process" }));
 
-    expect(await screen.findByText("Tool started: execute")).toBeInTheDocument();
+    expect(await screen.findByText("execute")).toBeInTheDocument();
     expect(screen.getByText("command=wop account list")).toBeInTheDocument();
+    expect(screen.getByText("read_file")).toBeInTheDocument();
     expect(screen.queryByText("object keys: file_path")).not.toBeInTheDocument();
+    expect(screen.queryByText("hidden from the process list")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
   });
 
-  it("keeps meaningful nested tool calls indented", async () => {
-    vi.spyOn(api, "events").mockImplementation((_runId, handler) => {
-      handler({ kind: "tool.started", sequence: 1, payload: { tool_call_id: "parent", tool: { name: "read_file" } } });
-      handler({ kind: "tool.started", sequence: 2, payload: { tool_call_id: "child", parent_tool_call_id: "parent", tool: { name: "parse_document" } } });
-      handler({ kind: "tool.completed", sequence: 3, payload: { tool_call_id: "child", parent_tool_call_id: "parent", tool: { name: "parse_document" } } });
-      handler({ kind: "tool.completed", sequence: 4, payload: { tool_call_id: "parent", tool: { name: "read_file" } } });
-      handler({ kind: "end", sequence: null, payload: {} });
-      return { close: vi.fn() };
-    });
+  it("keeps nested tool calls indented without repeating the call", async () => {
+    vi.spyOn(api, "runEventLog").mockResolvedValue({ events: [
+      { kind: "tool.started", sequence: 1, payload: { tool_call_id: "parent", tool: { name: "read_file" } } },
+      { kind: "tool.started", sequence: 2, payload: { tool_call_id: "child", parent_tool_call_id: "parent", tool: { name: "parse_document" } } },
+      { kind: "tool.completed", sequence: 3, payload: { tool_call_id: "child", parent_tool_call_id: "parent", tool: { name: "parse_document" } } },
+      { kind: "tool.completed", sequence: 4, payload: { tool_call_id: "parent", tool: { name: "read_file" } } },
+    ] });
 
-    render(<RunTimeline run={run} approvals={[]} />);
-    fireEvent.click(screen.getByRole("button", { name: "Show event log" }));
+    render(<RunTimeline run={{ ...run, side_effect_event_count: 2 }} approvals={[]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Show process" }));
 
-    expect((await screen.findByText("Tool started: read_file")).closest("li")).toHaveAttribute("data-depth", "0");
-    expect(screen.getByText("Tool started: parse_document").closest("li")).toHaveAttribute("data-depth", "1");
-    expect(screen.getByText("Tool completed: parse_document").closest("li")).toHaveAttribute("data-depth", "1");
-    expect(screen.getByText("Tool completed: read_file").closest("li")).toHaveAttribute("data-depth", "0");
+    const parentRow = (await screen.findByText("read_file")).closest("li")!;
+    const childRow = screen.getByText("parse_document").closest("li")!;
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
+    expect(parentRow.style.marginInlineStart).toBe("");
+    expect(childRow.style.marginInlineStart).toBe("18px");
   });
 
   it("labels delegated child tool calls separately from the parent task", async () => {
-    vi.spyOn(api, "events").mockImplementation((_runId, handler) => {
-      handler({ kind: "tool.started", sequence: 1, payload: { tool_call_id: "task", tool: { name: "task" } } });
-      handler({ kind: "tool.started", sequence: 2, payload: { tool_call_id: "search", parent_tool_call_id: "task", tool: { name: "web_search" } } });
-      handler({ kind: "tool.completed", sequence: 3, payload: { tool_call_id: "search", parent_tool_call_id: "task", tool: { name: "web_search" } } });
-      handler({ kind: "tool.completed", sequence: 4, payload: { tool_call_id: "task", tool: { name: "task" } } });
-      handler({ kind: "end", sequence: null, payload: {} });
-      return { close: vi.fn() };
-    });
+    vi.spyOn(api, "runEventLog").mockResolvedValue({ events: [
+      { kind: "tool.started", sequence: 1, payload: { tool_call_id: "task", tool: { name: "task" } } },
+      { kind: "tool.started", sequence: 2, payload: { tool_call_id: "search", parent_tool_call_id: "task", tool: { name: "web_search" } } },
+      { kind: "tool.completed", sequence: 3, payload: { tool_call_id: "search", parent_tool_call_id: "task", tool: { name: "web_search" } } },
+      { kind: "tool.completed", sequence: 4, payload: { tool_call_id: "task", tool: { name: "task" } } },
+    ] });
 
-    render(<RunTimeline run={run} approvals={[]} />);
-    fireEvent.click(screen.getByRole("button", { name: "Show event log" }));
+    render(<RunTimeline run={{ ...run, side_effect_event_count: 2 }} approvals={[]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Show process" }));
 
-    expect((await screen.findAllByText((_, element) => element?.textContent === "Main Agent · Tool started: task"))[0]).toBeInTheDocument();
-    expect(screen.getAllByText((_, element) => element?.textContent === "Child Agent · Tool started: web_search")[0]).toBeInTheDocument();
+    expect((await screen.findByText((_, element) => element?.textContent === "Main Agent · task"))).toBeInTheDocument();
+    expect(screen.getByText((_, element) => element?.textContent === "Child Agent · web_search")).toBeInTheDocument();
   });
 
   it("hides the default parent-agent name while preserving child agent names", async () => {
-    vi.spyOn(api, "events").mockImplementation((_runId, handler) => {
-      handler({ kind: "tool.started", sequence: 1, payload: { tool_call_id: "parent", tool: { name: "glob" }, agent_role: "parent", agent_name: "parent-agent" } });
-      handler({ kind: "tool.started", sequence: 2, payload: { tool_call_id: "child", tool: { name: "read_file" }, agent_role: "child", agent_name: "research-agent" } });
-      handler({ kind: "end", sequence: null, payload: {} });
-      return { close: vi.fn() };
-    });
+    vi.spyOn(api, "runEventLog").mockResolvedValue({ events: [
+      { kind: "tool.started", sequence: 1, payload: { tool_call_id: "parent", tool: { name: "glob" }, agent_role: "parent", agent_name: "parent-agent" } },
+      { kind: "tool.started", sequence: 2, payload: { tool_call_id: "child", tool: { name: "read_file" }, agent_role: "child", agent_name: "research-agent" } },
+    ] });
 
-    render(<RunTimeline run={run} approvals={[]} />);
-    fireEvent.click(screen.getByRole("button", { name: "Show event log" }));
+    render(<RunTimeline run={{ ...run, side_effect_event_count: 2 }} approvals={[]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Show process" }));
 
-    expect(await screen.findByText("Main Agent · Tool started: glob")).toBeInTheDocument();
-    expect(screen.queryByText("Main Agent: parent-agent · Tool started: glob")).not.toBeInTheDocument();
-    expect(screen.getByText("Child Agent: research-agent · Tool started: read_file")).toBeInTheDocument();
+    expect(await screen.findByText("Main Agent · glob")).toBeInTheDocument();
+    expect(screen.queryByText(/parent-agent/)).not.toBeInTheDocument();
+    expect(screen.getByText("Child Agent: research-agent · read_file")).toBeInTheDocument();
   });
 
   it("uses explicit agent identity from tool events", () => {
@@ -164,25 +210,21 @@ describe("RunTimeline", () => {
 
   it("collapses the attachment MCP wrapper and transport events into one MCP call", async () => {
     const mcpTool = "mcp__global__mcp-hydrocoder-vision__extractText";
-    vi.spyOn(api, "events").mockImplementation((_runId, handler) => {
-      handler({ kind: "tool.started", sequence: 1, payload: { tool_call_id: "selected", parent_tool_call_id: "agent-run", tool: { name: mcpTool, source: "mcp" } } });
-      handler({ kind: "tool.started", sequence: 2, payload: { tool_call_id: "bridge", parent_tool_call_id: "selected", tool: { name: mcpTool, source: "mcp" } } });
-      handler({ kind: "tool.started", sequence: 3, payload: { tool_call_id: "transport", parent_tool_call_id: "bridge", tool: { name: "global_mcp-hydrocoder-vision_extractText" } } });
-      handler({ kind: "tool.completed", sequence: 4, payload: { tool_call_id: "transport", parent_tool_call_id: "bridge", tool: { name: "global_mcp-hydrocoder-vision_extractText" } } });
-      handler({ kind: "tool.completed", sequence: 5, payload: { tool_call_id: "bridge", parent_tool_call_id: "selected", tool: { name: mcpTool, source: "mcp" } } });
-      handler({ kind: "tool.completed", sequence: 6, payload: { tool_call_id: "selected", parent_tool_call_id: "agent-run", tool: { name: mcpTool, source: "mcp" } } });
-      handler({ kind: "end", sequence: null, payload: {} });
-      return { close: vi.fn() };
-    });
+    vi.spyOn(api, "runEventLog").mockResolvedValue({ events: [
+      { kind: "tool.started", sequence: 1, payload: { tool_call_id: "selected", parent_tool_call_id: "agent-run", tool: { name: mcpTool, source: "mcp" } } },
+      { kind: "tool.started", sequence: 2, payload: { tool_call_id: "bridge", parent_tool_call_id: "selected", tool: { name: mcpTool, source: "mcp" } } },
+      { kind: "tool.started", sequence: 3, payload: { tool_call_id: "transport", parent_tool_call_id: "bridge", tool: { name: "global_mcp-hydrocoder-vision_extractText" } } },
+      { kind: "tool.completed", sequence: 4, payload: { tool_call_id: "transport", parent_tool_call_id: "bridge", tool: { name: "global_mcp-hydrocoder-vision_extractText" } } },
+      { kind: "tool.completed", sequence: 5, payload: { tool_call_id: "bridge", parent_tool_call_id: "selected", tool: { name: mcpTool, source: "mcp" } } },
+      { kind: "tool.completed", sequence: 6, payload: { tool_call_id: "selected", parent_tool_call_id: "agent-run", tool: { name: mcpTool, source: "mcp" } } },
+    ] });
 
-    render(<RunTimeline run={run} approvals={[]} />);
-    fireEvent.click(screen.getByRole("button", { name: "Show event log" }));
+    render(<RunTimeline run={{ ...run, side_effect_event_count: 1 }} approvals={[]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Show process" }));
 
-    expect(await screen.findByText(`Tool started: mcp: ${mcpTool}`)).toBeInTheDocument();
-    expect(screen.getByText(`Tool completed: mcp: ${mcpTool}`)).toBeInTheDocument();
-    expect(screen.queryByText("Tool started: global_mcp-hydrocoder-vision_extractText")).not.toBeInTheDocument();
-    expect(screen.queryByText("Tool completed: global_mcp-hydrocoder-vision_extractText")).not.toBeInTheDocument();
-    expect(screen.getAllByRole("listitem")).toHaveLength(2);
+    expect(await screen.findByText(`mcp: ${mcpTool}`)).toBeInTheDocument();
+    expect(screen.queryByText("global_mcp-hydrocoder-vision_extractText")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("listitem")).toHaveLength(1);
   });
 
   it("surfaces pending approval state from the public approval list", () => {

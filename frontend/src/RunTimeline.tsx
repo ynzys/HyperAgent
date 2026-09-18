@@ -90,64 +90,6 @@ function resourceAgentLabel(payload: Record<string, unknown>, translate: Transla
   return translate("chat.parentAgent");
 }
 
-function toolEventDepths(events: RunEvent[]) {
-  const parentByCallId = new Map<string, string | null>();
-  for (const event of events) {
-    if (!event.kind.startsWith("tool.")) continue;
-    const payload = (isRecord(event.payload) ? event.payload : {}) as Record<string, unknown>;
-    const callId = payloadString(payload, ["tool_call_id"]);
-    if (!callId) continue;
-    const parentCallId = payloadString(payload, ["parent_tool_call_id"]);
-    if (!parentByCallId.has(callId) || parentCallId) parentByCallId.set(callId, parentCallId);
-  }
-
-  return events.map((event) => {
-    if (!event.kind.startsWith("tool.")) return 0;
-    const payload = (isRecord(event.payload) ? event.payload : {}) as Record<string, unknown>;
-    let callId = payloadString(payload, ["tool_call_id"]);
-    if (!callId) return 0;
-    let depth = 0;
-    const visited = new Set<string>([callId]);
-    while (depth < MAX_TOOL_EVENT_DEPTH) {
-      const parentCallId = parentByCallId.get(callId);
-      if (!parentCallId || !parentByCallId.has(parentCallId) || visited.has(parentCallId)) break;
-      depth += 1;
-      visited.add(parentCallId);
-      callId = parentCallId;
-    }
-    return depth;
-  });
-}
-
-function delegatedToolCallIds(events: RunEvent[]) {
-  const calls = new Map<string, string | null>();
-  const delegateCallIds = new Set<string>();
-  for (const event of events) {
-    if (!event.kind.startsWith("tool.")) continue;
-    const payload = (isRecord(event.payload) ? event.payload : {}) as Record<string, unknown>;
-    const callId = payloadString(payload, ["tool_call_id"]);
-    if (!callId) continue;
-    const parentCallId = payloadString(payload, ["parent_tool_call_id"]);
-    calls.set(callId, parentCallId);
-    if (eventToolName(payload) === "task") delegateCallIds.add(callId);
-  }
-
-  const descendants = new Set<string>();
-  for (const [callId] of calls) {
-    let current = calls.get(callId);
-    const visited = new Set<string>();
-    while (current && !visited.has(current)) {
-      if (delegateCallIds.has(current)) {
-        descendants.add(callId);
-        break;
-      }
-      visited.add(current);
-      current = calls.get(current) ?? null;
-    }
-  }
-  return descendants;
-}
-
 function userVisibleTimelineEvents(events: RunEvent[]) {
   const calls = new Map<string, { name: string | null; parentCallId: string | null }>();
   for (const event of events) {
@@ -327,9 +269,106 @@ function capabilityPermissions(run: Run) {
   return run.capability_summary?.tool_permissions || [];
 }
 
+export type ToolCallRowStatus = "running" | "completed" | "failed";
+
+export interface ToolCallRow {
+  callId: string;
+  name: string | null;
+  agent: string | null;
+  status: ToolCallRowStatus;
+  durationMs: number | null;
+  inputSummary: string | null;
+  error: string | null;
+  depth: number;
+}
+
+interface ToolCallDraft extends ToolCallRow {
+  parent: string | null;
+}
+
+function formatDuration(milliseconds: number) {
+  return milliseconds < 1000 ? `${Math.round(milliseconds)}ms` : `${(milliseconds / 1000).toFixed(1)}s`;
+}
+
+/** Stable identity for one tool call, tolerating legacy payload shapes. */
+function toolCallKey(payload: Record<string, unknown>, sequence: number | null): string | null {
+  const explicit = payloadString(payload, ["tool_call_id"]);
+  if (explicit) return explicit;
+  if (isRecord(payload.call)) {
+    const callId = payloadString(payload.call, ["id"]);
+    if (callId) return callId;
+  }
+  const legacy = payloadString(payload, ["tool_id"]);
+  if (legacy) return legacy;
+  return sequence === null ? null : `sequence:${sequence}`;
+}
+
+/** Collapse tool.started/completed/failed events into one row per call. */
+export function toolCallRows(events: RunEvent[], translate: Translate): ToolCallRow[] {
+  const order: string[] = [];
+  const drafts = new Map<string, ToolCallDraft>();
+  for (const event of events) {
+    if (!event.kind.startsWith("tool.")) continue;
+    const payload = (isRecord(event.payload) ? event.payload : {}) as Record<string, unknown>;
+    const callId = toolCallKey(payload, event.sequence);
+    if (!callId) continue;
+    let draft = drafts.get(callId);
+    if (!draft) {
+      draft = { callId, name: null, agent: null, status: "running", durationMs: null, inputSummary: null, error: null, depth: 0, parent: null };
+      drafts.set(callId, draft);
+      order.push(callId);
+    }
+    const parent = payloadString(payload, ["parent_tool_call_id"]);
+    if (parent) draft.parent = parent;
+    const label = eventToolLabel(payload);
+    if (label && !draft.name) draft.name = label;
+    const agent = eventAgentLabel(payload, translate);
+    if (agent && !draft.agent) draft.agent = agent;
+    if (!draft.inputSummary) draft.inputSummary = eventToolInputSummary(payload);
+    if (event.kind === "tool.completed") {
+      draft.status = "completed";
+      const duration = payload.duration_ms;
+      if (typeof duration === "number" && duration >= 0) draft.durationMs = duration;
+    }
+    if (event.kind === "tool.failed") {
+      draft.status = "failed";
+      draft.error = eventErrorMessage(payload);
+    }
+  }
+
+  const delegateIds = new Set(order.filter((callId) => drafts.get(callId)?.name === "task"));  const depthOf = (callId: string): number => {
+    let depth = 0;
+    let current = drafts.get(callId)?.parent ?? null;
+    const seen = new Set([callId]);
+    while (current && drafts.has(current) && !seen.has(current) && depth < MAX_TOOL_EVENT_DEPTH) {
+      seen.add(current);
+      depth += 1;
+      current = drafts.get(current)?.parent ?? null;
+    }
+    return depth;
+  };
+
+  return order.map((callId) => {
+    const draft = drafts.get(callId)!;
+    if (!draft.agent) {
+      let ancestor = draft.parent;
+      const seen = new Set([callId]);
+      let delegated = false;
+      while (ancestor && drafts.has(ancestor) && !seen.has(ancestor)) {
+        seen.add(ancestor);
+        if (delegateIds.has(ancestor)) { delegated = true; break; }
+        ancestor = drafts.get(ancestor)?.parent ?? null;
+      }
+      draft.agent = delegated ? translate("chat.childAgent") : draft.name === "task" ? translate("chat.parentAgent") : null;
+    }
+    return { ...draft, depth: depthOf(callId) };
+  });
+}
+
 export function RunTimeline({ run, approvals }: { run: Run; approvals: Approval[] }) {
   const { t } = useI18n();
-  const [expanded, setExpanded] = useState(ACTIVE_RUN_STATUSES.has(run.status) || run.status === "failed" || run.status === "interrupted");
+  const active = ACTIVE_RUN_STATUSES.has(run.status);
+  const [processOpen, setProcessOpen] = useState(active || run.status === "failed" || run.status === "interrupted");
   const [events, setEvents] = useState<RunEvent[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -340,14 +379,34 @@ export function RunTimeline({ run, approvals }: { run: Run; approvals: Approval[
   const permissions = capabilityPermissions(run);
 
   useEffect(() => {
-    setExpanded(ACTIVE_RUN_STATUSES.has(run.status) || run.status === "failed" || run.status === "interrupted");
+    setProcessOpen(ACTIVE_RUN_STATUSES.has(run.status) || run.status === "failed" || run.status === "interrupted");
   }, [run.id, run.status]);
 
   useEffect(() => {
-    if (!expanded) return;
+    if (!processOpen) return;
     if (loaded && !ACTIVE_RUN_STATUSES.has(run.status)) return;
     setLoading(true);
     setError(null);
+    if (!ACTIVE_RUN_STATUSES.has(run.status)) {
+      let cancelled = false;
+      api.runEventLog(run.id)
+        .then((log) => {
+          if (cancelled) return;
+          setEvents(log.events);
+          setLoaded(true);
+          setLoading(false);
+        })
+        .catch((loadError: Error) => {
+          if (cancelled) return;
+          setError(loadError.message);
+          setLoaded(true);
+          setLoading(false);
+        });
+      return () => {
+        cancelled = true;
+        setLoading(false);
+      };
+    }
     const stream = api.events(run.id, (event) => {
       if (event.kind === "end") {
         setLoaded(true);
@@ -363,12 +422,34 @@ export function RunTimeline({ run, approvals }: { run: Run; approvals: Approval[
       stream.close();
       setLoading(false);
     };
-  }, [expanded, loaded, run.id, run.status]);
+  }, [processOpen, loaded, run.id, run.status]);
 
   const visibleEvents = useMemo(() => userVisibleTimelineEvents(events), [events]);
-  const eventDepths = useMemo(() => toolEventDepths(visibleEvents), [visibleEvents]);
-  const delegatedCallIds = useMemo(() => delegatedToolCallIds(visibleEvents), [visibleEvents]);
-  const hasToolTrace = visibleEvents.some((event) => event.kind.startsWith("tool.") || event.kind === "approval_required" || event.kind === "approval_resolved" || event.kind === "skill.loaded" || (event.kind === "runtime" && isRecord(event.payload) && event.payload.phase === "agent_loaded"));
+  const toolRows = useMemo(() => toolCallRows(visibleEvents, t), [visibleEvents, t]);
+  const noteEvents = useMemo(() => visibleEvents.filter((event) => (
+    event.kind === "approval_required"
+    || event.kind === "approval_resolved"
+    || event.kind === "skill.loaded"
+    || event.kind === "context_compacted"
+    || event.kind === "vision_input_rejected"
+    || event.kind === "error"
+    || (event.kind === "runtime" && isRecord(event.payload) && (event.payload.phase === "mcp_loaded" || event.payload.phase === "agent_loaded"))
+  )), [visibleEvents]);
+  const processItems = useMemo(() => {
+    const items: { seq: number; key: string; row: ToolCallRow | null; event: RunEvent | null }[] = [];
+    for (const row of toolRows) {
+      const first = visibleEvents.find((event) => {
+        if (!event.kind.startsWith("tool.")) return false;
+        const payload = (isRecord(event.payload) ? event.payload : {}) as Record<string, unknown>;
+        return toolCallKey(payload, event.sequence) === row.callId;
+      });
+      items.push({ seq: first?.sequence ?? Number.MAX_SAFE_INTEGER, key: `call:${row.callId}`, row, event: null });
+    }
+    for (const event of noteEvents) items.push({ seq: event.sequence ?? Number.MAX_SAFE_INTEGER, key: `note:${event.sequence ?? event.kind}`, row: null, event });
+    return items.sort((a, b) => a.seq - b.seq);
+  }, [toolRows, noteEvents, visibleEvents]);
+  const hasProcessContent = toolRows.length > 0 || noteEvents.length > 0;
+  const mayHaveProcess = hasProcessContent || processOpen || (!loaded && run.side_effect_event_count > 0);
 
   return <section className={`run-timeline ${tone}`} aria-label={t("chat.runTimeline", { sequence: run.sequence })}>
     <div className="run-timeline-summary">
@@ -386,44 +467,33 @@ export function RunTimeline({ run, approvals }: { run: Run; approvals: Approval[
       </div>}
       {run.error_message && <span className="run-timeline-error">{run.error_message}</span>}
     </div>
-    <button type="button" className="run-timeline-toggle" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>
-      {expanded ? t("chat.hideEventLog") : t("chat.showEventLog")}
-    </button>
-    {expanded && <div className="run-timeline-events">
-      {visibleEvents.length > 0 && <ol>
-        {visibleEvents.map((event, index) => {
-          const payload = (isRecord(event.payload) ? event.payload : {}) as Record<string, unknown>;
-          const inputSummary = event.kind.startsWith("tool.") ? eventToolInputSummary(payload) : null;
-          const depth = eventDepths[index];
-          return <li
-            key={`${event.sequence ?? "live"}-${event.kind}-${index}`}
-            className={depth ? "run-timeline-event-nested" : undefined}
-            data-depth={depth}
-          >
-            <span title={event.sequence === null ? undefined : t("chat.eventSequence", { sequence: event.sequence })}>{index + 1}</span>
-            <div style={depth ? { marginInlineStart: `${depth * 18}px` } : undefined}>
-            <strong>
-              {event.kind.startsWith("tool.") ? (() => {
-                const explicitLabel = eventAgentLabel(payload, t);
-                const label = explicitLabel || (
-                  delegatedCallIds.has(payloadString(payload, ["tool_call_id"]) || "")
-                    ? t("chat.childAgent")
-                    : eventToolName(payload) === "task"
-                      ? t("chat.parentAgent")
-                      : ""
-                );
-                return label ? `${label} · ` : "";
-              })() : ""}
-              {runEventTimelineLabel(event, t)}
-            </strong>
-              {inputSummary && <code className="run-timeline-tool-input">{inputSummary}</code>}
-            </div>
+    {mayHaveProcess && <button type="button" className="run-timeline-toggle" aria-expanded={processOpen} onClick={() => setProcessOpen((value) => !value)}>
+      {processOpen ? t("chat.hideProcess", { count: processItems.length }) : t("chat.showProcess")}
+    </button>}
+    {processOpen && <div className="run-timeline-process">
+      {loading && !processItems.length && <p>{t("chat.loadingEventLog")}</p>}
+      {!loading && loaded && !processItems.length && <p>{t("chat.noToolEvents")}</p>}
+      {processItems.length > 0 && <ol className="run-tool-rows">
+        {processItems.map((item) => {
+          if (item.row) {
+            const row = item.row;
+            return <li key={item.key} className={`run-tool-row ${row.status}`} style={row.depth ? { marginInlineStart: `${row.depth * 18}px` } : undefined}>
+              <span className={`run-tool-dot ${row.status}`} aria-hidden="true" />
+              <strong>{row.agent ? `${row.agent} · ` : ""}{row.name || t("chat.toolCall")}</strong>
+              <span className={`run-tool-state ${row.status}`}>{row.status === "running" ? t("chat.toolStateRunning") : row.status === "failed" ? t("chat.toolStateFailed") : t("chat.toolStateCompleted")}</span>
+              {row.durationMs !== null && <span className="run-tool-duration">{formatDuration(row.durationMs)}</span>}
+              {row.inputSummary && <code className="run-timeline-tool-input">{row.inputSummary}</code>}
+              {row.error && <span className="run-timeline-error">{row.error}</span>}
+            </li>;
+          }
+          const event = item.event!;
+          const dot = event.kind === "error" || event.kind === "vision_input_rejected" ? "failed" : event.kind === "approval_required" ? "running" : "note";
+          return <li key={item.key} className="run-process-note">
+            <span className={`run-tool-dot ${dot}`} aria-hidden="true" />
+            <span>{runEventTimelineLabel(event, t)}</span>
           </li>;
         })}
       </ol>}
-      {!loading && loaded && visibleEvents.length > 0 && !hasToolTrace && <p>{t("chat.noToolEvents")}</p>}
-      {loading && !visibleEvents.length && <p>{t("chat.loadingEventLog")}</p>}
-      {!loading && loaded && !visibleEvents.length && <p>{t("chat.noRunEvents")}</p>}
       {error && <p className="run-timeline-error">{error}</p>}
     </div>}
   </section>;

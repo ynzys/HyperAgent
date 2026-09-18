@@ -1993,6 +1993,22 @@ async def run_events(run_id: str, request: Request):
     return StreamingResponse(source(), media_type="text/event-stream")
 
 
+@app.get("/runs/{run_id}/event-log")
+def run_event_log(run_id: str):
+    """Return persisted Run events as JSON so settled Runs render without an SSE stream."""
+
+    try:
+        store.run(run_id)
+    except KeyError as exc:
+        logger.warning("Unable to read run event log run_id=%s: %s", run_id, exc)
+        raise HTTPException(404, api_error("run_not_found", str(exc))) from exc
+    events = [
+        {"sequence": sequence, "kind": kind, "payload": payload}
+        for sequence, kind, payload in store.events_after(run_id, 0)
+    ]
+    return {"events": events}
+
+
 @app.post("/runs/{run_id}/cancel")
 async def cancel_run(run_id: str):
     try:

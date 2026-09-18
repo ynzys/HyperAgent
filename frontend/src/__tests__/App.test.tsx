@@ -382,7 +382,7 @@ describe("App transcript scrolling", () => {
     fireEvent.click((await screen.findByText("Existing chat")).closest("button")!);
 
     expect(await screen.findByText(/Run #8/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Show event log" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Show process" })).toBeInTheDocument();
   });
 
   it("collapses the left sidebar into a conversation-header reopen control", async () => {

@@ -72,6 +72,24 @@ def test_sse_emits_ids_and_resumes_from_last_event_id(main_app, tmp_path):
     assert '"text": "beta"' not in after_param.text
 
 
+def test_event_log_returns_persisted_events_as_json(main_app, tmp_path):
+    store = main_app.store
+    run = _new_run(main_app, tmp_path)
+    store.add_event(run.id, "tool.started", {"tool_call_id": "c1", "tool": {"name": "read"}})
+    store.add_event(run.id, "tool.completed", {"tool_call_id": "c1", "tool": {"name": "read"}, "duration_ms": 12})
+    store.mark_run(run.id, RunStatus.SUCCEEDED)
+    client = TestClient(main_app.app)
+
+    response = client.get(f"/runs/{run.id}/event-log")
+    assert response.status_code == 200
+    body = response.json()
+    assert [event["kind"] for event in body["events"]] == ["tool.started", "tool.completed"]
+    assert body["events"][0]["sequence"] == 1
+    assert body["events"][1]["payload"]["duration_ms"] == 12
+
+    assert client.get("/runs/missing/event-log").status_code == 404
+
+
 class ApprovalWaitingAdapter:
     """First start parks the Run in WAITING_APPROVAL; a resume blocks until released."""
 

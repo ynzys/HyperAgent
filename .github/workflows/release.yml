@@ -201,12 +201,19 @@ jobs:
           chmod +x /tmp/ossutil
       - name: Upload release artifacts to Aliyun OSS
         run: |
-          find release-artifacts -type f | while read -r f; do
-            NAME=$(basename "$f")
-            /tmp/ossutil cp -f "$f" "oss://${OSS_BUCKET}/${{ steps.product.outputs.ossPrefix }}/releases/${{ steps.resolve.outputs.tag }}/${NAME}" \
+          # Upload large artifacts with multipart parallelism. The upload crosses
+          # the Pacific to oss-cn-hangzhou, and a single stalled TCP stream used to
+          # pin one 49 MiB file at ~80 KiB/s for ten minutes. 8 MiB parts with 8
+          # concurrent parts per file, 3 files in flight, keeps one slow stream from
+          # deciding the whole publish duration.
+          find release-artifacts -type f -print0 | xargs -0 -P 3 -I{} bash -c '
+            set -eo pipefail
+            NAME=$(basename "{}")
+            /tmp/ossutil cp -f "{}" "oss://${OSS_BUCKET}/${{ steps.product.outputs.ossPrefix }}/releases/${{ steps.resolve.outputs.tag }}/${NAME}" \
               -e "${OSS_ENDPOINT}" -i "${OSS_ACCESS_KEY_ID}" -k "${OSS_ACCESS_KEY_SECRET}" \
-              --sign-version v4 --region "${OSS_REGION}"
-          done
+              --sign-version v4 --region "${OSS_REGION}" \
+              --bigfile-threshold 8M --part-size 8M --parallel 8
+          '
 
           /tmp/ossutil cp -f release-artifacts/latest.json "oss://${OSS_BUCKET}/${{ steps.product.outputs.ossPrefix }}/latest.json" \
             -e "${OSS_ENDPOINT}" -i "${OSS_ACCESS_KEY_ID}" -k "${OSS_ACCESS_KEY_SECRET}" \

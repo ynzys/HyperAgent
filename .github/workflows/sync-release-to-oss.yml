@@ -65,12 +65,16 @@ jobs:
           chmod +x /tmp/ossutil
       - name: Upload release artifacts to Aliyun OSS
         run: |
-          find release-artifacts -type f ! -name "download.html" | while read -r f; do
-            NAME=$(basename "$f")
-            /tmp/ossutil cp -f "$f" "oss://${OSS_BUCKET}/${{ steps.product.outputs.ossPrefix }}/releases/${{ steps.resolve.outputs.tag }}/${NAME}" \
+          # See release.yml: multipart + parallel uploads keep one stalled
+          # cross-border stream from pinning a whole 49 MiB artifact.
+          find release-artifacts -type f ! -name "download.html" -print0 | xargs -0 -P 3 -I{} bash -c '
+            set -eo pipefail
+            NAME=$(basename "{}")
+            /tmp/ossutil cp -f "{}" "oss://${OSS_BUCKET}/${{ steps.product.outputs.ossPrefix }}/releases/${{ steps.resolve.outputs.tag }}/${NAME}" \
               -e "${OSS_ENDPOINT}" -i "${OSS_ACCESS_KEY_ID}" -k "${OSS_ACCESS_KEY_SECRET}" \
-              --sign-version v4 --region "${OSS_REGION}"
-          done
+              --sign-version v4 --region "${OSS_REGION}" \
+              --bigfile-threshold 8M --part-size 8M --parallel 8
+          '
 
           /tmp/ossutil cp -f release-artifacts/latest.json "oss://${OSS_BUCKET}/${{ steps.product.outputs.ossPrefix }}/latest.json" \
             -e "${OSS_ENDPOINT}" -i "${OSS_ACCESS_KEY_ID}" -k "${OSS_ACCESS_KEY_SECRET}" \

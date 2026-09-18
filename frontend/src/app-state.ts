@@ -4,6 +4,7 @@ import type { AccentPreference, ChatDensity, ThemePreference } from "./appearanc
 import type { PendingDeletion } from "./DeleteDialog";
 
 import { ACCENT_STORAGE_KEY, CHAT_DENSITY_STORAGE_KEY, LEGACY_ACCENT_STORAGE_KEY, LEGACY_THEME_STORAGE_KEY, THEME_STORAGE_KEY, readStorageItem } from "./product";
+import { readWebCapabilityDefaults, type WebCapabilityDefaults } from "./web-defaults";
 
 export { ACCENT_STORAGE_KEY, CHAT_DENSITY_STORAGE_KEY, THEME_STORAGE_KEY } from "./product";
 
@@ -47,6 +48,8 @@ export type AppState = {
   theme: ThemePreference;
   accent: AccentPreference;
   chatDensity: ChatDensity;
+  /** Network capabilities the composer starts a session with; a device preference. */
+  webCapabilityDefaults: WebCapabilityDefaults;
   projectPolicyVersion: number;
   /** Bumped when a tool may have changed files, so the preview can re-read the project. */
   workspaceRevision: number;
@@ -68,6 +71,7 @@ export type AppAction =
   | { type: "SET_THEME"; value: ThemePreference }
   | { type: "SET_ACCENT"; value: AccentPreference }
   | { type: "SET_CHAT_DENSITY"; value: ChatDensity }
+  | { type: "SET_WEB_CAPABILITY_DEFAULTS"; value: WebCapabilityDefaults }
   | { type: "SET_PREVIEW_OPEN"; workspaceKey: string; value: boolean }
   | { type: "CLEAR_WORKSPACE" }
   | { type: "RESET_WORKSPACE"; project: Project; conversations: Conversation[] }
@@ -137,6 +141,7 @@ export function createInitialState(): AppState {
         return "standard" as ChatDensity;
       }
     })(),
+    webCapabilityDefaults: readWebCapabilityDefaults(typeof window === "undefined" ? null : window.localStorage),
   };
 }
 
@@ -269,6 +274,9 @@ export function appReducer(state: AppState, action: AppAction): AppState {
 
     case "SET_CHAT_DENSITY":
       return { ...state, chatDensity: action.value };
+
+    case "SET_WEB_CAPABILITY_DEFAULTS":
+      return { ...state, webCapabilityDefaults: action.value };
 
     case "SET_PREVIEW_OPEN":
       return {

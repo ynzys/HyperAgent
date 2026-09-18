@@ -49,7 +49,7 @@ describe("Settings model capabilities", () => {
   afterEach(() => vi.restoreAllMocks());
 
   function renderSettings(activeProject?: Project, onModelCapabilitySaved?: (profileId: string, nextCapability: ModelCapability) => void) {
-    return render(<Settings profiles={[profile]} project={activeProject} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" onChatDensityChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onModelCapabilitySaved={onModelCapabilitySaved} onPermissionSaved={vi.fn()} />);
+    return render(<Settings profiles={[profile]} project={activeProject} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} onChatDensityChange={() => {}} onWebCapabilityDefaultsChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onModelCapabilitySaved={onModelCapabilitySaved} onPermissionSaved={vi.fn()} />);
   }
 
   it("saves limits through the selected model capability endpoint instead of the connection profile", async () => {
@@ -109,7 +109,7 @@ describe("Settings model capabilities", () => {
     const previewProfileModels = vi.spyOn(api, "previewProfileModels").mockResolvedValue(previewCatalog);
     const saveProfile = vi.spyOn(api, "saveProfile").mockResolvedValue(saved);
     const onSaved = vi.fn().mockResolvedValue(undefined);
-    render(<Settings profiles={[]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" onChatDensityChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={onSaved} onPermissionSaved={vi.fn()} />);
+    render(<Settings profiles={[]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} onChatDensityChange={() => {}} onWebCapabilityDefaultsChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={onSaved} onPermissionSaved={vi.fn()} />);
 
     fireEvent.change(screen.getByLabelText("Connection name"), { target: { value: "New connection" } });
     fireEvent.change(screen.getByLabelText("API URL"), { target: { value: previewCatalog.base_url } });
@@ -127,6 +127,30 @@ describe("Settings model capabilities", () => {
     })));
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
     expect(saveProfile.mock.invocationCallOrder[0]).toBeLessThan(onSaved.mock.invocationCallOrder[0]);
+  });
+
+  it("sets the network capabilities new sessions start with", async () => {
+    vi.spyOn(api, "webSettings").mockResolvedValue({
+      provider: "duckduckgo",
+      max_search_calls_per_run: 8,
+      tavily_api_key_configured: false,
+      tavily_api_key_length: 0,
+    });
+    const onWebCapabilityDefaultsChange = vi.fn();
+    render(<Settings profiles={[]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} onChatDensityChange={() => {}} onWebCapabilityDefaultsChange={onWebCapabilityDefaultsChange} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn()} onPermissionSaved={vi.fn()} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Web access" }));
+
+    const searchSwitch = await screen.findByRole("switch", { name: "Enable web search by default" });
+    const researchSwitch = screen.getByRole("switch", { name: "Enable deep research by default" });
+    expect(searchSwitch).toHaveAttribute("aria-checked", "true");
+    expect(researchSwitch).toHaveAttribute("aria-checked", "false");
+
+    fireEvent.click(researchSwitch);
+    expect(onWebCapabilityDefaultsChange).toHaveBeenCalledWith({ webSearchEnabled: true, webResearchEnabled: true });
+
+    fireEvent.click(searchSwitch);
+    expect(onWebCapabilityDefaultsChange).toHaveBeenLastCalledWith({ webSearchEnabled: false, webResearchEnabled: false });
   });
 
   it("discovers models from the edited saved profile and persists that result without a second refresh", async () => {
@@ -182,7 +206,7 @@ describe("Settings model capabilities", () => {
       proxy_url: "",
     });
     const onSaved = vi.fn().mockResolvedValue(undefined);
-    render(<Settings profiles={[]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" onChatDensityChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={onSaved} onPermissionSaved={vi.fn()} />);
+    render(<Settings profiles={[]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} onChatDensityChange={() => {}} onWebCapabilityDefaultsChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={onSaved} onPermissionSaved={vi.fn()} />);
 
     fireEvent.change(screen.getByLabelText("Provider protocol"), { target: { value: "anthropic" } });
 
@@ -232,7 +256,7 @@ describe("Settings model capabilities", () => {
     };
     vi.spyOn(api, "profileModels").mockResolvedValue({ base_url: geminiProfile.base_url, models: [], capabilities: [] });
 
-    render(<Settings profiles={[geminiProfile]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" onChatDensityChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()} />);
+    render(<Settings profiles={[geminiProfile]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} onChatDensityChange={() => {}} onWebCapabilityDefaultsChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()} />);
 
     expect(await screen.findByLabelText("API URL")).toHaveValue("https://gateway.example.test/gemini");
     const modelList = await screen.findByLabelText("Model list (selected model is the default)");
@@ -253,7 +277,7 @@ describe("Settings model capabilities", () => {
     };
     vi.spyOn(api, "profileModels").mockImplementation(() => new Promise(() => undefined));
 
-    render(<Settings profiles={[geminiProfile]} catalogs={{ [geminiProfile.id]: { base_url: geminiProfile.base_url, models: ["gemini-3.5-pro", "gemini-2.5-pro"], capabilities: [] } }} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" onChatDensityChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()} />);
+    render(<Settings profiles={[geminiProfile]} catalogs={{ [geminiProfile.id]: { base_url: geminiProfile.base_url, models: ["gemini-3.5-pro", "gemini-2.5-pro"], capabilities: [] } }} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} onChatDensityChange={() => {}} onWebCapabilityDefaultsChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()} />);
 
     const modelList = await screen.findByLabelText("Model list (selected model is the default)") as HTMLSelectElement;
     expect(modelList.tagName).toBe("SELECT");
@@ -275,8 +299,8 @@ describe("Settings model capabilities", () => {
     };
     vi.spyOn(api, "profileModels").mockImplementation(() => new Promise(() => undefined));
 
-    const view = render(<Settings profiles={[]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" onChatDensityChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()} />);
-    view.rerender(<Settings profiles={[geminiProfile]} catalogs={{ [geminiProfile.id]: { base_url: geminiProfile.base_url, models: ["gemini-3.5-pro", "gemini-2.5-pro"], capabilities: [] } }} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" onChatDensityChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()} />);
+    const view = render(<Settings profiles={[]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} onChatDensityChange={() => {}} onWebCapabilityDefaultsChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()} />);
+    view.rerender(<Settings profiles={[geminiProfile]} catalogs={{ [geminiProfile.id]: { base_url: geminiProfile.base_url, models: ["gemini-3.5-pro", "gemini-2.5-pro"], capabilities: [] } }} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} onChatDensityChange={() => {}} onWebCapabilityDefaultsChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()} />);
 
     await waitFor(() => expect(screen.getByLabelText("API URL")).toHaveValue(geminiProfile.base_url));
     const modelList = screen.getByLabelText("Model list (selected model is the default)") as HTMLSelectElement;
@@ -297,7 +321,7 @@ describe("Settings model capabilities", () => {
     vi.spyOn(api, "profileModels").mockResolvedValue({ base_url: geminiProfile.base_url, models: [], capabilities: [] });
     vi.spyOn(api, "saveModelCapability").mockResolvedValue({ model_id: "gemini-2.5-pro", context_window: null, vision_input: false, source: "manual" });
     const onSaved = vi.fn().mockResolvedValue(undefined);
-    render(<Settings profiles={[geminiProfile]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" onChatDensityChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={onSaved} onPermissionSaved={vi.fn()} />);
+    render(<Settings profiles={[geminiProfile]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} onChatDensityChange={() => {}} onWebCapabilityDefaultsChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={onSaved} onPermissionSaved={vi.fn()} />);
 
     const initialModelList = await screen.findByLabelText("Model list (selected model is the default)");
     expect(initialModelList.tagName).toBe("SELECT");
@@ -329,7 +353,7 @@ describe("Settings model capabilities", () => {
     const apiUrl = await screen.findByLabelText("API URL");
     fireEvent.change(apiUrl, { target: { value: "https://edited.example.test/v1" } });
 
-    view.rerender(<Settings profiles={[{ ...profile, name: "Local model refreshed" }]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" onChatDensityChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()} />);
+    view.rerender(<Settings profiles={[{ ...profile, name: "Local model refreshed" }]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} onChatDensityChange={() => {}} onWebCapabilityDefaultsChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()} />);
 
     expect(screen.getByLabelText("API URL")).toHaveValue("https://edited.example.test/v1");
   });
@@ -338,7 +362,7 @@ describe("Settings model capabilities", () => {
     vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
     const saveModelCapability = vi.spyOn(api, "saveModelCapability").mockResolvedValue({ model_id: "manual-model", context_window: null, vision_input: false, source: "manual" });
     const onSaved = vi.fn().mockResolvedValue(undefined);
-    render(<Settings profiles={[profile]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" onChatDensityChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={onSaved} onPermissionSaved={vi.fn()} />);
+    render(<Settings profiles={[profile]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} onChatDensityChange={() => {}} onWebCapabilityDefaultsChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={onSaved} onPermissionSaved={vi.fn()} />);
 
     fireEvent.change(await screen.findByLabelText("Add model manually"), { target: { value: "manual-model" } });
     fireEvent.click(screen.getByRole("button", { name: "Add" }));
@@ -353,7 +377,7 @@ describe("Settings model capabilities", () => {
     vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
     const deleteModelCapability = vi.spyOn(api, "deleteModelCapability").mockResolvedValue({ ...catalog, models: ["model-2"], capabilities: [] });
     const onSaved = vi.fn().mockResolvedValue(undefined);
-    render(<Settings profiles={[profile]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" onChatDensityChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={onSaved} onPermissionSaved={vi.fn()} />);
+    render(<Settings profiles={[profile]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} onChatDensityChange={() => {}} onWebCapabilityDefaultsChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={onSaved} onPermissionSaved={vi.fn()} />);
 
     await screen.findByRole("button", { name: "Remove this model" });
     fireEvent.click(screen.getByRole("button", { name: "Remove this model" }));
@@ -541,7 +565,7 @@ describe("Settings model capabilities", () => {
     vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue(controlledPolicy);
     const saveApplicationSettings = vi.spyOn(api, "saveApplicationSettings").mockResolvedValue({ default_web_url: "https://www.baidu.com", default_project_permission_preset: "full_access" });
     const saveProjectPermissionPreset = vi.spyOn(api, "saveProjectPermissionPreset").mockResolvedValue({ execution_backend: "local_shell", filesystem_read: "allow", filesystem_write: "allow", execute: "allow" });
-    render(<Settings profiles={[profile]} project={project} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" onChatDensityChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()} />);
+    render(<Settings profiles={[profile]} project={project} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} onChatDensityChange={() => {}} onWebCapabilityDefaultsChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Permissions" }));
     expect(await screen.findByText("Commands and subagent tasks run as your Windows user and can reach outside the project. Controlled access asks for approval before every file, command, task, and MCP action; Full access does not.")).toBeInTheDocument();

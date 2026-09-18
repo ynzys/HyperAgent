@@ -15,6 +15,7 @@ import { WorkspaceProjectList } from "./WorkspaceProjectList";
 import { shouldSuppressWorkspaceContextMenu } from "./workspace-context-menu";
 import { appReducer, createInitialState, previewWorkspaceKey, THEME_STORAGE_KEY, ACCENT_STORAGE_KEY, CHAT_DENSITY_STORAGE_KEY } from "./app-state";
 import { LAYOUT_STORAGE_KEY, LEGACY_LAYOUT_STORAGE_KEY, readStorageItem } from "./product";
+import { writeWebCapabilityDefaults } from "./web-defaults";
 import { useWorkspaceNavigation } from "./useWorkspaceNavigation";
 import { LatestOrderWriteQueue } from "./order-write-queue";
 import { activeRun, activeRunId, useRunLifecycle, type PendingConversationResult } from "./useRunLifecycle";
@@ -159,9 +160,14 @@ export function App() {
       && (selectedConversationActiveRunId || state.conversation.conversation.active_run_status || state.runningConversationIds.has(state.conversation.conversation.id)),
   );
   const isCancellingSelectedRun = Boolean(selectedConversationActiveRunId && state.cancellingRunIds.has(selectedConversationActiveRunId));
+  // A session the reader has not touched yet starts from the configured defaults.
+  const defaultComposerSessionState = useMemo<ComposerSessionState>(
+    () => ({ ...EMPTY_COMPOSER_SESSION_STATE, ...state.webCapabilityDefaults }),
+    [state.webCapabilityDefaults],
+  );
   const composerSessionState = state.conversation
-    ? composerSessionStates[state.conversation.conversation.id] || EMPTY_COMPOSER_SESSION_STATE
-    : EMPTY_COMPOSER_SESSION_STATE;
+    ? composerSessionStates[state.conversation.conversation.id] || defaultComposerSessionState
+    : defaultComposerSessionState;
 
   function updateComposerSessionState(updater: (current: ComposerSessionState) => ComposerSessionState) {
     const conversationId = state.conversation?.conversation.id;
@@ -321,6 +327,10 @@ export function App() {
       // localStorage is unavailable in some test or private contexts.
     }
   }, [state.chatDensity]);
+
+  useEffect(() => {
+    writeWebCapabilityDefaults(window.localStorage, state.webCapabilityDefaults);
+  }, [state.webCapabilityDefaults]);
 
   useEffect(() => {
     const media = window.matchMedia("(prefers-color-scheme: light)");
@@ -842,11 +852,13 @@ export function App() {
       resolvedTheme={resolvedTheme}
       accent={state.accent}
       chatDensity={state.chatDensity}
+      webCapabilityDefaults={state.webCapabilityDefaults}
       startupUpdate={startupUpdate}
       onClose={closeSettings}
       onThemeChange={(theme) => dispatch({ type: "SET_THEME", value: theme })}
       onAccentChange={(accent) => dispatch({ type: "SET_ACCENT", value: accent })}
       onChatDensityChange={(density) => dispatch({ type: "SET_CHAT_DENSITY", value: density })}
+      onWebCapabilityDefaultsChange={(value) => dispatch({ type: "SET_WEB_CAPABILITY_DEFAULTS", value })}
       onSaved={refreshProfiles}
       onModelCapabilitySaved={applyModelCapability}
       onPermissionSaved={() => dispatch({ type: "INCREMENT_PROJECT_POLICY_VERSION" })}

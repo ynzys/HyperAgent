@@ -25,6 +25,7 @@
     "theme": "hydroagent-theme",
     "accent": "hydroagent-accent",
     "chatDensity": "hydroagent-chat-density-v1",
+    "webCapabilityDefaults": "hydroagent-web-capability-defaults-v1",
     "layout": "hydroagent-shell-layout-v1",
     "locale": "hydroagent-locale-preference-v1",
     "updateUrl": "hydroagent.updateUrl",

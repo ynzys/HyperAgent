@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 import { Bot, Check, Copy, CornerDownLeft, ExternalLink, Eye, EyeOff, Gauge, Globe, Grid2X2Plus, KeyRound, ListCollapse, Monitor, Moon, Palette, Rows3, Settings2, ShieldCheck, Sun, Trash2, Undo2, Zap, Download } from "lucide-react";
 import { api, ModelCatalog, ModelProvider, PermissionPolicy, Profile, Project, ProjectPermissionPreset, RequestProtocol, TransportMode, WebSearchProvider } from "./api";
 import type { AccentPreference, ChatDensity, ThemePreference } from "./appearance-types";
+import type { WebCapabilityDefaults } from "./web-defaults";
 import { ModelCapabilityEditor } from "./ModelCapabilityEditor";
 import { PERMISSION_PRESETS, presetForPolicy } from "./permissionPresets";
 import { SkillSettings } from "./SkillSettings";
@@ -96,17 +97,19 @@ type SettingsProps = {
   resolvedTheme: Exclude<ThemePreference, "system">;
   accent: AccentPreference;
   chatDensity: ChatDensity;
+  webCapabilityDefaults: WebCapabilityDefaults;
   startupUpdate?: UpdateCheckInfo | null;
   onClose: () => void;
   onThemeChange: (theme: ThemePreference) => void;
   onAccentChange: (accent: AccentPreference) => void;
   onChatDensityChange: (density: ChatDensity) => void;
+  onWebCapabilityDefaultsChange: (value: WebCapabilityDefaults) => void;
   onSaved: () => Promise<void>;
   onModelCapabilitySaved?: (profileId: string, capability: ModelCatalog["capabilities"][number]) => void;
   onPermissionSaved: () => void;
 };
 
-export function Settings({ profiles, catalogs = {}, project = null, theme, resolvedTheme, accent, chatDensity, startupUpdate = null, onClose, onThemeChange, onAccentChange, onChatDensityChange, onSaved, onModelCapabilitySaved, onPermissionSaved }: SettingsProps) {
+export function Settings({ profiles, catalogs = {}, project = null, theme, resolvedTheme, accent, chatDensity, webCapabilityDefaults, startupUpdate = null, onClose, onThemeChange, onAccentChange, onChatDensityChange, onWebCapabilityDefaultsChange, onSaved, onModelCapabilitySaved, onPermissionSaved }: SettingsProps) {
   const { preference, setPreference, t } = useI18n();
   const permissionTitle = (preset: ProjectPermissionPreset) => preset === "controlled" ? t("settings.permissionControlled") : t("settings.permissionFullAccess");
   const permissionDetail = (preset: ProjectPermissionPreset) => preset === "controlled" ? t("settings.permissionControlledDetail") : t("settings.permissionFullAccessDetail");
@@ -903,6 +906,21 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
              {webSettingsError && <div className="form-error" role="alert">{webSettingsError}</div>}
              <footer className="settings-save-footer"><button className="primary" disabled={webSettingsLoading || webSettingsSaving}>{webSettingsSaving ? t("common.saving") : t("settings.saveWebAccess")}</button></footer>
             </form>
+          </section>
+          <section className="appearance-section web-settings-section" aria-labelledby="web-defaults-heading">
+             <h2 id="web-defaults-heading">{t("settings.webDefaults")}</h2>
+             <p className="web-settings-section-description">{t("settings.webDefaultsDescription")}</p>
+             <div className="web-defaults-list">
+               <div className="web-default-row">
+                 <div><strong>{t("chat.networkModeSearch")}</strong><small>{t("chat.networkModeSearchDescription")}</small></div>
+                 <button type="button" className={`settings-toggle${webCapabilityDefaults.webSearchEnabled ? " enabled" : ""}`} role="switch" aria-checked={webCapabilityDefaults.webSearchEnabled} aria-label={t("settings.webDefaultsSearch")} title={t("settings.webDefaultsSearch")} onClick={() => onWebCapabilityDefaultsChange({ ...webCapabilityDefaults, webSearchEnabled: !webCapabilityDefaults.webSearchEnabled })}><span /></button>
+               </div>
+               <div className="web-default-row">
+                 <div><strong>{t("chat.networkModeResearch")}</strong><small>{t("chat.networkModeResearchDescription")}</small></div>
+                 <button type="button" className={`settings-toggle${webCapabilityDefaults.webResearchEnabled ? " enabled" : ""}`} role="switch" aria-checked={webCapabilityDefaults.webResearchEnabled} aria-label={t("settings.webDefaultsResearch")} title={t("settings.webDefaultsResearch")} onClick={() => onWebCapabilityDefaultsChange({ ...webCapabilityDefaults, webResearchEnabled: !webCapabilityDefaults.webResearchEnabled })}><span /></button>
+               </div>
+             </div>
+             <p className="secret-note">{t("settings.webDefaultsSaved")}</p>
           </section>
         </div>
       </section> : section === "environment" ? <section className="settings-page environment-settings-page">

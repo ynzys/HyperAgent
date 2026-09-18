@@ -239,6 +239,24 @@ describe("App transcript scrolling", () => {
     expect(scrolledTo).toHaveBeenCalledWith(3000);
   });
 
+  it("starts a session with the configured network capabilities already on", async () => {
+    localStorage.clear();
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
+    vi.spyOn(api, "conversation").mockResolvedValue(detail);
+    vi.spyOn(api, "contextUsage").mockResolvedValue({});
+
+    render(<App />);
+    const projectExpander = await screen.findByLabelText(/(Expand|Collapse) chats for Demo/);
+    if (projectExpander.getAttribute("aria-label")?.startsWith("Expand")) fireEvent.click(projectExpander);
+    fireEvent.click((await screen.findByText("Existing chat")).closest("button")!);
+    await screen.findByText("Existing response");
+
+    // Web search is the factory default, so the reader does not re-enable it every session.
+    expect(await screen.findByRole("button", { name: "Network capability: Web search" })).toBeInTheDocument();
+  });
+
   it("returns an existing chat to the bottom after closing settings", async () => {
     const scrollTo = vi.fn();
     Object.defineProperties(HTMLDivElement.prototype, {

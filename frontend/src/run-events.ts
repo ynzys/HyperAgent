@@ -5,6 +5,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 export const RUN_EVENT_SOURCE_KINDS = [
   "runtime",
   "assistant_delta",
+  "assistant_reasoning",
   "assistant.segment",
   "context_compacted",
   "context_summary",
@@ -87,6 +88,7 @@ type SkillLoadedEventPayload = {
 export type RunEvent =
   | SequencedRunEvent<"runtime", Record<string, unknown>>
   | SequencedRunEvent<"assistant_delta", { text?: string; metadata?: unknown }>
+  | SequencedRunEvent<"assistant_reasoning", { text?: string }>
   | SequencedRunEvent<"assistant.segment", { text?: string; compacted?: boolean }>
   | SequencedRunEvent<"context_compacted", Record<string, unknown>>
   | SequencedRunEvent<"context_summary", { summary?: string }>

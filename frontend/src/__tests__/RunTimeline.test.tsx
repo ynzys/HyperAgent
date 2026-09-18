@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, type Run } from "../api";
-import { RunTimeline, runEventTimelineLabel } from "../RunTimeline";
+import { RunTimeline, reasoningGroups, runEventTimelineLabel } from "../RunTimeline";
 
 const run: Run = {
   id: "run-1",
@@ -227,6 +227,37 @@ describe("RunTimeline", () => {
     expect(screen.getAllByRole("listitem")).toHaveLength(1);
   });
 
+  it("discloses reasoning in the process list and merges contiguous chunks", async () => {
+    vi.spyOn(api, "runEventLog").mockResolvedValue({ events: [
+      { kind: "assistant_reasoning", sequence: 1, payload: { text: "first thought\n" } },
+      { kind: "assistant_reasoning", sequence: 2, payload: { text: "second thought" } },
+      { kind: "tool.completed", sequence: 3, payload: { tool_call_id: "c1", tool: { name: "ls" } } },
+      { kind: "assistant_reasoning", sequence: 4, payload: { text: "after the tool" } },
+    ] });
+
+    render(<RunTimeline run={{ ...run, side_effect_event_count: 1 }} approvals={[]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Show process" }));
+
+    const summaries = await screen.findAllByText("Thought");
+    expect(summaries).toHaveLength(2);
+    expect(screen.getByText("first thought")).toBeInTheDocument();
+    const bodies = [...document.querySelectorAll(".run-reasoning-body")].map((node) => node.textContent);
+    expect(bodies).toEqual(["first thought\nsecond thought", "after the tool"]);
+    expect(screen.getAllByRole("listitem")).toHaveLength(3);
+  });
+
+  it("keeps reasoning out of the assistant text and shows a running disclosure", async () => {
+    vi.spyOn(api, "events").mockImplementation((_runId, handler) => {
+      handler({ kind: "assistant_reasoning", sequence: 1, payload: { text: "line one\nline two" } });
+      return { close: vi.fn() };
+    });
+
+    render(<RunTimeline run={{ ...run, status: "running" }} approvals={[]} />);
+
+    expect(await screen.findByText("Thinking")).toBeInTheDocument();
+    expect(screen.getByText("line two")).toBeInTheDocument();
+  });
+
   it("surfaces pending approval state from the public approval list", () => {
     vi.spyOn(api, "events").mockImplementation((_runId, handler) => {
       handler({ kind: "end", sequence: null, payload: {} });
@@ -250,8 +281,30 @@ describe("RunTimeline", () => {
   });
 });
 
-describe("runEventTimelineLabel", () => {
-  it("formats approval and error events without exposing raw payload JSON", () => {
+describe("reasoningGroups", () => {
+  it("merges contiguous reasoning chunks and splits them at other events", () => {
+    const groups = reasoningGroups([
+      { kind: "assistant_reasoning", sequence: 1, payload: { text: "a" } },
+      { kind: "assistant_reasoning", sequence: 2, payload: { text: "b" } },
+      { kind: "tool.started", sequence: 3, payload: { tool_call_id: "c1", tool: { name: "ls" } } },
+      { kind: "assistant_reasoning", sequence: 4, payload: { text: "c" } },
+    ]);
+
+    expect(groups.map((group) => group.text)).toEqual(["ab", "c"]);
+    expect(groups.map((group) => group.seq)).toEqual([1, 4]);
+  });
+
+  it("ignores empty reasoning chunks without starting a group", () => {
+    const groups = reasoningGroups([
+      { kind: "assistant_reasoning", sequence: 1, payload: { text: "" } },
+      { kind: "assistant_reasoning", sequence: 2, payload: { text: "kept" } },
+    ]);
+
+    expect(groups.map((group) => group.text)).toEqual(["kept"]);
+  });
+});
+
+describe("runEventTimelineLabel", () => {  it("formats approval and error events without exposing raw payload JSON", () => {
     expect(runEventTimelineLabel({
       kind: "approval_required",
       sequence: 4,

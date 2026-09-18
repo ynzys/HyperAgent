@@ -616,13 +616,86 @@ def test_agent_mcp_loaded_event_identifies_the_delegated_agent():
     assert payload["servers"][0]["server_id"] == "industry-context"
 
 
-def test_assistant_response_filter_excludes_tools_and_thinking_blocks():
+def test_assistant_response_filter_splits_reasoning_from_visible_text():
     response_filter = runtime.AssistantResponseFilter()
 
     assert response_filter.feed(ToolMessage(content='{"path":"","entries":[]}', tool_call_id="call-1")) == []
     assert response_filter.feed(AIMessageChunk(content="<thi")) == []
-    assert response_filter.feed(AIMessageChunk(content="nk>private reasoning</think>Visible")) == []
-    assert response_filter.finish() == ["Visible"]
+    parts = response_filter.feed(AIMessageChunk(content="nk>private reasoning</think>Visible"))
+    parts.extend(response_filter.finish())
+
+    assert [(part.kind, part.text) for part in parts] == [
+        ("reasoning", "private reasoning"),
+        ("visible", "Visible"),
+    ]
+
+
+def test_assistant_response_filter_keeps_reasoning_order_around_visible_text():
+    response_filter = runtime.AssistantResponseFilter()
+
+    parts = response_filter.feed(AIMessageChunk(content="before <thinking>step by step</thinking> after"))
+    parts.extend(response_filter.finish())
+
+    assert [(part.kind, part.text) for part in parts] == [
+        ("visible", "before "),
+        ("reasoning", "step by step"),
+        ("visible", " after"),
+    ]
+
+
+def test_assistant_response_filter_never_leaks_a_split_closing_marker():
+    response_filter = runtime.AssistantResponseFilter()
+
+    parts = response_filter.feed(AIMessageChunk(content="<think>reasoning</thi"))
+    published = "".join(part.text for part in parts if part.kind == "reasoning")
+    # The held-back suffix may not expose a partial closing marker.
+    assert "<" not in published
+    parts = response_filter.feed(AIMessageChunk(content="nk>Visible"))
+    parts.extend(response_filter.finish())
+
+    reasoning = published + "".join(part.text for part in parts if part.kind == "reasoning")
+    visible = "".join(part.text for part in parts if part.kind == "visible")
+    assert reasoning == "reasoning"
+    assert visible == "Visible"
+
+
+def test_assistant_response_filter_reads_provider_reasoning_fields():
+    response_filter = runtime.AssistantResponseFilter()
+
+    parts = response_filter.feed(AIMessageChunk(content="Visible", additional_kwargs={"reasoning_content": "deepseek reasoning"}))
+    parts.extend(response_filter.finish())
+
+    assert [(part.kind, part.text) for part in parts] == [
+        ("reasoning", "deepseek reasoning"),
+        ("visible", "Visible"),
+    ]
+
+
+def test_assistant_response_filter_reads_reasoning_blocks_and_metadata():
+    response_filter = runtime.AssistantResponseFilter()
+
+    thinking_blocks = response_filter.feed(AIMessageChunk(content=[
+        {"type": "thinking", "thinking": "anthropic reasoning"},
+        {"type": "text", "text": "Visible block"},
+    ]))
+    thinking_blocks.extend(response_filter.finish())
+    assert "".join(part.text for part in thinking_blocks if part.kind == "reasoning") == "anthropic reasoning"
+    assert "".join(part.text for part in thinking_blocks if part.kind == "visible") == "Visible block"
+
+    metadata_filter = runtime.AssistantResponseFilter()
+    metadata_parts = metadata_filter.feed(AIMessageChunk(content="Answer", response_metadata={"reasoning_content": "gateway reasoning"}))
+    metadata_parts.extend(metadata_filter.finish())
+    assert "".join(part.text for part in metadata_parts if part.kind == "reasoning") == "gateway reasoning"
+    assert "".join(part.text for part in metadata_parts if part.kind == "visible") == "Answer"
+
+
+def test_assistant_response_filter_keeps_reasoning_from_tool_call_steps():
+    response_filter = runtime.AssistantResponseFilter()
+
+    parts = response_filter.feed(AIMessageChunk(content="", tool_call_chunks=[{"name": "ls", "args": "{}"}], additional_kwargs={"reasoning_content": "deciding to list files"}))
+
+    assert [(part.kind, part.text) for part in parts] == [("reasoning", "deciding to list files")]
+    assert response_filter.finish() == []
 
 
 def test_assistant_response_filter_excludes_tool_call_chunks_but_keeps_text():
@@ -631,7 +704,7 @@ def test_assistant_response_filter_excludes_tool_call_chunks_but_keeps_text():
     assert response_filter.feed(AIMessageChunk(content="", tool_call_chunks=[{"name": "grep", "args": "{}"}])) == []
     visible = response_filter.feed(AIMessageChunk(content="Visible response"))
     visible.extend(response_filter.finish())
-    assert "".join(visible) == "Visible response"
+    assert "".join(part.text for part in visible if part.kind == "visible") == "Visible response"
 
 
 def test_capability_model_profile_uses_the_context_window_directly():
@@ -2928,8 +3001,9 @@ def test_deep_agents_adapter_streams_only_visible_assistant_text(tmp_path: Path,
 
     events = asyncio.run(_collect_runtime_events(adapter, request))
 
-    assert [event.kind for event in events] == ["runtime", "assistant_delta", "completed"]
-    assert events[1].payload["text"] == "Visible reply"
+    assert [event.kind for event in events] == ["runtime", "assistant_reasoning", "assistant_delta", "completed"]
+    assert events[1].payload["text"] == "private reasoning"
+    assert events[2].payload["text"] == "Visible reply"
 
 
 def test_tool_run_event_callback_buffers_starts_and_sanitizes_payloads():

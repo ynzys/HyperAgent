@@ -59,6 +59,8 @@ export const chat = {
   "chat.toolStateRunning": "运行中",
   "chat.toolStateCompleted": "已完成",
   "chat.toolStateFailed": "失败",
+  "chat.reasoningTitle": "已思考",
+  "chat.reasoningRunning": "思考中",
   "chat.runActive": "任务正在运行",
   "chat.queuedRuntime": "已排队，等待运行时",
   "chat.startingRuntime": "正在启动运行时",

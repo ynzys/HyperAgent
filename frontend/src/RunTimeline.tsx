@@ -270,7 +270,6 @@ function capabilityPermissions(run: Run) {
 }
 
 export type ToolCallRowStatus = "running" | "completed" | "failed";
-
 export interface ToolCallRow {
   callId: string;
   name: string | null;
@@ -301,6 +300,46 @@ function toolCallKey(payload: Record<string, unknown>, sequence: number | null):
   const legacy = payloadString(payload, ["tool_id"]);
   if (legacy) return legacy;
   return sequence === null ? null : `sequence:${sequence}`;
+}
+
+export interface ReasoningGroup {
+  seq: number;
+  key: string;
+  text: string;
+}
+
+/** Merge each contiguous run of reasoning chunks into one disclosure. */
+export function reasoningGroups(events: RunEvent[]): ReasoningGroup[] {
+  const groups: ReasoningGroup[] = [];
+  let previous: RunEvent | null = null;
+  for (const event of events) {
+    if (event.kind !== "assistant_reasoning") {
+      previous = event;
+      continue;
+    }
+    const text = typeof event.payload.text === "string" ? event.payload.text : "";
+    const contiguous = previous?.kind === "assistant_reasoning" && groups.length > 0;
+    previous = event;
+    if (!text) continue;
+    if (contiguous) {
+      const current = groups[groups.length - 1]!;
+      groups[groups.length - 1] = { ...current, text: current.text + text };
+      continue;
+    }
+    groups.push({ seq: event.sequence ?? Number.MAX_SAFE_INTEGER, key: `reasoning:${event.sequence ?? groups.length}`, text });
+  }
+  return groups;
+}
+
+function lastLine(text: string) {
+  const visible = text.trimEnd();
+  const newline = visible.lastIndexOf("\n");
+  return newline === -1 ? visible : visible.slice(newline + 1);
+}
+
+function firstLine(text: string) {
+  const newline = text.indexOf("\n");
+  return newline === -1 ? text : text.slice(0, newline);
 }
 
 /** Collapse tool.started/completed/failed events into one row per call. */
@@ -436,19 +475,20 @@ export function RunTimeline({ run, approvals }: { run: Run; approvals: Approval[
     || (event.kind === "runtime" && isRecord(event.payload) && (event.payload.phase === "mcp_loaded" || event.payload.phase === "agent_loaded"))
   )), [visibleEvents]);
   const processItems = useMemo(() => {
-    const items: { seq: number; key: string; row: ToolCallRow | null; event: RunEvent | null }[] = [];
+    const items: { seq: number; key: string; row: ToolCallRow | null; event: RunEvent | null; reasoning: ReasoningGroup | null }[] = [];
     for (const row of toolRows) {
       const first = visibleEvents.find((event) => {
         if (!event.kind.startsWith("tool.")) return false;
         const payload = (isRecord(event.payload) ? event.payload : {}) as Record<string, unknown>;
         return toolCallKey(payload, event.sequence) === row.callId;
       });
-      items.push({ seq: first?.sequence ?? Number.MAX_SAFE_INTEGER, key: `call:${row.callId}`, row, event: null });
+      items.push({ seq: first?.sequence ?? Number.MAX_SAFE_INTEGER, key: `call:${row.callId}`, row, event: null, reasoning: null });
     }
-    for (const event of noteEvents) items.push({ seq: event.sequence ?? Number.MAX_SAFE_INTEGER, key: `note:${event.sequence ?? event.kind}`, row: null, event });
+    for (const event of noteEvents) items.push({ seq: event.sequence ?? Number.MAX_SAFE_INTEGER, key: `note:${event.sequence ?? event.kind}`, row: null, event, reasoning: null });
+    for (const group of reasoningGroups(visibleEvents)) items.push({ seq: group.seq, key: group.key, row: null, event: null, reasoning: group });
     return items.sort((a, b) => a.seq - b.seq);
   }, [toolRows, noteEvents, visibleEvents]);
-  const hasProcessContent = toolRows.length > 0 || noteEvents.length > 0;
+  const hasProcessContent = toolRows.length > 0 || noteEvents.length > 0 || visibleEvents.some((event) => event.kind === "assistant_reasoning");
   const mayHaveProcess = hasProcessContent || processOpen || (!loaded && run.side_effect_event_count > 0);
 
   return <section className={`run-timeline ${tone}`} aria-label={t("chat.runTimeline", { sequence: run.sequence })}>
@@ -484,6 +524,19 @@ export function RunTimeline({ run, approvals }: { run: Run; approvals: Approval[
               {row.durationMs !== null && <span className="run-tool-duration">{formatDuration(row.durationMs)}</span>}
               {row.inputSummary && <code className="run-timeline-tool-input">{row.inputSummary}</code>}
               {row.error && <span className="run-timeline-error">{row.error}</span>}
+            </li>;
+          }
+          if (item.reasoning) {
+            const group = item.reasoning;
+            return <li key={item.key} className="run-process-reasoning">
+              <details className="run-reasoning">
+                <summary>
+                  <span className="run-tool-dot note" aria-hidden="true" />
+                  <strong>{active ? t("chat.reasoningRunning") : t("chat.reasoningTitle")}</strong>
+                  <span className="run-reasoning-summary">{active ? lastLine(group.text) : firstLine(group.text)}</span>
+                </summary>
+                <div className="run-reasoning-body">{group.text}</div>
+              </details>
             </li>;
           }
           const event = item.event!;

@@ -184,54 +184,88 @@ _THINK_OPEN = re.compile(r"<think(?:ing)?\b[^>]*>", re.IGNORECASE)
 _THINK_CLOSE = re.compile(r"</think(?:ing)?>", re.IGNORECASE)
 
 
+@dataclass(frozen=True)
+class AssistantTextPart:
+    """One ordered piece of assistant output, split by disclosure kind."""
+
+    kind: Literal["visible", "reasoning"]
+    text: str
+
+
 class AssistantResponseFilter:
-    """Keep only user-visible AI text from a mixed LangGraph message stream."""
+    """Split a mixed LangGraph message stream into visible text and reasoning.
+
+    Reasoning is kept in document order beside the visible text instead of being
+    discarded, so the Chat surface can disclose it; callers decide whether the
+    reasoning reaches the model history (it must not).
+    """
 
     def __init__(self) -> None:
         self._pending = ""
         self._thinking = False
 
-    def feed(self, message: Any) -> list[str]:
+    def feed(self, message: Any) -> list[AssistantTextPart]:
         message_type = getattr(message, "type", None)
         if message_type is not None and message_type not in {"ai", "AIMessage", "AIMessageChunk"}:
             return []
+        parts: list[AssistantTextPart] = []
+        reasoning = assistant_reasoning_text(message)
+        if reasoning:
+            parts.append(AssistantTextPart("reasoning", reasoning))
         if getattr(message, "tool_calls", None) or getattr(message, "tool_call_chunks", None):
-            return []
+            # A tool-call step carries no visible prose, but its reasoning is the
+            # very step the process disclosure explains, so it is kept.
+            return parts
         self._pending += assistant_text(message)
-        return self._drain(final=False)
+        parts.extend(self._drain(final=False))
+        return parts
 
-    def finish(self) -> list[str]:
+    def finish(self) -> list[AssistantTextPart]:
         return self._drain(final=True)
 
-    def _drain(self, *, final: bool) -> list[str]:
-        visible: list[str] = []
+    def _drain(self, *, final: bool) -> list[AssistantTextPart]:
+        parts: list[AssistantTextPart] = []
         while self._pending:
             if self._thinking:
                 close = _THINK_CLOSE.search(self._pending)
                 if close is None:
                     if final:
+                        parts.append(AssistantTextPart("reasoning", self._pending))
                         self._pending = ""
+                        break
+                    # Hold a short suffix so a marker split across chunks is detected
+                    # before its leading characters are published as reasoning.
+                    keep = max(len("<thinking>"), len("</thinking>"))
+                    if len(self._pending) <= keep:
+                        break
+                    parts.append(AssistantTextPart("reasoning", self._pending[:-keep]))
+                    self._pending = self._pending[-keep:]
                     break
+                reasoning = self._pending[:close.start()]
+                if reasoning:
+                    parts.append(AssistantTextPart("reasoning", reasoning))
                 self._pending = self._pending[close.end():]
                 self._thinking = False
                 continue
             opening = _THINK_OPEN.search(self._pending)
             if opening is not None:
-                visible.append(self._pending[:opening.start()])
+                visible = self._pending[:opening.start()]
+                if visible:
+                    parts.append(AssistantTextPart("visible", visible))
                 self._pending = self._pending[opening.end():]
                 self._thinking = True
                 continue
             if final:
-                visible.append(self._pending)
+                parts.append(AssistantTextPart("visible", self._pending))
                 self._pending = ""
                 break
             # Keep a short suffix so a marker split across stream chunks is detected.
             keep = max(len("<thinking>"), len("</thinking>"))
             if len(self._pending) <= keep:
                 break
-            visible.append(self._pending[:-keep])
+            parts.append(AssistantTextPart("visible", self._pending[:-keep]))
             self._pending = self._pending[-keep:]
-        return [text for text in visible if text]
+        return [part for part in parts if part.text]
 
 
 class RuntimeDependencyError(Exception):
@@ -635,6 +669,55 @@ def assistant_text(message: Any) -> str:
             if isinstance(block, dict) and isinstance(block.get("text"), str)
         )
     return ""
+
+
+_REASONING_FIELDS = ("reasoning_content", "reasoning", "thinking")
+_REASONING_BLOCK_TYPES = {"thinking", "reasoning", "reasoning_content"}
+
+
+def _reasoning_block_text(block: Any) -> str:
+    """Read the text of one provider reasoning block, if it is one."""
+    if not isinstance(block, dict):
+        return ""
+    if block.get("type") not in _REASONING_BLOCK_TYPES:
+        return ""
+    for key in ("thinking", "reasoning_content", "reasoning", "text"):
+        value = block.get(key)
+        if isinstance(value, str):
+            return value
+    return ""
+
+
+def assistant_reasoning_text(message: Any) -> str:
+    """Return reasoning a provider streams outside the visible content.
+
+    Providers disagree on where reasoning lives: OpenAI-compatible DeepSeek and
+    vLLM/MLX servers use `additional_kwargs.reasoning_content`, Anthropic-shaped
+    payloads carry `thinking` blocks in the content list, and some gateways put
+    it in `response_metadata`. All are read here; the `<think>` tag form is
+    handled separately by the response filter.
+    """
+
+    parts: list[str] = []
+    additional = getattr(message, "additional_kwargs", None)
+    if isinstance(additional, dict):
+        for field in _REASONING_FIELDS:
+            value = additional.get(field)
+            if isinstance(value, str):
+                parts.append(value)
+    content = getattr(message, "content", None)
+    if isinstance(content, list):
+        for block in content:
+            text = _reasoning_block_text(block)
+            if text:
+                parts.append(text)
+    metadata = getattr(message, "response_metadata", None)
+    if isinstance(metadata, dict):
+        for field in _REASONING_FIELDS:
+            value = metadata.get(field)
+            if isinstance(value, str):
+                parts.append(value)
+    return "".join(parts)
 
 
 def compaction_summary_text(message: Any) -> str:
@@ -4217,19 +4300,28 @@ class DeepAgentsAdapter:
                                                 usage_payload = _model_usage_payload(message, metadata)
                                                 if usage_payload is not None:
                                                     latest_usage_payload = usage_payload
-                                                visible_parts = response_filter.feed(message)
-                                                response_parts.extend(visible_parts)
-                                                for visible_text in visible_parts:
-                                                    publish("chunk", (visible_text, {}))
-                                            for visible_text in response_filter.finish():
-                                                response_parts.append(visible_text)
-                                                publish("chunk", (visible_text, {}))
+                                                parts = response_filter.feed(message)
+                                                for part in parts:
+                                                    if part.kind == "reasoning":
+                                                        publish("reasoning", part.text)
+                                                    else:
+                                                        response_parts.append(part.text)
+                                                        publish("chunk", (part.text, {}))
+                                            for part in response_filter.finish():
+                                                if part.kind == "reasoning":
+                                                    publish("reasoning", part.text)
+                                                else:
+                                                    response_parts.append(part.text)
+                                                    publish("chunk", (part.text, {}))
                                         except Exception as exc:
                                             # Flush any assistant text the filter still holds before
                                             # reporting the worker error so the tail is not lost (R-8).
-                                            for visible_text in response_filter.finish():
-                                                response_parts.append(visible_text)
-                                                publish("chunk", (visible_text, {}))
+                                            for part in response_filter.finish():
+                                                if part.kind == "reasoning":
+                                                    publish("reasoning", part.text)
+                                                else:
+                                                    response_parts.append(part.text)
+                                                    publish("chunk", (part.text, {}))
                                             raise
                                         state = agent.get_state(config)
                                         if state.interrupts:
@@ -4321,6 +4413,12 @@ class DeepAgentsAdapter:
                                 if len(pending_delta) >= _STREAM_BATCH_CHARACTERS:
                                     yield RuntimeEvent(kind="assistant_delta", payload={"text": pending_delta, "metadata": pending_metadata})
                                     pending_delta = ""
+                    elif kind == "reasoning":
+                        if pending_delta:
+                            yield RuntimeEvent(kind="assistant_delta", payload={"text": pending_delta, "metadata": pending_metadata})
+                            pending_delta = ""
+                        if isinstance(payload, str) and payload:
+                            yield RuntimeEvent(kind="assistant_reasoning", payload={"text": payload})
                     elif kind == "runtime_event":
                         if pending_delta:
                             yield RuntimeEvent(kind="assistant_delta", payload={"text": pending_delta, "metadata": pending_metadata})

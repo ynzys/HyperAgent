@@ -1053,12 +1053,20 @@ class RuntimeService:
                 if kind == "runtime" and payload.get("phase") == "agent_loaded"
             }
             replay_remaining = 0
+            reasoning_replay_remaining = 0
             if resuming:
                 detail = self.store.conversation_detail(run.conversation_id)
                 for m in reversed(detail.messages):
                     if m.run_id == run_id and m.role == "assistant" and m.state == "complete":
                         replay_remaining = len(m.content)
                         break
+                # Replayed reasoning has no persisted counterpart, so skip the
+                # prefix already recorded as reasoning events for this Run.
+                reasoning_replay_remaining = sum(
+                    len(payload.get("text") or "")
+                    for kind, payload in previous_events
+                    if kind == "assistant_reasoning"
+                )
             try:
                 self.store.mark_run(run_id, RunStatus.RESOLVING)
                 conversation = self.store.conversation_summary(run.conversation_id)
@@ -1259,6 +1267,16 @@ class RuntimeService:
                         if assistant is None:
                             assistant = self.store.create_assistant_message(run_id)
                         assistant = self.store.append_message(assistant.id, text)
+                    elif event.kind == "assistant_reasoning":
+                        text = str(event.payload.get("text") or "")
+                        if reasoning_replay_remaining > 0:
+                            skip = min(reasoning_replay_remaining, len(text))
+                            reasoning_replay_remaining -= len(text)
+                            text = text[skip:]
+                            if not text:
+                                continue
+                        event.payload["text"] = text
+                        self.store.add_event(run_id, event.kind, event.payload)
                     elif event.kind == "context_compacted":
                         self.store.add_event(run_id, event.kind, event.payload)
                         compaction_detected = True

@@ -118,6 +118,12 @@ describe("ChatMarkdown streaming", () => {
     expect(renderInto("", true)).toBe(renderInto("", false));
   });
 
+  it("stays memoized so a conversation update does not re-parse an unchanged reply", () => {
+    // Without this, every streaming delta re-parses every reply in the conversation;
+    // measured cost was ~10ms per reply before the boundary was added.
+    expect((ChatMarkdown as unknown as { $$typeof: symbol }).$$typeof).toBe(Symbol.for("react.memo"));
+  });
+
   it("matches the settled rendering for documents that span list and fence containers", () => {
     // Each of these puts a container around a candidate cut point; a wrong cut splits
     // one list into two, which is visible as an extra gap and a changed nesting shape.

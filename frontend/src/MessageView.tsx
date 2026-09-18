@@ -1,6 +1,6 @@
 import { ATTACHMENT_MARKER_PREFIX, LEGACY_ATTACHMENT_MARKER_PREFIX } from "./product";
 import { Bot, Check, Copy, Pencil, User, X } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, memo, useCallback, useState } from "react";
 import { api, type Message, type MessageAttachment } from "./api";
 import "./MessageView.css";
 import { useI18n } from "./i18n";
@@ -67,8 +67,16 @@ function formatMessageTimestamp(timestamp: string) {
   }).format(date);
 }
 
-export function MessageView({ message, onPreviewImage, onOpenReference, editable = false, editing = false, onStartEdit, onCancelEdit, onSubmitEdit }: { message: Message; onPreviewImage?: (attachment: MessageAttachment) => void; onOpenReference?: (reference: ChatReference) => void; editable?: boolean; editing?: boolean; onStartEdit?: () => void; onCancelEdit?: () => void; onSubmitEdit?: (content: string) => Promise<void> }) {
+/**
+ * Memoized alongside its markdown body: a conversation re-render (streaming delta, theme
+ * switch, state flip) must only redo the rows whose data actually changed.
+ */
+export const MessageView = memo(function MessageView({ message, onPreviewImage, onOpenReference, editable = false, editing = false, onStartEdit, onCancelEdit, onSubmitEdit }: { message: Message; onPreviewImage?: (attachment: MessageAttachment) => void; onOpenReference?: (reference: ChatReference) => void; editable?: boolean; editing?: boolean; onStartEdit?: () => void; onCancelEdit?: () => void; onSubmitEdit?: (content: string) => Promise<void> }) {
   const { t, formatDateTime } = useI18n();
+  // Stable label callbacks: the markdown body is memoized, so unstable props would force
+  // every message in the conversation to re-parse on each unrelated render.
+  const referenceLabel = useCallback((value: string) => t("chat.openReference", { value }), [t]);
+  const imageLabel = useCallback((value: string) => t("chat.openImage", { value }), [t]);
   const [unavailableAttachmentIds, setUnavailableAttachmentIds] = useState<Set<string>>(() => new Set());
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState("");
@@ -127,8 +135,8 @@ export function MessageView({ message, onPreviewImage, onOpenReference, editable
           </form>
           : content
             ? assistant
-              ? <ChatMarkdown content={content} streaming={message.state === "streaming"} onOpenReference={onOpenReference} referenceLabel={(value) => t("chat.openReference", { value })} imageLabel={(value) => t("chat.openImage", { value })} copyLabel={t("chat.copyCode")} copiedLabel={t("chat.copiedCode")} />
-              : <ChatLinkedText content={content} onOpenReference={onOpenReference} referenceLabel={(value) => t("chat.openReference", { value })} />
+              ? <ChatMarkdown content={content} streaming={message.state === "streaming"} onOpenReference={onOpenReference} referenceLabel={referenceLabel} imageLabel={imageLabel} copyLabel={t("chat.copyCode")} copiedLabel={t("chat.copiedCode")} />
+              : <ChatLinkedText content={content} onOpenReference={onOpenReference} referenceLabel={referenceLabel} />
             : message.state === "streaming" ? <span className="typing">{t("chat.thinking")}</span> : null}
         {message.attachments && message.attachments.length > 0 && <div className="message-image-attachments">
           {message.attachments.map((attachment) => {
@@ -152,4 +160,4 @@ export function MessageView({ message, onPreviewImage, onOpenReference, editable
       </div>}
     </article>
   );
-}
+});

@@ -1,4 +1,4 @@
-import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { api, type ApprovalDecision, type Conversation, type Detail, type MessageAttachment, type ModelCapability, type Profile, type Project, type ProjectListState } from "./api";
 import { ArchiveProjectDialog, DeleteConversationDialog, DeleteProjectDialog, RemoveProjectDialog } from "./DeleteDialog";
@@ -202,6 +202,15 @@ export function App() {
     });
   }
 
+  // Stable identities keep the memoized message rows from re-rendering on every app render;
+  // the freshest closures are read through refs when a message is actually used.
+  const previewMessageImageRef = useRef(previewMessageImage);
+  previewMessageImageRef.current = previewMessageImage;
+  const previewMessageImageStable = useCallback(
+    (attachment: MessageAttachment) => previewMessageImageRef.current(attachment),
+    [],
+  );
+
   function openMessageReference(reference: ChatReference) {
     const conversationId = state.conversation?.conversation.id;
     if (!conversationId || !activePreviewWorkspaceKey) return;
@@ -213,6 +222,15 @@ export function App() {
     dispatch({ type: "SET_PREVIEW_OPEN", workspaceKey: activePreviewWorkspaceKey, value: true });
     setPreviewOpenRequest({ kind: "path", path: reference.value, requestId: crypto.randomUUID(), conversationId });
   }
+
+  // A stable identity keeps the memoized message bodies from re-rendering (and re-parsing
+  // their markdown) on every unrelated app render; the latest closure is read at call time.
+  const openMessageReferenceRef = useRef(openMessageReference);
+  openMessageReferenceRef.current = openMessageReference;
+  const openMessageReferenceStable = useCallback(
+    (reference: ChatReference) => void openMessageReferenceRef.current(reference),
+    [],
+  );
 
   function beginPaneResize(target: PaneResizeTarget) {
     return (event: ReactPointerEvent<HTMLElement>) => {
@@ -815,8 +833,8 @@ export function App() {
         onSessionStateChange: updateComposerSessionState,
       }}
       onCreateConversation={() => void createConversation()}
-      onPreviewImage={previewMessageImage}
-      onOpenReference={(reference) => void openMessageReference(reference)}
+      onPreviewImage={previewMessageImageStable}
+      onOpenReference={openMessageReferenceStable}
       onDecideApproval={(approvalId, decision) => void decideApproval(approvalId, decision)}
       onToggleSidebar={toggleSidebarCollapse}
       onTogglePreview={() => void workspace.togglePreview()}

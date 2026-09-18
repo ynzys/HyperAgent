@@ -1,4 +1,4 @@
-import { Fragment, type ComponentProps, type MouseEvent, type MutableRefObject, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, type ComponentProps, type MouseEvent, type MutableRefObject, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, PanelLeftOpen, PanelRightClose, PanelRightOpen, Scan, SquareMinus } from "lucide-react";
 import type { Approval, ApprovalDecision, Detail, Message, MessageAttachment, Project, Run } from "./api";
 import type { ChatDensity } from "./appearance-types";
@@ -138,6 +138,35 @@ export function ConversationWorkbench({ project, detail, loading, hidden, sideba
     visiblePendingApprovalKeysRef.current = pendingApprovalKeys;
   }, [pendingApprovalKey]);
 
+  // One handler set per message id, reused across renders: the message rows are memoized,
+  // and fresh closures for every row would defeat that on every conversation update.
+  const messageEditHandlersRef = useRef(new Map<string, {
+    onStartEdit: () => void;
+    onCancelEdit: () => void;
+    onSubmitEdit: (content: string) => Promise<void>;
+  }>());
+  const sendEditedMessageRef = useRef(composerProps.onSend);
+  sendEditedMessageRef.current = composerProps.onSend;
+  function editHandlersFor(messageId: string) {
+    const cache = messageEditHandlersRef.current;
+    const cached = cache.get(messageId);
+    if (cached) return cached;
+    const handlers = {
+      onStartEdit: () => setEditingMessageId(messageId),
+      onCancelEdit: () => setEditingMessageId(null),
+      onSubmitEdit: async (content: string) => {
+        await sendEditedMessageRef.current(content);
+        setEditingMessageId(null);
+      },
+    };
+    cache.set(messageId, handlers);
+    return handlers;
+  }
+
+  useLayoutEffect(() => {
+    messageEditHandlersRef.current.clear();
+  }, [detail?.conversation.id]);
+
   useLayoutEffect(() => {
     setEditingMessageId(null);
   }, [detail?.conversation.id]);
@@ -209,6 +238,13 @@ export function ConversationWorkbench({ project, detail, loading, hidden, sideba
     if (whole) transcript.scrollTop += whole;
   }
 
+  // One stable opener for every process row: the rows are memoized, and an inline arrow
+  // per row would re-render all of them on each conversation update.
+  const openProcessPath = useCallback(
+    (path: string) => onOpenReference({ kind: "path", value: path }),
+    [onOpenReference],
+  );
+
   function updateTranscriptFollowState(transcript: HTMLDivElement) {
     const pinned = isPinnedToBottom(transcript);
     // A smooth jump to the bottom passes through "not at the bottom": keep following
@@ -255,15 +291,15 @@ export function ConversationWorkbench({ project, detail, loading, hidden, sideba
               if (turnsByMessage.owned.has(message.id)) return null;
               const turns = turnsByMessage.map.get(message.id) || [];
               return <Fragment key={message.id}>
-                <MessageView message={message} onPreviewImage={onPreviewImage} onOpenReference={onOpenReference} editable={message.id === editableMessageId} editing={message.id === editingMessageId} onStartEdit={() => setEditingMessageId(message.id)} onCancelEdit={() => setEditingMessageId(null)} onSubmitEdit={async (content) => { await composerProps.onSend(content); setEditingMessageId(null); }} />
+                <MessageView message={message} onPreviewImage={onPreviewImage} onOpenReference={onOpenReference} editable={message.id === editableMessageId} editing={message.id === editingMessageId} {...editHandlersFor(message.id)} />
                 {turns.map(({ run, answers }) => <Fragment key={run.id}>
-                  <RunTimeline run={run} approvals={detail.approvals} density={chatDensity} onOpenPath={(path) => onOpenReference({ kind: "path", value: path })} />
+                  <RunTimeline run={run} approvals={detail.approvals} density={chatDensity} onOpenPath={openProcessPath} />
                   {answers.map((answer) => <MessageView key={answer.id} message={answer} onPreviewImage={onPreviewImage} onOpenReference={onOpenReference} />)}
                 </Fragment>)}
               </Fragment>;
             })
             : <div className="start-copy">{t("chat.ready")}</div>}
-          {runTimelineGroups.orphaned.map((run) => <RunTimeline key={run.id} run={run} approvals={detail.approvals} density={chatDensity} onOpenPath={(path) => onOpenReference({ kind: "path", value: path })} />)}
+          {runTimelineGroups.orphaned.map((run) => <RunTimeline key={run.id} run={run} approvals={detail.approvals} density={chatDensity} onOpenPath={openProcessPath} />)}
           {showRunActivityIndicator && <RunActivityIndicator status={currentRun?.status || detail.conversation.active_run_status} />}
           {visiblePendingApprovals.map((approval: Approval) => <ApprovalCard key={approval.id} approval={approval} deciding={decidingApprovalId === approval.id} onDecide={onDecideApproval} />)}
           </div>

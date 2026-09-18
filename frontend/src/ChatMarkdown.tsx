@@ -305,7 +305,12 @@ const FrozenPiece = memo(function FrozenPiece({ text }: { text: string }) {
   );
 });
 
-export function ChatMarkdown({ content, streaming = false, onOpenReference, referenceLabel, imageLabel, copyLabel, copiedLabel }: {
+/**
+ * Memoized: an unchanged message must not re-parse its markdown when the conversation
+ * around it re-renders (a streaming delta, a theme switch, a state flip). The props are
+ * deliberately kept comparable — stable callbacks from the parent, plain label strings.
+ */
+export const ChatMarkdown = memo(function ChatMarkdown({ content, streaming = false, onOpenReference, referenceLabel, imageLabel, copyLabel, copiedLabel }: {
   content: string;
   /** Grow this document incrementally: only the unstable tail re-parses per update. */
   streaming?: boolean;
@@ -370,4 +375,4 @@ export function ChatMarkdown({ content, streaming = false, onOpenReference, refe
       </ChatMarkdownLabelsContext.Provider>
     </ChatMarkdownActionsContext.Provider>
   );
-}
+});

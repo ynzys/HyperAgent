@@ -596,4 +596,8 @@ describe("runEventTimelineLabel", () => {  it("formats approval and error events
       payload: { text: "concatenated reply" },
     })).toBe("Assistant reply");
   });
+
+  it("stays memoized so a conversation update does not redo every process row", () => {
+    expect((RunTimeline as unknown as { $$typeof: symbol }).$$typeof).toBe(Symbol.for("react.memo"));
+  });
 });

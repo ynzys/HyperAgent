@@ -659,7 +659,7 @@ export function toolCallRows(events: RunEvent[], translate: Translate): ToolCall
   });
 }
 
-export function RunTimeline({ run, approvals, onOpenPath, density = "standard" }: { run: Run; approvals: Approval[]; onOpenPath?: (path: string) => void; density?: ChatDensity }) {
+export const RunTimeline = memo(function RunTimeline({ run, approvals, onOpenPath, density = "standard" }: { run: Run; approvals: Approval[]; onOpenPath?: (path: string) => void; density?: ChatDensity }) {
   const { t } = useI18n();
   const active = ACTIVE_RUN_STATUSES.has(run.status);
   /** Compact shows the answer and leaves the process one click away; failures stay
@@ -807,4 +807,4 @@ export function RunTimeline({ run, approvals, onOpenPath, density = "standard" }
       {error && <p className="run-timeline-error">{error}</p>}
     </div>}
   </section>;
-}
+});

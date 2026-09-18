@@ -331,4 +331,8 @@ describe("MessageView", () => {
     expect(screen.getByText("Attachment data unavailable")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Attachment data is no longer available: reference.png" })).toBeDisabled();
   });
+
+  it("stays memoized so an unrelated conversation update does not redo the row", () => {
+    expect((MessageView as unknown as { $$typeof: symbol }).$$typeof).toBe(Symbol.for("react.memo"));
+  });
 });

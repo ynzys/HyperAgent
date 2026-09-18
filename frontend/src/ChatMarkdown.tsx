@@ -9,12 +9,14 @@ type OpenReference = (reference: ChatReference) => void;
 interface ChatMarkdownContextValue {
   onOpenReference?: OpenReference | undefined;
   referenceLabel: (value: string) => string;
+  imageLabel: (value: string) => string;
   copyLabel: string;
   copiedLabel: string;
 }
 
 const ChatMarkdownContext = createContext<ChatMarkdownContextValue>({
   referenceLabel: (value) => value,
+  imageLabel: (value) => value,
   copyLabel: "Copy code",
   copiedLabel: "Copied",
 });
@@ -93,6 +95,18 @@ function MarkdownH5({ children }: { children?: ReactNode }) {
 
 function MarkdownH6({ children }: { children?: ReactNode }) {
   return <h6><LinkedText>{children}</LinkedText></h6>;
+}
+
+function MarkdownStrong({ children }: { children?: ReactNode }) {
+  return <strong><LinkedText>{children}</LinkedText></strong>;
+}
+
+function MarkdownEm({ children }: { children?: ReactNode }) {
+  return <em><LinkedText>{children}</LinkedText></em>;
+}
+
+function MarkdownDel({ children }: { children?: ReactNode }) {
+  return <del><LinkedText>{children}</LinkedText></del>;
 }
 
 function MarkdownBlockquote({ children }: { children?: ReactNode }) {
@@ -176,26 +190,26 @@ function MarkdownAnchor({ href, children }: { href?: string; children?: ReactNod
 }
 
 function MarkdownImage({ src, alt }: { src?: string; alt?: string }) {
-  const { onOpenReference, referenceLabel } = useMarkdownActions();
+  const { onOpenReference, referenceLabel, imageLabel } = useMarkdownActions();
   const reference = src ? classifyChatReference(src, true) : null;
-  if (reference?.kind === "url") return <img src={reference.value} alt={alt || ""} />;
-  if (reference?.kind === "path" && onOpenReference) {
-    return (
-      <button
-        type="button"
-        className="message-content-link"
-        onClick={(event) => {
-          stop(event);
-          onOpenReference(reference);
-        }}
-        title={referenceLabel(reference.value)}
-        aria-label={referenceLabel(reference.value)}
-      >
-        {alt || reference.value}
-      </button>
-    );
-  }
-  return alt ? <span>{alt}</span> : null;
+  if (!reference) return alt ? <span>{alt}</span> : null;
+  // Remote images are not fetched while rendering: a model-authored URL would
+  // leak the reader's address to that host. The link opens in the preview rail.
+  if (!onOpenReference) return <span>{alt || reference.value}</span>;
+  return (
+    <button
+      type="button"
+      className="message-content-link"
+      onClick={(event) => {
+        stop(event);
+        onOpenReference(reference);
+      }}
+      title={reference.kind === "url" ? imageLabel(reference.value) : referenceLabel(reference.value)}
+      aria-label={reference.kind === "url" ? imageLabel(reference.value) : referenceLabel(reference.value)}
+    >
+      {alt || reference.value}
+    </button>
+  );
 }
 
 // Module-level table: react-markdown remounts any subtree whose component
@@ -212,6 +226,9 @@ const MARKDOWN_COMPONENTS: Components = {
   h4: MarkdownH4,
   h5: MarkdownH5,
   h6: MarkdownH6,
+  strong: MarkdownStrong,
+  em: MarkdownEm,
+  del: MarkdownDel,
   blockquote: MarkdownBlockquote,
   pre: MarkdownPre,
   code: MarkdownCode,
@@ -219,16 +236,17 @@ const MARKDOWN_COMPONENTS: Components = {
   img: MarkdownImage,
 };
 
-export function ChatMarkdown({ content, onOpenReference, referenceLabel, copyLabel, copiedLabel }: {
+export function ChatMarkdown({ content, onOpenReference, referenceLabel, imageLabel, copyLabel, copiedLabel }: {
   content: string;
   onOpenReference?: OpenReference | undefined;
   referenceLabel: (value: string) => string;
+  imageLabel: (value: string) => string;
   copyLabel: string;
   copiedLabel: string;
 }) {
   const value = useMemo<ChatMarkdownContextValue>(
-    () => ({ onOpenReference, referenceLabel, copyLabel, copiedLabel }),
-    [onOpenReference, referenceLabel, copyLabel, copiedLabel],
+    () => ({ onOpenReference, referenceLabel, imageLabel, copyLabel, copiedLabel }),
+    [onOpenReference, referenceLabel, imageLabel, copyLabel, copiedLabel],
   );
   return (
     <ChatMarkdownContext.Provider value={value}>

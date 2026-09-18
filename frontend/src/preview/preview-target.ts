@@ -34,12 +34,15 @@ export function chatPreviewPathCandidates(path: string, projectRoot?: string | n
   const add = (value: string | null | undefined) => {
     if (value && !candidates.includes(value)) candidates.push(value);
   };
+  const relative = projectRoot ? relativeToProject(projectRoot, trimmed) : null;
+  // A path inside the project resolves as the project's own resource first, so
+  // an absolute spelling still opens the editable project tab instead of the
+  // read-only local one. `.` is the project root itself.
+  if (relative === ".") add(".");
+  else if (relative) add(relative);
   add(trimmed);
   add(trimmed.replaceAll("\\", "/"));
-  if (projectRoot) {
-    add(relativeToProject(projectRoot, trimmed));
-    if (!isAbsoluteChatPath(trimmed)) add(joinProjectPath(projectRoot, trimmed));
-  }
+  if (projectRoot && !relative && !isAbsoluteChatPath(trimmed)) add(joinProjectPath(projectRoot, trimmed));
   if (trimmed.startsWith("/") || trimmed.startsWith("\\")) add(trimmed.replace(/^[\\/]+/, ""));
   return candidates;
 }

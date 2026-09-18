@@ -115,6 +115,42 @@ describe("MessageView", () => {
     ]);
   });
 
+  it("opens markdown images through the reference pipeline instead of fetching them", () => {
+    const onOpenReference = vi.fn();
+    const message = {
+      id: "markdown-image",
+      role: "assistant" as const,
+      content: "![diagram](https://example.com/diagram.png) and ![local](shots/shot.png)",
+      state: "complete",
+      created_at: new Date().toISOString(),
+    };
+
+    const { container } = render(<MessageView message={message} onOpenReference={onOpenReference} />);
+
+    expect(container.querySelector("img")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Open image https://example.com/diagram.png" }));
+    expect(onOpenReference).toHaveBeenCalledWith({ kind: "url", value: "https://example.com/diagram.png" });
+    fireEvent.click(screen.getByRole("button", { name: "Open shots/shot.png" }));
+    expect(onOpenReference).toHaveBeenLastCalledWith({ kind: "path", value: "shots/shot.png" });
+  });
+
+  it("linkifies paths nested inside emphasis and strikethrough", () => {
+    const onOpenReference = vi.fn();
+    const message = {
+      id: "nested-mentions",
+      role: "assistant" as const,
+      content: "**src/App.tsx** and ~~old/App.tsx~~ are both real files.",
+      state: "complete",
+      created_at: new Date().toISOString(),
+    };
+
+    render(<MessageView message={message} onOpenReference={onOpenReference} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Open src/App.tsx" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open old/App.tsx" }));
+    expect(onOpenReference.mock.calls.map(([reference]) => reference.value)).toEqual(["src/App.tsx", "old/App.tsx"]);
+  });
+
   it("renders assistant markdown without turning fenced code into path openers", () => {
     const onOpenReference = vi.fn();
     const message = {

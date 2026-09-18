@@ -1618,6 +1618,31 @@ class Store:
             )
         return self.message(row["id"])
 
+    def prune_terminal_reasoning(self, *, max_age: timedelta = timedelta(days=1)) -> int:
+        """Drop reasoning of old finished Runs.
+
+        Unlike assistant text, reasoning has no durable counterpart to compact
+        into: it is model scratch that only decorates the process view. Old Runs
+        therefore release it rather than keep it forever.
+        """
+
+        cutoff = (datetime.now(UTC) - max_age).isoformat()
+        terminal = (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED, RunStatus.INTERRUPTED)
+        placeholders = ", ".join("?" for _ in terminal)
+        with self.transaction() as conn:
+            cursor = conn.execute(
+                f"""DELETE FROM events
+                    WHERE kind = 'assistant_reasoning'
+                      AND run_id IN (
+                        SELECT id FROM runs
+                        WHERE status IN ({placeholders})
+                          AND finished_at IS NOT NULL
+                          AND finished_at < ?
+                      )""",
+                (*terminal, cutoff),
+            )
+            return cursor.rowcount or 0
+
     def create_assistant_message(self, run_id: str) -> Message:
         run = self.run(run_id)
         message_id, timestamp = uid(), now()

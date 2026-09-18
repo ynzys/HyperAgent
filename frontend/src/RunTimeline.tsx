@@ -161,6 +161,17 @@ export function runEventTimelineLabel(event: RunEvent, translate: Translate = de
       return translate("chat.contextCompacted");
     case "context_summary":
       return translate("chat.contextSummary");
+    case "model_usage": {
+      const input = typeof payload.input_tokens === "number" ? payload.input_tokens : null;
+      const output = typeof payload.output_tokens === "number" ? payload.output_tokens : null;
+      const total = typeof payload.total_tokens === "number" ? payload.total_tokens : null;
+      if (input === null && output === null && total === null) return translate("chat.usageRecorded");
+      return translate("chat.usageLine", {
+        input: input === null ? "-" : input.toLocaleString(),
+        output: output === null ? "-" : output.toLocaleString(),
+        total: total === null ? "-" : total.toLocaleString(),
+      });
+    }
     case "tool.started": {
       const tool = eventToolLabel(payload);
       return translate("chat.toolStarted", { tool: tool ? `: ${tool}` : "" });
@@ -272,6 +283,8 @@ function capabilityPermissions(run: Run) {
 export type ToolCallRowStatus = "running" | "completed" | "failed";
 export interface ToolCallRow {
   callId: string;
+  /** Sequence of the call's first event, used to order the process list. */
+  seq: number;
   name: string | null;
   agent: string | null;
   status: ToolCallRowStatus;
@@ -289,17 +302,31 @@ function formatDuration(milliseconds: number) {
   return milliseconds < 1000 ? `${Math.round(milliseconds)}ms` : `${(milliseconds / 1000).toFixed(1)}s`;
 }
 
-/** Stable identity for one tool call, tolerating legacy payload shapes. */
-function toolCallKey(payload: Record<string, unknown>, sequence: number | null): string | null {
+/** Explicit identity of one tool call, or null when the payload carries none. */
+function explicitToolCallKey(payload: Record<string, unknown>): string | null {
   const explicit = payloadString(payload, ["tool_call_id"]);
   if (explicit) return explicit;
   if (isRecord(payload.call)) {
     const callId = payloadString(payload.call, ["id"]);
     if (callId) return callId;
   }
-  const legacy = payloadString(payload, ["tool_id"]);
-  if (legacy) return legacy;
-  return sequence === null ? null : `sequence:${sequence}`;
+  return payloadString(payload, ["tool_id"]);
+}
+
+/**
+ * Identity for one tool event. Legacy payloads carry no call id at all, so a
+ * started event opens a name-scoped slot and the following completion or failure
+ * closes it; otherwise the two halves of one call would become two rows.
+ */
+function toolCallKey(
+  payload: Record<string, unknown>,
+  event: RunEvent,
+  fallback: { open(name: string): string; close(name: string): string },
+): string | null {
+  const explicit = explicitToolCallKey(payload);
+  if (explicit) return explicit;
+  const name = eventToolLabel(payload) || eventToolName(payload) || "tool";
+  return event.kind === "tool.started" ? fallback.open(name) : fallback.close(name);
 }
 
 export interface ReasoningGroup {
@@ -342,18 +369,40 @@ function firstLine(text: string) {
   return newline === -1 ? text : text.slice(0, newline);
 }
 
+/** Pair id-less legacy events by tool name and arrival order. */
+function toolCallFallback() {
+  const counters = new Map<string, number>();
+  const open = new Map<string, string[]>();
+  return {
+    open(name: string): string {
+      const next = (counters.get(name) ?? 0) + 1;
+      counters.set(name, next);
+      const key = `${name}#${next}`;
+      open.set(name, [...(open.get(name) ?? []), key]);
+      return key;
+    },
+    close(name: string): string {
+      const pending = open.get(name) ?? [];
+      if (pending.length === 0) return this.open(name);
+      open.set(name, pending.slice(1));
+      return pending[0]!;
+    },
+  };
+}
+
 /** Collapse tool.started/completed/failed events into one row per call. */
 export function toolCallRows(events: RunEvent[], translate: Translate): ToolCallRow[] {
   const order: string[] = [];
   const drafts = new Map<string, ToolCallDraft>();
+  const fallback = toolCallFallback();
   for (const event of events) {
     if (!event.kind.startsWith("tool.")) continue;
     const payload = (isRecord(event.payload) ? event.payload : {}) as Record<string, unknown>;
-    const callId = toolCallKey(payload, event.sequence);
+    const callId = toolCallKey(payload, event, fallback);
     if (!callId) continue;
     let draft = drafts.get(callId);
     if (!draft) {
-      draft = { callId, name: null, agent: null, status: "running", durationMs: null, inputSummary: null, error: null, depth: 0, parent: null };
+      draft = { callId, seq: event.sequence ?? Number.MAX_SAFE_INTEGER, name: null, agent: null, status: "running", durationMs: null, inputSummary: null, error: null, depth: 0, parent: null };
       drafts.set(callId, draft);
       order.push(callId);
     }
@@ -465,30 +514,28 @@ export function RunTimeline({ run, approvals }: { run: Run; approvals: Approval[
 
   const visibleEvents = useMemo(() => userVisibleTimelineEvents(events), [events]);
   const toolRows = useMemo(() => toolCallRows(visibleEvents, t), [visibleEvents, t]);
+  const reasoningList = useMemo(() => reasoningGroups(visibleEvents), [visibleEvents]);
   const noteEvents = useMemo(() => visibleEvents.filter((event) => (
     event.kind === "approval_required"
     || event.kind === "approval_resolved"
     || event.kind === "skill.loaded"
     || event.kind === "context_compacted"
     || event.kind === "vision_input_rejected"
+    || event.kind === "model_usage"
     || event.kind === "error"
     || (event.kind === "runtime" && isRecord(event.payload) && (event.payload.phase === "mcp_loaded" || event.payload.phase === "agent_loaded"))
   )), [visibleEvents]);
   const processItems = useMemo(() => {
     const items: { seq: number; key: string; row: ToolCallRow | null; event: RunEvent | null; reasoning: ReasoningGroup | null }[] = [];
     for (const row of toolRows) {
-      const first = visibleEvents.find((event) => {
-        if (!event.kind.startsWith("tool.")) return false;
-        const payload = (isRecord(event.payload) ? event.payload : {}) as Record<string, unknown>;
-        return toolCallKey(payload, event.sequence) === row.callId;
-      });
-      items.push({ seq: first?.sequence ?? Number.MAX_SAFE_INTEGER, key: `call:${row.callId}`, row, event: null, reasoning: null });
+      items.push({ seq: row.seq, key: `call:${row.callId}`, row, event: null, reasoning: null });
     }
     for (const event of noteEvents) items.push({ seq: event.sequence ?? Number.MAX_SAFE_INTEGER, key: `note:${event.sequence ?? event.kind}`, row: null, event, reasoning: null });
-    for (const group of reasoningGroups(visibleEvents)) items.push({ seq: group.seq, key: group.key, row: null, event: null, reasoning: group });
+    for (const group of reasoningList) items.push({ seq: group.seq, key: group.key, row: null, event: null, reasoning: group });
     return items.sort((a, b) => a.seq - b.seq);
-  }, [toolRows, noteEvents, visibleEvents]);
-  const hasProcessContent = toolRows.length > 0 || noteEvents.length > 0 || visibleEvents.some((event) => event.kind === "assistant_reasoning");
+  }, [toolRows, noteEvents, reasoningList]);
+  const hasProcessContent = toolRows.length > 0 || noteEvents.length > 0 || reasoningList.length > 0;
+  const streamingReasoningKey = active ? reasoningList.at(-1)?.key ?? null : null;
   const mayHaveProcess = hasProcessContent || processOpen || (!loaded && run.side_effect_event_count > 0);
 
   return <section className={`run-timeline ${tone}`} aria-label={t("chat.runTimeline", { sequence: run.sequence })}>
@@ -528,12 +575,13 @@ export function RunTimeline({ run, approvals }: { run: Run; approvals: Approval[
           }
           if (item.reasoning) {
             const group = item.reasoning;
+            const streaming = group.key === streamingReasoningKey;
             return <li key={item.key} className="run-process-reasoning">
               <details className="run-reasoning">
                 <summary>
                   <span className="run-tool-dot note" aria-hidden="true" />
-                  <strong>{active ? t("chat.reasoningRunning") : t("chat.reasoningTitle")}</strong>
-                  <span className="run-reasoning-summary">{active ? lastLine(group.text) : firstLine(group.text)}</span>
+                  <strong>{streaming ? t("chat.reasoningRunning") : t("chat.reasoningTitle")}</strong>
+                  <span className="run-reasoning-summary">{streaming ? lastLine(group.text) : firstLine(group.text)}</span>
                 </summary>
                 <div className="run-reasoning-body">{group.text}</div>
               </details>

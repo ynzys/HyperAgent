@@ -84,6 +84,7 @@ class RuntimeService:
         self.store.reconcile_terminal_pending_approvals()
         self.store.finalize_terminal_streaming_messages()
         self.store.prune_terminal_assistant_deltas()
+        self.store.prune_terminal_reasoning()
         self.adapter = DeepAgentsAdapter(store.path.parent / "runtime")
         self.attachments = attachment_service or AttachmentService(store, store.path.parent / "runtime")
         self._tasks: dict[str, asyncio.Task[None]] = {}
@@ -506,6 +507,7 @@ class RuntimeService:
             source="recovered",
         )
         self.store.prune_terminal_assistant_deltas()
+        self.store.prune_terminal_reasoning()
         conversation = self.store.conversation_summary(conversation_id)
         project = self.store.project(conversation.project_id)
         permission_policy = self.store.project_permission_policy(project.id)

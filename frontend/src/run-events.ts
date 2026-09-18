@@ -17,6 +17,7 @@ export const RUN_EVENT_SOURCE_KINDS = [
   "skill.loaded",
   "capability.snapshot.updated",
   "vision_input_rejected",
+  "model_usage",
   "completed",
   "error",
   "cancelled",
@@ -100,6 +101,7 @@ export type RunEvent =
   | SequencedRunEvent<"skill.loaded", SkillLoadedEventPayload>
   | SequencedRunEvent<"capability.snapshot.updated", Record<string, unknown>>
   | SequencedRunEvent<"vision_input_rejected", { code?: string; message?: string } & Record<string, unknown>>
+  | SequencedRunEvent<"model_usage", { total_tokens?: number; input_tokens?: number; output_tokens?: number } & Record<string, unknown>>
   | SequencedRunEvent<"completed", Record<string, unknown>>
   | SequencedRunEvent<"error", { code?: string; message?: string } & Record<string, unknown>>
   | SequencedRunEvent<"cancelled", Record<string, unknown>>

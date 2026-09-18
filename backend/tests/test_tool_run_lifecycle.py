@@ -210,6 +210,66 @@ async def wait_for(predicate) -> None:
     raise AssertionError("condition was not met")
 
 
+def test_prune_terminal_reasoning_drops_old_finished_run_reasoning(tmp_path: Path):
+    from datetime import timedelta
+
+    from app.models import RunStatus
+
+    store = Store(tmp_path / "state" / "foundation.sqlite3")
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    project = store.open_project(str(workspace))
+    conversation = store.create_conversation(project.id)
+    _message, run = store.begin_run(conversation.id, "go", {"mode": "demo"})
+    store.add_event(run.id, "assistant_reasoning", {"text": "kept while fresh"})
+    store.add_event(run.id, "assistant_delta", {"text": "answer"})
+    store.mark_run(run.id, RunStatus.SUCCEEDED)
+
+    assert store.prune_terminal_reasoning() == 0
+    assert [kind for kind, _payload in store.events_for_run(run.id)] == ["assistant_reasoning", "assistant_delta"]
+
+    with store.transaction() as conn:
+        conn.execute("UPDATE runs SET finished_at = ? WHERE id = ?", ("2000-01-01T00:00:00+00:00", run.id))
+
+    assert store.prune_terminal_reasoning() == 1
+    assert [kind for kind, _payload in store.events_for_run(run.id)] == ["assistant_delta"]
+    assert store.prune_terminal_reasoning(max_age=timedelta(seconds=-1)) in {0, 1}
+
+
+def test_reasoning_is_stored_as_events_and_stays_out_of_the_reply(tmp_path: Path):
+    class ReasoningAdapter:
+        def effective_context(self, _thread_id: str):
+            return None
+
+        async def start(self, _request):
+            yield RuntimeEvent(kind="assistant_reasoning", payload={"text": "weigh the options\n"})
+            yield RuntimeEvent(kind="assistant_reasoning", payload={"text": "pick the second"})
+            yield RuntimeEvent(kind="assistant_delta", payload={"text": "Use the second option."})
+            yield RuntimeEvent(kind="completed")
+
+    async def scenario() -> None:
+        workspace = tmp_path / "workspace"
+        workspace.mkdir()
+        store = Store(tmp_path / "state" / "foundation.sqlite3")
+        project = store.open_project(str(workspace))
+        conversation = store.create_conversation(project.id)
+        service = RuntimeService(store)
+        service.adapter = ReasoningAdapter()
+
+        _message, run, queued = await service.start(conversation.id, "Which option?")
+        assert queued is False
+        await wait_for(lambda: store.run(run.id).status is RunStatus.SUCCEEDED)
+
+        messages = store.conversation_detail(conversation.id).messages
+        assistant = [message for message in messages if message.role.value == "assistant"]
+        assert [message.content for message in assistant] == ["Use the second option."]
+
+        reasoning = [payload["text"] for kind, payload in store.events_for_run(run.id) if kind == "assistant_reasoning"]
+        assert reasoning == ["weigh the options\n", "pick the second"]
+
+    asyncio.run(scenario())
+
+
 def tool_runtime(tmp_path: Path, pre_interrupt_text: str | None = None, repeat_interrupt_after_resume: bool = False):
     workspace = tmp_path / "workspace"
     workspace.mkdir()

@@ -1,7 +1,8 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, type Run } from "../api";
-import { RunTimeline, reasoningGroups, runEventTimelineLabel } from "../RunTimeline";
+import { enUS } from "../i18n/locales/en-US";
+import { RunTimeline, reasoningGroups, runEventTimelineLabel, toolCallRows } from "../RunTimeline";
 
 const run: Run = {
   id: "run-1",
@@ -258,6 +259,18 @@ describe("RunTimeline", () => {
     expect(screen.getByText("line two")).toBeInTheDocument();
   });
 
+  it("shows recorded token usage as a process line", async () => {
+    vi.spyOn(api, "runEventLog").mockResolvedValue({ events: [
+      { kind: "tool.completed", sequence: 1, payload: { tool_call_id: "c1", tool: { name: "ls" } } },
+      { kind: "model_usage", sequence: 2, payload: { input_tokens: 1200, output_tokens: 340, total_tokens: 1540 } },
+    ] });
+
+    render(<RunTimeline run={{ ...run, side_effect_event_count: 1 }} approvals={[]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Show process" }));
+
+    expect(await screen.findByText("Usage: 1,200 in · 340 out · 1,540 total")).toBeInTheDocument();
+  });
+
   it("surfaces pending approval state from the public approval list", () => {
     vi.spyOn(api, "events").mockImplementation((_runId, handler) => {
       handler({ kind: "end", sequence: null, payload: {} });
@@ -301,6 +314,35 @@ describe("reasoningGroups", () => {
     ]);
 
     expect(groups.map((group) => group.text)).toEqual(["kept"]);
+  });
+});
+
+describe("toolCallRows", () => {
+  const translate = (key: keyof typeof import("../i18n/locales/en-US").enUS, values?: Record<string, string | number>) => {
+    const template = enUS[key];
+    return values ? template.replace(/\{([A-Za-z0-9_]+)\}/g, (token, name: string) => (name in values ? String(values[name]) : token)) : template;
+  };
+
+  it("pairs id-less legacy events by tool name instead of splitting them", () => {
+    const rows = toolCallRows([
+      { kind: "tool.started", sequence: 1, payload: { tool: { name: "ls" } } },
+      { kind: "tool.completed", sequence: 2, payload: { tool: { name: "ls" }, duration_ms: 5 } },
+    ], translate);
+
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ name: "ls", status: "completed", durationMs: 5 });
+  });
+
+  it("keeps two concurrent id-less calls of the same tool apart", () => {
+    const rows = toolCallRows([
+      { kind: "tool.started", sequence: 1, payload: { tool: { name: "read_file" } } },
+      { kind: "tool.started", sequence: 2, payload: { tool: { name: "read_file" } } },
+      { kind: "tool.completed", sequence: 3, payload: { tool: { name: "read_file" } } },
+      { kind: "tool.completed", sequence: 4, payload: { tool: { name: "read_file" } } },
+    ], translate);
+
+    expect(rows.map((row) => row.status)).toEqual(["completed", "completed"]);
+    expect(new Set(rows.map((row) => row.callId)).size).toBe(2);
   });
 });
 

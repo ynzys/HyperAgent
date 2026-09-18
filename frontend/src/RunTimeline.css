@@ -56,6 +56,9 @@
 }
 .run-tool-rows { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .run-tool-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; }
+.run-tool-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; }
+.run-tool-card > summary.run-tool-summary { cursor: pointer; }
+.run-tool-shell, .run-tool-search { color: var(--text-secondary); }
 .run-tool-dot { width: 7px; height: 7px; flex: 0 0 auto; align-self: center; border-radius: 100%; background: var(--text-muted); }
 .run-tool-dot.running { background: var(--accent); }
 .run-tool-dot.completed { background: var(--positive); }
@@ -65,7 +68,6 @@
 .run-tool-state.failed { color: var(--danger-accent); }
 .run-tool-duration { color: var(--text-muted); font-size: var(--font-size-meta); font-family: var(--font-mono); }
 .run-tool-detail { flex: 1 1 100%; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 2px 0 4px 15px; }
-.run-tool-shell, .run-tool-search { color: var(--text-secondary); }
 .run-tool-meta { color: var(--text-muted); font-size: var(--font-size-meta); }
 .run-tool-exit { padding: 1px 6px; border-radius: var(--radius-pill); border: 1px solid var(--border-input); font-family: var(--font-mono); font-size: var(--font-size-meta); }
 .run-tool-exit.ok { border-color: color-mix(in srgb, var(--positive) 38%, var(--border-input)); color: var(--positive); }

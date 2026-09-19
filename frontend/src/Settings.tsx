@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useRef, useState } from "react";
+import { FormEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Bot, Check, Copy, CornerDownLeft, ExternalLink, Eye, EyeOff, Gauge, Globe, Grid2X2Plus, KeyRound, ListCollapse, Monitor, Moon, Palette, Rows3, Settings2, ShieldCheck, Sun, Trash2, Undo2, Zap, Download } from "lucide-react";
 import { api, ModelCatalog, ModelProvider, PermissionPolicy, Profile, Project, ProjectPermissionPreset, ProtocolProbeOutcome, RequestProtocol, TransportMode, WebSearchProvider } from "./api";
 import type { AccentPreference, ChatDensity, ThemePreference } from "./appearance-types";
@@ -176,6 +176,13 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
   const [permissionPolicyError, setPermissionPolicyError] = useState<string | null>(null);
   const draftProfileRef = useRef(false);
   const formEditedRef = useRef(false);
+  const protocolRequestGeneration = useRef(0);
+
+  useLayoutEffect(() => {
+    setDetectingProtocol(false);
+    // A probe belongs to one connection draft, including its manual protocol choice.
+    return () => { protocolRequestGeneration.current += 1; };
+  }, [selectedId, provider, baseUrl, model, apiKey, apiKeyMasked, requestProtocol, transportMode, proxyUrl]);
 
   function markFormEdited() {
     formEditedRef.current = true;
@@ -400,6 +407,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
   }
 
   async function detectProtocol() {
+    const generation = ++protocolRequestGeneration.current;
     setDetectingProtocol(true);
     setError(null);
     try {
@@ -415,6 +423,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
         transport_mode: transportMode,
         proxy_url: transportMode === "proxy" ? proxyUrl.trim() : "",
       });
+      if (generation !== protocolRequestGeneration.current) return;
       if (result.request_protocol) {
         setRequestProtocol(result.request_protocol);
         setProtocolProbe({ protocol: result.request_protocol, outcome: result.outcome });
@@ -423,10 +432,11 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
         setError(t("settings.protocolUndetermined"));
       }
     } catch (reason) {
+      if (generation !== protocolRequestGeneration.current) return;
       setProtocolProbe(null);
       setError((reason as Error).message);
     } finally {
-      setDetectingProtocol(false);
+      if (generation === protocolRequestGeneration.current) setDetectingProtocol(false);
     }
   }
 

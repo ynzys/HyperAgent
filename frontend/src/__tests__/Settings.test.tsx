@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Settings } from "../Settings";
 import { SkillSettings } from "../SkillSettings";
@@ -442,6 +442,72 @@ describe("Settings model capabilities", () => {
 
     expect(screen.getByLabelText("Request protocol")).toHaveValue("chat_completions");
     expect(screen.queryByText("This endpoint supports Responses; it was selected.")).not.toBeInTheDocument();
+  });
+
+  it.each(["profile", "profile round-trip", "URL", "manual protocol", "key", "route", "proxy", "provider", "new profile"])("ignores a stale protocol recommendation after changing %s", async (change) => {
+    vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
+    type Probe = Awaited<ReturnType<typeof api.detectProfileProtocol>>;
+    let resolve!: (result: Probe) => void;
+    vi.spyOn(api, "detectProfileProtocol").mockReturnValue(new Promise((done) => { resolve = done; }));
+    const saveProfile = vi.spyOn(api, "saveProfile").mockResolvedValue(profile);
+    const secondProfile = { ...profile, id: "profile-2", name: "Second connection", is_default: false, base_url: "https://b.example.test/v1" };
+    render(<Settings profiles={[profile, secondProfile]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} onChatDensityChange={() => {}} onWebCapabilityDefaultsChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()} />);
+    await screen.findByLabelText("Request protocol");
+    if (change === "proxy") fireEvent.change(screen.getByLabelText("Connection route"), { target: { value: "proxy" } });
+    fireEvent.click(screen.getByRole("button", { name: "Detect" }));
+    if (change.startsWith("profile")) {
+      fireEvent.click(screen.getByRole("button", { name: /Second connection/ }));
+      if (change === "profile round-trip") fireEvent.click(screen.getByRole("button", { name: /Local model OpenAI/ }));
+    } else if (change === "URL") {
+      fireEvent.change(screen.getByLabelText("API URL"), { target: { value: "https://edited.example.test/v1" } });
+    } else if (change === "manual protocol") {
+      fireEvent.change(screen.getByLabelText("Request protocol"), { target: { value: "responses" } });
+      fireEvent.change(screen.getByLabelText("Request protocol"), { target: { value: "chat_completions" } });
+    } else if (change === "key") {
+      fireEvent.change(screen.getByPlaceholderText("Enter a replacement to change it."), { target: { value: "replacement" } });
+    } else if (change === "route") {
+      fireEvent.change(screen.getByLabelText("Connection route"), { target: { value: "direct" } });
+    } else if (change === "proxy") {
+      fireEvent.change(screen.getByLabelText("Proxy URL"), { target: { value: "http://127.0.0.1:7890" } });
+    } else if (change === "provider") {
+      fireEvent.change(screen.getByLabelText("Provider protocol"), { target: { value: "anthropic" } });
+    } else {
+      fireEvent.click(screen.getByRole("button", { name: "Add model configuration" }));
+    }
+    await act(async () => resolve({ base_url: profile.base_url, request_protocol: "responses", outcome: "single" }));
+    if (change !== "provider") expect(screen.getByLabelText("Request protocol")).toHaveValue("chat_completions");
+    expect(screen.queryByText("This endpoint supports Responses; it was selected.")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    if (change === "profile") {
+      fireEvent.click(screen.getByRole("button", { name: "Save configuration" }));
+      await waitFor(() => expect(saveProfile).toHaveBeenCalledWith(expect.objectContaining({ id: "profile-2", request_protocol: "chat_completions", base_url: secondProfile.base_url })));
+    }
+  });
+
+  it.each(["error", "undetermined"])("ignores a stale %s result while a newer protocol probe is pending", async (outcome) => {
+    vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
+    type Probe = Awaited<ReturnType<typeof api.detectProfileProtocol>>;
+    let resolveOld!: (result: Probe) => void;
+    let rejectOld!: (reason: Error) => void;
+    let resolveNew!: (result: Probe) => void;
+    const detect = vi.spyOn(api, "detectProfileProtocol")
+      .mockReturnValueOnce(new Promise((resolve, reject) => { resolveOld = resolve; rejectOld = reject; }))
+      .mockReturnValueOnce(new Promise((resolve) => { resolveNew = resolve; }));
+    renderSettings();
+    fireEvent.click(await screen.findByRole("button", { name: "Detect" }));
+    fireEvent.change(screen.getByLabelText("API URL"), { target: { value: "https://new.example.test/v1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Detect" }));
+    expect(detect).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      if (outcome === "error") rejectOld(new Error("Old endpoint failed"));
+      else resolveOld({ base_url: profile.base_url, request_protocol: null, outcome: "undetermined" });
+    });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Detecting..." })).toBeDisabled();
+    await act(async () => resolveNew({ base_url: "https://new.example.test/v1", request_protocol: "responses", outcome: "single" }));
+    expect(screen.getByLabelText("Request protocol")).toHaveValue("responses");
+    expect(screen.getByText("This endpoint supports Responses; it was selected.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Detect" })).toBeEnabled();
   });
 
   it("prefers Responses when the endpoint serves both request protocols", async () => {

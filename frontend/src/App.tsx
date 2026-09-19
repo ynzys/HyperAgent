@@ -174,20 +174,18 @@ export function App() {
     ? composerSessionStates[state.conversation.conversation.id] || defaultComposerSessionState
     : defaultComposerSessionState;
 
-  // The MCP catalog decides whether an image could reach a tool at all, so it is read
-  // here instead of only when the composer's MCP menu opens.
+  // Settings may change MCP eligibility through forms, JSON, or deletion.
+  // Drop the old gate while settings is open and reload before trusting it again.
   useEffect(() => {
     const projectId = state.project?.id;
-    if (!projectId) {
-      setMcpServers([]);
-      return;
-    }
+    setMcpServers([]);
+    if (!projectId || state.showSettings) return;
     let cancelled = false;
     void api.mcpServers(projectId)
       .then((catalog) => { if (!cancelled) setMcpServers(catalog.servers); })
       .catch(() => { if (!cancelled) setMcpServers([]); });
     return () => { cancelled = true; };
-  }, [state.project?.id, mcpCatalogRevision]);
+  }, [state.project?.id, state.showSettings, mcpCatalogRevision]);
 
   // Only a server the Run would actually load counts, and only when this session
   // selected it.

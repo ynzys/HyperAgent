@@ -274,6 +274,33 @@ def test_manual_model_capability_survives_a_provider_catalog_refresh(tmp_path: P
     assert capability.vision_input is True
 
 
+def test_refresh_preserves_manual_vision_after_window_only_auto_when_model_is_missing(tmp_path: Path):
+    store = Store(tmp_path / "foundation.sqlite3")
+    profile = store.save_profile({"name": "Configured", "model": "model-a"})
+    store.save_model_capability(
+        profile.id,
+        "model-a",
+        context_window=32_768,
+        vision_state=VisionInputState.SUPPORTED,
+        source=ModelCapabilitySource.PROVIDER,
+        vision_source=ModelCapabilitySource.MANUAL,
+    )
+
+    store.replace_models_for_profile(profile.id, [DiscoveredModel("model-b", context_window=8_192)])
+
+    preserved = store.model_capability_for_profile(profile.id, "model-a")
+    assert preserved.source is ModelCapabilitySource.PROVIDER
+    assert preserved.vision_source is ModelCapabilitySource.MANUAL
+    assert preserved.vision_state is VisionInputState.SUPPORTED
+    assert store.models_for_profile(profile.id) == ["model-a", "model-b"]
+
+    # An empty provider response must preserve the same user-owned vision choice.
+    store.replace_models_for_profile(profile.id, [])
+    preserved = store.model_capability_for_profile(profile.id, "model-a")
+    assert preserved.vision_source is ModelCapabilitySource.MANUAL
+    assert preserved.vision_state is VisionInputState.SUPPORTED
+
+
 def test_deleting_one_model_leaves_the_rest_and_is_idempotent(tmp_path: Path):
     store = Store(tmp_path / "foundation.sqlite3")
     profile = store.save_profile({"name": "Configured", "model": "model-a"})

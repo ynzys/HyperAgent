@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, type ModelCapability, type VisionInputState } from "./api";
 import { useI18n, type MessageKey } from "./i18n";
 import { visionStateHint, visionStateLabel, visionStateOptionTitle, VISION_STATE_ICONS, VISION_STATES } from "./vision-state";
@@ -44,6 +44,13 @@ export function ModelCapabilityEditor({ profileId, profileName, defaultModelId, 
   const [restoring, setRestoring] = useState(false);
   const [restored, setRestored] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const autoRequestGeneration = useRef(0);
+
+  useLayoutEffect(() => {
+    setRestoring(false);
+    // Invalidate even when the user switches away and back to the same model.
+    return () => { autoRequestGeneration.current += 1; };
+  }, [profileId, modelId, syncToken]);
 
   const capabilityError = (reason: unknown) => {
     if (reason instanceof ApiError) {
@@ -119,9 +126,11 @@ export function ModelCapabilityEditor({ profileId, profileName, defaultModelId, 
       setError(t("chat.selectModelCapability"));
       return;
     }
+    const generation = ++autoRequestGeneration.current;
     setRestoring(true);
     try {
       const restored = await api.autoModelCapability(profileId, modelId);
+      if (generation !== autoRequestGeneration.current) return;
       // The probe's answer is authoritative for the fields it could restore, so
       // it replaces unsaved edits too: the form shows what is now stored, not a
       // local choice the probe has just been asked to overwrite.
@@ -131,9 +140,9 @@ export function ModelCapabilityEditor({ profileId, profileName, defaultModelId, 
       onCapabilitySaved(restored);
       await onSaved();
     } catch (reason) {
-      setError(capabilityError(reason));
+      if (generation === autoRequestGeneration.current) setError(capabilityError(reason));
     } finally {
-      setRestoring(false);
+      if (generation === autoRequestGeneration.current) setRestoring(false);
     }
   }
 

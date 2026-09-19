@@ -2198,14 +2198,14 @@ class Store:
                 placeholders = ", ".join("?" for _ in model_ids)
                 conn.execute(
                     f"""DELETE FROM model_catalog
-                        WHERE profile_id = ? AND capability_source != ?
+                        WHERE profile_id = ? AND capability_source != ? AND vision_source != ?
                         AND model_id NOT IN ({placeholders})""",
-                    (profile_id, manual_source, *model_ids),
+                    (profile_id, manual_source, manual_source, *model_ids),
                 )
             else:
                 conn.execute(
-                    "DELETE FROM model_catalog WHERE profile_id = ? AND capability_source != ?",
-                    (profile_id, manual_source),
+                    "DELETE FROM model_catalog WHERE profile_id = ? AND capability_source != ? AND vision_source != ?",
+                    (profile_id, manual_source, manual_source),
                 )
 
             for discovered in discovered_by_id.values():

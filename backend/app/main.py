@@ -2077,15 +2077,16 @@ def _preserve_manual_capabilities(catalog: dict, stored: list[ModelCapability]) 
     make the editor look like it already replaced the manual value.
     """
 
-    manual = {item.model_id: item for item in stored if item.source is ModelCapabilitySource.MANUAL}
-    if not manual:
-        return catalog
+    stored_by_id = {item.model_id: item for item in stored}
     for entry in catalog["capabilities"]:
-        stored_item = manual.get(entry["model_id"])
-        if stored_item is not None:
+        stored_item = stored_by_id.get(entry["model_id"])
+        if stored_item is None:
+            continue
+        if stored_item.source is ModelCapabilitySource.MANUAL:
             entry["context_window"] = stored_item.context_window
-            entry["vision_input"] = stored_item.vision_input
             entry["source"] = stored_item.source.value
+        if stored_item.vision_source is ModelCapabilitySource.MANUAL:
+            entry["vision_input"] = stored_item.vision_input
             entry["vision_source"] = stored_item.vision_source.value
             entry["vision_state"] = stored_item.vision_state.value
     return catalog

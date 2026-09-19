@@ -546,6 +546,59 @@ def test_preview_keeps_a_hand_set_window_visible(monkeypatch, tmp_path: Path):
     assert capabilities["other-model"]["source"] == "provider"
 
 
+def test_preview_preserves_context_and_vision_sources_independently(monkeypatch, tmp_path: Path):
+    monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
+    import app.main as main
+
+    main = importlib.reload(main)
+    client = TestClient(main.app)
+    saved = client.post(
+        "/model-profiles",
+        json={"name": "Relay", "base_url": "https://relay.example.test/v1", "model": "relay-model", "api_key": "relay-key"},
+    ).json()
+    # Manual context plus unknown vision must not hide newly discovered vision.
+    client.put(
+        f"/model-profiles/{saved['id']}/model-capabilities",
+        json={"model_id": "relay-model", "context_window": 12_000, "vision_state": "unknown"},
+    )
+    monkeypatch.setattr(
+        main,
+        "fetch_provider_model_catalog",
+        lambda *_args, **_kwargs: [main.DiscoveredModel("relay-model", context_window=200_000, vision_input=True)],
+    )
+    preview = client.post(
+        "/model-profiles/models/preview",
+        json={"id": saved["id"], "name": "Relay", "base_url": saved["base_url"], "api_key": "relay-key"},
+    )
+    entry = preview.json()["capabilities"][0]
+    assert entry["context_window"] == 12_000
+    assert entry["source"] == "manual"
+    assert entry["vision_input"] is True
+    assert entry["vision_source"] == "provider"
+    assert entry["vision_state"] == "supported"
+
+    # A window-only provider result must not hide an independently manual vision choice.
+    client.put(
+        f"/model-profiles/{saved['id']}/model-capabilities",
+        json={"model_id": "relay-model", "context_window": 12_000, "vision_state": "supported"},
+    )
+    monkeypatch.setattr(
+        main,
+        "fetch_provider_model_catalog",
+        lambda *_args, **_kwargs: [main.DiscoveredModel("relay-model", context_window=200_000)],
+    )
+    preview = client.post(
+        "/model-profiles/models/preview",
+        json={"id": saved["id"], "name": "Relay", "base_url": saved["base_url"], "api_key": "relay-key"},
+    )
+    entry = preview.json()["capabilities"][0]
+    assert entry["context_window"] == 12_000
+    assert entry["source"] == "manual"
+    assert entry["vision_input"] is True
+    assert entry["vision_source"] == "manual"
+    assert entry["vision_state"] == "supported"
+
+
 def test_unsaved_profile_preview_does_not_persist_a_catalog_or_change_saved_profiles(tmp_path: Path, monkeypatch):
     monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
     import app.main as main

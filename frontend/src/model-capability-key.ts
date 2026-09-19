@@ -5,7 +5,7 @@ export function modelCapabilityVersionKey(profileId: string, modelId: string, ca
     profileId,
     modelId,
     capability?.context_window ?? null,
-    capability?.vision_input ?? false,
+    capability?.vision_state ?? "unknown",
     capability?.source ?? null,
     capability?.updated_at ?? null,
   ]);

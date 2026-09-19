@@ -116,6 +116,7 @@ export const settings = {
   "settings.selectModel": "Select a model",
   "settings.enterModelId": "Enter a model ID",
   "settings.refresh": "Refresh",
+  "settings.refreshHint": "Read the model list and capabilities from the endpoint into the form only; they are written when you save the configuration.",
   "settings.addModelManually": "Add model manually",
   "settings.add": "Add",
   "settings.enterModelIdExample": "Enter model ID, e.g. gpt-4o",

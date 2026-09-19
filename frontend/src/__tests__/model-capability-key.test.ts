@@ -8,6 +8,7 @@ describe("modelCapabilityVersionKey", () => {
       context_window: 32768,
       vision_input: false,
       source: "manual",
+      vision_state: "unsupported",
       updated_at: "2026-07-29T08:00:00Z",
     });
     const updated = modelCapabilityVersionKey("profile-1", "model-1", {
@@ -15,6 +16,7 @@ describe("modelCapabilityVersionKey", () => {
       context_window: 65536,
       vision_input: true,
       source: "manual",
+      vision_state: "supported",
       updated_at: "2026-07-29T08:01:00Z",
     });
 

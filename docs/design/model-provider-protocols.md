@@ -43,6 +43,13 @@ Vision support comes from two sources, tried in order:
 
 A model neither source knows stays unknown. That is deliberately distinct from "no image support", so an unknown model is never reported as text-only and a configured vision choice is never cleared by a discovery pass.
 
+The runtime only sends inline images to a model stated as supported:
+
+- **Supported**: the model receives inline image blocks. A rejection the endpoint names as an image problem is retried once with text-only details, in the same model call.
+- **Not supported** and **Unknown**: the image is replaced by a text reference plus the MCP vision-tool instruction, and no image request is attempted.
+
+An unjudged model is deliberately handled like a stated "no". Relays commonly accept an image for a text-only model and silently drop it: the endpoint answers `200`, the model never sees the image, and nothing raises, so the Run ends with an empty answer instead of a degradation the runtime could recover from. Treating `unknown` as text-only keeps the state meaningful — it is still unresolved, and `Auto` or the user can settle it — without paying that cost.
+
 Each catalog row carries a `capability_source`:
 
 - `provider`: the value came from the endpoint's model list and is refreshed by later discoveries.
@@ -50,6 +57,8 @@ Each catalog row carries a `capability_source`:
 - `unknown`: nothing is known yet.
 
 Saving the capability editor always writes `manual`, and a refresh preserves those rows. The editor's `Auto` action calls `POST /model-profiles/{id}/model-capabilities/auto`, which re-reads the endpoint's advertised context window for that one model and writes it back as `provider`, so a value that was overridden by hand can be handed back to discovery. The same action restores vision support when discovery knows it, and keeps the stored choice when it does not. A discovery preview keeps `manual` values visible, so a refresh never makes a hand-set window look replaced before the user saves.
+
+The editor and the composer both state vision as one of three values, sent to `PUT /model-profiles/{id}/model-capabilities` as `vision_state`: `supported`, `unsupported`, or `unknown`. Choosing `unknown` clears the judgement — it is stored with `vision_source = unknown` rather than attributed to the user — so the model stays unresolved instead of being recorded as a decision. Every response carries the derived `vision_state` alongside the stored `vision_input` and `vision_source`, so no client re-derives it.
 
 ## Request protocol detection
 

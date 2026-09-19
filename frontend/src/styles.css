@@ -224,7 +224,6 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 }
 
 .conversation-state-switch,
-.model-picker-vision-toggle,
 .settings-toggle {
   width: var(--toggle-width);
   height: var(--toggle-height);
@@ -239,7 +238,6 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 }
 
 .conversation-state-switch > span,
-.model-picker-vision-toggle span,
 .settings-toggle span {
   width: var(--toggle-thumb-size);
   height: var(--toggle-thumb-size);

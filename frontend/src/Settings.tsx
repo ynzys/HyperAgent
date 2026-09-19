@@ -133,6 +133,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
   const [proxyUrl, setProxyUrl] = useState("");
   const [catalog, setCatalog] = useState<ModelCatalog | null>(null);
   const [catalogFromCurrentForm, setCatalogFromCurrentForm] = useState(false);
+  const [catalogSyncToken, setCatalogSyncToken] = useState(0);
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -385,6 +386,9 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
       });
       setCatalog(result);
       setCatalogFromCurrentForm(true);
+      // A refresh replaces the catalog with what the endpoint just reported, so
+      // the editor re-aligns to it even when the values look unchanged.
+      setCatalogSyncToken((current) => current + 1);
       if (result.models[0] && (!model || !result.models.includes(model))) setModel(result.models[0]);
       return result.models;
     } catch (reason) {
@@ -440,7 +444,9 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
             return {
               model_id: modelId,
               context_window: capability?.context_window ?? null,
-              vision_input: capability?.vision_input ?? null,
+              // `null` states that this endpoint advertised nothing, which must
+              // not be recorded as "no image support".
+              vision_input: capability && capability.vision_state !== "unknown" ? capability.vision_state === "supported" : null,
             };
           });
       const saved = await api.saveProfile({
@@ -824,7 +830,8 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
     }
     if (selected) {
       try {
-        const saved = await api.saveModelCapability(selected.id, { model_id: modelId, context_window: null, vision_input: false });
+        // A hand-typed model ID states no image capability, so it stays unverified.
+        const saved = await api.saveModelCapability(selected.id, { model_id: modelId, context_window: null, vision_state: "unknown" });
         applyCapability(saved);
         await onSaved();
       } catch (reason) {
@@ -835,7 +842,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
       setCatalog((current) => {
         const base = current || { base_url: baseUrl.trim(), models: [], capabilities: [] };
         if (base.models.includes(modelId)) return base;
-        return { ...base, models: [...base.models, modelId], capabilities: [...base.capabilities, { model_id: modelId, context_window: null, vision_input: false, source: "manual" }] };
+        return { ...base, models: [...base.models, modelId], capabilities: [...base.capabilities, { model_id: modelId, context_window: null, vision_input: false, source: "manual" as const, vision_state: "unknown" as const }] };
       });
     }
     setNewModelId("");
@@ -907,10 +914,10 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
             <label>{t("settings.apiKey")}<div className="api-key-control"><input type={apiKeyVisible ? "text" : "password"} autoComplete="new-password" value={apiKey} onFocus={beginApiKeyEdit} onBlur={restoreApiKeyMask} onChange={(event) => { markFormEdited(); setApiKey(event.target.value); setApiKeyMasked(false); invalidateModelDiscovery(); }} placeholder={selected?.api_key_configured ? t("settings.enterReplacementKey") : providerPresentation.apiKeyPlaceholder} /><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void copyApiKey()} title={t("settings.copyApiKey")} aria-label={t("settings.copyApiKey")} disabled={!apiKey}>{apiKeyCopied ? <Check size={16} /> : <Copy size={16} />}</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void toggleApiKeyVisible()} title={apiKeyVisible ? t("settings.hideApiKey") : t("settings.showApiKey")} aria-label={apiKeyVisible ? t("settings.hideApiKey") : t("settings.showApiKey")}>{apiKeyVisible ? <EyeOff size={16} /> : <Eye size={16} />}</button></div></label>
             <label>{t("settings.connectionRoute")}<select className="settings-select" value={transportMode} onChange={(event) => { markFormEdited(); setTransportMode(event.target.value as TransportMode); invalidateModelDiscovery(); }}><option value="system">{t("settings.systemProxy")}</option><option value="direct">{t("settings.directConnection")}</option><option value="proxy">{t("settings.customProxy")}</option></select></label>
             {transportMode === "proxy" && <label>{t("settings.proxyUrl")}<input required type="url" value={proxyUrl} onChange={(event) => { markFormEdited(); setProxyUrl(event.target.value); invalidateModelDiscovery(); }} placeholder="http://127.0.0.1:7890" /></label>}
-            <div className="model-field"><label>{t("settings.modelList")}{modelControl}</label>{catalogModelIds.includes(model) && <button type="button" className="model-remove" onClick={() => void removeModelId(model)} title={t("settings.removeModelFromList")} aria-label={t("settings.removeModel")}>{t("settings.removeModel")}</button>}<button type="button" onClick={() => void refreshModels()} disabled={refreshing || !canRefreshModels}>{refreshing ? t("settings.loadingModels") : t("settings.refresh")}</button></div>
+            <div className="model-field"><label>{t("settings.modelList")}{modelControl}</label>{catalogModelIds.includes(model) && <button type="button" className="model-remove" onClick={() => void removeModelId(model)} title={t("settings.removeModelFromList")} aria-label={t("settings.removeModel")}>{t("settings.removeModel")}</button>}<button type="button" onClick={() => void refreshModels()} disabled={refreshing || !canRefreshModels} title={t("settings.refreshHint")}>{refreshing ? t("settings.loadingModels") : t("settings.refresh")}</button></div>
             <div className="model-add-field"><label>{t("settings.addModelManually")}<input value={newModelId} onChange={(event) => setNewModelId(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void addModelId(); } }} placeholder={t("settings.enterModelIdExample")} /></label><button type="button" onClick={() => void addModelId()} disabled={!newModelId.trim()}>{t("settings.add")}</button></div>
             {catalogModelIds.length > 0 && <div className="catalog-count">{t("settings.cachedModels", { count: catalogModelIds.length })}</div>}
-            {selected && (!catalogLoading || catalogModelIds.length > 0) && <ModelCapabilityEditor profileId={selected.id} profileName={selected.name} defaultModelId={model} modelIds={capabilityModelIds} capabilities={catalog?.capabilities || []} onCapabilitySaved={(capability) => { applyCapability(capability); onModelCapabilitySaved?.(selected.id, capability); }} onSaved={onSaved} />}
+            {selected && (!catalogLoading || catalogModelIds.length > 0) && <ModelCapabilityEditor profileId={selected.id} profileName={selected.name} defaultModelId={model} modelIds={capabilityModelIds} capabilities={catalog?.capabilities || []} syncToken={catalogSyncToken} onCapabilitySaved={(capability) => { applyCapability(capability); onModelCapabilitySaved?.(selected.id, capability); }} onSaved={onSaved} />}
             {error && <div className="form-error" role="alert">{error}</div>}
             <p className="secret-note">{t("settings.apiKeyStorage")}</p>
             <footer className="settings-save-footer"><button className="primary" disabled={saving || !canSaveConfiguration}>{saving ? t("common.saving") : t("settings.saveConfiguration")}</button></footer>

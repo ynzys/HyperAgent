@@ -233,6 +233,31 @@ class ModelCapabilitySource(StrEnum):
     MANUAL = "manual"
 
 
+class VisionInputState(StrEnum):
+    """What is known about a model's ability to receive inline image input.
+
+    `SUPPORTED` and `UNSUPPORTED` are judgements, made by the user or by what the
+    endpoint advertises. `UNKNOWN` means nobody has judged, which is not the same
+    as "no images": an unverified model is tried once and falls back to text.
+    """
+
+    SUPPORTED = "supported"
+    UNSUPPORTED = "unsupported"
+    UNKNOWN = "unknown"
+
+
+def vision_input_state(vision_input: bool, vision_source: ModelCapabilitySource | str | None) -> VisionInputState:
+    """Derive the state a stored row expresses from its value and its source."""
+
+    if vision_input:
+        return VisionInputState.SUPPORTED
+    try:
+        source = ModelCapabilitySource(vision_source)
+    except ValueError:
+        source = ModelCapabilitySource.UNKNOWN
+    return VisionInputState.UNKNOWN if source is ModelCapabilitySource.UNKNOWN else VisionInputState.UNSUPPORTED
+
+
 def normalize_model_provider(value: ModelProvider | str | None) -> ModelProvider:
     normalized = str(value or ModelProvider.OPENAI_COMPATIBLE).strip().lower().replace("-", "_")
     aliases = {
@@ -638,8 +663,24 @@ class ModelCapability(BaseModel):
     context_window: int | None = Field(default=None, ge=1)
     vision_input: bool = False
     source: ModelCapabilitySource = ModelCapabilitySource.UNKNOWN
+    vision_source: ModelCapabilitySource = ModelCapabilitySource.UNKNOWN
+    # Derived from the two fields above so that a stored row, a Run snapshot and
+    # the client can never disagree about which of the three states is in force.
+    vision_state: VisionInputState = VisionInputState.UNKNOWN
     discovered_at: datetime
     updated_at: datetime
+
+    @model_validator(mode="before")
+    @classmethod
+    def derive_vision_state(cls, value: Any) -> Any:
+        if not isinstance(value, dict):
+            return value
+        derived = dict(value)
+        derived["vision_state"] = vision_input_state(
+            bool(derived.get("vision_input", False)),
+            derived.get("vision_source", ModelCapabilitySource.UNKNOWN),
+        ).value
+        return derived
 
 
 class ToolRuntimeSnapshot(BaseModel):

@@ -43,6 +43,7 @@ from .models import (
     RunStatus,
     RequestProtocol,
     TransportMode,
+    VisionInputState,
     WebSearchProvider,
     normalize_model_provider,
     normalize_profile_base_url,
@@ -58,7 +59,7 @@ from .product import LOGGER_NAME, TECHNICAL_PREFIX, rename_legacy_env_name
 
 logger = logging.getLogger(f"{LOGGER_NAME}.store")
 
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 15
 MIGRATION_BACKUP_DIR_NAME = "migration-backups"
 
 
@@ -229,6 +230,7 @@ class Store:
               context_window INTEGER,
               vision_input INTEGER NOT NULL DEFAULT 0,
               capability_source TEXT NOT NULL DEFAULT 'unknown',
+              vision_source TEXT NOT NULL DEFAULT 'unknown',
               discovered_at TEXT NOT NULL, updated_at TEXT NOT NULL,
               PRIMARY KEY (profile_id, model_id)
             );
@@ -335,6 +337,10 @@ class Store:
             self._migrate_application_settings_web_search_provider()
         if version < 13:
             self._migrate_application_settings_general_purpose_subagent()
+        if version < 14:
+            self._migrate_model_catalog_vision_source()
+        if version < 15:
+            self._backfill_manual_vision_source()
         self._assert_baseline_schema()
         self.conn.execute(
             """INSERT OR IGNORE INTO context_settings (singleton, auto_compact_threshold, updated_at)
@@ -582,6 +588,37 @@ class Store:
                 "ALTER TABLE model_catalog ADD COLUMN vision_input INTEGER NOT NULL DEFAULT 0"
             )
 
+    def _migrate_model_catalog_vision_source(self) -> None:
+        """Track visual input's provenance separately from the context window's.
+
+        The two fields are written by different sources, so one row-level source
+        cannot describe both: an endpoint that advertises no context window can
+        still have a known vision answer.
+        """
+
+        columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(model_catalog)")}
+        if "vision_source" not in columns:
+            self.conn.execute(
+                "ALTER TABLE model_catalog ADD COLUMN vision_source TEXT NOT NULL DEFAULT 'unknown'"
+            )
+
+    def _backfill_manual_vision_source(self) -> None:
+        """Attribute existing hand-saved visual input to the user.
+
+        A manual save writes both fields from the form, so a row the user owns
+        already had its visual input chosen by hand. Rows discovery owns are left
+        alone: only the ones it actually reported were written by it.
+        """
+
+        columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(model_catalog)")}
+        if "vision_source" not in columns or "capability_source" not in columns:
+            # A pre-baseline catalog is rejected by the baseline check that runs
+            # after the migrations, so it must not fail here first.
+            return
+        self.conn.execute(
+            "UPDATE model_catalog SET vision_source = 'manual' WHERE capability_source = 'manual' AND vision_source = 'unknown'"
+        )
+
     def _migrate_application_settings_web_search_limit(self) -> None:
         """Add the bounded per-Run Web Access search budget."""
 
@@ -622,7 +659,7 @@ class Store:
                 "request_protocol", "transport_mode", "proxy_url", "is_default", "created_at", "updated_at",
             },
             "model_catalog": {
-                "profile_id", "model_id", "context_window", "vision_input", "capability_source", "discovered_at", "updated_at",
+                "profile_id", "model_id", "context_window", "vision_input", "capability_source", "vision_source", "discovered_at", "updated_at",
             },
             "context_settings": {"singleton", "auto_compact_threshold", "updated_at"},
             "application_settings": {
@@ -2177,17 +2214,26 @@ class Store:
                     if discovered.context_window is not None
                     else ModelCapabilitySource.UNKNOWN.value
                 )
+                vision_source = (
+                    ModelCapabilitySource.PROVIDER.value
+                    if discovered.vision_input is not None
+                    else ModelCapabilitySource.UNKNOWN.value
+                )
                 conn.execute(
                     """INSERT INTO model_catalog
-                       (profile_id, model_id, context_window, vision_input, capability_source, discovered_at, updated_at)
-                       VALUES (?, ?, ?, COALESCE(?, 0), ?, ?, ?)
+                       (profile_id, model_id, context_window, vision_input, capability_source, vision_source, discovered_at, updated_at)
+                       VALUES (?, ?, ?, COALESCE(?, 0), ?, ?, ?, ?)
                        ON CONFLICT(profile_id, model_id) DO UPDATE SET
                          context_window = CASE WHEN model_catalog.capability_source = ? THEN model_catalog.context_window ELSE excluded.context_window END,
                          vision_input = CASE
-                           WHEN model_catalog.capability_source = ? THEN model_catalog.vision_input
+                           WHEN model_catalog.vision_source = ? THEN model_catalog.vision_input
                            WHEN ? IS NULL THEN model_catalog.vision_input
                            ELSE excluded.vision_input END,
                          capability_source = CASE WHEN model_catalog.capability_source = ? THEN model_catalog.capability_source ELSE excluded.capability_source END,
+                         vision_source = CASE
+                           WHEN model_catalog.vision_source = ? THEN model_catalog.vision_source
+                           WHEN ? IS NULL THEN model_catalog.vision_source
+                           ELSE excluded.vision_source END,
                          discovered_at = excluded.discovered_at,
                          updated_at = CASE WHEN model_catalog.capability_source = ? THEN model_catalog.updated_at ELSE excluded.updated_at END""",
                     (
@@ -2196,12 +2242,15 @@ class Store:
                         discovered.context_window,
                         None if discovered.vision_input is None else int(discovered.vision_input),
                         source,
+                        vision_source,
                         timestamp,
                         timestamp,
                         manual_source,
                         manual_source,
                         None if discovered.vision_input is None else int(discovered.vision_input),
                         manual_source,
+                        manual_source,
+                        None if discovered.vision_input is None else int(discovered.vision_input),
                         manual_source,
                     ),
                 )
@@ -2213,20 +2262,29 @@ class Store:
         model_id: str,
         *,
         context_window: int | None,
-        vision_input: bool = False,
+        vision_state: VisionInputState = VisionInputState.UNSUPPORTED,
         source: ModelCapabilitySource = ModelCapabilitySource.MANUAL,
+        vision_source: ModelCapabilitySource | None = None,
     ) -> ModelCapability:
         """Store one model's limits.
 
         `MANUAL` is the default because a caller that states a value is stating
         the user's own choice; restoring what the endpoint advertises passes
-        `PROVIDER` so later refreshes keep maintaining the row.
+        `PROVIDER` so later refreshes keep maintaining the row. Visual input is
+        stated as one of three states, and an unjudged model is its own source:
+        `UNKNOWN` cannot be attributed to either the user or the endpoint.
         """
 
         self._profile_or_raise(profile_id)
         normalized_model_id = model_id.strip()
         if not normalized_model_id:
             raise ValueError("A model ID is required")
+        vision_input = vision_state is VisionInputState.SUPPORTED
+        resolved_vision_source = (
+            ModelCapabilitySource.UNKNOWN
+            if vision_state is VisionInputState.UNKNOWN
+            else (source if vision_source is None else vision_source)
+        )
         timestamp = now()
         existing = self.conn.execute(
             "SELECT discovered_at FROM model_catalog WHERE profile_id = ? AND model_id = ?",
@@ -2235,12 +2293,13 @@ class Store:
         with self.transaction() as conn:
             conn.execute(
                 """INSERT INTO model_catalog
-                   (profile_id, model_id, context_window, vision_input, capability_source, discovered_at, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)
+                   (profile_id, model_id, context_window, vision_input, capability_source, vision_source, discovered_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                    ON CONFLICT(profile_id, model_id) DO UPDATE SET
                      context_window = excluded.context_window,
                      vision_input = excluded.vision_input,
                      capability_source = excluded.capability_source,
+                     vision_source = excluded.vision_source,
                      updated_at = excluded.updated_at""",
                 (
                     profile_id,
@@ -2248,6 +2307,7 @@ class Store:
                     context_window,
                     int(vision_input),
                     source.value,
+                    resolved_vision_source.value,
                     existing["discovered_at"] if existing else timestamp,
                     timestamp,
                 ),
@@ -2383,6 +2443,7 @@ class Store:
             context_window=r["context_window"],
             vision_input=bool(r["vision_input"]),
             source=r["capability_source"],
+            vision_source=r["vision_source"],
             discovered_at=dt(r["discovered_at"]),
             updated_at=dt(r["updated_at"]),
         )

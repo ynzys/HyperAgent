@@ -28,11 +28,11 @@ const conversation: Conversation = {
 
 describe("appReducer", () => {
   it("upserts one model capability without replacing other profile catalogs", () => {
-    const savedCapability: ModelCapability = { model_id: "model-1", context_window: 32768, vision_input: true, source: "manual" };
+    const savedCapability: ModelCapability = { model_id: "model-1", context_window: 32768, vision_input: true, source: "manual", vision_state: "supported" };
     const otherCatalog: ModelCatalog = {
       base_url: "https://other.example.test/v1",
       models: ["other-model"],
-      capabilities: [{ model_id: "other-model", context_window: null, vision_input: false, source: "provider" }],
+      capabilities: [{ model_id: "other-model", context_window: null, vision_input: false, source: "provider", vision_state: "unsupported" }],
     };
     const next = appReducer({
       ...createInitialState(),

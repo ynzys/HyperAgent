@@ -1,5 +1,5 @@
 import { CircleArrowUp, CircleStop } from "lucide-react";
-import type { ModelCapability, Profile } from "./api";
+import type { ModelCapability, Profile, VisionInputState } from "./api";
 import { ModelPicker } from "./ModelPicker";
 import { useI18n } from "./i18n";
 
@@ -12,7 +12,7 @@ type ComposerActionsProps = {
   selectedModelCapability?: ModelCapability;
   modelSelectionDisabled: boolean;
   onModelSelect: (profileId: string, modelId: string) => Promise<void>;
-  onVisionInputChange?: (profileId: string, modelId: string, visionInput: boolean) => Promise<void>;
+  onVisionStateChange?: (profileId: string, modelId: string, visionState: VisionInputState) => Promise<void>;
   runActive: boolean;
   cancelling: boolean;
   canStop: boolean;
@@ -20,11 +20,11 @@ type ComposerActionsProps = {
   onCancel: () => void;
 };
 
-export function ComposerActions({ conversationId, profiles, modelIdsByProfile, selectedProfileId, selectedModelId, selectedModelCapability, modelSelectionDisabled, onModelSelect, onVisionInputChange, runActive, cancelling, canStop, submitDisabled, onCancel }: ComposerActionsProps) {
+export function ComposerActions({ conversationId, profiles, modelIdsByProfile, selectedProfileId, selectedModelId, selectedModelCapability, modelSelectionDisabled, onModelSelect, onVisionStateChange, runActive, cancelling, canStop, submitDisabled, onCancel }: ComposerActionsProps) {
   const { t } = useI18n();
   return <>
     <div className="composer-controls-spacer" />
-    <ModelPicker conversationId={conversationId} profiles={profiles} modelIdsByProfile={modelIdsByProfile} selectedProfileId={selectedProfileId} selectedModelId={selectedModelId} selectedModelCapability={selectedModelCapability} disabled={modelSelectionDisabled} onSelect={onModelSelect} onVisionInputChange={onVisionInputChange} />
+    <ModelPicker conversationId={conversationId} profiles={profiles} modelIdsByProfile={modelIdsByProfile} selectedProfileId={selectedProfileId} selectedModelId={selectedModelId} selectedModelCapability={selectedModelCapability} disabled={modelSelectionDisabled} onSelect={onModelSelect} onVisionStateChange={onVisionStateChange} />
     {runActive
       ? (cancelling
         ? <button type="button" className="composer-btn cancelling" disabled title={t("chat.stopping")} aria-label={t("chat.stopping")}>{t("chat.stopping")}</button>

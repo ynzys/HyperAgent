@@ -115,10 +115,15 @@ def image_content_for_model(
     return blocks
 
 
+_IMAGE_REJECTION_MESSAGE = (
+    f"The selected model endpoint rejected image input, so {PRODUCT_NAME} continued once with text-only image details."
+)
+
+
 def image_rejection_message(error: BaseException) -> str | None:
     """Return a visible warning only for known provider-side image schema rejections."""
 
     text = str(error).lower()
     if any(marker in text for marker in IMAGE_INPUT_REJECTION_MARKERS):
-        return f"The selected model endpoint rejected image input, so {PRODUCT_NAME} continued once with text-only image details."
+        return _IMAGE_REJECTION_MESSAGE
     return None

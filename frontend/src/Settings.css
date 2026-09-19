@@ -411,19 +411,26 @@
   gap: 12px;
 }
 
-.model-capability-controls > .primary {
-  margin-top: 0;
-  justify-self: start;
+.model-capability-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  /* The capability buttons end where the form's own save button ends. */
+  justify-content: flex-end;
+  justify-self: end;
   align-self: center;
+  gap: 9px;
+}
+
+.model-capability-actions > .primary {
+  margin-top: 0;
   white-space: nowrap;
 }
 
-.model-capability-controls > .model-capability-auto {
+.model-capability-actions > .model-capability-auto {
   margin-top: 0;
-  justify-self: start;
-  align-self: center;
-  height: 36px;
-  padding: 0 14px;
+  /* Same box as `.primary` so both buttons share one row height. */
+  padding: 8px 13px;
   border: 1px solid var(--border-selected);
   border-radius: var(--radius-md);
   background: var(--surface-elevated);
@@ -432,21 +439,26 @@
   white-space: nowrap;
 }
 
-.model-capability-controls > .model-capability-auto:disabled { opacity: .4; }
+.model-capability-actions > .model-capability-auto:disabled { opacity: .4; }
 
 .capability-field-heading {
   display: flex;
   align-items: center;
   gap: 8px;
+  /* Keep the heading one line tall so the badge cannot push this field's
+     control below the neighbouring column's control. */
+  min-height: 1.4em;
 }
 
 .capability-source-badge {
-  padding: 1px 7px;
+  flex: 0 0 auto;
+  padding: 0 7px;
   border: 1px solid var(--border-selected);
   border-radius: var(--radius-pill);
   color: var(--text-muted);
   font-size: var(--font-size-meta);
-  line-height: 1.6;
+  line-height: 1.4;
+  white-space: nowrap;
 }
 
 .capability-source-badge.provider {
@@ -454,7 +466,7 @@
   color: var(--text-link);
 }
 
-.model-capability-controls > label:not(.model-capability-vision) {
+.model-capability-controls > :is(label, .model-capability-vision) {
   display: grid;
   gap: 6px;
   color: var(--text-secondary);
@@ -479,30 +491,34 @@
   border-color: var(--accent-muted);
 }
 
-.model-capability-controls .model-capability-vision {
-  min-height: 37px;
-  padding-top: 0;
-  display: flex;
-  align-items: center;
-  align-self: center;
-  gap: 8px;
+.vision-state-control {
+  width: max-content;
+  min-height: 38px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  overflow: hidden;
+  border: 1px solid var(--border-input);
+  border-radius: var(--radius-md);
+  background: var(--canvas);
+}
+
+.vision-state-control button {
+  min-width: 46px;
+  padding: 0;
+  display: inline-grid;
+  place-items: center;
+  border: 0;
+  background: transparent;
   color: var(--text-secondary);
-  font-size: var(--font-size-help);
+  font: inherit;
+  font-size: var(--font-size-control);
   line-height: 1.4;
 }
 
-.model-capability-controls .model-capability-vision input {
-  width: 14px;
-  height: 14px;
-  margin: 0;
-  flex: 0 0 auto;
-  accent-color: var(--accent);
-}
-
-.model-capability-vision span {
-  display: grid;
-  gap: 3px;
-}
+.vision-state-control button + button { border-left: 1px solid var(--border-input); }
+.vision-state-control button:hover:not(:disabled) { background: var(--surface-hover-alt); color: var(--text-strong); }
+.vision-state-control button[aria-checked="true"] { background: var(--accent); color: var(--accent-text); }
+.vision-state-control button:disabled { cursor: not-allowed; opacity: .45; }
 
 .model-capability-editor small {
   color: var(--text-muted);
@@ -1010,7 +1026,7 @@
   }
 
   .model-capability-controls { grid-template-columns: 1fr; }
-  .model-capability-controls > .primary { margin-top: 0; }
+  .model-capability-actions > .primary { margin-top: 0; }
 
   .model-capability-heading { align-items: stretch; flex-direction: column; gap: 5px; }
   .model-capability-source { max-width: 100%; }
@@ -1043,16 +1059,19 @@
 .profile-form input,
 .environment-variable-row input,
 .settings-select { min-height: var(--control-height); font-size: var(--font-size-control); line-height: 1.4; }
+/* A checkbox is not a text control: the shared min-height would stretch it. */
+.profile-form input[type="checkbox"] { min-height: 0; }
 .model-field > button,
 .model-add-field > button { min-height: 38px; font-size: var(--font-size-control); }
 .model-capability-heading h3 { font-size: 18px; font-weight: 600; }
 .model-capability-heading p { font-size: var(--font-size-help); line-height: 1.5; }
 .model-capability-source,
 .catalog-count { font-size: var(--font-size-meta); }
-.model-capability-controls > label:not(.model-capability-vision) { font-size: var(--font-size-label); line-height: 1.4; }
-.model-capability-controls :is(select, input[type="number"]) { min-height: var(--control-height); font-size: var(--font-size-control); line-height: 1.4; }
-.model-capability-controls .model-capability-vision { font-size: var(--font-size-help); line-height: 1.4; }
+.model-capability-controls > :is(label, .model-capability-vision) { font-size: var(--font-size-label); line-height: 1.4; }
+.model-capability-controls :is(select, input[type="number"]),
+.vision-state-control { min-height: var(--control-height); font-size: var(--font-size-control); line-height: 1.4; }
 .model-capability-editor small { font-size: var(--font-size-help); line-height: 1.45; }
+.model-capability-restored { color: var(--text-secondary); font-size: var(--font-size-help); line-height: 1.5; }
 .form-error,
 .secret-note { font-size: var(--font-size-help); line-height: 1.55; }
 .permission-section-heading h2 { font-size: 18px; font-weight: 600; }

@@ -66,7 +66,7 @@ SSE 事件 kind：`runtime`、`assistant_delta`、`context_compacted`、`context
 | POST | `/model-profiles/models/preview` | 未保存连接发现模型。 |
 | GET | `/model-profiles/{id}/models` | 已缓存模型目录。 |
 | POST | `/model-profiles/{id}/models/refresh` | 刷新模型目录。 |
-| PUT/DELETE | `/model-profiles/{id}/model-capabilities` | 保存/删除模型能力（context_window、vision_input），来源记为 `manual`。 |
+| PUT/DELETE | `/model-profiles/{id}/model-capabilities` | 保存/删除模型能力（`context_window`、`vision_state`：`supported` / `unsupported` / `unknown`），来源记为 `manual`；`unknown` 以 `vision_source=unknown` 存储。 |
 | POST | `/model-profiles/{id}/model-capabilities/auto` | 用该端点公布的上下文窗口覆盖单个模型，来源恢复为 `provider`。 |
 | GET | `/projects/{id}/tree` | 资源树（分页，offset）。 |
 | GET/PUT | `/projects/{id}/resources/content` | 读/写文本资源（revision 乐观锁）。 |

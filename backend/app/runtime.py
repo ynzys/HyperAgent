@@ -34,7 +34,7 @@ from .product import LOGGER_NAME, PRODUCT_NAME, TEMP_ATTACHMENT_PREFIX, env_name
 logger = logging.getLogger(f"{LOGGER_NAME}.runtime")
 
 from .model_catalog import model_http_client
-from .models import DEFAULT_AUTO_COMPACT_THRESHOLD, ModelCapability, ModelProfile, ModelProvider, PermissionDecision, PermissionPolicy, RequestProtocol, RuntimeEvent, TransportMode, normalize_permission_policy
+from .models import DEFAULT_AUTO_COMPACT_THRESHOLD, ModelCapability, ModelProfile, ModelProvider, PermissionDecision, PermissionPolicy, RequestProtocol, RuntimeEvent, TransportMode, VisionInputState, normalize_permission_policy
 from .run_event_payloads import (
     DEFAULT_TOOL_SOURCE,
     file_tool_detail,
@@ -815,10 +815,22 @@ def capability_model_profile(capability: ModelCapability | None) -> dict[str, in
     return profile
 
 
-def _allow_image_input(capability: ModelCapability | None) -> bool:
-    """Only explicitly visual-capable models may receive inline image blocks."""
+def _image_input_state(capability: ModelCapability | None) -> VisionInputState:
+    """How inline image blocks are treated for this Run's model."""
 
-    return bool(capability and capability.vision_input)
+    return VisionInputState.UNSUPPORTED if capability is None else capability.vision_state
+
+
+def _allow_image_input(capability: ModelCapability | None) -> bool:
+    """Only a model stated to accept images receives inline image blocks.
+
+    An unjudged model is treated as text-only, exactly like one stated not to take
+    images. Gateways commonly accept an image for a text-only model and silently
+    drop it: the model then answers from the text alone — often with an empty
+    reply — and nothing raises, so no degradation can recover the turn.
+    """
+
+    return _image_input_state(capability) is VisionInputState.SUPPORTED
 
 
 _ATTACHMENT_REFERENCE_PREFIX = "attachment://"

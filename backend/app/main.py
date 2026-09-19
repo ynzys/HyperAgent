@@ -61,6 +61,7 @@ from .models import (
     RequestProtocol,
     RunSummary,
     TransportMode,
+    VisionInputState,
     WebSearchProvider,
     is_openai_compatible_provider,
     normalize_profile_base_url,
@@ -536,7 +537,7 @@ class ModelCapabilityRequest(BaseModel):
 
     model_id: str = Field(min_length=1, max_length=512)
     context_window: int | None = Field(default=None, ge=1)
-    vision_input: bool = False
+    vision_state: VisionInputState = VisionInputState.UNSUPPORTED
 
     @field_validator("model_id")
     @classmethod
@@ -2085,6 +2086,8 @@ def _preserve_manual_capabilities(catalog: dict, stored: list[ModelCapability]) 
             entry["context_window"] = stored_item.context_window
             entry["vision_input"] = stored_item.vision_input
             entry["source"] = stored_item.source.value
+            entry["vision_source"] = stored_item.vision_source.value
+            entry["vision_state"] = stored_item.vision_state.value
     return catalog
 
 
@@ -2115,6 +2118,14 @@ def preview_model_catalog_response(base_url: str, models: list[str | DiscoveredM
                 # knows, which must stay distinct from "no image support".
                 "vision_input": model.vision_input,
                 "source": "provider" if model.context_window is not None else "unknown",
+                "vision_source": "provider" if model.vision_input is not None else "unknown",
+                "vision_state": (
+                    VisionInputState.SUPPORTED.value
+                    if model.vision_input
+                    else VisionInputState.UNSUPPORTED.value
+                    if model.vision_input is not None
+                    else VisionInputState.UNKNOWN.value
+                ),
             }
             for model in discovered_models
         ],
@@ -2134,7 +2145,7 @@ def save_profile(body: SavedProfileRequest):
             store.replace_models_for_profile(
                 profile.id,
                 [
-                    DiscoveredModel(model_id=item.model_id, context_window=item.context_window)
+                    DiscoveredModel(model_id=item.model_id, context_window=item.context_window, vision_input=item.vision_input)
                     for item in body.discovered_models
                 ],
             )
@@ -2264,7 +2275,7 @@ def save_model_capability(profile_id: str, body: ModelCapabilityRequest):
             profile.id,
             body.model_id,
             context_window=body.context_window,
-            vision_input=body.vision_input,
+            vision_state=body.vision_state,
         )
         return capability.model_dump(mode="json")
     except KeyError as exc:
@@ -2281,10 +2292,10 @@ def auto_model_capability(profile_id: str, body: ModelCapabilityAutoRequest):
         profile = store.profile_or_raise(profile_id)
         base_url = normalize_base_url(profile.base_url)
         if not base_url:
-            raise ValueError("Set an API URL before loading model capabilities")
+            raise HTTPException(400, api_error("capability_url_missing", "Set an API URL before loading model capabilities"))
         api_key = os.environ.get(profile.api_key_env, "") if profile.api_key_env else ""
         if not api_key:
-            raise ValueError("Save an API key before loading model capabilities")
+            raise HTTPException(400, api_error("capability_key_missing", "Save an API key before loading model capabilities"))
         discovered = fetch_provider_model_catalog(
             profile.provider,
             base_url,
@@ -2295,17 +2306,34 @@ def auto_model_capability(profile_id: str, body: ModelCapabilityAutoRequest):
         model_id = body.model_id.strip()
         match = next((model for model in discovered if model.model_id == model_id), None)
         if match is None:
-            raise ValueError(f"This endpoint does not list {model_id}")
-        if match.context_window is None:
-            raise ValueError(f"This endpoint does not advertise a context window for {model_id}")
+            # The code is what a localized client maps to its own wording; the
+            # detail stays a readable English fallback for other callers.
+            raise HTTPException(400, api_error("capability_model_not_listed", f"This endpoint does not list {model_id}"))
+        if match.context_window is None and match.vision_input is None:
+            raise HTTPException(
+                400,
+                api_error("capability_not_advertised", f"This endpoint advertises no context window or vision support for {model_id}"),
+            )
         existing = store.model_capability_for_profile(profile.id, model_id)
+        # Each field is restored on its own: an endpoint that publishes one of
+        # them must not block the other. Anthropic-compatible relays advertise
+        # no context window at all, yet their vision support is known.
+        if match.vision_input is None:
+            vision_state = existing.vision_state
+            vision_source = existing.vision_source
+        else:
+            vision_state = VisionInputState.SUPPORTED if match.vision_input else VisionInputState.UNSUPPORTED
+            vision_source = ModelCapabilitySource.PROVIDER
         capability = store.save_model_capability(
             profile.id,
             model_id,
-            context_window=match.context_window,
-            # Only discovery's own answer replaces the stored vision choice.
-            vision_input=existing.vision_input if match.vision_input is None else match.vision_input,
-            source=ModelCapabilitySource.PROVIDER,
+            context_window=match.context_window if match.context_window is not None else existing.context_window,
+            vision_state=vision_state,
+            # Only a discovered window makes the row discovery-owned. Marking it
+            # otherwise would let the next refresh clear a window this endpoint
+            # never advertises.
+            source=ModelCapabilitySource.PROVIDER if match.context_window is not None else existing.source,
+            vision_source=vision_source,
         )
         return capability.model_dump(mode="json")
     except KeyError as exc:

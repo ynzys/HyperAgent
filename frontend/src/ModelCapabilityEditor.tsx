@@ -1,6 +1,15 @@
 import { useLayoutEffect, useMemo, useState } from "react";
-import { api, type ModelCapability } from "./api";
-import { useI18n } from "./i18n";
+import { api, ApiError, type ModelCapability, type VisionInputState } from "./api";
+import { useI18n, type MessageKey } from "./i18n";
+import { visionStateHint, visionStateLabel, visionStateOptionTitle, VISION_STATE_ICONS, VISION_STATES } from "./vision-state";
+
+/** Runtime codes the editor can say in the user's own language. */
+const CAPABILITY_ERROR_KEYS: Record<string, MessageKey> = {
+  capability_url_missing: "chat.capabilityErrorUrlMissing",
+  capability_key_missing: "chat.capabilityErrorKeyMissing",
+  capability_model_not_listed: "chat.capabilityErrorNotListed",
+  capability_not_advertised: "chat.capabilityErrorNotAdvertised",
+};
 
 function tokenFieldValue(value?: number | null, minimum = 1) {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= minimum ? String(value) : "";
@@ -19,18 +28,30 @@ type ModelCapabilityEditorProps = {
   defaultModelId: string;
   modelIds: string[];
   capabilities: ModelCapability[];
+  /* Bumped when the catalog is replaced by a fresh fetch, so the form re-aligns
+     to what was just retrieved even if the values look unchanged. */
+  syncToken?: number;
   onCapabilitySaved: (capability: ModelCapability) => void;
   onSaved: () => Promise<void>;
 };
 
-export function ModelCapabilityEditor({ profileId, profileName, defaultModelId, modelIds, capabilities, onCapabilitySaved, onSaved }: ModelCapabilityEditorProps) {
+export function ModelCapabilityEditor({ profileId, profileName, defaultModelId, modelIds, capabilities, syncToken = 0, onCapabilitySaved, onSaved }: ModelCapabilityEditorProps) {
   const { t } = useI18n();
   const [modelId, setModelId] = useState("");
   const [contextWindow, setContextWindow] = useState("");
-  const [visionInput, setVisionInput] = useState(false);
+  const [visionState, setVisionState] = useState<VisionInputState>("unknown");
   const [saving, setSaving] = useState(false);
   const [restoring, setRestoring] = useState(false);
+  const [restored, setRestored] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const capabilityError = (reason: unknown) => {
+    if (reason instanceof ApiError) {
+      const key = reason.code ? CAPABILITY_ERROR_KEYS[reason.code] : undefined;
+      if (key) return t(key, { model: modelId });
+    }
+    return reason instanceof Error ? reason.message : String(reason);
+  };
   const modelIdsKey = modelIds.join("|");
   const capability = useMemo(() => capabilities.find((item) => item.model_id === modelId), [capabilities, modelId]);
 
@@ -47,12 +68,19 @@ export function ModelCapabilityEditor({ profileId, profileName, defaultModelId, 
 
   useLayoutEffect(() => {
     setContextWindow(tokenFieldValue(capability?.context_window));
-    setVisionInput(capability?.vision_input ?? false);
+    setVisionState(capability?.vision_state ?? "unknown");
     setError(null);
-  }, [profileId, modelId, capability?.context_window, capability?.vision_input]);
+  }, [profileId, modelId, capability?.context_window, capability?.vision_state, syncToken]);
+
+  // The "just restored" note belongs to the probe alone, so only a different
+  // model, profile, or a fresh fetch clears it.
+  useLayoutEffect(() => {
+    setRestored(false);
+  }, [profileId, modelId, syncToken]);
 
   async function saveCapability() {
     setError(null);
+    setRestored(false);
     if (!modelId) {
       setError(t("chat.selectModelCapability"));
       return;
@@ -69,22 +97,24 @@ export function ModelCapabilityEditor({ profileId, profileName, defaultModelId, 
       const saved = await api.saveModelCapability(profileId, {
         model_id: modelId,
         context_window: contextWindowValue.value,
-        vision_input: visionInput,
+        vision_state: visionState,
       });
       onCapabilitySaved(saved);
       await onSaved();
     } catch (reason) {
-      setError((reason as Error).message);
+      setError(capabilityError(reason));
     } finally {
       setSaving(false);
     }
   }
 
-  const source = capability?.source || "unknown";
+  const source = capability?.source || "unknown";  const visionSource = capability?.vision_source || "unknown";
   const sourceLabel = t(source === "provider" ? "chat.capabilitySourceProvider" : source === "manual" ? "chat.capabilitySourceManual" : "chat.capabilitySourceUnknown");
+  const visionSourceLabel = t(visionSource === "provider" ? "chat.capabilitySourceProvider" : visionSource === "manual" ? "chat.capabilitySourceManual" : "chat.capabilitySourceUnknown");
 
   async function restoreAutoCapability() {
     setError(null);
+    setRestored(false);
     if (!modelId) {
       setError(t("chat.selectModelCapability"));
       return;
@@ -92,10 +122,16 @@ export function ModelCapabilityEditor({ profileId, profileName, defaultModelId, 
     setRestoring(true);
     try {
       const restored = await api.autoModelCapability(profileId, modelId);
+      // The probe's answer is authoritative for the fields it could restore, so
+      // it replaces unsaved edits too: the form shows what is now stored, not a
+      // local choice the probe has just been asked to overwrite.
+      setContextWindow(tokenFieldValue(restored.context_window));
+      setVisionState(restored.vision_state);
+      setRestored(true);
       onCapabilitySaved(restored);
       await onSaved();
     } catch (reason) {
-      setError((reason as Error).message);
+      setError(capabilityError(reason));
     } finally {
       setRestoring(false);
     }
@@ -116,14 +152,33 @@ export function ModelCapabilityEditor({ profileId, profileName, defaultModelId, 
           {modelIds.map((id) => <option key={id} value={id}>{id}</option>)}
         </select>
       </label>
-      <label><span className="capability-field-heading">{t("chat.contextWindowTokens")}<span className={`capability-source-badge ${source}`} title={t("chat.capabilitySource", { source })}>{sourceLabel}</span></span><input type="number" min="1" step="1" inputMode="numeric" aria-label={t("chat.contextWindowTokens")} value={contextWindow} onChange={(event) => setContextWindow(event.target.value)} placeholder="e.g. 32768" /><small>{t("chat.contextWindowHint")}</small></label>
-      <label className="model-capability-vision">
-        <input type="checkbox" aria-label={t("chat.supportsVision")} checked={visionInput} onChange={(event) => setVisionInput(event.target.checked)} />
-        <span>{t("chat.supportsVision")}<small>{t("chat.supportsVisionHint")}</small></span>
-      </label>
-      <button type="button" className="primary" onClick={() => void saveCapability()} disabled={saving || restoring || !modelId}>{saving ? t("common.saving") : t("chat.saveModelCapability")}</button>
-      <button type="button" className="model-capability-auto" onClick={() => void restoreAutoCapability()} disabled={saving || restoring || !modelId} title={t("chat.restoreAutoCapabilityHint")}>{restoring ? t("chat.restoringAutoCapability") : t("chat.restoreAutoCapability")}</button>
+      <label><span className="capability-field-heading">{t("chat.contextWindowTokens")}<span className={`capability-source-badge ${source}`} title={t("chat.capabilitySource", { source })}>{sourceLabel}</span></span><input type="number" min="1" step="1" inputMode="numeric" aria-label={t("chat.contextWindowTokens")} value={contextWindow} onChange={(event) => { setContextWindow(event.target.value); setRestored(false); }} placeholder="e.g. 32768" /><small>{t("chat.contextWindowHint")}</small></label>
+      <div className="model-capability-vision">
+        <span className="capability-field-heading">{t("chat.visionInput")}<span className={`capability-source-badge ${visionSource}`} title={t("chat.capabilitySource", { source: visionSource })}>{visionSourceLabel}</span></span>
+        <div className="vision-state-control" role="radiogroup" aria-label={t("chat.visionInput")}>
+          {VISION_STATES.map((state) => {
+            const StateIcon = VISION_STATE_ICONS[state];
+            return <button
+              key={state}
+              type="button"
+              role="radio"
+              aria-checked={visionState === state}
+              aria-label={visionStateLabel(t, state)}
+              className={visionState === state ? "selected" : ""}
+              title={visionStateOptionTitle(t, state)}
+              onClick={() => { setVisionState(state); setRestored(false); }}
+              disabled={saving || restoring || !modelId}
+            ><StateIcon size={16} aria-hidden="true" /></button>;
+          })}
+        </div>
+        <small>{visionStateOptionTitle(t, visionState)}</small>
+      </div>
+      <div className="model-capability-actions">
+        <button type="button" className="model-capability-auto" onClick={() => void restoreAutoCapability()} disabled={saving || restoring || !modelId} title={t("chat.restoreAutoCapabilityHint")}>{restoring ? t("chat.restoringAutoCapability") : t("chat.restoreAutoCapability")}</button>
+        <button type="button" className="primary" onClick={() => void saveCapability()} disabled={saving || restoring || !modelId}>{saving ? t("common.saving") : t("chat.saveModelCapability")}</button>
+      </div>
     </div>
+    {restored && <p className="model-capability-restored" role="status">{t("chat.restoreAutoCapabilitySaved")}</p>}
     {error && <div className="form-error" role="alert">{error}</div>}
   </section>;
 }

@@ -19,9 +19,135 @@ from app.model_catalog import (
     model_http_client,
     probe_request_protocol,
 )
-from app.models import ModelCapabilitySource, ModelProvider, RequestProtocol, TransportMode, official_base_url_for_provider
+from app.models import CapabilitySnapshotV1, ModelCapability, ModelCapabilitySource, ModelProvider, RequestProtocol, ToolRuntimeSnapshot, TransportMode, VisionInputState, official_base_url_for_provider
 from app.store import SCHEMA_VERSION, Store
 from app.product import env_name
+
+
+def test_fresh_database_installs_the_current_schema(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
+    path = tmp_path / "data" / "foundation.sqlite3"
+
+    store = Store(path)
+
+    assert store.conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+    columns = {row["name"] for row in store.conn.execute("PRAGMA table_info(model_catalog)")}
+    assert {"context_window", "vision_input", "capability_source", "vision_source"} <= columns
+    profile = store.save_profile({"name": "Relay", "model": "relay-model", "base_url": "https://relay.example.test/v1"})
+    capability = store.save_model_capability(profile.id, "relay-model", context_window=1_000, vision_state=VisionInputState.SUPPORTED)
+    assert capability.vision_source is ModelCapabilitySource.MANUAL
+
+
+def test_vision_state_is_derived_from_the_stored_value_and_its_source(tmp_path: Path):
+    store = Store(tmp_path / "foundation.sqlite3")
+    profile = store.save_profile({"name": "Relay", "model": "relay-model", "base_url": "https://relay.example.test/v1"})
+
+    judged = store.save_model_capability(profile.id, "relay-model", context_window=None, vision_state=VisionInputState.SUPPORTED)
+    assert (judged.vision_state, judged.vision_input, judged.vision_source) == (
+        VisionInputState.SUPPORTED,
+        True,
+        ModelCapabilitySource.MANUAL,
+    )
+
+    # "Nobody has judged" is its own source, never attributed to the user.
+    unjudged = store.save_model_capability(profile.id, "relay-model", context_window=None, vision_state=VisionInputState.UNKNOWN)
+    assert (unjudged.vision_state, unjudged.vision_input, unjudged.vision_source) == (
+        VisionInputState.UNKNOWN,
+        False,
+        ModelCapabilitySource.UNKNOWN,
+    )
+
+    advertised = store.save_model_capability(
+        profile.id,
+        "relay-model",
+        context_window=None,
+        vision_state=VisionInputState.UNSUPPORTED,
+        source=ModelCapabilitySource.PROVIDER,
+        vision_source=ModelCapabilitySource.PROVIDER,
+    )
+    assert (advertised.vision_state, advertised.vision_source) == (VisionInputState.UNSUPPORTED, ModelCapabilitySource.PROVIDER)
+
+
+def test_a_run_snapshot_round_trips_the_derived_vision_state(tmp_path: Path):
+    """A rejected snapshot silently falls back to the live catalog, so it must validate."""
+
+    store = Store(tmp_path / "foundation.sqlite3")
+    profile = store.save_profile({"name": "Relay", "model": "relay-model", "base_url": "https://relay.example.test/v1"})
+    store.save_model_capability(profile.id, "relay-model", context_window=None, vision_state=VisionInputState.UNKNOWN)
+
+    capability = store.model_capability_for_profile(profile.id, "relay-model")
+    snapshot = CapabilitySnapshotV1(tool_runtime=ToolRuntimeSnapshot(), model_capability=capability)
+    frozen = snapshot.model_dump(mode="json", exclude_none=True)["model_capability"]
+
+    assert frozen["vision_state"] == "unknown"
+    assert ModelCapability.model_validate(frozen).vision_state is VisionInputState.UNKNOWN
+    # The state is derived, so a stored value can never disagree with its inputs.
+    assert ModelCapability.model_validate({**frozen, "vision_state": "supported"}).vision_state is VisionInputState.UNKNOWN
+
+
+def test_upgrade_from_the_released_schema_adds_and_backfills_vision_source(tmp_path: Path, monkeypatch):
+    """A database written by the released Runtime (schema 13) must upgrade cleanly."""
+
+    monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
+    path = tmp_path / "data" / "foundation.sqlite3"
+    store = Store(path)
+    profile = store.save_profile({"name": "Relay", "model": "relay-model", "base_url": "https://relay.example.test/v1"})
+    store.save_model_capability(profile.id, "relay-model", context_window=12_000, vision_state=VisionInputState.SUPPORTED)
+    store.save_model_capability(
+        profile.id,
+        "discovered-model",
+        context_window=8_192,
+        vision_state=VisionInputState.SUPPORTED,
+        source=ModelCapabilitySource.PROVIDER,
+        vision_source=ModelCapabilitySource.PROVIDER,
+    )
+    # Downgrade to the released shape: the column did not exist at schema 13.
+    store.conn.execute("ALTER TABLE model_catalog DROP COLUMN vision_source")
+    store.conn.execute("PRAGMA user_version = 13")
+    store.conn.commit()
+    store.close()
+
+    upgraded = Store(path)
+
+    assert upgraded.conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+    columns = {row["name"] for row in upgraded.conn.execute("PRAGMA table_info(model_catalog)")}
+    assert "vision_source" in columns
+    # Hand-saved visual input is attributed to the user, and a discovery-owned row
+    # is left alone rather than being claimed as manual.
+    assert upgraded.model_capability_for_profile(profile.id, "relay-model").vision_source is ModelCapabilitySource.MANUAL
+    assert upgraded.model_capability_for_profile(profile.id, "discovered-model").vision_source is ModelCapabilitySource.UNKNOWN
+    assert upgraded.model_capability_for_profile(profile.id, "relay-model").vision_input is True
+    assert upgraded.model_capability_for_profile(profile.id, "discovered-model").context_window == 8_192
+
+
+def test_schema_backfills_manual_vision_source(tmp_path: Path, monkeypatch):
+    """Rows saved by hand before the column existed must not read as unknown."""
+
+    monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
+    path = tmp_path / "data" / "foundation.sqlite3"
+    store = Store(path)
+    profile = store.save_profile({"name": "Relay", "model": "relay-model", "base_url": "https://relay.example.test/v1"})
+    store.save_model_capability(profile.id, "relay-model", context_window=12_000, vision_state=VisionInputState.SUPPORTED)
+    # A manual row whose visual input was later auto-detected keeps that answer.
+    store.save_model_capability(
+        profile.id,
+        "auto-model",
+        context_window=None,
+        vision_state=VisionInputState.SUPPORTED,
+        source=ModelCapabilitySource.MANUAL,
+        vision_source=ModelCapabilitySource.PROVIDER,
+    )
+    # Simulate the pre-column state the migration has to repair.
+    store.conn.execute("UPDATE model_catalog SET vision_source = 'unknown' WHERE model_id = 'relay-model'")
+    store.conn.commit()
+    store.conn.execute("PRAGMA user_version = 14")
+    store.conn.commit()
+    store.close()
+
+    reopened = Store(path)
+
+    assert reopened.model_capability_for_profile(profile.id, "relay-model").vision_source is ModelCapabilitySource.MANUAL
+    assert reopened.model_capability_for_profile(profile.id, "auto-model").vision_source is ModelCapabilitySource.PROVIDER
 
 
 def test_local_env_store_persists_key_without_exposing_it(tmp_path: Path, monkeypatch):
@@ -95,6 +221,38 @@ def test_saving_a_profile_persists_its_previewed_model_catalog(tmp_path: Path, m
     assert capabilities["model-b"]["source"] == "provider"
 
 
+def test_saving_a_profile_persists_the_discovered_vision_flags(tmp_path: Path, monkeypatch):
+    """The previewed catalog is what the user approved, so its vision answers must be stored."""
+
+    monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
+    import app.main as main
+
+    main = importlib.reload(main)
+    client = TestClient(main.app)
+    saved = client.post(
+        "/model-profiles",
+        json={
+            "name": "Configured",
+            "base_url": "https://models.example.test/v1",
+            "model": "model-a",
+            "discovered_models": [
+                {"model_id": "model-a", "context_window": 128_000, "vision_input": True},
+                {"model_id": "model-b", "context_window": None, "vision_input": False},
+                {"model_id": "model-c", "context_window": None, "vision_input": None},
+            ],
+        },
+    )
+
+    assert saved.status_code == 200
+    reloaded = importlib.reload(main)
+    catalog = TestClient(reloaded.app).get(f"/model-profiles/{saved.json()['id']}/models").json()
+    capabilities = {item["model_id"]: item for item in catalog["capabilities"]}
+    assert (capabilities["model-a"]["vision_state"], capabilities["model-a"]["vision_source"]) == ("supported", "provider")
+    assert (capabilities["model-b"]["vision_state"], capabilities["model-b"]["vision_source"]) == ("unsupported", "provider")
+    # Nothing was advertised, so the model stays unjudged rather than text-only.
+    assert (capabilities["model-c"]["vision_state"], capabilities["model-c"]["vision_source"]) == ("unknown", "unknown")
+
+
 def test_manual_model_capability_survives_a_provider_catalog_refresh(tmp_path: Path):
     store = Store(tmp_path / "foundation.sqlite3")
     profile = store.save_profile({"name": "Configured", "base_url": "https://example.test/v1", "model": "model-a"})
@@ -102,7 +260,7 @@ def test_manual_model_capability_survives_a_provider_catalog_refresh(tmp_path: P
         profile.id,
         "model-a",
         context_window=32_768,
-        vision_input=True,
+        vision_state=VisionInputState.SUPPORTED,
     )
 
     store.replace_models_for_profile(

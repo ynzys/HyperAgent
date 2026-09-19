@@ -1,5 +1,5 @@
 import { type ClipboardEvent, type FormEvent, type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { api, type AgentMode, type MessageAttachment, type ModelCapability, type Profile, type Project } from "./api";
+import { api, type AgentMode, type MessageAttachment, type ModelCapability, type Profile, type Project, type VisionInputState } from "./api";
 import { ComposerActions } from "./ComposerActions";
 import { ComposerCapabilities } from "./ComposerCapabilities";
 import { ComposerInput } from "./ComposerInput";
@@ -32,7 +32,7 @@ type ComposerProps = {
   onCompact: () => Promise<void>;
   onCancel: () => void;
   onModelSelect: (profileId: string, modelId: string) => Promise<void>;
-  onVisionInputChange?: (profileId: string, modelId: string, visionInput: boolean) => Promise<void>;
+  onVisionStateChange?: (profileId: string, modelId: string, visionState: VisionInputState) => Promise<void>;
   sessionState?: ComposerSessionState;
   onSessionStateChange?: ComposerSessionUpdater;
 };
@@ -49,7 +49,7 @@ function fileNames(files: File[]) {
   return files.map((file) => file.name || "unnamed image").join(", ");
 }
 
-export function Composer({ conversationId, project, queueCount, archived, runActive, compacting, cancelling, canStop, profiles, modelIdsByProfile, selectedProfileId, selectedModelId, selectedModelCapability, contextCapabilityKey, modelSelectionDisabled, conversationRevision, projectPolicyVersion, messageHistory = [], onSend, onCompact, onCancel, onModelSelect, onVisionInputChange, sessionState, onSessionStateChange }: ComposerProps) {
+export function Composer({ conversationId, project, queueCount, archived, runActive, compacting, cancelling, canStop, profiles, modelIdsByProfile, selectedProfileId, selectedModelId, selectedModelCapability, contextCapabilityKey, modelSelectionDisabled, conversationRevision, projectPolicyVersion, messageHistory = [], onSend, onCompact, onCancel, onModelSelect, onVisionStateChange, sessionState, onSessionStateChange }: ComposerProps) {
   const { t } = useI18n();
   const [localSessionState, setLocalSessionState] = useState<ComposerSessionState>({ draft: "", selectedMcpRefs: [] });
   const [attachmentUploadCount, setAttachmentUploadCount] = useState(0);
@@ -207,7 +207,7 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
       <ComposerInput draft={draft} archived={archived} runActive={runActive} textareaRef={textareaRef} onDraftChange={handleDraftChange} onPaste={pasteImages} onHistoryNavigate={navigateMessageHistory} delegateMentionCandidates={delegateMentionCandidates} onCompleteDelegateMention={completeDelegateMention} pendingImageAttachments={pendingImageAttachments} attachmentUploadCount={attachmentUploadCount} attachmentError={attachmentError} onRemoveImage={(attachment) => void removeImageAttachment(attachment)} />
       <div className="composer-controls">
         <ComposerCapabilities conversationId={conversationId} project={project} archived={archived} projectPolicyVersion={projectPolicyVersion} submissionId={submissionId} sessionState={activeSessionState} onSessionStateChange={updateSessionState} imageInputRef={imageInputRef} attachmentUploadCount={attachmentUploadCount} attachmentLimitReached={pendingImageAttachments.length >= 8} onImageFiles={(files) => void addImageFiles(files)} onFocusDraft={() => textareaRef.current?.focus()} />
-        <ComposerActions conversationId={conversationId} profiles={profiles} modelIdsByProfile={modelIdsByProfile} selectedProfileId={selectedProfileId} selectedModelId={selectedModelId} selectedModelCapability={selectedModelCapability} modelSelectionDisabled={modelSelectionDisabled} onModelSelect={onModelSelect} onVisionInputChange={onVisionInputChange} runActive={runActive} cancelling={cancelling} canStop={canStop} submitDisabled={(!draft.trim() && pendingImageAttachments.length === 0) || archived || attachmentUploadCount > 0} onCancel={onCancel} />
+        <ComposerActions conversationId={conversationId} profiles={profiles} modelIdsByProfile={modelIdsByProfile} selectedProfileId={selectedProfileId} selectedModelId={selectedModelId} selectedModelCapability={selectedModelCapability} modelSelectionDisabled={modelSelectionDisabled} onModelSelect={onModelSelect} onVisionStateChange={onVisionStateChange} runActive={runActive} cancelling={cancelling} canStop={canStop} submitDisabled={(!draft.trim() && pendingImageAttachments.length === 0) || archived || attachmentUploadCount > 0} onCancel={onCancel} />
       </div>
     </div>
   </form>;

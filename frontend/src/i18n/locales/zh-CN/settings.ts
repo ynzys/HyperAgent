@@ -116,6 +116,7 @@ export const settings = {
   "settings.selectModel": "选择模型",
   "settings.enterModelId": "输入模型 ID",
   "settings.refresh": "刷新",
+  "settings.refreshHint": "从端点读取模型列表与能力，仅更新表单；需点「保存配置」才会写入。",
   "settings.addModelManually": "手动添加模型",
   "settings.add": "添加",
   "settings.enterModelIdExample": "输入模型 ID，例如 gpt-4o",

@@ -1,6 +1,6 @@
 import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { api, type ApprovalDecision, type Conversation, type Detail, type MessageAttachment, type ModelCapability, type Profile, type Project, type ProjectListState } from "./api";
+import { api, type ApprovalDecision, type Conversation, type Detail, type MessageAttachment, type ModelCapability, type Profile, type Project, type ProjectListState, type VisionInputState } from "./api";
 import { ArchiveProjectDialog, DeleteConversationDialog, DeleteProjectDialog, RemoveProjectDialog } from "./DeleteDialog";
 import type { PendingDeletion } from "./DeleteDialog";
 import { Settings } from "./Settings";
@@ -690,7 +690,7 @@ export function App() {
       dispatch({ type: "SET", key: "notice", value: t("chat.restoreBeforeImage") });
       return;
     }
-    if (!selectedModelCapability?.vision_input) {
+    if (selectedModelCapability?.vision_state === "unsupported") {
       dispatch({ type: "SET", key: "notice", value: t("chat.enableVisualBeforeImage") });
       return;
     }
@@ -715,14 +715,14 @@ export function App() {
     });
   }
 
-  async function updateModelVisionInput(profileId: string, modelId: string, visionInput: boolean) {
+  async function updateModelVisionState(profileId: string, modelId: string, visionState: VisionInputState) {
     const catalog = state.catalogs[profileId];
     const existingCapability = catalog?.capabilities.find((capability) => capability.model_id === modelId);
     try {
       const saved = await api.saveModelCapability(profileId, {
         model_id: modelId,
         context_window: existingCapability?.context_window ?? null,
-        vision_input: visionInput,
+        vision_state: visionState,
       });
       applyModelCapability(profileId, saved);
     } catch (error) {
@@ -828,7 +828,7 @@ export function App() {
         onCompact: compactConversation,
         onCancel: () => void cancel(),
         onModelSelect: updateConversationModel,
-        onVisionInputChange: updateModelVisionInput,
+        onVisionStateChange: updateModelVisionState,
         sessionState: composerSessionState,
         onSessionStateChange: updateComposerSessionState,
       }}
@@ -850,7 +850,7 @@ export function App() {
       }}
       onNotice={(message) => dispatch({ type: "SET", key: "notice", value: message })}
       onRecognizeImage={recognizePreviewImage}
-      canRecognizeImages={Boolean(state.conversation && state.conversation.conversation.lifecycle_state === "active" && selectedModelCapability?.vision_input)}
+      canRecognizeImages={Boolean(state.conversation && state.conversation.conversation.lifecycle_state === "active" && selectedModelCapability?.vision_state !== "unsupported")}
       messageImagePreview={messageImagePreview?.conversationId === state.conversation?.conversation.id ? messageImagePreview : null}
       previewOpenRequest={previewOpenRequest?.conversationId === state.conversation?.conversation.id ? previewOpenRequest : null}
       workspaceRevision={state.workspaceRevision}

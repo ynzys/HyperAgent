@@ -196,13 +196,20 @@ export type ModelCapability = {
   // `null` means neither the endpoint nor the provider package reported it.
   vision_input: boolean | null;
   source: ModelCapabilitySource;
+  // Visual input is written by its own source, which can differ from the
+  // context window's when only one of the two is advertised.
+  vision_source?: ModelCapabilitySource;
+  // The Runtime derives this from the value above and its source, so every
+  // surface shows the same one of the three states.
+  vision_state: VisionInputState;
   updated_at?: string;
 };
 export type ModelCapabilitySource = "unknown" | "provider" | "manual";
+export type VisionInputState = "supported" | "unsupported" | "unknown";
 export type ModelCapabilityInput = {
   model_id: string;
   context_window?: number | null;
-  vision_input?: boolean;
+  vision_state?: VisionInputState;
 };
 export type ModelCatalog = { base_url: string; models: string[]; capabilities: ModelCapability[] };
 export type ProtocolProbeOutcome = "single" | "both" | "undetermined" | "unsupported";
@@ -304,6 +311,37 @@ function errorMessageFromBody(body: unknown, fallback: string) {
     if (typeof detailRecord.code === "string" && detailRecord.code) return detailRecord.code;
   }
   return fallback;
+}
+
+/**
+ * A Runtime error that also carries the machine-readable code, so a caller can
+ * show its own localized wording instead of the English fallback in `message`.
+ */
+export class ApiError extends Error {
+  readonly code: string | null;
+  readonly status: number;
+
+  constructor(message: string, code: string | null, status: number) {
+    super(message);
+    this.name = "ApiError";
+    this.code = code;
+    this.status = status;
+  }
+}
+
+function errorCodeFromBody(body: unknown) {
+  const record = typeof body === "object" && body !== null && !Array.isArray(body)
+    ? body as Record<string, unknown>
+    : {};
+  const detail = record.detail;
+  if (typeof detail !== "object" || detail === null || Array.isArray(detail)) return null;
+  const code = (detail as Record<string, unknown>).code;
+  return typeof code === "string" && code ? code : null;
+}
+
+async function runtimeError(response: Response) {
+  const body = await response.json().catch(() => null);
+  return new ApiError(errorMessageFromBody(body, response.statusText), errorCodeFromBody(body), response.status);
 }
 
 function optionalString(record: Record<string, unknown>, key: string, label: string) {
@@ -519,7 +557,7 @@ async function request<T>(path: string, init?: RequestInit, retried = false, alw
     runtimeWriteToken = null;
     return request<T>(path, init, true, alwaysToken, validate);
   }
-  if (!response.ok) throw new Error(errorMessageFromBody(await response.json().catch(() => null), response.statusText));
+  if (!response.ok) throw await runtimeError(response);
   const body = await response.json();
   return validate ? validate(body) : body;
 }

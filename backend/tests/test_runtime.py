@@ -21,7 +21,7 @@ from PIL import Image
 from pydantic import BaseModel
 
 import app.runtime as runtime
-from app.models import ModelCapability, ModelProfile, ModelProvider, PermissionDecision, PermissionPolicy, ProjectPermissionPreset, permission_policy_for_preset
+from app.models import ModelCapability, ModelProfile, ModelProvider, PermissionDecision, PermissionPolicy, ProjectPermissionPreset, VisionInputState, permission_policy_for_preset
 from app.runtime import DeepAgentsAdapter, EffectiveThreadContext, ManualCompactionResult, RunRequest
 from app.skills import SkillDescriptor, SkillSources
 from app.tooling import ToolBinding, ToolBundle
@@ -743,14 +743,38 @@ def test_image_input_requires_explicit_model_capability():
         profile_id="profile-1",
         model_id="text-only",
         context_window=32_768,
+        source="manual",
+        vision_source="manual",
         discovered_at=timestamp,
         updated_at=timestamp,
     )
-    visual = text_only.model_copy(update={"model_id": "visual", "vision_input": True})
+    visual = ModelCapability(
+        profile_id="profile-1",
+        model_id="visual",
+        context_window=32_768,
+        vision_input=True,
+        source="manual",
+        vision_source="manual",
+        discovered_at=timestamp,
+        updated_at=timestamp,
+    )
+    unjudged = ModelCapability(
+        profile_id="profile-1",
+        model_id="unjudged",
+        context_window=32_768,
+        discovered_at=timestamp,
+        updated_at=timestamp,
+    )
 
     assert runtime._allow_image_input(None) is False
     assert runtime._allow_image_input(text_only) is False
     assert runtime._allow_image_input(visual) is True
+    # An unjudged model sends no image: a gateway that accepts and drops one
+    # answers 200, so nothing could recover the turn.
+    assert runtime._allow_image_input(unjudged) is False
+    assert runtime._image_input_state(unjudged) is VisionInputState.UNKNOWN
+    assert runtime._image_input_state(visual) is VisionInputState.SUPPORTED
+    assert runtime._image_input_state(None) is VisionInputState.UNSUPPORTED
 
 
 def test_attachment_aware_mcp_tool_rewrites_a_model_selected_path_reference_and_cleans_temp_file(tmp_path: Path):
@@ -1890,6 +1914,71 @@ def test_attachment_hydration_retries_once_with_text_details_after_endpoint_reje
     assert isinstance(seen[1], str)
     assert "Image attachment unavailable to this text-only model" in seen[1]
     assert len(rejections) == 1
+
+
+def test_attachment_hydration_leaves_an_unmarked_rejection_alone():
+    """Only a rejection that names the image counts, so unrelated faults still fail."""
+
+    from app.attachments.models import StoredAttachment
+    from app.attachments.vision import attachment_marker
+
+    class FakeRequest:
+        def __init__(self, messages):
+            self.messages = messages
+
+        def override(self, *, messages):
+            return FakeRequest(messages)
+
+    class FakeMiddleware:
+        pass
+
+    class Refusal(RuntimeError):
+        def __init__(self, message, status_code):
+            super().__init__(message)
+            self.status_code = status_code
+
+    attachment = StoredAttachment(
+        id="00000000-0000-0000-0000-000000000002",
+        conversation_id="conversation-1",
+        message_id="message-1",
+        original_name="diagram.png",
+        media_type="image/png",
+        byte_size=4,
+        width=2,
+        height=2,
+        sha256="hash",
+        storage_key="diagram.png",
+        created_at=datetime.now(timezone.utc),
+    )
+
+    def attempt(error):
+        request = FakeRequest([HumanMessage(content=f"Describe this\n{attachment_marker(attachment.id)}")])
+        seen: list[Any] = []
+        middleware = runtime._attachment_hydration_policy(
+            FakeMiddleware,
+            attachments=(attachment,),
+            read_attachment=lambda _key: b"png!",
+            allow_image_input=True,
+        )
+
+        def handler(model_request):
+            seen.append(model_request.messages[0].content)
+            if len(seen) == 1:
+                raise error
+            return AIMessage(content="Recovered")
+
+        return middleware.wrap_model_call(request, handler), seen
+
+    # The endpoint named the image, so the same call is retried with text details.
+    result, seen = attempt(RuntimeError("unknown variant `image_url`"))
+    assert result.content == "Recovered"
+    assert isinstance(seen[0], list) and isinstance(seen[1], str)
+
+    # A refusal that says nothing about the image is not evidence about it.
+    with pytest.raises(Refusal):
+        attempt(Refusal("Failed to deserialize the JSON body into the target type", 400))
+    with pytest.raises(Refusal):
+        attempt(Refusal("Too many requests", 429))
 
 
 def test_base_chat_stream_guard_replaces_textual_dsml_tool_calls():
@@ -3033,6 +3122,7 @@ def test_deep_agents_adapter_records_visual_input_rejection_from_the_production_
             model_id="test-model",
             vision_input=True,
             source="manual",
+            vision_source="manual",
             discovered_at=now,
             updated_at=now,
         ),

@@ -32,24 +32,30 @@ describe("ModelPicker", () => {
     await waitFor(() => expect(onSelect).toHaveBeenCalledWith("qwen", "qwen-3"));
   });
 
-  it("persists the current model's vision capability from the chat control", async () => {
-    const onVisionInputChange = vi.fn().mockResolvedValue(undefined);
+  it("persists the current model's vision state from the chat control", async () => {
+    const onVisionStateChange = vi.fn().mockResolvedValue(undefined);
     render(<ModelPicker
       conversationId="conversation-1"
       profiles={profiles}
       modelIdsByProfile={{ deepseek: ["deepseek-v4-flash"] }}
       selectedProfileId="deepseek"
       selectedModelId="deepseek-v4-flash"
-      selectedModelCapability={{ model_id: "deepseek-v4-flash", context_window: 32768, vision_input: false, source: "manual" }}
+      selectedModelCapability={{ model_id: "deepseek-v4-flash", context_window: 32768, vision_input: false, source: "manual", vision_state: "unsupported" }}
       disabled={false}
       onSelect={vi.fn().mockResolvedValue(undefined)}
-      onVisionInputChange={onVisionInputChange}
+      onVisionStateChange={onVisionStateChange}
     />);
 
-    const toggle = screen.getByRole("switch", { name: "Supports vision input" });
-    expect(toggle).toHaveAttribute("aria-checked", "false");
-    fireEvent.click(toggle);
+    // The marker names the state it shows instead of reading as a plain off switch.
+    const marker = screen.getByRole("button", { name: "Vision input: Not supported. Select to change." });
+    expect(marker).toHaveClass("unsupported");
+    fireEvent.click(marker);
 
-    await waitFor(() => expect(onVisionInputChange).toHaveBeenCalledWith("deepseek", "deepseek-v4-flash", true));
+    const unknown = screen.getByRole("menuitemradio", { name: "Unknown" });
+    expect(screen.getByRole("menuitemradio", { name: "Not supported" })).toHaveAttribute("aria-checked", "true");
+    expect(unknown).toHaveAttribute("aria-checked", "false");
+    fireEvent.click(unknown);
+
+    await waitFor(() => expect(onVisionStateChange).toHaveBeenCalledWith("deepseek", "deepseek-v4-flash", "unknown"));
   });
 });

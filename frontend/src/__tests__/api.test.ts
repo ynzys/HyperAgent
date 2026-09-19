@@ -190,7 +190,7 @@ describe("api.saveModelCapability", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it("writes a capability against one saved profile and model", async () => {
-    const capability = { model_id: "qwen", context_window: 32768, vision_input: true, source: "manual" };
+    const capability = { model_id: "qwen", context_window: 32768, vision_input: true, source: "manual", vision_state: "supported" };
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(runtimeTokenResponse())
       .mockResolvedValueOnce(new Response(JSON.stringify(capability), { status: 200 }));
@@ -199,14 +199,14 @@ describe("api.saveModelCapability", () => {
     await expect(api.saveModelCapability("profile-1", {
       model_id: "qwen",
       context_window: 32768,
-      vision_input: true,
+      vision_state: "supported",
     })).resolves.toEqual(capability);
     expect(fetchMock).toHaveBeenNthCalledWith(1, "http://127.0.0.1:8765/runtime/request-token");
     expect(fetchMock).toHaveBeenNthCalledWith(2,
       "http://127.0.0.1:8765/model-profiles/profile-1/model-capabilities",
       expect.objectContaining({
         method: "PUT",
-        body: JSON.stringify({ model_id: "qwen", context_window: 32768, vision_input: true }),
+        body: JSON.stringify({ model_id: "qwen", context_window: 32768, vision_state: "supported" }),
       }),
     );
     expectRuntimeToken(fetchMock.mock.calls[1][1]);

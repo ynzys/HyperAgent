@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { Bot, Check, ChevronDown, ChevronLeft, X } from "lucide-react";
-import type { ModelCapability, Profile } from "./api";
+import type { ModelCapability, Profile, VisionInputState } from "./api";
 import { usePopupClose } from "./usePopupClose";
 import { focusFirstMenuItem, handleMenuKeyDown, restoreTriggerFocus } from "./menu-focus";
 import { useI18n } from "./i18n";
+import { visionStateHint, visionStateLabel, VISION_STATE_ICONS, VISION_STATES } from "./vision-state";
 
 type ModelPickerProps = {
   conversationId: string;
@@ -14,33 +15,41 @@ type ModelPickerProps = {
   selectedModelCapability?: ModelCapability;
   disabled: boolean;
   onSelect: (profileId: string, modelId: string) => Promise<void>;
-  onVisionInputChange?: (profileId: string, modelId: string, visionInput: boolean) => Promise<void>;
+  onVisionStateChange?: (profileId: string, modelId: string, visionState: VisionInputState) => Promise<void>;
 };
 
-export function ModelPicker({ conversationId, profiles, modelIdsByProfile, selectedProfileId, selectedModelId, selectedModelCapability, disabled, onSelect, onVisionInputChange }: ModelPickerProps) {
+export function ModelPicker({ conversationId, profiles, modelIdsByProfile, selectedProfileId, selectedModelId, selectedModelCapability, disabled, onSelect, onVisionStateChange }: ModelPickerProps) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState<"profiles" | "models">("profiles");
   const [pendingProfileId, setPendingProfileId] = useState(selectedProfileId);
   const [submitting, setSubmitting] = useState(false);
   const [visionSaving, setVisionSaving] = useState(false);
+  const [visionMenuOpen, setVisionMenuOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const visionRootRef = useRef<HTMLDivElement>(null);
+  const visionMarkerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const visionMenuRef = useRef<HTMLDivElement>(null);
   const pendingProfile = profiles.find((profile) => profile.id === pendingProfileId);
   const pendingModels = pendingProfile ? modelIdsByProfile[pendingProfile.id] || [] : [];
   const isDisabled = disabled || !profiles.length || submitting || visionSaving;
-  const visionDisabled = disabled || submitting || visionSaving || !selectedProfileId || !selectedModelId || !onVisionInputChange;
+  const visionDisabled = disabled || submitting || visionSaving || !selectedProfileId || !selectedModelId || !onVisionStateChange;
   const label = selectedModelId || t("chat.chooseModel");
-  const visionInput = selectedModelCapability?.vision_input ?? false;
+  const visionState: VisionInputState = selectedModelCapability?.vision_state ?? "unknown";
+  const visionTitle = t("chat.visionMarkerTitle", { state: visionStateLabel(t, visionState) });
+  const VisionIcon = VISION_STATE_ICONS[visionState];
 
   useEffect(() => {
     setOpen(false);
+    setVisionMenuOpen(false);
     setStep("profiles");
     setPendingProfileId(selectedProfileId);
   }, [conversationId, selectedProfileId]);
 
-  usePopupClose(rootRef, () => setOpen(false), { active: open });
+  usePopupClose(rootRef, () => setOpen(false), { active: open, capture: true });
+  usePopupClose(visionRootRef, () => setVisionMenuOpen(false), { active: visionMenuOpen, capture: true });
 
   useEffect(() => {
     if (!open) return;
@@ -48,9 +57,16 @@ export function ModelPicker({ conversationId, profiles, modelIdsByProfile, selec
     return () => window.cancelAnimationFrame(frame);
   }, [open, step]);
 
+  useEffect(() => {
+    if (!visionMenuOpen) return;
+    const frame = window.requestAnimationFrame(() => focusFirstMenuItem(visionMenuRef.current));
+    return () => window.cancelAnimationFrame(frame);
+  }, [visionMenuOpen]);
+
   function openPicker() {
     setPendingProfileId(selectedProfileId || profiles[0]?.id || "");
     setStep("profiles");
+    setVisionMenuOpen(false);
     setOpen(true);
   }
 
@@ -68,16 +84,18 @@ export function ModelPicker({ conversationId, profiles, modelIdsByProfile, selec
     try {
       await onSelect(pendingProfile.id, modelId);
       setOpen(false);
+      setVisionMenuOpen(false);
     } finally {
       setSubmitting(false);
     }
   }
 
-  async function changeVisionInput() {
-    if (visionDisabled || !onVisionInputChange) return;
+  async function changeVisionState(next: VisionInputState) {
+    setVisionMenuOpen(false);
+    if (visionDisabled || !onVisionStateChange || next === visionState) return;
     setVisionSaving(true);
     try {
-      await onVisionInputChange(selectedProfileId, selectedModelId, !visionInput);
+      await onVisionStateChange(selectedProfileId, selectedModelId, next);
     } catch {
       // The caller reports the persistence failure in the application notice.
     } finally {
@@ -91,9 +109,40 @@ export function ModelPicker({ conversationId, profiles, modelIdsByProfile, selec
       <span>{label}</span>
       <ChevronDown size={15} />
     </button>
-    <button type="button" className={`model-picker-vision-toggle${visionInput ? " enabled" : ""}`} role="switch" aria-checked={visionInput} aria-label={t("chat.supportsVision")} title={t("chat.supportsVision")} onClick={() => void changeVisionInput()} disabled={visionDisabled} aria-busy={visionSaving}>
-      <span aria-hidden="true" />
-    </button>
+    {/* Escape must dismiss the list from the marker too, not only from inside it. */}
+    <div
+      className="model-picker-vision"
+      ref={visionRootRef}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || !visionMenuOpen) return;
+        event.stopPropagation();
+        setVisionMenuOpen(false);
+        restoreTriggerFocus(visionMarkerRef);
+      }}
+    >
+      <button
+        type="button"
+        ref={visionMarkerRef}
+        className={`model-picker-vision-marker ${visionState}`}
+        aria-haspopup="menu"
+        aria-expanded={visionMenuOpen}
+        aria-label={visionTitle}
+        title={visionTitle}
+        onClick={() => { setOpen(false); setVisionMenuOpen((current) => !current); }}
+        disabled={visionDisabled}
+        aria-busy={visionSaving}
+      ><VisionIcon size={15} aria-hidden="true" /></button>
+      {visionMenuOpen && <div ref={visionMenuRef} className="model-picker-vision-menu" role="menu" aria-label={t("chat.visionInput")} onKeyDown={(event) => handleMenuKeyDown(event, visionMenuRef.current, () => setVisionMenuOpen(false), visionMarkerRef)}>
+        {VISION_STATES.map((state) => {
+          const StateIcon = VISION_STATE_ICONS[state];
+          return <button key={state} type="button" role="menuitemradio" aria-checked={visionState === state} className={visionState === state ? "selected" : ""} title={visionStateHint(t, state)} onClick={() => void changeVisionState(state)}>
+            <StateIcon size={15} aria-hidden="true" />
+            <span>{visionStateLabel(t, state)}</span>
+            {visionState === state && <Check size={16} />}
+          </button>;
+        })}
+      </div>}
+    </div>
     {open && <div ref={menuRef} className="model-picker-menu" role="dialog" aria-label={t("chat.chooseChatModel")} onKeyDown={(event) => handleMenuKeyDown(event, menuRef.current, closePicker, triggerRef)}>
       <div className="model-picker-menu-head">
         {step === "models"

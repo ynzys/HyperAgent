@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HydroAgent - Windows 安装帮助</title>
+  <style>
+    :root { --bg:#f6f8f5; --surface:#fff; --border:#dbe3d8; --text:#1f2320; --muted:#667066; --accent:#466f25; --warn:#8a5a00; --warn-bg:#fff7e6; }
+    * { box-sizing:border-box; }
+    body { margin:0; padding:40px 16px; background:var(--bg); color:var(--text); font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif; line-height:1.6; }
+    main { width:100%; max-width:720px; margin:0 auto; }
+    h1 { margin:0; font-size:28px; line-height:1.25; }
+    h2 { margin:32px 0 10px; font-size:20px; line-height:1.3; }
+    h3 { margin:20px 0 6px; font-size:16px; }
+    p { margin:8px 0; }
+    .sub { margin-top:8px; color:var(--muted); font-size:14px; }
+    .notice { margin:24px 0; padding:16px; border:1px solid #e6c77a; border-radius:8px; background:var(--warn-bg); color:var(--warn); }
+    .panel { margin:16px 0; padding:16px 18px; border:1px solid var(--border); border-radius:8px; background:var(--surface); }
+    ol, ul { margin:8px 0; padding-left:24px; }
+    code { padding:2px 5px; border-radius:4px; background:#edf1eb; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:13px; }
+    pre { overflow:auto; margin:10px 0; padding:12px; border-radius:6px; background:#20251f; color:#f1f5ef; font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace; }
+    a { color:var(--accent); }
+    .back { display:inline-block; margin-bottom:24px; font-size:14px; }
+    footer { margin-top:36px; color:var(--muted); font-size:12px; }
+  </style>
+</head>
+<body>
+  <main>
+    <a class="back" href="download.html">← 返回下载页</a>
+    <h1>HydroAgent Windows 安装帮助</h1>
+    <p class="sub">适用于 Windows x64。</p>
+
+    <div class="notice">
+      Windows Defender SmartScreen 可能对新发布、下载量较少或签名信誉尚未建立的安装包显示警告。请先确认文件来自 HydroAgent 官方下载页，并核对文件名和发布版本；不要对来源不明的文件强行运行。
+    </div>
+
+    <h2>正常安装</h2>
+    <ol>
+      <li>下载 Windows 安装包（通常为 <code>.exe</code> 或 <code>.msi</code>）。</li>
+      <li>如果浏览器询问是否保留文件，请先确认下载地址是 HydroAgent 官方下载页，再选择保留。</li>
+      <li>双击安装包，按安装向导完成安装。</li>
+      <li>安装完成后，从开始菜单或桌面快捷方式启动 HydroAgent。</li>
+    </ol>
+
+    <h2>浏览器提示“保留”或“删除”</h2>
+    <div class="panel">
+      <h3>Chrome / Edge</h3>
+      <ol>
+        <li>打开浏览器下载列表。</li>
+        <li>在 HydroAgent 下载项旁点击更多操作按钮。</li>
+        <li>确认下载地址、文件名和版本正确后，选择“保留”或“保留危险文件”。</li>
+      </ol>
+      <p>如果不确定来源，请选择删除，不要绕过提示。</p>
+    </div>
+
+    <h2>Windows SmartScreen 阻止运行</h2>
+    <div class="panel">
+      <ol>
+        <li>在确认安装包来自官方渠道后，点击提示窗口中的“更多信息”。</li>
+        <li>确认发布者和文件名无误。</li>
+        <li>点击“仍要运行”。</li>
+      </ol>
+      <p>如果没有“仍要运行”，可以关闭提示，右键安装包选择“属性”，在“常规”页确认是否有“解除锁定”选项；确认来源可信后勾选并点击“应用”，再重新运行。</p>
+    </div>
+
+    <h2>安全检查</h2>
+    <p>不要为了安装 HydroAgent 而关闭 Windows Defender、SmartScreen 或系统防护。需要向我们反馈问题时，可以提供安装包文件名和 SHA-256：</p>
+    <pre>Get-FileHash .\HydroAgent-setup.exe -Algorithm SHA256</pre>
+    <p>将输出的哈希值与官方发布页提供的值进行比较。不要发送 API Key、证书私钥或其他敏感信息。</p>
+
+    <h2>常见问题</h2>
+    <div class="panel">
+      <h3>安装程序反复被删除怎么办？</h3>
+      <p>先从官方页面重新下载，确认浏览器地址正确，并检查 Windows 安全中心的“保护历史记录”。如果仍被隔离，请记录检测名称、文件名和版本后联系维护者，不要自行关闭防护。</p>
+
+      <h3>如何卸载？</h3>
+      <p>打开“设置 → 应用 → 已安装的应用”，找到 HydroAgent 并选择卸载。应用数据可能不会自动删除；如需清理数据，请先备份，再删除用户目录中的 HydroAgent 数据目录。</p>
+
+      <h3>安装后启动失败怎么办？</h3>
+      <p>先重启应用，确认没有旧版本进程仍在运行，并检查 Windows 安全中心是否隔离了 Runtime 文件。请同时提供 Windows 版本、HydroAgent 版本和完整错误提示。</p>
+    </div>
+
+    <footer>HydroAgent Windows 安装帮助 · 请始终从官方渠道下载发行包</footer>
+  </main>
+</body>
+</html>

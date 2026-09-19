@@ -168,6 +168,11 @@ def main() -> int:
     .dl-file {{ overflow:hidden; color:var(--muted); font-size:12px; text-overflow:ellipsis; white-space:nowrap; }}
     .dl-note {{ display:block; color:var(--muted); font-size:11px; }}
     .dl-action {{ margin-left:auto; color:var(--accent); font-size:13px; font-weight:600; }}
+    .help-links {{ display:grid; gap:10px; margin-top:28px; }}
+    .help {{ padding:14px 16px; border:1px solid var(--border); border-radius:12px; background:var(--surface); color:inherit; text-decoration:none; display:block; }}
+    .help:hover {{ border-color:var(--accent); }}
+    .help-title {{ font-size:15px; font-weight:600; }}
+    .help-text {{ display:block; margin-top:3px; color:var(--muted); font-size:12px; }}
     footer {{ margin-top:28px; color:var(--muted); font-size:12px; text-align:center; }}
   </style>
 </head>
@@ -176,6 +181,16 @@ def main() -> int:
     <div class="brand"><span class="logo">H</span><h1>{html.escape(PRODUCT_NAME)}</h1></div>
     <p class="sub">Installers for the latest three retained releases.</p>
 {chr(10).join(sections)}
+    <div class="help-links">
+      <a class="help" href="macos-install.html">
+        <span class="help-title">macOS 安装帮助</span>
+        <span class="help-text">首次启动被拦截、架构选择和“已损坏”提示的处理方法</span>
+      </a>
+      <a class="help" href="windows-install.html">
+        <span class="help-title">Windows 安装帮助</span>
+        <span class="help-text">浏览器“保留/删除”、SmartScreen 和安装问题的处理方法</span>
+      </a>
+    </div>
     <footer>{html.escape(PRODUCT_NAME)} - signed releases - updater-managed</footer>
   </div>
 </body>

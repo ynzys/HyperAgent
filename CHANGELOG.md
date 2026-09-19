@@ -6,6 +6,13 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.42] - 2026-09-19
+
+- 新增 macOS 和 Windows 安装帮助页，并从下载页提供入口。
+- 补充 macOS 首次启动拦截、未签名内测包处理，以及 Windows 浏览器“保留/删除”和 SmartScreen 处理说明。
+- 修复 Anthropic 标准流混入 `context_management` 字典时的兼容问题，避免 Claude 中转端点因 `model_dump()` 类型不匹配运行失败。
+- 版本号升级到 `0.2.42`。
+
 ## [0.2.41] - 2026-09-18
 
 - 修复会话内消息越多、每次更新越慢的问题：`ChatMarkdown`、`MessageView`、`RunTimeline` 加 `memo`，并让传入的回调保持稳定身份（App 的引用/图片回调、工作台按消息 id 缓存的编辑回调、`RunTimeline` 的 `onOpenPath`），父级每次渲染不再重新解析全部 markdown。真机同口径实测：10/50/150 条助手消息时最坏长任务由 163/494/923ms 降到 0/117/162ms；切主题的全应用重绘由 286/728/1439/3135ms 降到 96/226/420/633ms。

@@ -1086,6 +1086,33 @@ def test_anthropic_provider_reuses_scoped_direct_http_client(tmp_path: Path):
         http_client.close()
 
 
+def test_anthropic_standard_stream_tolerates_mapping_context_management():
+    """A gateway may report context management on the standard Messages endpoint."""
+
+    from anthropic.types import RawMessageDeltaEvent
+    from langchain_anthropic.chat_models import ChatAnthropic
+
+    runtime._install_anthropic_stream_compat()
+    model = ChatAnthropic(model="claude-opus-5", api_key="test-key")
+    event = RawMessageDeltaEvent.model_validate(
+        {
+            "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+            "type": "message_delta",
+            "usage": {"input_tokens": 2, "output_tokens": 1},
+            "context_management": {"applied_edits": []},
+        }
+    )
+    assert isinstance(event.context_management, dict)
+
+    chunk, _ = model._make_message_chunk_from_anthropic_event(
+        event,
+        stream_usage=True,
+        coerce_content_to_string=True,
+    )
+
+    assert chunk.response_metadata["context_management"] == {"applied_edits": []}
+
+
 def test_anthropic_model_transport_uses_profile_route_and_is_scoped(monkeypatch, tmp_path: Path):
     captured: dict[str, Any] = {}
 

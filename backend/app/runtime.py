@@ -81,6 +81,7 @@ _GENERAL_PURPOSE_ENABLED: contextvars.ContextVar[bool | None] = contextvars.Cont
 )
 _summarization_override_installed = False
 _general_purpose_override_installed = False
+_anthropic_stream_compat_installed = False
 
 
 def _install_summarization_override() -> None:
@@ -166,6 +167,53 @@ def _install_general_purpose_override() -> None:
     _wrapped._product_runtime_wrapped = True  # type: ignore[attr-defined]
     graph_mod._harness_profile_for_model = _wrapped
     _general_purpose_override_installed = True
+
+
+class _ProviderExtraValue:
+    """Give a provider-extra mapping the ``model_dump()`` contract callers expect."""
+
+    __slots__ = ("_value",)
+
+    def __init__(self, value: Mapping[str, Any]) -> None:
+        self._value = dict(value)
+
+    def model_dump(self, **_kwargs: Any) -> dict[str, Any]:
+        return self._value
+
+
+def _install_anthropic_stream_compat() -> None:
+    """Tolerate standard-endpoint Anthropic streams that report context management.
+
+    ``langchain_anthropic`` reads ``context_management`` off every streaming
+    ``message_delta`` event and calls ``model_dump()`` on it. Only the beta event
+    declares that field, so an endpoint that reports context management on the
+    standard Messages API leaves the value in the event's extra fields as a plain
+    dict and the Run fails with
+    ``'dict' object has no attribute 'model_dump'``. Wrap the mapping so the
+    handler's contract holds; the caller only reads the dumped value back out.
+    """
+
+    global _anthropic_stream_compat_installed
+    if _anthropic_stream_compat_installed:
+        return
+    try:
+        from langchain_anthropic.chat_models import ChatAnthropic
+    except ImportError:
+        return
+    original = ChatAnthropic._make_message_chunk_from_anthropic_event
+    if getattr(original, "_product_anthropic_stream_compat", False):
+        _anthropic_stream_compat_installed = True
+        return
+
+    def _wrapped(self: Any, event: Any, *args: Any, **kwargs: Any) -> Any:
+        context_management = getattr(event, "context_management", None)
+        if isinstance(context_management, Mapping):
+            event.context_management = _ProviderExtraValue(context_management)
+        return original(self, event, *args, **kwargs)
+
+    _wrapped._product_anthropic_stream_compat = True  # type: ignore[attr-defined]
+    ChatAnthropic._make_message_chunk_from_anthropic_event = _wrapped
+    _anthropic_stream_compat_installed = True
 
 
 @contextmanager
@@ -2562,13 +2610,15 @@ def _build_chat_model(request: RunRequest, api_key: str, http_client: Any | None
             # Runtime always supplies the scoped httpx.Client.
             options.pop("http_client", None)
         model = _init_langchain_chat_model(**options)
-        if request.profile.provider is ModelProvider.ANTHROPIC and http_client is not None:
-            _attach_anthropic_http_client(
-                model,
-                api_key=api_key,
-                base_url=_provider_runtime_base_url(request.profile.provider, request.profile.base_url),
-                http_client=http_client,
-            )
+        if request.profile.provider is ModelProvider.ANTHROPIC:
+            _install_anthropic_stream_compat()
+            if http_client is not None:
+                _attach_anthropic_http_client(
+                    model,
+                    api_key=api_key,
+                    base_url=_provider_runtime_base_url(request.profile.provider, request.profile.base_url),
+                    http_client=http_client,
+                )
         return model
     except ImportError as exc:
         raise RuntimeDependencyError(f"{request.profile.provider.value} support is not installed: {exc}") from exc

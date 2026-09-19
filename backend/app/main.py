@@ -55,6 +55,7 @@ from .models import (
     ApprovalDecision,
     ConversationState,
     MAX_WEB_SEARCH_MAX_CALLS_PER_RUN,
+    ModelCapabilitySource,
     ModelProvider,
     ProjectPermissionPreset,
     RequestProtocol,
@@ -449,6 +450,9 @@ class DiscoveredModelRequest(BaseModel):
 
     model_id: str = Field(min_length=1, max_length=512)
     context_window: int | None = Field(default=None, ge=1)
+    # `None` keeps whatever is stored, so an unknown modality never clears a
+    # vision choice that is already configured.
+    vision_input: bool | None = None
 
     @field_validator("model_id")
     @classmethod
@@ -507,6 +511,20 @@ class SavedProfileRequest(ProfileRequest):
     @field_validator("model")
     @classmethod
     def validate_model(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("A model ID is required")
+        return normalized
+
+
+class ModelCapabilityAutoRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    model_id: str = Field(min_length=1, max_length=512)
+
+    @field_validator("model_id")
+    @classmethod
+    def validate_auto_model_id(cls, value: str) -> str:
         normalized = value.strip()
         if not normalized:
             raise ValueError("A model ID is required")
@@ -2050,6 +2068,26 @@ def model_catalog_response(profile):
     }
 
 
+def _preserve_manual_capabilities(catalog: dict, stored: list[ModelCapability]) -> dict:
+    """Keep hand-set limits visible in a discovery preview.
+
+    Discovery reports what the endpoint advertises, which says nothing about a
+    model whose window was set by hand. Showing the advertised number there would
+    make the editor look like it already replaced the manual value.
+    """
+
+    manual = {item.model_id: item for item in stored if item.source is ModelCapabilitySource.MANUAL}
+    if not manual:
+        return catalog
+    for entry in catalog["capabilities"]:
+        stored_item = manual.get(entry["model_id"])
+        if stored_item is not None:
+            entry["context_window"] = stored_item.context_window
+            entry["vision_input"] = stored_item.vision_input
+            entry["source"] = stored_item.source.value
+    return catalog
+
+
 def preview_model_catalog_response(base_url: str, models: list[str | DiscoveredModel]):
     """Return discovery data without assigning it to a saved Profile."""
 
@@ -2063,6 +2101,7 @@ def preview_model_catalog_response(base_url: str, models: list[str | DiscoveredM
         discovered_by_id[model_id] = DiscoveredModel(
             model_id=model_id,
             context_window=model.context_window if model.context_window is not None else (existing.context_window if existing else None),
+            vision_input=model.vision_input if model.vision_input is not None else (existing.vision_input if existing else None),
         )
     discovered_models = [discovered_by_id[model_id] for model_id in sorted(discovered_by_id)]
     return {
@@ -2072,7 +2111,9 @@ def preview_model_catalog_response(base_url: str, models: list[str | DiscoveredM
             {
                 "model_id": model.model_id,
                 "context_window": model.context_window,
-                "vision_input": False,
+                # `None` means neither the endpoint nor the provider package
+                # knows, which must stay distinct from "no image support".
+                "vision_input": model.vision_input,
                 "source": "provider" if model.context_window is not None else "unknown",
             }
             for model in discovered_models
@@ -2134,7 +2175,10 @@ def preview_profile_models(body: ProfileRequest):
             transport_mode=body.transport_mode,
             proxy_url=body.proxy_url,
         )
-        return preview_model_catalog_response(base_url, models)
+        response = preview_model_catalog_response(base_url, models)
+        if body.id:
+            return _preserve_manual_capabilities(response, store.model_capabilities_for_profile(body.id))
+        return response
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:
@@ -2221,6 +2265,47 @@ def save_model_capability(profile_id: str, body: ModelCapabilityRequest):
             body.model_id,
             context_window=body.context_window,
             vision_input=body.vision_input,
+        )
+        return capability.model_dump(mode="json")
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/model-profiles/{profile_id}/model-capabilities/auto")
+def auto_model_capability(profile_id: str, body: ModelCapabilityAutoRequest):
+    """Restore one model's context window to the value this endpoint advertises."""
+
+    try:
+        profile = store.profile_or_raise(profile_id)
+        base_url = normalize_base_url(profile.base_url)
+        if not base_url:
+            raise ValueError("Set an API URL before loading model capabilities")
+        api_key = os.environ.get(profile.api_key_env, "") if profile.api_key_env else ""
+        if not api_key:
+            raise ValueError("Save an API key before loading model capabilities")
+        discovered = fetch_provider_model_catalog(
+            profile.provider,
+            base_url,
+            api_key,
+            transport_mode=profile.transport_mode,
+            proxy_url=profile.proxy_url,
+        )
+        model_id = body.model_id.strip()
+        match = next((model for model in discovered if model.model_id == model_id), None)
+        if match is None:
+            raise ValueError(f"This endpoint does not list {model_id}")
+        if match.context_window is None:
+            raise ValueError(f"This endpoint does not advertise a context window for {model_id}")
+        existing = store.model_capability_for_profile(profile.id, model_id)
+        capability = store.save_model_capability(
+            profile.id,
+            model_id,
+            context_window=match.context_window,
+            # Only discovery's own answer replaces the stored vision choice.
+            vision_input=existing.vision_input if match.vision_input is None else match.vision_input,
+            source=ModelCapabilitySource.PROVIDER,
         )
         return capability.model_dump(mode="json")
     except KeyError as exc:

@@ -435,10 +435,14 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
       const replacementApiKey = apiKeyMasked ? undefined : apiKey || undefined;
       const discoveredModels = !catalogFromCurrentForm || !catalog?.models.length
         ? undefined
-        : catalog.models.map((modelId) => ({
-            model_id: modelId,
-            context_window: catalog.capabilities.find((capability) => capability.model_id === modelId)?.context_window ?? null,
-          }));
+        : catalog.models.map((modelId) => {
+            const capability = catalog.capabilities.find((item) => item.model_id === modelId);
+            return {
+              model_id: modelId,
+              context_window: capability?.context_window ?? null,
+              vision_input: capability?.vision_input ?? null,
+            };
+          });
       const saved = await api.saveProfile({
         id: selected?.id,
         name: name.trim() || providerOption(provider).defaultName,

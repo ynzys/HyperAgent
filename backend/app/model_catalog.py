@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 from urllib.parse import urlsplit, urlunsplit
 
@@ -17,6 +17,7 @@ class DiscoveredModel:
 
     model_id: str
     context_window: int | None = None
+    vision_input: bool | None = None
 
 
 def normalize_base_url(value: str) -> str:
@@ -214,6 +215,50 @@ def _positive_integer(item: dict[str, object], names: tuple[str, ...]) -> int | 
     return None
 
 
+_IMAGE_MODALITY = "image"
+
+
+def _image_input(item: dict[str, object]) -> bool | None:
+    """Read whether the endpoint advertises image input for one model.
+
+    Relays publish the modality list either at the top level (`input_modalities`)
+    or nested under `architecture`, and the entries are not ordered, so the check
+    is a membership test. `None` means the endpoint said nothing, which is not
+    the same answer as "no image support".
+    """
+
+    modalities = item.get("input_modalities")
+    if not isinstance(modalities, list):
+        architecture = item.get("architecture")
+        modalities = architecture.get("input_modalities") if isinstance(architecture, dict) else None
+    if not isinstance(modalities, list):
+        return None
+    return any(isinstance(value, str) and value.strip().lower() == _IMAGE_MODALITY for value in modalities)
+
+
+def builtin_vision_input(provider: ModelProvider | str | None, model_id: str) -> bool | None:
+    """Read image support from the provider package's built-in model profile.
+
+    LangChain ships a profile table per provider package, keyed by the exact
+    model identifier, and that table covers names a relay never advertises. The
+    lookup is private API, so a renamed or removed helper only costs the answer.
+    """
+
+    normalized_provider = normalize_model_provider(provider)
+    try:
+        if normalized_provider is ModelProvider.ANTHROPIC:
+            from langchain_anthropic.chat_models import _get_default_model_profile
+        elif normalized_provider is ModelProvider.OPENAI_COMPATIBLE:
+            from langchain_openai.chat_models.base import _get_default_model_profile
+        else:
+            return None
+        profile = _get_default_model_profile(model_id)
+    except Exception:  # noqa: BLE001 - a missing private helper is not a discovery failure
+        return None
+    value = profile.get("image_inputs") if isinstance(profile, dict) else None
+    return value if isinstance(value, bool) else None
+
+
 def fetch_openai_model_catalog(
     base_url: str,
     api_key: str,
@@ -254,11 +299,13 @@ def fetch_openai_model_catalog(
         candidate = DiscoveredModel(
             model_id=model_id,
             context_window=_positive_integer(item, ("context_window", "context_length", "max_context_length", "max_model_len")),
+            vision_input=_image_input(item),
         )
         existing = discovered.get(model_id)
         discovered[model_id] = DiscoveredModel(
             model_id=model_id,
             context_window=candidate.context_window if candidate.context_window is not None else (existing.context_window if existing else None),
+            vision_input=candidate.vision_input if candidate.vision_input is not None else (existing.vision_input if existing else None),
         )
 
     models = [discovered[model_id] for model_id in sorted(discovered)]
@@ -405,27 +452,38 @@ def fetch_provider_model_catalog(
 
     normalized_provider = normalize_model_provider(provider)
     if normalized_provider is ModelProvider.OPENAI_COMPATIBLE:
-        return fetch_openai_model_catalog(
+        models = fetch_openai_model_catalog(
             base_url,
             api_key,
             transport_mode=transport_mode,
             proxy_url=proxy_url,
         )
-    if normalized_provider is ModelProvider.ANTHROPIC:
-        return fetch_anthropic_model_catalog(
+    elif normalized_provider is ModelProvider.ANTHROPIC:
+        models = fetch_anthropic_model_catalog(
             base_url,
             api_key,
             transport_mode=transport_mode,
             proxy_url=proxy_url,
         )
-    if normalized_provider is ModelProvider.GOOGLE_GENAI:
-        return fetch_google_genai_model_catalog(
+    elif normalized_provider is ModelProvider.GOOGLE_GENAI:
+        models = fetch_google_genai_model_catalog(
             base_url,
             api_key,
             transport_mode=transport_mode,
             proxy_url=proxy_url,
         )
-    raise ValueError(f"Model discovery is not supported for provider {normalized_provider.value}")
+    else:
+        raise ValueError(f"Model discovery is not supported for provider {normalized_provider.value}")
+
+    # Most endpoints publish no modality information, so a model the relay says
+    # nothing about falls back to the provider package's own profile table. A
+    # model neither source knows stays unknown rather than becoming "no images".
+    return [
+        model
+        if model.vision_input is not None
+        else replace(model, vision_input=builtin_vision_input(normalized_provider, model.model_id))
+        for model in models
+    ]
 
 
 def fetch_openai_models(

@@ -52,6 +52,72 @@ describe("Settings model capabilities", () => {
     return render(<Settings profiles={[profile]} project={activeProject} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} onChatDensityChange={() => {}} onWebCapabilityDefaultsChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onModelCapabilitySaved={onModelCapabilitySaved} onPermissionSaved={vi.fn()} />);
   }
 
+  it("sends the detected vision flag so discovery can persist it", async () => {
+    const discoveredCatalog: ModelCatalog = {
+      base_url: profile.base_url,
+      models: ["model-1", "vision-model", "unknown-model"],
+      capabilities: [
+        { model_id: "model-1", context_window: 32_000, vision_input: false, source: "provider" },
+        { model_id: "vision-model", context_window: 32_000, vision_input: true, source: "provider" },
+        { model_id: "unknown-model", context_window: null, vision_input: null, source: "unknown" },
+      ],
+    };
+    vi.spyOn(api, "profileModels").mockResolvedValue(discoveredCatalog);
+    const previewProfileModels = vi.spyOn(api, "previewProfileModels").mockResolvedValue(discoveredCatalog);
+    const saveProfile = vi.spyOn(api, "saveProfile").mockResolvedValue({ ...profile, model: "model-1" });
+    renderSettings();
+
+    await screen.findByRole("button", { name: "Refresh" });
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(previewProfileModels).toHaveBeenCalled());
+
+    fireEvent.click(screen.getByRole("button", { name: "Save configuration" }));
+
+    await waitFor(() => expect(saveProfile).toHaveBeenCalled());
+    const payload = saveProfile.mock.calls.at(-1)?.[0] as { discovered_models?: Array<Record<string, unknown>> };
+    const byId = Object.fromEntries((payload.discovered_models || []).map((item) => [item.model_id, item]));
+    expect(Object.keys(byId).sort()).toEqual(["model-1", "unknown-model", "vision-model"]);
+    expect(byId["model-1"].vision_input).toBe(false);
+    expect(byId["vision-model"].vision_input).toBe(true);
+    // An unknown modality must stay unknown instead of being sent as "no images".
+    expect(byId["unknown-model"].vision_input).toBeNull();
+  });
+
+  it("labels the capability source and can restore the advertised window", async () => {
+    vi.spyOn(api, "profileModels").mockResolvedValue({
+      ...catalog,
+      capabilities: [{ ...capability, context_window: 12_000, source: "manual" }],
+    });
+    const autoModelCapability = vi.spyOn(api, "autoModelCapability").mockResolvedValue({
+      ...capability,
+      context_window: 200_000,
+      source: "provider",
+    });
+    renderSettings();
+
+    await waitFor(() => expect(screen.getByLabelText("Context window (tokens)")).toHaveValue(12000));
+    expect(screen.getByText("Manual")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Auto" }));
+
+    await waitFor(() => expect(autoModelCapability).toHaveBeenCalledWith("profile-1", "model-1"));
+    await waitFor(() => expect(screen.getByLabelText("Context window (tokens)")).toHaveValue(200000));
+    expect(screen.getByText("Auto-detected")).toBeInTheDocument();
+  });
+
+  it("shows why the endpoint cannot restore an advertised window", async () => {
+    vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
+    vi.spyOn(api, "autoModelCapability").mockRejectedValue(new Error("This endpoint does not advertise a context window for model-1"));
+    renderSettings();
+
+    await screen.findByLabelText("Context window (tokens)");
+    fireEvent.click(screen.getByRole("button", { name: "Auto" }));
+
+    await waitFor(() =>
+      expect(screen.getByRole("alert")).toHaveTextContent("This endpoint does not advertise a context window for model-1"),
+    );
+  });
+
   it("saves limits through the selected model capability endpoint instead of the connection profile", async () => {
     vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
     const saveModelCapability = vi.spyOn(api, "saveModelCapability").mockResolvedValue({ ...capability, context_window: 65536 });
@@ -121,8 +187,8 @@ describe("Settings model capabilities", () => {
     await waitFor(() => expect(saveProfile).toHaveBeenCalledWith(expect.objectContaining({
       model: "model-a",
       discovered_models: [
-        { model_id: "model-a", context_window: null },
-        { model_id: "model-b", context_window: 128_000 },
+        { model_id: "model-a", context_window: null, vision_input: false },
+        { model_id: "model-b", context_window: 128_000, vision_input: false },
       ],
     })));
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
@@ -180,7 +246,7 @@ describe("Settings model capabilities", () => {
     await waitFor(() => expect(saveProfile).toHaveBeenCalledWith(expect.objectContaining({
       base_url: refreshedCatalog.base_url,
       model: "new-model",
-      discovered_models: [{ model_id: "new-model", context_window: 128_000 }],
+      discovered_models: [{ model_id: "new-model", context_window: 128_000, vision_input: false }],
     })));
   });
 
@@ -238,8 +304,8 @@ describe("Settings model capabilities", () => {
       transport_mode: "proxy",
       proxy_url: "http://127.0.0.1:7890",
       discovered_models: [
-        { model_id: "claude-sonnet-4-5", context_window: null },
-        { model_id: "claude-opus-4-5", context_window: null },
+        { model_id: "claude-sonnet-4-5", context_window: null, vision_input: false },
+        { model_id: "claude-opus-4-5", context_window: null, vision_input: false },
       ],
     })));
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));

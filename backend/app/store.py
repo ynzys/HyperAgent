@@ -2150,6 +2150,7 @@ class Store:
             discovered_by_id[model_id] = DiscoveredModel(
                 model_id=model_id,
                 context_window=discovered.context_window if discovered.context_window is not None else (existing.context_window if existing else None),
+                vision_input=discovered.vision_input if discovered.vision_input is not None else (existing.vision_input if existing else None),
             )
 
         timestamp = now()
@@ -2178,10 +2179,14 @@ class Store:
                 )
                 conn.execute(
                     """INSERT INTO model_catalog
-                       (profile_id, model_id, context_window, capability_source, discovered_at, updated_at)
-                       VALUES (?, ?, ?, ?, ?, ?)
+                       (profile_id, model_id, context_window, vision_input, capability_source, discovered_at, updated_at)
+                       VALUES (?, ?, ?, COALESCE(?, 0), ?, ?, ?)
                        ON CONFLICT(profile_id, model_id) DO UPDATE SET
                          context_window = CASE WHEN model_catalog.capability_source = ? THEN model_catalog.context_window ELSE excluded.context_window END,
+                         vision_input = CASE
+                           WHEN model_catalog.capability_source = ? THEN model_catalog.vision_input
+                           WHEN ? IS NULL THEN model_catalog.vision_input
+                           ELSE excluded.vision_input END,
                          capability_source = CASE WHEN model_catalog.capability_source = ? THEN model_catalog.capability_source ELSE excluded.capability_source END,
                          discovered_at = excluded.discovered_at,
                          updated_at = CASE WHEN model_catalog.capability_source = ? THEN model_catalog.updated_at ELSE excluded.updated_at END""",
@@ -2189,10 +2194,13 @@ class Store:
                         profile_id,
                         discovered.model_id,
                         discovered.context_window,
+                        None if discovered.vision_input is None else int(discovered.vision_input),
                         source,
                         timestamp,
                         timestamp,
                         manual_source,
+                        manual_source,
+                        None if discovered.vision_input is None else int(discovered.vision_input),
                         manual_source,
                         manual_source,
                     ),
@@ -2206,7 +2214,15 @@ class Store:
         *,
         context_window: int | None,
         vision_input: bool = False,
+        source: ModelCapabilitySource = ModelCapabilitySource.MANUAL,
     ) -> ModelCapability:
+        """Store one model's limits.
+
+        `MANUAL` is the default because a caller that states a value is stating
+        the user's own choice; restoring what the endpoint advertises passes
+        `PROVIDER` so later refreshes keep maintaining the row.
+        """
+
         self._profile_or_raise(profile_id)
         normalized_model_id = model_id.strip()
         if not normalized_model_id:
@@ -2231,7 +2247,7 @@ class Store:
                     normalized_model_id,
                     context_window,
                     int(vision_input),
-                    ModelCapabilitySource.MANUAL.value,
+                    source.value,
                     existing["discovered_at"] if existing else timestamp,
                     timestamp,
                 ),

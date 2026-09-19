@@ -32,6 +32,25 @@ Runtime model creation has one boundary:
 
 OpenAI-compatible model refresh remains supported through `/models`. Provider-native refresh is deliberately disabled in phase one because Anthropic and Gemini do not share one OpenAI-compatible discovery surface. Users can still add model IDs manually and set context windows in the existing capability editor. A later phase can add provider-specific discovery behind the same profile/catalog contract.
 
+### Context windows, modalities, and their source
+
+Discovery also records the context window a provider advertises, under `context_window` / `context_length` / `max_context_length` / `max_model_len` (OpenAI-compatible), `max_input_tokens` (Anthropic), or `inputTokenLimit` (Gemini). Endpoints that advertise nothing, such as Aliyun dashscope and token-plan, leave the field empty rather than guessing.
+
+Vision support comes from two sources, tried in order:
+
+- The endpoint's model list, when it publishes a modality list: `architecture.input_modalities` (OpenRouter) or `input_modalities` (sensenova). The entries are unordered, so image support is a membership test.
+- Otherwise, the provider package's built-in profile table (`image_inputs`), which is keyed by exact model identifier and covers the Claude and OpenAI model names a relay never advertises.
+
+A model neither source knows stays unknown. That is deliberately distinct from "no image support", so an unknown model is never reported as text-only and a configured vision choice is never cleared by a discovery pass.
+
+Each catalog row carries a `capability_source`:
+
+- `provider`: the value came from the endpoint's model list and is refreshed by later discoveries.
+- `manual`: the user set the value, so discovery never overwrites it.
+- `unknown`: nothing is known yet.
+
+Saving the capability editor always writes `manual`, and a refresh preserves those rows. The editor's `Auto` action calls `POST /model-profiles/{id}/model-capabilities/auto`, which re-reads the endpoint's advertised context window for that one model and writes it back as `provider`, so a value that was overridden by hand can be handed back to discovery. The same action restores vision support when discovery knows it, and keeps the stored choice when it does not. A discovery preview keeps `manual` values visible, so a refresh never makes a hand-set window look replaced before the user saves.
+
 ## Request protocol detection
 
 Route availability is an endpoint-level property, not a model-level one, so it is detected once per profile and stored in `request_protocol`. Detection is its own action in Settings, separate from the model-list Refresh, which stays key-gated and never touches the protocol.

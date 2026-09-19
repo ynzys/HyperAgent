@@ -3,7 +3,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from app.model_catalog import PROBE_BOTH, PROBE_SINGLE, ProtocolProbe
+from app.model_catalog import PROBE_BOTH, PROBE_SINGLE, DiscoveredModel, ProtocolProbe
 from app.models import RequestProtocol
 from app.product import env_name
 
@@ -293,6 +293,137 @@ def test_preview_keeps_listing_models_without_probing_the_protocol(monkeypatch, 
     assert preview.json()["models"] == ["model-a"]
     assert "request_protocol" not in preview.json()
     assert probed == []
+
+
+def test_discovery_persists_vision_without_clearing_a_manual_choice(monkeypatch, tmp_path: Path):
+    monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
+    import app.main as main
+
+    main = importlib.reload(main)
+    client = TestClient(main.app)
+    saved = client.post(
+        "/model-profiles",
+        json={"name": "Relay", "base_url": "https://relay.example.test/v1", "model": "manual-model", "api_key": "relay-key"},
+    ).json()
+    client.put(
+        f"/model-profiles/{saved['id']}/model-capabilities",
+        json={"model_id": "manual-model", "context_window": 12_000, "vision_input": True},
+    )
+
+    def fake_fetch(*_args, **_kwargs):
+        return [
+            DiscoveredModel("manual-model", context_window=200_000, vision_input=False),
+            DiscoveredModel("provider-model", context_window=8_192, vision_input=True),
+            DiscoveredModel("unknown-model"),
+        ]
+
+    monkeypatch.setattr(main, "fetch_provider_model_catalog", fake_fetch)
+    refreshed = client.post(f"/model-profiles/{saved['id']}/models/refresh")
+
+    assert refreshed.status_code == 200
+    capabilities = {item["model_id"]: item for item in refreshed.json()["capabilities"]}
+    # The manual row keeps both of its own answers.
+    assert capabilities["manual-model"]["vision_input"] is True
+    assert capabilities["manual-model"]["context_window"] == 12_000
+    assert capabilities["manual-model"]["source"] == "manual"
+    # Discovery fills a row it owns, and leaves an unknown modality untouched.
+    assert capabilities["provider-model"]["vision_input"] is True
+    assert capabilities["unknown-model"]["vision_input"] is False
+    assert capabilities["unknown-model"]["source"] == "unknown"
+
+
+def test_auto_model_capability_restores_the_advertised_window(monkeypatch, tmp_path: Path):
+    monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
+    import app.main as main
+
+    main = importlib.reload(main)
+    client = TestClient(main.app)
+    saved = client.post(
+        "/model-profiles",
+        json={"name": "Relay", "base_url": "https://relay.example.test/v1", "model": "relay-model", "api_key": "relay-key"},
+    ).json()
+    assert client.put(
+        f"/model-profiles/{saved['id']}/model-capabilities",
+        json={"model_id": "relay-model", "context_window": 12_000, "vision_input": True},
+    ).json()["source"] == "manual"
+
+    monkeypatch.setattr(
+        main,
+        "fetch_provider_model_catalog",
+        lambda *_args, **_kwargs: [main.DiscoveredModel("relay-model", context_window=200_000)],
+    )
+    restored = client.post(
+        f"/model-profiles/{saved['id']}/model-capabilities/auto",
+        json={"model_id": "relay-model"},
+    )
+
+    assert restored.status_code == 200
+    assert restored.json()["context_window"] == 200_000
+    assert restored.json()["source"] == "provider"
+    # The manual vision choice survives a context-window restore.
+    assert restored.json()["vision_input"] is True
+    assert client.get(f"/model-profiles/{saved['id']}/models").json()["capabilities"][0]["source"] == "provider"
+
+
+def test_auto_model_capability_reports_an_endpoint_that_advertises_nothing(monkeypatch, tmp_path: Path):
+    monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
+    import app.main as main
+
+    main = importlib.reload(main)
+    client = TestClient(main.app)
+    saved = client.post(
+        "/model-profiles",
+        json={"name": "Relay", "base_url": "https://relay.example.test/v1", "model": "relay-model", "api_key": "relay-key"},
+    ).json()
+    monkeypatch.setattr(main, "fetch_provider_model_catalog", lambda *_args, **_kwargs: [main.DiscoveredModel("relay-model")])
+
+    missing_window = client.post(f"/model-profiles/{saved['id']}/model-capabilities/auto", json={"model_id": "relay-model"})
+    assert missing_window.status_code == 400
+    assert "does not advertise a context window" in missing_window.text
+
+    unknown_model = client.post(f"/model-profiles/{saved['id']}/model-capabilities/auto", json={"model_id": "not-listed"})
+    assert unknown_model.status_code == 400
+    assert "does not list" in unknown_model.text
+
+    monkeypatch.setattr(main, "fetch_provider_model_catalog", lambda *_args, **_kwargs: (_ for _ in ()).throw(ValueError("Model discovery failed (401)")))
+    no_key = client.post(f"/model-profiles/{saved['id']}/model-capabilities/auto", json={"model_id": "relay-model"})
+    assert no_key.status_code == 400
+
+
+def test_preview_keeps_a_hand_set_window_visible(monkeypatch, tmp_path: Path):
+    """Discovery must not make a manual window look replaced before the user saves."""
+
+    monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
+    import app.main as main
+
+    main = importlib.reload(main)
+    client = TestClient(main.app)
+    saved = client.post(
+        "/model-profiles",
+        json={"name": "Relay", "base_url": "https://relay.example.test/v1", "model": "relay-model", "api_key": "relay-key"},
+    ).json()
+    client.put(
+        f"/model-profiles/{saved['id']}/model-capabilities",
+        json={"model_id": "relay-model", "context_window": 12_000, "vision_input": True},
+    )
+    monkeypatch.setattr(
+        main,
+        "fetch_provider_model_catalog",
+        lambda *_args, **_kwargs: [main.DiscoveredModel("relay-model", context_window=200_000), main.DiscoveredModel("other-model", context_window=8_192)],
+    )
+
+    preview = client.post(
+        "/model-profiles/models/preview",
+        json={"id": saved["id"], "name": "Relay", "base_url": saved["base_url"], "api_key": "relay-key"},
+    )
+
+    assert preview.status_code == 200
+    capabilities = {item["model_id"]: item for item in preview.json()["capabilities"]}
+    assert capabilities["relay-model"]["context_window"] == 12_000
+    assert capabilities["relay-model"]["source"] == "manual"
+    assert capabilities["relay-model"]["vision_input"] is True
+    assert capabilities["other-model"]["context_window"] == 8_192
+    assert capabilities["other-model"]["source"] == "provider"
 
 
 def test_unsaved_profile_preview_does_not_persist_a_catalog_or_change_saved_profiles(tmp_path: Path, monkeypatch):

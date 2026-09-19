@@ -603,6 +603,55 @@ def test_request_protocol_probe_skips_a_missing_endpoint(monkeypatch):
     assert calls == []
 
 
+def test_discovery_reads_the_advertised_modality_list(monkeypatch):
+    """OpenRouter nests the list under `architecture`; other relays keep it top level."""
+
+    assert model_catalog._image_input({"architecture": {"input_modalities": ["image", "text"]}}) is True
+    assert model_catalog._image_input({"input_modalities": ["text", "image"]}) is True
+    assert model_catalog._image_input({"input_modalities": ["text"]}) is False
+    assert model_catalog._image_input({"input_modalities": ["IMAGE"]}) is True
+    assert model_catalog._image_input({"id": "no-modality-field"}) is None
+    assert model_catalog._image_input({"architecture": "not-a-mapping"}) is None
+
+
+def test_builtin_vision_input_covers_names_a_relay_never_advertises():
+    assert model_catalog.builtin_vision_input("openai_compatible", "gpt-5.6-terra") is True
+    assert model_catalog.builtin_vision_input("anthropic", "claude-opus-5") is True
+    assert model_catalog.builtin_vision_input("openai_compatible", "qwen3.8-max") is None
+    # Gemini has no built-in profile table to consult.
+    assert model_catalog.builtin_vision_input("google_genai", "gemini-3.6-flash") is None
+
+
+def test_provider_catalog_fills_vision_from_the_builtin_table(monkeypatch):
+    monkeypatch.setattr(
+        model_catalog,
+        "fetch_openai_model_catalog",
+        lambda *_args, **_kwargs: [
+            DiscoveredModel("gpt-5.6-terra"),
+            DiscoveredModel("qwen3.8-max", vision_input=False),
+        ],
+    )
+
+    models = fetch_provider_model_catalog("openai_compatible", "https://relay.example.test/v1", "key")
+
+    assert [(model.model_id, model.vision_input) for model in models] == [
+        ("gpt-5.6-terra", True),
+        ("qwen3.8-max", False),
+    ]
+
+
+def test_provider_catalog_keeps_an_unknown_modality_unknown(monkeypatch):
+    monkeypatch.setattr(
+        model_catalog,
+        "fetch_openai_model_catalog",
+        lambda *_args, **_kwargs: [DiscoveredModel("unknown-model-xyz")],
+    )
+
+    models = fetch_provider_model_catalog("openai_compatible", "https://relay.example.test/v1", "key")
+
+    assert models[0].vision_input is None
+
+
 def test_provider_model_discovery_dispatches_by_provider(monkeypatch):
     monkeypatch.setattr(model_catalog, "fetch_openai_model_catalog", lambda *_args, **_kwargs: [DiscoveredModel("openai-model")])
     monkeypatch.setattr(model_catalog, "fetch_anthropic_model_catalog", lambda *_args, **_kwargs: [DiscoveredModel("claude-model")])

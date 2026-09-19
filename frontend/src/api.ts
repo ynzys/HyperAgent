@@ -193,7 +193,8 @@ export type ChooseProjectResult = { cancelled: boolean; project?: Project; conve
 export type ModelCapability = {
   model_id: string;
   context_window: number | null;
-  vision_input: boolean;
+  // `null` means neither the endpoint nor the provider package reported it.
+  vision_input: boolean | null;
   source: ModelCapabilitySource;
   updated_at?: string;
 };
@@ -705,6 +706,7 @@ export const api = {
   detectProfileProtocol: (profile: ProfileInput) => request<ProtocolProbe>("/model-profiles/models/detect-protocol", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(profile) }),
   refreshProfileModels: (id: string) => request<ModelCatalog>(`/model-profiles/${id}/models/refresh`, { method: "POST" }),
   saveModelCapability: (id: string, capability: ModelCapabilityInput) => request<ModelCapability>(`/model-profiles/${id}/model-capabilities`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(capability) }),
+  autoModelCapability: (id: string, modelId: string) => request<ModelCapability>(`/model-profiles/${id}/model-capabilities/auto`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model_id: modelId }) }),
   deleteModelCapability: (id: string, modelId: string) => request<ModelCatalog>(`/model-profiles/${id}/model-capabilities?model_id=${encodeURIComponent(modelId)}`, { method: "DELETE" }),
   contextSettings: () => request<ContextSettings>("/context-settings"),
   saveContextSettings: (settings: ContextSettings) => request<ContextSettings>("/context-settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settings) }),

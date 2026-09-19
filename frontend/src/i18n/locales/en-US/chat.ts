@@ -114,7 +114,7 @@ export const chat = {
   "chat.cancelBeforeDelete": "Cancel the active Run before deleting this chat.",
   "chat.openChatBeforeImage": "Open a chat before recognizing a project image.",
   "chat.restoreBeforeImage": "Restore this chat before recognizing an image.",
-  "chat.enableVisualBeforeImage": "The selected model is set to no vision input. Set Vision input to Supported in Settings → Models before recognizing images.",
+  "chat.enableVisualBeforeImage": "The selected model cannot take images directly and this session has no MCP server enabled. Set Vision input to Supported, or load a vision MCP server.",
   "chat.resizeSidebar": "Resize sidebar",
   "chat.resizePreview": "Resize preview",
   "chat.expandSidebar": "Expand sidebar",

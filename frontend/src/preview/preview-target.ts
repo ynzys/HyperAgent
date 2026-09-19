@@ -28,8 +28,7 @@ export function joinProjectPath(projectRoot: string, relative: string) {
   return child ? `${root}${separator}${child}` : root;
 }
 
-export function chatPreviewPathCandidates(path: string, projectRoot?: string | null) {
-  const trimmed = path.trim();
+export function chatPreviewPathCandidates(path: string, projectRoot?: string | null) {  const trimmed = path.trim();
   const candidates: string[] = [];
   const add = (value: string | null | undefined) => {
     if (value && !candidates.includes(value)) candidates.push(value);
@@ -45,4 +44,9 @@ export function chatPreviewPathCandidates(path: string, projectRoot?: string | n
   if (projectRoot && !relative && !isAbsoluteChatPath(trimmed)) add(joinProjectPath(projectRoot, trimmed));
   if (trimmed.startsWith("/") || trimmed.startsWith("\\")) add(trimmed.replace(/^[\\/]+/, ""));
   return candidates;
+}
+
+/** Whether a chat link points at the project root itself, which has no preview of its own. */
+export function isProjectRootChatPath(path: string, projectRoot?: string | null) {
+  return chatPreviewPathCandidates(path, projectRoot)[0] === ".";
 }

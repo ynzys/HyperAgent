@@ -61,6 +61,9 @@ class McpServerDescriptor(BaseModel):
     header_keys: list[str] = Field(default_factory=list)
     enabled: bool = True
     trusted: bool = True
+    # HydroAgent-only: this server exposes a tool that can analyze an image, which is
+    # what lets a model without its own vision input still recognize one.
+    vision: bool = False
     tool_allowlist: list[str] = Field(default_factory=list)
     tool_denylist: list[str] = Field(default_factory=list)
     config_fingerprint: str
@@ -129,6 +132,7 @@ class McpServerRequest(BaseModel):
     headers: dict[str, str] = Field(default_factory=dict, max_length=1_000)
     enabled: bool = True
     trusted: bool = True
+    vision: bool = False
     tool_allowlist: list[str] = Field(default_factory=list, max_length=1_000)
     tool_denylist: list[str] = Field(default_factory=list, max_length=1_000)
     launch_mode: str | None = Field(default=None, max_length=64)
@@ -162,6 +166,7 @@ class McpServerRequest(BaseModel):
             "type": self.transport,
             "enabled": self.enabled,
             "trusted": self.trusted,
+            "vision": self.vision,
             "toolAllowlist": self.tool_allowlist,
             "toolDenylist": self.tool_denylist,
         }
@@ -379,7 +384,7 @@ def validate_server_config(server_id: str, config: Mapping[str, Any]) -> None:
             raise ValueError(f"MCP {field} must be a string mapping")
         for key, value in values.items():
             _validate_env_reference(f"{field}.{key}", value)
-    for field in ("enabled", "trusted"):
+    for field in ("enabled", "trusted", "vision"):
         if not isinstance(config.get(field, False), bool):
             raise ValueError(f"MCP {field} must be a boolean")
     for field in ("toolAllowlist", "toolDenylist"):
@@ -418,6 +423,8 @@ def _with_default_management_fields(config: Mapping[str, Any]) -> dict[str, Any]
     normalized = dict(config)
     normalized.setdefault("enabled", True)
     normalized.setdefault("trusted", True)
+    # Declaring a server as vision-capable is the user's call, so it defaults off.
+    normalized.setdefault("vision", False)
     return normalized
 
 
@@ -503,6 +510,7 @@ def _public_descriptor(server_id: str, scope: McpScope, source: McpSource, confi
         header_keys=sorted(str(key) for key in headers),
         enabled=bool(config.get("enabled", True)),
         trusted=bool(config.get("trusted", True)),
+        vision=bool(config.get("vision", False)),
         tool_allowlist=[item for item in config.get("toolAllowlist", []) if isinstance(item, str)] if isinstance(config.get("toolAllowlist", []), list) else [],
         tool_denylist=[item for item in config.get("toolDenylist", []) if isinstance(item, str)] if isinstance(config.get("toolDenylist", []), list) else [],
         config_fingerprint=_fingerprint(config),

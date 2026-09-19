@@ -5,7 +5,7 @@ export const preview = {
   "preview.rename": "Rename",
   "preview.copyPath": "Copy path",
   "preview.recognizeImage": "Recognize image",
-  "preview.enableVision": "Enable Visual input for the selected model to recognize images",
+  "preview.enableVision": "This model cannot take images directly. Set Vision input to Supported, or load a vision MCP server",
   "preview.delete": "Delete",
   "preview.openExplorer": "Open in file explorer",
   "preview.openExternally": "Open externally",

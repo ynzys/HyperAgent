@@ -88,6 +88,8 @@ export const mcp = {
   "mcp.headersHint": "Use KEY=value lines. Direct values follow standard MCP configuration and are masked until shown. Environment references such as ${MCP_TOKEN} remain supported; keep *** to preserve a hidden value.",
   "mcp.enabledFuture": "Enabled for future explicit Run selection",
   "mcp.trustedConnect": "Trusted to connect",
+  "mcp.visionServer": "Vision MCP server",
+  "mcp.visionServerHint": "Mark the server that can analyze an image. A model without its own vision input recognizes an image only when a Run selects a server marked here.",
   "mcp.allowlist": "Tool allow-list",
   "mcp.denylist": "Tool deny-list",
   "mcp.installedJson": "INSTALLED JSON",

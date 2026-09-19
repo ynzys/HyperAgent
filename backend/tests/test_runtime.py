@@ -18,7 +18,7 @@ import pytest
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, SystemMessage, ToolMessage
 from PIL import Image
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 import app.runtime as runtime
 from app.models import ModelCapability, ModelProfile, ModelProvider, PermissionDecision, PermissionPolicy, ProjectPermissionPreset, VisionInputState, permission_policy_for_preset
@@ -777,6 +777,131 @@ def test_image_input_requires_explicit_model_capability():
     assert runtime._image_input_state(None) is VisionInputState.UNSUPPORTED
 
 
+def test_plan_image_attachments_only_offers_images_a_loaded_tool_can_take(tmp_path: Path):
+    """No image-capable MCP tool means no reference, so the Run does not attempt recognition."""
+
+    from app.attachments.models import StoredAttachment
+    from app.attachments.vision import attachment_marker
+
+    now = datetime.now(timezone.utc)
+    attachment = StoredAttachment(
+        id="00000000-0000-0000-0000-000000000012",
+        conversation_id="conversation-1",
+        message_id="message-1",
+        original_name="diagram.png",
+        media_type="image/png",
+        byte_size=4,
+        width=2,
+        height=2,
+        sha256="hash",
+        storage_key="diagram.png",
+        created_at=now,
+    )
+    prompt = f"Recognize this\n{attachment_marker(attachment.id)}"
+
+    class ToolInputs(BaseModel):
+        image_path: str
+
+    class TextInputs(BaseModel):
+        query: str
+
+    class ImageList(BaseModel):
+        images: list[str]
+
+    def tool(name: str, schema: Any) -> Any:
+        return SimpleNamespace(name=name, description="", args_schema=schema, invoke=lambda _arguments: {"text": "ok"})
+
+    def plan(mcp_tools):
+        return runtime._plan_image_attachments(
+            mcp_tools=list(mcp_tools),
+            attachments=(attachment,),
+            prompt=prompt,
+            attachment_reader=lambda _key: b"png!",
+            transports={"mcp:global:vision": "stdio"},
+            project_path=tmp_path,
+            run_id="run-1",
+        )
+
+    # Nothing loaded, and nothing that could take an image: no reference is offered.
+    assert plan([])[1] == {}
+    assert plan([tool("mcp__global__weather__forecast", TextInputs)])[1] == {}
+    # A list field keeps its parent name in the rewrite, so it cannot be resolved either.
+    assert plan([tool("mcp__global__vision__batch", ImageList)])[1] == {}
+
+    # An image-capable tool is wrapped and the prompt learns its Run-scoped reference.
+    tools, references = plan([tool("mcp__global__weather__forecast", TextInputs), tool("mcp__global__vision__analyze", ToolInputs)])
+    assert references == {attachment.id: "current_image_1_run1"}
+    assert "attachment://current_image_1_run1" in tools[1].description
+    assert tools[0].description == ""
+
+
+def test_attachment_reference_names_do_not_repeat_between_runs():
+    """A reference minted in one Run can never address another Run's image."""
+
+    from app.attachments.models import StoredAttachment
+
+    now = datetime.now(timezone.utc)
+    attachments = tuple(
+        StoredAttachment(
+            id=f"00000000-0000-0000-0000-0000000000{index:02d}",
+            conversation_id="conversation-1",
+            message_id="message-1",
+            original_name="diagram.png",
+            media_type="image/png",
+            byte_size=4,
+            width=2,
+            height=2,
+            sha256="hash",
+            storage_key="diagram.png",
+            created_at=now,
+        )
+        for index in (21, 22)
+    )
+
+    first = runtime._attachment_reference_names(attachments, run_id="0d1c7f5e-1111-2222-3333-444455556666")
+    second = runtime._attachment_reference_names(attachments, run_id="9ab4e2c8-1111-2222-3333-444455556666")
+
+    assert list(first.values()) == ["current_image_1_0d1c7f", "current_image_2_0d1c7f"]
+    assert set(first.values()).isdisjoint(second.values())
+    # An unnamed Run still gets a usable, distinct reference.
+    assert runtime._attachment_reference_names(attachments, run_id="") == {
+        attachments[0].id: "current_image_1_run",
+        attachments[1].id: "current_image_2_run",
+    }
+
+
+def test_image_input_mcp_tools_keep_only_tools_that_can_receive_an_image():
+    """Recognition is offered only for tools the host can actually hand an image to."""
+
+    class ToolInputs(BaseModel):
+        image_path: str
+        prompt: str
+
+    class GenericInputs(BaseModel):
+        query: str
+
+    class DescribedImage(BaseModel):
+        image: str = Field(description="Base64 image data")
+
+    class ImageList(BaseModel):
+        images: list[str] = Field(description="Image paths")
+
+    def tool(name: str, schema: Any) -> Any:
+        return SimpleNamespace(name=name, args_schema=schema)
+
+    vision = tool("mcp__global__vision__analyze", ToolInputs)
+    described = tool("mcp__global__vision__ocr", DescribedImage)
+    plain = tool("mcp__global__weather__forecast", GenericInputs)
+    # A list field keeps its parent name in the rewrite, so the host cannot resolve
+    # a reference into it and must not advertise the tool as image capable.
+    listed = tool("mcp__global__vision__batch", ImageList)
+    # The wrapper resolves references only for namespaced MCP tools.
+    alias = tool("global_vision_analyze", ToolInputs)
+
+    assert runtime._image_input_mcp_tools([vision, described, plain, listed, alias]) == [vision, described]
+    assert runtime._image_input_mcp_tools([]) == []
+
+
 def test_attachment_aware_mcp_tool_rewrites_a_model_selected_path_reference_and_cleans_temp_file(tmp_path: Path):
     from app.attachments.models import StoredAttachment
 
@@ -814,16 +939,16 @@ def test_attachment_aware_mcp_tool_rewrites_a_model_selected_path_reference_and_
     tool = VisionTool()
     tools = runtime._attachment_aware_mcp_tools(
         transports={"mcp:global:vision": "stdio"},
-        attachments=(attachment,),
+        aliases={"current_image_1_run1": attachment},
         attachment_reader=lambda _key: b"png!",
         mcp_tools=[tool],
         project_path=tmp_path,
     )
 
     assert [item.name for item in tools] == [tool.name]
-    assert "attachment://current_image_N" in tools[0].description
+    assert "attachment://current_image_1_run1" in tools[0].description
     result = tools[0].invoke({
-        "image_path": "attachment://current_image_1",
+        "image_path": "attachment://current_image_1_run1",
         "prompt": "Describe this",
     })
     assert result == {"text": "A diagram with connected stages."}
@@ -872,17 +997,17 @@ def test_attachment_aware_mcp_tools_leave_tool_choice_to_the_model_and_rewrite_u
     url_tool = VisionTool("mcp__global__url_vision__analyze", UrlInputs)
     tools = runtime._attachment_aware_mcp_tools(
         transports={"mcp:global:remote_vision": "streamable_http"},
-        attachments=(attachment,),
+        aliases={"current_image_1_run1": attachment},
         attachment_reader=lambda _key: b"png!",
         mcp_tools=[base64_tool, url_tool],
         project_path=tmp_path,
     )
 
     assert [tool.name for tool in tools] == [base64_tool.name, url_tool.name]
-    assert tools[1].invoke({"image_url": "attachment://current_image_1"}) == url_tool.name
+    assert tools[1].invoke({"image_url": "attachment://current_image_1_run1"}) == url_tool.name
     assert base64_tool.calls == []
     assert url_tool.calls == [{"image_url": "data:image/png;base64,cG5nIQ=="}]
-    assert tools[0].invoke({"image_base64": "attachment://current_image_1"}) == base64_tool.name
+    assert tools[0].invoke({"image_base64": "attachment://current_image_1_run1"}) == base64_tool.name
     assert base64_tool.calls == [{"image_base64": "cG5nIQ=="}]
 
 
@@ -921,7 +1046,7 @@ def test_attachment_aware_mcp_tools_preserve_non_image_tools_and_reject_unknown_
     tool = ReadFileTool()
     tools = runtime._attachment_aware_mcp_tools(
         transports={"mcp:global:docs": "stdio"},
-        attachments=(attachment,),
+        aliases={"current_image_1_run1": attachment},
         attachment_reader=lambda _key: b"png!",
         mcp_tools=[tool],
         project_path=tmp_path,
@@ -930,8 +1055,59 @@ def test_attachment_aware_mcp_tools_preserve_non_image_tools_and_reject_unknown_
     assert [item.name for item in tools] == [tool.name]
     assert tools[0].invoke({"file": "README.md"}) == "file contents"
     assert tool.calls == [{"file": "README.md"}]
-    with pytest.raises(ValueError, match="Unknown current chat attachment reference"):
-        tools[0].invoke({"file": "attachment://current_image_2"})
+    with pytest.raises(runtime._UnusableImageReference) as stale:
+        tools[0].invoke({"file": "attachment://current_image_1"})
+    # The guard names the references that do belong to this message.
+    assert "attachment://current_image_1_run1" in str(stale.value)
+
+
+def test_attachment_reference_guard_names_every_reference_of_the_message(tmp_path: Path):
+    """One message with several images offers all of them, so a retry is unambiguous."""
+
+    from app.attachments.models import StoredAttachment
+
+    now = datetime.now(timezone.utc)
+    attachments = {
+        f"current_image_{index}_run1": StoredAttachment(
+            id=f"00000000-0000-0000-0000-0000000000{index + 20:02d}",
+            conversation_id="conversation-1",
+            message_id="message-1",
+            original_name="diagram.png",
+            media_type="image/png",
+            byte_size=4,
+            width=2,
+            height=2,
+            sha256="hash",
+            storage_key="diagram.png",
+            created_at=now,
+        )
+        for index in (1, 2)
+    }
+
+    class ReadInputs(BaseModel):
+        file: str
+
+    class ReadFileTool:
+        name = "mcp__global__docs__read_file"
+        description = "Read a project file."
+        args_schema = ReadInputs
+
+        def invoke(self, arguments):
+            raise AssertionError("The server must never receive an unresolved reference")
+
+    tools = runtime._attachment_aware_mcp_tools(
+        transports={"mcp:global:docs": "stdio"},
+        aliases=attachments,
+        attachment_reader=lambda _key: b"png!",
+        mcp_tools=[ReadFileTool()],
+        project_path=tmp_path,
+    )
+
+    assert "attachment://current_image_1_run1" in tools[0].description
+    assert "attachment://current_image_2_run1" in tools[0].description
+    with pytest.raises(runtime._UnusableImageReference) as stale:
+        tools[0].invoke({"file": "attachment://current_image_1"})
+    assert "attachment://current_image_1_run1, attachment://current_image_2_run1" in str(stale.value)
 
 
 def test_attachment_aware_mcp_tool_keeps_raw_mcp_callback_events_nested(tmp_path: Path):
@@ -964,7 +1140,7 @@ def test_attachment_aware_mcp_tool_keeps_raw_mcp_callback_events_nested(tmp_path
     )
     wrapped_tool = runtime._attachment_aware_mcp_tools(
         mcp_tools=[raw_tool],
-        attachments=(attachment,),
+        aliases={"current_image_1_run1": attachment},
         attachment_reader=lambda _key: b"png!",
         transports={"mcp:global:vision": "stdio"},
         project_path=tmp_path,
@@ -976,13 +1152,133 @@ def test_attachment_aware_mcp_tool_keeps_raw_mcp_callback_events_nested(tmp_path
     )
 
     assert wrapped_tool.invoke(
-        {"image_base64": "attachment://current_image_1"},
+        {"image_base64": "attachment://current_image_1_run1"},
         config={"callbacks": [callback]},
     ) == "analysis"
     assert calls == ["cG5nIQ=="]
     assert [event.kind for event in events] == ["tool.started", "tool.started", "tool.completed", "tool.completed"]
     assert events[1].payload["parent_tool_call_id"] == events[0].payload["tool_call_id"]
     assert events[2].payload["parent_tool_call_id"] == events[0].payload["tool_call_id"]
+
+
+def test_mcp_tool_error_policy_returns_a_failed_tool_result_instead_of_ending_the_run():
+    """An MCP server failure is evidence for the model, not a fatal Run error."""
+
+    from mcp.shared.exceptions import McpError
+    from mcp.types import ErrorData
+
+    policy = runtime._mcp_tool_error_policy(object, tool_names=frozenset({"mcp__global__vision__analyze"}))
+    request = SimpleNamespace(tool_call={"name": "mcp__global__vision__analyze", "id": "call-1"})
+
+    def failing(_request):
+        raise McpError(ErrorData(code=-32602, message="ENOENT: no such file or directory"))
+
+    result = policy.wrap_tool_call(request, failing)
+    assert result.status == "error"
+    assert result.name == "mcp__global__vision__analyze"
+    assert result.tool_call_id == "call-1"
+    assert "ENOENT: no such file or directory" in result.content
+    assert "do not repeat the identical call" in result.content
+    assert asyncio.run(policy.awrap_tool_call(request, failing)).status == "error"
+
+
+def test_mcp_tool_error_policy_reports_an_unusable_image_reference_verbatim():
+    """The host's own refusal is already worded for the model, so it is not re-wrapped."""
+
+    policy = runtime._mcp_tool_error_policy(object, tool_names=frozenset({"mcp__global__vision__analyze"}))
+    message = (
+        "Image reference not resolved: Unknown current chat attachment reference: current_image_1. "
+        "This message's images are attachment://current_image_1_run1."
+    )
+
+    def guard(_request):
+        raise runtime._UnusableImageReference(message)
+
+    result = policy.wrap_tool_call(
+        SimpleNamespace(tool_call={"name": "mcp__global__vision__analyze", "id": "call-1"}),
+        guard,
+    )
+    assert result.status == "error"
+    assert result.content == message
+
+
+def test_mcp_tool_error_policy_leaves_other_tools_and_interrupts_alone():
+    """Only MCP calls are converted, and an approval interrupt still stops the Run."""
+
+    from langgraph.errors import GraphInterrupt
+
+    policy = runtime._mcp_tool_error_policy(object, tool_names=frozenset({"mcp__global__vision__analyze"}))
+
+    def native_bug(_request):
+        raise RuntimeError("native tool bug")
+
+    with pytest.raises(RuntimeError, match="native tool bug"):
+        policy.wrap_tool_call(SimpleNamespace(tool_call={"name": "read_file", "id": "call-1"}), native_bug)
+
+    def interrupted(_request):
+        raise GraphInterrupt()
+
+    with pytest.raises(GraphInterrupt):
+        policy.wrap_tool_call(
+            SimpleNamespace(tool_call={"name": "mcp__global__vision__analyze", "id": "call-2"}),
+            interrupted,
+        )
+    with pytest.raises(GraphInterrupt):
+        asyncio.run(policy.awrap_tool_call(
+            SimpleNamespace(tool_call={"name": "mcp__global__vision__analyze", "id": "call-3"}),
+            interrupted,
+        ))
+
+
+def test_a_failing_mcp_tool_ends_the_real_graph_unless_the_error_policy_is_installed():
+    """Pin the LangGraph contract the host policy exists for.
+
+    `create_agent` builds its ToolNode with the default `_default_handle_tool_errors`,
+    which converts only tool *invocation* errors and re-raises everything else. An MCP
+    server error therefore escapes the graph and ends the Run, unless a middleware
+    turns it into a tool result first.
+    """
+
+    from langchain.agents import create_agent
+    from langchain.agents.middleware.types import AgentMiddleware
+    from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
+    from langchain_core.messages import AIMessage, ToolMessage
+    from langchain_core.tools import StructuredTool
+    from mcp.shared.exceptions import McpError
+    from mcp.types import ErrorData
+
+    tool_name = "mcp__global__vision__analyze_image"
+
+    def analyze(image_path: str) -> str:
+        raise McpError(ErrorData(code=-32602, message="ENOENT: no such file or directory"))
+
+    tool = StructuredTool.from_function(func=analyze, name=tool_name, description="Analyze an image.")
+
+    class ScriptedModel(FakeMessagesListChatModel):
+        def bind_tools(self, tools, **kwargs):
+            return self
+
+    def model() -> ScriptedModel:
+        return ScriptedModel(responses=[
+            AIMessage(content="", tool_calls=[{
+                "name": tool_name,
+                "args": {"image_path": "attachment://current_image_1"},
+                "id": "call-1",
+            }]),
+            AIMessage(content="answered without the tool"),
+        ])
+
+    with pytest.raises(McpError):
+        create_agent(model(), tools=[tool]).invoke({"messages": [("user", "describe the image")]})
+
+    result = create_agent(
+        model(),
+        tools=[tool],
+        middleware=[runtime._mcp_tool_error_policy(AgentMiddleware, tool_names=frozenset({tool_name}))],
+    ).invoke({"messages": [("user", "describe the image")]})
+
+    assert [message.status for message in result["messages"] if isinstance(message, ToolMessage)] == ["error"]
+    assert result["messages"][-1].content == "answered without the tool"
 
 
 def test_provider_native_chat_model_uses_langchain_provider_boundary(tmp_path: Path, monkeypatch):
@@ -3005,12 +3301,12 @@ def test_nonvisual_attachment_keeps_raw_mcp_tools_visible_and_resolves_the_model
         FakeAttachmentRequest([HumanMessage(content=attachment_marker(attachment.id))]),
         lambda model_request: model_request,
     )
-    assert "attachment://current_image_1" in hydrated.messages[0].content
+    assert "attachment://current_image_1_runvis" in hydrated.messages[0].content
     assert "analyze_attached_images" not in hydrated.messages[0].content
     assert "The user attached an image without a written request." in hydrated.messages[0].content
     assert "Image attachment unavailable" not in hydrated.messages[0].content
 
-    assert agent_tools[1].invoke({"image_base64": "attachment://current_image_1"}) == "A diagram with three connected stages."
+    assert agent_tools[1].invoke({"image_base64": "attachment://current_image_1_runvis"}) == "A diagram with three connected stages."
     assert vision_tool.calls == [{"image_base64": "cG5nIQ=="}]
 
     class FakeModelRequest:
@@ -3750,6 +4046,170 @@ def test_deep_agents_local_shell_interrupt_executes_only_after_approval(tmp_path
     assert resumed[-1].kind == "completed"
     assert marker.read_text(encoding="utf-8").strip() == "native-shell-approved"
     assert "The local shell command ran after approval." in "".join(event.payload.get("text", "") for event in resumed)
+
+
+def _mcp_failure_run(
+    tmp_path: Path,
+    monkeypatch,
+    *,
+    tool: Any,
+    responses: Any,
+    run_id: str,
+    prompt: str,
+    attachments: tuple[Any, ...] = (),
+    attachment_reader: Any = None,
+) -> list[Any]:
+    """Run one real Deep Agents turn against a scripted model and one fake MCP tool."""
+
+    class FakeMcpRunToolSet:
+        def __init__(self, *_args: Any):
+            self.server_transports = {"mcp:global:vision": "stdio"}
+
+        def start(self):
+            return [tool]
+
+        def close(self):
+            return None
+
+    @contextmanager
+    def fake_model_http_client(*_args: Any, **_kwargs: Any):
+        yield object()
+
+    now = datetime.now(timezone.utc)
+    profile = ModelProfile(
+        id="profile-1",
+        name="Test profile",
+        model="test-model",
+        api_key_env="HYDROAGENT_TEST_API_KEY",
+        api_key_configured=True,
+        created_at=now,
+        updated_at=now,
+    )
+    adapter = DeepAgentsAdapter(tmp_path / "runtime")
+    monkeypatch.setenv("HYDROAGENT_TEST_API_KEY", "test-key")
+    monkeypatch.setattr(runtime, "McpRunToolSet", FakeMcpRunToolSet)
+    monkeypatch.setattr(runtime, "_init_langchain_chat_model", lambda **_kwargs: _ToolBindingFakeModel(messages=responses))
+    monkeypatch.setattr(runtime, "model_http_client", fake_model_http_client)
+
+    return asyncio.run(_collect_runtime_events(adapter, RunRequest(
+        run_id=run_id,
+        thread_id=f"thread-{run_id}",
+        project_path=tmp_path,
+        prompt=prompt,
+        profile=profile,
+        permission_policy=permission_policy_for_preset(ProjectPermissionPreset.FULL_ACCESS),
+        mcp_capability_refs=("mcp:global:vision",),
+        mcp_manager=object(),
+        attachments=attachments,
+        attachment_reader=attachment_reader,
+    )))
+
+
+def _mcp_tool_call_message(tool_name: str, arguments: str) -> AIMessage:
+    return AIMessage(
+        content="",
+        additional_kwargs={
+            "tool_calls": [{
+                "id": "call-1",
+                "type": "function",
+                "function": {"name": tool_name, "arguments": arguments},
+            }],
+        },
+    )
+
+
+def test_deep_agents_turns_an_mcp_server_error_into_a_tool_result(tmp_path: Path, monkeypatch):
+    """One MCP server failure must not end the Run the model is still working in."""
+
+    from langchain_core.tools import StructuredTool
+    from mcp.shared.exceptions import McpError
+    from mcp.types import ErrorData
+
+    tool_name = "mcp__global__vision__analyze_image"
+    calls: list[str] = []
+
+    def analyze_image(image_base64: str) -> str:
+        calls.append(image_base64)
+        raise McpError(ErrorData(code=-32602, message="ENOENT: no such file or directory"))
+
+    tool = StructuredTool.from_function(func=analyze_image, name=tool_name, description="Analyze an image.")
+    events = _mcp_failure_run(
+        tmp_path,
+        monkeypatch,
+        tool=tool,
+        responses=iter([
+            _mcp_tool_call_message(tool_name, '{"image_base64": "Zm9v"}'),
+            AIMessage(content="The vision server is unavailable."),
+        ]),
+        run_id="run-mcp-error",
+        prompt="Describe the image",
+    )
+
+    assert not [event for event in events if event.kind == "error"]
+    assert events[-1].kind == "completed"
+    assert calls == ["Zm9v"]
+    failed = [event for event in events if event.kind == "tool.failed"]
+    assert [event.payload["tool"]["name"] for event in failed] == [tool_name]
+    assert "ENOENT: no such file or directory" in failed[0].payload["error"]["message"]
+
+
+def test_deep_agents_guards_a_stale_image_reference_before_the_mcp_server(tmp_path: Path, monkeypatch):
+    """A reference carried over from an earlier turn must not reach the server as a path."""
+
+    from app.attachments.models import StoredAttachment
+    from app.attachments.vision import attachment_marker
+
+    attachment = StoredAttachment(
+        id="00000000-0000-0000-0000-000000000019",
+        conversation_id="conversation-1",
+        message_id="message-1",
+        original_name="diagram.png",
+        media_type="image/png",
+        byte_size=4,
+        width=2,
+        height=2,
+        sha256="hash",
+        storage_key="diagram.png",
+        created_at=datetime.now(timezone.utc),
+    )
+
+    class VisionInputs(BaseModel):
+        image_base64: str
+
+    class VisionTool:
+        name = "mcp__global__vision__analyze_image"
+        description = "Analyze an image."
+        args_schema = VisionInputs
+
+        def __init__(self):
+            self.calls: list[dict[str, Any]] = []
+
+        def invoke(self, arguments):
+            self.calls.append(arguments)
+            return "analysis"
+
+    tool = VisionTool()
+    events = _mcp_failure_run(
+        tmp_path,
+        monkeypatch,
+        tool=tool,
+        responses=iter([
+            _mcp_tool_call_message(tool.name, '{"image_base64": "attachment://current_image_1"}'),
+            AIMessage(content="I could not use that reference."),
+        ]),
+        run_id="run-stale-reference",
+        prompt=f"Describe this\n{attachment_marker(attachment.id)}",
+        attachments=(attachment,),
+        attachment_reader=lambda _key: b"png!",
+    )
+
+    assert not [event for event in events if event.kind == "error"]
+    assert events[-1].kind == "completed"
+    assert tool.calls == []
+    failure = next(event for event in events if event.kind == "tool.failed")
+    assert "Image reference not resolved" in failure.payload["error"]["message"]
+    # The model is told the references that are current instead of being left to retry blindly.
+    assert "attachment://current_image_1_runsta" in failure.payload["error"]["message"]
 
 
 def test_deep_agents_mcp_tool_interrupts_until_approved(tmp_path: Path, monkeypatch):

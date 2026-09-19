@@ -114,6 +114,47 @@ def test_manager_upsert_delete_and_import_are_file_backed(tmp_path: Path):
     assert [item.server_id for item in manager.catalog(scope="global").servers] == ["copied"]
 
 
+def test_vision_flag_defaults_off_and_is_user_editable(tmp_path: Path):
+    """Declaring a server as the one that recognizes images is the user's call."""
+
+    manager = McpManager(tmp_path / "state")
+    request = McpServerRequest(
+        scope="global",
+        server_id="vision",
+        transport="stdio",
+        command="npx",
+        args=["-y", "mcp-vision-server"],
+    )
+
+    saved = manager.upsert(request, None)
+
+    assert saved.vision is False
+    stored = json.loads((manager.global_root / "servers.json").read_text(encoding="utf-8"))["mcpServers"]["vision"]
+    assert stored["vision"] is False
+    assert manager.catalog(scope="global").servers[0].vision is False
+
+    marked = manager.upsert(
+        McpServerRequest(
+            scope="global",
+            server_id="vision",
+            transport="stdio",
+            command="npx",
+            args=["-y", "mcp-vision-server"],
+            vision=True,
+            replace=True,
+        ),
+        None,
+        server_id="vision",
+    )
+
+    assert marked.vision is True
+    assert manager.catalog(scope="global").servers[0].vision is True
+    # An imported config states no opinion, so it stays off until the user says so.
+    source = tmp_path / "imported.json"
+    source.write_text(json.dumps({"mcpServers": {"copied": {"command": "python", "args": ["server.py"]}}}), encoding="utf-8")
+    assert manager.import_file("global", str(source), None).servers[1].vision is False
+
+
 def test_manager_persists_discovery_and_removes_it_with_server(tmp_path: Path):
     manager = McpManager(tmp_path / "state")
     manager.upsert(McpServerRequest(

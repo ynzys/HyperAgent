@@ -114,7 +114,7 @@ export const chat = {
   "chat.cancelBeforeDelete": "请先取消正在运行的任务，然后再删除此聊天。",
   "chat.openChatBeforeImage": "请先打开聊天，再识别项目图片。",
   "chat.restoreBeforeImage": "请先恢复此聊天，再识别图片。",
-  "chat.enableVisualBeforeImage": "当前模型设为「不支持视觉输入」，请先在「设置 → 模型」中把视觉输入改为「支持」，再识别图片。",
+  "chat.enableVisualBeforeImage": "当前模型不能直接看图，本会话也没有启用 MCP 服务器。请把该模型的视觉输入改为「支持」，或加载一个识图 MCP 服务器。",
   "chat.resizeSidebar": "调整侧边栏大小",
   "chat.resizePreview": "调整预览大小",
   "chat.expandSidebar": "展开侧边栏",

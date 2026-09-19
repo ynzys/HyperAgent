@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+﻿import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Composer, type ComposerSessionState } from "../Composer";
@@ -759,6 +759,7 @@ describe("Composer MCP selection", () => {
         header_keys: ["Authorization"],
         enabled: true,
         trusted: true,
+        vision: false,
         tool_allowlist: [],
         tool_denylist: [],
         config_fingerprint: "sha256:catalog",
@@ -836,6 +837,7 @@ describe("Composer MCP selection", () => {
         header_keys: [],
         enabled: true,
         trusted: true,
+        vision: false,
         tool_allowlist: [],
         tool_denylist: [],
         config_fingerprint: "sha256:catalog",

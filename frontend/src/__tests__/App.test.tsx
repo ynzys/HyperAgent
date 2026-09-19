@@ -143,6 +143,31 @@ describe("App transcript scrolling", () => {
     expect(screen.queryByRole("textbox", { name: "Edit message" })).not.toBeInTheDocument();
   });
 
+  it("opens a chat link to the project root in the file manager, not the preview rail", async () => {
+    const rootDetail: Detail = {
+      ...detail,
+      messages: [{ id: "message-1", role: "assistant", content: `The workspace is ${project.canonical_path}.`, state: "completed", created_at: "2026-07-29T00:00:00Z" }],
+    };
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
+    vi.spyOn(api, "conversation").mockResolvedValue(rootDetail);
+    const openProjectDirectory = vi.spyOn(api, "openProjectDirectory").mockResolvedValue({ ok: true });
+    const tree = vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
+
+    render(<App />);
+    const projectExpander = await screen.findByLabelText(/(Expand|Collapse) chats for Demo/);
+    if (projectExpander.getAttribute("aria-label")?.startsWith("Expand")) fireEvent.click(projectExpander);
+    fireEvent.click((await screen.findByText("Existing chat")).closest("button")!);
+
+    fireEvent.click(await screen.findByRole("button", { name: `Open ${project.canonical_path}` }));
+
+    await waitFor(() => expect(openProjectDirectory).toHaveBeenCalledWith(project.id));
+    // The root has no tab of its own, so the rail stays shut and reads no tree.
+    expect(document.querySelector(".preview-rail")?.className).not.toContain("open");
+    expect(tree).not.toHaveBeenCalled();
+  });
+
   it("keeps the reader's place when a process row above them expands", async () => {
     const scrollTo = vi.fn();
     let scrollTopValue = 0;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chatPreviewPathCandidates, joinProjectPath, relativeToProject } from "../preview/preview-target";
+import { chatPreviewPathCandidates, isProjectRootChatPath, joinProjectPath, relativeToProject } from "../preview/preview-target";
 
 describe("chatPreviewPathCandidates", () => {
   it("maps a windows project root to the folder opener candidate", () => {
@@ -40,5 +40,20 @@ describe("chatPreviewPathCandidates", () => {
       "/html-slides/index.html",
       "html-slides/index.html",
     ]);
+  });
+});
+
+describe("isProjectRootChatPath", () => {
+  it("recognizes the project root however it is spelled", () => {
+    expect(isProjectRootChatPath("C:\\workspace\\work\\daily", "C:\\workspace\\work\\daily")).toBe(true);
+    expect(isProjectRootChatPath("c:/workspace/work/daily/", "C:\\workspace\\work\\daily")).toBe(true);
+    expect(isProjectRootChatPath("C:/workspace/demo", "C:/workspace/demo")).toBe(true);
+  });
+
+  it("leaves anything below or outside the root to the preview rail", () => {
+    expect(isProjectRootChatPath("C:/workspace/demo/src", "C:/workspace/demo")).toBe(false);
+    expect(isProjectRootChatPath("src/App.tsx", "C:/workspace/demo")).toBe(false);
+    expect(isProjectRootChatPath("C:/workspace/other", "C:/workspace/demo")).toBe(false);
+    expect(isProjectRootChatPath("C:/workspace/demo", null)).toBe(false);
   });
 });

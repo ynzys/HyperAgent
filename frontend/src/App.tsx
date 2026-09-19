@@ -1,6 +1,6 @@
 import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { api, type ApprovalDecision, type Conversation, type Detail, type MessageAttachment, type ModelCapability, type Profile, type Project, type ProjectListState, type VisionInputState } from "./api";
+import { api, type ApprovalDecision, type Conversation, type Detail, type McpServerDescriptor, type MessageAttachment, type ModelCapability, type Profile, type Project, type ProjectListState, type VisionInputState } from "./api";
 import { ArchiveProjectDialog, DeleteConversationDialog, DeleteProjectDialog, RemoveProjectDialog } from "./DeleteDialog";
 import type { PendingDeletion } from "./DeleteDialog";
 import { Settings } from "./Settings";
@@ -8,8 +8,9 @@ import { useStartupUpdateCheck } from "./useStartupUpdateCheck";
 import { type ComposerSessionState } from "./Composer";
 import { ConversationWorkbench } from "./ConversationWorkbench";
 import { modelCapabilityVersionKey } from "./model-capability-key";
+import { canRecognizeImages, selectedVisionMcpCount } from "./vision-state";
 import { PreviewRail, type MessageImagePreview } from "./preview/PreviewRail";
-import type { PreviewOpenRequest } from "./preview/preview-target";
+import { isProjectRootChatPath, type PreviewOpenRequest } from "./preview/preview-target";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
 import { WorkspaceProjectList } from "./WorkspaceProjectList";
 import { shouldSuppressWorkspaceContextMenu } from "./workspace-context-menu";
@@ -105,6 +106,10 @@ export function App() {
   const [pendingProjectArchive, setPendingProjectArchive] = useState<Project | null>(null);
   const [pendingProjectRemoval, setPendingProjectRemoval] = useState<Project | null>(null);
   const [composerSessionStates, setComposerSessionStates] = useState<Record<string, ComposerSessionState>>({});
+  // Which MCP servers the user declared as image-capable, so the composer and the
+  // preview rail agree on whether an image could reach one at all.
+  const [mcpServers, setMcpServers] = useState<McpServerDescriptor[]>([]);
+  const [mcpCatalogRevision, setMcpCatalogRevision] = useState(0);
   const [messageImagePreview, setMessageImagePreview] = useState<(MessageImagePreview & { conversationId: string }) | null>(null);
   const [previewOpenRequest, setPreviewOpenRequest] = useState<(PreviewOpenRequest & { conversationId: string }) | null>(null);
   const [runtimeReady, setRuntimeReady] = useState(false);
@@ -169,6 +174,28 @@ export function App() {
     ? composerSessionStates[state.conversation.conversation.id] || defaultComposerSessionState
     : defaultComposerSessionState;
 
+  // The MCP catalog decides whether an image could reach a tool at all, so it is read
+  // here instead of only when the composer's MCP menu opens.
+  useEffect(() => {
+    const projectId = state.project?.id;
+    if (!projectId) {
+      setMcpServers([]);
+      return;
+    }
+    let cancelled = false;
+    void api.mcpServers(projectId)
+      .then((catalog) => { if (!cancelled) setMcpServers(catalog.servers); })
+      .catch(() => { if (!cancelled) setMcpServers([]); });
+    return () => { cancelled = true; };
+  }, [state.project?.id, mcpCatalogRevision]);
+
+  // Only a server the Run would actually load counts, and only when this session
+  // selected it.
+  const visionMcpCount = useMemo(
+    () => selectedVisionMcpCount(composerSessionState.selectedMcpRefs, mcpServers),
+    [mcpServers, composerSessionState.selectedMcpRefs],
+  );
+
   function updateComposerSessionState(updater: (current: ComposerSessionState) => ComposerSessionState) {
     const conversationId = state.conversation?.conversation.id;
     if (!conversationId) return;
@@ -217,6 +244,15 @@ export function App() {
     if (reference.kind === "url") {
       dispatch({ type: "SET_PREVIEW_OPEN", workspaceKey: activePreviewWorkspaceKey, value: true });
       setPreviewOpenRequest({ kind: "web", url: reference.value, requestId: crypto.randomUUID(), conversationId });
+      return;
+    }
+    const project = state.project;
+    // The project root has no preview of its own, so it opens in the file manager
+    // instead of the rail: one effect, not an empty tab plus an external window.
+    if (project && isProjectRootChatPath(reference.value, project.canonical_path)) {
+      void api.openProjectDirectory(project.id).catch((error: unknown) => {
+        dispatch({ type: "SET", key: "notice", value: (error as Error).message });
+      });
       return;
     }
     dispatch({ type: "SET_PREVIEW_OPEN", workspaceKey: activePreviewWorkspaceKey, value: true });
@@ -657,6 +693,7 @@ export function App() {
     ? state.conversation?.conversation.model_id || selectedProfile?.model || availableModelIds[0] || ""
     : selectedProfile?.model || availableModelIds[0] || "";
   const selectedModelCapability = state.catalogs[selectedProfileId]?.capabilities?.find((capability) => capability.model_id === selectedModelId);
+  const canRecognize = canRecognizeImages(selectedModelCapability?.vision_state ?? "unknown", visionMcpCount);
   const contextCapabilityKey = modelCapabilityVersionKey(selectedProfileId, selectedModelId, selectedModelCapability);
   const contextTail = state.conversation?.messages.at(-1);
   const contextRevision = `${state.conversation?.messages.length || 0}:${contextTail?.id || ""}:${contextTail?.state || ""}:${contextTail?.content.length || 0}:${currentRun?.status || ""}`;
@@ -690,7 +727,7 @@ export function App() {
       dispatch({ type: "SET", key: "notice", value: t("chat.restoreBeforeImage") });
       return;
     }
-    if (selectedModelCapability?.vision_state === "unsupported") {
+    if (!canRecognize) {
       dispatch({ type: "SET", key: "notice", value: t("chat.enableVisualBeforeImage") });
       return;
     }
@@ -850,7 +887,7 @@ export function App() {
       }}
       onNotice={(message) => dispatch({ type: "SET", key: "notice", value: message })}
       onRecognizeImage={recognizePreviewImage}
-      canRecognizeImages={Boolean(state.conversation && state.conversation.conversation.lifecycle_state === "active" && selectedModelCapability?.vision_state !== "unsupported")}
+      canRecognizeImages={Boolean(state.conversation && state.conversation.conversation.lifecycle_state === "active" && canRecognize)}
       messageImagePreview={messageImagePreview?.conversationId === state.conversation?.conversation.id ? messageImagePreview : null}
       previewOpenRequest={previewOpenRequest?.conversationId === state.conversation?.conversation.id ? previewOpenRequest : null}
       workspaceRevision={state.workspaceRevision}
@@ -877,7 +914,7 @@ export function App() {
       onAccentChange={(accent) => dispatch({ type: "SET_ACCENT", value: accent })}
       onChatDensityChange={(density) => dispatch({ type: "SET_CHAT_DENSITY", value: density })}
       onWebCapabilityDefaultsChange={(value) => dispatch({ type: "SET_WEB_CAPABILITY_DEFAULTS", value })}
-      onSaved={refreshProfiles}
+      onSaved={async () => { await refreshProfiles(); setMcpCatalogRevision((current) => current + 1); }}
       onModelCapabilitySaved={applyModelCapability}
       onPermissionSaved={() => dispatch({ type: "INCREMENT_PROJECT_POLICY_VERSION" })}
     />}

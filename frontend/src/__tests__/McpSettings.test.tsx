@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+﻿import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { McpSettings } from "../McpSettings";
 import { api, type McpCatalog, type McpDiscovery, type McpServerConfigDocument, type McpServerConfigValues, type McpServerDescriptor } from "../api";
@@ -15,6 +15,7 @@ const server: McpServerDescriptor = {
   header_keys: [],
   enabled: true,
   trusted: true,
+  vision: false,
   tool_allowlist: [],
   tool_denylist: [],
   config_fingerprint: "demo-fingerprint",
@@ -46,6 +47,7 @@ function configDocument(env: Record<string, string>): McpServerConfigDocument {
       env,
       enabled: true,
       trusted: true,
+      vision: false,
     },
     masked_env_keys: [],
     masked_header_keys: [],
@@ -133,6 +135,7 @@ describe("McpSettings environment variables", () => {
         headers: { Authorization: "Bearer ${MCP_TOKEN}" },
         enabled: true,
         trusted: true,
+        vision: false,
       },
       masked_env_keys: [],
       masked_header_keys: [],

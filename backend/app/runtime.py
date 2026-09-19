@@ -833,6 +833,14 @@ def _allow_image_input(capability: ModelCapability | None) -> bool:
     return _image_input_state(capability) is VisionInputState.SUPPORTED
 
 
+class _UnusableImageReference(ValueError):
+    """The host refused to run an MCP call with an image reference it cannot resolve.
+
+    Raised inside an MCP tool call, so the Run reports it to the model as a failed
+    tool result instead of ending the turn.
+    """
+
+
 _ATTACHMENT_REFERENCE_PREFIX = "attachment://"
 _ATTACHMENT_PATH_FIELDS = frozenset({"path", "filepath", "file_path", "image_path", "local_path", "source_path", "file"})
 _ATTACHMENT_URL_FIELDS = frozenset({"url", "image_url", "imageurl", "source_url", "image_uri", "data_url"})
@@ -879,6 +887,104 @@ def _mcp_ref_from_tool_name(name: str) -> str | None:
     if len(parts) < 4 or parts[0] != "mcp":
         return None
     return f"mcp:{parts[1]}:{parts[2]}"
+
+
+def _schema_accepts_attachment(schema: Mapping[str, Any] | None, field_name: str | None = None) -> bool:
+    """Whether this tool schema has a field a chat attachment reference can go into.
+
+    Mirrors `_rewrite_attachment_arguments`: a scalar is judged by its own name and
+    description, an object is searched by property, and an array keeps its parent's
+    field name, because that is the name the rewrite resolves against.
+    """
+
+    if not isinstance(schema, Mapping):
+        return False
+    properties = schema.get("properties")
+    if isinstance(properties, Mapping) and properties:
+        return any(
+            _schema_accepts_attachment(child if isinstance(child, Mapping) else None, str(key))
+            for key, child in properties.items()
+        )
+    if field_name is not None and _attachment_field_kind(field_name, schema) is not None:
+        return True
+    items = schema.get("items")
+    return _schema_accepts_attachment(items, field_name) if isinstance(items, Mapping) else False
+
+
+def _image_input_mcp_tools(mcp_tools: list[Any]) -> list[Any]:
+    """The MCP tools that can receive a chat image, in the order they were given.
+
+    A tool only counts when the host could also rewrite the reference at invocation
+    time, so an alias the wrapper cannot resolve is never advertised as one.
+    """
+
+    return [
+        tool
+        for tool in mcp_tools
+        if _mcp_ref_from_tool_name(str(getattr(tool, "name", ""))) is not None
+        and _schema_accepts_attachment(_tool_input_schema(tool))
+    ]
+
+
+def _attachment_reference_names(
+    attachments: tuple[StoredAttachment, ...],
+    *,
+    run_id: str,
+) -> dict[str, str]:
+    """Name this Run's images so a reference cannot outlive the Run that minted it.
+
+    A bare `current_image_1` repeats in every Run, so a model that reuses the name it
+    read in an earlier turn reaches whichever image holds that slot now, or none. The
+    Run suffix makes the name opaque: a stale reference then fails loudly, and the
+    model is told the current references, instead of quietly analyzing a wrong image.
+    """
+
+    token = re.sub(r"[^a-z0-9]", "", run_id.lower())[:6] or "run"
+    return {
+        attachment.id: f"current_image_{index}_{token}"
+        for index, attachment in enumerate(attachments, start=1)
+    }
+
+
+def _plan_image_attachments(
+    *,
+    mcp_tools: list[Any],
+    attachments: tuple[StoredAttachment, ...],
+    prompt: str,
+    attachment_reader: Callable[[str], bytes] | None,
+    transports: Mapping[str, str] | None,
+    project_path: Path,
+    run_id: str,
+) -> tuple[list[Any], dict[str, str]]:
+    """Offer the current message's images to the MCP tools that can receive them.
+
+    Returns the tools, with the image-capable ones made attachment-aware, and the
+    reference map the prompt names. Both stay empty when nothing loaded can take an
+    image, which is what makes the Run state that the image cannot be analyzed
+    instead of inviting a recognition attempt that has nowhere to go.
+
+    Every vision state gets the same offer: loading an image MCP is the user asking
+    for it, and a model that sees the image itself can simply answer without the tool.
+    """
+
+    if attachment_reader is None:
+        return mcp_tools, {}
+    current_ids = set(attachment_ids_in_content(prompt))
+    current = tuple(attachment for attachment in attachments if attachment.id in current_ids)
+    image_tools = _image_input_mcp_tools(mcp_tools)
+    if not current or not image_tools:
+        return mcp_tools, {}
+    references = _attachment_reference_names(current, run_id=run_id)
+    wrapped_tools = iter(_attachment_aware_mcp_tools(
+        mcp_tools=image_tools,
+        aliases={references[attachment.id]: attachment for attachment in current},
+        attachment_reader=attachment_reader,
+        transports=transports,
+        project_path=project_path,
+    ))
+    image_tool_ids = {id(tool) for tool in image_tools}
+    tools = [next(wrapped_tools) if id(tool) in image_tool_ids else tool for tool in mcp_tools]
+    return tools, references
 
 
 def _temporary_attachment_path(
@@ -953,7 +1059,7 @@ def _attachment_argument_value(
 ) -> tuple[str, Path | None]:
     if kind == "path":
         if transport not in {None, "stdio"}:
-            raise ValueError("This MCP image-path parameter is unavailable over its configured remote transport")
+            raise _UnusableImageReference("This MCP image-path parameter is unavailable over its configured remote transport")
         temporary_root, image_path = _temporary_attachment_path(project_path, attachment, content)
         return str(image_path), temporary_root
 
@@ -980,12 +1086,12 @@ def _rewrite_attachment_arguments(
             return value
         attachment = aliases.get(reference)
         if attachment is None:
-            raise ValueError(f"Unknown current chat attachment reference: {reference}")
+            raise _UnusableImageReference(f"Unknown current chat attachment reference: {reference}")
         if field_name is None or schema is None:
-            raise ValueError("A chat attachment reference must be supplied to a supported MCP input field")
+            raise _UnusableImageReference("A chat attachment reference must be supplied to a supported MCP input field")
         kind = _attachment_field_kind(field_name, schema)
         if kind is None:
-            raise ValueError(f"The MCP parameter '{field_name}' cannot receive a chat attachment reference")
+            raise _UnusableImageReference(f"The MCP parameter '{field_name}' cannot receive a chat attachment reference")
         content = attachment_reader(attachment.storage_key)
         replacement, temporary_root = _attachment_argument_value(
             kind=kind,
@@ -1033,25 +1139,37 @@ def _rewrite_attachment_arguments(
     return value
 
 
+def _attachment_reference_guard_message(error: str, *, aliases: Mapping[str, StoredAttachment]) -> str:
+    """Explain an unusable image reference as a tool result the model can act on."""
+
+    current = ", ".join(f"attachment://{name}" for name in aliases)
+    return (
+        f"Image reference not resolved: {error}. This message's images are {current}. "
+        "Call the tool again with one of those exact references, or answer without this tool."
+    )
+
+
 def _attachment_aware_mcp_tools(
     *,
     mcp_tools: list[Any],
-    attachments: tuple[StoredAttachment, ...],
+    aliases: Mapping[str, StoredAttachment],
     attachment_reader: Callable[[str], bytes] | None,
     transports: Mapping[str, str] | None,
     project_path: Path,
 ) -> list[Any]:
     """Preserve raw MCP schemas while resolving current-chat attachment references at invocation time."""
 
-    if not attachments or attachment_reader is None:
+    if not aliases or attachment_reader is None:
         return mcp_tools
 
     from langchain_core.tools import StructuredTool
 
-    aliases = {
-        f"current_image_{index}": attachment
-        for index, attachment in enumerate(attachments, start=1)
-    }
+    reference_note = (
+        f"This message's chat images are {', '.join(f'attachment://{name}' for name in aliases)}. "
+        "Place one of those exact references in this tool's image path, URL, or Base64 input field; "
+        "the host resolves it only when the tool executes. Do not use an attachment reference for "
+        "non-image inputs."
+    )
 
     def wrap(tool: Any) -> Any:
         name = str(getattr(tool, "name", ""))
@@ -1078,6 +1196,11 @@ def _attachment_aware_mcp_tools(
                     temporary_roots=temporary_roots,
                 )
                 return tool.invoke(rewritten)
+            except _UnusableImageReference as exc:
+                raise _UnusableImageReference(_attachment_reference_guard_message(
+                    str(exc),
+                    aliases=aliases,
+                )) from exc
             finally:
                 for temporary_root in temporary_roots:
                     shutil.rmtree(temporary_root, ignore_errors=True)
@@ -1085,16 +1208,78 @@ def _attachment_aware_mcp_tools(
         return StructuredTool.from_function(
             func=invoke_with_current_attachments,
             name=name,
-            description=(
-                f"{description}\n\n"
-                "For a current chat image, place its exact attachment://current_image_N reference in the "
-                "tool's image path, URL, or Base64 input field. The host resolves that reference only when "
-                "the tool executes. Do not use an attachment reference for non-image inputs."
-            ),
+            description=f"{description}\n\n{reference_note}",
             args_schema=args_schema,
         )
 
     return [wrap(tool) for tool in mcp_tools]
+
+
+_MCP_TOOL_FAILURE_DETAIL_LIMIT = 400
+
+
+def _mcp_tool_failure_message(name: str, error: BaseException) -> str:
+    """Summarize a failed MCP call for the model without dumping a full traceback."""
+
+    detail = " ".join(str(error).split()) or type(error).__name__
+    if len(detail) > _MCP_TOOL_FAILURE_DETAIL_LIMIT:
+        detail = f"{detail[:_MCP_TOOL_FAILURE_DETAIL_LIMIT]}..."
+    return (
+        f"The MCP tool '{name}' failed and produced no result: {detail} "
+        "Tell the user what failed and continue without this result; do not repeat the identical call."
+    )
+
+
+def _mcp_tool_error_policy(AgentMiddleware: Any, *, tool_names: frozenset[str]) -> Any:
+    """Report an MCP server failure as a tool result instead of ending the Run.
+
+    LangGraph converts only tool *invocation* errors into ToolMessages; every other
+    exception passes through `_default_handle_tool_errors`, which re-raises it and ends
+    the Run. An MCP server is an external process this host does not control, so a
+    missing file, an unreachable local model, or a dropped transport would kill the
+    turn before the model could react. Its failure is evidence the model needs.
+    """
+
+    from langchain_core.messages import ToolMessage
+    from langgraph.errors import GraphBubbleUp
+
+    def failure(request: Any, content: str) -> ToolMessage:
+        name = str(request.tool_call.get("name", "mcp tool"))
+        return ToolMessage(
+            content=content,
+            name=name,
+            tool_call_id=str(request.tool_call.get("id", "")),
+            status="error",
+        )
+
+    def convert(request: Any, error: Exception) -> ToolMessage:
+        if isinstance(error, _UnusableImageReference):
+            return failure(request, str(error))
+        name = str(request.tool_call.get("name", "mcp tool"))
+        return failure(request, _mcp_tool_failure_message(name, error))
+
+    class McpToolErrorMiddleware(AgentMiddleware):
+        def wrap_tool_call(self, request, handler):
+            if request.tool_call.get("name") not in tool_names:
+                return handler(request)
+            try:
+                return handler(request)
+            except GraphBubbleUp:
+                raise
+            except Exception as exc:
+                return convert(request, exc)
+
+        async def awrap_tool_call(self, request, handler):
+            if request.tool_call.get("name") not in tool_names:
+                return await handler(request)
+            try:
+                return await handler(request)
+            except GraphBubbleUp:
+                raise
+            except Exception as exc:
+                return convert(request, exc)
+
+    return McpToolErrorMiddleware()
 
 
 def _base_chat_tool_policy(
@@ -4058,25 +4243,21 @@ class DeepAgentsAdapter:
 
                                 agent_prompt = request.prompt
                                 attachment_references: dict[str, str] = {}
-                                if not allow_image_input and request.attachments:
-                                    current_attachment_ids = set(attachment_ids_in_content(agent_prompt))
-                                    current_attachments = tuple(
-                                        attachment
-                                        for attachment in request.attachments
-                                        if attachment.id in current_attachment_ids
+                                if request.attachments:
+                                    mcp_tools, attachment_references = _plan_image_attachments(
+                                        mcp_tools=mcp_tools,
+                                        attachments=request.attachments,
+                                        prompt=agent_prompt,
+                                        attachment_reader=request.attachment_reader,
+                                        transports=getattr(mcp_run_tools, "server_transports", None),
+                                        project_path=request.project_path,
+                                        run_id=request.run_id,
                                     )
-                                    if current_attachments and mcp_tools and request.attachment_reader is not None:
-                                        attachment_references = {
-                                            attachment.id: f"current_image_{index}"
-                                            for index, attachment in enumerate(current_attachments, start=1)
-                                        }
-                                        mcp_tools = _attachment_aware_mcp_tools(
-                                            mcp_tools=mcp_tools,
-                                            attachments=current_attachments,
-                                            attachment_reader=request.attachment_reader,
-                                            transports=getattr(mcp_run_tools, "server_transports", None),
-                                            project_path=request.project_path,
-                                        )
+                                mcp_tool_names = frozenset(
+                                    name
+                                    for tool in (*mcp_tools, *agent_mcp_tools)
+                                    if isinstance((name := getattr(tool, "name", None)), str) and name
+                                )
 
                                 if request.cancel_event and request.cancel_event.is_set():
                                     return
@@ -4112,6 +4293,11 @@ class DeepAgentsAdapter:
                                     ),
                                     _tool_name_compatibility_policy(AgentMiddleware),
                                 ]
+                                if mcp_tool_names:
+                                    middleware.insert(
+                                        0,
+                                        _mcp_tool_error_policy(AgentMiddleware, tool_names=mcp_tool_names),
+                                    )
                                 attachment_hydration = _attachment_hydration_policy(
                                     AgentMiddleware,
                                     attachments=request.attachments,
@@ -4294,6 +4480,11 @@ class DeepAgentsAdapter:
                                             else _base_chat_tool_policy(AgentMiddleware),
                                             _tool_name_compatibility_policy(AgentMiddleware),
                                         ]
+                                        if mcp_tool_names:
+                                            agent_middleware.insert(
+                                                0,
+                                                _mcp_tool_error_policy(AgentMiddleware, tool_names=mcp_tool_names),
+                                            )
                                         if child_skill_middleware_sources:
                                             agent_middleware.insert(
                                                 1,

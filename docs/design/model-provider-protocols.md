@@ -32,6 +32,25 @@ Runtime model creation has one boundary:
 
 OpenAI-compatible model refresh remains supported through `/models`. Provider-native refresh is deliberately disabled in phase one because Anthropic and Gemini do not share one OpenAI-compatible discovery surface. Users can still add model IDs manually and set context windows in the existing capability editor. A later phase can add provider-specific discovery behind the same profile/catalog contract.
 
+## Request protocol detection
+
+Route availability is an endpoint-level property, not a model-level one, so it is detected once per profile and stored in `request_protocol`. Detection is its own action in Settings, separate from the model-list Refresh, which stays key-gated and never touches the protocol.
+
+`POST /model-profiles/models/detect-protocol` probes both OpenAI-compatible routes with an empty JSON body and classifies each one by how the endpoint rejects it:
+
+- `4xx` plus a JSON API error means the route exists: request validation rejected the empty body before any model ran, so the probe costs no tokens. Providers answer `400` or `422` depending on their framework.
+- `404`, or any non-JSON answer such as a single-page-app fallback, means the relay does not implement the route.
+- A JSON `401`/`403` is weaker evidence. It proves the request reached the endpoint's API layer, but a gateway that authenticates before routing returns the same answer for paths it does not serve, so it only decides a protocol when the other route is known to be absent.
+- Quota and server failures never count as "route missing".
+
+A third probe to a path that cannot exist is the control. Some gateways validate the request body before matching a route, so they reject that path exactly as they reject a real one; when the control does not come back `404` or non-JSON, the probe reports `undetermined` rather than trusting evidence it cannot distinguish. Aliyun's token-plan endpoint behaves this way.
+
+The recommendation prefers Responses whenever the endpoint is proven to serve it, and otherwise selects the one route that is proven to exist. The endpoint reports `outcome` as `single` (one route decided), `both` (both routes answered, Responses preferred), `undetermined` (no safe conclusion, so the saved choice stands), or `unsupported` for provider-native profiles.
+
+The probe needs no API key, and a saved Profile's stored key is reused when the form does not carry one.
+
+Detection exists because a relay that does not implement the configured route answers the model call with its own page instead of an API error. `langchain_core` then sees an empty stream and reports `No generations found in stream.`, which names neither the endpoint nor the protocol. The Runtime keeps the response content type as evidence and replaces that message with the endpoint, the configured protocol, and the protocol to switch to.
+
 ## Migration
 
 Schema version `2` normalizes legacy provider labels:

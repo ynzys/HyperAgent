@@ -17,6 +17,7 @@ from app.model_catalog import (
     fetch_openai_models,
     fetch_provider_model_catalog,
     model_http_client,
+    probe_request_protocol,
 )
 from app.models import ModelCapabilitySource, ModelProvider, RequestProtocol, TransportMode, official_base_url_for_provider
 from app.store import SCHEMA_VERSION, Store
@@ -376,6 +377,230 @@ def test_google_genai_model_discovery_filters_generate_content_models(monkeypatc
         "params": {"pageSize": 1000},
         "api_key": "gemini-key",
     }
+
+
+def _probe_response(status_code: int, content_type: str, payload: object = None):
+    class _FakeResponse:
+        def __init__(self) -> None:
+            self.status_code = status_code
+            self.headers = {"content-type": content_type}
+
+        def json(self):
+            if payload is None:
+                raise ValueError("not json")
+            return payload
+
+    return _FakeResponse()
+
+
+def _probe_http_client(monkeypatch, routes: dict[str, object]) -> list[tuple]:
+    """Fake the scoped httpx client used by the request-protocol probe."""
+
+    calls: list[tuple] = []
+
+    class _FakeHttpClient:
+        def __init__(self, **kwargs):
+            calls.append(("client", kwargs))
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def post(self, endpoint: str, *, headers: dict[str, str], json):
+            calls.append((endpoint, dict(headers), json))
+            return routes[endpoint]
+
+    monkeypatch.setattr(model_catalog.httpx, "Client", _FakeHttpClient)
+    return calls
+
+
+_CHAT = "https://relay.example.test/chat/completions"
+_RESPONSES = "https://relay.example.test/responses"
+_CONTROL = f"https://relay.example.test/{model_catalog._ROUTE_PROBE_CONTROL_PATH}"
+
+# A relay that routes before validating answers the control path with its own
+# 404, which is what makes the other verdicts trustworthy.
+_ROUTED_CONTROL = _probe_response(404, "text/plain")
+
+
+def test_request_protocol_probe_selects_responses_when_the_chat_route_is_absent(monkeypatch):
+    """A relay that only serves `/responses` answers `/chat/completions` with its own page."""
+
+    calls = _probe_http_client(
+        monkeypatch,
+        {
+            _CHAT: _probe_response(200, "text/html; charset=utf-8"),
+            _RESPONSES: _probe_response(400, "application/json", {"error": {"message": "model is required"}}),
+            _CONTROL: _ROUTED_CONTROL,
+        },
+    )
+
+    probe = probe_request_protocol("https://relay.example.test/", "test-key", transport_mode="direct")
+
+    assert probe.protocol is RequestProtocol.RESPONSES
+    assert probe.outcome == model_catalog.PROBE_SINGLE
+    assert [call[0] for call in calls[1:]] == [_CHAT, _RESPONSES, _CONTROL]
+    # Probing must never run inference: an empty body is rejected by parameter
+    # validation before any model is invoked.
+    assert all(call[2] == {} for call in calls[1:])
+    assert calls[1][1]["Authorization"] == "Bearer test-key"
+    assert calls[0][0] == "client"
+    assert calls[0][1]["trust_env"] is False
+    assert calls[0][1]["timeout"].connect == 5.0
+
+
+def test_request_protocol_probe_selects_chat_completions_when_the_responses_route_is_absent(monkeypatch):
+    _probe_http_client(
+        monkeypatch,
+        {
+            _CHAT: _probe_response(400, "application/json", {"message": "model: Field required"}),
+            _RESPONSES: _probe_response(404, "text/plain"),
+            _CONTROL: _ROUTED_CONTROL,
+        },
+    )
+
+    probe = probe_request_protocol("https://relay.example.test", "test-key")
+
+    assert probe.protocol is RequestProtocol.CHAT_COMPLETIONS
+    assert probe.outcome == model_catalog.PROBE_SINGLE
+
+
+def test_request_protocol_probe_prefers_responses_when_both_routes_answer(monkeypatch):
+    _probe_http_client(
+        monkeypatch,
+        {
+            _CHAT: _probe_response(400, "application/json", {"error": {"message": "model is required"}}),
+            _RESPONSES: _probe_response(400, "application/json", {"error": {"message": "model is required"}}),
+            _CONTROL: _ROUTED_CONTROL,
+        },
+    )
+
+    probe = probe_request_protocol("https://relay.example.test", "test-key")
+
+    assert probe.protocol is RequestProtocol.RESPONSES
+    assert probe.outcome == model_catalog.PROBE_BOTH
+
+
+def test_request_protocol_probe_accepts_a_422_validation_error(monkeypatch):
+    """Providers built on FastAPI answer 422 for an empty body, not 400."""
+
+    _probe_http_client(
+        monkeypatch,
+        {
+            _CHAT: _probe_response(422, "application/json", {"error": {"message": "missing field `messages`"}}),
+            _RESPONSES: _probe_response(422, "application/json", {"error": {"message": "missing field `model`"}}),
+            _CONTROL: _ROUTED_CONTROL,
+        },
+    )
+
+    probe = probe_request_protocol("https://relay.example.test", "test-key")
+
+    assert probe.protocol is RequestProtocol.RESPONSES
+    assert probe.outcome == model_catalog.PROBE_BOTH
+
+
+def test_request_protocol_probe_refuses_to_guess_when_the_control_path_is_rejected_too(monkeypatch):
+    """A gateway that validates the body before routing rejects every path alike.
+
+    Aliyun's token-plan endpoint answers a path that cannot exist with the same
+    "Required parameter model missing" error as a real route, so a rejected body
+    there proves nothing.
+    """
+
+    _probe_http_client(
+        monkeypatch,
+        {
+            _CHAT: _probe_response(400, "application/json", {"message": 'Required parameter "model" missing from request.'}),
+            _RESPONSES: _probe_response(400, "application/json", {"message": 'Required parameter "model" missing from request.'}),
+            _CONTROL: _probe_response(400, "application/json", {"message": 'Required parameter "model" missing from request.'}),
+        },
+    )
+
+    probe = probe_request_protocol("https://relay.example.test", "test-key")
+
+    assert probe.protocol is None
+    assert probe.outcome == model_catalog.PROBE_UNDETERMINED
+
+
+def test_request_protocol_probe_works_without_an_api_key(monkeypatch):
+    """A JSON auth rejection still proves the route reached the endpoint's API layer."""
+
+    calls = _probe_http_client(
+        monkeypatch,
+        {
+            _CHAT: _probe_response(200, "text/html"),
+            _RESPONSES: _probe_response(401, "application/json", {"code": "API_KEY_REQUIRED"}),
+            _CONTROL: _probe_response(200, "text/html"),
+        },
+    )
+
+    probe = probe_request_protocol("https://relay.example.test")
+
+    assert probe.protocol is RequestProtocol.RESPONSES
+    assert "Authorization" not in calls[1][1]
+
+
+def test_request_protocol_probe_stays_undetermined_when_a_gateway_authenticates_before_routing(monkeypatch):
+    """Every path then looks auth-gated, so the probe must not guess."""
+
+    _probe_http_client(
+        monkeypatch,
+        {
+            _CHAT: _probe_response(401, "application/json", {"code": "API_KEY_REQUIRED"}),
+            _RESPONSES: _probe_response(401, "application/json", {"code": "API_KEY_REQUIRED"}),
+            _CONTROL: _probe_response(401, "application/json", {"code": "API_KEY_REQUIRED"}),
+        },
+    )
+
+    probe = probe_request_protocol("https://relay.example.test")
+
+    assert probe.protocol is None
+    assert probe.outcome == model_catalog.PROBE_UNDETERMINED
+
+
+def test_request_protocol_probe_ignores_a_non_json_auth_page(monkeypatch):
+    """An SSO page in front of everything says nothing about the route."""
+
+    _probe_http_client(
+        monkeypatch,
+        {
+            _CHAT: _probe_response(401, "text/html"),
+            _RESPONSES: _probe_response(401, "text/html"),
+            _CONTROL: _probe_response(401, "text/html"),
+        },
+    )
+
+    assert probe_request_protocol("https://relay.example.test").outcome == model_catalog.PROBE_UNDETERMINED
+
+
+def test_request_protocol_probe_leaves_the_choice_alone_when_a_route_is_inconclusive(monkeypatch):
+    """Quota and server failures must never be read as "this protocol is unavailable"."""
+
+    _probe_http_client(
+        monkeypatch,
+        {
+            _CHAT: _probe_response(400, "application/json", {"error": {"message": "model is required"}}),
+            _RESPONSES: _probe_response(429, "application/json", {"error": {"message": "rate limited"}}),
+            _CONTROL: _ROUTED_CONTROL,
+        },
+    )
+
+    probe = probe_request_protocol("https://relay.example.test", "test-key")
+
+    assert probe.protocol is None
+    assert probe.outcome == model_catalog.PROBE_UNDETERMINED
+
+
+def test_request_protocol_probe_skips_a_missing_endpoint(monkeypatch):
+    calls = _probe_http_client(monkeypatch, {})
+
+    probe = probe_request_protocol("", "test-key")
+
+    assert probe.protocol is None
+    assert probe.outcome == model_catalog.PROBE_UNDETERMINED
+    assert calls == []
 
 
 def test_provider_model_discovery_dispatches_by_provider(monkeypatch):

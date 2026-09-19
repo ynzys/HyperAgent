@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { Bot, Check, Copy, CornerDownLeft, ExternalLink, Eye, EyeOff, Gauge, Globe, Grid2X2Plus, KeyRound, ListCollapse, Monitor, Moon, Palette, Rows3, Settings2, ShieldCheck, Sun, Trash2, Undo2, Zap, Download } from "lucide-react";
-import { api, ModelCatalog, ModelProvider, PermissionPolicy, Profile, Project, ProjectPermissionPreset, RequestProtocol, TransportMode, WebSearchProvider } from "./api";
+import { api, ModelCatalog, ModelProvider, PermissionPolicy, Profile, Project, ProjectPermissionPreset, ProtocolProbeOutcome, RequestProtocol, TransportMode, WebSearchProvider } from "./api";
 import type { AccentPreference, ChatDensity, ThemePreference } from "./appearance-types";
 import type { WebCapabilityDefaults } from "./web-defaults";
 import { ModelCapabilityEditor } from "./ModelCapabilityEditor";
@@ -127,6 +127,8 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
   const [apiKeyVisible, setApiKeyVisible] = useState(false);
   const [apiKeyCopied, setApiKeyCopied] = useState(false);
   const [requestProtocol, setRequestProtocol] = useState<RequestProtocol>("chat_completions");
+  const [protocolProbe, setProtocolProbe] = useState<{ protocol: RequestProtocol; outcome: ProtocolProbeOutcome } | null>(null);
+  const [detectingProtocol, setDetectingProtocol] = useState(false);
   const [transportMode, setTransportMode] = useState<TransportMode>("system");
   const [proxyUrl, setProxyUrl] = useState("");
   const [catalog, setCatalog] = useState<ModelCatalog | null>(null);
@@ -193,6 +195,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
     setApiKeyMasked(hasSavedApiKey);
     setApiKeyVisible(false);
     setRequestProtocol(selected?.request_protocol || "chat_completions");
+    setProtocolProbe(null);
     setTransportMode(selected?.transport_mode || "system");
     setProxyUrl(selected?.proxy_url || "");
     setNewModelId("");
@@ -357,6 +360,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
 
   function invalidateModelDiscovery() {
     setCatalogFromCurrentForm(false);
+    setProtocolProbe(null);
     if (!selected) {
       setCatalog(null);
       setModel("");
@@ -388,6 +392,37 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
       return [];
     } finally {
       setRefreshing(false);
+    }
+  }
+
+  async function detectProtocol() {
+    setDetectingProtocol(true);
+    setError(null);
+    try {
+      const result = await api.detectProfileProtocol({
+        id: selected?.id,
+        name: name.trim() || providerOption(provider).defaultName,
+        provider,
+        model: model.trim(),
+        base_url: baseUrl.trim(),
+        api_key: apiKeyMasked ? undefined : apiKey || undefined,
+        temperature: 0.2,
+        request_protocol: requestProtocol,
+        transport_mode: transportMode,
+        proxy_url: transportMode === "proxy" ? proxyUrl.trim() : "",
+      });
+      if (result.request_protocol) {
+        setRequestProtocol(result.request_protocol);
+        setProtocolProbe({ protocol: result.request_protocol, outcome: result.outcome });
+      } else {
+        setProtocolProbe(null);
+        setError(t("settings.protocolUndetermined"));
+      }
+    } catch (reason) {
+      setProtocolProbe(null);
+      setError((reason as Error).message);
+    } finally {
+      setDetectingProtocol(false);
     }
   }
 
@@ -863,8 +898,9 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
             <label>{t("settings.providerProtocol")}<select className="settings-select" aria-label={t("settings.providerProtocol")} value={provider} onChange={(event) => changeProvider(event.target.value as ModelProvider)}>{PROVIDER_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.value === "openai_compatible" ? t("settings.openAiCompatible") : option.value === "anthropic" ? t("settings.anthropic") : t("settings.gemini")}</option>)}</select><small>{providerPresentation.description}</small></label>
             <label>{t("settings.connectionName")}<input required value={name} onChange={(event) => { markFormEdited(); setName(event.target.value); }} placeholder="DeepSeek" /></label>
             <label>{t("settings.apiUrl")}<input aria-label={t("settings.apiUrl")} required={openAICompatible} type="url" value={baseUrl} onChange={(event) => { markFormEdited(); setBaseUrl(event.target.value); invalidateModelDiscovery(); }} placeholder={providerConfig.endpointPlaceholder} /><small>{providerPresentation.endpointHelp}</small></label>
+            {openAICompatible && <div className="model-field"><label>{t("settings.requestProtocol")}<select className="settings-select" aria-label={t("settings.requestProtocol")} value={requestProtocol} onChange={(event) => { markFormEdited(); setRequestProtocol(event.target.value as RequestProtocol); setProtocolProbe(null); }}><option value="chat_completions">{t("settings.chatCompletions")}</option><option value="responses">{t("settings.responses")}</option></select></label><button type="button" onClick={() => void detectProtocol()} disabled={detectingProtocol || !baseUrl.trim()}>{detectingProtocol ? t("settings.detectingProtocol") : t("settings.detectProtocol")}</button></div>}
+            {openAICompatible && protocolProbe && <small className="model-field-note">{protocolProbe.outcome === "both" ? t("settings.protocolBoth") : t("settings.protocolSingle", { protocol: protocolProbe.protocol === "responses" ? t("settings.responses") : t("settings.chatCompletions") })}</small>}
             <label>{t("settings.apiKey")}<div className="api-key-control"><input type={apiKeyVisible ? "text" : "password"} autoComplete="new-password" value={apiKey} onFocus={beginApiKeyEdit} onBlur={restoreApiKeyMask} onChange={(event) => { markFormEdited(); setApiKey(event.target.value); setApiKeyMasked(false); invalidateModelDiscovery(); }} placeholder={selected?.api_key_configured ? t("settings.enterReplacementKey") : providerPresentation.apiKeyPlaceholder} /><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void copyApiKey()} title={t("settings.copyApiKey")} aria-label={t("settings.copyApiKey")} disabled={!apiKey}>{apiKeyCopied ? <Check size={16} /> : <Copy size={16} />}</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void toggleApiKeyVisible()} title={apiKeyVisible ? t("settings.hideApiKey") : t("settings.showApiKey")} aria-label={apiKeyVisible ? t("settings.hideApiKey") : t("settings.showApiKey")}>{apiKeyVisible ? <EyeOff size={16} /> : <Eye size={16} />}</button></div></label>
-            {openAICompatible && <label>{t("settings.requestProtocol")}<select className="settings-select" value={requestProtocol} onChange={(event) => { markFormEdited(); setRequestProtocol(event.target.value as RequestProtocol); }}><option value="chat_completions">{t("settings.chatCompletions")}</option><option value="responses">{t("settings.responses")}</option></select></label>}
             <label>{t("settings.connectionRoute")}<select className="settings-select" value={transportMode} onChange={(event) => { markFormEdited(); setTransportMode(event.target.value as TransportMode); invalidateModelDiscovery(); }}><option value="system">{t("settings.systemProxy")}</option><option value="direct">{t("settings.directConnection")}</option><option value="proxy">{t("settings.customProxy")}</option></select></label>
             {transportMode === "proxy" && <label>{t("settings.proxyUrl")}<input required type="url" value={proxyUrl} onChange={(event) => { markFormEdited(); setProxyUrl(event.target.value); invalidateModelDiscovery(); }} placeholder="http://127.0.0.1:7890" /></label>}
             <div className="model-field"><label>{t("settings.modelList")}{modelControl}</label>{catalogModelIds.includes(model) && <button type="button" className="model-remove" onClick={() => void removeModelId(model)} title={t("settings.removeModelFromList")} aria-label={t("settings.removeModel")}>{t("settings.removeModel")}</button>}<button type="button" onClick={() => void refreshModels()} disabled={refreshing || !canRefreshModels}>{refreshing ? t("settings.loadingModels") : t("settings.refresh")}</button></div>

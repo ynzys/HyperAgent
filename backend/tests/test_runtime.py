@@ -5,6 +5,7 @@ import os
 import sys
 import threading
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import datetime, timezone
 from io import BytesIO
 from itertools import repeat
@@ -1084,6 +1085,99 @@ def test_anthropic_provider_reuses_scoped_direct_http_client(tmp_path: Path):
         assert provider_client._client._trust_env is False
     finally:
         http_client.close()
+
+
+def _openai_compatible_request(tmp_path: Path, *, request_protocol: str = "chat_completions") -> RunRequest:
+    now = datetime.now(timezone.utc)
+    return RunRequest(
+        run_id="run-1",
+        thread_id="thread-1",
+        project_path=tmp_path,
+        prompt="hello",
+        profile=ModelProfile(
+            id="profile-1",
+            name="Relay",
+            provider=ModelProvider.OPENAI_COMPATIBLE,
+            base_url="https://relay.example.test",
+            model="relay-model",
+            api_key_env="HYDROAGENT_TEST_API_KEY",
+            request_protocol=request_protocol,
+            api_key_configured=True,
+            created_at=now,
+            updated_at=now,
+        ),
+    )
+
+
+def test_model_route_evidence_records_a_non_api_model_response():
+    import httpx
+
+    evidence: dict[str, str] = {}
+    runtime._record_model_route_evidence(
+        httpx.Response(
+            200,
+            headers={"content-type": "text/html; charset=utf-8"},
+            request=httpx.Request("POST", "https://relay.example.test/chat/completions"),
+        ),
+        evidence,
+    )
+    assert evidence == {"content_type": "text/html"}
+
+    runtime._record_model_route_evidence(
+        httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            request=httpx.Request("POST", "https://relay.example.test/chat/completions"),
+        ),
+        evidence,
+    )
+    runtime._record_model_route_evidence(
+        httpx.Response(
+            200,
+            headers={"content-type": "text/html"},
+            request=httpx.Request("GET", "https://relay.example.test/models"),
+        ),
+        evidence,
+    )
+    assert evidence == {"content_type": "text/html"}
+
+
+def test_empty_stream_error_names_the_request_protocol_to_change(tmp_path: Path):
+    request = _openai_compatible_request(tmp_path)
+
+    message = runtime._model_error_message(
+        ValueError("No generations found in stream."),
+        request,
+        {"content_type": "text/html"},
+    )
+
+    assert "https://relay.example.test answered text/html" in message
+    assert "request protocol (Chat Completions)" in message
+    assert "switch Request protocol to Responses" in message
+
+
+def test_empty_stream_error_without_route_evidence_still_names_the_protocol(tmp_path: Path):
+    message = runtime._model_error_message(
+        ValueError("No generation chunks were returned"),
+        _openai_compatible_request(tmp_path, request_protocol="responses"),
+        {},
+    )
+
+    assert "returned no model output" in message
+    assert "switch Request protocol to Chat Completions" in message
+
+
+def test_unrelated_model_errors_keep_their_original_message(tmp_path: Path):
+    request = _openai_compatible_request(tmp_path)
+
+    assert runtime._model_error_message(ValueError("Error code: 404"), request, {}) == "Error code: 404"
+    assert (
+        runtime._model_error_message(ValueError("No generations found in stream."), _openai_compatible_request(tmp_path), {})
+        != "No generations found in stream."
+    )
+
+    anthropic = replace(request, profile=request.profile.model_copy(update={"provider": ModelProvider.ANTHROPIC}))
+    assert runtime._model_error_message(ValueError("No generations found in stream."), anthropic, {}) == "No generations found in stream."
 
 
 def test_anthropic_standard_stream_tolerates_mapping_context_management():

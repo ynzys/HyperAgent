@@ -8,7 +8,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
-from .models import ModelProvider, TransportMode, normalize_model_provider, normalize_transport_settings
+from .models import ModelProvider, RequestProtocol, TransportMode, normalize_model_provider, normalize_transport_settings
 
 
 @dataclass(frozen=True)
@@ -66,6 +66,144 @@ def model_http_client(
 
     with httpx.Client(**kwargs) as client:
         yield client
+
+
+_ROUTE_PRESENT = "present"
+_ROUTE_GATED = "gated"
+_ROUTE_ABSENT = "absent"
+_ROUTE_UNKNOWN = "unknown"
+
+PROBE_SINGLE = "single"
+PROBE_BOTH = "both"
+PROBE_UNDETERMINED = "undetermined"
+PROBE_UNSUPPORTED = "unsupported"
+
+# The two OpenAI-compatible request surfaces a saved Profile can select.
+_PROTOCOL_PROBE_PATHS: tuple[tuple[RequestProtocol, str], ...] = (
+    (RequestProtocol.CHAT_COMPLETIONS, "chat/completions"),
+    (RequestProtocol.RESPONSES, "responses"),
+)
+
+# A path that cannot exist. Some gateways validate the request body before they
+# match a route, so they reject an empty body on this path exactly as they do on
+# a real one; that control is what separates "the route rejected the body" from
+# "the gateway rejects every body".
+_ROUTE_PROBE_CONTROL_PATH = "hydroagent-route-probe-not-a-route"
+
+# A gateway that authenticates before routing answers every path with the same
+# rejection, so these say nothing about whether the route itself exists.
+_GATED_PROBE_STATUSES = frozenset({401, 403})
+_INCONCLUSIVE_PROBE_STATUSES = frozenset({407, 408, 429})
+
+
+@dataclass(frozen=True)
+class ProtocolProbe:
+    """Which request protocol this endpoint should be configured with."""
+
+    protocol: RequestProtocol | None
+    outcome: str
+
+
+def _probe_route(client: httpx.Client, endpoint: str, api_key: str) -> str:
+    """Classify one request-protocol route without running any inference.
+
+    An empty JSON body is rejected by the route's own parameter validation when
+    the route exists: the endpoint answers 4xx with a JSON API error. A relay
+    that does not implement the route answers with its own 404, or with a
+    non-JSON page such as a single-page-app fallback.
+
+    A JSON auth rejection is weaker evidence: it proves the request reached the
+    endpoint's API layer, but a gateway that authenticates before routing
+    returns the same answer for paths it does not serve.
+    """
+
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    try:
+        response = client.post(endpoint, headers=headers, json={})
+    except httpx.HTTPError:
+        return _ROUTE_UNKNOWN
+
+    status = response.status_code
+    if status in _INCONCLUSIVE_PROBE_STATUSES or status >= 500:
+        return _ROUTE_UNKNOWN
+    is_json = "json" in response.headers.get("content-type", "").lower()
+    if status in _GATED_PROBE_STATUSES:
+        return _ROUTE_GATED if is_json else _ROUTE_UNKNOWN
+    if status == 404 or not is_json:
+        return _ROUTE_ABSENT
+    if 400 <= status < 500:
+        # The route's own request validation rejected the empty body. Providers
+        # answer 400 or 422 depending on their framework.
+        try:
+            payload = response.json()
+        except (json.JSONDecodeError, ValueError):
+            return _ROUTE_ABSENT
+        return _ROUTE_PRESENT if isinstance(payload, dict) else _ROUTE_ABSENT
+    return _ROUTE_UNKNOWN
+
+
+def _recommend_protocol(chat: str, responses: str) -> tuple[RequestProtocol | None, str]:
+    """Prefer Responses whenever the endpoint is proven to serve it.
+
+    An endpoint that only proves one route is still enough to configure the
+    Profile correctly, because the other route is then answered by the relay's
+    own fallback page, which the model client can only report as an empty
+    stream. When both routes answer, Responses is preferred.
+    """
+
+    if responses == _ROUTE_PRESENT:
+        return RequestProtocol.RESPONSES, PROBE_BOTH if chat == _ROUTE_PRESENT else PROBE_SINGLE
+    if responses == _ROUTE_GATED and chat == _ROUTE_ABSENT:
+        return RequestProtocol.RESPONSES, PROBE_SINGLE
+    if chat == _ROUTE_PRESENT and responses == _ROUTE_ABSENT:
+        return RequestProtocol.CHAT_COMPLETIONS, PROBE_SINGLE
+    if chat == _ROUTE_GATED and responses == _ROUTE_ABSENT:
+        return RequestProtocol.CHAT_COMPLETIONS, PROBE_SINGLE
+    return None, PROBE_UNDETERMINED
+
+
+def probe_request_protocol(
+    base_url: str,
+    api_key: str = "",
+    *,
+    transport_mode: TransportMode | str | None = TransportMode.SYSTEM,
+    proxy_url: str | None = None,
+) -> ProtocolProbe:
+    """Probe which request protocol this endpoint serves.
+
+    The probe sends no model request, so it costs no tokens and works without an
+    API key: a JSON auth rejection still proves the route reached the endpoint's
+    API layer. A gateway that authenticates before routing hides that difference,
+    and a gateway that validates the body before routing rejects a path that
+    cannot exist just like a real one. Both are reported as
+    `PROBE_UNDETERMINED` instead of a guess.
+    """
+
+    normalized = normalize_base_url(base_url)
+    if not normalized:
+        return ProtocolProbe(None, PROBE_UNDETERMINED)
+    try:
+        with model_http_client(transport_mode, proxy_url, timeout=httpx.Timeout(10.0, connect=5.0)) as client:
+            verdicts = {
+                protocol: _probe_route(client, f"{normalized}/{path}", api_key)
+                for protocol, path in _PROTOCOL_PROBE_PATHS
+            }
+            control = _probe_route(client, f"{normalized}/{_ROUTE_PROBE_CONTROL_PATH}", api_key)
+    except httpx.HTTPError:
+        return ProtocolProbe(None, PROBE_UNDETERMINED)
+
+    if control != _ROUTE_ABSENT:
+        # The endpoint treats a path that cannot exist the same way it treats a
+        # real one, so a rejected body proves nothing about the route.
+        return ProtocolProbe(None, PROBE_UNDETERMINED)
+
+    protocol, outcome = _recommend_protocol(
+        verdicts[RequestProtocol.CHAT_COMPLETIONS],
+        verdicts[RequestProtocol.RESPONSES],
+    )
+    return ProtocolProbe(protocol, outcome)
 
 
 def _positive_integer(item: dict[str, object], names: tuple[str, ...]) -> int | None:

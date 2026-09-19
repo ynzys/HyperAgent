@@ -36,7 +36,13 @@ from .product import (
     resolve_state_root,
 )
 from .agents import AgentManager
-from .model_catalog import DiscoveredModel, fetch_provider_model_catalog, normalize_base_url
+from .model_catalog import (
+    PROBE_UNSUPPORTED,
+    DiscoveredModel,
+    fetch_provider_model_catalog,
+    normalize_base_url,
+    probe_request_protocol,
+)
 from .mcp import (
     McpManager,
     McpNpmInstallRequest,
@@ -2129,6 +2135,41 @@ def preview_profile_models(body: ProfileRequest):
             proxy_url=body.proxy_url,
         )
         return preview_model_catalog_response(base_url, models)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/model-profiles/models/detect-protocol")
+def detect_profile_protocol(body: ProfileRequest):
+    """Report which request protocol this endpoint serves, without listing models.
+
+    The probe sends no model request, so it needs no API key. A saved Profile's
+    stored key is reused when the form does not carry one.
+    """
+
+    try:
+        base_url = normalize_base_url(body.base_url)
+        if not base_url:
+            raise ValueError("Set an API URL before detecting the request protocol")
+        if not is_openai_compatible_provider(body.provider):
+            return {"base_url": base_url, "request_protocol": None, "outcome": PROBE_UNSUPPORTED}
+        api_key = body.api_key or ""
+        if not api_key and body.id:
+            profile = store.profile_or_raise(body.id)
+            api_key = local_env.value(profile.api_key_env)
+        probe = probe_request_protocol(
+            base_url,
+            api_key,
+            transport_mode=body.transport_mode,
+            proxy_url=body.proxy_url,
+        )
+        return {
+            "base_url": base_url,
+            "request_protocol": probe.protocol.value if probe.protocol else None,
+            "outcome": probe.outcome,
+        }
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:

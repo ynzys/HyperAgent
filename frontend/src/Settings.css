@@ -1003,6 +1003,7 @@
 .profile-form label,
 .environment-variable-head { font-size: var(--font-size-label); line-height: 1.4; }
 .profile-form label small { font-size: var(--font-size-help); line-height: 1.55; }
+.model-field-note { display: block; color: var(--text-secondary); font-size: var(--font-size-help); line-height: 1.55; }
 .profile-form input,
 .environment-variable-row input,
 .settings-select { min-height: var(--control-height); font-size: var(--font-size-control); line-height: 1.4; }

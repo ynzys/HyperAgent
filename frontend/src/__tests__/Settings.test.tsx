@@ -245,6 +245,89 @@ describe("Settings model capabilities", () => {
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
   });
 
+  it("detects the request protocol from its own button and keeps Refresh list-only", async () => {
+    vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
+    const previewProfileModels = vi.spyOn(api, "previewProfileModels").mockResolvedValue(catalog);
+    const detectProfileProtocol = vi.spyOn(api, "detectProfileProtocol").mockResolvedValue({
+      base_url: profile.base_url,
+      request_protocol: "responses",
+      outcome: "single",
+    });
+    renderSettings();
+
+    const protocolSelect = await screen.findByLabelText("Request protocol");
+    expect(protocolSelect).toHaveValue("chat_completions");
+
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+
+    await waitFor(() => expect(previewProfileModels).toHaveBeenCalled());
+    expect(detectProfileProtocol).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Request protocol")).toHaveValue("chat_completions");
+    expect(screen.queryByText(/supports Responses/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Detect" }));
+
+    await waitFor(() => expect(screen.getByLabelText("Request protocol")).toHaveValue("responses"));
+    expect(screen.getByText("This endpoint supports Responses; it was selected.")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Request protocol"), { target: { value: "chat_completions" } });
+
+    expect(screen.getByLabelText("Request protocol")).toHaveValue("chat_completions");
+    expect(screen.queryByText("This endpoint supports Responses; it was selected.")).not.toBeInTheDocument();
+  });
+
+  it("prefers Responses when the endpoint serves both request protocols", async () => {
+    vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
+    vi.spyOn(api, "detectProfileProtocol").mockResolvedValue({
+      base_url: profile.base_url,
+      request_protocol: "responses",
+      outcome: "both",
+    });
+    renderSettings();
+
+    await screen.findByLabelText("Request protocol");
+    fireEvent.click(screen.getByRole("button", { name: "Detect" }));
+
+    await waitFor(() => expect(screen.getByLabelText("Request protocol")).toHaveValue("responses"));
+    expect(screen.getByText("This endpoint supports both protocols; Responses was preferred.")).toBeInTheDocument();
+  });
+
+  it("keeps the selected request protocol when the probe cannot decide", async () => {
+    vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
+    vi.spyOn(api, "detectProfileProtocol").mockResolvedValue({
+      base_url: profile.base_url,
+      request_protocol: null,
+      outcome: "undetermined",
+    });
+    renderSettings();
+
+    await screen.findByLabelText("Request protocol");
+    fireEvent.click(screen.getByRole("button", { name: "Detect" }));
+
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Could not determine the supported protocol."));
+    expect(screen.getByLabelText("Request protocol")).toHaveValue("chat_completions");
+  });
+
+  it("detects the protocol without an API key", async () => {
+    vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
+    const detectProfileProtocol = vi.spyOn(api, "detectProfileProtocol").mockResolvedValue({
+      base_url: profile.base_url,
+      request_protocol: "responses",
+      outcome: "single",
+    });
+    render(<Settings profiles={[]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} onChatDensityChange={() => {}} onWebCapabilityDefaultsChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()} />);
+
+    fireEvent.change(screen.getByLabelText("API URL"), { target: { value: "https://relay.example.test/v1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Detect" }));
+
+    await waitFor(() => expect(detectProfileProtocol).toHaveBeenCalledWith(expect.objectContaining({
+      base_url: "https://relay.example.test/v1",
+      api_key: undefined,
+    })));
+    await waitFor(() => expect(screen.getByLabelText("Request protocol")).toHaveValue("responses"));
+    expect(screen.getByRole("button", { name: "Refresh" })).toBeDisabled();
+  });
+
   it("shows a saved provider-native profile's actual API URL", async () => {
     const geminiProfile: Profile = {
       ...profile,

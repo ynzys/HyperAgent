@@ -204,6 +204,8 @@ export type ModelCapabilityInput = {
   vision_input?: boolean;
 };
 export type ModelCatalog = { base_url: string; models: string[]; capabilities: ModelCapability[] };
+export type ProtocolProbeOutcome = "single" | "both" | "undetermined" | "unsupported";
+export type ProtocolProbe = { base_url: string; request_protocol: RequestProtocol | null; outcome: ProtocolProbeOutcome };
 export type ContextSettings = { auto_compact_threshold: number };
 export type PermissionDecision = "allow" | "interrupt" | "deny";
 export type ExecutionBackend = "filesystem" | "local_shell";
@@ -700,6 +702,7 @@ export const api = {
   profileApiKey: (id: string) => request<{ api_key: string }>(`/model-profiles/${id}/api-key`, undefined, false, true),
   profileModels: (id: string) => request<ModelCatalog>(`/model-profiles/${id}/models`),
   previewProfileModels: (profile: ProfileInput) => request<ModelCatalog>("/model-profiles/models/preview", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(profile) }),
+  detectProfileProtocol: (profile: ProfileInput) => request<ProtocolProbe>("/model-profiles/models/detect-protocol", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(profile) }),
   refreshProfileModels: (id: string) => request<ModelCatalog>(`/model-profiles/${id}/models/refresh`, { method: "POST" }),
   saveModelCapability: (id: string, capability: ModelCapabilityInput) => request<ModelCapability>(`/model-profiles/${id}/model-capabilities`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(capability) }),
   deleteModelCapability: (id: string, modelId: string) => request<ModelCatalog>(`/model-profiles/${id}/model-capabilities?model_id=${encodeURIComponent(modelId)}`, { method: "DELETE" }),

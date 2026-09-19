@@ -3279,6 +3279,67 @@ def _attachment_hydration_policy(
     return AttachmentHydrationMiddleware()
 
 
+_MODEL_ENDPOINT_PATHS = ("/chat/completions", "/responses")
+_MODEL_STREAM_CONTENT_TYPES = ("text/event-stream", "application/json")
+# Labels match the Request protocol options in Settings.
+_REQUEST_PROTOCOL_LABELS = {
+    RequestProtocol.CHAT_COMPLETIONS: "Chat Completions",
+    RequestProtocol.RESPONSES: "Responses",
+}
+# `langchain_core` raises these when a model call produced no output at all.
+_EMPTY_MODEL_OUTPUT_SIGNATURES = (
+    "No generations found in stream",
+    "No generation chunks were returned",
+)
+
+
+def _record_model_route_evidence(response: Any, evidence: dict[str, str]) -> None:
+    """Remember a model response that came back on the wrong route.
+
+    A relay that does not implement the configured request protocol answers the
+    model call with its own page instead of an API response. That is invisible in
+    the parsed result — the stream is simply empty — so the content type is kept
+    as evidence for the error message.
+    """
+
+    request = getattr(response, "request", None)
+    url = getattr(request, "url", None)
+    if url is None:
+        return
+    if not urlsplit(str(url)).path.endswith(_MODEL_ENDPOINT_PATHS):
+        return
+    content_type = (response.headers.get("content-type") or "").split(";")[0].strip().lower()
+    if content_type and not any(accepted in content_type for accepted in _MODEL_STREAM_CONTENT_TYPES):
+        evidence["content_type"] = content_type
+
+
+def _model_error_message(exc: BaseException, request: RunRequest, evidence: dict[str, str]) -> str:
+    """Explain the empty-stream failure that a wrong request protocol produces."""
+
+    message = str(exc)
+    profile = request.profile
+    if profile is None or profile.provider is not ModelProvider.OPENAI_COMPATIBLE:
+        return message
+    if not any(signature in message for signature in _EMPTY_MODEL_OUTPUT_SIGNATURES):
+        return message
+
+    configured = _REQUEST_PROTOCOL_LABELS[profile.request_protocol]
+    alternative = _REQUEST_PROTOCOL_LABELS[
+        RequestProtocol.CHAT_COMPLETIONS
+        if profile.request_protocol is RequestProtocol.RESPONSES
+        else RequestProtocol.RESPONSES
+    ]
+    endpoint = profile.base_url or "the configured API URL"
+    if evidence.get("content_type"):
+        reason = f"{endpoint} answered {evidence['content_type']} instead of a model response"
+    else:
+        reason = f"{endpoint} returned no model output"
+    return (
+        f"{reason}. The configured request protocol ({configured}) is probably not implemented by this endpoint. "
+        f"Open Settings → Models and switch Request protocol to {alternative}, then run again."
+    )
+
+
 @contextmanager
 def _model_transport(request: RunRequest, *, event_hooks: dict[str, Any] | None = None) -> Iterator[Any | None]:
     if request.profile.provider not in {ModelProvider.OPENAI_COMPATIBLE, ModelProvider.ANTHROPIC}:
@@ -3665,6 +3726,11 @@ class DeepAgentsAdapter:
                 },
             )
 
+        # Evidence that the configured request protocol is not the route this
+        # endpoint implements. Written by the transport hook, read by the error
+        # handler below.
+        model_route_evidence: dict[str, str] = {}
+
         try:
             checkpoint_path = self.runtime_dir / "langgraph.sqlite3"
             loop = asyncio.get_running_loop()
@@ -3872,6 +3938,7 @@ class DeepAgentsAdapter:
 
                     def response_headers_received(response: Any) -> None:
                         log_timing("model_http_response_headers", status=response.status_code)
+                        _record_model_route_evidence(response, model_route_evidence)
 
                     # langchain-openai drops provider reasoning fields while
                     # parsing, so the wire bytes are tapped as they stream.
@@ -4565,7 +4632,11 @@ class DeepAgentsAdapter:
         except Exception as exc:
             yield RuntimeEvent(
                 kind="error",
-                payload={"code": "runtime_error", "message": str(exc), "exception_type": type(exc).__name__},
+                payload={
+                    "code": "runtime_error",
+                    "message": _model_error_message(exc, request, model_route_evidence),
+                    "exception_type": type(exc).__name__,
+                },
             )
 
     async def compact(self, request: RunRequest) -> ManualCompactionResult:

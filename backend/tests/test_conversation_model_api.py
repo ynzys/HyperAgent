@@ -2,6 +2,9 @@ import importlib
 from pathlib import Path
 
 from fastapi.testclient import TestClient
+
+from app.model_catalog import PROBE_BOTH, PROBE_SINGLE, ProtocolProbe
+from app.models import RequestProtocol
 from app.product import env_name
 
 
@@ -191,6 +194,105 @@ def test_provider_native_profiles_save_and_use_provider_model_refresh(tmp_path: 
             "proxy_url": "http://proxy.example.test:8080",
         },
     ]
+
+
+def test_detect_protocol_endpoint_reports_the_recommendation_without_a_key(monkeypatch, tmp_path: Path):
+    monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
+    import app.main as main
+
+    main = importlib.reload(main)
+    client = TestClient(main.app)
+    probed: list[dict[str, object]] = []
+
+    def fake_probe(base_url, api_key, *, transport_mode, proxy_url):
+        probed.append({"base_url": base_url, "api_key": api_key, "transport_mode": transport_mode, "proxy_url": proxy_url})
+        return ProtocolProbe(RequestProtocol.RESPONSES, PROBE_SINGLE)
+
+    monkeypatch.setattr(main, "probe_request_protocol", fake_probe)
+
+    detected = client.post(
+        "/model-profiles/models/detect-protocol",
+        json={"name": "Relay", "base_url": "https://relay.example.test/v1", "transport_mode": "direct"},
+    )
+
+    assert detected.status_code == 200
+    assert detected.json() == {
+        "base_url": "https://relay.example.test/v1",
+        "request_protocol": "responses",
+        "outcome": "single",
+    }
+    assert probed == [
+        {
+            "base_url": "https://relay.example.test/v1",
+            "api_key": "",
+            "transport_mode": "direct",
+            "proxy_url": "",
+        }
+    ]
+
+    without_url = client.post("/model-profiles/models/detect-protocol", json={"name": "Relay", "base_url": ""})
+    assert without_url.status_code == 400
+    assert len(probed) == 1
+
+
+def test_detect_protocol_endpoint_reuses_a_saved_key_and_skips_provider_native(monkeypatch, tmp_path: Path):
+    monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
+    import app.main as main
+
+    main = importlib.reload(main)
+    client = TestClient(main.app)
+    saved = client.post(
+        "/model-profiles",
+        json={"name": "Existing", "base_url": "https://relay.example.test/v1", "model": "relay-model", "api_key": "saved-key"},
+    ).json()
+    probed: list[str] = []
+
+    def fake_probe(base_url, api_key, *, transport_mode, proxy_url):
+        probed.append(api_key)
+        return ProtocolProbe(RequestProtocol.CHAT_COMPLETIONS, PROBE_BOTH)
+
+    monkeypatch.setattr(main, "probe_request_protocol", fake_probe)
+
+    detected = client.post(
+        "/model-profiles/models/detect-protocol",
+        json={"id": saved["id"], "name": "Existing", "base_url": saved["base_url"]},
+    )
+
+    assert detected.status_code == 200
+    assert detected.json()["request_protocol"] == "chat_completions"
+    assert detected.json()["outcome"] == "both"
+    assert probed == ["saved-key"]
+
+    native = client.post(
+        "/model-profiles/models/detect-protocol",
+        json={"name": "Claude", "provider": "anthropic", "model": "claude-sonnet-4-5"},
+    )
+
+    assert native.status_code == 200
+    assert native.json()["outcome"] == "unsupported"
+    assert native.json()["request_protocol"] is None
+    assert probed == ["saved-key"]
+
+
+def test_preview_keeps_listing_models_without_probing_the_protocol(monkeypatch, tmp_path: Path):
+    monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
+    import app.main as main
+
+    main = importlib.reload(main)
+    client = TestClient(main.app)
+    monkeypatch.setattr(main, "fetch_provider_model_catalog", lambda *_args, **_kwargs: ["model-a"])
+    probed: list[str] = []
+    monkeypatch.setattr(main, "probe_request_protocol", lambda *args, **kwargs: probed.append("probe"))
+
+    preview = client.post(
+        "/model-profiles/models/preview",
+        json={"name": "Relay", "base_url": "https://relay.example.test/v1", "api_key": "relay-key"},
+    )
+
+    assert preview.status_code == 200
+    assert preview.json()["models"] == ["model-a"]
+    assert "request_protocol" not in preview.json()
+    assert probed == []
 
 
 def test_unsaved_profile_preview_does_not_persist_a_catalog_or_change_saved_profiles(tmp_path: Path, monkeypatch):

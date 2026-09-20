@@ -282,6 +282,29 @@ describe("App transcript scrolling", () => {
     expect(await screen.findByRole("button", { name: "Network capability: Web search" })).toBeInTheDocument();
   });
 
+  it("keeps the configured network capabilities after the reader types", async () => {
+    localStorage.clear();
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
+    vi.spyOn(api, "conversation").mockResolvedValue(detail);
+    vi.spyOn(api, "contextUsage").mockResolvedValue({});
+
+    render(<App />);
+    const projectExpander = await screen.findByLabelText(/(Expand|Collapse) chats for Demo/);
+    if (projectExpander.getAttribute("aria-label")?.startsWith("Expand")) fireEvent.click(projectExpander);
+    fireEvent.click((await screen.findByText("Existing chat")).closest("button")!);
+    await screen.findByText("Existing response");
+    await screen.findByRole("button", { name: "Network capability: Web search" });
+
+    // The first keystroke materializes the session state. Seeding that write from an
+    // empty state instead of the same defaults silently turned the capability back off.
+    fireEvent.change(screen.getByPlaceholderText("Ask about this project..."), { target: { value: "hello" } });
+
+    expect(screen.getByRole("button", { name: "Network capability: Web search" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Network capability: Off" })).not.toBeInTheDocument();
+  });
+
   it("returns an existing chat to the bottom after closing settings", async () => {
     const scrollTo = vi.fn();
     Object.defineProperties(HTMLDivElement.prototype, {

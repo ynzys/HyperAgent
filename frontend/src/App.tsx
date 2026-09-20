@@ -192,7 +192,10 @@ export function App() {
     if (!conversationId) return;
     setComposerSessionStates((current) => ({
       ...current,
-      [conversationId]: updater(current[conversationId] || EMPTY_COMPOSER_SESSION_STATE),
+      // Seed from the same defaults the reader is looking at. An empty seed would
+      // drop the configured web capabilities the moment the first keystroke
+      // materialized the session state.
+      [conversationId]: updater(current[conversationId] || defaultComposerSessionState),
     }));
   }
 

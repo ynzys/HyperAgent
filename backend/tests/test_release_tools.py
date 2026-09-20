@@ -105,6 +105,54 @@ def test_update_manifest_notes_come_from_changelog_section(tmp_path: Path) -> No
     assert manifest_tool.changelog_notes(changelog, "0.2.99") == ""
 
 
+def test_download_page_offers_install_help_above_the_installers(tmp_path: Path) -> None:
+    """The install notes are a shortcut past a blocked first launch, not a footer."""
+
+    download_page = load_script("make-download-page.py")
+    manifest = tmp_path / "latest.json"
+    payload = {
+        "version": "0.2.43",
+        "platforms": {
+            "darwin-aarch64": {
+                "url": "https://updates.example.test/hydroagent/releases/v0.2.43/HydroAgent_aarch64.app.tar.gz",
+                "signature": "signature",
+            },
+            "windows-x86_64": {
+                "url": "https://updates.example.test/hydroagent/releases/v0.2.43/HydroAgent_x64-setup.exe",
+                "signature": "signature",
+            },
+        },
+    }
+    manifest.write_text(json.dumps(payload) + chr(10), encoding="utf-8")
+    out = tmp_path / "download.html"
+    old = sys.argv
+    sys.argv = [
+        "make-download-page.py",
+        "--manifest",
+        str(manifest),
+        "--dist",
+        str(tmp_path),
+        "--base-url",
+        "https://updates.example.test/hydroagent/releases",
+        "--out",
+        str(out),
+    ]
+    try:
+        assert download_page.main() == 0
+    finally:
+        sys.argv = old
+    page = out.read_text(encoding="utf-8")
+
+    releases = page.index('<section class="release">')
+    assert page.index('href="macos-install.html"') < releases
+    assert page.index('href="windows-install.html"') < releases
+    # The heading still leads the page, so the help block sits between it and the cards.
+    assert page.index('<p class="sub">') < page.index('href="macos-install.html"')
+    # The block now separates itself from the cards below instead of the page above.
+    help_css = page.split(".help-links", 1)[1].split(".help {", 1)[0]
+    assert "margin:0 0 28px" in help_css
+
+
 def test_download_page_keeps_long_badge_labels_on_one_line(tmp_path: Path) -> None:
     download_page = load_script("make-download-page.py")
     manifest = tmp_path / "latest.json"

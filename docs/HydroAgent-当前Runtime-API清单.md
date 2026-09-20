@@ -1,7 +1,7 @@
 # HydroAgent 当前 Runtime API 清单
 
 > 事实来源：`backend/app/main.py` 路由与 `frontend/src/api.ts` 的实际消费。
-> 复核日期：2026-08-07。当前版本带 `id:` 前缀与 `last-event-id`/`after` 续传的 SSE 事件流（见 [B3 修复]）。
+> 复核日期：2026-09-20。当前版本带 `id:` 前缀与 `last-event-id`/`after` 续传的 SSE 事件流（见 [B3 修复]）。
 >
 > 本文只列**当前可用**的 HTTP/SSE 合同，不展开未来设计 API。设计文档中的目标接口一律不算当前合同，两者冲突时以本文与代码为准。
 
@@ -53,7 +53,7 @@
 | POST | `/runs/{id}/cancel` | 取消 Run（尽力而为）。 |
 | GET | `/runs/{id}/events` | SSE 事件流；支持 `last-event-id` 头或 `after=` 参数续传；结束事件为 `event: end`。 |
 
-SSE 事件 kind：`runtime`、`run.status`、`assistant_delta`、`context_compacted`、`context_summary`、`approval_required`、`approval_resolved`、`completed`、`error`、`cancelled`、`end`。
+SSE 事件 kind（完整语义与载荷见 [RunEvent 当前合同](RunEvent-当前合同.md)）：`runtime`、`run.status`、`assistant_delta`、`assistant_reasoning`、`assistant.segment`、`context_compacted`、`context_summary`、`tool.started`、`tool.completed`、`tool.failed`、`approval_required`、`approval_resolved`、`skill.loaded`、`capability.snapshot.updated`、`vision_input_rejected`、`model_usage`、`completed`、`error`、`cancelled`、`end`。
 
 ## 5. 模型与资源
 
@@ -64,6 +64,7 @@ SSE 事件 kind：`runtime`、`run.status`、`assistant_delta`、`context_compac
 | DELETE | `/model-profiles/{id}` | 删除 Profile。 |
 | POST | `/model-profiles/{id}/default` | 设为默认。 |
 | POST | `/model-profiles/models/preview` | 未保存连接发现模型。 |
+| POST | `/model-profiles/models/detect-protocol` | 探测端点支持 `chat/completions` 还是 `responses`，不发模型请求、不消耗 token。 |
 | GET | `/model-profiles/{id}/models` | 已缓存模型目录。 |
 | POST | `/model-profiles/{id}/models/refresh` | 刷新模型目录。 |
 | PUT/DELETE | `/model-profiles/{id}/model-capabilities` | 保存/删除模型能力（`context_window`、`vision_state`：`supported` / `unsupported` / `unknown`），来源记为 `manual`；`unknown` 以 `vision_source=unknown` 存储。 |

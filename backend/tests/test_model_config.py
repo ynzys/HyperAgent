@@ -800,7 +800,10 @@ def test_discovery_reads_the_advertised_modality_list(monkeypatch):
 
 
 def test_builtin_vision_input_covers_names_a_relay_never_advertises():
-    assert model_catalog.builtin_vision_input("openai_compatible", "gpt-5.6-terra") is True
+    # `gpt-4o` is a long-lived entry in the provider package's table. A newer name
+    # that table does not carry yet would answer `None`, so asserting on one would
+    # test the installed dependency rather than this function.
+    assert model_catalog.builtin_vision_input("openai_compatible", "gpt-4o") is True
     assert model_catalog.builtin_vision_input("anthropic", "claude-opus-5") is True
     assert model_catalog.builtin_vision_input("openai_compatible", "qwen3.8-max") is None
     # Gemini has no built-in profile table to consult.
@@ -812,7 +815,7 @@ def test_provider_catalog_fills_vision_from_the_builtin_table(monkeypatch):
         model_catalog,
         "fetch_openai_model_catalog",
         lambda *_args, **_kwargs: [
-            DiscoveredModel("gpt-5.6-terra"),
+            DiscoveredModel("gpt-4o"),
             DiscoveredModel("qwen3.8-max", vision_input=False),
         ],
     )
@@ -820,7 +823,7 @@ def test_provider_catalog_fills_vision_from_the_builtin_table(monkeypatch):
     models = fetch_provider_model_catalog("openai_compatible", "https://relay.example.test/v1", "key")
 
     assert [(model.model_id, model.vision_input) for model in models] == [
-        ("gpt-5.6-terra", True),
+        ("gpt-4o", True),
         ("qwen3.8-max", False),
     ]
 

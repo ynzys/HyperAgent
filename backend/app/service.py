@@ -1075,6 +1075,9 @@ class RuntimeService:
                 project = self.store.project(conversation.project_id)
                 binding = self.store.binding(conversation.id)
                 self.store.mark_run(run_id, RunStatus.RUNNING)
+                self.store.add_event(run_id, "run.status", {
+                    "version": "run_event.v1", "run_id": run_id, "status": RunStatus.RUNNING.value,
+                })
                 agent_snapshot = run.capability_snapshot.get("agent")
                 agent_mode = agent_snapshot.get("mode") if isinstance(agent_snapshot, dict) else None
                 agent_profile_snapshots: tuple[dict[str, Any], ...] = ()

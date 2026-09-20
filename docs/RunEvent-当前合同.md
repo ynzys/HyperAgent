@@ -9,6 +9,7 @@
 | kind | 用途 | 是否进入会话正文 |
 |---|---|---|
 | `runtime` | Runtime 阶段提示 | 否 |
+| `run.status` | 服务层持久化的运行阶段（当前为 `running`） | 否 |
 | `assistant_delta` | 助手可见文本增量 | 是 |
 | `assistant_reasoning` | 助手推理增量（走推理通道披露，不进入正文） | 否 |
 | `assistant.segment` | 助手流式文本压缩后的正文段落 | 是（与 `assistant_delta` 同等） |
@@ -27,6 +28,16 @@
 | `error` | Run 失败 | 否 |
 | `cancelled` | Run 被取消 | 否 |
 | `end` | SSE 回放结束帧，不入库 | 否 |
+
+## Run 状态事件
+
+每次启动或审批后恢复执行，服务层在写入 `running` 状态后、调用 Adapter 前持久化 `run.status`：
+
+```json
+{ "version": "run_event.v1", "run_id": "run-id", "status": "running" }
+```
+
+该事件使用标准 SSE sequence，支持断线回放和 event-log 查询，不进入正文，也不是工具副作用。客户端只推进当前 Run 的 `queued/resolving/resuming/running` 状态，同时更新会话详情和列表缓存；不会覆盖待审批、终态或其他活动 Run。旧服务缺少该事件时，非空 `assistant_delta` / `assistant_reasoning` 可作相同的推进依据。回放不能用历史 `running` 事件恢复已结束或待审批的 Run；审批恢复仍以服务端详情同步为准。
 
 ## 内部事件边界
 

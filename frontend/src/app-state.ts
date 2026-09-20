@@ -62,6 +62,7 @@ export type AppAction =
   | { type: "SET_PROJECT_CONVERSATIONS"; projectId: string; stateFilter: ConversationState; items: Conversation[] }
   | { type: "PATCH_CACHED_CONVERSATION"; value: Conversation }
   | { type: "SET_CONVERSATION_RUN_STATUS"; conversationId: string; status: string | null }
+  | { type: "ADVANCE_RUN_PROGRESS"; conversationId: string; runId: string }
   | { type: "SET_EXPANDED_PROJECTS"; value: Set<string> }
   | { type: "SET_LOADING_CONVERSATION_PROJECTS"; value: Set<string> }
   | { type: "SET_CATALOGS"; value: Record<string, ModelCatalog> }
@@ -195,6 +196,36 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         ? conversationLists[state.project.id]?.[state.conversationListState] || state.conversations
         : state.conversations;
       return { ...state, conversationLists, conversations: visibleConversations };
+    }
+
+    case "ADVANCE_RUN_PROGRESS": {
+      const { conversationId, runId } = action;
+      if (state.activeRunIdsByConversation[conversationId] !== runId) return state;
+      const canAdvance = (status: string | null | undefined) => status === "queued" || status === "resolving" || status === "resuming" || status === "running";
+      const detail = state.conversation?.conversation.id === conversationId ? state.conversation : null;
+      if (detail && (
+        !canAdvance(detail.runs.find((run) => run.id === runId)?.status)
+        || detail.approvals.some((approval) => approval.run_id === runId && approval.status === "pending")
+        || detail.runs.some((run) => run.id !== runId && ["resolving", "resuming", "running", "waiting_approval"].includes(run.status))
+        || (detail.conversation.active_run_status != null && !canAdvance(detail.conversation.active_run_status))
+      )) return state;
+      const needsStatus = (item: Conversation) => item.id === conversationId && item.active_run_status !== "running" && canAdvance(item.active_run_status);
+      if ((!detail || (detail.runs.find((run) => run.id === runId)?.status === "running" && detail.conversation.active_run_status === "running"))
+        && !state.conversations.some(needsStatus)
+        && !Object.values(state.conversationLists).some((lists) => Object.values(lists).some((items) => items?.some(needsStatus)))) return state;
+      const patchStatus = (item: Conversation) => needsStatus(item) ? { ...item, active_run_status: "running" } : item;
+      return {
+        ...state,
+        conversation: detail ? {
+          ...detail,
+          runs: detail.runs.map((run) => run.id === runId && run.status !== "running" ? { ...run, status: "running" } : run),
+          conversation: { ...detail.conversation, active_run_status: "running" },
+        } : state.conversation,
+        conversations: state.conversations.map(patchStatus),
+        conversationLists: Object.fromEntries(Object.entries(state.conversationLists).map(([projectId, lists]) => [
+          projectId, Object.fromEntries(Object.entries(lists).map(([stateFilter, items]) => [stateFilter, items?.map(patchStatus)])),
+        ])),
+      };
     }
 
     case "SET_CONVERSATION_RUN_STATUS": {

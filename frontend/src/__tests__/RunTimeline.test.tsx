@@ -59,6 +59,17 @@ describe("RunTimeline", () => {
     expect(events).not.toHaveBeenCalled();
   });
 
+  it("does not display lifecycle synchronization events as process rows", async () => {
+    vi.spyOn(api, "runEventLog").mockResolvedValue({ events: [
+      { kind: "run.status", sequence: 1, payload: { run_id: run.id, status: "running" } },
+      { kind: "tool.completed", sequence: 2, payload: { tool_id: "read_file" } },
+    ] });
+    render(<RunTimeline run={run} approvals={[]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Show process" }));
+    expect(await screen.findByText("read_file")).toBeInTheDocument();
+    expect(screen.queryByText("run.status")).not.toBeInTheDocument();
+  });
+
   it("shows a single process disclosure without the legacy event log", async () => {
     vi.spyOn(api, "runEventLog").mockResolvedValue({ events: [
       { kind: "tool.started", sequence: 1, payload: { tool_call_id: "c1", tool: { name: "ls" } } },

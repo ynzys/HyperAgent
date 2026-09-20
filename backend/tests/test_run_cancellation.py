@@ -280,7 +280,7 @@ def test_cancelled_run_completes_partial_reply_and_stream(tmp_path: Path):
         assert assistant.state == "complete"
         assert assistant.content == "Partial reply\n\nThe Run was cancelled before it completed."
         assert adapter.cancelled_run_ids == [run.id]
-        assert [event.kind async for event in service.events(run.id)] == ["runtime", "assistant_delta", "cancelled"]
+        assert [event.kind async for event in service.events(run.id)] == ["run.status", "runtime", "assistant_delta", "cancelled"]
         assert run.id not in service._tasks
 
     asyncio.run(scenario())
@@ -348,8 +348,8 @@ def test_second_message_is_persisted_and_runs_after_the_active_run(tmp_path: Pat
         assert adapter.prompts == ["first", merged_prompt]
         assert adapter.capability_refs == [(), ("mcp:global:publisher", "mcp:project:ontology")]
         assert [message.content for message in detail.messages] == ["first", "reply: first", "second", "third", f"reply: {merged_prompt}"]
-        assert [event.kind async for event in service.events(first_run.id)] == ["assistant_delta", "completed"]
-        assert [event.kind async for event in service.events(second_run.id)] == ["assistant_delta", "completed"]
+        assert [event.kind async for event in service.events(first_run.id)] == ["run.status", "assistant_delta", "completed"]
+        assert [event.kind async for event in service.events(second_run.id)] == ["run.status", "assistant_delta", "completed"]
 
     asyncio.run(scenario())
 
@@ -388,7 +388,7 @@ def test_automatic_compaction_persists_its_summary_but_not_a_system_notice(tmp_p
             "Conversation summary\n\nThe earlier conversation in one concise summary.",
             "reply after compaction",
         ]
-        assert [event.kind async for event in service.events(run.id)] == ["context_compacted", "context_summary", "assistant_delta", "completed"]
+        assert [event.kind async for event in service.events(run.id)] == ["run.status", "context_compacted", "context_summary", "assistant_delta", "completed"]
 
     asyncio.run(scenario())
 
@@ -470,7 +470,7 @@ def test_events_wait_for_a_queued_run_to_start(tmp_path: Path):
         assert not events_task.done()
 
         adapter.release_first.set()
-        assert await asyncio.wait_for(events_task, timeout=1) == ["assistant_delta", "completed"]
+        assert await asyncio.wait_for(events_task, timeout=1) == ["run.status", "assistant_delta", "completed"]
 
     asyncio.run(scenario())
 
@@ -489,8 +489,8 @@ def test_multiple_event_subscribers_receive_the_same_persisted_stream(tmp_path: 
         await asyncio.sleep(0.1)
         adapter.release_first.set()
 
-        assert await asyncio.wait_for(first, timeout=1) == ["assistant_delta", "completed"]
-        assert await asyncio.wait_for(second, timeout=1) == ["assistant_delta", "completed"]
+        assert await asyncio.wait_for(first, timeout=1) == ["run.status", "assistant_delta", "completed"]
+        assert await asyncio.wait_for(second, timeout=1) == ["run.status", "assistant_delta", "completed"]
 
     asyncio.run(scenario())
 

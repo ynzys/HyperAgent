@@ -362,8 +362,10 @@ def test_native_tool_interrupt_waits_for_a_real_call_then_resumes_every_action(t
         assert len(adapter.requests) == 2
         assert adapter.requests[1].resume == {"decisions": [{"type": "approve"}, {"type": "approve"}]}
         assert [kind for kind, _payload in store.events_for_run(run.id)] == [
+            "run.status",
             "approval_required",
             "approval_resolved",
+            "run.status",
             "assistant_delta",
             "completed",
         ]
@@ -468,6 +470,7 @@ def test_rejected_native_tool_call_stops_the_run_without_resuming(tmp_path: Path
         assert store.project_permission_policy(project.id) == policy
         assert len(adapter.requests) == 1
         assert [kind for kind, _payload in store.events_for_run(run.id)] == [
+            "run.status",
             "approval_required",
             "approval_resolved",
         ]
@@ -529,8 +532,10 @@ def test_repeated_approved_tool_interrupt_stops_without_creating_a_new_approval(
         assert failed.error_code == "tool_approval_loop"
         events = store.events_for_run(run.id)
         assert [kind for kind, _payload in events] == [
+            "run.status",
             "approval_required",
             "approval_resolved",
+            "run.status",
             "tool.started",
             "tool.completed",
             "error",

@@ -252,6 +252,7 @@ export function useRunLifecycle({
     watchedRunIdsRef.current.add(runId);
     dispatch({ type: "MARK_CONVERSATION_RUN", conversationId, active: true, runId });
     let finished = false;
+    let terminalEventReceived = false;
     let rewatched = false;
     const finishRun = async () => {
       if (finished) return;
@@ -285,6 +286,13 @@ export function useRunLifecycle({
         const last = lastEventSequenceRef.current.get(runId) ?? 0;
         if (sequence <= last) return;
         lastEventSequenceRef.current.set(runId, sequence);
+      }
+      if (event.kind === "completed" || event.kind === "cancelled" || event.kind === "error") terminalEventReceived = true;
+      if (!finished && !terminalEventReceived && (
+        (event.kind === "run.status" && event.payload.run_id === runId && event.payload.status === "running")
+        || ((event.kind === "assistant_delta" || event.kind === "assistant_reasoning") && typeof event.payload.text === "string" && event.payload.text.length > 0)
+      )) {
+        dispatch({ type: "ADVANCE_RUN_PROGRESS", conversationId, runId });
       }
       if (event.kind === "assistant_delta") {
         const text = event.payload.text;

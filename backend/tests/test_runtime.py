@@ -2395,6 +2395,71 @@ def test_local_shell_backend_inherits_host_environment_and_injects_skill_roots(t
     assert "available" in command_result.output
 
 
+@pytest.mark.parametrize("async_search", [False, True])
+@pytest.mark.parametrize("route", ["skills", "history"])
+def test_routed_grep_null_stdout_is_a_recoverable_error(tmp_path: Path, monkeypatch, caplog, async_search, route):
+    from deepagents.backends import CompositeBackend, FilesystemBackend, LocalShellBackend
+    import deepagents.backends.filesystem as filesystem
+
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "test.txt").write_text("A\n", encoding="utf-8")
+    skills = tmp_path / "skills"
+    skills.mkdir()
+    (skills / "test.txt").write_text("A\n", encoding="utf-8")
+    default = runtime._local_shell_backend_for_policy(
+        LocalShellBackend, permission_policy_for_preset(ProjectPermissionPreset.FULL_ACCESS), root_dir=project,
+    )
+    backend = runtime._conversation_history_backend(
+        FilesystemBackend,
+        CompositeBackend(default=default, routes={"/skills/global/": runtime._read_only_skill_backend(FilesystemBackend, root_dir=skills)}),
+        runtime_dir=tmp_path / "runtime",
+    )
+    history = tmp_path / "runtime" / "conversation_history"
+    history.mkdir(exist_ok=True, parents=True)
+    (history / "archive.txt").write_text("A\n", encoding="utf-8")
+    failed_root = skills if route == "skills" else history
+    real_run = filesystem.subprocess.run
+
+    def null_output(cmd, **kwargs):
+        if kwargs.get("cwd") == str(failed_root):
+            return SimpleNamespace(returncode=0, stdout=None, stderr="")
+        return real_run(cmd, **kwargs)
+
+    monkeypatch.setattr(filesystem, "_resolve_ripgrep_path", lambda: "rg")
+    monkeypatch.setattr(filesystem.subprocess, "run", null_output)
+    result = asyncio.run(backend.agrep("A", glob="*.txt")) if async_search else backend.grep("A", glob="*.txt")
+    assert result.error and "splitlines" in result.error
+    assert result.matches == []
+    assert any(record.exc_info for record in caplog.records)
+
+    monkeypatch.setattr(filesystem.subprocess, "run", real_run)
+    recovered = asyncio.run(backend.agrep("A", glob="*.txt")) if async_search else backend.grep("A", glob="*.txt")
+    assert recovered.error is None
+    assert any(match["path"] == "/test.txt" for match in recovered.matches)
+    assert all(not match["path"].startswith("/conversation_history/") for match in recovered.matches)
+
+
+@pytest.mark.parametrize("signal", [asyncio.CancelledError, pytest.param(None, id="approval-interrupt")])
+def test_routed_grep_preserves_control_flow(tmp_path: Path, monkeypatch, signal):
+    from deepagents.backends import FilesystemBackend
+    from langgraph.errors import GraphInterrupt
+
+    backend = runtime._conversation_history_backend(
+        FilesystemBackend, FilesystemBackend(root_dir=tmp_path, virtual_mode=True), runtime_dir=tmp_path / "runtime",
+    )
+    exception_type = signal or GraphInterrupt
+
+    def interrupted(*args, **kwargs):
+        raise exception_type()
+
+    monkeypatch.setattr(FilesystemBackend, "grep", interrupted)
+    with pytest.raises(exception_type):
+        backend.grep("A")
+    with pytest.raises(exception_type):
+        asyncio.run(backend.agrep("A"))
+
+
 def test_conversation_history_backend_routes_and_bounds_archives(tmp_path: Path, monkeypatch):
     from deepagents.backends import FilesystemBackend
 

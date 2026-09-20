@@ -2590,13 +2590,22 @@ def _conversation_history_backend(FilesystemBackend: Any, default: Any, *, runti
             return LsResult(entries=self._visible_entries(result.entries))
 
         def grep(self, pattern: str, path: str | None = None, glob: str | None = None) -> GrepResult:
-            result = super().grep(pattern, path, glob)
+            try:
+                result = super().grep(pattern, path, glob)
+            except (AttributeError, UnicodeError) as exc:
+                # Mounted backends bypass the project backend's parser guard.
+                logger.exception("Routed grep output parsing failed")
+                return GrepResult(error=f"Search could not be completed: {type(exc).__name__}: {exc}", matches=[])
             if self._is_history_path(path or "") or result.error:
                 return result
             return GrepResult(matches=self._visible_matches(result.matches))
 
         async def agrep(self, pattern: str, path: str | None = None, glob: str | None = None) -> GrepResult:
-            result = await super().agrep(pattern, path, glob)
+            try:
+                result = await super().agrep(pattern, path, glob)
+            except (AttributeError, UnicodeError) as exc:
+                logger.exception("Routed grep output parsing failed")
+                return GrepResult(error=f"Search could not be completed: {type(exc).__name__}: {exc}", matches=[])
             if self._is_history_path(path or "") or result.error:
                 return result
             return GrepResult(matches=self._visible_matches(result.matches))

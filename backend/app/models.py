@@ -157,6 +157,7 @@ class RuntimeEventKind(StrEnum):
     """Stable event names exposed by the Run SSE stream."""
 
     RUNTIME = "runtime"
+    RUN_STATUS = "run.status"
     ASSISTANT_DELTA = "assistant_delta"
     ASSISTANT_SEGMENT = "assistant.segment"
     CONTEXT_COMPACTED = "context_compacted"

@@ -53,7 +53,7 @@
 | POST | `/runs/{id}/cancel` | 取消 Run（尽力而为）。 |
 | GET | `/runs/{id}/events` | SSE 事件流；支持 `last-event-id` 头或 `after=` 参数续传；结束事件为 `event: end`。 |
 
-SSE 事件 kind：`runtime`、`assistant_delta`、`context_compacted`、`context_summary`、`approval_required`、`approval_resolved`、`completed`、`error`、`cancelled`、`end`。
+SSE 事件 kind：`runtime`、`run.status`、`assistant_delta`、`context_compacted`、`context_summary`、`approval_required`、`approval_resolved`、`completed`、`error`、`cancelled`、`end`。
 
 ## 5. 模型与资源
 

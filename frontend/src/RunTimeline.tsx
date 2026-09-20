@@ -116,7 +116,7 @@ function userVisibleTimelineEvents(events: RunEvent[]) {
   }
 
   return events.filter((event) => {
-    if (event.kind === "assistant_delta") return false;
+    if (event.kind === "assistant_delta" || event.kind === "run.status") return false;
     if (!event.kind.startsWith("tool.")) return true;
     const payload = (isRecord(event.payload) ? event.payload : {}) as Record<string, unknown>;
     const callId = payloadString(payload, ["tool_call_id"]);

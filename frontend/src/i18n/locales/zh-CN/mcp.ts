@@ -88,8 +88,6 @@ export const mcp = {
   "mcp.headersHint": "使用 KEY=value 行。直接值遵循标准 MCP 配置并会被遮盖。支持 ${MCP_TOKEN} 等环境变量引用；请保留 *** 以保留隐藏值。",
   "mcp.enabledFuture": "为今后的显式运行选择启用",
   "mcp.trustedConnect": "受信任，可连接",
-  "mcp.visionServer": "识图 MCP 服务器",
-  "mcp.visionServerHint": "标记可以分析图像的服务器。不具备视觉输入的模型，只有在运行勾选了此处标记的服务器时才会识图。",
   "mcp.allowlist": "工具允许列表",
   "mcp.denylist": "工具拒绝列表",
   "mcp.installedJson": "已安装 JSON",

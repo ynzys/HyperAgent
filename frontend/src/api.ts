@@ -85,9 +85,6 @@ export type McpServerDescriptor = {
   header_keys: string[];
   enabled: boolean;
   trusted: boolean;
-  // HydroAgent-only: the user marked this server as the one that can analyze images,
-  // which is what lets a model without vision input still recognize one.
-  vision: boolean;
   tool_allowlist: string[];
   tool_denylist: string[];
   config_fingerprint: string;
@@ -124,7 +121,6 @@ export type McpServerInput = {
   headers?: Record<string, string>;
   enabled?: boolean;
   trusted?: boolean;
-  vision?: boolean;
   tool_allowlist?: string[];
   tool_denylist?: string[];
   replace?: boolean;

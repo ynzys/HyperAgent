@@ -404,53 +404,6 @@ describe("App transcript scrolling", () => {
     expect(document.querySelector<HTMLIFrameElement>('iframe[title="Web"]')).toBe(frame);
   });
 
-  it.each([false, true])("refreshes image recognition after saving MCP vision from %s", async (initialVision) => {
-    let server: McpServerDescriptor = { server_id: "vision-server", scope: "global", source: "managed", status: "ready", transport: "stdio", command: "npx", args: ["demo-mcp"], env_keys: [], header_keys: [], enabled: true, trusted: true, vision: initialVision, tool_allowlist: [], tool_denylist: [], config_fingerprint: "test" };
-    vi.spyOn(api, "projects").mockResolvedValue([project]);
-    vi.spyOn(api, "profiles").mockResolvedValue([]);
-    vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
-    vi.spyOn(api, "conversation").mockResolvedValue(detail);
-    vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [{ name: "image.png", path: "image.png", kind: "file" }] });
-    const mcpServers = vi.spyOn(api, "mcpServers").mockImplementation(async () => ({ catalog_hash: "test", servers: [{ ...server }] }));
-    vi.spyOn(api, "mcpServerSettings").mockResolvedValue({ server_id: server.server_id, scope: "global", env: {}, headers: {}, masked_env_keys: [], masked_header_keys: [] });
-    vi.spyOn(api, "mcpServerConfig").mockImplementation(async () => ({ server_id: server.server_id, scope: "global", source: "managed", config: { command: "npx", args: ["demo-mcp"], enabled: true, trusted: true, vision: server.vision }, masked_env_keys: [], masked_header_keys: [] }));
-    vi.spyOn(api, "mcpServerDiscovery").mockResolvedValue({ server_id: server.server_id, scope: "global", status: "missing", discovery: null });
-    const save = vi.spyOn(api, "saveMcpServer").mockImplementation(async (input) => { server = { ...server, vision: input.vision! }; return server; });
-    render(<App />);
-    const expander = await screen.findByLabelText(/(Expand|Collapse) chats for Demo/);
-    if (expander.getAttribute("aria-label")?.startsWith("Expand")) fireEvent.click(expander);
-    fireEvent.click((await screen.findByText("Existing chat")).closest("button")!);
-    const selector = await screen.findByRole("button", { name: "Select trusted MCP servers" });
-    await waitFor(() => expect(selector).toBeEnabled());
-    fireEvent.click(selector);
-    fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: /vision-server/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Select trusted MCP servers" }));
-    fireEvent.click(screen.getByRole("button", { name: "Open preview" }));
-    fireEvent.contextMenu(await screen.findByRole("button", { name: "image.png" }));
-    expect(screen.getByRole("menuitem", { name: "Recognize image" })).toHaveProperty("disabled", !initialVision);
-    fireEvent.keyDown(document, { key: "Escape" });
-
-    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    fireEvent.click(await screen.findByRole("button", { name: "MCP servers" }));
-    fireEvent.click(await screen.findByRole("button", { name: /vision-server/ }));
-    const vision = await screen.findByLabelText("Vision MCP server");
-    await waitFor(() => expect(screen.getByRole("button", { name: "Save MCP server" })).toBeEnabled());
-    fireEvent.click(vision);
-    fireEvent.click(screen.getByRole("button", { name: "Save MCP server" }));
-    await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ vision: !initialVision })));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Save MCP server" })).toBeEnabled());
-    const callsBeforeReturn = mcpServers.mock.calls.length;
-    let finishReload!: (catalog: Awaited<ReturnType<typeof api.mcpServers>>) => void;
-    mcpServers.mockReturnValueOnce(new Promise((resolve) => { finishReload = resolve; }));
-    fireEvent.click(screen.getByRole("button", { name: "Back to app" }));
-    await waitFor(() => expect(mcpServers.mock.calls.length).toBeGreaterThan(callsBeforeReturn));
-    fireEvent.contextMenu(await screen.findByRole("button", { name: "image.png" }));
-    expect(screen.getByRole("menuitem", { name: "Recognize image" })).toBeDisabled();
-    await act(async () => finishReload({ catalog_hash: "updated", servers: [server] }));
-    await waitFor(() => expect(screen.getByRole("menuitem", { name: "Recognize image" })).toHaveProperty("disabled", initialVision));
-    expect(document.querySelector(".composer-mcp-count")).toHaveTextContent("(1)");
-  });
-
   it("routes chat folders to the file manager and files to the preview rail", async () => {
     const linkedDetail: Detail = {
       ...detail,

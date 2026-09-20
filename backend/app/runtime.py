@@ -889,104 +889,6 @@ def _mcp_ref_from_tool_name(name: str) -> str | None:
     return f"mcp:{parts[1]}:{parts[2]}"
 
 
-def _schema_accepts_attachment(schema: Mapping[str, Any] | None, field_name: str | None = None) -> bool:
-    """Whether this tool schema has a field a chat attachment reference can go into.
-
-    Mirrors `_rewrite_attachment_arguments`: a scalar is judged by its own name and
-    description, an object is searched by property, and an array keeps its parent's
-    field name, because that is the name the rewrite resolves against.
-    """
-
-    if not isinstance(schema, Mapping):
-        return False
-    properties = schema.get("properties")
-    if isinstance(properties, Mapping) and properties:
-        return any(
-            _schema_accepts_attachment(child if isinstance(child, Mapping) else None, str(key))
-            for key, child in properties.items()
-        )
-    if field_name is not None and _attachment_field_kind(field_name, schema) is not None:
-        return True
-    items = schema.get("items")
-    return _schema_accepts_attachment(items, field_name) if isinstance(items, Mapping) else False
-
-
-def _image_input_mcp_tools(mcp_tools: list[Any]) -> list[Any]:
-    """The MCP tools that can receive a chat image, in the order they were given.
-
-    A tool only counts when the host could also rewrite the reference at invocation
-    time, so an alias the wrapper cannot resolve is never advertised as one.
-    """
-
-    return [
-        tool
-        for tool in mcp_tools
-        if _mcp_ref_from_tool_name(str(getattr(tool, "name", ""))) is not None
-        and _schema_accepts_attachment(_tool_input_schema(tool))
-    ]
-
-
-def _attachment_reference_names(
-    attachments: tuple[StoredAttachment, ...],
-    *,
-    run_id: str,
-) -> dict[str, str]:
-    """Name this Run's images so a reference cannot outlive the Run that minted it.
-
-    A bare `current_image_1` repeats in every Run, so a model that reuses the name it
-    read in an earlier turn reaches whichever image holds that slot now, or none. The
-    Run suffix makes the name opaque: a stale reference then fails loudly, and the
-    model is told the current references, instead of quietly analyzing a wrong image.
-    """
-
-    token = re.sub(r"[^a-z0-9]", "", run_id.lower())[:6] or "run"
-    return {
-        attachment.id: f"current_image_{index}_{token}"
-        for index, attachment in enumerate(attachments, start=1)
-    }
-
-
-def _plan_image_attachments(
-    *,
-    mcp_tools: list[Any],
-    attachments: tuple[StoredAttachment, ...],
-    prompt: str,
-    attachment_reader: Callable[[str], bytes] | None,
-    transports: Mapping[str, str] | None,
-    project_path: Path,
-    run_id: str,
-) -> tuple[list[Any], dict[str, str]]:
-    """Offer the current message's images to the MCP tools that can receive them.
-
-    Returns the tools, with the image-capable ones made attachment-aware, and the
-    reference map the prompt names. Both stay empty when nothing loaded can take an
-    image, which is what makes the Run state that the image cannot be analyzed
-    instead of inviting a recognition attempt that has nowhere to go.
-
-    Every vision state gets the same offer: loading an image MCP is the user asking
-    for it, and a model that sees the image itself can simply answer without the tool.
-    """
-
-    if attachment_reader is None:
-        return mcp_tools, {}
-    current_ids = set(attachment_ids_in_content(prompt))
-    current = tuple(attachment for attachment in attachments if attachment.id in current_ids)
-    image_tools = _image_input_mcp_tools(mcp_tools)
-    if not current or not image_tools:
-        return mcp_tools, {}
-    references = _attachment_reference_names(current, run_id=run_id)
-    wrapped_tools = iter(_attachment_aware_mcp_tools(
-        mcp_tools=image_tools,
-        aliases={references[attachment.id]: attachment for attachment in current},
-        attachment_reader=attachment_reader,
-        transports=transports,
-        project_path=project_path,
-    ))
-    image_tool_ids = {id(tool) for tool in image_tools}
-    tools = [next(wrapped_tools) if id(tool) in image_tool_ids else tool for tool in mcp_tools]
-    return tools, references
-
-
 def _temporary_attachment_path(
     project_path: Path,
     attachment: StoredAttachment,
@@ -4243,16 +4145,28 @@ class DeepAgentsAdapter:
 
                                 agent_prompt = request.prompt
                                 attachment_references: dict[str, str] = {}
-                                if request.attachments:
-                                    mcp_tools, attachment_references = _plan_image_attachments(
-                                        mcp_tools=mcp_tools,
-                                        attachments=request.attachments,
-                                        prompt=agent_prompt,
-                                        attachment_reader=request.attachment_reader,
-                                        transports=getattr(mcp_run_tools, "server_transports", None),
-                                        project_path=request.project_path,
-                                        run_id=request.run_id,
+                                if not allow_image_input and request.attachments:
+                                    current_attachment_ids = set(attachment_ids_in_content(agent_prompt))
+                                    current_attachments = tuple(
+                                        attachment
+                                        for attachment in request.attachments
+                                        if attachment.id in current_attachment_ids
                                     )
+                                    if current_attachments and mcp_tools and request.attachment_reader is not None:
+                                        attachment_references = {
+                                            attachment.id: f"current_image_{index}"
+                                            for index, attachment in enumerate(current_attachments, start=1)
+                                        }
+                                        mcp_tools = _attachment_aware_mcp_tools(
+                                            mcp_tools=mcp_tools,
+                                            aliases={
+                                                f"current_image_{index}": attachment
+                                                for index, attachment in enumerate(current_attachments, start=1)
+                                            },
+                                            attachment_reader=request.attachment_reader,
+                                            transports=getattr(mcp_run_tools, "server_transports", None),
+                                            project_path=request.project_path,
+                                        )
                                 mcp_tool_names = frozenset(
                                     name
                                     for tool in (*mcp_tools, *agent_mcp_tools)

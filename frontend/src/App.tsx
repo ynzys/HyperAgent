@@ -8,7 +8,7 @@ import { useStartupUpdateCheck } from "./useStartupUpdateCheck";
 import { type ComposerSessionState } from "./Composer";
 import { ConversationWorkbench } from "./ConversationWorkbench";
 import { modelCapabilityVersionKey } from "./model-capability-key";
-import { canRecognizeImages, selectedVisionMcpCount } from "./vision-state";
+import { canRecognizeImages } from "./vision-state";
 import { PreviewRail, type MessageImagePreview } from "./preview/PreviewRail";
 import { isProjectRootChatPath, type PreviewOpenRequest } from "./preview/preview-target";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
@@ -186,13 +186,6 @@ export function App() {
       .catch(() => { if (!cancelled) setMcpServers([]); });
     return () => { cancelled = true; };
   }, [state.project?.id, state.showSettings, mcpCatalogRevision]);
-
-  // Only a server the Run would actually load counts, and only when this session
-  // selected it.
-  const visionMcpCount = useMemo(
-    () => selectedVisionMcpCount(composerSessionState.selectedMcpRefs, mcpServers),
-    [mcpServers, composerSessionState.selectedMcpRefs],
-  );
 
   function updateComposerSessionState(updater: (current: ComposerSessionState) => ComposerSessionState) {
     const conversationId = state.conversation?.conversation.id;
@@ -691,7 +684,7 @@ export function App() {
     ? state.conversation?.conversation.model_id || selectedProfile?.model || availableModelIds[0] || ""
     : selectedProfile?.model || availableModelIds[0] || "";
   const selectedModelCapability = state.catalogs[selectedProfileId]?.capabilities?.find((capability) => capability.model_id === selectedModelId);
-  const canRecognize = canRecognizeImages(selectedModelCapability?.vision_state ?? "unknown", visionMcpCount);
+  const canRecognize = canRecognizeImages(selectedModelCapability?.vision_state ?? "unknown");
   const contextCapabilityKey = modelCapabilityVersionKey(selectedProfileId, selectedModelId, selectedModelCapability);
   const contextTail = state.conversation?.messages.at(-1);
   const contextRevision = `${state.conversation?.messages.length || 0}:${contextTail?.id || ""}:${contextTail?.state || ""}:${contextTail?.content.length || 0}:${currentRun?.status || ""}`;

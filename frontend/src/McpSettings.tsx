@@ -151,7 +151,6 @@ export function McpSettings({ project }: { project: Project | null }) {
   const [openingConfig, setOpeningConfig] = useState(false);
   const [enabled, setEnabled] = useState(false);
   const [trusted, setTrusted] = useState(false);
-  const [vision, setVision] = useState(false);
   const [allowlist, setAllowlist] = useState("");
   const [denylist, setDenylist] = useState("");
   const [importPath, setImportPath] = useState("");
@@ -199,7 +198,6 @@ export function McpSettings({ project }: { project: Project | null }) {
     setConfigDirty(false);
     setEnabled(next?.enabled ?? true);
     setTrusted(next?.trusted ?? true);
-    setVision(next?.vision ?? false);
     setAllowlist(next?.tool_allowlist.join("\n") || "");
     setDenylist(next?.tool_denylist.join("\n") || "");
     setImportPath("");
@@ -389,7 +387,6 @@ export function McpSettings({ project }: { project: Project | null }) {
         headers: transport === "stdio" ? {} : parseMapping(headers, t),
         enabled,
         trusted,
-        vision,
         tool_allowlist: splitLines(allowlist),
         tool_denylist: splitLines(denylist),
         replace: Boolean(selection),
@@ -561,7 +558,6 @@ export function McpSettings({ project }: { project: Project | null }) {
               canRevealSensitive={Boolean(selected)} revealSensitive={revealSensitive} loadingValues={loadingValues} valuesDirty={valuesDirty} onToggleSensitive={() => void toggleSensitiveValues()}
               enabled={enabled} setEnabled={(value) => { setEnabled(value); setFormDirty(true); }}
               trusted={trusted} setTrusted={(value) => { setTrusted(value); setFormDirty(true); }}
-              vision={vision} setVision={(value) => { setVision(value); setFormDirty(true); }}
               allowlist={allowlist} setAllowlist={(value) => { setAllowlist(value); setFormDirty(true); }}
               denylist={denylist} setDenylist={(value) => { setDenylist(value); setFormDirty(true); }}
             />
@@ -611,7 +607,6 @@ export function McpSettings({ project }: { project: Project | null }) {
               canRevealSensitive={false} revealSensitive={false} loadingValues={false} valuesDirty={false} onToggleSensitive={() => undefined}
               enabled={enabled} setEnabled={setEnabled}
               trusted={trusted} setTrusted={setTrusted}
-              vision={vision} setVision={setVision}
               allowlist={allowlist} setAllowlist={setAllowlist}
               denylist={denylist} setDenylist={setDenylist}
             />
@@ -659,8 +654,6 @@ type McpServerFieldsProps = {
   setEnabled: (value: boolean) => void;
   trusted: boolean;
   setTrusted: (value: boolean) => void;
-  vision: boolean;
-  setVision: (value: boolean) => void;
   allowlist: string;
   setAllowlist: (value: string) => void;
   denylist: string;
@@ -696,8 +689,6 @@ function McpServerFields({
   setEnabled,
   trusted,
   setTrusted,
-  vision,
-  setVision,
   allowlist,
   setAllowlist,
   denylist,
@@ -743,8 +734,6 @@ function McpServerFields({
     {transport !== "stdio" && <label><span className="mcp-field-label">{t("mcp.headers")}{canRevealSensitive && <button type="button" className="mcp-inline-icon" onClick={onToggleSensitive} title={valuesDirty ? t("mcp.saveHeadersFirst") : revealSensitive ? t("common.hide") : t("common.show")} aria-label={valuesDirty ? t("mcp.saveHeadersFirst") : revealSensitive ? t("common.hide") : t("common.show")} disabled={loadingValues || valuesDirty}>{revealSensitive ? <EyeOff size={15} /> : <Eye size={15} />}</button>}</span><textarea value={headers} onChange={(event) => setHeaders(event.target.value)} placeholder="Authorization=Bearer your-token" disabled={loadingValues} /><small>{t("mcp.headersHint")}</small></label>}
     <label className="mcp-check"><input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} /> {t("mcp.enabledFuture")}</label>
     <label className="mcp-check"><input type="checkbox" checked={trusted} onChange={(event) => setTrusted(event.target.checked)} /> {t("mcp.trustedConnect")}</label>
-    <label className="mcp-check"><input type="checkbox" checked={vision} onChange={(event) => setVision(event.target.checked)} /> {t("mcp.visionServer")}</label>
-    <small>{t("mcp.visionServerHint")}</small>
     <label>{t("mcp.allowlist")}<textarea value={allowlist} onChange={(event) => setAllowlist(event.target.value)} placeholder="read_file" /></label>
     <label>{t("mcp.denylist")}<textarea value={denylist} onChange={(event) => setDenylist(event.target.value)} placeholder="delete_file" /></label>
   </>;

@@ -5,7 +5,7 @@ export const preview = {
   "preview.rename": "重命名",
   "preview.copyPath": "复制路径",
   "preview.recognizeImage": "识别图片",
-  "preview.enableVision": "该模型不能直接看图：请把视觉输入改为「支持」，或加载一个识图 MCP 服务器",
+  "preview.enableVision": "该模型不能直接看图：请把视觉输入改为「支持」",
   "preview.delete": "删除",
   "preview.openExplorer": "在文件管理器中打开",
   "preview.openExternally": "外部打开",

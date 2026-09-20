@@ -153,6 +153,99 @@ def test_manager_persists_discovery_and_removes_it_with_server(tmp_path: Path):
         manager.discovery("global", "publisher")
 
 
+def test_resaving_an_unchanged_server_keeps_its_discovery_catalog(tmp_path: Path):
+    """Saving without editing must not discard the catalog the reader is looking at."""
+
+    manager = McpManager(tmp_path / "state")
+    request = McpServerRequest(
+        scope="global",
+        server_id="publisher",
+        transport="stdio",
+        command="wph",
+        args=["mcp"],
+    )
+    manager.upsert(request, None)
+    manager.save_discovery("global", "publisher", {
+        "tools": [{"name": "list_pages"}],
+        "prompts": [],
+        "resources": [],
+    })
+
+    manager.upsert(request.model_copy(update={"replace": True}), None, server_id="publisher")
+
+    record = manager.discovery("global", "publisher")
+    assert record["persisted"] is True
+    assert record["status"] == "ready"
+    assert record["discovery"]["tools"][0]["name"] == "list_pages"
+
+
+def test_resaving_an_unchanged_json_document_keeps_its_discovery_catalog(tmp_path: Path):
+    """The JSON editor's save path preserves the catalog the same way the form does."""
+
+    manager = McpManager(tmp_path / "state")
+    request = McpServerRequest(
+        scope="global",
+        server_id="publisher",
+        transport="stdio",
+        command="wph",
+        args=["mcp"],
+    )
+    manager.upsert(request, None)
+    manager.save_discovery("global", "publisher", {
+        "tools": [{"name": "list_pages"}],
+        "prompts": [],
+        "resources": [],
+    })
+
+    manager.update_config_document("global", "publisher", request.to_server_config())
+
+    record = manager.discovery("global", "publisher")
+    assert record["status"] == "ready"
+    assert record["discovery"]["tools"][0]["name"] == "list_pages"
+
+
+def test_reimporting_an_unchanged_document_keeps_its_discovery_catalog(tmp_path: Path):
+    manager = McpManager(tmp_path / "state")
+    document = {"mcpServers": {"publisher": {"type": "stdio", "command": "wph", "args": ["mcp"]}}}
+    manager.import_document("global", document, None)
+    manager.save_discovery("global", "publisher", {
+        "tools": [{"name": "list_pages"}],
+        "prompts": [],
+        "resources": [],
+    })
+
+    manager.import_document("global", document, None)
+
+    record = manager.discovery("global", "publisher")
+    assert record["status"] == "ready"
+    assert record["discovery"]["tools"][0]["name"] == "list_pages"
+
+
+def test_editing_a_server_invalidates_its_discovery_catalog(tmp_path: Path):
+    """A changed configuration still drops the catalog, because its tools may differ."""
+
+    manager = McpManager(tmp_path / "state")
+    manager.upsert(McpServerRequest(
+        scope="global",
+        server_id="publisher",
+        transport="stdio",
+        command="wph",
+        args=["mcp"],
+    ), None)
+    manager.save_discovery("global", "publisher", {"tools": [{"name": "list_pages"}], "prompts": [], "resources": []})
+
+    manager.upsert(McpServerRequest(
+        scope="global",
+        server_id="publisher",
+        transport="stdio",
+        command="wph",
+        args=["mcp", "--updated"],
+        replace=True,
+    ), None, server_id="publisher")
+
+    assert manager.discovery("global", "publisher")["status"] == "missing"
+
+
 def test_import_document_defaults_management_flags_and_respects_explicit_false(tmp_path: Path):
     manager = McpManager(tmp_path / "state")
 

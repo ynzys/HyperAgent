@@ -651,6 +651,35 @@ class McpManager:
         else:
             path.unlink(missing_ok=True)
 
+    def _fingerprint_of(self, scope: McpScope, server_id: str, project_path: Path | None) -> str | None:
+        """The current configuration fingerprint of one server, or None when absent."""
+
+        return next(
+            (
+                item.descriptor.config_fingerprint
+                for item in self._entries(scope, project_path)
+                if item.descriptor.server_id == server_id
+            ),
+            None,
+        )
+
+    def _drop_discovery_after_config_change(
+        self,
+        scope: McpScope,
+        server_id: str,
+        project_path: Path | None,
+        prior_fingerprint: str | None,
+    ) -> None:
+        """Invalidate a discovery record only when the configuration behind it moved.
+
+        A record already reports itself `stale` once its fingerprint stops matching,
+        so saving an unchanged server must not discard the catalog the reader is
+        looking at and force a manual refresh.
+        """
+
+        if self._fingerprint_of(scope, server_id, project_path) != prior_fingerprint:
+            self.delete_discovery(scope, server_id, project_path)
+
     def _entries(self, scope: McpScope, project_path: Path | None) -> list[_ConfiguredServer]:
         root = self._root(scope, project_path)
         entries: list[_ConfiguredServer] = []
@@ -787,11 +816,12 @@ class McpManager:
                 _restore_masked_mapping_values(values, prior_config.get(field))
         validate_server_config(server_id, next_config)
 
+        prior_fingerprint = entry.descriptor.config_fingerprint
         path = self._managed_path(scope, project_path)
         persisted = self._read_config(path)
         persisted["mcpServers"][server_id] = next_config
         self._write_config(path, persisted)
-        self.delete_discovery(scope, server_id, project_path)
+        self._drop_discovery_after_config_change(scope, server_id, project_path, prior_fingerprint)
         return _public_descriptor(server_id, scope, "managed", next_config)
 
     def catalog(self, project_path: Path | None = None, scope: McpScope | None = None) -> McpCatalogResponse:
@@ -812,6 +842,7 @@ class McpManager:
         path = self._managed_path(body.scope, project_path)
         config = self._read_config(path)
         servers = config["mcpServers"]
+        prior_fingerprint = self._fingerprint_of(body.scope, target_id, project_path)
         if target_id in servers and not body.replace and server_id is None:
             raise ValueError(f"MCP server '{target_id}' already exists")
         next_config = body.to_server_config()
@@ -836,7 +867,7 @@ class McpManager:
                         next_config[metadata_field] = prior[metadata_field]
         servers[target_id] = next_config
         self._write_config(path, config)
-        self.delete_discovery(body.scope, target_id, project_path)
+        self._drop_discovery_after_config_change(body.scope, target_id, project_path, prior_fingerprint)
         return _public_descriptor(target_id, body.scope, "managed", servers[target_id])
 
     def delete(self, scope: McpScope, server_id: str, project_path: Path | None) -> None:
@@ -855,10 +886,7 @@ class McpManager:
         source, content = self._read_import_file(source_path)
         document = _normalize_mcp_document(json.loads(content))
         prior_fingerprints = {
-            server_id: next(
-                (item.descriptor.config_fingerprint for item in self._entries(scope, project_path) if item.descriptor.server_id == server_id),
-                None,
-            )
+            server_id: self._fingerprint_of(scope, server_id, project_path)
             for server_id in document["mcpServers"]
         }
         root = self._root(scope, project_path)
@@ -869,13 +897,8 @@ class McpManager:
             digest = hashlib.sha256(str(source).encode("utf-8")).hexdigest()[:8]
             destination = imports / f"{source.stem}-{digest}{source.suffix}"
         self._write_config(destination, document)
-        for server_id in document["mcpServers"]:
-            current_fingerprint = next(
-                (item.descriptor.config_fingerprint for item in self._entries(scope, project_path) if item.descriptor.server_id == server_id),
-                None,
-            )
-            if current_fingerprint != prior_fingerprints[server_id]:
-                self.delete_discovery(scope, server_id, project_path)
+        for server_id, prior_fingerprint in prior_fingerprints.items():
+            self._drop_discovery_after_config_change(scope, server_id, project_path, prior_fingerprint)
         return self.catalog(project_path, scope)
 
     @staticmethod
@@ -917,7 +940,11 @@ class McpManager:
 
         next_servers = dict(existing)
         next_servers.update(incoming)
+        prior_fingerprints = {
+            server_id: self._fingerprint_of(scope, server_id, project_path)
+            for server_id in incoming
+        }
         self._write_config(path, {"mcpServers": next_servers})
-        for server_id in incoming:
-            self.delete_discovery(scope, server_id, project_path)
+        for server_id, prior_fingerprint in prior_fingerprints.items():
+            self._drop_discovery_after_config_change(scope, server_id, project_path, prior_fingerprint)
         return self.catalog(project_path, scope)

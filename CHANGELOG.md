@@ -6,6 +6,19 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.43] - 2026-09-20
+
+- 模型能力可以自动探测并恢复：端点公布模态列表时读取 `architecture.input_modalities`（OpenRouter）或 `input_modalities`（sensenova），未公布时回退到 provider 包的内置 profile 表；两个来源都不知道的模型保持 `未知`，不会被写成「不支持」。能力编辑器的 `Auto` 动作（`POST /model-profiles/{id}/model-capabilities/auto`）可把单个模型交回探测，并在探测知道时恢复其视觉支持；手动设定的值不会被刷新覆盖，每行标注来源（自动探测 / 手动 / 未知）。
+- 视觉输入按三态声明：`支持` / `不支持` / `未知`，设置页与输入框都可修改。只有 `支持` 会把图片内联发给模型；`不支持` 与 `未知` 只发文字说明并把本轮引用交给已加载的 MCP 工具，由工具执行时读取原图。端点在同一次模型调用内把问题明确指为图片时，`支持` 会降级重试一次并记录降级原因。
+- 新增请求协议探测 `POST /model-profiles/models/detect-protocol`：以空 JSON body 探测端点提供 `chat/completions` 还是 `responses`，不发起模型请求、不消耗 token；无法安全判定时报告 `undetermined` 而不是猜测。
+- 新增持久化的 `run.status` 事件：服务层在写入 `running` 之后、调用 Adapter 之前记录，审批恢复时再记一次。前端据此把 `queued` / `resolving` / `resuming` 推进为 `running`，不再等首个 token；不覆盖待审批、终态或其他活动 Run，缺少该事件的服务由非空助手增量兜底推进。该事件走标准 SSE sequence，支持断线回放与 event-log 查询，不进入正文、不算工具副作用。
+- 修复挂载目录（`/skills/`、`/conversation_history/`）的 `grep` / `agrep` 在输出解析或解码异常时伪装成「无匹配」或直接中止 Run：现在返回明确的搜索失败结果并记录异常堆栈，审批中断与取消等控制流异常仍原样传播。
+- 修复新会话输入第一个字后网页能力被自动关闭：会话读路径回落到配置的默认值，写路径却从空状态播种，于是首次输入就丢掉了 `webCapabilityDefaults`，Web 搜索对每个新会话都被静默关掉。
+- 修复 MCP 服务器在配置未改动时丢失已发现的工具目录：表单、JSON 编辑器和文档导入三条保存路径无条件删除 discovery 记录，导致打开服务器点保存后目录消失、必须手动刷新。现在四条保存路径统一按配置指纹判断，只有配置真的变化才作废；改动配置仍会作废，删除服务器仍会清除记录。
+- 修复上游 provider 包尚未收录的模型名（例如中转端点上的 `gpt-5.6-*`）在内置 profile 表查询中返回 `None` 时，视觉能力停留在 `未知`：这是预期行为（两个来源都不知道即未知），相关测试改为断言表内长期存在的模型名，不再测试已安装依赖的内容。
+- 文档对齐：修正设计说明中「预览区识图门控依赖 MCP 目录」的过时描述（现在只读模型的视觉状态）；在实现与持久化边界中记录图片附件/视觉输入链路与 `run.status`；API 清单补上 `detect-protocol` 路由、补全 SSE kind 列表并更新复核日期。
+- 版本号升级到 `0.2.43`。
+
 ## [0.2.42] - 2026-09-19
 
 - 新增 macOS 和 Windows 安装帮助页，并从下载页提供入口。

@@ -1,12 +1,12 @@
 # HydroAgent 版本号规则
 
-HydroAgent 从 `0.1.0` 开始启用版本号规则。当前版本 `0.2.42` 是 `0.2.0` 运行时基线上的补丁版本，新增跨平台安装帮助页，并修复 Anthropic 标准流中继元数据的兼容问题。
+HydroAgent 从 `0.1.0` 开始启用版本号规则。当前版本 `0.2.43` 是 `0.2.0` 运行时基线上的补丁版本，交付模型能力自动探测与三态视觉输入、请求协议探测和持久化 `run.status` 事件，并修复网页能力默认值与 MCP 工具目录丢失两个缺陷。
 
 ## 当前基线
 
-- 当前版本：`0.2.42`
+- 当前版本：`0.2.43`
 - 发布基线提交：`dfd9715`（HydroAgent 产品身份改名）
-- Git tag：`v0.2.42`
+- Git tag：`v0.2.43`
 - Changelog：[`CHANGELOG.md`](../CHANGELOG.md)
 
 ## 版本格式
@@ -21,6 +21,7 @@ MAJOR.MINOR.PATCH
 
 ## 递增规则
 
+- `0.2.43`：模型能力自动探测与恢复（端点模态列表 + provider 内置 profile 表，来源标注为自动探测 / 手动 / 未知，`Auto` 动作可交回探测且不覆盖手动值）；视觉输入三态（`支持` / `不支持` / `未知`，只有 `支持` 内联发图，其余状态把本轮引用交给已加载的 MCP 工具）；新增 `POST /model-profiles/models/detect-protocol`；新增持久化 `run.status` 事件并让前端提前推进运行状态；修复挂载目录 grep 解析异常被伪装成无匹配；修复新会话首次输入后网页能力被关闭，以及 MCP 服务器配置未改动时丢失已发现工具目录。
 - `0.2.42`：新增 macOS 和 Windows 安装帮助页及下载页入口；补充未签名 macOS 内测包、Gatekeeper、Windows SmartScreen 与浏览器下载拦截说明；修复 Anthropic 标准流中 `context_management` 映射值缺少 `model_dump()` 导致的运行失败。
 - `0.1.1` 至 `0.1.7`：修复 bug、补充文档、微小 UI 调整，或交付不改变核心数据模型和公开 API 边界的单一能力闭环。
 - `0.2.41`：修复会话内消息越多、每次更新越慢：`ChatMarkdown`、`MessageView`、`RunTimeline` 记忆化并稳定回调身份，消除每次父级渲染重复解析全部 markdown；NSIS 安装包与卸载程序配置 `installerIcon` / `uninstallerIcon`，改用应用图标而非 NSIS 默认图标。

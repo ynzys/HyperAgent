@@ -83,6 +83,28 @@ jobs:
               --sign-version v4 --region "${OSS_REGION}"
           done
 
+      - name: Purge the deleted objects from the CDN
+        if: inputs.confirm == 'delete'
+        env:
+          BASE_URL: ${{ vars.UPDATE_BASE_URL }}
+        run: |
+          set -euo pipefail
+          # Deleting from the bucket does not remove the object from the CDN edge:
+          # the edge keeps serving its cached copy until the entry expires. The
+          # delete is only complete once the URL is refreshed too.
+          python -m pip install --quiet aliyun-python-sdk-cdn
+          urls=()
+          IFS=',' read -ra names <<< "${NAMES}"
+          for name in "${names[@]}"; do
+            name="$(echo "$name" | tr -d '[:space:]')"
+            if [ -z "$name" ]; then
+              continue
+            fi
+            urls+=(--url "${BASE_URL}/${TAG}/${name}")
+          done
+          echo "refreshing ${#urls[@]} URL(s)"
+          python scripts/refresh-cdn.py "${urls[@]}"
+
       - name: Show the prefix afterwards
         if: inputs.confirm == 'delete'
         run: |

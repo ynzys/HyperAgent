@@ -102,7 +102,7 @@ jobs:
             fi
             urls+=(--url "${BASE_URL}/${TAG}/${name}")
           done
-          echo "refreshing ${#urls[@]} URL(s)"
+          echo "refreshing $((${#urls[@]} / 2)) URL(s)"
           python scripts/refresh-cdn.py "${urls[@]}"
 
       - name: Show the prefix afterwards

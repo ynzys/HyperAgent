@@ -40,7 +40,20 @@ def main() -> int:
     request = RefreshObjectCachesRequest()
     request.set_ObjectType("File")
     request.set_ObjectPath(",".join(args.url))
-    response = client.do_action_with_exception(request)
+    try:
+        response = client.do_action_with_exception(request)
+    except Exception as error:  # noqa: BLE001 - the provider message is the useful part
+        message = str(error)
+        if "Forbidden" in message or "403" in message:
+            raise SystemExit(
+                "CDN refresh was refused. The credentials in OSS_ACCESS_KEY_ID and "
+                "OSS_ACCESS_KEY_SECRET need the cdn:RefreshObjectCaches permission on "
+                "this account. Until that is granted, refresh the URL from the Aliyun "
+                "CDN console instead - the object is already gone from the bucket, so "
+                "the edge keeps serving it only until the entry expires.\n"
+                f"Provider response: {message}"
+            )
+        raise
     print(response.decode("utf-8", "replace"))
     return 0
 

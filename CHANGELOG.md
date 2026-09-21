@@ -6,6 +6,17 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.44] - 2026-09-21
+
+- macOS 发行物完成 Apple Developer ID 签名与 notarization：`release.yml` 的 macOS 任务从受保护的 secrets 读取 Developer ID Application 证书和 App Store Connect API Key，构建时签名、公证并装订 `.app`，随后单独公证和装订磁盘映像（Tauri 对 DMG 只签名、不公证），最后校验 `.app` 与 updater 归档内的 `.app` 都带 Developer ID 签名、已装订票据并通过 Gatekeeper 评估。缺任一签名凭据时任务直接失败，不再产出未签名的 macOS 发行物。
+- 新增 `frontend/src-tauri/entitlements.plist`：Runtime sidecar 由 PyInstaller `--onefile` 打包，启动时把 Python 运行时与扩展模块解压到临时目录再加载，这些解压产物不带代码签名，因此在 hardened runtime 下必须放宽 library validation，否则 sidecar 无法启动。该文件只声明这一项例外，后续只在签名构建确实失败时才增加。
+- 新增 `validate` 手动发布模式：只构建、上传 artifact 并跑完全部签名与校验，不触发任何发布动作，用于在打 tag 之前验证构建链路。
+- macOS 构建后新增签名 sidecar 的启动冒烟测试：hardened runtime 标志固化在代码签名中，因此在 CI 上直接拉起已签名的 sidecar 并等待 `/health`，与用户 Mac 上受到的 library validation 约束一致，避免出现「发版成功但用户后端起不来」。
+- 下载页把安装帮助入口从页脚移到发行卡片上方：被 Gatekeeper 或 SmartScreen 拦截的用户不必先滚过全部版本历史才能找到放行步骤。
+- macOS 安装帮助页更新为「当前发行包已完成签名与 notarization，正常安装后可直接打开」，并说明已签名并公证的包不应再出现「已损坏，无法打开」。
+- 文档对齐：`docs/HydroAgent-跨平台内测发布计划.md` 标注其「macOS 暂不做 Developer ID 签名和 notarization」的描述已失效，仅保留为当时的历史决策记录。
+- 版本号升级到 `0.2.44`。
+
 ## [0.2.43] - 2026-09-20
 
 - 模型能力可以自动探测并恢复：端点公布模态列表时读取 `architecture.input_modalities`（OpenRouter）或 `input_modalities`（sensenova），未公布时回退到 provider 包的内置 profile 表；两个来源都不知道的模型保持 `未知`，不会被写成「不支持」。能力编辑器的 `Auto` 动作（`POST /model-profiles/{id}/model-capabilities/auto`）可把单个模型交回探测，并在探测知道时恢复其视觉支持；手动设定的值不会被刷新覆盖，每行标注来源（自动探测 / 手动 / 未知）。

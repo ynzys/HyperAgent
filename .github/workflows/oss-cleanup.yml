@@ -1,0 +1,91 @@
+name: Clean up OSS release objects
+
+# Release uploads use `ossutil cp -f`, which overwrites but never removes, and
+# the publish job uploads every downloaded file under its basename. That used to
+# include the .app bundle internals and the DMG scaffolding, which landed in the
+# release prefix. release.yml no longer uploads those, so this only exists to
+# clear prefixes written before that fix.
+#
+# It takes an explicit list of names rather than inferring what is stale: a
+# delete that guesses is one bad assumption away from removing a release asset.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag whose prefix is cleaned, e.g. v0.2.44"
+        required: true
+      names:
+        description: "Comma-separated object names to delete under releases/<tag>/, e.g. app,Info.plist,icon.icns"
+        required: true
+      confirm:
+        description: 'Type "delete" to remove them; anything else only lists the prefix'
+        required: true
+        default: "list"
+
+permissions:
+  contents: read
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    env:
+      OSS_ENDPOINT: ${{ vars.OSS_ENDPOINT }}
+      OSS_REGION: ${{ vars.OSS_REGION }}
+      OSS_ACCESS_KEY_ID: ${{ secrets.OSS_ACCESS_KEY_ID }}
+      OSS_ACCESS_KEY_SECRET: ${{ secrets.OSS_ACCESS_KEY_SECRET }}
+      OSS_BUCKET: ${{ vars.OSS_BUCKET }}
+      TAG: ${{ inputs.tag }}
+      NAMES: ${{ inputs.names }}
+      CONFIRM: ${{ inputs.confirm }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Load product identity
+        id: product
+        shell: bash
+        run: |
+          echo "ossPrefix=$(python scripts/product-config.py update.ossPrefix)" >> "$GITHUB_OUTPUT"
+
+      - name: Install ossutil
+        run: |
+          wget -q https://gosspublic.alicdn.com/ossutil/v2/2.2.1/ossutil-2.2.1-linux-amd64.zip -O /tmp/ossutil.zip
+          unzip -q /tmp/ossutil.zip -d /tmp/ossutil2
+          mv /tmp/ossutil2/ossutil-2.2.1-linux-amd64/ossutil /tmp/ossutil
+          chmod +x /tmp/ossutil
+
+      - name: Show the prefix and the names to remove
+        run: |
+          echo "prefix: oss://${OSS_BUCKET}/${{ steps.product.outputs.ossPrefix }}/releases/${TAG}/"
+          echo "names : ${NAMES}"
+          set +e
+          /tmp/ossutil ls "oss://${OSS_BUCKET}/${{ steps.product.outputs.ossPrefix }}/releases/${TAG}/" \
+            -e "${OSS_ENDPOINT}" -i "${OSS_ACCESS_KEY_ID}" -k "${OSS_ACCESS_KEY_SECRET}" \
+            --sign-version v4 --region "${OSS_REGION}"
+
+      - name: Delete the named objects
+        if: inputs.confirm == 'delete'
+        run: |
+          set -euo pipefail
+          prefix="oss://${OSS_BUCKET}/${{ steps.product.outputs.ossPrefix }}/releases/${TAG}"
+          IFS=',' read -ra names <<< "${NAMES}"
+          for name in "${names[@]}"; do
+            name="$(echo "$name" | tr -d '[:space:]')"
+            if [ -z "$name" ]; then
+              continue
+            fi
+            echo "deleting ${prefix}/${name}"
+            /tmp/ossutil rm -f "${prefix}/${name}" \
+              -e "${OSS_ENDPOINT}" -i "${OSS_ACCESS_KEY_ID}" -k "${OSS_ACCESS_KEY_SECRET}" \
+              --sign-version v4 --region "${OSS_REGION}"
+          done
+
+      - name: Show the prefix afterwards
+        if: inputs.confirm == 'delete'
+        run: |
+          /tmp/ossutil ls "oss://${OSS_BUCKET}/${{ steps.product.outputs.ossPrefix }}/releases/${TAG}/" \
+            -e "${OSS_ENDPOINT}" -i "${OSS_ACCESS_KEY_ID}" -k "${OSS_ACCESS_KEY_SECRET}" \
+            --sign-version v4 --region "${OSS_REGION}"

@@ -24,7 +24,7 @@ flowchart LR
 
 React 只通过本机 HTTP/SSE API 访问数据。它不读取 SQLite，不持有 API key，也不接触 LangGraph 的内部 `thread_id`。
 
-开发时后端监听 `127.0.0.1:8765`，前端/Tauri 开发服务使用 `127.0.0.1:7173`。发行版 Tauri 已包含 Python sidecar、签名更新包和自动升级链路；开发壳仍复用同一 HTTP/SSE API。
+开发时后端监听 `127.0.0.1:8765`，前端/Tauri 开发服务使用 `127.0.0.1:7173`。发行版 Tauri 已包含 Python sidecar、Tauri updater 签名的更新包和自动升级链路；开发壳仍复用同一 HTTP/SSE API。
 
 ## 2. 本机持久化
 
@@ -84,7 +84,7 @@ React 只通过本机 HTTP/SSE API 访问数据。它不读取 SQLite，不持�
 | MCP M3 基础版 | 已完成（`v0.1.7`） | 全局/项目受信任 Server 管理、标准 JSON 导入、stdio/SSE/Streamable HTTP、发现目录、Composer 按需选择、Run 级 session、Approval、取消清理和 `mcp_loaded` / `source=mcp` Timeline 溯源；已完成真实 stdio 用户手测及 stdio/Streamable HTTP 自动化验证。 |
 | 运行时复用/预热 | 部分完成 | 后端启动时预热 Runtime 依赖栈，避免首个 Run 才加载；仍按 Run 构建 Agent、checkpointer 与 HTTP client，尚未实现 Runtime Registry 或池化。 |
 | `canonical_path` 迁移 | 暂缓至 S6 | 尚未引入 `WorkspaceRef` 或 `WorkspaceBackend`。 |
-| 可分发桌面应用 | 第一阶段已完成 | 已包含 sidecar、安装包、签名更新包、发布下载页和自动升级；后续仍需继续完善跨版本迁移、失败回滚和更广泛的平台验收。已记录待评估项：将 PyInstaller Runtime Sidecar 从 `--onefile` 迁移到 `--onedir`，以实测冷启动收益决定是否承担 Tauri 资源布局、跨平台安装和整包更新验证的额外复杂度。 |
+| 可分发桌面应用 | 第一阶段已完成 | 已包含 sidecar、安装包、Tauri updater 签名的更新包、发布下载页和自动升级；macOS 发行物另经 Apple Developer ID Application 签名与 notarization（含 DMG 单独公证，以及 updater 归档内 `.app` 的签名与票据校验），`release.yml` 在缺少签名凭据时直接失败而不产出未签名包。注意区分两类签名：Tauri updater 的 minisign 签名只保护更新包完整性，Apple 代码签名与公证才决定 Gatekeeper 是否放行。后续仍需继续完善跨版本迁移、失败回滚和更广泛的平台验收。已记录待评估项：将 PyInstaller Runtime Sidecar 从 `--onefile` 迁移到 `--onedir`，以实测冷启动收益决定是否承担 Tauri 资源布局、跨平台安装和整包更新验证的额外复杂度。 |
 | 安全边界收拢（2026-08-07） | 已完成 | Host 白名单中间件（`HYDROAGENT_ALLOWED_HOSTS` 可配置派生，默认 `127.0.0.1:{port}`/`localhost:{port}`，非白名单 404）；写令牌对所有写方法无条件生效（不再按 hostname 放宽）；`GET /runtime/request-token` 带 Origin 校验；`GET /model-profiles/{id}/api-key` 纳入令牌保护；`store._profile_or_raise` 收敛为公共 `profile_or_raise`。 |
 | API 错误语义（2026-08-07） | 已完成 | permission-policy 部分显式字段与当前/默认策略合并、空 body 422；send_message 的 KeyError→404/ValueError→400/RuntimeError→409；run_events 建流前预检 404；SavedProfileRequest 的 model 非空校验前移到 API 层。 |
 | Run 状态恢复与 SSE 稳健（2026-08-07） | 已完成 | cancel 与 decide_approval 共用 lifecycle 锁；终态写入单调（旧恢复不能覆盖 CANCELLED/FAILED/SUCCEEDED）；SSE 事件带 `id:`、支持 `last-event-id` 头与 `after=` 续传；前端 onerror 不再即终态、finishRun try/finally、sequence 去重、ensureRunWatched 重订阅、JSON.parse/payload 防护。 |

@@ -38,7 +38,7 @@ MAJOR.MINOR.PATCH
 - `0.2.30`：修复 macOS 预览 webview 相对标题栏的偏移，并同步文档与进度基线到 `0.2.29`。
 - `0.2.29`：修复内置 Agent 未打包进 sidecar（`--add-data`），并为 `latest.json`/`download.html` 上传添加 `Cache-Control: no-cache` 避免 CDN 陈旧 manifest。
 - `0.2.28`：修复 Windows 一键启动构建流程——`start-all.ps1` 自动构建 Runtime sidecar 并优先使用 `backend\.venv`，解决 `externalBin` 缺失导致的 `tauri dev` 失败；同步版本。
-- `0.2.27`：在 `0.2.0` 基线上完成自动升级第一阶段：更新提示、签名 manifest、保留版本下载页、后台下载、进度恢复、更新持久化、版本绑定安装校验、Windows 安装前 Runtime 退出、退出自动安装、发布构建优化与文档同步。
+- `0.2.27`：在 `0.2.0` 基线上完成自动升级第一阶段：更新提示、Tauri updater 签名 manifest、保留版本下载页、后台下载、进度恢复、更新持久化、版本绑定安装校验、Windows 安装前 Runtime 退出、退出自动安装、发布构建优化与文档同步。
 - `0.2.0`、`0.3.0`：调整核心流程、改变 API/持久化/权限/运行时边界，或引入多项需要重点回归的用户流程。
 - `1.0.0`：产品边界、核心数据模型、桌面壳和主要用户流程进入可长期兼容维护状态。
 

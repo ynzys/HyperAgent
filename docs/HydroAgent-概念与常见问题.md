@@ -3,7 +3,7 @@
 > 状态：持续维护的知识文档。
 > 用途：记录设计与实现过程中的常见疑问；本文优先解释边界和机制，不替代代码、测试或正式设计稿。
 > 当前系统的存储、合同与交付状态以 [当前实现与持久化边界](HydroAgent-当前实现与持久化边界.md) 为准。
-> 当前版本：`0.2.44`。Skill M2、MCP M3 基础版、M4 内置 Web Access/Web Research 基础闭环、UI 统一基线和自动升级第一阶段均已完成；官方 Tavily MCP 可作为 Web Research 的独立备用通道。M5a 已提供 `industry-intelligence` 内置 Agent（AGENT.md 目录式、`builtin` 来源）、AgentSettings、直接运行、委派多选和 delegate 模式中的显式 `@agent` 指定；macOS 同时发布 dmg 手动安装包与 updater `.app.tar.gz`。跨 Provider Research 编排不是当前产品能力；MCP OAuth、可回放深度审计、版本化 Skill 运行时和 M5b 自定义 Tool 仍属后续项。
+> 当前版本：`0.2.44`。Skill M2、MCP M3 基础版、M4 内置 Web Access/Web Research 基础闭环、UI 统一基线和自动升级第一阶段均已完成；官方 Tavily MCP 可作为 Web Research 的独立备用通道。M5a 已提供 `industry-intelligence` 内置 Agent（AGENT.md 目录式、`builtin` 来源）、AgentSettings、直接运行、委派多选和 delegate 模式中的显式 `@agent` 指定；macOS 同时发布 dmg 手动安装包与 updater `.app.tar.gz`，且发行物已完成 Apple Developer ID 签名与 notarization，首次启动不再需要手动放行。跨 Provider Research 编排不是当前产品能力；MCP OAuth、可回放深度审计、版本化 Skill 运行时和 M5b 自定义 Tool 仍属后续项。
 
 ## 1. 先建立一个正确的心智模型
 
@@ -197,7 +197,7 @@ ProjectMemory
 | MCP Server 管理与按需连接 | 已完成 M3 基础版；已完成真实 stdio 用户手测及 stdio / Streamable HTTP 自动化验证 |
 | 统一 UI 与本地化 | 已完成（`1ba6c0db`）；字号、控件、圆角、开关、表单宽度和交互反馈已收敛到共享基线，工作区 Local 文案已 i18n 化 |
 | OS 级命令沙箱 | 待建设 |
-| 自动升级第一阶段 | 已完成：支持签名 manifest、更新检查、后台下载、进度恢复、持久化待安装状态、版本匹配校验、重启安装和退出自动安装 |
+| 自动升级第一阶段 | 已完成：支持 Tauri updater 签名的 manifest、更新检查、后台下载、进度恢复、持久化待安装状态、版本匹配校验、重启安装和退出自动安装 |
 
 ## 11. 自动升级下载包与安装器命名是否必须一致？
 

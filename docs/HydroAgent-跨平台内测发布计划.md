@@ -4,7 +4,7 @@
 > 目标：在开始 M5 Agent Profile/Subagent 实现前，完成可供内测用户安装、升级和卸载的 Windows/macOS 完整发行闭环。
 > 发布定位：已收口到 `HydroAgent 0.2.29` 自动升级第一阶段；`0.2.29` 起 macOS 同时发布 dmg 手动安装包与 updater `.app.tar.gz`，后续阶段另行规划。
 
-> 后续变更（已实施）：macOS 发行物已补齐 Developer ID Application 签名与 Apple notarization，由 `release.yml` 的 macOS 任务完成签名、公证、装订与校验。因此本文第 1 节和 4.4 节中“macOS 暂不做 Developer ID 签名和 notarization”的描述已失效，仅保留为当时的历史决策记录。
+> 后续变更（已实施）：macOS 发行物已补齐 Developer ID Application 签名与 Apple notarization，由 `release.yml` 的 macOS 任务完成签名、公证、装订与校验。因此本文中所有「macOS 暂不做 / 不做 Developer ID 签名和 notarization」「macOS 未签名」的表述（第 1 节、4.4 节、4.6 节和第 8 节完成定义）均已失效，仅保留为当时的历史决策记录。
 
 > 阶段结论：第一阶段已完成版本元数据同步、跨平台 release workflow、Runtime sidecar 打包、签名 updater manifest、Aliyun OSS 发布、三版本下载页、后台下载与进度恢复、待安装状态持久化、版本匹配校验、Windows 安装前 Runtime 退出和应用关闭时自动安装。公开下载页中的 Windows `-setup.exe` 与 updater 本地临时 `-install` 可执行文件属于不同路径，文件名不要求一致。
 
@@ -160,7 +160,7 @@ Windows：
 
 macOS：
 
-> 后续变更（已实施）：macOS 发行物现已使用 Developer ID Application 证书签名，并由 Apple notarization 公证、装订，updater 归档内同样携带已公证的应用。下面“暂不使用 Developer ID Application/Installer”的条目仅保留为当时的决策记录。
+> 后续变更（已实施）：macOS 发行物现已使用 Developer ID Application 证书签名，并由 Apple notarization 公证、装订，updater 归档内同样携带已公证的应用。本节全部内容（含本节结尾「当前 macOS 未签名是明确的内测策略」的结论）仅保留为当时的决策记录。
 
 - 本次内测暂不使用 Developer ID Application/Installer；
 - 发行包必须记录未签名状态、构建 commit、SHA-256 和下载来源；
@@ -175,7 +175,7 @@ Windows 签名和未来 macOS 签名只通过受保护 secrets 读取凭据；Wi
 本次必须完成自动更新闭环：
 
 - 集成 Tauri updater；
-- 为 Windows 和 macOS 生成签名更新包；
+- 为 Windows 和 macOS 生成 Tauri updater 签名的更新包；
 - 更新包使用 Tauri updater 的独立签名密钥；该签名机制与 Apple Developer 代码签名相互独立；
 - 配置版本 manifest、更新地址和发布渠道；
 - 客户端启动时检查更新，并在 Settings 提供手动检查；
@@ -188,7 +188,7 @@ Windows 签名和未来 macOS 签名只通过受保护 secrets 读取凭据；Wi
 - 更新地址不可由远程内容任意改变；
 - 内测渠道与未来稳定渠道隔离。
 
-首轮可以使用 GitHub Release 作为更新源，但必须使用签名 manifest，不能以“下载最新文件”替代 updater 协议。
+首轮可以使用 GitHub Release 作为更新源，但必须使用 Tauri updater 签名的 manifest，不能以“下载最新文件”替代 updater 协议。
 
 ### 4.6 内测文档与反馈闭环
 

@@ -105,6 +105,35 @@ def test_update_manifest_notes_come_from_changelog_section(tmp_path: Path) -> No
     assert manifest_tool.changelog_notes(changelog, "0.2.99") == ""
 
 
+def test_update_manifest_prefers_the_requested_version(tmp_path: Path) -> None:
+    """A stale artifact from an earlier version must not win the search.
+
+    The Tauri bundle directory is part of the cached Rust target tree, so an
+    older installer can still be present when the new one is built. 0.2.43 sorts
+    before 0.2.44, so taking the first match selected the stale file and pointed
+    the Windows updater at the previous release.
+    """
+    manifest_tool = load_script("make-update-manifest.py")
+    stale = tmp_path / "HydroAgent_0.2.43_x64-setup.exe"
+    current = tmp_path / "HydroAgent_0.2.44_x64-setup.exe"
+    stale.touch()
+    current.touch()
+
+    assert manifest_tool.find_artifact(tmp_path, "-setup.exe", "x64", "0.2.44") == current
+    assert manifest_tool.find_artifact(tmp_path, "-setup.exe", "x64", "0.2.43") == stale
+
+
+def test_update_manifest_resolves_artifacts_without_a_version_in_the_name(
+    tmp_path: Path,
+) -> None:
+    """macOS updater archives embed no version, so they must still resolve."""
+    manifest_tool = load_script("make-update-manifest.py")
+    archive = tmp_path / "HydroAgent_aarch64.app.tar.gz"
+    archive.touch()
+
+    assert manifest_tool.find_artifact(tmp_path, ".app.tar.gz", "aarch64", "0.2.44") == archive
+
+
 def test_download_page_offers_install_help_above_the_installers(tmp_path: Path) -> None:
     """The install notes are a shortcut past a blocked first launch, not a footer."""
 

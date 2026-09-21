@@ -119,6 +119,14 @@ jobs:
       - name: Build Runtime sidecar
         run: python scripts/build-sidecar.py --target "${{ matrix.target }}"
 
+      # The Rust target directory is restored from the build cache, and it also
+      # carries the previous bundle output. Tauri does not clear that output, so
+      # a stale installer from an earlier version would sit next to the new one,
+      # be uploaded with it, and could be picked as the updater payload.
+      - name: Clean cached bundle output
+        shell: bash
+        run: rm -rf "frontend/src-tauri/target/${{ matrix.target }}/release/bundle"
+
       - name: Build Tauri bundle (Windows)
         if: matrix.platform == 'windows'
         working-directory: frontend

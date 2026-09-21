@@ -31,18 +31,31 @@ def changelog_notes(changelog: Path, version: str) -> str:
     return "\n".join(bullets)
 
 
-def find_artifact(dist: Path, suffix: str, name_hint: str) -> Path | None:
-    for candidate in sorted(dist.rglob("*")):
-        if not candidate.is_file():
-            continue
-        if candidate.name.endswith(".sig"):
-            continue
-        if not candidate.name.endswith(suffix):
-            continue
-        if name_hint not in candidate.name:
-            continue
-        return candidate
-    return None
+def find_artifact(dist: Path, suffix: str, name_hint: str, version: str = "") -> Path | None:
+    """Return the artifact matching suffix and name_hint.
+
+    Prefer a file whose name carries the requested version. The distribution
+    directory can still hold output from an earlier build - the Tauri bundle
+    directory is part of the cached Rust target tree - and taking the first
+    lexicographic match used to select that stale file. Artifacts that do not
+    embed a version, such as the macOS updater archive, fall through to the
+    first match.
+    """
+    matches = [
+        candidate
+        for candidate in sorted(dist.rglob("*"))
+        if candidate.is_file()
+        and not candidate.name.endswith(".sig")
+        and candidate.name.endswith(suffix)
+        and name_hint in candidate.name
+    ]
+    if not matches:
+        return None
+    if version:
+        for candidate in matches:
+            if version in candidate.name:
+                return candidate
+    return matches[0]
 
 
 def main() -> int:
@@ -70,7 +83,7 @@ def main() -> int:
     for platform, suffix, name_hint in SEARCH_ORDER:
         if platform in platforms:
             continue
-        artifact = find_artifact(args.dist, suffix, name_hint)
+        artifact = find_artifact(args.dist, suffix, name_hint, args.version)
         if artifact is None:
             continue
         signature = artifact.with_name(f"{artifact.name}.sig")

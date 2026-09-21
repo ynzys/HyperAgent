@@ -264,7 +264,8 @@ jobs:
         run: |
           set -euo pipefail
           app="$(find "frontend/src-tauri/target/${{ matrix.target }}/release/bundle/macos" -maxdepth 1 -name '*.app' -print -quit)"
-          sidecar="$app/Contents/MacOS/hydroagent-runtime"
+          sidecar_name="$(python scripts/product-config.py runtime.sidecarName)"
+          sidecar="$app/Contents/MacOS/$sidecar_name"
           if [ ! -x "$sidecar" ]; then
             echo "::error::Runtime sidecar not found at $sidecar"
             ls -l "$app/Contents/MacOS"
@@ -273,9 +274,14 @@ jobs:
           echo "Sidecar entitlements:"
           codesign -d --entitlements - "$sidecar" 2>&1 || true
 
+          # The runtime resolves its port through app.product.env(), which prefixes
+          # every name with the product's technical prefix. A bare RUNTIME_PORT is
+          # ignored and the sidecar silently falls back to its default port, so
+          # derive the real name from the product config instead of guessing.
+          port_var="$(python scripts/product-config.py technicalPrefix)_RUNTIME_PORT"
           port=8791
           log="$RUNNER_TEMP/sidecar-smoke.log"
-          RUNTIME_PORT="$port" "$sidecar" >"$log" 2>&1 &
+          env "$port_var=$port" "$sidecar" >"$log" 2>&1 &
           sidecar_pid=$!
           trap 'kill "$sidecar_pid" 2>/dev/null || true' EXIT
 
@@ -294,7 +300,7 @@ jobs:
           done
 
           if [ "$ready" -ne 1 ]; then
-            echo "::error::Sidecar did not answer /health within 60s"
+            echo "::error::Sidecar did not answer /health on port $port within 60s"
             cat "$log"
             exit 1
           fi

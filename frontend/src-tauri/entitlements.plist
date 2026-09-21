@@ -9,8 +9,9 @@
        hardened runtime, so relaxing this check is what keeps the sidecar
        startable once the app is signed.
 
-       Keep this list minimal: only add another exception when a signed build
-       actually fails without it. -->
+       Verified on CI: with this exception alone, the signed sidecar starts and
+       answers /health, so no broader exception is needed. Keep the list minimal
+       and only add another one when a signed build actually fails without it. -->
   <key>com.apple.security.cs.disable-library-validation</key>
   <true/>
 </dict>

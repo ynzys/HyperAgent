@@ -31,7 +31,7 @@
     <p class="sub">适用于 Apple Silicon（M 系列）和 Intel Mac。</p>
 
     <div class="notice">
-      当前部分 macOS 内测发行包可能尚未完成 Apple Developer ID 签名和 notarization。首次启动时，macOS 可能显示“无法验证开发者”或“已损坏，无法打开”。这不等同于应用文件一定损坏；请先确认应用来自 HydroAgent 官方下载页。
+      当前 macOS 发行包已完成 Apple Developer ID 签名与 notarization，从官方下载页正常安装后可直接打开。若你使用的是较早的内测包，或系统仍提示“无法验证开发者”“已损坏，无法打开”，请先确认应用来自 HydroAgent 官方下载页，再按下面的步骤处理。这不等同于应用文件一定损坏。
     </div>
 
     <h2>正常安装</h2>
@@ -60,7 +60,7 @@
     </div>
 
     <h2>显示“已损坏，无法打开”</h2>
-    <p>请先重新下载并确认应用已完整复制到“应用程序”文件夹。只有在确认来源可信、且上述方法仍无法启动时，才使用下面的高级处理方式：</p>
+    <p>已签名并公证的发行包不应出现该提示。若出现，请先重新下载并确认应用已完整复制到“应用程序”文件夹。只有在确认来源可信、且上述方法仍无法启动时，才使用下面的高级处理方式：</p>
     <pre>xattr -dr com.apple.quarantine /Applications/HydroAgent.app</pre>
     <p>该命令只移除这个应用包的下载隔离标记，不会修复文件，也不会关闭整个 macOS 安全机制。不要对来源不明的应用执行此命令，也不要随意使用 <code>sudo</code>。</p>
 

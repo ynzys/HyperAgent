@@ -43,6 +43,9 @@
         "uninstallerIcon": "icons/icon.ico"
       }
     },
+    "macOS": {
+      "entitlements": "entitlements.plist"
+    },
     "externalBin": [
       "binaries/hydroagent-runtime"
     ],

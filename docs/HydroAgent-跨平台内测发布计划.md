@@ -4,6 +4,8 @@
 > 目标：在开始 M5 Agent Profile/Subagent 实现前，完成可供内测用户安装、升级和卸载的 Windows/macOS 完整发行闭环。
 > 发布定位：已收口到 `HydroAgent 0.2.29` 自动升级第一阶段；`0.2.29` 起 macOS 同时发布 dmg 手动安装包与 updater `.app.tar.gz`，后续阶段另行规划。
 
+> 后续变更（已实施）：macOS 发行物已补齐 Developer ID Application 签名与 Apple notarization，由 `release.yml` 的 macOS 任务完成签名、公证、装订与校验。因此本文第 1 节和 4.4 节中“macOS 暂不做 Developer ID 签名和 notarization”的描述已失效，仅保留为当时的历史决策记录。
+
 > 阶段结论：第一阶段已完成版本元数据同步、跨平台 release workflow、Runtime sidecar 打包、签名 updater manifest、Aliyun OSS 发布、三版本下载页、后台下载与进度恢复、待安装状态持久化、版本匹配校验、Windows 安装前 Runtime 退出和应用关闭时自动安装。公开下载页中的 Windows `-setup.exe` 与 updater 本地临时 `-install` 可执行文件属于不同路径，文件名不要求一致。
 
 ## 1. 发布目标
@@ -157,6 +159,8 @@ Windows：
 - 在干净 Windows 环境验证安装器行为。
 
 macOS：
+
+> 后续变更（已实施）：macOS 发行物现已使用 Developer ID Application 证书签名，并由 Apple notarization 公证、装订，updater 归档内同样携带已公证的应用。下面“暂不使用 Developer ID Application/Installer”的条目仅保留为当时的决策记录。
 
 - 本次内测暂不使用 Developer ID Application/Installer；
 - 发行包必须记录未签名状态、构建 commit、SHA-256 和下载来源；

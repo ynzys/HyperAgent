@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- The runtime sidecar is a PyInstaller one-file binary. At launch it unpacks
+       its Python runtime and extension modules into a temporary directory and
+       loads them from there. Those unpacked files carry no code signature, so
+       hardened runtime library validation rejects them. Notarization requires
+       hardened runtime, so relaxing this check is what keeps the sidecar
+       startable once the app is signed.
+
+       Keep this list minimal: only add another exception when a signed build
+       actually fails without it. -->
+  <key>com.apple.security.cs.disable-library-validation</key>
+  <true/>
+</dict>
+</plist>

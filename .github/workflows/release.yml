@@ -326,14 +326,24 @@ jobs:
         shell: bash
         run: |
           bundle_dir="frontend/src-tauri/target/${{ matrix.target }}/release/bundle/macos"
-          updater="$(find "$bundle_dir" -maxdepth 1 -name '*.app.tar.gz' -print -quit)"
-          if [ -z "$updater" ]; then
-            echo "No macOS updater bundle found"
+          generic="$bundle_dir/${{ steps.product.outputs.name }}.app.tar.gz"
+          renamed="$bundle_dir/${{ steps.product.outputs.name }}_${{ matrix.target }}.app.tar.gz"
+          # Name the generic archive explicitly. Searching for "*.app.tar.gz" and
+          # taking the first match silently became a no-op whenever a normalized
+          # archive from an earlier run was still present, which left the generic
+          # archive behind to ship as well.
+          if [ ! -f "$generic" ]; then
+            echo "::error::Expected the updater archive at $generic"
+            ls -l "$bundle_dir"
             exit 1
           fi
-          renamed="$bundle_dir/${{ steps.product.outputs.name }}_${{ matrix.target }}.app.tar.gz"
-          mv "$updater" "$renamed"
-          mv "$updater.sig" "$renamed.sig"
+          mv -f "$generic" "$renamed"
+          mv -f "$generic.sig" "$renamed.sig"
+          if [ ! -f "$renamed" ] || [ ! -f "$renamed.sig" ]; then
+            echo "::error::Failed to normalize the updater archive to $renamed"
+            ls -l "$bundle_dir"
+            exit 1
+          fi
 
       - name: Verify release artifacts
         run: python scripts/verify-release-artifacts.py frontend/src-tauri/target/${{ matrix.target }}/release/bundle --platform "${{ matrix.platform }}"
@@ -352,8 +362,20 @@ jobs:
         uses: actions/upload-artifact@v5
         with:
           name: ${{ steps.product.outputs.name }}-${{ matrix.target }}
+          # Name the release artifacts instead of globbing bundle/**. The .app is
+          # a directory, so bundle/** also collected its internals (the main
+          # binary, the sidecar, Info.plist, _CodeSignature/CodeResources) plus
+          # the DMG scaffolding Tauri writes under bundle/dmg and bundle/share.
+          # The publish job uploads every downloaded file to OSS under its
+          # basename, which flattened all of that into the release prefix.
           path: |
-            frontend/src-tauri/target/${{ matrix.target }}/release/bundle/**
+            frontend/src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+            frontend/src-tauri/target/${{ matrix.target }}/release/bundle/macos/*.app.tar.gz
+            frontend/src-tauri/target/${{ matrix.target }}/release/bundle/macos/*.app.tar.gz.sig
+            frontend/src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*.exe
+            frontend/src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*.exe.sig
+            frontend/src-tauri/target/${{ matrix.target }}/release/bundle/msi/*.msi
+            frontend/src-tauri/target/${{ matrix.target }}/release/bundle/msi/*.msi.sig
             frontend/src-tauri/target/${{ matrix.target }}/release/*.sig
 
   publish:

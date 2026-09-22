@@ -6,6 +6,8 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+- 修复模型完成时没有可见正文的轮次在聊天区留下「空行 + 机器人图标」：持久化的工具负载、只有推理块、以及没有 `output` 步骤的传输信封都不再整行渲染，只显示机器人图标名和时间戳的空轮次彻底消失；流式过程中的「思考中」提示与带附件的用户轮次不受影响。
+
 ## [0.2.44] - 2026-09-21
 
 - macOS 发行物完成 Apple Developer ID 签名与 notarization：`release.yml` 的 macOS 任务从受保护的 secrets 读取 Developer ID Application 证书和 App Store Connect API Key，构建时签名、公证并装订 `.app`，随后单独公证和装订磁盘映像（Tauri 对 DMG 只签名、不公证），最后校验 `.app` 与 updater 归档内的 `.app` 都带 Developer ID 签名、已装订票据并通过 Gatekeeper 评估。缺任一签名凭据时任务直接失败，不再产出未签名的 macOS 发行物。

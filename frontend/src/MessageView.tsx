@@ -89,6 +89,10 @@ export const MessageView = memo(function MessageView({ message, onPreviewImage, 
   const content = assistant ? visibleAssistantContent(message.content) : visibleUserMessageContent(message.content);
   const timestamp = messageTimestamp(message);
   const copied = copiedMessageId === message.id;
+  // A finished turn can legitimately carry no visible text: a persisted tool payload, a
+  // thinking-only reply, or an envelope with no output step. Rendering it would leave a
+  // speaker line with a bot icon attached to nothing, so the row is dropped entirely.
+  if (assistant && !content && !message.attachments?.length && message.state !== "streaming") return null;
 
   async function copyMessage() {
     if (!content) return;

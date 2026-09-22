@@ -100,6 +100,7 @@ React 只通过本机 HTTP/SSE API 访问数据。它不读取 SQLite，不持�
 | 图片附件与视觉输入（2026-09-20） | 已完成 | 图片是消息的一等附件（仅 PNG / JPEG / WebP，10 MB 与 20 MP 上限，服务端重编码并去除 EXIF），二进制只存 `~/.hydroagent/runtime/message-attachments/`，Run 与 checkpoint 仅保存轻量附件标记。视觉输入按三态执行：只有 `支持` 内联发送图片，且仅当端点把问题明确指为图片时才在同一次模型调用内降级重试一次；`不支持` 与 `未知` 不发起图片请求，改为文字说明，并把本轮引用交给**所有**已加载的 MCP 工具，由工具执行时读取原图。MCP 服务器失败与无法解析的引用都转成失败的 tool result 交回模型，不终止整轮。 |
 | Run 状态事件与列表推进（2026-09-20） | 已完成 | 服务层在写入 `running` 状态之后、调用 Adapter 之前持久化 `run.status`（`{"version":"run_event.v1","run_id":…,"status":"running"}`），审批恢复时再发一次；走标准 SSE sequence，支持断线回放与 event-log 查询，不进入正文、不算工具副作用。客户端据此把 `queued` / `resolving` / `resuming` 推进为 `running`，不覆盖待审批、终态或其他活动 Run；缺少该事件的服务由非空 `assistant_delta` / `assistant_reasoning` 兜底推进。 |
 | 路由后 grep 解析兜底（2026-09-20） | 已完成 | 挂载目录（`/skills/` 与 `/conversation_history/`）的 `grep` / `agrep` 若发生输出解析或解码异常，返回明确的搜索失败结果并记录异常堆栈，而不是伪装成「无匹配」或直接中止 Run；审批中断与取消等控制流异常仍原样传播。 |
+| 空正文轮次不占位（2026-09-22） | 已完成 | 一轮结束时若没有可见正文——持久化的工具负载、只有推理块的回复、没有 `output` 步骤的传输信封，以及后端在 `completed` 事件上落库的空正文（`service._execute` 在没有收到任何助手增量时建库并直接标 `complete`）——`MessageView` 整行不渲染，不再留下只有机器人图标与时间戳的空行。仍在流式的轮次保留说话人行与「思考中」提示，带附件的用户轮次继续渲染角色行。 |
 
 ## 5. 审查结论与后续守门
 

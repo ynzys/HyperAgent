@@ -260,7 +260,7 @@ describe("MessageView", () => {
     expect(document.querySelector("time")).toBeNull();
   });
 
-  it("does not render persisted workspace tool payloads", () => {
+  it("hides a persisted workspace tool payload instead of leaving a bare bot icon", () => {
     const message = {
       id: "tool-result",
       role: "assistant" as const,
@@ -269,9 +269,62 @@ describe("MessageView", () => {
       created_at: new Date().toISOString(),
     };
 
-    render(<MessageView message={message} />);
+    const { container } = render(<MessageView message={message} />);
 
     expect(screen.queryByText(/report\.pdf/)).not.toBeInTheDocument();
+    expect(container.querySelector(".message.assistant")).toBeNull();
+    expect(screen.queryByText("HYDROAGENT")).not.toBeInTheDocument();
+    expect(document.querySelector("time")).toBeNull();
+  });
+
+  it("hides an assistant turn whose only text is thinking or tool steps", () => {
+    const thinkingOnly = {
+      id: "thinking-only",
+      role: "assistant" as const,
+      content: "<think>private reasoning</think>",
+      state: "complete",
+      created_at: new Date().toISOString(),
+    };
+    const stepsWithoutOutput = {
+      id: "steps-without-output",
+      role: "assistant" as const,
+      content: JSON.stringify({ steps: [{ kind: "tool_calls", calls: [{ name: "read_file" }] }] }),
+      state: "complete",
+      created_at: new Date().toISOString(),
+    };
+
+    const { container: thinkingContainer } = render(<MessageView message={thinkingOnly} />);
+    expect(thinkingContainer.querySelector(".message.assistant")).toBeNull();
+    expect(screen.queryByText("HYDROAGENT")).not.toBeInTheDocument();
+
+    const { container: stepsContainer } = render(<MessageView message={stepsWithoutOutput} />);
+    expect(stepsContainer.querySelector(".message.assistant")).toBeNull();
+  });
+
+  it("keeps the speaker line while a turn is still streaming with no content", () => {
+    const message = {
+      id: "streaming-empty",
+      role: "assistant" as const,
+      content: "",
+      state: "streaming",
+      created_at: new Date().toISOString(),
+    };
+
+    render(<MessageView message={message} />);
+
+    expect(screen.getByText("HYDROAGENT")).toBeInTheDocument();
+    expect(screen.getByText("Thinking")).toBeInTheDocument();
+  });
+
+  it("keeps a user turn that has an attachment but no visible text", () => {
+    const attachment = { id: "image-only", original_name: "reference.png", media_type: "image/png", byte_size: 128, width: 16, height: 8, created_at: "2026-08-15T09:00:00.000Z" };
+    const message = { id: "image-only-message", role: "user" as const, content: "[[hydroagent-image-attachment:6c08a0a0-68e0-4d1d-8e1a-9cece1c933ee]]", state: "complete", created_at: "2026-08-15T09:00:00.000Z", attachments: [attachment] };
+
+    const { container } = render(<MessageView message={message} />);
+
+    expect(container.querySelector(".message.user")).toBeInTheDocument();
+    expect(screen.getByText("YOU")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Preview reference.png" })).toBeInTheDocument();
   });
 
   it("does not render thinking blocks from persisted assistant content", () => {

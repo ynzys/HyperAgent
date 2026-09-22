@@ -1059,7 +1059,7 @@ class RuntimeService:
         # One place to close the loop for every terminal path: success, failure,
         # cancellation or an approval wait all leave `_execute` through here.
         self._publish_run_event("run.finished", run.conversation_id, run_id, run.status.value)
-        asyncio.get_running_loop().create_task(self._start_next_queued_run(self.store.run(run_id).conversation_id))
+        asyncio.get_running_loop().create_task(self._start_next_queued_run(run.conversation_id))
 
     async def _execute(
         self,

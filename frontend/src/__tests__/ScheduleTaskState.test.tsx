@@ -119,6 +119,49 @@ describe("schedule task actions", () => {
     expect(deleteSchedule).not.toHaveBeenCalled();
   });
 
+  it("lets a task whose chat is archived be opened, and says so on the button", () => {
+    const onOpenChat = vi.fn();
+    vi.spyOn(api, "deleteSchedule");
+    function Harness() {
+      const actions = useScheduleTaskActions({});
+      return <ScheduleTaskState schedule={makeSchedule({ enabled: false, chat_active: false })} actions={actions} onOpenChat={onOpenChat} />;
+    }
+
+    render(<Harness />);
+    const openChat = screen.getByRole("button", { name: "Open the task chat" });
+
+    // Archived is readable: the reason it is out of the workspace is stated, not a dead button.
+    expect(screen.getByText(/This task's chat is archived/)).toBeInTheDocument();
+    expect(openChat).toBeEnabled();
+    fireEvent.click(openChat);
+    expect(onOpenChat).toHaveBeenCalledOnce();
+  });
+
+  it("keeps an action's error until the next action, not until the next refresh", async () => {
+    vi.spyOn(api, "updateSchedule").mockRejectedValue(new Error("That chat is archived"));
+    vi.stubGlobal("confirm", vi.fn(() => false));
+    const states: (string | null)[] = [];
+
+    function Harness({ schedule }: { schedule: Schedule }) {
+      const actions = useScheduleTaskActions({});
+      return <ScheduleTaskState schedule={schedule} actions={actions} showSwitch onError={(message) => states.push(message)} />;
+    }
+
+    const { rerender } = render(<Harness schedule={makeSchedule()} />);
+    fireEvent.click(screen.getByRole("switch", { name: "Morning briefing" }));
+    await act(async () => { await Promise.resolve(); });
+    expect(states.at(-1)).toBe("That chat is archived");
+
+    // A background refresh replaces the task object; the message the click produced stays.
+    states.length = 0;
+    rerender(<Harness schedule={makeSchedule({ outcome: "ok" })} />);
+    expect(states).toEqual([]);
+
+    // Starting another action is what clears it.
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    expect(states).toEqual([null]);
+  });
+
   it("says a paused task will not run instead of showing a stale next run", () => {
     function Harness() {
       const actions = useScheduleTaskActions({});

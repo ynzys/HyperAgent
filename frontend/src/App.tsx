@@ -998,6 +998,9 @@ export function App() {
       }}
       onOpenConversation={async (projectId, conversationId) => {
         const owner = state.projects.find((candidate) => candidate.id === projectId);
+        // A task whose chat is archived still opens: the chat is readable, and the sidebar
+        // switches to the archived list so the row it opens is actually on screen.
+        if (scheduleDialog.schedule?.chat_active === false) await workspace.changeConversationListState("archived");
         setScheduleDialog(null);
         await selectConversation(conversationId, owner);
       }}

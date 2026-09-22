@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { X } from "lucide-react";
 import { api, type Project, type Schedule } from "./api";
 import { useI18n } from "./i18n";
+import { ModalShell } from "./Modal";
 import { subscribeRuntimeEvents } from "./runtime-events";
 import { ScheduleForm } from "./ScheduleForm";
 import { ScheduleTaskState } from "./ScheduleTaskState";
@@ -46,7 +47,6 @@ export function ScheduleDialog({
 
   useEffect(() => {
     setCurrent(schedule);
-    setError(null);
   }, [schedule]);
 
   const handlers: ScheduleTaskActionHandlers = {
@@ -74,43 +74,33 @@ export function ScheduleDialog({
     // The dialog shows one task; a different one remounts through the caller instead.
   }, [schedule]);
 
-  // A modal that cannot be left by keyboard is a trap; the settings page it opens over has
-  // its own Escape handling, so this only listens while it is on screen.
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
-
-  return <div className="modal-backdrop" role="presentation">
-    <section className="schedule-dialog" role="dialog" aria-modal="true" aria-labelledby="schedule-dialog-title">
-      <div className="confirmation-heading schedule-dialog-heading">
-        <div>
-          <span className="eyebrow">{eyebrow}</span>
-          <h2 id="schedule-dialog-title">{current ? current.name : t("workspace.newSchedule")}</h2>
-        </div>
-        <button type="button" className="schedule-dialog-close" onClick={onClose} title={t("common.close")} aria-label={t("common.close")}><X size={15} aria-hidden="true" /></button>
+  // A modal that cannot be left by keyboard is a trap; the shell brings focus in, keeps Tab
+  // inside, closes on Escape and hands focus back.
+  return <ModalShell className="schedule-dialog" labelledBy="schedule-dialog-title" onClose={onClose}>
+    <div className="confirmation-heading schedule-dialog-heading">
+      <div>
+        <span className="eyebrow">{eyebrow}</span>
+        <h2 id="schedule-dialog-title">{current ? current.name : t("workspace.newSchedule")}</h2>
       </div>
-      {current && <ScheduleTaskState
-        schedule={current}
-        actions={actions}
-        onError={setError}
-        error={error}
-        showSwitch
-        onOpenChat={onOpenConversation ? () => onOpenConversation(current.project_id, current.conversation_id) : undefined}
-      />}
-      <ScheduleForm
-        projects={projects}
-        defaultProjectId={current?.project_id ?? lockedProjectId ?? projects[0]?.id ?? null}
-        lockedProjectId={current ? current.project_id : lockedProjectId}
-        lockedConversation={current ? null : lockedConversation}
-        schedule={current}
-        showHeading={false}
-        onSaved={onSaved}
-        onClose={onClose}
-      />
-    </section>
-  </div>;
+      <button type="button" className="schedule-dialog-close" onClick={onClose} title={t("common.close")} aria-label={t("common.close")}><X size={15} aria-hidden="true" /></button>
+    </div>
+    {current && <ScheduleTaskState
+      schedule={current}
+      actions={actions}
+      onError={setError}
+      error={error}
+      showSwitch
+      onOpenChat={onOpenConversation ? () => onOpenConversation(current.project_id, current.conversation_id) : undefined}
+    />}
+    <ScheduleForm
+      projects={projects}
+      defaultProjectId={current?.project_id ?? lockedProjectId ?? projects[0]?.id ?? null}
+      lockedProjectId={current ? current.project_id : lockedProjectId}
+      lockedConversation={current ? null : lockedConversation}
+      schedule={current}
+      showHeading={false}
+      onSaved={onSaved}
+      onClose={onClose}
+    />
+  </ModalShell>;
 }

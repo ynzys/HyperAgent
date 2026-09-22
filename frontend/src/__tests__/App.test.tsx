@@ -1005,6 +1005,30 @@ describe("App scheduled chat markers", () => {
     expect(await screen.findByRole("button", { name: /Click to turn off/ })).toHaveClass("idle");
   });
 
+  it("opens an archived task chat and shows it under the archived chats", async () => {
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
+    // The task's chat is out of the workspace, so the task says it cannot run unattended.
+    vi.spyOn(api, "schedules").mockResolvedValue([{ ...scheduledTask, enabled: false, chat_active: false }]);
+    const loadConversation = vi.spyOn(api, "conversation").mockResolvedValue({
+      ...detail,
+      conversation: { ...conversation, lifecycle_state: "archived" },
+    });
+
+    render(<App />);
+    const projectExpander = await screen.findByLabelText(/(Expand|Collapse) chats for Demo/);
+    if (projectExpander.getAttribute("aria-label")?.startsWith("Expand")) fireEvent.click(projectExpander);
+    fireEvent.click(await screen.findByRole("button", { name: "Chat actions for Existing chat" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "View scheduled task" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Open the task chat" }));
+
+    await waitFor(() => expect(loadConversation).toHaveBeenCalledWith(conversation.id));
+    // The chat list is showing the list the row lives in: the switch is off when the
+    // sidebar shows archived chats.
+    await waitFor(() => expect(screen.getByRole("switch", { name: "Chat state" })).toHaveAttribute("aria-checked", "false"));
+  });
+
   it("adds a task to an existing chat from that chat's menu", async () => {
     vi.spyOn(api, "projects").mockResolvedValue([project]);
     vi.spyOn(api, "profiles").mockResolvedValue([]);

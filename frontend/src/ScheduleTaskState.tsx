@@ -10,7 +10,7 @@ import "./ScheduleSettings.css";
 type SwitchProps = {
   schedule: Schedule;
   actions: ScheduleTaskActions;
-  onError?: (message: string) => void;
+  onError?: (message: string | null) => void;
   /** The dialog says "Enabled / Disabled" beside it; the list leaves the switch to speak. */
   label?: boolean;
 };
@@ -20,6 +20,7 @@ export function ScheduleEnabledSwitch({ schedule, actions, onError, label = fals
   const { t } = useI18n();
 
   async function toggle() {
+    onError?.(null);
     try {
       await actions.toggleEnabled(schedule);
     } catch (cause) {
@@ -45,8 +46,8 @@ export function ScheduleEnabledSwitch({ schedule, actions, onError, label = fals
 type TaskStateProps = {
   schedule: Schedule;
   actions: ScheduleTaskActions;
-  /** What the task is doing, and what can be done to it. */
-  onError?: (message: string) => void;
+  /** What the task is doing, and what can be done to it. Null clears the message. */
+  onError?: (message: string | null) => void;
   onOpenChat?: () => void;
   /** The list adds the one action the dialog makes pointless: open the editor. */
   extraActions?: ReactNode;
@@ -69,8 +70,13 @@ export function ScheduleTaskState({
     ? t("schedules.chatInactiveHint")
     : runInFlight ? t("schedules.runNowBlocked") : undefined;
 
-  /** One place decides that an action's failure is worth saying out loud. */
+  /** One place decides that an action's failure is worth saying out loud.
+   *
+   * The message is cleared when the next action starts, not when the task is refetched: a
+   * background refresh must not take away the reason a click just failed.
+   */
   async function guard(action: () => Promise<void>) {
+    onError?.(null);
     try {
       await action();
     } catch (cause) {
@@ -95,7 +101,9 @@ export function ScheduleTaskState({
     <div className="schedule-item-actions">
       <button type="button" onClick={() => void guard(() => actions.runNow(schedule))} disabled={busy || !schedule.chat_active || runInFlight} title={runNowTitle}><Play size={15} aria-hidden="true" />{t("schedules.runNow")}</button>
       <button type="button" onClick={() => setShowRuns((open) => !open)} aria-expanded={showRuns}><History size={15} aria-hidden="true" />{t("schedules.runs")}</button>
-      {onOpenChat && <button type="button" onClick={onOpenChat} disabled={!schedule.chat_active}><MessageSquare size={15} aria-hidden="true" />{t("schedules.openChat")}</button>}
+      {/* An archived chat is still readable, so this opens it rather than pretending it is
+          unreachable; the caller lists it under the archived chats. */}
+      {onOpenChat && <button type="button" onClick={onOpenChat}><MessageSquare size={15} aria-hidden="true" />{t("schedules.openChat")}</button>}
       {extraActions}
       <button type="button" className="danger" onClick={() => void guard(() => actions.remove(schedule))} disabled={busy}><Trash2 size={15} aria-hidden="true" />{t("common.delete")}</button>
     </div>

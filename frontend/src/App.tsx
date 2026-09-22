@@ -321,6 +321,11 @@ export function App() {
   function closeSettings() {
     shouldFollowTranscriptRef.current = true;
     dispatch({ type: "SET", key: "showSettings", value: false });
+    // A task saved in Settings can rename the chat it runs in (the title follows the task
+    // until someone titles that chat themselves), so the lists on screen catch up.
+    for (const projectId of state.expandedProjectIds) {
+      if (state.conversationLists[projectId]) void workspace.refreshConversationList(projectId, state.conversationListState);
+    }
   }
 
   /** The row marker's menu entry: show the task that drives this chat, in place. */

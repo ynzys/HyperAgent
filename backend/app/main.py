@@ -1473,19 +1473,22 @@ def update_schedule(schedule_id: str, body: ScheduleUpdateRequest):
                 capability_refs=(),
             )
             next_run_at = parse_cron(cron, ZoneInfo(timezone)).isoformat()
-        return schedule_response(
-            store.update_schedule(
-                schedule_id,
-                name=body.name,
-                prompt=body.prompt,
-                cron=body.cron,
-                timezone=body.timezone,
-                enabled=body.enabled,
-                catch_up=body.catch_up,
-                capability_refs=None if body.capability_refs is None else tuple(body.capability_refs),
-                next_run_at=next_run_at,
-            )
+        saved = store.update_schedule(
+            schedule_id,
+            name=body.name,
+            prompt=body.prompt,
+            cron=body.cron,
+            timezone=body.timezone,
+            enabled=body.enabled,
+            catch_up=body.catch_up,
+            capability_refs=None if body.capability_refs is None else tuple(body.capability_refs),
+            next_run_at=next_run_at,
         )
+        if body.name is not None and saved.name != current.name:
+            # The task's chat is named after it at creation; it keeps following the name
+            # until someone titles that chat themselves.
+            store.rename_schedule_conversation_with_task(saved.id, current.name)
+        return schedule_response(saved)
     except KeyError as exc:
         raise HTTPException(404, api_error("schedule_not_found", str(exc))) from exc
     except ValueError as exc:

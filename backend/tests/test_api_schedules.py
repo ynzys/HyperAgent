@@ -280,6 +280,34 @@ def test_run_record_lists_the_tasks_recent_runs(tmp_path: Path, monkeypatch):
     assert client.get("/schedules/missing/runs").status_code == 404
 
 
+def test_renaming_a_task_renames_its_chat_until_that_chat_is_named_by_hand(tmp_path: Path, monkeypatch):
+    client, _main = runtime_client(tmp_path, monkeypatch)
+    _project, created = project_and_schedule(client, tmp_path)
+    schedule = created.json()
+    chat_id = schedule["conversation_id"]
+
+    def chat_title() -> str:
+        return client.get(f"/conversations/{chat_id}").json()["conversation"]["title"]
+
+    # The chat is named after the task at creation and follows it from then on.
+    assert chat_title() == "Daily report"
+    assert client.patch(f"/schedules/{schedule['id']}", json={"name": "Morning report"}).json()["name"] == "Morning report"
+    assert chat_title() == "Morning report"
+
+    # Once the user titles the chat themselves, the task leaves it alone.
+    client.patch(f"/conversations/{chat_id}", json={"title": "My own title"})
+    client.patch(f"/schedules/{schedule['id']}", json={"name": "Evening report"})
+    assert chat_title() == "My own title"
+
+    # Renaming the chat never renames the task: the name belongs to the schedule.
+    client.patch(f"/conversations/{chat_id}", json={"title": "Another title"})
+    assert client.get("/schedules").json()["schedules"][0]["name"] == "Evening report"
+
+    # Editing anything else does not touch the chat either.
+    client.patch(f"/schedules/{schedule['id']}", json={"enabled": False})
+    assert chat_title() == "Another title"
+
+
 def test_a_project_cannot_accumulate_unbounded_tasks(tmp_path: Path, monkeypatch):
     client, _main = runtime_client(tmp_path, monkeypatch)
     from app.store import MAX_SCHEDULES_PER_PROJECT

@@ -2139,6 +2139,30 @@ class Store:
                 raise KeyError("Scheduled task not found")
         return self.schedule(schedule_id)
 
+    def rename_schedule_conversation_with_task(self, schedule_id: str, previous_name: str) -> bool:
+        """Keep a task's chat named after the task, unless the chat was renamed by hand.
+
+        The chat is named from the task name when the task is created, so its title reads
+        as derived until someone changes it: "still equal to the previous task name" is
+        that signal, and it needs no extra bookkeeping. Renaming a chat on its own never
+        renames the task - the chat belongs to the user, the name to the schedule.
+        """
+
+        schedule = self.schedule(schedule_id)
+        try:
+            conversation = self.conversation_summary(schedule.conversation_id)
+        except KeyError:
+            return False
+        if conversation.title != previous_name or conversation.title == schedule.name:
+            return False
+        try:
+            self.rename_conversation(schedule.conversation_id, schedule.name)
+        except ValueError:
+            # The chat title has rules of its own; a rejected rename must not fail the
+            # task save that caused it.
+            return False
+        return True
+
     def set_schedule_enabled(self, schedule_id: str, enabled: bool) -> Schedule:
         return self.update_schedule(schedule_id, enabled=enabled)
 

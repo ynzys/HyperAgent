@@ -292,6 +292,7 @@ export const settings = {
   "schedules.runNow": "Run now",
   "schedules.openChat": "Open the task chat",
   "schedules.nextRun": "Next run: {time}",
+  "schedules.nextRunOff": "Turned off; it will not run on its own",
   "schedules.lastRun": "Last run: {time}",
   "schedules.neverRun": "Has not run yet",
   "schedules.status.started": "Ran on schedule",

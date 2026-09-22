@@ -2017,6 +2017,27 @@ class Store:
             cls._schedule_capability_refs(capability_refs),
         )
 
+    @staticmethod
+    def _project_schedule_count(conn: sqlite3.Connection, project_id: str) -> int:
+        return int(
+            conn.execute("SELECT COUNT(*) FROM schedules WHERE project_id = ?", (project_id,)).fetchone()[0]
+        )
+
+    @classmethod
+    def _require_schedule_capacity(cls, count: int) -> None:
+        if count >= MAX_SCHEDULES_PER_PROJECT:
+            raise ValueError(f"A project can hold at most {MAX_SCHEDULES_PER_PROJECT} scheduled tasks")
+
+    def assert_schedule_capacity(self, project_id: str) -> None:
+        """Check a project's task count before the caller builds the chat for a new task.
+
+        The insert checks again inside its transaction, which stays the authority; this
+        exists so a rejected create does not leave an empty chat behind.
+        """
+
+        self.project(project_id)
+        self._require_schedule_capacity(self._project_schedule_count(self.conn, project_id))
+
     def create_schedule(
         self,
         *,
@@ -2046,14 +2067,7 @@ class Store:
             raise ValueError("A scheduled task must run in a chat of its own project")
         schedule_id, timestamp = uid(), now()
         with self.transaction() as conn:
-            existing = conn.execute(
-                "SELECT COUNT(*) FROM schedules WHERE project_id = ?",
-                (project_id,),
-            ).fetchone()[0]
-            if existing >= MAX_SCHEDULES_PER_PROJECT:
-                raise ValueError(
-                    f"A project can hold at most {MAX_SCHEDULES_PER_PROJECT} scheduled tasks"
-                )
+            self._require_schedule_capacity(self._project_schedule_count(conn, project_id))
             conn.execute(
                 "INSERT INTO schedules VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, 0, ?, ?)",
                 (

@@ -15,8 +15,8 @@ import { useScheduleTaskActions } from "./useScheduleTaskActions";
 
 export type ScheduleIndex = {
   byConversation: Map<string, Schedule>;
-  /** The task with a toggle in flight, so its switch can show it and ignore repeat clicks. */
-  busyId: string | null;
+  /** Tasks with a toggle in flight, so their switch can show it and ignore repeat clicks. */
+  busyIds: Set<string>;
   toggleEnabled: (schedule: Schedule) => Promise<void>;
   /** For a task the caller changed itself, so the marker follows without a refetch. */
   applyUpdated: (schedule: Schedule) => void;
@@ -45,11 +45,11 @@ export function useScheduleIndex(refreshKey: unknown): ScheduleIndex {
 
   // The same toggle the settings list and the dialog use, so the marker cannot drift from
   // them: the stored task comes back from the Runtime, not from a local guess.
-  const { busyId, toggleEnabled } = useScheduleTaskActions({ onToggled: applyUpdated });
+  const { busyIds, toggleEnabled } = useScheduleTaskActions({ onToggled: applyUpdated });
 
   return {
     byConversation: useMemo(() => scheduleIndex(schedules), [schedules]),
-    busyId,
+    busyIds,
     toggleEnabled,
     applyUpdated,
     reload: load,

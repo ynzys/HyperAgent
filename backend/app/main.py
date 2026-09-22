@@ -1423,8 +1423,9 @@ def create_schedule(body: ScheduleRequest):
             capability_refs=tuple(body.capability_refs),
         )
         next_run_at = parse_cron(cron, ZoneInfo(timezone)).isoformat()
-        # The task's own chat: created only after the task itself validated, so a
-        # rejected task cannot leave an empty chat behind.
+        # The task's own chat is created only after the task itself validated *and* the
+        # project has room, so a rejected create cannot leave an empty chat behind.
+        store.assert_schedule_capacity(body.project_id)
         conversation = store.create_conversation(body.project_id)
         store.rename_conversation(conversation.id, name)
         return schedule_response(

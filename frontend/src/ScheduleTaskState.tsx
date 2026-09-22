@@ -36,7 +36,7 @@ export function ScheduleEnabledSwitch({ schedule, actions, onError, label = fals
       aria-label={schedule.name}
       title={!schedule.chat_active ? t("schedules.chatInactiveHint") : schedule.enabled ? t("common.enabled") : t("common.disabled")}
       onClick={() => void toggle()}
-      disabled={actions.busyId === schedule.id || !schedule.chat_active}
+      disabled={actions.busyIds.has(schedule.id) || !schedule.chat_active}
     ><span /></button>
     {label && <span>{schedule.enabled ? t("common.enabled") : t("common.disabled")}</span>}
   </div>;
@@ -60,7 +60,7 @@ export function ScheduleTaskState({
 }: TaskStateProps) {
   const { t, formatDateTime } = useI18n();
   const [showRuns, setShowRuns] = useState(false);
-  const busy = actions.busyId === schedule.id;
+  const busy = actions.busyIds.has(schedule.id);
   const attention = scheduleAttentionLabel(schedule, t);
 
   /** One place decides that an action's failure is worth saying out loud. */
@@ -74,7 +74,11 @@ export function ScheduleTaskState({
 
   return <>
     <div className="schedule-item-meta">
-      <span>{t("schedules.nextRun", { time: scheduleTime(schedule.next_run_at, formatDateTime) })}</span>
+      {/* "Next run" only means something while the task can run: a paused task keeps its
+          last computed instant, which would otherwise read as a past due time. */}
+      {schedule.enabled
+        ? <span>{t("schedules.nextRun", { time: scheduleTime(schedule.next_run_at, formatDateTime) })}</span>
+        : <span>{t("schedules.nextRunOff")}</span>}
       <span className={`schedule-status ${schedule.last_status || "none"}`}>{scheduleStatusLabel(schedule, t)}{schedule.last_run_at ? ` · ${scheduleTime(schedule.last_run_at, formatDateTime)}` : ""}</span>
       {attention && <span className={`schedule-attention ${schedule.outcome}`} role="status">{attention}</span>}
     </div>

@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+﻿import { useCallback, useState } from "react";
 import { api, type Schedule } from "./api";
 import { useI18n } from "./i18n";
 
@@ -21,8 +21,8 @@ export type ScheduleTaskActionHandlers = {
 };
 
 export type ScheduleTaskActions = {
-  /** The task with an action in flight, so its controls can ignore repeat clicks. */
-  busyId: string | null;
+  /** Tasks with an action in flight, so their controls can ignore repeat clicks. */
+  busyIds: Set<string>;
   toggleEnabled: (schedule: Schedule) => Promise<void>;
   runNow: (schedule: Schedule) => Promise<void>;
   remove: (schedule: Schedule) => Promise<void>;
@@ -30,16 +30,22 @@ export type ScheduleTaskActions = {
 
 export function useScheduleTaskActions(handlers: ScheduleTaskActionHandlers = {}): ScheduleTaskActions {
   const { t } = useI18n();
-  const [busyId, setBusyId] = useState<string | null>(null);
+  // A set, not one id: two tasks can be acted on at once, and whichever finishes first
+  // must not unblock the other's controls.
+  const [busyIds, setBusyIds] = useState<Set<string>>(() => new Set());
   const { onToggled, onStarted, onDeleted } = handlers;
 
   /** Failures are the caller's to present: it knows whether it has a banner or a dialog. */
   const withBusy = useCallback(async (schedule: Schedule, action: () => Promise<void>) => {
-    setBusyId(schedule.id);
+    setBusyIds((current) => new Set(current).add(schedule.id));
     try {
       await action();
     } finally {
-      setBusyId(null);
+      setBusyIds((current) => {
+        const next = new Set(current);
+        next.delete(schedule.id);
+        return next;
+      });
     }
   }, []);
 
@@ -59,5 +65,5 @@ export function useScheduleTaskActions(handlers: ScheduleTaskActionHandlers = {}
     onDeleted?.(schedule);
   }), [withBusy, onDeleted, t]);
 
-  return { busyId, toggleEnabled, runNow, remove };
+  return { busyIds, toggleEnabled, runNow, remove };
 }

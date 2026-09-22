@@ -298,6 +298,7 @@ def test_a_project_cannot_accumulate_unbounded_tasks(tmp_path: Path, monkeypatch
             next_run_at="2026-09-23T09:00:00Z",
         )
 
+    chats_before = client.get(f"/projects/{schedule['project_id']}/conversations").json()
     rejected = client.post("/schedules", json={
         "project_id": schedule["project_id"],
         "name": "One too many",
@@ -307,8 +308,12 @@ def test_a_project_cannot_accumulate_unbounded_tasks(tmp_path: Path, monkeypatch
     })
     assert rejected.status_code == 400
     assert "at most 50 scheduled tasks" in rejected.json()["detail"]["detail"]
-    # The rejected create must not leave a chat behind.
     assert len(client.get("/schedules").json()["schedules"]) == MAX_SCHEDULES_PER_PROJECT
+    # And the rejected create must not leave its chat behind: capacity is checked before
+    # the chat exists, not only inside the insert.
+    chats_after = client.get(f"/projects/{schedule['project_id']}/conversations").json()
+    assert [chat["id"] for chat in chats_after] == [chat["id"] for chat in chats_before]
+    assert "One too many" not in [chat["title"] for chat in chats_after]
 
 
 def test_runtime_event_bus_hands_run_lifecycle_to_subscribers(tmp_path: Path, monkeypatch):

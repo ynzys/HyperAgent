@@ -840,7 +840,7 @@ export function App() {
         selectedConversationId={state.selectedConversationId}
         runningConversationIds={state.runningConversationIds}
         schedulesByConversation={schedulesByConversation}
-        busyScheduleId={scheduleIndex.busyId}
+        busyScheduleIds={scheduleIndex.busyIds}
         activeProjectDragId={activeProjectDragId}
         activeConversationDrag={activeConversationDrag}
         projectActionId={state.projectActionId}

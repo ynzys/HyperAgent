@@ -96,7 +96,7 @@ export function ScheduleSettings({ project = null, onOpenConversation }: { proje
           actions={actions}
           onError={setError}
           onOpenChat={onOpenConversation ? () => onOpenConversation(schedule.project_id, schedule.conversation_id) : undefined}
-          extraActions={<button type="button" onClick={() => setDialog(schedule)} disabled={actions.busyId === schedule.id}><SquarePen size={15} aria-hidden="true" />{t("schedules.edit")}</button>}
+          extraActions={<button type="button" onClick={() => setDialog(schedule)} disabled={actions.busyIds.has(schedule.id)}><SquarePen size={15} aria-hidden="true" />{t("schedules.edit")}</button>}
         />
       </li>)}
     </ul>

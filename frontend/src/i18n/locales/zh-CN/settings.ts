@@ -292,6 +292,7 @@ export const settings = {
   "schedules.runNow": "立即运行",
   "schedules.openChat": "打开任务聊天",
   "schedules.nextRun": "下次运行：{time}",
+  "schedules.nextRunOff": "已停用，不会自动运行",
   "schedules.lastRun": "上次运行：{time}",
   "schedules.neverRun": "还没有运行过",
   "schedules.status.started": "已按计划运行",

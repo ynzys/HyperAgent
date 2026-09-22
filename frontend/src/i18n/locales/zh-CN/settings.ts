@@ -309,6 +309,8 @@ export const settings = {
   "schedules.runsEmpty": "还没有运行记录。",
   "schedules.runSucceeded": "运行成功",
   "schedules.projectLocked": "任务固定在这个项目的这个聊天里；要换工作区请新建任务。",
+  "schedules.chatInactive": "任务所在的聊天已归档（或项目已归档、已移除），所以这个任务不会运行。恢复后再重新启用即可。",
+  "schedules.chatInactiveHint": "聊天或项目已归档，这个任务既不能启用也不能手动运行。",
   "schedules.deleteConfirm": "删除这个定时任务？它的聊天记录会保留。",
   "settings.enterReplacementKey": "输入替换密钥以修改它。",
   "settings.permissionControlled": "受控访问",

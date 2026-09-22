@@ -2,7 +2,7 @@
   width: 100%;
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 26px;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 2px;
   padding: 2px 4px;
@@ -53,7 +53,34 @@
 
 .conversation-status.awaiting-approval { color: var(--context-warning); }
 
-.conversation-menu-wrap { position: relative; }
+/* A stable badge that is also the switch: on = theme colour, off = grey, and the warning
+   colour for the two states that want the user. The run status beside it stays the
+   temporary one. */
+.conversation-actions {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.conversation-schedule {
+  width: var(--icon-button-size-compact);
+  height: var(--icon-button-size-compact);
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--accent);
+}
+
+.conversation-schedule:hover:not(:disabled) { background: var(--surface-hover); }
+.conversation-schedule:focus-visible { outline: 2px solid var(--accent-muted); outline-offset: 1px; }
+.conversation-schedule:disabled { cursor: default; }
+
+.conversation-schedule.attention { color: var(--context-warning); }
+.conversation-schedule.disabled { color: var(--text-subtle); }
 
 .conversation-menu-trigger {
   width: var(--icon-button-size-compact);
@@ -108,6 +135,7 @@
   color: var(--text-secondary);
   text-align: left;
   font-size: var(--font-size-control);
+  white-space: nowrap;
 }
 
 .conversation-menu button:hover:not(:disabled) {

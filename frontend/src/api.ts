@@ -278,6 +278,7 @@ export type Schedule = {
   updated_at: string;
   next_runs: string[];
   outcome?: ScheduleOutcome | null;
+  chat_active: boolean;
 };
 export type ScheduleInput = {
   project_id: string;
@@ -450,6 +451,9 @@ function validateSchedule(value: unknown, label = "scheduled task response"): Sc
     updated_at: expectString(record, "updated_at", label),
     next_runs: stringList(record.next_runs),
     outcome: optionalEnum(record, "outcome", label, SCHEDULE_OUTCOMES),
+    // Sent since the archive rule exists; an older Runtime omits it, and a live chat
+    // is the safe assumption (the old behavior) for a mixed-version dev run.
+    chat_active: record.chat_active === undefined ? true : expectBoolean(record, "chat_active", label),
   };
 }
 

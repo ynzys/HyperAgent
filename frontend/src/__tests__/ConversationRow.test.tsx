@@ -1,0 +1,149 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { ConversationRow, type ConversationRowProps } from "../ConversationRow";
+import { I18nProvider } from "../i18n";
+import type { Conversation, Schedule } from "../api";
+
+const conversation: Conversation = {
+  id: "conversation-1",
+  project_id: "project-1",
+  title: "Morning briefing",
+  lifecycle_state: "active",
+  updated_at: "2026-09-22T01:00:00Z",
+};
+
+function makeSchedule(overrides: Partial<Schedule> = {}): Schedule {
+  return {
+    id: "schedule-1",
+    project_id: "project-1",
+    conversation_id: conversation.id,
+    name: "Daily digest",
+    prompt: "Summarize yesterday.",
+    cron: "0 9 * * *",
+    timezone: "Asia/Shanghai",
+    enabled: true,
+    catch_up: true,
+    capability_refs: [],
+    next_run_at: "2026-09-23T01:00:00Z",
+    last_run_at: null,
+    last_run_id: null,
+    last_status: null,
+    last_error: null,
+    consecutive_failures: 0,
+    created_at: "2026-09-22T00:00:00Z",
+    updated_at: "2026-09-22T00:00:00Z",
+    next_runs: [],
+    outcome: null,
+    chat_active: true,
+    ...overrides,
+  };
+}
+
+function renderRow(props: Partial<ConversationRowProps> = {}) {
+  const merged: ConversationRowProps = {
+    item: conversation,
+    selected: false,
+    runActive: false,
+    runStatus: null,
+    schedule: null,
+    scheduleBusy: false,
+    onOpenSchedule: vi.fn(),
+    onToggleSchedule: vi.fn(),
+    menuOpen: false,
+    renaming: false,
+    renameValue: "",
+    busy: false,
+    onSelect: vi.fn(async () => {}),
+    onToggleMenu: vi.fn(),
+    onOpenMenu: vi.fn(),
+    onBeginRename: vi.fn(),
+    onRename: vi.fn(async () => {}),
+    onRenameValueChange: vi.fn(),
+    onCancelRename: vi.fn(),
+    onArchive: vi.fn(async () => {}),
+    onRestore: vi.fn(async () => {}),
+    onDelete: vi.fn(),
+    onPinToTop: vi.fn(),
+    ...props,
+  };
+  return { ...render(<I18nProvider><ConversationRow {...merged} /></I18nProvider>), props: merged };
+}
+
+describe("ConversationRow scheduled task marker", () => {
+  it("leaves an ordinary chat unmarked", () => {
+    renderRow();
+
+    expect(document.querySelector(".conversation-schedule")).toBeNull();
+    expect(screen.queryByRole("button", { name: "View scheduled task" })).not.toBeInTheDocument();
+  });
+
+  it("marks a scheduled chat and names the task, its next run and its state", () => {
+    renderRow({ schedule: makeSchedule({ outcome: "needs_approval" }) });
+
+    const marker = screen.getByRole("button", { name: /Waiting for your approval/ });
+    expect(marker).toHaveClass("attention");
+    expect(marker.getAttribute("title")).toContain("Daily digest");
+    expect(marker.getAttribute("title")).toContain("Waiting for your approval");
+    // The marker is the task's switch, so the label says what a click does.
+    expect(marker.getAttribute("title")).toContain("Click to turn off");
+    expect(marker).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("keeps the marker separate from the Run status beside it", () => {
+    renderRow({ schedule: makeSchedule({ outcome: "running" }), runActive: true, runStatus: "running" });
+
+    expect(screen.getByRole("button", { name: /Scheduled task/ })).toHaveClass("running");
+    expect(document.querySelector(".conversation-schedule")?.getAttribute("title")).toContain("Running now");
+    expect(screen.getByText("Running")).toBeInTheDocument();
+  });
+
+  it("reads a turned-off task as off and offers to turn it back on", () => {
+    const onToggleSchedule = vi.fn();
+    renderRow({ schedule: makeSchedule({ enabled: false }), onToggleSchedule });
+
+    const marker = screen.getByRole("button", { name: /Scheduled task/ });
+    expect(marker).toHaveClass("disabled");
+    expect(marker.getAttribute("title")).toContain("turned off");
+    expect(marker.getAttribute("title")).toContain("Click to enable");
+    expect(marker).toHaveAttribute("aria-pressed", "false");
+
+    fireEvent.click(marker);
+
+    expect(onToggleSchedule).toHaveBeenCalledWith(conversation, expect.objectContaining({ id: "schedule-1" }));
+    // Clicking the switch must not also open the chat.
+    expect(screen.getByRole("button", { name: /Morning briefing, updated/ })).toBeInTheDocument();
+  });
+
+  it("turns a running task off from its marker", () => {
+    const onToggleSchedule = vi.fn();
+    renderRow({ schedule: makeSchedule(), onToggleSchedule });
+
+    fireEvent.click(screen.getByRole("button", { name: /Click to turn off/ }));
+
+    expect(onToggleSchedule).toHaveBeenCalledTimes(1);
+  });
+
+  it("blocks the marker while the toggle is in flight and while the chat is gone", () => {
+    const onToggleSchedule = vi.fn();
+    const { unmount } = renderRow({ schedule: makeSchedule(), scheduleBusy: true, onToggleSchedule });
+    expect(screen.getByRole("button", { name: /Scheduled task/ })).toBeDisabled();
+    expect(onToggleSchedule).not.toHaveBeenCalled();
+    unmount();
+
+    renderRow({ schedule: makeSchedule({ enabled: false, chat_active: false }), onToggleSchedule });
+    const marker = screen.getByRole("button", { name: /Scheduled task/ });
+    expect(marker).toBeDisabled();
+    expect(marker.getAttribute("title")).toContain("Its chat or project is archived");
+    fireEvent.click(marker);
+    expect(onToggleSchedule).not.toHaveBeenCalled();
+  });
+
+  it("opens the task's settings from the row menu", () => {
+    const onOpenSchedule = vi.fn();
+    renderRow({ schedule: makeSchedule(), menuOpen: true, onOpenSchedule });
+
+    fireEvent.click(screen.getByRole("menuitem", { name: "View scheduled task" }));
+
+    expect(onOpenSchedule).toHaveBeenCalledWith(conversation);
+  });
+});

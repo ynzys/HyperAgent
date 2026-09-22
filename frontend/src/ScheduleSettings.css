@@ -90,6 +90,9 @@
 
 .schedule-item.disabled { background: var(--surface-quiet); }
 
+/* Arrived from a chat's marker: this is the task that chat belongs to. */
+.schedule-item.focused { border-color: var(--accent-muted); }
+
 .schedule-item-head {
   display: flex;
   align-items: center;

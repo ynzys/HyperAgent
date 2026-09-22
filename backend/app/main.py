@@ -1383,6 +1383,9 @@ def schedule_outcome(schedule: Schedule) -> str | None:
 def schedule_response(schedule: Schedule) -> dict[str, Any]:
     payload: dict[str, Any] = schedule.model_dump(mode="json")
     payload["outcome"] = schedule_outcome(schedule)
+    # A task whose chat left the active workspace is paused and cannot be enabled,
+    # so the list has to say that instead of showing a switch that does nothing.
+    payload["chat_active"] = store.conversation_is_live(schedule.conversation_id)
     try:
         payload["next_runs"] = upcoming_runs(schedule.cron, schedule.timezone)
     except (ValueError, ZoneInfoNotFoundError):
@@ -1449,6 +1452,11 @@ def create_schedule(body: ScheduleRequest):
 def update_schedule(schedule_id: str, body: ScheduleUpdateRequest):
     try:
         current = store.schedule(schedule_id)
+        if body.enabled is True and not store.conversation_is_live(current.conversation_id):
+            raise HTTPException(
+                409,
+                api_error("schedule_unavailable", "This task's chat is archived, so the task cannot be enabled."),
+            )
         recompute = body.cron is not None or body.timezone is not None
         # Re-enabling recomputes from now, so a task that was off for a week does
         # not fire the moment it comes back on.
@@ -1500,6 +1508,11 @@ async def run_schedule_now(schedule_id: str):
         schedule = store.schedule(schedule_id)
     except KeyError as exc:
         raise HTTPException(404, api_error("schedule_not_found", str(exc))) from exc
+    if not store.conversation_is_live(schedule.conversation_id):
+        raise HTTPException(
+            409,
+            api_error("schedule_unavailable", "This task's chat is archived, so the task cannot run."),
+        )
     try:
         message, run, queued = await service.start(
             schedule.conversation_id, schedule.prompt, tuple(schedule.capability_refs)

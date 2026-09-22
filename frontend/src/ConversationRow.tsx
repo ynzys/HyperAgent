@@ -1,16 +1,21 @@
 import { FormEvent, useEffect, useRef } from "react";
-import { Archive, ArchiveRestore, MoreHorizontal, Pencil, Pin, Trash2 } from "lucide-react";
-import { Conversation } from "./api";
+import { Archive, ArchiveRestore, Clock, MoreHorizontal, Pencil, Pin, Trash2 } from "lucide-react";
+import { Conversation, type Schedule } from "./api";
 import "./ConversationRow.css";
 import { focusFirstMenuItem, handleMenuKeyDown } from "./menu-focus";
 import { useMenuOpensUp } from "./menu-placement";
 import { useI18n } from "./i18n";
+import { scheduleMarkerState, type ScheduleMarkerState } from "./schedule-marker";
 
 export type ConversationRowProps = {
   item: Conversation;
   selected: boolean;
   runActive: boolean;
   runStatus?: string | null;
+  schedule?: Schedule | null;
+  scheduleBusy?: boolean;
+  onOpenSchedule?: (item: Conversation) => void;
+  onToggleSchedule?: (item: Conversation, schedule: Schedule) => void;
   menuOpen: boolean;
   renaming: boolean;
   renameValue: string;
@@ -33,16 +38,17 @@ function conversationUpdatedAt(value: string) {
 }
 
 export function ConversationRow({
-  item, selected, runActive, runStatus, menuOpen, renaming, renameValue, busy,
+  item, selected, runActive, runStatus, schedule = null, scheduleBusy = false, onOpenSchedule, onToggleSchedule, menuOpen, renaming, renameValue, busy,
   onSelect, onToggleMenu, onOpenMenu, onBeginRename, onRename, onRenameValueChange,
   onCancelRename, onArchive, onRestore, onDelete, onPinToTop,
 }: ConversationRowProps) {
-  const { t } = useI18n();
+  const { t, formatDateTime } = useI18n();
   const archived = item.lifecycle_state === "archived";
   const runIsActive = runActive;
   const waitingForToolApproval = runStatus === "waiting_approval";
   const blockedActionMessage = t("workspace.blockedChatAction");
   const updatedAt = conversationUpdatedAt(item.updated_at);
+  const markerState = schedule ? scheduleMarkerState(schedule) : null;
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const opensUp = useMenuOpensUp(menuOpen, menuRef);
@@ -57,6 +63,31 @@ export function ConversationRow({
     onOpenMenu(null);
   }
 
+  /** The tooltip carries what the row cannot: which task drives this chat, and its state. */
+  function scheduleMarkerTitle(marker: ScheduleMarkerState) {
+    if (!schedule) return "";
+    if (marker === "disabled") return t("workspace.scheduleMarkerDisabled", { name: schedule.name });
+    const next = formatDateTime(schedule.next_run_at, { dateStyle: "short", timeStyle: "short" });
+    const detail = marker === "running"
+      ? t("schedules.outcome.running")
+      : marker === "attention"
+        ? schedule.outcome === "needs_approval" ? t("schedules.outcome.needsApproval") : t("schedules.outcome.failed")
+        : null;
+    const summary = t("workspace.scheduleMarker", { name: schedule.name, time: next });
+    return detail ? `${summary} · ${detail}` : summary;
+  }
+
+  const markerTitle = markerState ? scheduleMarkerTitle(markerState) : null;
+  // The marker is the task's switch, so its label says what a click does — and why
+  // nothing happens when the chat it runs in is gone.
+  const markerAction = schedule && markerState
+    ? schedule.chat_active
+      ? t(schedule.enabled ? "workspace.scheduleToggleDisable" : "workspace.scheduleToggleEnable")
+      : t("schedules.chatInactiveHint")
+    : null;
+  const markerLabel = markerTitle && markerAction ? `${markerTitle} · ${markerAction}` : null;
+  const chatLabel = t("workspace.chatUpdatedAt", { name: item.title, time: updatedAt });
+
   return (
     <div className={`conversation-row ${selected ? "selected" : ""} ${renaming ? "renaming" : ""}`}>
       {renaming
@@ -67,14 +98,16 @@ export function ConversationRow({
               <button type="button" onClick={onCancelRename} disabled={busy}>{t("common.cancel")}</button>
             </div>
           </form>
-        : <button type="button" className="conversation-select" onClick={() => void onSelect(item.id)} title={t("workspace.chatUpdatedAt", { name: item.title, time: updatedAt })} aria-label={t("workspace.chatUpdatedAt", { name: item.title, time: updatedAt })}>
+        : <button type="button" className="conversation-select" onClick={() => void onSelect(item.id)} title={chatLabel} aria-label={chatLabel}>
             <span className="conversation-title">{item.title}</span>
             {runIsActive && <span className={`conversation-status${waitingForToolApproval ? " awaiting-approval" : ""}`}>{waitingForToolApproval ? t("workspace.awaitingToolApproval") : t("workspace.running")}</span>}
           </button>}
-      <div className="conversation-menu-wrap" data-action-menu="conversation">
+      <div className="conversation-actions" data-action-menu="conversation">
+        {schedule && onToggleSchedule && markerState && markerLabel && <button type="button" className={`conversation-schedule ${markerState}`} title={markerLabel} aria-label={markerLabel} aria-pressed={schedule.enabled} disabled={scheduleBusy || !schedule.chat_active} onClick={() => onToggleSchedule(item, schedule)}><Clock size={15} aria-hidden="true" /></button>}
         <button type="button" ref={triggerRef} className="conversation-menu-trigger" aria-label={t("workspace.chatActionsFor", { name: item.title })} aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => onToggleMenu(item.id)} disabled={busy}><MoreHorizontal size={16} /></button>
         {menuOpen && <div ref={menuRef} className={`conversation-menu${opensUp ? " opens-up" : ""}`} role="menu" aria-label={t("workspace.actionsFor", { name: item.title })} onKeyDown={(event) => handleMenuKeyDown(event, menuRef.current, closeMenu, triggerRef)}>
           <button type="button" role="menuitem" onClick={() => onPinToTop(item)} disabled={busy}><Pin size={14} /> {t("workspace.pinToTop")}</button>
+          {schedule && onOpenSchedule && <button type="button" role="menuitem" onClick={() => onOpenSchedule(item)} disabled={busy}><Clock size={14} /> {t("workspace.openSchedule")}</button>}
           <button type="button" role="menuitem" onClick={() => onBeginRename(item)} disabled={busy}><Pencil size={14} /> {t("workspace.rename")}</button>
           {archived
             ? <button type="button" role="menuitem" onClick={() => void onRestore(item)} disabled={busy}><ArchiveRestore size={14} /> {t("workspace.restore")}</button>

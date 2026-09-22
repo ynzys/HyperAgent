@@ -3,7 +3,7 @@ import { within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App, mergePendingConversationResults } from "../App";
 import { PRODUCT_DISPLAY_NAME } from "../product";
-import { api, type Conversation, type Detail, type Project, type McpServerDescriptor, type RuntimeRunEvent } from "../api";
+import { api, type Conversation, type Detail, type Project, type McpServerDescriptor, type RuntimeRunEvent, type Schedule } from "../api";
 import { createInitialState } from "../app-state";
 
 const project: Project = {
@@ -54,6 +54,30 @@ const detail: Detail = {
   runs: [],
   approvals: [],
   artifacts: [],
+};
+
+const scheduledTask: Schedule = {
+  id: "schedule-1",
+  project_id: project.id,
+  conversation_id: conversation.id,
+  name: "Daily digest",
+  prompt: "Summarize yesterday.",
+  cron: "0 9 * * *",
+  timezone: "Asia/Shanghai",
+  enabled: true,
+  catch_up: true,
+  capability_refs: [],
+  next_run_at: "2026-09-23T01:00:00Z",
+  last_run_at: null,
+  last_run_id: null,
+  last_status: null,
+  last_error: null,
+  consecutive_failures: 0,
+  created_at: "2026-09-22T00:00:00Z",
+  updated_at: "2026-09-22T00:00:00Z",
+  next_runs: ["2026-09-23T01:00:00Z", "2026-09-24T01:00:00Z", "2026-09-25T01:00:00Z"],
+  outcome: null,
+  chat_active: true,
 };
 
 describe("pending conversation results", () => {
@@ -896,5 +920,59 @@ describe("App transcript scrolling", () => {
     await screen.findByText("Archived chat");
     await waitFor(() => expect(conversations.mock.calls.some(([projectId, stateFilter]) => projectId === project.id && stateFilter === "archived")).toBe(true));
     await waitFor(() => expect(conversations.mock.calls.some(([projectId, stateFilter]) => projectId === project.id && stateFilter === "active")).toBe(true));
+  });
+});
+
+describe("App scheduled chat markers", () => {
+  it("marks a chat a scheduled task drives and opens that task from the row menu", async () => {
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
+    vi.spyOn(api, "conversation").mockResolvedValue(detail);
+    vi.spyOn(api, "schedules").mockResolvedValue([scheduledTask]);
+
+    render(<App />);
+    const projectExpander = await screen.findByLabelText(/(Expand|Collapse) chats for Demo/);
+    if (projectExpander.getAttribute("aria-label")?.startsWith("Expand")) fireEvent.click(projectExpander);
+
+    const marker = await waitFor(() => {
+      const element = document.querySelector<HTMLElement>(".conversation-schedule");
+      expect(element).toBeInTheDocument();
+      return element!;
+    });
+    expect(marker).toHaveClass("idle");
+    expect(marker.getAttribute("title")).toContain("Daily digest");
+
+    fireEvent.click(screen.getByRole("button", { name: "Chat actions for Existing chat" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "View scheduled task" }));
+
+    expect(await screen.findByRole("heading", { name: "Scheduled tasks" })).toBeInTheDocument();
+    // The task the chat belongs to is the one the page points at.
+    await waitFor(() => expect(document.querySelector(".schedule-item.focused")).toBeInTheDocument());
+  });
+
+  it("turns a task off and back on from its chat marker", async () => {
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
+    vi.spyOn(api, "schedules").mockResolvedValue([scheduledTask]);
+    const updateSchedule = vi.spyOn(api, "updateSchedule")
+      .mockResolvedValueOnce({ ...scheduledTask, enabled: false })
+      .mockResolvedValueOnce({ ...scheduledTask, enabled: true });
+
+    render(<App />);
+    const projectExpander = await screen.findByLabelText(/(Expand|Collapse) chats for Demo/);
+    if (projectExpander.getAttribute("aria-label")?.startsWith("Expand")) fireEvent.click(projectExpander);
+
+    fireEvent.click(await screen.findByRole("button", { name: /Click to turn off/ }));
+
+    await waitFor(() => expect(updateSchedule).toHaveBeenCalledWith("schedule-1", { enabled: false }));
+    const paused = await screen.findByRole("button", { name: /Click to enable/ });
+    expect(paused).toHaveClass("disabled");
+
+    fireEvent.click(paused);
+
+    await waitFor(() => expect(updateSchedule).toHaveBeenLastCalledWith("schedule-1", { enabled: true }));
+    expect(await screen.findByRole("button", { name: /Click to turn off/ })).toHaveClass("idle");
   });
 });

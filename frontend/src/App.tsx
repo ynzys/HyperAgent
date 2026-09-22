@@ -1,10 +1,11 @@
 import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { api, type ApprovalDecision, type Conversation, type Detail, type McpServerDescriptor, type MessageAttachment, type ModelCapability, type Profile, type Project, type ProjectListState, type VisionInputState } from "./api";
+import { api, type ApprovalDecision, type Conversation, type Detail, type McpServerDescriptor, type MessageAttachment, type ModelCapability, type Profile, type Project, type ProjectListState, type Schedule, type VisionInputState } from "./api";
 import { ArchiveProjectDialog, DeleteConversationDialog, DeleteProjectDialog, RemoveProjectDialog } from "./DeleteDialog";
 import type { PendingDeletion } from "./DeleteDialog";
-import { Settings } from "./Settings";
+import { Settings, type SettingsSection } from "./Settings";
 import { subscribeRuntimeEvents } from "./runtime-events";
+import { useScheduleIndex } from "./useScheduleIndex";
 import { useStartupUpdateCheck } from "./useStartupUpdateCheck";
 import { type ComposerSessionState } from "./Composer";
 import { ConversationWorkbench } from "./ConversationWorkbench";
@@ -117,7 +118,10 @@ export function App() {
   const [messageImagePreview, setMessageImagePreview] = useState<(MessageImagePreview & { conversationId: string }) | null>(null);
   const [previewOpenRequest, setPreviewOpenRequest] = useState<(PreviewOpenRequest & { conversationId: string }) | null>(null);
   const [runtimeReady, setRuntimeReady] = useState(false);
-
+  // Opening Settings can carry a destination (a chat's marker lands on its task).
+  const [settingsTarget, setSettingsTarget] = useState<{ section: SettingsSection; scheduleId: string | null } | null>(null);
+  const scheduleIndex = useScheduleIndex(state.showSettings);
+  const schedulesByConversation = scheduleIndex.byConversation;
   const conversationDragOverlayRootRef = useRef<HTMLDivElement>(null);
   const shouldFollowTranscriptRef = useRef(true);
   const selectedConversationIdRef = useRef<string | null>(null);
@@ -316,6 +320,26 @@ export function App() {
   function closeSettings() {
     shouldFollowTranscriptRef.current = true;
     dispatch({ type: "SET", key: "showSettings", value: false });
+  }
+
+  function openSettings(target: { section: SettingsSection; scheduleId: string | null } | null = null) {
+    setSettingsTarget(target);
+    dispatch({ type: "SET", key: "showSettings", value: true });
+  }
+
+  /** The row marker's menu entry: open Settings on the task that drives this chat. */
+  function openConversationSchedule(item: Conversation) {
+    dispatch({ type: "SET", key: "openConversationMenuId", value: null });
+    openSettings({ section: "schedules", scheduleId: schedulesByConversation.get(item.id)?.id ?? null });
+  }
+
+  /** The row marker itself: turn the task on or off without leaving the chat list. */
+  async function toggleConversationSchedule(_item: Conversation, schedule: Schedule) {
+    try {
+      await scheduleIndex.toggleEnabled(schedule);
+    } catch (error) {
+      dispatch({ type: "SET", key: "notice", value: (error as Error).message });
+    }
   }
 
   function applyConversationUpdate(updated: Conversation) {
@@ -798,7 +822,7 @@ export function App() {
     <main className={`shell${previewOpen ? " preview-open" : ""}${previewMaximized ? " preview-maximized" : ""}${shellLayout.sidebarCollapsed ? " sidebar-collapsed" : ""}${state.showSettings ? " shell-hidden" : ""}`} style={shellStyle} data-theme={resolvedTheme} data-accent={state.accent} hidden={state.showSettings} aria-hidden={state.showSettings || undefined} onContextMenu={(event) => { if (shouldSuppressWorkspaceContextMenu(event.target)) event.preventDefault(); }}>
     {isTauri() && !runtimeReady && <div className="runtime-startup" role="status" aria-live="polite" aria-busy="true"><div className="runtime-startup-card"><span className="runtime-startup-spinner" aria-hidden="true" /><strong>{t("chat.startingRuntime")}</strong><div className="runtime-startup-progress" aria-hidden="true"><span /></div></div></div>}
     <div ref={conversationDragOverlayRootRef} className="conversation-drag-overlay-root" />
-    {!shellLayout.sidebarCollapsed && <WorkspaceSidebar projectListState={state.projectListState} isChoosingFolder={state.isChoosingFolder} isLoadingConversations={state.isLoadingConversations} conversationListState={state.conversationListState} theme={state.theme} resolvedTheme={resolvedTheme} onOpenProject={() => void workspace.openProject()} onProjectListStateChange={(nextState) => void workspace.changeProjectListState(nextState)} onConversationListStateChange={(nextState) => void workspace.changeConversationListState(nextState)} onOpenSettings={() => dispatch({ type: "SET", key: "showSettings", value: true })} onReload={() => window.location.reload()} onToggleTheme={toggleTheme} onCollapse={toggleSidebarCollapse}>
+    {!shellLayout.sidebarCollapsed && <WorkspaceSidebar projectListState={state.projectListState} isChoosingFolder={state.isChoosingFolder} isLoadingConversations={state.isLoadingConversations} conversationListState={state.conversationListState} theme={state.theme} resolvedTheme={resolvedTheme} onOpenProject={() => void workspace.openProject()} onProjectListStateChange={(nextState) => void workspace.changeProjectListState(nextState)} onConversationListStateChange={(nextState) => void workspace.changeConversationListState(nextState)} onOpenSettings={() => openSettings()} onReload={() => window.location.reload()} onToggleTheme={toggleTheme} onCollapse={toggleSidebarCollapse}>
       <WorkspaceProjectList
         projects={state.projects}
         project={state.project}
@@ -810,6 +834,8 @@ export function App() {
         loadingConversationProjectIds={state.loadingConversationProjectIds}
         selectedConversationId={state.selectedConversationId}
         runningConversationIds={state.runningConversationIds}
+        schedulesByConversation={schedulesByConversation}
+        togglingScheduleIds={scheduleIndex.toggling}
         activeProjectDragId={activeProjectDragId}
         activeConversationDrag={activeConversationDrag}
         projectActionId={state.projectActionId}
@@ -852,6 +878,8 @@ export function App() {
         onRestoreConversation={restoreConversation}
         onRequestConversationDeletion={requestConversationDeletion}
         onPinConversationToTop={workspace.pinConversationToTop}
+        onOpenConversationSchedule={openConversationSchedule}
+        onToggleConversationSchedule={(item, schedule) => void toggleConversationSchedule(item, schedule)}
       />
     </WorkspaceSidebar>
     }
@@ -943,6 +971,8 @@ export function App() {
       onSaved={async () => { await refreshProfiles(); setMcpCatalogRevision((current) => current + 1); }}
       onModelCapabilitySaved={applyModelCapability}
       onPermissionSaved={() => dispatch({ type: "INCREMENT_PROJECT_POLICY_VERSION" })}
+      initialSection={settingsTarget?.section}
+      focusScheduleId={settingsTarget?.scheduleId ?? null}
       onOpenConversation={async (projectId, conversationId) => {
         const owner = state.projects.find((item) => item.id === projectId);
         closeSettings();

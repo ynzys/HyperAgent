@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { CalendarClock, History, MessageSquare, Play, Plus, RefreshCw, SquarePen, Trash2, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Clock, History, MessageSquare, Play, Plus, RefreshCw, SquarePen, Trash2, X } from "lucide-react";
 import { api, type Project, type Schedule, type ScheduleRun } from "./api";
 import { useI18n } from "./i18n";
 import { subscribeRuntimeEvents } from "./runtime-events";
@@ -66,9 +66,10 @@ function draftFrom(schedule: Schedule): Draft {
   };
 }
 
-export function ScheduleSettings({ project = null, onOpenConversation }: { project?: Project | null; onOpenConversation?: (projectId: string, conversationId: string) => void }) {
+export function ScheduleSettings({ project = null, onOpenConversation, focusScheduleId = null }: { project?: Project | null; onOpenConversation?: (projectId: string, conversationId: string) => void; focusScheduleId?: string | null }) {
   const { t, locale, formatDateTime } = useI18n();
   const [schedules, setSchedules] = useState<Schedule[]>([]);
+  const focusRef = useRef<HTMLLIElement | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -105,6 +106,15 @@ export function ScheduleSettings({ project = null, onOpenConversation }: { proje
   useEffect(() => subscribeRuntimeEvents(() => {
     void load({ quiet: true });
   }), []);
+
+  // Arriving from a chat's marker: bring that task into view once the list has it.
+  // `schedules.length` re-runs this when a loading list fills in, without re-scrolling on
+  // every quiet refresh (which keeps the same length).
+  useEffect(() => {
+    const node = focusRef.current;
+    if (!focusScheduleId || !node || typeof node.scrollIntoView !== "function") return;
+    node.scrollIntoView({ block: "nearest" });
+  }, [focusScheduleId, schedules.length]);
 
   const projectNames = useMemo(() => new Map(projects.map((item) => [item.id, item.display_name])), [projects]);
   const days = useMemo(() => weekdayLabels(locale), [locale]);
@@ -320,22 +330,23 @@ export function ScheduleSettings({ project = null, onOpenConversation }: { proje
     </div>
     <ul className="schedule-list">
       {!loading && schedules.length === 0 && <li className="schedule-empty">{t("schedules.empty")}</li>}
-      {schedules.map((schedule) => <li key={schedule.id} className={`schedule-item${schedule.enabled ? "" : " disabled"}`}>
+      {schedules.map((schedule) => <li key={schedule.id} ref={schedule.id === focusScheduleId ? focusRef : undefined} className={`schedule-item${schedule.enabled ? "" : " disabled"}${schedule.id === focusScheduleId ? " focused" : ""}`}>
         <div className="schedule-item-head">
-          <CalendarClock size={16} aria-hidden="true" />
+          <Clock size={16} aria-hidden="true" />
           <strong>{schedule.name}</strong>
           <span className="schedule-cron">{schedule.cron}</span>
           <span className="schedule-project">{projectNames.get(schedule.project_id) || schedule.project_id}</span>
-          <button type="button" className={`settings-toggle${schedule.enabled ? " enabled" : ""}`} role="switch" aria-checked={schedule.enabled} aria-label={schedule.name} title={schedule.enabled ? t("common.enabled") : t("common.disabled")} onClick={() => void toggleEnabled(schedule)} disabled={busyId === schedule.id}><span /></button>
+          <button type="button" className={`settings-toggle${schedule.enabled ? " enabled" : ""}`} role="switch" aria-checked={schedule.enabled} aria-label={schedule.name} title={!schedule.chat_active ? t("schedules.chatInactiveHint") : schedule.enabled ? t("common.enabled") : t("common.disabled")} onClick={() => void toggleEnabled(schedule)} disabled={busyId === schedule.id || !schedule.chat_active}><span /></button>
         </div>
         <div className="schedule-item-meta">
           <span>{t("schedules.nextRun", { time: localTime(schedule.next_run_at) })}</span>
           <span className={`schedule-status ${schedule.last_status || "none"}`}>{statusLabel(schedule)}{schedule.last_run_at ? ` · ${localTime(schedule.last_run_at)}` : ""}</span>
           {attentionLabel(schedule) && <span className={`schedule-attention ${schedule.outcome}`} role="status">{attentionLabel(schedule)}</span>}
         </div>
+        {!schedule.chat_active && <p className="schedule-reason" role="status">{t("schedules.chatInactive")}</p>}
         {schedule.last_error && <p className="schedule-reason">{schedule.last_error}</p>}
         <div className="schedule-item-actions">
-          <button type="button" onClick={() => void runNow(schedule)} disabled={busyId === schedule.id}><Play size={15} aria-hidden="true" />{t("schedules.runNow")}</button>
+          <button type="button" onClick={() => void runNow(schedule)} disabled={busyId === schedule.id || !schedule.chat_active} title={schedule.chat_active ? undefined : t("schedules.chatInactiveHint")}><Play size={15} aria-hidden="true" />{t("schedules.runNow")}</button>
           <button type="button" onClick={() => void toggleRuns(schedule)} aria-expanded={openRunsId === schedule.id}><History size={15} aria-hidden="true" />{t("schedules.runs")}</button>
           <button type="button" onClick={() => onOpenConversation?.(schedule.project_id, schedule.conversation_id)} disabled={!onOpenConversation}><MessageSquare size={15} aria-hidden="true" />{t("schedules.openChat")}</button>
           <button type="button" onClick={() => (editingId === schedule.id ? closeDraft() : startEdit(schedule))} disabled={busyId === schedule.id} aria-expanded={editingId === schedule.id}><SquarePen size={15} aria-hidden="true" />{editingId === schedule.id ? t("schedules.collapse") : t("schedules.edit")}</button>

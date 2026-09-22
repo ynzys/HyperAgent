@@ -494,3 +494,83 @@ def test_scheduler_loop_survives_a_failing_tick(tmp_path: Path, monkeypatch: pyt
     asyncio.run(run_briefly())
     assert calls["count"] >= 2
     assert scheduler.is_running is False
+
+def test_archiving_a_chat_pauses_its_task(tmp_path: Path):
+    store, project, conversation = make_store(tmp_path)
+    due = datetime.now(UTC) - timedelta(seconds=5)
+    schedule = make_schedule(store, project, conversation, next_run_at=due)
+    starter = FakeStarter({conversation.id})
+    scheduler = ScheduleScheduler(store, starter, clock=FakeClock(due + timedelta(seconds=5)))
+
+    store.archive_conversation(conversation.id)
+
+    paused = store.schedule(schedule.id)
+    assert paused.enabled is False
+    # The occurrence was dropped, not consumed: nothing ran while it was archived.
+    assert paused.next_run_at == due
+    assert store.conversation_is_live(conversation.id) is False
+    assert asyncio.run(scheduler.tick()) == []
+    assert starter.calls == []
+
+    # Restoring is not the same as re-enabling: the task is still off.
+    store.restore_conversation(conversation.id)
+    assert store.conversation_is_live(conversation.id) is True
+    assert store.schedule(schedule.id).enabled is False
+
+    store.set_schedule_enabled(schedule.id, True)
+    assert asyncio.run(scheduler.tick()) == [schedule.id]
+    assert starter.calls == [(conversation.id, "Summarize yesterday", ())]
+
+
+def test_a_task_left_enabled_on_an_archived_chat_is_turned_off_by_the_tick(tmp_path: Path):
+    store, project, conversation = make_store(tmp_path)
+    due = datetime.now(UTC) - timedelta(seconds=5)
+    schedule = make_schedule(store, project, conversation, next_run_at=due)
+    starter = FakeStarter({conversation.id})
+    scheduler = ScheduleScheduler(store, starter, clock=FakeClock(due + timedelta(seconds=5)))
+    store.archive_conversation(conversation.id)
+    # Writing `enabled` directly is what the HTTP layer refuses; the tick is the
+    # backstop for that and for data written before the rule existed.
+    store.set_schedule_enabled(schedule.id, True)
+
+    assert asyncio.run(scheduler.tick()) == []
+    assert starter.calls == []
+    updated = store.schedule(schedule.id)
+    assert updated.enabled is False
+    assert "archived" in (updated.last_error or "")
+
+
+def test_archiving_or_removing_a_project_pauses_its_tasks(tmp_path: Path):
+    store, project, conversation = make_store(tmp_path)
+    schedule = make_schedule(store, project, conversation)
+
+    store.archive_project(project.id)
+    assert store.schedule(schedule.id).enabled is False
+    assert store.conversation_is_live(conversation.id) is False
+
+    store.restore_project(project.id)
+    assert store.conversation_is_live(conversation.id) is True
+
+    store.remove_project(project.id)
+    assert store.conversation_is_live(conversation.id) is False
+    store.restore_project_to_list(project.id)
+    assert store.conversation_is_live(conversation.id) is True
+
+
+def test_deleting_a_chat_or_a_project_takes_its_tasks_with_it(tmp_path: Path):
+    store, project, conversation = make_store(tmp_path)
+    make_schedule(store, project, conversation)
+
+    store.delete_conversation(conversation.id)
+    assert store.schedules() == []
+
+    second_workspace = tmp_path / "second"
+    second_workspace.mkdir()
+    second_project = store.open_project(str(second_workspace))
+    for name in ("Second task", "Third task"):
+        make_schedule(store, second_project, store.create_conversation(second_project.id), name=name)
+    assert len(store.schedules()) == 2
+
+    store.delete_project(second_project.id)
+    # A task whose chat is gone has nowhere to run, so it does not outlive it.
+    assert store.schedules() == []

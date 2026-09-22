@@ -352,3 +352,47 @@ def test_scheduler_runs_with_the_app_lifespan(tmp_path: Path, monkeypatch):
 def _conversation_count(client: TestClient) -> int:
     projects = client.get("/projects").json()
     return sum(len(client.get(f"/projects/{project['id']}").json()["conversations"]) for project in projects)
+
+
+def test_an_archived_chat_pauses_its_task_and_refuses_to_enable_it(tmp_path: Path, monkeypatch):
+    client, _main = runtime_client(tmp_path, monkeypatch)
+    _project, created = project_and_schedule(client, tmp_path)
+    schedule = created.json()
+    assert schedule["chat_active"] is True
+
+    archived = client.post(f"/conversations/{schedule['conversation_id']}/archive")
+    assert archived.status_code == 200
+
+    paused = client.get("/schedules").json()["schedules"][0]
+    assert paused["enabled"] is False
+    assert paused["chat_active"] is False
+
+    # The task list drives the switch and "run now" from `chat_active`, and the API
+    # refuses both instead of accepting a state that would never fire.
+    enable = client.patch(f"/schedules/{schedule['id']}", json={"enabled": True})
+    assert enable.status_code == 409
+    assert enable.json()["detail"]["code"] == "schedule_unavailable"
+    assert client.post(f"/schedules/{schedule['id']}/run").status_code == 409
+
+    restored = client.post(f"/conversations/{schedule['conversation_id']}/restore")
+    assert restored.status_code == 200
+    listed = client.get("/schedules").json()["schedules"][0]
+    assert listed["chat_active"] is True
+    # Restoring the chat does not turn the task back on by itself.
+    assert listed["enabled"] is False
+
+    enabled = client.patch(f"/schedules/{schedule['id']}", json={"enabled": True})
+    assert enabled.status_code == 200
+    assert enabled.json()["enabled"] is True
+    assert enabled.json()["next_run_at"] > datetime.now(UTC).isoformat().replace("+00:00", "Z")
+
+
+def test_deleting_a_scheduled_chat_takes_its_task_with_it(tmp_path: Path, monkeypatch):
+    client, _main = runtime_client(tmp_path, monkeypatch)
+    _project, created = project_and_schedule(client, tmp_path)
+    schedule = created.json()
+
+    assert client.request("DELETE", f"/conversations/{schedule['conversation_id']}").status_code == 200
+
+    assert client.get("/schedules").json()["schedules"] == []
+    assert client.get(f"/schedules/{schedule['id']}/runs").status_code == 404

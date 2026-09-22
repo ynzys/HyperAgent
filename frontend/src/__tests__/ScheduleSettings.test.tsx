@@ -34,6 +34,7 @@ function makeSchedule(overrides: Partial<Schedule> = {}): Schedule {
     updated_at: "2026-09-22T00:00:00Z",
     next_runs: ["2026-09-23T01:00:00Z", "2026-09-24T01:00:00Z", "2026-09-25T01:00:00Z"],
     outcome: null,
+    chat_active: true,
     ...overrides,
   };
 }
@@ -274,5 +275,31 @@ describe("ScheduleSettings", () => {
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(api.deleteSchedule).toHaveBeenCalledWith("schedule-1"));
     await waitFor(() => expect(screen.queryByText("Morning briefing")).not.toBeInTheDocument());
+  });
+
+  it("highlights the task a chat's marker asked for", async () => {
+    mockApi([makeSchedule(), makeSchedule({ id: "schedule-2", name: "Nightly check", conversation_id: "conversation-2" })]);
+    render(<ScheduleSettings project={project} focusScheduleId="schedule-2" />);
+
+    await screen.findByText("Nightly check");
+    const items = [...document.querySelectorAll(".schedule-item")];
+    expect(items.map((item) => item.classList.contains("focused"))).toEqual([false, true]);
+  });
+
+  it("pauses the controls of a task whose chat is archived", async () => {
+    mockApi([makeSchedule({ name: "Archived chat task", enabled: false, chat_active: false })]);
+    render(<ScheduleSettings project={project} />);
+    await screen.findByText("Archived chat task");
+
+    expect(screen.getByText(/This task's chat is archived/)).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Archived chat task" })).toBeDisabled();
+
+    const runNow = screen.getByRole("button", { name: "Run now" });
+    expect(runNow).toBeDisabled();
+    expect(runNow).toHaveAttribute("title", "Its chat or project is archived, so this task can neither be enabled nor run on demand.");
+    fireEvent.click(runNow);
+
+    expect(api.runScheduleNow).not.toHaveBeenCalled();
+    expect(api.updateSchedule).not.toHaveBeenCalled();
   });
 });

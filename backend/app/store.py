@@ -889,6 +889,7 @@ class Store:
             if updated.rowcount == 0:
                 self._project_or_raise(conn, project_id)
                 raise RuntimeError("Removed projects cannot be archived")
+            self._pause_schedules(conn, project_id=project_id)
         return self.project(project_id)
 
     def restore_project(self, project_id: str) -> Project:
@@ -909,6 +910,7 @@ class Store:
             if updated.rowcount == 0:
                 self._project_or_raise(conn, project_id)
                 raise RuntimeError("Archived projects cannot be removed")
+            self._pause_schedules(conn, project_id=project_id)
         return self.project(project_id)
 
     def restore_project_to_list(self, project_id: str) -> Project:
@@ -955,6 +957,7 @@ class Store:
             conn.execute("DELETE FROM runtime_bindings WHERE conversation_id IN (SELECT id FROM conversations WHERE project_id = ?)", (project_id,))
             conn.execute("DELETE FROM runs WHERE conversation_id IN (SELECT id FROM conversations WHERE project_id = ?)", (project_id,))
             conn.execute("DELETE FROM messages WHERE conversation_id IN (SELECT id FROM conversations WHERE project_id = ?)", (project_id,))
+            conn.execute("DELETE FROM schedules WHERE project_id = ?", (project_id,))
             conn.execute("DELETE FROM conversations WHERE project_id = ?", (project_id,))
             conn.execute("DELETE FROM projects WHERE id = ?", (project_id,))
 
@@ -1042,6 +1045,22 @@ class Store:
                 raise KeyError("Conversation not found")
         return self.conversation_summary(conversation_id)
 
+    def conversation_is_live(self, conversation_id: str) -> bool:
+        """Whether a chat can still receive work.
+
+        Archived chats, chats of archived or removed projects, and chats that no
+        longer exist all read as "not live": a scheduled task must not run in any of
+        them, and the task list says why instead of leaving a task that never fires.
+        """
+
+        row = self.conn.execute(
+            """SELECT 1 FROM conversations c JOIN projects p ON p.id = c.project_id
+               WHERE c.id = ? AND c.lifecycle_state = ?
+               AND p.archived_at IS NULL AND p.removed_at IS NULL""",
+            (conversation_id, ConversationState.ACTIVE),
+        ).fetchone()
+        return row is not None
+
     def archive_conversation(self, conversation_id: str) -> ConversationSummary:
         timestamp = now()
         with self.transaction() as conn:
@@ -1050,6 +1069,7 @@ class Store:
                 "UPDATE conversations SET lifecycle_state = ?, archived_at = ?, updated_at = ? WHERE id = ?",
                 (ConversationState.ARCHIVED, timestamp, timestamp, conversation_id),
             )
+            self._pause_schedules(conn, conversation_id=conversation_id)
         return self.conversation_summary(conversation_id)
 
     def restore_conversation(self, conversation_id: str) -> ConversationSummary:
@@ -1081,6 +1101,7 @@ class Store:
             conn.execute("DELETE FROM runs WHERE conversation_id = ?", (conversation_id,))
             conn.execute("DELETE FROM messages WHERE conversation_id = ?", (conversation_id,))
             conn.execute("DELETE FROM runtime_bindings WHERE conversation_id = ?", (conversation_id,))
+            conn.execute("DELETE FROM schedules WHERE conversation_id = ?", (conversation_id,))
             conn.execute("DELETE FROM conversations WHERE id = ?", (conversation_id,))
 
     def set_conversation_model_profile(self, conversation_id: str, model_profile_id: str | None, model_id: str | None = None) -> ConversationSummary:
@@ -2764,6 +2785,32 @@ class Store:
         ).fetchone()
         if active:
             raise RuntimeError("Project has an active Run")
+
+    @staticmethod
+    def _pause_schedules(
+        conn: sqlite3.Connection,
+        *,
+        conversation_id: str | None = None,
+        project_id: str | None = None,
+    ) -> int:
+        """Turn off the tasks of a chat (or a whole project) that left the active workspace.
+
+        A task must not keep running once its chat is archived, and a task left
+        `enabled` would claim to run while the scheduler skips it. Re-enabling stays a
+        deliberate act, and recomputes `next_run_at` from that moment.
+        """
+
+        if conversation_id is not None:
+            clause, value = "conversation_id = ?", conversation_id
+        elif project_id is not None:
+            clause, value = "project_id = ?", project_id
+        else:
+            raise ValueError("A pause target is required")
+        paused = conn.execute(
+            f"UPDATE schedules SET enabled = 0, updated_at = ? WHERE {clause} AND enabled = 1",
+            (now(), value),
+        )
+        return paused.rowcount or 0
 
     @staticmethod
     def _project(r: sqlite3.Row) -> Project:

@@ -309,6 +309,8 @@ export const settings = {
   "schedules.runsEmpty": "No runs yet.",
   "schedules.runSucceeded": "Succeeded",
   "schedules.projectLocked": "The task is bound to this project and chat; create a new task to use another workspace.",
+  "schedules.chatInactive": "This task's chat is archived (or its project is archived or removed), so the task does not run. Restore it, then enable the task again.",
+  "schedules.chatInactiveHint": "Its chat or project is archived, so this task can neither be enabled nor run on demand.",
   "schedules.deleteConfirm": "Delete this scheduled task? Its chat history is kept.",
   "settings.enterReplacementKey": "Enter a replacement to change it.",
   "settings.permissionControlled": "Controlled access",

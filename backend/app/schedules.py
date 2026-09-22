@@ -301,6 +301,12 @@ class ScheduleScheduler:
         now = self._clock()
         started: list[str] = []
         for schedule in self._store.due_schedules(now.isoformat()):
+            if not self._store.conversation_is_live(schedule.conversation_id):
+                # Archiving a chat pauses its tasks, so this catches the data written
+                # before that rule existed (or by a client that ignored it): the
+                # occurrence is dropped rather than consumed, and the task stops.
+                self._disable(schedule.id, "The chat this task runs in is archived, so the task was turned off.")
+                continue
             try:
                 zone = ZoneInfo(schedule.timezone)
                 next_run_at = CronExpression(schedule.cron).next_after(now, zone)

@@ -57,6 +57,7 @@ export const workspace = {
   "workspace.scheduleToggleEnable": "Click to enable",
   "workspace.scheduleToggleDisable": "Click to turn off",
   "workspace.openSchedule": "View scheduled task",
+  "workspace.addSchedule": "Add scheduled task",
   "workspace.deleteChat": "Delete chat?",
   "workspace.deleteChatDescription": "{name} and its local chat history will be permanently removed.",
   "workspace.deleting": "Deleting...",

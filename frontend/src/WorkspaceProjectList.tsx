@@ -185,6 +185,7 @@ type WorkspaceProjectListProps = {
   onRequestConversationDeletion: (item: Conversation) => void;
   onPinConversationToTop: (item: Conversation) => void;
   onOpenConversationSchedule: (item: Conversation) => void;
+  onAddConversationSchedule: (item: Conversation) => void;
   onToggleConversationSchedule: (item: Conversation, schedule: Schedule) => void;
 };
 
@@ -197,7 +198,7 @@ export function WorkspaceProjectList({
   onRestoreProjectToList, onDeleteProject, onOpenProjectDirectory, onPinProjectToTop, onArchiveProject, onRemoveProject,
   onProjectSortStart, onProjectSortCancel, onProjectSortEnd, onConversationSortStart, onConversationSortCancel, onConversationSortEnd,
   onSelectConversation, onBeginConversationRename, onRenameConversation, onConversationRenameValueChange, onCancelConversationRename,
-  onArchiveConversation, onRestoreConversation, onRequestConversationDeletion, onPinConversationToTop, onOpenConversationSchedule, onToggleConversationSchedule,
+  onArchiveConversation, onRestoreConversation, onRequestConversationDeletion, onPinConversationToTop, onOpenConversationSchedule, onAddConversationSchedule, onToggleConversationSchedule,
 }: WorkspaceProjectListProps) {
   const { t } = useI18n();
   const projectSortSensors = useSensors(
@@ -234,7 +235,7 @@ export function WorkspaceProjectList({
                 {chats.map((chat) => {
                   const schedule = schedulesByConversation.get(chat.id) ?? null;
                   return <ConversationSortableRow key={chat.id} item={chat} disabled={Boolean(conversationActionId)}>
-                    <ConversationRow item={chat} selected={selectedConversationId === chat.id} runActive={Boolean(chat.active_run_status) || runningConversationIds.has(chat.id)} runStatus={chat.active_run_status} schedule={schedule} scheduleBusy={schedule !== null && busyScheduleIds.has(schedule.id)} onOpenSchedule={onOpenConversationSchedule} onToggleSchedule={onToggleConversationSchedule} menuOpen={openConversationMenuId === chat.id} renaming={renamingConversationId === chat.id} renameValue={renameValue} busy={conversationActionId === chat.id} onSelect={(conversationId) => onSelectConversation(conversationId, item)} onToggleMenu={(id) => onConversationMenuChange(openConversationMenuId === id ? null : id)} onOpenMenu={onConversationMenuChange} onBeginRename={onBeginConversationRename} onRename={onRenameConversation} onRenameValueChange={onConversationRenameValueChange} onCancelRename={onCancelConversationRename} onArchive={onArchiveConversation} onRestore={onRestoreConversation} onDelete={onRequestConversationDeletion} onPinToTop={onPinConversationToTop} />
+                    <ConversationRow item={chat} selected={selectedConversationId === chat.id} runActive={Boolean(chat.active_run_status) || runningConversationIds.has(chat.id)} runStatus={chat.active_run_status} schedule={schedule} scheduleBusy={schedule !== null && busyScheduleIds.has(schedule.id)} onOpenSchedule={onOpenConversationSchedule} onAddSchedule={onAddConversationSchedule} onToggleSchedule={onToggleConversationSchedule} menuOpen={openConversationMenuId === chat.id} renaming={renamingConversationId === chat.id} renameValue={renameValue} busy={conversationActionId === chat.id} onSelect={(conversationId) => onSelectConversation(conversationId, item)} onToggleMenu={(id) => onConversationMenuChange(openConversationMenuId === id ? null : id)} onOpenMenu={onConversationMenuChange} onBeginRename={onBeginConversationRename} onRename={onRenameConversation} onRenameValueChange={onConversationRenameValueChange} onCancelRename={onCancelConversationRename} onArchive={onArchiveConversation} onRestore={onRestoreConversation} onDelete={onRequestConversationDeletion} onPinToTop={onPinConversationToTop} />
                   </ConversationSortableRow>;
                 })}
               </SortableContext>

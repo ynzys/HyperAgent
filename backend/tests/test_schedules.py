@@ -455,15 +455,16 @@ def test_a_project_cannot_accumulate_unbounded_tasks(tmp_path: Path):
     from app.store import MAX_SCHEDULES_PER_PROJECT
 
     store, project, conversation = make_store(tmp_path)
+    # One task per chat, so a project fills up one chat at a time.
     for index in range(MAX_SCHEDULES_PER_PROJECT):
-        make_schedule(store, project, conversation, name=f"Task {index}")
+        make_schedule(store, project, store.create_conversation(project.id), name=f"Task {index}")
 
     with pytest.raises(ValueError, match="at most 50 scheduled tasks"):
-        make_schedule(store, project, conversation, name="One too many")
+        make_schedule(store, project, store.create_conversation(project.id), name="One too many")
 
     # Deleting one frees a slot again.
     store.delete_schedule(store.schedules(project.id)[0].id)
-    assert make_schedule(store, project, conversation, name="Replacement").name == "Replacement"
+    assert make_schedule(store, project, store.create_conversation(project.id), name="Replacement").name == "Replacement"
 
 
 def test_scheduler_loop_survives_a_failing_tick(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

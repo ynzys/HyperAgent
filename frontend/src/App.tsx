@@ -119,8 +119,9 @@ export function App() {
   const [messageImagePreview, setMessageImagePreview] = useState<(MessageImagePreview & { conversationId: string }) | null>(null);
   const [previewOpenRequest, setPreviewOpenRequest] = useState<(PreviewOpenRequest & { conversationId: string }) | null>(null);
   const [runtimeReady, setRuntimeReady] = useState(false);
-  // A scheduled task opened from a project's menu (create) or a chat's menu (view/edit).
-  const [scheduleDialog, setScheduleDialog] = useState<{ project: Project; schedule: Schedule | null } | null>(null);
+  // A scheduled task opened from a project's menu (create), a chat's menu (create in that
+  // chat, or view/edit the task it already has).
+  const [scheduleDialog, setScheduleDialog] = useState<{ project: Project; schedule: Schedule | null; conversation: { id: string; title: string } | null } | null>(null);
   const scheduleIndex = useScheduleIndex(state.showSettings);
   const schedulesByConversation = scheduleIndex.byConversation;
   const conversationDragOverlayRootRef = useRef<HTMLDivElement>(null);
@@ -334,7 +335,16 @@ export function App() {
     if (!schedule) return;
     const owner = state.projects.find((candidate) => candidate.id === schedule.project_id) ?? state.project;
     if (!owner) return;
-    setScheduleDialog({ project: owner, schedule });
+    setScheduleDialog({ project: owner, schedule, conversation: null });
+  }
+
+  /** The other menu entry: give this chat a task, without leaving the chat list. */
+  function addConversationSchedule(item: Conversation) {
+    dispatch({ type: "SET", key: "openConversationMenuId", value: null });
+    if (schedulesByConversation.has(item.id)) return;
+    const owner = state.projects.find((candidate) => candidate.id === item.project_id) ?? state.project;
+    if (!owner) return;
+    setScheduleDialog({ project: owner, schedule: null, conversation: { id: item.id, title: item.title } });
   }
 
   /** The row marker itself: turn the task on or off without leaving the chat list. */
@@ -626,7 +636,7 @@ export function App() {
 
   function requestProjectSchedule(item: Project) {
     dispatch({ type: "SET", key: "openProjectMenuId", value: null });
-    setScheduleDialog({ project: item, schedule: null });
+    setScheduleDialog({ project: item, schedule: null, conversation: null });
   }
 
   function requestProjectDeletion(item: Project) {
@@ -889,6 +899,7 @@ export function App() {
         onRequestConversationDeletion={requestConversationDeletion}
         onPinConversationToTop={workspace.pinConversationToTop}
         onOpenConversationSchedule={openConversationSchedule}
+        onAddConversationSchedule={addConversationSchedule}
         onToggleConversationSchedule={(item, schedule) => void toggleConversationSchedule(item, schedule)}
       />
     </WorkspaceSidebar>
@@ -964,6 +975,7 @@ export function App() {
     {scheduleDialog && <ScheduleDialog
       projects={state.projects}
       lockedProjectId={scheduleDialog.schedule?.project_id ?? scheduleDialog.project.id}
+      lockedConversation={scheduleDialog.schedule ? null : scheduleDialog.conversation}
       eyebrow={scheduleDialog.project.display_name}
       schedule={scheduleDialog.schedule}
       onClose={() => setScheduleDialog(null)}

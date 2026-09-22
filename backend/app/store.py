@@ -1984,6 +1984,19 @@ class Store:
             ).fetchall()
         return [self._schedule_from_row(row) for row in rows]
 
+    def schedule_for_conversation(self, conversation_id: str) -> Schedule | None:
+        """The task attached to a chat, or None.
+
+        A chat holds at most one task: its marker, its run record and the context its Runs
+        build on all belong to one schedule, and two would blur all three.
+        """
+
+        row = self.conn.execute(
+            "SELECT * FROM schedules WHERE conversation_id = ? ORDER BY created_at, id LIMIT 1",
+            (conversation_id,),
+        ).fetchone()
+        return self._schedule_from_row(row) if row else None
+
     def due_schedules(self, now_iso: str) -> list[Schedule]:
         """Enabled tasks whose next occurrence has arrived, oldest first."""
 
@@ -2067,6 +2080,8 @@ class Store:
             raise ValueError("A scheduled task must run in a chat of its own project")
         schedule_id, timestamp = uid(), now()
         with self.transaction() as conn:
+            if conn.execute("SELECT 1 FROM schedules WHERE conversation_id = ?", (conversation_id,)).fetchone():
+                raise ValueError("This chat already has a scheduled task")
             self._require_schedule_capacity(self._project_schedule_count(conn, project_id))
             conn.execute(
                 "INSERT INTO schedules VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, 0, ?, ?)",

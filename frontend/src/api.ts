@@ -288,6 +288,8 @@ export type ScheduleInput = {
   timezone: string;
   catch_up?: boolean;
   capability_refs?: string[];
+  /** Absent to give the task a chat of its own; set to attach it to an existing chat. */
+  conversation_id?: string | null;
 };
 export type ScheduleUpdate = Partial<Pick<Schedule, "name" | "cron" | "prompt" | "timezone" | "enabled" | "catch_up" | "capability_refs">>;
 export type ScheduleRun = {

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, type Project, type Schedule } from "../api";
 import { ScheduleDialog } from "../ScheduleDialog";
@@ -96,6 +96,72 @@ describe("ScheduleDialog", () => {
 
     expect(props.onClose).toHaveBeenCalledOnce();
     expect(createSchedule).not.toHaveBeenCalled();
+  });
+
+  it("gives a new task a chat of its own unless one is picked", async () => {
+    const { createSchedule } = mockApi();
+    vi.spyOn(api, "schedules").mockResolvedValue([task]);
+    vi.spyOn(api, "conversations").mockResolvedValue([
+      { id: "chat-free", project_id: project.id, title: "Release checklist", lifecycle_state: "active", updated_at: "2026-09-22T00:00:00Z" },
+      // Already carries the task above, so it cannot take another.
+      { id: task.conversation_id, project_id: project.id, title: "Morning briefing", lifecycle_state: "active", updated_at: "2026-09-22T00:00:00Z" },
+    ]);
+
+    render(<ScheduleDialog projects={[project]} lockedProjectId={project.id} eyebrow="demo" {...noopProps()} />);
+
+    const chatField = await screen.findByLabelText("Which chat it runs in");
+    await waitFor(() => expect(within(chatField).getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "A new chat (default)",
+      "Release checklist",
+    ]));
+
+    fireEvent.change(screen.getByLabelText("Task name"), { target: { value: "Release reminder" } });
+    fireEvent.change(screen.getByLabelText("What should the agent do"), { target: { value: "Remind about the release." } });
+    fireEvent.change(chatField, { target: { value: "chat-free" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create task" }));
+
+    await waitFor(() => expect(createSchedule).toHaveBeenCalledWith(expect.objectContaining({
+      project_id: project.id,
+      conversation_id: "chat-free",
+    })));
+  });
+
+  it("asks for a new chat when no chat is picked", async () => {
+    const { createSchedule } = mockApi();
+    vi.spyOn(api, "schedules").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([]);
+
+    render(<ScheduleDialog projects={[project]} lockedProjectId={project.id} eyebrow="demo" {...noopProps()} />);
+    fireEvent.change(screen.getByLabelText("Task name"), { target: { value: "Fresh chat" } });
+    fireEvent.change(screen.getByLabelText("What should the agent do"), { target: { value: "Do the thing." } });
+    fireEvent.click(screen.getByRole("button", { name: "Create task" }));
+
+    await waitFor(() => expect(createSchedule).toHaveBeenCalledWith(expect.objectContaining({ conversation_id: null })));
+  });
+
+  it("locks the chat when the task is added from that chat", async () => {
+    const { createSchedule } = mockApi();
+    const conversations = vi.spyOn(api, "conversations").mockResolvedValue([]);
+
+    render(<ScheduleDialog
+      projects={[project]}
+      lockedProjectId={project.id}
+      lockedConversation={{ id: "chat-1", title: "Release checklist" }}
+      eyebrow="demo"
+      {...noopProps()}
+    />);
+
+    // The chat is stated, not chosen: the entry point already decided it.
+    expect(screen.queryByLabelText("Which chat it runs in")).not.toBeInTheDocument();
+    expect(screen.getByText("Release checklist")).toBeInTheDocument();
+    expect(screen.getByText(/runs in this chat/)).toBeInTheDocument();
+    expect(conversations).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText("Task name"), { target: { value: "Release reminder" } });
+    fireEvent.change(screen.getByLabelText("What should the agent do"), { target: { value: "Remind about the release." } });
+    fireEvent.click(screen.getByRole("button", { name: "Create task" }));
+
+    await waitFor(() => expect(createSchedule).toHaveBeenCalledWith(expect.objectContaining({ conversation_id: "chat-1" })));
   });
 
   it("shows the state of the task a chat's menu opened", () => {

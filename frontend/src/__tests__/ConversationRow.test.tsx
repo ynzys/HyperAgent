@@ -146,4 +146,27 @@ describe("ConversationRow scheduled task marker", () => {
 
     expect(onOpenSchedule).toHaveBeenCalledWith(conversation);
   });
+
+  it("offers to add a task to a chat that has none", () => {
+    const onAddSchedule = vi.fn();
+    renderRow({ menuOpen: true, onAddSchedule });
+
+    fireEvent.click(screen.getByRole("menuitem", { name: "Add scheduled task" }));
+
+    expect(onAddSchedule).toHaveBeenCalledWith(conversation);
+    expect(screen.queryByRole("menuitem", { name: "View scheduled task" })).not.toBeInTheDocument();
+  });
+
+  it("offers the view instead of the add once a chat has a task", () => {
+    renderRow({ schedule: makeSchedule(), menuOpen: true });
+
+    expect(screen.getByRole("menuitem", { name: "View scheduled task" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Add scheduled task" })).not.toBeInTheDocument();
+  });
+
+  it("does not offer to schedule an archived chat", () => {
+    renderRow({ item: { ...conversation, lifecycle_state: "archived" }, menuOpen: true, onAddSchedule: vi.fn() });
+
+    expect(screen.queryByRole("menuitem", { name: "Add scheduled task" })).not.toBeInTheDocument();
+  });
 });

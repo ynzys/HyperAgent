@@ -459,6 +459,8 @@ class ScheduleRequest(BaseModel):
     timezone: str
     catch_up: bool = True
     capability_refs: list[str] = Field(default_factory=list)
+    # Absent to give the task a chat of its own; set to attach it to one the user already has.
+    conversation_id: str | None = None
 
 
 class ScheduleUpdateRequest(BaseModel):
@@ -1423,11 +1425,21 @@ def create_schedule(body: ScheduleRequest):
             capability_refs=tuple(body.capability_refs),
         )
         next_run_at = parse_cron(cron, ZoneInfo(timezone)).isoformat()
-        # The task's own chat is created only after the task itself validated *and* the
-        # project has room, so a rejected create cannot leave an empty chat behind.
-        store.assert_schedule_capacity(body.project_id)
-        conversation = store.create_conversation(body.project_id)
-        store.rename_conversation(conversation.id, name)
+        if body.conversation_id:
+            # Attaching to a chat the user already has: the chat decides where the task
+            # lives, so the two cannot disagree. Nothing is written until it checks out.
+            conversation = schedule_target_chat(body.conversation_id, body.project_id)
+            if store.schedule_for_conversation(conversation.id) is not None:
+                raise HTTPException(
+                    409,
+                    api_error("schedule_unavailable", "That chat already has a scheduled task"),
+                )
+        else:
+            # A chat of its own, created only after the task validated and the project has
+            # room, so a rejected create cannot leave an empty chat behind.
+            store.assert_schedule_capacity(body.project_id)
+            conversation = store.create_conversation(body.project_id)
+            store.rename_conversation(conversation.id, name)
         return schedule_response(
             store.create_schedule(
                 project_id=body.project_id,
@@ -1447,6 +1459,23 @@ def create_schedule(body: ScheduleRequest):
         raise HTTPException(400, api_error("invalid_schedule", str(exc))) from exc
     except RuntimeError as exc:
         raise HTTPException(409, api_error("schedule_unavailable", str(exc))) from exc
+
+
+def schedule_target_chat(conversation_id: str, project_id: str):
+    """The chat a new task may run in, or the reason it may not."""
+
+    try:
+        conversation = store.conversation_summary(conversation_id)
+    except KeyError as exc:
+        raise HTTPException(404, api_error("conversation_not_found", str(exc))) from exc
+    if conversation.project_id != project_id:
+        raise HTTPException(400, api_error("invalid_schedule", "That chat belongs to another project"))
+    if not store.conversation_is_live(conversation_id):
+        raise HTTPException(
+            409,
+            api_error("schedule_unavailable", "That chat is archived, so a task cannot run in it"),
+        )
+    return conversation
 
 
 @app.patch("/schedules/{schedule_id}")

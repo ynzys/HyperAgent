@@ -15,6 +15,7 @@ export type ConversationRowProps = {
   schedule?: Schedule | null;
   scheduleBusy?: boolean;
   onOpenSchedule?: (item: Conversation) => void;
+  onAddSchedule?: (item: Conversation) => void;
   onToggleSchedule?: (item: Conversation, schedule: Schedule) => void;
   menuOpen: boolean;
   renaming: boolean;
@@ -38,7 +39,7 @@ function conversationUpdatedAt(value: string) {
 }
 
 export function ConversationRow({
-  item, selected, runActive, runStatus, schedule = null, scheduleBusy = false, onOpenSchedule, onToggleSchedule, menuOpen, renaming, renameValue, busy,
+  item, selected, runActive, runStatus, schedule = null, scheduleBusy = false, onOpenSchedule, onAddSchedule, onToggleSchedule, menuOpen, renaming, renameValue, busy,
   onSelect, onToggleMenu, onOpenMenu, onBeginRename, onRename, onRenameValueChange,
   onCancelRename, onArchive, onRestore, onDelete, onPinToTop,
 }: ConversationRowProps) {
@@ -108,6 +109,7 @@ export function ConversationRow({
         {menuOpen && <div ref={menuRef} className={`conversation-menu${opensUp ? " opens-up" : ""}`} role="menu" aria-label={t("workspace.actionsFor", { name: item.title })} onKeyDown={(event) => handleMenuKeyDown(event, menuRef.current, closeMenu, triggerRef)}>
           <button type="button" role="menuitem" onClick={() => onPinToTop(item)} disabled={busy}><Pin size={14} /> {t("workspace.pinToTop")}</button>
           {schedule && onOpenSchedule && <button type="button" role="menuitem" onClick={() => onOpenSchedule(item)} disabled={busy}><Clock size={14} /> {t("workspace.openSchedule")}</button>}
+          {!schedule && !archived && onAddSchedule && <button type="button" role="menuitem" onClick={() => onAddSchedule(item)} disabled={busy}><Clock size={14} /> {t("workspace.addSchedule")}</button>}
           <button type="button" role="menuitem" onClick={() => onBeginRename(item)} disabled={busy}><Pencil size={14} /> {t("workspace.rename")}</button>
           {archived
             ? <button type="button" role="menuitem" onClick={() => void onRestore(item)} disabled={busy}><ArchiveRestore size={14} /> {t("workspace.restore")}</button>

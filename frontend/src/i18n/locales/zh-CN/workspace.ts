@@ -57,6 +57,7 @@ export const workspace = {
   "workspace.scheduleToggleEnable": "点一下启用",
   "workspace.scheduleToggleDisable": "点一下停用",
   "workspace.openSchedule": "查看定时任务",
+  "workspace.addSchedule": "添加定时任务",
   "workspace.deleteChat": "删除聊天？",
   "workspace.deleteChatDescription": "{name}及其本地聊天历史将被永久删除。",
   "workspace.deleting": "正在删除...",

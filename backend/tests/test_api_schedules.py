@@ -280,6 +280,79 @@ def test_run_record_lists_the_tasks_recent_runs(tmp_path: Path, monkeypatch):
     assert client.get("/schedules/missing/runs").status_code == 404
 
 
+def test_a_task_can_be_attached_to_a_chat_the_user_already_has(tmp_path: Path, monkeypatch):
+    client, _main = runtime_client(tmp_path, monkeypatch)
+    project, created = project_and_schedule(client, tmp_path)
+    chat = client.post(f"/projects/{project['id']}/conversations").json()
+    client.patch(f"/conversations/{chat['id']}", json={"title": "Release checklist"})
+
+    attached = client.post("/schedules", json={
+        "project_id": project["id"],
+        "conversation_id": chat["id"],
+        "name": "Nightly check",
+        "cron": "0 22 * * *",
+        "prompt": "Check the nightly build.",
+        "timezone": "UTC",
+    })
+
+    assert attached.status_code == 200
+    assert attached.json()["conversation_id"] == chat["id"]
+    # The chat keeps its own title and keeps its history: it was not made for this task.
+    assert client.get(f"/conversations/{chat['id']}").json()["conversation"]["title"] == "Release checklist"
+    # Both tasks now exist, each on its own chat.
+    listed = client.get("/schedules").json()["schedules"]
+    assert sorted(item["conversation_id"] for item in listed) == sorted([created.json()["conversation_id"], chat["id"]])
+
+
+def test_a_chat_holds_at_most_one_task(tmp_path: Path, monkeypatch):
+    client, _main = runtime_client(tmp_path, monkeypatch)
+    _project, created = project_and_schedule(client, tmp_path)
+    chat_id = created.json()["conversation_id"]
+
+    again = client.post("/schedules", json={
+        "project_id": created.json()["project_id"],
+        "conversation_id": chat_id,
+        "name": "Another one",
+        "cron": "0 9 * * *",
+        "prompt": "Never runs",
+        "timezone": "UTC",
+    })
+
+    assert again.status_code == 409
+    assert again.json()["detail"]["code"] == "schedule_unavailable"
+    assert "already has a scheduled task" in again.json()["detail"]["detail"]
+    assert len(client.get("/schedules").json()["schedules"]) == 1
+
+
+def test_attaching_to_a_chat_rejects_the_wrong_places(tmp_path: Path, monkeypatch):
+    client, _main = runtime_client(tmp_path, monkeypatch)
+    project, created = project_and_schedule(client, tmp_path)
+    other_workspace = tmp_path / "other"
+    other_workspace.mkdir()
+    other_project = client.post("/projects/open", json={"path": str(other_workspace)}).json()["project"]
+
+    def attach(**overrides):
+        payload = {
+            "project_id": project["id"],
+            "conversation_id": created.json()["conversation_id"],
+            "name": "Attached",
+            "cron": "0 9 * * *",
+            "prompt": "Do the thing.",
+            "timezone": "UTC",
+        }
+        payload.update(overrides)
+        return client.post("/schedules", json=payload)
+
+    assert attach(conversation_id="missing-chat").status_code == 404
+    assert attach(project_id=other_project["id"]).status_code == 400
+    archive_target = client.post(f"/projects/{project['id']}/conversations").json()
+    client.post(f"/conversations/{archive_target['id']}/archive")
+    client.post(f"/conversations/{archive_target['id']}/archive")
+    archived = attach(conversation_id=archive_target["id"])
+    assert archived.status_code == 409
+    assert "archived" in archived.json()["detail"]["detail"]
+
+
 def test_a_task_name_and_its_chat_title_are_independent(tmp_path: Path, monkeypatch):
     """The chat is named after the task at creation; after that they never touch each other."""
 
@@ -317,10 +390,11 @@ def test_a_project_cannot_accumulate_unbounded_tasks(tmp_path: Path, monkeypatch
     _project, created = project_and_schedule(client, tmp_path)
     schedule = created.json()
     main_store = _main.store
+    # One task per chat, so each one gets its own.
     for index in range(MAX_SCHEDULES_PER_PROJECT - 1):
         main_store.create_schedule(
             project_id=schedule["project_id"],
-            conversation_id=schedule["conversation_id"],
+            conversation_id=main_store.create_conversation(schedule["project_id"]).id,
             name=f"Task {index}",
             prompt="Later",
             cron="0 9 * * *",

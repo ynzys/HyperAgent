@@ -1005,6 +1005,35 @@ describe("App scheduled chat markers", () => {
     expect(await screen.findByRole("button", { name: /Click to turn off/ })).toHaveClass("idle");
   });
 
+  it("adds a task to an existing chat from that chat's menu", async () => {
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
+    vi.spyOn(api, "schedules").mockResolvedValue([]);
+    vi.spyOn(api, "previewSchedule").mockResolvedValue({ next_runs: ["2026-09-23T01:00:00Z"] });
+    const createSchedule = vi.spyOn(api, "createSchedule").mockResolvedValue({ ...scheduledTask, conversation_id: conversation.id });
+
+    render(<App />);
+    const projectExpander = await screen.findByLabelText(/(Expand|Collapse) chats for Demo/);
+    if (projectExpander.getAttribute("aria-label")?.startsWith("Expand")) fireEvent.click(projectExpander);
+    fireEvent.click(await screen.findByRole("button", { name: "Chat actions for Existing chat" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Add scheduled task" }));
+
+    // The chat is the one the menu was opened from, so it is stated rather than chosen.
+    const dialog = await screen.findByRole("dialog", { name: "New scheduled task" });
+    expect(within(dialog).queryByLabelText("Which chat it runs in")).not.toBeInTheDocument();
+    expect(within(dialog).getByText("Existing chat")).toBeInTheDocument();
+
+    fireEvent.change(within(dialog).getByLabelText("Task name"), { target: { value: "Nightly check" } });
+    fireEvent.change(within(dialog).getByLabelText("What should the agent do"), { target: { value: "Check the nightly build." } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create task" }));
+
+    await waitFor(() => expect(createSchedule).toHaveBeenCalledWith(expect.objectContaining({
+      conversation_id: conversation.id,
+      project_id: project.id,
+    })));
+  });
+
   it("creates a scheduled task from a project's menu without leaving the workspace", async () => {
     vi.spyOn(api, "projects").mockResolvedValue([project]);
     vi.spyOn(api, "profiles").mockResolvedValue([]);

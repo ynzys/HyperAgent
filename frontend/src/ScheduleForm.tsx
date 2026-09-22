@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { X } from "lucide-react";
-import { api, type Project, type Schedule } from "./api";
+import { api, type Conversation, type Project, type Schedule } from "./api";
 import { useI18n } from "./i18n";
 import {
   applyTimeField,
@@ -21,6 +21,8 @@ const FREQUENCIES: ScheduleFrequency[] = ["daily", "weekly", "monthly", "hourly"
 
 type Draft = {
   projectId: string;
+  /** Null means "give the task a chat of its own". */
+  conversationId: string | null;
   name: string;
   prompt: string;
   timezone: string;
@@ -38,9 +40,10 @@ function browserTimezone() {
   }
 }
 
-function emptyDraft(projectId: string): Draft {
+function emptyDraft(projectId: string, conversationId: string | null): Draft {
   return {
     projectId,
+    conversationId,
     name: "",
     prompt: "",
     timezone: browserTimezone(),
@@ -53,6 +56,7 @@ function emptyDraft(projectId: string): Draft {
 function draftFrom(schedule: Schedule): Draft {
   return {
     projectId: schedule.project_id,
+    conversationId: schedule.conversation_id,
     name: schedule.name,
     prompt: schedule.prompt,
     timezone: schedule.timezone,
@@ -69,6 +73,11 @@ export type ScheduleFormProps = {
   defaultProjectId?: string | null;
   /** Set when the caller decides the project: editing a task, or a project's own menu. */
   lockedProjectId?: string | null;
+  /**
+   * An existing chat the task must run in, and its title for display. Set when the task is
+   * being added from that chat's own menu, or when editing.
+   */
+  lockedConversation?: { id: string; title: string } | null;
   /** Editing an existing task instead of creating one. */
   schedule?: Schedule | null;
   /** The settings page shows its own heading; a dialog frame brings its own. */
@@ -79,24 +88,52 @@ export type ScheduleFormProps = {
 
 /**
  * One form for creating and editing scheduled tasks, used inline by the settings page and
- * inside the dialog a project's menu opens, so both offer exactly the same options.
+ * inside the dialog a project's menu opens, so both offer exactly the same options. A new
+ * task runs either in a chat made for it or in one the user already has.
  */
 export function ScheduleForm({
-  projects, defaultProjectId = null, lockedProjectId = null, schedule = null, showHeading = true, onSaved, onClose,
+  projects, defaultProjectId = null, lockedProjectId = null, lockedConversation = null, schedule = null, showHeading = true, onSaved, onClose,
 }: ScheduleFormProps) {
   const { t, locale, formatDateTime } = useI18n();
   const editing = schedule !== null;
   const [draft, setDraft] = useState<Draft>(() => (
-    schedule ? draftFrom(schedule) : emptyDraft(lockedProjectId || defaultProjectId || projects[0]?.id || "")
+    schedule
+      ? draftFrom(schedule)
+      : emptyDraft(lockedProjectId || defaultProjectId || projects[0]?.id || "", lockedConversation?.id ?? null)
   ));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [preview, setPreview] = useState<string[] | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
+  // Chats a new task may be attached to: the project's active ones without a task yet.
+  const [availableChats, setAvailableChats] = useState<Conversation[] | null>(null);
+  const [chatsError, setChatsError] = useState<string | null>(null);
 
   const days = useMemo(() => weekdayLabels(locale), [locale]);
   const cron = draftCron(draft.schedule);
   const projectNames = useMemo(() => new Map(projects.map((item) => [item.id, item.display_name])), [projects]);
+  const chatChoiceOffered = !editing && lockedConversation === null;
+
+  // Only fetched when the choice is on screen, and refetched when the project changes.
+  useEffect(() => {
+    if (!chatChoiceOffered || !draft.projectId) return;
+    let cancelled = false;
+    setAvailableChats(null);
+    void Promise.all([api.conversations(draft.projectId, "active"), api.schedules()])
+      .then(([chats, schedules]) => {
+        if (cancelled) return;
+        const taken = new Set(schedules.map((item) => item.conversation_id));
+        setAvailableChats(chats.filter((chat) => !taken.has(chat.id)));
+        setChatsError(null);
+      })
+      .catch((cause: Error) => {
+        if (cancelled) return;
+        setAvailableChats([]);
+        setChatsError(cause.message);
+      });
+    return () => { cancelled = true; };
+    // `draft.projectId` is the only input: the fetch is about that project's chats.
+  }, [chatChoiceOffered, draft.projectId]);
 
   // Debounced preview: the backend owns cron parsing, so the form shows the parsed
   // next runs (or the exact parse error) instead of re-implementing the rules here.
@@ -181,7 +218,7 @@ export function ScheduleForm({
       };
       const saved = schedule
         ? await api.updateSchedule(schedule.id, payload)
-        : await api.createSchedule({ project_id: draft.projectId, ...payload });
+        : await api.createSchedule({ project_id: draft.projectId, conversation_id: draft.conversationId, ...payload });
       onSaved(saved);
     } catch (cause) {
       setError(t("schedules.saveFailed", { message: (cause as Error).message }));
@@ -198,7 +235,20 @@ export function ScheduleForm({
           <strong>{projectNames.get(draft.projectId) || draft.projectId}</strong>
           <span className="schedule-runs-hint">{t("schedules.projectLocked")}</span>
         </div>
-      : <label>{t("schedules.project")}<select className="settings-select" aria-label={t("schedules.project")} value={draft.projectId} onChange={(event) => setDraft({ ...draft, projectId: event.target.value })} required>{projects.map((item) => <option key={item.id} value={item.id}>{item.display_name}</option>)}</select></label>}
+      : <label>{t("schedules.project")}<select className="settings-select" aria-label={t("schedules.project")} value={draft.projectId} onChange={(event) => setDraft({ ...draft, projectId: event.target.value, conversationId: null })} required>{projects.map((item) => <option key={item.id} value={item.id}>{item.display_name}</option>)}</select></label>}
+    {/* Where it runs: a chat of its own by default, or one the user already has. */}
+    {lockedConversation
+      ? <div className="schedule-form-meta">
+          <span>{t("schedules.chat")}</span>
+          <strong>{lockedConversation.title}</strong>
+          <span className="schedule-runs-hint">{t("schedules.chatLocked")}</span>
+        </div>
+      : chatChoiceOffered && <label>{t("schedules.chat")}<select className="settings-select" aria-label={t("schedules.chat")} value={draft.conversationId ?? ""} onChange={(event) => setDraft({ ...draft, conversationId: event.target.value || null })}>
+          <option value="">{t("schedules.chatNew")}</option>
+          {(availableChats ?? []).map((chat) => <option key={chat.id} value={chat.id}>{chat.title}</option>)}
+        </select>
+        <small>{availableChats === null ? t("common.loading") : chatsError ?? t("schedules.chatHint")}</small>
+      </label>}
     <label>{t("schedules.name")}<input aria-label={t("schedules.name")} required value={draft.name} placeholder={t("schedules.namePlaceholder")} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>
     {/* Frequency and its one qualifying field share a row; a lone child fills it. */}
     <div className="schedule-form-columns">

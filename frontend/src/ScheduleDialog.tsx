@@ -12,6 +12,11 @@ export type ScheduleDialogProps = {
   projects: Project[];
   /** Set when the caller already decided the project (a project's own menu). */
   lockedProjectId?: string | null;
+  /**
+   * An existing chat the task must run in, with its title. Set from that chat's own menu,
+   * and when editing a task (which already has a chat).
+   */
+  lockedConversation?: { id: string; title: string } | null;
   /** The line above the title: the settings section, or the project the task belongs to. */
   eyebrow: string;
   /** Absent to create a task; present to view and edit an existing one. */
@@ -31,7 +36,7 @@ export type ScheduleDialogProps = {
  * only in which project is locked and what the header says.
  */
 export function ScheduleDialog({
-  projects, lockedProjectId = null, eyebrow, schedule = null, onClose, onSaved, onToggled, onDeleted, onOpenConversation,
+  projects, lockedProjectId = null, lockedConversation = null, eyebrow, schedule = null, onClose, onSaved, onToggled, onDeleted, onOpenConversation,
 }: ScheduleDialogProps) {
   const { t } = useI18n();
   // The task as last known, so an action updates the header without closing the dialog.
@@ -85,6 +90,7 @@ export function ScheduleDialog({
         projects={projects}
         defaultProjectId={current?.project_id ?? lockedProjectId ?? projects[0]?.id ?? null}
         lockedProjectId={current ? current.project_id : lockedProjectId}
+        lockedConversation={current ? null : lockedConversation}
         schedule={current}
         showHeading={false}
         onSaved={onSaved}

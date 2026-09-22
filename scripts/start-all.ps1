@@ -163,7 +163,13 @@ try {
         $python = if (Test-Path -LiteralPath $venvPython) { $venvPython } else { Resolve-Executable "python" }
         $backendProcess = Start-Process `
             -FilePath $python `
-            -ArgumentList @("-m", "uvicorn", "app.main:app", "--app-dir", "backend", "--host", "127.0.0.1", "--port", "8765", "--reload") `
+            -ArgumentList @(
+                "-m", "uvicorn", "app.main:app", "--app-dir", "backend", "--host", "127.0.0.1", "--port", "8765",
+                # Watch the app package only: watching the repository root makes the reloader
+                # react to test runs, index rebuilds and git churn, which can leave it wedged
+                # with the port open and every request timing out.
+                "--reload", "--reload-dir", (Join-Path $root "backend\app")
+            ) `
             -WorkingDirectory $root `
             -RedirectStandardOutput $backendLog `
             -RedirectStandardError $backendErrorLog `

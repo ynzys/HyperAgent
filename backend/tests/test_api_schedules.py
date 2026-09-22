@@ -280,7 +280,9 @@ def test_run_record_lists_the_tasks_recent_runs(tmp_path: Path, monkeypatch):
     assert client.get("/schedules/missing/runs").status_code == 404
 
 
-def test_renaming_a_task_renames_its_chat_until_that_chat_is_named_by_hand(tmp_path: Path, monkeypatch):
+def test_a_task_name_and_its_chat_title_are_independent(tmp_path: Path, monkeypatch):
+    """The chat is named after the task at creation; after that they never touch each other."""
+
     client, _main = runtime_client(tmp_path, monkeypatch)
     _project, created = project_and_schedule(client, tmp_path)
     schedule = created.json()
@@ -289,23 +291,23 @@ def test_renaming_a_task_renames_its_chat_until_that_chat_is_named_by_hand(tmp_p
     def chat_title() -> str:
         return client.get(f"/conversations/{chat_id}").json()["conversation"]["title"]
 
-    # The chat is named after the task at creation and follows it from then on.
+    def task_name() -> str:
+        return client.get("/schedules").json()["schedules"][0]["name"]
+
     assert chat_title() == "Daily report"
+
+    # Renaming the task leaves the chat title alone...
     assert client.patch(f"/schedules/{schedule['id']}", json={"name": "Morning report"}).json()["name"] == "Morning report"
-    assert chat_title() == "Morning report"
+    assert chat_title() == "Daily report"
 
-    # Once the user titles the chat themselves, the task leaves it alone.
+    # ...and renaming the chat leaves the task name alone.
     client.patch(f"/conversations/{chat_id}", json={"title": "My own title"})
-    client.patch(f"/schedules/{schedule['id']}", json={"name": "Evening report"})
-    assert chat_title() == "My own title"
+    assert task_name() == "Morning report"
 
-    # Renaming the chat never renames the task: the name belongs to the schedule.
-    client.patch(f"/conversations/{chat_id}", json={"title": "Another title"})
-    assert client.get("/schedules").json()["schedules"][0]["name"] == "Evening report"
-
-    # Editing anything else does not touch the chat either.
+    # Editing anything else touches neither.
     client.patch(f"/schedules/{schedule['id']}", json={"enabled": False})
-    assert chat_title() == "Another title"
+    assert chat_title() == "My own title"
+    assert task_name() == "Morning report"
 
 
 def test_a_project_cannot_accumulate_unbounded_tasks(tmp_path: Path, monkeypatch):

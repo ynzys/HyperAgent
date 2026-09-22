@@ -1484,10 +1484,8 @@ def update_schedule(schedule_id: str, body: ScheduleUpdateRequest):
             capability_refs=None if body.capability_refs is None else tuple(body.capability_refs),
             next_run_at=next_run_at,
         )
-        if body.name is not None and saved.name != current.name:
-            # The task's chat is named after it at creation; it keeps following the name
-            # until someone titles that chat themselves.
-            store.rename_schedule_conversation_with_task(saved.id, current.name)
+        # A task name and its chat's title are separate: the chat is named after the task
+        # when the task is created, and after that they are changed independently.
         return schedule_response(saved)
     except KeyError as exc:
         raise HTTPException(404, api_error("schedule_not_found", str(exc))) from exc

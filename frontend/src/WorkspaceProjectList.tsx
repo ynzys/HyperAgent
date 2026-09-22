@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { closestCenter, DndContext, DragEndEvent, DragOverlay, DragStartEvent, KeyboardSensor, PointerSensor, useSensor, useSensors } from "@dnd-kit/core";
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Archive, ArchiveRestore, Check, ChevronDown, ChevronRight, FolderOpen, GripVertical, ListMinus, MoreHorizontal, Pencil, Pin, Plus, Trash2, X } from "lucide-react";
+import { Archive, ArchiveRestore, Check, ChevronDown, ChevronRight, Clock, FolderOpen, GripVertical, ListMinus, MoreHorizontal, Pencil, Pin, Plus, Trash2, X } from "lucide-react";
 import type { Conversation, ConversationState, Project, ProjectListState, Schedule } from "./api";
 import { ConversationRow } from "./ConversationRow";
 import { focusFirstMenuItem, handleMenuKeyDown } from "./menu-focus";
@@ -71,11 +71,12 @@ type ProjectActionMenuProps = {
   onArchiveProject: (item: Project) => void;
   onRemoveProject: (item: Project) => void;
   onBeginProjectRename: (item: Project) => void;
+  onNewProjectSchedule: (item: Project) => void;
 };
 
 function ProjectActionMenu({
   item, projects, open, busy, onMenuChange, onRestoreProject, onRestoreProjectToList, onDeleteProject,
-  onOpenProjectDirectory, onPinProjectToTop, onArchiveProject, onRemoveProject, onBeginProjectRename,
+  onOpenProjectDirectory, onPinProjectToTop, onArchiveProject, onRemoveProject, onBeginProjectRename, onNewProjectSchedule,
 }: ProjectActionMenuProps) {
   const { t } = useI18n();
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -118,6 +119,7 @@ function ProjectActionMenu({
       </> : <>
         <button type="button" role="menuitem" disabled={projects[0]?.id === item.id} onClick={() => onPinProjectToTop(item)}><Pin size={14} /> {t("workspace.pinToTop")}</button>
         <button type="button" role="menuitem" onClick={() => void onOpenProjectDirectory(item)}><FolderOpen size={14} /> {t("workspace.openFolder")}</button>
+        <button type="button" role="menuitem" onClick={() => onNewProjectSchedule(item)}><Clock size={14} /> {t("workspace.newSchedule")}</button>
         <button type="button" role="menuitem" onClick={() => onBeginProjectRename(item)}><Pencil size={14} /> {t("workspace.rename")}</button>
         <button type="button" role="menuitem" onClick={() => onArchiveProject(item)}><Archive size={14} /> {t("workspace.archive")}</button>
         <button type="button" role="menuitem" onClick={() => onRemoveProject(item)}><ListMinus size={14} /> {t("common.remove")}</button>
@@ -138,7 +140,7 @@ type WorkspaceProjectListProps = {
   selectedConversationId: string | null;
   runningConversationIds: Set<string>;
   schedulesByConversation: Map<string, Schedule>;
-  togglingScheduleIds: Set<string>;
+  busyScheduleId: string | null;
   activeProjectDragId: string | null;
   activeConversationDrag: { projectId: string; conversationId: string } | null;
   projectActionId: string | null;
@@ -154,6 +156,7 @@ type WorkspaceProjectListProps = {
   onConversationMenuChange: (conversationId: string | null) => void;
   onProjectRenameValueChange: (value: string) => void;
   onBeginProjectRename: (item: Project) => void;
+  onNewProjectSchedule: (item: Project) => void;
   onCancelProjectRename: () => void;
   onRenameProject: (event: FormEvent, projectId: string) => Promise<void>;
   onActivateProject: (item: Project) => Promise<void>;
@@ -187,9 +190,9 @@ type WorkspaceProjectListProps = {
 
 export function WorkspaceProjectList({
   projects, project, projectListState, isLoadingProjects, conversationLists, conversationListState, expandedProjectIds, loadingConversationProjectIds,
-  selectedConversationId, runningConversationIds, schedulesByConversation, togglingScheduleIds, activeProjectDragId, activeConversationDrag, projectActionId, conversationActionId,
+  selectedConversationId, runningConversationIds, schedulesByConversation, busyScheduleId, activeProjectDragId, activeConversationDrag, projectActionId, conversationActionId,
   openProjectMenuId, openConversationMenuId, renamingProjectId, projectRenameValue, renamingConversationId, renameValue,
-  conversationOverlayRoot, onProjectMenuChange, onConversationMenuChange, onProjectRenameValueChange, onBeginProjectRename,
+  conversationOverlayRoot, onProjectMenuChange, onConversationMenuChange, onProjectRenameValueChange, onBeginProjectRename, onNewProjectSchedule,
   onCancelProjectRename, onRenameProject, onActivateProject, onExpandProject, onCreateConversation, onRestoreProject,
   onRestoreProjectToList, onDeleteProject, onOpenProjectDirectory, onPinProjectToTop, onArchiveProject, onRemoveProject,
   onProjectSortStart, onProjectSortCancel, onProjectSortEnd, onConversationSortStart, onConversationSortCancel, onConversationSortEnd,
@@ -229,7 +232,7 @@ export function WorkspaceProjectList({
             {loadingConversationProjectIds.has(item.id) ? <div className="conversation-empty">{t("workspace.loadingChats")}</div> : chats.length ? <DndContext sensors={conversationSortSensors} collisionDetection={closestCenter} onDragStart={(event) => onConversationSortStart(item.id, event)} onDragCancel={onConversationSortCancel} onDragEnd={(event) => onConversationSortEnd(item.id, conversationListState, event)}>
               <SortableContext items={chats.map((chat) => chat.id)} strategy={verticalListSortingStrategy}>
                 {chats.map((chat) => <ConversationSortableRow key={chat.id} item={chat} disabled={Boolean(conversationActionId)}>
-                  <ConversationRow item={chat} selected={selectedConversationId === chat.id} runActive={Boolean(chat.active_run_status) || runningConversationIds.has(chat.id)} runStatus={chat.active_run_status} schedule={schedulesByConversation.get(chat.id) ?? null} scheduleBusy={togglingScheduleIds.has(schedulesByConversation.get(chat.id)?.id ?? "")} onOpenSchedule={onOpenConversationSchedule} onToggleSchedule={onToggleConversationSchedule} menuOpen={openConversationMenuId === chat.id} renaming={renamingConversationId === chat.id} renameValue={renameValue} busy={conversationActionId === chat.id} onSelect={(conversationId) => onSelectConversation(conversationId, item)} onToggleMenu={(id) => onConversationMenuChange(openConversationMenuId === id ? null : id)} onOpenMenu={onConversationMenuChange} onBeginRename={onBeginConversationRename} onRename={onRenameConversation} onRenameValueChange={onConversationRenameValueChange} onCancelRename={onCancelConversationRename} onArchive={onArchiveConversation} onRestore={onRestoreConversation} onDelete={onRequestConversationDeletion} onPinToTop={onPinConversationToTop} />
+                  <ConversationRow item={chat} selected={selectedConversationId === chat.id} runActive={Boolean(chat.active_run_status) || runningConversationIds.has(chat.id)} runStatus={chat.active_run_status} schedule={schedulesByConversation.get(chat.id) ?? null} scheduleBusy={busyScheduleId !== null && schedulesByConversation.get(chat.id)?.id === busyScheduleId} onOpenSchedule={onOpenConversationSchedule} onToggleSchedule={onToggleConversationSchedule} menuOpen={openConversationMenuId === chat.id} renaming={renamingConversationId === chat.id} renameValue={renameValue} busy={conversationActionId === chat.id} onSelect={(conversationId) => onSelectConversation(conversationId, item)} onToggleMenu={(id) => onConversationMenuChange(openConversationMenuId === id ? null : id)} onOpenMenu={onConversationMenuChange} onBeginRename={onBeginConversationRename} onRename={onRenameConversation} onRenameValueChange={onConversationRenameValueChange} onCancelRename={onCancelConversationRename} onArchive={onArchiveConversation} onRestore={onRestoreConversation} onDelete={onRequestConversationDeletion} onPinToTop={onPinConversationToTop} />
                 </ConversationSortableRow>)}
               </SortableContext>
               {activeDraggedChat && conversationOverlayRoot && createPortal(
@@ -244,7 +247,7 @@ export function WorkspaceProjectList({
             <button type="button" className="project-select" disabled={item.archived || item.removed || projectActionId === item.id} onClick={() => void onExpandProject(item)} title={item.canonical_path}><span>{item.display_name}</span></button>
             <button type="button" className="project-new-chat" disabled={item.archived || item.removed || projectActionId === item.id} onClick={() => void onCreateConversation(item.id)} title={t("workspace.newChat")} aria-label={t("workspace.newChatIn", { name: item.display_name })}><Plus size={14} /></button>
           </div>
-          <ProjectActionMenu item={item} projects={projects} open={openProjectMenuId === item.id} busy={projectActionId === item.id} onMenuChange={onProjectMenuChange} onRestoreProject={onRestoreProject} onRestoreProjectToList={onRestoreProjectToList} onDeleteProject={onDeleteProject} onOpenProjectDirectory={onOpenProjectDirectory} onPinProjectToTop={onPinProjectToTop} onArchiveProject={onArchiveProject} onRemoveProject={onRemoveProject} onBeginProjectRename={onBeginProjectRename} />
+          <ProjectActionMenu item={item} projects={projects} open={openProjectMenuId === item.id} busy={projectActionId === item.id} onMenuChange={onProjectMenuChange} onRestoreProject={onRestoreProject} onRestoreProjectToList={onRestoreProjectToList} onDeleteProject={onDeleteProject} onOpenProjectDirectory={onOpenProjectDirectory} onPinProjectToTop={onPinProjectToTop} onArchiveProject={onArchiveProject} onRemoveProject={onRemoveProject} onBeginProjectRename={onBeginProjectRename} onNewProjectSchedule={onNewProjectSchedule} />
         </ProjectSortableRow>;
       })}</SortableContext> : <div className="project-empty">{projectListState === "archived" ? t("workspace.noArchivedProjects") : projectListState === "removed" ? t("workspace.noRemovedProjects") : t("workspace.openFolderToAddProject")}</div>}
     </nav>

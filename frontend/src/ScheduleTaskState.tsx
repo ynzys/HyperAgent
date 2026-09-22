@@ -1,0 +1,94 @@
+import { type ReactNode, useState } from "react";
+import { History, MessageSquare, Play, Trash2 } from "lucide-react";
+import type { Schedule } from "./api";
+import { useI18n } from "./i18n";
+import { ScheduleRunHistory } from "./ScheduleRunHistory";
+import { scheduleAttentionLabel, scheduleStatusLabel, scheduleTime } from "./schedule-labels";
+import type { ScheduleTaskActions } from "./useScheduleTaskActions";
+import "./ScheduleSettings.css";
+
+type SwitchProps = {
+  schedule: Schedule;
+  actions: ScheduleTaskActions;
+  onError?: (message: string) => void;
+  /** The dialog says "Enabled / Disabled" beside it; the list leaves the switch to speak. */
+  label?: boolean;
+};
+
+/** The on/off control: the same one wherever a task is shown. */
+export function ScheduleEnabledSwitch({ schedule, actions, onError, label = false }: SwitchProps) {
+  const { t } = useI18n();
+
+  async function toggle() {
+    try {
+      await actions.toggleEnabled(schedule);
+    } catch (cause) {
+      onError?.((cause as Error).message);
+    }
+  }
+
+  return <div className={label ? "schedule-dialog-switch" : "schedule-switch"}>
+    <button
+      type="button"
+      className={`settings-toggle${schedule.enabled ? " enabled" : ""}`}
+      role="switch"
+      aria-checked={schedule.enabled}
+      aria-label={schedule.name}
+      title={!schedule.chat_active ? t("schedules.chatInactiveHint") : schedule.enabled ? t("common.enabled") : t("common.disabled")}
+      onClick={() => void toggle()}
+      disabled={actions.busyId === schedule.id || !schedule.chat_active}
+    ><span /></button>
+    {label && <span>{schedule.enabled ? t("common.enabled") : t("common.disabled")}</span>}
+  </div>;
+}
+
+type TaskStateProps = {
+  schedule: Schedule;
+  actions: ScheduleTaskActions;
+  /** What the task is doing, and what can be done to it. */
+  onError?: (message: string) => void;
+  onOpenChat?: () => void;
+  /** The list adds the one action the dialog makes pointless: open the editor. */
+  extraActions?: ReactNode;
+  /** Where the switch belongs; the list puts it in the card's title row instead. */
+  showSwitch?: boolean;
+  error?: string | null;
+};
+
+export function ScheduleTaskState({
+  schedule, actions, onError, onOpenChat, extraActions, showSwitch = false, error = null,
+}: TaskStateProps) {
+  const { t, formatDateTime } = useI18n();
+  const [showRuns, setShowRuns] = useState(false);
+  const busy = actions.busyId === schedule.id;
+  const attention = scheduleAttentionLabel(schedule, t);
+
+  /** One place decides that an action's failure is worth saying out loud. */
+  async function guard(action: () => Promise<void>) {
+    try {
+      await action();
+    } catch (cause) {
+      onError?.((cause as Error).message);
+    }
+  }
+
+  return <>
+    <div className="schedule-item-meta">
+      <span>{t("schedules.nextRun", { time: scheduleTime(schedule.next_run_at, formatDateTime) })}</span>
+      <span className={`schedule-status ${schedule.last_status || "none"}`}>{scheduleStatusLabel(schedule, t)}{schedule.last_run_at ? ` · ${scheduleTime(schedule.last_run_at, formatDateTime)}` : ""}</span>
+      {attention && <span className={`schedule-attention ${schedule.outcome}`} role="status">{attention}</span>}
+    </div>
+    {!schedule.chat_active && <p className="schedule-reason" role="status">{t("schedules.chatInactive")}</p>}
+    {schedule.last_error && <p className="schedule-reason">{schedule.last_error}</p>}
+    {error && <p className="form-error" role="alert">{error}</p>}
+    {showSwitch && <ScheduleEnabledSwitch schedule={schedule} actions={actions} onError={onError} label />}
+    <div className="schedule-item-actions">
+      <button type="button" onClick={() => void guard(() => actions.runNow(schedule))} disabled={busy || !schedule.chat_active} title={schedule.chat_active ? undefined : t("schedules.chatInactiveHint")}><Play size={15} aria-hidden="true" />{t("schedules.runNow")}</button>
+      <button type="button" onClick={() => setShowRuns((open) => !open)} aria-expanded={showRuns}><History size={15} aria-hidden="true" />{t("schedules.runs")}</button>
+      {onOpenChat && <button type="button" onClick={onOpenChat} disabled={!schedule.chat_active}><MessageSquare size={15} aria-hidden="true" />{t("schedules.openChat")}</button>}
+      {extraActions}
+      <button type="button" className="danger" onClick={() => void guard(() => actions.remove(schedule))} disabled={busy}><Trash2 size={15} aria-hidden="true" />{t("common.delete")}</button>
+    </div>
+    {showRuns && <ScheduleRunHistory schedule={schedule} />}
+  </>;
+}

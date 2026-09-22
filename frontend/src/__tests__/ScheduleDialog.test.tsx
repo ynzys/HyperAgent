@@ -1,0 +1,182 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { api, type Project, type Schedule } from "../api";
+import { ScheduleDialog } from "../ScheduleDialog";
+
+const project: Project = {
+  id: "project-1",
+  canonical_path: "C:/workspace/demo",
+  display_name: "demo",
+  trust_state: "trusted",
+  archived: false,
+  removed: false,
+};
+
+const task: Schedule = {
+  id: "schedule-1",
+  project_id: project.id,
+  conversation_id: "conversation-1",
+  name: "Morning briefing",
+  prompt: "Summarize yesterday.",
+  cron: "0 9 * * *",
+  timezone: "Asia/Shanghai",
+  enabled: true,
+  catch_up: true,
+  capability_refs: [],
+  next_run_at: "2026-09-23T01:00:00Z",
+  last_run_at: null,
+  last_run_id: null,
+  last_status: null,
+  last_error: null,
+  consecutive_failures: 0,
+  created_at: "2026-09-22T00:00:00Z",
+  updated_at: "2026-09-22T00:00:00Z",
+  next_runs: ["2026-09-23T01:00:00Z"],
+  outcome: null,
+  chat_active: true,
+};
+
+function mockApi() {
+  vi.spyOn(api, "previewSchedule").mockResolvedValue({ next_runs: ["2026-09-23T01:00:00Z", "2026-09-24T01:00:00Z", "2026-09-25T01:00:00Z"] });
+  vi.spyOn(api, "scheduleRuns").mockResolvedValue([
+    { id: "run-1", status: "succeeded", started_at: "2026-09-22T01:00:00Z", finished_at: "2026-09-22T01:00:20Z", error_code: null, error_message: null },
+  ]);
+  const createSchedule = vi.spyOn(api, "createSchedule").mockResolvedValue(task);
+  const updateSchedule = vi.spyOn(api, "updateSchedule").mockImplementation(async (id, input) => ({ ...task, id, ...input } as Schedule));
+  const deleteSchedule = vi.spyOn(api, "deleteSchedule").mockResolvedValue({ deleted: task.id });
+  const runScheduleNow = vi.spyOn(api, "runScheduleNow").mockResolvedValue({ message: {} as never, run: {} as never, queued: false });
+  return { createSchedule, updateSchedule, deleteSchedule, runScheduleNow };
+}
+
+function noopProps() {
+  return { onClose: vi.fn(), onSaved: vi.fn(), onToggled: vi.fn(), onDeleted: vi.fn() };
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("ScheduleDialog", () => {
+  it("creates the task in the project whose menu opened it", async () => {
+    const { createSchedule } = mockApi();
+    const props = noopProps();
+
+    render(<ScheduleDialog projects={[project]} lockedProjectId={project.id} eyebrow="demo" {...props} />);
+
+    // The daily default is enough for the expression; the dialog names the project it locks.
+    expect(screen.getByRole("dialog", { name: "New scheduled task" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Project")).not.toBeInTheDocument();
+    expect(document.querySelector(".schedule-form-meta strong")).toHaveTextContent("demo");
+    expect(screen.getByText(/bound to this project and chat/)).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Task name"), { target: { value: "Nightly check" } });
+    fireEvent.change(screen.getByLabelText("What should the agent do"), { target: { value: "Check the nightly build." } });
+    expect(screen.getByRole("button", { name: "Create task" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Create task" }));
+
+    await waitFor(() => expect(createSchedule).toHaveBeenCalledWith(expect.objectContaining({
+      project_id: project.id,
+      name: "Nightly check",
+      prompt: "Check the nightly build.",
+      timezone: "Asia/Shanghai",
+      catch_up: true,
+      capability_refs: [],
+    })));
+    expect(props.onSaved).toHaveBeenCalledWith(task);
+  });
+
+  it("closes without creating anything when cancelled", () => {
+    const { createSchedule } = mockApi();
+    const props = noopProps();
+
+    render(<ScheduleDialog projects={[project]} lockedProjectId={project.id} eyebrow="demo" {...props} />);
+    fireEvent.change(screen.getByLabelText("Task name"), { target: { value: "Nightly check" } });
+    fireEvent.change(screen.getByLabelText("What should the agent do"), { target: { value: "Check the nightly build." } });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    expect(props.onClose).toHaveBeenCalledOnce();
+    expect(createSchedule).not.toHaveBeenCalled();
+  });
+
+  it("shows the state of the task a chat's menu opened", () => {
+    mockApi();
+
+    render(<ScheduleDialog projects={[project]} lockedProjectId={project.id} eyebrow="demo" schedule={task} {...noopProps()} />);
+
+    // The header names the task, and the line under it answers "when does it run next?".
+    expect(screen.getByRole("dialog", { name: "Morning briefing" })).toBeInTheDocument();
+    expect(screen.getByText(/Next run:/)).toBeInTheDocument();
+    expect(screen.getByText("Has not run yet")).toBeInTheDocument();
+    // The form is the same one, already filled with the stored task.
+    expect(screen.getByLabelText("Task name")).toHaveValue("Morning briefing");
+    expect(screen.getByText("Runs on 0 9 * * *")).toBeInTheDocument();
+  });
+
+  it("pauses and resumes the task in place", async () => {
+    const { updateSchedule } = mockApi();
+    const props = noopProps();
+
+    render(<ScheduleDialog projects={[project]} lockedProjectId={project.id} eyebrow="demo" schedule={task} {...props} />);
+    fireEvent.click(screen.getByRole("switch", { name: "Morning briefing" }));
+
+    await waitFor(() => expect(updateSchedule).toHaveBeenCalledWith("schedule-1", { enabled: false }));
+    expect(props.onToggled).toHaveBeenCalledWith(expect.objectContaining({ enabled: false }));
+    // The dialog stays open on the same task, now saying it is off.
+    expect(screen.getByRole("switch", { name: "Morning briefing" })).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("runs the task now and opens the chat it runs in", async () => {
+    const { runScheduleNow } = mockApi();
+    const onOpenConversation = vi.fn();
+
+    render(<ScheduleDialog projects={[project]} lockedProjectId={project.id} eyebrow="demo" schedule={task} {...noopProps()} onOpenConversation={onOpenConversation} />);
+    fireEvent.click(screen.getByRole("button", { name: "Run now" }));
+
+    await waitFor(() => expect(runScheduleNow).toHaveBeenCalledWith("schedule-1"));
+    expect(onOpenConversation).toHaveBeenCalledWith(project.id, "conversation-1");
+
+    fireEvent.click(screen.getByRole("button", { name: "Open the task chat" }));
+    expect(onOpenConversation).toHaveBeenCalledTimes(2);
+  });
+
+  it("saves edits and reports the task it deleted", async () => {
+    const { updateSchedule, deleteSchedule } = mockApi();
+    const props = noopProps();
+    vi.stubGlobal("confirm", vi.fn(() => true));
+
+    render(<ScheduleDialog projects={[project]} lockedProjectId={project.id} eyebrow="demo" schedule={task} {...props} />);
+    fireEvent.change(screen.getByLabelText("Task name"), { target: { value: "Morning briefing v2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(updateSchedule).toHaveBeenCalledWith("schedule-1", expect.objectContaining({ name: "Morning briefing v2" })));
+    expect(props.onSaved).toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(deleteSchedule).toHaveBeenCalledWith("schedule-1"));
+    expect(props.onDeleted).toHaveBeenCalledWith(task);
+  });
+
+  it("loads the run record on demand", async () => {
+    mockApi();
+
+    render(<ScheduleDialog projects={[project]} lockedProjectId={project.id} eyebrow="demo" schedule={task} {...noopProps()} />);
+    expect(api.scheduleRuns).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Run history" }));
+
+    await waitFor(() => expect(api.scheduleRuns).toHaveBeenCalledWith("schedule-1"));
+    expect(await screen.findByText("Succeeded")).toBeInTheDocument();
+  });
+
+  it("refuses to run a task whose chat is archived", () => {
+    const { runScheduleNow, updateSchedule } = mockApi();
+
+    render(<ScheduleDialog projects={[project]} lockedProjectId={project.id} eyebrow="demo" schedule={{ ...task, enabled: false, chat_active: false }} {...noopProps()} />);
+
+    expect(screen.getByText(/This task's chat is archived/)).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Morning briefing" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Run now" })).toBeDisabled();
+    expect(runScheduleNow).not.toHaveBeenCalled();
+    expect(updateSchedule).not.toHaveBeenCalled();
+  });
+});

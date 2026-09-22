@@ -109,17 +109,13 @@ type SettingsProps = {
   onModelCapabilitySaved?: (profileId: string, capability: ModelCatalog["capabilities"][number]) => void;
   onPermissionSaved: () => void;
   onOpenConversation?: (projectId: string, conversationId: string) => void;
-  initialSection?: SettingsSection;
-  focusScheduleId?: string | null;
 };
 
-export type SettingsSection = "models" | "context" | "web" | "environment" | "permissions" | "skills" | "agents" | "mcp" | "schedules" | "appearance" | "updates";
-
-export function Settings({ profiles, catalogs = {}, project = null, theme, resolvedTheme, accent, chatDensity, webCapabilityDefaults, startupUpdate = null, onClose, onThemeChange, onAccentChange, onChatDensityChange, onWebCapabilityDefaultsChange, onSaved, onModelCapabilitySaved, onPermissionSaved, onOpenConversation, initialSection = "models", focusScheduleId = null }: SettingsProps) {
+export function Settings({ profiles, catalogs = {}, project = null, theme, resolvedTheme, accent, chatDensity, webCapabilityDefaults, startupUpdate = null, onClose, onThemeChange, onAccentChange, onChatDensityChange, onWebCapabilityDefaultsChange, onSaved, onModelCapabilitySaved, onPermissionSaved, onOpenConversation }: SettingsProps) {
   const { preference, setPreference, t } = useI18n();
   const permissionTitle = (preset: ProjectPermissionPreset) => preset === "controlled" ? t("settings.permissionControlled") : t("settings.permissionFullAccess");
   const permissionDetail = (preset: ProjectPermissionPreset) => preset === "controlled" ? t("settings.permissionControlledDetail") : t("settings.permissionFullAccessDetail");
-  const [section, setSection] = useState<SettingsSection>(initialSection);
+  const [section, setSection] = useState<"models" | "context" | "web" | "environment" | "permissions" | "skills" | "agents" | "mcp" | "schedules" | "appearance" | "updates">("models");
   const [selectedId, setSelectedId] = useState<string | null>(
     profiles.find((profile) => profile.is_default)?.id || profiles[0]?.id || null,
   );
@@ -940,7 +936,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
             <footer className="settings-save-footer"><button className="primary" disabled={saving || !canSaveConfiguration}>{saving ? t("common.saving") : t("settings.saveConfiguration")}</button></footer>
           </form>
         </div>
-      </section> : section === "skills" ? <SkillSettings project={project} /> : section === "agents" ? <AgentSettings project={project} /> : section === "schedules" ? <ScheduleSettings project={project} onOpenConversation={onOpenConversation} focusScheduleId={focusScheduleId} /> : section === "mcp" ? <McpSettings project={project} /> : section === "updates" ? <UpdateSettings initialUpdate={startupUpdate} /> : section === "context" ? <section className="settings-page context-settings-page">
+      </section> : section === "skills" ? <SkillSettings project={project} /> : section === "agents" ? <AgentSettings project={project} /> : section === "schedules" ? <ScheduleSettings project={project} onOpenConversation={onOpenConversation} /> : section === "mcp" ? <McpSettings project={project} /> : section === "updates" ? <UpdateSettings initialUpdate={startupUpdate} /> : section === "context" ? <section className="settings-page context-settings-page">
         <header className="settings-page-header"><div><span className="eyebrow">{t("settings.runtime")}</span><h1>{t("settings.context")}</h1><p>{t("settings.contextDescription")}</p></div></header>
         <form className="context-settings-form" onSubmit={saveContextSettings}>
           <label>{t("settings.autoCompactThreshold")}<input type="number" min="1" max="99" step="1" inputMode="numeric" value={autoCompactThreshold} onChange={(event) => setAutoCompactThreshold(event.target.value)} disabled={contextSettingsLoading} /><small>{t("settings.compactThresholdHint")}</small></label>

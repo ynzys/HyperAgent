@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, type Schedule } from "./api";
 import { scheduleIndex } from "./schedule-marker";
 import { subscribeRuntimeEvents } from "./runtime-events";
+import { useScheduleTaskActions } from "./useScheduleTaskActions";
 
 /**
  * Every scheduled task, keyed by the chat it drives, for surfaces that only need to know
@@ -14,14 +15,17 @@ import { subscribeRuntimeEvents } from "./runtime-events";
 
 export type ScheduleIndex = {
   byConversation: Map<string, Schedule>;
-  /** Tasks with a toggle in flight, so their switch can show it and ignore repeat clicks. */
-  toggling: Set<string>;
+  /** The task with a toggle in flight, so its switch can show it and ignore repeat clicks. */
+  busyId: string | null;
   toggleEnabled: (schedule: Schedule) => Promise<void>;
+  /** For a task the caller changed itself, so the marker follows without a refetch. */
+  applyUpdated: (schedule: Schedule) => void;
+  /** For callers that changed tasks themselves (creating one from a project's menu). */
+  reload: () => Promise<void>;
 };
 
 export function useScheduleIndex(refreshKey: unknown): ScheduleIndex {
   const [schedules, setSchedules] = useState<Schedule[]>([]);
-  const [toggling, setToggling] = useState<Set<string>>(() => new Set());
 
   const load = useCallback(async () => {
     try {
@@ -35,25 +39,19 @@ export function useScheduleIndex(refreshKey: unknown): ScheduleIndex {
   useEffect(() => { void load(); }, [load, refreshKey]);
   useEffect(() => subscribeRuntimeEvents(() => { void load(); }), [load]);
 
-  const toggleEnabled = useCallback(async (schedule: Schedule) => {
-    setToggling((current) => new Set(current).add(schedule.id));
-    try {
-      const updated = await api.updateSchedule(schedule.id, { enabled: !schedule.enabled });
-      // The response is the task as stored, so the row shows the real outcome rather
-      // than an assumption while the Runtime decides next_run_at.
-      setSchedules((current) => current.map((item) => item.id === updated.id ? updated : item));
-    } finally {
-      setToggling((current) => {
-        const next = new Set(current);
-        next.delete(schedule.id);
-        return next;
-      });
-    }
+  const applyUpdated = useCallback((updated: Schedule) => {
+    setSchedules((current) => current.map((item) => (item.id === updated.id ? updated : item)));
   }, []);
+
+  // The same toggle the settings list and the dialog use, so the marker cannot drift from
+  // them: the stored task comes back from the Runtime, not from a local guess.
+  const { busyId, toggleEnabled } = useScheduleTaskActions({ onToggled: applyUpdated });
 
   return {
     byConversation: useMemo(() => scheduleIndex(schedules), [schedules]),
-    toggling,
+    busyId,
     toggleEnabled,
+    applyUpdated,
+    reload: load,
   };
 }

@@ -289,7 +289,6 @@ export const settings = {
   "schedules.previewPending": "填写运行时间后显示预览。",
   "schedules.create": "创建任务",
   "schedules.edit": "编辑",
-  "schedules.collapse": "收起",
   "schedules.runNow": "立即运行",
   "schedules.openChat": "打开任务聊天",
   "schedules.nextRun": "下次运行：{time}",

@@ -289,7 +289,6 @@ export const settings = {
   "schedules.previewPending": "Fill in a run time to see the preview.",
   "schedules.create": "Create task",
   "schedules.edit": "Edit",
-  "schedules.collapse": "Collapse",
   "schedules.runNow": "Run now",
   "schedules.openChat": "Open the task chat",
   "schedules.nextRun": "Next run: {time}",

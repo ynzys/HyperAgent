@@ -179,9 +179,11 @@ describe("ScheduleSettings", () => {
     expect(screen.getByRole("button", { name: "Mon" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByRole("button", { name: "Fri" })).toHaveAttribute("aria-pressed", "true");
 
-    // The close button in the form heading collapses it too.
+    // Editing happens in a dialog, so the header closes it and the list is untouched.
+    expect(screen.getByRole("dialog", { name: "Morning briefing" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     await waitFor(() => expect(document.querySelector(".schedule-form")).toBeNull());
+    expect(screen.getByText("Morning briefing")).toBeInTheDocument();
   });
 
   it("says out loud when an unattended run needs the user", async () => {
@@ -212,10 +214,10 @@ describe("ScheduleSettings", () => {
     expect(screen.getByText("Run failed")).toBeInTheDocument();
     expect(screen.getByText("Set OPENAI_API_KEY to run Test.")).toBeInTheDocument();
 
-    // Editing names the workspace the task is bound to instead of hiding it.
+    // Editing opens the same dialog the sidebar uses, naming the bound workspace.
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     const meta = await waitFor(() => {
-      const row = document.querySelector(".schedule-form-meta");
+      const row = document.querySelector(".schedule-dialog .schedule-form-meta");
       expect(row).not.toBeNull();
       return row as HTMLElement;
     });
@@ -223,10 +225,10 @@ describe("ScheduleSettings", () => {
     expect(meta.textContent).toContain("demo");
     expect(meta.textContent).toContain("bound to this project and chat");
 
-    // The card itself collapses the form, so nobody has to scroll to the footer button.
-    fireEvent.click(screen.getByRole("button", { name: "Collapse" }));
+    // The dialog owns the form, so closing it leaves no form behind on the page.
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
     await waitFor(() => expect(document.querySelector(".schedule-form")).toBeNull());
-    expect(screen.getByRole("button", { name: "Edit" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("reacts to a pushed Run event so a scheduler-started run shows up", async () => {
@@ -275,15 +277,6 @@ describe("ScheduleSettings", () => {
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(api.deleteSchedule).toHaveBeenCalledWith("schedule-1"));
     await waitFor(() => expect(screen.queryByText("Morning briefing")).not.toBeInTheDocument());
-  });
-
-  it("highlights the task a chat's marker asked for", async () => {
-    mockApi([makeSchedule(), makeSchedule({ id: "schedule-2", name: "Nightly check", conversation_id: "conversation-2" })]);
-    render(<ScheduleSettings project={project} focusScheduleId="schedule-2" />);
-
-    await screen.findByText("Nightly check");
-    const items = [...document.querySelectorAll(".schedule-item")];
-    expect(items.map((item) => item.classList.contains("focused"))).toEqual([false, true]);
   });
 
   it("pauses the controls of a task whose chat is archived", async () => {

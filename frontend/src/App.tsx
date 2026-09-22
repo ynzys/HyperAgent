@@ -3,7 +3,8 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { api, type ApprovalDecision, type Conversation, type Detail, type McpServerDescriptor, type MessageAttachment, type ModelCapability, type Profile, type Project, type ProjectListState, type Schedule, type VisionInputState } from "./api";
 import { ArchiveProjectDialog, DeleteConversationDialog, DeleteProjectDialog, RemoveProjectDialog } from "./DeleteDialog";
 import type { PendingDeletion } from "./DeleteDialog";
-import { Settings, type SettingsSection } from "./Settings";
+import { ScheduleDialog } from "./ScheduleDialog";
+import { Settings } from "./Settings";
 import { subscribeRuntimeEvents } from "./runtime-events";
 import { useScheduleIndex } from "./useScheduleIndex";
 import { useStartupUpdateCheck } from "./useStartupUpdateCheck";
@@ -118,8 +119,8 @@ export function App() {
   const [messageImagePreview, setMessageImagePreview] = useState<(MessageImagePreview & { conversationId: string }) | null>(null);
   const [previewOpenRequest, setPreviewOpenRequest] = useState<(PreviewOpenRequest & { conversationId: string }) | null>(null);
   const [runtimeReady, setRuntimeReady] = useState(false);
-  // Opening Settings can carry a destination (a chat's marker lands on its task).
-  const [settingsTarget, setSettingsTarget] = useState<{ section: SettingsSection; scheduleId: string | null } | null>(null);
+  // A scheduled task opened from a project's menu (create) or a chat's menu (view/edit).
+  const [scheduleDialog, setScheduleDialog] = useState<{ project: Project; schedule: Schedule | null } | null>(null);
   const scheduleIndex = useScheduleIndex(state.showSettings);
   const schedulesByConversation = scheduleIndex.byConversation;
   const conversationDragOverlayRootRef = useRef<HTMLDivElement>(null);
@@ -139,7 +140,7 @@ export function App() {
   const resolvedTheme = state.theme === "system" ? systemTheme : state.theme;
   const activePreviewWorkspaceKey = previewWorkspaceKey(state.project?.id, state.selectedConversationId);
   const previewOpen = Boolean(activePreviewWorkspaceKey && state.previewOpenByWorkspace[activePreviewWorkspaceKey]);
-  const previewOccluded = Boolean(state.showSettings || state.pendingDeletion || pendingProjectDeletion || pendingProjectArchive || pendingProjectRemoval || activeProjectDragId || activeConversationDrag);
+  const previewOccluded = Boolean(state.showSettings || state.pendingDeletion || pendingProjectDeletion || pendingProjectArchive || pendingProjectRemoval || scheduleDialog || activeProjectDragId || activeConversationDrag);
   const startupUpdate = useStartupUpdateCheck();
 
   const workspace = useWorkspaceNavigation({
@@ -322,15 +323,14 @@ export function App() {
     dispatch({ type: "SET", key: "showSettings", value: false });
   }
 
-  function openSettings(target: { section: SettingsSection; scheduleId: string | null } | null = null) {
-    setSettingsTarget(target);
-    dispatch({ type: "SET", key: "showSettings", value: true });
-  }
-
-  /** The row marker's menu entry: open Settings on the task that drives this chat. */
+  /** The row marker's menu entry: show the task that drives this chat, in place. */
   function openConversationSchedule(item: Conversation) {
     dispatch({ type: "SET", key: "openConversationMenuId", value: null });
-    openSettings({ section: "schedules", scheduleId: schedulesByConversation.get(item.id)?.id ?? null });
+    const schedule = schedulesByConversation.get(item.id);
+    if (!schedule) return;
+    const owner = state.projects.find((candidate) => candidate.id === schedule.project_id) ?? state.project;
+    if (!owner) return;
+    setScheduleDialog({ project: owner, schedule });
   }
 
   /** The row marker itself: turn the task on or off without leaving the chat list. */
@@ -620,6 +620,11 @@ export function App() {
     dispatch({ type: "SET", key: "pendingDeletion", value: { id: item.id, title: item.title, project_id: item.project_id, lifecycle_state: item.lifecycle_state } });
   }
 
+  function requestProjectSchedule(item: Project) {
+    dispatch({ type: "SET", key: "openProjectMenuId", value: null });
+    setScheduleDialog({ project: item, schedule: null });
+  }
+
   function requestProjectDeletion(item: Project) {
     dispatch({ type: "SET", key: "openProjectMenuId", value: null });
     setPendingProjectDeletion(item);
@@ -822,7 +827,7 @@ export function App() {
     <main className={`shell${previewOpen ? " preview-open" : ""}${previewMaximized ? " preview-maximized" : ""}${shellLayout.sidebarCollapsed ? " sidebar-collapsed" : ""}${state.showSettings ? " shell-hidden" : ""}`} style={shellStyle} data-theme={resolvedTheme} data-accent={state.accent} hidden={state.showSettings} aria-hidden={state.showSettings || undefined} onContextMenu={(event) => { if (shouldSuppressWorkspaceContextMenu(event.target)) event.preventDefault(); }}>
     {isTauri() && !runtimeReady && <div className="runtime-startup" role="status" aria-live="polite" aria-busy="true"><div className="runtime-startup-card"><span className="runtime-startup-spinner" aria-hidden="true" /><strong>{t("chat.startingRuntime")}</strong><div className="runtime-startup-progress" aria-hidden="true"><span /></div></div></div>}
     <div ref={conversationDragOverlayRootRef} className="conversation-drag-overlay-root" />
-    {!shellLayout.sidebarCollapsed && <WorkspaceSidebar projectListState={state.projectListState} isChoosingFolder={state.isChoosingFolder} isLoadingConversations={state.isLoadingConversations} conversationListState={state.conversationListState} theme={state.theme} resolvedTheme={resolvedTheme} onOpenProject={() => void workspace.openProject()} onProjectListStateChange={(nextState) => void workspace.changeProjectListState(nextState)} onConversationListStateChange={(nextState) => void workspace.changeConversationListState(nextState)} onOpenSettings={() => openSettings()} onReload={() => window.location.reload()} onToggleTheme={toggleTheme} onCollapse={toggleSidebarCollapse}>
+    {!shellLayout.sidebarCollapsed && <WorkspaceSidebar projectListState={state.projectListState} isChoosingFolder={state.isChoosingFolder} isLoadingConversations={state.isLoadingConversations} conversationListState={state.conversationListState} theme={state.theme} resolvedTheme={resolvedTheme} onOpenProject={() => void workspace.openProject()} onProjectListStateChange={(nextState) => void workspace.changeProjectListState(nextState)} onConversationListStateChange={(nextState) => void workspace.changeConversationListState(nextState)} onOpenSettings={() => dispatch({ type: "SET", key: "showSettings", value: true })} onReload={() => window.location.reload()} onToggleTheme={toggleTheme} onCollapse={toggleSidebarCollapse}>
       <WorkspaceProjectList
         projects={state.projects}
         project={state.project}
@@ -835,7 +840,7 @@ export function App() {
         selectedConversationId={state.selectedConversationId}
         runningConversationIds={state.runningConversationIds}
         schedulesByConversation={schedulesByConversation}
-        togglingScheduleIds={scheduleIndex.toggling}
+        busyScheduleId={scheduleIndex.busyId}
         activeProjectDragId={activeProjectDragId}
         activeConversationDrag={activeConversationDrag}
         projectActionId={state.projectActionId}
@@ -851,6 +856,7 @@ export function App() {
         onConversationMenuChange={(conversationId) => dispatch({ type: "SET", key: "openConversationMenuId", value: conversationId })}
         onProjectRenameValueChange={(value) => dispatch({ type: "SET", key: "projectRenameValue", value })}
         onBeginProjectRename={workspace.beginProjectRename}
+        onNewProjectSchedule={requestProjectSchedule}
         onCancelProjectRename={workspace.cancelProjectRename}
         onRenameProject={workspace.renameProject}
         onActivateProject={workspace.activateProject}
@@ -951,6 +957,35 @@ export function App() {
     {state.pendingDeletion && <DeleteConversationDialog conversation={state.pendingDeletion} deleting={state.conversationActionId === state.pendingDeletion.id} onCancel={() => dispatch({ type: "SET", key: "pendingDeletion", value: null })} onConfirm={deleteConversation} />}
     {pendingProjectArchive && <ArchiveProjectDialog project={pendingProjectArchive} archiving={state.projectActionId === pendingProjectArchive.id} onCancel={() => setPendingProjectArchive(null)} onConfirm={archiveProject} />}
     {pendingProjectRemoval && <RemoveProjectDialog project={pendingProjectRemoval} removing={state.projectActionId === pendingProjectRemoval.id} onCancel={() => setPendingProjectRemoval(null)} onConfirm={removeProject} />}
+    {scheduleDialog && <ScheduleDialog
+      projects={state.projects}
+      lockedProjectId={scheduleDialog.schedule?.project_id ?? scheduleDialog.project.id}
+      eyebrow={scheduleDialog.project.display_name}
+      schedule={scheduleDialog.schedule}
+      onClose={() => setScheduleDialog(null)}
+      onSaved={async (saved) => {
+        const { project: owner, schedule: opened } = scheduleDialog;
+        const created = opened === null;
+        setScheduleDialog(null);
+        if (created) dispatch({ type: "SET", key: "notice", value: t("workspace.scheduleCreated", { name: saved.name }) });
+        // The task's own chat and the sidebar marker both follow without a reload.
+        await Promise.all([
+          workspace.refreshConversationList(owner.id, "active"),
+          scheduleIndex.reload(),
+        ]);
+      }}
+      onToggled={scheduleIndex.applyUpdated}
+      onDeleted={async (deleted) => {
+        setScheduleDialog(null);
+        dispatch({ type: "SET", key: "notice", value: t("workspace.scheduleDeleted", { name: deleted.name }) });
+        await scheduleIndex.reload();
+      }}
+      onOpenConversation={async (projectId, conversationId) => {
+        const owner = state.projects.find((candidate) => candidate.id === projectId);
+        setScheduleDialog(null);
+        await selectConversation(conversationId, owner);
+      }}
+    />}
     {pendingProjectDeletion && <DeleteProjectDialog project={pendingProjectDeletion} deleting={state.projectActionId === pendingProjectDeletion.id} onCancel={() => setPendingProjectDeletion(null)} onConfirm={deleteProject} />}
     </main>
     {state.showSettings && <Settings
@@ -971,8 +1006,6 @@ export function App() {
       onSaved={async () => { await refreshProfiles(); setMcpCatalogRevision((current) => current + 1); }}
       onModelCapabilitySaved={applyModelCapability}
       onPermissionSaved={() => dispatch({ type: "INCREMENT_PROJECT_POLICY_VERSION" })}
-      initialSection={settingsTarget?.section}
-      focusScheduleId={settingsTarget?.scheduleId ?? null}
       onOpenConversation={async (projectId, conversationId) => {
         const owner = state.projects.find((item) => item.id === projectId);
         closeSettings();

@@ -946,9 +946,38 @@ describe("App scheduled chat markers", () => {
     fireEvent.click(screen.getByRole("button", { name: "Chat actions for Existing chat" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "View scheduled task" }));
 
-    expect(await screen.findByRole("heading", { name: "Scheduled tasks" })).toBeInTheDocument();
-    // The task the chat belongs to is the one the page points at.
-    await waitFor(() => expect(document.querySelector(".schedule-item.focused")).toBeInTheDocument());
+    // The task opens in place: no trip to Settings, and the settings page stays closed.
+    expect(await screen.findByRole("dialog", { name: "Daily digest" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Scheduled tasks" })).not.toBeInTheDocument();
+  });
+
+  it("saves a task edited from its chat menu into the sidebar marker", async () => {
+    // The Runtime owns the task list, so the mock hands back what was saved: the marker
+    // has to follow the refetched list, not a local guess.
+    let stored = scheduledTask;
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
+    vi.spyOn(api, "schedules").mockImplementation(async () => [stored]);
+    const updateSchedule = vi.spyOn(api, "updateSchedule").mockImplementation(async (id, input) => {
+      stored = { ...stored, ...input } as Schedule;
+      return stored;
+    });
+    vi.spyOn(api, "previewSchedule").mockResolvedValue({ next_runs: ["2026-09-23T01:00:00Z"] });
+
+    render(<App />);
+    const projectExpander = await screen.findByLabelText(/(Expand|Collapse) chats for Demo/);
+    if (projectExpander.getAttribute("aria-label")?.startsWith("Expand")) fireEvent.click(projectExpander);
+    fireEvent.click(await screen.findByRole("button", { name: "Chat actions for Existing chat" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "View scheduled task" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Daily digest" });
+    fireEvent.change(within(dialog).getByLabelText("Task name"), { target: { value: "Daily digest v2" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(updateSchedule).toHaveBeenCalledWith("schedule-1", expect.objectContaining({ name: "Daily digest v2" })));
+    await waitFor(() => expect(document.querySelector(".conversation-schedule")?.getAttribute("title")).toContain("Daily digest v2"));
+    expect(screen.queryByRole("dialog", { name: "Daily digest" })).not.toBeInTheDocument();
   });
 
   it("turns a task off and back on from its chat marker", async () => {
@@ -974,5 +1003,32 @@ describe("App scheduled chat markers", () => {
 
     await waitFor(() => expect(updateSchedule).toHaveBeenLastCalledWith("schedule-1", { enabled: true }));
     expect(await screen.findByRole("button", { name: /Click to turn off/ })).toHaveClass("idle");
+  });
+
+  it("creates a scheduled task from a project's menu without leaving the workspace", async () => {
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    const conversations = vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
+    vi.spyOn(api, "schedules").mockResolvedValue([]);
+    vi.spyOn(api, "previewSchedule").mockResolvedValue({ next_runs: ["2026-09-23T01:00:00Z"] });
+    const createSchedule = vi.spyOn(api, "createSchedule").mockResolvedValue({ ...scheduledTask, name: "Nightly check" });
+
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Project actions for Demo" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "New scheduled task" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "New scheduled task" });
+    expect(within(dialog).queryByLabelText("Project")).not.toBeInTheDocument();
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+
+    fireEvent.change(within(dialog).getByLabelText("Task name"), { target: { value: "Nightly check" } });
+    fireEvent.change(within(dialog).getByLabelText("What should the agent do"), { target: { value: "Check the nightly build." } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create task" }));
+
+    await waitFor(() => expect(createSchedule).toHaveBeenCalledWith(expect.objectContaining({ project_id: project.id, name: "Nightly check" })));
+    // The dialog steps out of the way and says where the task went.
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "New scheduled task" })).not.toBeInTheDocument());
+    expect(await screen.findByText(/Nightly check/)).toBeInTheDocument();
+    await waitFor(() => expect(conversations.mock.calls.length).toBeGreaterThan(1));
   });
 });

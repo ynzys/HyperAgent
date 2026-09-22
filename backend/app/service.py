@@ -91,6 +91,7 @@ class RuntimeService:
         self._cancel_events: dict[str, threading.Event] = {}
         self._locks: dict[str, asyncio.Lock] = {}
         self._lifecycle_locks: dict[str, asyncio.Lock] = {}
+        self._event_subscribers: set[asyncio.Queue[dict[str, Any]]] = set()
         self._reconcile_checkpoint_compactions()
 
     def _partition_capability_refs(self, capability_refs: tuple[str, ...]) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
@@ -647,6 +648,37 @@ class RuntimeService:
             logger.info("Run %s %s for conversation %s", run.id, "queued" if queued else "started", conversation_id)
             return user_message, run, queued
 
+    def subscribe_runtime_events(self) -> asyncio.Queue[dict[str, Any]]:
+        """Join the app-level event bus used to push Run lifecycle changes to clients.
+
+        A scheduled task starts its Run inside the backend, so an already open client
+        has no per-Run stream to attach to; this bus is how it hears about it instead
+        of polling.
+        """
+
+        queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=256)
+        self._event_subscribers.add(queue)
+        return queue
+
+    def unsubscribe_runtime_events(self, queue: asyncio.Queue[dict[str, Any]]) -> None:
+        self._event_subscribers.discard(queue)
+
+    def _publish_run_event(self, kind: str, conversation_id: str, run_id: str, status: str | None = None) -> None:
+        payload = {
+            "kind": kind,
+            "conversation_id": conversation_id,
+            "run_id": run_id,
+            "status": status,
+            "occurred_at": datetime.now(timezone.utc).isoformat(),
+        }
+        for queue in list(self._event_subscribers):
+            try:
+                queue.put_nowait(payload)
+            except asyncio.QueueFull:
+                # A client that cannot keep up loses events rather than stalling Runs;
+                # it refetches the conversation when its stream reconnects.
+                pass
+
     async def decide_approval(self, approval_id: str, decision: ApprovalDecision):
         """Resume a Deep Agents tool-call interrupt with its native decision."""
 
@@ -924,6 +956,7 @@ class RuntimeService:
         )
         self._tasks[run.id] = task
         task.add_done_callback(lambda completed: self._on_execute_done(run.id, completed))
+        self._publish_run_event("run.started", run.conversation_id, run.id, RunStatus.RESOLVING.value)
 
     def _start_next_queued_run_locked(self, conversation_id: str):
         if self.store.has_executing_run(conversation_id) or any(
@@ -1022,6 +1055,10 @@ class RuntimeService:
         self._cancel_events.pop(run_id, None)
         if task.cancelled():
             self._record_cancellation(run_id)
+        run = self.store.run(run_id)
+        # One place to close the loop for every terminal path: success, failure,
+        # cancellation or an approval wait all leave `_execute` through here.
+        self._publish_run_event("run.finished", run.conversation_id, run_id, run.status.value)
         asyncio.get_running_loop().create_task(self._start_next_queued_run(self.store.run(run_id).conversation_id))
 
     async def _execute(

@@ -16,9 +16,11 @@ import time
 import webbrowser
 from collections import OrderedDict
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -59,7 +61,9 @@ from .models import (
     ModelProvider,
     ProjectPermissionPreset,
     RequestProtocol,
+    RunStatus,
     RunSummary,
+    Schedule,
     TransportMode,
     VisionInputState,
     WebSearchProvider,
@@ -73,6 +77,7 @@ from .models import (
     official_base_url_for_provider,
 )
 from .service import CheckpointCleanupError, RuntimeService
+from .schedules import CronExpression, ScheduleScheduler, parse_cron
 from .skills import SkillManager
 from .store import Store
 from .web_access import TAVILY_API_KEY_ENV
@@ -107,6 +112,25 @@ agent_manager = AgentManager(STATE_ROOT)
 mcp_manager = McpManager(STATE_ROOT)
 mcp_adapter = McpAdapter(mcp_manager)
 service = RuntimeService(store, skill_manager, mcp_manager, agent_manager=agent_manager)
+
+
+async def start_scheduled_run(
+    conversation_id: str,
+    content: str,
+    *,
+    capability_refs: tuple[str, ...] = (),
+):
+    """Start one unattended Run for a scheduled task.
+
+    A scheduled Run goes through the ordinary Run path with the project's own
+    permission policy: the task introduces no permission of its own.
+    """
+
+    _message, run, _queued = await service.start(conversation_id, content, capability_refs)
+    return run
+
+
+schedule_scheduler = ScheduleScheduler(store, start_scheduled_run)
 MAX_INLINE_RESOURCE_BYTES = 2 * 1024 * 1024
 RESOURCE_TREE_PAGE_SIZE = 250
 _TREE_CACHE: OrderedDict[tuple[str, str], tuple[int, float, list[Path]]] = OrderedDict()
@@ -149,9 +173,11 @@ async def lifespan(_app: FastAPI):
             logger.debug("Runtime dependency prewarm failed", exc_info=True)
 
     prewarm_task = asyncio.create_task(prewarm_runtime_dependencies())
+    schedule_scheduler.start()
     try:
         yield
     finally:
+        await schedule_scheduler.stop()
         if not prewarm_task.done():
             prewarm_task.cancel()
             try:
@@ -415,6 +441,38 @@ class ProjectPermissionPolicyRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     preset: ProjectPermissionPreset
+
+
+class ScheduleRequest(BaseModel):
+    """Create one scheduled task.
+
+    `timezone` is an IANA name; the settings UI sends the browser's own zone so a
+    task keeps firing at the intended local time even if the machine moves.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    project_id: str
+    name: str
+    cron: str
+    prompt: str
+    timezone: str
+    catch_up: bool = True
+    capability_refs: list[str] = Field(default_factory=list)
+
+
+class ScheduleUpdateRequest(BaseModel):
+    """Edit one scheduled task; every field defaults to "leave unchanged"."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = None
+    cron: str | None = None
+    prompt: str | None = None
+    timezone: str | None = None
+    enabled: bool | None = None
+    catch_up: bool | None = None
+    capability_refs: list[str] | None = None
 
 
 class CreateConversationRequest(BaseModel):
@@ -1278,6 +1336,194 @@ def get_project_permission_policy(project_id: str):
         raise HTTPException(404, str(exc)) from exc
 
 
+def upcoming_runs(cron: str, timezone: str, count: int = 3) -> list[str]:
+    """The next few occurrences, as UTC instants, for the task form's preview.
+
+    Raises `ValueError` for an expression or zone that cannot be evaluated, so the
+    form can show the reason while the user is still typing.
+    """
+
+    zone = ZoneInfo(timezone)
+    expression = CronExpression(cron)
+    runs: list[str] = []
+    moment = datetime.now(UTC)
+    for _ in range(count):
+        moment = expression.next_after(moment, zone)
+        # Same UTC rendering as the model payload ("Z"), so one response never mixes styles.
+        runs.append(moment.isoformat().replace("+00:00", "Z"))
+    return runs
+
+
+def schedule_outcome(schedule: Schedule) -> str | None:
+    """What the user needs to know about this task's Runs, for the list.
+
+    An unattended Run can stop on an approval or fail while nobody is looking, so
+    the list has to say so; the values mirror the design's outcome vocabulary
+    (`ok` / `needs_approval` / `failed` / `running`).
+    """
+
+    active = store.active_run_for_conversation(schedule.conversation_id)
+    if active is not None:
+        return "needs_approval" if active.status is RunStatus.WAITING_APPROVAL else "running"
+    if not schedule.last_run_id:
+        return None
+    try:
+        last = store.run(schedule.last_run_id)
+    except KeyError:
+        return None
+    if last.status is RunStatus.SUCCEEDED:
+        return "ok"
+    if last.status is RunStatus.WAITING_APPROVAL:
+        return "needs_approval"
+    if last.status is RunStatus.QUEUED or last.status in {RunStatus.RESOLVING, RunStatus.RUNNING, RunStatus.RESUMING}:
+        return "running"
+    return "failed"
+
+
+def schedule_response(schedule: Schedule) -> dict[str, Any]:
+    payload: dict[str, Any] = schedule.model_dump(mode="json")
+    payload["outcome"] = schedule_outcome(schedule)
+    try:
+        payload["next_runs"] = upcoming_runs(schedule.cron, schedule.timezone)
+    except (ValueError, ZoneInfoNotFoundError):
+        # A stored task that cannot be evaluated is disabled by the scheduler; the
+        # list still has to render it with the reason it carries.
+        payload["next_runs"] = []
+    return payload
+
+
+@app.get("/schedules")
+def list_schedules(project_id: str | None = None):
+    return {"schedules": [schedule_response(item) for item in store.schedules(project_id)]}
+
+
+@app.get("/schedules/preview")
+def preview_schedule(cron: str, timezone: str):
+    """Validate a candidate expression and preview its next runs, before saving."""
+
+    try:
+        return {"next_runs": upcoming_runs(cron, timezone)}
+    except ZoneInfoNotFoundError as exc:
+        raise HTTPException(400, api_error("invalid_schedule", f"Unknown time zone '{timezone}'")) from exc
+    except ValueError as exc:
+        raise HTTPException(400, api_error("invalid_schedule", str(exc))) from exc
+
+
+@app.post("/schedules")
+def create_schedule(body: ScheduleRequest):
+    try:
+        name, prompt, cron, timezone, refs = store.validate_schedule_fields(
+            name=body.name,
+            prompt=body.prompt,
+            cron=body.cron,
+            timezone=body.timezone,
+            capability_refs=tuple(body.capability_refs),
+        )
+        next_run_at = parse_cron(cron, ZoneInfo(timezone)).isoformat()
+        # The task's own chat: created only after the task itself validated, so a
+        # rejected task cannot leave an empty chat behind.
+        conversation = store.create_conversation(body.project_id)
+        store.rename_conversation(conversation.id, name)
+        return schedule_response(
+            store.create_schedule(
+                project_id=body.project_id,
+                conversation_id=conversation.id,
+                name=name,
+                prompt=prompt,
+                cron=cron,
+                timezone=timezone,
+                next_run_at=next_run_at,
+                catch_up=body.catch_up,
+                capability_refs=tuple(refs),
+            )
+        )
+    except KeyError as exc:
+        raise HTTPException(404, api_error("project_not_found", str(exc))) from exc
+    except ValueError as exc:
+        raise HTTPException(400, api_error("invalid_schedule", str(exc))) from exc
+    except RuntimeError as exc:
+        raise HTTPException(409, api_error("schedule_unavailable", str(exc))) from exc
+
+
+@app.patch("/schedules/{schedule_id}")
+def update_schedule(schedule_id: str, body: ScheduleUpdateRequest):
+    try:
+        current = store.schedule(schedule_id)
+        recompute = body.cron is not None or body.timezone is not None
+        # Re-enabling recomputes from now, so a task that was off for a week does
+        # not fire the moment it comes back on.
+        if body.enabled is True and not current.enabled:
+            recompute = True
+        next_run_at = None
+        if recompute:
+            _, _, cron, timezone, _ = store.validate_schedule_fields(
+                name=body.name if body.name is not None else current.name,
+                prompt=body.prompt if body.prompt is not None else current.prompt,
+                cron=body.cron if body.cron is not None else current.cron,
+                timezone=body.timezone if body.timezone is not None else current.timezone,
+                capability_refs=(),
+            )
+            next_run_at = parse_cron(cron, ZoneInfo(timezone)).isoformat()
+        return schedule_response(
+            store.update_schedule(
+                schedule_id,
+                name=body.name,
+                prompt=body.prompt,
+                cron=body.cron,
+                timezone=body.timezone,
+                enabled=body.enabled,
+                catch_up=body.catch_up,
+                capability_refs=None if body.capability_refs is None else tuple(body.capability_refs),
+                next_run_at=next_run_at,
+            )
+        )
+    except KeyError as exc:
+        raise HTTPException(404, api_error("schedule_not_found", str(exc))) from exc
+    except ValueError as exc:
+        raise HTTPException(400, api_error("invalid_schedule", str(exc))) from exc
+
+
+@app.delete("/schedules/{schedule_id}")
+def delete_schedule(schedule_id: str):
+    try:
+        store.delete_schedule(schedule_id)
+    except KeyError as exc:
+        raise HTTPException(404, api_error("schedule_not_found", str(exc))) from exc
+    return {"deleted": schedule_id}
+
+
+@app.post("/schedules/{schedule_id}/run")
+async def run_schedule_now(schedule_id: str):
+    """Run one extra round on demand; the next scheduled occurrence is unchanged."""
+
+    try:
+        schedule = store.schedule(schedule_id)
+    except KeyError as exc:
+        raise HTTPException(404, api_error("schedule_not_found", str(exc))) from exc
+    try:
+        message, run, queued = await service.start(
+            schedule.conversation_id, schedule.prompt, tuple(schedule.capability_refs)
+        )
+    except KeyError as exc:
+        raise HTTPException(404, api_error("conversation_not_found", str(exc))) from exc
+    except ValueError as exc:
+        raise HTTPException(400, api_error("invalid_run", str(exc))) from exc
+    except RuntimeError as exc:
+        raise HTTPException(409, api_error("run_unavailable", str(exc))) from exc
+    return {"message": message, "run": run_summary_response(run), "queued": queued}
+
+
+@app.get("/schedules/{schedule_id}/runs")
+def schedule_runs(schedule_id: str, limit: int = Query(10, ge=1, le=50)):
+    """The task's run record: the newest Runs of the chat it runs in."""
+
+    try:
+        schedule = store.schedule(schedule_id)
+    except KeyError as exc:
+        raise HTTPException(404, api_error("schedule_not_found", str(exc))) from exc
+    return {"runs": [run_summary_response(run) for run in store.schedule_runs(schedule.conversation_id, limit)]}
+
+
 @app.put("/projects/{project_id}/permission-policy")
 def save_project_permission_policy(project_id: str, body: ProjectPermissionPolicyRequest):
     try:
@@ -1914,6 +2160,39 @@ async def send_message(conversation_id: str, body: SendMessageRequest):
     except RuntimeError as exc:
         logger.warning("Unable to start run conversation_id=%s: %s", conversation_id, exc)
         raise HTTPException(409, api_error("conversation_unavailable", str(exc))) from exc
+
+
+@app.get("/events")
+async def runtime_events(request: Request):
+    """App-level push stream: tells an open client about Runs it did not start.
+
+    A scheduled task starts its Run inside the Runtime, so an already open chat has no
+    per-Run stream to attach to. This is one long-lived stream per client instead of
+    polling; a keep-alive comment every 15s keeps intermediaries from closing it.
+    """
+
+    queue = service.subscribe_runtime_events()
+
+    async def stream():
+        yield ": ready\n\n"
+        try:
+            while True:
+                try:
+                    event = await asyncio.wait_for(queue.get(), timeout=15)
+                except asyncio.TimeoutError:
+                    if await request.is_disconnected():
+                        break
+                    yield ": keep-alive\n\n"
+                    continue
+                yield f"data: {json.dumps(event)}\n\n"
+        finally:
+            service.unsubscribe_runtime_events(queue)
+
+    return StreamingResponse(
+        stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @app.post("/conversations/{conversation_id}/attachments/images")

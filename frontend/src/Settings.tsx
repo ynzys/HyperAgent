@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Bot, Check, Copy, CornerDownLeft, ExternalLink, Eye, EyeOff, Gauge, Globe, Grid2X2Plus, KeyRound, ListCollapse, Monitor, Moon, Palette, Rows3, Settings2, ShieldCheck, Sun, Trash2, Undo2, Zap, Download } from "lucide-react";
+import { Bot, CalendarClock, Check, Copy, CornerDownLeft, ExternalLink, Eye, EyeOff, Gauge, Globe, Grid2X2Plus, KeyRound, ListCollapse, Monitor, Moon, Palette, Rows3, Settings2, ShieldCheck, Sun, Trash2, Undo2, Zap, Download } from "lucide-react";
 import { api, ModelCatalog, ModelProvider, PermissionPolicy, Profile, Project, ProjectPermissionPreset, ProtocolProbeOutcome, RequestProtocol, TransportMode, WebSearchProvider } from "./api";
 import type { AccentPreference, ChatDensity, ThemePreference } from "./appearance-types";
 import type { WebCapabilityDefaults } from "./web-defaults";
@@ -9,6 +9,7 @@ import { SkillSettings } from "./SkillSettings";
 import { McpSettings } from "./McpSettings";
 import { AgentSettings } from "./AgentSettings";
 import { UpdateSettings } from "./UpdateSettings";
+import { ScheduleSettings } from "./ScheduleSettings";
 import { localeLabels, type LocalePreference, type MessageKey, SUPPORTED_LOCALES, useI18n } from "./i18n";
 import type { UpdateCheckInfo } from "./useStartupUpdateCheck";
 import "./Settings.css";
@@ -107,13 +108,14 @@ type SettingsProps = {
   onSaved: () => Promise<void>;
   onModelCapabilitySaved?: (profileId: string, capability: ModelCatalog["capabilities"][number]) => void;
   onPermissionSaved: () => void;
+  onOpenConversation?: (projectId: string, conversationId: string) => void;
 };
 
-export function Settings({ profiles, catalogs = {}, project = null, theme, resolvedTheme, accent, chatDensity, webCapabilityDefaults, startupUpdate = null, onClose, onThemeChange, onAccentChange, onChatDensityChange, onWebCapabilityDefaultsChange, onSaved, onModelCapabilitySaved, onPermissionSaved }: SettingsProps) {
+export function Settings({ profiles, catalogs = {}, project = null, theme, resolvedTheme, accent, chatDensity, webCapabilityDefaults, startupUpdate = null, onClose, onThemeChange, onAccentChange, onChatDensityChange, onWebCapabilityDefaultsChange, onSaved, onModelCapabilitySaved, onPermissionSaved, onOpenConversation }: SettingsProps) {
   const { preference, setPreference, t } = useI18n();
   const permissionTitle = (preset: ProjectPermissionPreset) => preset === "controlled" ? t("settings.permissionControlled") : t("settings.permissionFullAccess");
   const permissionDetail = (preset: ProjectPermissionPreset) => preset === "controlled" ? t("settings.permissionControlledDetail") : t("settings.permissionFullAccessDetail");
-  const [section, setSection] = useState<"models" | "context" | "web" | "environment" | "permissions" | "skills" | "agents" | "mcp" | "appearance" | "updates">("models");
+  const [section, setSection] = useState<"models" | "context" | "web" | "environment" | "permissions" | "skills" | "agents" | "mcp" | "schedules" | "appearance" | "updates">("models");
   const [selectedId, setSelectedId] = useState<string | null>(
     profiles.find((profile) => profile.is_default)?.id || profiles[0]?.id || null,
   );
@@ -897,6 +899,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
           <button type="button" className={section === "skills" ? "selected" : ""} onClick={() => setSection("skills")} aria-current={section === "skills" ? "page" : undefined}><Zap size={16} /><span>{t("settings.skills")}</span></button>
           <button type="button" className={section === "agents" ? "selected" : ""} onClick={() => setSection("agents")} aria-current={section === "agents" ? "page" : undefined}><Bot size={16} /><span>{t("settings.agents")}</span></button>
           <button type="button" className={section === "mcp" ? "selected" : ""} onClick={() => setSection("mcp")} aria-current={section === "mcp" ? "page" : undefined}><Grid2X2Plus size={16} /><span>{t("settings.mcp")}</span></button>
+          <button type="button" className={section === "schedules" ? "selected" : ""} onClick={() => setSection("schedules")} aria-current={section === "schedules" ? "page" : undefined}><CalendarClock size={16} /><span>{t("settings.schedules")}</span></button>
           <button type="button" className={section === "appearance" ? "selected" : ""} onClick={() => setSection("appearance")} aria-current={section === "appearance" ? "page" : undefined}><Palette size={16} /><span>{t("settings.appearance")}</span></button>
           <button type="button" className={section === "updates" ? "selected" : ""} onClick={() => setSection("updates")} aria-current={section === "updates" ? "page" : undefined}><Download size={16} /><span>{t("settings.updates")}</span>{startupUpdate?.available && <span className="settings-nav-update-dot" role="status" title={t("settings.updateAvailable")} aria-label={t("settings.updateAvailable")} />}</button>
       </nav>
@@ -933,7 +936,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
             <footer className="settings-save-footer"><button className="primary" disabled={saving || !canSaveConfiguration}>{saving ? t("common.saving") : t("settings.saveConfiguration")}</button></footer>
           </form>
         </div>
-      </section> : section === "skills" ? <SkillSettings project={project} /> : section === "agents" ? <AgentSettings project={project} /> : section === "mcp" ? <McpSettings project={project} /> : section === "updates" ? <UpdateSettings initialUpdate={startupUpdate} /> : section === "context" ? <section className="settings-page context-settings-page">
+      </section> : section === "skills" ? <SkillSettings project={project} /> : section === "agents" ? <AgentSettings project={project} /> : section === "schedules" ? <ScheduleSettings project={project} onOpenConversation={onOpenConversation} /> : section === "mcp" ? <McpSettings project={project} /> : section === "updates" ? <UpdateSettings initialUpdate={startupUpdate} /> : section === "context" ? <section className="settings-page context-settings-page">
         <header className="settings-page-header"><div><span className="eyebrow">{t("settings.runtime")}</span><h1>{t("settings.context")}</h1><p>{t("settings.contextDescription")}</p></div></header>
         <form className="context-settings-form" onSubmit={saveContextSettings}>
           <label>{t("settings.autoCompactThreshold")}<input type="number" min="1" max="99" step="1" inputMode="numeric" value={autoCompactThreshold} onChange={(event) => setAutoCompactThreshold(event.target.value)} disabled={contextSettingsLoading} /><small>{t("settings.compactThresholdHint")}</small></label>

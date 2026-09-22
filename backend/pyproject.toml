@@ -9,6 +9,8 @@ dependencies = [
   "uvicorn[standard]>=0.30",
   "python-multipart>=0.0.20",
   "pillow>=11,<12",
+  # `zoneinfo` needs an IANA database; Windows has none, so the wheel has to ship it.
+  "tzdata>=2024.1",
   "pydantic>=2.8",
   "langchain-anthropic>=0.3",
   "anthropic>=0.120.0,<1.0.0",

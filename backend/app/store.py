@@ -12,6 +12,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Iterator
 from urllib.parse import urlsplit, urlunsplit
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .models import (
     ApplicationSettings,
@@ -42,6 +43,9 @@ from .models import (
     RunSummary,
     RunStatus,
     RequestProtocol,
+    Schedule,
+    ScheduleRunStatus,
+    SCHEDULE_CAPABILITY_REFS,
     TransportMode,
     VisionInputState,
     WebSearchProvider,
@@ -59,8 +63,20 @@ from .product import LOGGER_NAME, TECHNICAL_PREFIX, rename_legacy_env_name
 
 logger = logging.getLogger(f"{LOGGER_NAME}.store")
 
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 16
 MIGRATION_BACKUP_DIR_NAME = "migration-backups"
+
+# Run states that mean "this conversation is busy right now".
+_ACTIVE_RUN_STATUSES = (
+    RunStatus.QUEUED.value,
+    RunStatus.RESOLVING.value,
+    RunStatus.RUNNING.value,
+    RunStatus.WAITING_APPROVAL.value,
+    RunStatus.RESUMING.value,
+)
+
+# Unattended tasks spend real quota, so a project cannot accumulate an unbounded set.
+MAX_SCHEDULES_PER_PROJECT = 50
 
 
 def now() -> str:
@@ -315,6 +331,15 @@ class Store:
               display_name TEXT NOT NULL, locator TEXT NOT NULL, metadata_json TEXT NOT NULL,
               created_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS schedules (
+              id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id),
+              conversation_id TEXT NOT NULL REFERENCES conversations(id), name TEXT NOT NULL,
+              prompt TEXT NOT NULL, cron TEXT NOT NULL, timezone TEXT NOT NULL,
+              enabled INTEGER NOT NULL, catch_up INTEGER NOT NULL, capability_refs_json TEXT NOT NULL,
+              next_run_at TEXT NOT NULL, last_run_at TEXT, last_run_id TEXT, last_status TEXT,
+              last_error TEXT, consecutive_failures INTEGER NOT NULL DEFAULT 0,
+              created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+            );
             """
         )
         if version < 2:
@@ -376,6 +401,10 @@ class Store:
               ON artifacts(run_id);
             CREATE INDEX IF NOT EXISTS idx_conversations_project
               ON conversations(project_id, lifecycle_state, list_order, id);
+            CREATE INDEX IF NOT EXISTS idx_schedules_due
+              ON schedules(enabled, next_run_at, id);
+            CREATE INDEX IF NOT EXISTS idx_schedules_project
+              ON schedules(project_id, created_at, id);
             """
         )
         self.conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
@@ -690,6 +719,12 @@ class Store:
             },
             "approvals": {"id", "run_id", "status", "action_kind", "action_payload_json", "decision", "requested_at", "decided_at"},
             "artifacts": {"id", "run_id", "kind", "display_name", "locator", "metadata_json", "created_at"},
+            "schedules": {
+                "id", "project_id", "conversation_id", "name", "prompt", "cron", "timezone",
+                "enabled", "catch_up", "capability_refs_json", "next_run_at", "last_run_at",
+                "last_run_id", "last_status", "last_error", "consecutive_failures",
+                "created_at", "updated_at",
+            },
         }
         missing: list[str] = []
         for table, columns in required_columns.items():
@@ -1883,6 +1918,351 @@ class Store:
         with self.transaction() as conn:
             conn.execute("UPDATE messages SET content = content || ?, state = ?, completed_at = CASE WHEN ? THEN ? ELSE completed_at END WHERE id = ?", (text, 'complete' if complete else 'streaming', complete, now(), message_id))
         return self.message(message_id)
+
+    def schedule_runs(self, conversation_id: str, limit: int = 10) -> list[Run]:
+        """The newest Runs of one task's conversation — the task's own run record.
+
+        Every occurrence lands in the task's chat, so the existing Run table already
+        is the history; no per-occurrence rows are needed to show it.
+        """
+
+        rows = self.conn.execute(
+            "SELECT id FROM runs WHERE conversation_id = ? ORDER BY sequence DESC LIMIT ?",
+            (conversation_id, limit),
+        ).fetchall()
+        return [self.run(row["id"]) for row in rows]
+
+    def active_run_for_conversation(self, conversation_id: str) -> Run | None:
+        """The Run still occupying a conversation, if any.
+
+        A scheduled task skips its occurrence instead of joining the queue, so this
+        answers "is the previous round still going?" without touching Run state.
+        """
+
+        placeholders = ", ".join("?" for _ in _ACTIVE_RUN_STATUSES)
+        row = self.conn.execute(
+            f"""SELECT id FROM runs WHERE conversation_id = ? AND status IN ({placeholders})
+                ORDER BY sequence DESC LIMIT 1""",
+            (conversation_id, *_ACTIVE_RUN_STATUSES),
+        ).fetchone()
+        return self.run(row["id"]) if row else None
+
+    def schedule(self, schedule_id: str) -> Schedule:
+        row = self.conn.execute("SELECT * FROM schedules WHERE id = ?", (schedule_id,)).fetchone()
+        if not row:
+            raise KeyError("Scheduled task not found")
+        return self._schedule_from_row(row)
+
+    def schedules(self, project_id: str | None = None) -> list[Schedule]:
+        if project_id is None:
+            rows = self.conn.execute("SELECT * FROM schedules ORDER BY created_at, id").fetchall()
+        else:
+            rows = self.conn.execute(
+                "SELECT * FROM schedules WHERE project_id = ? ORDER BY created_at, id",
+                (project_id,),
+            ).fetchall()
+        return [self._schedule_from_row(row) for row in rows]
+
+    def due_schedules(self, now_iso: str) -> list[Schedule]:
+        """Enabled tasks whose next occurrence has arrived, oldest first."""
+
+        rows = self.conn.execute(
+            "SELECT * FROM schedules WHERE enabled = 1 AND next_run_at <= ? ORDER BY next_run_at, id",
+            (now_iso,),
+        ).fetchall()
+        return [self._schedule_from_row(row) for row in rows]
+
+    @classmethod
+    def validate_schedule_fields(
+        cls,
+        *,
+        name: str,
+        prompt: str,
+        cron: str,
+        timezone: str,
+        capability_refs: tuple[str, ...] = (),
+    ) -> tuple[str, str, str, str, list[str]]:
+        """Normalize one task's fields without writing anything.
+
+        Exposed so a caller can reject a task *before* creating the chat it would
+        run in, which keeps a validation failure from leaving an orphan chat.
+        """
+
+        return (
+            cls._schedule_name(name),
+            cls._schedule_prompt(prompt),
+            cls._schedule_cron(cron),
+            cls._schedule_timezone(timezone),
+            cls._schedule_capability_refs(capability_refs),
+        )
+
+    def create_schedule(
+        self,
+        *,
+        project_id: str,
+        conversation_id: str,
+        name: str,
+        prompt: str,
+        cron: str,
+        timezone: str,
+        next_run_at: str,
+        enabled: bool = True,
+        catch_up: bool = True,
+        capability_refs: tuple[str, ...] = (),
+    ) -> Schedule:
+        """Persist one scheduled task. The caller parses `cron` and computes `next_run_at`."""
+
+        name, prompt, cron, timezone, refs = self.validate_schedule_fields(
+            name=name,
+            prompt=prompt,
+            cron=cron,
+            timezone=timezone,
+            capability_refs=capability_refs,
+        )
+        self.project(project_id)
+        conversation = self.conversation_summary(conversation_id)
+        if conversation.project_id != project_id:
+            raise ValueError("A scheduled task must run in a chat of its own project")
+        schedule_id, timestamp = uid(), now()
+        with self.transaction() as conn:
+            existing = conn.execute(
+                "SELECT COUNT(*) FROM schedules WHERE project_id = ?",
+                (project_id,),
+            ).fetchone()[0]
+            if existing >= MAX_SCHEDULES_PER_PROJECT:
+                raise ValueError(
+                    f"A project can hold at most {MAX_SCHEDULES_PER_PROJECT} scheduled tasks"
+                )
+            conn.execute(
+                "INSERT INTO schedules VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, 0, ?, ?)",
+                (
+                    schedule_id,
+                    project_id,
+                    conversation_id,
+                    name,
+                    prompt,
+                    cron,
+                    timezone,
+                    int(bool(enabled)),
+                    int(bool(catch_up)),
+                    json.dumps(refs),
+                    next_run_at,
+                    timestamp,
+                    timestamp,
+                ),
+            )
+        return self.schedule(schedule_id)
+
+    def update_schedule(
+        self,
+        schedule_id: str,
+        *,
+        name: str | None = None,
+        prompt: str | None = None,
+        cron: str | None = None,
+        timezone: str | None = None,
+        enabled: bool | None = None,
+        catch_up: bool | None = None,
+        capability_refs: tuple[str, ...] | None = None,
+        next_run_at: str | None = None,
+    ) -> Schedule:
+        """Edit a task; every argument defaults to "leave unchanged"."""
+
+        assignments: list[str] = []
+        values: list[Any] = []
+
+        def assign(column: str, value: Any) -> None:
+            assignments.append(f"{column} = ?")
+            values.append(value)
+
+        if name is not None:
+            assign("name", self._schedule_name(name))
+        if prompt is not None:
+            assign("prompt", self._schedule_prompt(prompt))
+        if cron is not None:
+            assign("cron", self._schedule_cron(cron))
+        if timezone is not None:
+            assign("timezone", self._schedule_timezone(timezone))
+        if enabled is not None:
+            assign("enabled", int(bool(enabled)))
+        if catch_up is not None:
+            assign("catch_up", int(bool(catch_up)))
+        if capability_refs is not None:
+            assign("capability_refs_json", json.dumps(self._schedule_capability_refs(capability_refs)))
+        if next_run_at is not None:
+            assign("next_run_at", next_run_at)
+        if not assignments:
+            return self.schedule(schedule_id)
+        assign("updated_at", now())
+        values.append(schedule_id)
+        with self.transaction() as conn:
+            updated = conn.execute(
+                f"UPDATE schedules SET {', '.join(assignments)} WHERE id = ?",
+                tuple(values),
+            )
+            if updated.rowcount == 0:
+                raise KeyError("Scheduled task not found")
+        return self.schedule(schedule_id)
+
+    def set_schedule_enabled(self, schedule_id: str, enabled: bool) -> Schedule:
+        return self.update_schedule(schedule_id, enabled=enabled)
+
+    def delete_schedule(self, schedule_id: str) -> None:
+        """Remove a task. Its chat and Run history stay readable."""
+
+        with self.transaction() as conn:
+            removed = conn.execute("DELETE FROM schedules WHERE id = ?", (schedule_id,))
+            if removed.rowcount == 0:
+                raise KeyError("Scheduled task not found")
+
+    def claim_schedule_run(
+        self,
+        schedule_id: str,
+        *,
+        expected_next_run_at: str,
+        next_run_at: str,
+        claimed_at: str,
+    ) -> bool:
+        """Reserve one due occurrence for this Runtime instance.
+
+        The update is conditional on the exact `next_run_at` the caller read, so a
+        second Runtime (or a concurrent tick) cannot start the same occurrence twice.
+        Returns whether this caller won the claim.
+        """
+
+        with self.transaction() as conn:
+            claimed = conn.execute(
+                """UPDATE schedules
+                      SET next_run_at = ?, last_run_at = ?, last_run_id = NULL,
+                          last_status = ?, last_error = NULL, updated_at = ?
+                    WHERE id = ? AND next_run_at = ? AND enabled = 1""",
+                (
+                    next_run_at,
+                    claimed_at,
+                    ScheduleRunStatus.STARTING.value,
+                    claimed_at,
+                    schedule_id,
+                    expected_next_run_at,
+                ),
+            )
+            return (claimed.rowcount or 0) > 0
+
+    def complete_schedule_run(
+        self,
+        schedule_id: str,
+        *,
+        run_id: str | None,
+        status: ScheduleRunStatus | str,
+        error: str | None = None,
+    ) -> Schedule:
+        """Record how one attempt ended; `next_run_at` was already advanced by the claim.
+
+        A failed start counts toward the auto-disable threshold; reaching the
+        threshold disables the task and leaves the reason on it. Anything that did
+        start, or was skipped deliberately, resets the count.
+        """
+
+        resolved = ScheduleRunStatus(status)
+        if resolved is ScheduleRunStatus.ERROR:
+            statement = (
+                "UPDATE schedules SET last_run_id = ?, last_status = ?, last_error = ?, "
+                "consecutive_failures = consecutive_failures + 1, updated_at = ? WHERE id = ?"
+            )
+        else:
+            statement = (
+                "UPDATE schedules SET last_run_id = ?, last_status = ?, last_error = ?, "
+                "consecutive_failures = 0, updated_at = ? WHERE id = ?"
+            )
+        with self.transaction() as conn:
+            updated = conn.execute(statement, (run_id, resolved.value, error, now(), schedule_id))
+            if updated.rowcount == 0:
+                raise KeyError("Scheduled task not found")
+        return self.schedule(schedule_id)
+
+    def recover_claimed_schedules(self) -> int:
+        """Close attempts a previous Runtime claimed but never started."""
+
+        with self.transaction() as conn:
+            recovered = conn.execute(
+                "UPDATE schedules SET last_status = ?, last_error = ?, updated_at = ? WHERE last_status = ?",
+                (
+                    ScheduleRunStatus.INTERRUPTED.value,
+                    "The Runtime restarted before this task started its Run.",
+                    now(),
+                    ScheduleRunStatus.STARTING.value,
+                ),
+            )
+            return recovered.rowcount or 0
+
+    @staticmethod
+    def _schedule_name(name: str) -> str:
+        normalized = (name or "").strip()
+        if not normalized:
+            raise ValueError("A scheduled task needs a name")
+        if len(normalized) > 80:
+            raise ValueError("A scheduled task name must be at most 80 characters")
+        return normalized
+
+    @staticmethod
+    def _schedule_prompt(prompt: str) -> str:
+        normalized = (prompt or "").strip()
+        if not normalized:
+            raise ValueError("A scheduled task needs a prompt to send")
+        if len(normalized) > 4000:
+            raise ValueError("A scheduled task prompt must be at most 4000 characters")
+        return normalized
+
+    @staticmethod
+    def _schedule_cron(cron: str) -> str:
+        normalized = (cron or "").strip()
+        if not normalized:
+            raise ValueError("A scheduled task needs a cron expression")
+        if len(normalized) > 120:
+            raise ValueError("A cron expression must be at most 120 characters")
+        return normalized
+
+    @staticmethod
+    def _schedule_timezone(timezone: str) -> str:
+        normalized = (timezone or "").strip()
+        if not normalized:
+            raise ValueError("A scheduled task needs a time zone")
+        try:
+            ZoneInfo(normalized)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise ValueError(f"Unknown time zone '{normalized}'") from exc
+        return normalized
+
+    @staticmethod
+    def _schedule_capability_refs(capability_refs: tuple[str, ...]) -> list[str]:
+        refs = list(dict.fromkeys(ref for ref in capability_refs if ref))
+        unsupported = [ref for ref in refs if ref not in SCHEDULE_CAPABILITY_REFS]
+        if unsupported:
+            raise ValueError(
+                f"Unsupported scheduled task capability: {', '.join(unsupported)}"
+            )
+        return refs
+
+    def _schedule_from_row(self, row: sqlite3.Row) -> Schedule:
+        return Schedule(
+            id=row["id"],
+            project_id=row["project_id"],
+            conversation_id=row["conversation_id"],
+            name=row["name"],
+            prompt=row["prompt"],
+            cron=row["cron"],
+            timezone=row["timezone"],
+            enabled=bool(row["enabled"]),
+            catch_up=bool(row["catch_up"]),
+            capability_refs=list(json.loads(row["capability_refs_json"] or "[]")),
+            next_run_at=dt(row["next_run_at"]),
+            last_run_at=dt(row["last_run_at"]),
+            last_run_id=row["last_run_id"],
+            last_status=ScheduleRunStatus(row["last_status"]) if row["last_status"] else None,
+            last_error=row["last_error"],
+            consecutive_failures=int(row["consecutive_failures"] or 0),
+            created_at=dt(row["created_at"]),
+            updated_at=dt(row["updated_at"]),
+        )
 
     def create_approval(self, run_id: str, action_kind: str, payload: dict[str, Any]) -> Approval:
         approval_id, timestamp = uid(), now()

@@ -38,6 +38,12 @@ def main() -> int:
         SIDECAR_NAME,
         "--hidden-import",
         "app.main",
+        # `zoneinfo` looks the IANA database up at runtime, so PyInstaller cannot see
+        # the import; without these the packaged Runtime cannot resolve any task time zone.
+        "--hidden-import",
+        "tzdata",
+        "--collect-data",
+        "tzdata",
         "--paths",
         str(ROOT / "backend"),
         "--add-data",

@@ -4,6 +4,7 @@ import { api, type ApprovalDecision, type Conversation, type Detail, type McpSer
 import { ArchiveProjectDialog, DeleteConversationDialog, DeleteProjectDialog, RemoveProjectDialog } from "./DeleteDialog";
 import type { PendingDeletion } from "./DeleteDialog";
 import { Settings } from "./Settings";
+import { subscribeRuntimeEvents } from "./runtime-events";
 import { useStartupUpdateCheck } from "./useStartupUpdateCheck";
 import { type ComposerSessionState } from "./Composer";
 import { ConversationWorkbench } from "./ConversationWorkbench";
@@ -93,6 +94,9 @@ function clampLayoutPrefs(prefs: ShellLayoutPrefs, viewportWidth: number, previe
   const previewWidth = previewOpen ? clamp(prefs.previewWidth, minimums.preview, previewMax) : Math.max(prefs.previewWidth, minimums.preview);
   return { ...prefs, sidebarWidth, previewWidth };
 }
+
+/** How often an open chat checks whether Runs it did not start (a scheduled task's) appeared. */
+const CONVERSATION_RUN_POLL_MS = 5_000;
 
 export function App() {
   const { t } = useI18n();
@@ -464,6 +468,25 @@ export function App() {
     }
   }
 
+  async function refreshSelectedConversation(conversationId: string) {
+    // Silent refresh: a scheduled task starts its Run in the backend, so an already
+    // open chat has to be told about it instead of waiting for the next navigation.
+    try {
+      const refreshed = await api.conversation(conversationId);
+      if (selectedConversationIdRef.current !== conversationId) return;
+      dispatch({ type: "SET_CONVERSATION", value: refreshed });
+      const activeId = activeRunId(refreshed.runs);
+      if (activeId) {
+        dispatch({ type: "MARK_CONVERSATION_RUN", conversationId, active: true, runId: activeId });
+        ensureRunWatched(conversationId, refreshed.runs);
+      }
+      dispatch({ type: "SET_CONVERSATIONS", value: (items) => items.map((item) => item.id === conversationId ? { ...item, ...refreshed.conversation } : item) });
+      void workspace.refreshConversationList(refreshed.conversation.project_id, refreshed.conversation.lifecycle_state);
+    } catch {
+      // A transient poll failure must not disturb the open chat.
+    }
+  }
+
   async function selectConversation(id: string, owner?: Project) {
     if (owner && state.project?.id !== owner.id) await workspace.activateProject(owner);
     const selectionRequestId = ++selectionRequestIdRef.current;
@@ -642,6 +665,15 @@ export function App() {
     runActive: isSelectedConversationRunning,
     archived: Boolean(isArchivedConversation),
   });
+
+  // A scheduled task starts its Run inside the backend, so nothing tells this client
+  // about it: one app-level push stream covers that, instead of polling.
+  const refreshSelectedConversationRef = useRef(refreshSelectedConversation);
+  refreshSelectedConversationRef.current = refreshSelectedConversation;
+  useEffect(() => subscribeRuntimeEvents((event) => {
+    const selected = selectedConversationIdRef.current;
+    if (selected && event.conversation_id === selected) void refreshSelectedConversationRef.current(selected);
+  }), []);
 
   async function decideApproval(approvalId: string, decision: ApprovalDecision) {
     if (!state.conversation) return;
@@ -911,6 +943,11 @@ export function App() {
       onSaved={async () => { await refreshProfiles(); setMcpCatalogRevision((current) => current + 1); }}
       onModelCapabilitySaved={applyModelCapability}
       onPermissionSaved={() => dispatch({ type: "INCREMENT_PROJECT_POLICY_VERSION" })}
+      onOpenConversation={async (projectId, conversationId) => {
+        const owner = state.projects.find((item) => item.id === projectId);
+        closeSettings();
+        await selectConversation(conversationId, owner);
+      }}
     />}
   </>;
 }

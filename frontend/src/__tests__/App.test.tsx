@@ -3,7 +3,7 @@ import { within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App, mergePendingConversationResults } from "../App";
 import { PRODUCT_DISPLAY_NAME } from "../product";
-import { api, type Conversation, type Detail, type Project, type McpServerDescriptor } from "../api";
+import { api, type Conversation, type Detail, type Project, type McpServerDescriptor, type RuntimeRunEvent } from "../api";
 import { createInitialState } from "../app-state";
 
 const project: Project = {
@@ -141,6 +141,46 @@ describe("App transcript scrolling", () => {
 
     await waitFor(() => expect(send).toHaveBeenCalledWith(conversation.id, "Revised request", [], [], undefined, undefined));
     expect(screen.queryByRole("textbox", { name: "Edit message" })).not.toBeInTheDocument();
+  });
+
+  it("notices a Run that a scheduled task started while the chat stayed open", async () => {
+    let push: ((event: RuntimeRunEvent) => void) | null = null;
+    vi.spyOn(api, "runtimeEvents").mockImplementation((handler) => {
+      push = handler;
+      return { close: vi.fn() };
+    });
+    const before: Detail = {
+      ...detail,
+      runs: [],
+      messages: [{ id: "message-user-1", role: "user", content: "Write one sentence.", state: "complete", created_at: "2026-07-29T00:00:00Z" }],
+    };
+    const after: Detail = {
+      ...before,
+      runs: [{ id: "run-scheduled", trigger_message_id: "message-user-1", status: "succeeded", sequence: 1, capability_summary: null, side_effect_event_count: 0 }],
+      messages: [
+        ...before.messages,
+        { id: "message-assistant-1", role: "assistant", content: "Scheduled reply", state: "complete", created_at: "2026-07-29T00:00:05Z" },
+      ],
+    };
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
+    const conversationSpy = vi.spyOn(api, "conversation").mockResolvedValueOnce(before).mockResolvedValue(after);
+
+    render(<App />);
+    const projectExpander = await screen.findByLabelText(/(Expand|Collapse) chats for Demo/);
+    if (projectExpander.getAttribute("aria-label")?.startsWith("Expand")) fireEvent.click(projectExpander);
+    fireEvent.click((await screen.findByText("Existing chat")).closest("button")!);
+    expect(await screen.findByText("Write one sentence.")).toBeInTheDocument();
+    expect(screen.queryByText("Scheduled reply")).not.toBeInTheDocument();
+
+    // The Runtime pushes the lifecycle change; the open chat loads the new turn at once.
+    await act(async () => {
+      push?.({ kind: "run.started", conversation_id: conversation.id, run_id: "run-scheduled", status: "resolving" });
+    });
+
+    expect(conversationSpy.mock.calls.length).toBeGreaterThan(1);
+    expect(await screen.findByText("Scheduled reply")).toBeInTheDocument();
   });
 
   it("opens a chat link to the project root in the file manager, not the preview rail", async () => {

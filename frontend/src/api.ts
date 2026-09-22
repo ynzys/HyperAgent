@@ -240,6 +240,7 @@ export type WebSettings = {
 export type EnvironmentVariable = { name: string; configured: boolean; value_length: number };
 export type EnvironmentSettings = { variables: EnvironmentVariable[]; storage: "local_runtime_env" | string };
 export type SendResult = { message: Message; run: Run; queued: boolean };
+export type RuntimeRunEvent = { kind: string; conversation_id: string; run_id: string; status: string | null; occurred_at?: string };
 export type ContextUsage = {
   estimated_prompt_tokens?: number;
   history_tokens?: number;
@@ -254,8 +255,52 @@ export type ContextUsage = {
   usage_source?: string;
 };
 export type CompactionResult = { compacted: boolean; summarized_message_count: number };
+export type ScheduleOutcome = "ok" | "needs_approval" | "failed" | "running";
+export type ScheduleRunStatus = "starting" | "started" | "missed" | "skipped" | "error" | "interrupted";
+export type Schedule = {
+  id: string;
+  project_id: string;
+  conversation_id: string;
+  name: string;
+  prompt: string;
+  cron: string;
+  timezone: string;
+  enabled: boolean;
+  catch_up: boolean;
+  capability_refs: string[];
+  next_run_at: string;
+  last_run_at?: string | null;
+  last_run_id?: string | null;
+  last_status?: ScheduleRunStatus | null;
+  last_error?: string | null;
+  consecutive_failures: number;
+  created_at: string;
+  updated_at: string;
+  next_runs: string[];
+  outcome?: ScheduleOutcome | null;
+};
+export type ScheduleInput = {
+  project_id: string;
+  name: string;
+  cron: string;
+  prompt: string;
+  timezone: string;
+  catch_up?: boolean;
+  capability_refs?: string[];
+};
+export type ScheduleUpdate = Partial<Pick<Schedule, "name" | "cron" | "prompt" | "timezone" | "enabled" | "catch_up" | "capability_refs">>;
+export type ScheduleRun = {
+  id: string;
+  status: string;
+  started_at?: string | null;
+  finished_at?: string | null;
+  error_code?: string | null;
+  error_message?: string | null;
+};
 
 const WRITE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+const SCHEDULE_RUN_STATUSES = ["starting", "started", "missed", "skipped", "error", "interrupted"] as const;
+const SCHEDULE_OUTCOMES = ["ok", "needs_approval", "failed", "running"] as const;
 let runtimeWriteToken: string | null = null;
 let runtimeWriteTokenRequest: Promise<string> | null = null;
 type Validator<T> = (value: unknown) => T;
@@ -359,6 +404,53 @@ function optionalEnum<T extends string>(record: Record<string, unknown>, key: st
 function expectArray<T>(value: unknown, label: string, validate: (item: unknown, itemLabel: string) => T) {
   if (!Array.isArray(value)) invalidRuntimeResponse(label);
   return value.map((item, index) => validate(item, `${label} item ${index + 1}`));
+}
+
+function optionalStringOrNull(record: Record<string, unknown>, key: string): string | null {
+  const value = record[key];
+  return typeof value === "string" && value ? value : null;
+}
+
+function stringList(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+}
+
+function validateScheduleRun(value: unknown, label = "scheduled task run response"): ScheduleRun {
+  const record = expectRecord(value, label);
+  return {
+    id: expectString(record, "id", label),
+    status: expectString(record, "status", label),
+    started_at: optionalString(record, "started_at", label),
+    finished_at: optionalString(record, "finished_at", label),
+    error_code: optionalString(record, "error_code", label),
+    error_message: optionalString(record, "error_message", label),
+  };
+}
+
+function validateSchedule(value: unknown, label = "scheduled task response"): Schedule {
+  const record = expectRecord(value, label);
+  return {
+    id: expectString(record, "id", label),
+    project_id: expectString(record, "project_id", label),
+    conversation_id: expectString(record, "conversation_id", label),
+    name: expectString(record, "name", label),
+    prompt: expectString(record, "prompt", label),
+    cron: expectString(record, "cron", label),
+    timezone: expectString(record, "timezone", label),
+    enabled: expectBoolean(record, "enabled", label),
+    catch_up: expectBoolean(record, "catch_up", label),
+    capability_refs: stringList(record.capability_refs),
+    next_run_at: expectString(record, "next_run_at", label),
+    last_run_at: optionalString(record, "last_run_at", label),
+    last_run_id: optionalString(record, "last_run_id", label),
+    last_status: optionalEnum(record, "last_status", label, SCHEDULE_RUN_STATUSES),
+    last_error: optionalString(record, "last_error", label),
+    consecutive_failures: expectNumber(record, "consecutive_failures", label),
+    created_at: expectString(record, "created_at", label),
+    updated_at: expectString(record, "updated_at", label),
+    next_runs: stringList(record.next_runs),
+    outcome: optionalEnum(record, "outcome", label, SCHEDULE_OUTCOMES),
+  };
 }
 
 function validateProject(value: unknown, label = "project response"): Project {
@@ -721,6 +813,18 @@ export const api = {
   revealResource: (projectId: string, path: string) => request<{ ok: boolean }>(`/projects/${projectId}/resources/reveal`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) }),
   createConversation: (projectId: string, model?: { model_profile_id: string; model_id?: string | null }) => request<Conversation>(`/projects/${projectId}/conversations`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(model || {}) }, false, false, validateConversation),
   conversation: (id: string) => request<Detail>(`/conversations/${id}`, undefined, false, false, validateDetail),
+  runtimeEvents: (handler: (event: RuntimeRunEvent) => void): RunEventStream => {
+    const stream = new EventSource(`${API}/events`);
+    stream.onmessage = (message) => {
+      try {
+        const parsed = JSON.parse((message as MessageEvent).data) as RuntimeRunEvent;
+        if (parsed && typeof parsed.conversation_id === "string" && typeof parsed.kind === "string") handler(parsed);
+      } catch {
+        // Ignore a frame we cannot read; the stream keeps delivering the rest.
+      }
+    };
+    return { close: () => stream.close() };
+  },
   uploadImageAttachment,
   deleteImageAttachment: (conversationId: string, attachmentId: string) => request<{ ok: boolean }>(`/conversations/${conversationId}/attachments/${attachmentId}`, { method: "DELETE" }),
   snapshotProjectImageAttachment,
@@ -750,6 +854,19 @@ export const api = {
   saveContextSettings: (settings: ContextSettings) => request<ContextSettings>("/context-settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settings) }),
   applicationSettings: () => request<ApplicationSettings>("/application-settings"),
   saveApplicationSettings: (settings: Partial<ApplicationSettings>) => request<ApplicationSettings>("/application-settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settings) }),
+  schedules: () => request<Schedule[]>("/schedules", undefined, false, false, (body) => {
+    const record = expectRecord(body, "scheduled task list");
+    return expectArray(record.schedules, "scheduled task list", validateSchedule);
+  }),
+  createSchedule: (input: ScheduleInput) => request<Schedule>("/schedules", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }, false, false, validateSchedule),
+  updateSchedule: (id: string, input: ScheduleUpdate) => request<Schedule>(`/schedules/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }, false, false, validateSchedule),
+  deleteSchedule: (id: string) => request<{ deleted: string }>(`/schedules/${id}`, { method: "DELETE" }),
+  runScheduleNow: (id: string) => request<SendResult>(`/schedules/${id}/run`, { method: "POST" }),
+  scheduleRuns: (id: string, limit = 10) => request<ScheduleRun[]>(`/schedules/${id}/runs?limit=${limit}`, undefined, false, false, (body) => {
+    const record = expectRecord(body, "scheduled task runs");
+    return expectArray(record.runs, "scheduled task runs", validateScheduleRun);
+  }),
+  previewSchedule: (cron: string, timezone: string) => request<{ next_runs: string[] }>(`/schedules/preview?cron=${encodeURIComponent(cron)}&timezone=${encodeURIComponent(timezone)}`),
   webSettings: () => request<WebSettings>("/web-settings"),
   tavilyApiKey: () => request<{ api_key: string }>("/web-settings/tavily-api-key", undefined, false, true),
   saveWebSettings: (settings: { provider: WebSearchProvider; max_search_calls_per_run: number; tavily_api_key?: string; clear_tavily_api_key?: boolean }) => request<WebSettings>("/web-settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settings) }),

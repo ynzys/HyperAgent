@@ -15,6 +15,11 @@ DEFAULT_WEB_SEARCH_MAX_CALLS_PER_RUN = 8
 MAX_WEB_SEARCH_MAX_CALLS_PER_RUN = 50
 DEFAULT_ENABLE_GENERAL_PURPOSE_SUBAGENT = False
 
+# Built-in capabilities a scheduled task may select for its Runs. Kept here next to the
+# other domain defaults; `schedules.py` re-exports it and a test pins it to the
+# capability modules that serve these references.
+SCHEDULE_CAPABILITY_REFS = ("builtin:web-access", "builtin:web-research")
+
 
 class ProjectState(StrEnum):
     UNTRUSTED = "untrusted"
@@ -703,6 +708,47 @@ class CapabilitySnapshotV1(BaseModel):
     tool_runtime: ToolRuntimeSnapshot
     model_capability: ModelCapability | None = None
     permission_policy: PermissionPolicy | None = None
+
+
+class ScheduleRunStatus(StrEnum):
+    """How the last attempt of a scheduled task ended; shown verbatim to the user."""
+
+    STARTING = "starting"
+    STARTED = "started"
+    MISSED = "missed"
+    SKIPPED = "skipped"
+    ERROR = "error"
+    INTERRUPTED = "interrupted"
+
+
+class Schedule(BaseModel):
+    """One scheduled task and the conversation its Runs land in.
+
+    A task never carries its own permission policy: every Run it starts uses the
+    project policy, so a task can never quietly run with more access than the user
+    granted that workspace.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    project_id: str
+    conversation_id: str
+    name: str
+    prompt: str
+    cron: str
+    timezone: str
+    enabled: bool = True
+    catch_up: bool = True
+    capability_refs: list[str] = Field(default_factory=list)
+    next_run_at: datetime
+    last_run_at: datetime | None = None
+    last_run_id: str | None = None
+    last_status: ScheduleRunStatus | None = None
+    last_error: str | None = None
+    consecutive_failures: int = 0
+    created_at: datetime
+    updated_at: datetime
 
 
 class ContextUsage(BaseModel):

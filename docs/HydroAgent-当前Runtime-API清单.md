@@ -1,7 +1,7 @@
 # HydroAgent 当前 Runtime API 清单
 
 > 事实来源：`backend/app/main.py` 路由与 `frontend/src/api.ts` 的实际消费。
-> 复核日期：2026-09-20。当前版本带 `id:` 前缀与 `last-event-id`/`after` 续传的 SSE 事件流（见 [B3 修复]）。
+> 复核日期：2026-09-22。当前版本带 `id:` 前缀与 `last-event-id`/`after` 续传的 SSE 事件流（见 [B3 修复]）。
 >
 > 本文只列**当前可用**的 HTTP/SSE 合同，不展开未来设计 API。设计文档中的目标接口一律不算当前合同，两者冲突时以本文与代码为准。
 
@@ -18,6 +18,12 @@
 | GET | `/runtime/request-token` | 取写令牌（带 Origin 校验）。 |
 | GET/PUT | `/context-settings` | 全局自动压缩阈值。 |
 | GET/PUT | `/application-settings` | 默认 Web 地址与默认权限预设。 |
+| GET | `/schedules` | 定时任务列表（含下次运行、接下来三次运行时间与需要介入的状态）。 |
+| GET | `/schedules/preview?cron=&timezone=` | 保存前校验表达式并预览接下来三次运行时间。 |
+| POST | `/schedules` | 新建定时任务；同时创建任务专属会话。 |
+| PATCH/DELETE | `/schedules/{id}` | 修改（改表达式/时区/重新启用会重算下次运行）或删除任务。 |
+| POST | `/schedules/{id}/run` | 立即运行一次，不改变既定计划。 |
+| GET | `/schedules/{id}/runs?limit=` | 该任务聊天里最近几次运行（时间、状态、失败原因）。 |
 
 ## 3. 项目与会话
 
@@ -37,6 +43,7 @@
 | PUT | `/projects/{id}/conversations/order` | 会话排序。 |
 | POST | `/projects/{id}/conversations` | 创建会话。 |
 | GET | `/conversations/{id}` | 会话详情（消息/运行/审批/产物）。 |
+| GET | `/events` | 全局 SSE 推送流：Run 启动/终态时下发 `{kind, conversation_id, run_id, status, occurred_at}`，供打开的界面发现非本端发起的运行（定时任务）。每 15 秒一个 keep-alive 注释帧。 |
 | PATCH | `/conversations/{id}` | 重命名会话。 |
 | PATCH | `/conversations/{id}/model-profile` | 切换会话模型。 |
 | POST | `/conversations/{id}/archive`、`/restore` | 归档/恢复会话。 |

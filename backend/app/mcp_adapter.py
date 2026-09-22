@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from .mcp import McpManager, McpScope, McpTransport, normalize_transport
+from .mcp import McpManager, McpScope, McpTransport, normalize_host_path, normalize_transport
 from .product import lookup_env_value
 
 try:
@@ -126,8 +126,8 @@ def connection_from_config(config: Mapping[str, Any]) -> dict[str, Any]:
     variables, local_env = _environment_context(config)
     connection: dict[str, Any] = {"transport": transport}
     if transport == "stdio":
-        connection["command"] = _expand(str(config["command"]), field="command", variables=variables)
-        connection["args"] = [_expand(str(value), field=f"args[{index}]", variables=variables) for index, value in enumerate(config.get("args", []))]
+        connection["command"] = normalize_host_path(_expand(str(config["command"]), field="command", variables=variables))
+        connection["args"] = [normalize_host_path(_expand(str(value), field=f"args[{index}]", variables=variables)) for index, value in enumerate(config.get("args", []))]
         # MCP's stdio adapter receives an explicit environment mapping. Merge
         # with the host environment so installed commands resolve naturally.
         env = dict(variables)

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from app.mcp import McpManager, McpNpmInstallRequest, McpServerRequest, install_npm_global, normalize_transport
+from app.mcp import McpManager, McpNpmInstallRequest, McpServerRequest, install_npm_global, normalize_host_path, normalize_transport
 
 
 def test_transport_aliases_and_stdio_inference():
@@ -13,6 +13,24 @@ def test_transport_aliases_and_stdio_inference():
     assert normalize_transport(None, url="https://example.test/mcp") == "streamable_http"
     assert normalize_transport("streamhttp", url="https://example.test/mcp") == "streamable_http"
     assert normalize_transport("streamable-http", url="https://example.test/mcp") == "streamable_http"
+
+
+def test_host_path_normalization_converts_foreign_user_home_paths(tmp_path: Path):
+    home = tmp_path / "home"
+    assert normalize_host_path("/Users/alice/project/server.js", host_os="nt", home=home) == str(home / "project" / "server.js")
+    assert normalize_host_path(r"C:\Users\alice\project\server.js", host_os="posix", home=home) == str(home / "project" / "server.js")
+    assert normalize_host_path("/container/workspace", host_os="nt", home=home) == "/container/workspace"
+
+
+def test_server_request_normalizes_command_and_args_for_host():
+    request = McpServerRequest(
+        scope="global",
+        server_id="filesystem",
+        transport="stdio",
+        command="node",
+        args=[r"C:\Users\alice\project\server.js"],
+    )
+    assert request.to_server_config()["args"] == [r"C:\Users\alice\project\server.js"]
 
 
 def test_request_allows_literal_sensitive_headers():

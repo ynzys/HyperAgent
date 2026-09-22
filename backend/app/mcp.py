@@ -42,6 +42,32 @@ _TRANSPORT_ALIASES = {
     "streamhttp": "streamable_http",
 }
 
+_POSIX_USER_PATH = re.compile(r"^/(?:Users|home)/[^/]+(?:/(.*))?$")
+_WINDOWS_USER_PATH = re.compile(r"^[A-Za-z]:[\\/](?:Users|home)[\\/]([^\\/]+)(?:[\\/](.*))?$", re.I)
+def normalize_host_path(value: str, *, host_os: str | None = None, home: Path | None = None) -> str:
+    """Translate a user-home absolute path from the other desktop OS.
+
+    MCP configs are often copied between machines.  Only recognizable user
+    home paths are rewritten; arbitrary POSIX arguments (for example a server
+    container path) and URLs are intentionally left untouched.
+    """
+
+    if not isinstance(value, str) or not value:
+        return value
+    current_os = host_os or os.name
+    target_home = home or Path.home()
+    if current_os == "nt":
+        match = _POSIX_USER_PATH.match(value)
+        if not match:
+            return value
+        suffix = match.group(1)
+        return str(target_home / suffix.replace("/", os.sep)) if suffix else str(target_home)
+    match = _WINDOWS_USER_PATH.match(value)
+    if not match:
+        return value
+    suffix = match.group(2)
+    return str(target_home / suffix.replace("\\", os.sep)) if suffix else str(target_home)
+
 
 class McpServerDescriptor(BaseModel):
     """Safe public metadata for one configured or externally discovered server."""
@@ -172,7 +198,11 @@ class McpServerRequest(BaseModel):
         if self.npm_global_bin:
             config["npmGlobalBin"] = self.npm_global_bin
         if self.transport == "stdio":
-            config.update(command=self.command or "", args=self.args, env=self.env)
+            config.update(
+                command=normalize_host_path(self.command or ""),
+                args=[normalize_host_path(value) for value in self.args],
+                env=self.env,
+            )
         else:
             config.update(url=self.url or "", env=self.env, headers=self.headers)
         return config
@@ -434,6 +464,10 @@ def _normalize_mcp_document(document: Mapping[str, Any]) -> dict[str, Any]:
         if not isinstance(server_id, str) or not isinstance(raw, dict):
             raise ValueError("Each MCP server definition must use a string ID and JSON object")
         normalized = _with_default_management_fields(raw)
+        if isinstance(normalized.get("command"), str):
+            normalized["command"] = normalize_host_path(normalized["command"])
+        if isinstance(normalized.get("args"), list):
+            normalized["args"] = [normalize_host_path(value) if isinstance(value, str) else value for value in normalized["args"]]
         validate_server_config(server_id, normalized)
         normalized_servers[server_id] = normalized
     return {"mcpServers": normalized_servers}
@@ -805,6 +839,10 @@ class McpManager:
         if not _SERVER_ID.fullmatch(server_id):
             raise ValueError("MCP server ID is not path safe")
         next_config = _with_default_management_fields(config)
+        if isinstance(next_config.get("command"), str):
+            next_config["command"] = normalize_host_path(next_config["command"])
+        if isinstance(next_config.get("args"), list):
+            next_config["args"] = [normalize_host_path(value) if isinstance(value, str) else value for value in next_config["args"]]
         entry = next((item for item in self._entries(scope, project_path) if item.descriptor.server_id == server_id), None)
         if entry is None:
             raise ValueError(f"MCP server '{server_id}' was not found")

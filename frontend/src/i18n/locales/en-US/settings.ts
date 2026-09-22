@@ -294,6 +294,7 @@ export const settings = {
   "schedules.create": "Create task",
   "schedules.edit": "Edit",
   "schedules.runNow": "Run now",
+  "schedules.runNowBlocked": "A Run is still going in this task's chat; send a message there if you want to queue one",
   "schedules.openChat": "Open the task chat",
   "schedules.nextRun": "Next run: {time}",
   "schedules.nextRunOff": "Turned off; it will not run on its own",

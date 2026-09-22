@@ -260,6 +260,30 @@ def test_outcome_reports_an_unattended_run_that_needs_the_user(tmp_path: Path, m
     assert client.get("/schedules").json()["schedules"][0]["outcome"] == "ok"
 
 
+def test_run_now_is_refused_while_a_run_is_going(tmp_path: Path, monkeypatch):
+    client, main = runtime_client(tmp_path, monkeypatch)
+    _project, created = project_and_schedule(client, tmp_path)
+    schedule = created.json()
+
+    # A Run in the task's chat, as the scheduler or a message would leave it.
+    _message, run = main.store.begin_run(schedule["conversation_id"], "round 1", {})
+    main.store.mark_run(run.id, RunStatus.RUNNING)
+    assert client.get("/schedules").json()["schedules"][0]["outcome"] == "running"
+
+    refused = client.post(f"/schedules/{schedule['id']}/run")
+    assert refused.status_code == 409
+    assert refused.json()["detail"]["code"] == "schedule_unavailable"
+    assert "already going" in refused.json()["detail"]["detail"]
+
+    # Nothing was queued behind it: still the one Run.
+    assert len(main.store.schedule_runs(schedule["conversation_id"])) == 1
+
+    # Once it is out of the way, "Run now" works again.
+    main.store.mark_run(run.id, RunStatus.SUCCEEDED)
+    assert client.post(f"/schedules/{schedule['id']}/run").status_code == 200
+    assert len(main.store.schedule_runs(schedule["conversation_id"])) == 2
+
+
 def test_run_record_lists_the_tasks_recent_runs(tmp_path: Path, monkeypatch):
     client, main = runtime_client(tmp_path, monkeypatch)
     _project, created = project_and_schedule(client, tmp_path)

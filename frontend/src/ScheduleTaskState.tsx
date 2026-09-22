@@ -62,6 +62,12 @@ export function ScheduleTaskState({
   const [showRuns, setShowRuns] = useState(false);
   const busy = actions.busyIds.has(schedule.id);
   const attention = scheduleAttentionLabel(schedule, t);
+  // "Run now" is off while this task's chat is busy: a second run would only queue behind
+  // the one in flight, which is not what the button promises.
+  const runInFlight = schedule.outcome === "running" || schedule.outcome === "needs_approval";
+  const runNowTitle = !schedule.chat_active
+    ? t("schedules.chatInactiveHint")
+    : runInFlight ? t("schedules.runNowBlocked") : undefined;
 
   /** One place decides that an action's failure is worth saying out loud. */
   async function guard(action: () => Promise<void>) {
@@ -87,7 +93,7 @@ export function ScheduleTaskState({
     {error && <p className="form-error" role="alert">{error}</p>}
     {showSwitch && <ScheduleEnabledSwitch schedule={schedule} actions={actions} onError={onError} label />}
     <div className="schedule-item-actions">
-      <button type="button" onClick={() => void guard(() => actions.runNow(schedule))} disabled={busy || !schedule.chat_active} title={schedule.chat_active ? undefined : t("schedules.chatInactiveHint")}><Play size={15} aria-hidden="true" />{t("schedules.runNow")}</button>
+      <button type="button" onClick={() => void guard(() => actions.runNow(schedule))} disabled={busy || !schedule.chat_active || runInFlight} title={runNowTitle}><Play size={15} aria-hidden="true" />{t("schedules.runNow")}</button>
       <button type="button" onClick={() => setShowRuns((open) => !open)} aria-expanded={showRuns}><History size={15} aria-hidden="true" />{t("schedules.runs")}</button>
       {onOpenChat && <button type="button" onClick={onOpenChat} disabled={!schedule.chat_active}><MessageSquare size={15} aria-hidden="true" />{t("schedules.openChat")}</button>}
       {extraActions}

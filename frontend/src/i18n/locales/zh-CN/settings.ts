@@ -294,6 +294,7 @@ export const settings = {
   "schedules.create": "创建任务",
   "schedules.edit": "编辑",
   "schedules.runNow": "立即运行",
+  "schedules.runNowBlocked": "这个任务的聊天里还有一轮在跑，等它结束再点（想排队可以去聊天里发消息）",
   "schedules.openChat": "打开任务聊天",
   "schedules.nextRun": "下次运行：{time}",
   "schedules.nextRunOff": "已停用，不会自动运行",

@@ -1544,6 +1544,14 @@ async def run_schedule_now(schedule_id: str):
             409,
             api_error("schedule_unavailable", "This task's chat is archived, so the task cannot run."),
         )
+    if store.active_run_for_conversation(schedule.conversation_id) is not None:
+        # "Run now" means now: a second run would only queue behind the one in flight, so
+        # the button says so instead of quietly spending another model call. Sending a
+        # message in the chat is how you queue on purpose, and that path still queues.
+        raise HTTPException(
+            409,
+            api_error("schedule_unavailable", "A Run is already going in this task's chat."),
+        )
     try:
         message, run, queued = await service.start(
             schedule.conversation_id, schedule.prompt, tuple(schedule.capability_refs)

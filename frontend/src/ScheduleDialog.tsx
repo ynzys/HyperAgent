@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { X } from "lucide-react";
-import type { Project, Schedule } from "./api";
+import { api, type Project, type Schedule } from "./api";
 import { useI18n } from "./i18n";
+import { subscribeRuntimeEvents } from "./runtime-events";
 import { ScheduleForm } from "./ScheduleForm";
 import { ScheduleTaskState } from "./ScheduleTaskState";
 import { useScheduleTaskActions, type ScheduleTaskActionHandlers } from "./useScheduleTaskActions";
@@ -58,6 +59,20 @@ export function ScheduleDialog({
     onStarted: (started) => onOpenConversation?.(started.project_id, started.conversation_id),
   };
   const actions = useScheduleTaskActions(handlers);
+
+  // Runs start and finish inside the Runtime, so a dialog left open keeps following the
+  // task it shows: "running" has to become "finished" (and the button it blocks come back)
+  // without closing and reopening it.
+  useEffect(() => {
+    if (!schedule) return;
+    return subscribeRuntimeEvents(() => {
+      void api.schedules()
+        .then((list) => list.find((item) => item.id === schedule.id))
+        .then((fresh) => { if (fresh) setCurrent(fresh); })
+        .catch(() => undefined);
+    });
+    // The dialog shows one task; a different one remounts through the caller instead.
+  }, [schedule]);
 
   // A modal that cannot be left by keyboard is a trap; the settings page it opens over has
   // its own Escape handling, so this only listens while it is on screen.

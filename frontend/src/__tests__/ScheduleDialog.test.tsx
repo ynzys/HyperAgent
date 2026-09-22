@@ -1,6 +1,6 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { api, type Project, type Schedule } from "../api";
+import { api, type Project, type RuntimeRunEvent, type Schedule } from "../api";
 import { ScheduleDialog } from "../ScheduleDialog";
 
 const project: Project = {
@@ -244,5 +244,32 @@ describe("ScheduleDialog", () => {
     expect(screen.getByRole("button", { name: "Run now" })).toBeDisabled();
     expect(runScheduleNow).not.toHaveBeenCalled();
     expect(updateSchedule).not.toHaveBeenCalled();
+  });
+
+  it("blocks Run now while a run is going, and follows the task until it can run again", async () => {
+    const { runScheduleNow } = mockApi();
+    let stored: Schedule = { ...task, outcome: "running" };
+    vi.spyOn(api, "schedules").mockImplementation(async () => [stored]);
+    let push: ((event: RuntimeRunEvent) => void) | null = null;
+    vi.spyOn(api, "runtimeEvents").mockImplementation((handler) => {
+      push = handler;
+      return { close: vi.fn() };
+    });
+
+    render(<ScheduleDialog projects={[project]} lockedProjectId={project.id} eyebrow="demo" schedule={stored} {...noopProps()} />);
+
+    const runNow = screen.getByRole("button", { name: "Run now" });
+    expect(runNow).toBeDisabled();
+    expect(runNow).toHaveAttribute("title", expect.stringContaining("A Run is still going"));
+    expect(runScheduleNow).not.toHaveBeenCalled();
+
+    // The Run finishes: the dialog hears about it and the button comes back.
+    stored = { ...task, outcome: "ok" };
+    await act(async () => {
+      push?.({ kind: "run.finished", conversation_id: task.conversation_id, run_id: "run-1", status: "succeeded" });
+      await Promise.resolve();
+    });
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "Run now" })).toBeEnabled());
   });
 });

@@ -146,6 +146,10 @@ export type ImProvider = "feishu" | "dingtalk" | "wecom";
 export type ImEndpoint = { provider: ImProvider; channel_id: string; subject_type: "direct" | "group"; subject_id: string; display_name?: string | null };
 export type ImBinding = { endpoint: ImEndpoint; conversation_id: string; generation: number; state: "joining" | "active"; bound_at: string };
 export type ImBindingSnapshot = { conversation_id: string; revision: number; bindings: ImBinding[] };
+export type ImDiscoveredEndpoint = { endpoint_key: string; endpoint: ImEndpoint; binding: ImBinding | null; binding_conversation_title: string | null; join_error: string | null };
+export type ImEndpointActionResult = { snapshot: ImBindingSnapshot; join_status: "delivered" | "failed" | "skipped_unbound" | "already_active"; error: string | null };
+export type ImJoinRetryResult = { endpoint_key: string; join_status: "delivered" | "failed" | "skipped_unbound"; error: string | null };
+export type ImDeliveryReceipt = { conversation_id: string; endpoint_key: string; generation: number; kind: string; status: "delivered" | "failed" | "skipped_unbound"; error: string | null; created_at: string };
 export type ImStatusEvent = { sequence: number; instance_id: string; kind: "im.bindings.changed"; conversation_id: string; snapshot: ImBindingSnapshot };
 export type MessageAttachment = { id: string; original_name: string; media_type: string; byte_size: number; width: number; height: number; created_at: string };
 export type Message = { id: string; run_id?: string | null; role: "user" | "assistant" | "system"; content: string; state: string; created_at: string; completed_at?: string | null; attachments?: MessageAttachment[] };
@@ -538,6 +542,81 @@ function validateImBindingSnapshot(value: unknown, label = "IM bindings response
     conversation_id: conversationId,
     revision: expectNumber(record, "revision", label),
     bindings,
+  };
+}
+
+function validateImEndpoint(value: unknown, label: string): ImEndpoint {
+  const endpoint = expectRecord(value, label);
+  const providerValue = expectString(endpoint, "provider", label);
+  const provider: ImProvider = providerValue === "feishu"
+    ? "feishu"
+    : providerValue === "dingtalk"
+      ? "dingtalk"
+      : providerValue === "wecom"
+        ? "wecom"
+        : invalidRuntimeResponse(label);
+  const subjectTypeValue = expectString(endpoint, "subject_type", label);
+  const subject_type: ImEndpoint["subject_type"] = subjectTypeValue === "direct"
+    ? "direct"
+    : subjectTypeValue === "group"
+      ? "group"
+      : invalidRuntimeResponse(label);
+  return {
+    provider,
+    channel_id: expectString(endpoint, "channel_id", label),
+    subject_type,
+    subject_id: expectString(endpoint, "subject_id", label),
+    display_name: optionalString(endpoint, "display_name", label),
+  };
+}
+
+function validateImDiscoveredEndpoints(value: unknown): { endpoints: ImDiscoveredEndpoint[] } {
+  const record = expectRecord(value, "IM endpoint discovery response");
+  return {
+    endpoints: expectArray(record.endpoints, "IM endpoint discovery response endpoints", (item, label) => {
+      const endpointRecord = expectRecord(item, label);
+      const endpoint = validateImEndpoint(endpointRecord.endpoint, `${label} endpoint`);
+      const bindingValue = endpointRecord.binding;
+      let binding: ImBinding | null = null;
+      if (bindingValue !== null) {
+        const bindingRecord = expectRecord(bindingValue, `${label} binding`);
+        const conversationId = expectString(bindingRecord, "conversation_id", `${label} binding`);
+        binding = validateImBindingSnapshot({ conversation_id: conversationId, revision: 0, bindings: [bindingRecord] }, label).bindings[0];
+      }
+      return {
+        endpoint_key: expectString(endpointRecord, "endpoint_key", label),
+        endpoint,
+        binding,
+        binding_conversation_title: optionalString(endpointRecord, "binding_conversation_title", label),
+        join_error: optionalString(endpointRecord, "join_error", label),
+      };
+    }),
+  };
+}
+
+function validateImEndpointActionResult(value: unknown): ImEndpointActionResult {
+  const record = expectRecord(value, "IM endpoint action response");
+  const joinStatus = expectString(record, "join_status", "IM endpoint action response");
+  if (joinStatus !== "delivered" && joinStatus !== "failed" && joinStatus !== "skipped_unbound" && joinStatus !== "already_active") {
+    return invalidRuntimeResponse("IM endpoint action response");
+  }
+  return {
+    snapshot: validateImBindingSnapshot(record.snapshot, "IM endpoint action snapshot"),
+    join_status: joinStatus,
+    error: optionalString(record, "error", "IM endpoint action response"),
+  };
+}
+
+function validateImJoinRetryResult(value: unknown): ImJoinRetryResult {
+  const record = expectRecord(value, "IM join retry response");
+  const joinStatus = expectString(record, "join_status", "IM join retry response");
+  if (joinStatus !== "delivered" && joinStatus !== "failed" && joinStatus !== "skipped_unbound") {
+    return invalidRuntimeResponse("IM join retry response");
+  }
+  return {
+    endpoint_key: expectString(record, "endpoint_key", "IM join retry response"),
+    join_status: joinStatus,
+    error: optionalString(record, "error", "IM join retry response"),
   };
 }
 
@@ -1032,6 +1111,51 @@ export const api = {
     return request<ImBindingSnapshot[]>(`/im/bindings?${query.toString()}`, undefined, false, false, (value) =>
       expectArray(value, "IM bindings response", validateImBindingSnapshot));
   },
+  imEndpoints: () => request<{ endpoints: ImDiscoveredEndpoint[] }>("/im/endpoints", undefined, false, false, validateImDiscoveredEndpoints),
+  bindImEndpoint: (conversationId: string, endpointKey: string) => request<ImEndpointActionResult>(
+    `/im/conversations/${encodeURIComponent(conversationId)}/bindings`,
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ endpoint_key: endpointKey }) },
+    false, false, validateImEndpointActionResult,
+  ),
+  unbindImEndpoint: (conversationId: string, endpointKey?: string) => {
+    const query = endpointKey ? `?endpoint_key=${encodeURIComponent(endpointKey)}` : "";
+    return request<{ removed: number; snapshot: ImBindingSnapshot }>(
+      `/im/conversations/${encodeURIComponent(conversationId)}/bindings${query}`,
+      { method: "DELETE" }, false, false,
+      (value) => {
+        const record = expectRecord(value, "IM unbind response");
+        return {
+          removed: expectNumber(record, "removed", "IM unbind response"),
+          snapshot: validateImBindingSnapshot(record.snapshot, "IM unbind snapshot"),
+        };
+      },
+    );
+  },
+  retryImJoin: (conversationId: string, endpointKey: string) => request<ImJoinRetryResult>(
+    `/im/conversations/${encodeURIComponent(conversationId)}/bindings/${encodeURIComponent(endpointKey)}/retry-join`,
+    { method: "POST" }, false, false, validateImJoinRetryResult,
+  ),
+  imRunDeliveries: (runId: string) => request<{ deliveries: ImDeliveryReceipt[] }>(
+    `/im/runs/${encodeURIComponent(runId)}/deliveries`, undefined, false, false, (value) => {
+      const record = expectRecord(value, "IM delivery response");
+      return {
+        deliveries: expectArray(record.deliveries, "IM delivery response deliveries", (item, label) => {
+          const receipt = expectRecord(item, label);
+          const status = expectString(receipt, "status", label);
+          if (status !== "delivered" && status !== "failed" && status !== "skipped_unbound") invalidRuntimeResponse(label);
+          return {
+            conversation_id: expectString(receipt, "conversation_id", label),
+            endpoint_key: expectString(receipt, "endpoint_key", label),
+            generation: expectNumber(receipt, "generation", label),
+            kind: expectString(receipt, "kind", label),
+            status,
+            error: optionalString(receipt, "error", label),
+            created_at: expectString(receipt, "created_at", label),
+          };
+        }),
+      };
+    },
+  ),
   imEvents: (handler: (event: ImStatusEvent | null) => void): RunEventStream => {
     const stream = new EventSource(`${API}/im/events`);
     let lastSequence: number | null = null;

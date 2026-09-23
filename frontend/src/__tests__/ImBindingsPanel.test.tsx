@@ -1,0 +1,157 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { api, type ImBinding, type ImDiscoveredEndpoint, type ImEndpoint } from "../api";
+import { ImBindingsPanel } from "../ImBindingsPanel";
+import { I18nProvider } from "../i18n";
+
+const conversationId = "conversation-1";
+
+function endpoint(subjectId: string, displayName: string, overrides: Partial<ImEndpoint> = {}): ImEndpoint {
+  return {
+    provider: "feishu",
+    channel_id: "bot-local",
+    subject_type: "group",
+    subject_id: subjectId,
+    display_name: displayName,
+    ...overrides,
+  };
+}
+
+function endpointKey(item: ImEndpoint) {
+  return JSON.stringify([item.provider, item.channel_id, item.subject_type, item.subject_id]);
+}
+
+function binding(item: ImEndpoint, id = conversationId): ImBinding {
+  return {
+    endpoint: item,
+    conversation_id: id,
+    generation: 1,
+    state: "active",
+    bound_at: "2026-09-23T00:00:00Z",
+  };
+}
+
+function discovered(item: ImEndpoint, current: ImBinding | null = null, title: string | null = null, joinError: string | null = null): ImDiscoveredEndpoint {
+  return {
+    endpoint_key: endpointKey(item),
+    endpoint: item,
+    binding: current,
+    binding_conversation_title: title,
+    join_error: joinError,
+  };
+}
+
+function renderPanel(bindings: ImBinding[] = [], canBind = true, run: Parameters<typeof ImBindingsPanel>[0]["run"] = null) {
+  const onBindingsChanged = vi.fn(async () => {});
+  const view = render(<I18nProvider><ImBindingsPanel
+    conversationId={conversationId}
+    canBind={canBind}
+    bindings={bindings}
+    run={run}
+    onBindingsChanged={onBindingsChanged}
+  /></I18nProvider>);
+  return { ...view, onBindingsChanged };
+}
+
+afterEach(() => vi.restoreAllMocks());
+
+describe("ImBindingsPanel", () => {
+  it("lists discovered unbound endpoints and binds the selected endpoint", async () => {
+    const room = endpoint("room-1", "Product room");
+    vi.spyOn(api, "imEndpoints").mockResolvedValue({ endpoints: [discovered(room)] });
+    const bind = vi.spyOn(api, "bindImEndpoint").mockResolvedValue({
+      snapshot: { conversation_id: conversationId, revision: 1, bindings: [binding(room)] },
+      join_status: "delivered",
+      error: null,
+    });
+    const { onBindingsChanged } = renderPanel();
+
+    fireEvent.click(screen.getByRole("button", { name: "Bind IM endpoint" }));
+    expect(await screen.findByText("Product room")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^Bind$/ }));
+
+    await waitFor(() => expect(bind).toHaveBeenCalledWith(conversationId, endpointKey(room)));
+    await waitFor(() => expect(onBindingsChanged).toHaveBeenCalledWith(conversationId));
+  });
+
+  it("shows an endpoint's current location and disables binding it elsewhere", async () => {
+    const room = endpoint("room-2", "Operations room");
+    vi.spyOn(api, "imEndpoints").mockResolvedValue({ endpoints: [discovered(room, binding(room, "conversation-elsewhere"), "Other chat")] });
+    renderPanel();
+
+    fireEvent.click(screen.getByRole("button", { name: "Bind IM endpoint" }));
+
+    expect(await screen.findByText("Bound to “Other chat”")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Already bound" })).toBeDisabled();
+  });
+
+  it("offers individual and all-endpoint unbind actions", async () => {
+    const first = endpoint("room-3", "Product room");
+    const second = endpoint("room-4", "Support room");
+    vi.spyOn(api, "imEndpoints").mockResolvedValue({ endpoints: [discovered(first, binding(first)), discovered(second, binding(second))] });
+    const unbind = vi.spyOn(api, "unbindImEndpoint").mockResolvedValue({
+      removed: 1,
+      snapshot: { conversation_id: conversationId, revision: 2, bindings: [] },
+    });
+    renderPanel([binding(first), binding(second)], false);
+
+    fireEvent.click(screen.getByRole("button", { name: "Unbind Product room" }));
+    await waitFor(() => expect(unbind).toHaveBeenCalledWith(conversationId, endpointKey(first)));
+
+    fireEvent.click(screen.getByRole("button", { name: "Unbind all" }));
+    await waitFor(() => expect(unbind).toHaveBeenCalledWith(conversationId));
+  });
+
+  it("keeps a failed join visible and lets the operator retry it", async () => {
+    const room = endpoint("room-5", "Planning room");
+    vi.spyOn(api, "imEndpoints")
+      .mockResolvedValueOnce({ endpoints: [discovered(room, binding(room), null, "temporary network error")] })
+      .mockResolvedValueOnce({ endpoints: [discovered(room, binding(room))] });
+    const retry = vi.spyOn(api, "retryImJoin").mockResolvedValue({
+      endpoint_key: endpointKey(room),
+      join_status: "delivered",
+      error: null,
+    });
+    renderPanel([binding(room)], false);
+
+    expect(await screen.findByText(/Join notice or context delivery failed: temporary network error/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Retry join notice" }));
+
+    await waitFor(() => expect(retry).toHaveBeenCalledWith(conversationId, endpointKey(room)));
+    await waitFor(() => expect(screen.queryByText(/temporary network error/)).not.toBeInTheDocument());
+  });
+
+  it("does not offer bind controls for archived conversations", async () => {
+    vi.spyOn(api, "imEndpoints").mockResolvedValue({ endpoints: [] });
+    renderPanel([], false);
+
+    expect(screen.queryByRole("button", { name: "Bind IM endpoint" })).not.toBeInTheDocument();
+  });
+
+  it("shows the latest visible delivery result for each endpoint", async () => {
+    const room = endpoint("room-6", "Launch room");
+    vi.spyOn(api, "imEndpoints").mockResolvedValue({ endpoints: [discovered(room, binding(room))] });
+    vi.spyOn(api, "imRunDeliveries").mockResolvedValue({ deliveries: [{
+      conversation_id: conversationId,
+      endpoint_key: endpointKey(room),
+      generation: 1,
+      kind: "assistant_delta",
+      status: "failed",
+      error: "fake transport offline",
+      created_at: "2026-09-23T00:00:00Z",
+    }] });
+    renderPanel([binding(room)], false, {
+      id: "run-1",
+      trigger_message_id: "message-1",
+      status: "failed",
+      sequence: 1,
+      capability_summary: null,
+      side_effect_event_count: 0,
+    });
+
+    expect(await screen.findByText("Recent delivery results")).toBeInTheDocument();
+    expect(screen.getByText("Agent reply")).toBeInTheDocument();
+    expect(screen.getByText("Delivery failed")).toBeInTheDocument();
+    expect(screen.getByText("fake transport offline")).toBeInTheDocument();
+  });
+});

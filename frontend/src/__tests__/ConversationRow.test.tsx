@@ -179,6 +179,15 @@ describe("ConversationRow scheduled task marker", () => {
     expect(screen.queryByRole("menuitem", { name: "View scheduled task" })).not.toBeInTheDocument();
   });
 
+  it("opens the selected chat's IM binding controls from its action menu", () => {
+    const onManageImBindings = vi.fn();
+    renderRow({ menuOpen: true, onManageImBindings });
+
+    fireEvent.click(screen.getByRole("menuitem", { name: "Manage IM connections" }));
+
+    expect(onManageImBindings).toHaveBeenCalledWith(conversation);
+  });
+
   it("offers the view instead of the add once a chat has a task", () => {
     renderRow({ schedule: makeSchedule(), menuOpen: true });
 

@@ -34,14 +34,14 @@ def test_binding_registry_enforces_one_endpoint_and_allows_many_endpoints() -> N
 
         first_binding = await registry.bind(first, "conversation-a")
         await registry.bind(second, "conversation-a")
-        await registry.bind(first, "conversation-b")
+        with pytest.raises(ValueError, match="unbind it there first"):
+            await registry.bind(first, "conversation-b")
 
         snapshot_a = await registry.snapshot("conversation-a")
-        assert len(snapshot_a.bindings) == 1
-        assert snapshot_a.bindings[0].endpoint == second
-        moved = await registry.snapshot("conversation-b")
-        assert [binding.endpoint for binding in moved.bindings] == [first]
-        assert moved.bindings[0].generation > first_binding.generation
+        assert len(snapshot_a.bindings) == 2
+        assert {binding.endpoint.key for binding in snapshot_a.bindings} == {first.key, second.key}
+        assert (await registry.snapshot("conversation-b")).bindings == []
+        assert snapshot_a.bindings[0].generation == first_binding.generation
 
     asyncio.run(scenario())
 
@@ -66,13 +66,17 @@ def test_binding_move_publishes_complete_empty_and_current_snapshots() -> None:
         bound = await registry.bind(endpoint("user-1"), "conversation-a")
         await subscriber.get()
 
-        await registry.bind(endpoint("user-1"), "conversation-b")
+        await registry.unbind(bound.endpoint.key, bound.generation)
+        changed_previous = await subscriber.get()
+        rebound = await registry.bind(endpoint("user-1"), "conversation-b")
         moved_here = await subscriber.get()
 
         assert (await registry.snapshot("conversation-a")).bindings == []
+        assert changed_previous.conversation_id == "conversation-a"
+        assert changed_previous.snapshot.bindings == []
         assert moved_here.conversation_id == "conversation-b"
         assert moved_here.snapshot.bindings[0].conversation_id == "conversation-b"
-        assert moved_here.snapshot.bindings[0].generation == bound.generation + 1
+        assert moved_here.snapshot.bindings[0].generation == rebound.generation
         assert moved_here.snapshot.revision == 1
         hub.unsubscribe(subscriber)
 

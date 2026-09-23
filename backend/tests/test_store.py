@@ -306,6 +306,9 @@ def test_fresh_database_is_stamped_with_the_current_schema_version(tmp_path: Pat
     assert {"provider", "platform_message_id", "message_id", "source_json"} <= {
         row["name"] for row in store.conn.execute("PRAGMA table_info(im_message_sources)")
     }
+    assert {"delivery_key", "run_id", "endpoint_key", "generation", "status"} <= {
+        row["name"] for row in store.conn.execute("PRAGMA table_info(im_delivery_receipts)")
+    }
 
 
 def test_schema_v16_adds_im_tables_without_touching_chat_history(tmp_path: Path):
@@ -346,7 +349,7 @@ def test_schema_v16_adds_im_tables_without_touching_chat_history(tmp_path: Path)
     with sqlite3.connect(database) as connection:
         for table in (
             "im_channel_configurations", "im_inbound_deduplication",
-            "im_message_sources", "im_approval_audit",
+            "im_message_sources", "im_approval_audit", "im_delivery_receipts",
         ):
             connection.execute(f"DROP TABLE {table}")
         connection.execute("PRAGMA user_version = 16")
@@ -362,9 +365,49 @@ def test_schema_v16_adds_im_tables_without_touching_chat_history(tmp_path: Path)
     assert [approval.id for approval in detail.approvals] == ["legacy-approval"]
     for table in (
         "im_channel_configurations", "im_inbound_deduplication",
-        "im_message_sources", "im_approval_audit",
+        "im_message_sources", "im_approval_audit", "im_delivery_receipts",
     ):
         assert upgraded.conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
+    upgraded.close()
+
+
+def test_schema_v17_adds_delivery_receipts_and_inbound_result_columns(tmp_path: Path):
+    database = tmp_path / "foundation.sqlite3"
+    store = Store(database)
+    timestamp = "2026-09-23T00:00:00Z"
+    store.conn.execute("DROP TABLE im_inbound_deduplication")
+    store.conn.execute(
+        """CREATE TABLE im_inbound_deduplication (
+             endpoint_key TEXT NOT NULL,
+             platform_message_id TEXT NOT NULL,
+             conversation_id TEXT,
+             received_at TEXT NOT NULL,
+             processed_at TEXT,
+             PRIMARY KEY (endpoint_key, platform_message_id)
+           )"""
+    )
+    store.conn.execute(
+        """INSERT INTO im_inbound_deduplication
+           (endpoint_key, platform_message_id, conversation_id, received_at, processed_at)
+           VALUES ('endpoint-1', 'message-1', 'conversation-1', ?, ?)""",
+        (timestamp, timestamp),
+    )
+    store.conn.execute("DROP TABLE im_delivery_receipts")
+    store.conn.execute("PRAGMA user_version = 17")
+    store.conn.commit()
+    store.close()
+
+    upgraded = Store(database)
+    inbound_columns = {
+        row["name"] for row in upgraded.conn.execute("PRAGMA table_info(im_inbound_deduplication)")
+    }
+    assert {"message_id", "run_id"} <= inbound_columns
+    assert upgraded.conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+    row = upgraded.conn.execute(
+        "SELECT conversation_id, received_at FROM im_inbound_deduplication WHERE endpoint_key = 'endpoint-1'"
+    ).fetchone()
+    assert tuple(row) == ("conversation-1", timestamp)
+    assert upgraded.conn.execute("SELECT COUNT(*) FROM im_delivery_receipts").fetchone()[0] == 0
     upgraded.close()
 
 

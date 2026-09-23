@@ -1,0 +1,342 @@
+"""S1 application ingress, per-Run relay, and test transport contracts."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+from collections.abc import AsyncIterator, Awaitable, Callable
+from typing import Any, Protocol
+
+from .bindings import BindingRegistry
+from .contracts import ImEndpoint
+
+
+class ImTransport(Protocol):
+    async def send(self, endpoint: ImEndpoint, payload: dict[str, Any]) -> None: ...
+
+
+class FakeImTransport:
+    """In-memory transport used by tests; no platform SDK or network access."""
+
+    def __init__(self) -> None:
+        self.deliveries: list[tuple[ImEndpoint, dict[str, Any]]] = []
+        self.endpoints: dict[str, ImEndpoint] = {}
+        self._inbound: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+        self._inbound_task: asyncio.Task[None] | None = None
+
+    def discover(self) -> list[ImEndpoint]:
+        return sorted(self.endpoints.values(), key=lambda item: item.key)
+
+    def register(self, endpoint: ImEndpoint) -> ImEndpoint:
+        self.endpoints[endpoint.key] = endpoint
+        return endpoint
+
+    async def send(self, endpoint: ImEndpoint, payload: dict[str, Any]) -> None:
+        self.deliveries.append((endpoint, dict(payload)))
+
+    async def receive(self) -> dict[str, Any]:
+        return await self._inbound.get()
+
+    async def start(self, handler: Callable[[ImEndpoint, str, str], Awaitable[dict[str, Any]]]) -> None:
+        if self._inbound_task and not self._inbound_task.done():
+            return
+        self._inbound_task = asyncio.create_task(self._consume(handler))
+
+    async def stop(self) -> None:
+        task, self._inbound_task = self._inbound_task, None
+        if task is None:
+            return
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        while not self._inbound.empty():
+            queued = self._inbound.get_nowait()
+            reply = queued.get("_reply")
+            if reply is not None and not reply.done():
+                reply.set_exception(RuntimeError("The Fake IM transport stopped before processing this message"))
+
+    async def submit(self, endpoint: ImEndpoint, platform_message_id: str, text: str) -> dict[str, Any]:
+        if self._inbound_task is None or self._inbound_task.done():
+            raise RuntimeError("The Fake IM transport inbound worker is not running")
+        reply = asyncio.get_running_loop().create_future()
+        await self._inbound.put({
+            "endpoint": endpoint,
+            "platform_message_id": platform_message_id,
+            "text": text,
+            "_reply": reply,
+        })
+        return await reply
+
+    async def _consume(self, handler: Callable[[ImEndpoint, str, str], Awaitable[dict[str, Any]]]) -> None:
+        while True:
+            queued = await self.receive()
+            reply = queued["_reply"]
+            try:
+                result = await handler(queued["endpoint"], queued["platform_message_id"], queued["text"])
+            except Exception as exc:
+                if not reply.done():
+                    reply.set_exception(exc)
+            else:
+                if not reply.done():
+                    reply.set_result(result)
+
+
+class ConversationIngress:
+    """Validate endpoint ownership and persist one idempotent IM input."""
+
+    def __init__(self, registry: BindingRegistry, store, service, gateway: "ImGateway") -> None:
+        self.registry = registry
+        self.store = store
+        self.service = service
+        self.gateway = gateway
+        self._endpoint_locks: dict[str, asyncio.Lock] = {}
+
+    async def start_desktop(
+        self, conversation_id: str, content: str, *args, source: str = "desktop", **kwargs,
+    ):
+        message, run, queued = await self.service.start(conversation_id, content, *args, **kwargs)
+        await self.gateway.publish_input(
+            run.id, conversation_id, message.id, content,
+            {"kind": source, "display_name": "本机操作员" if source == "desktop" else source},
+        )
+        self.gateway.attach_run(run.id)
+        return message, run, queued
+
+    async def accept(self, endpoint: ImEndpoint, platform_message_id: str, text: str) -> dict[str, Any]:
+        if not platform_message_id.strip():
+            raise ValueError("A platform message ID is required")
+        if not text.strip():
+            raise ValueError("Message text cannot be empty")
+        lock = self._endpoint_locks.setdefault(endpoint.key, asyncio.Lock())
+        async with lock:
+            binding = await self.registry.binding_for_endpoint(endpoint.key)
+            if binding is None or binding.endpoint.key != endpoint.key or binding.state != "active":
+                raise ValueError("The IM endpoint is not actively bound")
+            existing = await asyncio.to_thread(self.store.im_inbound_result, endpoint.key, platform_message_id)
+            if existing is not None:
+                return {"duplicate": True, "conversation_id": binding.conversation_id}
+            source = {
+                "endpoint_key": endpoint.key,
+                "platform_message_id": platform_message_id,
+                **endpoint.model_dump(),
+                "metadata": {"display_name": endpoint.display_name},
+            }
+            message, run, queued = await self.service.start(
+                binding.conversation_id, text, im_source=source,
+            )
+            await self.gateway.publish_input(
+                run.id, binding.conversation_id, message.id, text,
+                {"provider": endpoint.provider, "subject_type": endpoint.subject_type,
+                 "subject_id": endpoint.subject_id, "display_name": endpoint.display_name},
+            )
+            self.gateway.attach_run(run.id)
+            return {"duplicate": False, "message_id": message.id, "run_id": run.id, "queued": queued}
+
+
+class ImGateway:
+    """Own one relay task per Run and fan visible events to current generations."""
+
+    _VISIBLE_RUN_KINDS = {"assistant_delta", "approval_required", "approval_resolved", "completed", "error", "cancelled"}
+
+    def __init__(self, registry: BindingRegistry, store, service, transport: ImTransport) -> None:
+        self.registry = registry
+        self.store = store
+        self.service = service
+        self.transport = transport
+        self.ingress = ConversationIngress(registry, store, service, self)
+        self._relay_tasks: dict[str, asyncio.Task[None]] = {}
+        self._conversation_locks: dict[str, asyncio.Lock] = {}
+        self._binding_locks: dict[str, asyncio.Lock] = {}
+        self._join_errors: dict[str, str] = {}
+
+    def join_error(self, endpoint_key: str) -> str | None:
+        return self._join_errors.get(endpoint_key)
+
+    async def bind_endpoint(self, endpoint: ImEndpoint, conversation_id: str) -> dict[str, Any]:
+        """Bind an endpoint and deliver its join notice and marked context snapshot first."""
+
+        binding_lock = self._binding_locks.setdefault(endpoint.key, asyncio.Lock())
+        async with binding_lock:
+            binding = await self.registry.bind(endpoint, conversation_id)
+            if binding.state == "active":
+                return {
+                    "snapshot": await self.registry.snapshot(conversation_id),
+                    "join_status": "already_active",
+                    "error": self.join_error(endpoint.key),
+                }
+
+            status, error = await self._send_join_context(binding, allow_joining=True)
+            activated = await self.registry.activate(endpoint.key, binding.generation)
+            if not activated and status != "skipped_unbound":
+                status, error = "skipped_unbound", None
+            if status == "failed" and error:
+                self._join_errors[endpoint.key] = error
+            else:
+                self._join_errors.pop(endpoint.key, None)
+            return {
+                "snapshot": await self.registry.snapshot(conversation_id),
+                "join_status": status,
+                "error": error,
+            }
+
+    async def retry_join_context(self, conversation_id: str, endpoint_key: str) -> dict[str, str | None]:
+        binding_lock = self._binding_locks.setdefault(endpoint_key, asyncio.Lock())
+        async with binding_lock:
+            binding = await self.registry.binding_for_endpoint(endpoint_key)
+            if binding is None or binding.conversation_id != conversation_id or binding.state != "active":
+                raise ValueError("The endpoint is no longer actively bound to this Conversation")
+            status, error = await self._send_join_context(binding, allow_joining=False)
+            if status == "failed" and error:
+                self._join_errors[endpoint_key] = error
+            else:
+                self._join_errors.pop(endpoint_key, None)
+            return {"join_status": status, "error": error}
+
+    async def _send_join_context(self, binding, *, allow_joining: bool) -> tuple[str, str | None]:
+        summary_error: str | None = None
+        try:
+            messages = await asyncio.to_thread(
+                self.store.conversation_user_assistant_messages, binding.conversation_id,
+            )
+            recent_messages = [
+                {
+                    "role": getattr(message.role, "value", str(message.role)),
+                    "content": message.content[-800:],
+                }
+                for message in messages[-8:]
+            ]
+            snapshot = {
+                "label": "加入时上下文摘要",
+                "is_snapshot": True,
+                "message_count": len(messages),
+                "recent_messages": recent_messages,
+            }
+        except Exception as exc:
+            summary_error = f"Unable to prepare join context: {str(exc)[:300]}"
+            snapshot = {
+                "label": "加入时上下文摘要",
+                "is_snapshot": True,
+                "unavailable": True,
+                "notice": "加入时上下文摘要暂不可用，请在桌面端重试。",
+            }
+
+        errors: list[str] = [summary_error] if summary_error else []
+
+        async def deliver_join_context() -> None:
+            for event in (
+                {
+                    "kind": "binding.joined",
+                    "payload": {"text": "已由本机操作员加入共享会话。"},
+                },
+                {"kind": "binding.context_snapshot", "payload": snapshot},
+            ):
+                try:
+                    await self.transport.send(binding.endpoint, event)
+                except Exception as exc:
+                    errors.append(str(exc)[:300] or exc.__class__.__name__)
+            if errors:
+                try:
+                    await self.transport.send(binding.endpoint, {
+                        "kind": "binding.context_snapshot_failed",
+                        "payload": {"text": "加入时上下文摘要投递失败，请在桌面端查看并重试。"},
+                    })
+                except Exception as exc:
+                    errors.append(str(exc)[:300] or exc.__class__.__name__)
+
+        lock = self._conversation_locks.setdefault(binding.conversation_id, asyncio.Lock())
+        async with lock:
+            current = await self.registry.if_current(
+                binding.endpoint.key, binding.conversation_id, binding.generation,
+                deliver_join_context, allow_joining=allow_joining,
+            )
+        if not current:
+            return "skipped_unbound", None
+        if errors:
+            return "failed", "; ".join(error for error in errors if error)[:500]
+        return "delivered", None
+
+    def attach_run(self, run_id: str) -> None:
+        task = self._relay_tasks.get(run_id)
+        if task is None or task.done():
+            task = asyncio.create_task(self._relay_run(run_id))
+            self._relay_tasks[run_id] = task
+            task.add_done_callback(lambda completed: self._relay_tasks.pop(run_id, None) if self._relay_tasks.get(run_id) is completed else None)
+
+    async def publish_input(
+        self, run_id: str, conversation_id: str, message_id: str, text: str, source: dict[str, Any],
+    ) -> None:
+        await self._fanout(run_id, conversation_id, 0, "message.accepted", {
+            "message_id": message_id, "text": text, "source": source,
+        })
+
+    async def _relay_run(self, run_id: str) -> None:
+        run = await asyncio.to_thread(self.store.run, run_id)
+        cursor = 0
+        terminal = {"succeeded", "failed", "cancelled", "interrupted"}
+        while run.status.value not in terminal:
+            async for event in self.service.events(run_id, after_sequence=cursor):
+                cursor = event.sequence or cursor
+                if event.kind in self._VISIBLE_RUN_KINDS:
+                    await self._fanout(run_id, run.conversation_id, cursor, event.kind, event.payload)
+            run = await asyncio.to_thread(self.store.run, run_id)
+            if run.status.value not in terminal:
+                await asyncio.sleep(0.05)
+
+    async def _fanout(
+        self, run_id: str, conversation_id: str, sequence: int, kind: str, payload: dict[str, Any],
+    ) -> None:
+        # Capture generations before waiting for the Conversation's ordered stream lock.
+        # If an endpoint is unbound/rebound while queued, if_current rejects that old generation.
+        snapshot = await self.registry.snapshot(conversation_id)
+        event = {"sequence": sequence, "kind": kind, "payload": payload}
+        serialized = json.dumps(event, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
+        lock = self._conversation_locks.setdefault(conversation_id, asyncio.Lock())
+        async with lock:
+            for binding in snapshot.bindings:
+                if binding.state != "active":
+                    continue
+                delivery_key = hashlib.sha256(
+                    f"{run_id}:{sequence}:{binding.endpoint.key}:{binding.generation}:{kind}:{serialized}".encode(),
+                ).hexdigest()
+                if await asyncio.to_thread(self.store.im_delivery_exists, delivery_key):
+                    continue
+                status, error = "delivered", None
+
+                async def deliver() -> None:
+                    nonlocal status, error
+                    try:
+                        await self.transport.send(binding.endpoint, event)
+                    except Exception as exc:
+                        status, error = "failed", str(exc)[:500]
+
+                current = await self.registry.if_current(
+                    binding.endpoint.key, conversation_id, binding.generation, deliver,
+                )
+                if not current:
+                    status = "skipped_unbound"
+                await asyncio.to_thread(
+                    self.store.record_im_delivery,
+                    delivery_key=delivery_key, run_id=run_id, conversation_id=conversation_id,
+                    endpoint_key=binding.endpoint.key, generation=binding.generation,
+                    kind=kind, status=status, error=error,
+                )
+
+    async def drain(self) -> None:
+        tasks = tuple(self._relay_tasks.values())
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def decide_approval(
+        self, approval_id: str, endpoint_key: str, actor_id: str, decision,
+    ):
+        approval = await asyncio.to_thread(self.store.approval, approval_id)
+        run = await asyncio.to_thread(self.store.run, approval.run_id)
+        binding = await self.registry.binding_for_endpoint(endpoint_key)
+        if binding is None or binding.state != "active" or binding.conversation_id != run.conversation_id:
+            raise ValueError("The approving endpoint is not bound to this Conversation")
+        decided = await self.service.decide_approval(approval_id, decision)
+        await asyncio.to_thread(
+            self.store.record_im_approval_decision,
+            approval_id, endpoint_key, actor_id, decision.value,
+        )
+        return decided

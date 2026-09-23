@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 
 from .contracts import ImBinding, ImBindingSnapshot, ImEndpoint
@@ -25,7 +26,7 @@ class BindingRegistry:
         self._conversation_revisions: dict[str, int] = {}
 
     async def bind(self, endpoint: ImEndpoint, conversation_id: str) -> ImBinding:
-        """Bind an endpoint, atomically moving it away from any prior Conversation."""
+        """Bind an unbound endpoint without silently moving an existing association."""
 
         changed_conversations: set[str] = set()
         async with self._lock:
@@ -34,11 +35,9 @@ class BindingRegistry:
                 return existing
 
             if existing:
-                previous_conversation_id = existing.conversation_id
-                self._by_conversation[previous_conversation_id].discard(endpoint.key)
-                if not self._by_conversation[previous_conversation_id]:
-                    del self._by_conversation[previous_conversation_id]
-                changed_conversations.add(previous_conversation_id)
+                raise ValueError(
+                    "The IM endpoint is already bound to another Conversation; unbind it there first"
+                )
 
             generation = self._generations.get(endpoint.key, 0) + 1
             self._generations[endpoint.key] = generation
@@ -102,6 +101,44 @@ class BindingRegistry:
             revision = self._conversation_revisions.get(conversation_id, 0)
         bindings.sort(key=lambda item: (item.endpoint.provider, item.endpoint.channel_id, item.endpoint.subject_type, item.endpoint.subject_id))
         return ImBindingSnapshot(conversation_id=conversation_id, revision=revision, bindings=bindings)
+
+    async def binding_for_endpoint(self, endpoint_key: str) -> ImBinding | None:
+        async with self._lock:
+            return self._by_endpoint.get(endpoint_key)
+
+    async def if_current(
+        self, endpoint_key: str, conversation_id: str, generation: int,
+        operation: Callable[[], Awaitable[None]], *, allow_joining: bool = False,
+    ) -> bool:
+        """Serialize a final delivery check with unbind/rebind for this endpoint."""
+
+        async with self._lock:
+            current = self._by_endpoint.get(endpoint_key)
+            accepted_states = {"active", "joining"} if allow_joining else {"active"}
+            if (current is None or current.conversation_id != conversation_id
+                    or current.generation != generation or current.state not in accepted_states):
+                return False
+            await operation()
+            return True
+
+    async def unbind_conversation(self, conversation_id: str, endpoint_key: str | None = None) -> int:
+        async with self._lock:
+            endpoint_keys = set(self._by_conversation.get(conversation_id, set()))
+            if endpoint_key is not None:
+                endpoint_keys.intersection_update({endpoint_key})
+            removed: list[tuple[str, int]] = []
+            for key in endpoint_keys:
+                binding = self._by_endpoint.pop(key)
+                self._generations[key] = binding.generation + 1
+                removed.append((key, binding.generation))
+            remaining = self._by_conversation.get(conversation_id)
+            if remaining is not None:
+                remaining.difference_update(endpoint_keys)
+                if not remaining:
+                    self._by_conversation.pop(conversation_id, None)
+        if removed:
+            await self._publish_snapshot(conversation_id)
+        return len(removed)
 
     async def _publish_snapshot(self, conversation_id: str) -> None:
         async with self._lock:

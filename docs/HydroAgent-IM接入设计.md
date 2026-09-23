@@ -1,6 +1,6 @@
 # HydroAgent IM 接入设计
 
-> 状态：S0 实现中；本仓库验收以第 10 节 S0 门槛和自动化结果为准。S1 及后续阶段未实现。
+> 状态：S0、S1 实现完成。S1 自动化与隔离浏览器验收通过；当前只包含本地 `FakeImTransport`，不含真实平台 SDK 或渠道验收。S2 及后续阶段未实现。
 > 日期：2026-09-23。
 > 范围：飞书、钉钉、企业微信的本机 IM 接入，以及与 HydroAgent 桌面端 Conversation 的共享协作体验。
 
@@ -75,7 +75,7 @@ GET /im/bindings?conversation_ids=...    # 批量读取多个会话快照
 GET /im/events                         # 本机 SSE，只推送易失 IM 状态
 ```
 
-首次加载与每次 SSE 重连都读取 bindings 快照；`/im/events` 推送 `binding.changed` 与 endpoint 健康状态变化。每个事件包含全局单调递增的 `sequence`、`instance_id`、`conversation_id` 和该 Conversation 的完整当前 bindings 快照；快照携带该 Conversation 单调递增的 `revision`。前端以快照原子替换对应 Conversation 状态，并用 `revision` 丢弃旧响应。若发现 SSE 序号缺口或实例变化，前端通过批量快照接口重新读取当前会话列表状态；正常事件则直接应用事件快照。
+首次加载与每次 SSE 重连都读取 bindings 快照；`/im/events` 推送 `binding.changed` 与 endpoint 健康状态变化。每个事件包含全局单调递增的 `sequence`、`instance_id`、`conversation_id` 和该 Conversation 的完整当前 bindings 快照；快照携带该 Conversation 单调递增的 `revision`。`revision` 与状态快照在 Registry 状态锁下生成，`sequence` 由 Hub 串行分配。Hub 使用容量为 1 的合并队列，允许丢弃较旧快照；前端以快照原子替换对应 Conversation 状态，并用 `revision` 丢弃旧响应。若发现 SSE 序号缺口或实例变化，前端通过一次批量快照请求重读当前会话列表状态；正常事件则直接应用事件快照。
 
 App 重启后不存在可以可靠接收“reset”的旧 SSE 连接，因此不得依赖虚构的 `binding.reset` 事件清理 UI。新进程的快照天然为空；前端在 `/im/events` 断线、重连或 Gateway instance ID 变化时重新读取快照，从而移除过期标记。
 
@@ -531,13 +531,13 @@ Agent 可见回复              -> 广播到 E(C)
 3. 完成 `BindingRegistry` 的双向索引、generation、`joining` / `active` 状态、TTL wizard 和重启清空。
 4. 增加 bindings 快照 API、独立 IM SSE，以及会话列表/详情的只读绑定状态 UI。
 
-验证门槛（状态：实现及自动化验证完成；桌面/真机验证仍未完成）：
+验收门槛：
 
 - 单元/属性测试覆盖“一 endpoint 至多一 Conversation”“一 Conversation 多 endpoint”“解绑与重新绑定跳过旧 generation”“SSE 断线重连以快照收敛”。
 - SQLite migration 从当前发布版数据库升级成功；现有 Conversation、Message、Run、Approval 和图片附件回归测试全部通过。
 - 不启用任何真实渠道时，HydroAgent 的启动、桌面聊天和定时任务行为与改造前一致。
 
-当前实现边界：只提供渠道配置、消息来源、入站幂等预留与审批 IM 审计的 additive schema；S0 不启用渠道 transport、Ingress、出站 relay、用户绑定控制或真实平台 SDK。发布门槛中的桌面端/真机验收需在应用打包环境继续执行，不应视为已完成。
+S0 阶段边界（历史）：S0 不启用渠道 transport、统一 Ingress、出站 relay、桌面端用户绑定控制或真实平台 SDK；S1 在此基础上引入本地 fake transport 和共享投递链路。S0 的原始门槛不等于真实渠道真机验收，后者从 S2 开始执行。
 
 ### S1：统一 Ingress、Relay 与本地假渠道
 
@@ -547,14 +547,22 @@ Agent 可见回复              -> 广播到 E(C)
 2. 实现有序 fan-out、持久入站幂等、投递状态和 generation 复核。
 3. 使用仅测试可见的 `FakeImTransport`，驱动绑定、解绑、桌面消息、IM 消息、队列 Run 和 Agent 事件；不连接飞书/钉钉/企业微信。
 4. 完成桌面端主动绑定、单独解绑和全部解绑；候选 endpoint 由 Fake transport 提供。
+5. 在 S0 的 schema v17 上新增 v18 迁移，扩展入站结果关联字段并增加投递回执表。
 
-验证门槛：
+验证门槛（状态：通过）：
 
-- 同一 IM message ID 重放不产生第二条 Message、Run、广播或审批卡片。
-- 多个输入加入同一 queued Run 时，每条源消息仅广播一次，助手回复也仅广播一次。
-- 桌面端输入和定时触发的可见回复在绑定会话中均可被 fake endpoint 收到。
-- 加入摘要先于任何实时消息；解绑、重新绑定和投递失败不会误投旧 endpoint。
-- 后端测试 + 前端组件/浏览器测试验证列表实时标记、详情状态和解绑交互。
+- [x] 同一 IM message ID 重放不产生第二条 Message、Run、广播或审批卡片。
+- [x] 多个输入加入同一 queued Run 时，每条源消息仅广播一次，助手回复也仅广播一次。
+- [x] 桌面端输入和定时触发的可见回复在绑定会话中均可被 fake endpoint 收到。
+- [x] 加入摘要先于任何实时消息；解绑、重新绑定和投递失败不会误投旧 endpoint。
+- [x] 后端测试 + 前端组件/浏览器测试验证列表实时标记、详情状态和解绑交互。
+
+实现与验收记录：
+
+- schema 当前版本为 18：S0 的 v17 到 S1 的 v18 是连续迁移，不是预留版本；`test_schema_v17_adds_delivery_receipts_and_inbound_result_columns` 的 v17 指被升级的起始版本。
+- 后端全量测试 723 passed；前端全量测试 438 passed；前端生产构建通过（有既有 bundle size 提示）。
+- 使用临时数据目录和本地 Fake endpoints 完成浏览器验收：单/多绑定列表标记、绑定位置与禁用状态、单独/全部解绑均通过；失败提示由 Playwright 临时 route 模拟 `join_status=failed` 响应验证，真实 Fake transport 的失败语义由后端测试覆盖。桌面与窄屏布局没有横向溢出，未发送真实平台消息。
+- 浏览器控制台只观察到 `/favicon.ico` 404；运行时 API 请求与 S1 操作未报错。真实渠道、打包桌面端和真机回归归入 S2+。
 
 ### S2：飞书文本共享会话
 

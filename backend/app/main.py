@@ -38,7 +38,8 @@ from .product import (
     resolve_state_root,
 )
 from .agents import AgentManager
-from .im import BindingRegistry, BindingWizardRegistry, ImStatusHub
+from .im import BindingRegistry, BindingWizardRegistry, FakeImTransport, ImEndpoint, ImStatusHub
+from .im.gateway import ConversationIngress, ImGateway
 from .model_catalog import (
     PROBE_UNSUPPORTED,
     DiscoveredModel,
@@ -118,6 +119,11 @@ im_binding_registry = BindingRegistry(im_status_hub)
 im_binding_wizards = BindingWizardRegistry()
 
 
+fake_im_transport = FakeImTransport()
+im_gateway = ImGateway(im_binding_registry, store, service, fake_im_transport)
+conversation_ingress = im_gateway.ingress
+
+
 async def start_scheduled_run(
     conversation_id: str,
     content: str,
@@ -130,7 +136,9 @@ async def start_scheduled_run(
     permission policy: the task introduces no permission of its own.
     """
 
-    _message, run, _queued = await service.start(conversation_id, content, capability_refs)
+    _message, run, _queued = await conversation_ingress.start_desktop(
+        conversation_id, content, capability_refs, source="schedule",
+    )
     return run
 
 
@@ -177,11 +185,13 @@ async def lifespan(_app: FastAPI):
             logger.debug("Runtime dependency prewarm failed", exc_info=True)
 
     await im_binding_registry.clear()
+    await fake_im_transport.start(conversation_ingress.accept)
     prewarm_task = asyncio.create_task(prewarm_runtime_dependencies())
     schedule_scheduler.start()
     try:
         yield
     finally:
+        await fake_im_transport.stop()
         await schedule_scheduler.stop()
         await im_binding_registry.clear()
         if not prewarm_task.done():
@@ -363,6 +373,34 @@ class ProjectImageAttachmentRequest(BaseModel):
 class ApprovalDecisionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    decision: ApprovalDecision
+
+
+class ImBindingRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    endpoint_key: str = Field(min_length=1, max_length=2_000)
+
+
+class FakeImEndpointRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    endpoint: ImEndpoint
+
+
+class FakeImInboundRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    endpoint_key: str = Field(min_length=1, max_length=2_000)
+    platform_message_id: str = Field(min_length=1, max_length=512)
+    text: str = Field(min_length=1, max_length=100_000)
+
+
+class ImApprovalDecisionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    endpoint_key: str = Field(min_length=1, max_length=2_000)
+    actor_id: str = Field(min_length=1, max_length=512)
     decision: ApprovalDecision
 
 
@@ -2196,18 +2234,21 @@ async def delete_conversation(conversation_id: str):
 async def send_message(conversation_id: str, body: SendMessageRequest):
     try:
         if body.capability_refs or body.attachment_ids or body.agent_mode or body.explicit_agent:
-            message, run, queued = await service.start(
+            message, run, queued = await conversation_ingress.start_desktop(
                 conversation_id,
                 body.content,
                 tuple(body.capability_refs),
                 tuple(body.attachment_ids),
+                source="desktop",
                 agent_mode=body.agent_mode,
                 explicit_agent=body.explicit_agent,
             )
         else:
             # Preserve the legacy two-argument service seam for ordinary chat
             # and older integrations; no refs means no MCP resolution.
-            message, run, queued = await service.start(conversation_id, body.content)
+            message, run, queued = await conversation_ingress.start_desktop(
+                conversation_id, body.content, source="desktop",
+            )
         return {"message": message, "run": run_summary_response(run), "queued": queued}
     except KeyError as exc:
         logger.warning("Unable to send message conversation_id=%s: %s", conversation_id, exc)
@@ -2276,6 +2317,111 @@ async def im_conversation_bindings(conversation_id: str):
     except KeyError as exc:
         raise HTTPException(404, api_error("conversation_not_found", str(exc))) from exc
     return await im_binding_registry.snapshot(conversation_id)
+
+
+@app.get("/im/endpoints")
+async def list_im_endpoints():
+    """List locally registered S1 FakeImTransport endpoints and their bindings."""
+
+    endpoints = []
+    for endpoint in fake_im_transport.discover():
+        binding = await im_binding_registry.binding_for_endpoint(endpoint.key)
+        title = None
+        if binding:
+            try:
+                title = store.conversation_summary(binding.conversation_id).title
+            except KeyError:
+                title = None
+        endpoints.append({
+            "endpoint_key": endpoint.key,
+            "endpoint": endpoint,
+            "binding": binding.model_dump(mode="json") if binding else None,
+            "binding_conversation_title": title,
+            "join_error": im_gateway.join_error(endpoint.key),
+        })
+    return {
+        "endpoints": endpoints,
+    }
+
+
+@app.post("/im/fake/endpoints")
+async def register_fake_im_endpoint(body: FakeImEndpointRequest):
+    """Register a synthetic endpoint; this never connects to an IM platform."""
+
+    return {"endpoint": fake_im_transport.register(body.endpoint)}
+
+
+@app.post("/im/conversations/{conversation_id}/bindings")
+async def bind_im_endpoint(conversation_id: str, body: ImBindingRequest):
+    try:
+        conversation = store.conversation_summary(conversation_id)
+    except KeyError as exc:
+        raise HTTPException(404, api_error("conversation_not_found", str(exc))) from exc
+    if conversation.lifecycle_state != ConversationState.ACTIVE:
+        raise HTTPException(409, api_error("conversation_unavailable", "Only active Conversations can bind an IM endpoint"))
+    endpoint = fake_im_transport.endpoints.get(body.endpoint_key)
+    if endpoint is None:
+        raise HTTPException(404, api_error("im_endpoint_not_found", "The Fake IM endpoint was not discovered"))
+    try:
+        return await im_gateway.bind_endpoint(endpoint, conversation_id)
+    except ValueError as exc:
+        raise HTTPException(409, api_error("im_binding_conflict", str(exc))) from exc
+
+
+@app.post("/im/conversations/{conversation_id}/bindings/{endpoint_key}/retry-join")
+async def retry_im_endpoint_join(conversation_id: str, endpoint_key: str):
+    try:
+        result = await im_gateway.retry_join_context(conversation_id, endpoint_key)
+        return {"endpoint_key": endpoint_key, **result}
+    except ValueError as exc:
+        raise HTTPException(409, api_error("im_binding_conflict", str(exc))) from exc
+
+
+@app.delete("/im/conversations/{conversation_id}/bindings")
+async def unbind_im_endpoints(conversation_id: str, endpoint_key: str | None = None):
+    try:
+        store.conversation_summary(conversation_id)
+    except KeyError as exc:
+        raise HTTPException(404, api_error("conversation_not_found", str(exc))) from exc
+    removed = await im_binding_registry.unbind_conversation(conversation_id, endpoint_key)
+    return {"removed": removed, "snapshot": await im_binding_registry.snapshot(conversation_id)}
+
+
+@app.post("/im/fake/inbound")
+async def fake_im_inbound(body: FakeImInboundRequest):
+    endpoint = fake_im_transport.endpoints.get(body.endpoint_key)
+    if endpoint is None:
+        raise HTTPException(404, api_error("im_endpoint_not_found", "The Fake IM endpoint was not discovered"))
+    try:
+        return await fake_im_transport.submit(endpoint, body.platform_message_id, body.text)
+    except ValueError as exc:
+        raise HTTPException(409, api_error("im_ingress_rejected", str(exc))) from exc
+    except (KeyError, RuntimeError) as exc:
+        raise HTTPException(409, api_error("im_ingress_unavailable", str(exc))) from exc
+
+
+@app.post("/im/approvals/{approval_id}/decision")
+async def decide_im_approval(approval_id: str, body: ImApprovalDecisionRequest):
+    try:
+        approval, run = await im_gateway.decide_approval(
+            approval_id, body.endpoint_key, body.actor_id, body.decision,
+        )
+        return {"approval": approval, "run": run}
+    except KeyError as exc:
+        raise HTTPException(404, api_error("approval_not_found", str(exc))) from exc
+    except ValueError as exc:
+        raise HTTPException(403, api_error("im_approval_forbidden", str(exc))) from exc
+    except RuntimeError as exc:
+        raise HTTPException(409, api_error("approval_unavailable", str(exc))) from exc
+
+
+@app.get("/im/runs/{run_id}/deliveries")
+async def im_run_deliveries(run_id: str):
+    try:
+        store.run(run_id)
+    except KeyError as exc:
+        raise HTTPException(404, api_error("run_not_found", str(exc))) from exc
+    return {"deliveries": store.im_delivery_receipts(run_id)}
 
 
 @app.get("/im/events")

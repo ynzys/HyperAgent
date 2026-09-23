@@ -4,6 +4,7 @@ import type { Approval, ApprovalDecision, Detail, ImBinding, Message, MessageAtt
 import type { ChatDensity } from "./appearance-types";
 import { ApprovalCard } from "./ApprovalCard";
 import { Composer } from "./Composer";
+import { ImBindingsPanel } from "./ImBindingsPanel";
 import { type MessageKey, useI18n } from "./i18n";
 import { MessageView, visibleUserMessageContent } from "./MessageView";
 import { RunTimeline } from "./RunTimeline";
@@ -54,6 +55,7 @@ type ConversationWorkbenchProps = {
   chatDensity: ChatDensity;
   composerProps: ComponentProps<typeof Composer>;
   onCreateConversation: () => void;
+  onImBindingsChanged: (conversationId: string) => Promise<void>;
   onPreviewImage: (attachment: MessageAttachment) => void;
   onOpenReference: (reference: ChatReference) => void;
   onDecideApproval: (approvalId: string, decision: ApprovalDecision) => void;
@@ -62,7 +64,7 @@ type ConversationWorkbenchProps = {
   onTogglePreviewMaximized: () => void;
 };
 
-export function ConversationWorkbench({ project, detail, imBindings, loading, hidden, sidebarCollapsed, previewOpen, previewMaximized, isRunning, activeRunId, decidingApprovalId, transcriptFollowRef: shouldFollowTranscriptRef, chatDensity, composerProps, onCreateConversation, onPreviewImage, onOpenReference, onDecideApproval, onToggleSidebar, onTogglePreview, onTogglePreviewMaximized }: ConversationWorkbenchProps) {
+export function ConversationWorkbench({ project, detail, imBindings, loading, hidden, sidebarCollapsed, previewOpen, previewMaximized, isRunning, activeRunId, decidingApprovalId, transcriptFollowRef: shouldFollowTranscriptRef, chatDensity, composerProps, onCreateConversation, onImBindingsChanged, onPreviewImage, onOpenReference, onDecideApproval, onToggleSidebar, onTogglePreview, onTogglePreviewMaximized }: ConversationWorkbenchProps) {
   const { t } = useI18n();
   const transcriptRef = useRef<HTMLDivElement>(null);
   const transcriptContentRef = useRef<HTMLDivElement>(null);
@@ -284,16 +286,13 @@ export function ConversationWorkbench({ project, detail, imBindings, loading, hi
     </header>
     {loading ? <section className="empty-stage" role="status"><div className="empty-index">...</div><h2>{t("chat.loadingChat")}</h2></section> : !detail ? <section className="empty-stage"><div className="empty-index">01</div><h2>{t("chat.startInProject")}</h2><p>{project ? t("chat.createChatDescription") : t("chat.welcome")}</p>{project && <button className="primary" onClick={onCreateConversation}>{t("workspace.newChat")}</button>}</section> : <>
       {archived && <div className="archived-conversation-notice" role="status">{t("chat.archivedNotice")}</div>}
-      <section className="conversation-im-bindings" aria-label={t("chat.imBindings")}>
-        <span className="conversation-im-bindings-label">{t("chat.imBindings")}</span>
-        {imBindings.length === 0
-          ? <span className="conversation-im-bindings-empty">{t("chat.imNotConnected")}</span>
-          : <ul>{imBindings.map((binding) => <li key={`${binding.endpoint.provider}:${binding.endpoint.channel_id}:${binding.endpoint.subject_type}:${binding.endpoint.subject_id}`}>
-              <span>{binding.endpoint.display_name || binding.endpoint.subject_id}</span>
-              <span className="conversation-im-provider">{t(binding.endpoint.provider === "feishu" ? "chat.imProviderFeishu" : binding.endpoint.provider === "dingtalk" ? "chat.imProviderDingtalk" : "chat.imProviderWecom")} · {binding.endpoint.channel_id} · {t(binding.endpoint.subject_type === "direct" ? "chat.imSubjectDirect" : "chat.imSubjectGroup")}</span>
-              <span className={`conversation-im-state ${binding.state}`}>{binding.state === "active" ? t("chat.imActive") : t("chat.imJoining")}</span>
-            </li>)}</ul>}
-      </section>
+      <ImBindingsPanel
+        conversationId={detail.conversation.id}
+        canBind={detail.conversation.lifecycle_state === "active"}
+        bindings={imBindings}
+        run={detail.runs[0] || null}
+        onBindingsChanged={onImBindingsChanged}
+      />
       <div className="transcript-shell">
         <div className="transcript" ref={transcriptRef} onScroll={(event) => updateTranscriptFollowState(event.currentTarget)} onClickCapture={rememberClickedAnchor}>
           <div className="transcript-content" ref={transcriptContentRef}>

@@ -78,6 +78,59 @@ describe("api.send", () => {
   });
 });
 
+describe("IM binding APIs", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const endpoint = {
+    provider: "feishu",
+    channel_id: "bot-local",
+    subject_type: "group",
+    subject_id: "room-1",
+    display_name: "Product room",
+  };
+
+  it("validates locally discovered endpoint ownership and location", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({ endpoints: [{
+      endpoint_key: JSON.stringify(["feishu", "bot-local", "group", "room-1"]),
+      endpoint,
+      binding: null,
+      binding_conversation_title: null,
+      join_error: null,
+    }] }), { status: 200 })));
+
+    await expect(api.imEndpoints()).resolves.toMatchObject({
+      endpoints: [{ endpoint, binding: null, binding_conversation_title: null, join_error: null }],
+    });
+  });
+
+  it("uses the local write token when it binds a discovered endpoint", async () => {
+    const snapshot = {
+      conversation_id: "conversation-1",
+      revision: 2,
+      bindings: [{
+        endpoint,
+        conversation_id: "conversation-1",
+        generation: 1,
+        state: "active",
+        bound_at: "2026-09-23T00:00:00Z",
+      }],
+    };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(runtimeTokenResponse())
+      .mockResolvedValueOnce(new Response(JSON.stringify({ snapshot, join_status: "delivered", error: null }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(api.bindImEndpoint("conversation-1", JSON.stringify(["feishu", "bot-local", "group", "room-1"])))
+      .resolves.toMatchObject({ snapshot, join_status: "delivered" });
+
+    expect(fetchMock).toHaveBeenNthCalledWith(2,
+      "http://127.0.0.1:8765/im/conversations/conversation-1/bindings",
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ endpoint_key: JSON.stringify(["feishu", "bot-local", "group", "room-1"]) }) }),
+    );
+    expectRuntimeToken(fetchMock.mock.calls[1][1]);
+  });
+});
+
 describe("api response validation", () => {
   afterEach(() => vi.unstubAllGlobals());
 

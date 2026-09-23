@@ -499,6 +499,7 @@ class RuntimeService:
         *,
         agent_mode: str | None = None,
         explicit_agent: str | None = None,
+        im_source: dict[str, Any] | None = None,
     ):
         """Synchronous SQLite work for start(), run off the event loop."""
 
@@ -567,7 +568,7 @@ class RuntimeService:
                         capability_snapshot["web_research"] = self._web_research_snapshot()
                 if capability_snapshot != queued_run.capability_snapshot:
                     queued_run = self.store.update_run_capability_snapshot(queued_run.id, capability_snapshot)
-            user_message = self.store.append_queued_run_input(queued_run.id, content, attachment_ids)
+            user_message = self.store.append_queued_run_input(queued_run.id, content, attachment_ids, im_source)
             logger.info("Message joined queued Run %s for conversation %s", queued_run.id, conversation_id)
             return "queued_join", user_message, queued_run
 
@@ -613,6 +614,7 @@ class RuntimeService:
             capability_snapshot,
             permission_policy,
             attachment_ids,
+            im_source,
         )
         return "begin", user_message, run
 
@@ -625,6 +627,7 @@ class RuntimeService:
         *,
         agent_mode: str | None = None,
         explicit_agent: str | None = None,
+        im_source: dict[str, Any] | None = None,
     ):
         """Persist a Run and start it when it reaches the front of the queue."""
 
@@ -637,6 +640,7 @@ class RuntimeService:
                 attachment_ids,
                 agent_mode=agent_mode,
                 explicit_agent=explicit_agent,
+                im_source=im_source,
             )
             if kind == "queued_join":
                 return user_message, run, True

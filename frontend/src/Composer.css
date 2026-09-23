@@ -618,6 +618,9 @@
 }
 
 @media (max-width: 570px) {
+  .composer-controls { flex-wrap: wrap; }
+  .composer-controls-spacer { display: none; }
+  .composer-controls .model-picker { flex-basis: 196px; margin-left: auto; }
   .composer-status-row { align-items: flex-end; }
   .context-usage { margin-left: auto; }
   .composer-network-menu {

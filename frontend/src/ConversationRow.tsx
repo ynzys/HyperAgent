@@ -16,6 +16,7 @@ export type ConversationRowProps = {
   imBindings?: ImBinding[];
   scheduleBusy?: boolean;
   onOpenSchedule?: (item: Conversation) => void;
+  onManageImBindings?: (item: Conversation) => void;
   onAddSchedule?: (item: Conversation) => void;
   onToggleSchedule?: (item: Conversation, schedule: Schedule) => void;
   menuOpen: boolean;
@@ -40,7 +41,7 @@ function conversationUpdatedAt(value: string) {
 }
 
 export function ConversationRow({
-  item, selected, runActive, runStatus, schedule = null, imBindings = [], scheduleBusy = false, onOpenSchedule, onAddSchedule, onToggleSchedule, menuOpen, renaming, renameValue, busy,
+  item, selected, runActive, runStatus, schedule = null, imBindings = [], scheduleBusy = false, onOpenSchedule, onManageImBindings, onAddSchedule, onToggleSchedule, menuOpen, renaming, renameValue, busy,
   onSelect, onToggleMenu, onOpenMenu, onBeginRename, onRename, onRenameValueChange,
   onCancelRename, onArchive, onRestore, onDelete, onPinToTop,
 }: ConversationRowProps) {
@@ -119,6 +120,7 @@ export function ConversationRow({
         <button type="button" ref={triggerRef} className="conversation-menu-trigger" aria-label={t("workspace.chatActionsFor", { name: item.title })} aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => onToggleMenu(item.id)} disabled={busy}><MoreHorizontal size={16} /></button>
         {menuOpen && <div ref={menuRef} className={`conversation-menu${opensUp ? " opens-up" : ""}`} role="menu" aria-label={t("workspace.actionsFor", { name: item.title })} onKeyDown={(event) => handleMenuKeyDown(event, menuRef.current, closeMenu, triggerRef)}>
           <button type="button" role="menuitem" onClick={() => onPinToTop(item)} disabled={busy}><Pin size={14} /> {t("workspace.pinToTop")}</button>
+          {!archived && onManageImBindings && <button type="button" role="menuitem" onClick={() => onManageImBindings(item)} disabled={busy}><MessageCircle size={14} /> {t("chat.imManageBindings")}</button>}
           {schedule && onOpenSchedule && <button type="button" role="menuitem" onClick={() => onOpenSchedule(item)} disabled={busy}><Clock size={14} /> {t("workspace.openSchedule")}</button>}
           {!schedule && !archived && onAddSchedule && <button type="button" role="menuitem" onClick={() => onAddSchedule(item)} disabled={busy}><Clock size={14} /> {t("workspace.addSchedule")}</button>}
           <button type="button" role="menuitem" onClick={() => onBeginRename(item)} disabled={busy}><Pencil size={14} /> {t("workspace.rename")}</button>

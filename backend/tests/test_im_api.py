@@ -42,3 +42,80 @@ def test_im_binding_snapshot_is_ephemeral_and_routes_are_registered(tmp_path, mo
     assert "/im/conversations/{conversation_id}/bindings" in registered
     assert "/im/bindings" in registered
     assert "/im/events" in registered
+
+
+def test_fake_endpoint_binding_is_explicit_and_context_failure_can_be_retried(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
+    import app.main as main
+
+    main = importlib.reload(main)
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    project = main.store.open_project(str(workspace))
+    conversation = main.store.create_conversation(project.id)
+    other_conversation = main.store.create_conversation(project.id)
+    endpoint = ImEndpoint(
+        provider="feishu",
+        channel_id="fake-bot",
+        subject_type="group",
+        subject_id="product-room",
+        display_name="Product room",
+    )
+
+    with TestClient(main.app) as client:
+        registered = client.post("/im/fake/endpoints", json={"endpoint": endpoint.model_dump()})
+        assert registered.status_code == 200
+        discovered = client.get("/im/endpoints").json()["endpoints"]
+        assert discovered[0]["binding"] is None
+        assert discovered[0]["binding_conversation_title"] is None
+
+        original_send = main.fake_im_transport.send
+        fail_snapshot_once = True
+
+        async def fail_snapshot_once_send(target, payload):
+            nonlocal fail_snapshot_once
+            if payload["kind"] == "binding.context_snapshot" and fail_snapshot_once:
+                fail_snapshot_once = False
+                raise RuntimeError("temporary fake delivery failure")
+            await original_send(target, payload)
+
+        monkeypatch.setattr(main.fake_im_transport, "send", fail_snapshot_once_send)
+        bound = client.post(
+            f"/im/conversations/{conversation.id}/bindings",
+            json={"endpoint_key": endpoint.key},
+        )
+        assert bound.status_code == 200
+        result = bound.json()
+        assert result["join_status"] == "failed"
+        assert "temporary fake delivery failure" in result["error"]
+        assert result["snapshot"]["bindings"][0]["state"] == "active"
+        assert [payload["kind"] for _target, payload in main.fake_im_transport.deliveries] == [
+            "binding.joined", "binding.context_snapshot_failed",
+        ]
+
+        discovered = client.get("/im/endpoints").json()["endpoints"][0]
+        assert discovered["binding_conversation_title"] == conversation.title
+        assert "temporary fake delivery failure" in discovered["join_error"]
+
+        conflict = client.post(
+            f"/im/conversations/{other_conversation.id}/bindings",
+            json={"endpoint_key": endpoint.key},
+        )
+        assert conflict.status_code == 409
+        current = client.get(f"/im/conversations/{conversation.id}/bindings").json()
+        assert current["bindings"][0]["conversation_id"] == conversation.id
+
+        retry = client.post(
+            f"/im/conversations/{conversation.id}/bindings/{endpoint.key}/retry-join",
+        )
+        assert retry.status_code == 200
+        assert retry.json()["join_status"] == "delivered"
+        assert client.get("/im/endpoints").json()["endpoints"][0]["join_error"] is None
+
+        unbound = client.delete(
+            f"/im/conversations/{conversation.id}/bindings",
+            params={"endpoint_key": endpoint.key},
+        )
+        assert unbound.status_code == 200
+        assert unbound.json()["removed"] == 1
+        assert unbound.json()["snapshot"]["bindings"] == []

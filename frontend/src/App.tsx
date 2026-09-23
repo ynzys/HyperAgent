@@ -389,6 +389,17 @@ export function App() {
     setScheduleDialog({ project: owner, schedule, conversation: null });
   }
 
+  async function openConversationImBindings(item: Conversation, owner: Project) {
+    dispatch({ type: "SET", key: "openConversationMenuId", value: null });
+    await selectConversation(item.id, owner);
+    window.requestAnimationFrame(() => {
+      const panel = [...document.querySelectorAll<HTMLElement>("[data-im-bindings-panel]")]
+        .find((candidate) => candidate.dataset.imBindingsPanel === item.id);
+      panel?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      panel?.focus({ preventScroll: true });
+    });
+  }
+
   /** The other menu entry: give this chat a task, without leaving the chat list. */
   function addConversationSchedule(item: Conversation) {
     dispatch({ type: "SET", key: "openConversationMenuId", value: null });
@@ -953,6 +964,7 @@ export function App() {
         onOpenConversationSchedule={openConversationSchedule}
         onAddConversationSchedule={addConversationSchedule}
         onToggleConversationSchedule={(item, schedule) => void toggleConversationSchedule(item, schedule)}
+        onManageImBindings={(item, owner) => void openConversationImBindings(item, owner)}
       />
     </WorkspaceSidebar>
     }
@@ -971,6 +983,7 @@ export function App() {
       decidingApprovalId={decidingApprovalId}
       chatDensity={state.chatDensity}
       transcriptFollowRef={shouldFollowTranscriptRef}
+      onImBindingsChanged={(conversationId) => refreshImBindings([conversationId])}
       composerProps={{
         conversationId: state.conversation?.conversation.id || "",
         project: state.project,

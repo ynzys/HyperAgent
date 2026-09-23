@@ -1,0 +1,267 @@
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from types import SimpleNamespace
+
+from app.im import BindingRegistry, FakeImTransport, ImEndpoint, ImStatusHub
+from app.im.gateway import ConversationIngress, ImGateway
+from app.models import ApprovalDecision, RunStatus
+from app.store import Store
+
+
+def endpoint(subject_id: str, *, display_name: str | None = None) -> ImEndpoint:
+    return ImEndpoint(
+        provider="feishu",
+        channel_id="local-fake",
+        subject_type="group",
+        subject_id=subject_id,
+        display_name=display_name or subject_id,
+    )
+
+
+def create_conversation(tmp_path: Path) -> tuple[Store, str]:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    store = Store(tmp_path / "state" / "foundation.sqlite3")
+    project = store.open_project(str(workspace))
+    conversation = store.create_conversation(project.id)
+    return store, conversation.id
+
+
+class ControlledService:
+    def __init__(self, store: Store) -> None:
+        self.store = store
+        self.run_id: str | None = None
+        self.events_started = asyncio.Event()
+        self.release_events = asyncio.Event()
+        self.event_subscriptions = 0
+
+    async def start(self, conversation_id: str, content: str, *args, **kwargs):
+        source = kwargs.get("im_source")
+        if self.run_id:
+            run = await asyncio.to_thread(self.store.run, self.run_id)
+            if run.status == RunStatus.QUEUED:
+                message = await asyncio.to_thread(
+                    self.store.append_queued_run_input, self.run_id, content, (), source,
+                )
+                return message, run, True
+
+        message, run = await asyncio.to_thread(
+            self.store.begin_run, conversation_id, content, {}, im_source=source,
+        )
+        self.run_id = run.id
+        return message, run, False
+
+    async def events(self, run_id: str, after_sequence: int = 0):
+        self.event_subscriptions += 1
+        self.events_started.set()
+        await self.release_events.wait()
+        yield SimpleNamespace(sequence=1, kind="assistant_delta", payload={"text": "answer"})
+        yield SimpleNamespace(sequence=2, kind="reasoning", payload={"text": "private"})
+        await asyncio.to_thread(self.store.mark_run, run_id, RunStatus.SUCCEEDED)
+        yield SimpleNamespace(sequence=3, kind="completed", payload={"status": "succeeded"})
+
+
+def test_ingress_deduplicates_persistently_and_reuses_one_queued_run(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        store, conversation_id = create_conversation(tmp_path)
+        try:
+            service = ControlledService(store)
+            transport = FakeImTransport()
+            registry = BindingRegistry(ImStatusHub())
+            gateway = ImGateway(registry, store, service, transport)
+            endpoint_item = endpoint("group-1", display_name="Product group")
+            transport.register(endpoint_item)
+
+            joined = await gateway.bind_endpoint(endpoint_item, conversation_id)
+            assert joined["join_status"] == "delivered"
+            assert [event[1]["kind"] for event in transport.deliveries] == [
+                "binding.joined", "binding.context_snapshot",
+            ]
+            assert transport.deliveries[1][1]["payload"]["is_snapshot"] is True
+
+            first = await gateway.ingress.accept(endpoint_item, "platform-1", "first input")
+            await service.events_started.wait()
+            duplicate = await gateway.ingress.accept(endpoint_item, "platform-1", "first input")
+            second = await gateway.ingress.accept(endpoint_item, "platform-2", "queued input")
+            gateway.attach_run(first["run_id"])
+            gateway.attach_run(first["run_id"])
+
+            assert first["duplicate"] is False
+            assert duplicate == {"duplicate": True, "conversation_id": conversation_id}
+            assert second["duplicate"] is False
+            assert second["run_id"] == first["run_id"]
+            assert second["queued"] is True
+            assert service.event_subscriptions == 1
+
+            service.release_events.set()
+            await gateway.drain()
+
+            messages = store.conversation_detail(conversation_id).messages
+            assert [message.content for message in messages if message.role.value == "user"] == [
+                "first input", "queued input",
+            ]
+            assert store.conn.execute(
+                "SELECT COUNT(*) FROM im_inbound_deduplication WHERE endpoint_key = ?",
+                (endpoint_item.key,),
+            ).fetchone()[0] == 2
+            assert store.conn.execute(
+                "SELECT COUNT(*) FROM im_message_sources WHERE endpoint_key = ?",
+                (endpoint_item.key,),
+            ).fetchone()[0] == 2
+
+            outbound = [event for target, event in transport.deliveries if target.key == endpoint_item.key]
+            assert [event["kind"] for event in outbound].count("message.accepted") == 2
+            assert [event["kind"] for event in outbound].count("assistant_delta") == 1
+            assert not any(event["kind"] == "reasoning" for event in outbound)
+            receipts = store.im_delivery_receipts(first["run_id"])
+            assert sum(receipt["kind"] == "assistant_delta" for receipt in receipts) == 1
+        finally:
+            store.close()
+
+    asyncio.run(scenario())
+
+
+def test_queued_delivery_rechecks_generation_and_skips_rebound_endpoint(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        store, conversation_id = create_conversation(tmp_path)
+        try:
+            transport = FakeImTransport()
+            registry = BindingRegistry(ImStatusHub())
+            gateway = ImGateway(registry, store, object(), transport)
+            endpoint_item = endpoint("group-2")
+            old = await registry.bind(endpoint_item, conversation_id)
+            await registry.activate(endpoint_item.key, old.generation)
+
+            lock = gateway._conversation_locks.setdefault(conversation_id, asyncio.Lock())
+            await lock.acquire()
+            queued_delivery = asyncio.create_task(
+                gateway._fanout("run-stale", conversation_id, 1, "assistant_delta", {"text": "late"}),
+            )
+            await asyncio.sleep(0)
+            assert not queued_delivery.done()
+
+            assert await registry.unbind(endpoint_item.key, old.generation)
+            rebound = await registry.bind(endpoint_item, conversation_id)
+            await registry.activate(endpoint_item.key, rebound.generation)
+            lock.release()
+            await queued_delivery
+
+            assert transport.deliveries == []
+            receipts = store.im_delivery_receipts("run-stale")
+            assert len(receipts) == 1
+            assert receipts[0]["status"] == "skipped_unbound"
+            assert receipts[0]["generation"] == old.generation
+        finally:
+            store.close()
+
+    asyncio.run(scenario())
+
+
+def test_failed_endpoint_delivery_does_not_block_other_endpoint(tmp_path: Path) -> None:
+    class SelectivelyFailingTransport(FakeImTransport):
+        async def send(self, endpoint_item: ImEndpoint, payload: dict) -> None:
+            if endpoint_item.subject_id == "offline" and payload["kind"] == "assistant_delta":
+                raise RuntimeError("fake endpoint offline")
+            await super().send(endpoint_item, payload)
+
+    async def scenario() -> None:
+        store, conversation_id = create_conversation(tmp_path)
+        try:
+            transport = SelectivelyFailingTransport()
+            registry = BindingRegistry(ImStatusHub())
+            gateway = ImGateway(registry, store, object(), transport)
+            endpoints = [endpoint("offline"), endpoint("healthy")]
+            for endpoint_item in endpoints:
+                binding = await registry.bind(endpoint_item, conversation_id)
+                await registry.activate(endpoint_item.key, binding.generation)
+
+            await gateway._fanout("run-delivery", conversation_id, 1, "assistant_delta", {"text": "answer"})
+
+            receipts = store.im_delivery_receipts("run-delivery")
+            assert {receipt["endpoint_key"]: receipt["status"] for receipt in receipts} == {
+                endpoints[0].key: "failed",
+                endpoints[1].key: "delivered",
+            }
+            assert [(target.subject_id, event["kind"]) for target, event in transport.deliveries] == [
+                ("healthy", "assistant_delta"),
+            ]
+        finally:
+            store.close()
+
+    asyncio.run(scenario())
+
+
+def test_fake_transport_queue_calls_the_ingress_handler(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        transport = FakeImTransport()
+        endpoint_item = endpoint("queue-room")
+        transport.register(endpoint_item)
+        received: list[tuple[str, str, str]] = []
+
+        async def handler(target: ImEndpoint, message_id: str, text: str) -> dict[str, str]:
+            received.append((target.key, message_id, text))
+            return {"message_id": message_id, "accepted": "yes"}
+
+        await transport.start(handler)
+        try:
+            result = await transport.submit(endpoint_item, "queue-message", "hello")
+            assert result == {"message_id": "queue-message", "accepted": "yes"}
+            assert received == [(endpoint_item.key, "queue-message", "hello")]
+        finally:
+            await transport.stop()
+
+    asyncio.run(scenario())
+
+
+def test_im_approval_requires_current_conversation_binding_and_records_audit(tmp_path: Path) -> None:
+    class ApprovalService:
+        def __init__(self, store: Store) -> None:
+            self.store = store
+
+        async def decide_approval(self, approval_id: str, decision: ApprovalDecision):
+            approval = await asyncio.to_thread(
+                self.store.decide_approval, approval_id, decision == ApprovalDecision.APPROVE, decision.value,
+            )
+            run = await asyncio.to_thread(self.store.run, approval.run_id)
+            return approval, run
+
+    async def scenario() -> None:
+        store, conversation_id = create_conversation(tmp_path)
+        other_workspace = tmp_path / "other-workspace"
+        other_workspace.mkdir()
+        other_project = store.open_project(str(other_workspace))
+        other_conversation = store.create_conversation(other_project.id)
+        try:
+            _, run = await asyncio.to_thread(store.begin_run, conversation_id, "approval", {})
+            await asyncio.to_thread(store.mark_run, run.id, RunStatus.WAITING_APPROVAL)
+            approval = await asyncio.to_thread(store.create_approval, run.id, "tool", {"name": "write"})
+            first, second = endpoint("approval-room"), endpoint("other-room")
+            registry = BindingRegistry(ImStatusHub())
+            for endpoint_item, owner in ((first, conversation_id), (second, other_conversation.id)):
+                bound = await registry.bind(endpoint_item, owner)
+                await registry.activate(endpoint_item.key, bound.generation)
+            gateway = ImGateway(registry, store, ApprovalService(store), FakeImTransport())
+
+            try:
+                await gateway.decide_approval(approval.id, second.key, "actor-2", ApprovalDecision.APPROVE)
+                raise AssertionError("an endpoint bound to a different Conversation must be rejected")
+            except ValueError as exc:
+                assert "not bound" in str(exc)
+            assert (await asyncio.to_thread(store.approval, approval.id)).status.value == "pending"
+
+            decided, decided_run = await gateway.decide_approval(
+                approval.id, first.key, "actor-1", ApprovalDecision.APPROVE,
+            )
+            assert decided.status.value == "approved"
+            assert decided_run.id == run.id
+            audit = store.conn.execute(
+                "SELECT approval_id, endpoint_key, actor_id, decision FROM im_approval_audit WHERE approval_id = ?",
+                (approval.id,),
+            ).fetchone()
+            assert tuple(audit) == (approval.id, first.key, "actor-1", "approve")
+        finally:
+            store.close()
+
+    asyncio.run(scenario())

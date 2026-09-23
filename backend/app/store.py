@@ -63,7 +63,7 @@ from .product import LOGGER_NAME, TECHNICAL_PREFIX, rename_legacy_env_name
 
 logger = logging.getLogger(f"{LOGGER_NAME}.store")
 
-SCHEMA_VERSION = 17
+SCHEMA_VERSION = 18
 MIGRATION_BACKUP_DIR_NAME = "migration-backups"
 
 # Run states that mean "this conversation is busy right now".
@@ -356,6 +356,8 @@ class Store:
               conversation_id TEXT,
               received_at TEXT NOT NULL,
               processed_at TEXT,
+              message_id TEXT,
+              run_id TEXT,
               PRIMARY KEY (endpoint_key, platform_message_id)
             );
             CREATE TABLE IF NOT EXISTS im_message_sources (
@@ -380,8 +382,25 @@ class Store:
               decision TEXT NOT NULL,
               decided_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS im_delivery_receipts (
+              id TEXT PRIMARY KEY,
+              delivery_key TEXT NOT NULL UNIQUE,
+              run_id TEXT NOT NULL,
+              conversation_id TEXT NOT NULL,
+              endpoint_key TEXT NOT NULL,
+              generation INTEGER NOT NULL,
+              kind TEXT NOT NULL,
+              status TEXT NOT NULL,
+              error TEXT,
+              created_at TEXT NOT NULL
+            );
             """
         )
+        inbound_columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(im_inbound_deduplication)")}
+        if "message_id" not in inbound_columns:
+            self.conn.execute("ALTER TABLE im_inbound_deduplication ADD COLUMN message_id TEXT")
+        if "run_id" not in inbound_columns:
+            self.conn.execute("ALTER TABLE im_inbound_deduplication ADD COLUMN run_id TEXT")
         if version < 2:
             self._migrate_model_profiles_to_provider_registry()
         if version < 3:
@@ -451,6 +470,8 @@ class Store:
               ON im_message_sources(conversation_id, received_at);
             CREATE INDEX IF NOT EXISTS idx_im_approval_audit_approval
               ON im_approval_audit(approval_id, decided_at);
+            CREATE INDEX IF NOT EXISTS idx_im_delivery_run
+              ON im_delivery_receipts(run_id, created_at);
             """
         )
         self.conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
@@ -775,7 +796,7 @@ class Store:
                 "id", "provider", "channel_id", "enabled", "configuration_json", "created_at", "updated_at",
             },
             "im_inbound_deduplication": {
-                "endpoint_key", "platform_message_id", "conversation_id", "received_at", "processed_at",
+                "endpoint_key", "platform_message_id", "conversation_id", "received_at", "processed_at", "message_id", "run_id",
             },
             "im_message_sources": {
                 "id", "endpoint_key", "platform_message_id", "provider", "channel_id", "subject_type",
@@ -783,6 +804,10 @@ class Store:
             },
             "im_approval_audit": {
                 "id", "approval_id", "endpoint_key", "actor_id", "decision", "decided_at",
+            },
+            "im_delivery_receipts": {
+                "id", "delivery_key", "run_id", "conversation_id", "endpoint_key", "generation",
+                "kind", "status", "error", "created_at",
             },
         }
         missing: list[str] = []
@@ -1272,6 +1297,7 @@ class Store:
         capability_snapshot: dict[str, Any] | None = None,
         permission_policy: PermissionPolicy | None = None,
         attachment_ids: tuple[str, ...] = (),
+        im_source: dict[str, Any] | None = None,
     ) -> tuple[Message, Run]:
         conversation = self.conversation_summary(conversation_id)
         if conversation.lifecycle_state != ConversationState.ACTIVE:
@@ -1306,6 +1332,8 @@ class Store:
                 ),
             )
             self._upsert_run_capability_snapshot(conn, run_id, capability_snapshot_payload, timestamp)
+            if im_source is not None:
+                self._write_im_source(conn, im_source, conversation_id, message_id, run_id, timestamp)
             conn.execute("UPDATE conversations SET updated_at = ? WHERE id = ?", (timestamp, conversation_id))
         return self.message(message_id), self.run(run_id)
 
@@ -1336,7 +1364,10 @@ class Store:
             raise RuntimeError("Run capabilities can only change before execution starts")
         return self.run(run_id)
 
-    def append_queued_run_input(self, run_id: str, content: str, attachment_ids: tuple[str, ...] = ()) -> Message:
+    def append_queued_run_input(
+        self, run_id: str, content: str, attachment_ids: tuple[str, ...] = (),
+        im_source: dict[str, Any] | None = None,
+    ) -> Message:
         """Add a supplementary user message to an unstarted queued Run."""
 
         run = self.run(run_id)
@@ -1353,8 +1384,43 @@ class Store:
                 (message_id, run.conversation_id, run_id, MessageRole.USER, content, timestamp, timestamp),
             )
             self._bind_draft_attachments(conn, run.conversation_id, message_id, attachment_ids)
+            if im_source is not None:
+                self._write_im_source(conn, im_source, run.conversation_id, message_id, run_id, timestamp)
             conn.execute("UPDATE conversations SET updated_at = ? WHERE id = ?", (timestamp, run.conversation_id))
         return self.message(message_id)
+
+    @staticmethod
+    def _write_im_source(
+        conn: sqlite3.Connection, source: dict[str, Any], conversation_id: str,
+        message_id: str, run_id: str, timestamp: str,
+    ) -> None:
+        endpoint_key = source["endpoint_key"]
+        platform_message_id = source["platform_message_id"]
+        conn.execute(
+            """INSERT INTO im_inbound_deduplication
+               (endpoint_key, platform_message_id, conversation_id, received_at, processed_at, message_id, run_id)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (endpoint_key, platform_message_id, conversation_id, timestamp, timestamp, message_id, run_id),
+        )
+        conn.execute(
+            """INSERT INTO im_message_sources
+               (id, endpoint_key, platform_message_id, provider, channel_id, subject_type, subject_id,
+                conversation_id, message_id, source_json, received_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (uid(), endpoint_key, platform_message_id, source["provider"], source["channel_id"],
+             source["subject_type"], source["subject_id"], conversation_id, message_id,
+             json.dumps(source.get("metadata", {}), sort_keys=True), timestamp),
+        )
+
+    def im_inbound_result(self, endpoint_key: str, platform_message_id: str) -> tuple[Message, Run] | None:
+        row = self.conn.execute(
+            """SELECT message_id, run_id FROM im_inbound_deduplication
+               WHERE endpoint_key = ? AND platform_message_id = ?""",
+            (endpoint_key, platform_message_id),
+        ).fetchone()
+        if not row or not row["message_id"] or not row["run_id"]:
+            return None
+        return self.message(row["message_id"]), self.run(row["run_id"])
 
     @staticmethod
     def _bind_draft_attachments(
@@ -1559,6 +1625,42 @@ class Store:
                 "INSERT INTO events (id, run_id, sequence, kind, payload_json, occurred_at) VALUES (?, ?, ?, ?, ?, ?)",
                 (uid(), run_id, sequence, kind, json.dumps(payload), now()),
             )
+
+    def record_im_delivery(
+        self, *, delivery_key: str, run_id: str, conversation_id: str, endpoint_key: str,
+        generation: int, kind: str, status: str, error: str | None = None,
+    ) -> None:
+        with self.transaction() as conn:
+            conn.execute(
+                """INSERT OR IGNORE INTO im_delivery_receipts
+                   (id, delivery_key, run_id, conversation_id, endpoint_key, generation, kind, status, error, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (uid(), delivery_key, run_id, conversation_id, endpoint_key, generation, kind, status, error, now()),
+            )
+
+    def im_delivery_exists(self, delivery_key: str) -> bool:
+        return self.conn.execute(
+            "SELECT 1 FROM im_delivery_receipts WHERE delivery_key = ?",
+            (delivery_key,),
+        ).fetchone() is not None
+
+    def record_im_approval_decision(
+        self, approval_id: str, endpoint_key: str, actor_id: str, decision: str,
+    ) -> None:
+        with self.transaction() as conn:
+            conn.execute(
+                """INSERT INTO im_approval_audit (id, approval_id, endpoint_key, actor_id, decision, decided_at)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (uid(), approval_id, endpoint_key, actor_id, decision, now()),
+            )
+
+    def im_delivery_receipts(self, run_id: str) -> list[dict[str, Any]]:
+        rows = self.conn.execute(
+            """SELECT conversation_id, endpoint_key, generation, kind, status, error, created_at
+               FROM im_delivery_receipts WHERE run_id = ? ORDER BY created_at, id""",
+            (run_id,),
+        )
+        return [dict(row) for row in rows]
 
     def latest_model_usage(self, conversation_id: str) -> dict[str, Any] | None:
         """Return the latest provider token usage captured after the last compaction."""

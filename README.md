@@ -118,6 +118,7 @@ npm run build
 - [Capability extension development guide](docs/HydroAgent-能力扩展研发指南.md)
 - [Current implementation and persistence boundary](docs/HydroAgent-当前实现与持久化边界.md)
 - [Current Runtime API list](docs/HydroAgent-当前Runtime-API清单.md)
+- [IM integration design](docs/HydroAgent-IM接入设计.md)
 - [General Agent capability runtime detailed design](docs/HydroAgent-通用Agent能力运行时详细设计.md)
 - [Desktopization and contract-cleanup plan](docs/HydroAgent-桌面化与合同清理-优化计划.md)
 - [Foundation and HyperDesktop collaborative design](docs/HydroAgent-Foundation与HyperDesktop协同设计.md)

@@ -38,6 +38,7 @@ from .product import (
     resolve_state_root,
 )
 from .agents import AgentManager
+from .im import BindingRegistry, BindingWizardRegistry, ImStatusHub
 from .model_catalog import (
     PROBE_UNSUPPORTED,
     DiscoveredModel,
@@ -112,6 +113,9 @@ agent_manager = AgentManager(STATE_ROOT)
 mcp_manager = McpManager(STATE_ROOT)
 mcp_adapter = McpAdapter(mcp_manager)
 service = RuntimeService(store, skill_manager, mcp_manager, agent_manager=agent_manager)
+im_status_hub = ImStatusHub()
+im_binding_registry = BindingRegistry(im_status_hub)
+im_binding_wizards = BindingWizardRegistry()
 
 
 async def start_scheduled_run(
@@ -172,12 +176,14 @@ async def lifespan(_app: FastAPI):
             # it must not make the health endpoint fail during startup.
             logger.debug("Runtime dependency prewarm failed", exc_info=True)
 
+    await im_binding_registry.clear()
     prewarm_task = asyncio.create_task(prewarm_runtime_dependencies())
     schedule_scheduler.start()
     try:
         yield
     finally:
         await schedule_scheduler.stop()
+        await im_binding_registry.clear()
         if not prewarm_task.done():
             prewarm_task.cancel()
             try:
@@ -2239,6 +2245,59 @@ async def runtime_events(request: Request):
                 yield f"data: {json.dumps(event)}\n\n"
         finally:
             service.unsubscribe_runtime_events(queue)
+
+    return StreamingResponse(
+        stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@app.get("/im/bindings")
+async def im_bindings(conversation_ids: list[str] = Query(default=[])):
+    """Return process-local bindings for multiple conversations in one request."""
+
+    snapshots = []
+    for conversation_id in dict.fromkeys(conversation_ids):
+        try:
+            store.conversation_summary(conversation_id)
+        except KeyError as exc:
+            raise HTTPException(404, api_error("conversation_not_found", str(exc))) from exc
+        snapshots.append(await im_binding_registry.snapshot(conversation_id))
+    return snapshots
+
+
+@app.get("/im/conversations/{conversation_id}/bindings")
+async def im_conversation_bindings(conversation_id: str):
+    """Return the current process-local endpoint bindings for one Conversation."""
+
+    try:
+        store.conversation_summary(conversation_id)
+    except KeyError as exc:
+        raise HTTPException(404, api_error("conversation_not_found", str(exc))) from exc
+    return await im_binding_registry.snapshot(conversation_id)
+
+
+@app.get("/im/events")
+async def im_events(request: Request):
+    """Push lossy IM binding changes; clients reconcile each change from a snapshot."""
+
+    queue = im_status_hub.subscribe()
+
+    async def stream():
+        yield ": ready\n\n"
+        try:
+            while True:
+                try:
+                    event = await asyncio.wait_for(queue.get(), timeout=15)
+                except asyncio.TimeoutError:
+                    if await request.is_disconnected():
+                        break
+                    yield ": keep-alive\n\n"
+                    continue
+                yield f"data: {json.dumps(event.model_dump(mode='json'))}\n\n"
+        finally:
+            im_status_hub.unsubscribe(queue)
 
     return StreamingResponse(
         stream(),

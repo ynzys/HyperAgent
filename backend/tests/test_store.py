@@ -303,6 +303,69 @@ def test_fresh_database_is_stamped_with_the_current_schema_version(tmp_path: Pat
     assert {"summary_status", "summary_issue", "model_id", "context_window", "auto_compact_threshold"} <= {
         row["name"] for row in store.conn.execute("PRAGMA table_info(compactions)")
     }
+    assert {"provider", "platform_message_id", "message_id", "source_json"} <= {
+        row["name"] for row in store.conn.execute("PRAGMA table_info(im_message_sources)")
+    }
+
+
+def test_schema_v16_adds_im_tables_without_touching_chat_history(tmp_path: Path):
+    database = tmp_path / "foundation.sqlite3"
+    store = Store(database)
+    project = store.open_project(str(tmp_path))
+    conversation = store.create_conversation(project.id)
+    message = store.create_conversation_system_message(conversation.id, "legacy message")
+    timestamp = "2026-09-23T00:00:00Z"
+    with store.transaction() as conn:
+        conn.execute(
+            "INSERT INTO messages VALUES (?, ?, ?, ?, ?, 'complete', ?, ?)",
+            ("legacy-user-message", conversation.id, "legacy-run", "user", "hello", timestamp, timestamp),
+        )
+        conn.execute(
+            """INSERT INTO runs
+               (id, conversation_id, trigger_message_id, sequence, status, model_snapshot_json,
+                capability_snapshot_json, permission_policy_json, started_at, finished_at)
+               VALUES (?, ?, ?, 1, 'succeeded', '{}', '{}', '{}', ?, ?)""",
+            ("legacy-run", conversation.id, "legacy-user-message", timestamp, timestamp),
+        )
+        conn.execute(
+            """INSERT INTO approvals
+               (id, run_id, status, action_kind, action_payload_json, requested_at)
+               VALUES ('legacy-approval', 'legacy-run', 'pending', 'tool', '{}', ?)""",
+            (timestamp,),
+        )
+        conn.execute(
+            """INSERT INTO message_attachments
+               (id, conversation_id, message_id, original_name, media_type, byte_size, width, height,
+                sha256, storage_key, created_at)
+               VALUES ('legacy-image', ?, 'legacy-user-message', 'photo.png', 'image/png', 3, 1, 1,
+                       'abc', 'legacy-storage-key', ?)""",
+            (conversation.id, timestamp),
+        )
+    store.close()
+
+    with sqlite3.connect(database) as connection:
+        for table in (
+            "im_channel_configurations", "im_inbound_deduplication",
+            "im_message_sources", "im_approval_audit",
+        ):
+            connection.execute(f"DROP TABLE {table}")
+        connection.execute("PRAGMA user_version = 16")
+
+    upgraded = Store(database)
+    detail = upgraded.conversation_detail(conversation.id)
+
+    assert upgraded.conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+    assert any(item.id == message.id and item.content == "legacy message" for item in detail.messages)
+    user_message = next(item for item in detail.messages if item.id == "legacy-user-message")
+    assert user_message.attachments[0].id == "legacy-image"
+    assert [run.id for run in detail.runs] == ["legacy-run"]
+    assert [approval.id for approval in detail.approvals] == ["legacy-approval"]
+    for table in (
+        "im_channel_configurations", "im_inbound_deduplication",
+        "im_message_sources", "im_approval_audit",
+    ):
+        assert upgraded.conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
+    upgraded.close()
 
 
 def test_schema_v10_adds_the_web_search_budget_with_a_safe_default(tmp_path: Path):

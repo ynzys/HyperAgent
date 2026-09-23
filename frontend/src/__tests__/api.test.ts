@@ -166,6 +166,42 @@ describe("api response validation", () => {
   });
 });
 
+describe("api IM status events", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("reconciles on reconnect, sequence gaps, and backend instance changes", () => {
+    let source: { onopen: (() => void) | null; onerror: (() => void) | null; onmessage: ((event: MessageEvent) => void) | null; close: ReturnType<typeof vi.fn> } | null = null;
+    class MockEventSource {
+      onopen: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      onmessage: ((event: MessageEvent) => void) | null = null;
+      close = vi.fn();
+      constructor() { source = this; }
+    }
+    vi.stubGlobal("EventSource", MockEventSource);
+    const received: unknown[] = [];
+    const stream = api.imEvents((event) => received.push(event));
+    const current = source!;
+    current.onopen?.();
+    const dispatch = (sequence: number, instance_id = "instance-a") => current.onmessage?.({
+      data: JSON.stringify({
+        sequence,
+        instance_id,
+        kind: "im.bindings.changed",
+        conversation_id: "conversation-1",
+        snapshot: { conversation_id: "conversation-1", revision: sequence, bindings: [] },
+      }),
+    } as MessageEvent);
+    dispatch(1);
+    dispatch(3);
+    dispatch(4, "instance-b");
+
+    expect(received).toEqual([null, expect.objectContaining({ sequence: 1 }), null, expect.objectContaining({ sequence: 3 }), null, expect.objectContaining({ sequence: 4 })]);
+    stream.close();
+    expect(current.close).toHaveBeenCalledOnce();
+  });
+});
+
 describe("api.previewProfileModels", () => {
   afterEach(() => vi.unstubAllGlobals());
 

@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useRef } from "react";
-import { Archive, ArchiveRestore, Clock, MoreHorizontal, Pencil, Pin, Trash2 } from "lucide-react";
-import { Conversation, type Schedule } from "./api";
+import { Archive, ArchiveRestore, Clock, MessageCircle, MoreHorizontal, Pencil, Pin, Trash2 } from "lucide-react";
+import { Conversation, type ImBinding, type Schedule } from "./api";
 import "./ConversationRow.css";
 import { focusFirstMenuItem, handleMenuKeyDown } from "./menu-focus";
 import { useMenuOpensUp } from "./menu-placement";
@@ -13,6 +13,7 @@ export type ConversationRowProps = {
   runActive: boolean;
   runStatus?: string | null;
   schedule?: Schedule | null;
+  imBindings?: ImBinding[];
   scheduleBusy?: boolean;
   onOpenSchedule?: (item: Conversation) => void;
   onAddSchedule?: (item: Conversation) => void;
@@ -39,7 +40,7 @@ function conversationUpdatedAt(value: string) {
 }
 
 export function ConversationRow({
-  item, selected, runActive, runStatus, schedule = null, scheduleBusy = false, onOpenSchedule, onAddSchedule, onToggleSchedule, menuOpen, renaming, renameValue, busy,
+  item, selected, runActive, runStatus, schedule = null, imBindings = [], scheduleBusy = false, onOpenSchedule, onAddSchedule, onToggleSchedule, menuOpen, renaming, renameValue, busy,
   onSelect, onToggleMenu, onOpenMenu, onBeginRename, onRename, onRenameValueChange,
   onCancelRename, onArchive, onRestore, onDelete, onPinToTop,
 }: ConversationRowProps) {
@@ -88,6 +89,15 @@ export function ConversationRow({
     : null;
   const markerLabel = markerTitle && markerAction ? `${markerTitle} · ${markerAction}` : null;
   const chatLabel = t("workspace.chatUpdatedAt", { name: item.title, time: updatedAt });
+  const imProviderLabel = (provider: ImBinding["endpoint"]["provider"]) => t(
+    provider === "feishu" ? "chat.imProviderFeishu" : provider === "dingtalk" ? "chat.imProviderDingtalk" : "chat.imProviderWecom",
+  );
+  const imBindingLabel = imBindings.length === 1
+    ? `${imProviderLabel(imBindings[0].endpoint.provider)} · ${imBindings[0].endpoint.display_name || t(imBindings[0].endpoint.subject_type === "direct" ? "chat.imSubjectDirect" : "chat.imSubjectGroup")}`
+    : t("chat.imEndpointMultiple", {
+        channels: [...new Set(imBindings.map((binding) => imProviderLabel(binding.endpoint.provider)))].join(" + "),
+        count: imBindings.length,
+      });
 
   return (
     <div className={`conversation-row ${selected ? "selected" : ""} ${renaming ? "renaming" : ""}`}>
@@ -101,6 +111,7 @@ export function ConversationRow({
           </form>
         : <button type="button" className="conversation-select" onClick={() => void onSelect(item.id)} title={chatLabel} aria-label={chatLabel}>
             <span className="conversation-title">{item.title}</span>
+            {imBindings.length > 0 && <span className="conversation-im-status" title={imBindingLabel} aria-label={imBindingLabel}><MessageCircle size={14} aria-hidden="true" /><span>{imBindings.length === 1 ? imBindingLabel : imBindings.length}</span></span>}
             {runIsActive && <span className={`conversation-status${waitingForToolApproval ? " awaiting-approval" : ""}`}>{waitingForToolApproval ? t("workspace.awaitingToolApproval") : t("workspace.running")}</span>}
           </button>}
       <div className="conversation-actions" data-action-menu="conversation">

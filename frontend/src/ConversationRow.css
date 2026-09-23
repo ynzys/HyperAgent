@@ -53,6 +53,26 @@
 
 .conversation-status.awaiting-approval { color: var(--context-warning); }
 
+.conversation-im-status {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 42%;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  overflow: hidden;
+  color: var(--accent);
+  font-size: var(--font-size-meta);
+  line-height: 1;
+}
+
+.conversation-im-status > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* A stable badge that is also the switch: on = theme colour, off = grey, and the warning
    colour for the two states that want the user. The run status beside it stays the
    temporary one. */

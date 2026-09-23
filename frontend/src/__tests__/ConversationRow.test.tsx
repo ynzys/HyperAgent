@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ConversationRow, type ConversationRowProps } from "../ConversationRow";
 import { I18nProvider } from "../i18n";
-import type { Conversation, Schedule } from "../api";
+import type { Conversation, ImBinding, Schedule } from "../api";
 
 const conversation: Conversation = {
   id: "conversation-1",
@@ -68,6 +68,28 @@ function renderRow(props: Partial<ConversationRowProps> = {}) {
   };
   return { ...render(<I18nProvider><ConversationRow {...merged} /></I18nProvider>), props: merged };
 }
+
+describe("ConversationRow IM binding marker", () => {
+  const binding: ImBinding = {
+    endpoint: { provider: "feishu", channel_id: "bot-a", subject_type: "group", subject_id: "chat-a", display_name: "Product group" },
+    conversation_id: conversation.id,
+    generation: 1,
+    state: "active",
+    bound_at: "2026-09-22T00:00:00Z",
+  };
+
+  it("shows a localized channel and endpoint label for one binding", () => {
+    renderRow({ imBindings: [binding] });
+    const marker = screen.getByLabelText("Feishu · Product group");
+    expect(marker).toBeInTheDocument();
+    expect(marker).toHaveTextContent("Feishu · Product group");
+  });
+
+  it("shows the endpoint count for multiple bindings", () => {
+    renderRow({ imBindings: [binding, { ...binding, endpoint: { ...binding.endpoint, provider: "dingtalk", channel_id: "bot-b" } }] });
+    expect(screen.getByLabelText("Feishu + DingTalk · 2")).toHaveTextContent("2");
+  });
+});
 
 describe("ConversationRow scheduled task marker", () => {
   it("leaves an ordinary chat unmarked", () => {

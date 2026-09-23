@@ -1,6 +1,17 @@
 import type { MessageCatalog } from "../../types";
 
 export const chat = {
+  "chat.imBindings": "IM connections",
+  "chat.imNotConnected": "No IM conversations connected",
+  "chat.imJoining": "Connecting",
+  "chat.imActive": "Connected",
+  "chat.imProviderFeishu": "Feishu",
+  "chat.imProviderDingtalk": "DingTalk",
+  "chat.imProviderWecom": "WeCom",
+  "chat.imSubjectDirect": "Direct",
+  "chat.imSubjectGroup": "Group",
+  "chat.imEndpointCount": "{count} endpoints",
+  "chat.imEndpointMultiple": "{channels} · {count}",
   "chat.permissionApproval": "Permission approval",
   "chat.toolApprovalRequested": "Tool approval requested",
   "chat.toolCall": "Tool call",

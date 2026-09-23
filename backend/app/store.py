@@ -63,7 +63,7 @@ from .product import LOGGER_NAME, TECHNICAL_PREFIX, rename_legacy_env_name
 
 logger = logging.getLogger(f"{LOGGER_NAME}.store")
 
-SCHEMA_VERSION = 16
+SCHEMA_VERSION = 17
 MIGRATION_BACKUP_DIR_NAME = "migration-backups"
 
 # Run states that mean "this conversation is busy right now".
@@ -340,6 +340,46 @@ class Store:
               last_error TEXT, consecutive_failures INTEGER NOT NULL DEFAULT 0,
               created_at TEXT NOT NULL, updated_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS im_channel_configurations (
+              id TEXT PRIMARY KEY,
+              provider TEXT NOT NULL,
+              channel_id TEXT NOT NULL,
+              enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
+              configuration_json TEXT NOT NULL DEFAULT '{}',
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL,
+              UNIQUE(provider, channel_id)
+            );
+            CREATE TABLE IF NOT EXISTS im_inbound_deduplication (
+              endpoint_key TEXT NOT NULL,
+              platform_message_id TEXT NOT NULL,
+              conversation_id TEXT,
+              received_at TEXT NOT NULL,
+              processed_at TEXT,
+              PRIMARY KEY (endpoint_key, platform_message_id)
+            );
+            CREATE TABLE IF NOT EXISTS im_message_sources (
+              id TEXT PRIMARY KEY,
+              endpoint_key TEXT NOT NULL,
+              platform_message_id TEXT NOT NULL,
+              provider TEXT NOT NULL,
+              channel_id TEXT NOT NULL,
+              subject_type TEXT NOT NULL,
+              subject_id TEXT NOT NULL,
+              conversation_id TEXT REFERENCES conversations(id),
+              message_id TEXT REFERENCES messages(id),
+              source_json TEXT NOT NULL DEFAULT '{}',
+              received_at TEXT NOT NULL,
+              UNIQUE(endpoint_key, platform_message_id)
+            );
+            CREATE TABLE IF NOT EXISTS im_approval_audit (
+              id TEXT PRIMARY KEY,
+              approval_id TEXT NOT NULL,
+              endpoint_key TEXT NOT NULL,
+              actor_id TEXT NOT NULL,
+              decision TEXT NOT NULL,
+              decided_at TEXT NOT NULL
+            );
             """
         )
         if version < 2:
@@ -405,6 +445,12 @@ class Store:
               ON schedules(enabled, next_run_at, id);
             CREATE INDEX IF NOT EXISTS idx_schedules_project
               ON schedules(project_id, created_at, id);
+            CREATE INDEX IF NOT EXISTS idx_im_inbound_conversation
+              ON im_inbound_deduplication(conversation_id, received_at);
+            CREATE INDEX IF NOT EXISTS idx_im_message_sources_conversation
+              ON im_message_sources(conversation_id, received_at);
+            CREATE INDEX IF NOT EXISTS idx_im_approval_audit_approval
+              ON im_approval_audit(approval_id, decided_at);
             """
         )
         self.conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
@@ -724,6 +770,19 @@ class Store:
                 "enabled", "catch_up", "capability_refs_json", "next_run_at", "last_run_at",
                 "last_run_id", "last_status", "last_error", "consecutive_failures",
                 "created_at", "updated_at",
+            },
+            "im_channel_configurations": {
+                "id", "provider", "channel_id", "enabled", "configuration_json", "created_at", "updated_at",
+            },
+            "im_inbound_deduplication": {
+                "endpoint_key", "platform_message_id", "conversation_id", "received_at", "processed_at",
+            },
+            "im_message_sources": {
+                "id", "endpoint_key", "platform_message_id", "provider", "channel_id", "subject_type",
+                "subject_id", "conversation_id", "message_id", "source_json", "received_at",
+            },
+            "im_approval_audit": {
+                "id", "approval_id", "endpoint_key", "actor_id", "decision", "decided_at",
             },
         }
         missing: list[str] = []

@@ -3,7 +3,7 @@ import { within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App, mergePendingConversationResults } from "../App";
 import { PRODUCT_DISPLAY_NAME } from "../product";
-import { api, type Conversation, type Detail, type Project, type McpServerDescriptor, type RuntimeRunEvent, type Schedule } from "../api";
+import { api, type Conversation, type Detail, type ImStatusEvent, type Project, type McpServerDescriptor, type RuntimeRunEvent, type Schedule } from "../api";
 import { createInitialState } from "../app-state";
 
 const project: Project = {
@@ -128,6 +128,53 @@ describe("App transcript scrolling", () => {
     if (scrollHeight) Object.defineProperty(HTMLDivElement.prototype, "scrollHeight", scrollHeight);
     if (clientHeight) Object.defineProperty(HTMLDivElement.prototype, "clientHeight", clientHeight);
     if (scrollTop) Object.defineProperty(HTMLDivElement.prototype, "scrollTop", scrollTop);
+  });
+
+  it("reconciles IM snapshots after reconnect and renders the current binding state", async () => {
+    let pushImEvent: ((event: ImStatusEvent | null) => void) | null = null;
+    const imBindings = vi.spyOn(api, "imBindingsMany").mockResolvedValue([{ conversation_id: conversation.id, revision: 0, bindings: [] }]);
+    vi.spyOn(api, "imEvents").mockImplementation((handler) => {
+      pushImEvent = handler;
+      return { close: vi.fn() };
+    });
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
+    vi.spyOn(api, "conversation").mockResolvedValue(detail);
+
+    render(<App />);
+    const projectExpander = await screen.findByLabelText(/(Expand|Collapse) chats for Demo/);
+    if (projectExpander.getAttribute("aria-label")?.startsWith("Expand")) fireEvent.click(projectExpander);
+    fireEvent.click((await screen.findByText("Existing chat")).closest("button")!);
+    expect(await screen.findByText("No IM conversations connected")).toBeInTheDocument();
+
+    const initialCalls = imBindings.mock.calls.length;
+    await act(async () => { pushImEvent?.(null); });
+    await waitFor(() => expect(imBindings.mock.calls.length).toBeGreaterThan(initialCalls));
+
+    await act(async () => {
+      pushImEvent?.({
+        sequence: 1,
+        instance_id: "instance-a",
+        kind: "im.bindings.changed",
+        conversation_id: conversation.id,
+        snapshot: {
+          conversation_id: conversation.id,
+          revision: 1,
+          bindings: [{
+            endpoint: { provider: "feishu", channel_id: "bot-a", subject_type: "direct", subject_id: "user-a", display_name: "User A" },
+            conversation_id: conversation.id,
+            generation: 1,
+            state: "joining",
+            bound_at: "2026-09-23T00:00:00Z",
+          }],
+        },
+      });
+    });
+
+    expect(await screen.findByText("User A")).toBeInTheDocument();
+    expect(screen.getByText("Connecting")).toBeInTheDocument();
+    expect(screen.getByText("Feishu · bot-a · Direct")).toBeInTheDocument();
   });
 
   it("edits only the latest user message in place and sends its replacement", async () => {

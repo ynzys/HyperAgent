@@ -1,6 +1,6 @@
 # HydroAgent IM 接入设计
 
-> 状态：设计确认，尚未实现。
+> 状态：S0 实现中；本仓库验收以第 10 节 S0 门槛和自动化结果为准。S1 及后续阶段未实现。
 > 日期：2026-09-23。
 > 范围：飞书、钉钉、企业微信的本机 IM 接入，以及与 HydroAgent 桌面端 Conversation 的共享协作体验。
 
@@ -71,10 +71,11 @@ endpoint = provider + bot_channel_id + subject_type + subject_id
 
 ```text
 GET /im/conversations/{conversation_id}/bindings
+GET /im/bindings?conversation_ids=...    # 批量读取多个会话快照
 GET /im/events                         # 本机 SSE，只推送易失 IM 状态
 ```
 
-首次加载与每次 SSE 重连都读取 bindings 快照；`/im/events` 推送 `binding.changed` 与 endpoint 健康状态变化。事件包含 `conversation_id`、单调递增的 `generation` 和该 Conversation 的完整当前 bindings 快照，前端据此原子替换状态；丢失、乱序或跨进程的旧 generation 一律通过重读快照收敛。
+首次加载与每次 SSE 重连都读取 bindings 快照；`/im/events` 推送 `binding.changed` 与 endpoint 健康状态变化。每个事件包含全局单调递增的 `sequence`、`instance_id`、`conversation_id` 和该 Conversation 的完整当前 bindings 快照；快照携带该 Conversation 单调递增的 `revision`。前端以快照原子替换对应 Conversation 状态，并用 `revision` 丢弃旧响应。若发现 SSE 序号缺口或实例变化，前端通过批量快照接口重新读取当前会话列表状态；正常事件则直接应用事件快照。
 
 App 重启后不存在可以可靠接收“reset”的旧 SSE 连接，因此不得依赖虚构的 `binding.reset` 事件清理 UI。新进程的快照天然为空；前端在 `/im/events` 断线、重连或 Gateway instance ID 变化时重新读取快照，从而移除过期标记。
 
@@ -530,11 +531,13 @@ Agent 可见回复              -> 广播到 E(C)
 3. 完成 `BindingRegistry` 的双向索引、generation、`joining` / `active` 状态、TTL wizard 和重启清空。
 4. 增加 bindings 快照 API、独立 IM SSE，以及会话列表/详情的只读绑定状态 UI。
 
-验证门槛：
+验证门槛（状态：实现及自动化验证完成；桌面/真机验证仍未完成）：
 
 - 单元/属性测试覆盖“一 endpoint 至多一 Conversation”“一 Conversation 多 endpoint”“解绑与重新绑定跳过旧 generation”“SSE 断线重连以快照收敛”。
 - SQLite migration 从当前发布版数据库升级成功；现有 Conversation、Message、Run、Approval 和图片附件回归测试全部通过。
 - 不启用任何真实渠道时，HydroAgent 的启动、桌面聊天和定时任务行为与改造前一致。
+
+当前实现边界：只提供渠道配置、消息来源、入站幂等预留与审批 IM 审计的 additive schema；S0 不启用渠道 transport、Ingress、出站 relay、用户绑定控制或真实平台 SDK。发布门槛中的桌面端/真机验收需在应用打包环境继续执行，不应视为已完成。
 
 ### S1：统一 Ingress、Relay 与本地假渠道
 

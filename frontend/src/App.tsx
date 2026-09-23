@@ -1,11 +1,12 @@
 import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { api, type ApprovalDecision, type Conversation, type Detail, type McpServerDescriptor, type MessageAttachment, type ModelCapability, type Profile, type Project, type ProjectListState, type Schedule, type VisionInputState } from "./api";
+import { api, type ApprovalDecision, type Conversation, type Detail, type ImBinding, type McpServerDescriptor, type MessageAttachment, type ModelCapability, type Profile, type Project, type ProjectListState, type Schedule, type VisionInputState } from "./api";
 import { ArchiveProjectDialog, DeleteConversationDialog, DeleteProjectDialog, RemoveProjectDialog } from "./DeleteDialog";
 import type { PendingDeletion } from "./DeleteDialog";
 import { ScheduleDialog } from "./ScheduleDialog";
 import { Settings } from "./Settings";
 import { subscribeRuntimeEvents } from "./runtime-events";
+import { subscribeImEvents } from "./im-events";
 import { useScheduleIndex } from "./useScheduleIndex";
 import { useStartupUpdateCheck } from "./useStartupUpdateCheck";
 import { type ComposerSessionState } from "./Composer";
@@ -119,6 +120,8 @@ export function App() {
   const [messageImagePreview, setMessageImagePreview] = useState<(MessageImagePreview & { conversationId: string }) | null>(null);
   const [previewOpenRequest, setPreviewOpenRequest] = useState<(PreviewOpenRequest & { conversationId: string }) | null>(null);
   const [runtimeReady, setRuntimeReady] = useState(false);
+  const [imBindingsByConversation, setImBindingsByConversation] = useState<Record<string, ImBinding[]>>({});
+  const imBindingRevisionsRef = useRef<Record<string, number>>({});
   // A scheduled task opened from a project's menu (create), a chat's menu (create in that
   // chat, or view/edit the task it already has).
   const [scheduleDialog, setScheduleDialog] = useState<{ project: Project; schedule: Schedule | null; conversation: { id: string; title: string } | null } | null>(null);
@@ -157,6 +160,54 @@ export function App() {
     setActiveProjectDragId,
     setActiveConversationDrag,
   });
+
+  const imBindingConversationIds = useMemo(
+    () => [...new Set(Object.values(state.conversationLists).flatMap((lists) => Object.values(lists).flatMap((items) => (items || []).map((item) => item.id))))].sort(),
+    [state.conversationLists],
+  );
+
+  useEffect(() => {
+    let active = true;
+    void api.imBindingsMany(imBindingConversationIds).then((snapshots) => {
+      if (!active) return;
+      setImBindingsByConversation((current) => {
+        const next = { ...current };
+        for (const snapshot of snapshots) {
+          if (snapshot.revision < (imBindingRevisionsRef.current[snapshot.conversation_id] ?? -1)) continue;
+          imBindingRevisionsRef.current[snapshot.conversation_id] = snapshot.revision;
+          next[snapshot.conversation_id] = snapshot.bindings;
+        }
+        return next;
+      });
+    }).catch(() => {
+      if (active) setImBindingsByConversation({});
+    });
+    return () => { active = false; };
+  }, [imBindingConversationIds.join(",")]);
+
+  const refreshImBindings = useCallback(async (conversationIds: string[]) => {
+    const snapshots = await api.imBindingsMany(conversationIds);
+    setImBindingsByConversation((current) => {
+      const next = { ...current };
+      for (const snapshot of snapshots) {
+        if (snapshot.revision < (imBindingRevisionsRef.current[snapshot.conversation_id] ?? -1)) continue;
+        imBindingRevisionsRef.current[snapshot.conversation_id] = snapshot.revision;
+        next[snapshot.conversation_id] = snapshot.bindings;
+      }
+      return next;
+    });
+  }, []);
+
+  useEffect(() => subscribeImEvents((event) => {
+    if (!event) {
+      imBindingRevisionsRef.current = {};
+      void refreshImBindings(imBindingConversationIds).catch(() => undefined);
+      return;
+    }
+    if (event.snapshot.revision < (imBindingRevisionsRef.current[event.conversation_id] ?? -1)) return;
+    imBindingRevisionsRef.current[event.conversation_id] = event.snapshot.revision;
+    setImBindingsByConversation((current) => ({ ...current, [event.conversation_id]: event.snapshot.bindings }));
+  }), [imBindingConversationIds.join(","), refreshImBindings]);
 
   function toggleTheme() {
     dispatch({ type: "SET_THEME", value: resolvedTheme === "dark" ? "light" : "dark" });
@@ -855,6 +906,7 @@ export function App() {
         runningConversationIds={state.runningConversationIds}
         schedulesByConversation={schedulesByConversation}
         busyScheduleIds={scheduleIndex.busyIds}
+        imBindingsByConversation={imBindingsByConversation}
         activeProjectDragId={activeProjectDragId}
         activeConversationDrag={activeConversationDrag}
         projectActionId={state.projectActionId}
@@ -908,6 +960,7 @@ export function App() {
     <ConversationWorkbench
       project={state.project}
       detail={state.conversation}
+      imBindings={state.conversation ? imBindingsByConversation[state.conversation.conversation.id] || [] : []}
       loading={state.isLoadingConversation}
       hidden={state.showSettings}
       sidebarCollapsed={shellLayout.sidebarCollapsed}

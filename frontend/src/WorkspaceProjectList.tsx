@@ -4,7 +4,7 @@ import { closestCenter, DndContext, DragEndEvent, DragOverlay, DragStartEvent, K
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { Archive, ArchiveRestore, Check, ChevronDown, ChevronRight, Clock, FolderOpen, GripVertical, ListMinus, MoreHorizontal, Pencil, Pin, Plus, Trash2, X } from "lucide-react";
-import type { Conversation, ConversationState, Project, ProjectListState, Schedule } from "./api";
+import type { Conversation, ConversationState, ImBinding, Project, ProjectListState, Schedule } from "./api";
 import { ConversationRow } from "./ConversationRow";
 import { focusFirstMenuItem, handleMenuKeyDown } from "./menu-focus";
 import { useMenuOpensUp } from "./menu-placement";
@@ -141,6 +141,7 @@ type WorkspaceProjectListProps = {
   runningConversationIds: Set<string>;
   schedulesByConversation: Map<string, Schedule>;
   busyScheduleIds: Set<string>;
+  imBindingsByConversation: Record<string, ImBinding[]>;
   activeProjectDragId: string | null;
   activeConversationDrag: { projectId: string; conversationId: string } | null;
   projectActionId: string | null;
@@ -191,7 +192,7 @@ type WorkspaceProjectListProps = {
 
 export function WorkspaceProjectList({
   projects, project, projectListState, isLoadingProjects, conversationLists, conversationListState, expandedProjectIds, loadingConversationProjectIds,
-  selectedConversationId, runningConversationIds, schedulesByConversation, busyScheduleIds, activeProjectDragId, activeConversationDrag, projectActionId, conversationActionId,
+  selectedConversationId, runningConversationIds, schedulesByConversation, busyScheduleIds, imBindingsByConversation, activeProjectDragId, activeConversationDrag, projectActionId, conversationActionId,
   openProjectMenuId, openConversationMenuId, renamingProjectId, projectRenameValue, renamingConversationId, renameValue,
   conversationOverlayRoot, onProjectMenuChange, onConversationMenuChange, onProjectRenameValueChange, onBeginProjectRename, onNewProjectSchedule,
   onCancelProjectRename, onRenameProject, onActivateProject, onExpandProject, onCreateConversation, onRestoreProject,
@@ -235,7 +236,7 @@ export function WorkspaceProjectList({
                 {chats.map((chat) => {
                   const schedule = schedulesByConversation.get(chat.id) ?? null;
                   return <ConversationSortableRow key={chat.id} item={chat} disabled={Boolean(conversationActionId)}>
-                    <ConversationRow item={chat} selected={selectedConversationId === chat.id} runActive={Boolean(chat.active_run_status) || runningConversationIds.has(chat.id)} runStatus={chat.active_run_status} schedule={schedule} scheduleBusy={schedule !== null && busyScheduleIds.has(schedule.id)} onOpenSchedule={onOpenConversationSchedule} onAddSchedule={onAddConversationSchedule} onToggleSchedule={onToggleConversationSchedule} menuOpen={openConversationMenuId === chat.id} renaming={renamingConversationId === chat.id} renameValue={renameValue} busy={conversationActionId === chat.id} onSelect={(conversationId) => onSelectConversation(conversationId, item)} onToggleMenu={(id) => onConversationMenuChange(openConversationMenuId === id ? null : id)} onOpenMenu={onConversationMenuChange} onBeginRename={onBeginConversationRename} onRename={onRenameConversation} onRenameValueChange={onConversationRenameValueChange} onCancelRename={onCancelConversationRename} onArchive={onArchiveConversation} onRestore={onRestoreConversation} onDelete={onRequestConversationDeletion} onPinToTop={onPinConversationToTop} />
+                    <ConversationRow item={chat} selected={selectedConversationId === chat.id} runActive={Boolean(chat.active_run_status) || runningConversationIds.has(chat.id)} runStatus={chat.active_run_status} schedule={schedule} imBindings={imBindingsByConversation[chat.id]} scheduleBusy={schedule !== null && busyScheduleIds.has(schedule.id)} onOpenSchedule={onOpenConversationSchedule} onAddSchedule={onAddConversationSchedule} onToggleSchedule={onToggleConversationSchedule} menuOpen={openConversationMenuId === chat.id} renaming={renamingConversationId === chat.id} renameValue={renameValue} busy={conversationActionId === chat.id} onSelect={(conversationId) => onSelectConversation(conversationId, item)} onToggleMenu={(id) => onConversationMenuChange(openConversationMenuId === id ? null : id)} onOpenMenu={onConversationMenuChange} onBeginRename={onBeginConversationRename} onRename={onRenameConversation} onRenameValueChange={onConversationRenameValueChange} onCancelRename={onCancelConversationRename} onArchive={onArchiveConversation} onRestore={onRestoreConversation} onDelete={onRequestConversationDeletion} onPinToTop={onPinConversationToTop} />
                   </ConversationSortableRow>;
                 })}
               </SortableContext>

@@ -1,6 +1,17 @@
 import type { MessageCatalog } from "../../types";
 
 export const chat = {
+  "chat.imBindings": "IM 连接",
+  "chat.imNotConnected": "未连接 IM 会话",
+  "chat.imJoining": "连接中",
+  "chat.imActive": "已连接",
+  "chat.imProviderFeishu": "飞书",
+  "chat.imProviderDingtalk": "钉钉",
+  "chat.imProviderWecom": "企业微信",
+  "chat.imSubjectDirect": "私聊",
+  "chat.imSubjectGroup": "群聊",
+  "chat.imEndpointCount": "{count} 个 endpoint",
+  "chat.imEndpointMultiple": "{channels} · {count}",
   "chat.permissionApproval": "权限审批",
   "chat.toolApprovalRequested": "工具调用请求审批",
   "chat.toolCall": "工具调用",

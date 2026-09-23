@@ -142,6 +142,11 @@ export type GitSkillInstall = { scope: SkillScope; url: string; ref?: string; su
 export type ProjectListState = "active" | "archived" | "removed";
 export type ConversationState = "active" | "archived";
 export type Conversation = { id: string; project_id: string; title: string; lifecycle_state: ConversationState; model_profile_id?: string | null; model_id?: string | null; updated_at: string; active_run_status?: string | null };
+export type ImProvider = "feishu" | "dingtalk" | "wecom";
+export type ImEndpoint = { provider: ImProvider; channel_id: string; subject_type: "direct" | "group"; subject_id: string; display_name?: string | null };
+export type ImBinding = { endpoint: ImEndpoint; conversation_id: string; generation: number; state: "joining" | "active"; bound_at: string };
+export type ImBindingSnapshot = { conversation_id: string; revision: number; bindings: ImBinding[] };
+export type ImStatusEvent = { sequence: number; instance_id: string; kind: "im.bindings.changed"; conversation_id: string; snapshot: ImBindingSnapshot };
 export type MessageAttachment = { id: string; original_name: string; media_type: string; byte_size: number; width: number; height: number; created_at: string };
 export type Message = { id: string; run_id?: string | null; role: "user" | "assistant" | "system"; content: string; state: string; created_at: string; completed_at?: string | null; attachments?: MessageAttachment[] };
 export type RunCapabilitySummary = {
@@ -484,6 +489,67 @@ function validateConversation(value: unknown, label = "chat response"): Conversa
     model_profile_id: optionalString(record, "model_profile_id", label),
     model_id: optionalString(record, "model_id", label),
     active_run_status: optionalString(record, "active_run_status", label),
+  };
+}
+
+function validateImBindingSnapshot(value: unknown, label = "IM bindings response"): ImBindingSnapshot {
+  const record = expectRecord(value, label);
+  const conversationId = expectString(record, "conversation_id", label);
+  const bindings = expectArray(record.bindings, `${label} bindings`, (item, itemLabel) => {
+    const binding = expectRecord(item, itemLabel);
+    const bindingConversationId = expectString(binding, "conversation_id", itemLabel);
+    if (bindingConversationId !== conversationId) return invalidRuntimeResponse(itemLabel);
+    const endpoint = expectRecord(binding.endpoint, `${itemLabel} endpoint`);
+    const providerValue = expectString(endpoint, "provider", `${itemLabel} endpoint`);
+    const provider: ImProvider = providerValue === "feishu"
+      ? "feishu"
+      : providerValue === "dingtalk"
+        ? "dingtalk"
+        : providerValue === "wecom"
+          ? "wecom"
+          : invalidRuntimeResponse(itemLabel);
+    const subjectTypeValue = expectString(endpoint, "subject_type", `${itemLabel} endpoint`);
+    const subjectType: ImEndpoint["subject_type"] = subjectTypeValue === "direct"
+      ? "direct"
+      : subjectTypeValue === "group"
+        ? "group"
+        : invalidRuntimeResponse(itemLabel);
+    const stateValue = expectString(binding, "state", itemLabel);
+    const state: ImBinding["state"] = stateValue === "joining"
+      ? "joining"
+      : stateValue === "active"
+        ? "active"
+        : invalidRuntimeResponse(itemLabel);
+    return {
+      endpoint: {
+        provider,
+        channel_id: expectString(endpoint, "channel_id", `${itemLabel} endpoint`),
+        subject_type: subjectType,
+        subject_id: expectString(endpoint, "subject_id", `${itemLabel} endpoint`),
+        display_name: optionalString(endpoint, "display_name", `${itemLabel} endpoint`),
+      },
+      conversation_id: bindingConversationId,
+      generation: expectNumber(binding, "generation", itemLabel),
+      state,
+      bound_at: expectString(binding, "bound_at", itemLabel),
+    };
+  });
+  return {
+    conversation_id: conversationId,
+    revision: expectNumber(record, "revision", label),
+    bindings,
+  };
+}
+
+function parseImStatusEvent(value: unknown): ImStatusEvent | null {
+  const record = expectRecord(value, "IM status event");
+  if (expectString(record, "kind", "IM status event") !== "im.bindings.changed") return null;
+  return {
+    sequence: expectNumber(record, "sequence", "IM status event"),
+    instance_id: expectString(record, "instance_id", "IM status event"),
+    kind: "im.bindings.changed",
+    conversation_id: expectString(record, "conversation_id", "IM status event"),
+    snapshot: validateImBindingSnapshot(record.snapshot, "IM status event snapshot"),
   };
 }
 
@@ -958,5 +1024,33 @@ export const api = {
         stream.close();
       },
     };
+  },
+  imBindings: (conversationId: string) => request<ImBindingSnapshot>(`/im/conversations/${conversationId}/bindings`, undefined, false, false, validateImBindingSnapshot),
+  imBindingsMany: (conversationIds: string[]) => {
+    const query = new URLSearchParams();
+    for (const conversationId of conversationIds) query.append("conversation_ids", conversationId);
+    return request<ImBindingSnapshot[]>(`/im/bindings?${query.toString()}`, undefined, false, false, (value) =>
+      expectArray(value, "IM bindings response", validateImBindingSnapshot));
+  },
+  imEvents: (handler: (event: ImStatusEvent | null) => void): RunEventStream => {
+    const stream = new EventSource(`${API}/im/events`);
+    let lastSequence: number | null = null;
+    let instanceId: string | null = null;
+    stream.onopen = () => handler(null);
+    stream.onerror = () => handler(null);
+    stream.onmessage = (event) => {
+      try {
+        const parsed = parseImStatusEvent(JSON.parse(event.data));
+        if (!parsed) return;
+        if ((instanceId !== null && instanceId !== parsed.instance_id)
+          || (lastSequence !== null && parsed.sequence !== lastSequence + 1)) handler(null);
+        instanceId = parsed.instance_id;
+        lastSequence = parsed.sequence;
+        handler(parsed);
+      } catch {
+        handler(null);
+      }
+    };
+    return { close: () => stream.close() };
   },
 };

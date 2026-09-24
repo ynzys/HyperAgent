@@ -10,7 +10,7 @@ import secrets
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Callable, Literal
 
 from .contracts import ImEndpoint
 
@@ -44,11 +44,19 @@ class _UnbindConfirmation:
 class ImBindingWizard:
     """Guide unbound endpoints and handle exact controls for active bindings."""
 
-    def __init__(self, store: Any, gateway: Any, transport: Any, state_root: Path) -> None:
+    def __init__(
+        self,
+        store: Any,
+        gateway: Any,
+        transport: Any,
+        state_root: Path,
+        event_publisher: Callable[..., None] | None = None,
+    ) -> None:
         self.store = store
         self.gateway = gateway
         self.transport = transport
         self.state_root = state_root
+        self.event_publisher = event_publisher
         self._states: dict[str, _WizardState] = {}
         self._locks: dict[str, asyncio.Lock] = {}
         self._unbind_confirmations: dict[str, _UnbindConfirmation] = {}
@@ -223,6 +231,7 @@ class ImBindingWizard:
             return {"wizard": "project_name", "creation_failed": True}
 
         project = self.store.open_project(str(project_path))
+        self._publish_workspace_event("workspace.project.created", project_id=project.id)
         state.project_id = project.id
         state.projects = [project]
         return await self._show_conversations(state, created_project=True)
@@ -255,6 +264,11 @@ class ImBindingWizard:
         assert state.project_id is not None
         if text.casefold() in {"new", "n", "新建", "新建会话"}:
             conversation = self.store.create_conversation(state.project_id)
+            self._publish_workspace_event(
+                "workspace.conversation.created",
+                project_id=state.project_id,
+                conversation_id=conversation.id,
+            )
         else:
             conversation_id = self._resolve_index(text, state.conversations)
             if conversation_id is None:
@@ -313,6 +327,16 @@ class ImBindingWizard:
             "kind": "binding.wizard.message",
             "payload": {"text": text},
         })
+
+    def _publish_workspace_event(self, kind: str, *, project_id: str, conversation_id: str | None = None) -> None:
+        if self.event_publisher is None:
+            return
+        self.event_publisher(
+            kind,
+            project_id=project_id,
+            conversation_id=conversation_id,
+            source="im",
+        )
 
     def _issue_token(self, state: _WizardState, step: str, item_id: str) -> str:
         nonce = secrets.token_urlsafe(8)

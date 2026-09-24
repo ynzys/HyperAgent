@@ -237,6 +237,7 @@ def test_proactive_recipient_query_and_bind_route(tmp_path, monkeypatch) -> None
         )
         assert response.status_code == 200
         assert response.json()["endpoint"]["subject_id"] == "ou_alice"
+        assert response.json()["endpoint"]["display_name"] == "飞书 · Alice"
         assert response.json()["binding"]["state"] == "active"
 
         async def fail_proactive(*_args, **_kwargs):

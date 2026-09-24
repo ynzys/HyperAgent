@@ -175,6 +175,11 @@ describe("App transcript scrolling", () => {
     expect(await screen.findByText("User A")).toBeInTheDocument();
     expect(screen.getByText("Connecting")).toBeInTheDocument();
     expect(screen.getByText("Feishu · bot-a · Direct")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Collapse IM connections" }));
+    expect(screen.queryByText("User A")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Expand IM connections" }));
+    expect(await screen.findByText("User A")).toBeInTheDocument();
   });
 
   it("edits only the latest user message in place and sends its replacement", async () => {
@@ -252,6 +257,47 @@ describe("App transcript scrolling", () => {
 
     expect(conversationSpy.mock.calls.length).toBeGreaterThan(1);
     expect(await screen.findByText("Scheduled reply")).toBeInTheDocument();
+  });
+
+  it("refreshes and selects a project and chat created from IM", async () => {
+    let push: ((event: RuntimeRunEvent) => void) | null = null;
+    vi.spyOn(api, "runtimeEvents").mockImplementation((handler) => {
+      push = handler;
+      return { close: vi.fn() };
+    });
+    const createdProject: Project = {
+      ...secondProject,
+      display_name: "Created from IM",
+    };
+    const createdConversation: Conversation = {
+      ...secondConversation,
+      title: "IM created chat",
+    };
+    const createdDetail: Detail = {
+      ...detail,
+      conversation: createdConversation,
+      messages: [],
+    };
+    vi.spyOn(api, "imBindingsMany").mockResolvedValue([]);
+    vi.spyOn(api, "projects").mockResolvedValueOnce([project]).mockResolvedValue([project, createdProject]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockImplementation(async (projectId) => projectId === createdProject.id ? [createdConversation] : [conversation]);
+    vi.spyOn(api, "project").mockResolvedValue({ project: createdProject, conversations: [createdConversation] });
+    const conversationSpy = vi.spyOn(api, "conversation").mockResolvedValue(createdDetail);
+
+    render(<App />);
+    await screen.findByLabelText(/(Expand|Collapse) chats for Demo/);
+
+    await act(async () => {
+      push?.({ kind: "workspace.project.created", project_id: createdProject.id, source: "im" });
+    });
+    expect((await screen.findAllByText("Created from IM")).length).toBeGreaterThan(0);
+
+    await act(async () => {
+      push?.({ kind: "workspace.conversation.created", project_id: createdProject.id, conversation_id: createdConversation.id, source: "im" });
+    });
+    expect((await screen.findAllByText("IM created chat")).length).toBeGreaterThan(0);
+    await waitFor(() => expect(conversationSpy).toHaveBeenCalledWith(createdConversation.id));
   });
 
   it("opens a chat link to the project root in the file manager, not the preview rail", async () => {

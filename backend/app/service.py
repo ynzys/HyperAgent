@@ -687,21 +687,43 @@ class RuntimeService:
     def unsubscribe_runtime_events(self, queue: asyncio.Queue[dict[str, Any]]) -> None:
         self._event_subscribers.discard(queue)
 
+    def _publish_runtime_event(self, payload: dict[str, Any]) -> None:
+        payload.setdefault("occurred_at", datetime.now(timezone.utc).isoformat())
+        for queue in list(self._event_subscribers):
+            try:
+                queue.put_nowait(payload)
+            except asyncio.QueueFull:
+                # A client that cannot keep up loses events rather than stalling Runs;
+                # it refetches the workspace when its stream reconnects.
+                pass
+
+    def publish_workspace_event(
+        self,
+        kind: str,
+        *,
+        project_id: str,
+        conversation_id: str | None = None,
+        source: str = "im",
+    ) -> None:
+        """Publish a persisted workspace change to already-open desktop clients."""
+
+        payload: dict[str, Any] = {
+            "kind": kind,
+            "project_id": project_id,
+            "source": source,
+        }
+        if conversation_id is not None:
+            payload["conversation_id"] = conversation_id
+        self._publish_runtime_event(payload)
+
     def _publish_run_event(self, kind: str, conversation_id: str, run_id: str, status: str | None = None) -> None:
         payload = {
             "kind": kind,
             "conversation_id": conversation_id,
             "run_id": run_id,
             "status": status,
-            "occurred_at": datetime.now(timezone.utc).isoformat(),
         }
-        for queue in list(self._event_subscribers):
-            try:
-                queue.put_nowait(payload)
-            except asyncio.QueueFull:
-                # A client that cannot keep up loses events rather than stalling Runs;
-                # it refetches the conversation when its stream reconnects.
-                pass
+        self._publish_runtime_event(payload)
 
     async def decide_approval(self, approval_id: str, decision: ApprovalDecision):
         """Resume a Deep Agents tool-call interrupt with its native decision."""

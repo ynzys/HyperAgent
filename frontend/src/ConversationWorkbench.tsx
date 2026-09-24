@@ -1,5 +1,5 @@
 import { Fragment, type ComponentProps, type MouseEvent, type MutableRefObject, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, PanelLeftOpen, PanelRightClose, PanelRightOpen, Scan, SquareMinus } from "lucide-react";
+import { ArrowDown, MessageCircle, PanelLeftOpen, PanelRightClose, PanelRightOpen, Scan, SquareMinus } from "lucide-react";
 import type { Approval, ApprovalDecision, Detail, ImBinding, Message, MessageAttachment, Project, Run } from "./api";
 import type { ChatDensity } from "./appearance-types";
 import { ApprovalCard } from "./ApprovalCard";
@@ -76,6 +76,7 @@ export function ConversationWorkbench({ project, detail, imBindings, loading, hi
    *  correction applied alone is silently lost; carry it into the next one. */
   const correctionRemainderRef = useRef(0);
   const [atBottom, setAtBottom] = useState(true);
+  const [imBindingsOpen, setImBindingsOpen] = useState(true);
   const visiblePendingApprovalKeysRef = useRef(new Set<string>());
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const approvableRunIds = useMemo(() => new Set(
@@ -278,7 +279,7 @@ export function ConversationWorkbench({ project, detail, imBindings, loading, hi
   return <section className="workbench">
     <header className={`conversation-header${sidebarCollapsed ? " sidebar-collapsed" : ""}`}>
       {sidebarCollapsed && <button type="button" className="sidebar-expand-button" onClick={onToggleSidebar} title={t("chat.expandSidebar")} aria-label={t("chat.expandSidebar")}><PanelLeftOpen size={17} /></button>}
-      <div className="conversation-title"><span className="eyebrow">{project ? project.display_name : t("chat.localWorkspace")}</span><h1>{detail?.conversation.title || t("chat.workspaceChats")}</h1></div>
+      <div className="conversation-title"><span className="eyebrow">{project ? project.display_name : t("chat.localWorkspace")}</span><div className="conversation-title-row"><h1>{detail?.conversation.title || t("chat.workspaceChats")}</h1>{detail && <button type="button" className={`conversation-im-toggle${imBindingsOpen ? " active" : ""}`} onClick={() => setImBindingsOpen((open) => !open)} title={imBindingsOpen ? t("chat.imCollapseBindings") : t("chat.imExpandBindings")} aria-label={imBindingsOpen ? t("chat.imCollapseBindings") : t("chat.imExpandBindings")} aria-expanded={imBindingsOpen}><MessageCircle size={12} aria-hidden="true" /></button>}</div></div>
       <div className="header-actions">
         {previewOpen && <button type="button" className="preview-maximize-toggle" onClick={onTogglePreviewMaximized} title={previewMaximized ? t("chat.restorePreviewSize") : t("chat.maximizePreview")} aria-label={previewMaximized ? t("chat.restorePreviewSize") : t("chat.maximizePreview")} aria-pressed={previewMaximized}>{previewMaximized ? <SquareMinus size={16} /> : <Scan size={16} />}</button>}
         <button type="button" className="preview-toggle" onClick={onTogglePreview} title={previewOpen ? t("chat.closePreview") : t("chat.openPreview")} aria-label={previewOpen ? t("chat.closePreview") : t("chat.openPreview")} aria-pressed={previewOpen}>{previewOpen ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}</button>
@@ -286,13 +287,13 @@ export function ConversationWorkbench({ project, detail, imBindings, loading, hi
     </header>
     {loading ? <section className="empty-stage" role="status"><div className="empty-index">...</div><h2>{t("chat.loadingChat")}</h2></section> : !detail ? <section className="empty-stage"><div className="empty-index">01</div><h2>{t("chat.startInProject")}</h2><p>{project ? t("chat.createChatDescription") : t("chat.welcome")}</p>{project && <button className="primary" onClick={onCreateConversation}>{t("workspace.newChat")}</button>}</section> : <>
       {archived && <div className="archived-conversation-notice" role="status">{t("chat.archivedNotice")}</div>}
-      <ImBindingsPanel
-        conversationId={detail.conversation.id}
-        canBind={detail.conversation.lifecycle_state === "active"}
-        bindings={imBindings}
-        run={detail.runs[0] || null}
-        onBindingsChanged={onImBindingsChanged}
-      />
+      {imBindingsOpen && <ImBindingsPanel
+          conversationId={detail.conversation.id}
+          canBind={detail.conversation.lifecycle_state === "active"}
+          bindings={imBindings}
+          run={detail.runs[0] || null}
+          onBindingsChanged={onImBindingsChanged}
+        />}
       <div className="transcript-shell">
         <div className="transcript" ref={transcriptRef} onScroll={(event) => updateTranscriptFollowState(event.currentTarget)} onClickCapture={rememberClickedAnchor}>
           <div className="transcript-content" ref={transcriptContentRef}>

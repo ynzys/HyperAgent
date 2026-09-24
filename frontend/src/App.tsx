@@ -130,6 +130,9 @@ export function App() {
   const conversationDragOverlayRootRef = useRef<HTMLDivElement>(null);
   const shouldFollowTranscriptRef = useRef(true);
   const selectedConversationIdRef = useRef<string | null>(null);
+  const workspaceEventQueueRef = useRef(Promise.resolve());
+  const workspaceRef = useRef<ReturnType<typeof useWorkspaceNavigation> | null>(null);
+  const selectConversationRef = useRef<((id: string, owner?: Project) => Promise<void>) | null>(null);
   const selectionRequestIdRef = useRef(0);
   const pendingConversationResultsRef = useRef<Map<string, PendingConversationResult[]>>(new Map());
   const conversationStateRef = useRef<"active" | "archived">("active");
@@ -160,6 +163,7 @@ export function App() {
     setActiveProjectDragId,
     setActiveConversationDrag,
   });
+  workspaceRef.current = workspace;
 
   const imBindingConversationIds = useMemo(
     () => [...new Set(Object.values(state.conversationLists).flatMap((lists) => Object.values(lists).flatMap((items) => (items || []).map((item) => item.id))))].sort(),
@@ -624,6 +628,8 @@ export function App() {
     }
   }
 
+  selectConversationRef.current = selectConversation;
+
   function beginRename(item: Conversation) {
     dispatch({ type: "SET", key: "openConversationMenuId", value: null });
     dispatch({ type: "SET", key: "renamingConversationId", value: item.id });
@@ -776,8 +782,30 @@ export function App() {
   const refreshSelectedConversationRef = useRef(refreshSelectedConversation);
   refreshSelectedConversationRef.current = refreshSelectedConversation;
   useEffect(() => subscribeRuntimeEvents((event) => {
-    const selected = selectedConversationIdRef.current;
-    if (selected && event.conversation_id === selected) void refreshSelectedConversationRef.current(selected);
+    const isWorkspaceEvent = event.kind === "workspace.project.created" || event.kind === "workspace.conversation.created";
+    if (!isWorkspaceEvent) {
+      const selected = selectedConversationIdRef.current;
+      if (selected && event.conversation_id === selected) void refreshSelectedConversationRef.current(selected);
+      return;
+    }
+    if (!event.project_id) return;
+    workspaceEventQueueRef.current = workspaceEventQueueRef.current.then(async () => {
+      const navigation = workspaceRef.current;
+      if (!navigation) return;
+      const projectId = event.project_id as string;
+      const response = await api.project(projectId);
+      const projects = await api.projects("active");
+      navigation.updateProjectListState("active");
+      navigation.updateConversationListState("active");
+      dispatch({ type: "SET", key: "projects", value: projects });
+      await navigation.expandProject(response.project, true, response.conversations);
+      if (event.kind !== "workspace.conversation.created" || !event.conversation_id) return;
+      const conversations = await navigation.refreshConversationList(projectId, "active");
+      const created = conversations.find((item) => item.id === event.conversation_id);
+      if (created) await selectConversationRef.current?.(created.id, response.project);
+    }).catch(() => {
+      // A transient workspace refresh failure is retried by the next event or navigation.
+    });
   }), []);
 
   async function decideApproval(approvalId: string, decision: ApprovalDecision) {

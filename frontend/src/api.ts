@@ -274,7 +274,15 @@ export type WebSettings = {
 export type EnvironmentVariable = { name: string; configured: boolean; value_length: number };
 export type EnvironmentSettings = { variables: EnvironmentVariable[]; storage: "local_runtime_env" | string };
 export type SendResult = { message: Message; run: Run; queued: boolean };
-export type RuntimeRunEvent = { kind: string; conversation_id: string; run_id: string; status: string | null; occurred_at?: string };
+export type RuntimeRunEvent = {
+  kind: string;
+  conversation_id?: string;
+  project_id?: string;
+  run_id?: string;
+  status?: string | null;
+  source?: string;
+  occurred_at?: string;
+};
 export type ContextUsage = {
   estimated_prompt_tokens?: number;
   history_tokens?: number;
@@ -1082,7 +1090,10 @@ export const api = {
     stream.onmessage = (message) => {
       try {
         const parsed = JSON.parse((message as MessageEvent).data) as RuntimeRunEvent;
-        if (parsed && typeof parsed.conversation_id === "string" && typeof parsed.kind === "string") handler(parsed);
+        if (parsed && typeof parsed.kind === "string" && (
+          typeof parsed.conversation_id === "string"
+          || (typeof parsed.project_id === "string" && parsed.kind.startsWith("workspace."))
+        )) handler(parsed);
       } catch {
         // Ignore a frame we cannot read; the stream keeps delivering the rest.
       }

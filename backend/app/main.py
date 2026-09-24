@@ -126,7 +126,9 @@ feishu_im_transport = FeishuGatewayTransport()
 im_transport = CompositeImTransport(fake_im_transport, feishu_im_transport)
 im_gateway = ImGateway(im_binding_registry, store, service, im_transport)
 conversation_ingress = im_gateway.ingress
-im_binding_wizard = ImBindingWizard(store, im_gateway, im_transport, STATE_ROOT)
+im_binding_wizard = ImBindingWizard(
+    store, im_gateway, im_transport, STATE_ROOT, service.publish_workspace_event,
+)
 
 
 async def start_scheduled_run(
@@ -2638,13 +2640,16 @@ async def proactive_bind_im_endpoint(conversation_id: str, body: ImProactiveBind
     channel_configuration = store.im_channel_configuration("feishu", body.channel_id)
     if channel_configuration is None:
         raise HTTPException(404, api_error("im_channel_not_found", "The Feishu channel is not configured"))
+    display_name = body.display_name.strip() if body.display_name else None
+    if display_name and not display_name.startswith("飞书 · "):
+        display_name = f"飞书 · {display_name}"[:256]
     endpoint = ImEndpoint(
         provider=body.provider,
         channel_id=body.channel_id,
         channel_name=(str(channel_configuration.get("configuration", {}).get("name") or "")[:120] or None),
         subject_type=body.subject_type,
         subject_id=body.subject_id,
-        display_name=body.display_name,
+        display_name=display_name,
     )
     text = body.text.strip()
     if not text:

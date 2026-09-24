@@ -455,6 +455,19 @@ def test_runtime_event_bus_hands_run_lifecycle_to_subscribers(tmp_path: Path, mo
         assert started["run_id"] == "run-1"
         assert started["status"] == "resolving"
         assert started["occurred_at"]
+        main.service.publish_workspace_event(
+            "workspace.conversation.created",
+            project_id="project-1",
+            conversation_id="conversation-2",
+        )
+        workspace_event = queue.get_nowait()
+        assert workspace_event == {
+            "kind": "workspace.conversation.created",
+            "project_id": "project-1",
+            "conversation_id": "conversation-2",
+            "source": "im",
+            "occurred_at": workspace_event["occurred_at"],
+        }
     finally:
         main.service.unsubscribe_runtime_events(queue)
     # A client that has gone away must not be left holding a queue.

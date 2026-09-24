@@ -82,12 +82,20 @@ describe("ConversationRow IM binding marker", () => {
     renderRow({ imBindings: [binding] });
     const marker = screen.getByLabelText("Feishu · Product group");
     expect(marker).toBeInTheDocument();
-    expect(marker).toHaveTextContent("Feishu · Product group");
+    expect(marker).toHaveTextContent("");
+    expect(marker).toHaveAttribute("title", "Feishu · Product group");
   });
 
   it("shows the endpoint count for multiple bindings", () => {
     renderRow({ imBindings: [binding, { ...binding, endpoint: { ...binding.endpoint, provider: "dingtalk", channel_id: "bot-b" } }] });
-    expect(screen.getByLabelText("Feishu + DingTalk · 2")).toHaveTextContent("2");
+    const marker = screen.getByLabelText("Feishu + DingTalk · 2");
+    expect(marker).toHaveTextContent("");
+    expect(marker).toHaveAttribute("title", "Feishu + DingTalk · 2");
+  });
+
+  it("hides the marker when no IM endpoint is bound", () => {
+    renderRow();
+    expect(document.querySelector(".conversation-im-status")).toBeNull();
   });
 });
 

@@ -2,6 +2,8 @@ import type { MessageCatalog } from "../../types";
 
 export const chat = {
   "chat.imBindings": "IM connections",
+  "chat.imCollapseBindings": "Collapse IM connections",
+  "chat.imExpandBindings": "Expand IM connections",
   "chat.imNotConnected": "No IM conversations connected",
   "chat.imJoining": "Connecting",
   "chat.imActive": "Connected",

@@ -112,7 +112,7 @@ export function ConversationRow({
           </form>
         : <button type="button" className="conversation-select" onClick={() => void onSelect(item.id)} title={chatLabel} aria-label={chatLabel}>
             <span className="conversation-title">{item.title}</span>
-            {imBindings.length > 0 && <span className="conversation-im-status" title={imBindingLabel} aria-label={imBindingLabel}><MessageCircle size={14} aria-hidden="true" /><span>{imBindings.length === 1 ? imBindingLabel : imBindings.length}</span></span>}
+            {imBindings.length > 0 && <span className="conversation-im-status" title={imBindingLabel} aria-label={imBindingLabel}><MessageCircle size={12} aria-hidden="true" /></span>}
             {runIsActive && <span className={`conversation-status${waitingForToolApproval ? " awaiting-approval" : ""}`}>{waitingForToolApproval ? t("workspace.awaitingToolApproval") : t("workspace.running")}</span>}
           </button>}
       <div className="conversation-actions" data-action-menu="conversation">

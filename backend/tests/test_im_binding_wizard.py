@@ -75,7 +75,14 @@ def test_wizard_creates_an_im_project_inside_runtime_state_root(tmp_path: Path) 
         transport = FakeImTransport()
         registry = BindingRegistry(ImStatusHub())
         gateway = ImGateway(registry, store, object(), transport)
-        wizard = ImBindingWizard(store, gateway, transport, state_root)
+        events: list[tuple[str, dict[str, str | None]]] = []
+        wizard = ImBindingWizard(
+            store,
+            gateway,
+            transport,
+            state_root,
+            lambda kind, **payload: events.append((kind, payload)),
+        )
         endpoint = _endpoint("new-project-bot")
         try:
             await wizard.handle(endpoint, "start")
@@ -90,8 +97,18 @@ def test_wizard_creates_an_im_project_inside_runtime_state_root(tmp_path: Path) 
             project_path = Path(project.canonical_path)
             assert project.display_name == "产品助手项目"
             assert project_path == (state_root / "im-projects" / "产品助手项目").resolve()
+            assert events == [("workspace.project.created", {
+                "project_id": project.id,
+                "conversation_id": None,
+                "source": "im",
+            })]
 
             await wizard.handle(endpoint, "新建")
+            assert events[-1] == ("workspace.conversation.created", {
+                "project_id": project.id,
+                "conversation_id": store.conversations(project.id)[-1].id,
+                "source": "im",
+            })
             result = await wizard.handle(endpoint, "yes")
 
             assert result["wizard"] == "bound"

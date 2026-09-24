@@ -1686,6 +1686,17 @@ class Store:
             ).fetchone()
             if existing and existing["id"] != configuration_id:
                 raise ValueError("An IM channel with this ID already exists")
+            app_id = str(configuration.get("app_id") or "").strip()
+            if app_id:
+                for row in conn.execute(
+                    "SELECT id, configuration_json FROM im_channel_configurations WHERE provider = ?",
+                    (provider,),
+                ):
+                    if row["id"] == configuration_id:
+                        continue
+                    saved_configuration = json.loads(row["configuration_json"] or "{}")
+                    if str(saved_configuration.get("app_id") or "").strip() == app_id:
+                        raise ValueError("An IM channel with this app_id already exists")
             conn.execute(
                 """INSERT INTO im_channel_configurations
                    (id, provider, channel_id, enabled, configuration_json, created_at, updated_at)

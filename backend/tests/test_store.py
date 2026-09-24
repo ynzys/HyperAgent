@@ -819,3 +819,47 @@ def test_im_channel_configuration_persists_secret_reference_but_not_secret(tmp_p
     assert reopened.delete_im_channel_configuration("feishu", "channel-1")["id"] == "channel-1"
     assert reopened.im_channel_configurations("feishu") == []
     reopened.close()
+
+
+def test_im_channel_configuration_rejects_duplicate_app_id_per_provider(tmp_path: Path):
+    store = Store(tmp_path / "foundation.sqlite3")
+    base = {
+        "name": "Product bot",
+        "app_id": "cli_product",
+        "app_secret_env": "HYDROAGENT_IM_FEISHU_CHANNEL1_APP_SECRET",
+    }
+    store.save_im_channel_configuration(
+        configuration_id="channel-1",
+        provider="feishu",
+        channel_id="channel-1",
+        enabled=False,
+        configuration=base,
+    )
+
+    with pytest.raises(ValueError, match="app_id"):
+        store.save_im_channel_configuration(
+            configuration_id="channel-2",
+            provider="feishu",
+            channel_id="channel-2",
+            enabled=False,
+            configuration={**base, "name": "Another bot"},
+        )
+
+    updated = store.save_im_channel_configuration(
+        configuration_id="channel-1",
+        provider="feishu",
+        channel_id="channel-1",
+        enabled=True,
+        configuration=base,
+    )
+    assert updated["configuration"]["app_id"] == "cli_product"
+
+    other_provider = store.save_im_channel_configuration(
+        configuration_id="channel-3",
+        provider="dingtalk",
+        channel_id="channel-3",
+        enabled=False,
+        configuration=base,
+    )
+    assert other_provider["provider"] == "dingtalk"
+    store.close()

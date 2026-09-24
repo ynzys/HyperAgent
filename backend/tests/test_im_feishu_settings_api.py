@@ -75,3 +75,57 @@ def test_feishu_settings_reject_unknown_channel_updates(tmp_path, monkeypatch) -
             "name": "Missing", "app_id": "cli_missing", "enabled": False,
         })
     assert response.status_code == 404
+
+
+def test_feishu_settings_reject_duplicate_app_id_but_allow_self_update(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
+    import app.main as main
+
+    main = importlib.reload(main)
+
+    async def no_network_reload():
+        return None
+
+    monkeypatch.setattr(main, "_reload_feishu_channels", no_network_reload)
+    with TestClient(main.app) as client:
+        first = client.post("/im/channels/feishu", json={
+            "name": "Ops bot",
+            "app_id": "cli_shared",
+            "app_secret": "secret-1",
+            "enabled": False,
+        })
+        assert first.status_code == 200
+        first_id = first.json()["channel_id"]
+
+        duplicate = client.post("/im/channels/feishu", json={
+            "name": "Reports bot",
+            "app_id": "cli_shared",
+            "app_secret": "secret-2",
+            "enabled": False,
+        })
+        assert duplicate.status_code == 409
+        assert duplicate.json()["detail"]["code"] == "im_app_id_conflict"
+
+        self_update = client.patch(f"/im/channels/feishu/{first_id}", json={
+            "name": "Ops bot renamed",
+            "app_id": "cli_shared",
+            "enabled": False,
+        })
+        assert self_update.status_code == 200
+        assert self_update.json()["channel_id"] == first_id
+
+        second = client.post("/im/channels/feishu", json={
+            "name": "Reports bot",
+            "app_id": "cli_reports",
+            "enabled": False,
+        })
+        assert second.status_code == 200
+        second_id = second.json()["channel_id"]
+
+        conflict_edit = client.patch(f"/im/channels/feishu/{second_id}", json={
+            "name": "Reports bot",
+            "app_id": "cli_shared",
+            "enabled": False,
+        })
+        assert conflict_edit.status_code == 409
+        assert conflict_edit.json()["detail"]["code"] == "im_app_id_conflict"

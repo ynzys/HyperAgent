@@ -2427,6 +2427,23 @@ async def _save_im_feishu_channel(
     body: ImFeishuChannelRequest,
 ) -> dict[str, Any]:
     existing = store.im_channel_configuration("feishu", channel_id)
+    duplicate = next(
+        (
+            item
+            for item in store.im_channel_configurations("feishu")
+            if item["channel_id"] != channel_id
+            and str(item.get("configuration", {}).get("app_id") or "").strip() == body.app_id
+        ),
+        None,
+    )
+    if duplicate is not None:
+        raise HTTPException(
+            409,
+            api_error(
+                "im_app_id_conflict",
+                "This Feishu App ID is already registered as another channel",
+            ),
+        )
     secret_name = _feishu_secret_env_name(channel_id)
     previous_secret = local_env.value(secret_name)
     next_secret = body.app_secret if body.app_secret.strip() else previous_secret
@@ -2467,7 +2484,8 @@ async def _save_im_feishu_channel(
             except OSError:
                 logger.exception("Unable to roll back local Feishu credentials after configuration failure")
         if isinstance(exc, ValueError):
-            raise HTTPException(409, api_error("im_channel_conflict", str(exc))) from exc
+            error_code = "im_app_id_conflict" if "app_id" in str(exc) else "im_channel_conflict"
+            raise HTTPException(409, api_error(error_code, str(exc))) from exc
         logger.exception("Unable to save Feishu channel configuration")
         raise HTTPException(500, api_error("im_channel_unavailable", "Unable to save Feishu channel configuration")) from exc
 

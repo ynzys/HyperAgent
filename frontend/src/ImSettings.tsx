@@ -92,7 +92,6 @@ function ChannelEditor({ channel, expanded = !channel, onToggle, onCancel, onSav
       <span className="im-channel-editor-header">
         <span>
           <strong>{channel.name}</strong>
-          <span className="im-channel-meta">{channel.channel_id} · {channel.app_id}</span>
         </span>
         <span className={`im-channel-status status-${channel.status}`} role="status">
           {t(STATUS_LABEL[channel.status])}

@@ -79,6 +79,8 @@ describe("IM channel settings", () => {
 
     await screen.findByRole("button", { name: "Expand Ops bot" });
     expect(screen.queryByLabelText("App ID")).not.toBeInTheDocument();
+    expect(screen.queryByText(channel.channel_id)).not.toBeInTheDocument();
+    expect(screen.queryByText(channel.app_id)).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Add Feishu bot" }));
     expect(screen.getByRole("heading", { name: "Feishu bot configuration" })).toBeInTheDocument();

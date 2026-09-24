@@ -25,8 +25,10 @@ describe("IM channel settings", () => {
     render(<ImSettings />);
 
     expect(await screen.findByRole("heading", { name: "Feishu bots" })).toBeInTheDocument();
-    await screen.findByText(/2 chats discovered/);
     expect(screen.getByText(/Any Feishu identity that can interact with the enabled bot/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("App Secret")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Expand Ops bot" }));
+    await screen.findByText(/2 chats discovered/);
     const secret = screen.getByLabelText(/App Secret/);
     expect(secret).toHaveAttribute("type", "password");
     expect(secret).toHaveValue("");
@@ -69,5 +71,32 @@ describe("IM channel settings", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Delete bot" }));
     await waitFor(() => expect(remove).toHaveBeenCalledWith(channel.channel_id));
     expect(screen.queryByText(channel.channel_id)).not.toBeInTheDocument();
+  });
+
+  it("keeps saved bots collapsed and puts a new form before the bot list", async () => {
+    vi.spyOn(api, "imChannels").mockResolvedValue({ channels: [channel] });
+    const { container } = render(<ImSettings />);
+
+    await screen.findByRole("button", { name: "Expand Ops bot" });
+    expect(screen.queryByLabelText("App ID")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Add Feishu bot" }));
+    expect(screen.getByRole("heading", { name: "Feishu bot configuration" })).toBeInTheDocument();
+    const editors = container.querySelectorAll(".im-channel-editor");
+    expect(editors[0]?.querySelector("h3")).toHaveTextContent("Feishu bot configuration");
+    expect(editors).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: "Collapse Ops bot" })).not.toBeInTheDocument();
+  });
+
+  it("cancels an unsaved bot form", async () => {
+    vi.spyOn(api, "imChannels").mockResolvedValue({ channels: [] });
+    render(<ImSettings />);
+
+    await screen.findByText("No Feishu bots configured.");
+    fireEvent.click(screen.getByRole("button", { name: "Add Feishu bot" }));
+    expect(screen.getByRole("heading", { name: "Feishu bot configuration" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("heading", { name: "Feishu bot configuration" })).not.toBeInTheDocument();
+    expect(screen.getByText("No Feishu bots configured.")).toBeInTheDocument();
   });
 });

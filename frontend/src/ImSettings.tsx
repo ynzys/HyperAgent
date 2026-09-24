@@ -1,11 +1,14 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Check, Plus, Trash2 } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Plus, Trash2 } from "lucide-react";
 import { api, ApiError, type ImFeishuChannel, type ImFeishuChannelInput, type ImChannelStatus } from "./api";
 import { useI18n, type MessageKey } from "./i18n";
 import "./ImSettings.css";
 
 type ChannelEditorProps = {
   channel?: ImFeishuChannel;
+  expanded?: boolean;
+  onToggle?: () => void;
+  onCancel?: () => void;
   onSaved: (channelId: string | null, input: ImFeishuChannelInput) => Promise<ImFeishuChannel>;
   onDelete?: (channel: ImFeishuChannel) => Promise<void>;
 };
@@ -20,7 +23,7 @@ const STATUS_LABEL: Record<ImChannelStatus, MessageKey> = {
   error: "settings.imStatusError",
 };
 
-function ChannelEditor({ channel, onSaved, onDelete }: ChannelEditorProps) {
+function ChannelEditor({ channel, expanded = !channel, onToggle, onCancel, onSaved, onDelete }: ChannelEditorProps) {
   const { t } = useI18n();
   const [name, setName] = useState(channel?.name || "");
   const [appId, setAppId] = useState(channel?.app_id || "");
@@ -77,45 +80,61 @@ function ChannelEditor({ channel, onSaved, onDelete }: ChannelEditorProps) {
     }
   }
 
-  return <form className="im-channel-editor" onSubmit={(event) => void submit(event)}>
-    <header className="im-channel-editor-header">
+  return <form className={`im-channel-editor${expanded ? " is-expanded" : ""}`} onSubmit={(event) => void submit(event)}>
+    {channel ? <button
+      type="button"
+      className="im-channel-summary"
+      onClick={onToggle}
+      aria-expanded={expanded}
+      aria-label={t(expanded ? "settings.imCollapseChannel" : "settings.imExpandChannel", { name: channel.name })}
+    >
+      {expanded ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
+      <span className="im-channel-editor-header">
+        <span>
+          <strong>{channel.name}</strong>
+          <span className="im-channel-meta">{channel.channel_id} · {channel.app_id}</span>
+        </span>
+        <span className={`im-channel-status status-${channel.status}`} role="status">
+          {t(STATUS_LABEL[channel.status])}
+        </span>
+      </span>
+    </button> : <header className="im-channel-editor-header">
       <div>
-        <h3>{channel?.name || t("settings.imFeishuBot")}</h3>
-        {channel && <p className="im-channel-meta">{channel.channel_id}</p>}
+        <h3>{t("settings.imFeishuBot")}</h3>
       </div>
-      {channel && <span className={`im-channel-status status-${channel.status}`} role="status">
-        {t(STATUS_LABEL[channel.status])}
-      </span>}
-    </header>
-    <div className="im-channel-fields">
-      <label>{t("settings.imName")}
-        <input value={name} onChange={(event) => setName(event.target.value)} maxLength={80} required disabled={saving} />
-      </label>
-      <label>{t("settings.imAppId")}
-        <input value={appId} onChange={(event) => setAppId(event.target.value)} maxLength={256} autoComplete="off" required disabled={saving} />
-      </label>
-      <label>{t("settings.imAppSecret")}
-        <input type="password" value={appSecret} onChange={(event) => setAppSecret(event.target.value)} maxLength={2048} autoComplete="new-password" placeholder={channel?.app_secret_configured ? t("settings.imSecretReplacePlaceholder") : t("settings.imSecretPlaceholder")} disabled={saving} />
-        <small>{channel?.app_secret_configured ? t("settings.imSecretKeepHint") : t("settings.imSecretHint")}</small>
-      </label>
-    </div>
-    <div className="im-channel-controls">
-      <div className="im-channel-enable">
-        <div><strong>{t("settings.imEnabled")}</strong><small>{t("settings.imEnabledHint")}</small></div>
-        <button type="button" className={`settings-toggle${enabled ? " enabled" : ""}`} role="switch" aria-checked={enabled} aria-label={t("settings.imEnabled")} onClick={() => setEnabled((current) => !current)} disabled={saving}><span /></button>
+    </header>}
+    {expanded && <>
+      <div className="im-channel-fields">
+        <label>{t("settings.imName")}
+          <input value={name} onChange={(event) => setName(event.target.value)} maxLength={80} required disabled={saving} />
+        </label>
+        <label>{t("settings.imAppId")}
+          <input value={appId} onChange={(event) => setAppId(event.target.value)} maxLength={256} autoComplete="off" required disabled={saving} />
+        </label>
+        <label>{t("settings.imAppSecret")}
+          <input type="password" value={appSecret} onChange={(event) => setAppSecret(event.target.value)} maxLength={2048} autoComplete="new-password" placeholder={channel?.app_secret_configured ? t("settings.imSecretReplacePlaceholder") : t("settings.imSecretPlaceholder")} disabled={saving} />
+          <small>{channel?.app_secret_configured ? t("settings.imSecretKeepHint") : t("settings.imSecretHint")}</small>
+        </label>
       </div>
-      {channel && <span className="im-channel-meta">
-        {t("settings.imCredentialStatus", { status: channel.app_secret_configured ? t("settings.imConfigured") : t("settings.imNotConfigured") })}
-        {` · ${t("settings.imDiscoveredEndpoints", { count: channel.discovered_endpoint_count })}`}
-      </span>}
-    </div>
-    {channel?.status_error && <p className="im-channel-error" role="status">{channel.status_error}</p>}
-    {error && <div className="form-error" role="alert">{error}</div>}
-    {saved && <p className="im-channel-saved" role="status"><Check size={14} aria-hidden="true" />{t("settings.imSaved")}</p>}
-    <footer className="settings-save-footer im-channel-footer">
-      {channel && <button type="button" className="danger-text im-channel-delete" onClick={() => void remove()} disabled={saving}><Trash2 size={14} aria-hidden="true" />{t("settings.imDelete")}</button>}
-      <button className="primary" disabled={saving || !name.trim() || !appId.trim()}>{saving ? t("common.saving") : t("settings.imSave")}</button>
-    </footer>
+      <div className="im-channel-controls">
+        <div className="im-channel-enable">
+          <div><strong>{t("settings.imEnabled")}</strong><small>{t("settings.imEnabledHint")}</small></div>
+          <button type="button" className={`settings-toggle${enabled ? " enabled" : ""}`} role="switch" aria-checked={enabled} aria-label={t("settings.imEnabled")} onClick={() => setEnabled((current) => !current)} disabled={saving}><span /></button>
+        </div>
+        {channel && <span className="im-channel-meta">
+          {t("settings.imCredentialStatus", { status: channel.app_secret_configured ? t("settings.imConfigured") : t("settings.imNotConfigured") })}
+          {` · ${t("settings.imDiscoveredEndpoints", { count: channel.discovered_endpoint_count })}`}
+        </span>}
+      </div>
+      {channel?.status_error && <p className="im-channel-error" role="status">{channel.status_error}</p>}
+      {error && <div className="form-error" role="alert">{error}</div>}
+      {saved && <p className="im-channel-saved" role="status"><Check size={14} aria-hidden="true" />{t("settings.imSaved")}</p>}
+      <footer className="settings-save-footer im-channel-footer">
+        {channel && <button type="button" className="danger-text im-channel-delete" onClick={() => void remove()} disabled={saving}><Trash2 size={14} aria-hidden="true" />{t("settings.imDelete")}</button>}
+        {!channel && onCancel && <button type="button" className="im-channel-cancel" onClick={onCancel} disabled={saving}>{t("settings.imCancel")}</button>}
+        <button className="primary" disabled={saving || !name.trim() || !appId.trim()}>{saving ? t("common.saving") : t("settings.imSave")}</button>
+      </footer>
+    </>}
   </form>;
 }
 
@@ -125,6 +144,7 @@ export function ImSettings() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [expandedChannelId, setExpandedChannelId] = useState<string | null>(null);
 
   async function refresh(showLoading = true) {
     if (showLoading) setLoading(true);
@@ -151,12 +171,14 @@ export function ImSettings() {
       ? current.map((item) => item.channel_id === channelId ? saved : item)
       : [...current, saved]);
     setCreating(false);
+    setExpandedChannelId(saved.channel_id);
     return saved;
   }
 
   async function remove(channel: ImFeishuChannel) {
     await api.deleteImFeishuChannel(channel.channel_id);
     setChannels((current) => current.filter((item) => item.channel_id !== channel.channel_id));
+    setExpandedChannelId((current) => current === channel.channel_id ? null : current);
   }
 
   return <section className="settings-page im-settings-page">
@@ -165,7 +187,7 @@ export function ImSettings() {
       <section className="appearance-section web-settings-section" aria-labelledby="im-feishu-heading">
         <div className="im-section-heading">
           <div><h2 id="im-feishu-heading">{t("settings.imFeishuChannels")}</h2><p className="web-settings-section-description">{t("settings.imFeishuSetupHint")}</p></div>
-          <button type="button" className="im-add-channel" onClick={() => setCreating(true)} disabled={loading || creating}><Plus size={16} aria-hidden="true" />{t("settings.imAddFeishu")}</button>
+          <button type="button" className="im-add-channel" onClick={() => { setCreating(true); setExpandedChannelId(null); }} disabled={loading || creating}><Plus size={16} aria-hidden="true" />{t("settings.imAddFeishu")}</button>
         </div>
         <aside className="im-trust-warning" role="note" aria-label={t("settings.imTrustTitle")}>
           <strong>{t("settings.imTrustTitle")}</strong>
@@ -173,8 +195,8 @@ export function ImSettings() {
         </aside>
         {error && <div className="form-error" role="alert">{error}</div>}
         {loading ? <p className="environment-status">{t("common.loading")}</p> : <div className="im-channel-list">
-          {channels.map((channel) => <ChannelEditor key={channel.channel_id} channel={channel} onSaved={save} onDelete={remove} />)}
-          {creating && <ChannelEditor key="new-feishu-channel" onSaved={save} />}
+          {creating && <ChannelEditor key="new-feishu-channel" expanded onCancel={() => setCreating(false)} onSaved={save} />}
+          {channels.map((channel) => <ChannelEditor key={channel.channel_id} channel={channel} expanded={expandedChannelId === channel.channel_id} onToggle={() => setExpandedChannelId((current) => current === channel.channel_id ? null : channel.channel_id)} onSaved={save} onDelete={remove} />)}
           {!channels.length && !creating && <p className="environment-status">{t("settings.imEmpty")}</p>}
         </div>}
       </section>

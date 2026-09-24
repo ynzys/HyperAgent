@@ -157,4 +157,45 @@ describe("ImBindingsPanel", () => {
     expect(screen.getByText("Delivery failed")).toBeInTheDocument();
     expect(screen.getByText("fake transport offline")).toBeInTheDocument();
   });
+
+  it("sends a first message and binds a selected Feishu recipient", async () => {
+    vi.spyOn(api, "imChannels").mockResolvedValue({ channels: [{
+      provider: "feishu",
+      channel_id: "bot-local",
+      name: "产品助手",
+      app_id: "cli_bot_local",
+      enabled: true,
+      app_secret_configured: true,
+      status: "running",
+      status_error: null,
+      discovered_endpoint_count: 0,
+      updated_at: "2026-09-23T00:00:00Z",
+    }] });
+    vi.spyOn(api, "imFeishuRecipients").mockResolvedValue({
+      provider: "feishu",
+      channel_id: "bot-local",
+      recipients: [{ subject_id: "ou_alice", subject_type: "direct", display_name: "Alice", email: "alice@example.com", department_ids: [] }],
+    });
+    const proactiveBind = vi.spyOn(api, "proactiveBindImEndpoint").mockResolvedValue({
+      endpoint: endpoint("ou_alice", "Alice", { subject_type: "direct", display_name: "Alice" }),
+      binding: binding(endpoint("ou_alice", "Alice", { subject_type: "direct", display_name: "Alice" })),
+      transferred: false,
+      previous_conversation_id: null,
+    });
+    const { onBindingsChanged } = renderPanel();
+
+    fireEvent.click(screen.getByRole("button", { name: "Send and bind recipient" }));
+    expect(await screen.findByText("Alice")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: /Alice/ }));
+    fireEvent.change(screen.getByRole("textbox", { name: "First message" }), { target: { value: "hello Alice" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send and bind" }));
+
+    await waitFor(() => expect(proactiveBind).toHaveBeenCalledWith(conversationId, {
+      channel_id: "bot-local",
+      subject_id: "ou_alice",
+      display_name: "Alice",
+      text: "hello Alice",
+    }));
+    await waitFor(() => expect(onBindingsChanged).toHaveBeenCalledWith(conversationId));
+  });
 });

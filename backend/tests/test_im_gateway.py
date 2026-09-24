@@ -144,6 +144,61 @@ def test_ingress_deduplicates_persistently_and_reuses_one_queued_run(tmp_path: P
         asyncio.run(scenario())
 
 
+def test_proactive_bind_sends_before_binding_and_transfers_existing_endpoint(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        store, first_conversation_id = create_conversation(tmp_path)
+        try:
+            second_conversation = store.create_conversation(store.conversation_summary(first_conversation_id).project_id)
+            transport = FakeImTransport()
+            registry = BindingRegistry(ImStatusHub())
+            gateway = ImGateway(registry, store, object(), transport)
+            endpoint_item = endpoint("user-proactive", display_name="Alice")
+            transport.register(endpoint_item)
+            old = await registry.bind(endpoint_item, first_conversation_id)
+            await registry.activate(endpoint_item.key, old.generation)
+            transport.deliveries.clear()
+
+            result = await gateway.proactive_bind(endpoint_item, second_conversation.id, "scheduled report")
+
+            assert result["transferred"] is True
+            assert result["previous_conversation_id"] == first_conversation_id
+            assert [payload["kind"] for _target, payload in transport.deliveries] == ["proactive.message"]
+            assert (await registry.snapshot(first_conversation_id)).bindings == []
+            current = (await registry.snapshot(second_conversation.id)).bindings[0]
+            assert current.state == "active"
+        finally:
+            store.close()
+
+    asyncio.run(scenario())
+
+
+def test_proactive_bind_does_not_create_binding_when_send_fails(tmp_path: Path) -> None:
+    class FailingTransport(FakeImTransport):
+        async def send(self, endpoint_item: ImEndpoint, payload: dict) -> None:
+            if payload["kind"] == "proactive.message":
+                raise RuntimeError("recipient unavailable")
+            await super().send(endpoint_item, payload)
+
+    async def scenario() -> None:
+        store, conversation_id = create_conversation(tmp_path)
+        try:
+            transport = FailingTransport()
+            registry = BindingRegistry(ImStatusHub())
+            gateway = ImGateway(registry, store, object(), transport)
+            endpoint_item = endpoint("user-failed")
+            with_error = False
+            try:
+                await gateway.proactive_bind(endpoint_item, conversation_id, "hello")
+            except RuntimeError:
+                with_error = True
+            assert with_error is True
+            assert (await registry.snapshot(conversation_id)).bindings == []
+        finally:
+            store.close()
+
+    asyncio.run(scenario())
+
+
 def test_inbound_message_is_forwarded_to_peer_endpoints_but_not_echoed_to_source(tmp_path: Path) -> None:
     async def scenario() -> None:
         store, conversation_id = create_conversation(tmp_path)

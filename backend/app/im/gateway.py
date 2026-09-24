@@ -197,6 +197,26 @@ class ImGateway:
                 "error": error,
             }
 
+    async def proactive_bind(
+        self, endpoint: ImEndpoint, conversation_id: str, text: str,
+    ) -> dict[str, Any]:
+        """Send a desktop initiated message, then activate or transfer its endpoint."""
+
+        binding_lock = self._binding_locks.setdefault(endpoint.key, asyncio.Lock())
+        async with binding_lock:
+            await self.transport.send(endpoint, {
+                "kind": "proactive.message",
+                "payload": {"text": text},
+            })
+            binding, previous_conversation_id = await self.registry.bind_or_transfer(
+                endpoint, conversation_id,
+            )
+            return {
+                "binding": binding,
+                "transferred": previous_conversation_id is not None,
+                "previous_conversation_id": previous_conversation_id,
+            }
+
     async def retry_join_context(self, conversation_id: str, endpoint_key: str) -> dict[str, str | None]:
         binding_lock = self._binding_locks.setdefault(endpoint_key, asyncio.Lock())
         async with binding_lock:

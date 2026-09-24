@@ -432,6 +432,17 @@ class ImBindingRequest(BaseModel):
     endpoint_key: str = Field(min_length=1, max_length=2_000)
 
 
+class ImProactiveBindRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    provider: Literal["feishu"] = "feishu"
+    channel_id: str = Field(min_length=1, max_length=256)
+    subject_type: Literal["direct"] = "direct"
+    subject_id: str = Field(min_length=1, max_length=512)
+    display_name: str | None = Field(default=None, max_length=256)
+    text: str = Field(min_length=1, max_length=100_000)
+
+
 class FakeImEndpointRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -2577,6 +2588,21 @@ async def list_im_endpoints():
     }
 
 
+@app.get("/im/channels/feishu/{channel_id}/recipients")
+async def list_im_feishu_recipients(
+    channel_id: str,
+    query: str = Query(default="", max_length=120),
+    limit: int = Query(default=100, ge=1, le=100),
+):
+    if store.im_channel_configuration("feishu", channel_id) is None:
+        raise HTTPException(404, api_error("im_channel_not_found", "Feishu channel configuration not found"))
+    try:
+        recipients = await feishu_im_transport.list_recipients(channel_id, query=query.strip(), limit=limit)
+    except (RuntimeError, ValueError) as exc:
+        raise HTTPException(409, api_error("im_recipient_unavailable", str(exc))) from exc
+    return {"provider": "feishu", "channel_id": channel_id, "recipients": recipients}
+
+
 @app.post("/im/fake/endpoints")
 async def register_fake_im_endpoint(body: FakeImEndpointRequest):
     """Register a synthetic endpoint; this never connects to an IM platform."""
@@ -2599,6 +2625,42 @@ async def bind_im_endpoint(conversation_id: str, body: ImBindingRequest):
         return await im_gateway.bind_endpoint(endpoint, conversation_id)
     except ValueError as exc:
         raise HTTPException(409, api_error("im_binding_conflict", str(exc))) from exc
+
+
+@app.post("/im/conversations/{conversation_id}/im/proactive-bind")
+async def proactive_bind_im_endpoint(conversation_id: str, body: ImProactiveBindRequest):
+    try:
+        conversation = store.conversation_summary(conversation_id)
+    except KeyError as exc:
+        raise HTTPException(404, api_error("conversation_not_found", str(exc))) from exc
+    if conversation.lifecycle_state != ConversationState.ACTIVE:
+        raise HTTPException(409, api_error("conversation_unavailable", "Only active Conversations can receive proactive IM messages"))
+    channel_configuration = store.im_channel_configuration("feishu", body.channel_id)
+    if channel_configuration is None:
+        raise HTTPException(404, api_error("im_channel_not_found", "The Feishu channel is not configured"))
+    endpoint = ImEndpoint(
+        provider=body.provider,
+        channel_id=body.channel_id,
+        channel_name=(str(channel_configuration.get("configuration", {}).get("name") or "")[:120] or None),
+        subject_type=body.subject_type,
+        subject_id=body.subject_id,
+        display_name=body.display_name,
+    )
+    text = body.text.strip()
+    if not text:
+        raise HTTPException(422, api_error("im_message_empty", "The proactive message must not be blank"))
+    if not feishu_im_transport.configured(body.channel_id):
+        raise HTTPException(404, api_error("im_channel_not_found", "The Feishu channel is not configured"))
+    try:
+        result = await im_gateway.proactive_bind(endpoint, conversation_id, text)
+    except (RuntimeError, ValueError) as exc:
+        raise HTTPException(409, api_error("im_proactive_send_failed", str(exc))) from exc
+    return {
+        "endpoint": endpoint,
+        "binding": result["binding"],
+        "transferred": result["transferred"],
+        "previous_conversation_id": result["previous_conversation_id"],
+    }
 
 
 @app.post("/im/conversations/{conversation_id}/bindings/{endpoint_key}/retry-join")

@@ -56,6 +56,49 @@ class BindingRegistry:
             await self._publish_snapshot(changed_conversation_id)
         return binding
 
+    async def bind_or_transfer(self, endpoint: ImEndpoint, conversation_id: str) -> tuple[ImBinding, str | None]:
+        """Activate an endpoint for a Conversation, moving an existing owner atomically."""
+
+        changed_conversations: set[str] = {conversation_id}
+        previous_conversation_id: str | None = None
+        async with self._lock:
+            existing = self._by_endpoint.get(endpoint.key)
+            if existing is not None and existing.conversation_id == conversation_id:
+                updates: dict[str, object] = {}
+                if existing.endpoint != endpoint:
+                    updates["endpoint"] = endpoint
+                if existing.state != "active":
+                    updates["state"] = "active"
+                if updates:
+                    existing = existing.model_copy(update=updates)
+                    self._by_endpoint[endpoint.key] = existing
+                    changed_conversations.add(conversation_id)
+                binding = existing
+            elif existing is not None:
+                previous_conversation_id = existing.conversation_id
+                changed_conversations.add(previous_conversation_id)
+                self._by_conversation.get(previous_conversation_id, set()).discard(endpoint.key)
+                if not self._by_conversation.get(previous_conversation_id):
+                    self._by_conversation.pop(previous_conversation_id, None)
+                generation = existing.generation + 1
+            else:
+                generation = self._generations.get(endpoint.key, 0) + 1
+            if existing is None or existing.conversation_id != conversation_id:
+                self._generations[endpoint.key] = generation
+                binding = ImBinding(
+                    endpoint=endpoint,
+                    conversation_id=conversation_id,
+                    generation=generation,
+                    state="active",
+                    bound_at=_now(),
+                )
+                self._by_endpoint[endpoint.key] = binding
+                self._by_conversation.setdefault(conversation_id, set()).add(endpoint.key)
+
+        for changed_conversation_id in sorted(changed_conversations):
+            await self._publish_snapshot(changed_conversation_id)
+        return binding, previous_conversation_id
+
     async def activate(self, endpoint_key: str, generation: int) -> bool:
         """Mark a joining binding active only when its generation remains current."""
 

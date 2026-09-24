@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link, Link2Off, RefreshCw, Unlink, X } from "lucide-react";
-import { api, type ImBinding, type ImDeliveryReceipt, type ImDiscoveredEndpoint, type ImEndpoint, type Run } from "./api";
+import { Link, Link2Off, RefreshCw, Send, Unlink, X } from "lucide-react";
+import { api, type ImBinding, type ImDeliveryReceipt, type ImDiscoveredEndpoint, type ImEndpoint, type ImFeishuChannel, type ImProactiveRecipient, type Run } from "./api";
 import { useI18n } from "./i18n";
 
 type ImBindingsPanelProps = {
@@ -44,6 +44,17 @@ export function ImBindingsPanel({ conversationId, canBind, bindings, run = null,
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [deliveries, setDeliveries] = useState<ImDeliveryReceipt[]>([]);
+  const [proactiveOpen, setProactiveOpen] = useState(false);
+  const [proactiveChannels, setProactiveChannels] = useState<ImFeishuChannel[]>([]);
+  const [proactiveChannelId, setProactiveChannelId] = useState("");
+  const [proactiveRecipients, setProactiveRecipients] = useState<ImProactiveRecipient[]>([]);
+  const [proactiveQuery, setProactiveQuery] = useState("");
+  const [selectedRecipientId, setSelectedRecipientId] = useState("");
+  const [proactiveText, setProactiveText] = useState("");
+  const [loadingProactiveChannels, setLoadingProactiveChannels] = useState(false);
+  const [loadingProactiveRecipients, setLoadingProactiveRecipients] = useState(false);
+  const [proactiveBusy, setProactiveBusy] = useState(false);
+  const proactiveRequestRef = useRef(0);
   const endpointRequestRef = useRef(0);
   const bindingsIdentity = bindings.map((binding) => endpointKey(binding.endpoint)).join("|");
 
@@ -59,6 +70,44 @@ export function ImBindingsPanel({ conversationId, canBind, bindings, run = null,
       if (requestId === endpointRequestRef.current) setLoadingEndpoints(false);
     }
   }, []);
+
+  const loadProactiveRecipients = useCallback(async (channelId: string, query = "") => {
+    const requestId = ++proactiveRequestRef.current;
+    if (!channelId) {
+      setProactiveRecipients([]);
+      return;
+    }
+    setLoadingProactiveRecipients(true);
+    try {
+      const result = await api.imFeishuRecipients(channelId, query);
+      if (requestId === proactiveRequestRef.current) {
+        setProactiveRecipients(result.recipients);
+        setSelectedRecipientId((current) => result.recipients.some((recipient) => recipient.subject_id === current) ? current : "");
+      }
+    } catch (loadError) {
+      if (requestId === proactiveRequestRef.current) setError((loadError as Error).message);
+    } finally {
+      if (requestId === proactiveRequestRef.current) setLoadingProactiveRecipients(false);
+    }
+  }, []);
+
+  const loadProactiveChannels = useCallback(async () => {
+    setLoadingProactiveChannels(true);
+    setError(null);
+    try {
+      const result = await api.imChannels();
+      const channels = result.channels.filter((channel) => channel.enabled);
+      setProactiveChannels(channels);
+      const initialChannel = channels.find((channel) => channel.channel_id === proactiveChannelId) || channels[0];
+      setProactiveChannelId(initialChannel?.channel_id || "");
+      if (initialChannel) await loadProactiveRecipients(initialChannel.channel_id);
+      else setProactiveRecipients([]);
+    } catch (loadError) {
+      setError((loadError as Error).message);
+    } finally {
+      setLoadingProactiveChannels(false);
+    }
+  }, [loadProactiveRecipients, proactiveChannelId]);
 
   useEffect(() => {
     setError(null);
@@ -174,6 +223,32 @@ export function ImBindingsPanel({ conversationId, canBind, bindings, run = null,
     }
   }
 
+  async function proactiveBind() {
+    const recipient = proactiveRecipients.find((item) => item.subject_id === selectedRecipientId);
+    const text = proactiveText.trim();
+    if (!canBind || !proactiveChannelId || !recipient || !text || proactiveBusy || busyEndpointKey || busyAll) return;
+    setProactiveBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await api.proactiveBindImEndpoint(conversationId, {
+        channel_id: proactiveChannelId,
+        subject_id: recipient.subject_id,
+        display_name: recipient.display_name,
+        text,
+      });
+      setNotice(result.transferred ? t("chat.imProactiveTransferred") : t("chat.imProactiveBound"));
+      setProactiveText("");
+      setSelectedRecipientId("");
+      setProactiveOpen(false);
+      await refreshConversation();
+    } catch (bindError) {
+      setError((bindError as Error).message);
+    } finally {
+      setProactiveBusy(false);
+    }
+  }
+
   const currentKeys = new Set(bindings.map((binding) => endpointKey(binding.endpoint)));
   const candidates = endpoints.filter((endpoint) => !currentKeys.has(endpoint.endpoint_key));
   const latestDeliveries = new Map<string, ImDeliveryReceipt>();
@@ -193,6 +268,9 @@ export function ImBindingsPanel({ conversationId, canBind, bindings, run = null,
         </button>}
         {canBind && <button type="button" className="im-binding-button" onClick={() => { setPickerOpen((open) => !open); setError(null); setNotice(null); if (!pickerOpen) void loadEndpoints(); }} disabled={busyAll || Boolean(busyEndpointKey)} aria-expanded={pickerOpen}>
           <Link size={14} aria-hidden="true" />{t("chat.imBindEndpoint")}
+        </button>}
+        {canBind && <button type="button" className="im-binding-button" onClick={() => { setProactiveOpen((open) => !open); setError(null); setNotice(null); if (!proactiveOpen) void loadProactiveChannels(); }} disabled={busyAll || Boolean(busyEndpointKey) || proactiveBusy} aria-expanded={proactiveOpen}>
+          <Send size={14} aria-hidden="true" />{t("chat.imProactiveBind")}
         </button>}
       </div>
     </div>
@@ -261,6 +339,41 @@ export function ImBindingsPanel({ conversationId, canBind, bindings, run = null,
           </button>
         </li>;
       })}</ul>}
+    </div>}
+    {proactiveOpen && <div className="im-endpoint-picker im-proactive-picker" role="region" aria-label={t("chat.imProactiveBind")}>
+      <div className="im-endpoint-picker-heading">
+        <strong>{t("chat.imProactiveBind")}</strong>
+        <button type="button" className="im-binding-icon-button" onClick={() => setProactiveOpen(false)} title={t("common.close")} aria-label={t("common.close")}><X size={15} aria-hidden="true" /></button>
+      </div>
+      {loadingProactiveChannels && <p className="im-endpoint-picker-empty" role="status">{t("common.loading")}</p>}
+      {!loadingProactiveChannels && proactiveChannels.length === 0 && <p className="im-endpoint-picker-empty">{t("chat.imNoEnabledBots")}</p>}
+      {!loadingProactiveChannels && proactiveChannels.length > 0 && <>
+        <label className="im-proactive-field">{t("chat.imChooseBot")}
+          <select value={proactiveChannelId} onChange={(event) => { setProactiveChannelId(event.target.value); setProactiveQuery(""); setSelectedRecipientId(""); void loadProactiveRecipients(event.target.value); }} disabled={loadingProactiveRecipients || proactiveBusy}>
+            {proactiveChannels.map((channel) => <option key={channel.channel_id} value={channel.channel_id}>{channel.name}</option>)}
+          </select>
+        </label>
+        <div className="im-proactive-search">
+          <input value={proactiveQuery} onChange={(event) => setProactiveQuery(event.target.value)} placeholder={t("chat.imRecipientSearchPlaceholder")} aria-label={t("chat.imRecipientSearch")} />
+          <button type="button" className="im-binding-button" onClick={() => void loadProactiveRecipients(proactiveChannelId, proactiveQuery)} disabled={loadingProactiveRecipients || proactiveBusy}>{t("chat.imSearchRecipients")}</button>
+        </div>
+        {loadingProactiveRecipients && <p className="im-endpoint-picker-empty" role="status">{t("common.loading")}</p>}
+        {!loadingProactiveRecipients && proactiveRecipients.length === 0 && <p className="im-endpoint-picker-empty">{t("chat.imNoRecipients")}</p>}
+        {!loadingProactiveRecipients && proactiveRecipients.length > 0 && <ul className="im-endpoint-options">
+          {proactiveRecipients.map((recipient) => <li key={recipient.subject_id}>
+            <label className="im-proactive-recipient-option">
+              <input type="radio" name={`im-recipient-${conversationId}`} value={recipient.subject_id} checked={selectedRecipientId === recipient.subject_id} onChange={() => setSelectedRecipientId(recipient.subject_id)} />
+              <span className="im-endpoint-option-description"><span className="conversation-im-binding-name">{recipient.display_name}</span>{recipient.email && <span className="conversation-im-provider">{recipient.email}</span>}</span>
+            </label>
+          </li>)}
+        </ul>}
+        <label className="im-proactive-field">{t("chat.imFirstMessage")}
+          <textarea value={proactiveText} onChange={(event) => setProactiveText(event.target.value)} rows={3} maxLength={100000} placeholder={t("chat.imFirstMessagePlaceholder")} disabled={proactiveBusy} />
+        </label>
+        <button type="button" className="im-binding-button im-proactive-submit" onClick={() => void proactiveBind()} disabled={!selectedRecipientId || !proactiveText.trim() || proactiveBusy || loadingProactiveRecipients}>
+          <Send size={14} aria-hidden="true" />{proactiveBusy ? t("chat.imProactiveSending") : t("chat.imSendAndBind")}
+        </button>
+      </>}
     </div>}
   </section>;
 }

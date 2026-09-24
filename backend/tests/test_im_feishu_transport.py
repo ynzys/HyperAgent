@@ -173,3 +173,46 @@ def test_feishu_transport_marks_text_plus_image_as_unsupported() -> None:
     message = SimpleNamespace(content=[TextContent(text="caption"), ImageContent(url="https://local.invalid")])
 
     assert FeishuGatewayTransport._contains_media(message)
+
+
+def test_feishu_transport_lists_recipients_with_query_and_pagination(monkeypatch) -> None:
+    async def scenario() -> None:
+        transport = FeishuGatewayTransport()
+        transport._channels = {"bot-a": object()}
+        pages = [
+            {
+                "items": [
+                    {"open_id": "ou_alice", "name": "Alice", "email": "alice@example.com", "department_ids": ["0"]},
+                    {"open_id": "ou_bob", "name": "Bob", "department_ids": ["1"]},
+                ],
+                "has_more": True,
+                "page_token": "next",
+            },
+            {
+                "items": [{"open_id": "ou_alice", "name": "Alice duplicate"}, {"open_id": "ou_carol", "name": "Carol"}],
+                "has_more": False,
+                "page_token": "",
+            },
+        ]
+        requests: list[dict[str, str]] = []
+
+        async def fake_get(_channel_id, _path, *, params=None):
+            requests.append(dict(params or {}))
+            return pages.pop(0)
+
+        monkeypatch.setattr(transport, "_feishu_get", fake_get)
+        recipients = await transport.list_recipients("bot-a", query="alice", limit=10)
+
+        assert [item["subject_id"] for item in recipients] == ["ou_alice"]
+        assert recipients[0]["subject_type"] == "direct"
+        assert recipients[0]["email"] == "alice@example.com"
+        assert requests[0]["department_id"] == "0"
+        assert requests[1]["page_token"] == "next"
+
+    asyncio.run(scenario())
+
+
+def test_feishu_transport_renders_proactive_text() -> None:
+    assert FeishuGatewayTransport._render_text({
+        "kind": "proactive.message", "payload": {"text": "scheduled report"},
+    }) == "【HydroAgent】\nscheduled report"

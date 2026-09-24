@@ -140,6 +140,49 @@ def test_disabling_a_channel_unbinds_only_its_endpoints() -> None:
     asyncio.run(scenario())
 
 
+def test_bind_or_transfer_moves_endpoint_and_activates_it() -> None:
+    async def scenario() -> None:
+        hub = ImStatusHub()
+        registry = BindingRegistry(hub)
+        subscriber = hub.subscribe()
+        endpoint_item = endpoint("user-1")
+        old = await registry.bind(endpoint_item, "conversation-a")
+        await subscriber.get()
+
+        moved, previous = await registry.bind_or_transfer(
+            endpoint_item.model_copy(update={"display_name": "Renamed user"}),
+            "conversation-b",
+        )
+        event = await subscriber.get()
+
+        assert previous == "conversation-a"
+        assert moved.conversation_id == "conversation-b"
+        assert moved.state == "active"
+        assert moved.generation == old.generation + 1
+        assert (await registry.snapshot("conversation-a")).bindings == []
+        assert (await registry.snapshot("conversation-b")).bindings[0].endpoint.display_name == "Renamed user"
+        assert event.conversation_id == "conversation-b"
+        hub.unsubscribe(subscriber)
+
+    asyncio.run(scenario())
+
+
+def test_bind_or_transfer_uses_channel_in_endpoint_identity() -> None:
+    async def scenario() -> None:
+        registry = BindingRegistry(ImStatusHub())
+        first, second = endpoint("user-1", channel_id="bot-a"), endpoint("user-1", channel_id="bot-b")
+
+        first_binding, first_previous = await registry.bind_or_transfer(first, "conversation-a")
+        second_binding, second_previous = await registry.bind_or_transfer(second, "conversation-a")
+
+        assert first_previous is None
+        assert second_previous is None
+        assert first_binding.endpoint.key != second_binding.endpoint.key
+        assert len((await registry.snapshot("conversation-a")).bindings) == 2
+
+    asyncio.run(scenario())
+
+
 def test_binding_registry_refreshes_display_metadata_without_rebinding() -> None:
     async def scenario() -> None:
         hub = ImStatusHub()

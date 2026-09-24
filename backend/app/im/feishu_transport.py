@@ -249,6 +249,51 @@ class FeishuGatewayTransport:
     def resolve_endpoint(self, endpoint_key: str) -> ImEndpoint | None:
         return self._discovered.get(endpoint_key)
 
+    async def list_recipients(self, channel_id: str, *, query: str = "", limit: int = 100) -> list[dict[str, Any]]:
+        """List users visible to one configured Feishu bot for proactive delivery."""
+
+        if channel_id not in self._channels:
+            raise RuntimeError("The Feishu channel is not running")
+        normalized_limit = min(max(int(limit), 1), 100)
+        page_token = ""
+        recipients: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        while len(recipients) < normalized_limit:
+            params = {
+                "department_id": "0",
+                "department_id_type": "open_department_id",
+                "user_id_type": "open_id",
+                "page_size": str(min(50, normalized_limit - len(recipients))),
+            }
+            if page_token:
+                params["page_token"] = page_token
+            payload = await self._feishu_get(channel_id, "/contact/v3/users/find_by_department", params=params)
+            if not isinstance(payload, dict):
+                break
+            for item in payload.get("items", []):
+                if not isinstance(item, dict):
+                    continue
+                subject_id = str(item.get("open_id") or item.get("user_id") or "").strip()
+                name = self._clean_subject_name(item.get("name") or item.get("nickname"))
+                if not subject_id or subject_id in seen:
+                    continue
+                if query and query.casefold() not in f"{name or ''} {subject_id}".casefold():
+                    continue
+                seen.add(subject_id)
+                recipients.append({
+                    "subject_id": subject_id,
+                    "subject_type": "direct",
+                    "display_name": name or subject_id,
+                    "email": self._clean_subject_name(item.get("email")),
+                    "department_ids": item.get("department_ids") if isinstance(item.get("department_ids"), list) else [],
+                })
+                if len(recipients) >= normalized_limit:
+                    break
+            page_token = str(payload.get("page_token") or "").strip()
+            if not page_token or not payload.get("has_more"):
+                break
+        return recipients
+
     async def send(self, endpoint: ImEndpoint, payload: dict[str, Any]) -> None:
         if endpoint.provider != "feishu" or endpoint.channel_id not in self._known_configurations:
             raise ValueError("This endpoint is not owned by a configured Feishu channel")
@@ -426,6 +471,9 @@ class FeishuGatewayTransport:
             return f"【{name}】\n{text}" if text else None
         if kind in {"assistant.message", "assistant_delta"}:
             text = payload.get("text", payload.get("delta", ""))
+            return f"【HydroAgent】\n{text}" if isinstance(text, str) and text else None
+        if kind == "proactive.message":
+            text = payload.get("text", "")
             return f"【HydroAgent】\n{text}" if isinstance(text, str) and text else None
         if kind == "binding.joined":
             return str(payload.get("text") or "已加入共享会话。")

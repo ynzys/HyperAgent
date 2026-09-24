@@ -113,6 +113,25 @@
 .im-endpoint-picker { display: grid; gap: 9px; padding: 10px; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); background: var(--canvas); }
 .im-endpoint-picker-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--text-strong); font-size: var(--font-size-control); }
 .im-endpoint-picker-empty { margin: 0; color: var(--text-subtle); }
+.im-proactive-field { display: grid; gap: 5px; color: var(--text-muted); font-size: var(--font-size-control); }
+.im-proactive-field select,
+.im-proactive-field textarea,
+.im-proactive-search input {
+  min-width: 0;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  background: var(--canvas);
+  color: var(--text-strong);
+  font: inherit;
+  font-size: var(--font-size-control);
+  padding: 6px 8px;
+}
+.im-proactive-field select { min-height: var(--control-height-inline); }
+.im-proactive-field textarea { resize: vertical; }
+.im-proactive-search { display: flex; gap: 6px; }
+.im-proactive-search input { flex: 1 1 auto; }
+.im-proactive-recipient-option { min-width: 0; display: flex; flex: 1 1 auto; align-items: center; gap: 8px; cursor: pointer; }
+.im-proactive-submit { justify-self: start; }
 .im-endpoint-bound-location { color: var(--text-muted); font-size: var(--font-size-help); }
 .conversation-im-deliveries { display: grid; gap: 6px; }
 .conversation-im-deliveries > ul { min-width: 0; margin: 0; padding: 0; display: grid; gap: 4px; list-style: none; }

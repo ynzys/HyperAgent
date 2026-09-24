@@ -1,6 +1,6 @@
 # HydroAgent IM 主动发送与绑定设计
 
-> 状态：设计稿
+> 状态：S2 实现中（飞书桌面端主动绑定 MVP 已落地）
 >
 > 范围：桌面端主动选择 IM 收件人、主动发送并建立绑定；定时任务复用同一条发送链路。
 
@@ -89,6 +89,15 @@ im_recipient_target
 ## 6. 建议的服务契约
 
 具体 URL 可按现有 API 风格落地，但语义保持以下边界：
+
+当前 MVP 已落地飞书单聊实现：
+
+```text
+GET  /im/channels/feishu/{channel_id}/recipients
+POST /im/conversations/{conversation_id}/im/proactive-bind
+```
+
+收件人查询使用所选机器人的凭证，从飞书组织目录分页读取可见用户；当前返回最多 100 个单聊收件人，群聊目录和收件人持久化留到后续阶段。
 
 ### 查询主动收件人
 

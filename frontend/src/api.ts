@@ -155,6 +155,9 @@ export type ImEndpoint = { provider: ImProvider; channel_id: string; channel_nam
 export type ImBinding = { endpoint: ImEndpoint; conversation_id: string; generation: number; state: "joining" | "active"; bound_at: string };
 export type ImBindingSnapshot = { conversation_id: string; revision: number; bindings: ImBinding[] };
 export type ImDiscoveredEndpoint = { endpoint_key: string; endpoint: ImEndpoint; binding: ImBinding | null; binding_conversation_title: string | null; join_error: string | null };
+export type ImProactiveRecipient = { subject_id: string; subject_type: "direct"; display_name: string; email: string | null; department_ids: string[] };
+export type ImProactiveRecipientsResponse = { provider: "feishu"; channel_id: string; recipients: ImProactiveRecipient[] };
+export type ImProactiveBindResult = { endpoint: ImEndpoint; binding: ImBinding; transferred: boolean; previous_conversation_id: string | null };
 export type ImChannelStatus = "disabled" | "missing_credentials" | "starting" | "connecting" | "running" | "reconnecting" | "error";
 export type ImFeishuChannel = {
   provider: "feishu";
@@ -643,6 +646,47 @@ function validateImDiscoveredEndpoints(value: unknown): { endpoints: ImDiscovere
         join_error: optionalString(endpointRecord, "join_error", label),
       };
     }),
+  };
+}
+
+function validateImProactiveRecipients(value: unknown): ImProactiveRecipientsResponse {
+  const record = expectRecord(value, "IM proactive recipients response");
+  if (expectString(record, "provider", "IM proactive recipients response") !== "feishu") {
+    return invalidRuntimeResponse("IM proactive recipients response");
+  }
+  return {
+    provider: "feishu",
+    channel_id: expectString(record, "channel_id", "IM proactive recipients response"),
+    recipients: expectArray(record.recipients, "IM proactive recipients", (item, label) => {
+      const recipient = expectRecord(item, label);
+      const subjectType = expectString(recipient, "subject_type", label);
+      if (subjectType !== "direct") return invalidRuntimeResponse(label);
+      return {
+        subject_id: expectString(recipient, "subject_id", label),
+        subject_type: "direct",
+        display_name: expectString(recipient, "display_name", label),
+        email: optionalString(recipient, "email", label),
+        department_ids: expectArray(recipient.department_ids, `${label} department_ids`, (department) =>
+          expectString({ value: department }, "value", `${label} department_id`)),
+      };
+    }),
+  };
+}
+
+function validateImProactiveBindResult(value: unknown): ImProactiveBindResult {
+  const record = expectRecord(value, "IM proactive bind response");
+  const bindingRecord = expectRecord(record.binding, "IM proactive bind response binding");
+  const conversationId = expectString(bindingRecord, "conversation_id", "IM proactive bind response binding");
+  const binding = validateImBindingSnapshot({
+    conversation_id: conversationId,
+    revision: 0,
+    bindings: [bindingRecord],
+  }, "IM proactive bind response binding").bindings[0];
+  return {
+    endpoint: validateImEndpoint(record.endpoint, "IM proactive bind response endpoint"),
+    binding,
+    transferred: expectBoolean(record, "transferred", "IM proactive bind response"),
+    previous_conversation_id: optionalString(record, "previous_conversation_id", "IM proactive bind response"),
   };
 }
 
@@ -1188,6 +1232,25 @@ export const api = {
       expectArray(value, "IM bindings response", validateImBindingSnapshot));
   },
   imEndpoints: () => request<{ endpoints: ImDiscoveredEndpoint[] }>("/im/endpoints", undefined, false, false, validateImDiscoveredEndpoints),
+  imFeishuRecipients: (channelId: string, query = "") => {
+    const params = new URLSearchParams();
+    if (query.trim()) params.set("query", query.trim());
+    const suffix = params.toString() ? `?${params.toString()}` : "";
+    return request<ImProactiveRecipientsResponse>(
+      `/im/channels/feishu/${encodeURIComponent(channelId)}/recipients${suffix}`,
+      undefined, false, false, validateImProactiveRecipients,
+    );
+  },
+  proactiveBindImEndpoint: (conversationId: string, input: {
+    channel_id: string;
+    subject_id: string;
+    display_name?: string | null;
+    text: string;
+  }) => request<ImProactiveBindResult>(
+    `/im/conversations/${encodeURIComponent(conversationId)}/im/proactive-bind`,
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ provider: "feishu", subject_type: "direct", ...input }) },
+    false, false, validateImProactiveBindResult,
+  ),
   bindImEndpoint: (conversationId: string, endpointKey: string) => request<ImEndpointActionResult>(
     `/im/conversations/${encodeURIComponent(conversationId)}/bindings`,
     { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ endpoint_key: endpointKey }) },

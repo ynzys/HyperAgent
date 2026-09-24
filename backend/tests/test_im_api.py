@@ -4,7 +4,7 @@ import importlib
 
 from fastapi.testclient import TestClient
 
-from app.im import ImEndpoint
+from app.im import ImBinding, ImEndpoint
 from app.product import env_name
 
 
@@ -163,3 +163,89 @@ def test_bound_feishu_inbound_unbind_command_requires_confirmation(tmp_path, mon
         )
         assert confirmed == {"unbind": "completed"}
         assert client.portal.call(main.im_binding_registry.binding_for_endpoint, endpoint.key) is None
+
+
+def test_proactive_recipient_query_and_bind_route(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
+    import app.main as main
+
+    main = importlib.reload(main)
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    project = main.store.open_project(str(workspace))
+    conversation = main.store.create_conversation(project.id)
+    main.store.save_im_channel_configuration(
+        configuration_id="channel-config",
+        provider="feishu",
+        channel_id="bot_a",
+        enabled=True,
+        configuration={"name": "产品助手", "app_id": "cli_bot_a"},
+    )
+    endpoint = ImEndpoint(
+        provider="feishu",
+        channel_id="bot_a",
+        subject_type="direct",
+        subject_id="ou_alice",
+        channel_name="产品助手",
+        display_name="Alice",
+    )
+    binding = ImBinding(
+        endpoint=endpoint,
+        conversation_id=conversation.id,
+        generation=1,
+        state="active",
+        bound_at="2026-09-23T00:00:00Z",
+    )
+
+    async def list_recipients(_channel_id, *, query="", limit=100):
+        assert query == "Ali"
+        assert limit == 100
+        return [{
+            "subject_id": "ou_alice",
+            "subject_type": "direct",
+            "display_name": "Alice",
+            "email": "alice@example.com",
+            "department_ids": ["0"],
+        }]
+
+    async def proactive_bind(_endpoint, conversation_id, text):
+        assert conversation_id == conversation.id
+        assert text == "hello Alice"
+        return {
+            "binding": binding,
+            "transferred": False,
+            "previous_conversation_id": None,
+        }
+
+    monkeypatch.setattr(main.feishu_im_transport, "list_recipients", list_recipients)
+    monkeypatch.setattr(main.im_gateway, "proactive_bind", proactive_bind)
+
+    with TestClient(main.app) as client:
+        recipients = client.get("/im/channels/feishu/bot_a/recipients", params={"query": "Ali"})
+        assert recipients.status_code == 200
+        assert recipients.json()["recipients"][0]["subject_id"] == "ou_alice"
+
+        response = client.post(
+            f"/im/conversations/{conversation.id}/im/proactive-bind",
+            json={
+                "channel_id": "bot_a",
+                "subject_type": "direct",
+                "subject_id": "ou_alice",
+                "display_name": "Alice",
+                "text": "hello Alice",
+            },
+        )
+        assert response.status_code == 200
+        assert response.json()["endpoint"]["subject_id"] == "ou_alice"
+        assert response.json()["binding"]["state"] == "active"
+
+        async def fail_proactive(*_args, **_kwargs):
+            raise RuntimeError("recipient unavailable")
+
+        monkeypatch.setattr(main.im_gateway, "proactive_bind", fail_proactive)
+        failed = client.post(
+            f"/im/conversations/{conversation.id}/im/proactive-bind",
+            json={"channel_id": "bot_a", "subject_id": "ou_alice", "text": "retry"},
+        )
+        assert failed.status_code == 409
+        assert failed.json()["detail"]["code"] == "im_proactive_send_failed"

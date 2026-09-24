@@ -1,0 +1,175 @@
+from __future__ import annotations
+
+import asyncio
+from types import SimpleNamespace
+
+from harness_gateway.models import ImageContent, TextContent
+
+from app.im.feishu_transport import FeishuGatewayTransport
+
+
+def test_feishu_endpoint_mapping_uses_chat_id_for_groups_and_open_id_for_direct() -> None:
+    group = FeishuGatewayTransport._endpoint_for_message(SimpleNamespace(
+        channel_id="bot-a",
+        channel_subject=SimpleNamespace(subject_id="thread-a"),
+        metadata={"chat_type": "group", "chat_id": "oc_group", "sender_id": "ou_user"},
+    ))
+    direct = FeishuGatewayTransport._endpoint_for_message(SimpleNamespace(
+        channel_id="bot-a",
+        channel_subject=SimpleNamespace(subject_id="ou_user"),
+        metadata={"chat_type": "p2p", "chat_id": "oc_dm", "sender_id": "ou_user"},
+    ))
+
+    assert group.subject_type == "group"
+    assert group.subject_id == "oc_group"
+    assert direct.subject_type == "direct"
+    assert direct.subject_id == "ou_user"
+
+
+def test_feishu_transport_reports_disabled_and_missing_credentials_without_loading_sdk() -> None:
+    async def scenario() -> None:
+        transport = FeishuGatewayTransport()
+        async def receive(_endpoint, _message_id, _text):
+            return {}
+
+        await transport.start([
+            {"channel_id": "disabled-bot", "enabled": False, "configuration": {"app_id": "cli_disabled"}},
+            {"channel_id": "missing-secret", "enabled": True, "configuration": {"app_id": "cli_missing"}},
+        ], receive)
+
+        assert transport.configured("disabled-bot")
+        assert transport.status("disabled-bot")["status"] == "disabled"
+        assert transport.status("missing-secret")["status"] == "missing_credentials"
+        assert transport.discover() == []
+        await transport.stop()
+
+    asyncio.run(scenario())
+
+
+def test_feishu_transport_starts_enabled_channel_and_surfaces_runtime_status(monkeypatch) -> None:
+    from harness_gateway.channels.feishu import FeishuChannel
+
+    async def start_without_network(self):
+        self._running = True
+
+    async def stop_without_network(self):
+        self._running = False
+
+    monkeypatch.setattr(FeishuChannel, "start", start_without_network)
+    monkeypatch.setattr(FeishuChannel, "stop", stop_without_network)
+
+    async def scenario() -> None:
+        transport = FeishuGatewayTransport()
+
+        async def receive(_endpoint, _message_id, _text, **_kwargs):
+            return {}
+
+        await transport.start([{
+            "channel_id": "enabled-bot",
+            "enabled": True,
+            "configuration": {"name": "产品助手", "app_id": "cli_enabled", "app_secret": "test-secret"},
+        }], receive)
+        try:
+            assert transport.status("enabled-bot") == {"status": "running", "error": None}
+        finally:
+            await transport.stop()
+
+    asyncio.run(scenario())
+
+
+def test_text_adapter_formats_shared_events_and_join_snapshot() -> None:
+    accepted = FeishuGatewayTransport._render_text({
+        "kind": "message.accepted",
+        "payload": {"text": "hello", "source": {"display_name": "Alice"}},
+    })
+    reply = FeishuGatewayTransport._render_text({
+        "kind": "assistant.message", "payload": {"text": "welcome"},
+    })
+    snapshot = FeishuGatewayTransport._render_text({
+        "kind": "binding.context_snapshot",
+        "payload": {
+            "message_count": 1,
+            "recent_messages": [{"role": "user", "content": "previous"}],
+        },
+    })
+
+    assert accepted == "【Alice】\nhello"
+    assert reply == "【HydroAgent】\nwelcome"
+    assert "【加入时上下文摘要】" in snapshot
+    assert "用户：previous" in snapshot
+
+
+def test_feishu_source_metadata_identifies_the_group_sender() -> None:
+    message = SimpleNamespace(
+        metadata={"sender_id": "ou_alice", "sender_name": "Alice"},
+        content=[TextContent(text="hello")],
+    )
+
+    assert FeishuGatewayTransport._source_metadata(message) == {
+        "sender_id": "ou_alice",
+        "sender_name": "Alice",
+        "display_name": "飞书 · Alice",
+    }
+    assert not FeishuGatewayTransport._contains_media(message)
+
+
+def test_feishu_endpoint_names_are_enriched_with_cached_subject_metadata(monkeypatch) -> None:
+    async def scenario() -> None:
+        transport = FeishuGatewayTransport()
+        calls: list[tuple[str, str, str]] = []
+
+        async def lookup(channel_id: str, subject_kind: str, subject_id: str) -> str:
+            calls.append((channel_id, subject_kind, subject_id))
+            return "产品群" if subject_kind == "chat" else "张三"
+
+        monkeypatch.setattr(transport, "_lookup_subject_name", lookup)
+        transport._known_configurations = {
+            "bot-a": {"configuration": {"name": "产品助手"}},
+        }
+        group = await transport._enrich_endpoint(FeishuGatewayTransport._endpoint_for_message(SimpleNamespace(
+            channel_id="bot-a",
+            channel_subject=SimpleNamespace(subject_id="oc_group"),
+            metadata={"chat_type": "group", "chat_id": "oc_group", "sender_id": "ou_user"},
+        )))
+        direct = await transport._enrich_endpoint(FeishuGatewayTransport._endpoint_for_message(SimpleNamespace(
+            channel_id="bot-a",
+            channel_subject=SimpleNamespace(subject_id="ou_user"),
+            metadata={"chat_type": "p2p", "chat_id": "oc_dm", "sender_id": "ou_user"},
+        )))
+
+        assert group.display_name == "飞书群 · 产品群"
+        assert group.channel_name == "产品助手"
+        assert direct.display_name == "飞书 · 张三"
+        assert direct.channel_name == "产品助手"
+        assert calls == [("bot-a", "chat", "oc_group"), ("bot-a", "user", "ou_user")]
+
+    asyncio.run(scenario())
+
+
+def test_feishu_subject_name_lookup_parses_user_and_chat_payloads_and_caches(monkeypatch) -> None:
+    async def scenario() -> None:
+        transport = FeishuGatewayTransport()
+        requests: list[tuple[str, dict[str, str] | None]] = []
+
+        async def fake_get(channel_id: str, path: str, *, params=None):
+            requests.append((path, params))
+            if path.startswith("/im/v1/chats/"):
+                return {"chat": {"name": "产品群"}}
+            return {"user": {"name": "张三"}}
+
+        monkeypatch.setattr(transport, "_feishu_get", fake_get)
+        assert await transport._lookup_subject_name("bot-a", "chat", "oc_group") == "产品群"
+        assert await transport._lookup_subject_name("bot-a", "chat", "oc_group") == "产品群"
+        assert await transport._lookup_subject_name("bot-a", "user", "ou_user") == "张三"
+        assert requests == [
+            ("/im/v1/chats/oc_group", None),
+            ("/contact/v3/users/ou_user", {"user_id_type": "open_id"}),
+        ]
+
+    asyncio.run(scenario())
+
+
+def test_feishu_transport_marks_text_plus_image_as_unsupported() -> None:
+    message = SimpleNamespace(content=[TextContent(text="caption"), ImageContent(url="https://local.invalid")])
+
+    assert FeishuGatewayTransport._contains_media(message)

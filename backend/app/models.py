@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from enum import StrEnum
 from math import isfinite
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -450,6 +450,15 @@ class MessageAttachment(BaseModel):
     created_at: datetime
 
 
+class ImMessageSource(BaseModel):
+    provider: Literal["feishu", "dingtalk", "wecom"]
+    subject_type: Literal["direct", "group"]
+    subject_id: str
+    display_name: str | None = None
+    sender_id: str | None = None
+    sender_name: str | None = None
+
+
 class Message(BaseModel):
     id: str
     conversation_id: str
@@ -460,6 +469,7 @@ class Message(BaseModel):
     created_at: datetime
     completed_at: datetime | None = None
     attachments: list[MessageAttachment] = Field(default_factory=list)
+    source: ImMessageSource | None = None
 
 
 class Run(BaseModel):

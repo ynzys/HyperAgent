@@ -86,6 +86,10 @@ export const MessageView = memo(function MessageView({ message, onPreviewImage, 
   }
 
   const assistant = message.role === "assistant";
+  const sourceActor = message.source?.sender_name || message.source?.sender_id || message.source?.display_name;
+  const sourceLabel = !assistant && message.source
+    ? `${t(message.source.provider === "feishu" ? "chat.imProviderFeishu" : message.source.provider === "dingtalk" ? "chat.imProviderDingtalk" : "chat.imProviderWecom")}${sourceActor ? ` · ${sourceActor}` : ""}`
+    : null;
   const content = assistant ? visibleAssistantContent(message.content) : visibleUserMessageContent(message.content);
   const timestamp = messageTimestamp(message);
   const copied = copiedMessageId === message.id;
@@ -127,6 +131,7 @@ export const MessageView = memo(function MessageView({ message, onPreviewImage, 
       <div className="message-role">
         {assistant ? <Bot size={15} strokeWidth={1.8} aria-hidden="true" /> : <User size={15} strokeWidth={1.8} aria-hidden="true" />}
         <span className="message-role-label">{assistant ? t("chat.assistant") : t("chat.you")}</span>
+        {sourceLabel && <span className="message-source-label">{sourceLabel}</span>}
       </div>
       <div className="message-content">
         {editing

@@ -119,3 +119,47 @@ def test_fake_endpoint_binding_is_explicit_and_context_failure_can_be_retried(tm
         assert unbound.status_code == 200
         assert unbound.json()["removed"] == 1
         assert unbound.json()["snapshot"]["bindings"] == []
+
+
+def test_bound_feishu_inbound_unbind_command_requires_confirmation(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
+    import app.main as main
+
+    main = importlib.reload(main)
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    project = main.store.open_project(str(workspace))
+    conversation = main.store.create_conversation(project.id)
+    endpoint = ImEndpoint(
+        provider="feishu",
+        channel_id="fake-unbind-bot",
+        subject_type="group",
+        subject_id="unbind-room",
+        display_name="Unbind room",
+    )
+
+    with TestClient(main.app) as client:
+        assert client.post("/im/fake/endpoints", json={"endpoint": endpoint.model_dump()}).status_code == 200
+        client.portal.call(main.im_gateway.bind_endpoint, endpoint, conversation.id)
+
+        async def accept_ordinary(*_args, **_kwargs):
+            return {"accepted": True}
+
+        monkeypatch.setattr(main.conversation_ingress, "accept", accept_ordinary)
+        ordinary = client.portal.call(
+            main._handle_feishu_inbound, endpoint, "platform-ordinary", "请帮我解绑",
+        )
+        assert ordinary == {"accepted": True}
+        assert client.portal.call(main.im_binding_registry.binding_for_endpoint, endpoint.key) is not None
+
+        requested = client.portal.call(
+            main._handle_feishu_inbound, endpoint, "platform-request", "解绑",
+        )
+        assert requested == {"unbind": "confirmation_required"}
+        assert client.portal.call(main.im_binding_registry.binding_for_endpoint, endpoint.key) is not None
+
+        confirmed = client.portal.call(
+            main._handle_feishu_inbound, endpoint, "platform-confirm", "确认解绑",
+        )
+        assert confirmed == {"unbind": "completed"}
+        assert client.portal.call(main.im_binding_registry.binding_for_endpoint, endpoint.key) is None

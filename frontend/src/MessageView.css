@@ -22,6 +22,12 @@
   white-space: nowrap;
 }
 
+.message-source-label {
+  color: var(--text-muted);
+  font-size: var(--font-size-meta);
+  font-weight: 400;
+}
+
 .message-content {
   color: var(--text-strong);
   white-space: pre-wrap;

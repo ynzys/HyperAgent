@@ -106,6 +106,19 @@ class BindingRegistry:
         async with self._lock:
             return self._by_endpoint.get(endpoint_key)
 
+    async def refresh_endpoint(self, endpoint: ImEndpoint) -> bool:
+        """Refresh mutable endpoint display metadata without changing its generation."""
+
+        conversation_id: str | None = None
+        async with self._lock:
+            current = self._by_endpoint.get(endpoint.key)
+            if current is None or current.endpoint == endpoint:
+                return False
+            conversation_id = current.conversation_id
+            self._by_endpoint[endpoint.key] = current.model_copy(update={"endpoint": endpoint})
+        await self._publish_snapshot(conversation_id)
+        return True
+
     async def if_current(
         self, endpoint_key: str, conversation_id: str, generation: int,
         operation: Callable[[], Awaitable[None]], *, allow_joining: bool = False,
@@ -139,6 +152,30 @@ class BindingRegistry:
         if removed:
             await self._publish_snapshot(conversation_id)
         return len(removed)
+
+    async def unbind_channel(self, provider: str, channel_id: str) -> int:
+        """Drop process-local bindings owned by a channel that is disabled or removed."""
+
+        changed_conversations: set[str] = set()
+        removed_count = 0
+        async with self._lock:
+            for endpoint_key, binding in tuple(self._by_endpoint.items()):
+                endpoint = binding.endpoint
+                if endpoint.provider != provider or endpoint.channel_id != channel_id:
+                    continue
+                del self._by_endpoint[endpoint_key]
+                conversation_endpoints = self._by_conversation.get(binding.conversation_id)
+                if conversation_endpoints is not None:
+                    conversation_endpoints.discard(endpoint_key)
+                    if not conversation_endpoints:
+                        self._by_conversation.pop(binding.conversation_id, None)
+                self._generations[endpoint_key] = binding.generation + 1
+                changed_conversations.add(binding.conversation_id)
+                removed_count += 1
+
+        for conversation_id in sorted(changed_conversations):
+            await self._publish_snapshot(conversation_id)
+        return removed_count
 
     async def _publish_snapshot(self, conversation_id: str) -> None:
         async with self._lock:

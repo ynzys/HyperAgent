@@ -29,6 +29,7 @@ from .models import (
     DEFAULT_PROJECT_PERMISSION_PRESET,
     DEFAULT_WEB_HOME_URL,
     DEFAULT_ENABLE_GENERAL_PURPOSE_SUBAGENT,
+    ImMessageSource,
     Message,
     MessageRole,
     ModelCapability,
@@ -1227,8 +1228,13 @@ class Store:
         conversation = self.conversation_summary(conversation_id)
         message_rows = list(
             self.conn.execute(
-                """SELECT messages.*
+                """SELECT messages.*,
+                          im_message_sources.provider AS source_provider,
+                          im_message_sources.subject_type AS source_subject_type,
+                          im_message_sources.subject_id AS source_subject_id,
+                          im_message_sources.source_json AS source_metadata_json
                    FROM messages
+                   LEFT JOIN im_message_sources ON im_message_sources.message_id = messages.id
                    LEFT JOIN runs AS direct_run ON direct_run.id = messages.run_id
                    LEFT JOIN runs AS triggered_run ON triggered_run.trigger_message_id = messages.id
                    LEFT JOIN compactions AS compaction_notice
@@ -1562,8 +1568,13 @@ class Store:
         """Return all user inputs for a Run, including single-message legacy Runs."""
 
         rows = list(self.conn.execute(
-            """SELECT messages.*
+            """SELECT messages.*,
+                      im_message_sources.provider AS source_provider,
+                      im_message_sources.subject_type AS source_subject_type,
+                      im_message_sources.subject_id AS source_subject_id,
+                      im_message_sources.source_json AS source_metadata_json
                FROM messages JOIN runs ON runs.id = ?
+               LEFT JOIN im_message_sources ON im_message_sources.message_id = messages.id
                WHERE messages.role = ?
                  AND (messages.run_id = runs.id OR messages.id = runs.trigger_message_id)
                ORDER BY messages.created_at, messages.id""",
@@ -1625,6 +1636,83 @@ class Store:
                 "INSERT INTO events (id, run_id, sequence, kind, payload_json, occurred_at) VALUES (?, ?, ?, ?, ?, ?)",
                 (uid(), run_id, sequence, kind, json.dumps(payload), now()),
             )
+
+    def im_channel_configurations(self, provider: str | None = None) -> list[dict[str, Any]]:
+        """Read App-owned IM configuration; credentials remain in LocalEnvStore."""
+
+        if provider:
+            rows = self.conn.execute(
+                "SELECT * FROM im_channel_configurations WHERE provider = ? ORDER BY created_at, id",
+                (provider,),
+            )
+        else:
+            rows = self.conn.execute(
+                "SELECT * FROM im_channel_configurations ORDER BY provider, created_at, id",
+            )
+        return [
+            {
+                "id": row["id"],
+                "provider": row["provider"],
+                "channel_id": row["channel_id"],
+                "enabled": bool(row["enabled"]),
+                "configuration": json.loads(row["configuration_json"] or "{}"),
+                "created_at": row["created_at"],
+                "updated_at": row["updated_at"],
+            }
+            for row in rows
+        ]
+
+    def im_channel_configuration(self, provider: str, channel_id: str) -> dict[str, Any] | None:
+        rows = self.im_channel_configurations(provider)
+        return next((row for row in rows if row["channel_id"] == channel_id), None)
+
+    def save_im_channel_configuration(
+        self,
+        *,
+        configuration_id: str,
+        provider: str,
+        channel_id: str,
+        enabled: bool,
+        configuration: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Create or replace one secret-free channel configuration atomically."""
+
+        timestamp = now()
+        encoded = json.dumps(configuration, sort_keys=True, ensure_ascii=True)
+        with self.transaction() as conn:
+            existing = conn.execute(
+                "SELECT id FROM im_channel_configurations WHERE provider = ? AND channel_id = ?",
+                (provider, channel_id),
+            ).fetchone()
+            if existing and existing["id"] != configuration_id:
+                raise ValueError("An IM channel with this ID already exists")
+            conn.execute(
+                """INSERT INTO im_channel_configurations
+                   (id, provider, channel_id, enabled, configuration_json, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(provider, channel_id) DO UPDATE SET
+                     enabled = excluded.enabled,
+                     configuration_json = excluded.configuration_json,
+                     updated_at = excluded.updated_at""",
+                (configuration_id, provider, channel_id, int(enabled), encoded, timestamp, timestamp),
+            )
+        saved = self.im_channel_configuration(provider, channel_id)
+        if saved is None:
+            raise RuntimeError("IM channel configuration was not saved")
+        return saved
+
+    def delete_im_channel_configuration(self, provider: str, channel_id: str) -> dict[str, Any] | None:
+        """Delete one persisted channel configuration and return its previous value."""
+
+        previous = self.im_channel_configuration(provider, channel_id)
+        if previous is None:
+            return None
+        with self.transaction() as conn:
+            conn.execute(
+                "DELETE FROM im_channel_configurations WHERE provider = ? AND channel_id = ?",
+                (provider, channel_id),
+            )
+        return previous
 
     def record_im_delivery(
         self, *, delivery_key: str, run_id: str, conversation_id: str, endpoint_key: str,
@@ -3012,6 +3100,17 @@ class Store:
 
     @staticmethod
     def _message(r: sqlite3.Row, attachments: list[Any] | None = None) -> Message:
+        source = None
+        if "source_provider" in r.keys() and r["source_provider"]:
+            metadata = json.loads(r["source_metadata_json"] or "{}")
+            source = ImMessageSource(
+                provider=r["source_provider"],
+                subject_type=r["source_subject_type"],
+                subject_id=r["source_subject_id"],
+                display_name=metadata.get("display_name"),
+                sender_id=metadata.get("sender_id"),
+                sender_name=metadata.get("sender_name"),
+            )
         return Message(
             id=r["id"],
             conversation_id=r["conversation_id"],
@@ -3022,6 +3121,7 @@ class Store:
             created_at=dt(r["created_at"]),
             completed_at=dt(r["completed_at"]),
             attachments=attachments or [],
+            source=source,
         )
 
     @staticmethod

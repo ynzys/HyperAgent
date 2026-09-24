@@ -181,7 +181,14 @@ describe("api response validation", () => {
     vi.stubGlobal("fetch", vi.fn()
       .mockResolvedValueOnce(new Response(JSON.stringify({
         conversation,
-        messages: [message],
+        messages: [{ ...message, source: {
+          provider: "feishu",
+          subject_type: "group",
+          subject_id: "oc_room",
+          display_name: "Feishu · Alice",
+          sender_id: "ou_alice",
+          sender_name: "Alice",
+        } }],
         runs: [{
           ...run,
           side_effect_event_count: 2,
@@ -197,6 +204,7 @@ describe("api response validation", () => {
 
     expect(detail.runs[0].capability_summary).toEqual(capabilitySummary);
     expect(detail.runs[0].side_effect_event_count).toBe(2);
+    expect(detail.messages[0].source?.sender_name).toBe("Alice");
     expect("capability_snapshot" in detail.runs[0]).toBe(false);
     expect("permission_policy" in detail.runs[0]).toBe(false);
   });

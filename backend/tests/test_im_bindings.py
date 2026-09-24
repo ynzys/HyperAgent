@@ -21,8 +21,10 @@ def endpoint(subject_id: str, *, provider: str = "feishu", channel_id: str = "bo
 def test_endpoint_identity_excludes_display_name() -> None:
     first = endpoint("user-1")
     renamed = first.model_copy(update={"display_name": "Renamed user"})
+    renamed_channel = first.model_copy(update={"channel_name": "Product bot"})
 
     assert first.key == renamed.key
+    assert first.key == renamed_channel.key
 
 
 def test_binding_registry_enforces_one_endpoint_and_allows_many_endpoints() -> None:
@@ -119,3 +121,42 @@ def test_binding_wizard_expires_and_rejects_non_positive_ttl() -> None:
         wizard.begin(item, timedelta())
     wizard.begin(item, timedelta(microseconds=1))
     assert wizard.get(item.key) is None
+
+
+def test_disabling_a_channel_unbinds_only_its_endpoints() -> None:
+    async def scenario() -> None:
+        registry = BindingRegistry(ImStatusHub())
+        disabled_endpoint = endpoint("user-1", provider="feishu", channel_id="bot-a")
+        other_bot = endpoint("user-2", provider="feishu", channel_id="bot-b")
+        other_provider = endpoint("user-3", provider="wecom", channel_id="bot-a")
+        await registry.bind(disabled_endpoint, "conversation-a")
+        await registry.bind(other_bot, "conversation-a")
+        await registry.bind(other_provider, "conversation-b")
+
+        assert await registry.unbind_channel("feishu", "bot-a") == 1
+        assert (await registry.snapshot("conversation-a")).bindings[0].endpoint.key == other_bot.key
+        assert (await registry.snapshot("conversation-b")).bindings[0].endpoint.key == other_provider.key
+
+    asyncio.run(scenario())
+
+
+def test_binding_registry_refreshes_display_metadata_without_rebinding() -> None:
+    async def scenario() -> None:
+        hub = ImStatusHub()
+        registry = BindingRegistry(hub)
+        subscriber = hub.subscribe()
+        original = endpoint("user-1")
+        bound = await registry.bind(original, "conversation-a")
+        await subscriber.get()
+        renamed = original.model_copy(update={"display_name": "飞书 · 张三"})
+
+        assert await registry.refresh_endpoint(renamed) is True
+        changed = await subscriber.get()
+        current = await registry.binding_for_endpoint(original.key)
+        assert current is not None
+        assert current.generation == bound.generation
+        assert current.endpoint.display_name == "飞书 · 张三"
+        assert changed.snapshot.bindings[0].endpoint.display_name == "飞书 · 张三"
+        hub.unsubscribe(subscriber)
+
+    asyncio.run(scenario())

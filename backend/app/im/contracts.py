@@ -20,6 +20,7 @@ class ImEndpoint(BaseModel):
 
     provider: ImProvider
     channel_id: str = Field(min_length=1, max_length=256)
+    channel_name: str | None = Field(default=None, max_length=120)
     subject_type: ImSubjectType
     subject_id: str = Field(min_length=1, max_length=512)
     display_name: str | None = Field(default=None, max_length=256)

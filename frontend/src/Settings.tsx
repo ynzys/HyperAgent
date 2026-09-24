@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Bot, Check, Clock, Copy, CornerDownLeft, ExternalLink, Eye, EyeOff, Gauge, Globe, Grid2X2Plus, KeyRound, ListCollapse, Monitor, Moon, Palette, Rows3, Settings2, ShieldCheck, Sun, Trash2, Undo2, Zap, Download } from "lucide-react";
+import { Bot, Check, Clock, Copy, CornerDownLeft, ExternalLink, Eye, EyeOff, Gauge, Globe, Grid2X2Plus, KeyRound, ListCollapse, MessageSquare, Monitor, Moon, Palette, Rows3, Settings2, ShieldCheck, Sun, Trash2, Undo2, Zap, Download } from "lucide-react";
 import { api, ModelCatalog, ModelProvider, PermissionPolicy, Profile, Project, ProjectPermissionPreset, ProtocolProbeOutcome, RequestProtocol, TransportMode, WebSearchProvider } from "./api";
 import type { AccentPreference, ChatDensity, ThemePreference } from "./appearance-types";
 import type { WebCapabilityDefaults } from "./web-defaults";
@@ -10,6 +10,7 @@ import { McpSettings } from "./McpSettings";
 import { AgentSettings } from "./AgentSettings";
 import { UpdateSettings } from "./UpdateSettings";
 import { ScheduleSettings } from "./ScheduleSettings";
+import { ImSettings } from "./ImSettings";
 import { localeLabels, type LocalePreference, type MessageKey, SUPPORTED_LOCALES, useI18n } from "./i18n";
 import type { UpdateCheckInfo } from "./useStartupUpdateCheck";
 import "./Settings.css";
@@ -115,7 +116,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
   const { preference, setPreference, t } = useI18n();
   const permissionTitle = (preset: ProjectPermissionPreset) => preset === "controlled" ? t("settings.permissionControlled") : t("settings.permissionFullAccess");
   const permissionDetail = (preset: ProjectPermissionPreset) => preset === "controlled" ? t("settings.permissionControlledDetail") : t("settings.permissionFullAccessDetail");
-  const [section, setSection] = useState<"models" | "context" | "web" | "environment" | "permissions" | "skills" | "agents" | "mcp" | "schedules" | "appearance" | "updates">("models");
+  const [section, setSection] = useState<"models" | "context" | "web" | "im" | "environment" | "permissions" | "skills" | "agents" | "mcp" | "schedules" | "appearance" | "updates">("models");
   const [selectedId, setSelectedId] = useState<string | null>(
     profiles.find((profile) => profile.is_default)?.id || profiles[0]?.id || null,
   );
@@ -894,6 +895,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
           <button type="button" className={section === "models" ? "selected" : ""} onClick={() => setSection("models")} aria-current={section === "models" ? "page" : undefined}><Settings2 size={16} /><span>{t("settings.models")}</span></button>
           <button type="button" className={section === "context" ? "selected" : ""} onClick={() => setSection("context")} aria-current={section === "context" ? "page" : undefined}><Gauge size={16} /><span>{t("settings.context")}</span></button>
           <button type="button" className={section === "web" ? "selected" : ""} onClick={() => setSection("web")} aria-current={section === "web" ? "page" : undefined}><Globe size={16} /><span>{t("settings.web")}</span></button>
+          <button type="button" className={section === "im" ? "selected" : ""} onClick={() => setSection("im")} aria-current={section === "im" ? "page" : undefined}><MessageSquare size={16} /><span>{t("settings.im")}</span></button>
           <button type="button" className={section === "environment" ? "selected" : ""} onClick={() => setSection("environment")} aria-current={section === "environment" ? "page" : undefined}><KeyRound size={16} /><span>{t("settings.environment")}</span></button>
           <button type="button" className={section === "permissions" ? "selected" : ""} onClick={() => setSection("permissions")} aria-current={section === "permissions" ? "page" : undefined}><ShieldCheck size={16} /><span>{t("settings.permissions")}</span></button>
           <button type="button" className={section === "skills" ? "selected" : ""} onClick={() => setSection("skills")} aria-current={section === "skills" ? "page" : undefined}><Zap size={16} /><span>{t("settings.skills")}</span></button>
@@ -983,7 +985,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
              <p className="secret-note">{t("settings.webDefaultsSaved")}</p>
           </section>
         </div>
-      </section> : section === "environment" ? <section className="settings-page environment-settings-page">
+      </section> : section === "im" ? <ImSettings /> : section === "environment" ? <section className="settings-page environment-settings-page">
         <header className="settings-page-header"><div><span className="eyebrow">{t("settings.runtime")}</span><h1>{t("settings.environment")}</h1><p>{t("settings.environmentDescription")}</p></div></header>
         <div className="environment-settings-form">
           <section className="appearance-section web-settings-section" aria-labelledby="environment-managed-heading">

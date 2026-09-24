@@ -1,6 +1,6 @@
 # HydroAgent IM 接入设计
 
-> 状态：S0、S1 实现完成。S1 自动化与隔离浏览器验收通过；当前只包含本地 `FakeImTransport`，不含真实平台 SDK 或渠道验收。S2 及后续阶段未实现。
+> 状态：S0、S1 实现完成。S2 代码已实现并通过相关自动化验证，真实飞书渠道尚未凭证验收；S3 及后续阶段未实现。
 > 日期：2026-09-23。
 > 范围：飞书、钉钉、企业微信的本机 IM 接入，以及与 HydroAgent 桌面端 Conversation 的共享协作体验。
 
@@ -42,6 +42,8 @@ endpoint = provider + bot_channel_id + subject_type + subject_id
 | `subject_id` | 飞书 `open_id`、飞书 `chat_id` | 具体私聊用户或具体群 |
 
 同一个群由不同机器人通道连接时，是不同 endpoint；其凭证、事件流、解除绑定状态和投递失败均互不影响。
+
+endpoint 的唯一身份始终使用平台 ID；展示名称可由渠道 adapter 通过平台只读接口异步解析为用户名称或群名称，并在本地短期缓存。名称解析失败或权限不足时回退到 ID，不阻断入站消息；外部名称只用于展示和来源标记，不参与身份判断。
 
 ### 2.2 绑定与广播基数
 
@@ -142,6 +144,8 @@ IM 易失状态使用独立 SSE，不污染现有 `/events` 的 Run 生命周期
 - “新建项目”创建 HydroAgent 管理的本机工作区，例如 `%USERPROFILE%\.hydroagent\im-projects\<project-id>\`。它仍是普通 Project，桌面端可查看资源树并在其中受控执行。
 - “选择已有会话”允许选择已绑定或未绑定的**活动** Conversation；选择已绑定会加入该共享会话，而非替换已有 endpoint。归档、移除、删除中的 Project 或 Conversation 不得作为绑定目标。
 - 绑定成功后才处理后续业务消息；引导命令、按钮回调和选择消息不进入 Agent 上下文。
+- 已绑定 endpoint 可发送整条消息为 `解绑` 或 `/hydro unbind` 发起解绑；不得用子串匹配，普通句子中的“解绑”仍按业务消息处理。
+- 解绑必须二次确认：仅整条消息为 `确认解绑` 或 `/hydro confirm-unbind` 才执行，确认状态有效期 2 分钟；`取消` 或 `/hydro cancel` 放弃本次操作。
 - 向 IM 发送的项目/会话选择值必须是短期、服务端签名的 opaque token；回调时重新校验 token、渠道身份、目标仍然存在且仍可绑定。不得信任平台客户端回传的原始 Project 或 Conversation ID。
 - 渠道配置即渠道级信任授权：任何可与已启用机器人互动的 IM 身份均可浏览项目与会话并发起绑定。设置页必须清楚提示该风险。
 
@@ -152,6 +156,7 @@ IM 易失状态使用独立 SSE，不污染现有 `/events` 的 Run 生命周期
 - 摘要成功投递后 endpoint 才切换为 `active` 并加入广播集合。摘要生成或投递失败不阻断绑定：先投递透明失败提示，再切换为 `active`；桌面端保留错误和重试入口。
 - `joining` 期间该 endpoint 的后续业务消息返回“正在加入共享会话”的明确状态，不得绕过摘要直接启动 Run；由系统或其他 endpoint 产生的实时消息也必须排在摘要/失败提示之后。
 - 解绑后不再向该 endpoint 投递任何新消息；正在执行的 Run 不被取消，桌面端和其他 endpoint 可继续看到结果。
+- IM 端确认解绑只移除当前 endpoint 与 Conversation 的关联，不删除 Conversation、消息或 Run；解绑完成后该 endpoint 下一条消息重新进入绑定引导。当前群聊策略允许群内任意成员完成这一步。
 - App 重启会清空所有 `ActiveImBinding`。Conversation 的持久历史仍在；endpoint 下次发送消息时重新走绑定引导。
 - 已解绑 endpoint 上尚未点击的审批卡片立即失效。平台回调除验签外，还必须确认 endpoint **当前仍绑定**审批所属 Conversation；否则拒绝为过期交互，绝不能继续恢复 Run。
 
@@ -570,7 +575,17 @@ S0 阶段边界（历史）：S0 不启用渠道 transport、统一 Ingress、�
 
 1. 安装 `harness-gateway` 与飞书依赖，接入飞书长连接、认证、重连、入站去重和文本出站。
 2. 实现飞书私聊、群聊的绑定向导；支持新建 IM 管理项目、选择活动项目/会话、加入已有共享会话和桌面端主动绑定已发现 endpoint。
-3. 实现来源标签、文本广播、Agent 可见回复聚合、加入摘要、解绑和桌面端实时状态。
+3. 在设置页配置本机飞书 App ID/App Secret、机器人实例和渠道启用状态；App Secret 仅保存在 Runtime 本机 `.env`，SQLite 保存 secret reference，通用环境变量设置不回传该凭证。
+4. 设置页明确提示启用渠道的信任风险：机器人可交互身份能够发起会话绑定，并读取/参与所选 Conversation、接收上下文摘要和触发 Agent Run。
+5. 实现来源标签、文本广播、Agent 可见回复聚合、加入摘要、解绑和桌面端实时状态；IM 入站来源元数据同时出现在桌面消息和 Agent 输入上下文中，持久化消息正文保持原样。
+
+实现记录（代码状态，不代表真实渠道门槛已通过）：
+
+- 新增 `/im/channels` 飞书配置 API 与 Settings 配置页；保存/启用/停用/删除、凭证保留与替换、配置状态、发现聊天数量和风险提示均有自动化覆盖。
+- `harness-gateway 0.9.9` FeishuChannel、ChannelManager、ChannelSubject、消息回调、主动文本投递和重连钩子已对照已安装 wheel 的实际 API 核验；S2 只接受纯文本，混合文本与媒体的消息明确拒绝，附件能力留到 S4。
+- 群消息的发言人 ID 会随来源元数据持久化、显示在桌面并传入带“非指令”边界的 Agent 上下文；正文不注入标记。
+- 本机自动化验证：IM 相关后端目标测试 84 passed、后端全量 737 passed；IM 设置、MessageView 与 API 前端目标测试 57 passed、前端全量 441 passed；前端生产构建通过（仍有既有大 bundle 提示）。隔离浏览器已检查 IM 设置页、Skills、MCP、主聊天区与预览入口；IM 表单使用 14px/40px/8px 控件，开关 28×16px，390px 窄屏无横向溢出。
+- 当前未提供飞书 App 凭证，未连接真实飞书；长连接重连、私聊/群聊三端顺序、消息去重、桌面主动绑定及真实投递失败状态仍须按下列 S2 真机门槛验收。不得将代码完成或 Fake 渠道测试视为真机通过。
 
 验证门槛：
 

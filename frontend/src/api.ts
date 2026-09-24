@@ -143,16 +143,38 @@ export type ProjectListState = "active" | "archived" | "removed";
 export type ConversationState = "active" | "archived";
 export type Conversation = { id: string; project_id: string; title: string; lifecycle_state: ConversationState; model_profile_id?: string | null; model_id?: string | null; updated_at: string; active_run_status?: string | null };
 export type ImProvider = "feishu" | "dingtalk" | "wecom";
-export type ImEndpoint = { provider: ImProvider; channel_id: string; subject_type: "direct" | "group"; subject_id: string; display_name?: string | null };
+export type ImMessageSource = {
+  provider: ImProvider;
+  subject_type: "direct" | "group";
+  subject_id: string;
+  display_name: string | null;
+  sender_id: string | null;
+  sender_name: string | null;
+};
+export type ImEndpoint = { provider: ImProvider; channel_id: string; channel_name?: string | null; subject_type: "direct" | "group"; subject_id: string; display_name?: string | null };
 export type ImBinding = { endpoint: ImEndpoint; conversation_id: string; generation: number; state: "joining" | "active"; bound_at: string };
 export type ImBindingSnapshot = { conversation_id: string; revision: number; bindings: ImBinding[] };
 export type ImDiscoveredEndpoint = { endpoint_key: string; endpoint: ImEndpoint; binding: ImBinding | null; binding_conversation_title: string | null; join_error: string | null };
+export type ImChannelStatus = "disabled" | "missing_credentials" | "starting" | "connecting" | "running" | "reconnecting" | "error";
+export type ImFeishuChannel = {
+  provider: "feishu";
+  channel_id: string;
+  name: string;
+  app_id: string;
+  enabled: boolean;
+  app_secret_configured: boolean;
+  status: ImChannelStatus;
+  status_error: string | null;
+  discovered_endpoint_count: number;
+  updated_at: string;
+};
+export type ImFeishuChannelInput = { name: string; app_id: string; app_secret?: string; enabled: boolean };
 export type ImEndpointActionResult = { snapshot: ImBindingSnapshot; join_status: "delivered" | "failed" | "skipped_unbound" | "already_active"; error: string | null };
 export type ImJoinRetryResult = { endpoint_key: string; join_status: "delivered" | "failed" | "skipped_unbound"; error: string | null };
 export type ImDeliveryReceipt = { conversation_id: string; endpoint_key: string; generation: number; kind: string; status: "delivered" | "failed" | "skipped_unbound"; error: string | null; created_at: string };
 export type ImStatusEvent = { sequence: number; instance_id: string; kind: "im.bindings.changed"; conversation_id: string; snapshot: ImBindingSnapshot };
 export type MessageAttachment = { id: string; original_name: string; media_type: string; byte_size: number; width: number; height: number; created_at: string };
-export type Message = { id: string; run_id?: string | null; role: "user" | "assistant" | "system"; content: string; state: string; created_at: string; completed_at?: string | null; attachments?: MessageAttachment[] };
+export type Message = { id: string; run_id?: string | null; role: "user" | "assistant" | "system"; content: string; state: string; created_at: string; completed_at?: string | null; attachments?: MessageAttachment[]; source?: ImMessageSource | null };
 export type RunCapabilitySummary = {
   version: "run_capability_summary.v1" | string;
   snapshot_version: string | null;
@@ -528,6 +550,7 @@ function validateImBindingSnapshot(value: unknown, label = "IM bindings response
       endpoint: {
         provider,
         channel_id: expectString(endpoint, "channel_id", `${itemLabel} endpoint`),
+        channel_name: optionalString(endpoint, "channel_name", `${itemLabel} endpoint`),
         subject_type: subjectType,
         subject_id: expectString(endpoint, "subject_id", `${itemLabel} endpoint`),
         display_name: optionalString(endpoint, "display_name", `${itemLabel} endpoint`),
@@ -564,9 +587,38 @@ function validateImEndpoint(value: unknown, label: string): ImEndpoint {
   return {
     provider,
     channel_id: expectString(endpoint, "channel_id", label),
+    channel_name: optionalString(endpoint, "channel_name", label),
     subject_type,
     subject_id: expectString(endpoint, "subject_id", label),
     display_name: optionalString(endpoint, "display_name", label),
+  };
+}
+
+function validateImFeishuChannel(value: unknown, label: string): ImFeishuChannel {
+  const record = expectRecord(value, label);
+  const provider = expectString(record, "provider", label);
+  if (provider !== "feishu") invalidRuntimeResponse(label);
+  const status = expectString(record, "status", label);
+  const statuses: ImChannelStatus[] = ["disabled", "missing_credentials", "starting", "connecting", "running", "reconnecting", "error"];
+  if (!statuses.includes(status as ImChannelStatus)) invalidRuntimeResponse(label);
+  return {
+    provider,
+    channel_id: expectString(record, "channel_id", label),
+    name: expectString(record, "name", label),
+    app_id: expectString(record, "app_id", label),
+    enabled: expectBoolean(record, "enabled", label),
+    app_secret_configured: expectBoolean(record, "app_secret_configured", label),
+    status: status as ImChannelStatus,
+    status_error: optionalString(record, "status_error", label),
+    discovered_endpoint_count: expectNumber(record, "discovered_endpoint_count", label),
+    updated_at: expectString(record, "updated_at", label),
+  };
+}
+
+function validateImFeishuChannels(value: unknown): { channels: ImFeishuChannel[] } {
+  const record = expectRecord(value, "IM channel list response");
+  return {
+    channels: expectArray(record.channels, "IM channel list", validateImFeishuChannel),
   };
 }
 
@@ -662,6 +714,22 @@ function validateMessage(value: unknown, label = "message response"): Message {
   const record = expectRecord(value, label);
   const role = expectString(record, "role", label);
   if (role !== "user" && role !== "assistant" && role !== "system") invalidRuntimeResponse(label);
+  let source: ImMessageSource | null = null;
+  if (record.source !== undefined && record.source !== null) {
+    const sourceRecord = expectRecord(record.source, `${label} source`);
+    const provider = expectString(sourceRecord, "provider", `${label} source`);
+    const subjectType = expectString(sourceRecord, "subject_type", `${label} source`);
+    if ((provider !== "feishu" && provider !== "dingtalk" && provider !== "wecom")
+        || (subjectType !== "direct" && subjectType !== "group")) invalidRuntimeResponse(`${label} source`);
+    source = {
+      provider,
+      subject_type: subjectType,
+      subject_id: expectString(sourceRecord, "subject_id", `${label} source`),
+      display_name: optionalString(sourceRecord, "display_name", `${label} source`),
+      sender_id: optionalString(sourceRecord, "sender_id", `${label} source`),
+      sender_name: optionalString(sourceRecord, "sender_name", `${label} source`),
+    };
+  }
   const attachmentValues = record.attachments === undefined || record.attachments === null ? [] : expectArray(record.attachments, `${label} attachments`, (item, itemLabel) => {
     const attachment = expectRecord(item, itemLabel);
     return {
@@ -683,6 +751,7 @@ function validateMessage(value: unknown, label = "message response"): Message {
     created_at: expectString(record, "created_at", label),
     completed_at: optionalString(record, "completed_at", label),
     attachments: attachmentValues,
+    source,
   };
 }
 
@@ -1025,6 +1094,13 @@ export const api = {
   environmentVariableValue: (name: string) => request<{ value: string }>(`/environment-settings/${encodeURIComponent(name)}/value`, undefined, false, true),
   saveEnvironmentVariable: (name: string, value: string) => request<EnvironmentSettings>("/environment-settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, value }) }),
   deleteEnvironmentVariable: (name: string) => request<EnvironmentSettings>(`/environment-settings/${encodeURIComponent(name)}`, { method: "DELETE" }),
+  imChannels: () => request<{ channels: ImFeishuChannel[] }>("/im/channels", undefined, false, false, validateImFeishuChannels),
+  saveImFeishuChannel: (channelId: string | null, input: ImFeishuChannelInput) => request<ImFeishuChannel>(
+    channelId ? `/im/channels/feishu/${encodeURIComponent(channelId)}` : "/im/channels/feishu",
+    { method: channelId ? "PATCH" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) },
+    false, false, (value) => validateImFeishuChannel(value, "IM channel save response"),
+  ),
+  deleteImFeishuChannel: (channelId: string) => request<{ deleted: string }>(`/im/channels/feishu/${encodeURIComponent(channelId)}`, { method: "DELETE" }),
   projectPermissionPolicy: (id: string, signal?: AbortSignal) => request<PermissionPolicy>(`/projects/${id}/permission-policy`, { signal }),
   saveProjectPermissionPreset: (id: string, preset: ProjectPermissionPreset) => request<PermissionPolicy>(`/projects/${id}/permission-policy`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ preset }) }),
   skills: (projectId?: string) => request<SkillCatalog>(`/skills${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`),

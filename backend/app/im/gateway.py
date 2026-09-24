@@ -102,7 +102,14 @@ class ConversationIngress:
         self.gateway.attach_run(run.id)
         return message, run, queued
 
-    async def accept(self, endpoint: ImEndpoint, platform_message_id: str, text: str) -> dict[str, Any]:
+    async def accept(
+        self,
+        endpoint: ImEndpoint,
+        platform_message_id: str,
+        text: str,
+        *,
+        source_metadata: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
         if not platform_message_id.strip():
             raise ValueError("A platform message ID is required")
         if not text.strip():
@@ -115,11 +122,21 @@ class ConversationIngress:
             existing = await asyncio.to_thread(self.store.im_inbound_result, endpoint.key, platform_message_id)
             if existing is not None:
                 return {"duplicate": True, "conversation_id": binding.conversation_id}
+            safe_source_metadata = {
+                key: " ".join(value.split())[:256]
+                for key, value in (source_metadata or {}).items()
+                if key in {"display_name", "sender_id", "sender_name"}
+                and isinstance(value, str)
+                and value.strip()
+            }
+            safe_source_metadata.setdefault(
+                "display_name", endpoint.display_name or "IM participant",
+            )
             source = {
                 "endpoint_key": endpoint.key,
                 "platform_message_id": platform_message_id,
                 **endpoint.model_dump(),
-                "metadata": {"display_name": endpoint.display_name},
+                "metadata": safe_source_metadata,
             }
             message, run, queued = await self.service.start(
                 binding.conversation_id, text, im_source=source,
@@ -127,7 +144,8 @@ class ConversationIngress:
             await self.gateway.publish_input(
                 run.id, binding.conversation_id, message.id, text,
                 {"provider": endpoint.provider, "subject_type": endpoint.subject_type,
-                 "subject_id": endpoint.subject_id, "display_name": endpoint.display_name},
+                 "subject_id": endpoint.subject_id, **safe_source_metadata},
+                exclude_endpoint_key=endpoint.key,
             )
             self.gateway.attach_run(run.id)
             return {"duplicate": False, "message_id": message.id, "run_id": run.id, "queued": queued}
@@ -264,26 +282,56 @@ class ImGateway:
 
     async def publish_input(
         self, run_id: str, conversation_id: str, message_id: str, text: str, source: dict[str, Any],
+        *, exclude_endpoint_key: str | None = None,
     ) -> None:
         await self._fanout(run_id, conversation_id, 0, "message.accepted", {
             "message_id": message_id, "text": text, "source": source,
-        })
+        }, exclude_endpoint_key=exclude_endpoint_key)
 
     async def _relay_run(self, run_id: str) -> None:
         run = await asyncio.to_thread(self.store.run, run_id)
         cursor = 0
         terminal = {"succeeded", "failed", "cancelled", "interrupted"}
+        initial_snapshot = await self.registry.snapshot(run.conversation_id)
+        aggregate_deltas = bool(
+            getattr(self.transport, "aggregate_assistant_deltas_for", lambda _bindings: False)(
+                initial_snapshot.bindings,
+            )
+        )
+        assistant_parts: list[str] = []
+
+        async def flush_assistant(sequence: int) -> None:
+            if not assistant_parts:
+                return
+            text = "".join(assistant_parts)
+            assistant_parts.clear()
+            if text:
+                await self._fanout(
+                    run_id, run.conversation_id, sequence, "assistant.message", {"text": text},
+                )
+
         while run.status.value not in terminal:
             async for event in self.service.events(run_id, after_sequence=cursor):
                 cursor = event.sequence or cursor
+                if aggregate_deltas and event.kind == "assistant_delta":
+                    payload = event.payload if isinstance(event.payload, dict) else {}
+                    delta = payload.get("delta", payload.get("text", ""))
+                    if isinstance(delta, str) and delta:
+                        assistant_parts.append(delta)
+                    continue
                 if event.kind in self._VISIBLE_RUN_KINDS:
+                    if aggregate_deltas:
+                        await flush_assistant(cursor)
                     await self._fanout(run_id, run.conversation_id, cursor, event.kind, event.payload)
             run = await asyncio.to_thread(self.store.run, run_id)
             if run.status.value not in terminal:
                 await asyncio.sleep(0.05)
+        if aggregate_deltas:
+            await flush_assistant(cursor)
 
     async def _fanout(
         self, run_id: str, conversation_id: str, sequence: int, kind: str, payload: dict[str, Any],
+        *, exclude_endpoint_key: str | None = None,
     ) -> None:
         # Capture generations before waiting for the Conversation's ordered stream lock.
         # If an endpoint is unbound/rebound while queued, if_current rejects that old generation.
@@ -294,6 +342,8 @@ class ImGateway:
         async with lock:
             for binding in snapshot.bindings:
                 if binding.state != "active":
+                    continue
+                if exclude_endpoint_key and binding.endpoint.key == exclude_endpoint_key:
                     continue
                 delivery_key = hashlib.sha256(
                     f"{run_id}:{sequence}:{binding.endpoint.key}:{binding.generation}:{kind}:{serialized}".encode(),

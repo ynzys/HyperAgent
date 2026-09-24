@@ -10,6 +10,7 @@ function endpoint(subjectId: string, displayName: string, overrides: Partial<ImE
   return {
     provider: "feishu",
     channel_id: "bot-local",
+    channel_name: "产品助手",
     subject_type: "group",
     subject_id: subjectId,
     display_name: displayName,
@@ -68,6 +69,8 @@ describe("ImBindingsPanel", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Bind IM endpoint" }));
     expect(await screen.findByText("Product room")).toBeInTheDocument();
+    expect(screen.getByText("Feishu · 产品助手 · Group")).toBeInTheDocument();
+    expect(screen.queryByText(/bot-local/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /^Bind$/ }));
 
     await waitFor(() => expect(bind).toHaveBeenCalledWith(conversationId, endpointKey(room)));

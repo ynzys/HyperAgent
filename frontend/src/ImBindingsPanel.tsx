@@ -19,6 +19,10 @@ function subjectLabel(endpoint: ImEndpoint, t: ReturnType<typeof useI18n>["t"]) 
   return t(endpoint.subject_type === "direct" ? "chat.imSubjectDirect" : "chat.imSubjectGroup");
 }
 
+function channelLabel(endpoint: ImEndpoint) {
+  return endpoint.channel_name || endpoint.channel_id;
+}
+
 function endpointName(endpoint: ImEndpoint) {
   return endpoint.display_name || endpoint.subject_id;
 }
@@ -198,7 +202,7 @@ export function ImBindingsPanel({ conversationId, canBind, bindings, run = null,
       return <li key={bindingKey}>
         <div className="conversation-im-binding-description">
           <span className="conversation-im-binding-name">{endpointName(binding.endpoint)}</span>
-          <span className="conversation-im-provider">{providerLabel(binding.endpoint, t)} · {binding.endpoint.channel_id} · {subjectLabel(binding.endpoint, t)}</span>
+          <span className="conversation-im-provider">{providerLabel(binding.endpoint, t)} · {channelLabel(binding.endpoint)} · {subjectLabel(binding.endpoint, t)}</span>
         </div>
         <span className={`conversation-im-state ${binding.state}`}>{binding.state === "active" ? t("chat.imActive") : t("chat.imJoining")}</span>
         {discovered?.join_error && <span className="conversation-im-join-error" role="status">{t("chat.imJoinDeliveryFailed", { error: discovered.join_error })}</span>}
@@ -249,7 +253,7 @@ export function ImBindingsPanel({ conversationId, canBind, bindings, run = null,
         return <li key={candidate.endpoint_key}>
           <div className="im-endpoint-option-description">
             <span className="conversation-im-binding-name">{endpointName(candidate.endpoint)}</span>
-            <span className="conversation-im-provider">{providerLabel(candidate.endpoint, t)} · {candidate.endpoint.channel_id} · {subjectLabel(candidate.endpoint, t)}</span>
+            <span className="conversation-im-provider">{providerLabel(candidate.endpoint, t)} · {channelLabel(candidate.endpoint)} · {subjectLabel(candidate.endpoint, t)}</span>
             {boundElsewhere && <span className="im-endpoint-bound-location">{t("chat.imEndpointBoundTo", { name: boundLocation })}</span>}
           </div>
           <button type="button" className="im-binding-button" onClick={() => void bindEndpoint(candidate)} disabled={!canBind || boundElsewhere || Boolean(busyEndpointKey) || busyAll}>

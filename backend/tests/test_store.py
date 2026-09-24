@@ -782,3 +782,40 @@ def test_application_settings_persist_the_general_purpose_toggle(tmp_path: Path)
     assert store.application_settings().enable_general_purpose_subagent is True
     store.save_application_settings(enable_general_purpose_subagent=False)
     assert store.application_settings().enable_general_purpose_subagent is False
+
+
+def test_im_channel_configuration_persists_secret_reference_but_not_secret(tmp_path: Path):
+    database = tmp_path / "foundation.sqlite3"
+    store = Store(database)
+    secret_reference = "HYDROAGENT_IM_FEISHU_CHANNEL1_APP_SECRET"
+    initial = store.save_im_channel_configuration(
+        configuration_id="channel-1",
+        provider="feishu",
+        channel_id="channel-1",
+        enabled=False,
+        configuration={"name": "Product bot", "app_id": "cli_product", "app_secret_env": secret_reference},
+    )
+    assert initial["enabled"] is False
+    assert initial["configuration"]["app_secret_env"] == secret_reference
+    assert "app_secret" not in initial["configuration"]
+
+    updated = store.save_im_channel_configuration(
+        configuration_id="channel-1",
+        provider="feishu",
+        channel_id="channel-1",
+        enabled=True,
+        configuration={"name": "Product bot", "app_id": "cli_product", "app_secret_env": secret_reference},
+    )
+    assert updated["enabled"] is True
+    assert len(store.im_channel_configurations("feishu")) == 1
+    store.close()
+
+    reopened = Store(database)
+    saved = reopened.im_channel_configuration("feishu", "channel-1")
+    assert saved is not None
+    assert saved["enabled"] is True
+    assert saved["configuration"]["app_id"] == "cli_product"
+    assert "app_secret" not in saved["configuration"]
+    assert reopened.delete_im_channel_configuration("feishu", "channel-1")["id"] == "channel-1"
+    assert reopened.im_channel_configurations("feishu") == []
+    reopened.close()

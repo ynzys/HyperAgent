@@ -17,6 +17,26 @@ describe("MessageView", () => {
     expect(document.querySelector("time")?.dateTime).toBe("2026-08-12T01:02:03.000Z");
   });
 
+  it("labels messages received from an IM participant", () => {
+    render(<MessageView message={{
+      id: "im-user-1",
+      role: "user",
+      content: "Hello from Feishu",
+      state: "complete",
+      created_at: "2026-08-12T01:02:03.000Z",
+      source: {
+        provider: "feishu",
+        subject_type: "group",
+        subject_id: "oc_group",
+        display_name: "Feishu · Alice",
+        sender_id: "ou_alice",
+        sender_name: "Alice",
+      },
+    }} />);
+
+    expect(screen.getByText("Feishu · Alice")).toBeInTheDocument();
+  });
+
   it("renders an assistant message", () => {
     const message = {
       id: "2",

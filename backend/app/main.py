@@ -39,6 +39,8 @@ from .product import (
 )
 from .agents import AgentManager
 from .im import BindingRegistry, BindingWizardRegistry, FakeImTransport, ImEndpoint, ImStatusHub
+from .im.binding_wizard import ImBindingWizard
+from .im.feishu_transport import CompositeImTransport, FeishuGatewayTransport
 from .im.gateway import ConversationIngress, ImGateway
 from .model_catalog import (
     PROBE_UNSUPPORTED,
@@ -120,8 +122,11 @@ im_binding_wizards = BindingWizardRegistry()
 
 
 fake_im_transport = FakeImTransport()
-im_gateway = ImGateway(im_binding_registry, store, service, fake_im_transport)
+feishu_im_transport = FeishuGatewayTransport()
+im_transport = CompositeImTransport(fake_im_transport, feishu_im_transport)
+im_gateway = ImGateway(im_binding_registry, store, service, im_transport)
 conversation_ingress = im_gateway.ingress
+im_binding_wizard = ImBindingWizard(store, im_gateway, im_transport, STATE_ROOT)
 
 
 async def start_scheduled_run(
@@ -157,6 +162,49 @@ TEXT_RESOURCE_SUFFIXES = {
     ".ps1", ".rs", ".go", ".java", ".c", ".h", ".cpp", ".hpp", ".log", ".env", ".gitignore",
 }
 
+
+def _feishu_secret_env_name(channel_id: str) -> str:
+    return f"HYDROAGENT_IM_FEISHU_{channel_id.upper()}_APP_SECRET"
+
+
+def _feishu_runtime_configurations() -> list[dict[str, Any]]:
+    configurations = store.im_channel_configurations("feishu")
+    for item in configurations:
+        configuration = dict(item["configuration"])
+        secret_name = _feishu_secret_env_name(str(item["channel_id"]))
+        configuration["app_secret"] = local_env.value(secret_name)
+        item["configuration"] = configuration
+    return configurations
+
+
+async def _handle_feishu_inbound(
+    endpoint: ImEndpoint,
+    platform_message_id: str,
+    text: str,
+    *,
+    source_metadata: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    binding = await im_binding_registry.binding_for_endpoint(endpoint.key)
+    if binding is None:
+        return await im_binding_wizard.handle(endpoint, text)
+    await im_binding_registry.refresh_endpoint(endpoint)
+    if binding.state != "active":
+        await im_transport.send(endpoint, {
+            "kind": "binding.wizard.message",
+            "payload": {"text": "此聊天正在加入共享会话，请稍后重试。"},
+        })
+        return {"binding": "joining", "conversation_id": binding.conversation_id}
+    control_result = await im_binding_wizard.handle_active(endpoint, binding.generation, text)
+    if control_result is not None:
+        return control_result
+    return await conversation_ingress.accept(
+        endpoint, platform_message_id, text, source_metadata=source_metadata,
+    )
+
+
+async def _reload_feishu_channels() -> None:
+    await feishu_im_transport.start(_feishu_runtime_configurations(), _handle_feishu_inbound)
+
 RUNTIME_API_HOST = "127.0.0.1"
 RUNTIME_API_PORT = env("RUNTIME_PORT", "8765") or "8765"
 RUNTIME_WRITE_TOKEN_HEADER = PRODUCT_WRITE_TOKEN_HEADER
@@ -186,11 +234,13 @@ async def lifespan(_app: FastAPI):
 
     await im_binding_registry.clear()
     await fake_im_transport.start(conversation_ingress.accept)
+    await _reload_feishu_channels()
     prewarm_task = asyncio.create_task(prewarm_runtime_dependencies())
     schedule_scheduler.start()
     try:
         yield
     finally:
+        await feishu_im_transport.stop()
         await fake_im_transport.stop()
         await schedule_scheduler.stop()
         await im_binding_registry.clear()
@@ -394,6 +444,23 @@ class FakeImInboundRequest(BaseModel):
     endpoint_key: str = Field(min_length=1, max_length=2_000)
     platform_message_id: str = Field(min_length=1, max_length=512)
     text: str = Field(min_length=1, max_length=100_000)
+
+
+class ImFeishuChannelRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=80)
+    app_id: str = Field(min_length=1, max_length=256)
+    app_secret: str = Field(default="", max_length=2_048)
+    enabled: bool = False
+
+    @field_validator("name", "app_id")
+    @classmethod
+    def require_nonblank(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("This field cannot be empty")
+        return normalized
 
 
 class ImApprovalDecisionRequest(BaseModel):
@@ -858,7 +925,21 @@ def _environment_settings_response() -> dict[str, Any]:
 
 def _dedicated_environment_names() -> set[str]:
     """Keep credentials with product-specific validation in their own Settings page."""
-    return {TAVILY_API_KEY_ENV, *(profile.api_key_env for profile in store.model_profiles() if profile.api_key_env)}
+    im_secret_names = {
+        _feishu_secret_env_name(str(item["channel_id"]))
+        for item in store.im_channel_configurations("feishu")
+    }
+    # Also hide an orphaned secret if a local .env write failed during channel
+    # removal; never expose it through the generic Environment settings page.
+    im_secret_names.update(
+        name for name in local_env.managed_names()
+        if name.startswith("HYDROAGENT_IM_FEISHU_") and name.endswith("_APP_SECRET")
+    )
+    return {
+        TAVILY_API_KEY_ENV,
+        *(profile.api_key_env for profile in store.model_profiles() if profile.api_key_env),
+        *im_secret_names,
+    }
 
 
 @app.get("/environment-settings")
@@ -2308,6 +2389,140 @@ async def im_bindings(conversation_ids: list[str] = Query(default=[])):
     return snapshots
 
 
+def _im_channel_response(item: dict[str, Any]) -> dict[str, Any]:
+    configuration = item["configuration"]
+    channel_id = str(item["channel_id"])
+    runtime = feishu_im_transport.status(channel_id)
+    secret_name = _feishu_secret_env_name(channel_id)
+    return {
+        "provider": "feishu",
+        "channel_id": channel_id,
+        "name": str(configuration.get("name") or "飞书机器人"),
+        "app_id": str(configuration.get("app_id") or ""),
+        "enabled": bool(item["enabled"]),
+        "app_secret_configured": bool(local_env.value(secret_name)),
+        "status": runtime["status"],
+        "status_error": runtime["error"],
+        "discovered_endpoint_count": sum(
+            endpoint.channel_id == channel_id for endpoint in feishu_im_transport.discover()
+        ),
+        "updated_at": item["updated_at"],
+    }
+
+
+@app.get("/im/channels")
+def list_im_channels():
+    """Return secret-free Feishu configuration and current local transport state."""
+
+    return {
+        "channels": [
+            _im_channel_response(item)
+            for item in store.im_channel_configurations("feishu")
+        ],
+    }
+
+
+async def _save_im_feishu_channel(
+    channel_id: str,
+    body: ImFeishuChannelRequest,
+) -> dict[str, Any]:
+    existing = store.im_channel_configuration("feishu", channel_id)
+    secret_name = _feishu_secret_env_name(channel_id)
+    previous_secret = local_env.value(secret_name)
+    next_secret = body.app_secret if body.app_secret.strip() else previous_secret
+    if body.enabled and not next_secret:
+        raise HTTPException(
+            422,
+            api_error("im_credentials_required", "An App Secret is required before enabling this Feishu channel"),
+        )
+
+    secret_updated = bool(body.app_secret.strip())
+    if secret_updated:
+        try:
+            local_env.set(secret_name, body.app_secret)
+        except OSError as exc:
+            logger.exception("Unable to persist local Feishu credentials")
+            raise HTTPException(500, api_error("im_credentials_unavailable", "Unable to save the local App Secret")) from exc
+
+    configuration = {
+        "name": body.name,
+        "app_id": body.app_id,
+        "app_secret_env": secret_name,
+    }
+    try:
+        saved = store.save_im_channel_configuration(
+            configuration_id=existing["id"] if existing else channel_id,
+            provider="feishu",
+            channel_id=channel_id,
+            enabled=body.enabled,
+            configuration=configuration,
+        )
+    except Exception as exc:
+        if secret_updated:
+            try:
+                if previous_secret:
+                    local_env.set(secret_name, previous_secret)
+                else:
+                    local_env.remove(secret_name)
+            except OSError:
+                logger.exception("Unable to roll back local Feishu credentials after configuration failure")
+        if isinstance(exc, ValueError):
+            raise HTTPException(409, api_error("im_channel_conflict", str(exc))) from exc
+        logger.exception("Unable to save Feishu channel configuration")
+        raise HTTPException(500, api_error("im_channel_unavailable", "Unable to save Feishu channel configuration")) from exc
+
+    old_app_id = str((existing or {}).get("configuration", {}).get("app_id") or "")
+    if existing and ((existing["enabled"] and not body.enabled) or (old_app_id and old_app_id != body.app_id)):
+        await im_binding_registry.unbind_channel("feishu", channel_id)
+    try:
+        await _reload_feishu_channels()
+    except Exception:
+        logger.exception("Unable to reload Feishu channel configuration")
+    return _im_channel_response(saved)
+
+
+@app.post("/im/channels/feishu")
+async def create_im_feishu_channel(body: ImFeishuChannelRequest):
+    channel_id = secrets.token_hex(12)
+    return await _save_im_feishu_channel(channel_id, body)
+
+
+@app.patch("/im/channels/feishu/{channel_id}")
+async def update_im_feishu_channel(channel_id: str, body: ImFeishuChannelRequest):
+    if store.im_channel_configuration("feishu", channel_id) is None:
+        raise HTTPException(404, api_error("im_channel_not_found", "Feishu channel configuration not found"))
+    return await _save_im_feishu_channel(channel_id, body)
+
+
+@app.delete("/im/channels/feishu/{channel_id}")
+async def delete_im_feishu_channel(channel_id: str):
+    existing = store.im_channel_configuration("feishu", channel_id)
+    if existing is None:
+        raise HTTPException(404, api_error("im_channel_not_found", "Feishu channel configuration not found"))
+    secret_name = _feishu_secret_env_name(channel_id)
+    previous_secret = local_env.value(secret_name)
+    try:
+        if previous_secret:
+            local_env.remove(secret_name)
+        deleted = store.delete_im_channel_configuration("feishu", channel_id)
+    except OSError as exc:
+        logger.exception("Unable to remove local Feishu credentials")
+        raise HTTPException(500, api_error("im_credentials_unavailable", "Unable to remove the local App Secret")) from exc
+    except Exception as exc:
+        if previous_secret:
+            try:
+                local_env.set(secret_name, previous_secret)
+            except OSError:
+                logger.exception("Unable to restore local Feishu credentials after delete failure")
+        logger.exception("Unable to remove Feishu channel configuration")
+        raise HTTPException(500, api_error("im_channel_unavailable", "Unable to remove Feishu channel configuration")) from exc
+    if deleted is None:
+        raise HTTPException(404, api_error("im_channel_not_found", "Feishu channel configuration not found"))
+    await im_binding_registry.unbind_channel("feishu", channel_id)
+    await _reload_feishu_channels()
+    return {"deleted": channel_id}
+
+
 @app.get("/im/conversations/{conversation_id}/bindings")
 async def im_conversation_bindings(conversation_id: str):
     """Return the current process-local endpoint bindings for one Conversation."""
@@ -2321,10 +2536,10 @@ async def im_conversation_bindings(conversation_id: str):
 
 @app.get("/im/endpoints")
 async def list_im_endpoints():
-    """List locally registered S1 FakeImTransport endpoints and their bindings."""
+    """List discovered local Feishu and test transport endpoints and their bindings."""
 
     endpoints = []
-    for endpoint in fake_im_transport.discover():
+    for endpoint in im_transport.discover():
         binding = await im_binding_registry.binding_for_endpoint(endpoint.key)
         title = None
         if binding:
@@ -2359,9 +2574,9 @@ async def bind_im_endpoint(conversation_id: str, body: ImBindingRequest):
         raise HTTPException(404, api_error("conversation_not_found", str(exc))) from exc
     if conversation.lifecycle_state != ConversationState.ACTIVE:
         raise HTTPException(409, api_error("conversation_unavailable", "Only active Conversations can bind an IM endpoint"))
-    endpoint = fake_im_transport.endpoints.get(body.endpoint_key)
+    endpoint = im_transport.resolve_endpoint(body.endpoint_key)
     if endpoint is None:
-        raise HTTPException(404, api_error("im_endpoint_not_found", "The Fake IM endpoint was not discovered"))
+        raise HTTPException(404, api_error("im_endpoint_not_found", "The IM endpoint was not discovered or is not enabled"))
     try:
         return await im_gateway.bind_endpoint(endpoint, conversation_id)
     except ValueError as exc:

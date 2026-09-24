@@ -1,0 +1,112 @@
+.im-settings-page { max-width: 900px; }
+.im-settings-form { max-width: 760px; }
+
+.im-section-heading,
+.im-channel-editor-header,
+.im-channel-controls,
+.im-channel-enable {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.im-section-heading { margin-bottom: 16px; }
+.im-section-heading h2 { margin: 0; color: var(--text-strong); }
+.im-section-heading .web-settings-section-description { margin: 5px 0 0; }
+
+.im-add-channel {
+  min-height: var(--control-height-compact);
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px solid var(--border-selected);
+  border-radius: var(--radius-sm);
+  background: var(--surface-elevated);
+  color: var(--text-link);
+  font-size: var(--font-size-control);
+  white-space: nowrap;
+}
+
+.im-add-channel:hover:not(:disabled) { background: var(--surface-hover); }
+.im-add-channel:focus-visible { outline: 2px solid var(--accent-muted); outline-offset: 2px; }
+
+.im-trust-warning {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-left: 2px solid var(--context-warning);
+  border-radius: var(--radius-sm);
+  background: var(--context-warning-surface);
+  color: var(--context-warning);
+  font-size: var(--font-size-help);
+  line-height: 1.55;
+}
+
+.im-trust-warning strong { display: block; margin-bottom: 3px; font-size: var(--font-size-control); }
+.im-trust-warning p { margin: 0; }
+.im-channel-list { display: grid; }
+
+.im-channel-editor {
+  padding: 18px 0;
+  display: grid;
+  gap: 14px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.im-channel-editor-header { align-items: start; }
+.im-channel-editor-header h3 { margin: 0; color: var(--text-strong); font-size: 18px; font-weight: 600; }
+.im-channel-meta { margin: 3px 0 0; color: var(--text-muted); font-size: var(--font-size-meta); overflow-wrap: anywhere; }
+
+.im-channel-status {
+  padding: 2px 8px;
+  border: 1px solid var(--border-selected);
+  border-radius: var(--radius-pill);
+  color: var(--text-secondary);
+  font-size: var(--font-size-meta);
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.im-channel-status.status-running { border-color: var(--accent-muted); color: var(--text-link); }
+.im-channel-status.status-error,
+.im-channel-status.status-missing_credentials { border-color: var(--danger-border); color: var(--danger-text-secondary); }
+
+.im-channel-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.im-channel-fields label {
+  min-width: 0;
+  display: grid;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: var(--font-size-label);
+  line-height: 1.4;
+}
+
+.im-channel-fields label:last-child { grid-column: 1 / -1; }
+.im-channel-fields input { min-height: var(--control-height); padding: 8px 10px; font-size: var(--font-size-control); line-height: 1.4; }
+.im-channel-fields small { color: var(--text-muted); font-size: var(--font-size-help); line-height: 1.5; }
+
+.im-channel-enable { flex: 1; }
+.im-channel-enable strong,
+.im-channel-enable small { display: block; }
+.im-channel-enable strong { color: var(--text-secondary); font-size: var(--font-size-control); font-weight: 600; }
+.im-channel-enable small { margin-top: 3px; color: var(--text-muted); font-size: var(--font-size-help); }
+.im-channel-controls > .im-channel-meta { margin: 0; text-align: right; }
+.im-channel-error { margin: 0; color: var(--danger-text-secondary); font-size: var(--font-size-help); }
+.im-channel-saved { margin: 0; display: inline-flex; align-items: center; gap: 5px; color: var(--text-link); font-size: var(--font-size-help); }
+.im-channel-footer { align-items: center; }
+.im-channel-delete { margin-right: auto; }
+
+@media (max-width: 700px) {
+  .im-section-heading { align-items: start; flex-direction: column; }
+  .im-channel-fields { grid-template-columns: minmax(0, 1fr); }
+  .im-channel-fields label:last-child { grid-column: auto; }
+  .im-channel-controls { align-items: start; flex-direction: column; }
+  .im-channel-controls > .im-channel-meta { text-align: left; }
+}

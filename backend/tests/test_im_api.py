@@ -197,9 +197,20 @@ def test_proactive_recipient_query_and_bind_route(tmp_path, monkeypatch) -> None
         bound_at="2026-09-23T00:00:00Z",
     )
 
-    async def list_recipients(_channel_id, *, query="", limit=100):
-        assert query == "Ali"
+    async def list_recipients(_channel_id, *, query="", limit=100, subject_type="all"):
         assert limit == 100
+        if subject_type == "group":
+            assert query == ""
+            return [{
+                "subject_id": "oc_product",
+                "subject_type": "group",
+                "display_name": "产品群",
+                "description": "研发讨论",
+                "email": None,
+                "department_ids": [],
+            }]
+        assert query == "Ali"
+        assert subject_type == "all"
         return [{
             "subject_id": "ou_alice",
             "subject_type": "direct",
@@ -224,6 +235,9 @@ def test_proactive_recipient_query_and_bind_route(tmp_path, monkeypatch) -> None
         recipients = client.get("/im/channels/feishu/bot_a/recipients", params={"query": "Ali"})
         assert recipients.status_code == 200
         assert recipients.json()["recipients"][0]["subject_id"] == "ou_alice"
+        groups = client.get("/im/channels/feishu/bot_a/recipients", params={"subject_type": "group"})
+        assert groups.status_code == 200
+        assert groups.json()["recipients"][0]["subject_type"] == "group"
 
         response = client.post(
             f"/im/conversations/{conversation.id}/im/proactive-bind",

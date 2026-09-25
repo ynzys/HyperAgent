@@ -192,6 +192,7 @@ describe("ImBindingsPanel", () => {
 
     await waitFor(() => expect(proactiveBind).toHaveBeenCalledWith(conversationId, {
       channel_id: "bot-local",
+      subject_type: "direct",
       subject_id: "ou_alice",
       display_name: "Alice",
       text: "hello Alice",

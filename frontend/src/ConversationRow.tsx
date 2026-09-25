@@ -94,7 +94,7 @@ export function ConversationRow({
     provider === "feishu" ? "chat.imProviderFeishu" : provider === "dingtalk" ? "chat.imProviderDingtalk" : "chat.imProviderWecom",
   );
   const imBindingLabel = imBindings.length === 1
-    ? `${imProviderLabel(imBindings[0].endpoint.provider)} · ${imBindings[0].endpoint.display_name || t(imBindings[0].endpoint.subject_type === "direct" ? "chat.imSubjectDirect" : "chat.imSubjectGroup")}`
+    ? `${imProviderLabel(imBindings[0].endpoint.provider)} · ${imBindings[0].endpoint.display_name || imBindings[0].endpoint.subject_id}`
     : t("chat.imEndpointMultiple", {
         channels: [...new Set(imBindings.map((binding) => imProviderLabel(binding.endpoint.provider)))].join(" + "),
         count: imBindings.length,

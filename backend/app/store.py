@@ -3118,6 +3118,8 @@ class Store:
                 provider=r["source_provider"],
                 subject_type=r["source_subject_type"],
                 subject_id=r["source_subject_id"],
+                channel_name=metadata.get("channel_name"),
+                subject_name=metadata.get("subject_name"),
                 display_name=metadata.get("display_name"),
                 sender_id=metadata.get("sender_id"),
                 sender_name=metadata.get("sender_name"),

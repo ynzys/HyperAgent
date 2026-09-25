@@ -454,6 +454,8 @@ class ImMessageSource(BaseModel):
     provider: Literal["feishu", "dingtalk", "wecom"]
     subject_type: Literal["direct", "group"]
     subject_id: str
+    channel_name: str | None = None
+    subject_name: str | None = None
     display_name: str | None = None
     sender_id: str | None = None
     sender_name: str | None = None

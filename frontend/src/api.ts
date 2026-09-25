@@ -147,6 +147,8 @@ export type ImMessageSource = {
   provider: ImProvider;
   subject_type: "direct" | "group";
   subject_id: string;
+  channel_name?: string | null;
+  subject_name?: string | null;
   display_name: string | null;
   sender_id: string | null;
   sender_name: string | null;
@@ -155,7 +157,8 @@ export type ImEndpoint = { provider: ImProvider; channel_id: string; channel_nam
 export type ImBinding = { endpoint: ImEndpoint; conversation_id: string; generation: number; state: "joining" | "active"; bound_at: string };
 export type ImBindingSnapshot = { conversation_id: string; revision: number; bindings: ImBinding[] };
 export type ImDiscoveredEndpoint = { endpoint_key: string; endpoint: ImEndpoint; binding: ImBinding | null; binding_conversation_title: string | null; join_error: string | null };
-export type ImProactiveRecipient = { subject_id: string; subject_type: "direct"; display_name: string; email: string | null; department_ids: string[] };
+export type ImProactiveRecipient = { subject_id: string; subject_type: "direct" | "group"; display_name: string; description?: string | null; email: string | null; department_ids: string[] };
+export type ImProactiveRecipientType = "all" | "direct" | "group";
 export type ImProactiveRecipientsResponse = { provider: "feishu"; channel_id: string; recipients: ImProactiveRecipient[] };
 export type ImProactiveBindResult = { endpoint: ImEndpoint; binding: ImBinding; transferred: boolean; previous_conversation_id: string | null };
 export type ImChannelStatus = "disabled" | "missing_credentials" | "starting" | "connecting" | "running" | "reconnecting" | "error";
@@ -668,11 +671,12 @@ function validateImProactiveRecipients(value: unknown): ImProactiveRecipientsRes
     recipients: expectArray(record.recipients, "IM proactive recipients", (item, label) => {
       const recipient = expectRecord(item, label);
       const subjectType = expectString(recipient, "subject_type", label);
-      if (subjectType !== "direct") return invalidRuntimeResponse(label);
+      if (subjectType !== "direct" && subjectType !== "group") return invalidRuntimeResponse(label);
       return {
         subject_id: expectString(recipient, "subject_id", label),
-        subject_type: "direct",
+        subject_type: subjectType,
         display_name: expectString(recipient, "display_name", label),
+        description: optionalString(recipient, "description", label),
         email: optionalString(recipient, "email", label),
         department_ids: expectArray(recipient.department_ids, `${label} department_ids`, (department) =>
           expectString({ value: department }, "value", `${label} department_id`)),
@@ -777,6 +781,8 @@ function validateMessage(value: unknown, label = "message response"): Message {
       provider,
       subject_type: subjectType,
       subject_id: expectString(sourceRecord, "subject_id", `${label} source`),
+      channel_name: optionalString(sourceRecord, "channel_name", `${label} source`),
+      subject_name: optionalString(sourceRecord, "subject_name", `${label} source`),
       display_name: optionalString(sourceRecord, "display_name", `${label} source`),
       sender_id: optionalString(sourceRecord, "sender_id", `${label} source`),
       sender_name: optionalString(sourceRecord, "sender_name", `${label} source`),
@@ -1243,9 +1249,10 @@ export const api = {
       expectArray(value, "IM bindings response", validateImBindingSnapshot));
   },
   imEndpoints: () => request<{ endpoints: ImDiscoveredEndpoint[] }>("/im/endpoints", undefined, false, false, validateImDiscoveredEndpoints),
-  imFeishuRecipients: (channelId: string, query = "") => {
+  imFeishuRecipients: (channelId: string, query = "", subjectType: ImProactiveRecipientType = "all") => {
     const params = new URLSearchParams();
     if (query.trim()) params.set("query", query.trim());
+    if (subjectType !== "all") params.set("subject_type", subjectType);
     const suffix = params.toString() ? `?${params.toString()}` : "";
     return request<ImProactiveRecipientsResponse>(
       `/im/channels/feishu/${encodeURIComponent(channelId)}/recipients${suffix}`,
@@ -1254,12 +1261,13 @@ export const api = {
   },
   proactiveBindImEndpoint: (conversationId: string, input: {
     channel_id: string;
+    subject_type: "direct" | "group";
     subject_id: string;
     display_name?: string | null;
     text: string;
   }) => request<ImProactiveBindResult>(
     `/im/conversations/${encodeURIComponent(conversationId)}/im/proactive-bind`,
-    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ provider: "feishu", subject_type: "direct", ...input }) },
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ provider: "feishu", ...input }) },
     false, false, validateImProactiveBindResult,
   ),
   bindImEndpoint: (conversationId: string, endpointKey: string) => request<ImEndpointActionResult>(

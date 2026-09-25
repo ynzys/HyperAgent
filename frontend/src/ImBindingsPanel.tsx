@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, Link2Off, RefreshCw, Send, Unlink, X } from "lucide-react";
-import { api, type ImBinding, type ImDeliveryReceipt, type ImDiscoveredEndpoint, type ImEndpoint, type ImFeishuChannel, type ImProactiveRecipient, type Run } from "./api";
+import { api, type ImBinding, type ImDeliveryReceipt, type ImDiscoveredEndpoint, type ImEndpoint, type ImFeishuChannel, type ImProactiveRecipient, type ImProactiveRecipientType, type Run } from "./api";
 import { useI18n } from "./i18n";
 
 type ImBindingsPanelProps = {
@@ -48,6 +48,7 @@ export function ImBindingsPanel({ conversationId, canBind, bindings, run = null,
   const [proactiveChannels, setProactiveChannels] = useState<ImFeishuChannel[]>([]);
   const [proactiveChannelId, setProactiveChannelId] = useState("");
   const [proactiveRecipients, setProactiveRecipients] = useState<ImProactiveRecipient[]>([]);
+  const [proactiveSubjectType, setProactiveSubjectType] = useState<ImProactiveRecipientType>("all");
   const [proactiveQuery, setProactiveQuery] = useState("");
   const [selectedRecipientId, setSelectedRecipientId] = useState("");
   const [proactiveText, setProactiveText] = useState("");
@@ -71,7 +72,7 @@ export function ImBindingsPanel({ conversationId, canBind, bindings, run = null,
     }
   }, []);
 
-  const loadProactiveRecipients = useCallback(async (channelId: string, query = "") => {
+  const loadProactiveRecipients = useCallback(async (channelId: string, query = "", subjectType: ImProactiveRecipientType = "all") => {
     const requestId = ++proactiveRequestRef.current;
     if (!channelId) {
       setProactiveRecipients([]);
@@ -79,7 +80,7 @@ export function ImBindingsPanel({ conversationId, canBind, bindings, run = null,
     }
     setLoadingProactiveRecipients(true);
     try {
-      const result = await api.imFeishuRecipients(channelId, query);
+      const result = await api.imFeishuRecipients(channelId, query, subjectType);
       if (requestId === proactiveRequestRef.current) {
         setProactiveRecipients(result.recipients);
         setSelectedRecipientId((current) => result.recipients.some((recipient) => recipient.subject_id === current) ? current : "");
@@ -100,14 +101,14 @@ export function ImBindingsPanel({ conversationId, canBind, bindings, run = null,
       setProactiveChannels(channels);
       const initialChannel = channels.find((channel) => channel.channel_id === proactiveChannelId) || channels[0];
       setProactiveChannelId(initialChannel?.channel_id || "");
-      if (initialChannel) await loadProactiveRecipients(initialChannel.channel_id);
+      if (initialChannel) await loadProactiveRecipients(initialChannel.channel_id, "", proactiveSubjectType);
       else setProactiveRecipients([]);
     } catch (loadError) {
       setError((loadError as Error).message);
     } finally {
       setLoadingProactiveChannels(false);
     }
-  }, [loadProactiveRecipients, proactiveChannelId]);
+  }, [loadProactiveRecipients, proactiveChannelId, proactiveSubjectType]);
 
   useEffect(() => {
     setError(null);
@@ -233,6 +234,7 @@ export function ImBindingsPanel({ conversationId, canBind, bindings, run = null,
     try {
       const result = await api.proactiveBindImEndpoint(conversationId, {
         channel_id: proactiveChannelId,
+        subject_type: recipient.subject_type,
         subject_id: recipient.subject_id,
         display_name: recipient.display_name,
         text,
@@ -353,9 +355,21 @@ export function ImBindingsPanel({ conversationId, canBind, bindings, run = null,
             {proactiveChannels.map((channel) => <option key={channel.channel_id} value={channel.channel_id}>{channel.name}</option>)}
           </select>
         </label>
+        <label className="im-proactive-field">{t("chat.imRecipientType")}
+          <select value={proactiveSubjectType} onChange={(event) => {
+            const subjectType = event.target.value as ImProactiveRecipientType;
+            setProactiveSubjectType(subjectType);
+            setSelectedRecipientId("");
+            void loadProactiveRecipients(proactiveChannelId, proactiveQuery, subjectType);
+          }} disabled={loadingProactiveRecipients || proactiveBusy}>
+            <option value="all">{t("chat.imRecipientTypeAll")}</option>
+            <option value="direct">{t("chat.imSubjectDirect")}</option>
+            <option value="group">{t("chat.imSubjectGroup")}</option>
+          </select>
+        </label>
         <div className="im-proactive-search">
           <input value={proactiveQuery} onChange={(event) => setProactiveQuery(event.target.value)} placeholder={t("chat.imRecipientSearchPlaceholder")} aria-label={t("chat.imRecipientSearch")} />
-          <button type="button" className="im-binding-button" onClick={() => void loadProactiveRecipients(proactiveChannelId, proactiveQuery)} disabled={loadingProactiveRecipients || proactiveBusy}>{t("chat.imSearchRecipients")}</button>
+          <button type="button" className="im-binding-button" onClick={() => void loadProactiveRecipients(proactiveChannelId, proactiveQuery, proactiveSubjectType)} disabled={loadingProactiveRecipients || proactiveBusy}>{t("chat.imSearchRecipients")}</button>
         </div>
         {loadingProactiveRecipients && <p className="im-endpoint-picker-empty" role="status">{t("common.loading")}</p>}
         {!loadingProactiveRecipients && proactiveRecipients.length === 0 && <p className="im-endpoint-picker-empty">{t("chat.imNoRecipients")}</p>}
@@ -363,7 +377,7 @@ export function ImBindingsPanel({ conversationId, canBind, bindings, run = null,
           {proactiveRecipients.map((recipient) => <li key={recipient.subject_id}>
             <label className="im-proactive-recipient-option">
               <input type="radio" name={`im-recipient-${conversationId}`} value={recipient.subject_id} checked={selectedRecipientId === recipient.subject_id} onChange={() => setSelectedRecipientId(recipient.subject_id)} />
-              <span className="im-endpoint-option-description"><span className="conversation-im-binding-name">{recipient.display_name}</span>{recipient.email && <span className="conversation-im-provider">{recipient.email}</span>}</span>
+              <span className="im-endpoint-option-description"><span className="conversation-im-binding-name">{recipient.display_name}</span><span className="conversation-im-provider">{t(recipient.subject_type === "group" ? "chat.imSubjectGroup" : "chat.imSubjectDirect")}{recipient.email ? ` · ${recipient.email}` : recipient.description ? ` · ${recipient.description}` : ""}</span></span>
             </label>
           </li>)}
         </ul>}

@@ -18,6 +18,8 @@ export const chat = {
   "chat.imBindEndpoint": "Bind IM endpoint",
   "chat.imProactiveBind": "Send and bind recipient",
   "chat.imChooseBot": "Bot",
+  "chat.imRecipientType": "Recipient type",
+  "chat.imRecipientTypeAll": "Users and groups",
   "chat.imRecipientSearch": "Search recipients",
   "chat.imRecipientSearchPlaceholder": "Search by name or ID",
   "chat.imSearchRecipients": "Search",

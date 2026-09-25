@@ -18,6 +18,8 @@ export const chat = {
   "chat.imBindEndpoint": "绑定 IM endpoint",
   "chat.imProactiveBind": "主动发送并绑定",
   "chat.imChooseBot": "选择机器人",
+  "chat.imRecipientType": "收件人类型",
+  "chat.imRecipientTypeAll": "用户和群聊",
   "chat.imRecipientSearch": "搜索收件人",
   "chat.imRecipientSearchPlaceholder": "按名称或 ID 搜索",
   "chat.imSearchRecipients": "搜索",

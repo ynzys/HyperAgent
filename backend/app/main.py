@@ -205,7 +205,11 @@ async def _handle_feishu_inbound(
 
 
 async def _reload_feishu_channels() -> None:
-    await feishu_im_transport.start(_feishu_runtime_configurations(), _handle_feishu_inbound)
+    await feishu_im_transport.start(
+        _feishu_runtime_configurations(),
+        _handle_feishu_inbound,
+        binding_registry=im_binding_registry,
+    )
 
 RUNTIME_API_HOST = "127.0.0.1"
 RUNTIME_API_PORT = env("RUNTIME_PORT", "8765") or "8765"
@@ -439,7 +443,7 @@ class ImProactiveBindRequest(BaseModel):
 
     provider: Literal["feishu"] = "feishu"
     channel_id: str = Field(min_length=1, max_length=256)
-    subject_type: Literal["direct"] = "direct"
+    subject_type: Literal["direct", "group"] = "direct"
     subject_id: str = Field(min_length=1, max_length=512)
     display_name: str | None = Field(default=None, max_length=256)
     text: str = Field(min_length=1, max_length=100_000)
@@ -2594,12 +2598,15 @@ async def list_im_endpoints():
 async def list_im_feishu_recipients(
     channel_id: str,
     query: str = Query(default="", max_length=120),
+    subject_type: Literal["all", "direct", "group"] = Query(default="all"),
     limit: int = Query(default=100, ge=1, le=100),
 ):
     if store.im_channel_configuration("feishu", channel_id) is None:
         raise HTTPException(404, api_error("im_channel_not_found", "Feishu channel configuration not found"))
     try:
-        recipients = await feishu_im_transport.list_recipients(channel_id, query=query.strip(), limit=limit)
+        recipients = await feishu_im_transport.list_recipients(
+            channel_id, query=query.strip(), limit=limit, subject_type=subject_type,
+        )
     except (RuntimeError, ValueError) as exc:
         raise HTTPException(409, api_error("im_recipient_unavailable", str(exc))) from exc
     return {"provider": "feishu", "channel_id": channel_id, "recipients": recipients}
@@ -2641,8 +2648,9 @@ async def proactive_bind_im_endpoint(conversation_id: str, body: ImProactiveBind
     if channel_configuration is None:
         raise HTTPException(404, api_error("im_channel_not_found", "The Feishu channel is not configured"))
     display_name = body.display_name.strip() if body.display_name else None
-    if display_name and not display_name.startswith("飞书 · "):
-        display_name = f"飞书 · {display_name}"[:256]
+    prefix = "飞书群 · " if body.subject_type == "group" else "飞书 · "
+    if display_name and not display_name.startswith(prefix):
+        display_name = f"{prefix}{display_name}"[:256]
     endpoint = ImEndpoint(
         provider=body.provider,
         channel_id=body.channel_id,

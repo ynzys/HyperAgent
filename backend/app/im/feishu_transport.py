@@ -8,7 +8,9 @@ when at least one configured Feishu channel is enabled.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
+import threading
 import time
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -21,6 +23,63 @@ logger = logging.getLogger(__name__)
 InboundHandler = Callable[..., Awaitable[dict[str, Any]]]
 _SUBJECT_NAME_CACHE_TTL_SECONDS = 3600.0
 _SUBJECT_NAME_REQUEST_TIMEOUT_SECONDS = 2.0
+
+
+class _LarkWebSocketLoopProxy:
+    """Route lark-oapi's module-global loop calls to the calling WS thread.
+
+    The installed lark-oapi version stores its event loop in a module-global
+    variable. Multiple Feishu bots therefore overwrite each other's loop when
+    they connect in separate threads. This proxy preserves the SDK API while
+    selecting the running loop or the loop registered for the current thread.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._loops: dict[int, asyncio.AbstractEventLoop] = {}
+
+    def register(self, loop: asyncio.AbstractEventLoop) -> None:
+        with self._lock:
+            self._loops[threading.get_ident()] = loop
+
+    def unregister(self) -> None:
+        with self._lock:
+            self._loops.pop(threading.get_ident(), None)
+
+    def _current(self) -> asyncio.AbstractEventLoop:
+        try:
+            return asyncio.get_running_loop()
+        except RuntimeError:
+            with self._lock:
+                loop = self._loops.get(threading.get_ident())
+            if loop is None:
+                raise RuntimeError("No lark-oapi WebSocket loop is registered for this thread")
+            return loop
+
+    def create_task(self, coroutine: Any) -> asyncio.Task[Any]:
+        return self._current().create_task(coroutine)
+
+    def run_until_complete(self, awaitable: Any) -> Any:
+        return self._current().run_until_complete(awaitable)
+
+
+_lark_loop_proxy: _LarkWebSocketLoopProxy | None = None
+_lark_loop_proxy_lock = threading.Lock()
+
+
+def _ensure_lark_loop_proxy() -> _LarkWebSocketLoopProxy:
+    global _lark_loop_proxy
+    with _lark_loop_proxy_lock:
+        if _lark_loop_proxy is None:
+            import lark_oapi.ws.client as ws_client_module
+
+            current = getattr(ws_client_module, "loop", None)
+            if isinstance(current, _LarkWebSocketLoopProxy):
+                _lark_loop_proxy = current
+            else:
+                _lark_loop_proxy = _LarkWebSocketLoopProxy()
+                ws_client_module.loop = _lark_loop_proxy
+        return _lark_loop_proxy
 
 
 class FeishuGatewayTransport:
@@ -37,17 +96,22 @@ class FeishuGatewayTransport:
         self._inbound_handler: InboundHandler | None = None
         self._lifecycle_lock = asyncio.Lock()
         self._subject_name_cache: dict[tuple[str, str, str], tuple[float, str | None]] = {}
+        self._shared_subject_name_cache: dict[tuple[str, str], tuple[float, str]] = {}
+        self._metadata_tasks: set[asyncio.Task[Any]] = set()
+        self._binding_registry: Any | None = None
 
     async def start(
         self,
         configurations: list[dict[str, Any]],
         inbound_handler: InboundHandler,
+        binding_registry: Any | None = None,
     ) -> None:
         """Replace the live channel set with persisted enabled configurations."""
 
         async with self._lifecycle_lock:
             await self._stop_locked()
             self._inbound_handler = inbound_handler
+            self._binding_registry = binding_registry
             self._known_configurations = {
                 str(item["channel_id"]): item for item in configurations
             }
@@ -115,6 +179,23 @@ class FeishuGatewayTransport:
                     self.hydro_status = "running"
                     super()._on_ws_reconnected()
 
+                def _run_ws_thread(self) -> None:
+                    loop = asyncio.new_event_loop()
+                    self._ws_loop = loop
+                    asyncio.set_event_loop(loop)
+                    proxy = _ensure_lark_loop_proxy()
+                    proxy.register(loop)
+                    try:
+                        if self._ws_client:
+                            self._ws_client.start()
+                    except Exception:
+                        logger.exception("Feishu WebSocket thread failed")
+                    finally:
+                        proxy.unregister()
+                        self._ws_loop = None
+                        with contextlib.suppress(Exception):
+                            loop.close()
+
                 async def _send_message(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
                     result = await super()._send_message(*args, **kwargs)
                     if result.get("code") != 0:
@@ -125,9 +206,10 @@ class FeishuGatewayTransport:
             async def process_inbound(message: InboundMessage):
                 endpoint: ImEndpoint | None = None
                 try:
-                    endpoint = owner._endpoint_for_message(message)
-                    endpoint = await owner._enrich_endpoint(endpoint)
+                    raw_endpoint = owner._endpoint_for_message(message)
+                    endpoint = owner._discovered.get(raw_endpoint.key, raw_endpoint)
                     owner._discovered[endpoint.key] = endpoint
+                    owner._schedule_endpoint_enrichment(raw_endpoint)
                     text = extract_text(message.content).strip()
                     message_id = str((message.metadata or {}).get("message_id") or "").strip()
                     if not text:
@@ -144,13 +226,14 @@ class FeishuGatewayTransport:
                                 "payload": {"text": "S2 仅支持纯文本消息，请移除图片或文件后重试。"},
                             })
                         else:
+                            source_metadata = await owner._enriched_source_metadata(
+                                message, endpoint.channel_id,
+                            )
                             await owner._inbound_handler(
                                 endpoint,
                                 message_id,
                                 text,
-                                source_metadata=await owner._enriched_source_metadata(
-                                    message, endpoint.channel_id,
-                                ),
+                                source_metadata=source_metadata,
                             )
                 except Exception:
                     logger.exception("Unable to process an inbound Feishu message")
@@ -209,6 +292,11 @@ class FeishuGatewayTransport:
         manager, self._manager = self._manager, None
         self._channels = {}
         self._subject_name_cache.clear()
+        metadata_tasks, self._metadata_tasks = self._metadata_tasks, set()
+        for task in metadata_tasks:
+            task.cancel()
+        if metadata_tasks:
+            await asyncio.gather(*metadata_tasks, return_exceptions=True)
         if manager is not None:
             await manager.stop()
 
@@ -249,21 +337,57 @@ class FeishuGatewayTransport:
     def resolve_endpoint(self, endpoint_key: str) -> ImEndpoint | None:
         return self._discovered.get(endpoint_key)
 
-    async def list_recipients(self, channel_id: str, *, query: str = "", limit: int = 100) -> list[dict[str, Any]]:
-        """List users visible to one configured Feishu bot for proactive delivery."""
+    def _schedule_endpoint_enrichment(self, endpoint: ImEndpoint) -> None:
+        task = asyncio.create_task(self._enrich_discovered_endpoint(endpoint))
+        self._metadata_tasks.add(task)
+        task.add_done_callback(self._metadata_tasks.discard)
+
+    async def _enrich_discovered_endpoint(self, endpoint: ImEndpoint) -> None:
+        try:
+            enriched = await self._enrich_endpoint(endpoint)
+            current = self._discovered.get(endpoint.key)
+            if current is None or current == endpoint:
+                self._discovered[endpoint.key] = enriched
+                # Endpoint names are resolved off the inbound path. Refresh any
+                # active binding so the desktop immediately shows the same name.
+                if self._binding_registry is not None:
+                    await self._binding_registry.refresh_endpoint(enriched)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.debug("Unable to enrich discovered Feishu endpoint", exc_info=True)
+
+    async def list_recipients(
+        self, channel_id: str, *, query: str = "", limit: int = 100,
+        subject_type: str = "all",
+    ) -> list[dict[str, Any]]:
+        """List users and/or group chats visible to one Feishu bot."""
 
         if channel_id not in self._channels:
             raise RuntimeError("The Feishu channel is not running")
+        if subject_type not in {"all", "direct", "group"}:
+            raise ValueError("subject_type must be all, direct, or group")
         normalized_limit = min(max(int(limit), 1), 100)
+        recipients: list[dict[str, Any]] = []
+        per_kind_limit = normalized_limit if subject_type != "all" else max(1, (normalized_limit + 1) // 2)
+        if subject_type in {"all", "direct"}:
+            recipients.extend(await self._list_direct_recipients(channel_id, query, per_kind_limit))
+        if subject_type in {"all", "group"}:
+            recipients.extend(await self._list_group_recipients(channel_id, query, per_kind_limit))
+        return recipients[:normalized_limit]
+
+    async def _list_direct_recipients(
+        self, channel_id: str, query: str, limit: int,
+    ) -> list[dict[str, Any]]:
         page_token = ""
         recipients: list[dict[str, Any]] = []
         seen: set[str] = set()
-        while len(recipients) < normalized_limit:
+        while len(recipients) < limit:
             params = {
                 "department_id": "0",
                 "department_id_type": "open_department_id",
                 "user_id_type": "open_id",
-                "page_size": str(min(50, normalized_limit - len(recipients))),
+                "page_size": str(min(50, limit - len(recipients))),
             }
             if page_token:
                 params["page_token"] = page_token
@@ -287,7 +411,49 @@ class FeishuGatewayTransport:
                     "email": self._clean_subject_name(item.get("email")),
                     "department_ids": item.get("department_ids") if isinstance(item.get("department_ids"), list) else [],
                 })
-                if len(recipients) >= normalized_limit:
+                if len(recipients) >= limit:
+                    break
+            page_token = str(payload.get("page_token") or "").strip()
+            if not page_token or not payload.get("has_more"):
+                break
+        return recipients
+
+    async def _list_group_recipients(
+        self, channel_id: str, query: str, limit: int,
+    ) -> list[dict[str, Any]]:
+        page_token = ""
+        recipients: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        while len(recipients) < limit:
+            params = {
+                "page_size": str(min(100, limit - len(recipients))),
+            }
+            if page_token:
+                params["page_token"] = page_token
+            payload = await self._feishu_get(channel_id, "/im/v1/chats", params=params)
+            if not isinstance(payload, dict):
+                break
+            for item in payload.get("items", []):
+                if not isinstance(item, dict):
+                    continue
+                chat_id = str(item.get("chat_id") or item.get("id") or "").strip()
+                chat_type = str(item.get("chat_type") or item.get("chat_mode") or "").strip().casefold()
+                if not chat_id or chat_id in seen or chat_type in {"p2p", "private", "direct", "user"}:
+                    continue
+                name = self._clean_subject_name(item.get("name") or item.get("chat_name"))
+                description = self._clean_subject_name(item.get("description"))
+                if query and query.casefold() not in f"{name or ''} {description or ''} {chat_id}".casefold():
+                    continue
+                seen.add(chat_id)
+                recipients.append({
+                    "subject_id": chat_id,
+                    "subject_type": "group",
+                    "display_name": name or chat_id,
+                    "description": description,
+                    "email": None,
+                    "department_ids": [],
+                })
+                if len(recipients) >= limit:
                     break
             page_token = str(payload.get("page_token") or "").strip()
             if not page_token or not payload.get("has_more"):
@@ -354,6 +520,11 @@ class FeishuGatewayTransport:
         cached = self._subject_name_cache.get(cache_key)
         if cached is not None and now - cached[0] < _SUBJECT_NAME_CACHE_TTL_SECONDS:
             return cached[1]
+        shared_key = (subject_kind, subject_id)
+        shared = self._shared_subject_name_cache.get(shared_key)
+        if shared is not None and now - shared[0] < _SUBJECT_NAME_CACHE_TTL_SECONDS:
+            self._subject_name_cache[cache_key] = (now, shared[1])
+            return shared[1]
 
         name: str | None = None
         try:
@@ -380,6 +551,8 @@ class FeishuGatewayTransport:
                 exc_info=True,
             )
         self._subject_name_cache[cache_key] = (now, name)
+        if name:
+            self._shared_subject_name_cache[shared_key] = (now, name)
         return name
 
     async def _feishu_get(

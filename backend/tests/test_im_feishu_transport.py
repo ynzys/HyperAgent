@@ -113,6 +113,28 @@ def test_feishu_source_metadata_identifies_the_group_sender() -> None:
     assert not FeishuGatewayTransport._contains_media(message)
 
 
+def test_feishu_source_metadata_enriches_sender_name_before_ingress(monkeypatch) -> None:
+    async def scenario() -> None:
+        transport = FeishuGatewayTransport()
+
+        async def lookup(channel_id: str, subject_kind: str, subject_id: str) -> str:
+            assert (channel_id, subject_kind, subject_id) == ("bot-a", "user", "ou_alice")
+            return "张三"
+
+        monkeypatch.setattr(transport, "_lookup_subject_name", lookup)
+        source = await transport._enriched_source_metadata(SimpleNamespace(
+            metadata={"sender_id": "ou_alice"},
+        ), "bot-a")
+
+        assert source == {
+            "sender_id": "ou_alice",
+            "sender_name": "张三",
+            "display_name": "飞书 · 张三",
+        }
+
+    asyncio.run(scenario())
+
+
 def test_feishu_endpoint_names_are_enriched_with_cached_subject_metadata(monkeypatch) -> None:
     async def scenario() -> None:
         transport = FeishuGatewayTransport()
@@ -169,6 +191,23 @@ def test_feishu_subject_name_lookup_parses_user_and_chat_payloads_and_caches(mon
     asyncio.run(scenario())
 
 
+def test_feishu_subject_name_cache_is_reused_across_bot_channels(monkeypatch) -> None:
+    async def scenario() -> None:
+        transport = FeishuGatewayTransport()
+        requests: list[tuple[str, str]] = []
+
+        async def fake_get(channel_id: str, path: str, *, params=None):
+            requests.append((channel_id, path))
+            return {"user": {"name": "张三"}}
+
+        monkeypatch.setattr(transport, "_feishu_get", fake_get)
+        assert await transport._lookup_subject_name("bot-a", "user", "ou_user") == "张三"
+        assert await transport._lookup_subject_name("bot-b", "user", "ou_user") == "张三"
+        assert requests == [("bot-a", "/contact/v3/users/ou_user")]
+
+    asyncio.run(scenario())
+
+
 def test_feishu_transport_marks_text_plus_image_as_unsupported() -> None:
     message = SimpleNamespace(content=[TextContent(text="caption"), ImageContent(url="https://local.invalid")])
 
@@ -201,7 +240,7 @@ def test_feishu_transport_lists_recipients_with_query_and_pagination(monkeypatch
             return pages.pop(0)
 
         monkeypatch.setattr(transport, "_feishu_get", fake_get)
-        recipients = await transport.list_recipients("bot-a", query="alice", limit=10)
+        recipients = await transport.list_recipients("bot-a", query="alice", limit=10, subject_type="direct")
 
         assert [item["subject_id"] for item in recipients] == ["ou_alice"]
         assert recipients[0]["subject_type"] == "direct"
@@ -210,6 +249,54 @@ def test_feishu_transport_lists_recipients_with_query_and_pagination(monkeypatch
         assert requests[1]["page_token"] == "next"
 
     asyncio.run(scenario())
+
+
+def test_feishu_transport_lists_group_recipients(monkeypatch) -> None:
+    async def scenario() -> None:
+        transport = FeishuGatewayTransport()
+        transport._channels = {"bot-a": object()}
+        requests: list[tuple[str, dict[str, str] | None]] = []
+
+        async def fake_get(_channel_id, path, *, params=None):
+            requests.append((path, params))
+            return {
+                "items": [
+                    {"chat_id": "oc_product", "name": "产品群", "description": "研发讨论", "chat_type": "group"},
+                    {"chat_id": "oc_dm", "name": "Should be filtered", "chat_type": "p2p"},
+                ],
+                "has_more": False,
+            }
+
+        monkeypatch.setattr(transport, "_feishu_get", fake_get)
+        recipients = await transport.list_recipients("bot-a", query="产品", limit=10, subject_type="group")
+
+        assert recipients == [{
+            "subject_id": "oc_product",
+            "subject_type": "group",
+            "display_name": "产品群",
+            "description": "研发讨论",
+            "email": None,
+            "department_ids": [],
+        }]
+        assert requests[0][0] == "/im/v1/chats"
+
+    asyncio.run(scenario())
+
+
+def test_lark_websocket_loop_proxy_routes_each_thread_loop() -> None:
+    from app.im.feishu_transport import _LarkWebSocketLoopProxy
+
+    async def scenario() -> str:
+        return "ok"
+
+    proxy = _LarkWebSocketLoopProxy()
+    loop = asyncio.new_event_loop()
+    try:
+        proxy.register(loop)
+        assert proxy.run_until_complete(scenario()) == "ok"
+    finally:
+        proxy.unregister()
+        loop.close()
 
 
 def test_feishu_transport_renders_proactive_text() -> None:

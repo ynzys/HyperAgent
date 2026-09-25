@@ -125,13 +125,22 @@ class ConversationIngress:
             safe_source_metadata = {
                 key: " ".join(value.split())[:256]
                 for key, value in (source_metadata or {}).items()
-                if key in {"display_name", "sender_id", "sender_name"}
+                if key in {"display_name", "sender_id", "sender_name", "channel_name", "subject_name"}
                 and isinstance(value, str)
                 and value.strip()
             }
             safe_source_metadata.setdefault(
                 "display_name", endpoint.display_name or "IM participant",
             )
+            if endpoint.channel_name:
+                safe_source_metadata.setdefault("channel_name", endpoint.channel_name)
+            if endpoint.subject_type == "group":
+                safe_source_metadata.setdefault(
+                    "subject_name",
+                    (endpoint.display_name or endpoint.subject_id)
+                    .replace("飞书群 · ", "", 1)
+                    .replace("飞书群聊 ", "", 1),
+                )
             source = {
                 "endpoint_key": endpoint.key,
                 "platform_message_id": platform_message_id,
@@ -144,7 +153,9 @@ class ConversationIngress:
             await self.gateway.publish_input(
                 run.id, binding.conversation_id, message.id, text,
                 {"provider": endpoint.provider, "subject_type": endpoint.subject_type,
-                 "subject_id": endpoint.subject_id, **safe_source_metadata},
+                 "subject_id": endpoint.subject_id, "channel_name": endpoint.channel_name,
+                 "subject_name": endpoint.display_name if endpoint.subject_type == "group" else None,
+                 **safe_source_metadata},
                 exclude_endpoint_key=endpoint.key,
             )
             self.gateway.attach_run(run.id)

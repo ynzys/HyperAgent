@@ -1,6 +1,6 @@
 # HydroAgent IM 主动发送与绑定设计
 
-> 状态：S2 实现中（飞书桌面端主动绑定 MVP 已落地）
+> 状态：S2 代码实现完成（飞书用户与群聊桌面端主动绑定已落地）；真实渠道验收按主设计文档执行。
 >
 > 范围：桌面端主动选择 IM 收件人、主动发送并建立绑定；定时任务复用同一条发送链路。
 
@@ -10,7 +10,7 @@
 
 本设计只增加主动发送入口：桌面端先选择机器人，再选择该机器人可触达的用户，发送成功后建立或迁移 endpoint 绑定。不引入 cc-desktop 的复杂 IM 会话选择流程，也不改变 IM 端绑定向导。
 
-第一阶段以飞书单聊为主。群聊仍使用已有的群 endpoint；后续若平台提供稳定的群目录，可复用同一收件人模型。
+第一阶段同时支持飞书单聊和机器人所在群聊。群聊目录由所选机器人凭证查询；机器人未加入的群不会出现在候选列表中。
 
 ## 2. 身份模型
 
@@ -37,8 +37,8 @@ provider + channel_id + subject_type + subject_id
 
 ```text
 选择机器人 channel
-  -> 查询该 channel 可触达的用户
-  -> 选择用户
+  -> 查询该 channel 可触达的用户或群聊
+  -> 选择用户或群聊
   -> 生成 endpoint
   -> 平台主动发送
   -> 发送成功后绑定到当前 Conversation
@@ -90,19 +90,19 @@ im_recipient_target
 
 具体 URL 可按现有 API 风格落地，但语义保持以下边界：
 
-当前 MVP 已落地飞书单聊实现：
+当前 MVP 已落地飞书用户和群聊实现：
 
 ```text
-GET  /im/channels/feishu/{channel_id}/recipients
+GET  /im/channels/feishu/{channel_id}/recipients?subject_type=all|direct|group
 POST /im/conversations/{conversation_id}/im/proactive-bind
 ```
 
-收件人查询使用所选机器人的凭证，从飞书组织目录分页读取可见用户；当前返回最多 100 个单聊收件人，群聊目录和收件人持久化留到后续阶段。
+收件人查询使用所选机器人的凭证，从飞书组织目录和群聊目录分页读取可见用户/群聊；当前每次最多返回 100 个目标，收件人持久化留到后续阶段。
 
 ### 查询主动收件人
 
 ```text
-GET /im/channels/{provider}/{channel_id}/recipients
+GET /im/channels/{provider}/{channel_id}/recipients?subject_type=all|direct|group
 ```
 
 参数支持搜索词和分页。返回所选 channel 可触达的用户/群目标，不返回密钥。
@@ -119,9 +119,9 @@ POST /im/conversations/{conversation_id}/im/proactive-bind
 {
   "provider": "feishu",
   "channel_id": "bot-a",
-  "subject_type": "direct",
-  "subject_id": "ou_xxx",
-  "display_name": "张三",
+  "subject_type": "group",
+  "subject_id": "oc_xxx",
+  "display_name": "产品群",
   "text": "可选的首条消息"
 }
 ```
@@ -133,7 +133,7 @@ POST /im/conversations/{conversation_id}/im/proactive-bind
 绑定入口分成两类：
 
 - “绑定已发现 endpoint”：沿用现有面板，只显示当前进程发现的目标；
-- “主动发送并绑定”：先选机器人，再搜索和选择收件人，明确显示机器人名称、收件人名称和目标类型。
+- “主动发送并绑定”：先选机器人，再按“用户/群聊”筛选、搜索并选择收件人，明确显示机器人名称、收件人名称和目标类型。
 
 已绑定到其他 Conversation 的主动目标仍允许选择，因为主动发送场景需要支持无人值守转移；确认页显示“发送成功后将切换该机器人与该用户的当前会话”。自动化任务调用同一服务契约，不依赖桌面端页面状态。
 
@@ -147,7 +147,7 @@ POST /im/conversations/{conversation_id}/im/proactive-bind
 
 ## 9. 实现顺序与验收
 
-1. 增加按 channel 查询飞书可触达用户的 transport/API 能力。
+1. 增加按 channel 查询飞书可触达用户和群聊的 transport/API 能力。
 2. 增加主动收件人目标模型和最小持久化结构。
 3. 在 BindingRegistry 增加原子“绑定或静默转移”操作。
 4. 增加桌面端机器人选择、用户搜索、发送并绑定界面。

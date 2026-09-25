@@ -151,7 +151,7 @@ export const settings = {
   "settings.imSecretHint": "凭证只保存在本机 Runtime .env 文件，不写入 SQLite。",
   "settings.imSecretKeepHint": "留空保留已保存凭证；输入新值将替换。凭证只保存在本机 Runtime .env 文件。",
   "settings.imEnabled": "启用渠道",
-  "settings.imEnabledHint": "启用后立即连接飞书；停用会清除此机器人当前的 IM 绑定。",
+  "settings.imEnabledHint": "开关立即作用于当前运行；保存配置后持久化。停用会清除此机器人当前的 IM 绑定。",
   "settings.imTrustTitle": "启用渠道即授予 IM 会话访问权",
   "settings.imTrustWarning": "任何能与已启用机器人互动的飞书身份都可发起绑定。绑定后，该聊天参与者可以浏览并参与所选 Conversation，包括最近 8 条用户/助手消息组成的摘要、后续桌面端与 IM 消息，并可触发 Agent Run。只在成员可信的聊天中启用。",
   "settings.imStatusDisabled": "已停用",

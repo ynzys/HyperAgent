@@ -126,6 +126,7 @@ feishu_im_transport = FeishuGatewayTransport()
 im_transport = CompositeImTransport(fake_im_transport, feishu_im_transport)
 im_gateway = ImGateway(im_binding_registry, store, service, im_transport)
 conversation_ingress = im_gateway.ingress
+_im_channel_enabled_overrides: dict[str, bool] = {}
 im_binding_wizard = ImBindingWizard(
     store, im_gateway, im_transport, STATE_ROOT, service.publish_workspace_event,
 )
@@ -172,8 +173,11 @@ def _feishu_secret_env_name(channel_id: str) -> str:
 def _feishu_runtime_configurations() -> list[dict[str, Any]]:
     configurations = store.im_channel_configurations("feishu")
     for item in configurations:
+        channel_id = str(item["channel_id"])
+        if channel_id in _im_channel_enabled_overrides:
+            item["enabled"] = _im_channel_enabled_overrides[channel_id]
         configuration = dict(item["configuration"])
-        secret_name = _feishu_secret_env_name(str(item["channel_id"]))
+        secret_name = _feishu_secret_env_name(channel_id)
         configuration["app_secret"] = local_env.value(secret_name)
         item["configuration"] = configuration
     return configurations
@@ -238,6 +242,7 @@ async def lifespan(_app: FastAPI):
             # it must not make the health endpoint fail during startup.
             logger.debug("Runtime dependency prewarm failed", exc_info=True)
 
+    _im_channel_enabled_overrides.clear()
     await im_binding_registry.clear()
     await fake_im_transport.start(conversation_ingress.accept)
     await _reload_feishu_channels()
@@ -478,6 +483,12 @@ class ImFeishuChannelRequest(BaseModel):
         if not normalized:
             raise ValueError("This field cannot be empty")
         return normalized
+
+
+class ImFeishuChannelToggleRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool
 
 
 class ImApprovalDecisionRequest(BaseModel):
@@ -2411,12 +2422,13 @@ def _im_channel_response(item: dict[str, Any]) -> dict[str, Any]:
     channel_id = str(item["channel_id"])
     runtime = feishu_im_transport.status(channel_id)
     secret_name = _feishu_secret_env_name(channel_id)
+    enabled = _im_channel_enabled_overrides.get(channel_id, bool(item["enabled"]))
     return {
         "provider": "feishu",
         "channel_id": channel_id,
         "name": str(configuration.get("name") or "飞书机器人"),
         "app_id": str(configuration.get("app_id") or ""),
-        "enabled": bool(item["enabled"]),
+        "enabled": enabled,
         "app_secret_configured": bool(local_env.value(secret_name)),
         "status": runtime["status"],
         "status_error": runtime["error"],
@@ -2506,8 +2518,9 @@ async def _save_im_feishu_channel(
         logger.exception("Unable to save Feishu channel configuration")
         raise HTTPException(500, api_error("im_channel_unavailable", "Unable to save Feishu channel configuration")) from exc
 
+    _im_channel_enabled_overrides.pop(channel_id, None)
     old_app_id = str((existing or {}).get("configuration", {}).get("app_id") or "")
-    if existing and ((existing["enabled"] and not body.enabled) or (old_app_id and old_app_id != body.app_id)):
+    if existing and (not body.enabled or (old_app_id and old_app_id != body.app_id)):
         await im_binding_registry.unbind_channel("feishu", channel_id)
     try:
         await _reload_feishu_channels()
@@ -2527,6 +2540,28 @@ async def update_im_feishu_channel(channel_id: str, body: ImFeishuChannelRequest
     if store.im_channel_configuration("feishu", channel_id) is None:
         raise HTTPException(404, api_error("im_channel_not_found", "Feishu channel configuration not found"))
     return await _save_im_feishu_channel(channel_id, body)
+
+
+@app.patch("/im/channels/feishu/{channel_id}/enabled")
+async def toggle_im_feishu_channel(channel_id: str, body: ImFeishuChannelToggleRequest):
+    existing = store.im_channel_configuration("feishu", channel_id)
+    if existing is None:
+        raise HTTPException(404, api_error("im_channel_not_found", "Feishu channel configuration not found"))
+    if body.enabled:
+        secret_name = _feishu_secret_env_name(channel_id)
+        if not local_env.value(secret_name):
+            raise HTTPException(
+                422,
+                api_error("im_credentials_required", "An App Secret is required before enabling this Feishu channel"),
+            )
+    _im_channel_enabled_overrides[channel_id] = body.enabled
+    if not body.enabled:
+        await im_binding_registry.unbind_channel("feishu", channel_id)
+    try:
+        await _reload_feishu_channels()
+    except Exception:
+        logger.exception("Unable to apply Feishu channel runtime toggle")
+    return _im_channel_response(existing)
 
 
 @app.delete("/im/channels/feishu/{channel_id}")
@@ -2553,6 +2588,7 @@ async def delete_im_feishu_channel(channel_id: str):
         raise HTTPException(500, api_error("im_channel_unavailable", "Unable to remove Feishu channel configuration")) from exc
     if deleted is None:
         raise HTTPException(404, api_error("im_channel_not_found", "Feishu channel configuration not found"))
+    _im_channel_enabled_overrides.pop(channel_id, None)
     await im_binding_registry.unbind_channel("feishu", channel_id)
     await _reload_feishu_channels()
     return {"deleted": channel_id}

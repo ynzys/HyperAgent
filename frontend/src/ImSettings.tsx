@@ -10,6 +10,7 @@ type ChannelEditorProps = {
   onToggle?: () => void;
   onCancel?: () => void;
   onSaved: (channelId: string | null, input: ImFeishuChannelInput) => Promise<ImFeishuChannel>;
+  onEnabledChange?: (channelId: string, enabled: boolean) => Promise<ImFeishuChannel>;
   onDelete?: (channel: ImFeishuChannel) => Promise<void>;
 };
 
@@ -23,7 +24,7 @@ const STATUS_LABEL: Record<ImChannelStatus, MessageKey> = {
   error: "settings.imStatusError",
 };
 
-function ChannelEditor({ channel, expanded = !channel, onToggle, onCancel, onSaved, onDelete }: ChannelEditorProps) {
+function ChannelEditor({ channel, expanded = !channel, onToggle, onCancel, onSaved, onEnabledChange, onDelete }: ChannelEditorProps) {
   const { t } = useI18n();
   const [name, setName] = useState(channel?.name || "");
   const [appId, setAppId] = useState(channel?.app_id || "");
@@ -80,6 +81,28 @@ function ChannelEditor({ channel, expanded = !channel, onToggle, onCancel, onSav
     }
   }
 
+  async function toggleEnabled() {
+    const nextEnabled = !enabled;
+    if (!channel || !onEnabledChange) {
+      setEnabled(nextEnabled);
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    setSaved(false);
+    try {
+      const updated = await onEnabledChange(channel.channel_id, nextEnabled);
+      setEnabled(updated.enabled);
+    } catch (reason) {
+      const apiError = reason instanceof ApiError ? reason : null;
+      setError(apiError?.code === "im_credentials_required"
+        ? t("settings.imCredentialsRequired")
+        : apiError?.message || t("settings.imSaveError"));
+    } finally {
+      setSaving(false);
+    }
+  }
+
   return <form className={`im-channel-editor${expanded ? " is-expanded" : ""}`} onSubmit={(event) => void submit(event)}>
     {channel ? <button
       type="button"
@@ -118,7 +141,7 @@ function ChannelEditor({ channel, expanded = !channel, onToggle, onCancel, onSav
       <div className="im-channel-controls">
         <div className="im-channel-enable">
           <div><strong>{t("settings.imEnabled")}</strong><small>{t("settings.imEnabledHint")}</small></div>
-          <button type="button" className={`settings-toggle${enabled ? " enabled" : ""}`} role="switch" aria-checked={enabled} aria-label={t("settings.imEnabled")} onClick={() => setEnabled((current) => !current)} disabled={saving}><span /></button>
+          <button type="button" className={`settings-toggle${enabled ? " enabled" : ""}`} role="switch" aria-checked={enabled} aria-label={t("settings.imEnabled")} onClick={() => void toggleEnabled()} disabled={saving}><span /></button>
         </div>
         {channel && <span className="im-channel-meta">
           {t("settings.imCredentialStatus", { status: channel.app_secret_configured ? t("settings.imConfigured") : t("settings.imNotConfigured") })}
@@ -174,6 +197,12 @@ export function ImSettings() {
     return saved;
   }
 
+  async function toggleEnabled(channelId: string, enabled: boolean) {
+    const updated = await api.setImFeishuChannelEnabled(channelId, enabled);
+    setChannels((current) => current.map((item) => item.channel_id === channelId ? updated : item));
+    return updated;
+  }
+
   async function remove(channel: ImFeishuChannel) {
     await api.deleteImFeishuChannel(channel.channel_id);
     setChannels((current) => current.filter((item) => item.channel_id !== channel.channel_id));
@@ -195,7 +224,7 @@ export function ImSettings() {
         {error && <div className="form-error" role="alert">{error}</div>}
         {loading ? <p className="environment-status">{t("common.loading")}</p> : <div className="im-channel-list">
           {creating && <ChannelEditor key="new-feishu-channel" expanded onCancel={() => setCreating(false)} onSaved={save} />}
-          {channels.map((channel) => <ChannelEditor key={channel.channel_id} channel={channel} expanded={expandedChannelId === channel.channel_id} onToggle={() => setExpandedChannelId((current) => current === channel.channel_id ? null : channel.channel_id)} onSaved={save} onDelete={remove} />)}
+          {channels.map((channel) => <ChannelEditor key={channel.channel_id} channel={channel} expanded={expandedChannelId === channel.channel_id} onToggle={() => setExpandedChannelId((current) => current === channel.channel_id ? null : channel.channel_id)} onSaved={save} onEnabledChange={toggleEnabled} onDelete={remove} />)}
           {!channels.length && !creating && <p className="environment-status">{t("settings.imEmpty")}</p>}
         </div>}
       </section>

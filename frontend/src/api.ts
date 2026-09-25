@@ -177,7 +177,7 @@ export type ImFeishuChannel = {
 export type ImFeishuChannelInput = { name: string; app_id: string; app_secret?: string; enabled: boolean };
 export type ImEndpointActionResult = { snapshot: ImBindingSnapshot; join_status: "delivered" | "failed" | "skipped_unbound" | "already_active"; error: string | null };
 export type ImJoinRetryResult = { endpoint_key: string; join_status: "delivered" | "failed" | "skipped_unbound"; error: string | null };
-export type ImDeliveryReceipt = { conversation_id: string; endpoint_key: string; generation: number; kind: string; status: "delivered" | "failed" | "skipped_unbound"; error: string | null; created_at: string };
+export type ImDeliveryReceipt = { conversation_id: string; endpoint_key: string; generation: number; kind: string; status: "pending" | "delivered" | "failed" | "skipped_unbound"; error: string | null; created_at: string };
 export type ImStatusEvent = { sequence: number; instance_id: string; kind: "im.bindings.changed"; conversation_id: string; snapshot: ImBindingSnapshot };
 export type MessageAttachment = { id: string; original_name: string; media_type: string; byte_size: number; width: number; height: number; created_at: string };
 export type Message = { id: string; run_id?: string | null; role: "user" | "assistant" | "system"; content: string; state: string; created_at: string; completed_at?: string | null; attachments?: MessageAttachment[]; source?: ImMessageSource | null };
@@ -1161,6 +1161,11 @@ export const api = {
     { method: channelId ? "PATCH" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) },
     false, false, (value) => validateImFeishuChannel(value, "IM channel save response"),
   ),
+  setImFeishuChannelEnabled: (channelId: string, enabled: boolean) => request<ImFeishuChannel>(
+    `/im/channels/feishu/${encodeURIComponent(channelId)}/enabled`,
+    { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled }) },
+    false, false, (value) => validateImFeishuChannel(value, "IM channel toggle response"),
+  ),
   deleteImFeishuChannel: (channelId: string) => request<{ deleted: string }>(`/im/channels/feishu/${encodeURIComponent(channelId)}`, { method: "DELETE" }),
   projectPermissionPolicy: (id: string, signal?: AbortSignal) => request<PermissionPolicy>(`/projects/${id}/permission-policy`, { signal }),
   saveProjectPermissionPreset: (id: string, preset: ProjectPermissionPreset) => request<PermissionPolicy>(`/projects/${id}/permission-policy`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ preset }) }),
@@ -1300,7 +1305,7 @@ export const api = {
         deliveries: expectArray(record.deliveries, "IM delivery response deliveries", (item, label) => {
           const receipt = expectRecord(item, label);
           const status = expectString(receipt, "status", label);
-          if (status !== "delivered" && status !== "failed" && status !== "skipped_unbound") invalidRuntimeResponse(label);
+          if (status !== "pending" && status !== "delivered" && status !== "failed" && status !== "skipped_unbound") invalidRuntimeResponse(label);
           return {
             conversation_id: expectString(receipt, "conversation_id", label),
             endpoint_key: expectString(receipt, "endpoint_key", label),

@@ -177,6 +177,32 @@ describe("ImBindingsPanel", () => {
     expect(screen.getByText("fake transport offline")).toBeInTheDocument();
   });
 
+  it("shows an in-progress delivery without treating it as an invalid response", async () => {
+    const room = endpoint("room-7", "Launch room");
+    vi.spyOn(api, "imEndpoints").mockResolvedValue({ endpoints: [discovered(room, binding(room))] });
+    vi.spyOn(api, "imRunDeliveries").mockResolvedValue({ deliveries: [{
+      conversation_id: conversationId,
+      endpoint_key: endpointKey(room),
+      generation: 1,
+      kind: "assistant_delta",
+      status: "pending",
+      error: null,
+      created_at: "2026-09-23T00:00:00Z",
+    }] });
+    renderPanel([binding(room)], false, {
+      id: "run-2",
+      trigger_message_id: "message-1",
+      status: "running",
+      sequence: 1,
+      capability_summary: null,
+      side_effect_event_count: 0,
+    });
+
+    expect(await screen.findByText("Recent delivery results")).toBeInTheDocument();
+    expect(screen.getByText("Delivering")).toBeInTheDocument();
+    expect(screen.queryByText(/invalid IM delivery response/)).not.toBeInTheDocument();
+  });
+
   it("sends a first message and binds a selected Feishu recipient", async () => {
     vi.spyOn(api, "imChannels").mockResolvedValue({ channels: [{
       provider: "feishu",

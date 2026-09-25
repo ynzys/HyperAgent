@@ -57,6 +57,7 @@ export const chat = {
   "chat.imDeliveryRunCancelled": "运行取消通知",
   "chat.imDeliveryOther": "会话更新",
   "chat.imDeliveryDelivered": "已送达",
+  "chat.imDeliveryPending": "投递中",
   "chat.imDeliveryFailed": "投递失败",
   "chat.imDeliverySkipped": "已跳过（已解绑）",
   "chat.permissionApproval": "权限审批",

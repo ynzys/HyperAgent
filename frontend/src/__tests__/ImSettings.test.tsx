@@ -22,6 +22,7 @@ describe("IM channel settings", () => {
   it("shows the trust warning and saves credentials without revealing a saved secret", async () => {
     vi.spyOn(api, "imChannels").mockResolvedValue({ channels: [channel] });
     const save = vi.spyOn(api, "saveImFeishuChannel").mockResolvedValue({ ...channel, enabled: true });
+    const toggle = vi.spyOn(api, "setImFeishuChannelEnabled").mockResolvedValue({ ...channel, enabled: true, status: "running" });
     render(<ImSettings />);
 
     expect(await screen.findByRole("heading", { name: "Feishu bots" })).toBeInTheDocument();
@@ -39,6 +40,7 @@ describe("IM channel settings", () => {
     fireEvent.change(screen.getByLabelText("App ID"), { target: { value: "cli_ops_updated" } });
     fireEvent.change(secret, { target: { value: "replacement-secret" } });
     fireEvent.click(screen.getByRole("switch", { name: "Enable channel" }));
+    await waitFor(() => expect(toggle).toHaveBeenCalledWith("bot-local-1", true));
     fireEvent.click(screen.getByRole("button", { name: "Save configuration" }));
 
     await waitFor(() => expect(save).toHaveBeenCalledWith("bot-local-1", {

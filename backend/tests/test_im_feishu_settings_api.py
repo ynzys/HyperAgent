@@ -59,6 +59,16 @@ def test_feishu_channel_settings_keep_credentials_out_of_sqlite_and_generic_env(
         assert enabled.json()["enabled"] is True
         assert main.local_env.value(main._feishu_secret_env_name(channel_id)) == "local-secret-do-not-store-in-db"
 
+        runtime_disabled = client.patch(f"/im/channels/feishu/{channel_id}/enabled", json={"enabled": False})
+        assert runtime_disabled.status_code == 200
+        assert runtime_disabled.json()["enabled"] is False
+        assert main.store.im_channel_configuration("feishu", channel_id)["enabled"] is True
+
+        runtime_enabled = client.patch(f"/im/channels/feishu/{channel_id}/enabled", json={"enabled": True})
+        assert runtime_enabled.status_code == 200
+        assert runtime_enabled.json()["enabled"] is True
+        assert main.store.im_channel_configuration("feishu", channel_id)["enabled"] is True
+
         deleted = client.delete(f"/im/channels/feishu/{channel_id}")
         assert deleted.status_code == 200
         assert main.local_env.value(main._feishu_secret_env_name(channel_id)) == ""

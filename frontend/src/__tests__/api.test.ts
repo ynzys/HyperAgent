@@ -129,6 +129,22 @@ describe("IM binding APIs", () => {
     );
     expectRuntimeToken(fetchMock.mock.calls[1][1]);
   });
+
+  it("accepts an in-progress IM delivery receipt", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({ deliveries: [{
+      conversation_id: "conversation-1",
+      endpoint_key: JSON.stringify(["feishu", "bot-local", "group", "room-1"]),
+      generation: 1,
+      kind: "assistant_delta",
+      status: "pending",
+      error: null,
+      created_at: "2026-09-23T00:00:00Z",
+    }] }), { status: 200 })));
+
+    await expect(api.imRunDeliveries("run-1")).resolves.toMatchObject({
+      deliveries: [{ status: "pending" }],
+    });
+  });
 });
 
 describe("api response validation", () => {

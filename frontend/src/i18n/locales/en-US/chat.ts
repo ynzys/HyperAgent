@@ -57,6 +57,7 @@ export const chat = {
   "chat.imDeliveryRunCancelled": "Run cancelled notice",
   "chat.imDeliveryOther": "Conversation update",
   "chat.imDeliveryDelivered": "Delivered",
+  "chat.imDeliveryPending": "Delivering",
   "chat.imDeliveryFailed": "Delivery failed",
   "chat.imDeliverySkipped": "Skipped (unbound)",
   "chat.permissionApproval": "Permission approval",

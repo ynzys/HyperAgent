@@ -327,7 +327,7 @@ export function ImBindingsPanel({ conversationId, canBind, bindings, run = null,
         return <li key={key}>
           <span>{name}</span>
           <span className="conversation-im-provider">{kind}</span>
-          <span className={`conversation-im-delivery-status ${receipt.status}`}>{t(receipt.status === "delivered" ? "chat.imDeliveryDelivered" : receipt.status === "failed" ? "chat.imDeliveryFailed" : "chat.imDeliverySkipped")}</span>
+          <span className={`conversation-im-delivery-status ${receipt.status}`}>{t(receipt.status === "pending" ? "chat.imDeliveryPending" : receipt.status === "delivered" ? "chat.imDeliveryDelivered" : receipt.status === "failed" ? "chat.imDeliveryFailed" : "chat.imDeliverySkipped")}</span>
           {receipt.error && <span className="conversation-im-join-error">{receipt.error}</span>}
         </li>;
       })}</ul>

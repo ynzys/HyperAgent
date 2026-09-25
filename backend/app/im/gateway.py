@@ -81,6 +81,10 @@ class FakeImTransport:
                     reply.set_result(result)
 
 
+class ProactiveBindPendingError(RuntimeError):
+    """A proactive message was sent, but its in-memory binding needs retry."""
+
+
 class ConversationIngress:
     """Validate endpoint ownership and persist one idempotent IM input."""
 
@@ -177,6 +181,7 @@ class ImGateway:
         self._conversation_locks: dict[str, asyncio.Lock] = {}
         self._binding_locks: dict[str, asyncio.Lock] = {}
         self._join_errors: dict[str, str] = {}
+        self._pending_proactive_binds: dict[str, tuple[ImEndpoint, str, str]] = {}
 
     def join_error(self, endpoint_key: str) -> str | None:
         return self._join_errors.get(endpoint_key)
@@ -215,13 +220,33 @@ class ImGateway:
 
         binding_lock = self._binding_locks.setdefault(endpoint.key, asyncio.Lock())
         async with binding_lock:
-            await self.transport.send(endpoint, {
-                "kind": "proactive.message",
-                "payload": {"text": text},
-            })
-            binding, previous_conversation_id = await self.registry.bind_or_transfer(
-                endpoint, conversation_id,
-            )
+            pending = self._pending_proactive_binds.get(endpoint.key)
+            resent = True
+            if pending is not None:
+                pending_endpoint, pending_conversation_id, pending_text = pending
+                if (pending_endpoint != endpoint
+                        or pending_conversation_id != conversation_id
+                        or pending_text != text):
+                    raise ProactiveBindPendingError(
+                        "A previous proactive message was sent but its binding is pending; retry that same request first",
+                    )
+                resent = False
+            else:
+                await self.transport.send(endpoint, {
+                    "kind": "proactive.message",
+                    "payload": {"text": text},
+                })
+            try:
+                binding, previous_conversation_id = await self.registry.bind_or_transfer(
+                    endpoint, conversation_id,
+                )
+            except Exception as exc:
+                if resent:
+                    self._pending_proactive_binds[endpoint.key] = (endpoint, conversation_id, text)
+                raise ProactiveBindPendingError(
+                    "The proactive message was sent, but the endpoint binding was not committed; retry the same request",
+                ) from exc
+            self._pending_proactive_binds.pop(endpoint.key, None)
             return {
                 "binding": binding,
                 "transferred": previous_conversation_id is not None,
@@ -364,6 +389,10 @@ class ImGateway:
         self, run_id: str, conversation_id: str, sequence: int, kind: str, payload: dict[str, Any],
         *, exclude_endpoint_key: str | None = None,
     ) -> None:
+        # Feishu renders no text for the terminal marker; do not create a
+        # misleading delivered receipt for an event that is never sent.
+        if kind == "completed":
+            return
         # Capture generations before waiting for the Conversation's ordered stream lock.
         # If an endpoint is unbound/rebound while queued, if_current rejects that old generation.
         snapshot = await self.registry.snapshot(conversation_id)
@@ -379,7 +408,12 @@ class ImGateway:
                 delivery_key = hashlib.sha256(
                     f"{run_id}:{sequence}:{binding.endpoint.key}:{binding.generation}:{kind}:{serialized}".encode(),
                 ).hexdigest()
-                if await asyncio.to_thread(self.store.im_delivery_exists, delivery_key):
+                claimed = await asyncio.to_thread(
+                    self.store.claim_im_delivery,
+                    delivery_key=delivery_key, run_id=run_id, conversation_id=conversation_id,
+                    endpoint_key=binding.endpoint.key, generation=binding.generation, kind=kind,
+                )
+                if not claimed:
                     continue
                 status, error = "delivered", None
 
@@ -395,12 +429,7 @@ class ImGateway:
                 )
                 if not current:
                     status = "skipped_unbound"
-                await asyncio.to_thread(
-                    self.store.record_im_delivery,
-                    delivery_key=delivery_key, run_id=run_id, conversation_id=conversation_id,
-                    endpoint_key=binding.endpoint.key, generation=binding.generation,
-                    kind=kind, status=status, error=error,
-                )
+                await asyncio.to_thread(self.store.finalize_im_delivery, delivery_key, status, error)
 
     async def drain(self) -> None:
         tasks = tuple(self._relay_tasks.values())

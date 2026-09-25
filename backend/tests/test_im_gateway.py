@@ -5,8 +5,10 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from app.im import BindingRegistry, FakeImTransport, ImEndpoint, ImStatusHub
-from app.im.gateway import ConversationIngress, ImGateway
+from app.im.gateway import ConversationIngress, ImGateway, ProactiveBindPendingError
 from app.models import ApprovalDecision, RunStatus
 from app.service import _run_input_prompt
 from app.store import Store
@@ -193,6 +195,60 @@ def test_proactive_bind_does_not_create_binding_when_send_fails(tmp_path: Path) 
                 with_error = True
             assert with_error is True
             assert (await registry.snapshot(conversation_id)).bindings == []
+        finally:
+            store.close()
+
+    asyncio.run(scenario())
+
+
+def test_proactive_bind_retries_binding_without_resending_after_commit_failure(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        store, conversation_id = create_conversation(tmp_path)
+        try:
+            transport = FakeImTransport()
+            registry = BindingRegistry(ImStatusHub())
+            gateway = ImGateway(registry, store, object(), transport)
+            endpoint_item = endpoint("pending-bind")
+            original_bind_or_transfer = registry.bind_or_transfer
+            attempts = 0
+
+            async def flaky_bind_or_transfer(target, target_conversation_id):
+                nonlocal attempts
+                attempts += 1
+                if attempts == 1:
+                    raise RuntimeError("snapshot publication failed")
+                return await original_bind_or_transfer(target, target_conversation_id)
+
+            registry.bind_or_transfer = flaky_bind_or_transfer
+            with pytest.raises(ProactiveBindPendingError):
+                await gateway.proactive_bind(endpoint_item, conversation_id, "scheduled report")
+            assert len(transport.deliveries) == 1
+            assert (await registry.snapshot(conversation_id)).bindings == []
+
+            result = await gateway.proactive_bind(endpoint_item, conversation_id, "scheduled report")
+            assert result["binding"].state == "active"
+            assert len(transport.deliveries) == 1
+        finally:
+            store.close()
+
+    asyncio.run(scenario())
+
+
+def test_completed_event_is_not_recorded_as_a_delivery(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        store, conversation_id = create_conversation(tmp_path)
+        try:
+            transport = FakeImTransport()
+            registry = BindingRegistry(ImStatusHub())
+            gateway = ImGateway(registry, store, object(), transport)
+            endpoint_item = endpoint("terminal-room")
+            bound = await registry.bind(endpoint_item, conversation_id)
+            await registry.activate(endpoint_item.key, bound.generation)
+
+            await gateway._fanout("run-terminal", conversation_id, 4, "completed", {"status": "succeeded"})
+
+            assert transport.deliveries == []
+            assert store.im_delivery_receipts("run-terminal") == []
         finally:
             store.close()
 

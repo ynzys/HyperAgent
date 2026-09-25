@@ -411,6 +411,54 @@ def test_schema_v17_adds_delivery_receipts_and_inbound_result_columns(tmp_path: 
     upgraded.close()
 
 
+def test_im_delivery_claim_is_atomic_and_can_be_finalized(tmp_path: Path):
+    store = Store(tmp_path / "foundation.sqlite3")
+    try:
+        fields = {
+            "delivery_key": "delivery-1",
+            "run_id": "run-1",
+            "conversation_id": "conversation-1",
+            "endpoint_key": "endpoint-1",
+            "generation": 1,
+            "kind": "assistant.message",
+        }
+        assert store.claim_im_delivery(**fields) is True
+        assert store.claim_im_delivery(**fields) is False
+        assert store.im_delivery_receipts("run-1")[0]["status"] == "pending"
+        store.finalize_im_delivery("delivery-1", "delivered")
+        assert store.im_delivery_receipts("run-1")[0]["status"] == "delivered"
+    finally:
+        store.close()
+
+
+def test_im_delivery_claim_allows_only_one_concurrent_store(tmp_path: Path):
+    database = tmp_path / "foundation.sqlite3"
+    first_store = Store(database)
+    second_store = Store(database)
+    fields = {
+        "delivery_key": "delivery-concurrent",
+        "run_id": "run-concurrent",
+        "conversation_id": "conversation-1",
+        "endpoint_key": "endpoint-1",
+        "generation": 1,
+        "kind": "assistant.message",
+    }
+    barrier = threading.Barrier(2)
+
+    def claim(store: Store) -> bool:
+        barrier.wait()
+        return store.claim_im_delivery(**fields)
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            results = list(executor.map(claim, (first_store, second_store)))
+        assert sorted(results) == [False, True]
+        assert len(first_store.im_delivery_receipts("run-concurrent")) == 1
+    finally:
+        first_store.close()
+        second_store.close()
+
+
 def test_schema_v10_adds_the_web_search_budget_with_a_safe_default(tmp_path: Path):
     database = tmp_path / "foundation.sqlite3"
     connection = sqlite3.connect(database)

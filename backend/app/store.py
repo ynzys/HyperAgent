@@ -1731,10 +1731,36 @@ class Store:
     ) -> None:
         with self.transaction() as conn:
             conn.execute(
-                """INSERT OR IGNORE INTO im_delivery_receipts
+                """INSERT INTO im_delivery_receipts
                    (id, delivery_key, run_id, conversation_id, endpoint_key, generation, kind, status, error, created_at)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (uid(), delivery_key, run_id, conversation_id, endpoint_key, generation, kind, status, error, now()),
+            )
+
+    def claim_im_delivery(
+        self, *, delivery_key: str, run_id: str, conversation_id: str, endpoint_key: str,
+        generation: int, kind: str,
+    ) -> bool:
+        """Atomically reserve one delivery key before calling an external platform."""
+
+        with self.transaction() as conn:
+            cursor = conn.execute(
+                """INSERT OR IGNORE INTO im_delivery_receipts
+                   (id, delivery_key, run_id, conversation_id, endpoint_key, generation, kind, status, error, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', NULL, ?)""",
+                (uid(), delivery_key, run_id, conversation_id, endpoint_key, generation, kind, now()),
+            )
+            return cursor.rowcount == 1
+
+    def finalize_im_delivery(
+        self, delivery_key: str, status: str, error: str | None = None,
+    ) -> None:
+        with self.transaction() as conn:
+            conn.execute(
+                """UPDATE im_delivery_receipts
+                      SET status = ?, error = ?
+                    WHERE delivery_key = ? AND status = 'pending'""",
+                (status, error, delivery_key),
             )
 
     def im_delivery_exists(self, delivery_key: str) -> bool:

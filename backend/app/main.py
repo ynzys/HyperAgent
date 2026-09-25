@@ -41,7 +41,7 @@ from .agents import AgentManager
 from .im import BindingRegistry, BindingWizardRegistry, FakeImTransport, ImEndpoint, ImStatusHub
 from .im.binding_wizard import ImBindingWizard
 from .im.feishu_transport import CompositeImTransport, FeishuGatewayTransport
-from .im.gateway import ConversationIngress, ImGateway
+from .im.gateway import ConversationIngress, ImGateway, ProactiveBindPendingError
 from .model_catalog import (
     PROBE_UNSUPPORTED,
     DiscoveredModel,
@@ -2666,6 +2666,8 @@ async def proactive_bind_im_endpoint(conversation_id: str, body: ImProactiveBind
         raise HTTPException(404, api_error("im_channel_not_found", "The Feishu channel is not configured"))
     try:
         result = await im_gateway.proactive_bind(endpoint, conversation_id, text)
+    except ProactiveBindPendingError as exc:
+        raise HTTPException(409, api_error("im_proactive_bind_pending", str(exc))) from exc
     except (RuntimeError, ValueError) as exc:
         raise HTTPException(409, api_error("im_proactive_send_failed", str(exc))) from exc
     return {

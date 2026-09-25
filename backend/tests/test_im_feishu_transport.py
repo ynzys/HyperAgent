@@ -27,6 +27,25 @@ def test_feishu_endpoint_mapping_uses_chat_id_for_groups_and_open_id_for_direct(
     assert direct.subject_id == "ou_user"
 
 
+def test_feishu_endpoint_gets_configured_bot_name_before_async_enrichment() -> None:
+    transport = FeishuGatewayTransport()
+    transport._known_configurations = {
+        "bot-a": {"configuration": {"name": "HydroAgent2"}},
+    }
+    endpoint = ImEndpoint(
+        provider="feishu",
+        channel_id="bot-a",
+        subject_type="direct",
+        subject_id="ou_user",
+        display_name="飞书私聊 ou_user",
+    )
+
+    current = transport._with_configured_channel_name(endpoint)
+
+    assert current.channel_name == "HydroAgent2"
+    assert current.key == endpoint.key
+
+
 def test_feishu_transport_reports_disabled_and_missing_credentials_without_loading_sdk() -> None:
     async def scenario() -> None:
         transport = FeishuGatewayTransport()
@@ -100,6 +119,39 @@ def test_text_adapter_formats_shared_events_and_join_snapshot() -> None:
     assert "用户：previous" in snapshot
 
 
+def test_text_adapter_uses_endpoint_name_for_shared_message_source() -> None:
+    group = FeishuGatewayTransport._render_text({
+        "kind": "message.accepted",
+        "payload": {
+            "text": "我是第三个了",
+            "source": {
+                "provider": "feishu",
+                "subject_type": "group",
+                "subject_name": "Agent群B",
+                "subject_id": "oc_group",
+                "channel_name": "HydroAgent2",
+                "display_name": "飞书 · ou_d5ea8bf332388ce10972ebea76937888",
+            },
+        },
+    })
+    direct = FeishuGatewayTransport._render_text({
+        "kind": "message.accepted",
+        "payload": {
+            "text": "hello",
+            "source": {
+                "provider": "feishu",
+                "subject_type": "direct",
+                "sender_name": "张越胜",
+                "sender_id": "ou_alice",
+                "channel_name": "HydroAgent2",
+            },
+        },
+    })
+
+    assert group == "【飞书 · Agent群B · 群聊 · HydroAgent2】\n我是第三个了"
+    assert direct == "【飞书 · 张越胜 · 私聊 · HydroAgent2】\nhello"
+
+
 def test_feishu_source_metadata_identifies_the_group_sender() -> None:
     message = SimpleNamespace(
         metadata={"sender_id": "ou_alice", "sender_name": "Alice"},
@@ -112,6 +164,23 @@ def test_feishu_source_metadata_identifies_the_group_sender() -> None:
         "display_name": "飞书 · Alice",
     }
     assert not FeishuGatewayTransport._contains_media(message)
+
+
+def test_feishu_source_metadata_reuses_enriched_direct_endpoint_name() -> None:
+    message = SimpleNamespace(metadata={"sender_id": "ou_alice"})
+    endpoint = ImEndpoint(
+        provider="feishu",
+        channel_id="bot-a",
+        subject_type="direct",
+        subject_id="ou_alice",
+        display_name="飞书 · 张越胜",
+    )
+
+    assert FeishuGatewayTransport._source_metadata_for_endpoint(message, endpoint) == {
+        "sender_id": "ou_alice",
+        "sender_name": "张越胜",
+        "display_name": "飞书 · 张越胜",
+    }
 
 
 def test_feishu_source_metadata_enriches_sender_name_before_ingress(monkeypatch) -> None:

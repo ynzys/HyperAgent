@@ -208,6 +208,7 @@ class FeishuGatewayTransport:
                 try:
                     raw_endpoint = owner._endpoint_for_message(message)
                     endpoint = owner._discovered.get(raw_endpoint.key, raw_endpoint)
+                    endpoint = owner._with_configured_channel_name(endpoint)
                     owner._discovered[endpoint.key] = endpoint
                     owner._schedule_endpoint_enrichment(raw_endpoint)
                     text = extract_text(message.content).strip()
@@ -226,9 +227,15 @@ class FeishuGatewayTransport:
                                 "payload": {"text": "S2 仅支持纯文本消息，请移除图片或文件后重试。"},
                             })
                         else:
-                            source_metadata = await owner._enriched_source_metadata(
-                                message, endpoint.channel_id,
-                            )
+                            # Endpoint enrichment already runs in the background.
+                            # Keep the inbound path on platform-provided metadata;
+                            # a cold name lookup must not delay message acceptance.
+                            source_metadata = owner._source_metadata_for_endpoint(message, endpoint)
+                            sender_id = source_metadata.get("sender_id")
+                            if sender_id and not source_metadata.get("sender_name"):
+                                owner._schedule_subject_name_lookup(
+                                    endpoint.channel_id, "user", sender_id,
+                                )
                             await owner._inbound_handler(
                                 endpoint,
                                 message_id,
@@ -337,8 +344,28 @@ class FeishuGatewayTransport:
     def resolve_endpoint(self, endpoint_key: str) -> ImEndpoint | None:
         return self._discovered.get(endpoint_key)
 
+    def _with_configured_channel_name(self, endpoint: ImEndpoint) -> ImEndpoint:
+        """Attach the local bot name before the first background enrichment completes."""
+
+        configuration = self._known_configurations.get(endpoint.channel_id, {}).get("configuration")
+        channel_name = self._clean_subject_name(
+            configuration.get("name") if isinstance(configuration, dict) else None,
+        )
+        if not channel_name or endpoint.channel_name == channel_name:
+            return endpoint
+        return endpoint.model_copy(update={"channel_name": channel_name})
+
     def _schedule_endpoint_enrichment(self, endpoint: ImEndpoint) -> None:
         task = asyncio.create_task(self._enrich_discovered_endpoint(endpoint))
+        self._metadata_tasks.add(task)
+        task.add_done_callback(self._metadata_tasks.discard)
+
+    def _schedule_subject_name_lookup(
+        self, channel_id: str, subject_kind: str, subject_id: str,
+    ) -> None:
+        task = asyncio.create_task(
+            self._lookup_subject_name(channel_id, subject_kind, subject_id),
+        )
         self._metadata_tasks.add(task)
         task.add_done_callback(self._metadata_tasks.discard)
 
@@ -637,6 +664,27 @@ class FeishuGatewayTransport:
             source["display_name"] = f"飞书 · {participant}"
         return source
 
+    @classmethod
+    def _source_metadata_for_endpoint(
+        cls, message: Any, endpoint: ImEndpoint,
+    ) -> dict[str, str]:
+        """Reuse an already enriched direct endpoint name without an API wait."""
+
+        source = cls._source_metadata(message)
+        if endpoint.subject_type != "direct" or source.get("sender_name"):
+            return source
+        display_name = cls._clean_subject_name(endpoint.display_name)
+        if not display_name:
+            return source
+        for prefix in ("飞书 · ", "飞书私聊 "):
+            if display_name.startswith(prefix):
+                display_name = display_name[len(prefix):].strip()
+                break
+        if display_name and display_name != endpoint.subject_id:
+            source["sender_name"] = display_name
+            source["display_name"] = f"飞书 · {display_name}"[:256]
+        return source
+
     @staticmethod
     def _contains_media(message: Any) -> bool:
         return any(
@@ -645,12 +693,45 @@ class FeishuGatewayTransport:
         )
 
     @staticmethod
+    def _render_source_label(source: dict[str, Any]) -> str:
+        """Build the same human-readable endpoint label used by the desktop UI."""
+
+        provider_names = {"feishu": "飞书", "dingtalk": "钉钉", "wecom": "企业微信"}
+        provider = provider_names.get(str(source.get("provider") or "").strip().casefold())
+        subject_type = str(source.get("subject_type") or "").strip().casefold()
+        if subject_type == "group":
+            subject = str(
+                source.get("subject_name")
+                or source.get("display_name")
+                or source.get("subject_id")
+                or "共享会话成员",
+            ).strip()
+            subject_label = "群聊"
+        else:
+            subject = str(
+                source.get("sender_name")
+                or source.get("sender_id")
+                or source.get("display_name")
+                or source.get("subject_id")
+                or "共享会话成员",
+            ).strip()
+            subject_label = "私聊" if subject_type == "direct" else ""
+
+        if provider:
+            for prefix in (f"{provider}群 · ", f"{provider}群聊 ", f"{provider} · "):
+                if subject.startswith(prefix):
+                    subject = subject[len(prefix):].strip()
+                    break
+        parts = [part for part in (provider, subject, subject_label, source.get("channel_name")) if part]
+        return " · ".join(str(part).strip() for part in parts if str(part).strip()) or "共享会话成员"
+
+    @staticmethod
     def _render_text(event: dict[str, Any]) -> str | None:
         kind = str(event.get("kind") or "")
         payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
         if kind == "message.accepted":
             source = payload.get("source") if isinstance(payload.get("source"), dict) else {}
-            name = str(source.get("display_name") or "共享会话成员")
+            name = FeishuGatewayTransport._render_source_label(source)
             text = str(payload.get("text") or "")
             return f"【{name}】\n{text}" if text else None
         if kind in {"assistant.message", "assistant_delta"}:

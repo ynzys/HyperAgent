@@ -166,7 +166,13 @@ class BindingRegistry:
         self, endpoint_key: str, conversation_id: str, generation: int,
         operation: Callable[[], Awaitable[None]], *, allow_joining: bool = False,
     ) -> bool:
-        """Serialize a final delivery check with unbind/rebind for this endpoint."""
+        """Check the generation immediately before an external operation.
+
+        The registry lock protects the check only. Holding it while a platform
+        transport awaits would stall every other endpoint and channel in the
+        process; an operation accepted by this check is allowed to finish if a
+        concurrent unbind happens afterward.
+        """
 
         async with self._lock:
             current = self._by_endpoint.get(endpoint_key)
@@ -174,8 +180,8 @@ class BindingRegistry:
             if (current is None or current.conversation_id != conversation_id
                     or current.generation != generation or current.state not in accepted_states):
                 return False
-            await operation()
-            return True
+        await operation()
+        return True
 
     async def unbind_conversation(self, conversation_id: str, endpoint_key: str | None = None) -> int:
         async with self._lock:

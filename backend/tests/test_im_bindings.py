@@ -60,6 +60,38 @@ def test_binding_generation_prevents_stale_activation_and_unbinding() -> None:
     asyncio.run(scenario())
 
 
+def test_external_operation_does_not_hold_registry_lock() -> None:
+    async def scenario() -> None:
+        registry = BindingRegistry(ImStatusHub())
+        bound = await registry.bind(endpoint("user-1"), "conversation-a")
+        await registry.activate(bound.endpoint.key, bound.generation)
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def slow_operation() -> None:
+            started.set()
+            await release.wait()
+
+        operation = asyncio.create_task(
+            registry.if_current(
+                bound.endpoint.key,
+                "conversation-a",
+                bound.generation,
+                slow_operation,
+            ),
+        )
+        await started.wait()
+        current = await asyncio.wait_for(
+            registry.binding_for_endpoint(bound.endpoint.key),
+            timeout=0.1,
+        )
+        assert current is not None
+        release.set()
+        assert await operation is True
+
+    asyncio.run(scenario())
+
+
 def test_binding_move_publishes_complete_empty_and_current_snapshots() -> None:
     async def scenario() -> None:
         hub = ImStatusHub()

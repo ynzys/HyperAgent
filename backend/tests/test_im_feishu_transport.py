@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 from harness_gateway.models import ImageContent, TextContent
 
+from app.im.contracts import ImEndpoint
 from app.im.feishu_transport import FeishuGatewayTransport
 
 
@@ -176,7 +177,7 @@ def test_feishu_subject_name_lookup_parses_user_and_chat_payloads_and_caches(mon
         async def fake_get(channel_id: str, path: str, *, params=None):
             requests.append((path, params))
             if path.startswith("/im/v1/chats/"):
-                return {"chat": {"name": "产品群"}}
+                return {"name": "产品群"}
             return {"user": {"name": "张三"}}
 
         monkeypatch.setattr(transport, "_feishu_get", fake_get)
@@ -187,6 +188,52 @@ def test_feishu_subject_name_lookup_parses_user_and_chat_payloads_and_caches(mon
             ("/im/v1/chats/oc_group", None),
             ("/contact/v3/users/ou_user", {"user_id_type": "open_id"}),
         ]
+
+    asyncio.run(scenario())
+
+
+def test_feishu_endpoint_enrichment_refreshes_binding_after_discovery_is_already_enriched(monkeypatch) -> None:
+    async def scenario() -> None:
+        transport = FeishuGatewayTransport()
+        endpoint = FeishuGatewayTransport._endpoint_for_message(SimpleNamespace(
+            channel_id="bot-a",
+            channel_subject=SimpleNamespace(subject_id="oc_group"),
+            metadata={"chat_type": "group", "chat_id": "oc_group", "sender_id": "ou_user"},
+        ))
+        already_enriched = endpoint.model_copy(update={"display_name": "飞书群 · 公司服务器_群"})
+        enriched = already_enriched.model_copy(update={"channel_name": "feishu-HydroAgent"})
+        transport._discovered[endpoint.key] = already_enriched
+        refreshed: list[ImEndpoint] = []
+
+        async def enrich(_endpoint: ImEndpoint) -> ImEndpoint:
+            return enriched
+
+        class Registry:
+            async def refresh_endpoint(self, value: ImEndpoint) -> bool:
+                refreshed.append(value)
+                return True
+
+        monkeypatch.setattr(transport, "_enrich_endpoint", enrich)
+        transport._binding_registry = Registry()
+        await transport._enrich_discovered_endpoint(endpoint)
+
+        assert transport.resolve_endpoint(endpoint.key) == enriched
+        assert refreshed == [enriched]
+
+    asyncio.run(scenario())
+
+
+def test_feishu_subject_name_lookup_falls_back_to_group_list(monkeypatch) -> None:
+    async def scenario() -> None:
+        transport = FeishuGatewayTransport()
+
+        async def fake_get(channel_id: str, path: str, *, params=None):
+            if path.startswith("/im/v1/chats/"):
+                return {}
+            return {"items": [{"chat_id": "oc_group", "name": "公司服务器_群", "chat_type": "group"}]}
+
+        monkeypatch.setattr(transport, "_feishu_get", fake_get)
+        assert await transport._lookup_subject_name("bot-a", "chat", "oc_group") == "公司服务器_群"
 
     asyncio.run(scenario())
 

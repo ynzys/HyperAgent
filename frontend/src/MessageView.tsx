@@ -67,6 +67,30 @@ function formatMessageTimestamp(timestamp: string) {
   }).format(date);
 }
 
+function imProviderLabel(provider: NonNullable<Message["source"]>["provider"], t: ReturnType<typeof useI18n>["t"]) {
+  return t(provider === "feishu" ? "chat.imProviderFeishu" : provider === "dingtalk" ? "chat.imProviderDingtalk" : "chat.imProviderWecom");
+}
+
+function imSubjectName(source: NonNullable<Message["source"]>, t: ReturnType<typeof useI18n>["t"]) {
+  let name = (source.subject_type === "group"
+    ? source.subject_name || source.display_name || source.subject_id
+    : source.sender_name || source.sender_id || source.display_name || source.subject_id).trim();
+  const providerNames = [
+    imProviderLabel(source.provider, t),
+    source.provider === "feishu" ? "飞书" : source.provider === "dingtalk" ? "钉钉" : "企业微信",
+  ];
+  for (const provider of providerNames) {
+    const escaped = provider.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    name = name.replace(new RegExp(`^${escaped}(?:群聊|群|私聊)?(?:\\s*·\\s*|\\s+)`), "");
+  }
+  return name || source.subject_id;
+}
+
+function imSourceLabel(source: NonNullable<Message["source"]>, t: ReturnType<typeof useI18n>["t"]) {
+  const subjectLabel = t(source.subject_type === "group" ? "chat.imSubjectGroup" : "chat.imSubjectDirect");
+  return [imProviderLabel(source.provider, t), imSubjectName(source, t), subjectLabel, source.channel_name].filter(Boolean).join(" · ");
+}
+
 /**
  * Memoized alongside its markdown body: a conversation re-render (streaming delta, theme
  * switch, state flip) must only redo the rows whose data actually changed.
@@ -86,9 +110,8 @@ export const MessageView = memo(function MessageView({ message, onPreviewImage, 
   }
 
   const assistant = message.role === "assistant";
-  const sourceActor = message.source?.sender_name || message.source?.sender_id || message.source?.display_name;
   const sourceLabel = !assistant && message.source
-    ? `${t(message.source.provider === "feishu" ? "chat.imProviderFeishu" : message.source.provider === "dingtalk" ? "chat.imProviderDingtalk" : "chat.imProviderWecom")}${sourceActor ? ` · ${sourceActor}` : ""}`
+    ? imSourceLabel(message.source, t)
     : null;
   const content = assistant ? visibleAssistantContent(message.content) : visibleUserMessageContent(message.content);
   const timestamp = messageTimestamp(message);

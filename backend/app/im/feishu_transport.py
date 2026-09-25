@@ -346,12 +346,16 @@ class FeishuGatewayTransport:
         try:
             enriched = await self._enrich_endpoint(endpoint)
             current = self._discovered.get(endpoint.key)
-            if current is None or current == endpoint:
+            # The endpoint may have been enriched by an earlier inbound event
+            # while this task was waiting on the platform API. Identity is
+            # stable by key; display metadata can safely be refreshed on the
+            # active binding even when the discovered copy has moved ahead.
+            if current is None or current.key == endpoint.key:
                 self._discovered[endpoint.key] = enriched
-                # Endpoint names are resolved off the inbound path. Refresh any
-                # active binding so the desktop immediately shows the same name.
-                if self._binding_registry is not None:
-                    await self._binding_registry.refresh_endpoint(enriched)
+            # Endpoint names are resolved off the inbound path. Refresh any
+            # active binding so the desktop immediately shows the same name.
+            if self._binding_registry is not None:
+                await self._binding_registry.refresh_endpoint(enriched)
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -532,8 +536,15 @@ class FeishuGatewayTransport:
                 payload = await self._feishu_get(
                     channel_id, f"/im/v1/chats/{quote(subject_id, safe='')}",
                 )
-                item = payload.get("chat") if isinstance(payload, dict) else None
-                name = self._clean_subject_name(item.get("name") if isinstance(item, dict) else None)
+                item = payload.get("chat") if isinstance(payload, dict) and isinstance(payload.get("chat"), dict) else payload
+                name = self._clean_subject_name(
+                    (item.get("name") or item.get("chat_name")) if isinstance(item, dict) else None,
+                )
+                if not name:
+                    for recipient in await self._list_group_recipients(channel_id, "", 100):
+                        if recipient.get("subject_id") == subject_id:
+                            name = self._clean_subject_name(recipient.get("display_name"))
+                            break
             else:
                 payload = await self._feishu_get(
                     channel_id,

@@ -77,6 +77,25 @@ describe("ImBindingsPanel", () => {
     await waitFor(() => expect(onBindingsChanged).toHaveBeenCalledWith(conversationId));
   });
 
+  it("formats bound direct and group endpoints with the channel and bot name once", () => {
+    const group = endpoint("room-1", "飞书群 · Product room");
+    const direct = endpoint("user-1", "飞书 · Alice", { subject_type: "direct", channel_name: "HydroAgent2" });
+    renderPanel([binding(group), binding(direct)]);
+
+    expect(screen.getByText("Feishu · Product room · Group · 产品助手")).toBeInTheDocument();
+    expect(screen.getByText("Feishu · Alice · Direct · HydroAgent2")).toBeInTheDocument();
+  });
+
+  it("uses enriched discovered metadata when the binding snapshot is stale", async () => {
+    const stale = endpoint("room-2", "飞书群聊 05879f521e12", { channel_name: null });
+    const enriched = endpoint("room-2", "飞书群 · 公司服务器_群", { channel_name: "feishu-HydroAgent" });
+    vi.spyOn(api, "imEndpoints").mockResolvedValue({ endpoints: [discovered(enriched, binding(stale))] });
+    renderPanel([binding(stale)]);
+
+    expect(await screen.findByText("Feishu · 公司服务器_群 · Group · feishu-HydroAgent")).toBeInTheDocument();
+    expect(screen.queryByText(/05879f521e12/)).not.toBeInTheDocument();
+  });
+
   it("shows an endpoint's current location and disables binding it elsewhere", async () => {
     const room = endpoint("room-2", "Operations room");
     vi.spyOn(api, "imEndpoints").mockResolvedValue({ endpoints: [discovered(room, binding(room, "conversation-elsewhere"), "Other chat")] });

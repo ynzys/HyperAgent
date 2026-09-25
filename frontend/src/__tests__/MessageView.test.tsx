@@ -28,13 +28,15 @@ describe("MessageView", () => {
         provider: "feishu",
         subject_type: "group",
         subject_id: "oc_group",
-        display_name: "Feishu · Alice",
+        channel_name: "HydroAgent",
+        subject_name: "Product group",
+        display_name: "Feishu · Product group",
         sender_id: "ou_alice",
         sender_name: "Alice",
       },
     }} />);
 
-    expect(screen.getByText("Feishu · Alice")).toBeInTheDocument();
+    expect(screen.getByText("Feishu · Product group · Group · HydroAgent")).toBeInTheDocument();
   });
 
   it("renders an assistant message", () => {

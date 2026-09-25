@@ -23,8 +23,25 @@ function channelLabel(endpoint: ImEndpoint) {
   return endpoint.channel_name || endpoint.channel_id;
 }
 
+function endpointSubjectName(endpoint: ImEndpoint, t: ReturnType<typeof useI18n>["t"]) {
+  let name = (endpoint.display_name || endpoint.subject_id).trim();
+  const providerNames = [
+    providerLabel(endpoint, t),
+    endpoint.provider === "feishu" ? "飞书" : endpoint.provider === "dingtalk" ? "钉钉" : "企业微信",
+  ];
+  for (const provider of providerNames) {
+    const escaped = provider.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    name = name.replace(new RegExp(`^${escaped}(?:群聊|群|私聊)?(?:\\s*·\\s*|\\s+)`), "");
+  }
+  return name || endpoint.subject_id;
+}
+
 function endpointName(endpoint: ImEndpoint) {
   return endpoint.display_name || endpoint.subject_id;
+}
+
+function endpointDisplayLabel(endpoint: ImEndpoint, t: ReturnType<typeof useI18n>["t"]) {
+  return [providerLabel(endpoint, t), endpointSubjectName(endpoint, t), subjectLabel(endpoint, t), channelLabel(endpoint)].join(" · ");
 }
 
 function endpointKey(endpoint: ImEndpoint) {
@@ -279,17 +296,17 @@ export function ImBindingsPanel({ conversationId, canBind, bindings, run = null,
     {bindings.length > 0 && <ul className="conversation-im-binding-list">{bindings.map((binding) => {
       const bindingKey = endpointKey(binding.endpoint);
       const discovered = endpoints.find((candidate) => candidate.endpoint_key === bindingKey);
+      const displayEndpoint = discovered?.endpoint || binding.endpoint;
       return <li key={bindingKey}>
         <div className="conversation-im-binding-description">
-          <span className="conversation-im-binding-name">{endpointName(binding.endpoint)}</span>
-          <span className="conversation-im-provider">{providerLabel(binding.endpoint, t)} · {channelLabel(binding.endpoint)} · {subjectLabel(binding.endpoint, t)}</span>
+          <span className="conversation-im-binding-name">{endpointDisplayLabel(displayEndpoint, t)}</span>
         </div>
         <span className={`conversation-im-state ${binding.state}`}>{binding.state === "active" ? t("chat.imActive") : t("chat.imJoining")}</span>
         {discovered?.join_error && <span className="conversation-im-join-error" role="status">{t("chat.imJoinDeliveryFailed", { error: discovered.join_error })}</span>}
         {discovered?.join_error && <button type="button" className="im-binding-button" onClick={() => void retryJoin(bindingKey)} disabled={busyAll || Boolean(busyEndpointKey)}>
           <RefreshCw size={14} aria-hidden="true" />{t("chat.imRetryJoin")}
         </button>}
-        <button type="button" className="im-binding-button im-unbind-button" onClick={() => void unbindEndpoint(bindingKey)} disabled={busyAll || Boolean(busyEndpointKey)} aria-label={t("chat.imUnbindEndpointFor", { name: endpointName(binding.endpoint) })}>
+        <button type="button" className="im-binding-button im-unbind-button" onClick={() => void unbindEndpoint(bindingKey)} disabled={busyAll || Boolean(busyEndpointKey)} aria-label={t("chat.imUnbindEndpointFor", { name: endpointSubjectName(displayEndpoint, t) })}>
           <Unlink size={14} aria-hidden="true" />{t("chat.imUnbindEndpoint")}
         </button>
       </li>;
@@ -297,9 +314,9 @@ export function ImBindingsPanel({ conversationId, canBind, bindings, run = null,
     {latestDeliveries.size > 0 && <div className="conversation-im-deliveries" aria-label={t("chat.imRecentDeliveryStatus")}>
       <span className="conversation-im-bindings-label">{t("chat.imRecentDeliveryStatus")}</span>
       <ul>{[...latestDeliveries.entries()].map(([key, receipt]) => {
-        const endpoint = bindings.find((binding) => endpointKey(binding.endpoint) === key)?.endpoint
-          || endpoints.find((candidate) => candidate.endpoint_key === key)?.endpoint;
-        const name = endpoint ? endpointName(endpoint) : t("chat.imUnknownEndpoint");
+        const endpoint = endpoints.find((candidate) => candidate.endpoint_key === key)?.endpoint
+          || bindings.find((binding) => endpointKey(binding.endpoint) === key)?.endpoint;
+        const name = endpoint ? endpointDisplayLabel(endpoint, t) : t("chat.imUnknownEndpoint");
         const kind = t(receipt.kind === "message.accepted" ? "chat.imDeliverySourceMessage"
           : receipt.kind === "assistant_delta" ? "chat.imDeliveryAssistantReply"
             : receipt.kind === "approval_required" ? "chat.imDeliveryApproval"

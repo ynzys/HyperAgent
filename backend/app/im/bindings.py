@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
 from .contracts import ImBinding, ImBindingSnapshot, ImEndpoint
@@ -12,6 +13,35 @@ from .status import ImStatusHub
 
 def _now() -> datetime:
     return datetime.now(UTC)
+
+
+class KeyedAsyncLockPool:
+    """Serialize work per key without retaining locks after the last user."""
+
+    def __init__(self) -> None:
+        self._entries: dict[str, tuple[asyncio.Lock, int]] = {}
+
+    @asynccontextmanager
+    async def hold(self, key: str) -> AsyncIterator[None]:
+        entry = self._entries.get(key)
+        lock = entry[0] if entry is not None else asyncio.Lock()
+        users = entry[1] if entry is not None else 0
+        self._entries[key] = (lock, users + 1)
+        try:
+            async with lock:
+                yield
+        finally:
+            current = self._entries.get(key)
+            if current is None or current[0] is not lock:
+                return
+            remaining = current[1] - 1
+            if remaining:
+                self._entries[key] = (lock, remaining)
+            else:
+                self._entries.pop(key, None)
+
+    def __len__(self) -> int:
+        return len(self._entries)
 
 
 class BindingRegistry:

@@ -62,6 +62,7 @@ def test_wizard_binds_to_existing_project_conversation_with_signed_choices(tmp_p
             assert binding.conversation_id == conversation.id
             assert binding.state == "active"
             assert [message.content for message in store.conversation_detail(conversation.id).messages] == []
+            assert len(wizard._locks) == 0
         finally:
             store.close()
 

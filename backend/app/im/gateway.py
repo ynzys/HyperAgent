@@ -8,7 +8,7 @@ import json
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any, Protocol
 
-from .bindings import BindingRegistry
+from .bindings import BindingRegistry, KeyedAsyncLockPool
 from .contracts import ImEndpoint
 
 
@@ -93,7 +93,7 @@ class ConversationIngress:
         self.store = store
         self.service = service
         self.gateway = gateway
-        self._endpoint_locks: dict[str, asyncio.Lock] = {}
+        self._endpoint_locks = KeyedAsyncLockPool()
 
     async def start_desktop(
         self, conversation_id: str, content: str, *args, source: str = "desktop", **kwargs,
@@ -118,8 +118,7 @@ class ConversationIngress:
             raise ValueError("A platform message ID is required")
         if not text.strip():
             raise ValueError("Message text cannot be empty")
-        lock = self._endpoint_locks.setdefault(endpoint.key, asyncio.Lock())
-        async with lock:
+        async with self._endpoint_locks.hold(endpoint.key):
             binding = await self.registry.binding_for_endpoint(endpoint.key)
             if binding is None or binding.endpoint.key != endpoint.key or binding.state != "active":
                 raise ValueError("The IM endpoint is not actively bound")
@@ -178,8 +177,8 @@ class ImGateway:
         self.transport = transport
         self.ingress = ConversationIngress(registry, store, service, self)
         self._relay_tasks: dict[str, asyncio.Task[None]] = {}
-        self._conversation_locks: dict[str, asyncio.Lock] = {}
-        self._binding_locks: dict[str, asyncio.Lock] = {}
+        self._conversation_locks = KeyedAsyncLockPool()
+        self._binding_locks = KeyedAsyncLockPool()
         self._join_errors: dict[str, str] = {}
         self._pending_proactive_binds: dict[str, tuple[ImEndpoint, str, str]] = {}
 
@@ -189,8 +188,7 @@ class ImGateway:
     async def bind_endpoint(self, endpoint: ImEndpoint, conversation_id: str) -> dict[str, Any]:
         """Bind an endpoint and deliver its join notice and marked context snapshot first."""
 
-        binding_lock = self._binding_locks.setdefault(endpoint.key, asyncio.Lock())
-        async with binding_lock:
+        async with self._binding_locks.hold(endpoint.key):
             binding = await self.registry.bind(endpoint, conversation_id)
             if binding.state == "active":
                 return {
@@ -218,8 +216,7 @@ class ImGateway:
     ) -> dict[str, Any]:
         """Send a desktop initiated message, then activate or transfer its endpoint."""
 
-        binding_lock = self._binding_locks.setdefault(endpoint.key, asyncio.Lock())
-        async with binding_lock:
+        async with self._binding_locks.hold(endpoint.key):
             pending = self._pending_proactive_binds.get(endpoint.key)
             resent = True
             if pending is not None:
@@ -254,8 +251,7 @@ class ImGateway:
             }
 
     async def retry_join_context(self, conversation_id: str, endpoint_key: str) -> dict[str, str | None]:
-        binding_lock = self._binding_locks.setdefault(endpoint_key, asyncio.Lock())
-        async with binding_lock:
+        async with self._binding_locks.hold(endpoint_key):
             binding = await self.registry.binding_for_endpoint(endpoint_key)
             if binding is None or binding.conversation_id != conversation_id or binding.state != "active":
                 raise ValueError("The endpoint is no longer actively bound to this Conversation")
@@ -317,8 +313,7 @@ class ImGateway:
                 except Exception as exc:
                     errors.append(str(exc)[:300] or exc.__class__.__name__)
 
-        lock = self._conversation_locks.setdefault(binding.conversation_id, asyncio.Lock())
-        async with lock:
+        async with self._conversation_locks.hold(binding.conversation_id):
             current = await self.registry.if_current(
                 binding.endpoint.key, binding.conversation_id, binding.generation,
                 deliver_join_context, allow_joining=allow_joining,
@@ -398,8 +393,7 @@ class ImGateway:
         snapshot = await self.registry.snapshot(conversation_id)
         event = {"sequence": sequence, "kind": kind, "payload": payload}
         serialized = json.dumps(event, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
-        lock = self._conversation_locks.setdefault(conversation_id, asyncio.Lock())
-        async with lock:
+        async with self._conversation_locks.hold(conversation_id):
             for binding in snapshot.bindings:
                 if binding.state != "active":
                     continue

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import hashlib
 import hmac
@@ -12,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Literal
 
+from .bindings import KeyedAsyncLockPool
 from .contracts import ImEndpoint
 
 _TTL = timedelta(minutes=15)
@@ -58,13 +58,12 @@ class ImBindingWizard:
         self.state_root = state_root
         self.event_publisher = event_publisher
         self._states: dict[str, _WizardState] = {}
-        self._locks: dict[str, asyncio.Lock] = {}
+        self._locks = KeyedAsyncLockPool()
         self._unbind_confirmations: dict[str, _UnbindConfirmation] = {}
         self._signing_key = secrets.token_bytes(32)
 
     async def handle(self, endpoint: ImEndpoint, text: str) -> dict[str, Any]:
-        lock = self._locks.setdefault(endpoint.key, asyncio.Lock())
-        async with lock:
+        async with self._locks.hold(endpoint.key):
             state = self._states.get(endpoint.key)
             if state is None or state.expires_at <= datetime.now(UTC):
                 return await self._begin(endpoint)
@@ -91,8 +90,7 @@ class ImBindingWizard:
         cannot remove a later rebind.
         """
 
-        lock = self._locks.setdefault(endpoint.key, asyncio.Lock())
-        async with lock:
+        async with self._locks.hold(endpoint.key):
             normalized = self._normalize_control_text(text)
             pending = self._unbind_confirmations.get(endpoint.key)
             if pending is not None and pending.expires_at <= datetime.now(UTC):

@@ -328,8 +328,8 @@ def test_queued_delivery_rechecks_generation_and_skips_rebound_endpoint(tmp_path
             old = await registry.bind(endpoint_item, conversation_id)
             await registry.activate(endpoint_item.key, old.generation)
 
-            lock = gateway._conversation_locks.setdefault(conversation_id, asyncio.Lock())
-            await lock.acquire()
+            lock_context = gateway._conversation_locks.hold(conversation_id)
+            await lock_context.__aenter__()
             queued_delivery = asyncio.create_task(
                 gateway._fanout("run-stale", conversation_id, 1, "assistant_delta", {"text": "late"}),
             )
@@ -339,7 +339,7 @@ def test_queued_delivery_rechecks_generation_and_skips_rebound_endpoint(tmp_path
             assert await registry.unbind(endpoint_item.key, old.generation)
             rebound = await registry.bind(endpoint_item, conversation_id)
             await registry.activate(endpoint_item.key, rebound.generation)
-            lock.release()
+            await lock_context.__aexit__(None, None, None)
             await queued_delivery
 
             assert transport.deliveries == []
@@ -347,6 +347,7 @@ def test_queued_delivery_rechecks_generation_and_skips_rebound_endpoint(tmp_path
             assert len(receipts) == 1
             assert receipts[0]["status"] == "skipped_unbound"
             assert receipts[0]["generation"] == old.generation
+            assert len(gateway._conversation_locks) == 0
         finally:
             store.close()
 

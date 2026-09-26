@@ -438,7 +438,16 @@ def test_im_approval_requires_current_conversation_binding_and_records_audit(tmp
             for endpoint_item, owner in ((first, conversation_id), (second, other_conversation.id)):
                 bound = await registry.bind(endpoint_item, owner)
                 await registry.activate(endpoint_item.key, bound.generation)
-            gateway = ImGateway(registry, store, ApprovalService(store), FakeImTransport())
+            class RecordingTransport(FakeImTransport):
+                def __init__(self) -> None:
+                    super().__init__()
+                    self.updated: list[tuple[str, str]] = []
+
+                async def update_approval_cards(self, approval_id: str, decision: str) -> None:
+                    self.updated.append((approval_id, decision))
+
+            transport = RecordingTransport()
+            gateway = ImGateway(registry, store, ApprovalService(store), transport)
 
             try:
                 await gateway.decide_approval(approval.id, second.key, "actor-2", ApprovalDecision.APPROVE)
@@ -452,6 +461,7 @@ def test_im_approval_requires_current_conversation_binding_and_records_audit(tmp
             )
             assert decided.status.value == "approved"
             assert decided_run.id == run.id
+            assert transport.updated == [(approval.id, "approve")]
             audit = store.conn.execute(
                 "SELECT approval_id, endpoint_key, actor_id, decision FROM im_approval_audit WHERE approval_id = ?",
                 (approval.id,),

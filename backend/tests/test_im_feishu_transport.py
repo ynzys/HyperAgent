@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from types import SimpleNamespace
 
 from harness_gateway.models import ImageContent, TextContent
@@ -257,6 +258,70 @@ def test_feishu_subject_name_lookup_parses_user_and_chat_payloads_and_caches(mon
             ("/im/v1/chats/oc_group", None),
             ("/contact/v3/users/ou_user", {"user_id_type": "open_id"}),
         ]
+
+    asyncio.run(scenario())
+
+
+def test_feishu_transport_tracks_approval_message_ids() -> None:
+    class Channel:
+        async def _send_message(self, **_kwargs):
+            return {"code": 0, "data": {"message_id": "om_approval"}}
+
+    async def scenario() -> None:
+        transport = FeishuGatewayTransport()
+        transport._channels["bot-a"] = Channel()
+        await transport._send_interactive(
+            "bot-a",
+            SimpleNamespace(subject_id="ou_user", chat_type="direct", metadata={"to_handle": "ou_user"}),
+            {"card": {"metadata": {"approval_id": "approval-1"}, "elements": []}},
+        )
+        assert transport._approval_messages == {"approval-1": {("bot-a", "om_approval")}}
+
+    asyncio.run(scenario())
+
+
+def test_feishu_transport_updates_all_approval_cards() -> None:
+    class Response:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def json(self):
+            return {"code": 0}
+
+    class Http:
+        def __init__(self):
+            self.calls: list[tuple[str, dict]] = []
+
+        def patch(self, url, *, headers, json):
+            self.calls.append((url, json))
+            return Response()
+
+    class Channel:
+        def __init__(self):
+            self.http = Http()
+
+        async def _ensure_http(self):
+            return self.http
+
+        async def _get_auth_headers(self):
+            return {"Authorization": "Bearer test"}
+
+    async def scenario() -> None:
+        transport = FeishuGatewayTransport()
+        first, second = Channel(), Channel()
+        transport._channels = {"bot-a": first, "bot-b": second}
+        transport._approval_messages = {
+            "approval-1": {("bot-a", "om-a"), ("bot-b", "om-b")},
+        }
+        await transport.update_approval_cards("approval-1", "reject")
+        assert transport._approval_messages == {}
+        assert len(first.http.calls) == 1
+        assert len(second.http.calls) == 1
+        assert "om-a" in first.http.calls[0][0]
+        assert json.loads(first.http.calls[0][1]["content"])["elements"][0]["text"]["content"] == "审批已拒绝，此卡片已失效。"
 
     asyncio.run(scenario())
 

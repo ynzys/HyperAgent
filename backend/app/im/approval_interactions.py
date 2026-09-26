@@ -123,7 +123,7 @@ def approval_resolved_card_payload(decision: str) -> dict:
         },
         "elements": [{
             "tag": "div",
-            "text": {"tag": "plain_text", "content": f"审批已{label}，此卡片已失效。"},
+            "text": {"tag": "plain_text", "content": f"审批{label}，此卡片已失效。"},
         }],
     }
 

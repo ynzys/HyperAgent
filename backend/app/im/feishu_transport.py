@@ -103,6 +103,7 @@ class FeishuGatewayTransport:
         self._binding_registry: Any | None = None
         self._approval_callback: Callable[[str, str, str], Awaitable[tuple[Any, Any]]] | None = None
         self._main_loop: asyncio.AbstractEventLoop | None = None
+        self._approval_messages: dict[str, set[tuple[str, str]]] = {}
 
     def set_approval_callback(
         self, callback: Callable[[str, str, str], Awaitable[tuple[Any, Any]]],
@@ -119,6 +120,7 @@ class FeishuGatewayTransport:
 
         async with self._lifecycle_lock:
             await self._stop_locked()
+            self._approval_messages.clear()
             self._main_loop = asyncio.get_running_loop()
             self._inbound_handler = inbound_handler
             self._binding_registry = binding_registry
@@ -605,6 +607,46 @@ class FeishuGatewayTransport:
         )
         if result.get("code") != 0:
             raise RuntimeError(f"Feishu rejected approval card (code={result.get('code', 'unknown')})")
+        approval_id = str(card.get("metadata", {}).get("approval_id") or "")
+        message_id = str(
+            result.get("message_id")
+            or (result.get("data") or {}).get("message_id")
+            or "",
+        ).strip()
+        if approval_id and message_id:
+            self._approval_messages.setdefault(approval_id, set()).add((channel_id, message_id))
+
+    async def update_approval_cards(self, approval_id: str, decision: str) -> None:
+        """Mark every delivered card for an approval as terminal."""
+
+        targets = self._approval_messages.pop(approval_id, set())
+        if not targets:
+            return
+        from .approval_interactions import approval_resolved_card_payload
+        from harness_gateway.channels.feishu import _API_BASE
+
+        content = json.dumps(
+            approval_resolved_card_payload(decision),
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+        for channel_id, message_id in targets:
+            channel = self._channels.get(channel_id)
+            if channel is None:
+                continue
+            try:
+                http = await channel._ensure_http()
+                headers = await channel._get_auth_headers()
+                url = f"{_API_BASE}/im/v1/messages/{quote(message_id, safe='')}"
+                async with http.patch(url, headers=headers, json={"content": content}) as response:
+                    result = await response.json()
+                if result.get("code") != 0:
+                    raise RuntimeError(f"Feishu rejected approval card update (code={result.get('code', 'unknown')})")
+            except Exception:
+                logger.warning(
+                    "Unable to update Feishu approval card approval_id=%s message_id=%s",
+                    approval_id, message_id[:24], exc_info=True,
+                )
 
     @staticmethod
     def _card_callback_to_dict(data: Any) -> dict[str, Any]:
@@ -902,6 +944,9 @@ class CompositeImTransport:
             await self.feishu_transport.send(endpoint, payload)
             return
         await self.fake_transport.send(endpoint, payload)
+
+    async def update_approval_cards(self, approval_id: str, decision: str) -> None:
+        await self.feishu_transport.update_approval_cards(approval_id, decision)
 
     def discover(self) -> list[ImEndpoint]:
         endpoints = {endpoint.key: endpoint for endpoint in self.fake_transport.discover()}

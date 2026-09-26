@@ -449,6 +449,13 @@ class ImGateway:
             self.store.record_im_approval_decision,
             approval_id, endpoint_key, actor_id, decision.value,
         )
+        update_cards = getattr(self.transport, "update_approval_cards", None)
+        if update_cards is not None:
+            try:
+                await update_cards(approval_id, decision.value)
+            except Exception:
+                # The Runtime decision is authoritative; a platform card update is best effort.
+                pass
         return decided
 
     async def handle_approval_interaction(

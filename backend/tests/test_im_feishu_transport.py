@@ -271,11 +271,109 @@ def test_feishu_transport_tracks_approval_message_ids() -> None:
         transport = FeishuGatewayTransport()
         transport._channels["bot-a"] = Channel()
         await transport._send_interactive(
-            "bot-a",
+            SimpleNamespace(key='["feishu","bot-a","direct","ou_user"]', channel_id="bot-a", subject_type="direct", subject_id="ou_user"),
             SimpleNamespace(subject_id="ou_user", chat_type="direct", metadata={"to_handle": "ou_user"}),
-            {"card": {"metadata": {"approval_id": "approval-1"}, "elements": []}},
+            {"approval_id": "approval-1", "card": {"metadata": {"card_id": "card-1"}, "elements": []}},
         )
         assert transport._approval_messages == {"approval-1": {("bot-a", "om_approval")}}
+
+    asyncio.run(scenario())
+
+
+def test_feishu_transport_rejects_card_without_message_id() -> None:
+    class Channel:
+        async def _send_message(self, **_kwargs):
+            return {"code": 0, "data": {}}
+
+    async def scenario() -> None:
+        transport = FeishuGatewayTransport()
+        transport._channels["bot-a"] = Channel()
+        try:
+            await transport._send_interactive(
+                SimpleNamespace(key='["feishu","bot-a","direct","ou_user"]', channel_id="bot-a", subject_type="direct", subject_id="ou_user"),
+                SimpleNamespace(subject_id="ou_user", chat_type="direct", metadata={"to_handle": "ou_user"}),
+                {"approval_id": "approval-1", "card": {"metadata": {"card_id": "card-1"}, "elements": []}},
+            )
+        except RuntimeError as exc:
+            assert "message_id" in str(exc)
+        else:
+            raise AssertionError("missing Feishu message_id must fail card delivery")
+
+    asyncio.run(scenario())
+
+
+def test_late_card_registration_reconciles_after_approval_is_already_decided() -> None:
+    class Response:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def json(self):
+            return {"code": 0}
+
+    class Http:
+        def __init__(self):
+            self.calls = []
+
+        def patch(self, url, *, headers, json):
+            self.calls.append((url, json))
+            return Response()
+
+    class Channel:
+        def __init__(self):
+            self.http = Http()
+
+        async def _send_message(self, **_kwargs):
+            return {"code": 0, "data": {"message_id": "om-late"}}
+
+        async def _ensure_http(self):
+            return self.http
+
+        async def _get_auth_headers(self):
+            return {"Authorization": "Bearer test"}
+
+    class Store:
+        def __init__(self):
+            self.cards = []
+
+        def record_im_approval_card(self, *args):
+            approval_id, provider, channel_id, endpoint_key, subject_type, subject_id, message_id, card_id = args
+            self.cards.append({
+                "id": "card-row", "approval_id": approval_id, "provider": provider,
+                "channel_id": channel_id, "endpoint_key": endpoint_key,
+                "subject_type": subject_type, "subject_id": subject_id,
+                "message_id": message_id, "card_correlation_id": card_id,
+                "status": "pending",
+            })
+
+        def approval(self, _approval_id):
+            return SimpleNamespace(status=SimpleNamespace(value="approved"))
+
+        def im_approval_cards(self, _approval_id):
+            return self.cards
+
+        def update_im_approval_card(self, card_id, status, **_kwargs):
+            for card in self.cards:
+                if card["id"] == card_id:
+                    card["status"] = status
+
+    async def scenario() -> None:
+        transport = FeishuGatewayTransport()
+        channel = Channel()
+        transport._channels["bot-a"] = channel
+        transport.set_store(Store())
+        endpoint = ImEndpoint(
+            provider="feishu", channel_id="bot-a", subject_type="direct", subject_id="ou_user",
+        )
+        await transport._send_interactive(
+            endpoint,
+            SimpleNamespace(subject_id="ou_user", chat_type="direct", metadata={"to_handle": "ou_user"}),
+            {"approval_id": "approval-1", "card": {"metadata": {"card_id": "card-late"}, "elements": []}},
+        )
+        await asyncio.gather(*transport._approval_update_tasks)
+        assert len(channel.http.calls) == 1
 
     asyncio.run(scenario())
 
@@ -317,6 +415,7 @@ def test_feishu_transport_updates_all_approval_cards() -> None:
             "approval-1": {("bot-a", "om-a"), ("bot-b", "om-b")},
         }
         await transport.update_approval_cards("approval-1", "reject")
+        await asyncio.gather(*transport._approval_update_tasks)
         assert transport._approval_messages == {}
         assert len(first.http.calls) == 1
         assert len(second.http.calls) == 1

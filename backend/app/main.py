@@ -155,6 +155,7 @@ im_binding_wizards = BindingWizardRegistry()
 
 fake_im_transport = FakeImTransport()
 feishu_im_transport = FeishuGatewayTransport()
+feishu_im_transport.set_store(store)
 im_transport = CompositeImTransport(fake_im_transport, feishu_im_transport)
 im_gateway = ImGateway(im_binding_registry, store, service, im_transport)
 feishu_im_transport.set_approval_callback(im_gateway.handle_approval_interaction)
@@ -3013,6 +3014,7 @@ def image_attachment_blob(attachment_id: str):
 async def decide_approval(approval_id: str, body: ApprovalDecisionRequest):
     try:
         approval, run = await service.decide_approval(approval_id, body.decision)
+        await im_gateway.update_approval_cards(approval_id, body.decision.value)
         return {"approval": approval, "run": run_summary_response(run)}
     except KeyError as exc:
         logger.warning("Unable to decide approval approval_id=%s: %s", approval_id, exc)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import secrets
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any, Protocol
 
@@ -449,14 +450,18 @@ class ImGateway:
             self.store.record_im_approval_decision,
             approval_id, endpoint_key, actor_id, decision.value,
         )
-        update_cards = getattr(self.transport, "update_approval_cards", None)
-        if update_cards is not None:
-            try:
-                await update_cards(approval_id, decision.value)
-            except Exception:
-                # The Runtime decision is authoritative; a platform card update is best effort.
-                pass
+        await self.update_approval_cards(approval_id, decision.value)
         return decided
+
+    async def update_approval_cards(self, approval_id: str, decision: str) -> None:
+        update_cards = getattr(self.transport, "update_approval_cards", None)
+        if update_cards is None:
+            return
+        try:
+            await update_cards(approval_id, decision)
+        except Exception:
+            # The Runtime decision is authoritative; platform synchronization retries in the transport.
+            logger.exception("Unable to synchronize approval cards approval_id=%s", approval_id)
 
     async def handle_approval_interaction(
         self, token: str, actor_id: str, decision: str,
@@ -491,8 +496,9 @@ class ImGateway:
             **payload,
             "interaction": {
                 "provider": "feishu",
+                "approval_id": approval_id,
                 "card": approval_card_payload(
-                    approval_id=approval_id,
+                    card_correlation_id=secrets.token_urlsafe(18),
                     action_kind=str(payload.get("action_kind") or "tool"),
                     tools=tools,
                     approve_token=approve_token,

@@ -75,7 +75,8 @@ class ApprovalInteractionRegistry:
 
 
 def approval_card_payload(
-    *, approval_id: str, action_kind: str, tools: list[dict], approve_token: str, reject_token: str,
+    *, card_correlation_id: str, action_kind: str, tools: list[dict],
+    approve_token: str, reject_token: str,
 ) -> dict:
     elements: list[dict] = []
     for item in tools[:8]:
@@ -106,7 +107,7 @@ def approval_card_payload(
             "title": {"tag": "plain_text", "content": "HydroAgent 操作审批"},
         },
         "elements": elements,
-        "metadata": {"approval_id": approval_id},
+        "metadata": {"card_id": card_correlation_id},
     }
 
 

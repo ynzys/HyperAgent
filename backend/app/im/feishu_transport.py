@@ -104,6 +104,14 @@ class FeishuGatewayTransport:
         self._approval_callback: Callable[[str, str, str], Awaitable[tuple[Any, Any]]] | None = None
         self._main_loop: asyncio.AbstractEventLoop | None = None
         self._approval_messages: dict[str, set[tuple[str, str]]] = {}
+        self._approval_update_tasks: set[asyncio.Task[Any]] = set()
+        self._approval_update_inflight: set[str] = set()
+        self._approval_retry_counts: dict[str, int] = {}
+        self._approval_failure_notified: set[tuple[str, str, str]] = set()
+        self._store: Any | None = None
+
+    def set_store(self, store: Any) -> None:
+        self._store = store
 
     def set_approval_callback(
         self, callback: Callable[[str, str, str], Awaitable[tuple[Any, Any]]],
@@ -366,6 +374,11 @@ class FeishuGatewayTransport:
                 key: endpoint for key, endpoint in self._discovered.items()
                 if endpoint.channel_id in enabled_ids
             }
+            if self._store is not None:
+                for approval_id, decision in await asyncio.to_thread(self._store.resolved_im_approval_syncs):
+                    task = asyncio.create_task(self._update_approval_cards(approval_id, decision))
+                    self._approval_update_tasks.add(task)
+                    task.add_done_callback(self._approval_update_tasks.discard)
 
     async def stop(self) -> None:
         async with self._lifecycle_lock:
@@ -380,6 +393,10 @@ class FeishuGatewayTransport:
             task.cancel()
         if metadata_tasks:
             await asyncio.gather(*metadata_tasks, return_exceptions=True)
+        update_tasks, self._approval_update_tasks = self._approval_update_tasks, set()
+        for task in update_tasks:
+            task.cancel()
+        await asyncio.gather(*update_tasks, return_exceptions=True)
         if manager is not None:
             await manager.stop()
 
@@ -585,14 +602,15 @@ class FeishuGatewayTransport:
         )
         interaction = payload.get("payload", {}).get("interaction") if isinstance(payload.get("payload"), dict) else None
         if payload.get("kind") == "approval_required" and isinstance(interaction, dict):
-            await self._send_interactive(endpoint.channel_id, subject, interaction)
+            await self._send_interactive(endpoint, subject, interaction)
             return
         text = self._render_text(payload)
         if text is None:
             return
         await self._manager.push_text(endpoint.channel_id, subject, text)
 
-    async def _send_interactive(self, channel_id: str, subject: Any, interaction: dict[str, Any]) -> None:
+    async def _send_interactive(self, endpoint: ImEndpoint, subject: Any, interaction: dict[str, Any]) -> None:
+        channel_id = endpoint.channel_id
         channel = self._channels.get(channel_id)
         if channel is None:
             raise RuntimeError("The Feishu channel is not running")
@@ -607,19 +625,50 @@ class FeishuGatewayTransport:
         )
         if result.get("code") != 0:
             raise RuntimeError(f"Feishu rejected approval card (code={result.get('code', 'unknown')})")
-        approval_id = str(card.get("metadata", {}).get("approval_id") or "")
+        approval_id = str(interaction.get("approval_id") or "").strip()
+        card_id = str(card.get("metadata", {}).get("card_id") or "").strip()
         message_id = str(
             result.get("message_id")
             or (result.get("data") or {}).get("message_id")
             or "",
         ).strip()
-        if approval_id and message_id:
-            self._approval_messages.setdefault(approval_id, set()).add((channel_id, message_id))
+        if not message_id:
+            raise RuntimeError("Feishu accepted approval card without a message_id")
+        if not approval_id or not card_id:
+            raise RuntimeError("Approval card correlation metadata is missing")
+        self._approval_messages.setdefault(approval_id, set()).add((channel_id, message_id))
+        if self._store is not None:
+            await asyncio.to_thread(
+                self._store.record_im_approval_card,
+                approval_id, "feishu", channel_id, endpoint.key, endpoint.subject_type,
+                endpoint.subject_id, message_id, card_id,
+            )
+            approval = await asyncio.to_thread(self._store.approval, approval_id)
+            if approval.status.value != "pending":
+                resolved_decision = "approve" if approval.status.value == "approved" else "reject"
+                task = asyncio.create_task(self._update_approval_cards(approval_id, resolved_decision))
+                self._approval_update_tasks.add(task)
+                task.add_done_callback(self._approval_update_tasks.discard)
 
     async def update_approval_cards(self, approval_id: str, decision: str) -> None:
-        """Mark every delivered card for an approval as terminal."""
+        """Schedule best-effort terminal updates without blocking the decision callback."""
 
-        targets = self._approval_messages.pop(approval_id, set())
+        if approval_id in self._approval_update_inflight:
+            return
+        self._approval_update_inflight.add(approval_id)
+        task = asyncio.create_task(self._update_approval_cards(approval_id, decision))
+        self._approval_update_tasks.add(task)
+        def done(completed: asyncio.Task[Any]) -> None:
+            self._approval_update_tasks.discard(completed)
+            self._approval_update_inflight.discard(approval_id)
+        task.add_done_callback(done)
+
+    async def _update_approval_cards(self, approval_id: str, decision: str) -> None:
+        targets = set(self._approval_messages.get(approval_id, set()))
+        cards = []
+        if self._store is not None:
+            cards = await asyncio.to_thread(self._store.im_approval_cards, approval_id)
+            targets.update((str(card["channel_id"]), str(card["message_id"])) for card in cards)
         if not targets:
             return
         from .approval_interactions import approval_resolved_card_payload
@@ -630,23 +679,81 @@ class FeishuGatewayTransport:
             ensure_ascii=False,
             separators=(",", ":"),
         )
-        for channel_id, message_id in targets:
+        async def update_one(channel_id: str, message_id: str) -> tuple[str, str, Exception | None]:
             channel = self._channels.get(channel_id)
             if channel is None:
-                continue
+                return channel_id, message_id, RuntimeError("Feishu channel is not running")
             try:
                 http = await channel._ensure_http()
                 headers = await channel._get_auth_headers()
                 url = f"{_API_BASE}/im/v1/messages/{quote(message_id, safe='')}"
-                async with http.patch(url, headers=headers, json={"content": content}) as response:
-                    result = await response.json()
+                async with asyncio.timeout(3):
+                    async with http.patch(url, headers=headers, json={"content": content}) as response:
+                        result = await response.json()
                 if result.get("code") != 0:
                     raise RuntimeError(f"Feishu rejected approval card update (code={result.get('code', 'unknown')})")
-            except Exception:
+                return channel_id, message_id, None
+            except Exception as exc:
+                return channel_id, message_id, exc
+
+        results = await asyncio.gather(*(update_one(*target) for target in targets))
+        failed = []
+        for channel_id, message_id, error in results:
+            card_rows = [card for card in cards if card["channel_id"] == channel_id and card["message_id"] == message_id]
+            if error is None:
+                self._approval_messages.get(approval_id, set()).discard((channel_id, message_id))
+                for card in card_rows:
+                    self._approval_failure_notified.discard((approval_id, channel_id, card["subject_id"]))
+                for card in card_rows:
+                    await asyncio.to_thread(self._store.update_im_approval_card, card["id"], "resolved", decision=decision)
+            else:
+                failed.append((channel_id, message_id, error, card_rows))
+                for card in card_rows:
+                    await asyncio.to_thread(self._store.update_im_approval_card, card["id"], "failed", decision=decision, error=str(error)[:500])
                 logger.warning(
-                    "Unable to update Feishu approval card approval_id=%s message_id=%s",
-                    approval_id, message_id[:24], exc_info=True,
+                    "Unable to update Feishu approval card approval_id=%s message_id=%s error=%s",
+                    approval_id, message_id[:24], error,
                 )
+        if approval_id in self._approval_messages and not self._approval_messages[approval_id]:
+            self._approval_messages.pop(approval_id, None)
+        if failed:
+            attempt = self._approval_retry_counts.get(approval_id, 0) + 1
+            self._approval_retry_counts[approval_id] = attempt
+            if attempt < 3:
+                await asyncio.sleep(2 ** (attempt - 1))
+                await self._update_approval_cards(approval_id, decision)
+            else:
+                await self._notify_card_update_failures(approval_id, failed, decision)
+                self._approval_retry_counts.pop(approval_id, None)
+
+    async def _notify_card_update_failures(
+        self, approval_id: str,
+        failed: list[tuple[str, str, Exception, list[dict[str, Any]]]],
+        decision: str,
+    ) -> None:
+        notified: set[tuple[str, str, str]] = set()
+        for channel_id, _message_id, _error, cards in failed:
+            for card in cards:
+                key = (approval_id, channel_id, card["subject_id"])
+                if key in notified or self._manager is None:
+                    continue
+                notified.add(key)
+                if key in self._approval_failure_notified:
+                    continue
+                self._approval_failure_notified.add(key)
+                try:
+                    from harness_gateway.models import ChannelSubject
+                    subject = ChannelSubject(
+                        subject_id=card["subject_id"], chat_type=card["subject_type"],
+                        metadata={"to_handle": card["subject_id"]},
+                    )
+                    label = "已批准" if decision == "approve" else "已拒绝"
+                    await self._manager.push_text(
+                        channel_id, subject,
+                        f"审批{label}，但卡片状态更新失败，请以桌面端结果为准。",
+                    )
+                except Exception:
+                    logger.warning("Unable to send Feishu approval update failure notice", exc_info=True)
 
     @staticmethod
     def _card_callback_to_dict(data: Any) -> dict[str, Any]:

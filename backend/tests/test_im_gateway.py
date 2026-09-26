@@ -495,12 +495,13 @@ def test_approval_interaction_is_signed_single_use_and_expires(monkeypatch) -> N
 
 def test_approval_card_payload_contains_two_opaque_actions() -> None:
     card = approval_card_payload(
-        approval_id="approval-1", action_kind="tool", tools=[{"summary": "write file"}],
+        card_correlation_id="card-1", action_kind="tool", tools=[{"summary": "write file"}],
         approve_token="approve-token", reject_token="reject-token",
     )
     actions = card["elements"][-1]["actions"]
     assert actions[0]["value"] == {"token": "approve-token", "decision": "approve"}
     assert actions[1]["value"] == {"token": "reject-token", "decision": "reject"}
+    assert card["metadata"] == {"card_id": "card-1"}
 
 
 def test_approval_resolved_card_has_no_actions() -> None:

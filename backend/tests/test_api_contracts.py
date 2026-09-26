@@ -284,13 +284,20 @@ def test_decide_approval_returns_public_run_summary(main_app, tmp_path, monkeypa
         assert decision.value == "approve"
         return approval, run
 
+    synced: list[tuple[str, str]] = []
+
+    async def fake_update_cards(approval_id, decision):
+        synced.append((approval_id, decision))
+
     monkeypatch.setattr(main_app.service, "decide_approval", fake_decide_approval)
+    monkeypatch.setattr(main_app.im_gateway, "update_approval_cards", fake_update_cards)
     client = TestClient(main_app.app)
 
     response = client.post(f"/approvals/{approval.id}/decision", json={"decision": "approve"})
 
     assert response.status_code == 200
     assert_public_run_summary(response.json()["run"])
+    assert synced == [(approval.id, "approve")]
 
 
 def test_run_errors_use_stable_structured_detail(main_app):

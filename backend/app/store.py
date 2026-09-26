@@ -64,7 +64,7 @@ from .product import LOGGER_NAME, TECHNICAL_PREFIX, rename_legacy_env_name
 
 logger = logging.getLogger(f"{LOGGER_NAME}.store")
 
-SCHEMA_VERSION = 19
+SCHEMA_VERSION = 20
 MIGRATION_BACKUP_DIR_NAME = "migration-backups"
 
 # Run states that mean "this conversation is busy right now".
@@ -384,6 +384,24 @@ class Store:
               decision TEXT NOT NULL,
               decided_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS im_approval_cards (
+              id TEXT PRIMARY KEY,
+              approval_id TEXT NOT NULL REFERENCES approvals(id) ON DELETE CASCADE,
+              provider TEXT NOT NULL,
+              channel_id TEXT NOT NULL,
+              endpoint_key TEXT NOT NULL,
+              subject_type TEXT NOT NULL,
+              subject_id TEXT NOT NULL,
+              message_id TEXT NOT NULL,
+              card_correlation_id TEXT NOT NULL,
+              status TEXT NOT NULL DEFAULT 'pending',
+              decision TEXT,
+              attempts INTEGER NOT NULL DEFAULT 0,
+              last_error TEXT,
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL,
+              UNIQUE(provider, channel_id, message_id)
+            );
             CREATE TABLE IF NOT EXISTS im_delivery_receipts (
               id TEXT PRIMARY KEY,
               delivery_key TEXT NOT NULL UNIQUE,
@@ -487,6 +505,8 @@ class Store:
               ON im_message_sources(conversation_id, received_at);
             CREATE INDEX IF NOT EXISTS idx_im_approval_audit_approval
               ON im_approval_audit(approval_id, decided_at);
+            CREATE INDEX IF NOT EXISTS idx_im_approval_cards_approval
+              ON im_approval_cards(approval_id, status, updated_at);
             CREATE INDEX IF NOT EXISTS idx_im_delivery_run
               ON im_delivery_receipts(run_id, created_at);
             """
@@ -830,6 +850,11 @@ class Store:
             },
             "im_approval_audit": {
                 "id", "approval_id", "endpoint_key", "actor_id", "decision", "decided_at",
+            },
+            "im_approval_cards": {
+                "id", "approval_id", "provider", "channel_id", "endpoint_key", "subject_type",
+                "subject_id", "message_id", "card_correlation_id", "status", "decision", "attempts",
+                "last_error", "created_at", "updated_at",
             },
             "im_delivery_receipts": {
                 "id", "delivery_key", "run_id", "conversation_id", "endpoint_key", "generation",
@@ -1836,6 +1861,54 @@ class Store:
                 """INSERT INTO im_approval_audit (id, approval_id, endpoint_key, actor_id, decision, decided_at)
                    VALUES (?, ?, ?, ?, ?, ?)""",
                 (uid(), approval_id, endpoint_key, actor_id, decision, now()),
+            )
+
+    def record_im_approval_card(
+        self, approval_id: str, provider: str, channel_id: str, endpoint_key: str,
+        subject_type: str, subject_id: str, message_id: str, card_correlation_id: str,
+    ) -> None:
+        timestamp = now()
+        with self.transaction() as conn:
+            conn.execute(
+                """INSERT OR IGNORE INTO im_approval_cards
+                   (id, approval_id, provider, channel_id, endpoint_key, subject_type,
+                    subject_id, message_id, card_correlation_id, status, attempts,
+                    last_error, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, NULL, ?, ?)""",
+                (uid(), approval_id, provider, channel_id, endpoint_key, subject_type,
+                 subject_id, message_id, card_correlation_id, timestamp, timestamp),
+            )
+
+    def im_approval_cards(self, approval_id: str, *, include_resolved: bool = False) -> list[dict[str, Any]]:
+        where = "" if include_resolved else " AND status != 'resolved'"
+        rows = self.conn.execute(
+            f"""SELECT * FROM im_approval_cards
+                WHERE approval_id = ?{where}
+                ORDER BY created_at, id""",
+            (approval_id,),
+        )
+        return [dict(row) for row in rows]
+
+    def resolved_im_approval_syncs(self) -> list[tuple[str, str]]:
+        rows = self.conn.execute(
+            """SELECT DISTINCT c.approval_id, a.decision
+                 FROM im_approval_cards c
+                 JOIN approvals a ON a.id = c.approval_id
+                WHERE c.status != 'resolved' AND a.status != 'pending' AND a.decision IS NOT NULL""",
+        )
+        return [(str(row["approval_id"]), str(row["decision"])) for row in rows]
+
+    def update_im_approval_card(
+        self, card_id: str, status: str, *, decision: str | None = None,
+        error: str | None = None,
+    ) -> None:
+        with self.transaction() as conn:
+            conn.execute(
+                """UPDATE im_approval_cards
+                      SET status = ?, decision = COALESCE(?, decision),
+                          attempts = attempts + 1, last_error = ?, updated_at = ?
+                    WHERE id = ?""",
+                (status, decision, error, now(), card_id),
             )
 
     def im_delivery_receipts(self, run_id: str) -> list[dict[str, Any]]:

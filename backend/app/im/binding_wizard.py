@@ -387,7 +387,6 @@ class ImBindingWizard:
     @classmethod
     def _choice_line(cls, index: int, value: Any) -> str:
         label = cls._label(value)
-        # Feishu clips a two-digit ordered-list marker to its last digit. Keep
-        # 1-9 as the blue ordered list and render later numbers as explicit text
-        # under a bullet so the displayed number remains unambiguous.
+        # Use plain text numbering inside a bullet so Feishu cannot reinterpret
+        # multi-digit choices as Markdown ordered-list markers.
         return f"- 【{index}】 {label}"

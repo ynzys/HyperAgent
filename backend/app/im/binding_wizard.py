@@ -151,7 +151,7 @@ class ImBindingWizard:
         self._states[endpoint.key] = state
         lines = ["此飞书聊天尚未绑定 HydroAgent 会话。请选择一个活动项目："]
         lines.extend(
-            f"{index}. {self._label(item.display_name)}"
+            f"{index:>2}. {self._label(item.display_name)}"
             for index, item in enumerate(projects, 1)
         )
         lines.append("回复序号（如 1），或回复 NEW、新建或 n 新建 IM 专用项目；输入取消、cancel 或 c 退出。此流程 15 分钟后失效。")
@@ -247,7 +247,7 @@ class ImBindingWizard:
         project = self.store.project(state.project_id)
         lines = [f"项目：{self._label(project.display_name)}。请选择活动会话："]
         lines.extend(
-            f"{index}. {self._label(item.title)}"
+            f"{index:>2}. {self._label(item.title)}"
             for index, item in enumerate(state.conversations, 1)
         )
         lines.append("回复序号（如 1），或回复 NEW、新建或 n 新建会话；输入取消、cancel 或 c 退出。")

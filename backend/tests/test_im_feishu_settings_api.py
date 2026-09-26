@@ -139,3 +139,18 @@ def test_feishu_settings_reject_duplicate_app_id_but_allow_self_update(tmp_path,
         })
         assert conflict_edit.status_code == 409
         assert conflict_edit.json()["detail"]["code"] == "im_app_id_conflict"
+
+
+def test_im_binding_persistence_setting_is_opt_in_and_clears_saved_bindings(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv(env_name("DATA_DIR"), str(tmp_path / "data"))
+    import app.main as main
+
+    main = importlib.reload(main)
+    assert main.store.application_settings().persist_im_bindings is False
+    assert main.store.im_persisted_bindings() == []
+    enabled = main.store.save_application_settings(persist_im_bindings=True)
+    assert enabled.persist_im_bindings is True
+    disabled = main.store.save_application_settings(persist_im_bindings=False)
+    assert disabled.persist_im_bindings is False
+    main.store.clear_im_persisted_bindings()
+    assert main.store.im_persisted_bindings() == []

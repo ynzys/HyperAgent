@@ -152,6 +152,8 @@ export const settings = {
   "settings.imSecretKeepHint": "Leave empty to keep the saved credential; enter a new value to replace it. The credential stays in the local Runtime .env file.",
   "settings.imEnabled": "Enable channel",
   "settings.imEnabledHint": "The switch applies to the current runtime immediately; save to persist it. Disabling clears this bot's current IM bindings.",
+  "settings.imPersistBindings": "Restore IM bindings after restart",
+  "settings.imPersistBindingsHint": "When enabled, current bindings are restored after restart. When disabled, bindings are not restored.",
   "settings.imTrustTitle": "Enabling this channel grants IM conversation access",
   "settings.imTrustWarning": "Any Feishu identity that can interact with the enabled bot can start binding. After binding, participants in that chat can view and participate in the selected Conversation, including a summary of the latest 8 user/assistant messages, subsequent desktop and IM messages, and starting Agent Runs. Enable bots only in chats with trusted members.",
   "settings.imStatusDisabled": "Disabled",

@@ -64,7 +64,7 @@ from .product import LOGGER_NAME, TECHNICAL_PREFIX, rename_legacy_env_name
 
 logger = logging.getLogger(f"{LOGGER_NAME}.store")
 
-SCHEMA_VERSION = 18
+SCHEMA_VERSION = 19
 MIGRATION_BACKUP_DIR_NAME = "migration-backups"
 
 # Run states that mean "this conversation is busy right now".
@@ -262,6 +262,7 @@ class Store:
               web_search_max_calls_per_run INTEGER NOT NULL DEFAULT 8,
               web_search_provider TEXT NOT NULL DEFAULT 'duckduckgo' CHECK (web_search_provider IN ('duckduckgo', 'tavily')),
               enable_general_purpose_subagent INTEGER NOT NULL DEFAULT 0 CHECK (enable_general_purpose_subagent IN (0, 1)),
+              persist_im_bindings INTEGER NOT NULL DEFAULT 0 CHECK (persist_im_bindings IN (0, 1)),
               updated_at TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS conversations (
@@ -395,6 +396,18 @@ class Store:
               error TEXT,
               created_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS im_persisted_bindings (
+              endpoint_key TEXT PRIMARY KEY,
+              provider TEXT NOT NULL,
+              channel_id TEXT NOT NULL,
+              channel_name TEXT,
+              subject_type TEXT NOT NULL CHECK (subject_type IN ('direct', 'group')),
+              subject_id TEXT NOT NULL,
+              display_name TEXT,
+              conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+              bound_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL
+            );
             """
         )
         inbound_columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(im_inbound_deduplication)")}
@@ -426,6 +439,8 @@ class Store:
             self._migrate_model_catalog_vision_source()
         if version < 15:
             self._backfill_manual_vision_source()
+        if version < 19:
+            self._migrate_application_settings_im_bindings()
         self._assert_baseline_schema()
         self.conn.execute(
             """INSERT OR IGNORE INTO context_settings (singleton, auto_compact_threshold, updated_at)
@@ -434,14 +449,15 @@ class Store:
         )
         self.conn.execute(
             """INSERT OR IGNORE INTO application_settings
-               (singleton, default_web_url, default_project_permission_preset, web_search_max_calls_per_run, web_search_provider, enable_general_purpose_subagent, updated_at)
-               VALUES (1, ?, ?, ?, ?, ?, ?)""",
+               (singleton, default_web_url, default_project_permission_preset, web_search_max_calls_per_run, web_search_provider, enable_general_purpose_subagent, persist_im_bindings, updated_at)
+               VALUES (1, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 DEFAULT_WEB_HOME_URL,
                 DEFAULT_PROJECT_PERMISSION_PRESET,
                 DEFAULT_WEB_SEARCH_MAX_CALLS_PER_RUN,
                 DEFAULT_WEB_SEARCH_PROVIDER,
                 int(DEFAULT_ENABLE_GENERAL_PURPOSE_SUBAGENT),
+                0,
                 now(),
             ),
         )
@@ -743,6 +759,15 @@ class Store:
                 "ALTER TABLE application_settings ADD COLUMN enable_general_purpose_subagent INTEGER NOT NULL DEFAULT 0"
             )
 
+    def _migrate_application_settings_im_bindings(self) -> None:
+        """Add the explicit opt-in for restoring IM bindings after restart."""
+
+        columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(application_settings)")}
+        if "persist_im_bindings" not in columns:
+            self.conn.execute(
+                "ALTER TABLE application_settings ADD COLUMN persist_im_bindings INTEGER NOT NULL DEFAULT 0"
+            )
+
     def _assert_baseline_schema(self) -> None:
         """Fail fast when a pre-baseline development database is still in use."""
 
@@ -762,7 +787,7 @@ class Store:
             "application_settings": {
                 "singleton", "default_web_url", "default_project_permission_preset",
                 "web_search_max_calls_per_run", "web_search_provider",
-                "enable_general_purpose_subagent", "updated_at",
+                "enable_general_purpose_subagent", "persist_im_bindings", "updated_at",
             },
             "conversations": {
                 "id", "project_id", "title", "lifecycle_state", "model_profile_id", "model_id",
@@ -809,6 +834,10 @@ class Store:
             "im_delivery_receipts": {
                 "id", "delivery_key", "run_id", "conversation_id", "endpoint_key", "generation",
                 "kind", "status", "error", "created_at",
+            },
+            "im_persisted_bindings": {
+                "endpoint_key", "provider", "channel_id", "channel_name", "subject_type",
+                "subject_id", "display_name", "conversation_id", "bound_at", "updated_at",
             },
         }
         missing: list[str] = []
@@ -1724,6 +1753,36 @@ class Store:
                 (provider, channel_id),
             )
         return previous
+
+    def im_persisted_bindings(self) -> list[dict[str, Any]]:
+        rows = self.conn.execute(
+            "SELECT endpoint_key, provider, channel_id, channel_name, subject_type, subject_id, display_name, conversation_id, bound_at, updated_at "
+            "FROM im_persisted_bindings ORDER BY updated_at, endpoint_key"
+        )
+        return [dict(row) for row in rows]
+
+    def replace_im_persisted_bindings(self, bindings: list[dict[str, Any]]) -> None:
+        timestamp = now()
+        with self.transaction() as conn:
+            conn.execute("DELETE FROM im_persisted_bindings")
+            conn.executemany(
+                """INSERT INTO im_persisted_bindings
+                   (endpoint_key, provider, channel_id, channel_name, subject_type, subject_id,
+                    display_name, conversation_id, bound_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                [
+                    (
+                        binding["endpoint_key"], binding["provider"], binding["channel_id"],
+                        binding.get("channel_name"), binding["subject_type"], binding["subject_id"],
+                        binding.get("display_name"), binding["conversation_id"], binding["bound_at"], timestamp,
+                    )
+                    for binding in bindings
+                ],
+            )
+
+    def clear_im_persisted_bindings(self) -> None:
+        with self.transaction() as conn:
+            conn.execute("DELETE FROM im_persisted_bindings")
 
     def record_im_delivery(
         self, *, delivery_key: str, run_id: str, conversation_id: str, endpoint_key: str,
@@ -2805,7 +2864,7 @@ class Store:
     def application_settings(self) -> ApplicationSettings:
         row = self.conn.execute(
             "SELECT default_web_url, default_project_permission_preset, web_search_max_calls_per_run, web_search_provider, "
-            "enable_general_purpose_subagent "
+            "enable_general_purpose_subagent, persist_im_bindings "
             "FROM application_settings WHERE singleton = 1"
         ).fetchone()
         if not row:
@@ -2816,6 +2875,7 @@ class Store:
             web_search_max_calls_per_run=row["web_search_max_calls_per_run"],
             web_search_provider=row["web_search_provider"],
             enable_general_purpose_subagent=bool(row["enable_general_purpose_subagent"]),
+            persist_im_bindings=bool(row["persist_im_bindings"]),
         )
         if row["default_project_permission_preset"] != settings.default_project_permission_preset.value:
             with self.transaction() as conn:
@@ -2832,6 +2892,7 @@ class Store:
         web_search_max_calls_per_run: int | None = None,
         web_search_provider: WebSearchProvider | str | None = None,
         enable_general_purpose_subagent: bool | None = None,
+        persist_im_bindings: bool | None = None,
     ) -> ApplicationSettings:
         current = self.application_settings()
         settings = ApplicationSettings(
@@ -2848,18 +2909,24 @@ class Store:
                 if enable_general_purpose_subagent is None
                 else enable_general_purpose_subagent
             ),
+            persist_im_bindings=(
+                current.persist_im_bindings
+                if persist_im_bindings is None
+                else persist_im_bindings
+            ),
         )
         with self.transaction() as conn:
             conn.execute(
                 """INSERT INTO application_settings
-                   (singleton, default_web_url, default_project_permission_preset, web_search_max_calls_per_run, web_search_provider, enable_general_purpose_subagent, updated_at)
-                   VALUES (1, ?, ?, ?, ?, ?, ?)
+                   (singleton, default_web_url, default_project_permission_preset, web_search_max_calls_per_run, web_search_provider, enable_general_purpose_subagent, persist_im_bindings, updated_at)
+                   VALUES (1, ?, ?, ?, ?, ?, ?, ?)
                    ON CONFLICT(singleton) DO UPDATE SET
                       default_web_url = excluded.default_web_url,
                       default_project_permission_preset = excluded.default_project_permission_preset,
                       web_search_max_calls_per_run = excluded.web_search_max_calls_per_run,
                       web_search_provider = excluded.web_search_provider,
                       enable_general_purpose_subagent = excluded.enable_general_purpose_subagent,
+                      persist_im_bindings = excluded.persist_im_bindings,
                       updated_at = excluded.updated_at""",
                 (
                     settings.default_web_url,
@@ -2867,6 +2934,7 @@ class Store:
                     settings.web_search_max_calls_per_run,
                     settings.web_search_provider,
                     int(settings.enable_general_purpose_subagent),
+                    int(settings.persist_im_bindings),
                     now(),
                 ),
             )

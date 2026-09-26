@@ -16,11 +16,14 @@ const channel: ImFeishuChannel = {
   updated_at: "2026-09-23T00:00:00Z",
 };
 
+const applicationSettings = { default_web_url: "https://www.baidu.com", persist_im_bindings: false };
+
 describe("IM channel settings", () => {
   afterEach(() => vi.restoreAllMocks());
 
   it("shows the trust warning and saves credentials without revealing a saved secret", async () => {
     vi.spyOn(api, "imChannels").mockResolvedValue({ channels: [channel] });
+    vi.spyOn(api, "applicationSettings").mockResolvedValue(applicationSettings);
     const save = vi.spyOn(api, "saveImFeishuChannel").mockResolvedValue({ ...channel, enabled: true });
     const toggle = vi.spyOn(api, "setImFeishuChannelEnabled").mockResolvedValue({ ...channel, enabled: true, status: "running" });
     render(<ImSettings />);
@@ -55,6 +58,7 @@ describe("IM channel settings", () => {
 
   it("creates and removes a Feishu bot configuration", async () => {
     vi.spyOn(api, "imChannels").mockResolvedValue({ channels: [] });
+    vi.spyOn(api, "applicationSettings").mockResolvedValue(applicationSettings);
     const save = vi.spyOn(api, "saveImFeishuChannel").mockResolvedValue(channel);
     const remove = vi.spyOn(api, "deleteImFeishuChannel").mockResolvedValue({ deleted: channel.channel_id });
     vi.stubGlobal("confirm", vi.fn(() => true));
@@ -77,6 +81,7 @@ describe("IM channel settings", () => {
 
   it("keeps saved bots collapsed and puts a new form before the bot list", async () => {
     vi.spyOn(api, "imChannels").mockResolvedValue({ channels: [channel] });
+    vi.spyOn(api, "applicationSettings").mockResolvedValue(applicationSettings);
     const { container } = render(<ImSettings />);
 
     await screen.findByRole("button", { name: "Expand Ops bot" });
@@ -94,6 +99,7 @@ describe("IM channel settings", () => {
 
   it("cancels an unsaved bot form", async () => {
     vi.spyOn(api, "imChannels").mockResolvedValue({ channels: [] });
+    vi.spyOn(api, "applicationSettings").mockResolvedValue(applicationSettings);
     render(<ImSettings />);
 
     await screen.findByText("No Feishu bots configured.");
@@ -102,5 +108,17 @@ describe("IM channel settings", () => {
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("heading", { name: "Feishu bot configuration" })).not.toBeInTheDocument();
     expect(screen.getByText("No Feishu bots configured.")).toBeInTheDocument();
+  });
+
+  it("saves the binding restore preference immediately", async () => {
+    vi.spyOn(api, "imChannels").mockResolvedValue({ channels: [] });
+    vi.spyOn(api, "applicationSettings").mockResolvedValue(applicationSettings);
+    const save = vi.spyOn(api, "saveApplicationSettings").mockResolvedValue({ ...applicationSettings, persist_im_bindings: true });
+    render(<ImSettings />);
+
+    const toggle = await screen.findByRole("switch", { name: "Restore IM bindings after restart" });
+    fireEvent.click(toggle);
+    await waitFor(() => expect(save).toHaveBeenCalledWith({ persist_im_bindings: true }));
+    expect(toggle).toHaveAttribute("aria-checked", "true");
   });
 });

@@ -69,6 +69,37 @@ def test_wizard_binds_to_existing_project_conversation_with_signed_choices(tmp_p
     asyncio.run(scenario())
 
 
+def test_wizard_keeps_two_digit_project_numbers_visible(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        state_root = tmp_path / "state"
+        store = Store(state_root / "foundation.sqlite3")
+        transport = FakeImTransport()
+        registry = BindingRegistry(ImStatusHub())
+        gateway = ImGateway(registry, store, object(), transport)
+        wizard = ImBindingWizard(store, gateway, transport, state_root)
+        endpoint = _endpoint("two-digit-project-bot")
+        try:
+            projects = []
+            for index in range(10):
+                workspace = tmp_path / f"workspace-{index}"
+                workspace.mkdir()
+                projects.append(store.open_project(str(workspace)))
+
+            await wizard.handle(endpoint, "hello")
+            prompt = _last_text(transport)
+            project_lines = prompt.splitlines()
+            assert any(line.startswith(" 9. ") for line in project_lines)
+            assert any(line.startswith("10. ") for line in project_lines)
+            assert not any(line.startswith("0. ") for line in project_lines)
+
+            result = await wizard.handle(endpoint, "10")
+            assert result == {"wizard": "conversation", "project_id": projects[9].id}
+        finally:
+            store.close()
+
+    asyncio.run(scenario())
+
+
 def test_wizard_creates_an_im_project_inside_runtime_state_root(tmp_path: Path) -> None:
     async def scenario() -> None:
         state_root = tmp_path / "state"

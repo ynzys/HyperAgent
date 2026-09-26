@@ -167,6 +167,9 @@ export function ImSettings() {
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [expandedChannelId, setExpandedChannelId] = useState<string | null>(null);
+  const [persistBindings, setPersistBindings] = useState(false);
+  const [persistBindingsLoading, setPersistBindingsLoading] = useState(true);
+  const [persistBindingsSaving, setPersistBindingsSaving] = useState(false);
 
   async function refresh(showLoading = true) {
     if (showLoading) setLoading(true);
@@ -186,6 +189,29 @@ export function ImSettings() {
     const timer = window.setInterval(() => { void refresh(false); }, 5_000);
     return () => window.clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    let disposed = false;
+    setPersistBindingsLoading(true);
+    void api.applicationSettings()
+      .then((settings) => { if (!disposed) setPersistBindings(Boolean(settings.persist_im_bindings)); })
+      .catch((reason) => { if (!disposed) setError(reason instanceof Error ? reason.message : t("settings.imLoadError")); })
+      .finally(() => { if (!disposed) setPersistBindingsLoading(false); });
+    return () => { disposed = true; };
+  }, []);
+
+  async function savePersistBindings(enabled: boolean) {
+    setPersistBindingsSaving(true);
+    setError(null);
+    try {
+      const saved = await api.saveApplicationSettings({ persist_im_bindings: enabled });
+      setPersistBindings(Boolean(saved.persist_im_bindings));
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : t("settings.imSaveError"));
+    } finally {
+      setPersistBindingsSaving(false);
+    }
+  }
 
   async function save(channelId: string | null, input: ImFeishuChannelInput) {
     const saved = await api.saveImFeishuChannel(channelId, input);
@@ -221,6 +247,10 @@ export function ImSettings() {
           <strong>{t("settings.imTrustTitle")}</strong>
           <p>{t("settings.imTrustWarning")}</p>
         </aside>
+        <div className="im-channel-persistence">
+          <div><strong>{t("settings.imPersistBindings")}</strong><small>{t("settings.imPersistBindingsHint")}</small></div>
+          <button type="button" className={`settings-toggle${persistBindings ? " enabled" : ""}`} role="switch" aria-checked={persistBindings} aria-label={t("settings.imPersistBindings")} onClick={() => void savePersistBindings(!persistBindings)} disabled={persistBindingsLoading || persistBindingsSaving}><span /></button>
+        </div>
         {error && <div className="form-error" role="alert">{error}</div>}
         {loading ? <p className="environment-status">{t("common.loading")}</p> : <div className="im-channel-list">
           {creating && <ChannelEditor key="new-feishu-channel" expanded onCancel={() => setCreating(false)} onSaved={save} />}

@@ -47,8 +47,9 @@ class KeyedAsyncLockPool:
 class BindingRegistry:
     """Maintains the one-endpoint-to-one-Conversation association in memory."""
 
-    def __init__(self, status_hub: ImStatusHub) -> None:
+    def __init__(self, status_hub: ImStatusHub, on_change: Callable[[], Awaitable[None]] | None = None) -> None:
         self._status_hub = status_hub
+        self._on_change = on_change
         self._lock = asyncio.Lock()
         self._by_endpoint: dict[str, ImBinding] = {}
         self._by_conversation: dict[str, set[str]] = {}
@@ -84,6 +85,7 @@ class BindingRegistry:
 
         for changed_conversation_id in sorted(changed_conversations):
             await self._publish_snapshot(changed_conversation_id)
+        await self._notify_change()
         return binding
 
     async def bind_or_transfer(self, endpoint: ImEndpoint, conversation_id: str) -> tuple[ImBinding, str | None]:
@@ -127,6 +129,7 @@ class BindingRegistry:
 
         for changed_conversation_id in sorted(changed_conversations):
             await self._publish_snapshot(changed_conversation_id)
+        await self._notify_change()
         return binding, previous_conversation_id
 
     async def activate(self, endpoint_key: str, generation: int) -> bool:
@@ -143,6 +146,7 @@ class BindingRegistry:
                 return False
             self._by_endpoint[endpoint_key] = binding.model_copy(update={"state": "active"})
         await self._publish_snapshot(conversation_id)
+        await self._notify_change()
         return True
 
     async def unbind(self, endpoint_key: str, generation: int | None = None) -> bool:
@@ -163,6 +167,7 @@ class BindingRegistry:
                 del self._by_conversation[conversation_id]
             self._generations[endpoint_key] = binding.generation + 1
         await self._publish_snapshot(conversation_id)
+        await self._notify_change()
         return True
 
     async def snapshot(self, conversation_id: str) -> ImBindingSnapshot:
@@ -190,6 +195,7 @@ class BindingRegistry:
             conversation_id = current.conversation_id
             self._by_endpoint[endpoint.key] = current.model_copy(update={"endpoint": endpoint})
         await self._publish_snapshot(conversation_id)
+        await self._notify_change()
         return True
 
     async def if_current(
@@ -230,6 +236,7 @@ class BindingRegistry:
                     self._by_conversation.pop(conversation_id, None)
         if removed:
             await self._publish_snapshot(conversation_id)
+            await self._notify_change()
         return len(removed)
 
     async def unbind_channel(self, provider: str, channel_id: str) -> int:
@@ -254,7 +261,26 @@ class BindingRegistry:
 
         for conversation_id in sorted(changed_conversations):
             await self._publish_snapshot(conversation_id)
+        if removed_count:
+            await self._notify_change()
         return removed_count
+
+    async def bindings(self) -> tuple[ImBinding, ...]:
+        async with self._lock:
+            return tuple(self._by_endpoint.values())
+
+    async def restore(self, bindings: list[ImBinding]) -> None:
+        """Restore active bindings during startup without join side effects."""
+
+        async with self._lock:
+            for binding in bindings:
+                if binding.state != "active":
+                    continue
+                self._by_endpoint[binding.endpoint.key] = binding
+                self._by_conversation.setdefault(binding.conversation_id, set()).add(binding.endpoint.key)
+                self._generations[binding.endpoint.key] = max(
+                    self._generations.get(binding.endpoint.key, 0), binding.generation,
+                )
 
     async def _publish_snapshot(self, conversation_id: str) -> None:
         async with self._lock:
@@ -279,6 +305,10 @@ class BindingRegistry:
             self._by_conversation.clear()
             self._generations.clear()
             self._conversation_revisions.clear()
+
+    async def _notify_change(self) -> None:
+        if self._on_change is not None:
+            await self._on_change()
 
 
 class BindingWizardRegistry:

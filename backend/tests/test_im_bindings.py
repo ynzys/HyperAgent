@@ -60,6 +60,25 @@ def test_binding_generation_prevents_stale_activation_and_unbinding() -> None:
     asyncio.run(scenario())
 
 
+def test_binding_registry_change_callback_tracks_active_bindings() -> None:
+    async def scenario() -> None:
+        snapshots: list[tuple[str, ...]] = []
+        registry: BindingRegistry
+
+        async def on_change() -> None:
+            snapshots.append(tuple(binding.endpoint.key for binding in await registry.bindings() if binding.state == "active"))
+
+        registry = BindingRegistry(ImStatusHub(), on_change=on_change)
+        bound = await registry.bind(endpoint("user-1"), "conversation-a")
+        assert snapshots == [()]
+        await registry.activate(bound.endpoint.key, bound.generation)
+        assert snapshots == [(), (bound.endpoint.key,)]
+        assert await registry.unbind(bound.endpoint.key, bound.generation) is True
+        assert snapshots == [(), (bound.endpoint.key,), ()]
+
+    asyncio.run(scenario())
+
+
 def test_external_operation_does_not_hold_registry_lock() -> None:
     async def scenario() -> None:
         registry = BindingRegistry(ImStatusHub())

@@ -43,6 +43,10 @@
   font-size: var(--font-size-help);
   line-height: 1.55;
 }
+.im-channel-persistence { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 0; border-bottom: 1px solid var(--border-subtle); }
+.im-channel-persistence strong, .im-channel-persistence small { display: block; }
+.im-channel-persistence strong { color: var(--text-secondary); font-size: var(--font-size-control); font-weight: 600; }
+.im-channel-persistence small { margin-top: 3px; color: var(--text-muted); font-size: var(--font-size-help); line-height: 1.5; }
 
 .im-trust-warning strong { display: block; margin-bottom: 3px; font-size: var(--font-size-control); }
 .im-trust-warning p { margin: 0; }

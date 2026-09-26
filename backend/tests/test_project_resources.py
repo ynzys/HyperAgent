@@ -261,6 +261,7 @@ def test_runtime_origin_writes_require_the_instance_request_token(tmp_path: Path
         "default_project_permission_preset": "controlled",
         "web_search_max_calls_per_run": 8,
         "enable_general_purpose_subagent": False,
+        "persist_im_bindings": False,
     }
 
 
@@ -390,6 +391,7 @@ def test_application_settings_persist_the_default_web_address(tmp_path: Path, mo
         "default_project_permission_preset": "controlled",
         "web_search_max_calls_per_run": 8,
         "enable_general_purpose_subagent": False,
+        "persist_im_bindings": False,
     }
     saved = client.put(
         "/application-settings",
@@ -402,6 +404,7 @@ def test_application_settings_persist_the_default_web_address(tmp_path: Path, mo
         "default_project_permission_preset": "controlled",
         "web_search_max_calls_per_run": 3,
         "enable_general_purpose_subagent": False,
+        "persist_im_bindings": False,
     }
     assert client.put("/application-settings", json={"default_web_url": "file:///C:/secret.txt"}).status_code == 422
     assert client.put("/application-settings", json={"web_search_max_calls_per_run": 0}).status_code == 422

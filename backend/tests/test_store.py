@@ -832,6 +832,40 @@ def test_application_settings_persist_the_general_purpose_toggle(tmp_path: Path)
     assert store.application_settings().enable_general_purpose_subagent is False
 
 
+def test_im_persisted_bindings_replace_and_follow_conversation_lifecycle(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    store = Store(tmp_path / "foundation.sqlite3")
+    project = store.open_project(str(workspace))
+    conversation = store.create_conversation(project.id)
+    binding = {
+        "endpoint_key": '["feishu","bot-1","direct","user-1"]',
+        "provider": "feishu",
+        "channel_id": "bot-1",
+        "channel_name": "Ops bot",
+        "subject_type": "direct",
+        "subject_id": "user-1",
+        "display_name": "User 1",
+        "conversation_id": conversation.id,
+        "bound_at": "2026-09-26T00:00:00+00:00",
+    }
+
+    store.replace_im_persisted_bindings([binding])
+    rows = store.im_persisted_bindings()
+    assert len(rows) == 1
+    assert {key: rows[0][key] for key in binding} == binding
+
+    replacement = {**binding, "subject_id": "user-2", "endpoint_key": '["feishu","bot-1","direct","user-2"]'}
+    store.replace_im_persisted_bindings([replacement])
+    rows = store.im_persisted_bindings()
+    assert len(rows) == 1
+    assert rows[0]["endpoint_key"] == replacement["endpoint_key"]
+    assert rows[0]["conversation_id"] == conversation.id
+
+    store.delete_conversation(conversation.id)
+    assert store.im_persisted_bindings() == []
+
+
 def test_im_channel_configuration_persists_secret_reference_but_not_secret(tmp_path: Path):
     database = tmp_path / "foundation.sqlite3"
     store = Store(database)

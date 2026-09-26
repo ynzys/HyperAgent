@@ -38,7 +38,7 @@ from .product import (
     resolve_state_root,
 )
 from .agents import AgentManager
-from .im import BindingRegistry, BindingWizardRegistry, FakeImTransport, ImEndpoint, ImStatusHub
+from .im import BindingRegistry, BindingWizardRegistry, FakeImTransport, ImBinding, ImEndpoint, ImStatusHub
 from .im.binding_wizard import ImBindingWizard
 from .im.feishu_transport import CompositeImTransport, FeishuGatewayTransport
 from .im.gateway import ConversationIngress, ImGateway, ProactiveBindPendingError
@@ -117,7 +117,38 @@ mcp_manager = McpManager(STATE_ROOT)
 mcp_adapter = McpAdapter(mcp_manager)
 service = RuntimeService(store, skill_manager, mcp_manager, agent_manager=agent_manager)
 im_status_hub = ImStatusHub()
-im_binding_registry = BindingRegistry(im_status_hub)
+_im_persistence_lock = asyncio.Lock()
+
+
+async def _persist_current_im_bindings() -> None:
+    try:
+        async with _im_persistence_lock:
+            settings = await asyncio.to_thread(store.application_settings)
+            if not settings.persist_im_bindings:
+                await asyncio.to_thread(store.clear_im_persisted_bindings)
+                return
+            bindings = await im_binding_registry.bindings()
+            records = [
+                {
+                    "endpoint_key": binding.endpoint.key,
+                    "provider": binding.endpoint.provider,
+                    "channel_id": binding.endpoint.channel_id,
+                    "channel_name": binding.endpoint.channel_name,
+                    "subject_type": binding.endpoint.subject_type,
+                    "subject_id": binding.endpoint.subject_id,
+                    "display_name": binding.endpoint.display_name,
+                    "conversation_id": binding.conversation_id,
+                    "bound_at": binding.bound_at.isoformat(),
+                }
+                for binding in bindings
+                if binding.state == "active"
+            ]
+            await asyncio.to_thread(store.replace_im_persisted_bindings, records)
+    except Exception:
+        logger.exception("Unable to persist current IM bindings")
+
+
+im_binding_registry = BindingRegistry(im_status_hub, on_change=_persist_current_im_bindings)
 im_binding_wizards = BindingWizardRegistry()
 
 
@@ -215,6 +246,72 @@ async def _reload_feishu_channels() -> None:
         binding_registry=im_binding_registry,
     )
 
+
+def _read_restorable_im_bindings() -> list[dict[str, Any]]:
+    settings = store.application_settings()
+    if not settings.persist_im_bindings:
+        store.clear_im_persisted_bindings()
+        return []
+    enabled_channels = {
+        str(item["channel_id"])
+        for item in store.im_channel_configurations("feishu")
+        if item["enabled"] and local_env.value(_feishu_secret_env_name(str(item["channel_id"])))
+    }
+    persisted = store.im_persisted_bindings()
+    valid: list[dict[str, Any]] = []
+    for row in persisted:
+        if row["provider"] != "feishu" or row["channel_id"] not in enabled_channels:
+            continue
+        try:
+            if not store.conversation_is_live(row["conversation_id"]):
+                continue
+            store.conversation_summary(row["conversation_id"])
+            endpoint = ImEndpoint(
+                provider=row["provider"],
+                channel_id=row["channel_id"],
+                channel_name=row["channel_name"],
+                subject_type=row["subject_type"],
+                subject_id=row["subject_id"],
+                display_name=row["display_name"],
+            )
+            if endpoint.key != row["endpoint_key"]:
+                continue
+        except (KeyError, ValueError):
+            continue
+        valid.append(row)
+    if len(valid) != len(persisted):
+        store.replace_im_persisted_bindings(valid)
+    return valid
+
+
+async def _restore_persisted_im_bindings() -> None:
+    rows = await asyncio.to_thread(_read_restorable_im_bindings)
+    bindings: list[ImBinding] = []
+    for row in rows:
+        try:
+            bound_at = datetime.fromisoformat(row["bound_at"])
+        except (TypeError, ValueError):
+            bound_at = datetime.now(UTC)
+        try:
+            endpoint = ImEndpoint(
+                provider=row["provider"],
+                channel_id=row["channel_id"],
+                channel_name=row["channel_name"],
+                subject_type=row["subject_type"],
+                subject_id=row["subject_id"],
+                display_name=row["display_name"],
+            )
+            bindings.append(ImBinding(
+                endpoint=endpoint,
+                conversation_id=row["conversation_id"],
+                generation=1,
+                state="active",
+                bound_at=bound_at,
+            ))
+        except ValueError:
+            continue
+    await im_binding_registry.restore(bindings)
+
 RUNTIME_API_HOST = "127.0.0.1"
 RUNTIME_API_PORT = env("RUNTIME_PORT", "8765") or "8765"
 RUNTIME_WRITE_TOKEN_HEADER = PRODUCT_WRITE_TOKEN_HEADER
@@ -244,6 +341,7 @@ async def lifespan(_app: FastAPI):
 
     _im_channel_enabled_overrides.clear()
     await im_binding_registry.clear()
+    await _restore_persisted_im_bindings()
     await fake_im_transport.start(conversation_ingress.accept)
     await _reload_feishu_channels()
     prewarm_task = asyncio.create_task(prewarm_runtime_dependencies())
@@ -251,6 +349,10 @@ async def lifespan(_app: FastAPI):
     try:
         yield
     finally:
+        try:
+            await _persist_current_im_bindings()
+        except Exception:
+            logger.exception("Unable to persist current IM bindings during shutdown")
         await feishu_im_transport.stop()
         await fake_im_transport.stop()
         await schedule_scheduler.stop()
@@ -521,6 +623,7 @@ class ApplicationSettingsRequest(BaseModel):
     default_project_permission_preset: ProjectPermissionPreset | None = None
     web_search_max_calls_per_run: int | None = Field(default=None, ge=1, le=MAX_WEB_SEARCH_MAX_CALLS_PER_RUN)
     enable_general_purpose_subagent: bool | None = None
+    persist_im_bindings: bool | None = None
 
     @field_validator("default_web_url")
     @classmethod
@@ -869,17 +972,24 @@ def save_context_settings(body: ContextSettingsRequest):
 
 @app.get("/application-settings")
 def get_application_settings():
-    return store.application_settings().model_dump(mode="json")
+    settings = store.application_settings()
+    return {**settings.model_dump(mode="json"), "persist_im_bindings": settings.persist_im_bindings}
 
 
 @app.put("/application-settings")
-def save_application_settings(body: ApplicationSettingsRequest):
-    return store.save_application_settings(
+async def save_application_settings(body: ApplicationSettingsRequest):
+    saved = store.save_application_settings(
         body.default_web_url,
         body.default_project_permission_preset,
         body.web_search_max_calls_per_run,
         enable_general_purpose_subagent=body.enable_general_purpose_subagent,
-    ).model_dump(mode="json")
+        persist_im_bindings=body.persist_im_bindings,
+    )
+    if body.persist_im_bindings is False:
+        await asyncio.to_thread(store.clear_im_persisted_bindings)
+    elif body.persist_im_bindings is True:
+        await _persist_current_im_bindings()
+    return {**saved.model_dump(mode="json"), "persist_im_bindings": saved.persist_im_bindings}
 
 
 def _web_settings_response() -> dict[str, Any]:

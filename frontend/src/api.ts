@@ -169,12 +169,14 @@ export type ImFeishuChannel = {
   app_id: string;
   enabled: boolean;
   app_secret_configured: boolean;
+  verification_token_configured?: boolean;
+  encrypt_key_configured?: boolean;
   status: ImChannelStatus;
   status_error: string | null;
   discovered_endpoint_count: number;
   updated_at: string;
 };
-export type ImFeishuChannelInput = { name: string; app_id: string; app_secret?: string; enabled: boolean };
+export type ImFeishuChannelInput = { name: string; app_id: string; app_secret?: string; verification_token?: string; encrypt_key?: string; enabled: boolean };
 export type ImEndpointActionResult = { snapshot: ImBindingSnapshot; join_status: "delivered" | "failed" | "skipped_unbound" | "already_active"; error: string | null };
 export type ImJoinRetryResult = { endpoint_key: string; join_status: "delivered" | "failed" | "skipped_unbound"; error: string | null };
 export type ImDeliveryReceipt = { conversation_id: string; endpoint_key: string; generation: number; kind: string; status: "pending" | "delivered" | "failed" | "skipped_unbound"; error: string | null; created_at: string };
@@ -623,6 +625,8 @@ function validateImFeishuChannel(value: unknown, label: string): ImFeishuChannel
     app_id: expectString(record, "app_id", label),
     enabled: expectBoolean(record, "enabled", label),
     app_secret_configured: expectBoolean(record, "app_secret_configured", label),
+    verification_token_configured: record.verification_token_configured === true,
+    encrypt_key_configured: record.encrypt_key_configured === true,
     status: status as ImChannelStatus,
     status_error: optionalString(record, "status_error", label),
     discovered_endpoint_count: expectNumber(record, "discovered_endpoint_count", label),

@@ -29,6 +29,8 @@ function ChannelEditor({ channel, expanded = !channel, onToggle, onCancel, onSav
   const [name, setName] = useState(channel?.name || "");
   const [appId, setAppId] = useState(channel?.app_id || "");
   const [appSecret, setAppSecret] = useState("");
+  const [verificationToken, setVerificationToken] = useState("");
+  const [encryptKey, setEncryptKey] = useState("");
   const [enabled, setEnabled] = useState(channel?.enabled || false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -38,6 +40,8 @@ function ChannelEditor({ channel, expanded = !channel, onToggle, onCancel, onSav
     setName(channel?.name || "");
     setAppId(channel?.app_id || "");
     setAppSecret("");
+    setVerificationToken("");
+    setEncryptKey("");
     setEnabled(channel?.enabled || false);
     setError(null);
     setSaved(false);
@@ -49,12 +53,15 @@ function ChannelEditor({ channel, expanded = !channel, onToggle, onCancel, onSav
     setError(null);
     setSaved(false);
     try {
-      await onSaved(channel?.channel_id || null, {
+      const input: ImFeishuChannelInput = {
         name: name.trim(),
         app_id: appId.trim(),
         app_secret: appSecret,
         enabled,
-      });
+      };
+      if (verificationToken.trim()) input.verification_token = verificationToken.trim();
+      if (encryptKey.trim()) input.encrypt_key = encryptKey.trim();
+      await onSaved(channel?.channel_id || null, input);
       setAppSecret("");
       setSaved(true);
     } catch (reason) {
@@ -136,6 +143,12 @@ function ChannelEditor({ channel, expanded = !channel, onToggle, onCancel, onSav
         <label>{t("settings.imAppSecret")}
           <input type="password" value={appSecret} onChange={(event) => setAppSecret(event.target.value)} maxLength={2048} autoComplete="new-password" placeholder={channel?.app_secret_configured ? t("settings.imSecretReplacePlaceholder") : t("settings.imSecretPlaceholder")} disabled={saving} />
           <small>{channel?.app_secret_configured ? t("settings.imSecretKeepHint") : t("settings.imSecretHint")}</small>
+        </label>
+        <label>{t("settings.imVerificationToken")}
+          <input type="password" value={verificationToken} onChange={(event) => setVerificationToken(event.target.value)} maxLength={2048} autoComplete="new-password" placeholder={channel?.verification_token_configured ? t("settings.imSecretReplacePlaceholder") : t("settings.imSecretPlaceholder")} disabled={saving} />
+        </label>
+        <label>{t("settings.imEncryptKey")}
+          <input type="password" value={encryptKey} onChange={(event) => setEncryptKey(event.target.value)} maxLength={2048} autoComplete="new-password" placeholder={channel?.encrypt_key_configured ? t("settings.imSecretReplacePlaceholder") : t("settings.imSecretPlaceholder")} disabled={saving} />
         </label>
       </div>
       <div className="im-channel-controls">

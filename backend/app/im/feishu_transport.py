@@ -12,11 +12,13 @@ import contextlib
 import logging
 import threading
 import time
+import json
 from collections.abc import Awaitable, Callable
 from typing import Any
 from urllib.parse import quote
 
 from .contracts import ImEndpoint
+from .approval_interactions import parse_feishu_card_callback
 
 logger = logging.getLogger(__name__)
 
@@ -99,6 +101,13 @@ class FeishuGatewayTransport:
         self._shared_subject_name_cache: dict[tuple[str, str], tuple[float, str]] = {}
         self._metadata_tasks: set[asyncio.Task[Any]] = set()
         self._binding_registry: Any | None = None
+        self._approval_callback: Callable[[str, str, str], Awaitable[tuple[Any, Any]]] | None = None
+        self._main_loop: asyncio.AbstractEventLoop | None = None
+
+    def set_approval_callback(
+        self, callback: Callable[[str, str, str], Awaitable[tuple[Any, Any]]],
+    ) -> None:
+        self._approval_callback = callback
 
     async def start(
         self,
@@ -110,6 +119,7 @@ class FeishuGatewayTransport:
 
         async with self._lifecycle_lock:
             await self._stop_locked()
+            self._main_loop = asyncio.get_running_loop()
             self._inbound_handler = inbound_handler
             self._binding_registry = binding_registry
             self._known_configurations = {
@@ -156,11 +166,14 @@ class FeishuGatewayTransport:
 
             owner = self
 
+            approval_callback = self._approval_callback
+
             class ObservedFeishuChannel(FeishuChannel):
                 def __init__(self, *args: Any, hydro_channel_id: str, **kwargs: Any) -> None:
                     super().__init__(*args, **kwargs)
                     self.hydro_channel_id = hydro_channel_id
                     self.hydro_status = "starting"
+                    self._hydro_card_action_handler: Callable[[Any], Any] | None = None
 
                 async def start(self) -> None:
                     self.hydro_status = "connecting"
@@ -178,6 +191,33 @@ class FeishuGatewayTransport:
                 def _on_ws_reconnected(self) -> None:
                     self.hydro_status = "running"
                     super()._on_ws_reconnected()
+
+                async def _start_ws_client(self) -> None:
+                    import lark_oapi as lark
+                    from harness_gateway.channels.feishu import _API_BASE
+                    self._ws_session_id = str(__import__("uuid").uuid4())
+                    self._ws_reconnecting_since = None
+                    self._mark_ws_activity()
+                    handler = (
+                        lark.EventDispatcherHandler.builder(
+                            self._config.encrypt_key or "",
+                            self._config.verification_token or "",
+                        )
+                        .register_p2_im_message_receive_v1(self._on_message_event)
+                        .register_p2_card_action_trigger(self._hydro_card_action_handler or (lambda _data: None))
+                        .build()
+                    )
+                    self._ws_client = lark.ws.Client(
+                        self._config.app_id, self._config.app_secret,
+                        event_handler=handler, log_level=lark.LogLevel.INFO,
+                    )
+                    self._ws_client.on_reconnecting = self._on_ws_reconnecting
+                    self._ws_client.on_reconnected = self._on_ws_reconnected
+                    self._ws_thread = threading.Thread(
+                        target=self._run_ws_thread, daemon=True,
+                        name=f"feishu-ws-{self.channel_id[:8]}",
+                    )
+                    self._ws_thread.start()
 
                 def _run_ws_thread(self) -> None:
                     loop = asyncio.new_event_loop()
@@ -265,12 +305,42 @@ class FeishuGatewayTransport:
                     app_id=str(configuration["app_id"]),
                     app_secret=str(configuration["app_secret"]),
                 )
+                def card_action_handler(data: Any):
+                    if approval_callback is None:
+                        return self._card_toast_response("审批回调暂未就绪。", "warning")
+                    event = self._card_callback_to_dict(data)
+                    parsed = parse_feishu_card_callback(event)
+                    if parsed is None:
+                        return self._card_toast_response("审批卡片无效或已过期。", "warning")
+                    token, actor_id, decision = parsed
+                    if owner._main_loop is None:
+                        return self._card_toast_response("审批回调暂未就绪。", "warning")
+                    future = asyncio.run_coroutine_threadsafe(
+                        approval_callback(token, actor_id, decision),
+                        owner._main_loop,
+                    )
+                    try:
+                        future.result(timeout=8)
+                    except Exception as exc:
+                        logger.warning("Feishu approval callback rejected: %s", exc)
+                        return self._card_toast_response("审批未处理：卡片已失效或审批已完成。", "warning")
+                    label = "已批准" if decision == "approve" else "已拒绝"
+                    return self._card_toast_response(f"审批{label}。", "success")
+
+                config = FeishuConfig(
+                    app_id=str(configuration["app_id"]),
+                    app_secret=str(configuration["app_secret"]),
+                    verification_token=str(configuration.get("verification_token") or ""),
+                    encrypt_key=str(configuration.get("encrypt_key") or ""),
+                )
                 channel = ObservedFeishuChannel(
                     process_inbound,
                     config,
                     channel_id=channel_id,
                     hydro_channel_id=channel_id,
                 )
+                channel._approval_callback = card_action_handler
+                channel._hydro_card_action_handler = card_action_handler
                 channels[channel_id] = channel
 
             self._channels = channels
@@ -498,9 +568,6 @@ class FeishuGatewayTransport:
             raise RuntimeError("The Feishu channel is not running")
         from harness_gateway.models import ChannelSubject
 
-        text = self._render_text(payload)
-        if text is None:
-            return
         subject = ChannelSubject(
             subject_id=endpoint.subject_id,
             chat_type=endpoint.subject_type,
@@ -510,7 +577,46 @@ class FeishuGatewayTransport:
                 "to_handle": endpoint.subject_id,
             },
         )
+        interaction = payload.get("payload", {}).get("interaction") if isinstance(payload.get("payload"), dict) else None
+        if payload.get("kind") == "approval_required" and isinstance(interaction, dict):
+            await self._send_interactive(endpoint.channel_id, subject, interaction)
+            return
+        text = self._render_text(payload)
+        if text is None:
+            return
         await self._manager.push_text(endpoint.channel_id, subject, text)
+
+    async def _send_interactive(self, channel_id: str, subject: Any, interaction: dict[str, Any]) -> None:
+        channel = self._channels.get(channel_id)
+        if channel is None:
+            raise RuntimeError("The Feishu channel is not running")
+        card = interaction.get("card")
+        if not isinstance(card, dict):
+            raise ValueError("Approval card payload is invalid")
+        content = json.dumps(card, ensure_ascii=False, separators=(",", ":"))
+        result = await channel._send_message(
+            receive_id=subject.metadata.get("to_handle") or subject.subject_id,
+            receive_id_type="chat_id" if subject.chat_type == "group" else "open_id",
+            msg_type="interactive", content=content,
+        )
+        if result.get("code") != 0:
+            raise RuntimeError(f"Feishu rejected approval card (code={result.get('code', 'unknown')})")
+
+    @staticmethod
+    def _card_callback_to_dict(data: Any) -> dict[str, Any]:
+        event = getattr(data, "event", None)
+        action = getattr(event, "action", None)
+        operator = getattr(event, "operator", None)
+        value = getattr(action, "value", None) or {}
+        return {
+            "action": {"value": value},
+            "operator": {"open_id": getattr(operator, "open_id", None), "user_id": getattr(operator, "user_id", None)},
+        }
+
+    @staticmethod
+    def _card_toast_response(content: str, toast_type: str) -> Any:
+        from lark_oapi.event.callback.model.p2_card_action_trigger import P2CardActionTriggerResponse
+        return P2CardActionTriggerResponse({"toast": {"type": toast_type, "content": content}})
 
     async def _enrich_endpoint(self, endpoint: ImEndpoint) -> ImEndpoint:
         configuration = self._known_configurations.get(endpoint.channel_id, {}).get("configuration")
@@ -764,6 +870,9 @@ class FeishuGatewayTransport:
         if kind == "message.rejected":
             return str(payload.get("text") or "消息暂时无法处理。")
         if kind == "approval_required":
+            interaction = payload.get("interaction")
+            if isinstance(interaction, dict):
+                return str(interaction.get("fallback_text") or "此 Run 需要人工审批，请点击审批卡片。")
             return "此 Run 需要人工审批，请在 HydroAgent 桌面端处理。"
         if kind == "approval_resolved":
             return "审批已在 HydroAgent 桌面端处理。"

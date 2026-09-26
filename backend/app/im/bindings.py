@@ -56,6 +56,10 @@ class BindingRegistry:
         self._generations: dict[str, int] = {}
         self._conversation_revisions: dict[str, int] = {}
 
+    @property
+    def instance_id(self) -> str:
+        return self._status_hub.instance_id
+
     async def bind(self, endpoint: ImEndpoint, conversation_id: str) -> ImBinding:
         """Bind an unbound endpoint without silently moving an existing association."""
 

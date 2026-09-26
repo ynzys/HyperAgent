@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.im import BindingRegistry, FakeImTransport, ImEndpoint, ImStatusHub
+from app.im.approval_interactions import ApprovalInteractionRegistry, approval_card_payload, parse_feishu_card_callback
 from app.im.gateway import ConversationIngress, ImGateway, ProactiveBindPendingError
 from app.models import ApprovalDecision, RunStatus
 from app.service import _run_input_prompt
@@ -456,6 +457,85 @@ def test_im_approval_requires_current_conversation_binding_and_records_audit(tmp
                 (approval.id,),
             ).fetchone()
             assert tuple(audit) == (approval.id, first.key, "actor-1", "approve")
+        finally:
+            store.close()
+
+    asyncio.run(scenario())
+
+
+def test_approval_interaction_is_signed_single_use_and_expires(monkeypatch) -> None:
+    registry = ApprovalInteractionRegistry(b"test-secret", ttl_seconds=10)
+    token = registry.issue("approval-1", "endpoint-1", 2, "instance-1")
+    assert registry.consume(token) is not None
+    assert registry.consume(token) is None
+    # The first consume returns the interaction; a replay is rejected.
+    replay_registry = ApprovalInteractionRegistry(b"test-secret", ttl_seconds=10)
+    replay_token = replay_registry.issue("approval-1", "endpoint-1", 2, "instance-1")
+    first = replay_registry.consume(replay_token)
+    assert first is not None
+    assert replay_registry.consume(replay_token) is None
+    assert replay_registry.consume(replay_token + "x") is None
+
+    monkeypatch.setattr("app.im.approval_interactions.time.time", lambda: 10_000)
+    expiring = ApprovalInteractionRegistry(b"test-secret", ttl_seconds=1)
+    expiring_token = expiring.issue("approval-2", "endpoint-1", 2, "instance-1")
+    monkeypatch.setattr("app.im.approval_interactions.time.time", lambda: 10_002)
+    assert expiring.consume(expiring_token) is None
+
+
+def test_approval_card_payload_contains_two_opaque_actions() -> None:
+    card = approval_card_payload(
+        approval_id="approval-1", action_kind="tool", tools=[{"summary": "write file"}],
+        approve_token="approve-token", reject_token="reject-token",
+    )
+    actions = card["elements"][-1]["actions"]
+    assert actions[0]["value"] == {"token": "approve-token", "decision": "approve"}
+    assert actions[1]["value"] == {"token": "reject-token", "decision": "reject"}
+
+
+def test_feishu_card_callback_parser_requires_actor_and_known_decision() -> None:
+    assert parse_feishu_card_callback({
+        "action": {"value": {"token": "t", "decision": "approve"}},
+        "operator": {"open_id": "ou_actor"},
+    }) == ("t", "ou_actor", "approve")
+    assert parse_feishu_card_callback({
+        "action": {"value": {"token": "t", "decision": "delete"}},
+        "operator": {"open_id": "ou_actor"},
+    }) is None
+
+
+def test_im_approval_interaction_rejects_after_unbind(tmp_path: Path) -> None:
+    class ApprovalService:
+        def __init__(self, store: Store) -> None:
+            self.store = store
+
+        async def decide_approval(self, approval_id: str, decision: ApprovalDecision):
+            approval = await asyncio.to_thread(
+                self.store.decide_approval, approval_id, decision == ApprovalDecision.APPROVE, decision.value,
+            )
+            return approval, await asyncio.to_thread(self.store.run, approval.run_id)
+
+    async def scenario() -> None:
+        store, conversation_id = create_conversation(tmp_path)
+        try:
+            _, run = await asyncio.to_thread(store.begin_run, conversation_id, "approval", {})
+            await asyncio.to_thread(store.mark_run, run.id, RunStatus.WAITING_APPROVAL)
+            approval = await asyncio.to_thread(store.create_approval, run.id, "tool", {"name": "write"})
+            endpoint_item = endpoint("approval-room")
+            registry = BindingRegistry(ImStatusHub())
+            binding = await registry.bind(endpoint_item, conversation_id)
+            await registry.activate(endpoint_item.key, binding.generation)
+            gateway = ImGateway(registry, store, ApprovalService(store), FakeImTransport())
+            token = gateway.approval_interactions.issue(
+                approval.id, endpoint_item.key, binding.generation, registry._status_hub.instance_id,
+            )
+            await registry.unbind(endpoint_item.key, binding.generation)
+            try:
+                await gateway.handle_approval_interaction(token, "actor-1", "approve")
+                raise AssertionError("unbound approval interaction must be rejected")
+            except ValueError as exc:
+                assert "no longer actively bound" in str(exc)
+            assert (await asyncio.to_thread(store.approval, approval.id)).status.value == "pending"
         finally:
             store.close()
 

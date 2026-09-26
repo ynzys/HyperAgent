@@ -28,12 +28,16 @@ def test_feishu_channel_settings_keep_credentials_out_of_sqlite_and_generic_env(
             "name": "Ops bot",
             "app_id": "cli_ops",
             "app_secret": "local-secret-do-not-store-in-db",
+            "verification_token": "verify-token",
+            "encrypt_key": "encrypt-key",
             "enabled": False,
         })
         assert created.status_code == 200
         response = created.json()
         channel_id = response["channel_id"]
         assert response["app_secret_configured"] is True
+        assert response["verification_token_configured"] is True
+        assert response["encrypt_key_configured"] is True
         assert "app_secret" not in response
 
         row = main.store.conn.execute(
@@ -57,6 +61,8 @@ def test_feishu_channel_settings_keep_credentials_out_of_sqlite_and_generic_env(
         })
         assert enabled.status_code == 200
         assert enabled.json()["enabled"] is True
+        assert enabled.json()["verification_token_configured"] is True
+        assert enabled.json()["encrypt_key_configured"] is True
         assert main.local_env.value(main._feishu_secret_env_name(channel_id)) == "local-secret-do-not-store-in-db"
 
         runtime_disabled = client.patch(f"/im/channels/feishu/{channel_id}/enabled", json={"enabled": False})

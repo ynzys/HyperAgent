@@ -146,6 +146,8 @@ export const settings = {
   "settings.imName": "机器人名称",
   "settings.imAppId": "App ID",
   "settings.imAppSecret": "App Secret",
+  "settings.imVerificationToken": "Verification Token",
+  "settings.imEncryptKey": "Encrypt Key",
   "settings.imSecretPlaceholder": "粘贴飞书 App Secret",
   "settings.imSecretReplacePlaceholder": "已保存；输入新值可替换",
   "settings.imSecretHint": "凭证只保存在本机 Runtime .env 文件，不写入 SQLite。",

@@ -40,6 +40,7 @@ from .product import (
 from .agents import AgentManager
 from .im import BindingRegistry, BindingWizardRegistry, FakeImTransport, ImBinding, ImEndpoint, ImStatusHub
 from .im.binding_wizard import ImBindingWizard
+from .im.approval_interactions import parse_feishu_card_callback
 from .im.feishu_transport import CompositeImTransport, FeishuGatewayTransport
 from .im.gateway import ConversationIngress, ImGateway, ProactiveBindPendingError
 from .model_catalog import (
@@ -156,6 +157,7 @@ fake_im_transport = FakeImTransport()
 feishu_im_transport = FeishuGatewayTransport()
 im_transport = CompositeImTransport(fake_im_transport, feishu_im_transport)
 im_gateway = ImGateway(im_binding_registry, store, service, im_transport)
+feishu_im_transport.set_approval_callback(im_gateway.handle_approval_interaction)
 conversation_ingress = im_gateway.ingress
 _im_channel_enabled_overrides: dict[str, bool] = {}
 im_binding_wizard = ImBindingWizard(
@@ -576,6 +578,8 @@ class ImFeishuChannelRequest(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     app_id: str = Field(min_length=1, max_length=256)
     app_secret: str = Field(default="", max_length=2_048)
+    verification_token: str = Field(default="", max_length=2_048)
+    encrypt_key: str = Field(default="", max_length=2_048)
     enabled: bool = False
 
     @field_validator("name", "app_id")
@@ -599,6 +603,14 @@ class ImApprovalDecisionRequest(BaseModel):
     endpoint_key: str = Field(min_length=1, max_length=2_000)
     actor_id: str = Field(min_length=1, max_length=512)
     decision: ApprovalDecision
+
+
+class ImApprovalInteractionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    token: str = Field(min_length=1, max_length=4_000)
+    actor_id: str = Field(min_length=1, max_length=512)
+    decision: Literal["approve", "reject"]
 
 
 class ContextUsageRequest(BaseModel):
@@ -2540,6 +2552,8 @@ def _im_channel_response(item: dict[str, Any]) -> dict[str, Any]:
         "app_id": str(configuration.get("app_id") or ""),
         "enabled": enabled,
         "app_secret_configured": bool(local_env.value(secret_name)),
+        "verification_token_configured": bool(configuration.get("verification_token")),
+        "encrypt_key_configured": bool(configuration.get("encrypt_key")),
         "status": runtime["status"],
         "status_error": runtime["error"],
         "discovered_endpoint_count": sum(
@@ -2586,6 +2600,9 @@ async def _save_im_feishu_channel(
     secret_name = _feishu_secret_env_name(channel_id)
     previous_secret = local_env.value(secret_name)
     next_secret = body.app_secret if body.app_secret.strip() else previous_secret
+    previous_configuration = existing.get("configuration", {}) if existing else {}
+    previous_verification_token = str(previous_configuration.get("verification_token") or "")
+    previous_encrypt_key = str(previous_configuration.get("encrypt_key") or "")
     if body.enabled and not next_secret:
         raise HTTPException(
             422,
@@ -2604,6 +2621,8 @@ async def _save_im_feishu_channel(
         "name": body.name,
         "app_id": body.app_id,
         "app_secret_env": secret_name,
+        "verification_token": body.verification_token.strip() or previous_verification_token,
+        "encrypt_key": body.encrypt_key.strip() or previous_encrypt_key,
     }
     try:
         saved = store.save_im_channel_configuration(
@@ -2868,6 +2887,19 @@ async def decide_im_approval(approval_id: str, body: ImApprovalDecisionRequest):
     except ValueError as exc:
         raise HTTPException(403, api_error("im_approval_forbidden", str(exc))) from exc
     except RuntimeError as exc:
+        raise HTTPException(409, api_error("approval_unavailable", str(exc))) from exc
+
+
+@app.post("/im/approvals/interactions")
+async def handle_im_approval_interaction(body: ImApprovalInteractionRequest):
+    try:
+        approval, run = await im_gateway.handle_approval_interaction(
+            body.token, body.actor_id, body.decision,
+        )
+        return {"approval": approval, "run": run, "accepted": True}
+    except ValueError as exc:
+        raise HTTPException(403, api_error("im_approval_forbidden", str(exc))) from exc
+    except (KeyError, RuntimeError) as exc:
         raise HTTPException(409, api_error("approval_unavailable", str(exc))) from exc
 
 

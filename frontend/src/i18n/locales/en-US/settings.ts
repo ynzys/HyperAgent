@@ -146,6 +146,8 @@ export const settings = {
   "settings.imName": "Bot name",
   "settings.imAppId": "App ID",
   "settings.imAppSecret": "App Secret",
+  "settings.imVerificationToken": "Verification token",
+  "settings.imEncryptKey": "Encrypt key",
   "settings.imSecretPlaceholder": "Paste Feishu App Secret",
   "settings.imSecretReplacePlaceholder": "Saved; enter a new value to replace",
   "settings.imSecretHint": "Credentials stay in the local Runtime .env file and are never stored in SQLite.",

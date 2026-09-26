@@ -10,6 +10,8 @@ from typing import Any, Protocol
 
 from .bindings import BindingRegistry, KeyedAsyncLockPool
 from .contracts import ImEndpoint
+from .approval_interactions import ApprovalInteractionRegistry, approval_card_payload
+from ..models import ApprovalDecision
 
 
 class ImTransport(Protocol):
@@ -181,6 +183,7 @@ class ImGateway:
         self._binding_locks = KeyedAsyncLockPool()
         self._join_errors: dict[str, str] = {}
         self._pending_proactive_binds: dict[str, tuple[ImEndpoint, str, str]] = {}
+        self.approval_interactions = ApprovalInteractionRegistry()
 
     def join_error(self, endpoint_key: str) -> str | None:
         return self._join_errors.get(endpoint_key)
@@ -391,14 +394,17 @@ class ImGateway:
         # Capture generations before waiting for the Conversation's ordered stream lock.
         # If an endpoint is unbound/rebound while queued, if_current rejects that old generation.
         snapshot = await self.registry.snapshot(conversation_id)
-        event = {"sequence": sequence, "kind": kind, "payload": payload}
-        serialized = json.dumps(event, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
         async with self._conversation_locks.hold(conversation_id):
             for binding in snapshot.bindings:
                 if binding.state != "active":
                     continue
                 if exclude_endpoint_key and binding.endpoint.key == exclude_endpoint_key:
                     continue
+                event_payload = payload
+                if kind == "approval_required":
+                    event_payload = await self._approval_event_payload(payload, binding)
+                event = {"sequence": sequence, "kind": kind, "payload": event_payload}
+                serialized = json.dumps(event, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
                 delivery_key = hashlib.sha256(
                     f"{run_id}:{sequence}:{binding.endpoint.key}:{binding.generation}:{kind}:{serialized}".encode(),
                 ).hexdigest()
@@ -444,3 +450,47 @@ class ImGateway:
             approval_id, endpoint_key, actor_id, decision.value,
         )
         return decided
+
+    async def handle_approval_interaction(
+        self, token: str, actor_id: str, decision: str,
+    ) -> tuple[Any, Any]:
+        interaction = self.approval_interactions.consume(token)
+        if interaction is None:
+            raise ValueError("The approval interaction is invalid, expired, or already used")
+        if interaction.instance_id != self.registry.instance_id:
+            raise ValueError("The approval interaction belongs to an expired Runtime instance")
+        binding = await self.registry.binding_for_endpoint(interaction.endpoint_key)
+        if (binding is None or binding.state != "active"
+                or binding.generation != interaction.generation):
+            raise ValueError("The approving endpoint is no longer actively bound")
+        if not isinstance(actor_id, str) or not actor_id.strip():
+            raise ValueError("The approving actor is missing")
+        approval_decision = ApprovalDecision(decision)
+        return await self.decide_approval(
+            interaction.approval_id, binding.endpoint.key, actor_id.strip(), approval_decision,
+        )
+
+    async def _approval_event_payload(self, payload: dict[str, Any], binding) -> dict[str, Any]:
+        approval = payload.get("approval") if isinstance(payload.get("approval"), dict) else {}
+        approval_id = str(payload.get("approval_id") or approval.get("id") or "")
+        tools = payload.get("tools") if isinstance(payload.get("tools"), list) else []
+        approve_token = self.approval_interactions.issue(
+            approval_id, binding.endpoint.key, binding.generation, self.registry.instance_id,
+        )
+        reject_token = self.approval_interactions.issue(
+            approval_id, binding.endpoint.key, binding.generation, self.registry.instance_id,
+        )
+        return {
+            **payload,
+            "interaction": {
+                "provider": "feishu",
+                "card": approval_card_payload(
+                    approval_id=approval_id,
+                    action_kind=str(payload.get("action_kind") or "tool"),
+                    tools=tools,
+                    approve_token=approve_token,
+                    reject_token=reject_token,
+                ),
+                "fallback_text": "此 Run 需要人工审批，请点击卡片中的批准或拒绝。",
+            },
+        }

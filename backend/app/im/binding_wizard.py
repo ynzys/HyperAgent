@@ -150,10 +150,12 @@ class ImBindingWizard:
         }
         self._states[endpoint.key] = state
         lines = ["此飞书聊天尚未绑定 HydroAgent 会话。请选择一个活动项目："]
+        lines.append("")
         lines.extend(
-            f"{index:>2}. {self._label(item.display_name)}"
+            self._choice_line(index, item.display_name)
             for index, item in enumerate(projects, 1)
         )
+        lines.append("")
         lines.append("回复序号（如 1），或回复 NEW、新建或 n 新建 IM 专用项目；输入取消、cancel 或 c 退出。此流程 15 分钟后失效。")
         if len(active_projects) > _MAX_CHOICES:
             lines.append(f"当前仅显示前 {_MAX_CHOICES} 个活动项目。")
@@ -246,10 +248,12 @@ class ImBindingWizard:
         }
         project = self.store.project(state.project_id)
         lines = [f"项目：{self._label(project.display_name)}。请选择活动会话："]
+        lines.append("")
         lines.extend(
-            f"{index:>2}. {self._label(item.title)}"
+            self._choice_line(index, item.title)
             for index, item in enumerate(state.conversations, 1)
         )
+        lines.append("")
         lines.append("回复序号（如 1），或回复 NEW、新建或 n 新建会话；输入取消、cancel 或 c 退出。")
         if not state.conversations:
             lines.insert(0, "该项目还没有活动会话。")
@@ -379,3 +383,11 @@ class ImBindingWizard:
     @staticmethod
     def _label(value: Any) -> str:
         return " ".join(str(value or "").split())[:80] or "未命名"
+
+    @classmethod
+    def _choice_line(cls, index: int, value: Any) -> str:
+        label = cls._label(value)
+        # Feishu clips a two-digit ordered-list marker to its last digit. Keep
+        # 1-9 as the blue ordered list and render later numbers as explicit text
+        # under a bullet so the displayed number remains unambiguous.
+        return f"- 【{index}】 {label}"

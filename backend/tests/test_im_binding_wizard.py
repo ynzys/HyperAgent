@@ -84,16 +84,30 @@ def test_wizard_keeps_two_digit_project_numbers_visible(tmp_path: Path) -> None:
                 workspace = tmp_path / f"workspace-{index}"
                 workspace.mkdir()
                 projects.append(store.open_project(str(workspace)))
+            conversations = [
+                store.create_conversation(projects[9].id)
+                for _ in range(10)
+            ]
 
             await wizard.handle(endpoint, "hello")
             prompt = _last_text(transport)
             project_lines = prompt.splitlines()
-            assert any(line.startswith(" 9. ") for line in project_lines)
-            assert any(line.startswith("10. ") for line in project_lines)
+            assert project_lines[1] == ""
+            assert project_lines[2:12] == [f"- 【{index}】 " + project.display_name for index, project in enumerate(projects, 1)]
+            assert project_lines[12] == ""
             assert not any(line.startswith("0. ") for line in project_lines)
 
             result = await wizard.handle(endpoint, "10")
             assert result == {"wizard": "conversation", "project_id": projects[9].id}
+            conversation_prompt = _last_text(transport)
+            conversation_lines = conversation_prompt.splitlines()
+            assert conversation_lines[1] == ""
+            assert conversation_lines[2:12] == [f"- 【{index}】 " + conversation.title for index, conversation in enumerate(conversations, 1)]
+            assert conversation_lines[12] == ""
+            assert not any(line.startswith("0. ") for line in conversation_lines)
+
+            result = await wizard.handle(endpoint, "10")
+            assert result == {"wizard": "confirm", "conversation_id": conversations[9].id}
         finally:
             store.close()
 

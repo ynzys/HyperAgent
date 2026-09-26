@@ -168,7 +168,10 @@ try {
                 # Watch the app package only: watching the repository root makes the reloader
                 # react to test runs, index rebuilds and git churn, which can leave it wedged
                 # with the port open and every request timing out.
-                "--reload", "--reload-dir", (Join-Path $root "backend\app")
+                "--reload", "--reload-dir", (Join-Path $root "backend\app"),
+                # The desktop keeps SSE connections open; bound the graceful
+                # shutdown so a reload cannot leave the reloader holding 8765.
+                "--timeout-graceful-shutdown", "3"
             ) `
             -WorkingDirectory $root `
             -RedirectStandardOutput $backendLog `

@@ -18,7 +18,7 @@ from typing import Any
 from urllib.parse import quote
 
 from .contracts import ImEndpoint
-from .approval_interactions import parse_feishu_card_callback
+from .approval_interactions import approval_resolved_card_payload, parse_feishu_card_callback
 
 logger = logging.getLogger(__name__)
 
@@ -325,7 +325,11 @@ class FeishuGatewayTransport:
                         logger.warning("Feishu approval callback rejected: %s", exc)
                         return self._card_toast_response("审批未处理：卡片已失效或审批已完成。", "warning")
                     label = "已批准" if decision == "approve" else "已拒绝"
-                    return self._card_toast_response(f"审批{label}。", "success")
+                    from lark_oapi.event.callback.model.p2_card_action_trigger import P2CardActionTriggerResponse
+                    return P2CardActionTriggerResponse({
+                        "toast": {"type": "success", "content": f"审批{label}。"},
+                        "card": {"type": "raw", "data": approval_resolved_card_payload(decision)},
+                    })
 
                 config = FeishuConfig(
                     app_id=str(configuration["app_id"]),

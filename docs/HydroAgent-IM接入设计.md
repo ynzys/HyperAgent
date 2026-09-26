@@ -611,13 +611,13 @@ S0 阶段边界（历史）：S0 不启用渠道 transport、统一 Ingress、�
 
 - `ApprovalInteractionRegistry` 生成带 HMAC 的短期 opaque token，token 绑定 Runtime instance、endpoint generation 和 approval，并在消费时一次性失效。
 - `ImGateway` 为每个活跃 endpoint 生成独立批准/拒绝动作，统一复用既有 `decide_approval()`；解绑、代际变化、过期、重放和 Runtime 重启后的旧 token 均拒绝。
-- Feishu transport 注册 card action callback，使用 SDK 的 `verification_token` / `encrypt_key`，发送 `interactive` 卡片并返回批准/拒绝 toast；不支持交互或卡片发送失败时保留文本降级和真实失败回执。
+- Feishu transport 注册 card action callback，使用 SDK 的 `verification_token` / `encrypt_key`，发送 `interactive` 卡片；首次决策同时返回批准/拒绝 toast 和无操作按钮的终态卡片。不支持交互或卡片发送失败时保留文本降级和真实失败回执。
 - Settings/API 增加 verification token 与 encrypt key 的配置状态，空值更新会保留已有凭证，不回显凭证内容。
 - 本机专项验证：IM Gateway / Feishu transport / IM API / 设置 API 共 43 项通过；前端相关测试 34 项通过，生产构建通过。
 
 待完成验收：
 
-- 补齐审批结果后的卡片更新为“已批准/已拒绝/已处理”，并验证更新失败时不影响 Runtime 决策结果。
+- 补齐桌面端抢先决策时的主动卡片更新为“已批准/已拒绝/已处理”，并验证卡片更新失败时不影响 Runtime 决策结果。
 - 增加双击、并发 endpoint、桌面端抢先、审批超时和旧 generation 卡片的端到端测试。
 - 完成真实飞书私聊、群聊和桌面端共享会话现场回归，记录回调验签、断线重连、重启重绑和失败投递结果；全部通过后再关闭 S3。
 

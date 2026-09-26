@@ -110,6 +110,24 @@ def approval_card_payload(
     }
 
 
+def approval_resolved_card_payload(decision: str) -> dict:
+    """Render the terminal, non-actionable card returned after a decision."""
+
+    label = "已批准" if decision == "approve" else "已拒绝"
+    template = "green" if decision == "approve" else "red"
+    return {
+        "config": {"wide_screen_mode": True},
+        "header": {
+            "template": template,
+            "title": {"tag": "plain_text", "content": f"HydroAgent 操作审批 · {label}"},
+        },
+        "elements": [{
+            "tag": "div",
+            "text": {"tag": "plain_text", "content": f"审批已{label}，此卡片已失效。"},
+        }],
+    }
+
+
 def parse_feishu_card_callback(event: dict) -> tuple[str, str, str] | None:
     """Extract a verified callback shape; cryptographic verification is done by Feishu SDK."""
 

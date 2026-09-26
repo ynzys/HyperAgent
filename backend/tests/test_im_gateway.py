@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.im import BindingRegistry, FakeImTransport, ImEndpoint, ImStatusHub
-from app.im.approval_interactions import ApprovalInteractionRegistry, approval_card_payload, parse_feishu_card_callback
+from app.im.approval_interactions import ApprovalInteractionRegistry, approval_card_payload, approval_resolved_card_payload, parse_feishu_card_callback
 from app.im.gateway import ConversationIngress, ImGateway, ProactiveBindPendingError
 from app.models import ApprovalDecision, RunStatus
 from app.service import _run_input_prompt
@@ -491,6 +491,15 @@ def test_approval_card_payload_contains_two_opaque_actions() -> None:
     actions = card["elements"][-1]["actions"]
     assert actions[0]["value"] == {"token": "approve-token", "decision": "approve"}
     assert actions[1]["value"] == {"token": "reject-token", "decision": "reject"}
+
+
+def test_approval_resolved_card_has_no_actions() -> None:
+    approved = approval_resolved_card_payload("approve")
+    rejected = approval_resolved_card_payload("reject")
+    assert approved["header"]["template"] == "green"
+    assert rejected["header"]["template"] == "red"
+    assert all(element.get("tag") != "action" for element in approved["elements"])
+    assert all(element.get("tag") != "action" for element in rejected["elements"])
 
 
 def test_feishu_card_callback_parser_requires_actor_and_known_decision() -> None:

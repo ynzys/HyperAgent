@@ -145,10 +145,12 @@ function ChannelEditor({ channel, expanded = !channel, onToggle, onCancel, onSav
           <small>{channel?.app_secret_configured ? t("settings.imSecretKeepHint") : t("settings.imSecretHint")}</small>
         </label>
         <label>{t("settings.imVerificationToken")}
-          <input type="password" value={verificationToken} onChange={(event) => setVerificationToken(event.target.value)} maxLength={2048} autoComplete="new-password" placeholder={channel?.verification_token_configured ? t("settings.imSecretReplacePlaceholder") : t("settings.imSecretPlaceholder")} disabled={saving} />
+          <input type="password" value={verificationToken} onChange={(event) => setVerificationToken(event.target.value)} maxLength={2048} autoComplete="new-password" placeholder={channel?.verification_token_configured ? t("settings.imSecretReplacePlaceholder") : t("settings.imVerificationTokenPlaceholder")} disabled={saving} />
+          <small>{t("settings.imVerificationTokenHint")}</small>
         </label>
         <label>{t("settings.imEncryptKey")}
-          <input type="password" value={encryptKey} onChange={(event) => setEncryptKey(event.target.value)} maxLength={2048} autoComplete="new-password" placeholder={channel?.encrypt_key_configured ? t("settings.imSecretReplacePlaceholder") : t("settings.imSecretPlaceholder")} disabled={saving} />
+          <input type="password" value={encryptKey} onChange={(event) => setEncryptKey(event.target.value)} maxLength={2048} autoComplete="new-password" placeholder={channel?.encrypt_key_configured ? t("settings.imSecretReplacePlaceholder") : t("settings.imEncryptKeyPlaceholder")} disabled={saving} />
+          <small>{t("settings.imEncryptKeyHint")}</small>
         </label>
       </div>
       <div className="im-channel-controls">

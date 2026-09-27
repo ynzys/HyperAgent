@@ -38,7 +38,10 @@ type ComposerProps = {
 };
 
 const MAX_IMAGE_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+const MAX_FILE_ATTACHMENT_BYTES = 100 * 1024 * 1024;
+const MAX_MESSAGE_ATTACHMENT_BYTES = 200 * 1024 * 1024;
 const SUPPORTED_IMAGE_MEDIA_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
+const SUPPORTED_FILE_EXTENSIONS = new Set([".txt", ".md", ".csv", ".json", ".html", ".htm", ".pdf", ".docx", ".xlsx", ".pptx"]);
 
 function explicitDelegateFor(content: string, selectedAgents: string[], agentMode: AgentMode) {
   if (agentMode !== "delegate") return undefined;
@@ -46,7 +49,7 @@ function explicitDelegateFor(content: string, selectedAgents: string[], agentMod
 }
 
 function fileNames(files: File[]) {
-  return files.map((file) => file.name || "unnamed image").join(", ");
+  return files.map((file) => file.name || "unnamed file").join(", ");
 }
 
 export function Composer({ conversationId, project, queueCount, archived, runActive, compacting, cancelling, canStop, profiles, modelIdsByProfile, selectedProfileId, selectedModelId, selectedModelCapability, contextCapabilityKey, modelSelectionDisabled, conversationRevision, projectPolicyVersion, messageHistory = [], onSend, onCompact, onCancel, onModelSelect, onVisionStateChange, sessionState, onSessionStateChange }: ComposerProps) {
@@ -167,20 +170,34 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
 
   async function addImageFiles(files: File[]) {
     if (archived || attachmentUploadCount > 0) return;
-    const unsupported = files.filter((file) => !SUPPORTED_IMAGE_MEDIA_TYPES.has(file.type));
-    const oversized = files.filter((file) => SUPPORTED_IMAGE_MEDIA_TYPES.has(file.type) && file.size > MAX_IMAGE_ATTACHMENT_BYTES);
+    const imageFiles = files.filter((file) => file.type.startsWith("image/"));
+    const images = imageFiles.filter((file) => SUPPORTED_IMAGE_MEDIA_TYPES.has(file.type));
+    const unsupportedImages = imageFiles.filter((file) => !SUPPORTED_IMAGE_MEDIA_TYPES.has(file.type));
+    const regularFiles = files.filter((file) => !file.type.startsWith("image/"));
+    const supportedFiles = regularFiles.filter((file) => SUPPORTED_FILE_EXTENSIONS.has(`.${file.name.split(".").pop()?.toLowerCase() || ""}`));
+    const unsupported = regularFiles.filter((file) => !supportedFiles.includes(file));
+    const oversizedImages = images.filter((file) => file.size > MAX_IMAGE_ATTACHMENT_BYTES);
+    const oversizedFiles = supportedFiles.filter((file) => file.size > MAX_FILE_ATTACHMENT_BYTES);
     const remainingSlots = Math.max(0, 8 - pendingImageAttachments.length);
-    const valid = files.filter((file) => SUPPORTED_IMAGE_MEDIA_TYPES.has(file.type) && file.size <= MAX_IMAGE_ATTACHMENT_BYTES);
-    const candidates = valid.slice(0, remainingSlots);
-    const validationErrors = [unsupported.length ? t("chat.unsupportedImage", { names: fileNames(unsupported) }) : null, oversized.length ? t("chat.imageTooLarge", { names: fileNames(oversized) }) : null, valid.length > remainingSlots ? t("chat.imageLimit") : null].filter((message): message is string => Boolean(message));
-    if (!candidates.length) { setAttachmentError(validationErrors.join(" ") || t("chat.selectImage")); return; }
+    const valid = [...images.filter((file) => file.size <= MAX_IMAGE_ATTACHMENT_BYTES), ...supportedFiles.filter((file) => file.size <= MAX_FILE_ATTACHMENT_BYTES)];
+    const candidates: File[] = [];
+    let totalBytes = pendingImageAttachments.reduce((total, attachment) => total + attachment.byte_size, 0);
+    for (const file of valid) {
+      if (candidates.length >= remainingSlots) break;
+      if (totalBytes + file.size > MAX_MESSAGE_ATTACHMENT_BYTES) continue;
+      candidates.push(file);
+      totalBytes += file.size;
+    }
+    const exceedsMessageLimit = candidates.length < Math.min(valid.length, remainingSlots);
+    const validationErrors = [unsupportedImages.length ? t("chat.unsupportedImage", { names: fileNames(unsupportedImages) }) : null, unsupported.length ? t("chat.unsupportedAttachment", { names: fileNames(unsupported) }) : null, oversizedImages.length ? t("chat.imageTooLarge", { names: fileNames(oversizedImages) }) : null, oversizedFiles.length ? t("chat.attachmentTooLarge", { names: fileNames(oversizedFiles) }) : null, valid.length > remainingSlots ? t("chat.attachmentLimit") : null, exceedsMessageLimit ? t("chat.attachmentMessageLimit") : null].filter((message): message is string => Boolean(message));
+    if (!candidates.length) { setAttachmentError(validationErrors.join(" ") || t("chat.selectAttachment")); return; }
     setAttachmentUploadCount(candidates.length); setAttachmentError(validationErrors.join(" ") || null);
     try {
-      const outcomes = await Promise.allSettled(candidates.map((file) => api.uploadImageAttachment(conversationId, file)));
+      const outcomes = await Promise.allSettled(candidates.map((file) => SUPPORTED_IMAGE_MEDIA_TYPES.has(file.type) ? api.uploadImageAttachment(conversationId, file) : api.uploadFileAttachment(conversationId, file)));
       const uploaded = outcomes.filter((outcome): outcome is PromiseFulfilledResult<MessageAttachment> => outcome.status === "fulfilled").map((outcome) => outcome.value);
       if (uploaded.length) updatePendingImageAttachments((current) => [...current, ...uploaded]);
       const rejected = outcomes.find((outcome): outcome is PromiseRejectedResult => outcome.status === "rejected");
-      if (rejected) setAttachmentError([...validationErrors, (rejected.reason as Error)?.message || t("chat.unableAddImages")].join(" "));
+      if (rejected) setAttachmentError([...validationErrors, (rejected.reason as Error)?.message || t("chat.unableAddAttachments")].join(" "));
     } finally {
       setAttachmentUploadCount(0);
       if (imageInputRef.current) imageInputRef.current.value = "";

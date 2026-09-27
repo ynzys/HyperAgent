@@ -276,6 +276,10 @@ export function App() {
   }
 
   function previewMessageImage(attachment: MessageAttachment) {
+    if (attachment.kind === "file") {
+      void api.openAttachmentExternally(attachment.id);
+      return;
+    }
     const conversationId = state.conversation?.conversation.id;
     if (!conversationId || !activePreviewWorkspaceKey) return;
     dispatch({ type: "SET_PREVIEW_OPEN", workspaceKey: activePreviewWorkspaceKey, value: true });

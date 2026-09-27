@@ -401,6 +401,20 @@ describe("Composer image attachments", () => {
     await waitFor(() => expect(onSend).toHaveBeenCalledWith("", [], [attachment]));
   });
 
+  it("uploads a supported document and clearly marks it as unreadable by the AI", async () => {
+    const fileAttachment = { ...attachment, id: "file-1", original_name: "report.pdf", media_type: "application/pdf", kind: "file" as const, width: null, height: null };
+    const upload = vi.spyOn(api, "uploadFileAttachment").mockResolvedValue(fileAttachment);
+    const onSend = renderComposer();
+    const file = new File(["%PDF-1.7"], "report.pdf", { type: "application/pdf" });
+
+    fireEvent.change(document.querySelector(".composer-image-input") as HTMLInputElement, { target: { files: [file] } });
+
+    expect(await screen.findByText("report.pdf")).toBeInTheDocument();
+    expect(upload).toHaveBeenCalledWith("conversation-1", file);
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith("", [], [fileAttachment]));
+  });
+
   it("accepts pasted images and keeps successful uploads when another image fails", async () => {
     const upload = vi.spyOn(api, "uploadImageAttachment").mockResolvedValueOnce(attachment);
     renderComposer();

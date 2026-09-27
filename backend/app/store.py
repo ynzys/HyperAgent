@@ -60,6 +60,11 @@ from .models import (
 )
 from .model_catalog import DiscoveredModel
 from .attachments.models import StoredAttachment
+from .attachments.file_validation import (
+    MAX_CONVERSATION_ATTACHMENT_BYTES,
+    MAX_GLOBAL_ATTACHMENT_BYTES,
+    MAX_MESSAGE_ATTACHMENT_BYTES,
+)
 from .product import LOGGER_NAME, TECHNICAL_PREFIX, rename_legacy_env_name
 
 logger = logging.getLogger(f"{LOGGER_NAME}.store")
@@ -1495,6 +1500,12 @@ class Store:
         if not normalized:
             return
         placeholders = ", ".join("?" for _ in normalized)
+        sizes = conn.execute(
+            f"SELECT COALESCE(SUM(byte_size), 0) AS total FROM message_attachments WHERE conversation_id = ? AND message_id IS NULL AND id IN ({placeholders})",
+            (conversation_id, *normalized),
+        ).fetchone()
+        if int(sizes["total"]) > MAX_MESSAGE_ATTACHMENT_BYTES:
+            raise ValueError("Attachments for one message must be 200 MiB or smaller")
         cursor = conn.execute(
             f"""UPDATE message_attachments
                    SET message_id = ?
@@ -1522,6 +1533,15 @@ class Store:
         self.conversation_summary(conversation_id)
         timestamp = now()
         with self.transaction() as conn:
+            conversation_total = conn.execute(
+                "SELECT COALESCE(SUM(byte_size), 0) FROM message_attachments WHERE conversation_id = ?",
+                (conversation_id,),
+            ).fetchone()[0]
+            if int(conversation_total) + byte_size > MAX_CONVERSATION_ATTACHMENT_BYTES:
+                raise ValueError("This conversation has reached its 2 GiB attachment limit")
+            global_total = conn.execute("SELECT COALESCE(SUM(byte_size), 0) FROM message_attachments").fetchone()[0]
+            if int(global_total) + byte_size > MAX_GLOBAL_ATTACHMENT_BYTES:
+                raise ValueError("HydroAgent storage has reached its 10 GiB attachment limit")
             conn.execute(
                 """INSERT INTO message_attachments
                    (id, conversation_id, message_id, original_name, media_type, byte_size,
@@ -1533,6 +1553,17 @@ class Store:
                 ),
             )
         return self.attachment(attachment_id)
+
+    def attachment_bytes_for_conversation(self, conversation_id: str) -> int:
+        row = self.conn.execute(
+            "SELECT COALESCE(SUM(byte_size), 0) AS total FROM message_attachments WHERE conversation_id = ?",
+            (conversation_id,),
+        ).fetchone()
+        return int(row["total"])
+
+    def total_attachment_bytes(self) -> int:
+        row = self.conn.execute("SELECT COALESCE(SUM(byte_size), 0) AS total FROM message_attachments").fetchone()
+        return int(row["total"])
 
     def attachment(self, attachment_id: str) -> StoredAttachment:
         row = self.conn.execute("SELECT * FROM message_attachments WHERE id = ?", (attachment_id,)).fetchone()
@@ -3313,8 +3344,8 @@ class Store:
             original_name=r["original_name"],
             media_type=r["media_type"],
             byte_size=r["byte_size"],
-            width=r["width"],
-            height=r["height"],
+            width=r["width"] if r["media_type"].startswith("image/") else None,
+            height=r["height"] if r["media_type"].startswith("image/") else None,
             sha256=r["sha256"],
             storage_key=r["storage_key"],
             created_at=dt(r["created_at"]),

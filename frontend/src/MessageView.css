@@ -225,6 +225,10 @@
   margin-top: 9px;
 }
 
+.message.user .message-image-attachments {
+  justify-content: flex-end;
+}
+
 .message-image-attachments button {
   width: 132px;
   height: 88px;
@@ -240,6 +244,34 @@
 .message-image-attachments button:disabled {
   cursor: default;
 }
+
+.message-image-attachments button:not(:disabled):hover {
+  border-color: var(--border-hover);
+  background: var(--surface-hover);
+}
+
+.message-image-attachments button:focus-visible {
+  outline: 2px solid var(--accent-muted);
+  outline-offset: 2px;
+}
+
+.message-image-attachments .message-file-attachment {
+  width: min(260px, 100%);
+  height: auto;
+  min-height: 96px;
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  align-content: center;
+  align-items: center;
+  gap: 5px 9px;
+  padding: 10px 12px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.message-file-attachment > svg { grid-row: span 3; color: var(--text-muted); }
+.message-file-attachment strong { overflow: hidden; color: var(--text-strong); font-size: var(--font-size-control); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.message-file-attachment span, .message-file-attachment small { color: var(--text-muted); font-size: var(--font-size-meta); }
 
 .message-image-attachments img {
   width: 100%;

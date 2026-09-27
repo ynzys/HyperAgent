@@ -54,6 +54,77 @@ def attachment_context(tmp_path: Path):
     return store, project, conversation, attachments
 
 
+def test_file_attachment_is_stored_and_reported_as_unreadable_to_model(tmp_path: Path, monkeypatch):
+    store, _project, conversation, attachments = attachment_context(tmp_path)
+    monkeypatch.setattr("app.attachments.service.scan_file", lambda _path: None)
+    source = tmp_path / "notes.txt"
+    source.write_text("private note", encoding="utf-8")
+
+    draft = attachments.create_file_draft_from_path(conversation.id, "notes.txt", source)
+    message, run = store.begin_run(conversation.id, "Summarize this", {"mode": "test"}, attachment_ids=(draft.id,))
+    hydrated = image_content_for_model(
+        message.content + "\n" + attachment_marker(draft.id),
+        store.attachments_for_run(run.id),
+        read_bytes=attachments.read,
+        allow_image_input=True,
+    )
+
+    assert draft.descriptor().kind == "file"
+    assert draft.descriptor().width is None
+    assert attachments.read(draft.storage_key) == b"private note"
+    assert isinstance(hydrated, str)
+    assert "cannot read its contents" in hydrated
+    assert "private note" not in hydrated
+
+
+def test_file_attachment_rejects_invalid_text_before_scan(tmp_path: Path, monkeypatch):
+    _store, _project, conversation, attachments = attachment_context(tmp_path)
+    source = tmp_path / "invalid.txt"
+    source.write_bytes(b"\xff\x00")
+    scanned: list[Path] = []
+    monkeypatch.setattr("app.attachments.service.scan_file", scanned.append)
+
+    with pytest.raises(ValueError, match="valid UTF-8"):
+        attachments.create_file_draft_from_path(conversation.id, "invalid.txt", source)
+    assert not scanned
+
+
+def test_file_attachment_rejects_extension_content_mismatch(tmp_path: Path):
+    from app.attachments.file_validation import InvalidFile, validate_file
+
+    source = tmp_path / "report.pdf"
+    source.write_bytes(b"not a PDF")
+    with pytest.raises(InvalidFile, match="does not match a PDF"):
+        validate_file(source, source.name)
+
+
+def test_file_attachment_rejects_pdf_without_trailer(tmp_path: Path):
+    from app.attachments.file_validation import InvalidFile, validate_file
+
+    source = tmp_path / "incomplete.pdf"
+    source.write_bytes(b"%PDF-1.7\nmissing trailer")
+    with pytest.raises(InvalidFile, match="trailer is missing"):
+        validate_file(source, source.name)
+
+
+def test_file_attachment_accepts_a_well_formed_docx_package(tmp_path: Path):
+    from zipfile import ZipFile
+    from app.attachments.file_validation import validate_file
+
+    source = tmp_path / "report.docx"
+    with ZipFile(source, "w") as archive:
+        archive.writestr(
+            "[Content_Types].xml",
+            '<Types><Override PartName="/word/document.xml" ContentType='
+            '"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
+        )
+        archive.writestr("word/document.xml", "<document>text</document>")
+
+    media_type, byte_size = validate_file(source, source.name)
+    assert media_type == "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    assert byte_size == source.stat().st_size
+
+
 def test_draft_attachment_is_atomically_bound_to_a_message(tmp_path: Path):
     store, _project, conversation, attachments = attachment_context(tmp_path)
     draft = attachments.create_image_draft(conversation.id, "diagram.png", png_bytes())

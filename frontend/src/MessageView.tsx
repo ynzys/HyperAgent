@@ -1,5 +1,5 @@
 import { ATTACHMENT_MARKER_PREFIX, LEGACY_ATTACHMENT_MARKER_PREFIX } from "./product";
-import { Bot, Check, Copy, Pencil, User, X } from "lucide-react";
+import { Bot, Check, Copy, FileText, Pencil, User, X } from "lucide-react";
 import { type FormEvent, memo, useCallback, useState } from "react";
 import { api, type Message, type MessageAttachment } from "./api";
 import "./MessageView.css";
@@ -173,10 +173,13 @@ export const MessageView = memo(function MessageView({ message, onPreviewImage, 
         {message.attachments && message.attachments.length > 0 && <div className="message-image-attachments">
           {message.attachments.map((attachment) => {
             const unavailable = unavailableAttachmentIds.has(attachment.id);
-            return <button type="button" key={attachment.id} disabled={unavailable} onClick={() => onPreviewImage?.(attachment)} title={unavailable ? t("chat.attachmentUnavailable", { name: attachment.original_name }) : t("chat.previewAttachment", { name: attachment.original_name })} aria-label={unavailable ? t("chat.attachmentUnavailable", { name: attachment.original_name }) : t("chat.previewAttachment", { name: attachment.original_name })}>
-              {unavailable
-                ? <span className="message-image-attachment-unavailable">{t("chat.attachmentDataUnavailable")}</span>
-                : <img src={api.attachmentBlobUrl(attachment.id)} alt={attachment.original_name} onError={() => setUnavailableAttachmentIds((current) => current.has(attachment.id) ? current : new Set(current).add(attachment.id))} />}
+            const file = attachment.kind === "file";
+            return <button type="button" className={file ? "message-file-attachment" : undefined} key={attachment.id} disabled={!file && unavailable} onClick={() => onPreviewImage?.(attachment)} title={file ? t("chat.openAttachment", { name: attachment.original_name }) : unavailable ? t("chat.attachmentUnavailable", { name: attachment.original_name }) : t("chat.previewAttachment", { name: attachment.original_name })} aria-label={file ? t("chat.openAttachment", { name: attachment.original_name }) : unavailable ? t("chat.attachmentUnavailable", { name: attachment.original_name }) : t("chat.previewAttachment", { name: attachment.original_name })}>
+              {file
+                ? <><FileText size={22} aria-hidden="true" /><strong>{attachment.original_name}</strong><span>{t("chat.aiCannotReadFile")}</span><small>{formatAttachmentSize(attachment.byte_size)}</small></>
+                : unavailable
+                  ? <span className="message-image-attachment-unavailable">{t("chat.attachmentDataUnavailable")}</span>
+                  : <img src={api.attachmentBlobUrl(attachment.id)} alt={attachment.original_name} onError={() => setUnavailableAttachmentIds((current) => current.has(attachment.id) ? current : new Set(current).add(attachment.id))} />}
             </button>;
           })}
         </div>}
@@ -193,3 +196,9 @@ export const MessageView = memo(function MessageView({ message, onPreviewImage, 
     </article>
   );
 });
+
+function formatAttachmentSize(byteSize: number) {
+  if (byteSize < 1024) return `${byteSize} B`;
+  if (byteSize < 1024 * 1024) return `${(byteSize / 1024).toFixed(1)} KB`;
+  return `${(byteSize / (1024 * 1024)).toFixed(1)} MB`;
+}

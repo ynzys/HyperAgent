@@ -14,8 +14,8 @@ class StoredAttachment:
     original_name: str
     media_type: str
     byte_size: int
-    width: int
-    height: int
+    width: int | None
+    height: int | None
     sha256: str
     storage_key: str
     created_at: datetime
@@ -26,7 +26,8 @@ class StoredAttachment:
             original_name=self.original_name,
             media_type=self.media_type,
             byte_size=self.byte_size,
-            width=self.width,
-            height=self.height,
+            kind="image" if self.media_type.startswith("image/") else "file",
+            width=self.width if self.media_type.startswith("image/") else None,
+            height=self.height if self.media_type.startswith("image/") else None,
             created_at=self.created_at,
         )

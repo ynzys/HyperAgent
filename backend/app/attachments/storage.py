@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import tempfile
 from pathlib import Path
 
@@ -20,6 +21,21 @@ class AttachmentStorage:
         try:
             with os.fdopen(descriptor, "wb") as handle:
                 handle.write(content)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temporary, destination)
+        finally:
+            temporary.unlink(missing_ok=True)
+        return storage_key
+
+    def write_file(self, attachment_id: str, extension: str, source: Path) -> str:
+        storage_key = f"{attachment_id}{extension}"
+        destination = self.root / storage_key
+        descriptor, temporary_name = tempfile.mkstemp(prefix=f".{attachment_id}.", suffix=".tmp", dir=self.root)
+        temporary = Path(temporary_name)
+        try:
+            with os.fdopen(descriptor, "wb") as handle, source.open("rb") as input_file:
+                shutil.copyfileobj(input_file, handle, length=1024 * 1024)
                 handle.flush()
                 os.fsync(handle.fileno())
             os.replace(temporary, destination)

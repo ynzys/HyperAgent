@@ -19,7 +19,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
@@ -38,6 +38,7 @@ from .product import (
     resolve_state_root,
 )
 from .agents import AgentManager
+from .attachments.file_validation import MAX_FILE_BYTES, InvalidFile
 from .im import BindingRegistry, BindingWizardRegistry, FakeImTransport, ImBinding, ImEndpoint, ImStatusHub
 from .im.binding_wizard import ImBindingWizard
 from .im.approval_interactions import parse_feishu_card_callback
@@ -2990,6 +2991,37 @@ async def upload_image_attachment(conversation_id: str, file: UploadFile = File(
         await file.close()
 
 
+@app.post("/conversations/{conversation_id}/attachments/files")
+async def upload_file_attachment(conversation_id: str, file: UploadFile = File(...)):
+    """Stream, validate and scan one safe file attachment draft."""
+    descriptor, temporary_name = tempfile.mkstemp(prefix=".incoming-", suffix=".upload", dir=service.attachments.storage.root)
+    temporary_path = Path(temporary_name)
+    size = 0
+    try:
+        with os.fdopen(descriptor, "wb") as output:
+            while chunk := await file.read(1024 * 1024):
+                size += len(chunk)
+                if size > MAX_FILE_BYTES:
+                    raise InvalidFile("Files must be 100 MiB or smaller")
+                output.write(chunk)
+            output.flush()
+            os.fsync(output.fileno())
+        stored = await asyncio.to_thread(
+            service.attachments.create_file_draft_from_path,
+            conversation_id,
+            file.filename or "attachment",
+            temporary_path,
+        )
+        return stored.descriptor()
+    except KeyError as exc:
+        raise HTTPException(404, api_error("conversation_not_found", str(exc))) from exc
+    except ValueError as exc:
+        raise HTTPException(400, api_error("invalid_file_attachment", str(exc))) from exc
+    finally:
+        temporary_path.unlink(missing_ok=True)
+        await file.close()
+
+
 @app.delete("/conversations/{conversation_id}/attachments/{attachment_id}")
 async def delete_image_attachment(conversation_id: str, attachment_id: str):
     try:
@@ -3027,16 +3059,36 @@ def image_attachment_blob(attachment_id: str):
         raise HTTPException(404, "Image attachment not found") from exc
     if not path.is_file():
         raise HTTPException(404, "Image attachment data is no longer available")
+    headers = {
+        "X-Content-Type-Options": "nosniff",
+        # Revalidate private data for every fetch; binary files must download
+        # instead of rendering in the application's WebView.
+        "Cache-Control": "no-cache, private",
+    }
+    if not attachment.media_type.startswith("image/"):
+        safe_name = attachment.original_name.replace('"', "")
+        headers["Content-Disposition"] = f"attachment; filename*=UTF-8''{quote(safe_name)}"
     return FileResponse(
         path,
         media_type=attachment.media_type,
-        headers={
-            "X-Content-Type-Options": "nosniff",
-            # An attachment can disappear if its owning chat is deleted or local
-            # state is damaged. Revalidate before displaying a cached image.
-            "Cache-Control": "no-cache, private",
-        },
+        headers=headers,
     )
+
+
+@app.post("/attachments/{attachment_id}/open")
+def open_attachment_externally(attachment_id: str):
+    try:
+        attachment = store.attachment(attachment_id)
+        path = service.attachments.storage.path_for(attachment.storage_key)
+        if not path.is_file():
+            raise KeyError("Attachment data is no longer available")
+        open_external_path(path)
+    except (KeyError, ValueError) as exc:
+        raise HTTPException(404, api_error("attachment_not_found", str(exc))) from exc
+    except OSError as exc:
+        logger.warning("Unable to open attachment %s", attachment_id, exc_info=exc)
+        raise HTTPException(503, "Unable to open the attachment externally") from exc
+    return {"ok": True}
 
 
 @app.post("/approvals/{approval_id}/decision")

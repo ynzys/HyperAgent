@@ -396,6 +396,17 @@ describe("MessageView", () => {
     expect(onPreviewImage).toHaveBeenCalledWith(attachment);
   });
 
+  it("shows that file attachments are unreadable and opens them externally", () => {
+    const attachment = { id: "file-1", original_name: "report.pdf", media_type: "application/pdf", byte_size: 2048, kind: "file" as const, width: null, height: null, created_at: "2026-08-15T09:00:00.000Z" };
+    const onOpen = vi.fn();
+    const message = { id: "file-message", role: "user" as const, content: "Review this", state: "complete", created_at: new Date().toISOString(), attachments: [attachment] };
+
+    render(<MessageView message={message} onPreviewImage={onOpen} />);
+    expect(screen.getByText("Received; AI cannot read this file yet")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open report.pdf with a system app" }));
+    expect(onOpen).toHaveBeenCalledWith(attachment);
+  });
+
   it("replaces an unavailable attachment thumbnail with a clear local-data status", () => {
     const attachment = { id: "missing-image", original_name: "reference.png", media_type: "image/png", byte_size: 128, width: 16, height: 8, created_at: "2026-08-15T09:00:00.000Z" };
     const message = { id: "missing-image-message", role: "user" as const, content: "Please inspect this", state: "complete", created_at: "2026-08-15T09:00:00.000Z", attachments: [attachment] };

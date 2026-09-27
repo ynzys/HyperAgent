@@ -4160,6 +4160,7 @@ class DeepAgentsAdapter:
                                         attachment
                                         for attachment in request.attachments
                                         if attachment.id in current_attachment_ids
+                                        and attachment.media_type.startswith("image/")
                                     )
                                     if current_attachments and mcp_tools and request.attachment_reader is not None:
                                         attachment_references = {

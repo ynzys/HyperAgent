@@ -1,5 +1,5 @@
 import type { ClipboardEvent, KeyboardEvent, RefObject } from "react";
-import { Bot, X } from "lucide-react";
+import { Bot, FileText, X } from "lucide-react";
 import { api, type MessageAttachment } from "./api";
 import { useI18n } from "./i18n";
 
@@ -32,8 +32,8 @@ export function ComposerInput({ draft, archived, runActive, textareaRef, onDraft
     </div>}
     {(pendingImageAttachments.length > 0 || attachmentUploadCount > 0 || attachmentError) && <div className="composer-image-attachments" aria-live="polite">
       {pendingImageAttachments.map((attachment) => <div className="composer-image-attachment" key={attachment.id}>
-        <img src={api.attachmentBlobUrl(attachment.id)} alt={attachment.original_name} />
-        <span title={`${attachment.original_name} (${attachment.width}x${attachment.height})`}>{attachment.original_name}</span>
+        {attachment.kind !== "file" ? <img src={api.attachmentBlobUrl(attachment.id)} alt={attachment.original_name} /> : <FileText size={20} aria-hidden="true" />}
+        <span title={attachment.original_name}>{attachment.original_name}</span>
         <button type="button" onClick={() => onRemoveImage(attachment)} title={t("chat.removeAttachment", { name: attachment.original_name })} aria-label={t("chat.removeAttachment", { name: attachment.original_name })}><X size={13} /></button>
       </div>)}
       {attachmentUploadCount > 0 && <span className="composer-image-uploading">{t("chat.addingImage")}</span>}

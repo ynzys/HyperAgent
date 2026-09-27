@@ -101,6 +101,11 @@
   background: var(--surface-hover);
 }
 
+.composer-image-attachment > svg {
+  justify-self: center;
+  color: var(--text-muted);
+}
+
 .composer-image-attachment span {
   overflow: hidden;
   color: var(--text-muted);

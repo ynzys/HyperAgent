@@ -222,6 +222,46 @@ def test_image_attachment_upload_rejects_non_image_content(main_app, tmp_path):
     assert response.json()["detail"]["code"] == "invalid_image"
 
 
+def test_file_attachment_upload_is_download_only_and_scoped_to_a_chat(main_app, tmp_path, monkeypatch):
+    monkeypatch.setattr("app.attachments.service.scan_file", lambda _path: None)
+    workspace = tmp_path / "file-workspace"
+    workspace.mkdir()
+    project = main_app.store.open_project(str(workspace))
+    conversation = main_app.store.create_conversation(project.id)
+    client = TestClient(main_app.app)
+
+    uploaded = client.post(
+        f"/conversations/{conversation.id}/attachments/files",
+        files={"file": ("会议纪要.txt", "safe text".encode(), "text/plain")},
+    )
+    assert uploaded.status_code == 200
+    descriptor = uploaded.json()
+    assert descriptor["kind"] == "file"
+    assert descriptor["width"] is None
+    blob = client.get(f"/attachments/{descriptor['id']}/blob")
+    assert blob.status_code == 200
+    assert blob.content == b"safe text"
+    assert blob.headers["content-disposition"].startswith("attachment;")
+    assert client.delete(f"/conversations/{conversation.id}/attachments/{descriptor['id']}").json() == {"ok": True}
+
+
+def test_file_attachment_upload_fails_closed_when_scanner_is_unavailable(main_app, tmp_path, monkeypatch):
+    def unavailable(_path):
+        raise ValueError("No supported malware scanner is available; the file was not added")
+
+    monkeypatch.setattr("app.attachments.service.scan_file", unavailable)
+    workspace = tmp_path / "file-workspace"
+    workspace.mkdir()
+    project = main_app.store.open_project(str(workspace))
+    conversation = main_app.store.create_conversation(project.id)
+    response = TestClient(main_app.app).post(
+        f"/conversations/{conversation.id}/attachments/files",
+        files={"file": ("notes.md", b"safe", "text/markdown")},
+    )
+    assert response.status_code == 400
+    assert response.json()["detail"]["code"] == "invalid_file_attachment"
+
+
 def test_app_lifespan_closes_store(main_app, monkeypatch):
     closed: list[bool] = []
 

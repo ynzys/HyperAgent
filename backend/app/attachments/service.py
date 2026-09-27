@@ -8,6 +8,13 @@ from threading import Lock
 from uuid import uuid4
 
 from .image_validation import normalize_image
+from .file_validation import (
+    MAX_CONVERSATION_ATTACHMENT_BYTES,
+    MAX_GLOBAL_ATTACHMENT_BYTES,
+    InvalidFile,
+    scan_file,
+    validate_file,
+)
 from .models import StoredAttachment
 from .storage import AttachmentStorage
 from ..store import Store
@@ -24,7 +31,17 @@ class AttachmentService:
         self.storage = AttachmentStorage(runtime_dir / "message-attachments")
         self._draft_cleanup_lock = Lock()
         self._last_draft_cleanup = float("-inf")
+        self._cleanup_orphan_uploads()
         self.cleanup_drafts_if_due()
+
+    def _cleanup_orphan_uploads(self) -> None:
+        cutoff = time.time() - 24 * 60 * 60
+        for candidate in self.storage.root.glob(".incoming-*.upload"):
+            try:
+                if candidate.stat().st_mtime < cutoff:
+                    candidate.unlink(missing_ok=True)
+            except OSError:
+                continue
 
     def create_image_draft(self, conversation_id: str, original_name: str, content: bytes) -> StoredAttachment:
         self.cleanup_drafts_if_due()
@@ -53,6 +70,45 @@ class AttachmentService:
         if conversation.project_id != project_id:
             raise ValueError("The selected image must belong to this conversation's project")
         return self.create_image_draft(conversation_id, source.name, source.read_bytes())
+
+    def create_file_draft_from_path(self, conversation_id: str, original_name: str, source: Path) -> StoredAttachment:
+        self.cleanup_drafts_if_due()
+        self.store.conversation_summary(conversation_id)
+        safe_name = Path(original_name.replace("\\", "/")).name.strip()[:255]
+        if not safe_name:
+            raise InvalidFile("The file name is empty")
+        media_type, byte_size = validate_file(source, safe_name)
+        scan_file(source)
+        if self.store.attachment_bytes_for_conversation(conversation_id) + byte_size > MAX_CONVERSATION_ATTACHMENT_BYTES:
+            raise InvalidFile("This conversation has reached its 2 GiB attachment limit")
+        if self.store.total_attachment_bytes() + byte_size > MAX_GLOBAL_ATTACHMENT_BYTES:
+            raise InvalidFile("HydroAgent storage has reached its 10 GiB attachment limit")
+        attachment_id = str(uuid4())
+        extension = Path(safe_name).suffix.lower()
+        storage_key = self.storage.write_file(attachment_id, extension, source)
+        try:
+            return self.store.create_attachment(
+                attachment_id=attachment_id,
+                conversation_id=conversation_id,
+                original_name=safe_name,
+                media_type=media_type,
+                byte_size=byte_size,
+                width=0,
+                height=0,
+                sha256=self._sha256_file(source),
+                storage_key=storage_key,
+            )
+        except Exception:
+            self.storage.delete(storage_key)
+            raise
+
+    @staticmethod
+    def _sha256_file(path: Path) -> str:
+        digest = hashlib.sha256()
+        with path.open("rb") as handle:
+            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
 
     def delete_draft(self, attachment_id: str, conversation_id: str) -> None:
         stored = self.store.delete_draft_attachment(attachment_id, conversation_id)

@@ -440,14 +440,15 @@ class ConversationSummary(BaseModel):
 
 
 class MessageAttachment(BaseModel):
-    """Public, binary-free descriptor for one image attached to a chat message."""
+    """Public, binary-free descriptor for an image or an opaque chat file."""
 
     id: str
     original_name: str
     media_type: str
     byte_size: int
-    width: int
-    height: int
+    kind: Literal["image", "file"] = "image"
+    width: int | None = None
+    height: int | None = None
     created_at: datetime
 
 

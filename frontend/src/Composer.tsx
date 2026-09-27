@@ -135,6 +135,7 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
       historyIndexRef.current = null;
       draftBeforeHistoryRef.current = "";
     }
+    setAttachmentError(null);
     updateDraft(value);
   }
 

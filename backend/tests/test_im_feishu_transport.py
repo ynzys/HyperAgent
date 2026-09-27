@@ -176,6 +176,20 @@ def test_feishu_media_content_preserves_regular_file_type_and_metadata() -> None
     assert media.mime_type == "application/pdf"
 
 
+def test_feishu_media_content_preserves_audio_filename_for_broadcast() -> None:
+    transport = FeishuGatewayTransport()
+    transport._store = SimpleNamespace(attachment=lambda _attachment_id: SimpleNamespace(
+        storage_key="voice.wav", media_type="audio/wav", original_name="voice.wav", byte_size=12,
+    ))
+    transport.set_attachment_reader(lambda key: b"audio bytes" if key == "voice.wav" else b"")
+
+    media = transport._media_content({"id": "attachment-1"})
+
+    assert isinstance(media, FileContent)
+    assert media.filename == "voice.wav"
+    assert media.mime_type == "audio/wav"
+
+
 def test_feishu_media_content_fails_when_persisted_attachment_is_unavailable() -> None:
     transport = FeishuGatewayTransport()
     transport._store = SimpleNamespace(attachment=lambda _attachment_id: (_ for _ in ()).throw(KeyError("missing")))
@@ -273,6 +287,55 @@ def test_feishu_file_inbound_passes_isolated_path_to_handler_and_cleans_gateway_
             assert not source.exists()
         finally:
             await transport.stop()
+
+    asyncio.run(scenario())
+
+
+def test_feishu_mp4_broadcast_uses_media_message_type(monkeypatch) -> None:
+    from harness_gateway.channels.feishu import FeishuChannel
+
+    async def start_without_network(self):
+        self._running = True
+
+    async def stop_without_network(self):
+        self._running = False
+
+    monkeypatch.setattr(FeishuChannel, "start", start_without_network)
+    monkeypatch.setattr(FeishuChannel, "stop", stop_without_network)
+
+    async def scenario() -> None:
+        transport = FeishuGatewayTransport()
+
+        async def receive(*_args, **_kwargs):
+            return {}
+
+        await transport.start([{
+            "channel_id": "bot-a",
+            "enabled": True,
+            "configuration": {"app_id": "cli_enabled", "app_secret": "test-secret"},
+        }], receive)
+        channel = transport._channels["bot-a"]
+        delivered: dict[str, str] = {}
+
+        async def upload(_media):
+            return "file_v3_video"
+
+        async def deliver(_subject, *, msg_type, content):
+            delivered["msg_type"] = msg_type
+            delivered["content"] = content
+
+        channel._upload_file_to_feishu = upload
+        channel._deliver = deliver
+        try:
+            await channel._send_media(
+                ChannelSubject(subject_id="ou_user"),
+                FileContent(data=base64.b64encode(b"video").decode(), filename="clip.mp4", mime_type="video/mp4"),
+            )
+        finally:
+            await transport.stop()
+
+        assert delivered["msg_type"] == "media"
+        assert json.loads(delivered["content"]) == {"file_key": "file_v3_video"}
 
     asyncio.run(scenario())
 
@@ -850,6 +913,34 @@ def test_feishu_transport_marks_text_plus_image_as_unsupported() -> None:
     message = SimpleNamespace(content=[TextContent(text="caption"), ImageContent(url="https://local.invalid")])
 
     assert FeishuGatewayTransport._contains_media(message)
+
+
+def test_feishu_media_video_payload_is_normalized_to_an_mp4_file() -> None:
+    normalized = FeishuGatewayTransport._normalize_feishu_media_payload({
+        "message_type": "media",
+        "content": json.dumps({"file_key": "file_v3_video"}),
+    })
+
+    assert normalized["message_type"] == "file"
+    assert json.loads(normalized["content"]) == {
+        "file_key": "file_v3_video",
+        "file_name": "attachment.mp4",
+    }
+
+
+def test_feishu_non_media_payload_is_unchanged() -> None:
+    payload = {"message_type": "file", "content": "{}"}
+
+    assert FeishuGatewayTransport._normalize_feishu_media_payload(payload) is payload
+
+
+def test_feishu_media_video_name_without_extension_gets_mp4_suffix() -> None:
+    normalized = FeishuGatewayTransport._normalize_feishu_media_payload({
+        "message_type": "media",
+        "content": json.dumps({"file_key": "file_v3_video", "file_name": "video"}),
+    })
+
+    assert json.loads(normalized["content"])["file_name"] == "video.mp4"
 
 
 def test_feishu_transport_lists_recipients_with_query_and_pagination(monkeypatch) -> None:

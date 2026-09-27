@@ -252,6 +252,15 @@ class FeishuGatewayTransport:
                     self._hydro_card_action_handler: Callable[[Any], Any] | None = None
                     self._hydro_oversized_media_urls: set[str] = set()
 
+                def parse_inbound(self, raw_payload: Any) -> Any:
+                    # Feishu uses the native ``media`` message type for video
+                    # messages. harness-gateway versions before video support
+                    # treat it as unknown, so normalize it to a file with a
+                    # safe video fallback name before the shared parser runs.
+                    return super().parse_inbound(
+                        owner._normalize_feishu_media_payload(raw_payload),
+                    )
+
                 def _mark_oversized_media(self, url: str) -> None:
                     if len(self._hydro_oversized_media_urls) >= 128:
                         self._hydro_oversized_media_urls.clear()
@@ -289,6 +298,14 @@ class FeishuGatewayTransport:
                         return
                     file_key = await self._upload_file_to_feishu(media)
                     filename = (media.filename or "file") if isinstance(media, FileContent) else "audio"
+                    # Feishu validates the uploaded file type against the
+                    # outgoing message type. An upload declared as ``mp4``
+                    # must be sent as ``media``; sending it as ``file``
+                    # returns error 230055 and leaves peers with text only.
+                    if isinstance(media, FileContent) and Path(filename).suffix.casefold() == ".mp4":
+                        content = json.dumps({"file_key": file_key})
+                        await self._deliver(subject, msg_type="media", content=content)
+                        return
                     content = json.dumps({"file_key": file_key, "file_name": filename})
                     await self._deliver(subject, msg_type="file", content=content)
 
@@ -1195,6 +1212,26 @@ class FeishuGatewayTransport:
             for part in getattr(message, "content", ())
         )
 
+    @staticmethod
+    def _normalize_feishu_media_payload(raw_payload: Any) -> Any:
+        """Map Feishu's video ``media`` event to the gateway file contract."""
+        if not isinstance(raw_payload, dict) or raw_payload.get("message_type") != "media":
+            return raw_payload
+        payload = dict(raw_payload)
+        content = payload.get("content")
+        try:
+            content_data = json.loads(content) if isinstance(content, str) else dict(content or {})
+        except (TypeError, ValueError, json.JSONDecodeError):
+            content_data = {}
+        if not isinstance(content_data, dict):
+            content_data = {}
+        filename = str(content_data.get("file_name") or "").strip()
+        if not Path(filename).suffix:
+            content_data["file_name"] = f"{filename or 'attachment'}.mp4"
+        payload["message_type"] = "file"
+        payload["content"] = json.dumps(content_data, ensure_ascii=False)
+        return payload
+
     def _media_content(self, attachment: dict[str, Any]) -> Any | None:
         if self._store is None or self._attachment_reader is None:
             raise RuntimeError("Attachment storage is unavailable for Feishu delivery")
@@ -1208,8 +1245,16 @@ class FeishuGatewayTransport:
             from harness_gateway.models import ImageContent
             return ImageContent(data=encoded, mime_type=stored.media_type, alt_text=stored.original_name)
         if stored.media_type.startswith("audio/"):
-            from harness_gateway.models import AudioContent
-            return AudioContent(data=encoded, mime_type=stored.media_type, size=stored.byte_size)
+            # Keep the original name so Feishu can upload MP3/WAV/etc. with
+            # the correct file name and generic stream type. AudioContent
+            # has no filename field and would otherwise be forced to opus.
+            from harness_gateway.models import FileContent
+            return FileContent(
+                data=encoded,
+                filename=stored.original_name,
+                size=stored.byte_size,
+                mime_type=stored.media_type,
+            )
         from harness_gateway.models import FileContent
         return FileContent(
             data=encoded,

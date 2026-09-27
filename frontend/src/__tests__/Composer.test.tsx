@@ -502,6 +502,9 @@ describe("Composer image attachments", () => {
 
     expect(screen.getByRole("alert")).toHaveTextContent("Image exceeds the 10 MB limit: too-large.png.");
     expect(upload).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Try again" } });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("removes a draft attachment and restores it when sending fails", async () => {

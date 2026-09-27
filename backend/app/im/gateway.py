@@ -100,12 +100,27 @@ class ConversationIngress:
         self._endpoint_locks = KeyedAsyncLockPool()
 
     async def start_desktop(
-        self, conversation_id: str, content: str, *args, source: str = "desktop", **kwargs,
+        self,
+        conversation_id: str,
+        content: str,
+        capability_refs: tuple[str, ...] = (),
+        attachment_ids: tuple[str, ...] = (),
+        *,
+        source: str = "desktop",
+        **kwargs,
     ):
-        message, run, queued = await self.service.start(conversation_id, content, *args, **kwargs)
+        if not capability_refs and not attachment_ids and not kwargs:
+            # Preserve the two-argument seam used by older integrations and
+            # test doubles for ordinary desktop messages.
+            message, run, queued = await self.service.start(conversation_id, content)
+        else:
+            message, run, queued = await self.service.start(
+                conversation_id, content, capability_refs, attachment_ids, **kwargs,
+            )
         await self.gateway.publish_input(
             run.id, conversation_id, message.id, content,
             {"kind": source, "display_name": "本机操作员" if source == "desktop" else source},
+            attachment_ids=attachment_ids,
         )
         self.gateway.attach_run(run.id)
         return message, run, queued

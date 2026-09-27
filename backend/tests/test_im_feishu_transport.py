@@ -7,7 +7,9 @@ import os
 import time
 from types import SimpleNamespace
 
-from harness_gateway.models import ImageContent, TextContent
+import pytest
+
+from harness_gateway.models import ChannelSubject, FileContent, ImageContent, InboundMessage, TextContent
 
 from app.im.contracts import ImEndpoint
 from app.im.feishu_transport import FeishuGatewayTransport
@@ -156,6 +158,123 @@ def test_feishu_media_content_reads_from_persisted_attachment_only() -> None:
     assert media.mime_type == "image/png"
     assert media.alt_text == "diagram.png"
     assert not hasattr(transport, "_inbound_media")
+
+
+def test_feishu_media_content_preserves_regular_file_type_and_metadata() -> None:
+    transport = FeishuGatewayTransport()
+    transport._store = SimpleNamespace(attachment=lambda _attachment_id: SimpleNamespace(
+        storage_key="report.pdf", media_type="application/pdf", original_name="report.pdf", byte_size=12,
+    ))
+    transport.set_attachment_reader(lambda key: b"stored file" if key == "report.pdf" else b"")
+
+    media = transport._media_content({"id": "attachment-1"})
+
+    assert isinstance(media, FileContent)
+    assert media.data == base64.b64encode(b"stored file").decode("ascii")
+    assert media.filename == "report.pdf"
+    assert media.size == 12
+    assert media.mime_type == "application/pdf"
+
+
+def test_feishu_media_content_fails_when_persisted_attachment_is_unavailable() -> None:
+    transport = FeishuGatewayTransport()
+    transport._store = SimpleNamespace(attachment=lambda _attachment_id: (_ for _ in ()).throw(KeyError("missing")))
+    transport.set_attachment_reader(lambda _key: b"")
+
+    with pytest.raises(RuntimeError, match="unavailable"):
+        transport._media_content({"id": "missing"})
+
+    empty = FeishuGatewayTransport()
+    with pytest.raises(RuntimeError, match="storage"):
+        empty._media_content({"id": "missing"})
+
+
+def test_feishu_send_reuploads_regular_file_as_file_content() -> None:
+    class Manager:
+        def __init__(self):
+            self.calls = []
+
+        async def push_content(self, channel_id, subject, parts):
+            self.calls.append((channel_id, subject, parts))
+
+    async def scenario() -> None:
+        transport = FeishuGatewayTransport()
+        manager = Manager()
+        transport._manager = manager
+        transport._channels = {"bot-a": object()}
+        transport._known_configurations = {"bot-a": {"configuration": {}}}
+        transport._store = SimpleNamespace(attachment=lambda _attachment_id: SimpleNamespace(
+            storage_key="notes.txt", media_type="text/plain", original_name="notes.txt", byte_size=5,
+        ))
+        transport.set_attachment_reader(lambda _key: b"hello")
+        endpoint = ImEndpoint(
+            provider="feishu", channel_id="bot-a", subject_type="direct", subject_id="ou_user",
+        )
+
+        await transport.send(endpoint, {
+            "kind": "message.accepted",
+            "payload": {"text": "附件", "attachment_ids": ["file-1"]},
+        })
+
+        assert len(manager.calls) == 1
+        parts = manager.calls[0][2]
+        assert isinstance(parts[0], TextContent)
+        assert isinstance(parts[1], FileContent)
+        assert parts[1].filename == "notes.txt"
+
+    asyncio.run(scenario())
+
+
+def test_feishu_file_inbound_passes_isolated_path_to_handler_and_cleans_gateway_media(monkeypatch, tmp_path) -> None:
+    from harness_gateway.channels.feishu import FeishuChannel
+
+    async def start_without_network(self):
+        self._running = True
+
+    async def stop_without_network(self):
+        self._running = False
+
+    monkeypatch.setattr(FeishuChannel, "start", start_without_network)
+    monkeypatch.setattr(FeishuChannel, "stop", stop_without_network)
+
+    async def scenario() -> None:
+        transport = FeishuGatewayTransport()
+        media_root = tmp_path / "gateway-media"
+        transport.set_media_root(media_root)
+        captured: dict[str, object] = {}
+
+        async def receive(_endpoint, _message_id, _text, **kwargs):
+            filename, path = kwargs["file_part"]
+            captured["filename"] = filename
+            captured["path"] = path
+            captured["bytes"] = path.read_bytes()
+            return {}
+
+        await transport.start([{
+            "channel_id": "bot-a",
+            "enabled": True,
+            "configuration": {"app_id": "cli_enabled", "app_secret": "test-secret"},
+        }], receive)
+        try:
+            transport._schedule_endpoint_enrichment = lambda _endpoint: None
+            source = media_root / "feishu" / "bot-a" / "report.txt"
+            source.parent.mkdir(parents=True)
+            source.write_text("inbound", encoding="utf-8")
+            message = InboundMessage(
+                channel_id="bot-a",
+                channel_type="feishu",
+                channel_subject=ChannelSubject(subject_id="ou_user", chat_type="direct"),
+                content=[FileContent(local_path="feishu/bot-a/report.txt", filename="report.txt")],
+                metadata={"message_id": "om-file", "chat_type": "p2p", "sender_id": "ou_user"},
+            )
+            events = [event async for event in transport._channels["bot-a"]._processor(message)]
+            assert events
+            assert captured == {"filename": "report.txt", "path": source, "bytes": b"inbound"}
+            assert not source.exists()
+        finally:
+            await transport.stop()
+
+    asyncio.run(scenario())
 
 
 def test_feishu_gateway_media_is_deleted_after_handling_and_rejects_path_escape(tmp_path) -> None:

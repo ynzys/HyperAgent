@@ -76,7 +76,7 @@ export function ConversationWorkbench({ project, detail, imBindings, loading, hi
    *  correction applied alone is silently lost; carry it into the next one. */
   const correctionRemainderRef = useRef(0);
   const [atBottom, setAtBottom] = useState(true);
-  const [imBindingsOpen, setImBindingsOpen] = useState(true);
+  const [imBindingsOpen, setImBindingsOpen] = useState(false);
   const visiblePendingApprovalKeysRef = useRef(new Set<string>());
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const approvableRunIds = useMemo(() => new Set(
@@ -173,6 +173,10 @@ export function ConversationWorkbench({ project, detail, imBindings, loading, hi
 
   useLayoutEffect(() => {
     setEditingMessageId(null);
+  }, [detail?.conversation.id]);
+
+  useLayoutEffect(() => {
+    setImBindingsOpen(false);
   }, [detail?.conversation.id]);
 
   useLayoutEffect(() => {

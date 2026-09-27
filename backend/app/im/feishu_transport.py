@@ -14,6 +14,7 @@ import threading
 import time
 import json
 import base64
+import tempfile
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -318,6 +319,7 @@ class FeishuGatewayTransport:
 
             async def process_inbound(message: InboundMessage):
                 endpoint: ImEndpoint | None = None
+                file_message = False
                 try:
                     raw_endpoint = owner._endpoint_for_message(message)
                     endpoint = owner._discovered.get(raw_endpoint.key, raw_endpoint)
@@ -326,23 +328,32 @@ class FeishuGatewayTransport:
                     owner._schedule_endpoint_enrichment(raw_endpoint)
                     text = extract_text(message.content).strip()
                     message_id = str((message.metadata or {}).get("message_id") or "").strip()
-                    media_parts = [part for part in getattr(message, "content", ()) if getattr(part, "type", "") != "text"]
+                    media_parts = [
+                        part for part in getattr(message, "content", ())
+                        if getattr(part, "type", "") != "text"
+                    ]
                     image_parts = [part for part in media_parts if getattr(part, "type", "") == "image"]
-                    unsupported_media = [part for part in media_parts if getattr(part, "type", "") != "image"]
-                    if unsupported_media or len(image_parts) > 1:
+                    file_parts = [part for part in media_parts if getattr(part, "type", "") == "file"]
+                    file_message = bool(file_parts)
+                    unsupported_media = [
+                        part for part in media_parts
+                        if getattr(part, "type", "") not in {"image", "file"}
+                    ]
+                    if unsupported_media or len(image_parts) > 1 or len(file_parts) > 1 or (image_parts and file_parts):
                         await owner.send(endpoint, {
                             "kind": "message.rejected",
-                            "payload": {"text": "当前仅支持一张图片，可附带文字；文件、音频、视频和多图片暂不支持。"},
+                            "payload": {"text": "当前支持一张图片或一个普通文件，可附带文字；音频、视频和多附件暂不支持。"},
                         })
-                    elif not text and not image_parts:
+                    elif not text and not image_parts and not file_parts:
                         await owner.send(endpoint, {
                             "kind": "message.rejected",
-                            "payload": {"text": "请发送文字或一张图片后重试。"},
+                            "payload": {"text": "请发送文字、图片或一个普通文件后重试。"},
                         })
                     elif owner._inbound_handler is None:
                         raise RuntimeError("Feishu inbound handler is unavailable")
                     else:
                         image_part = None
+                        file_part = None
                         if image_parts:
                             channel = owner._channels.get(endpoint.channel_id)
                             if channel is None:
@@ -358,6 +369,45 @@ class FeishuGatewayTransport:
                                 yield MessageEvent.completed()
                                 return
                             image_part = (getattr(image_parts[0], "alt_text", "") or "image", normalized.content)
+                        elif file_parts:
+                            file = file_parts[0]
+                            filename = str(getattr(file, "filename", "") or "").strip()
+                            if not filename:
+                                await owner.send(endpoint, {
+                                    "kind": "message.rejected",
+                                    "payload": {"text": "文件缺少文件名，无法安全处理。"},
+                                })
+                                yield MessageEvent.completed()
+                                return
+                            channel = owner._channels.get(endpoint.channel_id)
+                            if channel is None:
+                                raise RuntimeError("Feishu channel is not running")
+                            backend = channel.media_backend
+                            local_path = str(getattr(file, "local_path", "") or "").strip()
+                            source_path: Path | None = None
+                            temporary_path: Path | None = None
+                            if local_path and backend is not None:
+                                candidate = backend.get_local_path(local_path)
+                                if candidate is not None:
+                                    candidate = Path(candidate)
+                                    root = getattr(backend, "root_path", None)
+                                    try:
+                                        if root is None or candidate.resolve().is_relative_to(Path(root).resolve()):
+                                            if candidate.is_file():
+                                                source_path = candidate
+                                    except (OSError, ValueError):
+                                        source_path = None
+                            if source_path is None:
+                                raw, _mime = await channel.load_media_bytes(file)
+                                media_root = owner._media_root or (Path(tempfile.gettempdir()) / "hydroagent-gateway-media")
+                                media_root.mkdir(parents=True, exist_ok=True)
+                                with tempfile.NamedTemporaryFile(
+                                    dir=media_root, prefix=".incoming-", suffix=".upload", delete=False,
+                                ) as handle:
+                                    handle.write(raw)
+                                    source_path = Path(handle.name)
+                                    temporary_path = source_path
+                            file_part = (filename, source_path)
                         source_metadata = owner._source_metadata_for_endpoint(message, endpoint)
                         sender_id = source_metadata.get("sender_id")
                         if sender_id and not source_metadata.get("sender_name"):
@@ -365,7 +415,35 @@ class FeishuGatewayTransport:
                         handler_kwargs = {"source_metadata": source_metadata}
                         if image_part is not None:
                             handler_kwargs["image_part"] = image_part
-                        await owner._inbound_handler(endpoint, message_id, text, **handler_kwargs)
+                        if file_part is not None:
+                            handler_kwargs["file_part"] = file_part
+                        try:
+                            await owner._inbound_handler(endpoint, message_id, text, **handler_kwargs)
+                        finally:
+                            if file_part is not None and source_path is not None and temporary_path is not None:
+                                with contextlib.suppress(OSError):
+                                    temporary_path.unlink(missing_ok=True)
+                except ValueError as exc:
+                    if not file_message:
+                        logger.exception("Unable to process an inbound Feishu message")
+                        if endpoint is not None:
+                            try:
+                                await owner.send(endpoint, {
+                                    "kind": "message.rejected",
+                                    "payload": {"text": "消息暂时无法处理，请检查 HydroAgent 桌面端状态后重试。"},
+                                })
+                            except Exception:
+                                logger.debug("Unable to send Feishu inbound failure notice", exc_info=True)
+                        return
+                    logger.info("Rejected inbound Feishu attachment: %s", exc)
+                    if endpoint is not None:
+                        try:
+                            await owner.send(endpoint, {
+                                "kind": "message.rejected",
+                                "payload": {"text": f"文件无法安全处理：{str(exc)[:180]}"},
+                            })
+                        except Exception:
+                            logger.debug("Unable to send Feishu attachment rejection", exc_info=True)
                 except Exception:
                     logger.exception("Unable to process an inbound Feishu message")
                     if endpoint is not None:
@@ -1054,17 +1132,22 @@ class FeishuGatewayTransport:
 
     def _media_content(self, attachment: dict[str, Any]) -> Any | None:
         if self._store is None or self._attachment_reader is None:
-            return None
+            raise RuntimeError("Attachment storage is unavailable for Feishu delivery")
         try:
             stored = self._store.attachment(str(attachment.get("id") or ""))
             content = self._attachment_reader(stored.storage_key)
-        except (KeyError, OSError, ValueError):
-            return None
-        from harness_gateway.models import ImageContent
-        return ImageContent(
-            data=base64.b64encode(content).decode("ascii"),
+        except (KeyError, OSError, ValueError) as exc:
+            raise RuntimeError("The attachment is unavailable for Feishu delivery") from exc
+        encoded = base64.b64encode(content).decode("ascii")
+        if stored.media_type.startswith("image/"):
+            from harness_gateway.models import ImageContent
+            return ImageContent(data=encoded, mime_type=stored.media_type, alt_text=stored.original_name)
+        from harness_gateway.models import FileContent
+        return FileContent(
+            data=encoded,
+            filename=stored.original_name,
+            size=stored.byte_size,
             mime_type=stored.media_type,
-            alt_text=stored.original_name,
         )
 
     @staticmethod

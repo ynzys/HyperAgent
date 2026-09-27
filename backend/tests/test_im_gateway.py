@@ -296,6 +296,42 @@ def test_inbound_message_is_forwarded_to_peer_endpoints_but_not_echoed_to_source
     asyncio.run(scenario())
 
 
+def test_desktop_attachment_is_forwarded_to_peer_endpoints(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        store, conversation_id = create_conversation(tmp_path)
+        try:
+            service = ControlledService(store)
+            transport = FakeImTransport()
+            registry = BindingRegistry(ImStatusHub())
+            gateway = ImGateway(registry, store, service, transport)
+            first = endpoint("desktop-peer-1")
+            second = endpoint("desktop-peer-2")
+            for endpoint_item in (first, second):
+                transport.register(endpoint_item)
+                await gateway.bind_endpoint(endpoint_item, conversation_id)
+            transport.deliveries.clear()
+
+            await gateway.ingress.start_desktop(
+                conversation_id,
+                "请查看文件",
+                attachment_ids=("file-1",),
+            )
+
+            accepted = [
+                (target.subject_id, event)
+                for target, event in transport.deliveries
+                if event["kind"] == "message.accepted"
+            ]
+            assert [(target, event["payload"]["attachment_ids"]) for target, event in accepted] == [
+                ("desktop-peer-1", ["file-1"]),
+                ("desktop-peer-2", ["file-1"]),
+            ]
+        finally:
+            store.close()
+
+    asyncio.run(scenario())
+
+
 def test_agent_prompt_gets_untrusted_source_context_without_changing_display_content() -> None:
     message = SimpleNamespace(
         content="please summarize",

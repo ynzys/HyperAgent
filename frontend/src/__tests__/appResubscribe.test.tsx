@@ -20,6 +20,12 @@ const conversation: Conversation = {
   updated_at: "2026-07-29T00:00:00Z",
 };
 
+const secondConversation: Conversation = {
+  ...conversation,
+  id: "conversation-2",
+  title: "Second chat",
+};
+
 const detailWithActiveRun: Detail = {
   conversation,
   messages: [{ id: "message-1", role: "user", run_id: "run-1", content: "Continue", state: "complete", created_at: "2026-07-29T00:00:00Z" }],
@@ -48,5 +54,33 @@ describe("App run resubscription", () => {
     fireEvent.click((await screen.findByText("Existing chat")).closest("button")!);
 
     await waitFor(() => expect(eventsSpy).toHaveBeenCalledWith("run-1", expect.any(Function)));
+  });
+
+  it("collapses IM connections by default and resets them when switching chats", async () => {
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation, secondConversation]);
+    vi.spyOn(api, "conversation").mockImplementation(async (id) => ({
+      ...detailWithActiveRun,
+      conversation: id === secondConversation.id ? secondConversation : conversation,
+      runs: [],
+      messages: [],
+    }));
+    vi.spyOn(api, "contextUsage").mockResolvedValue({});
+    vi.spyOn(api, "imBindingsMany").mockResolvedValue([]);
+
+    render(<App />);
+    const projectExpander = await screen.findByLabelText(/(Expand|Collapse) chats for Demo/);
+    if (projectExpander.getAttribute("aria-label")?.startsWith("Expand")) fireEvent.click(projectExpander);
+    fireEvent.click((await screen.findByText("Existing chat")).closest("button")!);
+
+    const toggle = await screen.findByRole("button", { name: "Expand IM connections" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(toggle);
+    expect(await screen.findByRole("region", { name: "IM connections" })).toBeInTheDocument();
+
+    fireEvent.click((await screen.findByText("Second chat")).closest("button")!);
+    const secondChatToggle = await screen.findByRole("button", { name: "Expand IM connections" });
+    expect(secondChatToggle).toHaveAttribute("aria-expanded", "false");
   });
 });

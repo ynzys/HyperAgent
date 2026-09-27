@@ -227,6 +227,7 @@ async def _handle_feishu_inbound(
     *,
     source_metadata: dict[str, str] | None = None,
     image_part: tuple[str, bytes] | None = None,
+    file_part: tuple[str, Path] | None = None,
 ) -> dict[str, Any]:
     binding = await im_binding_registry.binding_for_endpoint(endpoint.key)
     if binding is None:
@@ -250,6 +251,14 @@ async def _handle_feishu_inbound(
             binding.conversation_id,
             image_part[0] or "image",
             image_part[1],
+        )
+        attachment_ids = (attachment.id,)
+    elif file_part is not None:
+        attachment = await asyncio.to_thread(
+            service.attachments.create_file_draft_from_path,
+            binding.conversation_id,
+            file_part[0] or "file",
+            file_part[1],
         )
         attachment_ids = (attachment.id,)
     try:

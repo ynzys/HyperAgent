@@ -9,6 +9,7 @@ import pytest
 from PIL import Image
 
 from app.attachments.service import AttachmentService
+from app.attachments.image_validation import InvalidImage, normalize_image
 from app.attachments.vision import attachment_marker, convert_image_to_png, image_content_for_model
 from app.service import RuntimeService
 from app.store import Store
@@ -32,6 +33,15 @@ def test_convert_image_to_png_keeps_conversion_in_memory():
     with Image.open(BytesIO(converted)) as image:
         assert image.format == "PNG"
         assert image.size == (8, 6)
+
+
+def test_decompression_bomb_is_reported_as_invalid_image(monkeypatch):
+    def raise_decompression_bomb(_content):
+        raise Image.DecompressionBombError("pixel count exceeds Pillow limit")
+
+    monkeypatch.setattr(Image, "open", raise_decompression_bomb)
+    with pytest.raises(InvalidImage, match="20 megapixel"):
+        normalize_image(b"large image header")
 
 
 def attachment_context(tmp_path: Path):

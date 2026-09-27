@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
+import os
+import time
 from types import SimpleNamespace
 
 from harness_gateway.models import ImageContent, TextContent
@@ -137,6 +140,56 @@ def test_text_adapter_keeps_source_label_for_image_only_shared_message() -> None
     })
 
     assert accepted == "【飞书 · 端点1用户 · 私聊 · HydroAgent1】"
+
+
+def test_feishu_media_content_reads_from_persisted_attachment_only() -> None:
+    transport = FeishuGatewayTransport()
+    transport._store = SimpleNamespace(attachment=lambda _attachment_id: SimpleNamespace(
+        storage_key="image.png", media_type="image/png", original_name="diagram.png",
+    ))
+    transport.set_attachment_reader(lambda key: b"stored image" if key == "image.png" else b"")
+
+    media = transport._media_content({"id": "attachment-1"})
+
+    assert isinstance(media, ImageContent)
+    assert media.data == base64.b64encode(b"stored image").decode("ascii")
+    assert media.mime_type == "image/png"
+    assert media.alt_text == "diagram.png"
+    assert not hasattr(transport, "_inbound_media")
+
+
+def test_feishu_gateway_media_is_deleted_after_handling_and_rejects_path_escape(tmp_path) -> None:
+    transport = FeishuGatewayTransport()
+    transport.set_media_root(tmp_path)
+    stored = tmp_path / "feishu" / "bot-a" / "raw.png"
+    stored.parent.mkdir(parents=True)
+    stored.write_bytes(b"raw")
+    outside = tmp_path.parent / "outside.png"
+    outside.write_bytes(b"keep")
+    message = SimpleNamespace(content=[
+        SimpleNamespace(type="image", local_path="feishu/bot-a/raw.png"),
+        SimpleNamespace(type="image", local_path="../outside.png"),
+    ])
+
+    transport._discard_gateway_media(message)
+
+    assert not stored.exists()
+    assert outside.read_bytes() == b"keep"
+
+
+def test_feishu_gateway_media_cleanup_removes_only_expired_files(tmp_path) -> None:
+    stale = tmp_path / "feishu" / "bot-a" / "stale.png"
+    fresh = tmp_path / "feishu" / "bot-a" / "fresh.png"
+    stale.parent.mkdir(parents=True)
+    stale.write_bytes(b"stale")
+    fresh.write_bytes(b"fresh")
+    old_time = time.time() - 3600 - 5
+    os.utime(stale, (old_time, old_time))
+
+    FeishuGatewayTransport._cleanup_stale_gateway_media(tmp_path)
+
+    assert not stale.exists()
+    assert fresh.exists()
 
 
 def test_text_adapter_uses_endpoint_name_for_shared_message_source() -> None:

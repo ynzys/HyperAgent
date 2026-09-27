@@ -28,6 +28,8 @@ logger = logging.getLogger(__name__)
 InboundHandler = Callable[..., Awaitable[dict[str, Any]]]
 _SUBJECT_NAME_CACHE_TTL_SECONDS = 3600.0
 _SUBJECT_NAME_REQUEST_TIMEOUT_SECONDS = 2.0
+_GATEWAY_MEDIA_MAX_AGE_SECONDS = 3600.0
+_GATEWAY_MEDIA_CLEANUP_INTERVAL_SECONDS = 15 * 60
 
 
 class _LarkWebSocketLoopProxy:
@@ -103,6 +105,7 @@ class FeishuGatewayTransport:
         self._subject_name_cache: dict[tuple[str, str, str], tuple[float, str | None]] = {}
         self._shared_subject_name_cache: dict[tuple[str, str], tuple[float, str]] = {}
         self._metadata_tasks: set[asyncio.Task[Any]] = set()
+        self._media_cleanup_task: asyncio.Task[Any] | None = None
         self._binding_registry: Any | None = None
         self._approval_callback: Callable[[str, str, str], Awaitable[tuple[Any, Any]]] | None = None
         self._main_loop: asyncio.AbstractEventLoop | None = None
@@ -114,7 +117,6 @@ class FeishuGatewayTransport:
         self._store: Any | None = None
         self._media_root: Path | None = None
         self._attachment_reader: Callable[[str], bytes] | None = None
-        self._inbound_media: dict[str, tuple[bytes, str, str]] = {}
 
     def set_store(self, store: Any) -> None:
         self._store = store
@@ -126,6 +128,50 @@ class FeishuGatewayTransport:
 
     def set_attachment_reader(self, reader: Callable[[str], bytes]) -> None:
         self._attachment_reader = reader
+
+    @staticmethod
+    def _cleanup_stale_gateway_media(root: Path) -> None:
+        """Remove expired raw gateway media left by interrupted/passive messages."""
+
+        if not root.is_dir():
+            return
+        cutoff = time.time() - _GATEWAY_MEDIA_MAX_AGE_SECONDS
+        for path in sorted(root.rglob("*"), key=lambda item: len(item.parts), reverse=True):
+            try:
+                if path.is_symlink():
+                    continue
+                if path.is_file() and path.stat().st_mtime < cutoff:
+                    path.unlink()
+                elif path.is_dir():
+                    path.rmdir()
+            except OSError:
+                logger.debug("Unable to clean stale Feishu gateway media: %s", path, exc_info=True)
+
+    @staticmethod
+    async def _gateway_media_cleanup_loop(root: Path) -> None:
+        while True:
+            await asyncio.sleep(_GATEWAY_MEDIA_CLEANUP_INTERVAL_SECONDS)
+            await asyncio.to_thread(FeishuGatewayTransport._cleanup_stale_gateway_media, root)
+
+    def _discard_gateway_media(self, message: Any) -> None:
+        """Delete raw media files once an inbound message has been handled."""
+
+        root = (self._media_root or (Path.home() / ".hydroagent" / "runtime" / "gateway-media")).resolve()
+        groups = [getattr(message, "content", ())]
+        group_context = getattr(message, "group_context", None)
+        if group_context is not None:
+            groups.extend(item.content for item in group_context.messages)
+        for parts in groups:
+            for part in parts:
+                key = str(getattr(part, "local_path", "") or "").strip()
+                if not key:
+                    continue
+                try:
+                    path = (root / key).resolve()
+                    path.relative_to(root)
+                    path.unlink(missing_ok=True)
+                except (OSError, ValueError):
+                    logger.debug("Unable to remove Feishu gateway media key=%s", key[:120], exc_info=True)
 
     def set_approval_callback(
         self, callback: Callable[[str, str, str], Awaitable[tuple[Any, Any]]],
@@ -142,6 +188,8 @@ class FeishuGatewayTransport:
 
         async with self._lifecycle_lock:
             await self._stop_locked()
+            media_root = self._media_root or (Path.home() / ".hydroagent" / "runtime" / "gateway-media")
+            self._cleanup_stale_gateway_media(media_root)
             self._approval_messages.clear()
             self._main_loop = asyncio.get_running_loop()
             self._inbound_handler = inbound_handler
@@ -310,10 +358,6 @@ class FeishuGatewayTransport:
                                 yield MessageEvent.completed()
                                 return
                             image_part = (getattr(image_parts[0], "alt_text", "") or "image", normalized.content)
-                            if message_id:
-                                owner._inbound_media[message_id] = (
-                                    normalized.content, normalized.media_type, image_part[0],
-                                )
                         source_metadata = owner._source_metadata_for_endpoint(message, endpoint)
                         sender_id = source_metadata.get("sender_id")
                         if sender_id and not source_metadata.get("sender_name"):
@@ -321,12 +365,7 @@ class FeishuGatewayTransport:
                         handler_kwargs = {"source_metadata": source_metadata}
                         if image_part is not None:
                             handler_kwargs["image_part"] = image_part
-                        result = await owner._inbound_handler(endpoint, message_id, text, **handler_kwargs)
-                        if image_part and isinstance(result, dict):
-                            cached = owner._inbound_media.pop(message_id, None)
-                            for attachment_id in result.get("attachment_ids", ()):
-                                if cached is not None:
-                                    owner._inbound_media[str(attachment_id)] = cached
+                        await owner._inbound_handler(endpoint, message_id, text, **handler_kwargs)
                 except Exception:
                     logger.exception("Unable to process an inbound Feishu message")
                     if endpoint is not None:
@@ -337,6 +376,8 @@ class FeishuGatewayTransport:
                             })
                         except Exception:
                             logger.debug("Unable to send Feishu inbound failure notice", exc_info=True)
+                finally:
+                    owner._discard_gateway_media(message)
                 # The HydroAgent Gateway owns the Run and its fan-out. Returning a
                 # content-free completion prevents harness-gateway from replying
                 # a second time to the inbound chat.
@@ -393,13 +434,18 @@ class FeishuGatewayTransport:
                 channels[channel_id] = channel
 
             self._channels = channels
-            media_root = self._media_root or (Path.home() / ".hydroagent" / "runtime" / "gateway-media")
+            class ExpiringFileSystemMediaBackend(FileSystemMediaBackend):
+                async def save(self, data: bytes, key: str) -> None:
+                    owner._cleanup_stale_gateway_media(media_root)
+                    await super().save(data, key)
+
             self._manager = ChannelManager(
                 channels=channels,
                 workers_per_channel=1,
-                media_backend=FileSystemMediaBackend(media_root),
+                media_backend=ExpiringFileSystemMediaBackend(media_root),
             )
             await self._manager.start()
+            self._media_cleanup_task = asyncio.create_task(self._gateway_media_cleanup_loop(media_root))
             for channel_id, channel in channels.items():
                 status = getattr(channel, "hydro_status", "error")
                 self._runtime_states[channel_id] = {
@@ -422,6 +468,10 @@ class FeishuGatewayTransport:
             await self._stop_locked()
 
     async def _stop_locked(self) -> None:
+        media_cleanup_task, self._media_cleanup_task = self._media_cleanup_task, None
+        if media_cleanup_task is not None:
+            media_cleanup_task.cancel()
+            await asyncio.gather(media_cleanup_task, return_exceptions=True)
         manager, self._manager = self._manager, None
         self._channels = {}
         self._subject_name_cache.clear()
@@ -1003,25 +1053,18 @@ class FeishuGatewayTransport:
         )
 
     def _media_content(self, attachment: dict[str, Any]) -> Any | None:
-        media = self._inbound_media.get(str(attachment.get("id") or ""))
-        if media is None and self._store is not None and self._attachment_reader is not None:
-            try:
-                stored = self._store.attachment(str(attachment.get("id") or ""))
-                media = (
-                    self._attachment_reader(stored.storage_key),
-                    stored.media_type,
-                    stored.original_name,
-                )
-            except (KeyError, OSError, ValueError):
-                media = None
-        if media is None:
+        if self._store is None or self._attachment_reader is None:
+            return None
+        try:
+            stored = self._store.attachment(str(attachment.get("id") or ""))
+            content = self._attachment_reader(stored.storage_key)
+        except (KeyError, OSError, ValueError):
             return None
         from harness_gateway.models import ImageContent
-        content, media_type, name = media
         return ImageContent(
             data=base64.b64encode(content).decode("ascii"),
-            mime_type=media_type,
-            alt_text=name,
+            mime_type=stored.media_type,
+            alt_text=stored.original_name,
         )
 
     @staticmethod

@@ -61,6 +61,8 @@ def normalize_image(content: bytes) -> NormalizedImage:
                 save_options.update({"quality": 92, "optimize": True})
             image.save(output, **save_options)
             normalized = output.getvalue()
+    except Image.DecompressionBombError as exc:
+        raise InvalidImage("Image dimensions exceed the 20 megapixel limit") from exc
     except (OSError, UnidentifiedImageError, ValueError) as exc:
         if isinstance(exc, InvalidImage):
             raise

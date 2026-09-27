@@ -277,6 +277,173 @@ def test_feishu_file_inbound_passes_isolated_path_to_handler_and_cleans_gateway_
     asyncio.run(scenario())
 
 
+def test_feishu_inbound_media_download_stops_at_size_limit(monkeypatch) -> None:
+    from harness_gateway.channels.feishu import FeishuChannel
+    import app.im.feishu_transport as feishu_transport_module
+
+    async def start_without_network(self):
+        self._running = True
+
+    async def stop_without_network(self):
+        self._running = False
+
+    monkeypatch.setattr(FeishuChannel, "start", start_without_network)
+    monkeypatch.setattr(FeishuChannel, "stop", stop_without_network)
+    monkeypatch.setattr(feishu_transport_module, "_MAX_INBOUND_MEDIA_BYTES", 10)
+
+    class Content:
+        def __init__(self):
+            self.read_count = 0
+
+        async def iter_chunked(self, _chunk_size):
+            for chunk in (b"1234567890", b"x", b"must-not-read"):
+                self.read_count += 1
+                yield chunk
+
+    class Response:
+        content_length = None
+        content_type = "application/octet-stream"
+
+        def __init__(self):
+            self.content = Content()
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        def raise_for_status(self):
+            return None
+
+    class Http:
+        def __init__(self):
+            self.response = Response()
+            self.requests = 0
+
+        def get(self, _url, *, headers):
+            self.requests += 1
+            assert headers == {}
+            return self.response
+
+    async def scenario() -> None:
+        transport = FeishuGatewayTransport()
+
+        async def receive(*_args, **_kwargs):
+            return {}
+
+        await transport.start([{
+            "channel_id": "bot-a",
+            "enabled": True,
+            "configuration": {"app_id": "cli_enabled", "app_secret": "test-secret"},
+        }], receive)
+        channel = transport._channels["bot-a"]
+        http = Http()
+
+        async def ensure_http():
+            return http
+
+        channel._ensure_http = ensure_http
+        try:
+            with pytest.raises(ValueError, match="100 MiB"):
+                await channel.fetch_remote_media("https://media.example/file")
+            assert http.response.content.read_count == 2
+            assert "https://media.example/file" in channel._hydro_oversized_media_urls
+            with pytest.raises(ValueError, match="100 MiB"):
+                await channel.fetch_remote_media("https://media.example/file")
+            assert http.requests == 1
+        finally:
+            await transport.stop()
+
+    asyncio.run(scenario())
+
+
+def test_feishu_inbound_media_cache_obeys_global_attachment_quota(monkeypatch, tmp_path) -> None:
+    from harness_gateway.channels.feishu import FeishuChannel
+    import app.im.feishu_transport as feishu_transport_module
+
+    async def start_without_network(self):
+        self._running = True
+
+    async def stop_without_network(self):
+        self._running = False
+
+    monkeypatch.setattr(FeishuChannel, "start", start_without_network)
+    monkeypatch.setattr(FeishuChannel, "stop", stop_without_network)
+    monkeypatch.setattr(feishu_transport_module, "MAX_GLOBAL_ATTACHMENT_BYTES", 10)
+
+    async def scenario() -> None:
+        transport = FeishuGatewayTransport()
+        media_root = tmp_path / "gateway-media"
+        transport.set_media_root(media_root)
+        transport.set_store(SimpleNamespace(
+            total_attachment_bytes=lambda: 6,
+            resolved_im_approval_syncs=lambda: [],
+        ))
+
+        async def receive(*_args, **_kwargs):
+            return {}
+
+        await transport.start([{
+            "channel_id": "bot-a",
+            "enabled": True,
+            "configuration": {"app_id": "cli_enabled", "app_secret": "test-secret"},
+        }], receive)
+        try:
+            with pytest.raises(ValueError, match="10 GiB"):
+                await transport._channels["bot-a"].media_backend.save(b"12345", "feishu/bot-a/file")
+            assert not (media_root / "feishu" / "bot-a" / "file").exists()
+        finally:
+            await transport.stop()
+
+    asyncio.run(scenario())
+
+
+def test_feishu_file_upload_errors_propagate_to_gateway(monkeypatch) -> None:
+    from harness_gateway.channels.feishu import FeishuChannel
+
+    async def start_without_network(self):
+        self._running = True
+
+    async def stop_without_network(self):
+        self._running = False
+
+    monkeypatch.setattr(FeishuChannel, "start", start_without_network)
+    monkeypatch.setattr(FeishuChannel, "stop", stop_without_network)
+
+    async def scenario() -> None:
+        transport = FeishuGatewayTransport()
+
+        async def receive(*_args, **_kwargs):
+            return {}
+
+        await transport.start([{
+            "channel_id": "bot-a",
+            "enabled": True,
+            "configuration": {"app_id": "cli_enabled", "app_secret": "test-secret"},
+        }], receive)
+        channel = transport._channels["bot-a"]
+
+        async def fail_upload(_media):
+            raise RuntimeError("Feishu file upload failed")
+
+        async def delivered(*_args, **_kwargs):
+            pytest.fail("A failed upload must not reach file delivery")
+
+        channel._upload_file_to_feishu = fail_upload
+        channel._deliver = delivered
+        try:
+            with pytest.raises(RuntimeError, match="upload failed"):
+                await channel._send_media(
+                    ChannelSubject(subject_id="ou_user"),
+                    FileContent(data=base64.b64encode(b"file").decode(), filename="file.txt"),
+                )
+        finally:
+            await transport.stop()
+
+    asyncio.run(scenario())
+
+
 def test_feishu_gateway_media_is_deleted_after_handling_and_rejects_path_escape(tmp_path) -> None:
     transport = FeishuGatewayTransport()
     transport.set_media_root(tmp_path)

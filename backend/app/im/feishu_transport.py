@@ -14,7 +14,6 @@ import threading
 import time
 import json
 import base64
-import tempfile
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -22,6 +21,7 @@ from urllib.parse import quote
 
 from .contracts import ImEndpoint
 from .approval_interactions import approval_resolved_card_payload, parse_feishu_card_callback
+from ..attachments.file_validation import MAX_FILE_BYTES, MAX_GLOBAL_ATTACHMENT_BYTES
 from ..attachments.image_validation import normalize_image
 
 logger = logging.getLogger(__name__)
@@ -31,6 +31,7 @@ _SUBJECT_NAME_CACHE_TTL_SECONDS = 3600.0
 _SUBJECT_NAME_REQUEST_TIMEOUT_SECONDS = 2.0
 _GATEWAY_MEDIA_MAX_AGE_SECONDS = 3600.0
 _GATEWAY_MEDIA_CLEANUP_INTERVAL_SECONDS = 15 * 60
+_MAX_INBOUND_MEDIA_BYTES = MAX_FILE_BYTES
 
 
 class _LarkWebSocketLoopProxy:
@@ -117,6 +118,7 @@ class FeishuGatewayTransport:
         self._approval_failure_notified: set[tuple[str, str, str]] = set()
         self._store: Any | None = None
         self._media_root: Path | None = None
+        self._media_cache_lock = threading.Lock()
         self._attachment_reader: Callable[[str], bytes] | None = None
 
     def set_store(self, store: Any) -> None:
@@ -227,7 +229,7 @@ class FeishuGatewayTransport:
                 from harness_gateway.channels.feishu import FeishuChannel, FeishuConfig
                 from harness_gateway.manager import ChannelManager
                 from harness_gateway.media import FileSystemMediaBackend
-                from harness_gateway.models import ChannelSubject, InboundMessage, MessageEvent
+                from harness_gateway.models import ChannelSubject, FileContent, InboundMessage, MessageEvent
                 from harness_gateway.utils import extract_text
             except ImportError as exc:
                 logger.exception("The configured Feishu channel dependencies are unavailable")
@@ -248,6 +250,45 @@ class FeishuGatewayTransport:
                     self.hydro_channel_id = hydro_channel_id
                     self.hydro_status = "starting"
                     self._hydro_card_action_handler: Callable[[Any], Any] | None = None
+                    self._hydro_oversized_media_urls: set[str] = set()
+
+                def _mark_oversized_media(self, url: str) -> None:
+                    if len(self._hydro_oversized_media_urls) >= 128:
+                        self._hydro_oversized_media_urls.clear()
+                    self._hydro_oversized_media_urls.add(url)
+
+                async def fetch_remote_media(self, url: str) -> tuple[bytes, str]:
+                    """Bound downloads before remote media reaches the cache."""
+                    if url in self._hydro_oversized_media_urls:
+                        raise ValueError("Files must be 100 MiB or smaller")
+                    http = await self._ensure_http()
+                    headers: dict[str, str] = {}
+                    if "open.feishu.cn" in url or "open-apis" in url:
+                        headers["Authorization"] = f"Bearer {await self._refresh_token()}"
+                    async with http.get(url, headers=headers) as response:
+                        response.raise_for_status()
+                        content_length = getattr(response, "content_length", None)
+                        if content_length is not None and content_length > _MAX_INBOUND_MEDIA_BYTES:
+                            self._mark_oversized_media(url)
+                            raise ValueError("Files must be 100 MiB or smaller")
+                        chunks: list[bytes] = []
+                        total = 0
+                        async for chunk in response.content.iter_chunked(1024 * 1024):
+                            total += len(chunk)
+                            if total > _MAX_INBOUND_MEDIA_BYTES:
+                                self._mark_oversized_media(url)
+                                raise ValueError("Files must be 100 MiB or smaller")
+                            chunks.append(chunk)
+                        return b"".join(chunks), response.content_type or "application/octet-stream"
+
+                async def _send_media(self, subject: Any, media: Any) -> None:
+                    """Propagate file upload errors so Gateway records a failed receipt."""
+                    if not isinstance(media, FileContent):
+                        await super()._send_media(subject, media)
+                        return
+                    file_key = await self._upload_file_to_feishu(media)
+                    content = json.dumps({"file_key": file_key, "file_name": media.filename or "file"})
+                    await self._deliver(subject, msg_type="file", content=content)
 
                 async def start(self) -> None:
                     self.hydro_status = "connecting"
@@ -382,6 +423,14 @@ class FeishuGatewayTransport:
                             channel = owner._channels.get(endpoint.channel_id)
                             if channel is None:
                                 raise RuntimeError("Feishu channel is not running")
+                            file_url = str(getattr(file, "url", "") or "")
+                            if file_url and file_url in channel._hydro_oversized_media_urls:
+                                await owner.send(endpoint, {
+                                    "kind": "message.rejected",
+                                    "payload": {"text": "文件超过 100 MiB 限制，未加入共享会话。"},
+                                })
+                                yield MessageEvent.completed()
+                                return
                             backend = channel.media_backend
                             local_path = str(getattr(file, "local_path", "") or "").strip()
                             source_path: Path | None = None
@@ -398,15 +447,12 @@ class FeishuGatewayTransport:
                                     except (OSError, ValueError):
                                         source_path = None
                             if source_path is None:
-                                raw, _mime = await channel.load_media_bytes(file)
-                                media_root = owner._media_root or (Path(tempfile.gettempdir()) / "hydroagent-gateway-media")
-                                media_root.mkdir(parents=True, exist_ok=True)
-                                with tempfile.NamedTemporaryFile(
-                                    dir=media_root, prefix=".incoming-", suffix=".upload", delete=False,
-                                ) as handle:
-                                    handle.write(raw)
-                                    source_path = Path(handle.name)
-                                    temporary_path = source_path
+                                await owner.send(endpoint, {
+                                    "kind": "message.rejected",
+                                    "payload": {"text": "文件未能安全保存到临时区，未加入共享会话，请稍后重试。"},
+                                })
+                                yield MessageEvent.completed()
+                                return
                             file_part = (filename, source_path)
                         source_metadata = owner._source_metadata_for_endpoint(message, endpoint)
                         sender_id = source_metadata.get("sender_id")
@@ -515,7 +561,19 @@ class FeishuGatewayTransport:
             class ExpiringFileSystemMediaBackend(FileSystemMediaBackend):
                 async def save(self, data: bytes, key: str) -> None:
                     owner._cleanup_stale_gateway_media(media_root)
-                    await super().save(data, key)
+                    with owner._media_cache_lock:
+                        cached_bytes = sum(
+                            path.stat().st_size
+                            for path in media_root.rglob("*")
+                            if path.is_file() and not path.is_symlink()
+                        )
+                        stored_bytes = (
+                            owner._store.total_attachment_bytes()
+                            if owner._store is not None else 0
+                        )
+                        if cached_bytes + stored_bytes + len(data) > MAX_GLOBAL_ATTACHMENT_BYTES:
+                            raise ValueError("HydroAgent attachment storage has reached its 10 GiB limit")
+                        await super().save(data, key)
 
             self._manager = ChannelManager(
                 channels=channels,

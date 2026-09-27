@@ -277,7 +277,9 @@ export function App() {
 
   function previewMessageImage(attachment: MessageAttachment) {
     if (attachment.kind === "file") {
-      void api.openAttachmentExternally(attachment.id);
+      void api.openAttachmentExternally(attachment.id).catch((error) => {
+        dispatch({ type: "SET", key: "notice", value: (error as Error).message });
+      });
       return;
     }
     const conversationId = state.conversation?.conversation.id;

@@ -156,6 +156,8 @@ im_binding_wizards = BindingWizardRegistry()
 fake_im_transport = FakeImTransport()
 feishu_im_transport = FeishuGatewayTransport()
 feishu_im_transport.set_store(store)
+feishu_im_transport.set_attachment_reader(service.attachments.read)
+feishu_im_transport.set_media_root(STATE_ROOT / "runtime" / "gateway-media")
 im_transport = CompositeImTransport(fake_im_transport, feishu_im_transport)
 im_gateway = ImGateway(im_binding_registry, store, service, im_transport)
 feishu_im_transport.set_approval_callback(im_gateway.handle_approval_interaction)
@@ -223,10 +225,13 @@ async def _handle_feishu_inbound(
     text: str,
     *,
     source_metadata: dict[str, str] | None = None,
+    image_part: tuple[str, bytes] | None = None,
 ) -> dict[str, Any]:
     binding = await im_binding_registry.binding_for_endpoint(endpoint.key)
     if binding is None:
         return await im_binding_wizard.handle(endpoint, text)
+    if await asyncio.to_thread(store.im_inbound_result, endpoint.key, platform_message_id):
+        return {"duplicate": True, "conversation_id": binding.conversation_id}
     await im_binding_registry.refresh_endpoint(endpoint)
     if binding.state != "active":
         await im_transport.send(endpoint, {
@@ -237,9 +242,33 @@ async def _handle_feishu_inbound(
     control_result = await im_binding_wizard.handle_active(endpoint, binding.generation, text)
     if control_result is not None:
         return control_result
-    return await conversation_ingress.accept(
-        endpoint, platform_message_id, text, source_metadata=source_metadata,
-    )
+    attachment_ids: tuple[str, ...] = ()
+    if image_part is not None:
+        attachment = await asyncio.to_thread(
+            service.attachments.create_image_draft,
+            binding.conversation_id,
+            image_part[0] or "image",
+            image_part[1],
+        )
+        attachment_ids = (attachment.id,)
+    try:
+        result = await conversation_ingress.accept(
+            endpoint, platform_message_id, text, source_metadata=source_metadata,
+            attachment_ids=attachment_ids,
+        )
+    except Exception:
+        if attachment_ids:
+            await asyncio.to_thread(
+                service.attachments.delete_draft, attachment_ids[0], binding.conversation_id,
+            )
+        raise
+    if result.get("duplicate") and attachment_ids:
+        await asyncio.to_thread(
+            service.attachments.delete_draft, attachment_ids[0], binding.conversation_id,
+        )
+    if attachment_ids:
+        result["attachment_ids"] = attachment_ids
+    return result
 
 
 async def _reload_feishu_channels() -> None:

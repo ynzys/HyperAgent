@@ -13,6 +13,7 @@ from .bindings import BindingRegistry, KeyedAsyncLockPool
 from .contracts import ImEndpoint
 from .approval_interactions import ApprovalInteractionRegistry, approval_card_payload
 from ..models import ApprovalDecision
+from ..attachments.vision import attachment_marker
 
 
 class ImTransport(Protocol):
@@ -116,11 +117,12 @@ class ConversationIngress:
         text: str,
         *,
         source_metadata: dict[str, str] | None = None,
+        attachment_ids: tuple[str, ...] = (),
     ) -> dict[str, Any]:
         if not platform_message_id.strip():
             raise ValueError("A platform message ID is required")
-        if not text.strip():
-            raise ValueError("Message text cannot be empty")
+        if not text.strip() and not attachment_ids:
+            raise ValueError("Message text or an attachment is required")
         async with self._endpoint_locks.hold(endpoint.key):
             binding = await self.registry.binding_for_endpoint(endpoint.key)
             if binding is None or binding.endpoint.key != endpoint.key or binding.state != "active":
@@ -153,8 +155,12 @@ class ConversationIngress:
                 **endpoint.model_dump(),
                 "metadata": safe_source_metadata,
             }
+            run_content = text.strip()
+            if attachment_ids:
+                markers = "\n".join(attachment_marker(item) for item in attachment_ids)
+                run_content = f"{run_content}\n{markers}".strip()
             message, run, queued = await self.service.start(
-                binding.conversation_id, text, im_source=source,
+                binding.conversation_id, run_content, attachment_ids=attachment_ids, im_source=source,
             )
             await self.gateway.publish_input(
                 run.id, binding.conversation_id, message.id, text,
@@ -162,6 +168,7 @@ class ConversationIngress:
                  "subject_id": endpoint.subject_id, "channel_name": endpoint.channel_name,
                  "subject_name": endpoint.display_name if endpoint.subject_type == "group" else None,
                  **safe_source_metadata},
+                attachment_ids=attachment_ids,
                 exclude_endpoint_key=endpoint.key,
             )
             self.gateway.attach_run(run.id)
@@ -337,10 +344,11 @@ class ImGateway:
 
     async def publish_input(
         self, run_id: str, conversation_id: str, message_id: str, text: str, source: dict[str, Any],
-        *, exclude_endpoint_key: str | None = None,
+        *, attachment_ids: tuple[str, ...] = (), exclude_endpoint_key: str | None = None,
     ) -> None:
         await self._fanout(run_id, conversation_id, 0, "message.accepted", {
             "message_id": message_id, "text": text, "source": source,
+            "attachment_ids": list(attachment_ids),
         }, exclude_endpoint_key=exclude_endpoint_key)
 
     async def _relay_run(self, run_id: str) -> None:

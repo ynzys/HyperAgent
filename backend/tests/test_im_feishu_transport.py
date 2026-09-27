@@ -120,6 +120,25 @@ def test_text_adapter_formats_shared_events_and_join_snapshot() -> None:
     assert "用户：previous" in snapshot
 
 
+def test_text_adapter_keeps_source_label_for_image_only_shared_message() -> None:
+    accepted = FeishuGatewayTransport._render_text({
+        "kind": "message.accepted",
+        "payload": {
+            "text": "",
+            "source": {
+                "provider": "feishu",
+                "subject_type": "direct",
+                "sender_name": "端点1用户",
+                "sender_id": "ou_endpoint_1",
+                "channel_name": "HydroAgent1",
+            },
+            "attachment_ids": ["image-1"],
+        },
+    })
+
+    assert accepted == "【飞书 · 端点1用户 · 私聊 · HydroAgent1】"
+
+
 def test_text_adapter_uses_endpoint_name_for_shared_message_source() -> None:
     group = FeishuGatewayTransport._render_text({
         "kind": "message.accepted",

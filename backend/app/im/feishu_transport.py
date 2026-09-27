@@ -1065,7 +1065,7 @@ class FeishuGatewayTransport:
             source = payload.get("source") if isinstance(payload.get("source"), dict) else {}
             name = FeishuGatewayTransport._render_source_label(source)
             text = str(payload.get("text") or "")
-            return f"【{name}】\n{text}" if text else None
+            return f"【{name}】\n{text}" if text else f"【{name}】"
         if kind in {"assistant.message", "assistant_delta"}:
             text = payload.get("text", payload.get("delta", ""))
             return f"【HydroAgent】\n{text}" if isinstance(text, str) and text else None

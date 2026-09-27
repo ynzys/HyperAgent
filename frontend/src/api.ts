@@ -181,7 +181,7 @@ export type ImEndpointActionResult = { snapshot: ImBindingSnapshot; join_status:
 export type ImJoinRetryResult = { endpoint_key: string; join_status: "delivered" | "failed" | "skipped_unbound"; error: string | null };
 export type ImDeliveryReceipt = { conversation_id: string; endpoint_key: string; generation: number; kind: string; status: "pending" | "delivered" | "failed" | "skipped_unbound"; error: string | null; created_at: string };
 export type ImStatusEvent = { sequence: number; instance_id: string; kind: "im.bindings.changed"; conversation_id: string; snapshot: ImBindingSnapshot };
-export type MessageAttachment = { id: string; original_name: string; media_type: string; byte_size: number; kind?: "image" | "file"; width: number | null; height: number | null; created_at: string };
+export type MessageAttachment = { id: string; original_name: string; media_type: string; byte_size: number; kind?: "image" | "file" | "audio" | "video"; width: number | null; height: number | null; created_at: string };
 export type Message = { id: string; run_id?: string | null; role: "user" | "assistant" | "system"; content: string; state: string; created_at: string; completed_at?: string | null; attachments?: MessageAttachment[]; source?: ImMessageSource | null };
 export type RunCapabilitySummary = {
   version: "run_capability_summary.v1" | string;
@@ -800,7 +800,7 @@ function validateMessage(value: unknown, label = "message response"): Message {
       original_name: expectString(attachment, "original_name", itemLabel),
       media_type: expectString(attachment, "media_type", itemLabel),
       byte_size: expectNumber(attachment, "byte_size", itemLabel),
-      kind: (attachment.kind === "file" || !String(attachment.media_type).startsWith("image/") ? "file" : "image") as "file" | "image",
+      kind: (attachment.kind === "audio" || attachment.kind === "video" ? attachment.kind : attachment.kind === "file" || !String(attachment.media_type).startsWith("image/") ? "file" : "image") as "file" | "image" | "audio" | "video",
       width: typeof attachment.width === "number" ? attachment.width : null,
       height: typeof attachment.height === "number" ? attachment.height : null,
       created_at: expectString(attachment, "created_at", itemLabel),
@@ -1033,7 +1033,7 @@ async function uploadImageAttachment(conversationId: string, file: File): Promis
       original_name: expectString(record, "original_name", "image attachment response"),
       media_type: expectString(record, "media_type", "image attachment response"),
       byte_size: expectNumber(record, "byte_size", "image attachment response"),
-      kind: record.kind === "file" ? "file" : "image",
+      kind: record.kind === "audio" || record.kind === "video" ? record.kind : record.kind === "file" ? "file" : "image",
       width: typeof record.width === "number" ? record.width : null,
       height: typeof record.height === "number" ? record.height : null,
       created_at: expectString(record, "created_at", "image attachment response"),
@@ -1051,7 +1051,7 @@ async function uploadFileAttachment(conversationId: string, file: File): Promise
       original_name: expectString(record, "original_name", "file attachment response"),
       media_type: expectString(record, "media_type", "file attachment response"),
       byte_size: expectNumber(record, "byte_size", "file attachment response"),
-      kind: "file",
+      kind: record.kind === "audio" || record.kind === "video" ? record.kind : "file",
       width: null,
       height: null,
       created_at: expectString(record, "created_at", "file attachment response"),

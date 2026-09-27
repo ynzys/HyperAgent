@@ -39,6 +39,7 @@ from .product import (
 )
 from .agents import AgentManager
 from .attachments.file_validation import MAX_FILE_BYTES, InvalidFile
+from .attachments.audio_video_validation import media_kind_for_name
 from .im import BindingRegistry, BindingWizardRegistry, FakeImTransport, ImBinding, ImEndpoint, ImStatusHub
 from .im.binding_wizard import ImBindingWizard
 from .im.approval_interactions import parse_feishu_card_callback
@@ -254,8 +255,11 @@ async def _handle_feishu_inbound(
         )
         attachment_ids = (attachment.id,)
     elif file_part is not None:
+        create_attachment = (service.attachments.create_media_draft_from_path
+                             if media_kind_for_name(file_part[0] or "file") else
+                             service.attachments.create_file_draft_from_path)
         attachment = await asyncio.to_thread(
-            service.attachments.create_file_draft_from_path,
+            create_attachment,
             binding.conversation_id,
             file_part[0] or "file",
             file_part[1],
@@ -3015,8 +3019,11 @@ async def upload_file_attachment(conversation_id: str, file: UploadFile = File(.
                 output.write(chunk)
             output.flush()
             os.fsync(output.fileno())
+        create_attachment = (service.attachments.create_media_draft_from_path
+                             if media_kind_for_name(file.filename or "attachment") else
+                             service.attachments.create_file_draft_from_path)
         stored = await asyncio.to_thread(
-            service.attachments.create_file_draft_from_path,
+            create_attachment,
             conversation_id,
             file.filename or "attachment",
             temporary_path,
@@ -3074,9 +3081,12 @@ def image_attachment_blob(attachment_id: str):
         # instead of rendering in the application's WebView.
         "Cache-Control": "no-cache, private",
     }
-    if not attachment.media_type.startswith("image/"):
+    if not attachment.media_type.startswith(("image/", "audio/", "video/")):
         safe_name = attachment.original_name.replace('"', "")
         headers["Content-Disposition"] = f"attachment; filename*=UTF-8''{quote(safe_name)}"
+    elif attachment.media_type.startswith(("audio/", "video/")):
+        safe_name = attachment.original_name.replace('"', "")
+        headers["Content-Disposition"] = f"inline; filename*=UTF-8''{quote(safe_name)}"
     return FileResponse(
         path,
         media_type=attachment.media_type,

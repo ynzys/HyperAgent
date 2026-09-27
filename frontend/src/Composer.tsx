@@ -42,6 +42,7 @@ const MAX_FILE_ATTACHMENT_BYTES = 100 * 1024 * 1024;
 const MAX_MESSAGE_ATTACHMENT_BYTES = 200 * 1024 * 1024;
 const SUPPORTED_IMAGE_MEDIA_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
 const SUPPORTED_FILE_EXTENSIONS = new Set([".txt", ".md", ".csv", ".json", ".html", ".htm", ".pdf", ".docx", ".xlsx", ".pptx"]);
+const SUPPORTED_MEDIA_EXTENSIONS = new Set([".aac", ".flac", ".m4a", ".mp3", ".oga", ".ogg", ".opus", ".wav", ".weba", ".avi", ".mkv", ".mov", ".mp4", ".mpeg", ".mpg", ".webm"]);
 
 function explicitDelegateFor(content: string, selectedAgents: string[], agentMode: AgentMode) {
   if (agentMode !== "delegate") return undefined;
@@ -174,12 +175,16 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
     const images = imageFiles.filter((file) => SUPPORTED_IMAGE_MEDIA_TYPES.has(file.type));
     const unsupportedImages = imageFiles.filter((file) => !SUPPORTED_IMAGE_MEDIA_TYPES.has(file.type));
     const regularFiles = files.filter((file) => !file.type.startsWith("image/"));
-    const supportedFiles = regularFiles.filter((file) => SUPPORTED_FILE_EXTENSIONS.has(`.${file.name.split(".").pop()?.toLowerCase() || ""}`));
+    const audioVideoFiles = regularFiles.filter((file) => SUPPORTED_MEDIA_EXTENSIONS.has(`.${file.name.split(".").pop()?.toLowerCase() || ""}`));
+    const supportedFiles = regularFiles.filter((file) => SUPPORTED_FILE_EXTENSIONS.has(`.${file.name.split(".").pop()?.toLowerCase() || ""}`) || audioVideoFiles.includes(file));
     const unsupported = regularFiles.filter((file) => !supportedFiles.includes(file));
     const oversizedImages = images.filter((file) => file.size > MAX_IMAGE_ATTACHMENT_BYTES);
     const oversizedFiles = supportedFiles.filter((file) => file.size > MAX_FILE_ATTACHMENT_BYTES);
     const remainingSlots = Math.max(0, 8 - pendingImageAttachments.length);
-    const valid = [...images.filter((file) => file.size <= MAX_IMAGE_ATTACHMENT_BYTES), ...supportedFiles.filter((file) => file.size <= MAX_FILE_ATTACHMENT_BYTES)];
+    let valid = [...images.filter((file) => file.size <= MAX_IMAGE_ATTACHMENT_BYTES), ...supportedFiles.filter((file) => file.size <= MAX_FILE_ATTACHMENT_BYTES)];
+    const hasMedia = audioVideoFiles.length > 0 || pendingImageAttachments.some((attachment) => attachment.kind === "audio" || attachment.kind === "video");
+    const mediaConflict = hasMedia && (valid.length + pendingImageAttachments.length > 1);
+    if (mediaConflict) valid = [];
     const candidates: File[] = [];
     let totalBytes = pendingImageAttachments.reduce((total, attachment) => total + attachment.byte_size, 0);
     for (const file of valid) {
@@ -189,7 +194,7 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
       totalBytes += file.size;
     }
     const exceedsMessageLimit = candidates.length < Math.min(valid.length, remainingSlots);
-    const validationErrors = [unsupportedImages.length ? t("chat.unsupportedImage", { names: fileNames(unsupportedImages) }) : null, unsupported.length ? t("chat.unsupportedAttachment", { names: fileNames(unsupported) }) : null, oversizedImages.length ? t("chat.imageTooLarge", { names: fileNames(oversizedImages) }) : null, oversizedFiles.length ? t("chat.attachmentTooLarge", { names: fileNames(oversizedFiles) }) : null, valid.length > remainingSlots ? t("chat.attachmentLimit") : null, exceedsMessageLimit ? t("chat.attachmentMessageLimit") : null].filter((message): message is string => Boolean(message));
+    const validationErrors = [unsupportedImages.length ? t("chat.unsupportedImage", { names: fileNames(unsupportedImages) }) : null, unsupported.length ? t("chat.unsupportedAttachment", { names: fileNames(unsupported) }) : null, oversizedImages.length ? t("chat.imageTooLarge", { names: fileNames(oversizedImages) }) : null, oversizedFiles.length ? t("chat.attachmentTooLarge", { names: fileNames(oversizedFiles) }) : null, mediaConflict ? t("chat.singleMediaAttachment") : null, valid.length > remainingSlots ? t("chat.attachmentLimit") : null, exceedsMessageLimit ? t("chat.attachmentMessageLimit") : null].filter((message): message is string => Boolean(message));
     if (!candidates.length) { setAttachmentError(validationErrors.join(" ") || t("chat.selectAttachment")); return; }
     setAttachmentUploadCount(candidates.length); setAttachmentError(validationErrors.join(" ") || null);
     try {
@@ -205,7 +210,11 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
   }
 
   async function removeImageAttachment(attachment: MessageAttachment) {
-    try { await api.deleteImageAttachment(conversationId, attachment.id); updatePendingImageAttachments((current) => current.filter((item) => item.id !== attachment.id)); }
+    try {
+      await api.deleteImageAttachment(conversationId, attachment.id);
+      updatePendingImageAttachments((current) => current.filter((item) => item.id !== attachment.id));
+      setAttachmentError((current) => current?.replace(t("chat.singleMediaAttachment"), "").trim() || null);
+    }
     catch (error) { setAttachmentError((error as Error).message || t("chat.unableRemoveImage")); }
   }
   function pasteImages(event: ClipboardEvent<HTMLTextAreaElement>) {

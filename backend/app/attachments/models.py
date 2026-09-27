@@ -26,7 +26,9 @@ class StoredAttachment:
             original_name=self.original_name,
             media_type=self.media_type,
             byte_size=self.byte_size,
-            kind="image" if self.media_type.startswith("image/") else "file",
+            kind=("image" if self.media_type.startswith("image/") else
+                  "audio" if self.media_type.startswith("audio/") else
+                  "video" if self.media_type.startswith("video/") else "file"),
             width=self.width if self.media_type.startswith("image/") else None,
             height=self.height if self.media_type.startswith("image/") else None,
             created_at=self.created_at,

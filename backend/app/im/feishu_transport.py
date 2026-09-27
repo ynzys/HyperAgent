@@ -283,11 +283,13 @@ class FeishuGatewayTransport:
 
                 async def _send_media(self, subject: Any, media: Any) -> None:
                     """Propagate file upload errors so Gateway records a failed receipt."""
-                    if not isinstance(media, FileContent):
+                    from harness_gateway.models import AudioContent
+                    if not isinstance(media, (FileContent, AudioContent)):
                         await super()._send_media(subject, media)
                         return
                     file_key = await self._upload_file_to_feishu(media)
-                    content = json.dumps({"file_key": file_key, "file_name": media.filename or "file"})
+                    filename = (media.filename or "file") if isinstance(media, FileContent) else "audio"
+                    content = json.dumps({"file_key": file_key, "file_name": filename})
                     await self._deliver(subject, msg_type="file", content=content)
 
                 async def start(self) -> None:
@@ -374,21 +376,21 @@ class FeishuGatewayTransport:
                         if getattr(part, "type", "") != "text"
                     ]
                     image_parts = [part for part in media_parts if getattr(part, "type", "") == "image"]
-                    file_parts = [part for part in media_parts if getattr(part, "type", "") == "file"]
+                    file_parts = [part for part in media_parts if getattr(part, "type", "") in {"file", "audio", "video"}]
                     file_message = bool(file_parts)
                     unsupported_media = [
                         part for part in media_parts
-                        if getattr(part, "type", "") not in {"image", "file"}
+                        if getattr(part, "type", "") not in {"image", "file", "audio", "video"}
                     ]
                     if unsupported_media or len(image_parts) > 1 or len(file_parts) > 1 or (image_parts and file_parts):
                         await owner.send(endpoint, {
                             "kind": "message.rejected",
-                            "payload": {"text": "当前支持一张图片或一个普通文件，可附带文字；音频、视频和多附件暂不支持。"},
+                            "payload": {"text": "当前支持一张图片、一个普通文件或一个音视频，可附带文字；多附件暂不支持。"},
                         })
                     elif not text and not image_parts and not file_parts:
                         await owner.send(endpoint, {
                             "kind": "message.rejected",
-                            "payload": {"text": "请发送文字、图片或一个普通文件后重试。"},
+                            "payload": {"text": "请发送文字、图片、普通文件或一个音视频后重试。"},
                         })
                     elif owner._inbound_handler is None:
                         raise RuntimeError("Feishu inbound handler is unavailable")
@@ -413,13 +415,6 @@ class FeishuGatewayTransport:
                         elif file_parts:
                             file = file_parts[0]
                             filename = str(getattr(file, "filename", "") or "").strip()
-                            if not filename:
-                                await owner.send(endpoint, {
-                                    "kind": "message.rejected",
-                                    "payload": {"text": "文件缺少文件名，无法安全处理。"},
-                                })
-                                yield MessageEvent.completed()
-                                return
                             channel = owner._channels.get(endpoint.channel_id)
                             if channel is None:
                                 raise RuntimeError("Feishu channel is not running")
@@ -446,6 +441,18 @@ class FeishuGatewayTransport:
                                                 source_path = candidate
                                     except (OSError, ValueError):
                                         source_path = None
+                            if not filename and source_path is not None:
+                                filename = source_path.name
+                            if not filename:
+                                media_kind = str(getattr(file, "type", ""))
+                                filename = "attachment.mp3" if media_kind == "audio" else "attachment.mp4" if media_kind == "video" else ""
+                            if not filename:
+                                await owner.send(endpoint, {
+                                    "kind": "message.rejected",
+                                    "payload": {"text": "文件缺少文件名，无法安全处理。"},
+                                })
+                                yield MessageEvent.completed()
+                                return
                             if source_path is None:
                                 await owner.send(endpoint, {
                                     "kind": "message.rejected",
@@ -1200,6 +1207,9 @@ class FeishuGatewayTransport:
         if stored.media_type.startswith("image/"):
             from harness_gateway.models import ImageContent
             return ImageContent(data=encoded, mime_type=stored.media_type, alt_text=stored.original_name)
+        if stored.media_type.startswith("audio/"):
+            from harness_gateway.models import AudioContent
+            return AudioContent(data=encoded, mime_type=stored.media_type, size=stored.byte_size)
         from harness_gateway.models import FileContent
         return FileContent(
             data=encoded,

@@ -407,6 +407,25 @@ describe("MessageView", () => {
     expect(onOpen).toHaveBeenCalledWith(attachment);
   });
 
+  it("renders controlled native audio and video players for media attachments", () => {
+    const now = new Date().toISOString();
+    const message = { id: "media-message", role: "user" as const, content: "", state: "complete", created_at: now, attachments: [
+      { id: "audio-media", original_name: "voice.mp3", media_type: "audio/mpeg", byte_size: 1024, kind: "audio" as const, width: null, height: null, created_at: now },
+      { id: "video-media", original_name: "clip.mp4", media_type: "video/mp4", byte_size: 2048, kind: "video" as const, width: null, height: null, created_at: now },
+    ] };
+
+    render(<MessageView message={message} />);
+
+    const audio = document.querySelector("audio") as HTMLAudioElement;
+    const video = document.querySelector("video") as HTMLVideoElement;
+    expect(audio.controls).toBe(true);
+    expect(audio.preload).toBe("none");
+    expect(audio.src).toContain("/attachments/audio-media/blob");
+    expect(video.controls).toBe(true);
+    expect(video.preload).toBe("none");
+    expect(video.src).toContain("/attachments/video-media/blob");
+  });
+
   it("replaces an unavailable attachment thumbnail with a clear local-data status", () => {
     const attachment = { id: "missing-image", original_name: "reference.png", media_type: "image/png", byte_size: 128, width: 16, height: 8, created_at: "2026-08-15T09:00:00.000Z" };
     const message = { id: "missing-image-message", role: "user" as const, content: "Please inspect this", state: "complete", created_at: "2026-08-15T09:00:00.000Z", attachments: [attachment] };

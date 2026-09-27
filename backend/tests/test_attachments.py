@@ -77,6 +77,23 @@ def test_file_attachment_is_stored_and_reported_as_unreadable_to_model(tmp_path:
     assert "private note" not in hydrated
 
 
+def test_audio_video_attachment_is_scanned_stored_and_typed(tmp_path: Path, monkeypatch):
+    store, _project, conversation, attachments = attachment_context(tmp_path)
+    source = tmp_path / "voice.mp3"
+    source.write_bytes(b"safe media")
+    scanned: list[Path] = []
+    monkeypatch.setattr("app.attachments.service.validate_audio_video", lambda path, _name: ("audio/mpeg", path.stat().st_size))
+    monkeypatch.setattr("app.attachments.service.scan_file", scanned.append)
+
+    stored = attachments.create_media_draft_from_path(conversation.id, source.name, source)
+
+    assert scanned == [source]
+    assert stored.descriptor().kind == "audio"
+    assert stored.media_type == "audio/mpeg"
+    assert attachments.read(stored.storage_key) == b"safe media"
+    assert store.attachment(stored.id).byte_size == len(b"safe media")
+
+
 def test_file_attachment_rejects_invalid_text_before_scan(tmp_path: Path, monkeypatch):
     _store, _project, conversation, attachments = attachment_context(tmp_path)
     source = tmp_path / "invalid.txt"

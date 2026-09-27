@@ -280,6 +280,11 @@
   object-fit: cover;
 }
 
+.message-audio-attachment { width: min(360px, 100%); }
+.message-video-attachment { width: min(480px, 100%); max-height: 320px; border-radius: var(--radius-md); background: var(--surface-subtle); }
+.message-media-attachment { display: grid; gap: 4px; width: min(480px, 100%); min-width: min(320px, calc(100vw - 48px)); }
+.message-media-attachment small { color: var(--text-muted); font-size: var(--font-size-meta); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 .message-image-attachment-unavailable {
   width: 100%;
   height: 100%;

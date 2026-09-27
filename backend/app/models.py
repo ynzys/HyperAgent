@@ -446,7 +446,7 @@ class MessageAttachment(BaseModel):
     original_name: str
     media_type: str
     byte_size: int
-    kind: Literal["image", "file"] = "image"
+    kind: Literal["image", "file", "audio", "video"] = "image"
     width: int | None = None
     height: int | None = None
     created_at: datetime

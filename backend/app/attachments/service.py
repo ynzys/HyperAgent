@@ -15,6 +15,7 @@ from .file_validation import (
     scan_file,
     validate_file,
 )
+from .audio_video_validation import validate_audio_video
 from .models import StoredAttachment
 from .storage import AttachmentStorage
 from ..store import Store
@@ -97,6 +98,32 @@ class AttachmentService:
                 height=0,
                 sha256=self._sha256_file(source),
                 storage_key=storage_key,
+            )
+        except Exception:
+            self.storage.delete(storage_key)
+            raise
+
+    def create_media_draft_from_path(self, conversation_id: str, original_name: str, source: Path) -> StoredAttachment:
+        """Validate and store one bounded, scanned audio or video draft."""
+        self.cleanup_drafts_if_due()
+        self.store.conversation_summary(conversation_id)
+        safe_name = Path(original_name.replace("\\", "/")).name.strip()[:255]
+        if not safe_name:
+            raise InvalidFile("The file name is empty")
+        media_type, byte_size = validate_audio_video(source, safe_name)
+        scan_file(source)
+        if self.store.attachment_bytes_for_conversation(conversation_id) + byte_size > MAX_CONVERSATION_ATTACHMENT_BYTES:
+            raise InvalidFile("This conversation has reached its 2 GiB attachment limit")
+        if self.store.total_attachment_bytes() + byte_size > MAX_GLOBAL_ATTACHMENT_BYTES:
+            raise InvalidFile("HydroAgent storage has reached its 10 GiB attachment limit")
+        attachment_id = str(uuid4())
+        extension = Path(safe_name).suffix.lower()
+        storage_key = self.storage.write_file(attachment_id, extension, source)
+        try:
+            return self.store.create_attachment(
+                attachment_id=attachment_id, conversation_id=conversation_id,
+                original_name=safe_name, media_type=media_type, byte_size=byte_size,
+                width=0, height=0, sha256=self._sha256_file(source), storage_key=storage_key,
             )
         except Exception:
             self.storage.delete(storage_key)

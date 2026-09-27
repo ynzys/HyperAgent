@@ -415,6 +415,62 @@ describe("Composer image attachments", () => {
     await waitFor(() => expect(onSend).toHaveBeenCalledWith("", [], [fileAttachment]));
   });
 
+  it("uploads one audio attachment for browser playback", async () => {
+    const audioAttachment = { ...attachment, id: "audio-1", original_name: "voice.mp3", media_type: "audio/mpeg", kind: "audio" as const, width: null, height: null };
+    const upload = vi.spyOn(api, "uploadFileAttachment").mockResolvedValue(audioAttachment);
+    const onSend = renderComposer();
+    const file = new File(["audio"], "voice.mp3", { type: "audio/mpeg" });
+
+    fireEvent.change(document.querySelector(".composer-image-input") as HTMLInputElement, { target: { files: [file] } });
+
+    expect(await screen.findByText("voice.mp3")).toBeInTheDocument();
+    expect(screen.getByTestId("composer-audio-icon")).toBeInTheDocument();
+    expect(document.querySelector(".composer-image-attachment img")).not.toBeInTheDocument();
+    expect(upload).toHaveBeenCalledWith("conversation-1", file);
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith("", [], [audioAttachment]));
+  });
+
+  it("shows a video icon for a selected video attachment", async () => {
+    const videoAttachment = { ...attachment, id: "video-1", original_name: "clip.mp4", media_type: "video/mp4", kind: "video" as const, width: null, height: null };
+    vi.spyOn(api, "uploadFileAttachment").mockResolvedValue(videoAttachment);
+    renderComposer();
+    fireEvent.change(document.querySelector(".composer-image-input") as HTMLInputElement, {
+      target: { files: [new File(["video"], "clip.mp4", { type: "video/mp4" })] },
+    });
+
+    expect(await screen.findByText("clip.mp4")).toBeInTheDocument();
+    expect(screen.getByTestId("composer-video-icon")).toBeInTheDocument();
+    expect(document.querySelector(".composer-image-attachment img")).not.toBeInTheDocument();
+  });
+
+  it("rejects mixing an audio/video attachment with another attachment", async () => {
+    vi.spyOn(api, "uploadFileAttachment").mockResolvedValue({ ...attachment, id: "audio-1", original_name: "voice.mp3", media_type: "audio/mpeg", kind: "audio", width: null, height: null });
+    renderComposer();
+    const fileInput = document.querySelector(".composer-image-input") as HTMLInputElement;
+    fireEvent.change(fileInput, { target: { files: [new File(["audio"], "voice.mp3", { type: "audio/mpeg" }), new File(["text"], "notes.txt", { type: "text/plain" })] } });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Only one audio or video attachment can be sent per message, without other attachments.");
+    expect(api.uploadFileAttachment).not.toHaveBeenCalled();
+  });
+
+  it("clears the media conflict warning after removing the media attachment", async () => {
+    const audioAttachment = { ...attachment, id: "audio-1", original_name: "voice.mp3", media_type: "audio/mpeg", kind: "audio" as const, width: null, height: null };
+    vi.spyOn(api, "uploadFileAttachment").mockResolvedValue(audioAttachment);
+    vi.spyOn(api, "deleteImageAttachment").mockResolvedValue({ ok: true });
+    renderComposer();
+    const fileInput = document.querySelector(".composer-image-input") as HTMLInputElement;
+
+    fireEvent.change(fileInput, { target: { files: [new File(["audio"], "voice.mp3", { type: "audio/mpeg" })] } });
+    expect(await screen.findByText("voice.mp3")).toBeInTheDocument();
+    fireEvent.change(fileInput, { target: { files: [new File(["text"], "notes.txt", { type: "text/plain" })] } });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Only one audio or video attachment can be sent per message, without other attachments.");
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove voice.mp3" }));
+
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+  });
+
   it("accepts pasted images and keeps successful uploads when another image fails", async () => {
     const upload = vi.spyOn(api, "uploadImageAttachment").mockResolvedValueOnce(attachment);
     renderComposer();

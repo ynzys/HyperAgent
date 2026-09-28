@@ -261,6 +261,16 @@ class FeishuGatewayTransport:
                         owner._normalize_feishu_media_payload(raw_payload),
                     )
 
+                @staticmethod
+                def _guess_feishu_file_type(filename: str, mime: str) -> str:
+                    # Only actual MP4 files use Feishu's native mp4/media
+                    # contract. These containers and audio formats stay
+                    # generic files so their upload and message types agree.
+                    suffix = Path(filename).suffix.casefold()
+                    if suffix in {".avi", ".mkv", ".mov", ".ogg", ".opus"}:
+                        return "stream"
+                    return FeishuChannel._guess_feishu_file_type(filename, mime)
+
                 def _mark_oversized_media(self, url: str) -> None:
                     if len(self._hydro_oversized_media_urls) >= 128:
                         self._hydro_oversized_media_urls.clear()

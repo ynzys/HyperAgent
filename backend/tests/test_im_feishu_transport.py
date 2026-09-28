@@ -316,6 +316,7 @@ def test_feishu_mp4_broadcast_uses_media_message_type(monkeypatch) -> None:
         }], receive)
         channel = transport._channels["bot-a"]
         delivered: dict[str, str] = {}
+        assert channel._guess_feishu_file_type("clip.mp4", "video/mp4") == "mp4"
 
         async def upload(_media):
             return "file_v3_video"
@@ -336,6 +337,69 @@ def test_feishu_mp4_broadcast_uses_media_message_type(monkeypatch) -> None:
 
         assert delivered["msg_type"] == "media"
         assert json.loads(delivered["content"]) == {"file_key": "file_v3_video"}
+
+    asyncio.run(scenario())
+
+
+def test_feishu_non_mp4_video_and_opus_audio_use_generic_file_type(monkeypatch) -> None:
+    from harness_gateway.channels.feishu import FeishuChannel
+
+    async def start_without_network(self):
+        self._running = True
+
+    async def stop_without_network(self):
+        self._running = False
+
+    monkeypatch.setattr(FeishuChannel, "start", start_without_network)
+    monkeypatch.setattr(FeishuChannel, "stop", stop_without_network)
+
+    async def scenario() -> None:
+        transport = FeishuGatewayTransport()
+
+        async def receive(*_args, **_kwargs):
+            return {}
+
+        await transport.start([{
+            "channel_id": "bot-a",
+            "enabled": True,
+            "configuration": {"app_id": "cli_enabled", "app_secret": "test-secret"},
+        }], receive)
+        channel = transport._channels["bot-a"]
+        uploaded_types: list[str] = []
+        delivered_types: list[str] = []
+
+        async def upload(media):
+            uploaded_types.append(channel._guess_feishu_file_type(media.filename, media.mime_type or ""))
+            return f"file-{len(uploaded_types)}"
+
+        async def deliver(_subject, *, msg_type, content):
+            delivered_types.append(msg_type)
+            assert json.loads(content)["file_name"]
+
+        channel._upload_file_to_feishu = upload
+        channel._deliver = deliver
+        media_files = (
+            ("clip.avi", "video/x-msvideo"),
+            ("clip.mkv", "video/x-matroska"),
+            ("clip.mov", "video/quicktime"),
+            ("voice.ogg", "audio/ogg"),
+            ("voice.opus", "audio/opus"),
+        )
+        try:
+            for filename, mime_type in media_files:
+                await channel._send_media(
+                    ChannelSubject(subject_id="ou_user"),
+                    FileContent(
+                        data=base64.b64encode(b"media").decode(),
+                        filename=filename,
+                        mime_type=mime_type,
+                    ),
+                )
+        finally:
+            await transport.stop()
+
+        assert uploaded_types == ["stream"] * len(media_files)
+        assert delivered_types == ["file"] * len(media_files)
 
     asyncio.run(scenario())
 

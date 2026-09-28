@@ -6,6 +6,9 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+- 完成 S4c 音频与视频附件闭环：桌面端支持常见音视频附件的受控播放，飞书入站执行隔离下载、扫描、配额和跨 endpoint 转发；AVI/MOV/MKV、OPUS/OGG 等非 MP4 媒体按通用文件类型安全投递，避免平台类型不匹配。
+- S4c 验收完成：后端虚拟环境全量测试 `813 passed`，Windows Defender 扫描器可用性已确认，真实飞书私聊和群聊音视频场景通过；暂不执行真实容器、媒体流、时长探测及音视频内容理解。
+
 ## [0.2.45] - 2026-09-22
 
 - 新增定时任务：到点自动跑一轮对话，结果留在任务自己的聊天里。在「设置 → 定时任务」新建，也可以从项目菜单或某个聊天的菜单直接加；一个聊天最多挂一个任务。

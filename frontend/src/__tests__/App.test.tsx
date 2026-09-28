@@ -146,6 +146,8 @@ describe("App transcript scrolling", () => {
     const projectExpander = await screen.findByLabelText(/(Expand|Collapse) chats for Demo/);
     if (projectExpander.getAttribute("aria-label")?.startsWith("Expand")) fireEvent.click(projectExpander);
     fireEvent.click((await screen.findByText("Existing chat")).closest("button")!);
+    await screen.findByText("Existing response");
+    fireEvent.click(await screen.findByRole("button", { name: "Expand IM connections" }));
     expect(await screen.findByText("No IM conversations connected")).toBeInTheDocument();
 
     const initialCalls = imBindings.mock.calls.length;
@@ -172,14 +174,16 @@ describe("App transcript scrolling", () => {
       });
     });
 
-    expect(await screen.findByText("User A")).toBeInTheDocument();
+    const bindingToggle = await screen.findByRole("button", { name: /IM connections/ });
+    if (bindingToggle.getAttribute("aria-expanded") !== "true") fireEvent.click(bindingToggle);
+    expect(await screen.findByText(/User A/)).toBeInTheDocument();
     expect(screen.getByText("Connecting")).toBeInTheDocument();
-    expect(screen.getByText("Feishu · bot-a · Direct")).toBeInTheDocument();
+    expect(screen.getByText(/Feishu · User A · Direct · bot-a/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Collapse IM connections" }));
     expect(screen.queryByText("User A")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Expand IM connections" }));
-    expect(await screen.findByText("User A")).toBeInTheDocument();
+    expect(await screen.findByText(/User A/)).toBeInTheDocument();
   });
 
   it("edits only the latest user message in place and sends its replacement", async () => {

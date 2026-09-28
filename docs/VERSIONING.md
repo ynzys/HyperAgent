@@ -1,12 +1,12 @@
 # HydroAgent 版本号规则
 
-HydroAgent 从 `0.1.0` 开始启用版本号规则。当前版本 `0.2.45` 是 `0.2.0` 运行时基线上的补丁版本，新增定时任务（到点自动跑一轮对话，可挂到已有聊天，侧栏一键启停），并把新建/编辑/查看任务统一到弹窗里完成。
+HydroAgent 从 `0.1.0` 开始启用版本号规则。当前版本 `0.2.46` 是 `0.2.0` 运行时基线上的补丁版本，完成 S4c 音视频附件闭环并通过自动化与真实飞书验收。
 
 ## 当前基线
 
-- 当前版本：`0.2.45`
+- 当前版本：`0.2.46`
 - 发布基线提交：`dfd9715`（HydroAgent 产品身份改名）
-- Git tag：`v0.2.45`
+- Git tag：`v0.2.46`
 - Changelog：[`CHANGELOG.md`](../CHANGELOG.md)
 
 ## 版本格式
@@ -20,6 +20,8 @@ MAJOR.MINOR.PATCH
 在 `0.x` 阶段，HydroAgent 仍处于产品边界快速收敛期，因此版本语义按下面规则执行。
 
 ## 递增规则
+
+- `0.2.46`：完成 S4c 音频与视频附件闭环，支持桌面端受控播放、飞书入站隔离下载/扫描/配额检查及跨 endpoint 转发；后端 `813 passed`、前端 `459 passed`，发行构建由 GitHub Actions 执行。
 
 - `0.2.45`：定时任务（到点自动跑一轮对话、任务列表、可挂到已有聊天、一个聊天一个任务、侧栏时钟标记一键启停）；新建/编辑/查看任务统一在弹窗里完成；归档聊天会停用其任务，跑着时「立即运行」被拒绝而非排队；弹窗补齐键盘操作。
 - `0.2.44`：macOS 发行物补齐 Developer ID Application 签名与 Apple notarization：CI 从受保护 secrets 读取证书和 App Store Connect API Key，签名、公证并装订 `.app`，单独公证和装订磁盘映像（Tauri 对 DMG 只签名不公证），校验 `.app` 与 updater 归档内 `.app` 的签名、票据和 Gatekeeper 评估，并新增签名 sidecar 启动冒烟测试；新增 PyInstaller `--onefile` sidecar 所需的 `entitlements.plist`；新增只构建不发布的 `validate` 发布模式；下载页把安装帮助入口移到发行卡片上方。

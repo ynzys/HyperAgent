@@ -251,7 +251,7 @@ export function ImSettings() {
   }
 
   return <section className="settings-page im-settings-page">
-    <header className="settings-page-header"><div><span className="eyebrow">{t("settings.runtime")}</span><h1>{t("settings.im")}</h1><p>{t("settings.imDescription")}</p></div></header>
+    <header className="settings-page-header"><div><span className="eyebrow">{t("settings.runtime")}</span><h1>{t("settings.im")}</h1><p>{t("settings.imDescription")}</p><p className="web-settings-section-description">{t("settings.imDeferredProviders")}</p></div></header>
     <div className="web-settings-form im-settings-form">
       <section className="appearance-section web-settings-section" aria-labelledby="im-feishu-heading">
         <div className="im-section-heading">

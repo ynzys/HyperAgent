@@ -139,6 +139,7 @@ export const settings = {
   "settings.compactThresholdHint": "Default: 85%. Compaction is calculated from each model's own context window.",
   "settings.webDescription": "Configure preview defaults and built-in Web Access limits.",
   "settings.imDescription": "Configure local Feishu bots for text messaging with shared desktop Conversations.",
+  "settings.imDeferredProviders": "DingTalk and WeCom integrations are deferred; this version does not enable or configure them.",
   "settings.imFeishuChannels": "Feishu bots",
   "settings.imFeishuSetupHint": "Create a custom app in the Feishu Open Platform, enable the bot, grant permissions to receive message events and send as the bot, then subscribe to im.message.receive_v1 over a long connection.",
   "settings.imAddFeishu": "Add Feishu bot",

@@ -139,6 +139,7 @@ export const settings = {
   "settings.compactThresholdHint": "默认：85%。压缩根据每个模型自身的上下文窗口计算。",
   "settings.webDescription": "配置预览区和内置网页访问能力的默认值。",
   "settings.imDescription": "配置本机飞书机器人，用于与桌面端共享 Conversation 的文本收发。",
+  "settings.imDeferredProviders": "钉钉和企业微信接入暂缓，当前版本不会启用或配置这两个平台。",
   "settings.imFeishuChannels": "飞书机器人",
   "settings.imFeishuSetupHint": "在飞书开放平台创建自建应用，启用机器人并授予接收消息事件与以机器人身份发送消息权限；使用长连接订阅 im.message.receive_v1。",
   "settings.imAddFeishu": "添加飞书机器人",

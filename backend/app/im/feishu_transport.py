@@ -355,7 +355,10 @@ class FeishuGatewayTransport:
                 def _on_ws_reconnecting(self) -> None:
                     self.hydro_status = "reconnecting"
                     self.hydro_reconnect_count += 1
-                    self.hydro_next_reconnect_at = owner._now_iso()
+                    # The SDK callback does not expose its backoff deadline;
+                    # leave this unset rather than presenting the callback
+                    # time as a predicted future reconnect.
+                    self.hydro_next_reconnect_at = None
                     owner._metrics["reconnects"] += 1
                     super()._on_ws_reconnecting()
 
@@ -711,6 +714,23 @@ class FeishuGatewayTransport:
             state["status"] = getattr(channel, "hydro_status", state.get("status", "error"))
             if state["status"] == "error":
                 state["error"] = "飞书连接失败，请检查 App ID、App Secret 和应用权限。"
+            for field in (
+                "last_connected_at",
+                "last_inbound_at",
+                "last_outbound_at",
+                "consecutive_failures",
+                "reconnect_count",
+                "next_reconnect_at",
+            ):
+                attribute = f"hydro_{field}"
+                if hasattr(channel, attribute):
+                    state[field] = getattr(channel, attribute)
+        state.setdefault("last_connected_at", None)
+        state.setdefault("last_inbound_at", None)
+        state.setdefault("last_outbound_at", None)
+        state.setdefault("consecutive_failures", 0)
+        state.setdefault("reconnect_count", 0)
+        state.setdefault("next_reconnect_at", None)
         state.setdefault("status", "disabled")
         state.setdefault("error", None)
         return state

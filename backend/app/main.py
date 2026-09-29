@@ -1021,6 +1021,11 @@ def health():
         "ok": True,
         "schema_version": store.conn.execute("PRAGMA user_version").fetchone()[0],
         "im_delivery_metrics": store.im_delivery_metrics(),
+        "im_channel_metrics": feishu_im_transport.metrics(),
+        "im_channels": {
+            str(item["channel_id"]): feishu_im_transport.status(str(item["channel_id"]))
+            for item in store.im_channel_configurations("feishu")
+        },
         "data_root": str(DATA_ROOT),
         "state_root": str(STATE_ROOT),
         "log_root": str(LOG_ROOT),
@@ -2621,6 +2626,7 @@ def _im_channel_response(item: dict[str, Any]) -> dict[str, Any]:
         "encrypt_key_configured": bool(configuration.get("encrypt_key")),
         "status": runtime["status"],
         "status_error": runtime["error"],
+        "health": runtime,
         "discovered_endpoint_count": sum(
             endpoint.channel_id == channel_id for endpoint in feishu_im_transport.discover()
         ),
@@ -2981,7 +2987,28 @@ async def im_run_deliveries(run_id: str):
 async def im_delivery_metrics():
     """Return aggregate outbox state for local diagnostics."""
 
-    return {"deliveries": await asyncio.to_thread(store.im_delivery_metrics)}
+    return {
+        "deliveries": await asyncio.to_thread(store.im_delivery_metrics),
+        "channels": feishu_im_transport.metrics(),
+        "channel_health": {
+            str(item["channel_id"]): feishu_im_transport.status(str(item["channel_id"]))
+            for item in store.im_channel_configurations("feishu")
+        },
+    }
+
+
+@app.get("/im/diagnostics")
+async def im_diagnostics():
+    """Return a compact, secret-free IM health and delivery diagnostic snapshot."""
+
+    return {
+        "channels": [
+            _im_channel_response(item)
+            for item in store.im_channel_configurations("feishu")
+        ],
+        "channel_metrics": feishu_im_transport.metrics(),
+        "delivery_metrics": await asyncio.to_thread(store.im_delivery_metrics),
+    }
 
 
 @app.get("/im/events")

@@ -161,6 +161,7 @@ function ChannelEditor({ channel, expanded = !channel, onToggle, onCancel, onSav
         {channel && <span className="im-channel-meta">
           {t("settings.imCredentialStatus", { status: channel.app_secret_configured ? t("settings.imConfigured") : t("settings.imNotConfigured") })}
           {` · ${t("settings.imDiscoveredEndpoints", { count: channel.discovered_endpoint_count })}`}
+          {channel.health?.consecutive_failures ? ` · ${channel.health.consecutive_failures} failures` : ""}
         </span>}
       </div>
       {channel?.status_error && <p className="im-channel-error" role="status">{channel.status_error}</p>}

@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import re
 import secrets
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any, Protocol
@@ -398,9 +399,17 @@ class ImGateway:
         if attempts >= 5:
             logger.error("IM delivery permanently failed delivery_key=%s attempts=%d error=%s", delivery_key, attempts, error)
             return
-        delay = min(300, 5 * (2 ** max(0, attempts - 1)))
+        retry_after = None
+        if error:
+            match = re.search(r"retry[- _]?after\s*[:=]\s*(\d+)", error, re.IGNORECASE)
+            if match:
+                retry_after = int(match.group(1))
+        delay = min(300, retry_after if retry_after is not None else 5 * (2 ** max(0, attempts - 1)))
         await asyncio.to_thread(self.store.schedule_im_delivery_retry, delivery_key, error, delay)
-        logger.warning("IM delivery scheduled for retry delivery_key=%s attempt=%d delay=%ss", delivery_key, attempts, delay)
+        logger.warning(
+            "IM delivery scheduled for retry delivery_key=%s attempt=%d delay=%ss retry_after=%s error=%s",
+            delivery_key, attempts, delay, retry_after, error,
+        )
 
     async def recover_pending_deliveries(self) -> int:
         """Resume durable IM deliveries without recreating long-lived bindings."""

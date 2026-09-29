@@ -173,13 +173,23 @@ export type ImFeishuChannel = {
   encrypt_key_configured?: boolean;
   status: ImChannelStatus;
   status_error: string | null;
+  health?: {
+    status: ImChannelStatus;
+    error: string | null;
+    last_connected_at?: string | null;
+    last_inbound_at?: string | null;
+    last_outbound_at?: string | null;
+    consecutive_failures?: number;
+    reconnect_count?: number;
+    next_reconnect_at?: string | null;
+  };
   discovered_endpoint_count: number;
   updated_at: string;
 };
 export type ImFeishuChannelInput = { name: string; app_id: string; app_secret?: string; verification_token?: string; encrypt_key?: string; enabled: boolean };
 export type ImEndpointActionResult = { snapshot: ImBindingSnapshot; join_status: "delivered" | "failed" | "skipped_unbound" | "already_active"; error: string | null };
 export type ImJoinRetryResult = { endpoint_key: string; join_status: "delivered" | "failed" | "skipped_unbound"; error: string | null };
-export type ImDeliveryReceipt = { conversation_id: string; endpoint_key: string; generation: number; kind: string; status: "pending" | "delivered" | "failed" | "skipped_unbound"; error: string | null; created_at: string };
+export type ImDeliveryReceipt = { delivery_key?: string; conversation_id: string; endpoint_key: string; generation: number; kind: string; status: "pending" | "delivered" | "failed" | "skipped_unbound"; error: string | null; attempts?: number; next_attempt_at?: string | null; sent_at?: string | null; updated_at?: string; created_at: string };
 export type ImStatusEvent = { sequence: number; instance_id: string; kind: "im.bindings.changed"; conversation_id: string; snapshot: ImBindingSnapshot };
 export type MessageAttachment = { id: string; original_name: string; media_type: string; byte_size: number; kind?: "image" | "file" | "audio" | "video"; width: number | null; height: number | null; created_at: string };
 export type Message = { id: string; run_id?: string | null; role: "user" | "assistant" | "system"; content: string; state: string; created_at: string; completed_at?: string | null; attachments?: MessageAttachment[]; source?: ImMessageSource | null };
@@ -629,6 +639,7 @@ function validateImFeishuChannel(value: unknown, label: string): ImFeishuChannel
     encrypt_key_configured: record.encrypt_key_configured === true,
     status: status as ImChannelStatus,
     status_error: optionalString(record, "status_error", label),
+    health: record.health && typeof record.health === "object" ? record.health as ImFeishuChannel["health"] : undefined,
     discovered_endpoint_count: expectNumber(record, "discovered_endpoint_count", label),
     updated_at: expectString(record, "updated_at", label),
   };

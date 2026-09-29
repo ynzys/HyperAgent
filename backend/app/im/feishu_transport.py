@@ -14,6 +14,7 @@ import threading
 import time
 import json
 import base64
+from datetime import UTC, datetime
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -95,6 +96,8 @@ class FeishuGatewayTransport:
     """Own configured Feishu channels and translate them to IM contracts."""
 
     aggregate_assistant_deltas = True
+    _SEND_CONCURRENCY = 2
+    _SEND_MIN_INTERVAL_SECONDS = 0.08
 
     def __init__(self) -> None:
         self._manager: Any | None = None
@@ -120,6 +123,17 @@ class FeishuGatewayTransport:
         self._media_root: Path | None = None
         self._media_cache_lock = threading.Lock()
         self._attachment_reader: Callable[[str], bytes] | None = None
+        self._send_limits: dict[str, asyncio.Semaphore] = {}
+        self._send_last_at: dict[str, float] = {}
+        self._metrics: dict[str, int] = {
+            "inbound_messages": 0, "inbound_duplicates": 0,
+            "inbound_errors": 0, "outbound_messages": 0,
+            "outbound_failures": 0, "rate_limited": 0, "reconnects": 0,
+        }
+
+    @staticmethod
+    def _now_iso() -> str:
+        return datetime.now(UTC).isoformat()
 
     def set_store(self, store: Any) -> None:
         self._store = store
@@ -201,6 +215,8 @@ class FeishuGatewayTransport:
                 str(item["channel_id"]): item for item in configurations
             }
             self._runtime_states = {}
+            self._send_limits = {}
+            self._send_last_at = {}
             enabled: list[dict[str, Any]] = []
             for item in configurations:
                 channel_id = str(item["channel_id"])
@@ -249,6 +265,12 @@ class FeishuGatewayTransport:
                     super().__init__(*args, **kwargs)
                     self.hydro_channel_id = hydro_channel_id
                     self.hydro_status = "starting"
+                    self.hydro_last_connected_at: str | None = None
+                    self.hydro_last_inbound_at: str | None = None
+                    self.hydro_last_outbound_at: str | None = None
+                    self.hydro_consecutive_failures = 0
+                    self.hydro_reconnect_count = 0
+                    self.hydro_next_reconnect_at: str | None = None
                     self._hydro_card_action_handler: Callable[[Any], Any] | None = None
                     self._hydro_oversized_media_urls: set[str] = set()
 
@@ -327,13 +349,21 @@ class FeishuGatewayTransport:
                         self.hydro_status = "error"
                         raise
                     self.hydro_status = "running"
+                    self.hydro_last_connected_at = owner._now_iso()
+                    self.hydro_consecutive_failures = 0
 
                 def _on_ws_reconnecting(self) -> None:
                     self.hydro_status = "reconnecting"
+                    self.hydro_reconnect_count += 1
+                    self.hydro_next_reconnect_at = owner._now_iso()
+                    owner._metrics["reconnects"] += 1
                     super()._on_ws_reconnecting()
 
                 def _on_ws_reconnected(self) -> None:
                     self.hydro_status = "running"
+                    self.hydro_last_connected_at = owner._now_iso()
+                    self.hydro_next_reconnect_at = None
+                    self.hydro_consecutive_failures = 0
                     super()._on_ws_reconnected()
 
                 async def _start_ws_client(self) -> None:
@@ -395,6 +425,10 @@ class FeishuGatewayTransport:
                     endpoint = owner._discovered.get(raw_endpoint.key, raw_endpoint)
                     endpoint = owner._with_configured_channel_name(endpoint)
                     owner._discovered[endpoint.key] = endpoint
+                    channel = owner._channels.get(endpoint.channel_id)
+                    if channel is not None:
+                        channel.hydro_last_inbound_at = owner._now_iso()
+                    owner._metrics["inbound_messages"] += 1
                     owner._schedule_endpoint_enrichment(raw_endpoint)
                     text = extract_text(message.content).strip()
                     message_id = str((message.metadata or {}).get("message_id") or "").strip()
@@ -504,6 +538,7 @@ class FeishuGatewayTransport:
                                 with contextlib.suppress(OSError):
                                     temporary_path.unlink(missing_ok=True)
                 except ValueError as exc:
+                    owner._metrics["inbound_errors"] += 1
                     if not file_message:
                         logger.exception("Unable to process an inbound Feishu message")
                         if endpoint is not None:
@@ -525,6 +560,7 @@ class FeishuGatewayTransport:
                         except Exception:
                             logger.debug("Unable to send Feishu attachment rejection", exc_info=True)
                 except Exception:
+                    owner._metrics["inbound_errors"] += 1
                     logger.exception("Unable to process an inbound Feishu message")
                     if endpoint is not None:
                         try:
@@ -678,6 +714,9 @@ class FeishuGatewayTransport:
         state.setdefault("status", "disabled")
         state.setdefault("error", None)
         return state
+
+    def metrics(self) -> dict[str, int]:
+        return dict(self._metrics)
 
     def discover(self) -> list[ImEndpoint]:
         available = {
@@ -846,6 +885,35 @@ class FeishuGatewayTransport:
             raise ValueError("This endpoint is not owned by a configured Feishu channel")
         if self._manager is None or endpoint.channel_id not in self._channels:
             raise RuntimeError("The Feishu channel is not running")
+        limiter = self._send_limits.setdefault(endpoint.channel_id, asyncio.Semaphore(self._SEND_CONCURRENCY))
+        async with limiter:
+            previous = self._send_last_at.get(endpoint.channel_id, 0.0)
+            delay = self._SEND_MIN_INTERVAL_SECONDS - (time.monotonic() - previous)
+            if delay > 0:
+                await asyncio.sleep(delay)
+            try:
+                await self._send_unlimited(endpoint, payload)
+            except Exception as exc:
+                self._metrics["outbound_failures"] += 1
+                channel = self._channels.get(endpoint.channel_id)
+                if channel is not None:
+                    channel.hydro_consecutive_failures += 1
+                if self._is_rate_limited(exc):
+                    self._metrics["rate_limited"] += 1
+                raise
+            self._send_last_at[endpoint.channel_id] = time.monotonic()
+            self._metrics["outbound_messages"] += 1
+            channel = self._channels.get(endpoint.channel_id)
+            if channel is not None:
+                channel.hydro_last_outbound_at = self._now_iso()
+                channel.hydro_consecutive_failures = 0
+
+    @staticmethod
+    def _is_rate_limited(exc: BaseException) -> bool:
+        text = str(exc).casefold()
+        return "429" in text or "rate limit" in text or "too many" in text
+
+    async def _send_unlimited(self, endpoint: ImEndpoint, payload: dict[str, Any]) -> None:
         from harness_gateway.models import ChannelSubject
 
         subject = ChannelSubject(

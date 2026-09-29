@@ -2058,7 +2058,8 @@ class Store:
 
     def im_delivery_receipts(self, run_id: str) -> list[dict[str, Any]]:
         rows = self.conn.execute(
-            """SELECT conversation_id, endpoint_key, generation, kind, status, error, created_at
+            """SELECT delivery_key, conversation_id, endpoint_key, generation, kind, status, error,
+                      attempts, next_attempt_at, sent_at, updated_at, created_at
                FROM im_delivery_receipts WHERE run_id = ? ORDER BY created_at, id""",
             (run_id,),
         )

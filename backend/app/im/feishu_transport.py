@@ -916,7 +916,7 @@ class FeishuGatewayTransport:
             except Exception as exc:
                 self._metrics["outbound_failures"] += 1
                 channel = self._channels.get(endpoint.channel_id)
-                if channel is not None:
+                if channel is not None and hasattr(channel, "hydro_consecutive_failures"):
                     channel.hydro_consecutive_failures += 1
                 if self._is_rate_limited(exc):
                     self._metrics["rate_limited"] += 1
@@ -924,7 +924,7 @@ class FeishuGatewayTransport:
             self._send_last_at[endpoint.channel_id] = time.monotonic()
             self._metrics["outbound_messages"] += 1
             channel = self._channels.get(endpoint.channel_id)
-            if channel is not None:
+            if channel is not None and hasattr(channel, "hydro_last_outbound_at"):
                 channel.hydro_last_outbound_at = self._now_iso()
                 channel.hydro_consecutive_failures = 0
 

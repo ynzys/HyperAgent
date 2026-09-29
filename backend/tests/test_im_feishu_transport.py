@@ -96,7 +96,11 @@ def test_feishu_transport_starts_enabled_channel_and_surfaces_runtime_status(mon
             "configuration": {"name": "产品助手", "app_id": "cli_enabled", "app_secret": "test-secret"},
         }], receive)
         try:
-            assert transport.status("enabled-bot") == {"status": "running", "error": None}
+            status = transport.status("enabled-bot")
+            assert status["status"] == "running"
+            assert status["error"] is None
+            assert status["last_connected_at"] is not None
+            assert status["consecutive_failures"] == 0
         finally:
             await transport.stop()
 
@@ -235,6 +239,89 @@ def test_feishu_send_reuploads_regular_file_as_file_content() -> None:
         assert isinstance(parts[0], TextContent)
         assert isinstance(parts[1], FileContent)
         assert parts[1].filename == "notes.txt"
+
+    asyncio.run(scenario())
+
+
+def test_feishu_channel_health_tracks_reconnect_and_send_metrics(monkeypatch) -> None:
+    from harness_gateway.channels.feishu import FeishuChannel
+
+    async def start_without_network(self):
+        self._running = True
+
+    async def stop_without_network(self):
+        self._running = False
+
+    monkeypatch.setattr(FeishuChannel, "start", start_without_network)
+    monkeypatch.setattr(FeishuChannel, "stop", stop_without_network)
+
+    async def scenario() -> None:
+        transport = FeishuGatewayTransport()
+
+        async def receive(_endpoint, _message_id, _text, **_kwargs):
+            return {}
+
+        await transport.start([{
+            "channel_id": "health-bot", "enabled": True,
+            "configuration": {"app_id": "cli_health", "app_secret": "secret"},
+        }], receive)
+        try:
+            channel = transport._channels["health-bot"]
+            channel._on_ws_reconnecting()
+            assert transport.status("health-bot")["status"] == "reconnecting"
+            assert transport.status("health-bot")["reconnect_count"] == 1
+            channel._on_ws_reconnected()
+            status = transport.status("health-bot")
+            assert status["status"] == "running"
+            assert status["reconnect_count"] == 1
+            assert transport.metrics()["reconnects"] == 1
+        finally:
+            await transport.stop()
+
+    asyncio.run(scenario())
+
+
+def test_feishu_send_limits_channel_concurrency_and_classifies_rate_limit() -> None:
+    async def scenario() -> None:
+        transport = FeishuGatewayTransport()
+        channel = SimpleNamespace(
+            hydro_last_outbound_at=None,
+            hydro_consecutive_failures=0,
+        )
+        transport._manager = object()
+        transport._channels = {"limit-bot": channel}
+        transport._known_configurations = {"limit-bot": {"configuration": {}}}
+        endpoint = ImEndpoint(
+            provider="feishu", channel_id="limit-bot", subject_type="direct", subject_id="ou_user",
+        )
+        active = 0
+        maximum = 0
+
+        async def fake_send(_endpoint, _payload):
+            nonlocal active, maximum
+            active += 1
+            maximum = max(maximum, active)
+            await asyncio.sleep(0.01)
+            active -= 1
+
+        transport._send_unlimited = fake_send
+        await asyncio.gather(*(
+            transport.send(endpoint, {"kind": "assistant.message", "payload": {"text": str(index)}})
+            for index in range(6)
+        ))
+        assert maximum <= transport._SEND_CONCURRENCY
+        assert transport.metrics()["outbound_messages"] == 6
+        assert channel.hydro_last_outbound_at is not None
+
+        async def rate_limited(_endpoint, _payload):
+            raise RuntimeError("HTTP 429 rate limit")
+
+        transport._send_unlimited = rate_limited
+        with pytest.raises(RuntimeError, match="429"):
+            await transport.send(endpoint, {"kind": "assistant.message", "payload": {"text": "x"}})
+        assert transport.metrics()["rate_limited"] == 1
+        assert transport.metrics()["outbound_failures"] == 1
+        assert channel.hydro_consecutive_failures == 1
 
     asyncio.run(scenario())
 

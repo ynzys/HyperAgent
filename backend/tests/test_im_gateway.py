@@ -256,6 +256,57 @@ def test_completed_event_is_not_recorded_as_a_delivery(tmp_path: Path) -> None:
     asyncio.run(scenario())
 
 
+def test_outbox_recovery_delivers_persisted_pending_message_after_gateway_recreation(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        store, conversation_id = create_conversation(tmp_path)
+        try:
+            endpoint_item = endpoint("recovery-room")
+            transport = FakeImTransport()
+            registry = BindingRegistry(ImStatusHub())
+            binding = await registry.bind(endpoint_item, conversation_id)
+            await registry.activate(endpoint_item.key, binding.generation)
+            delivery_key = "durable-recovery"
+            event = {"kind": "assistant.message", "payload": {"text": "after restart"}}
+            assert store.claim_im_delivery(
+                delivery_key=delivery_key, run_id="run-recovery", conversation_id=conversation_id,
+                endpoint_key=endpoint_item.key, generation=binding.generation,
+                kind="assistant.message", endpoint=endpoint_item.model_dump(mode="json"), payload=event,
+            )
+
+            restarted = ImGateway(registry, store, object(), transport)
+            assert await restarted.recover_pending_deliveries() == 1
+            assert transport.deliveries == [(endpoint_item, event)]
+            receipt = store.im_delivery_receipts("run-recovery")[0]
+            assert receipt["status"] == "delivered"
+            assert receipt["attempts"] == 1
+            assert receipt["sent_at"] is not None
+        finally:
+            store.close()
+
+    asyncio.run(scenario())
+
+
+def test_outbox_failure_records_bounded_retry_and_retry_after_hint(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        store, _conversation_id = create_conversation(tmp_path)
+        try:
+            gateway = ImGateway(BindingRegistry(ImStatusHub()), store, object(), FakeImTransport())
+            store.claim_im_delivery(
+                delivery_key="retry-after", run_id="run-retry", conversation_id="conversation-1",
+                endpoint_key="endpoint-1", generation=1, kind="assistant.message",
+            )
+            store.start_im_delivery("retry-after")
+            await gateway._finish_delivery("retry-after", "failed", "HTTP 429 retry-after: 7")
+            receipt = store.im_delivery_receipts("run-retry")[0]
+            assert receipt["status"] == "failed"
+            assert receipt["attempts"] == 1
+            assert receipt["next_attempt_at"] is not None
+        finally:
+            store.close()
+
+    asyncio.run(scenario())
+
+
 def test_inbound_message_is_forwarded_to_peer_endpoints_but_not_echoed_to_source(tmp_path: Path) -> None:
     async def scenario() -> None:
         store, conversation_id = create_conversation(tmp_path)

@@ -75,9 +75,11 @@
   color: var(--text-muted);
 }
 
-.conversation-im-toggle:hover,
-.conversation-im-toggle.active {
+.conversation-im-toggle:hover {
   background: transparent;
+}
+
+.conversation-im-toggle.has-bindings {
   color: var(--accent);
 }
 

@@ -151,7 +151,20 @@ async def _persist_current_im_bindings() -> None:
         logger.exception("Unable to persist current IM bindings")
 
 
-im_binding_registry = BindingRegistry(im_status_hub, on_change=_persist_current_im_bindings)
+async def _invalidate_unbound_im_deliveries(endpoint_key: str, generation: int) -> None:
+    await asyncio.to_thread(
+        store.invalidate_im_deliveries,
+        endpoint_key,
+        generation,
+        "The endpoint was unbound before delivery",
+    )
+
+
+im_binding_registry = BindingRegistry(
+    im_status_hub,
+    on_change=_persist_current_im_bindings,
+    on_unbind=_invalidate_unbound_im_deliveries,
+)
 im_binding_wizards = BindingWizardRegistry()
 
 
@@ -291,6 +304,7 @@ async def _reload_feishu_channels() -> None:
         _handle_feishu_inbound,
         binding_registry=im_binding_registry,
     )
+    im_gateway.wake_delivery_worker()
 
 
 def _read_restorable_im_bindings() -> list[dict[str, Any]]:
@@ -390,6 +404,10 @@ async def lifespan(_app: FastAPI):
     await _restore_persisted_im_bindings()
     await fake_im_transport.start(conversation_ingress.accept)
     await _reload_feishu_channels()
+    recovered_deliveries = await im_gateway.recover_pending_deliveries()
+    if recovered_deliveries:
+        logger.info("Recovered %d pending IM deliveries from the durable outbox", recovered_deliveries)
+    im_gateway.start_delivery_worker()
     prewarm_task = asyncio.create_task(prewarm_runtime_dependencies())
     schedule_scheduler.start()
     try:
@@ -399,6 +417,7 @@ async def lifespan(_app: FastAPI):
             await _persist_current_im_bindings()
         except Exception:
             logger.exception("Unable to persist current IM bindings during shutdown")
+        await im_gateway.stop_delivery_worker()
         await feishu_im_transport.stop()
         await fake_im_transport.stop()
         await schedule_scheduler.stop()
@@ -1000,6 +1019,8 @@ class McpImportFileRequest(BaseModel):
 def health():
     return {
         "ok": True,
+        "schema_version": store.conn.execute("PRAGMA user_version").fetchone()[0],
+        "im_delivery_metrics": store.im_delivery_metrics(),
         "data_root": str(DATA_ROOT),
         "state_root": str(STATE_ROOT),
         "log_root": str(LOG_ROOT),
@@ -2954,6 +2975,13 @@ async def im_run_deliveries(run_id: str):
     except KeyError as exc:
         raise HTTPException(404, api_error("run_not_found", str(exc))) from exc
     return {"deliveries": store.im_delivery_receipts(run_id)}
+
+
+@app.get("/im/deliveries/metrics")
+async def im_delivery_metrics():
+    """Return aggregate outbox state for local diagnostics."""
+
+    return {"deliveries": await asyncio.to_thread(store.im_delivery_metrics)}
 
 
 @app.get("/im/events")

@@ -69,7 +69,7 @@ from .product import LOGGER_NAME, TECHNICAL_PREFIX, rename_legacy_env_name
 
 logger = logging.getLogger(f"{LOGGER_NAME}.store")
 
-SCHEMA_VERSION = 20
+SCHEMA_VERSION = 22
 MIGRATION_BACKUP_DIR_NAME = "migration-backups"
 
 # Run states that mean "this conversation is busy right now".
@@ -417,7 +417,13 @@ class Store:
               kind TEXT NOT NULL,
               status TEXT NOT NULL,
               error TEXT,
-              created_at TEXT NOT NULL
+              endpoint_json TEXT NOT NULL DEFAULT '{}',
+              payload_json TEXT NOT NULL DEFAULT '{}',
+              attempts INTEGER NOT NULL DEFAULT 0,
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL DEFAULT '',
+              sent_at TEXT,
+              next_attempt_at TEXT
             );
             CREATE TABLE IF NOT EXISTS im_persisted_bindings (
               endpoint_key TEXT PRIMARY KEY,
@@ -464,6 +470,10 @@ class Store:
             self._backfill_manual_vision_source()
         if version < 19:
             self._migrate_application_settings_im_bindings()
+        if version < 21:
+            self._migrate_im_delivery_outbox()
+        if version < 22:
+            self._migrate_im_delivery_retry_schedule()
         self._assert_baseline_schema()
         self.conn.execute(
             """INSERT OR IGNORE INTO context_settings (singleton, auto_compact_threshold, updated_at)
@@ -793,6 +803,30 @@ class Store:
                 "ALTER TABLE application_settings ADD COLUMN persist_im_bindings INTEGER NOT NULL DEFAULT 0"
             )
 
+    def _migrate_im_delivery_outbox(self) -> None:
+        """Add the durable payload needed to resume IM deliveries after restart."""
+
+        columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(im_delivery_receipts)")}
+        additions = (
+            ("endpoint_json", "TEXT NOT NULL DEFAULT '{}'"),
+            ("payload_json", "TEXT NOT NULL DEFAULT '{}'"),
+            ("attempts", "INTEGER NOT NULL DEFAULT 0"),
+            ("updated_at", "TEXT NOT NULL DEFAULT ''"),
+            ("sent_at", "TEXT"),
+            ("next_attempt_at", "TEXT"),
+        )
+        for name, definition in additions:
+            if name not in columns:
+                self.conn.execute(f"ALTER TABLE im_delivery_receipts ADD COLUMN {name} {definition}")
+        self.conn.execute(
+            "UPDATE im_delivery_receipts SET updated_at = created_at WHERE updated_at = '' OR updated_at IS NULL"
+        )
+
+    def _migrate_im_delivery_retry_schedule(self) -> None:
+        columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(im_delivery_receipts)")}
+        if "next_attempt_at" not in columns:
+            self.conn.execute("ALTER TABLE im_delivery_receipts ADD COLUMN next_attempt_at TEXT")
+
     def _assert_baseline_schema(self) -> None:
         """Fail fast when a pre-baseline development database is still in use."""
 
@@ -863,7 +897,8 @@ class Store:
             },
             "im_delivery_receipts": {
                 "id", "delivery_key", "run_id", "conversation_id", "endpoint_key", "generation",
-                "kind", "status", "error", "created_at",
+                "kind", "status", "error", "endpoint_json", "payload_json", "attempts",
+                "created_at", "updated_at", "sent_at", "next_attempt_at",
             },
             "im_persisted_bindings": {
                 "endpoint_key", "provider", "channel_id", "channel_name", "subject_type",
@@ -1854,10 +1889,12 @@ class Store:
 
     def claim_im_delivery(
         self, *, delivery_key: str, run_id: str, conversation_id: str, endpoint_key: str,
-        generation: int, kind: str,
+        generation: int, kind: str, endpoint: dict[str, Any] | None = None,
+        payload: dict[str, Any] | None = None,
     ) -> bool:
         """Atomically reserve one delivery key before calling an external platform."""
 
+        timestamp = now()
         with self.transaction() as conn:
             cursor = conn.execute(
                 """INSERT OR IGNORE INTO im_delivery_receipts
@@ -1865,17 +1902,94 @@ class Store:
                    VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', NULL, ?)""",
                 (uid(), delivery_key, run_id, conversation_id, endpoint_key, generation, kind, now()),
             )
+            if cursor.rowcount == 1:
+                conn.execute(
+                    """UPDATE im_delivery_receipts
+                          SET endpoint_json = ?, payload_json = ?, updated_at = ?
+                        WHERE delivery_key = ?""",
+                    (
+                        json.dumps(endpoint or {}, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
+                        json.dumps(payload or {}, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
+                        timestamp,
+                        delivery_key,
+                    ),
+                )
             return cursor.rowcount == 1
+
+    def start_im_delivery(self, delivery_key: str) -> bool:
+        """Move one claimed delivery into its in-flight state exactly once per attempt."""
+
+        timestamp = now()
+        with self.transaction() as conn:
+            cursor = conn.execute(
+                """UPDATE im_delivery_receipts
+                      SET status = 'sending', attempts = attempts + 1, updated_at = ?, error = NULL
+                    WHERE delivery_key = ? AND status IN ('pending', 'sending', 'failed')""",
+                (timestamp, delivery_key),
+            )
+            return cursor.rowcount == 1
+
+    def pending_im_deliveries(self) -> list[dict[str, Any]]:
+        """Return deliveries whose external send was not durably finalized."""
+
+        timestamp = now()
+        rows = self.conn.execute(
+            """SELECT * FROM im_delivery_receipts
+                WHERE status IN ('pending', 'sending')
+                   OR (status = 'failed' AND attempts < 5
+                       AND (next_attempt_at IS NULL OR next_attempt_at <= ?))
+                ORDER BY created_at, id""",
+            (timestamp,),
+        )
+        return [dict(row) for row in rows]
+
+    def schedule_im_delivery_retry(self, delivery_key: str, error: str | None, delay_seconds: int) -> bool:
+        """Keep a failed receipt visible while scheduling a bounded retry."""
+
+        timestamp = datetime.now(UTC)
+        next_attempt = timestamp + timedelta(seconds=max(1, delay_seconds))
+        with self.transaction() as conn:
+            cursor = conn.execute(
+                """UPDATE im_delivery_receipts
+                      SET status = 'failed', error = ?, updated_at = ?, next_attempt_at = ?
+                    WHERE delivery_key = ? AND status = 'failed' AND attempts < 5""",
+                (error, timestamp.isoformat(), next_attempt.isoformat(), delivery_key),
+            )
+            return cursor.rowcount == 1
+
+    def im_delivery_attempts(self, delivery_key: str) -> int:
+        row = self.conn.execute(
+            "SELECT attempts FROM im_delivery_receipts WHERE delivery_key = ?",
+            (delivery_key,),
+        ).fetchone()
+        return int(row["attempts"]) if row is not None else 0
+
+    def invalidate_im_deliveries(self, endpoint_key: str, generation: int, reason: str) -> int:
+        """Invalidate queued deliveries from a binding generation that was removed."""
+
+        timestamp = now()
+        with self.transaction() as conn:
+            cursor = conn.execute(
+                """UPDATE im_delivery_receipts
+                      SET status = 'skipped_unbound', error = ?, updated_at = ?, next_attempt_at = NULL
+                    WHERE endpoint_key = ? AND generation = ?
+                      AND status IN ('pending', 'sending', 'failed')""",
+                (reason, timestamp, endpoint_key, generation),
+            )
+            return cursor.rowcount
 
     def finalize_im_delivery(
         self, delivery_key: str, status: str, error: str | None = None,
     ) -> None:
+        timestamp = now()
         with self.transaction() as conn:
             conn.execute(
                 """UPDATE im_delivery_receipts
-                      SET status = ?, error = ?
-                    WHERE delivery_key = ? AND status = 'pending'""",
-                (status, error, delivery_key),
+                          SET status = ?, error = ?, updated_at = ?,
+                          sent_at = CASE WHEN ? = 'delivered' THEN COALESCE(sent_at, ?) ELSE sent_at END,
+                          next_attempt_at = CASE WHEN ? = 'delivered' THEN NULL ELSE next_attempt_at END
+                    WHERE delivery_key = ? AND status IN ('pending', 'sending')""",
+                (status, error, timestamp, status, timestamp, status, delivery_key),
             )
 
     def im_delivery_exists(self, delivery_key: str) -> bool:
@@ -1947,6 +2061,15 @@ class Store:
             """SELECT conversation_id, endpoint_key, generation, kind, status, error, created_at
                FROM im_delivery_receipts WHERE run_id = ? ORDER BY created_at, id""",
             (run_id,),
+        )
+        return [dict(row) for row in rows]
+
+    def im_delivery_metrics(self) -> list[dict[str, Any]]:
+        rows = self.conn.execute(
+            """SELECT status, COUNT(*) AS count, COALESCE(MAX(attempts), 0) AS max_attempts
+                 FROM im_delivery_receipts
+                GROUP BY status
+                ORDER BY status""",
         )
         return [dict(row) for row in rows]
 

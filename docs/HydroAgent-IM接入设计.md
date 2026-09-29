@@ -322,7 +322,7 @@ conversation_id -> set[endpoint_key]
 
 每个 `run_id` 在 Gateway 内只能有一个 `RunRelay` 消费 `ConversationBridge.stream(run_id)`；同一 Conversation 的多个入站消息若加入同一个 queued Run，只能附加其源消息，不能各自订阅并重复广播相同的助手事件。`RunRelay` 对既有持久事件从 sequence 0 回放，随后持续消费到终态；它只广播公开可见正文、审批和终态提示，绝不把 reasoning、原始工具输入或私密 Runtime payload 发送到 IM。
 
-绑定恢复只恢复关联关系，不恢复离线投递队列；App 重启期间产生的消息不会补投递。任何尚未投递的消息必须显示真实状态，不能伪装成已送达。持久 outbox、跨重启投递重试是后续可靠性演进。
+绑定恢复只恢复关联关系；已经进入 IM 投递阶段的消息由持久 outbox 保存 endpoint 与 payload 快照，并在 App 重启后尝试补投递。outbox 不会重新创建长期绑定，也不会发送加入摘要。平台接受消息后本地进程在写回 delivered 前崩溃时，恢复属于 at-least-once，不能宣称平台侧绝对 exactly-once。
 
 ### 4.4 通用附件
 
@@ -723,9 +723,9 @@ S4b 分两个有先后门槛的部分，避免桌面与 IM 入站同时变更附
 
 实现范围：
 
-1. 引入持久投递 outbox、跨重启重试与明确的投递幂等键。
-2. 增加 endpoint 健康、后台重连、限流、结构化日志、运行指标和故障诊断。
-3. 测量 PyInstaller 包体、冷启动、内存、磁盘配额和 SDK 许可证；据实决定是否精简 `harness-gateway` 依赖。
+1. **第一批已完成基础版**：引入持久投递 outbox、跨重启恢复与明确的投递幂等键；后台退避重试、健康治理和发行测量仍按可靠性分批设计推进。
+2. **第二批已完成基础版**：增加后台重试唤醒、指数退避、结构化投递日志、`/im/deliveries/metrics` 和 `/health` 投递摘要；更细的 endpoint 健康、平台限流分类仍待真实渠道错误码验证。
+3. **第三批已完成诊断基础版**：`/health` 暴露 schema 版本和 outbox 摘要，启动会记录恢复数量；PyInstaller 包体、冷启动、内存、磁盘配额和 SDK 许可证测量待真实发行构建产物后执行。
 4. 独立规划飞书办公能力的 capability，不和 IM Gateway 混合。
 
 验证门槛：

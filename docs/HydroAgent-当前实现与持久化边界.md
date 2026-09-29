@@ -44,6 +44,7 @@ React 只通过本机 HTTP/SSE API 访问数据。它不读取 SQLite，不持�
 | 项目与会话领域 | `projects`、`conversations`、`messages`、`runs`、`events`、`approvals`、`artifacts` | 运行、事件、审批和可见产物的业务记录。 |
 | 运行时内部绑定 | `runtime_bindings` | 将 `conversation_id` 映射到内部 LangGraph `thread_id`；该值不会返回 UI API。 |
 | 当前运行/模型配置 | `model_profiles`、`model_catalog`、`context_settings` | Profile、每个 Profile 下的模型能力、全局自动压缩阈值。它们由 `Store` 持久化并参与 Runtime，但尚未被验证为独立 App 或第二个 SDK 消费者可复用的稳定 schema。 |
+| IM 投递 outbox | `im_delivery_receipts` | 保存 endpoint/payload 快照、generation、投递状态、尝试次数和退避时间；用于跨重启恢复投递，不等同于长期 IM 绑定。 |
 
 因此，当前不是“只有一个数据库”：业务侧有 `foundation.sqlite3`，LangGraph 另有运行时 SQLite。也不是“Foundation 和 App 已物理分库”：当前仅有逻辑责任边界。
 

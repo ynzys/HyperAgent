@@ -47,9 +47,15 @@ class KeyedAsyncLockPool:
 class BindingRegistry:
     """Maintains the one-endpoint-to-one-Conversation association in memory."""
 
-    def __init__(self, status_hub: ImStatusHub, on_change: Callable[[], Awaitable[None]] | None = None) -> None:
+    def __init__(
+        self,
+        status_hub: ImStatusHub,
+        on_change: Callable[[], Awaitable[None]] | None = None,
+        on_unbind: Callable[[str, int], Awaitable[None]] | None = None,
+    ) -> None:
         self._status_hub = status_hub
         self._on_change = on_change
+        self._on_unbind = on_unbind
         self._lock = asyncio.Lock()
         self._by_endpoint: dict[str, ImBinding] = {}
         self._by_conversation: dict[str, set[str]] = {}
@@ -97,6 +103,7 @@ class BindingRegistry:
 
         changed_conversations: set[str] = {conversation_id}
         previous_conversation_id: str | None = None
+        unbound_generation: int | None = None
         async with self._lock:
             existing = self._by_endpoint.get(endpoint.key)
             if existing is not None and existing.conversation_id == conversation_id:
@@ -112,6 +119,7 @@ class BindingRegistry:
                 binding = existing
             elif existing is not None:
                 previous_conversation_id = existing.conversation_id
+                unbound_generation = existing.generation
                 changed_conversations.add(previous_conversation_id)
                 self._by_conversation.get(previous_conversation_id, set()).discard(endpoint.key)
                 if not self._by_conversation.get(previous_conversation_id):
@@ -133,6 +141,8 @@ class BindingRegistry:
 
         for changed_conversation_id in sorted(changed_conversations):
             await self._publish_snapshot(changed_conversation_id)
+        if unbound_generation is not None:
+            await self._notify_unbind(endpoint.key, unbound_generation)
         await self._notify_change()
         return binding, previous_conversation_id
 
@@ -157,6 +167,7 @@ class BindingRegistry:
         """Remove a binding, optionally only when a caller holds its current generation."""
 
         conversation_id: str | None = None
+        removed_generation: int | None = None
         async with self._lock:
             current = self._by_endpoint.get(endpoint_key)
             if current is None:
@@ -166,11 +177,14 @@ class BindingRegistry:
             if generation is not None and binding.generation != generation:
                 return False
             del self._by_endpoint[endpoint_key]
+            removed_generation = binding.generation
             self._by_conversation[conversation_id].discard(endpoint_key)
             if not self._by_conversation[conversation_id]:
                 del self._by_conversation[conversation_id]
             self._generations[endpoint_key] = binding.generation + 1
         await self._publish_snapshot(conversation_id)
+        if removed_generation is not None:
+            await self._notify_unbind(endpoint_key, removed_generation)
         await self._notify_change()
         return True
 
@@ -240,6 +254,8 @@ class BindingRegistry:
                     self._by_conversation.pop(conversation_id, None)
         if removed:
             await self._publish_snapshot(conversation_id)
+            for endpoint_key, generation in removed:
+                await self._notify_unbind(endpoint_key, generation)
             await self._notify_change()
         return len(removed)
 
@@ -247,6 +263,7 @@ class BindingRegistry:
         """Drop process-local bindings owned by a channel that is disabled or removed."""
 
         changed_conversations: set[str] = set()
+        removed: list[tuple[str, int]] = []
         removed_count = 0
         async with self._lock:
             for endpoint_key, binding in tuple(self._by_endpoint.items()):
@@ -260,12 +277,15 @@ class BindingRegistry:
                     if not conversation_endpoints:
                         self._by_conversation.pop(binding.conversation_id, None)
                 self._generations[endpoint_key] = binding.generation + 1
+                removed.append((endpoint_key, binding.generation))
                 changed_conversations.add(binding.conversation_id)
                 removed_count += 1
 
         for conversation_id in sorted(changed_conversations):
             await self._publish_snapshot(conversation_id)
         if removed_count:
+            for endpoint_key, generation in removed:
+                await self._notify_unbind(endpoint_key, generation)
             await self._notify_change()
         return removed_count
 
@@ -313,6 +333,10 @@ class BindingRegistry:
     async def _notify_change(self) -> None:
         if self._on_change is not None:
             await self._on_change()
+
+    async def _notify_unbind(self, endpoint_key: str, generation: int) -> None:
+        if self._on_unbind is not None:
+            await self._on_unbind(endpoint_key, generation)
 
 
 class BindingWizardRegistry:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import secrets
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any, Protocol
@@ -14,6 +15,8 @@ from .contracts import ImEndpoint
 from .approval_interactions import ApprovalInteractionRegistry, approval_card_payload
 from ..models import ApprovalDecision
 from ..attachments.vision import attachment_marker
+
+logger = logging.getLogger("hydroagent.im.gateway")
 
 
 class ImTransport(Protocol):
@@ -206,6 +209,8 @@ class ImGateway:
         self._binding_locks = KeyedAsyncLockPool()
         self._join_errors: dict[str, str] = {}
         self._pending_proactive_binds: dict[str, tuple[ImEndpoint, str, str]] = {}
+        self._delivery_worker: asyncio.Task[None] | None = None
+        self._delivery_wakeup = asyncio.Event()
         self.approval_interactions = ApprovalInteractionRegistry()
 
     def join_error(self, endpoint_key: str) -> str | None:
@@ -357,6 +362,102 @@ class ImGateway:
             self._relay_tasks[run_id] = task
             task.add_done_callback(lambda completed: self._relay_tasks.pop(run_id, None) if self._relay_tasks.get(run_id) is completed else None)
 
+    def start_delivery_worker(self) -> None:
+        if self._delivery_worker is None or self._delivery_worker.done():
+            self._delivery_worker = asyncio.create_task(self._run_delivery_worker())
+
+    async def stop_delivery_worker(self) -> None:
+        task, self._delivery_worker = self._delivery_worker, None
+        if task is None:
+            return
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+    def wake_delivery_worker(self) -> None:
+        self._delivery_wakeup.set()
+
+    async def _run_delivery_worker(self) -> None:
+        while True:
+            try:
+                await asyncio.wait_for(self._delivery_wakeup.wait(), timeout=5)
+            except asyncio.TimeoutError:
+                pass
+            self._delivery_wakeup.clear()
+            try:
+                await self.recover_pending_deliveries()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("IM delivery recovery cycle failed")
+
+    async def _finish_delivery(self, delivery_key: str, status: str, error: str | None) -> None:
+        await asyncio.to_thread(self.store.finalize_im_delivery, delivery_key, status, error)
+        if status != "failed":
+            return
+        attempts = await asyncio.to_thread(self.store.im_delivery_attempts, delivery_key)
+        if attempts >= 5:
+            logger.error("IM delivery permanently failed delivery_key=%s attempts=%d error=%s", delivery_key, attempts, error)
+            return
+        delay = min(300, 5 * (2 ** max(0, attempts - 1)))
+        await asyncio.to_thread(self.store.schedule_im_delivery_retry, delivery_key, error, delay)
+        logger.warning("IM delivery scheduled for retry delivery_key=%s attempt=%d delay=%ss", delivery_key, attempts, delay)
+
+    async def recover_pending_deliveries(self) -> int:
+        """Resume durable IM deliveries without recreating long-lived bindings."""
+
+        rows = await asyncio.to_thread(self.store.pending_im_deliveries)
+        recovered = 0
+        for row in rows:
+            try:
+                endpoint = ImEndpoint.model_validate(json.loads(row["endpoint_json"]))
+                payload = json.loads(row["payload_json"])
+                if not isinstance(payload, dict):
+                    raise ValueError("The persisted IM delivery payload is not an object")
+            except (TypeError, ValueError, json.JSONDecodeError) as exc:
+                await asyncio.to_thread(
+                    self.store.finalize_im_delivery,
+                    row["delivery_key"], "failed", f"Invalid persisted IM delivery: {str(exc)[:300]}",
+                )
+                continue
+
+            binding = await self.registry.binding_for_endpoint(row["endpoint_key"])
+            if binding is not None and (
+                binding.conversation_id != row["conversation_id"]
+                or binding.generation != row["generation"]
+            ):
+                await asyncio.to_thread(
+                    self.store.finalize_im_delivery,
+                    row["delivery_key"], "skipped_unbound", "The endpoint binding changed before delivery recovery",
+                )
+                continue
+
+            configured = getattr(self.transport, "configured", None)
+            if endpoint.provider == "feishu" and callable(configured) and not configured(endpoint.channel_id):
+                # Leave the row pending. A later channel reconnect can retry it.
+                continue
+
+            async def deliver() -> None:
+                await self.transport.send(endpoint, payload)
+
+            started = await asyncio.to_thread(self.store.start_im_delivery, row["delivery_key"])
+            if not started:
+                continue
+            status, error = "delivered", None
+            try:
+                if binding is None:
+                    await deliver()
+                else:
+                    current = await self.registry.if_current(
+                        endpoint.key, row["conversation_id"], row["generation"], deliver,
+                    )
+                    if not current:
+                        status = "skipped_unbound"
+            except Exception as exc:
+                status, error = "failed", str(exc)[:500]
+            await self._finish_delivery(row["delivery_key"], status, error)
+            recovered += 1
+        return recovered
+
     async def publish_input(
         self, run_id: str, conversation_id: str, message_id: str, text: str, source: dict[str, Any],
         *, attachment_ids: tuple[str, ...] = (), exclude_endpoint_key: str | None = None,
@@ -436,8 +537,12 @@ class ImGateway:
                     self.store.claim_im_delivery,
                     delivery_key=delivery_key, run_id=run_id, conversation_id=conversation_id,
                     endpoint_key=binding.endpoint.key, generation=binding.generation, kind=kind,
+                    endpoint=binding.endpoint.model_dump(mode="json"), payload=event,
                 )
                 if not claimed:
+                    continue
+                started = await asyncio.to_thread(self.store.start_im_delivery, delivery_key)
+                if not started:
                     continue
                 status, error = "delivered", None
 
@@ -453,7 +558,7 @@ class ImGateway:
                 )
                 if not current:
                     status = "skipped_unbound"
-                await asyncio.to_thread(self.store.finalize_im_delivery, delivery_key, status, error)
+                await self._finish_delivery(delivery_key, status, error)
 
     async def drain(self) -> None:
         tasks = tuple(self._relay_tasks.values())

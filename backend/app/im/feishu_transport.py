@@ -1374,6 +1374,11 @@ class CompositeImTransport:
             return
         await self.fake_transport.send(endpoint, payload)
 
+    def configured(self, channel_id: str) -> bool:
+        """Report whether a real Feishu channel is available for recovery."""
+
+        return self.feishu_transport.configured(channel_id)
+
     async def update_approval_cards(self, approval_id: str, decision: str) -> None:
         await self.feishu_transport.update_approval_cards(approval_id, decision)
 

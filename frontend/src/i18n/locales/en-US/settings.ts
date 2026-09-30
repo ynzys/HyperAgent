@@ -70,6 +70,7 @@ export const settings = {
   "settings.updateAvailable": "An update is available.",
   "settings.upToDate": "{productName} is up to date.",
   "settings.updateVersion": "Version {version} is ready to install.",
+  "settings.updateDetails": "Details",
   "settings.installUpdate": "Install update",
   "settings.installingUpdate": "Installing update...",
   "settings.downloadingUpdate": "Downloading update... {percent}%",

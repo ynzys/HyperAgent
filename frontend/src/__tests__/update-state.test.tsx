@@ -126,4 +126,15 @@ describe("update ready state", () => {
     await waitFor(() => expect(nativeUpdate.invoke).toHaveBeenCalledWith("install_downloaded"));
     expect(nativeUpdate.relaunch).toHaveBeenCalledTimes(1);
   });
+
+  it("starts update details collapsed", () => {
+    render(<UpdateSettings
+      initialUpdate={{ available: true, version: "0.2.22", currentVersion: "0.2.21", body: "Reliability fixes" }}
+    />);
+
+    const details = document.querySelector(".settings-update-details");
+    expect(details).toBeInTheDocument();
+    expect(details).not.toHaveAttribute("open");
+    expect(screen.getByText("Reliability fixes")).not.toBeVisible();
+  });
 });

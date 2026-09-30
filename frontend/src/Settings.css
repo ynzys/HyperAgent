@@ -568,6 +568,29 @@
   font-size: var(--font-size-help);
 }
 
+.settings-update-details {
+  margin-top: 8px;
+  color: var(--text-secondary);
+  font-size: var(--font-size-help);
+  line-height: 1.55;
+}
+
+.settings-update-details summary {
+  width: fit-content;
+  cursor: pointer;
+  color: var(--text-secondary);
+}
+
+.settings-update-details summary:hover,
+.settings-update-details summary:focus-visible {
+  color: var(--text-strong);
+}
+
+.settings-update-details p {
+  margin: 8px 0 0;
+  white-space: pre-wrap;
+}
+
 .profile-form > .settings-save-footer {
   margin-top: 7px;
 }

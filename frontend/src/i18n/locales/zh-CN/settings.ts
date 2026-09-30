@@ -70,6 +70,7 @@ export const settings = {
   "settings.updateAvailable": "有可用更新。",
   "settings.upToDate": "{productName} 已是最新版本。",
   "settings.updateVersion": "版本 {version} 已准备安装。",
+  "settings.updateDetails": "详细信息",
   "settings.installUpdate": "安装更新",
   "settings.installingUpdate": "正在安装更新...",
   "settings.downloadingUpdate": "正在下载更新... {percent}%",

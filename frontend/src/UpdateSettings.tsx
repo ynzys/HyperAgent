@@ -190,7 +190,10 @@ export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: Updat
       {urlError && <div className="form-error" role="alert">{urlError}</div>}
       {update?.available && update.version && <div className="settings-status">
         <strong>{t("settings.updateVersion", { version: update.version })}</strong>
-        {update.body && <p>{update.body}</p>}
+        {update.body && <details className="settings-update-details">
+          <summary>{t("settings.updateDetails")}</summary>
+          <p>{update.body}</p>
+        </details>}
       </div>}
       {message && <div className="settings-status" role="status">{message}</div>}
       {error && <div className="form-error" role="alert">{error}</div>}

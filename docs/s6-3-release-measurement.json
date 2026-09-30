@@ -1,7 +1,9 @@
 {
   "schema": "hydroagent.release_measurement.v1",
-  "measured_at": "2026-09-29T14:39:42.738861+00:00",
-  "commit": "63f8f7bb956da225fd4d5242228d7c3578ab6c3f",
+  "measured_at": "2026-09-30T03:22:42.231440+00:00",
+  "commit": "68c712686ba784522f3cbe6e619b79303f267017",
+  "version": "0.2.46",
+  "target": "x86_64-pc-windows-msvc",
   "platform": "Windows-11-10.0.26200-SP0",
   "artifacts": [
     {
@@ -13,28 +15,28 @@
       "sha256": null
     },
     {
-      "path": "frontend\\src-tauri\\binaries",
-      "exists": true,
-      "file_count": 4,
-      "bytes": 94375779,
-      "mib": 90.0,
-      "sha256": null
-    },
-    {
-      "path": "frontend\\src-tauri\\target\\x86_64-pc-windows-msvc\\release\\bundle",
-      "exists": true,
-      "file_count": 4,
-      "bytes": 103097578,
-      "mib": 98.32,
-      "sha256": null
-    },
-    {
-      "path": "frontend\\src-tauri\\target\\release\\bundle",
+      "path": "frontend\\src-tauri\\binaries\\hydroagent-runtime-x86_64-pc-windows-msvc.exe",
       "exists": true,
       "file_count": 1,
-      "bytes": 50662366,
-      "mib": 48.32,
-      "sha256": null
+      "bytes": 68263738,
+      "mib": 65.1,
+      "sha256": "d1ada5312ee3689cd9c568dd4f44bca319280ab93441f059e71abacf9fe4be06"
+    },
+    {
+      "path": "frontend\\src-tauri\\target\\x86_64-pc-windows-msvc\\release\\bundle\\msi\\HydroAgent_0.2.46_x64_en-US.msi",
+      "exists": true,
+      "file_count": 1,
+      "bytes": 72773632,
+      "mib": 69.4,
+      "sha256": "e7694aaea0567210b1118420c53550f9211bc60a49bba7735c5466ad7291ebbb"
+    },
+    {
+      "path": "frontend\\src-tauri\\target\\x86_64-pc-windows-msvc\\release\\bundle\\nsis\\HydroAgent_0.2.46_x64-setup.exe",
+      "exists": true,
+      "file_count": 1,
+      "bytes": 69841010,
+      "mib": 66.61,
+      "sha256": "f5475189ba8a28e8a7906719b5c7c6c77ecc4e3ac327c201d6d24dabc51b72d2"
     }
   ],
   "python": {
@@ -6601,12 +6603,58 @@
     ]
   },
   "runtime_observations": {
-    "cold_start_ms": null,
-    "first_channel_connection_ms": null,
-    "idle_memory_bytes": null,
-    "multi_channel_memory_bytes": null,
-    "attachment_temp_growth_bytes": null,
-    "log_growth_bytes": null,
-    "note": "Requires a running packaged application and configured channel; no static value is fabricated."
+    "schema": "hydroagent.release_runtime_observation.v1",
+    "measured_at": "2026-09-30T03:22:30.1672552Z",
+    "executable": "C:\\workspace\\develop\\HydroAgent\\frontend\\src-tauri\\target\\x86_64-pc-windows-msvc\\release\\app.exe",
+    "health_url": "http://127.0.0.1:8765/health",
+    "cold_start_ms": 6769,
+    "total_working_set_bytes": 336900096,
+    "processes": [
+      {
+        "process_name": "app",
+        "pid": 28708,
+        "working_set_bytes": 37916672,
+        "started_at": "2026-09-30T03:22:23.2499014Z",
+        "path": "C:\\workspace\\develop\\HydroAgent\\frontend\\src-tauri\\target\\x86_64-pc-windows-msvc\\release\\app.exe"
+      },
+      {
+        "process_name": "hydroagent-runtime",
+        "pid": 27072,
+        "working_set_bytes": 8753152,
+        "started_at": "2026-09-30T03:22:23.6502164Z",
+        "path": "C:\\workspace\\develop\\HydroAgent\\frontend\\src-tauri\\target\\x86_64-pc-windows-msvc\\release\\hydroagent-runtime.exe"
+      },
+      {
+        "process_name": "hydroagent-runtime",
+        "pid": 42080,
+        "working_set_bytes": 290230272,
+        "started_at": "2026-09-30T03:22:24.9108638Z",
+        "path": "C:\\workspace\\develop\\HydroAgent\\frontend\\src-tauri\\target\\x86_64-pc-windows-msvc\\release\\hydroagent-runtime.exe"
+      }
+    ],
+    "channels": [
+      {
+        "channel_id": "98522dc6838b22b9fb43a8aa",
+        "status": "running",
+        "last_connected_at": "2026-09-30T03:22:29.543683+00:00",
+        "connection_ms": 6341
+      },
+      {
+        "channel_id": "ab45b257cd01a3bc5a0d6e17",
+        "status": "running",
+        "last_connected_at": "2026-09-30T03:22:29.809824+00:00",
+        "connection_ms": 6608
+      }
+    ],
+    "first_channel_connection_ms": 6341,
+    "schema_version": 22,
+    "health_ok": true,
+    "data_dir_bytes_before": 1828266142,
+    "data_dir_bytes": 1828270262,
+    "data_dir_growth_bytes": 4120,
+    "log_dir_bytes_before": 1384061,
+    "log_dir_bytes": 1384061,
+    "log_dir_growth_bytes": 0,
+    "process_cleanup_verified": true
   }
 }

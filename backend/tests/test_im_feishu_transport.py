@@ -13,6 +13,7 @@ from harness_gateway.models import ChannelSubject, FileContent, ImageContent, In
 
 from app.im.contracts import ImEndpoint
 from app.im.feishu_transport import FeishuGatewayTransport
+from app.im.delivery_errors import classify_feishu_failure
 
 
 def test_feishu_endpoint_mapping_uses_chat_id_for_groups_and_open_id_for_direct() -> None:
@@ -324,6 +325,17 @@ def test_feishu_send_limits_channel_concurrency_and_classifies_rate_limit() -> N
         assert channel.hydro_consecutive_failures == 1
 
     asyncio.run(scenario())
+
+
+def test_feishu_failure_classifier_distinguishes_retryable_categories() -> None:
+    rate = classify_feishu_failure(code=429, message="too many requests; retry-after: 7")
+    auth = classify_feishu_failure(code=401, message="unauthorized")
+    invalid = classify_feishu_failure(code=230002, message="invalid parameter receive_id")
+    unavailable = classify_feishu_failure(code=-1, message="http_error")
+    assert (rate.category, rate.retryable, rate.retry_after_seconds) == ("rate_limited", True, 7)
+    assert (auth.category, auth.retryable) == ("auth", False)
+    assert (invalid.category, invalid.retryable) == ("invalid_request", False)
+    assert (unavailable.category, unavailable.retryable) == ("unavailable", True)
 
 
 def test_feishu_file_inbound_passes_isolated_path_to_handler_and_cleans_gateway_media(monkeypatch, tmp_path) -> None:

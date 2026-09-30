@@ -1,0 +1,35 @@
+{
+  "schema": "hydroagent.release_runtime_observation.v1",
+  "measured_at": "2026-09-30T04:29:49.9921392Z",
+  "executable": "C:\\workspace\\develop\\HydroAgent\\frontend\\src-tauri\\target\\x86_64-pc-windows-msvc\\release\\hydroagent-runtime.exe",
+  "health_url": "http://127.0.0.1:8876/health",
+  "cold_start_ms": 3747.0,
+  "total_working_set_bytes": 138711040,
+  "processes": [
+    {
+      "process_name": "hydroagent-runtime",
+      "pid": 12028,
+      "working_set_bytes": 129949696,
+      "started_at": "2026-09-30T04:29:48.2002934Z",
+      "path": "C:\\workspace\\develop\\HydroAgent\\frontend\\src-tauri\\target\\x86_64-pc-windows-msvc\\release\\hydroagent-runtime.exe"
+    },
+    {
+      "process_name": "hydroagent-runtime",
+      "pid": 23396,
+      "working_set_bytes": 8761344,
+      "started_at": "2026-09-30T04:29:46.4264945Z",
+      "path": "C:\\workspace\\develop\\HydroAgent\\frontend\\src-tauri\\target\\x86_64-pc-windows-msvc\\release\\hydroagent-runtime.exe"
+    }
+  ],
+  "channels": [],
+  "first_channel_connection_ms": null,
+  "schema_version": 22,
+  "health_ok": true,
+  "data_dir_bytes_before": 0,
+  "data_dir_bytes": 683712,
+  "data_dir_growth_bytes": 683712,
+  "log_dir_bytes_before": 0,
+  "log_dir_bytes": 0,
+  "log_dir_growth_bytes": 0,
+  "process_cleanup_verified": true
+}

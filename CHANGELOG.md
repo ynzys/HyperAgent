@@ -6,6 +6,12 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.47] - 2026-09-30
+
+- 完成 IM 可靠性补充：飞书投递错误按限流、暂时不可用、认证、无效请求和未知错误分类，认证与无效请求不再重复重试，限流保留 Retry-After，并在诊断接口中提供错误类别统计。
+- 扩大发行测量：区分构建环境依赖与 PyInstaller 归档依赖，记录归档内许可证/版权文件证据，并覆盖空 IM 配置与双 channel 运行场景。
+- 补齐 S6-2、S6-3 自动化检查，保持 S6-4、钉钉/企业微信及其他延期专项暂缓。
+
 ## [0.2.46] - 2026-09-28
 
 - 完成 S4c 音频与视频附件闭环：桌面端支持常见音视频附件的受控播放，飞书入站执行隔离下载、扫描、配额和跨 endpoint 转发；AVI/MOV/MKV、OPUS/OGG 等非 MP4 媒体按通用文件类型安全投递，避免平台类型不匹配。

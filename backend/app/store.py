@@ -2074,6 +2074,21 @@ class Store:
         )
         return [dict(row) for row in rows]
 
+    def im_delivery_error_categories(self) -> dict[str, int]:
+        rows = self.conn.execute(
+            """SELECT error, COUNT(*) AS count
+                 FROM im_delivery_receipts
+                WHERE error LIKE 'category=% %'
+                GROUP BY error""",
+        )
+        categories: dict[str, int] = {}
+        for row in rows:
+            error = str(row["error"] or "")
+            category = error.split(" ", 1)[0].removeprefix("category=")
+            if category:
+                categories[category] = categories.get(category, 0) + int(row["count"])
+        return categories
+
     def latest_model_usage(self, conversation_id: str) -> dict[str, Any] | None:
         """Return the latest provider token usage captured after the last compaction."""
 

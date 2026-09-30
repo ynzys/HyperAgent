@@ -10,6 +10,7 @@ import pytest
 from app.im import BindingRegistry, FakeImTransport, ImEndpoint, ImStatusHub
 from app.im.approval_interactions import ApprovalInteractionRegistry, approval_card_payload, approval_resolved_card_payload, parse_feishu_card_callback
 from app.im.gateway import ConversationIngress, ImGateway, ProactiveBindPendingError
+from app.im.delivery_errors import ImDeliveryError
 from app.models import ApprovalDecision, RunStatus
 from app.service import _run_input_prompt
 from app.store import Store
@@ -301,6 +302,32 @@ def test_outbox_failure_records_bounded_retry_and_retry_after_hint(tmp_path: Pat
             assert receipt["status"] == "failed"
             assert receipt["attempts"] == 1
             assert receipt["next_attempt_at"] is not None
+        finally:
+            store.close()
+
+    asyncio.run(scenario())
+
+
+def test_outbox_auth_failure_is_recorded_without_retry(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        store, _conversation_id = create_conversation(tmp_path)
+        try:
+            gateway = ImGateway(BindingRegistry(ImStatusHub()), store, object(), FakeImTransport())
+            store.claim_im_delivery(
+                delivery_key="auth-failure", run_id="run-auth", conversation_id="conversation-1",
+                endpoint_key="endpoint-1", generation=1, kind="assistant.message",
+            )
+            store.start_im_delivery("auth-failure")
+            await gateway._finish_delivery(
+                "auth-failure", "failed",
+                ImDeliveryError("auth", "Feishu authentication or permission rejected", False, platform_code=401),
+            )
+            receipt = store.im_delivery_receipts("run-auth")[0]
+            assert receipt["status"] == "failed"
+            assert receipt["next_attempt_at"] is None
+            assert "category=auth" in receipt["error"]
+            assert store.im_delivery_metrics()[0]["status"] == "failed"
+            assert store.im_delivery_error_categories() == {"auth": 1}
         finally:
             store.close()
 

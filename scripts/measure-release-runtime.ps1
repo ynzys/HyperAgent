@@ -1,20 +1,29 @@
 param(
     [string]$Executable = "frontend\src-tauri\target\x86_64-pc-windows-msvc\release\app.exe",
-    [string]$HealthUrl = "http://127.0.0.1:8765/health",
+    [string]$RuntimeExecutable = "",
+    [string]$DataRoot = "",
+    [int]$Port = 8765,
+    [string]$HealthUrl = "",
     [string]$Output = "docs\s6-3-runtime-observation.json",
     [int]$TimeoutSeconds = 60
 )
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
-$executablePath = (Resolve-Path (Join-Path $root $Executable)).Path
+$launchRelative = if ($RuntimeExecutable) { $RuntimeExecutable } else { $Executable }
+$executablePath = (Resolve-Path (Join-Path $root $launchRelative)).Path
+$directRuntime = [bool]$RuntimeExecutable
+$healthEndpoint = if ($HealthUrl) { $HealthUrl } else { "http://127.0.0.1:$Port/health" }
+$runtimeName = [IO.Path]::GetFileNameWithoutExtension($executablePath)
+$runtimeProcessName = if ($directRuntime) { $runtimeName } else { "hydroagent-runtime" }
 $existing = @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
-    $_.ProcessName -eq "hydroagent-runtime" -or ($_.ProcessName -eq "app" -and $_.Path -eq $executablePath)
+    ($directRuntime -and $_.ProcessName -eq $runtimeName) -or (-not $directRuntime -and $_.ProcessName -eq "app" -and $_.Path -eq $executablePath)
 })
 if ($existing.Count -gt 0) {
     throw "HydroAgent release processes are already running; stop them before measuring."
 }
-$dataRoot = Join-Path $env:USERPROFILE ".hydroagent"
+$dataRoot = if ($DataRoot) { (Resolve-Path $DataRoot -ErrorAction SilentlyContinue).Path } else { Join-Path $env:USERPROFILE ".hydroagent" }
+if (-not $dataRoot) { throw "DataRoot does not exist: $DataRoot" }
 $logRoot = Join-Path $dataRoot "logs"
 function Measure-DirectoryBytes([string]$Path) {
     if (-not (Test-Path $Path)) { return 0 }
@@ -25,14 +34,26 @@ function Measure-DirectoryBytes([string]$Path) {
 $dataBytesBefore = Measure-DirectoryBytes $dataRoot
 $logBytesBefore = Measure-DirectoryBytes $logRoot
 $startedAt = Get-Date
-$process = Start-Process -FilePath $executablePath -WorkingDirectory (Split-Path $executablePath) -PassThru
+$startParams = @{
+    FilePath = $executablePath
+    WorkingDirectory = Split-Path $executablePath
+    PassThru = $true
+}
+if ($directRuntime) {
+    $startParams.Environment = @{
+        HYDROAGENT_DATA_DIR = $dataRoot
+        HYDROAGENT_LOG_DIR = $logRoot
+        HYDROAGENT_RUNTIME_PORT = "$Port"
+    }
+}
+$process = Start-Process @startParams
 $health = $null
 $readyAt = $null
 $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
 while ((Get-Date) -lt $deadline) {
     Start-Sleep -Milliseconds 250
     try {
-        $candidate = Invoke-RestMethod $HealthUrl -TimeoutSec 1
+        $candidate = Invoke-RestMethod $healthEndpoint -TimeoutSec 1
         if ($candidate.ok) {
             $health = $candidate
             $readyAt = Get-Date
@@ -44,7 +65,7 @@ while ((Get-Date) -lt $deadline) {
 }
 
 $processes = Get-Process -ErrorAction SilentlyContinue | Where-Object {
-    $_.Id -eq $process.Id -or ($_.ProcessName -eq "hydroagent-runtime" -and $_.StartTime -ge $startedAt)
+    $_.Id -eq $process.Id -or ($_.ProcessName -eq $runtimeProcessName -and $_.StartTime -ge $startedAt)
 }
 $processRows = @($processes | ForEach-Object {
     [pscustomobject]@{
@@ -73,7 +94,7 @@ $observation = [ordered]@{
     schema = "hydroagent.release_runtime_observation.v1"
     measured_at = (Get-Date).ToUniversalTime().ToString("o")
     executable = $executablePath
-    health_url = $HealthUrl
+    health_url = $healthEndpoint
     cold_start_ms = if ($readyAt) { [math]::Round(($readyAt - $startedAt).TotalMilliseconds, 0) } else { $null }
     total_working_set_bytes = [int64](($processRows | Measure-Object working_set_bytes -Sum).Sum)
     processes = $processRows
@@ -100,12 +121,12 @@ if (-not $process.HasExited) {
 }
 Start-Sleep -Seconds 2
 $runtimeChildren = Get-Process -ErrorAction SilentlyContinue | Where-Object {
-    $_.ProcessName -eq "hydroagent-runtime" -and $_.StartTime -ge $startedAt
+    $_.ProcessName -eq $runtimeProcessName -and $_.StartTime -ge $startedAt
 }
 $runtimeChildren | Stop-Process -Force -ErrorAction SilentlyContinue
 Start-Sleep -Seconds 2
 $remaining = Get-Process -ErrorAction SilentlyContinue | Where-Object {
-    $_.ProcessName -eq "hydroagent-runtime" -or ($_.ProcessName -eq "app" -and $_.Path -eq $executablePath)
+    ($directRuntime -and $_.ProcessName -eq $runtimeName) -or (-not $directRuntime -and $_.ProcessName -eq "app" -and $_.Path -eq $executablePath)
 }
 $observation.process_cleanup_verified = @($remaining).Count -eq 0
 

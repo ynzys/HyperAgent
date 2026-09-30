@@ -2989,6 +2989,7 @@ async def im_delivery_metrics():
 
     return {
         "deliveries": await asyncio.to_thread(store.im_delivery_metrics),
+        "error_categories": await asyncio.to_thread(store.im_delivery_error_categories),
         "channels": feishu_im_transport.metrics(),
         "channel_health": {
             str(item["channel_id"]): feishu_im_transport.status(str(item["channel_id"]))
@@ -3008,6 +3009,7 @@ async def im_diagnostics():
         ],
         "channel_metrics": feishu_im_transport.metrics(),
         "delivery_metrics": await asyncio.to_thread(store.im_delivery_metrics),
+        "delivery_error_categories": await asyncio.to_thread(store.im_delivery_error_categories),
     }
 
 

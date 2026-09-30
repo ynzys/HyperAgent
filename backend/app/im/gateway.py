@@ -14,6 +14,7 @@ from typing import Any, Protocol
 from .bindings import BindingRegistry, KeyedAsyncLockPool
 from .contracts import ImEndpoint
 from .approval_interactions import ApprovalInteractionRegistry, approval_card_payload
+from .delivery_errors import ImDeliveryError
 from ..models import ApprovalDecision
 from ..attachments.vision import attachment_marker
 
@@ -391,15 +392,25 @@ class ImGateway:
             except Exception:
                 logger.exception("IM delivery recovery cycle failed")
 
-    async def _finish_delivery(self, delivery_key: str, status: str, error: str | None) -> None:
+    async def _finish_delivery(self, delivery_key: str, status: str, error: str | ImDeliveryError | None) -> None:
+        delivery_error = error if isinstance(error, ImDeliveryError) else None
+        if delivery_error is not None:
+            error = delivery_error.as_text()
         await asyncio.to_thread(self.store.finalize_im_delivery, delivery_key, status, error)
         if status != "failed":
             return
+        if delivery_error is not None:
+            if not delivery_error.retryable:
+                logger.error(
+                    "IM delivery permanently failed delivery_key=%s category=%s error=%s",
+                    delivery_key, delivery_error.category, error,
+                )
+                return
         attempts = await asyncio.to_thread(self.store.im_delivery_attempts, delivery_key)
         if attempts >= 5:
             logger.error("IM delivery permanently failed delivery_key=%s attempts=%d error=%s", delivery_key, attempts, error)
             return
-        retry_after = None
+        retry_after = delivery_error.retry_after_seconds if delivery_error else None
         if error:
             match = re.search(r"retry[- _]?after\s*[:=]\s*(\d+)", error, re.IGNORECASE)
             if match:
@@ -462,7 +473,7 @@ class ImGateway:
                     if not current:
                         status = "skipped_unbound"
             except Exception as exc:
-                status, error = "failed", str(exc)[:500]
+                status, error = "failed", exc if isinstance(exc, ImDeliveryError) else str(exc)[:500]
             await self._finish_delivery(row["delivery_key"], status, error)
             recovered += 1
         return recovered
@@ -560,7 +571,7 @@ class ImGateway:
                     try:
                         await self.transport.send(binding.endpoint, event)
                     except Exception as exc:
-                        status, error = "failed", str(exc)[:500]
+                        status, error = "failed", exc if isinstance(exc, ImDeliveryError) else str(exc)[:500]
 
                 current = await self.registry.if_current(
                     binding.endpoint.key, conversation_id, binding.generation, deliver,

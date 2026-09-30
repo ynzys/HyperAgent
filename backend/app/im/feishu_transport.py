@@ -21,6 +21,7 @@ from typing import Any
 from urllib.parse import quote
 
 from .contracts import ImEndpoint
+from .delivery_errors import ImDeliveryError, classify_feishu_failure
 from .approval_interactions import approval_resolved_card_payload, parse_feishu_card_callback
 from ..attachments.file_validation import MAX_FILE_BYTES, MAX_GLOBAL_ATTACHMENT_BYTES
 from ..attachments.image_validation import normalize_image
@@ -129,6 +130,8 @@ class FeishuGatewayTransport:
             "inbound_messages": 0, "inbound_duplicates": 0,
             "inbound_errors": 0, "outbound_messages": 0,
             "outbound_failures": 0, "rate_limited": 0, "reconnects": 0,
+            "delivery_unavailable": 0, "delivery_auth": 0,
+            "delivery_invalid_request": 0, "delivery_unknown": 0,
         }
 
     @staticmethod
@@ -417,7 +420,12 @@ class FeishuGatewayTransport:
                     result = await super()._send_message(*args, **kwargs)
                     if result.get("code") != 0:
                         code = result.get("code", "unknown")
-                        raise RuntimeError(f"Feishu rejected text delivery (code={code})")
+                        raise classify_feishu_failure(
+                            code=code,
+                            message=result.get("msg"),
+                            http_status=result.get("status") or result.get("http_status"),
+                            retry_after_seconds=result.get("retry_after") or result.get("retry_after_seconds"),
+                        )
                     return result
 
             async def process_inbound(message: InboundMessage):
@@ -918,7 +926,13 @@ class FeishuGatewayTransport:
                 channel = self._channels.get(endpoint.channel_id)
                 if channel is not None and hasattr(channel, "hydro_consecutive_failures"):
                     channel.hydro_consecutive_failures += 1
-                if self._is_rate_limited(exc):
+                if isinstance(exc, ImDeliveryError) and exc.category == "rate_limited":
+                    self._metrics["rate_limited"] += 1
+                if isinstance(exc, ImDeliveryError) and exc.category != "rate_limited":
+                    key = f"delivery_{exc.category}"
+                    if key in self._metrics:
+                        self._metrics[key] += 1
+                elif not isinstance(exc, ImDeliveryError) and self._is_rate_limited(exc):
                     self._metrics["rate_limited"] += 1
                 raise
             self._send_last_at[endpoint.channel_id] = time.monotonic()
@@ -983,7 +997,11 @@ class FeishuGatewayTransport:
             msg_type="interactive", content=content,
         )
         if result.get("code") != 0:
-            raise RuntimeError(f"Feishu rejected approval card (code={result.get('code', 'unknown')})")
+            raise classify_feishu_failure(
+                code=result.get("code", "unknown"), message=result.get("msg"),
+                http_status=result.get("status") or result.get("http_status"),
+                retry_after_seconds=result.get("retry_after") or result.get("retry_after_seconds"),
+            )
         approval_id = str(interaction.get("approval_id") or "").strip()
         card_id = str(card.get("metadata", {}).get("card_id") or "").strip()
         message_id = str(
@@ -1050,7 +1068,11 @@ class FeishuGatewayTransport:
                     async with http.patch(url, headers=headers, json={"content": content}) as response:
                         result = await response.json()
                 if result.get("code") != 0:
-                    raise RuntimeError(f"Feishu rejected approval card update (code={result.get('code', 'unknown')})")
+                    raise classify_feishu_failure(
+                        code=result.get("code", "unknown"), message=result.get("msg"),
+                        http_status=response.status,
+                        retry_after_seconds=response.headers.get("Retry-After"),
+                    )
                 return channel_id, message_id, None
             except Exception as exc:
                 return channel_id, message_id, exc

@@ -20,23 +20,10 @@ from .audio_video_validation import validate_audio_video
 from .models import StoredAttachment
 from .extraction import DEFAULT_EXTRACTOR_REGISTRY, EXTRACTOR_ID, EXTRACTOR_VERSION
 from .storage import AttachmentStorage
-from .vision import attachment_ids_in_content
 from ..store import Store
 
 
 _DRAFT_CLEANUP_INTERVAL_SECONDS = 60 * 60
-# Keep deterministic text injection small enough to leave room for history,
-# system instructions and tool definitions. Larger files remain available via
-# the attachment tools.
-MAX_RUN_ATTACHMENT_CONTEXT_CHARS = 32 * 1024
-# Only unambiguous references may select an attachment from a previous Run.
-# Generic words such as "内容" or "这个" are deliberately excluded because
-# they occur in ordinary questions that are unrelated to an uploaded file.
-_ATTACHMENT_FOLLOWUP_CUES = (
-    "刚才的附件", "上一个附件", "上份附件", "这个文件", "该文件", "此文件", "这份文件",
-    "刚才那个文件", "刚才的文件", "这个文档", "该文档", "此文档", "这份文档",
-    "刚才那个文档", "刚才的文档", "上述文件", "上述文档", "上一个文件", "上一个文档",
-)
 
 
 class AttachmentService:
@@ -239,57 +226,6 @@ class AttachmentService:
             )
             self.store.save_attachment_extraction(base)
             return None
-
-    def text_context_for_run(self, prompt: str, attachments: tuple[StoredAttachment, ...]) -> dict[str, str]:
-        """Prepare only the referenced text attachments under a Run-wide bound."""
-
-        referenced_ids = set(attachment_ids_in_content(prompt))
-        if not referenced_ids:
-            prompt_key = prompt.casefold()
-            name_matches = {
-                attachment.id
-                for attachment in attachments
-                if DEFAULT_EXTRACTOR_REGISTRY.supports(attachment.original_name)
-                and (
-                    attachment.original_name.casefold() in prompt_key
-                    or Path(attachment.original_name).stem.casefold() in prompt_key
-                )
-            }
-            if name_matches:
-                referenced_ids.update(name_matches)
-            elif any(cue in prompt_key for cue in _ATTACHMENT_FOLLOWUP_CUES):
-                text_attachments = [
-                    attachment for attachment in attachments
-                    if DEFAULT_EXTRACTOR_REGISTRY.supports(attachment.original_name)
-                ]
-                # A fallback is safe only when there is one possible text
-                # attachment. With several files, an implicit choice could
-                # inject the wrong document into the current Run.
-                if len(text_attachments) == 1:
-                    referenced_ids.add(text_attachments[0].id)
-        remaining = MAX_RUN_ATTACHMENT_CONTEXT_CHARS
-        context: dict[str, str] = {}
-        for attachment in attachments:
-            if attachment.id not in referenced_ids or remaining <= 0:
-                continue
-            extracted = self.ensure_text_extraction(attachment)
-            if extracted is None:
-                continue
-            if attachment.original_name.lower().endswith((".pdf", ".docx", ".xlsx", ".pptx")):
-                preview_limit = min(12_000, remaining)
-                context[attachment.id] = (
-                    extracted[:preview_limit].rstrip()
-                    + "\n[仅提供文档开头预览；需要其他页、工作表或段落时，请使用附件工具按范围读取或搜索。]"
-                )
-                remaining -= len(context[attachment.id])
-                continue
-            if len(extracted) > remaining:
-                context[attachment.id] = extracted[:remaining].rstrip() + "\n[当前 Run 附件上下文达到上限，后续内容已省略]"
-                remaining = 0
-            else:
-                context[attachment.id] = extracted
-                remaining -= len(extracted)
-        return context
 
     def remove_conversation_files(self, conversation_id: str) -> None:
         for storage_key in self.store.attachment_storage_keys_for_conversation(conversation_id):

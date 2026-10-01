@@ -20,6 +20,7 @@ ATTACHMENT_TOOL_NAMES = frozenset({
     "get_attachment_summary",
     "read_attachment_section",
     "search_attachment",
+    "search_attachments",
 })
 ATTACHMENT_CAPABILITY = "builtin:attachments"
 MAX_ATTACHMENT_TOOL_CALLS_PER_RUN = 12
@@ -44,6 +45,12 @@ class ReadAttachmentInput(AttachmentIdInput):
 class SearchAttachmentInput(AttachmentIdInput):
     query: str = Field(min_length=1, max_length=300)
     max_results: int = Field(default=5, ge=1, le=20)
+
+
+class SearchAttachmentsInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    query: str = Field(min_length=1, max_length=300)
+    max_results: int = Field(default=10, ge=1, le=20)
 
 
 def create_attachment_tool_bundle(
@@ -152,6 +159,22 @@ def create_attachment_tool_bundle(
             "matches": snippets,
         }
 
+    def search_attachments(query: str, max_results: int = 10) -> dict[str, Any]:
+        if check_call() is None and calls > MAX_ATTACHMENT_TOOL_CALLS_PER_RUN:
+            return _limit_error()
+        matches: list[dict[str, Any]] = []
+        for attachment in indexed.values():
+            if not attachment_service.supports_text_extraction(attachment.original_name):
+                continue
+            text = attachment_service.ensure_text_extraction(attachment)
+            if text is None:
+                continue
+            for snippet in _search_snippets(text, query, max_results):
+                matches.append({"attachment_id": attachment.id, "name": attachment.original_name, **snippet})
+                if len(matches) >= max_results:
+                    return {"query": query, "matches": matches}
+        return {"query": query, "matches": matches}
+
     tools = [
         StructuredTool.from_function(
             func=list_attachments,
@@ -175,6 +198,12 @@ def create_attachment_tool_bundle(
             name="search_attachment",
             args_schema=SearchAttachmentInput,
             description="Search a readable attachment and return a few bounded matching snippets with their page or line location.",
+        ),
+        StructuredTool.from_function(
+            func=search_attachments,
+            name="search_attachments",
+            args_schema=SearchAttachmentsInput,
+            description="Search all readable attachments in the current conversation and return matching snippets with attachment names and locations.",
         ),
     ]
     return ToolBundle.from_tools(

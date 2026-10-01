@@ -1123,9 +1123,6 @@ class RuntimeService:
         cancel_event: threading.Event,
         attachments,
     ) -> None:
-        attachment_context = await asyncio.to_thread(
-            self.attachments.text_context_for_run, content, attachments
-        )
         run = self.store.run(run_id)
         auto_compact_threshold = self._auto_compact_threshold_for_run(run)
         lock = self._locks.setdefault(run.conversation_id, asyncio.Lock())
@@ -1329,7 +1326,6 @@ class RuntimeService:
                     agent_skill_sources=agent_skill_sources,
                     attachments=attachments,
                     attachment_reader=self.attachments.read,
-                    attachment_context=attachment_context,
                     agent_profile=agent_profile_snapshot,
                     agent_profiles=agent_profile_snapshots if agent_mode == "delegate" else (),
                     agent_mode=agent_mode,

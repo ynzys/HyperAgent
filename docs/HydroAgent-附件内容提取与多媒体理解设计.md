@@ -506,8 +506,8 @@ Office 容器虽在上传阶段已经执行 ZIP 项数、解压总量、压缩�
 ```text
 用户原文
 附件引用和基础元数据
-已存在的短摘要或目录
-解析状态
+附件工具可用性提示和附件目录能力
+解析状态（供工具读取时查询）
 ```
 
 不包含：
@@ -516,17 +516,16 @@ Office 容器虽在上传阶段已经执行 ZIP 项数、解压总量、压缩�
 - IM 平台下载 URL；
 - 未授权的完整历史文件；
 - 尚未成功提取的内容；
-- 大型附件全文。
+- 附件文本正文预览和大型附件全文（正文由模型按需调用附件工具读取）。
 
 ### 10.2 动态内容包
 
 Context Builder 根据用户问题选择内容，优先级建议为：
 
-1. 用户明确点名的附件、页码、章节或工作表；
-2. 与问题关键词和结构定位匹配的片段；
-3. 预先生成的摘要和目录；
-4. 必要时的相邻片段；
-5. 全文读取（仅在文件小、用户明确要求或预算允许时）。
+1. 模型调用 `list_attachments` 或 `search_attachments` 发现目标附件；
+2. 模型调用 `get_attachment_summary` 获取开头预览；
+3. 模型调用 `read_attachment_section` 或 `search_attachment` 获取相关片段；
+4. 必要时继续读取相邻片段或全文。
 
 每个动态内容包带有预算和来源：
 
@@ -584,7 +583,7 @@ read_attachment_section(attachment_id, locator, max_tokens)
 search_attachment(attachment_id, query, max_results)
 ```
 
-当前实现还提供 `list_attachments` 和 `get_attachment_summary`。这些工具只在当前 Run 有附件时加入请求，参数只能接受服务端签发的附件引用和结构化定位，不能接受任意文件路径或 URL；工具结果仍属于当前 Run 的动态上下文。
+当前实现还提供 `list_attachments`、`get_attachment_summary` 和跨附件的 `search_attachments`。`get_attachment_summary` 返回确定性的开头预览，不是模型生成的语义摘要。这些工具只在当前 Run 有附件时加入请求，参数只能接受服务端签发的附件引用和结构化定位，不能接受任意文件路径或 URL；工具结果仍属于当前 Run 的动态上下文。文本类附件正文不再由关键词或文件名规则自动注入，而是由模型根据意图自主调用工具读取；图片继续沿用现有视觉输入链路。
 
 ## 12. 失败、超时和安全语义
 
@@ -720,7 +719,7 @@ attachment.context.selected
 5. 将结果纳入当前 Run 的动态上下文。
 6. 保持系统提示词只增加固定的附件安全规则。
 
-当前实现状态：已完成 TXT、Markdown、JSON、CSV、HTML 的读取、提取结果持久化、内容哈希与解析器版本幂等、跨 Run 复用、当前 Run 动态上下文注入，以及会话范围内的附件按需工具基础。
+当前实现状态：已完成 TXT、Markdown、JSON、CSV、HTML 的读取、提取结果持久化、内容哈希与解析器版本幂等、跨 Run 复用，以及会话范围内的附件按需工具基础。文本正文由模型通过工具按需读取，不再由关键词或文件名规则自动注入。
 
 ### 批次 B：PDF
 

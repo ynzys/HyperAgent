@@ -1160,6 +1160,10 @@ class Store:
         with self.transaction() as conn:
             self._require_no_active_project_run(conn, project_id)
             project_runs = "SELECT id FROM runs WHERE conversation_id IN (SELECT id FROM conversations WHERE project_id = ?)"
+            project_conversations = "SELECT id FROM conversations WHERE project_id = ?"
+            conn.execute(f"DELETE FROM im_inbound_deduplication WHERE conversation_id IN ({project_conversations})", (project_id,))
+            conn.execute(f"DELETE FROM im_delivery_receipts WHERE conversation_id IN ({project_conversations})", (project_id,))
+            conn.execute(f"DELETE FROM im_message_sources WHERE conversation_id IN ({project_conversations})", (project_id,))
             conn.execute("DELETE FROM compactions WHERE conversation_id IN (SELECT id FROM conversations WHERE project_id = ?)", (project_id,))
             conn.execute("DELETE FROM message_attachments WHERE conversation_id IN (SELECT id FROM conversations WHERE project_id = ?)", (project_id,))
             conn.execute(f"DELETE FROM events WHERE run_id IN ({project_runs})", (project_id,))
@@ -1304,6 +1308,9 @@ class Store:
 
         with self.transaction() as conn:
             self._require_no_active_run(conn, conversation_id)
+            conn.execute("DELETE FROM im_inbound_deduplication WHERE conversation_id = ?", (conversation_id,))
+            conn.execute("DELETE FROM im_delivery_receipts WHERE conversation_id = ?", (conversation_id,))
+            conn.execute("DELETE FROM im_message_sources WHERE conversation_id = ?", (conversation_id,))
             conn.execute("DELETE FROM compactions WHERE conversation_id = ?", (conversation_id,))
             conn.execute("DELETE FROM message_attachments WHERE conversation_id = ?", (conversation_id,))
             conn.execute("DELETE FROM events WHERE run_id IN (SELECT id FROM runs WHERE conversation_id = ?)", (conversation_id,))

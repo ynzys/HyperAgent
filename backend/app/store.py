@@ -69,7 +69,7 @@ from .product import LOGGER_NAME, TECHNICAL_PREFIX, rename_legacy_env_name
 
 logger = logging.getLogger(f"{LOGGER_NAME}.store")
 
-SCHEMA_VERSION = 22
+SCHEMA_VERSION = 23
 MIGRATION_BACKUP_DIR_NAME = "migration-backups"
 
 # Run states that mean "this conversation is busy right now".
@@ -299,6 +299,29 @@ class Store:
               storage_key TEXT NOT NULL UNIQUE,
               created_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS attachment_extractions (
+              id TEXT PRIMARY KEY,
+              attachment_id TEXT NOT NULL REFERENCES message_attachments(id) ON DELETE CASCADE,
+              conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+              extract_kind TEXT NOT NULL,
+              status TEXT NOT NULL,
+              input_sha256 TEXT NOT NULL,
+              extractor_id TEXT NOT NULL,
+              extractor_version TEXT NOT NULL,
+              result_storage_key TEXT,
+              summary TEXT,
+              item_count INTEGER NOT NULL DEFAULT 0,
+              byte_size INTEGER NOT NULL DEFAULT 0,
+              error_code TEXT,
+              error_message TEXT,
+              attempt_count INTEGER NOT NULL DEFAULT 0,
+              queued_at TEXT,
+              started_at TEXT,
+              finished_at TEXT,
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL,
+              UNIQUE(attachment_id, extract_kind, input_sha256, extractor_version)
+            );
             CREATE TABLE IF NOT EXISTS runs (
               id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id),
               trigger_message_id TEXT NOT NULL REFERENCES messages(id), sequence INTEGER NOT NULL,
@@ -474,6 +497,8 @@ class Store:
             self._migrate_im_delivery_outbox()
         if version < 22:
             self._migrate_im_delivery_retry_schedule()
+        if version < 23:
+            pass
         self._assert_baseline_schema()
         self.conn.execute(
             """INSERT OR IGNORE INTO context_settings (singleton, auto_compact_threshold, updated_at)
@@ -504,6 +529,8 @@ class Store:
               ON message_attachments(conversation_id, message_id, created_at);
             CREATE INDEX IF NOT EXISTS idx_message_attachments_message
               ON message_attachments(message_id);
+            CREATE INDEX IF NOT EXISTS idx_attachment_extractions_attachment
+              ON attachment_extractions(attachment_id, status, updated_at);
             CREATE INDEX IF NOT EXISTS idx_approvals_run
               ON approvals(run_id);
             CREATE INDEX IF NOT EXISTS idx_artifacts_run
@@ -857,6 +884,12 @@ class Store:
             "message_attachments": {
                 "id", "conversation_id", "message_id", "original_name", "media_type", "byte_size",
                 "width", "height", "sha256", "storage_key", "created_at",
+            },
+            "attachment_extractions": {
+                "id", "attachment_id", "conversation_id", "extract_kind", "status", "input_sha256",
+                "extractor_id", "extractor_version", "result_storage_key", "summary", "item_count",
+                "byte_size", "error_code", "error_message", "attempt_count", "queued_at", "started_at",
+                "finished_at", "created_at", "updated_at",
             },
             "runs": {
                 "id", "conversation_id", "trigger_message_id", "sequence", "status", "model_snapshot_json",
@@ -1605,6 +1638,65 @@ class Store:
         if not row:
             raise KeyError("Image attachment not found")
         return self._stored_attachment(row)
+
+    def attachment_extraction(
+        self,
+        attachment_id: str,
+        extract_kind: str,
+        input_sha256: str,
+        extractor_version: str,
+    ) -> sqlite3.Row | None:
+        return self.conn.execute(
+            """SELECT * FROM attachment_extractions
+                 WHERE attachment_id = ? AND extract_kind = ? AND input_sha256 = ? AND extractor_version = ?""",
+            (attachment_id, extract_kind, input_sha256, extractor_version),
+        ).fetchone()
+
+    def save_attachment_extraction(self, values: dict[str, Any]) -> sqlite3.Row:
+        columns = (
+            "id", "attachment_id", "conversation_id", "extract_kind", "status", "input_sha256",
+            "extractor_id", "extractor_version", "result_storage_key", "summary", "item_count",
+            "byte_size", "error_code", "error_message", "attempt_count", "queued_at", "started_at",
+            "finished_at", "created_at", "updated_at",
+        )
+        with self.transaction() as conn:
+            conn.execute(
+                f"""INSERT INTO attachment_extractions ({', '.join(columns)})
+                    VALUES ({', '.join('?' for _ in columns)})
+                    ON CONFLICT(attachment_id, extract_kind, input_sha256, extractor_version)
+                    DO UPDATE SET status = excluded.status, result_storage_key = excluded.result_storage_key,
+                      summary = excluded.summary, item_count = excluded.item_count, byte_size = excluded.byte_size,
+                      error_code = excluded.error_code, error_message = excluded.error_message,
+                      attempt_count = excluded.attempt_count, queued_at = excluded.queued_at,
+                      started_at = excluded.started_at, finished_at = excluded.finished_at, updated_at = excluded.updated_at""",
+                tuple(values.get(column) for column in columns),
+            )
+        row = self.attachment_extraction(
+            values["attachment_id"], values["extract_kind"], values["input_sha256"], values["extractor_version"]
+        )
+        if row is None:
+            raise RuntimeError("Attachment extraction was not persisted")
+        return row
+
+    def attachment_extraction_storage_keys_for_conversation(self, conversation_id: str) -> list[str]:
+        return [
+            row["result_storage_key"]
+            for row in self.conn.execute(
+                "SELECT result_storage_key FROM attachment_extractions WHERE conversation_id = ? AND result_storage_key IS NOT NULL",
+                (conversation_id,),
+            )
+        ]
+
+    def attachment_extraction_storage_keys_for_project(self, project_id: str) -> list[str]:
+        return [
+            row["result_storage_key"]
+            for row in self.conn.execute(
+                """SELECT extractions.result_storage_key FROM attachment_extractions AS extractions
+                     JOIN conversations ON conversations.id = extractions.conversation_id
+                    WHERE conversations.project_id = ? AND extractions.result_storage_key IS NOT NULL""",
+                (project_id,),
+            )
+        ]
 
     def delete_draft_attachment(self, attachment_id: str, conversation_id: str) -> StoredAttachment:
         with self.transaction() as conn:

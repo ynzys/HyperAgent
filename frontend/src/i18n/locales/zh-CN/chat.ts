@@ -204,6 +204,7 @@ export const chat = {
   "chat.attachmentMessageLimit": "单条消息的附件总大小不能超过 200 MiB。",
   "chat.selectAttachment": "请选择支持的附件。",
   "chat.unableAddAttachments": "无法添加一个或多个附件。",
+  "chat.aiCanReadFile": "已接收，AI可读取内容",
   "chat.aiCannotReadFile": "已接收，AI 暂不能读取内容",
   "chat.openAttachment": "用系统应用打开 {name}",
   "chat.imageTooLarge": "图片超出 10 MB 限制：{names}。",

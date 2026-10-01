@@ -28,6 +28,23 @@ class AttachmentStorage:
             temporary.unlink(missing_ok=True)
         return storage_key
 
+    def write_key(self, storage_key: str, content: bytes) -> str:
+        """Atomically write a caller-provided relative storage key."""
+
+        destination = self.path_for(storage_key)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        descriptor, temporary_name = tempfile.mkstemp(prefix=".extraction.", suffix=".tmp", dir=destination.parent)
+        temporary = Path(temporary_name)
+        try:
+            with os.fdopen(descriptor, "wb") as handle:
+                handle.write(content)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temporary, destination)
+        finally:
+            temporary.unlink(missing_ok=True)
+        return storage_key
+
     def write_file(self, attachment_id: str, extension: str, source: Path) -> str:
         storage_key = f"{attachment_id}{extension}"
         destination = self.root / storage_key

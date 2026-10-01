@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -17,11 +18,15 @@ from .file_validation import (
 )
 from .audio_video_validation import validate_audio_video
 from .models import StoredAttachment
+from .extraction import DEFAULT_EXTRACTOR_REGISTRY, EXTRACTOR_ID, EXTRACTOR_VERSION
 from .storage import AttachmentStorage
+from .vision import attachment_ids_in_content
 from ..store import Store
 
 
 _DRAFT_CLEANUP_INTERVAL_SECONDS = 60 * 60
+MAX_RUN_ATTACHMENT_CONTEXT_CHARS = 500_000
+_ATTACHMENT_FOLLOWUP_CUES = ("附件", "文件", "文档", "读取", "内容", "刚才", "上一个", "这个", "它", "全文", "文本")
 
 
 class AttachmentService:
@@ -30,6 +35,7 @@ class AttachmentService:
     def __init__(self, store: Store, runtime_dir: Path) -> None:
         self.store = store
         self.storage = AttachmentStorage(runtime_dir / "message-attachments")
+        self.extraction_storage = AttachmentStorage(runtime_dir / "message-extractions")
         self._draft_cleanup_lock = Lock()
         self._last_draft_cleanup = float("-inf")
         self._cleanup_orphan_uploads()
@@ -138,19 +144,151 @@ class AttachmentService:
         return digest.hexdigest()
 
     def delete_draft(self, attachment_id: str, conversation_id: str) -> None:
+        extraction_keys = [
+            key for key in self.store.attachment_extraction_storage_keys_for_conversation(conversation_id)
+            if key.startswith(f"{attachment_id}/")
+        ]
         stored = self.store.delete_draft_attachment(attachment_id, conversation_id)
         self.storage.delete(stored.storage_key)
+        for key in extraction_keys:
+            self.extraction_storage.delete(key)
 
     def read(self, storage_key: str) -> bytes:
         return self.storage.read(storage_key)
 
+    def supports_text_extraction(self, original_name: str) -> bool:
+        return DEFAULT_EXTRACTOR_REGISTRY.supports(original_name)
+
+    def ensure_text_extraction(self, attachment: StoredAttachment) -> str | None:
+        """Return a bounded deterministic extraction, reusing the persisted result."""
+
+        if attachment.media_type.startswith(("image/", "audio/", "video/")):
+            return None
+        if not DEFAULT_EXTRACTOR_REGISTRY.supports(attachment.original_name):
+            return None
+        existing = self.store.attachment_extraction(
+            attachment.id, "text", attachment.sha256, EXTRACTOR_VERSION
+        )
+        if existing is not None and existing["status"] == "succeeded" and existing["result_storage_key"]:
+            try:
+                payload = json.loads(self.extraction_storage.read(existing["result_storage_key"]))
+                return payload.get("text") if isinstance(payload, dict) else None
+            except (OSError, ValueError, TypeError):
+                pass
+
+        timestamp = datetime.now(UTC).isoformat()
+        base = {
+            "id": existing["id"] if existing else str(uuid4()),
+            "attachment_id": attachment.id,
+            "conversation_id": attachment.conversation_id,
+            "extract_kind": "text",
+            "status": "running",
+            "input_sha256": attachment.sha256,
+            "extractor_id": EXTRACTOR_ID,
+            "extractor_version": EXTRACTOR_VERSION,
+            "result_storage_key": None,
+            "summary": None,
+            "item_count": 0,
+            "byte_size": 0,
+            "error_code": None,
+            "error_message": None,
+            "attempt_count": int(existing["attempt_count"] or 0) + 1 if existing else 1,
+            "queued_at": existing["queued_at"] if existing else timestamp,
+            "started_at": timestamp,
+            "finished_at": None,
+            "created_at": existing["created_at"] if existing else timestamp,
+            "updated_at": timestamp,
+        }
+        self.store.save_attachment_extraction(base)
+        try:
+            result = DEFAULT_EXTRACTOR_REGISTRY.extract(attachment.original_name, self.read(attachment.storage_key))
+            storage_key = f"{attachment.id}/text/{EXTRACTOR_VERSION}/result.json"
+            payload = json.dumps(
+                {"text": result.text, "item_count": result.item_count, "source_sha256": attachment.sha256},
+                ensure_ascii=False,
+            ).encode("utf-8")
+            self.extraction_storage.write_key(storage_key, payload)
+            base.update(
+                status="succeeded", result_storage_key=storage_key, summary=result.text[:1000],
+                item_count=result.item_count, byte_size=len(payload), finished_at=datetime.now(UTC).isoformat(),
+                updated_at=datetime.now(UTC).isoformat(), error_code=None, error_message=None,
+            )
+            self.store.save_attachment_extraction(base)
+            return result.text
+        except ValueError as exc:
+            base.update(
+                status="failed", error_code=str(exc), error_message=str(exc),
+                finished_at=datetime.now(UTC).isoformat(), updated_at=datetime.now(UTC).isoformat(),
+            )
+            self.store.save_attachment_extraction(base)
+            return None
+        except Exception as exc:
+            base.update(
+                status="failed", error_code="result_storage_failed", error_message=type(exc).__name__,
+                finished_at=datetime.now(UTC).isoformat(), updated_at=datetime.now(UTC).isoformat(),
+            )
+            self.store.save_attachment_extraction(base)
+            return None
+
+    def text_context_for_run(self, prompt: str, attachments: tuple[StoredAttachment, ...]) -> dict[str, str]:
+        """Prepare only the referenced text attachments under a Run-wide bound."""
+
+        referenced_ids = set(attachment_ids_in_content(prompt))
+        if not referenced_ids and any(cue in prompt.casefold() for cue in _ATTACHMENT_FOLLOWUP_CUES):
+            prompt_key = prompt.casefold()
+            name_matches = {
+                attachment.id
+                for attachment in attachments
+                if DEFAULT_EXTRACTOR_REGISTRY.supports(attachment.original_name)
+                and (
+                    attachment.original_name.casefold() in prompt_key
+                    or Path(attachment.original_name).stem.casefold() in prompt_key
+                )
+            }
+            if name_matches:
+                referenced_ids.update(name_matches)
+            else:
+                text_attachments = [
+                    attachment for attachment in attachments
+                    if DEFAULT_EXTRACTOR_REGISTRY.supports(attachment.original_name)
+                ]
+                if text_attachments:
+                    referenced_ids.add(max(text_attachments, key=lambda item: item.created_at).id)
+        remaining = MAX_RUN_ATTACHMENT_CONTEXT_CHARS
+        context: dict[str, str] = {}
+        for attachment in attachments:
+            if attachment.id not in referenced_ids or remaining <= 0:
+                continue
+            extracted = self.ensure_text_extraction(attachment)
+            if extracted is None:
+                continue
+            if attachment.original_name.lower().endswith((".pdf", ".docx", ".xlsx", ".pptx")):
+                preview_limit = min(12_000, remaining)
+                context[attachment.id] = (
+                    extracted[:preview_limit].rstrip()
+                    + "\n[仅提供文档开头预览；需要其他页、工作表或段落时，请使用附件工具按范围读取或搜索。]"
+                )
+                remaining -= len(context[attachment.id])
+                continue
+            if len(extracted) > remaining:
+                context[attachment.id] = extracted[:remaining].rstrip() + "\n[当前 Run 附件上下文达到上限，后续内容已省略]"
+                remaining = 0
+            else:
+                context[attachment.id] = extracted
+                remaining -= len(extracted)
+        return context
+
     def remove_conversation_files(self, conversation_id: str) -> None:
         for storage_key in self.store.attachment_storage_keys_for_conversation(conversation_id):
             self.storage.delete(storage_key)
+        for storage_key in self.store.attachment_extraction_storage_keys_for_conversation(conversation_id):
+            self.extraction_storage.delete(storage_key)
 
     def remove_project_files(self, project_id: str) -> None:
         for storage_key in self.store.attachment_storage_keys_for_project(project_id):
             self.storage.delete(storage_key)
+        for storage_key in self.store.attachment_extraction_storage_keys_for_project(project_id):
+            self.extraction_storage.delete(storage_key)
 
     def cleanup_drafts(self, max_age: timedelta = timedelta(days=1)) -> int:
         with self._draft_cleanup_lock:
@@ -177,5 +315,8 @@ class AttachmentService:
         expired = self.store.expired_draft_attachments(cutoff)
         for attachment in expired:
             self.storage.delete(attachment.storage_key)
+            for key in self.store.attachment_extraction_storage_keys_for_conversation(attachment.conversation_id):
+                if key.startswith(f"{attachment.id}/"):
+                    self.extraction_storage.delete(key)
         self.store.delete_attachments([attachment.id for attachment in expired])
         return len(expired)

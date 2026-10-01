@@ -174,11 +174,12 @@ export const MessageView = memo(function MessageView({ message, onPreviewImage, 
           {message.attachments.map((attachment) => {
             const unavailable = unavailableAttachmentIds.has(attachment.id);
             const file = attachment.kind === "file";
+            const textReadable = file && TEXT_ATTACHMENT_MEDIA_TYPES.has(attachment.media_type);
             if (attachment.kind === "audio") return <div className="message-media-attachment" key={attachment.id}><audio className="message-audio-attachment" controls preload="none" src={api.attachmentBlobUrl(attachment.id)} aria-label={attachment.original_name} /><small>{attachment.original_name}</small></div>;
             if (attachment.kind === "video") return <div className="message-media-attachment" key={attachment.id}><video className="message-video-attachment" controls preload="none" src={api.attachmentBlobUrl(attachment.id)} aria-label={attachment.original_name} /><small>{attachment.original_name}</small></div>;
             return <button type="button" className={file ? "message-file-attachment" : undefined} key={attachment.id} disabled={!file && unavailable} onClick={() => onPreviewImage?.(attachment)} title={file ? t("chat.openAttachment", { name: attachment.original_name }) : unavailable ? t("chat.attachmentUnavailable", { name: attachment.original_name }) : t("chat.previewAttachment", { name: attachment.original_name })} aria-label={file ? t("chat.openAttachment", { name: attachment.original_name }) : unavailable ? t("chat.attachmentUnavailable", { name: attachment.original_name }) : t("chat.previewAttachment", { name: attachment.original_name })}>
               {file
-                ? <><FileText size={22} aria-hidden="true" /><strong>{attachment.original_name}</strong><span>{t("chat.aiCannotReadFile")}</span><small>{formatAttachmentSize(attachment.byte_size)}</small></>
+                ? <><FileText size={22} aria-hidden="true" /><strong>{attachment.original_name}</strong><span>{t(textReadable ? "chat.aiCanReadFile" : "chat.aiCannotReadFile")}</span><small>{formatAttachmentSize(attachment.byte_size)}</small></>
                 : unavailable
                   ? <span className="message-image-attachment-unavailable">{t("chat.attachmentDataUnavailable")}</span>
                   : <img src={api.attachmentBlobUrl(attachment.id)} alt={attachment.original_name} onError={() => setUnavailableAttachmentIds((current) => current.has(attachment.id) ? current : new Set(current).add(attachment.id))} />}
@@ -198,6 +199,18 @@ export const MessageView = memo(function MessageView({ message, onPreviewImage, 
     </article>
   );
 });
+
+const TEXT_ATTACHMENT_MEDIA_TYPES = new Set([
+  "text/plain",
+  "text/markdown",
+  "text/csv",
+  "application/json",
+  "text/html",
+  "application/pdf",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+]);
 
 function formatAttachmentSize(byteSize: number) {
   if (byteSize < 1024) return `${byteSize} B`;

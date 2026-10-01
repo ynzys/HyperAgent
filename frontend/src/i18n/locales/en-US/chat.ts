@@ -204,6 +204,7 @@ export const chat = {
   "chat.attachmentMessageLimit": "Attachments in one message cannot exceed 200 MiB in total.",
   "chat.selectAttachment": "Select a supported attachment.",
   "chat.unableAddAttachments": "Unable to add one or more attachments.",
+  "chat.aiCanReadFile": "Received; AI can read this file",
   "chat.aiCannotReadFile": "Received; AI cannot read this file yet",
   "chat.openAttachment": "Open {name} with a system app",
   "chat.imageTooLarge": "Image exceeds the 10 MB limit: {names}.",

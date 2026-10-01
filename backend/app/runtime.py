@@ -52,6 +52,7 @@ from .mcp_adapter import McpRunToolSet
 from .tooling import ToolBundle
 from .attachments.models import StoredAttachment
 from .attachments.vision import (
+    attachment_marker,
     attachment_ids_in_content,
     image_content_for_model,
     image_rejection_message,
@@ -692,6 +693,7 @@ class RunRequest:
     agent_skill_sources: SkillSources | None = None
     attachments: tuple[StoredAttachment, ...] = ()
     attachment_reader: Callable[[str], bytes] | None = None
+    attachment_context: Mapping[str, str] = field(default_factory=dict)
     # This is the serialized Agent Profile frozen by RuntimeService at enqueue
     # time. Runtime deliberately never reads AGENT.md.
     agent_profile: dict[str, Any] | None = None
@@ -3333,6 +3335,7 @@ def _attachment_hydration_policy(
     read_attachment: Callable[[str], bytes] | None,
     allow_image_input: bool,
     attachment_references: Mapping[str, str] | None = None,
+    attachment_context: Mapping[str, str] | None = None,
     on_image_rejection: Callable[[str], bool] | None = None,
 ) -> Any | None:
     """Expand stored attachment references only in the outbound model request.
@@ -3346,20 +3349,46 @@ def _attachment_hydration_policy(
 
     class AttachmentHydrationMiddleware(AgentMiddleware):
         def wrap_model_call(self, model_request, handler):
+            latest_user_attachment_index = next(
+                (
+                    index
+                    for index in range(len(model_request.messages) - 1, -1, -1)
+                    if getattr(model_request.messages[index], "type", None) in {"human", "user"}
+                    and isinstance(getattr(model_request.messages[index], "content", None), str)
+                ),
+                None,
+            )
+
             def hydrate(allow_images: bool):
                 hydrated_messages = []
                 changed = False
-                for message in model_request.messages:
+                for index, message in enumerate(model_request.messages):
                     content = getattr(message, "content", None)
                     if not isinstance(content, str):
                         hydrated_messages.append(message)
                         continue
+                    hydration_content = content
+                    if (
+                        index == latest_user_attachment_index
+                        and attachment_context
+                        and not attachment_ids_in_content(content)
+                    ):
+                        hydration_content = content + "\n" + "\n".join(
+                            attachment_marker(attachment_id)
+                            for attachment_id in attachment_context
+                        )
                     hydrated = image_content_for_model(
-                        content,
+                        hydration_content,
                         attachments,
                         read_bytes=read_attachment,
                         allow_image_input=allow_images,
                         attachment_references=attachment_references,
+                        attachment_context={
+                            attachment_id: value
+                            for attachment_id, value in (attachment_context or {}).items()
+                            if index == latest_user_attachment_index
+                            and attachment_id in attachment_ids_in_content(hydration_content)
+                        },
                     )
                     if hydrated != content:
                         model_copy = getattr(message, "model_copy", None)
@@ -4228,6 +4257,7 @@ class DeepAgentsAdapter:
                                     read_attachment=request.attachment_reader,
                                     allow_image_input=allow_image_input,
                                     attachment_references=attachment_references,
+                                    attachment_context=request.attachment_context,
                                     on_image_rejection=record_vision_rejection,
                                 )
                                 if attachment_hydration is not None:

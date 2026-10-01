@@ -14,6 +14,7 @@ from typing import Any
 from .compaction_quality import assess_compaction_summary
 from .context_usage import estimate_context_usage, measured_context_usage
 from .attachments.service import AttachmentService
+from .attachments.tools import ATTACHMENT_CAPABILITY, create_attachment_tool_bundle
 from .attachments.vision import attachment_marker
 from .agents import AgentManager, AgentProfile
 from pydantic import ValidationError
@@ -98,6 +99,8 @@ class RuntimeService:
             self.builtin_tool_catalog.register(WEB_ACCESS_CAPABILITY, create_web_access_bundle)
         if WEB_RESEARCH_CAPABILITY not in self.builtin_tool_catalog.capabilities:
             self.builtin_tool_catalog.register(WEB_RESEARCH_CAPABILITY, create_web_research_bundle)
+        if ATTACHMENT_CAPABILITY not in self.builtin_tool_catalog.capabilities:
+            self.builtin_tool_catalog.register(ATTACHMENT_CAPABILITY, create_attachment_tool_bundle)
         self.store.sanitize_model_profile_env_names()
         self.store.redact_legacy_model_key_references()
         self.store.interrupt_incomplete_runs()
@@ -1040,6 +1043,7 @@ class RuntimeService:
         async with lifecycle_lock:
             conversation = self.store.conversation_summary(conversation_id)
             attachment_storage_keys = self.store.attachment_storage_keys_for_conversation(conversation_id)
+            extraction_storage_keys = self.store.attachment_extraction_storage_keys_for_conversation(conversation_id)
             if conversation.active_run_status:
                 raise RuntimeError("Conversation has an active Run")
             thread_id = self.store.binding(conversation_id)["thread_id"]
@@ -1053,6 +1057,8 @@ class RuntimeService:
             self.store.delete_conversation(conversation_id)
             for storage_key in attachment_storage_keys:
                 self.attachments.storage.delete(storage_key)
+            for storage_key in extraction_storage_keys:
+                self.attachments.extraction_storage.delete(storage_key)
         self._discard_conversation_locks(conversation_id)
 
     async def remove_project(self, project_id: str):
@@ -1066,6 +1072,7 @@ class RuntimeService:
         async with self._project_conversation_locks(project_id):
             thread_ids = self.store.project_thread_ids(project_id)
             attachment_storage_keys = self.store.attachment_storage_keys_for_project(project_id)
+            extraction_storage_keys = self.store.attachment_extraction_storage_keys_for_project(project_id)
             self.store.require_no_active_project_run(project_id)
             try:
                 for thread_id in thread_ids:
@@ -1075,6 +1082,8 @@ class RuntimeService:
             self.store.delete_project(project_id)
             for storage_key in attachment_storage_keys:
                 self.attachments.storage.delete(storage_key)
+            for storage_key in extraction_storage_keys:
+                self.attachments.extraction_storage.delete(storage_key)
         for conversation_id in conversation_ids:
             self._discard_conversation_locks(conversation_id)
 
@@ -1114,6 +1123,9 @@ class RuntimeService:
         cancel_event: threading.Event,
         attachments,
     ) -> None:
+        attachment_context = await asyncio.to_thread(
+            self.attachments.text_context_for_run, content, attachments
+        )
         run = self.store.run(run_id)
         auto_compact_threshold = self._auto_compact_threshold_for_run(run)
         lock = self._locks.setdefault(run.conversation_id, asyncio.Lock())
@@ -1189,6 +1201,8 @@ class RuntimeService:
                         if inherits_parent
                         else agent_builtin_capability_refs
                     )
+                if attachments and ATTACHMENT_CAPABILITY not in builtin_capability_refs:
+                    builtin_capability_refs = (*builtin_capability_refs, ATTACHMENT_CAPABILITY)
                 web_access_snapshot = run.capability_snapshot.get("web_access")
                 web_search_limit = DEFAULT_WEB_SEARCH_MAX_CALLS_PER_RUN
                 web_search_provider = WebSearchProvider.DUCKDUCKGO
@@ -1290,6 +1304,8 @@ class RuntimeService:
                             research_model=research_model,
                             research_timeout_seconds=research_timeout_seconds,
                             cancel_event=cancel_event,
+                            attachment_service=self.attachments,
+                            attachments=attachments,
                         )
                         if builtin_capability_refs
                         else None
@@ -1313,6 +1329,7 @@ class RuntimeService:
                     agent_skill_sources=agent_skill_sources,
                     attachments=attachments,
                     attachment_reader=self.attachments.read,
+                    attachment_context=attachment_context,
                     agent_profile=agent_profile_snapshot,
                     agent_profiles=agent_profile_snapshots if agent_mode == "delegate" else (),
                     agent_mode=agent_mode,

@@ -13,6 +13,8 @@ from app.attachments.tools import create_attachment_tool_bundle
 from app.attachments import extraction
 from app.attachments.image_validation import InvalidImage, normalize_image
 from app.attachments.vision import attachment_marker, convert_image_to_png, image_content_for_model
+from app.attachments import transcription
+from app.attachments.transcription import TranscriptionResult
 from app.service import RuntimeService
 from app.store import Store
 
@@ -169,6 +171,124 @@ def test_audio_video_attachment_is_scanned_stored_and_typed(tmp_path: Path, monk
     assert stored.media_type == "audio/mpeg"
     assert attachments.read(stored.storage_key) == b"safe media"
     assert store.attachment(stored.id).byte_size == len(b"safe media")
+
+
+def test_audio_transcription_is_persisted_and_reused(tmp_path: Path, monkeypatch):
+    store, _project, conversation, attachments = attachment_context(tmp_path)
+    source = tmp_path / "voice.mp3"
+    source.write_bytes(b"safe media")
+    monkeypatch.setattr("app.attachments.service.validate_audio_video", lambda path, _name: ("audio/mpeg", path.stat().st_size))
+    stored = attachments.create_media_draft_from_path(conversation.id, source.name, source)
+    profile = store.save_audio_transcription_profile({
+        "name": "Test ASR", "base_url": "https://asr.example/v1", "model": "whisper-1",
+        "api_key_env": "TEST_ASR_KEY", "is_active": True,
+    })
+    calls = []
+    monkeypatch.setattr(
+        "app.attachments.service.transcribe_audio",
+        lambda **kwargs: (calls.append(kwargs) or TranscriptionResult("hello audio", [{"start": 0, "end": 1, "text": "hello audio"}], "whisper-1")),
+    )
+    first = attachments.ensure_audio_transcription(stored, profile, "secret")
+    second = attachments.ensure_audio_transcription(stored, profile, "secret")
+    assert first["ok"] is True and first["cached"] is False
+    assert second["ok"] is True and second["cached"] is True
+    assert second["text"] == "hello audio"
+    assert len(calls) == 1
+    assert calls[0]["protocol"] == "auto"
+
+
+def test_qianwen_filetrans_uses_upload_submit_poll_and_result_download(monkeypatch):
+    class FakeResponse:
+        def __init__(self, status_code: int, payload=None):
+            self.status_code = status_code
+            self._payload = payload
+
+        def json(self):
+            return self._payload
+
+    calls = []
+    responses = iter([
+        FakeResponse(200, {"data": {
+            "upload_dir": "dashscope-instant/test",
+            "oss_access_key_id": "oss-key",
+            "signature": "signature",
+            "policy": "policy",
+            "x_oss_object_acl": "private",
+            "x_oss_forbid_overwrite": "true",
+            "upload_host": "https://oss.example/upload",
+        }}),
+        FakeResponse(200),
+        FakeResponse(200, {"output": {"task_id": "task-1"}}),
+        FakeResponse(200, {"output": {"task_status": "RUNNING"}}),
+        FakeResponse(200, {"output": {"task_status": "SUCCEEDED", "results": [{
+            "subtask_status": "SUCCEEDED",
+            "transcription_url": "https://result.example/transcript.json",
+        }]}}),
+        FakeResponse(200, {"transcripts": [{
+            "text": "你好，HydroAgent。",
+            "sentences": [{"begin_time": 0, "end_time": 1000, "text": "你好，HydroAgent。"}],
+        }]}),
+    ])
+
+    def fake_get(url, **kwargs):
+        calls.append(("GET", url, kwargs))
+        return next(responses)
+
+    def fake_post(url, **kwargs):
+        calls.append(("POST", url, kwargs))
+        return next(responses)
+
+    monkeypatch.setattr(transcription.httpx, "get", fake_get)
+    monkeypatch.setattr(transcription.httpx, "post", fake_post)
+    monkeypatch.setattr(transcription, "QIANWEN_POLL_INTERVAL_SECONDS", 0)
+
+    result = transcription.transcribe_audio(
+        base_url="https://maas.qianwenaiapi.com",
+        model="qwen-audio-3.1-asr-flash-filetrans",
+        api_key="secret",
+        filename="voice.mp3",
+        media_type="audio/mpeg",
+        content=b"audio",
+        language="zh",
+    )
+
+    assert result.text == "你好，HydroAgent。"
+    assert result.segments[0]["text"] == "你好，HydroAgent。"
+    assert calls[0][0:2] == ("GET", "https://maas.qianwenaiapi.com/api/v1/uploads")
+    upload = calls[1]
+    assert upload[0:2] == ("POST", "https://oss.example/upload")
+    assert upload[2]["data"]["key"] == "dashscope-instant/test/voice.mp3"
+    submit = calls[2]
+    assert submit[0:2] == ("POST", "https://maas.qianwenaiapi.com/api/v1/services/audio/asr/transcription")
+    assert submit[2]["json"]["input"]["file_urls"] == ["oss://dashscope-instant/test/voice.mp3"]
+    assert submit[2]["json"]["parameters"] == {"channel_id": [0], "language_hints": ["zh"]}
+    assert submit[2]["headers"]["X-DashScope-Async"] == "enable"
+
+
+def test_explicit_openai_protocol_overrides_qianwen_auto_detection(monkeypatch):
+    class FakeResponse:
+        status_code = 200
+
+        def json(self):
+            return {"text": "explicit openai", "segments": [], "model": "test-model"}
+
+    calls = []
+    monkeypatch.setattr(
+        transcription.httpx,
+        "post",
+        lambda url, **kwargs: (calls.append((url, kwargs)) or FakeResponse()),
+    )
+    result = transcription.transcribe_audio(
+        base_url="https://maas.qianwenaiapi.com",
+        model="qwen-audio-3.1-asr-flash-filetrans",
+        api_key="secret",
+        filename="voice.mp3",
+        media_type="audio/mpeg",
+        content=b"audio",
+        protocol="openai_compatible",
+    )
+    assert result.text == "explicit openai"
+    assert calls[0][0] == "https://maas.qianwenaiapi.com/audio/transcriptions"
 
 
 def test_file_attachment_rejects_invalid_text_before_scan(tmp_path: Path, monkeypatch):

@@ -16,9 +16,10 @@ from .file_validation import (
     scan_file,
     validate_file,
 )
-from .audio_video_validation import validate_audio_video
+from .audio_video_validation import validate_audio_video, media_kind_for_name
 from .models import StoredAttachment
 from .extraction import DEFAULT_EXTRACTOR_REGISTRY, EXTRACTOR_ID, EXTRACTOR_VERSION
+from .transcription import TRANSCRIBER_ID, TRANSCRIBER_VERSION, TranscriptionResult, transcribe_audio
 from .storage import AttachmentStorage
 from ..store import Store
 
@@ -226,6 +227,91 @@ class AttachmentService:
             )
             self.store.save_attachment_extraction(base)
             return None
+
+    def ensure_audio_transcription(
+        self,
+        attachment: StoredAttachment,
+        profile: dict[str, object] | None = None,
+        api_key: str = "",
+    ) -> dict[str, object]:
+        """Read or create a persisted transcript for one audio attachment."""
+
+        if media_kind_for_name(attachment.original_name) != "audio":
+            return {"ok": False, "error": {"code": "unsupported_format", "message": "Only audio attachments can be transcribed."}}
+        if profile is None:
+            saved = self.store.latest_attachment_extraction(attachment.id, "transcript", attachment.sha256)
+            if saved is not None:
+                try:
+                    payload = json.loads(self.extraction_storage.read(saved["result_storage_key"]))
+                    if isinstance(payload, dict) and isinstance(payload.get("text"), str):
+                        return {"ok": True, "cached": True, **payload}
+                except (OSError, ValueError, TypeError):
+                    pass
+            return {"ok": False, "error": {"code": "no_active_transcription_profile", "message": "No active audio transcription model is configured."}}
+        model = str(profile.get("model") or "").strip()
+        transcriber_fingerprint = hashlib.sha256(
+            f"{profile.get('id', '')}\n{profile.get('base_url', '')}\n{model}\n{profile.get('language', '')}\n{profile.get('protocol', 'auto')}".encode("utf-8")
+        ).hexdigest()[:20]
+        version = f"{TRANSCRIBER_VERSION}:{transcriber_fingerprint}"
+        saved = self.store.attachment_extraction(attachment.id, "transcript", attachment.sha256, version)
+        if saved is not None and saved["result_storage_key"]:
+            try:
+                payload = json.loads(self.extraction_storage.read(saved["result_storage_key"]))
+                if isinstance(payload, dict) and isinstance(payload.get("text"), str):
+                    return {"ok": True, "cached": True, **payload}
+            except (OSError, ValueError, TypeError):
+                pass
+        existing = saved
+        timestamp = datetime.now(UTC).isoformat()
+        base = {
+            "id": existing["id"] if existing else str(uuid4()),
+            "attachment_id": attachment.id,
+            "conversation_id": attachment.conversation_id,
+            "extract_kind": "transcript",
+            "status": "running",
+            "input_sha256": attachment.sha256,
+            "extractor_id": TRANSCRIBER_ID,
+            "extractor_version": version,
+            "result_storage_key": None,
+            "summary": None,
+            "item_count": 0,
+            "byte_size": 0,
+            "error_code": None,
+            "error_message": None,
+            "attempt_count": int(existing["attempt_count"] or 0) + 1 if existing else 1,
+            "queued_at": existing["queued_at"] if existing else timestamp,
+            "started_at": timestamp,
+            "finished_at": None,
+            "created_at": existing["created_at"] if existing else timestamp,
+            "updated_at": timestamp,
+        }
+        self.store.save_attachment_extraction(base)
+        try:
+            result: TranscriptionResult = transcribe_audio(
+                base_url=str(profile.get("base_url") or ""), model=model, api_key=api_key,
+                filename=attachment.original_name, media_type=attachment.media_type,
+                content=self.read(attachment.storage_key), language=str(profile.get("language") or ""),
+                protocol=str(profile.get("protocol") or "auto"),
+            )
+            payload = {"text": result.text, "segments": result.segments, "model": result.model or model, "source_sha256": attachment.sha256}
+            storage_key = f"{attachment.id}/transcript/{version.replace(':', '_')}/result.json"
+            encoded = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            self.extraction_storage.write_key(storage_key, encoded)
+            base.update(
+                status="succeeded", result_storage_key=storage_key, summary=result.text[:1000],
+                item_count=len(result.segments) or 1, byte_size=len(encoded),
+                finished_at=datetime.now(UTC).isoformat(), updated_at=datetime.now(UTC).isoformat(),
+            )
+            self.store.save_attachment_extraction(base)
+            return {"ok": True, "cached": False, **payload}
+        except RuntimeError as exc:
+            base.update(status="failed", error_code=str(exc), error_message=str(exc), finished_at=datetime.now(UTC).isoformat(), updated_at=datetime.now(UTC).isoformat())
+            self.store.save_attachment_extraction(base)
+            return {"ok": False, "error": {"code": str(exc), "message": "Remote transcription failed."}}
+        except Exception as exc:
+            base.update(status="failed", error_code="result_storage_failed", error_message=type(exc).__name__, finished_at=datetime.now(UTC).isoformat(), updated_at=datetime.now(UTC).isoformat())
+            self.store.save_attachment_extraction(base)
+            return {"ok": False, "error": {"code": "result_storage_failed", "message": "Transcript could not be saved."}}
 
     def remove_conversation_files(self, conversation_id: str) -> None:
         for storage_key in self.store.attachment_storage_keys_for_conversation(conversation_id):

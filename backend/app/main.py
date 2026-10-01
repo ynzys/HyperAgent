@@ -895,6 +895,37 @@ class SavedProfileRequest(ProfileRequest):
         return normalized
 
 
+class AudioTranscriptionProfileRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str | None = None
+    name: str = Field(min_length=1, max_length=120)
+    base_url: str = Field(min_length=1, max_length=2_000)
+    model: str = Field(min_length=1, max_length=512)
+    api_key_env: str = Field(min_length=1, max_length=120)
+    api_key: str | None = Field(default=None, min_length=1, max_length=10_000, exclude=True)
+    clear_api_key: bool = False
+    language: str = Field(default="", max_length=32)
+    protocol: Literal["auto", "openai_compatible", "qianwen_filetrans"] = "auto"
+    is_active: bool = False
+
+    @field_validator("api_key_env")
+    @classmethod
+    def validate_audio_api_key_env(cls, value: str) -> str:
+        value = value.strip()
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", value):
+            raise ValueError("API key environment variable must be an environment-variable name")
+        return value
+
+    @field_validator("base_url", "model", "name")
+    @classmethod
+    def normalize_audio_profile_text(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Audio transcription profile fields cannot be empty")
+        return value
+
+
 class ModelCapabilityAutoRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -3233,6 +3264,48 @@ async def cancel_run(run_id: str):
 @app.get("/model-profiles")
 def profiles():
     return [profile_response(profile) for profile in store.model_profiles()]
+
+
+def audio_transcription_profile_response(profile: dict[str, Any]) -> dict[str, Any]:
+    return {**profile, "api_key_configured": local_env.configured(profile["api_key_env"]), "api_key_length": len(local_env.value(profile["api_key_env"]))}
+
+
+@app.get("/audio-transcription-profiles")
+def audio_transcription_profiles():
+    store.ensure_default_audio_transcription_profiles()
+    return [audio_transcription_profile_response(profile) for profile in store.audio_transcription_profiles()]
+
+
+@app.post("/audio-transcription-profiles")
+def save_audio_transcription_profile(body: AudioTranscriptionProfileRequest):
+    try:
+        profile = store.save_audio_transcription_profile(body.model_dump(exclude={"api_key", "clear_api_key"}))
+        if body.clear_api_key:
+            local_env.remove(profile["api_key_env"])
+        elif body.api_key:
+            local_env.set(profile["api_key_env"], body.api_key)
+        return audio_transcription_profile_response(profile)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/audio-transcription-profiles/{profile_id}/activate")
+def activate_audio_transcription_profile(profile_id: str):
+    try:
+        return audio_transcription_profile_response(store.activate_audio_transcription_profile(profile_id))
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@app.delete("/audio-transcription-profiles/{profile_id}")
+def delete_audio_transcription_profile(profile_id: str):
+    try:
+        profile = store.delete_audio_transcription_profile(profile_id)
+        if not store.audio_transcription_profiles() or not any(item["api_key_env"] == profile["api_key_env"] for item in store.audio_transcription_profiles()):
+            local_env.remove(profile["api_key_env"])
+        return {"ok": True}
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
 
 
 def profile_response(profile):

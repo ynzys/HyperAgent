@@ -69,7 +69,7 @@ from .product import LOGGER_NAME, TECHNICAL_PREFIX, rename_legacy_env_name
 
 logger = logging.getLogger(f"{LOGGER_NAME}.store")
 
-SCHEMA_VERSION = 23
+SCHEMA_VERSION = 25
 MIGRATION_BACKUP_DIR_NAME = "migration-backups"
 
 # Run states that mean "this conversation is busy right now".
@@ -322,6 +322,18 @@ class Store:
               updated_at TEXT NOT NULL,
               UNIQUE(attachment_id, extract_kind, input_sha256, extractor_version)
             );
+            CREATE TABLE IF NOT EXISTS audio_transcription_profiles (
+              id TEXT PRIMARY KEY,
+              name TEXT NOT NULL,
+              base_url TEXT NOT NULL,
+              model TEXT NOT NULL,
+              api_key_env TEXT NOT NULL,
+              language TEXT NOT NULL DEFAULT '',
+              protocol TEXT NOT NULL DEFAULT 'auto' CHECK (protocol IN ('auto', 'openai_compatible', 'qianwen_filetrans')),
+              is_active INTEGER NOT NULL DEFAULT 0 CHECK (is_active IN (0, 1)),
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS runs (
               id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id),
               trigger_message_id TEXT NOT NULL REFERENCES messages(id), sequence INTEGER NOT NULL,
@@ -499,6 +511,8 @@ class Store:
             self._migrate_im_delivery_retry_schedule()
         if version < 23:
             pass
+        if version < 24:
+            self._migrate_audio_transcription_protocol()
         self._assert_baseline_schema()
         self.conn.execute(
             """INSERT OR IGNORE INTO context_settings (singleton, auto_compact_threshold, updated_at)
@@ -531,6 +545,8 @@ class Store:
               ON message_attachments(message_id);
             CREATE INDEX IF NOT EXISTS idx_attachment_extractions_attachment
               ON attachment_extractions(attachment_id, status, updated_at);
+            CREATE INDEX IF NOT EXISTS idx_audio_transcription_profiles_active
+              ON audio_transcription_profiles(is_active, updated_at);
             CREATE INDEX IF NOT EXISTS idx_approvals_run
               ON approvals(run_id);
             CREATE INDEX IF NOT EXISTS idx_artifacts_run
@@ -854,6 +870,14 @@ class Store:
         if "next_attempt_at" not in columns:
             self.conn.execute("ALTER TABLE im_delivery_receipts ADD COLUMN next_attempt_at TEXT")
 
+    def _migrate_audio_transcription_protocol(self) -> None:
+        """Add explicit protocol selection while preserving legacy auto detection."""
+        columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(audio_transcription_profiles)")}
+        if "protocol" not in columns:
+            self.conn.execute(
+                "ALTER TABLE audio_transcription_profiles ADD COLUMN protocol TEXT NOT NULL DEFAULT 'auto'"
+            )
+
     def _assert_baseline_schema(self) -> None:
         """Fail fast when a pre-baseline development database is still in use."""
 
@@ -890,6 +914,9 @@ class Store:
                 "extractor_id", "extractor_version", "result_storage_key", "summary", "item_count",
                 "byte_size", "error_code", "error_message", "attempt_count", "queued_at", "started_at",
                 "finished_at", "created_at", "updated_at",
+            },
+            "audio_transcription_profiles": {
+                "id", "name", "base_url", "model", "api_key_env", "language", "protocol", "is_active", "created_at", "updated_at",
             },
             "runs": {
                 "id", "conversation_id", "trigger_message_id", "sequence", "status", "model_snapshot_json",
@@ -1659,6 +1686,15 @@ class Store:
             (attachment_id, extract_kind, input_sha256, extractor_version),
         ).fetchone()
 
+    def latest_attachment_extraction(self, attachment_id: str, extract_kind: str, input_sha256: str) -> sqlite3.Row | None:
+        return self.conn.execute(
+            """SELECT * FROM attachment_extractions
+                 WHERE attachment_id = ? AND extract_kind = ? AND input_sha256 = ? AND status = 'succeeded'
+                   AND result_storage_key IS NOT NULL
+                 ORDER BY updated_at DESC LIMIT 1""",
+            (attachment_id, extract_kind, input_sha256),
+        ).fetchone()
+
     def save_attachment_extraction(self, values: dict[str, Any]) -> sqlite3.Row:
         columns = (
             "id", "attachment_id", "conversation_id", "extract_kind", "status", "input_sha256",
@@ -1684,6 +1720,107 @@ class Store:
         if row is None:
             raise RuntimeError("Attachment extraction was not persisted")
         return row
+
+    def audio_transcription_profiles(self) -> list[dict[str, Any]]:
+        rows = self.conn.execute(
+            "SELECT * FROM audio_transcription_profiles ORDER BY is_active DESC, name, id"
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+    def ensure_default_audio_transcription_profiles(self) -> None:
+        """Create the built-in ASR profiles the first time the list is opened."""
+
+        if self.conn.execute("SELECT 1 FROM audio_transcription_profiles LIMIT 1").fetchone():
+            return
+        defaults = (
+            {
+                "id": "audio-siliconflow",
+                "name": "SiliconFlow",
+                "base_url": "https://api.siliconflow.cn/v1",
+                "model": "FunAudioLLM/SenseVoiceSmall",
+                "api_key_env": "HYDROAGENT_SILICONFLOW_ASR_API_KEY",
+                "language": "zh",
+                "protocol": "openai_compatible",
+                "is_active": False,
+            },
+            {
+                "id": "audio-qianwen",
+                "name": "千问云",
+                "base_url": "https://maas.qianwenaiapi.com",
+                "model": "qwen-audio-3.1-asr-flash-filetrans",
+                "api_key_env": "HYDROAGENT_QIANWEN_ASR_API_KEY",
+                "language": "zh",
+                "protocol": "qianwen_filetrans",
+                "is_active": False,
+            },
+        )
+        for profile in defaults:
+            self.save_audio_transcription_profile(profile)
+
+    def audio_transcription_profile(self, profile_id: str) -> dict[str, Any]:
+        row = self.conn.execute(
+            "SELECT * FROM audio_transcription_profiles WHERE id = ?", (profile_id,)
+        ).fetchone()
+        if not row:
+            raise KeyError("Audio transcription profile not found")
+        return dict(row)
+
+    def active_audio_transcription_profile(self) -> dict[str, Any] | None:
+        row = self.conn.execute(
+            "SELECT * FROM audio_transcription_profiles WHERE is_active = 1 ORDER BY updated_at DESC LIMIT 1"
+        ).fetchone()
+        return dict(row) if row else None
+
+    def save_audio_transcription_profile(self, data: dict[str, Any]) -> dict[str, Any]:
+        profile_id = data.get("id") or uid()
+        name = str(data.get("name", "")).strip()
+        base_url = str(data.get("base_url", "")).strip().rstrip("/")
+        model = str(data.get("model", "")).strip()
+        api_key_env = str(data.get("api_key_env", "")).strip()
+        language = str(data.get("language", "")).strip()
+        protocol = str(data.get("protocol", "auto")).strip() or "auto"
+        if protocol not in {"auto", "openai_compatible", "qianwen_filetrans"}:
+            raise ValueError("Unsupported audio transcription protocol")
+        if not name or not base_url or not model or not api_key_env:
+            raise ValueError("Audio transcription profile requires name, base URL, model, and API key environment variable")
+        timestamp = now()
+        with self.transaction() as conn:
+            if data.get("is_active"):
+                conn.execute("UPDATE audio_transcription_profiles SET is_active = 0, updated_at = ?", (timestamp,))
+            existing = conn.execute(
+                "SELECT created_at FROM audio_transcription_profiles WHERE id = ?", (profile_id,)
+            ).fetchone()
+            conn.execute(
+                """INSERT INTO audio_transcription_profiles
+                   (id, name, base_url, model, api_key_env, language, protocol, is_active, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(id) DO UPDATE SET name=excluded.name, base_url=excluded.base_url,
+                   model=excluded.model, api_key_env=excluded.api_key_env, language=excluded.language, protocol=excluded.protocol,
+                   is_active=excluded.is_active, updated_at=excluded.updated_at""",
+                (profile_id, name, base_url, model, api_key_env, language, protocol,
+                  int(bool(data.get("is_active"))), existing["created_at"] if existing else timestamp, timestamp),
+            )
+        return self.audio_transcription_profile(profile_id)
+
+    def activate_audio_transcription_profile(self, profile_id: str) -> dict[str, Any]:
+        self.audio_transcription_profile(profile_id)
+        timestamp = now()
+        with self.transaction() as conn:
+            conn.execute("UPDATE audio_transcription_profiles SET is_active = 0, updated_at = ?", (timestamp,))
+            conn.execute("UPDATE audio_transcription_profiles SET is_active = 1, updated_at = ? WHERE id = ?", (timestamp, profile_id))
+        return self.audio_transcription_profile(profile_id)
+
+    def delete_audio_transcription_profile(self, profile_id: str) -> dict[str, Any]:
+        profile = self.audio_transcription_profile(profile_id)
+        with self.transaction() as conn:
+            conn.execute("DELETE FROM audio_transcription_profiles WHERE id = ?", (profile_id,))
+            if profile["is_active"]:
+                replacement = conn.execute(
+                    "SELECT id FROM audio_transcription_profiles ORDER BY updated_at DESC, id LIMIT 1"
+                ).fetchone()
+                if replacement:
+                    conn.execute("UPDATE audio_transcription_profiles SET is_active = 1 WHERE id = ?", (replacement["id"],))
+        return profile
 
     def attachment_extraction_storage_keys_for_conversation(self, conversation_id: str) -> list[str]:
         return [

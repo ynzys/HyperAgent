@@ -143,6 +143,32 @@ export type ProjectListState = "active" | "archived" | "removed";
 export type ConversationState = "active" | "archived";
 export type Conversation = { id: string; project_id: string; title: string; lifecycle_state: ConversationState; model_profile_id?: string | null; model_id?: string | null; updated_at: string; active_run_status?: string | null };
 export type ImProvider = "feishu" | "dingtalk" | "wecom";
+export type AudioTranscriptionProfile = {
+  id: string;
+  name: string;
+  base_url: string;
+  model: string;
+  api_key_env: string;
+  language: string;
+  protocol: "auto" | "openai_compatible" | "qianwen_filetrans";
+  is_active: boolean;
+  api_key_configured: boolean;
+  api_key_length: number;
+  created_at: string;
+  updated_at: string;
+};
+export type AudioTranscriptionProfileInput = {
+  id?: string;
+  name: string;
+  base_url: string;
+  model: string;
+  api_key_env: string;
+  api_key?: string;
+  clear_api_key?: boolean;
+  language?: string;
+  protocol?: "auto" | "openai_compatible" | "qianwen_filetrans";
+  is_active?: boolean;
+};
 export type ImMessageSource = {
   provider: ImProvider;
   subject_type: "direct" | "group";
@@ -1091,6 +1117,10 @@ async function snapshotProjectImageAttachment(conversationId: string, projectId:
 }
 
 export const api = {
+  audioTranscriptionProfiles: () => request<AudioTranscriptionProfile[]>("/audio-transcription-profiles"),
+  saveAudioTranscriptionProfile: (profile: AudioTranscriptionProfileInput) => request<AudioTranscriptionProfile>("/audio-transcription-profiles", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(profile) }),
+  activateAudioTranscriptionProfile: (id: string) => request<AudioTranscriptionProfile>(`/audio-transcription-profiles/${id}/activate`, { method: "POST" }),
+  deleteAudioTranscriptionProfile: (id: string) => request<{ ok: boolean }>(`/audio-transcription-profiles/${id}`, { method: "DELETE" }),
   waitForRuntime,
   projects: (state: ProjectListState = "active") => request<Project[]>(`/projects?state=${state}`, undefined, false, false, (body) => expectArray(body, "project list response", validateProject)),
   reorderProjects: (state: ProjectListState, projectIds: string[]) => request<Project[]>("/projects/order", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state, project_ids: projectIds }) }, false, false, (body) => expectArray(body, "project order response", validateProject)),

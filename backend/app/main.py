@@ -114,6 +114,23 @@ local_env = LocalEnvStore(STATE_ROOT / ".env")
 local_env.migrate_legacy_prefix()
 local_env.load_into_process()
 store.migrate_legacy_api_key_env()
+
+
+def _migrate_attachment_profile_key_envs() -> None:
+    """Give legacy attachment profiles distinct Runtime-owned credentials."""
+
+    migrations = [
+        *store.normalize_audio_transcription_key_envs(),
+        *store.normalize_video_understanding_key_envs(),
+    ]
+    for old_name, new_name in migrations:
+        if old_name and old_name != new_name:
+            old_value = local_env.value(old_name)
+            if old_value and not local_env.configured(new_name):
+                local_env.set(new_name, old_value)
+
+
+_migrate_attachment_profile_key_envs()
 skill_manager = SkillManager(STATE_ROOT)
 agent_manager = AgentManager(STATE_ROOT)
 mcp_manager = McpManager(STATE_ROOT)
@@ -925,6 +942,34 @@ class AudioTranscriptionProfileRequest(BaseModel):
             raise ValueError("Audio transcription profile fields cannot be empty")
         return value
 
+
+class VideoUnderstandingProfileRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str | None = None
+    name: str = Field(min_length=1, max_length=120)
+    base_url: str = Field(min_length=1, max_length=2_000)
+    model: str = Field(min_length=1, max_length=512)
+    api_key_env: str = Field(min_length=1, max_length=120)
+    api_key: str | None = Field(default=None, min_length=1, max_length=10_000, exclude=True)
+    clear_api_key: bool = False
+    is_active: bool = False
+
+    @field_validator("api_key_env")
+    @classmethod
+    def validate_video_api_key_env(cls, value: str) -> str:
+        value = value.strip()
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", value):
+            raise ValueError("API key environment variable must be an environment-variable name")
+        return value
+
+    @field_validator("base_url", "model", "name")
+    @classmethod
+    def normalize_video_profile_text(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Video understanding profile fields cannot be empty")
+        return value
 
 class ModelCapabilityAutoRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -3317,6 +3362,85 @@ def delete_audio_transcription_profile(profile_id: str):
         if not store.audio_transcription_profiles() or not any(item["api_key_env"] == profile["api_key_env"] for item in store.audio_transcription_profiles()):
             local_env.remove(profile["api_key_env"])
         return {"ok": True}
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@app.get("/audio-transcription-profiles/{profile_id}/api-key")
+def audio_transcription_profile_api_key(profile_id: str, request: Request):
+    provided_token = request.headers.get(RUNTIME_WRITE_TOKEN_HEADER, "")
+    if not secrets.compare_digest(provided_token, RUNTIME_WRITE_TOKEN):
+        raise HTTPException(403, "Runtime request token is required")
+    try:
+        profile = store.audio_transcription_profile(profile_id)
+        return {"api_key": local_env.value(profile["api_key_env"])}
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+def video_understanding_profile_response(profile: dict[str, Any]) -> dict[str, Any]:
+    return {**profile, "api_key_configured": local_env.configured(profile["api_key_env"]), "api_key_length": len(local_env.value(profile["api_key_env"]))}
+
+
+@app.get("/video-understanding-profiles")
+def video_understanding_profiles():
+    store.ensure_default_video_understanding_profiles()
+    return [video_understanding_profile_response(profile) for profile in store.video_understanding_profiles()]
+
+
+@app.post("/video-understanding-profiles")
+def save_video_understanding_profile(body: VideoUnderstandingProfileRequest):
+    try:
+        previous_env = None
+        if body.id:
+            try:
+                previous_env = store.video_understanding_profile(body.id)["api_key_env"]
+            except KeyError:
+                pass
+        if body.is_active and not body.api_key and not local_env.configured(body.api_key_env):
+            raise HTTPException(400, "Configure an API key before activating this profile")
+        profile = store.save_video_understanding_profile(body.model_dump(exclude={"api_key", "clear_api_key"}))
+        if body.clear_api_key:
+            local_env.remove(profile["api_key_env"])
+        elif body.api_key:
+            local_env.set(profile["api_key_env"], body.api_key)
+        if previous_env and previous_env != profile["api_key_env"] and not any(item["api_key_env"] == previous_env for item in store.video_understanding_profiles()):
+            local_env.remove(previous_env)
+        return video_understanding_profile_response(profile)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/video-understanding-profiles/{profile_id}/activate")
+def activate_video_understanding_profile(profile_id: str):
+    try:
+        profile = store.video_understanding_profile(profile_id)
+        if not local_env.configured(profile["api_key_env"]):
+            raise HTTPException(400, "Configure an API key before activating this profile")
+        return video_understanding_profile_response(store.activate_video_understanding_profile(profile_id))
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@app.delete("/video-understanding-profiles/{profile_id}")
+def delete_video_understanding_profile(profile_id: str):
+    try:
+        profile = store.delete_video_understanding_profile(profile_id)
+        if not any(item["api_key_env"] == profile["api_key_env"] for item in store.video_understanding_profiles()):
+            local_env.remove(profile["api_key_env"])
+        return {"ok": True}
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@app.get("/video-understanding-profiles/{profile_id}/api-key")
+def video_understanding_profile_api_key(profile_id: str, request: Request):
+    provided_token = request.headers.get(RUNTIME_WRITE_TOKEN_HEADER, "")
+    if not secrets.compare_digest(provided_token, RUNTIME_WRITE_TOKEN):
+        raise HTTPException(403, "Runtime request token is required")
+    try:
+        profile = store.video_understanding_profile(profile_id)
+        return {"api_key": local_env.value(profile["api_key_env"])}
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
 

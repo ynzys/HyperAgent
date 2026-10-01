@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Bot, Check, Clock, Copy, CornerDownLeft, ExternalLink, Eye, EyeOff, Gauge, Globe, Grid2X2Plus, KeyRound, ListCollapse, MessageSquare, Mic, Monitor, Moon, Palette, Rows3, Settings2, ShieldCheck, Sun, Trash2, Undo2, Zap, Download } from "lucide-react";
+import { Bot, Check, Clock, Copy, CornerDownLeft, ExternalLink, Eye, EyeOff, Gauge, Globe, Grid2X2Plus, KeyRound, ListCollapse, MessageSquare, Mic, Monitor, Moon, Palette, Rows3, Settings2, ShieldCheck, Sun, Trash2, Undo2, Zap, Download, Video } from "lucide-react";
 import { api, ModelCatalog, ModelProvider, PermissionPolicy, Profile, Project, ProjectPermissionPreset, ProtocolProbeOutcome, RequestProtocol, TransportMode, WebSearchProvider } from "./api";
 import type { AccentPreference, ChatDensity, ThemePreference } from "./appearance-types";
 import type { WebCapabilityDefaults } from "./web-defaults";
@@ -12,6 +12,7 @@ import { UpdateSettings } from "./UpdateSettings";
 import { ScheduleSettings } from "./ScheduleSettings";
 import { ImSettings } from "./ImSettings";
 import { AudioTranscriptionSettings } from "./AudioTranscriptionSettings";
+import { VideoUnderstandingSettings } from "./VideoUnderstandingSettings";
 import { localeLabels, type LocalePreference, type MessageKey, SUPPORTED_LOCALES, useI18n } from "./i18n";
 import type { UpdateCheckInfo } from "./useStartupUpdateCheck";
 import "./Settings.css";
@@ -117,7 +118,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
   const { preference, setPreference, t } = useI18n();
   const permissionTitle = (preset: ProjectPermissionPreset) => preset === "controlled" ? t("settings.permissionControlled") : t("settings.permissionFullAccess");
   const permissionDetail = (preset: ProjectPermissionPreset) => preset === "controlled" ? t("settings.permissionControlledDetail") : t("settings.permissionFullAccessDetail");
-  const [section, setSection] = useState<"models" | "context" | "web" | "im" | "audio" | "environment" | "permissions" | "skills" | "agents" | "mcp" | "schedules" | "appearance" | "updates">("models");
+  const [section, setSection] = useState<"models" | "context" | "web" | "im" | "audio" | "video" | "environment" | "permissions" | "skills" | "agents" | "mcp" | "schedules" | "appearance" | "updates">("models");
   const [selectedId, setSelectedId] = useState<string | null>(
     profiles.find((profile) => profile.is_default)?.id || profiles[0]?.id || null,
   );
@@ -898,6 +899,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
           <button type="button" className={section === "web" ? "selected" : ""} onClick={() => setSection("web")} aria-current={section === "web" ? "page" : undefined}><Globe size={16} /><span>{t("settings.web")}</span></button>
           <button type="button" className={section === "im" ? "selected" : ""} onClick={() => setSection("im")} aria-current={section === "im" ? "page" : undefined}><MessageSquare size={16} /><span>{t("settings.im")}</span></button>
           <button type="button" className={section === "audio" ? "selected" : ""} onClick={() => setSection("audio")} aria-current={section === "audio" ? "page" : undefined}><Mic size={16} /><span>{t("settings.audioTranscription")}</span></button>
+          <button type="button" className={section === "video" ? "selected" : ""} onClick={() => setSection("video")} aria-current={section === "video" ? "page" : undefined}><Video size={16} /><span>{t("settings.videoUnderstanding")}</span></button>
           <button type="button" className={section === "environment" ? "selected" : ""} onClick={() => setSection("environment")} aria-current={section === "environment" ? "page" : undefined}><KeyRound size={16} /><span>{t("settings.environment")}</span></button>
           <button type="button" className={section === "permissions" ? "selected" : ""} onClick={() => setSection("permissions")} aria-current={section === "permissions" ? "page" : undefined}><ShieldCheck size={16} /><span>{t("settings.permissions")}</span></button>
           <button type="button" className={section === "skills" ? "selected" : ""} onClick={() => setSection("skills")} aria-current={section === "skills" ? "page" : undefined}><Zap size={16} /><span>{t("settings.skills")}</span></button>
@@ -940,7 +942,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
             <footer className="settings-save-footer"><button className="primary" disabled={saving || !canSaveConfiguration}>{saving ? t("common.saving") : t("settings.saveConfiguration")}</button></footer>
           </form>
         </div>
-      </section> : section === "skills" ? <SkillSettings project={project} /> : section === "agents" ? <AgentSettings project={project} /> : section === "schedules" ? <ScheduleSettings project={project} onOpenConversation={onOpenConversation} /> : section === "mcp" ? <McpSettings project={project} /> : section === "updates" ? <UpdateSettings initialUpdate={startupUpdate} /> : section === "audio" ? <AudioTranscriptionSettings /> : section === "context" ? <section className="settings-page context-settings-page">
+      </section> : section === "skills" ? <SkillSettings project={project} /> : section === "agents" ? <AgentSettings project={project} /> : section === "schedules" ? <ScheduleSettings project={project} onOpenConversation={onOpenConversation} /> : section === "mcp" ? <McpSettings project={project} /> : section === "updates" ? <UpdateSettings initialUpdate={startupUpdate} /> : section === "audio" ? <AudioTranscriptionSettings /> : section === "video" ? <VideoUnderstandingSettings /> : section === "context" ? <section className="settings-page context-settings-page">
         <header className="settings-page-header"><div><span className="eyebrow">{t("settings.runtime")}</span><h1>{t("settings.context")}</h1><p>{t("settings.contextDescription")}</p></div></header>
         <form className="context-settings-form" onSubmit={saveContextSettings}>
           <label>{t("settings.autoCompactThreshold")}<input type="number" min="1" max="99" step="1" inputMode="numeric" value={autoCompactThreshold} onChange={(event) => setAutoCompactThreshold(event.target.value)} disabled={contextSettingsLoading} /><small>{t("settings.compactThresholdHint")}</small></label>

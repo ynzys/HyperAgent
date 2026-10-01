@@ -69,7 +69,7 @@ from .product import LOGGER_NAME, TECHNICAL_PREFIX, rename_legacy_env_name
 
 logger = logging.getLogger(f"{LOGGER_NAME}.store")
 
-SCHEMA_VERSION = 25
+SCHEMA_VERSION = 26
 MIGRATION_BACKUP_DIR_NAME = "migration-backups"
 
 # Run states that mean "this conversation is busy right now".
@@ -334,6 +334,16 @@ class Store:
               created_at TEXT NOT NULL,
               updated_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS video_understanding_profiles (
+              id TEXT PRIMARY KEY,
+              name TEXT NOT NULL,
+              base_url TEXT NOT NULL,
+              model TEXT NOT NULL,
+              api_key_env TEXT NOT NULL,
+              is_active INTEGER NOT NULL DEFAULT 0 CHECK (is_active IN (0, 1)),
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS runs (
               id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id),
               trigger_message_id TEXT NOT NULL REFERENCES messages(id), sequence INTEGER NOT NULL,
@@ -513,6 +523,8 @@ class Store:
             pass
         if version < 24:
             self._migrate_audio_transcription_protocol()
+        if version < 26:
+            self._ensure_video_understanding_profiles_table()
         self._assert_baseline_schema()
         self.conn.execute(
             """INSERT OR IGNORE INTO context_settings (singleton, auto_compact_threshold, updated_at)
@@ -547,6 +559,8 @@ class Store:
               ON attachment_extractions(attachment_id, status, updated_at);
             CREATE INDEX IF NOT EXISTS idx_audio_transcription_profiles_active
               ON audio_transcription_profiles(is_active, updated_at);
+            CREATE INDEX IF NOT EXISTS idx_video_understanding_profiles_active
+              ON video_understanding_profiles(is_active, updated_at);
             CREATE INDEX IF NOT EXISTS idx_approvals_run
               ON approvals(run_id);
             CREATE INDEX IF NOT EXISTS idx_artifacts_run
@@ -878,6 +892,15 @@ class Store:
                 "ALTER TABLE audio_transcription_profiles ADD COLUMN protocol TEXT NOT NULL DEFAULT 'auto'"
             )
 
+    def _ensure_video_understanding_profiles_table(self) -> None:
+        self.conn.execute(
+            """CREATE TABLE IF NOT EXISTS video_understanding_profiles (
+              id TEXT PRIMARY KEY, name TEXT NOT NULL, base_url TEXT NOT NULL, model TEXT NOT NULL,
+              api_key_env TEXT NOT NULL, is_active INTEGER NOT NULL DEFAULT 0 CHECK (is_active IN (0, 1)),
+              created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+            )"""
+        )
+
     def _assert_baseline_schema(self) -> None:
         """Fail fast when a pre-baseline development database is still in use."""
 
@@ -917,6 +940,9 @@ class Store:
             },
             "audio_transcription_profiles": {
                 "id", "name", "base_url", "model", "api_key_env", "language", "protocol", "is_active", "created_at", "updated_at",
+            },
+            "video_understanding_profiles": {
+                "id", "name", "base_url", "model", "api_key_env", "is_active", "created_at", "updated_at",
             },
             "runs": {
                 "id", "conversation_id", "trigger_message_id", "sequence", "status", "model_snapshot_json",
@@ -1727,6 +1753,51 @@ class Store:
         ).fetchall()
         return [dict(row) for row in rows]
 
+    @staticmethod
+    def _profile_key_env(prefix: str, profile_id: str) -> str:
+        safe_id = re.sub(r"[^A-Za-z0-9]", "_", profile_id).strip("_").upper() or "PROFILE"
+        return f"{TECHNICAL_PREFIX}_{prefix}_PROFILE_{safe_id}_API_KEY"
+
+    def _unique_profile_key_env(self, table: str, prefix: str, profile_id: str) -> str:
+        base = self._profile_key_env(prefix, profile_id)
+        candidate = base
+        suffix = 2
+        while self.conn.execute(
+            f"SELECT 1 FROM {table} WHERE api_key_env = ? AND id != ? LIMIT 1",
+            (candidate, profile_id),
+        ).fetchone():
+            candidate = f"{base}_{suffix}"
+            suffix += 1
+        return candidate
+
+    def _audio_key_env_for_profile(self, profile_id: str, requested: str) -> str:
+        existing = self.conn.execute(
+            "SELECT id FROM audio_transcription_profiles WHERE api_key_env = ? AND id != ? LIMIT 1",
+            (requested, profile_id),
+        ).fetchone()
+        if existing or (requested == f"{TECHNICAL_PREFIX}_ASR_API_KEY" and profile_id not in {"audio-siliconflow", "audio-qianwen"}):
+            return self._unique_profile_key_env("audio_transcription_profiles", "ASR", profile_id)
+        return requested
+
+    def normalize_audio_transcription_key_envs(self) -> list[tuple[str, str]]:
+        """Split legacy duplicate ASR environment names into per-profile names."""
+
+        migrations: list[tuple[str, str]] = []
+        rows = self.conn.execute(
+            "SELECT id, api_key_env FROM audio_transcription_profiles ORDER BY created_at, id"
+        ).fetchall()
+        seen: set[str] = set()
+        with self.transaction() as conn:
+            for row in rows:
+                current = str(row["api_key_env"] or "").strip()
+                if not current or current in seen or (current == f"{TECHNICAL_PREFIX}_ASR_API_KEY" and row["id"] not in {"audio-siliconflow", "audio-qianwen"}):
+                    replacement = self._unique_profile_key_env("audio_transcription_profiles", "ASR", row["id"])
+                    conn.execute("UPDATE audio_transcription_profiles SET api_key_env = ?, updated_at = ? WHERE id = ?", (replacement, now(), row["id"]))
+                    migrations.append((current, replacement))
+                    current = replacement
+                seen.add(current)
+        return migrations
+
     def ensure_default_audio_transcription_profiles(self) -> None:
         """Create the built-in ASR profiles the first time the list is opened."""
 
@@ -1776,7 +1847,7 @@ class Store:
         name = str(data.get("name", "")).strip()
         base_url = str(data.get("base_url", "")).strip().rstrip("/")
         model = str(data.get("model", "")).strip()
-        api_key_env = str(data.get("api_key_env", "")).strip()
+        api_key_env = self._audio_key_env_for_profile(profile_id, str(data.get("api_key_env", "")).strip())
         language = str(data.get("language", "")).strip()
         protocol = str(data.get("protocol", "auto")).strip() or "auto"
         if protocol not in {"auto", "openai_compatible", "qianwen_filetrans"}:
@@ -1820,6 +1891,101 @@ class Store:
                 ).fetchone()
                 if replacement:
                     conn.execute("UPDATE audio_transcription_profiles SET is_active = 1 WHERE id = ?", (replacement["id"],))
+        return profile
+
+    def video_understanding_profiles(self) -> list[dict[str, Any]]:
+        rows = self.conn.execute("SELECT * FROM video_understanding_profiles ORDER BY is_active DESC, name, id").fetchall()
+        return [dict(row) for row in rows]
+
+    def _video_key_env_for_profile(self, profile_id: str, requested: str) -> str:
+        existing = self.conn.execute(
+            "SELECT id FROM video_understanding_profiles WHERE api_key_env = ? AND id != ? LIMIT 1",
+            (requested, profile_id),
+        ).fetchone()
+        if existing or (requested == f"{TECHNICAL_PREFIX}_QIANWEN_VIDEO_API_KEY" and profile_id != "video-qianwen-omni"):
+            return self._unique_profile_key_env("video_understanding_profiles", "VIDEO", profile_id)
+        return requested
+
+    def normalize_video_understanding_key_envs(self) -> list[tuple[str, str]]:
+        """Split legacy duplicate video environment names into per-profile names."""
+
+        migrations: list[tuple[str, str]] = []
+        rows = self.conn.execute(
+            "SELECT id, api_key_env FROM video_understanding_profiles ORDER BY created_at, id"
+        ).fetchall()
+        seen: set[str] = set()
+        with self.transaction() as conn:
+            for row in rows:
+                current = str(row["api_key_env"] or "").strip()
+                if not current or current in seen or (
+                    current == f"{TECHNICAL_PREFIX}_QIANWEN_VIDEO_API_KEY" and row["id"] != "video-qianwen-omni"
+                ):
+                    replacement = self._unique_profile_key_env("video_understanding_profiles", "VIDEO", row["id"])
+                    conn.execute(
+                        "UPDATE video_understanding_profiles SET api_key_env = ?, updated_at = ? WHERE id = ?",
+                        (replacement, now(), row["id"]),
+                    )
+                    migrations.append((current, replacement))
+                    current = replacement
+                seen.add(current)
+        return migrations
+
+    def ensure_default_video_understanding_profiles(self) -> None:
+        if self.conn.execute("SELECT 1 FROM video_understanding_profiles LIMIT 1").fetchone():
+            return
+        self.save_video_understanding_profile({
+            "id": "video-qianwen-omni", "name": "千问云视频理解",
+            "base_url": "https://maas.qianwenaiapi.com/compatible-mode/v1",
+            "model": "qwen3.8-omni-flash", "api_key_env": "HYDROAGENT_QIANWEN_VIDEO_API_KEY", "is_active": False,
+        })
+
+    def video_understanding_profile(self, profile_id: str) -> dict[str, Any]:
+        row = self.conn.execute("SELECT * FROM video_understanding_profiles WHERE id = ?", (profile_id,)).fetchone()
+        if not row:
+            raise KeyError("Video understanding profile not found")
+        return dict(row)
+
+    def active_video_understanding_profile(self) -> dict[str, Any] | None:
+        row = self.conn.execute("SELECT * FROM video_understanding_profiles WHERE is_active = 1 ORDER BY updated_at DESC LIMIT 1").fetchone()
+        return dict(row) if row else None
+
+    def save_video_understanding_profile(self, data: dict[str, Any]) -> dict[str, Any]:
+        profile_id = data.get("id") or uid()
+        name, base_url, model = (str(data.get(key, "")).strip() for key in ("name", "base_url", "model"))
+        api_key_env = self._video_key_env_for_profile(profile_id, str(data.get("api_key_env", "")).strip())
+        if not name or not base_url or not model or not api_key_env:
+            raise ValueError("Video understanding profile requires name, base URL, model, and API key environment variable")
+        timestamp = now()
+        with self.transaction() as conn:
+            if data.get("is_active"):
+                conn.execute("UPDATE video_understanding_profiles SET is_active = 0, updated_at = ?", (timestamp,))
+            existing = conn.execute("SELECT created_at FROM video_understanding_profiles WHERE id = ?", (profile_id,)).fetchone()
+            conn.execute(
+                """INSERT INTO video_understanding_profiles
+                   (id, name, base_url, model, api_key_env, is_active, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(id) DO UPDATE SET name=excluded.name, base_url=excluded.base_url,
+                   model=excluded.model, api_key_env=excluded.api_key_env, is_active=excluded.is_active, updated_at=excluded.updated_at""",
+                (profile_id, name, base_url.rstrip("/"), model, api_key_env, int(bool(data.get("is_active"))), existing["created_at"] if existing else timestamp, timestamp),
+            )
+        return self.video_understanding_profile(profile_id)
+
+    def activate_video_understanding_profile(self, profile_id: str) -> dict[str, Any]:
+        self.video_understanding_profile(profile_id)
+        timestamp = now()
+        with self.transaction() as conn:
+            conn.execute("UPDATE video_understanding_profiles SET is_active = 0, updated_at = ?", (timestamp,))
+            conn.execute("UPDATE video_understanding_profiles SET is_active = 1, updated_at = ? WHERE id = ?", (timestamp, profile_id))
+        return self.video_understanding_profile(profile_id)
+
+    def delete_video_understanding_profile(self, profile_id: str) -> dict[str, Any]:
+        profile = self.video_understanding_profile(profile_id)
+        with self.transaction() as conn:
+            conn.execute("DELETE FROM video_understanding_profiles WHERE id = ?", (profile_id,))
+            if profile["is_active"]:
+                replacement = conn.execute("SELECT id FROM video_understanding_profiles ORDER BY updated_at DESC, id LIMIT 1").fetchone()
+                if replacement:
+                    conn.execute("UPDATE video_understanding_profiles SET is_active = 1 WHERE id = ?", (replacement["id"],))
         return profile
 
     def attachment_extraction_storage_keys_for_conversation(self, conversation_id: str) -> list[str]:

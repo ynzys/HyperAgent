@@ -1,0 +1,217 @@
+from __future__ import annotations
+
+import base64
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+
+VIDEO_TIMEOUT_SECONDS = 180.0
+MAX_VIDEO_FRAMES = 48
+MAX_VIDEO_FRAME_BYTES = 2_500_000
+MAX_VIDEO_REQUEST_BYTES = 16_000_000
+MAX_VIDEO_RESULT_CHARS = 200_000
+
+
+def understand_video(
+    *,
+    base_url: str,
+    model: str,
+    api_key: str,
+    filename: str,
+    content: bytes,
+    prompt: str,
+    start_seconds: float = 0.0,
+    end_seconds: float | None = None,
+    max_frames: int = 24,
+) -> dict[str, Any]:
+    if not api_key:
+        raise RuntimeError("provider_credentials_missing")
+    if not prompt.strip():
+        prompt = "Describe the important visual scenes, actions, spoken content, and on-screen text in this video."
+    frames = extract_video_frames(
+        content,
+        filename,
+        start_seconds=max(0.0, start_seconds),
+        end_seconds=end_seconds,
+        max_frames=max(1, min(MAX_VIDEO_FRAMES, max_frames)),
+    )
+    if not frames:
+        raise RuntimeError("video_frames_unavailable")
+    endpoint = base_url.rstrip("/")
+    if not endpoint.endswith("/chat/completions"):
+        endpoint += "/chat/completions"
+    video_parts = [
+        f"data:image/jpeg;base64,{base64.b64encode(frame).decode('ascii')}"
+        for frame in frames
+    ]
+    payload = {
+        "model": model,
+        "messages": [{
+            "role": "user",
+            "content": [
+                {"type": "video", "video": video_parts},
+                {"type": "text", "text": prompt[:8_000]},
+            ],
+        }],
+        "modalities": ["text"],
+        "stream": True,
+    }
+    try:
+        text = _request_video_completion(endpoint, api_key, payload)
+    except httpx.TimeoutException as exc:
+        raise RuntimeError("provider_timeout") from exc
+    except httpx.HTTPError as exc:
+        raise RuntimeError("provider_unavailable") from exc
+    if not text:
+        raise RuntimeError("provider_empty_video_result")
+    if len(text) > MAX_VIDEO_RESULT_CHARS:
+        text = text[:MAX_VIDEO_RESULT_CHARS].rstrip() + "\n[视频理解结果已截断]"
+    return {"text": text, "model": model, "frame_count": len(frames), "start_seconds": start_seconds, "end_seconds": end_seconds}
+
+
+def extract_video_frames(
+    content: bytes,
+    filename: str,
+    *,
+    start_seconds: float,
+    end_seconds: float | None,
+    max_frames: int,
+) -> list[bytes]:
+    ffmpeg = os.environ.get("HYDROAGENT_FFMPEG_PATH") or shutil.which("ffmpeg")
+    if not ffmpeg:
+        try:
+            import imageio_ffmpeg
+            ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+        except (ImportError, RuntimeError, OSError):
+            ffmpeg = None
+    if not ffmpeg:
+        raise RuntimeError("ffmpeg_unavailable")
+    suffix = Path(filename).suffix or ".mp4"
+    with tempfile.TemporaryDirectory(prefix="hydroagent-video-") as directory:
+        source = Path(directory) / f"source{suffix}"
+        source.write_bytes(content)
+        detected_duration = _video_duration(ffmpeg, source)
+        effective_end = end_seconds if end_seconds is not None else detected_duration
+        if effective_end is None:
+            effective_end = start_seconds + 60.0
+        duration = max(0.0, effective_end - start_seconds)
+        interval = max(0.5, duration / max_frames) if duration > 0 else 0.5
+        timestamps = [start_seconds + index * interval for index in range(max_frames)]
+        timestamps = [value for value in timestamps if value <= effective_end]
+        frames: list[bytes] = []
+        total_frame_bytes = 0
+        for timestamp in timestamps:
+            command = [
+                ffmpeg, "-hide_banner", "-loglevel", "error", "-ss", f"{timestamp:.3f}",
+                "-i", str(source), "-frames:v", "1", "-vf", "scale='min(1280,iw)':-2",
+                "-f", "image2", "-vcodec", "mjpeg", "pipe:1",
+            ]
+            try:
+                completed = subprocess.run(command, capture_output=True, timeout=20, check=False)
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                raise RuntimeError("video_frame_extraction_failed") from exc
+            frame = completed.stdout
+            if completed.returncode == 0 and frame and len(frame) <= MAX_VIDEO_FRAME_BYTES:
+                if total_frame_bytes + len(frame) > MAX_VIDEO_REQUEST_BYTES:
+                    break
+                frames.append(frame)
+                total_frame_bytes += len(frame)
+        return frames
+
+
+def _video_duration(ffmpeg: str, source: Path) -> float | None:
+    ffprobe = str(Path(ffmpeg).with_name("ffprobe.exe" if os.name == "nt" else "ffprobe"))
+    if not Path(ffprobe).is_file():
+        ffprobe = shutil.which("ffprobe") or ""
+    if not ffprobe:
+        ffprobe = ""
+    try:
+        if ffprobe:
+            completed = subprocess.run(
+                [ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(source)],
+                capture_output=True, text=True, timeout=10, check=False,
+            )
+            duration = float(completed.stdout.strip())
+            if completed.returncode == 0 and duration > 0:
+                return duration
+        completed = subprocess.run([ffmpeg, "-i", str(source)], capture_output=True, text=True, timeout=10, check=False)
+        match = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", completed.stderr)
+        if not match:
+            return None
+        duration = int(match.group(1)) * 3600 + int(match.group(2)) * 60 + float(match.group(3))
+        return duration if duration > 0 else None
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+
+
+def _response_text(payload: Any) -> str:
+    try:
+        content = payload["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, TypeError):
+        return ""
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, list):
+        parts = [item.get("text", "") for item in content if isinstance(item, dict) and isinstance(item.get("text"), str)]
+        return "".join(parts).strip()
+    return ""
+
+
+def _request_video_completion(endpoint: str, api_key: str, payload: dict[str, Any]) -> str:
+    text_parts: list[str] = []
+    try:
+        with httpx.stream(
+            "POST", endpoint,
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json", "Accept": "text/event-stream, application/json"},
+            json=payload,
+            timeout=VIDEO_TIMEOUT_SECONDS,
+        ) as response:
+            if response.status_code >= 400:
+                raise RuntimeError(_provider_error_code(response))
+            if "text/event-stream" not in response.headers.get("content-type", "").lower():
+                response.read()
+                return _response_text(response.json())
+            for line in response.iter_lines():
+                if not line.startswith("data:"):
+                    continue
+                data = line[5:].strip()
+                if not data or data == "[DONE]":
+                    continue
+                try:
+                    event = json.loads(data)
+                except (ValueError, json.JSONDecodeError) as exc:
+                    raise RuntimeError("provider_invalid_response") from exc
+                try:
+                    content = event["choices"][0]["delta"].get("content")
+                except (KeyError, IndexError, TypeError):
+                    content = None
+                if isinstance(content, str):
+                    text_parts.append(content)
+                elif isinstance(content, list):
+                    text_parts.extend(item["text"] for item in content if isinstance(item, dict) and isinstance(item.get("text"), str))
+    except httpx.TimeoutException as exc:
+        raise RuntimeError("provider_timeout") from exc
+    except httpx.HTTPError as exc:
+        raise RuntimeError("provider_unavailable") from exc
+    return "".join(text_parts).strip()
+
+
+def _provider_error_code(response: httpx.Response) -> str:
+    try:
+        payload = response.json()
+    except (ValueError, json.JSONDecodeError):
+        payload = {}
+    if isinstance(payload, dict):
+        error = payload.get("error")
+        code = payload.get("code") or (error.get("code") if isinstance(error, dict) else None)
+        if isinstance(code, str) and code and len(code) <= 120:
+            return f"provider_http_error:{code}"
+    return f"provider_http_error:{response.status_code}"

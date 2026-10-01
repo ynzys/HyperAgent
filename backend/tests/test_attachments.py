@@ -199,6 +199,70 @@ def test_audio_transcription_is_persisted_and_reused(tmp_path: Path, monkeypatch
     assert calls[0]["protocol"] == "auto"
 
 
+def test_audio_and_video_profiles_get_isolated_api_key_environment_names(tmp_path: Path):
+    store = Store(tmp_path / "state" / "foundation.sqlite3")
+
+    first_audio = store.save_audio_transcription_profile({
+        "name": "First ASR", "base_url": "https://asr.example/v1", "model": "model-a",
+        "api_key_env": "HYDROAGENT_ASR_API_KEY",
+    })
+    second_audio = store.save_audio_transcription_profile({
+        "name": "Second ASR", "base_url": "https://asr.example/v1", "model": "model-b",
+        "api_key_env": "HYDROAGENT_ASR_API_KEY",
+    })
+    assert first_audio["api_key_env"] != second_audio["api_key_env"]
+    assert first_audio["api_key_env"].startswith("HYDROAGENT_ASR_PROFILE_")
+    assert second_audio["api_key_env"].startswith("HYDROAGENT_ASR_PROFILE_")
+
+    first_video = store.save_video_understanding_profile({
+        "name": "First video", "base_url": "https://video.example/v1", "model": "video-a",
+        "api_key_env": "HYDROAGENT_QIANWEN_VIDEO_API_KEY",
+    })
+    second_video = store.save_video_understanding_profile({
+        "name": "Second video", "base_url": "https://video.example/v1", "model": "video-b",
+        "api_key_env": "HYDROAGENT_QIANWEN_VIDEO_API_KEY",
+    })
+    assert first_video["api_key_env"] != second_video["api_key_env"]
+    assert first_video["api_key_env"].startswith("HYDROAGENT_VIDEO_PROFILE_")
+    assert second_video["api_key_env"].startswith("HYDROAGENT_VIDEO_PROFILE_")
+
+
+def test_legacy_duplicate_attachment_key_names_are_split(tmp_path: Path):
+    store = Store(tmp_path / "state" / "foundation.sqlite3")
+    first = store.save_audio_transcription_profile({
+        "name": "First ASR", "base_url": "https://asr.example/v1", "model": "model-a",
+        "api_key_env": "SHARED_ASR_KEY",
+    })
+    second = store.save_audio_transcription_profile({
+        "name": "Second ASR", "base_url": "https://asr.example/v1", "model": "model-b",
+        "api_key_env": "OTHER_ASR_KEY",
+    })
+    store.conn.execute("UPDATE audio_transcription_profiles SET api_key_env = ? WHERE id = ?", (first["api_key_env"], second["id"]))
+    store.conn.commit()
+
+    migrations = store.normalize_audio_transcription_key_envs()
+    profiles = store.audio_transcription_profiles()
+    assert migrations
+    assert len({profile["api_key_env"] for profile in profiles}) == 2
+    assert store.audio_transcription_profile(second["id"])["api_key_env"].startswith("HYDROAGENT_ASR_PROFILE_")
+
+    first_video = store.save_video_understanding_profile({
+        "name": "First video", "base_url": "https://video.example/v1", "model": "video-a",
+        "api_key_env": "SHARED_VIDEO_KEY",
+    })
+    second_video = store.save_video_understanding_profile({
+        "name": "Second video", "base_url": "https://video.example/v1", "model": "video-b",
+        "api_key_env": "OTHER_VIDEO_KEY",
+    })
+    store.conn.execute("UPDATE video_understanding_profiles SET api_key_env = ? WHERE id = ?", (first_video["api_key_env"], second_video["id"]))
+    store.conn.commit()
+
+    video_migrations = store.normalize_video_understanding_key_envs()
+    video_profiles = store.video_understanding_profiles()
+    assert video_migrations
+    assert len({profile["api_key_env"] for profile in video_profiles}) == 2
+
+
 def test_audio_transcription_serializes_same_attachment_and_profile(tmp_path: Path, monkeypatch):
     store, _project, conversation, attachments = attachment_context(tmp_path)
     source = tmp_path / "voice.mp3"

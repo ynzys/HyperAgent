@@ -20,6 +20,7 @@ from .audio_video_validation import validate_audio_video, media_kind_for_name
 from .models import StoredAttachment
 from .extraction import DEFAULT_EXTRACTOR_REGISTRY, EXTRACTOR_ID, EXTRACTOR_VERSION
 from .transcription import TRANSCRIBER_ID, TRANSCRIBER_VERSION, TranscriptionResult, transcribe_audio
+from .video import understand_video
 from .storage import AttachmentStorage
 from ..store import Store
 
@@ -37,6 +38,8 @@ class AttachmentService:
         self._draft_cleanup_lock = Lock()
         self._transcription_locks_guard = Lock()
         self._transcription_locks: dict[str, Lock] = {}
+        self._video_locks_guard = Lock()
+        self._video_locks: dict[str, Lock] = {}
         self._last_draft_cleanup = float("-inf")
         self._cleanup_orphan_uploads()
         self.cleanup_drafts_if_due()
@@ -335,6 +338,84 @@ class AttachmentService:
             base.update(status="failed", error_code="result_storage_failed", error_message=type(exc).__name__, finished_at=datetime.now(UTC).isoformat(), updated_at=datetime.now(UTC).isoformat())
             self.store.save_attachment_extraction(base)
             return {"ok": False, "error": {"code": "result_storage_failed", "message": "Transcript could not be saved."}}
+
+    def ensure_video_understanding(
+        self,
+        attachment: StoredAttachment,
+        profile: dict[str, object] | None = None,
+        api_key: str = "",
+        *,
+        prompt: str,
+        start_seconds: float = 0.0,
+        end_seconds: float | None = None,
+        max_frames: int = 24,
+    ) -> dict[str, object]:
+        """Read or create a persisted, time-bounded video understanding result."""
+
+        if media_kind_for_name(attachment.original_name) != "video":
+            return {"ok": False, "error": {"code": "unsupported_format", "message": "Only video attachments can be understood."}}
+        if profile is None:
+            saved = self.store.latest_attachment_extraction(attachment.id, "video_understanding", attachment.sha256)
+            if saved is not None and saved["result_storage_key"]:
+                try:
+                    payload = json.loads(self.extraction_storage.read(saved["result_storage_key"]))
+                    if isinstance(payload, dict) and isinstance(payload.get("text"), str):
+                        return {"ok": True, "cached": True, **payload}
+                except (OSError, ValueError, TypeError):
+                    pass
+            return {"ok": False, "error": {"code": "no_active_video_profile", "message": "No active video understanding model is configured."}}
+        model = str(profile.get("model") or "").strip()
+        fingerprint = hashlib.sha256(
+            f"{profile.get('id', '')}\n{profile.get('base_url', '')}\n{model}\n{start_seconds:.3f}\n{end_seconds}\n{max_frames}\n{prompt}".encode("utf-8")
+        ).hexdigest()[:20]
+        version = f"video:{fingerprint}"
+        lock_key = f"{attachment.id}:{version}"
+        with self._video_locks_guard:
+            lock = self._video_locks.setdefault(lock_key, Lock())
+        with lock:
+            saved = self.store.attachment_extraction(attachment.id, "video_understanding", attachment.sha256, version)
+            if saved is not None and saved["result_storage_key"]:
+                try:
+                    payload = json.loads(self.extraction_storage.read(saved["result_storage_key"]))
+                    if isinstance(payload, dict) and isinstance(payload.get("text"), str):
+                        return {"ok": True, "cached": True, **payload}
+                except (OSError, ValueError, TypeError):
+                    pass
+            timestamp = datetime.now(UTC).isoformat()
+            base = {
+                "id": saved["id"] if saved else str(uuid4()), "attachment_id": attachment.id,
+                "conversation_id": attachment.conversation_id, "extract_kind": "video_understanding",
+                "status": "running", "input_sha256": attachment.sha256, "extractor_id": "remote-video-understanding",
+                "extractor_version": version, "result_storage_key": None, "summary": None, "item_count": 0,
+                "byte_size": 0, "error_code": None, "error_message": None,
+                "attempt_count": int(saved["attempt_count"] or 0) + 1 if saved else 1,
+                "queued_at": saved["queued_at"] if saved else timestamp, "started_at": timestamp,
+                "finished_at": None, "created_at": saved["created_at"] if saved else timestamp, "updated_at": timestamp,
+            }
+            self.store.save_attachment_extraction(base)
+            try:
+                result = understand_video(
+                    base_url=str(profile.get("base_url") or ""), model=model, api_key=api_key,
+                    filename=attachment.original_name, content=self.read(attachment.storage_key), prompt=prompt,
+                    start_seconds=start_seconds, end_seconds=end_seconds, max_frames=max_frames,
+                )
+                payload = {**result, "source_sha256": attachment.sha256, "prompt": prompt}
+                storage_key = f"{attachment.id}/video/{fingerprint}/result.json"
+                encoded = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                self.extraction_storage.write_key(storage_key, encoded)
+                base.update(status="succeeded", result_storage_key=storage_key, summary=str(result["text"])[:1000],
+                            item_count=int(result.get("frame_count") or 1), byte_size=len(encoded),
+                            finished_at=datetime.now(UTC).isoformat(), updated_at=datetime.now(UTC).isoformat())
+                self.store.save_attachment_extraction(base)
+                return {"ok": True, "cached": False, **payload}
+            except RuntimeError as exc:
+                base.update(status="failed", error_code=str(exc), error_message=str(exc), finished_at=datetime.now(UTC).isoformat(), updated_at=datetime.now(UTC).isoformat())
+                self.store.save_attachment_extraction(base)
+                return {"ok": False, "error": {"code": str(exc), "message": "Remote video understanding failed."}}
+            except Exception as exc:
+                base.update(status="failed", error_code="result_storage_failed", error_message=type(exc).__name__, finished_at=datetime.now(UTC).isoformat(), updated_at=datetime.now(UTC).isoformat())
+                self.store.save_attachment_extraction(base)
+                return {"ok": False, "error": {"code": "result_storage_failed", "message": "Video understanding result could not be saved."}}
 
     def remove_conversation_files(self, conversation_id: str) -> None:
         for storage_key in self.store.attachment_storage_keys_for_conversation(conversation_id):

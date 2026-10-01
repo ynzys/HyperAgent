@@ -169,6 +169,28 @@ export type AudioTranscriptionProfileInput = {
   protocol?: "auto" | "openai_compatible" | "qianwen_filetrans";
   is_active?: boolean;
 };
+export type VideoUnderstandingProfile = {
+  id: string;
+  name: string;
+  base_url: string;
+  model: string;
+  api_key_env: string;
+  is_active: boolean;
+  api_key_configured: boolean;
+  api_key_length: number;
+  created_at: string;
+  updated_at: string;
+};
+export type VideoUnderstandingProfileInput = {
+  id?: string;
+  name: string;
+  base_url: string;
+  model: string;
+  api_key_env: string;
+  api_key?: string;
+  clear_api_key?: boolean;
+  is_active?: boolean;
+};
 export type ImMessageSource = {
   provider: ImProvider;
   subject_type: "direct" | "group";
@@ -1121,6 +1143,12 @@ export const api = {
   saveAudioTranscriptionProfile: (profile: AudioTranscriptionProfileInput) => request<AudioTranscriptionProfile>("/audio-transcription-profiles", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(profile) }),
   activateAudioTranscriptionProfile: (id: string) => request<AudioTranscriptionProfile>(`/audio-transcription-profiles/${id}/activate`, { method: "POST" }),
   deleteAudioTranscriptionProfile: (id: string) => request<{ ok: boolean }>(`/audio-transcription-profiles/${id}`, { method: "DELETE" }),
+  audioTranscriptionProfileApiKey: (id: string) => request<{ api_key: string }>(`/audio-transcription-profiles/${id}/api-key`, undefined, false, true),
+  videoUnderstandingProfiles: () => request<VideoUnderstandingProfile[]>("/video-understanding-profiles"),
+  saveVideoUnderstandingProfile: (profile: VideoUnderstandingProfileInput) => request<VideoUnderstandingProfile>("/video-understanding-profiles", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(profile) }),
+  activateVideoUnderstandingProfile: (id: string) => request<VideoUnderstandingProfile>(`/video-understanding-profiles/${id}/activate`, { method: "POST" }),
+  deleteVideoUnderstandingProfile: (id: string) => request<{ ok: boolean }>(`/video-understanding-profiles/${id}`, { method: "DELETE" }),
+  videoUnderstandingProfileApiKey: (id: string) => request<{ api_key: string }>(`/video-understanding-profiles/${id}/api-key`, undefined, false, true),
   waitForRuntime,
   projects: (state: ProjectListState = "active") => request<Project[]>(`/projects?state=${state}`, undefined, false, false, (body) => expectArray(body, "project list response", validateProject)),
   reorderProjects: (state: ProjectListState, projectIds: string[]) => request<Project[]>("/projects/order", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state, project_ids: projectIds }) }, false, false, (body) => expectArray(body, "project order response", validateProject)),

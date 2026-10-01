@@ -24,6 +24,7 @@ ATTACHMENT_TOOL_NAMES = frozenset({
     "search_attachment",
     "search_attachments",
     "transcribe_attachment",
+    "understand_video",
 })
 ATTACHMENT_CAPABILITY = "builtin:attachments"
 MAX_ATTACHMENT_TOOL_CALLS_PER_RUN = 12
@@ -58,6 +59,15 @@ class SearchAttachmentsInput(BaseModel):
 
 class TranscribeAttachmentInput(AttachmentIdInput):
     start_char: int = Field(default=0, ge=0, description="Character offset within the persisted transcript.")
+    max_chars: int = Field(default=MAX_ATTACHMENT_TOOL_RESULT_CHARS, ge=1, le=MAX_ATTACHMENT_TOOL_RESULT_CHARS)
+
+
+class UnderstandVideoInput(AttachmentIdInput):
+    prompt: str = Field(default="Describe the important visual scenes, actions, spoken content, and on-screen text in this video.", max_length=8_000)
+    start_seconds: float = Field(default=0.0, ge=0)
+    end_seconds: float | None = Field(default=None, ge=0)
+    max_frames: int = Field(default=24, ge=1, le=48)
+    start_char: int = Field(default=0, ge=0)
     max_chars: int = Field(default=MAX_ATTACHMENT_TOOL_RESULT_CHARS, ge=1, le=MAX_ATTACHMENT_TOOL_RESULT_CHARS)
 
 
@@ -97,6 +107,7 @@ def create_attachment_tool_bundle(
                     "byte_size": item.byte_size,
                     "readable": attachment_service.supports_text_extraction(item.original_name),
                     "transcribable": media_kind_for_name(item.original_name) == "audio",
+                    "understandable": media_kind_for_name(item.original_name) == "video",
                 }
                 for item in indexed.values()
             ]
@@ -207,6 +218,38 @@ def create_attachment_tool_bundle(
             result["truncated"] = start_char + max_chars < len(full_text)
         return result
 
+    def understand_video(
+        attachment_id: str,
+        prompt: str = "Describe the important visual scenes, actions, spoken content, and on-screen text in this video.",
+        start_seconds: float = 0.0,
+        end_seconds: float | None = None,
+        max_frames: int = 24,
+        start_char: int = 0,
+        max_chars: int = MAX_ATTACHMENT_TOOL_RESULT_CHARS,
+    ) -> dict[str, Any]:
+        attachment = check_call(attachment_id)
+        if calls > MAX_ATTACHMENT_TOOL_CALLS_PER_RUN:
+            return _limit_error()
+        if attachment is None:
+            return _not_found()
+        if media_kind_for_name(attachment.original_name) != "video":
+            return {"ok": False, "error": {"code": "unsupported_format", "message": "Only video attachments can be understood."}}
+        if end_seconds is not None and end_seconds < start_seconds:
+            return {"ok": False, "error": {"code": "invalid_time_range", "message": "end_seconds must be greater than or equal to start_seconds."}}
+        profile = attachment_service.store.active_video_understanding_profile()
+        result = attachment_service.ensure_video_understanding(
+            attachment, profile, os.environ.get(str(profile["api_key_env"]), "") if profile else "",
+            prompt=prompt, start_seconds=start_seconds, end_seconds=end_seconds, max_frames=max_frames,
+        )
+        if result.get("ok"):
+            result.update({"attachment_id": attachment.id, "name": attachment.original_name, "profile": profile["name"] if profile else None})
+            full_text = str(result.get("text") or "")
+            result["total_characters"] = len(full_text)
+            result["start_char"] = min(start_char, len(full_text))
+            result["text"] = full_text[start_char:start_char + max_chars]
+            result["truncated"] = start_char + max_chars < len(full_text)
+        return result
+
     tools = [
         StructuredTool.from_function(
             func=list_attachments,
@@ -242,6 +285,12 @@ def create_attachment_tool_bundle(
             name="transcribe_attachment",
             args_schema=TranscribeAttachmentInput,
             description="Transcribe an audio attachment with the active remote speech recognition model. Reuses a persisted transcript when available; use start_char to read later chunks of a long saved transcript.",
+        ),
+        StructuredTool.from_function(
+            func=understand_video,
+            name="understand_video",
+            args_schema=UnderstandVideoInput,
+            description="Understand a video attachment with the active remote video model. Use a time range for long videos; results are persisted and reused for the same prompt and range.",
         ),
     ]
     return ToolBundle.from_tools(

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -20,7 +21,7 @@ from .audio_video_validation import validate_audio_video, media_kind_for_name
 from .models import StoredAttachment
 from .extraction import DEFAULT_EXTRACTOR_REGISTRY, EXTRACTOR_ID, EXTRACTOR_VERSION
 from .transcription import TRANSCRIBER_ID, TRANSCRIBER_VERSION, TranscriptionResult, transcribe_audio
-from .video import understand_video
+from .video import extract_video_audio, understand_video
 from .storage import AttachmentStorage
 from ..store import Store
 
@@ -339,6 +340,123 @@ class AttachmentService:
             self.store.save_attachment_extraction(base)
             return {"ok": False, "error": {"code": "result_storage_failed", "message": "Transcript could not be saved."}}
 
+    def ensure_video_audio_transcription(
+        self,
+        attachment: StoredAttachment,
+        profile: dict[str, object] | None = None,
+        api_key: str = "",
+        *,
+        start_seconds: float = 0.0,
+        end_seconds: float | None = None,
+    ) -> dict[str, object]:
+        """Extract and persist a video's audio transcript for a bounded time range."""
+
+        if media_kind_for_name(attachment.original_name) != "video":
+            return {"ok": False, "error": {"code": "unsupported_format", "message": "Only video attachments have embedded audio."}}
+        fingerprint = hashlib.sha256(
+            f"{profile.get('id', '') if profile else 'cached'}\n"
+            f"{profile.get('base_url', '') if profile else ''}\n"
+            f"{profile.get('model', '') if profile else ''}\n"
+            f"{profile.get('language', '') if profile else ''}\n"
+            f"{profile.get('protocol', 'auto') if profile else 'cached'}\n"
+            f"{max(0.0, start_seconds):.3f}\n{end_seconds}\nvideo-audio-1".encode("utf-8")
+        ).hexdigest()[:20]
+        lock_key = f"{attachment.id}:video-audio:{fingerprint}"
+        with self._transcription_locks_guard:
+            lock = self._transcription_locks.setdefault(lock_key, Lock())
+        with lock:
+            return self._ensure_video_audio_transcription(
+                attachment, profile, api_key, start_seconds=start_seconds,
+                end_seconds=end_seconds, fingerprint=fingerprint,
+            )
+
+    def _ensure_video_audio_transcription(
+        self,
+        attachment: StoredAttachment,
+        profile: dict[str, object] | None,
+        api_key: str,
+        *,
+        start_seconds: float,
+        end_seconds: float | None,
+        fingerprint: str,
+    ) -> dict[str, object]:
+        version = f"{TRANSCRIBER_VERSION}:video:{fingerprint}"
+        if profile is None:
+            saved = self.store.latest_attachment_extraction(attachment.id, "video_transcript", attachment.sha256)
+            if saved is not None and saved["result_storage_key"]:
+                try:
+                    payload = json.loads(self.extraction_storage.read(saved["result_storage_key"]))
+                    if isinstance(payload, dict) and isinstance(payload.get("text"), str):
+                        return {"ok": True, "cached": True, **payload}
+                except (OSError, ValueError, TypeError):
+                    pass
+            return {"ok": False, "error": {"code": "no_active_transcription_profile", "message": "No active audio transcription model is configured."}}
+
+        saved = self.store.attachment_extraction(attachment.id, "video_transcript", attachment.sha256, version)
+        if saved is not None and saved["result_storage_key"]:
+            try:
+                payload = json.loads(self.extraction_storage.read(saved["result_storage_key"])
+                )
+                if isinstance(payload, dict) and isinstance(payload.get("text"), str):
+                    return {"ok": True, "cached": True, **payload}
+            except (OSError, ValueError, TypeError):
+                pass
+
+        timestamp = datetime.now(UTC).isoformat()
+        base = {
+            "id": saved["id"] if saved else str(uuid4()), "attachment_id": attachment.id,
+            "conversation_id": attachment.conversation_id, "extract_kind": "video_transcript",
+            "status": "running", "input_sha256": attachment.sha256,
+            "extractor_id": TRANSCRIBER_ID, "extractor_version": version,
+            "result_storage_key": None, "summary": None, "item_count": 0,
+            "byte_size": 0, "error_code": None, "error_message": None,
+            "attempt_count": int(saved["attempt_count"] or 0) + 1 if saved else 1,
+            "queued_at": saved["queued_at"] if saved else timestamp, "started_at": timestamp,
+            "finished_at": None, "created_at": saved["created_at"] if saved else timestamp,
+            "updated_at": timestamp,
+        }
+        self.store.save_attachment_extraction(base)
+        try:
+            audio = extract_video_audio(
+                self.read(attachment.storage_key), attachment.original_name,
+                start_seconds=start_seconds, end_seconds=end_seconds,
+            )
+            if audio is None:
+                raise RuntimeError("no_audio_track")
+            result = transcribe_audio(
+                base_url=str(profile.get("base_url") or ""), model=str(profile.get("model") or ""),
+                api_key=api_key, filename=f"{Path(attachment.original_name).stem}.wav",
+                media_type="audio/wav", content=audio,
+                language=str(profile.get("language") or ""), protocol=str(profile.get("protocol") or "auto"),
+            )
+            payload = {
+                "text": result.text, "segments": result.segments,
+                "model": result.model or str(profile.get("model") or ""),
+                "source_sha256": attachment.sha256, "start_seconds": start_seconds,
+                "end_seconds": end_seconds,
+            }
+            storage_key = f"{attachment.id}/video-transcript/{fingerprint}/result.json"
+            encoded = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            self.extraction_storage.write_key(storage_key, encoded)
+            base.update(
+                status="succeeded", result_storage_key=storage_key, summary=result.text[:1000],
+                item_count=len(result.segments) or 1, byte_size=len(encoded),
+                finished_at=datetime.now(UTC).isoformat(), updated_at=datetime.now(UTC).isoformat(),
+            )
+            self.store.save_attachment_extraction(base)
+            return {"ok": True, "cached": False, **payload}
+        except RuntimeError as exc:
+            base.update(status="failed", error_code=str(exc), error_message=str(exc),
+                        finished_at=datetime.now(UTC).isoformat(), updated_at=datetime.now(UTC).isoformat())
+            self.store.save_attachment_extraction(base)
+            message = "Video has no readable audio track." if str(exc) == "no_audio_track" else "Remote transcription failed."
+            return {"ok": False, "error": {"code": str(exc), "message": message}}
+        except Exception as exc:
+            base.update(status="failed", error_code="result_storage_failed", error_message=type(exc).__name__,
+                        finished_at=datetime.now(UTC).isoformat(), updated_at=datetime.now(UTC).isoformat())
+            self.store.save_attachment_extraction(base)
+            return {"ok": False, "error": {"code": "result_storage_failed", "message": "Video transcript could not be saved."}}
+
     def ensure_video_understanding(
         self,
         attachment: StoredAttachment,
@@ -365,8 +483,19 @@ class AttachmentService:
                     pass
             return {"ok": False, "error": {"code": "no_active_video_profile", "message": "No active video understanding model is configured."}}
         model = str(profile.get("model") or "").strip()
+        audio_profile = self.store.active_audio_transcription_profile()
+        audio_fingerprint = hashlib.sha256(
+            f"{audio_profile.get('id', '') if audio_profile else 'none'}\n"
+            f"{audio_profile.get('base_url', '') if audio_profile else ''}\n"
+            f"{audio_profile.get('model', '') if audio_profile else ''}\n"
+            f"{audio_profile.get('language', '') if audio_profile else ''}\n"
+            f"{audio_profile.get('protocol', 'auto') if audio_profile else 'none'}".encode("utf-8")
+        ).hexdigest()[:16]
         fingerprint = hashlib.sha256(
-            f"{profile.get('id', '')}\n{profile.get('base_url', '')}\n{model}\n{start_seconds:.3f}\n{end_seconds}\n{max_frames}\n{prompt}".encode("utf-8")
+            (
+                f"{profile.get('id', '')}\n{profile.get('base_url', '')}\n{model}\n"
+                f"{start_seconds:.3f}\n{end_seconds}\n{max_frames}\n{prompt}\n{audio_fingerprint}"
+            ).encode("utf-8")
         ).hexdigest()[:20]
         version = f"video:{fingerprint}"
         lock_key = f"{attachment.id}:{version}"
@@ -394,12 +523,25 @@ class AttachmentService:
             }
             self.store.save_attachment_extraction(base)
             try:
+                audio_api_key = os.environ.get(str(audio_profile.get("api_key_env")), "") if audio_profile else ""
+                audio_result = self.ensure_video_audio_transcription(
+                    attachment, audio_profile, audio_api_key,
+                    start_seconds=start_seconds, end_seconds=end_seconds,
+                )
+                audio_transcript = str(audio_result.get("text") or "") if audio_result.get("ok") else ""
                 result = understand_video(
                     base_url=str(profile.get("base_url") or ""), model=model, api_key=api_key,
                     filename=attachment.original_name, content=self.read(attachment.storage_key), prompt=prompt,
                     start_seconds=start_seconds, end_seconds=end_seconds, max_frames=max_frames,
+                    audio_transcript=audio_transcript,
                 )
-                payload = {**result, "source_sha256": attachment.sha256, "prompt": prompt}
+                payload = {
+                    **result,
+                    "source_sha256": attachment.sha256,
+                    "prompt": prompt,
+                    "audio_status": {"ok": True, "cached": audio_result.get("cached", False)}
+                    if audio_result.get("ok") else audio_result.get("error"),
+                }
                 storage_key = f"{attachment.id}/video/{fingerprint}/result.json"
                 encoded = json.dumps(payload, ensure_ascii=False).encode("utf-8")
                 self.extraction_storage.write_key(storage_key, encoded)

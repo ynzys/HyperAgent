@@ -3279,11 +3279,21 @@ def audio_transcription_profiles():
 @app.post("/audio-transcription-profiles")
 def save_audio_transcription_profile(body: AudioTranscriptionProfileRequest):
     try:
+        previous_env = None
+        if body.id:
+            try:
+                previous_env = store.audio_transcription_profile(body.id)["api_key_env"]
+            except KeyError:
+                pass
         profile = store.save_audio_transcription_profile(body.model_dump(exclude={"api_key", "clear_api_key"}))
         if body.clear_api_key:
             local_env.remove(profile["api_key_env"])
         elif body.api_key:
             local_env.set(profile["api_key_env"], body.api_key)
+        if previous_env and previous_env != profile["api_key_env"] and previous_env in local_env.values and not any(
+            item["api_key_env"] == previous_env for item in store.audio_transcription_profiles()
+        ):
+            local_env.remove(previous_env)
         return audio_transcription_profile_response(profile)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
@@ -3292,6 +3302,9 @@ def save_audio_transcription_profile(body: AudioTranscriptionProfileRequest):
 @app.post("/audio-transcription-profiles/{profile_id}/activate")
 def activate_audio_transcription_profile(profile_id: str):
     try:
+        profile = store.audio_transcription_profile(profile_id)
+        if not local_env.configured(profile["api_key_env"]):
+            raise HTTPException(400, "Configure an API key before activating this profile")
         return audio_transcription_profile_response(store.activate_audio_transcription_profile(profile_id))
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc

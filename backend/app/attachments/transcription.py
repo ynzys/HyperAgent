@@ -14,6 +14,9 @@ TRANSCRIBER_ID = "remote-openai-compatible"
 TRANSCRIBER_VERSION = "1"
 TRANSCRIPTION_TIMEOUT_SECONDS = 120.0
 MAX_TRANSCRIPT_CHARS = 2_000_000
+MAX_TRANSCRIPT_SEGMENTS = 10_000
+MAX_TRANSCRIPT_SEGMENT_TEXT_CHARS = 4_000
+MAX_TRANSCRIPT_SEGMENTS_BYTES = 1_000_000
 QIANWEN_POLL_INTERVAL_SECONDS = 2.0
 TRANSCRIPTION_PROTOCOL_AUTO = "auto"
 TRANSCRIPTION_PROTOCOL_OPENAI = "openai_compatible"
@@ -99,8 +102,7 @@ def transcribe_audio(
     text = text.strip()
     if len(text) > MAX_TRANSCRIPT_CHARS:
         text = text[:MAX_TRANSCRIPT_CHARS].rstrip() + "\n[转写结果已截断]"
-    raw_segments = payload.get("segments")
-    segments = [item for item in raw_segments if isinstance(item, dict)] if isinstance(raw_segments, list) else []
+    segments = _bounded_segments(payload.get("segments"))
     return TranscriptionResult(text=text, segments=segments, model=payload.get("model") if isinstance(payload.get("model"), str) else None)
 
 
@@ -120,6 +122,26 @@ def _provider_error_code(response: httpx.Response) -> str:
         if isinstance(code, str) and code and len(code) <= 120:
             return f"provider_http_error:{code}"
     return f"provider_http_error:{response.status_code}"
+
+
+def _bounded_segments(raw_segments: Any) -> list[dict[str, Any]]:
+    if not isinstance(raw_segments, list):
+        return []
+    segments: list[dict[str, Any]] = []
+    total_bytes = 0
+    allowed_keys = {"id", "start", "end", "begin_time", "end_time", "text", "speaker", "channel"}
+    for item in raw_segments:
+        if not isinstance(item, dict) or len(segments) >= MAX_TRANSCRIPT_SEGMENTS:
+            break
+        segment = {key: value for key, value in item.items() if key in allowed_keys and isinstance(key, str)}
+        if isinstance(segment.get("text"), str) and len(segment["text"]) > MAX_TRANSCRIPT_SEGMENT_TEXT_CHARS:
+            segment["text"] = segment["text"][:MAX_TRANSCRIPT_SEGMENT_TEXT_CHARS].rstrip() + "..."
+        encoded_size = len(json.dumps(segment, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+        if total_bytes + encoded_size > MAX_TRANSCRIPT_SEGMENTS_BYTES:
+            break
+        segments.append(segment)
+        total_bytes += encoded_size
+    return segments
 
 
 def _qianwen_api_root(base_url: str) -> str:
@@ -144,13 +166,14 @@ def _transcribe_qianwen_filetrans(
 ) -> TranscriptionResult:
     """Submit, poll, and download QwenCloud's asynchronous file transcription result."""
     api_root = _qianwen_api_root(base_url)
+    deadline = time.monotonic() + TRANSCRIPTION_TIMEOUT_SECONDS
     headers = {"Authorization": f"Bearer {api_key}"}
     try:
         policy_response = httpx.get(
             f"{api_root}/uploads",
             params={"action": "getPolicy", "model": model},
             headers=headers,
-            timeout=TRANSCRIPTION_TIMEOUT_SECONDS,
+            timeout=_remaining_timeout(deadline),
         )
         if policy_response.status_code >= 400:
             raise RuntimeError(_provider_error_code(policy_response))
@@ -173,7 +196,7 @@ def _transcribe_qianwen_filetrans(
             str(policy["upload_host"]),
             data=form_fields,
             files={"file": (file_name, content, media_type or "application/octet-stream")},
-            timeout=TRANSCRIPTION_TIMEOUT_SECONDS,
+            timeout=_remaining_timeout(deadline),
         )
         if upload_response.status_code >= 400:
             raise RuntimeError(_provider_error_code(upload_response))
@@ -195,7 +218,7 @@ def _transcribe_qianwen_filetrans(
             f"{api_root}/services/audio/asr/transcription",
             headers=submit_headers,
             json=submit_payload,
-            timeout=TRANSCRIPTION_TIMEOUT_SECONDS,
+            timeout=_remaining_timeout(deadline),
         )
         if submit_response.status_code >= 400:
             raise RuntimeError(_provider_error_code(submit_response))
@@ -203,12 +226,11 @@ def _transcribe_qianwen_filetrans(
         task_id = ((submit_body.get("output") or {}).get("task_id") if isinstance(submit_body, dict) else None)
         if not isinstance(task_id, str) or not task_id:
             raise RuntimeError("provider_invalid_response")
-        deadline = time.monotonic() + TRANSCRIPTION_TIMEOUT_SECONDS
         while time.monotonic() < deadline:
             task_response = httpx.get(
                 f"{api_root}/tasks/{task_id}",
                 headers=headers,
-                timeout=TRANSCRIPTION_TIMEOUT_SECONDS,
+                timeout=_remaining_timeout(deadline),
             )
             if task_response.status_code >= 400:
                 raise RuntimeError(_provider_error_code(task_response))
@@ -223,13 +245,13 @@ def _transcribe_qianwen_filetrans(
                 transcription_url = result.get("transcription_url")
                 if not isinstance(transcription_url, str) or not transcription_url:
                     raise RuntimeError("provider_invalid_response")
-                result_response = httpx.get(transcription_url, timeout=TRANSCRIPTION_TIMEOUT_SECONDS)
+                result_response = httpx.get(transcription_url, timeout=_remaining_timeout(deadline))
                 if result_response.status_code >= 400:
                     raise RuntimeError(_provider_error_code(result_response))
                 return _parse_qianwen_result(result_response.json(), model)
             if status in {"FAILED", "CANCELED", "UNKNOWN"}:
                 raise RuntimeError("provider_transcription_failed")
-            time.sleep(QIANWEN_POLL_INTERVAL_SECONDS)
+            time.sleep(min(QIANWEN_POLL_INTERVAL_SECONDS, max(0.0, deadline - time.monotonic())))
         raise RuntimeError("provider_timeout")
     except httpx.TimeoutException as exc:
         raise RuntimeError("provider_timeout") from exc
@@ -253,12 +275,17 @@ def _parse_qianwen_result(payload: Any, model: str) -> TranscriptionResult:
         text = transcript.get("text") or transcript.get("transcript")
         if isinstance(text, str) and text.strip():
             text_parts.append(text.strip())
-        for sentence in transcript.get("sentences") or []:
-            if isinstance(sentence, dict):
-                segments.append(sentence)
+        segments.extend(_bounded_segments(transcript.get("sentences")))
     text = "\n".join(text_parts).strip()
     if not text:
         raise RuntimeError("provider_empty_transcript")
     if len(text) > MAX_TRANSCRIPT_CHARS:
         text = text[:MAX_TRANSCRIPT_CHARS].rstrip() + "\n[转写结果已截断]"
-    return TranscriptionResult(text=text, segments=segments, model=model)
+    return TranscriptionResult(text=text, segments=_bounded_segments(segments), model=model)
+
+
+def _remaining_timeout(deadline: float) -> float:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise RuntimeError("provider_timeout")
+    return min(TRANSCRIPTION_TIMEOUT_SECONDS, remaining)

@@ -35,6 +35,8 @@ class AttachmentService:
         self.storage = AttachmentStorage(runtime_dir / "message-attachments")
         self.extraction_storage = AttachmentStorage(runtime_dir / "message-extractions")
         self._draft_cleanup_lock = Lock()
+        self._transcription_locks_guard = Lock()
+        self._transcription_locks: dict[str, Lock] = {}
         self._last_draft_cleanup = float("-inf")
         self._cleanup_orphan_uploads()
         self.cleanup_drafts_if_due()
@@ -229,6 +231,27 @@ class AttachmentService:
             return None
 
     def ensure_audio_transcription(
+        self,
+        attachment: StoredAttachment,
+        profile: dict[str, object] | None = None,
+        api_key: str = "",
+    ) -> dict[str, object]:
+        """Serialize transcription attempts for the same attachment and profile."""
+
+        model = str(profile.get("model") or "").strip() if profile else ""
+        fingerprint = hashlib.sha256(
+            f"{profile.get('id', '') if profile else 'cached'}\n"
+            f"{profile.get('base_url', '') if profile else ''}\n{model}\n"
+            f"{profile.get('language', '') if profile else ''}\n"
+            f"{profile.get('protocol', 'auto') if profile else 'cached'}".encode("utf-8")
+        ).hexdigest()[:20]
+        lock_key = f"{attachment.id}:{fingerprint}"
+        with self._transcription_locks_guard:
+            lock = self._transcription_locks.setdefault(lock_key, Lock())
+        with lock:
+            return self._ensure_audio_transcription(attachment, profile, api_key)
+
+    def _ensure_audio_transcription(
         self,
         attachment: StoredAttachment,
         profile: dict[str, object] | None = None,

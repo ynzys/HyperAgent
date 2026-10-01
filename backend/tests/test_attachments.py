@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import threading
+import time
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from pathlib import Path
@@ -195,6 +197,66 @@ def test_audio_transcription_is_persisted_and_reused(tmp_path: Path, monkeypatch
     assert second["text"] == "hello audio"
     assert len(calls) == 1
     assert calls[0]["protocol"] == "auto"
+
+
+def test_audio_transcription_serializes_same_attachment_and_profile(tmp_path: Path, monkeypatch):
+    store, _project, conversation, attachments = attachment_context(tmp_path)
+    source = tmp_path / "voice.mp3"
+    source.write_bytes(b"safe media")
+    monkeypatch.setattr("app.attachments.service.validate_audio_video", lambda path, _name: ("audio/mpeg", path.stat().st_size))
+    stored = attachments.create_media_draft_from_path(conversation.id, source.name, source)
+    profile = store.save_audio_transcription_profile({
+        "name": "Test ASR", "base_url": "https://asr.example/v1", "model": "whisper-1",
+        "api_key_env": "TEST_ASR_KEY", "is_active": True,
+    })
+    calls = 0
+    calls_lock = threading.Lock()
+
+    def fake_transcribe(**_kwargs):
+        nonlocal calls
+        with calls_lock:
+            calls += 1
+        time.sleep(0.05)
+        return TranscriptionResult("hello audio", [], "whisper-1")
+
+    monkeypatch.setattr("app.attachments.service.transcribe_audio", fake_transcribe)
+    results: list[dict[str, object]] = []
+
+    def run() -> None:
+        results.append(attachments.ensure_audio_transcription(stored, profile, "secret"))
+
+    workers = [threading.Thread(target=run) for _ in range(2)]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join()
+
+    assert calls == 1
+    assert len(results) == 2
+    assert all(result["ok"] is True for result in results)
+    assert sum(result["cached"] is False for result in results) == 1
+
+
+def test_transcription_segments_are_bounded(monkeypatch):
+    class FakeResponse:
+        status_code = 200
+
+        def json(self):
+            return {
+                "text": "hello",
+                "segments": [{"start": index, "end": index + 1, "text": "x" * 10_000, "ignored": "drop"} for index in range(20_000)],
+                "model": "whisper-1",
+            }
+
+    monkeypatch.setattr(transcription.httpx, "post", lambda *_args, **_kwargs: FakeResponse())
+    result = transcription.transcribe_audio(
+        base_url="https://asr.example/v1", model="whisper-1", api_key="secret",
+        filename="voice.mp3", media_type="audio/mpeg", content=b"audio",
+    )
+
+    assert len(result.segments) <= transcription.MAX_TRANSCRIPT_SEGMENTS
+    assert all(len(segment.get("text", "")) <= transcription.MAX_TRANSCRIPT_SEGMENT_TEXT_CHARS + 3 for segment in result.segments)
+    assert all("ignored" not in segment for segment in result.segments)
 
 
 def test_qianwen_filetrans_uses_upload_submit_poll_and_result_download(monkeypatch):

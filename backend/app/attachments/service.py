@@ -25,8 +25,18 @@ from ..store import Store
 
 
 _DRAFT_CLEANUP_INTERVAL_SECONDS = 60 * 60
-MAX_RUN_ATTACHMENT_CONTEXT_CHARS = 500_000
-_ATTACHMENT_FOLLOWUP_CUES = ("附件", "文件", "文档", "读取", "内容", "刚才", "上一个", "这个", "它", "全文", "文本")
+# Keep deterministic text injection small enough to leave room for history,
+# system instructions and tool definitions. Larger files remain available via
+# the attachment tools.
+MAX_RUN_ATTACHMENT_CONTEXT_CHARS = 32 * 1024
+# Only unambiguous references may select an attachment from a previous Run.
+# Generic words such as "内容" or "这个" are deliberately excluded because
+# they occur in ordinary questions that are unrelated to an uploaded file.
+_ATTACHMENT_FOLLOWUP_CUES = (
+    "刚才的附件", "上一个附件", "上份附件", "这个文件", "该文件", "此文件", "这份文件",
+    "刚才那个文件", "刚才的文件", "这个文档", "该文档", "此文档", "这份文档",
+    "刚才那个文档", "刚才的文档", "上述文件", "上述文档", "上一个文件", "上一个文档",
+)
 
 
 class AttachmentService:
@@ -234,7 +244,7 @@ class AttachmentService:
         """Prepare only the referenced text attachments under a Run-wide bound."""
 
         referenced_ids = set(attachment_ids_in_content(prompt))
-        if not referenced_ids and any(cue in prompt.casefold() for cue in _ATTACHMENT_FOLLOWUP_CUES):
+        if not referenced_ids:
             prompt_key = prompt.casefold()
             name_matches = {
                 attachment.id
@@ -247,13 +257,16 @@ class AttachmentService:
             }
             if name_matches:
                 referenced_ids.update(name_matches)
-            else:
+            elif any(cue in prompt_key for cue in _ATTACHMENT_FOLLOWUP_CUES):
                 text_attachments = [
                     attachment for attachment in attachments
                     if DEFAULT_EXTRACTOR_REGISTRY.supports(attachment.original_name)
                 ]
-                if text_attachments:
-                    referenced_ids.add(max(text_attachments, key=lambda item: item.created_at).id)
+                # A fallback is safe only when there is one possible text
+                # attachment. With several files, an implicit choice could
+                # inject the wrong document into the current Run.
+                if len(text_attachments) == 1:
+                    referenced_ids.add(text_attachments[0].id)
         remaining = MAX_RUN_ATTACHMENT_CONTEXT_CHARS
         context: dict[str, str] = {}
         for attachment in attachments:

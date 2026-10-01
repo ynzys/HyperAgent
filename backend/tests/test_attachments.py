@@ -9,6 +9,8 @@ import pytest
 from PIL import Image
 
 from app.attachments.service import AttachmentService
+from app.attachments.tools import create_attachment_tool_bundle
+from app.attachments import extraction
 from app.attachments.image_validation import InvalidImage, normalize_image
 from app.attachments.vision import attachment_marker, convert_image_to_png, image_content_for_model
 from app.service import RuntimeService
@@ -75,6 +77,99 @@ def test_file_attachment_is_stored_and_reported_as_unreadable_to_model(tmp_path:
     assert isinstance(hydrated, str)
     assert "cannot read its contents" in hydrated
     assert "private note" not in hydrated
+
+
+def test_attachment_tool_rejects_invalid_locator_instead_of_reading_all(tmp_path: Path, monkeypatch):
+    store, _project, conversation, attachments = attachment_context(tmp_path)
+    monkeypatch.setattr("app.attachments.service.scan_file", lambda _path: None)
+    source = tmp_path / "notes.txt"
+    source.write_text("first line\nsecond line", encoding="utf-8")
+    draft = attachments.create_file_draft_from_path(conversation.id, source.name, source)
+    store.begin_run(conversation.id, "Read this", {"mode": "test"}, attachment_ids=(draft.id,))
+
+    bundle = create_attachment_tool_bundle(
+        attachment_service=attachments,
+        attachments=store.attachments_for_conversation(conversation.id),
+    )
+    tool = next(item for item in bundle.tools if item.name == "read_attachment_section")
+    result = tool.invoke({"attachment_id": draft.id, "locator": "not-a-range"})
+
+    assert result["ok"] is False
+    assert result["error"]["code"] == "invalid_locator"
+
+
+def test_cross_run_attachment_fallback_requires_explicit_file_reference(tmp_path: Path, monkeypatch):
+    store, _project, conversation, attachments = attachment_context(tmp_path)
+    monkeypatch.setattr("app.attachments.service.scan_file", lambda _path: None)
+    source = tmp_path / "notes.txt"
+    source.write_text("private note", encoding="utf-8")
+    draft = attachments.create_file_draft_from_path(conversation.id, source.name, source)
+    store.begin_run(conversation.id, "Read this", {"mode": "test"}, attachment_ids=(draft.id,))
+    available = tuple(store.attachments_for_conversation(conversation.id))
+
+    assert attachments.text_context_for_run("这个内容是什么？", available) == {}
+    named_context = attachments.text_context_for_run("请总结 notes.txt。", available)
+    assert draft.id in named_context
+    context = attachments.text_context_for_run("请总结这个文件。", available)
+    assert draft.id in context
+    assert "private note" in context[draft.id]
+
+
+def test_cross_run_attachment_fallback_does_not_guess_between_multiple_files(tmp_path: Path, monkeypatch):
+    store, _project, conversation, attachments = attachment_context(tmp_path)
+    monkeypatch.setattr("app.attachments.service.scan_file", lambda _path: None)
+    first = tmp_path / "first.txt"
+    second = tmp_path / "second.txt"
+    first.write_text("first", encoding="utf-8")
+    second.write_text("second", encoding="utf-8")
+    first_attachment = attachments.create_file_draft_from_path(conversation.id, first.name, first)
+    store.begin_run(conversation.id, "Read first", {"mode": "test"}, attachment_ids=(first_attachment.id,))
+    second_attachment = attachments.create_file_draft_from_path(conversation.id, second.name, second)
+    store.begin_run(conversation.id, "Read second", {"mode": "test"}, attachment_ids=(second_attachment.id,))
+
+    available = tuple(store.attachments_for_conversation(conversation.id))
+    assert attachments.text_context_for_run("请总结这个文件。", available) == {}
+
+
+def test_text_attachment_context_has_a_bounded_default_budget(tmp_path: Path, monkeypatch):
+    store, _project, conversation, attachments = attachment_context(tmp_path)
+    monkeypatch.setattr("app.attachments.service.scan_file", lambda _path: None)
+    source = tmp_path / "large.txt"
+    source.write_text("x" * 40_000, encoding="utf-8")
+    draft = attachments.create_file_draft_from_path(conversation.id, source.name, source)
+    store.begin_run(conversation.id, "Read large.txt", {"mode": "test"}, attachment_ids=(draft.id,))
+
+    context = attachments.text_context_for_run("请总结 large.txt。", tuple(store.attachments_for_conversation(conversation.id)))
+
+    assert len(context[draft.id]) <= 32 * 1024 + 80
+    assert "后续内容已省略" in context[draft.id]
+
+
+def test_attachment_summary_is_explicitly_a_preview(tmp_path: Path, monkeypatch):
+    store, _project, conversation, attachments = attachment_context(tmp_path)
+    monkeypatch.setattr("app.attachments.service.scan_file", lambda _path: None)
+    source = tmp_path / "notes.txt"
+    source.write_text("first line\nsecond line", encoding="utf-8")
+    draft = attachments.create_file_draft_from_path(conversation.id, source.name, source)
+    store.begin_run(conversation.id, "Read notes.txt", {"mode": "test"}, attachment_ids=(draft.id,))
+
+    bundle = create_attachment_tool_bundle(
+        attachment_service=attachments,
+        attachments=store.attachments_for_conversation(conversation.id),
+    )
+    tool = next(item for item in bundle.tools if item.name == "get_attachment_summary")
+    result = tool.invoke({"attachment_id": draft.id})
+
+    assert result["is_preview"] is True
+    assert result["preview"].replace("\r\n", "\n") == "first line\nsecond line"
+    assert "summary" not in result
+
+
+def test_extraction_deadline_is_recorded_as_parse_timeout(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(extraction, "MAX_PARSE_SECONDS", 0.0)
+
+    with pytest.raises(ValueError, match="parse_timeout"):
+        extraction.extract_text_attachment("notes.txt", b"text")
 
 
 def test_audio_video_attachment_is_scanned_stored_and_typed(tmp_path: Path, monkeypatch):

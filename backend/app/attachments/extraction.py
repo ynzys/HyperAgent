@@ -5,6 +5,7 @@ import html
 import io
 import json
 import re
+import time
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from pathlib import Path
@@ -25,6 +26,11 @@ MAX_OFFICE_OUTPUT_CHARS = 1_000_000
 MAX_CSV_ROWS = 5_000
 MAX_OFFICE_ITEMS = 20_000
 MAX_PDF_PAGES = 500
+MAX_PARSE_SECONDS = 30.0
+
+
+class _ParseTimeout(ValueError):
+    pass
 
 _TEXT_SUFFIXES = {".txt", ".md", ".json", ".csv", ".html", ".htm"}
 _PDF_SUFFIXES = {".pdf"}
@@ -113,15 +119,16 @@ class _HTMLTextParser(HTMLParser):
 
 
 def extract_text_attachment(original_name: str, content: bytes) -> ExtractionResult:
+    deadline = time.monotonic() + MAX_PARSE_SECONDS
     suffix = Path(original_name).suffix.lower()
     if suffix not in _SUPPORTED_SUFFIXES:
         raise ValueError("unsupported_format")
     if len(content) > MAX_INPUT_BYTES:
         raise ValueError("resource_limit")
     if suffix in _PDF_SUFFIXES:
-        return _extract_pdf(content)
+        return _extract_pdf(content, deadline)
     if suffix in _OFFICE_SUFFIXES:
-        return _extract_office(suffix, content)
+        return _extract_office(suffix, content, deadline)
     try:
         source = content.decode("utf-8-sig", errors="strict")
     except UnicodeDecodeError as exc:
@@ -130,9 +137,11 @@ def extract_text_attachment(original_name: str, content: bytes) -> ExtractionRes
         raise ValueError("invalid_encoding")
 
     if suffix in {".txt", ".md"}:
+        _check_parse_deadline(deadline)
         result = source.strip()
         count = len(result.splitlines())
     elif suffix == ".json":
+        _check_parse_deadline(deadline)
         try:
             parsed = json.loads(source)
         except (json.JSONDecodeError, RecursionError) as exc:
@@ -140,8 +149,9 @@ def extract_text_attachment(original_name: str, content: bytes) -> ExtractionRes
         result = json.dumps(parsed, ensure_ascii=False, indent=2)
         count = 1 if not isinstance(parsed, (dict, list)) else len(parsed)
     elif suffix == ".csv":
-        result, count = _extract_csv(source)
+        result, count = _extract_csv(source, deadline)
     else:
+        _check_parse_deadline(deadline)
         parser = _HTMLTextParser()
         try:
             parser.feed(source)
@@ -158,11 +168,19 @@ def extract_text_attachment(original_name: str, content: bytes) -> ExtractionRes
     return ExtractionResult(text=result, item_count=count)
 
 
-def _extract_pdf(content: bytes) -> ExtractionResult:
+def _check_parse_deadline(deadline: float) -> None:
+    if time.monotonic() >= deadline:
+        raise _ParseTimeout("parse_timeout")
+
+
+def _extract_pdf(content: bytes, deadline: float) -> ExtractionResult:
     """Extract the PDF text layer while preserving page boundaries."""
 
     try:
+        _check_parse_deadline(deadline)
         reader = PdfReader(io.BytesIO(content), strict=False)
+    except _ParseTimeout:
+        raise
     except Exception as exc:
         raise ValueError("corrupt_document") from exc
     if reader.is_encrypted:
@@ -172,6 +190,7 @@ def _extract_pdf(content: bytes) -> ExtractionResult:
 
     pages: list[str] = []
     for page_number, page in enumerate(reader.pages, start=1):
+        _check_parse_deadline(deadline)
         try:
             page_text = (page.extract_text() or "").replace("\x00", "").strip()
         except Exception as exc:
@@ -187,15 +206,17 @@ def _extract_pdf(content: bytes) -> ExtractionResult:
     return ExtractionResult(text=result, item_count=len(reader.pages))
 
 
-def _extract_office(suffix: str, content: bytes) -> ExtractionResult:
+def _extract_office(suffix: str, content: bytes, deadline: float) -> ExtractionResult:
     """Extract OOXML text with bounded, read-only traversal and stable locators."""
 
     try:
+        _check_parse_deadline(deadline)
         if suffix == ".docx":
             document = Document(io.BytesIO(content))
             blocks: list[str] = []
             item_count = 0
             for index, paragraph in enumerate(document.paragraphs, start=1):
+                _check_parse_deadline(deadline)
                 value = paragraph.text.strip()
                 if value:
                     blocks.append(f"[paragraph {index}]\n{value}")
@@ -206,6 +227,7 @@ def _extract_office(suffix: str, content: bytes) -> ExtractionResult:
                 for table_index, table in enumerate(document.tables, start=1):
                     rows = []
                     for row in table.rows:
+                        _check_parse_deadline(deadline)
                         rows.append("\t".join(cell.text.replace("\n", " ").strip() for cell in row.cells))
                         item_count += 1
                         if item_count >= MAX_OFFICE_ITEMS:
@@ -215,13 +237,16 @@ def _extract_office(suffix: str, content: bytes) -> ExtractionResult:
                     if item_count >= MAX_OFFICE_ITEMS:
                         break
         elif suffix == ".xlsx":
+            _check_parse_deadline(deadline)
             workbook = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
             blocks = []
             item_count = 0
             try:
                 for worksheet in workbook.worksheets:
+                    _check_parse_deadline(deadline)
                     rows = []
                     for row_number, row in enumerate(worksheet.iter_rows(values_only=True), start=1):
+                        _check_parse_deadline(deadline)
                         values = "\t".join("" if value is None else str(value).replace("\n", " ") for value in row)
                         if values.strip():
                             rows.append(f"row {row_number}: {values}")
@@ -235,16 +260,20 @@ def _extract_office(suffix: str, content: bytes) -> ExtractionResult:
             finally:
                 workbook.close()
         else:
+            _check_parse_deadline(deadline)
             presentation = Presentation(io.BytesIO(content))
             blocks = []
             item_count = 0
             for slide_number, slide in enumerate(presentation.slides, start=1):
+                _check_parse_deadline(deadline)
                 texts = [shape.text.strip() for shape in slide.shapes if hasattr(shape, "text") and shape.text.strip()]
                 if texts:
                     blocks.append(f"[slide {slide_number}]\n" + "\n".join(texts))
                     item_count += len(texts)
                 if item_count >= MAX_OFFICE_ITEMS:
                     break
+    except _ParseTimeout:
+        raise
     except Exception as exc:
         raise ValueError("corrupt_document") from exc
 
@@ -256,11 +285,12 @@ def _extract_office(suffix: str, content: bytes) -> ExtractionResult:
     return ExtractionResult(text=result, item_count=item_count)
 
 
-def _extract_csv(source: str) -> tuple[str, int]:
+def _extract_csv(source: str, deadline: float) -> tuple[str, int]:
     rows: list[list[str]] = []
     try:
         reader = csv.reader(io.StringIO(source, newline=""), strict=True)
         for row in reader:
+            _check_parse_deadline(deadline)
             rows.append(row)
             if len(rows) >= MAX_CSV_ROWS:
                 break

@@ -3,11 +3,9 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot "product.ps1")
 
-$dataRoot = Resolve-ProductStateRoot
+$dataRoot = Resolve-ProductDevelopmentStateRoot
 $stateRoot = $dataRoot
-$logRoot = Get-ProductEnvValue "LOG_DIR"
-if (-not $logRoot) { $logRoot = Get-LegacyProductEnvValue "LOG_DIR" }
-if (-not $logRoot) { $logRoot = Join-Path $stateRoot "logs" }
+$logRoot = Join-Path $stateRoot "logs"
 New-Item -ItemType Directory -Force -Path $logRoot | Out-Null
 Set-ProductEnvValue "DATA_DIR" $dataRoot
 Set-ProductEnvValue "LOG_DIR" $logRoot

@@ -37,3 +37,10 @@ function Resolve-ProductStateRoot {
     }
     return $current
 }
+
+function Resolve-ProductDevelopmentStateRoot {
+    # Development processes must never inherit the installed profile. Keep
+    # this separate from Resolve-ProductStateRoot so the packaged app keeps
+    # using the canonical user data directory.
+    return Join-Path $env:USERPROFILE "$($script:Product.paths.dataDirName)-dev"
+}

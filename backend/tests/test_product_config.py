@@ -134,10 +134,12 @@ def test_launch_scripts_read_product_config() -> None:
     assert "product.ps1" in start_all
     assert "product.ps1" in start_dev
     assert "scripts/product-config.py" in start_sh
-    assert "Resolve-ProductStateRoot" in start_all
-    assert "Resolve-ProductStateRoot" in start_dev
+    assert "Resolve-ProductDevelopmentStateRoot" in start_all
+    assert "Resolve-ProductDevelopmentStateRoot" in start_dev
     assert "Resolve-ProductStateRoot" in product_ps1
-    assert "legacyDataDirName" in start_sh
+    assert "DATA_ROOT=\"$HOME/${DATA_DIR_NAME}-dev\"" in start_sh
+    assert "LOG_ROOT=\"$STATE_ROOT/logs\"" in start_sh
+    assert "-dev" in product_ps1
     assert "HYDROAGENT_DATA_DIR" not in start_all
     assert "HYDROAGENT_DATA_DIR" not in start_dev
     assert "HYDROAGENT_DATA_DIR" not in start_sh

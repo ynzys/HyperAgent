@@ -18,33 +18,15 @@ fi
 PRODUCT_NAME="$("$PRODUCT_PYTHON" "$ROOT/scripts/product-config.py" productName)"
 TECHNICAL_PREFIX="$("$PRODUCT_PYTHON" "$ROOT/scripts/product-config.py" technicalPrefix)"
 DATA_DIR_NAME="$("$PRODUCT_PYTHON" "$ROOT/scripts/product-config.py" paths.dataDirName)"
-LEGACY_DATA_DIR_NAME="$("$PRODUCT_PYTHON" "$ROOT/scripts/product-config.py" migration.legacyDataDirName)"
 DATA_DIR_ENV="${TECHNICAL_PREFIX}_DATA_DIR"
 LOG_DIR_ENV="${TECHNICAL_PREFIX}_LOG_DIR"
 RUNTIME_PORT_ENV="${TECHNICAL_PREFIX}_RUNTIME_PORT"
-LEGACY_PREFIX="$("$PRODUCT_PYTHON" "$ROOT/scripts/product-config.py" migration.legacyTechnicalPrefix)"
-LEGACY_DATA_DIR_ENV="${LEGACY_PREFIX}_DATA_DIR"
 
-CURRENT_DEFAULT="$HOME/$DATA_DIR_NAME"
-LEGACY_DEFAULT="$HOME/$LEGACY_DATA_DIR_NAME"
-if [ -n "${!DATA_DIR_ENV:-}" ]; then
-  DATA_ROOT="${!DATA_DIR_ENV}"
-elif [ -n "${!LEGACY_DATA_DIR_ENV:-}" ]; then
-  DATA_ROOT="${!LEGACY_DATA_DIR_ENV}"
-else
-  if [ ! -e "$CURRENT_DEFAULT" ] && [ -e "$LEGACY_DEFAULT" ]; then
-    mv "$LEGACY_DEFAULT" "$CURRENT_DEFAULT"
-  fi
-  DATA_ROOT="$CURRENT_DEFAULT"
-fi
-if [ "$DATA_ROOT" = "$LEGACY_DEFAULT" ]; then
-  if [ ! -e "$CURRENT_DEFAULT" ] && [ -e "$LEGACY_DEFAULT" ]; then
-    mv "$LEGACY_DEFAULT" "$CURRENT_DEFAULT"
-  fi
-  DATA_ROOT="$CURRENT_DEFAULT"
-fi
+# The development launcher always uses a profile separate from installed
+# releases. This intentionally overrides any inherited DATA_DIR value.
+DATA_ROOT="$HOME/${DATA_DIR_NAME}-dev"
 STATE_ROOT="$DATA_ROOT"
-LOG_ROOT="${!LOG_DIR_ENV:-$STATE_ROOT/logs}"
+LOG_ROOT="$STATE_ROOT/logs"
 mkdir -p "$LOG_ROOT"
 
 export "${DATA_DIR_ENV}=${DATA_ROOT}"

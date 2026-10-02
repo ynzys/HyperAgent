@@ -57,9 +57,9 @@ powershell -ExecutionPolicy Bypass -File scripts\start-all.ps1
 powershell -ExecutionPolicy Bypass -File scripts\stop-all.ps1
 ```
 
-`start-all.ps1` starts the Runtime, Vite, and the Tauri shell, waits on `/health`, and prints the data and log directories. It only builds the Runtime sidecar when the binary is missing, so normal development startup does not run the multi-minute PyInstaller build. When backend changes need to be packaged into the sidecar, run `powershell -ExecutionPolicy Bypass -File scripts\start-all.ps1 -RebuildSidecar`. By default logs are written under `%USERPROFILE%\.hydroagent\logs`; override with `HYDROAGENT_DATA_DIR` or `HYDROAGENT_LOG_DIR` when you want separate runtime data or diagnostic folders.
+`start-all.ps1` starts the Runtime, Vite, and the Tauri shell, waits on `/health`, and prints the data and log directories. It only builds the Runtime sidecar when the binary is missing, so normal development startup does not run the multi-minute PyInstaller build. When backend changes need to be packaged into the sidecar, run `powershell -ExecutionPolicy Bypass -File scripts\start-all.ps1 -RebuildSidecar`. Development launchers always use `%USERPROFILE%\.hydroagent-dev` and `%USERPROFILE%\.hydroagent-dev\logs`; installed releases continue to use `%USERPROFILE%\.hydroagent`. This separation prevents development migrations from changing the installed profile.
 
-In Model settings, add an OpenAI-compatible, Anthropic, or Gemini API URL, choose or enter a model ID, and save its API key. The key is written only to `%USERPROFILE%\.hydroagent\.env`; SQLite retains profile metadata and key-configured state, not the key itself. A saved model key may be explicitly revealed in the local settings UI.
+In Model settings, add an OpenAI-compatible, Anthropic, or Gemini API URL, choose or enter a model ID, and save its API key. The key is written only to the active data root's `.env` (`%USERPROFILE%\.hydroagent\.env` for installed releases and `%USERPROFILE%\.hydroagent-dev\.env` for development); SQLite retains profile metadata and key-configured state, not the key itself. A saved model key may be explicitly revealed in the local settings UI.
 
 Web Access uses DuckDuckGo by default. To use Tavily, register at [Tavily](https://app.tavily.com), then paste the key in **Settings -> Web access** and save. HydroAgent writes it to its managed local `.env`; users do not need to define a Windows environment variable. The key is never placed in SQLite, Run snapshots, chat history, tool output, or audit logs.
 
@@ -67,12 +67,15 @@ For MCP and other local integrations, **Settings -> Environment** manages only g
 
 ### Isolated data root for development and review
 
-The default data root is `%USERPROFILE%\.hydroagent` (configurable via `HYDROAGENT_DATA_DIR`). `HYDROAGENT_DATA_DIR` is the exact state directory. Testing, smoke runs, and code review should set it to a temporary directory so temporary data never mixes with the real local profile:
+Installed releases use `%USERPROFILE%\.hydroagent`. The repository launchers use the persistent development profile `%USERPROFILE%\.hydroagent-dev`, so development data survives restarts without mixing with the installed profile. The launchers intentionally overwrite inherited `HYDROAGENT_DATA_DIR` and `HYDROAGENT_LOG_DIR` values with the development paths. For a manually started Runtime, set the same development paths explicitly:
 
 ```powershell
-$env:HYDROAGENT_DATA_DIR = "$env:TEMP\hydroagent-dev"
+$env:HYDROAGENT_DATA_DIR = "$env:USERPROFILE\.hydroagent-dev"
+$env:HYDROAGENT_LOG_DIR = "$env:USERPROFILE\.hydroagent-dev\logs"
 python -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8765
 ```
+
+`HYDROAGENT_DATA_DIR` remains available for explicitly isolated automation and review runs; it is not used to override the repository's normal development launcher profile.
 
 The data root holds two SQLite files (`foundation.sqlite3` and `runtime/langgraph.sqlite3`) plus `.env`. See [Current implementation and persistence boundary](docs/HydroAgent-当前实现与持久化边界.md) for the full boundary.
 

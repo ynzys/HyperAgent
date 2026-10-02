@@ -17,6 +17,7 @@ from app.attachments.image_validation import InvalidImage, normalize_image
 from app.attachments.vision import attachment_marker, convert_image_to_png, image_content_for_model
 from app.attachments import transcription
 from app.attachments.transcription import TranscriptionResult
+from app.attachments.video import extract_video_audio
 from app.service import RuntimeService
 from app.store import Store
 
@@ -299,6 +300,43 @@ def test_audio_transcription_serializes_same_attachment_and_profile(tmp_path: Pa
     assert len(results) == 2
     assert all(result["ok"] is True for result in results)
     assert sum(result["cached"] is False for result in results) == 1
+
+
+def test_video_audio_extraction_reports_missing_audio_stream(monkeypatch):
+    class Completed:
+        returncode = 1
+        stdout = b""
+        stderr = b"Output file does not contain any stream"
+
+    monkeypatch.setattr("app.attachments.video.shutil.which", lambda _name: "ffmpeg")
+    monkeypatch.setattr("app.attachments.video.subprocess.run", lambda *_args, **_kwargs: Completed())
+
+    assert extract_video_audio(b"video", "silent.mp4", start_seconds=0, end_seconds=None) is None
+
+
+def test_video_transcript_cache_requires_matching_time_range(tmp_path: Path, monkeypatch):
+    store, _project, conversation, attachments = attachment_context(tmp_path)
+    source = tmp_path / "clip.mp4"
+    source.write_bytes(b"safe video")
+    monkeypatch.setattr("app.attachments.service.validate_audio_video", lambda path, _name: ("video/mp4", path.stat().st_size))
+    stored = attachments.create_media_draft_from_path(conversation.id, source.name, source)
+    profile = store.save_audio_transcription_profile({
+        "name": "Test ASR", "base_url": "https://asr.example/v1", "model": "whisper-1",
+        "api_key_env": "TEST_ASR_KEY", "is_active": True,
+    })
+    monkeypatch.setattr("app.attachments.service.extract_video_audio", lambda *_args, **_kwargs: b"wav")
+    monkeypatch.setattr(
+        "app.attachments.service.transcribe_audio",
+        lambda **_kwargs: TranscriptionResult("video words", [], "whisper-1"),
+    )
+
+    saved = attachments.ensure_video_audio_transcription(stored, profile, "secret", start_seconds=0, end_seconds=1)
+    assert saved["ok"] is True
+    cached = attachments.ensure_video_audio_transcription(stored, None, "", start_seconds=0, end_seconds=1)
+    assert cached["cached"] is True
+    different_range = attachments.ensure_video_audio_transcription(stored, None, "", start_seconds=2, end_seconds=3)
+    assert different_range["ok"] is False
+    assert different_range["error"]["code"] == "no_active_transcription_profile"
 
 
 def test_transcription_segments_are_bounded(monkeypatch):

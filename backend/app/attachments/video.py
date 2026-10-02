@@ -141,6 +141,9 @@ def extract_video_audio(
         if completed.returncode != 0 or not audio:
             # Optional stream mapping yields an empty output for silent videos.
             # Do not expose provider or local command output to users.
+            stderr = completed.stderr.decode("utf-8", errors="replace").casefold()
+            if "does not contain any stream" in stderr:
+                return None
             if completed.returncode != 0:
                 raise RuntimeError("video_audio_extraction_failed")
             return None

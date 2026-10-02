@@ -386,7 +386,17 @@ class AttachmentService:
             if saved is not None and saved["result_storage_key"]:
                 try:
                     payload = json.loads(self.extraction_storage.read(saved["result_storage_key"]))
-                    if isinstance(payload, dict) and isinstance(payload.get("text"), str):
+                    cached_start = payload.get("start_seconds") if isinstance(payload, dict) else None
+                    cached_end = payload.get("end_seconds") if isinstance(payload, dict) else None
+                    same_start = isinstance(cached_start, (int, float)) and abs(float(cached_start) - max(0.0, start_seconds)) < 0.001
+                    same_end = (
+                        (cached_end is None and end_seconds is None)
+                        or (
+                            isinstance(cached_end, (int, float)) and end_seconds is not None
+                            and abs(float(cached_end) - float(end_seconds)) < 0.001
+                        )
+                    )
+                    if isinstance(payload, dict) and isinstance(payload.get("text"), str) and same_start and same_end:
                         return {"ok": True, "cached": True, **payload}
                 except (OSError, ValueError, TypeError):
                     pass

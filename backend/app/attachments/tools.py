@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 import threading
 import os
+import time
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
@@ -11,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .models import StoredAttachment
 from .audio_video_validation import media_kind_for_name
+from .video import MAX_VIDEO_TIME_RANGE_SECONDS, validate_video_time_range
 from ..tooling import BUILTIN_TOOL_SOURCE, ToolBundle
 
 if TYPE_CHECKING:
@@ -30,6 +32,9 @@ ATTACHMENT_TOOL_NAMES = frozenset({
 ATTACHMENT_CAPABILITY = "builtin:attachments"
 MAX_ATTACHMENT_TOOL_CALLS_PER_RUN = 12
 MAX_ATTACHMENT_TOOL_RESULT_CHARS = 16_000
+MAX_SEARCH_ATTACHMENTS_SCANNED = 50
+MAX_SEARCH_TEXT_CHARS = 1_000_000
+MAX_SEARCH_SECONDS = 10.0
 _PAGE_MARKER = re.compile(r"(?m)^\[page (\d+)\]\n")
 
 
@@ -65,16 +70,16 @@ class TranscribeAttachmentInput(AttachmentIdInput):
 
 class UnderstandVideoInput(AttachmentIdInput):
     prompt: str = Field(default="Describe the important visual scenes, actions, spoken content, and on-screen text in this video.", max_length=8_000)
-    start_seconds: float = Field(default=0.0, ge=0)
-    end_seconds: float | None = Field(default=None, ge=0)
+    start_seconds: float = Field(default=0.0, ge=0, description="Start time in seconds. A single call can cover at most 10 minutes.")
+    end_seconds: float | None = Field(default=None, ge=0, description="Optional end time in seconds; omitted means at most the next 10 minutes.")
     max_frames: int = Field(default=24, ge=1, le=48)
     start_char: int = Field(default=0, ge=0)
     max_chars: int = Field(default=MAX_ATTACHMENT_TOOL_RESULT_CHARS, ge=1, le=MAX_ATTACHMENT_TOOL_RESULT_CHARS)
 
 
 class TranscribeVideoAudioInput(AttachmentIdInput):
-    start_seconds: float = Field(default=0.0, ge=0)
-    end_seconds: float | None = Field(default=None, ge=0)
+    start_seconds: float = Field(default=0.0, ge=0, description="Start time in seconds. A single call can cover at most 10 minutes.")
+    end_seconds: float | None = Field(default=None, ge=0, description="Optional end time in seconds; omitted means at most the next 10 minutes.")
     start_char: int = Field(default=0, ge=0)
     max_chars: int = Field(default=MAX_ATTACHMENT_TOOL_RESULT_CHARS, ge=1, le=MAX_ATTACHMENT_TOOL_RESULT_CHARS)
 
@@ -191,17 +196,42 @@ def create_attachment_tool_bundle(
         if check_call() is None and calls > MAX_ATTACHMENT_TOOL_CALLS_PER_RUN:
             return _limit_error()
         matches: list[dict[str, Any]] = []
+        scanned_attachments = 0
+        scanned_characters = 0
+        started_at = time.monotonic()
+        truncated = False
         for attachment in indexed.values():
+            if scanned_attachments >= MAX_SEARCH_ATTACHMENTS_SCANNED or scanned_characters >= MAX_SEARCH_TEXT_CHARS or time.monotonic() - started_at >= MAX_SEARCH_SECONDS:
+                truncated = True
+                break
+            scanned_attachments += 1
             if not attachment_service.supports_text_extraction(attachment.original_name):
                 continue
             text = attachment_service.ensure_text_extraction(attachment)
             if text is None:
                 continue
+            remaining = MAX_SEARCH_TEXT_CHARS - scanned_characters
+            scanned_characters += min(len(text), remaining)
+            if len(text) > remaining:
+                text = text[:remaining]
+                truncated = True
             for snippet in _search_snippets(text, query, max_results):
                 matches.append({"attachment_id": attachment.id, "name": attachment.original_name, **snippet})
                 if len(matches) >= max_results:
-                    return {"query": query, "matches": matches}
-        return {"query": query, "matches": matches}
+                    return {
+                        "query": query,
+                        "matches": matches,
+                        "scanned_attachments": scanned_attachments,
+                        "scanned_characters": scanned_characters,
+                        "truncated": truncated,
+                    }
+        return {
+            "query": query,
+            "matches": matches,
+            "scanned_attachments": scanned_attachments,
+            "scanned_characters": scanned_characters,
+            "truncated": truncated,
+        }
 
     def transcribe_attachment(attachment_id: str, start_char: int = 0, max_chars: int = MAX_ATTACHMENT_TOOL_RESULT_CHARS) -> dict[str, Any]:
         attachment = check_call(attachment_id)
@@ -240,8 +270,12 @@ def create_attachment_tool_bundle(
             return _not_found()
         if media_kind_for_name(attachment.original_name) != "video":
             return {"ok": False, "error": {"code": "unsupported_format", "message": "Only video attachments have embedded audio."}}
-        if end_seconds is not None and end_seconds < start_seconds:
-            return {"ok": False, "error": {"code": "invalid_time_range", "message": "end_seconds must be greater than or equal to start_seconds."}}
+        try:
+            start_seconds, end_seconds = validate_video_time_range(start_seconds, end_seconds)
+        except ValueError as exc:
+            code = str(exc)
+            message = "end_seconds must be greater than or equal to start_seconds." if code == "invalid_time_range" else f"A video time range cannot exceed {int(MAX_VIDEO_TIME_RANGE_SECONDS // 60)} minutes."
+            return {"ok": False, "error": {"code": code, "message": message}}
         profile = attachment_service.store.active_audio_transcription_profile()
         result = attachment_service.ensure_video_audio_transcription(
             attachment, profile, os.environ.get(str(profile["api_key_env"]), "") if profile else "",
@@ -272,8 +306,12 @@ def create_attachment_tool_bundle(
             return _not_found()
         if media_kind_for_name(attachment.original_name) != "video":
             return {"ok": False, "error": {"code": "unsupported_format", "message": "Only video attachments can be understood."}}
-        if end_seconds is not None and end_seconds < start_seconds:
-            return {"ok": False, "error": {"code": "invalid_time_range", "message": "end_seconds must be greater than or equal to start_seconds."}}
+        try:
+            start_seconds, end_seconds = validate_video_time_range(start_seconds, end_seconds)
+        except ValueError as exc:
+            code = str(exc)
+            message = "end_seconds must be greater than or equal to start_seconds." if code == "invalid_time_range" else f"A video time range cannot exceed {int(MAX_VIDEO_TIME_RANGE_SECONDS // 60)} minutes."
+            return {"ok": False, "error": {"code": code, "message": message}}
         profile = attachment_service.store.active_video_understanding_profile()
         result = attachment_service.ensure_video_understanding(
             attachment, profile, os.environ.get(str(profile["api_key_env"]), "") if profile else "",

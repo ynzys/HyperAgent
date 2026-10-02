@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import os
 import re
 import shutil
@@ -20,6 +21,21 @@ MAX_VIDEO_REQUEST_BYTES = 16_000_000
 MAX_VIDEO_RESULT_CHARS = 200_000
 MAX_VIDEO_AUDIO_BYTES = 64_000_000
 MAX_AUDIO_CONTEXT_CHARS = 24_000
+MAX_VIDEO_TIME_RANGE_SECONDS = 10 * 60
+
+
+def validate_video_time_range(start_seconds: float = 0.0, end_seconds: float | None = None) -> tuple[float, float | None]:
+    """Normalize and bound a video operation's requested time range."""
+
+    start = float(start_seconds)
+    end = None if end_seconds is None else float(end_seconds)
+    if not math.isfinite(start) or start < 0:
+        raise ValueError("invalid_time_range")
+    if end is not None and (not math.isfinite(end) or end < start):
+        raise ValueError("invalid_time_range")
+    if end is not None and end - start > MAX_VIDEO_TIME_RANGE_SECONDS:
+        raise ValueError("video_time_range_too_large")
+    return start, end
 
 
 def understand_video(
@@ -37,6 +53,10 @@ def understand_video(
 ) -> dict[str, Any]:
     if not api_key:
         raise RuntimeError("provider_credentials_missing")
+    try:
+        start_seconds, end_seconds = validate_video_time_range(start_seconds, end_seconds)
+    except ValueError as exc:
+        raise RuntimeError(str(exc)) from exc
     if not prompt.strip():
         prompt = "Describe the important visual scenes, actions, spoken content, and on-screen text in this video."
     frames = extract_video_frames(
@@ -108,6 +128,10 @@ def extract_video_audio(
     persisted as a second user attachment.
     """
 
+    try:
+        start_seconds, end_seconds = validate_video_time_range(start_seconds, end_seconds)
+    except ValueError as exc:
+        raise RuntimeError(str(exc)) from exc
     ffmpeg = os.environ.get("HYDROAGENT_FFMPEG_PATH") or shutil.which("ffmpeg")
     if not ffmpeg:
         try:
@@ -126,11 +150,15 @@ def extract_video_audio(
             "-ss", f"{max(0.0, start_seconds):.3f}", "-i", str(source),
             "-map", "0:a:0?", "-vn",
         ]
-        if end_seconds is not None:
-            duration = max(0.0, end_seconds - start_seconds)
-            command.extend(["-t", f"{duration:.3f}"])
+        duration = (
+            max(0.0, end_seconds - start_seconds)
+            if end_seconds is not None
+            else MAX_VIDEO_TIME_RANGE_SECONDS
+        )
+        command.extend(["-t", f"{duration:.3f}"])
         command.extend([
             "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
+            "-fs", str(MAX_VIDEO_AUDIO_BYTES),
             "-f", "wav", "pipe:1",
         ])
         try:
@@ -160,6 +188,10 @@ def extract_video_frames(
     end_seconds: float | None,
     max_frames: int,
 ) -> list[bytes]:
+    try:
+        start_seconds, end_seconds = validate_video_time_range(start_seconds, end_seconds)
+    except ValueError as exc:
+        raise RuntimeError(str(exc)) from exc
     ffmpeg = os.environ.get("HYDROAGENT_FFMPEG_PATH") or shutil.which("ffmpeg")
     if not ffmpeg:
         try:
@@ -176,7 +208,8 @@ def extract_video_frames(
         detected_duration = _video_duration(ffmpeg, source)
         effective_end = end_seconds if end_seconds is not None else detected_duration
         if effective_end is None:
-            effective_end = start_seconds + 60.0
+            effective_end = start_seconds + MAX_VIDEO_TIME_RANGE_SECONDS
+        effective_end = min(effective_end, start_seconds + MAX_VIDEO_TIME_RANGE_SECONDS)
         duration = max(0.0, effective_end - start_seconds)
         interval = max(0.5, duration / max_frames) if duration > 0 else 0.5
         timestamps = [start_seconds + index * interval for index in range(max_frames)]

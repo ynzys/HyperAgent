@@ -6,6 +6,7 @@ import time
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from PIL import Image
@@ -113,6 +114,36 @@ def test_attachment_contents_are_not_auto_injected(tmp_path: Path, monkeypatch):
     assert attachments.ensure_text_extraction(draft) == "private note"
 
 
+def test_text_extraction_serializes_same_attachment_and_profile(tmp_path: Path, monkeypatch):
+    store, _project, conversation, attachments = attachment_context(tmp_path)
+    monkeypatch.setattr("app.attachments.service.scan_file", lambda _path: None)
+    source = tmp_path / "notes.txt"
+    source.write_text("concurrent note", encoding="utf-8")
+    draft = attachments.create_file_draft_from_path(conversation.id, source.name, source)
+    calls = 0
+    calls_lock = threading.Lock()
+    original_extract = extraction.DEFAULT_EXTRACTOR_REGISTRY.extract
+
+    def counted_extract(*args, **kwargs):
+        nonlocal calls
+        with calls_lock:
+            calls += 1
+        time.sleep(0.05)
+        return original_extract(*args, **kwargs)
+
+    monkeypatch.setattr(extraction.DEFAULT_EXTRACTOR_REGISTRY, "extract", counted_extract)
+    results: list[str | None] = []
+
+    workers = [threading.Thread(target=lambda: results.append(attachments.ensure_text_extraction(draft))) for _ in range(2)]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join()
+
+    assert calls == 1
+    assert results == ["concurrent note", "concurrent note"]
+
+
 def test_attachment_summary_is_explicitly_a_preview(tmp_path: Path, monkeypatch):
     store, _project, conversation, attachments = attachment_context(tmp_path)
     monkeypatch.setattr("app.attachments.service.scan_file", lambda _path: None)
@@ -150,6 +181,27 @@ def test_search_attachments_finds_content_without_a_selected_attachment(tmp_path
 
     assert result["matches"][0]["attachment_id"] == draft.id
     assert result["matches"][0]["name"] == "notes.txt"
+
+
+def test_search_attachments_reports_scan_budget(tmp_path: Path):
+    class FakeAttachmentService:
+        def supports_text_extraction(self, _name: str) -> bool:
+            return True
+
+        def ensure_text_extraction(self, _attachment: object) -> str:
+            return "ordinary content"
+
+    attachments = [
+        SimpleNamespace(id=str(index), original_name=f"note-{index}.txt")
+        for index in range(55)
+    ]
+    bundle = create_attachment_tool_bundle(attachment_service=FakeAttachmentService(), attachments=attachments)
+    tool = next(item for item in bundle.tools if item.name == "search_attachments")
+
+    result = tool.invoke({"query": "missing"})
+
+    assert result["scanned_attachments"] == 50
+    assert result["truncated"] is True
 
 
 def test_extraction_deadline_is_recorded_as_parse_timeout(tmp_path: Path, monkeypatch):

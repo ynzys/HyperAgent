@@ -21,7 +21,7 @@ from .audio_video_validation import validate_audio_video, media_kind_for_name
 from .models import StoredAttachment
 from .extraction import DEFAULT_EXTRACTOR_REGISTRY, EXTRACTOR_ID, EXTRACTOR_VERSION
 from .transcription import TRANSCRIBER_ID, TRANSCRIBER_VERSION, TranscriptionResult, transcribe_audio
-from .video import extract_video_audio, understand_video
+from .video import extract_video_audio, understand_video, validate_video_time_range
 from .storage import AttachmentStorage
 from ..store import Store
 
@@ -39,6 +39,8 @@ class AttachmentService:
         self._draft_cleanup_lock = Lock()
         self._transcription_locks_guard = Lock()
         self._transcription_locks: dict[str, Lock] = {}
+        self._text_extraction_locks_guard = Lock()
+        self._text_extraction_locks: dict[str, Lock] = {}
         self._video_locks_guard = Lock()
         self._video_locks: dict[str, Lock] = {}
         self._last_draft_cleanup = float("-inf")
@@ -164,6 +166,15 @@ class AttachmentService:
         return DEFAULT_EXTRACTOR_REGISTRY.supports(original_name)
 
     def ensure_text_extraction(self, attachment: StoredAttachment) -> str | None:
+        """Return one persisted extraction, deduplicating concurrent first reads."""
+
+        lock_key = f"{attachment.id}:{attachment.sha256}:{EXTRACTOR_VERSION}"
+        with self._text_extraction_locks_guard:
+            lock = self._text_extraction_locks.setdefault(lock_key, Lock())
+        with lock:
+            return self._ensure_text_extraction(attachment)
+
+    def _ensure_text_extraction(self, attachment: StoredAttachment) -> str | None:
         """Return a bounded deterministic extraction, reusing the persisted result."""
 
         if attachment.media_type.startswith(("image/", "audio/", "video/")):
@@ -353,6 +364,10 @@ class AttachmentService:
 
         if media_kind_for_name(attachment.original_name) != "video":
             return {"ok": False, "error": {"code": "unsupported_format", "message": "Only video attachments have embedded audio."}}
+        try:
+            start_seconds, end_seconds = validate_video_time_range(start_seconds, end_seconds)
+        except ValueError as exc:
+            return {"ok": False, "error": {"code": str(exc), "message": "Invalid or excessive video time range."}}
         fingerprint = hashlib.sha256(
             f"{profile.get('id', '') if profile else 'cached'}\n"
             f"{profile.get('base_url', '') if profile else ''}\n"
@@ -482,6 +497,10 @@ class AttachmentService:
 
         if media_kind_for_name(attachment.original_name) != "video":
             return {"ok": False, "error": {"code": "unsupported_format", "message": "Only video attachments can be understood."}}
+        try:
+            start_seconds, end_seconds = validate_video_time_range(start_seconds, end_seconds)
+        except ValueError as exc:
+            return {"ok": False, "error": {"code": str(exc), "message": "Invalid or excessive video time range."}}
         if profile is None:
             saved = self.store.latest_attachment_extraction(attachment.id, "video_understanding", attachment.sha256)
             if saved is not None and saved["result_storage_key"]:

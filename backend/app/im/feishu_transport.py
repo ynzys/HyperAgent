@@ -23,7 +23,7 @@ from urllib.parse import quote
 from .contracts import ImEndpoint
 from .delivery_errors import ImDeliveryError, classify_feishu_failure
 from .approval_interactions import approval_resolved_card_payload, parse_feishu_card_callback
-from ..attachments.file_validation import MAX_FILE_BYTES, MAX_GLOBAL_ATTACHMENT_BYTES
+from ..attachments.file_validation import MAX_VIDEO_FILE_BYTES, MAX_GLOBAL_ATTACHMENT_BYTES
 from ..attachments.image_validation import normalize_image
 
 logger = logging.getLogger(__name__)
@@ -33,7 +33,7 @@ _SUBJECT_NAME_CACHE_TTL_SECONDS = 3600.0
 _SUBJECT_NAME_REQUEST_TIMEOUT_SECONDS = 2.0
 _GATEWAY_MEDIA_MAX_AGE_SECONDS = 3600.0
 _GATEWAY_MEDIA_CLEANUP_INTERVAL_SECONDS = 15 * 60
-_MAX_INBOUND_MEDIA_BYTES = MAX_FILE_BYTES
+_MAX_INBOUND_MEDIA_BYTES = MAX_VIDEO_FILE_BYTES
 
 
 class _LarkWebSocketLoopProxy:
@@ -304,7 +304,7 @@ class FeishuGatewayTransport:
                 async def fetch_remote_media(self, url: str) -> tuple[bytes, str]:
                     """Bound downloads before remote media reaches the cache."""
                     if url in self._hydro_oversized_media_urls:
-                        raise ValueError("Files must be 100 MiB or smaller")
+                        raise ValueError("Files must be 500 MiB or smaller")
                     http = await self._ensure_http()
                     headers: dict[str, str] = {}
                     if "open.feishu.cn" in url or "open-apis" in url:
@@ -314,14 +314,14 @@ class FeishuGatewayTransport:
                         content_length = getattr(response, "content_length", None)
                         if content_length is not None and content_length > _MAX_INBOUND_MEDIA_BYTES:
                             self._mark_oversized_media(url)
-                            raise ValueError("Files must be 100 MiB or smaller")
+                            raise ValueError("Files must be 500 MiB or smaller")
                         chunks: list[bytes] = []
                         total = 0
                         async for chunk in response.content.iter_chunked(1024 * 1024):
                             total += len(chunk)
                             if total > _MAX_INBOUND_MEDIA_BYTES:
                                 self._mark_oversized_media(url)
-                                raise ValueError("Files must be 100 MiB or smaller")
+                                raise ValueError("Files must be 500 MiB or smaller")
                             chunks.append(chunk)
                         return b"".join(chunks), response.content_type or "application/octet-stream"
 
@@ -494,7 +494,7 @@ class FeishuGatewayTransport:
                             if file_url and file_url in channel._hydro_oversized_media_urls:
                                 await owner.send(endpoint, {
                                     "kind": "message.rejected",
-                                    "payload": {"text": "文件超过 100 MiB 限制，未加入共享会话。"},
+                                    "payload": {"text": "文件超过 500 MiB 限制，未加入共享会话。"},
                                 })
                                 yield MessageEvent.completed()
                                 return

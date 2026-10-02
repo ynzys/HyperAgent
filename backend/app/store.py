@@ -1633,7 +1633,7 @@ class Store:
             (conversation_id, *normalized),
         ).fetchone()
         if int(sizes["total"]) > MAX_MESSAGE_ATTACHMENT_BYTES:
-            raise ValueError("Attachments for one message must be 200 MiB or smaller")
+            raise ValueError("Attachments for one message must be 500 MiB or smaller")
         cursor = conn.execute(
             f"""UPDATE message_attachments
                    SET message_id = ?

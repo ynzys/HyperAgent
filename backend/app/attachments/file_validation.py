@@ -9,9 +9,10 @@ from xml.etree import ElementTree
 
 
 MAX_FILE_BYTES = 100 * 1024 * 1024
+MAX_VIDEO_FILE_BYTES = 500 * 1024 * 1024
 MAX_ZIP_UNCOMPRESSED_BYTES = 500 * 1024 * 1024
 MAX_ZIP_ENTRIES = 10_000
-MAX_MESSAGE_ATTACHMENT_BYTES = 200 * 1024 * 1024
+MAX_MESSAGE_ATTACHMENT_BYTES = 500 * 1024 * 1024
 MAX_CONVERSATION_ATTACHMENT_BYTES = 2 * 1024 * 1024 * 1024
 MAX_GLOBAL_ATTACHMENT_BYTES = 10 * 1024 * 1024 * 1024
 SCAN_TIMEOUT_SECONDS = 180
@@ -28,6 +29,7 @@ SUPPORTED_FILE_TYPES: dict[str, tuple[str, str]] = {
     ".xlsx": ("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "Excel"),
     ".pptx": ("application/vnd.openxmlformats-officedocument.presentationml.presentation", "PowerPoint"),
 }
+VIDEO_EXTENSIONS = {".avi", ".mkv", ".mov", ".mp4", ".mpeg", ".mpg", ".webm"}
 _OFFICE_MAIN_PARTS = {
     ".docx": "word/document.xml",
     ".xlsx": "xl/workbook.xml",
@@ -66,6 +68,11 @@ def validate_file(path: Path, original_name: str) -> tuple[str, int]:
     else:
         _validate_text(path)
     return media_type, size
+
+
+def max_file_bytes_for_name(original_name: str) -> int:
+    suffix = Path(original_name.replace("\\", "/")).suffix.casefold()
+    return MAX_VIDEO_FILE_BYTES if suffix in VIDEO_EXTENSIONS else MAX_FILE_BYTES
 
 
 def _validate_text(path: Path) -> None:

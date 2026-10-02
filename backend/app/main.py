@@ -38,7 +38,7 @@ from .product import (
     resolve_state_root,
 )
 from .agents import AgentManager
-from .attachments.file_validation import MAX_FILE_BYTES, InvalidFile
+from .attachments.file_validation import max_file_bytes_for_name, InvalidFile
 from .attachments.audio_video_validation import media_kind_for_name
 from .im import BindingRegistry, BindingWizardRegistry, FakeImTransport, ImBinding, ImEndpoint, ImStatusHub
 from .im.binding_wizard import ImBindingWizard
@@ -3147,8 +3147,9 @@ async def upload_file_attachment(conversation_id: str, file: UploadFile = File(.
         with os.fdopen(descriptor, "wb") as output:
             while chunk := await file.read(1024 * 1024):
                 size += len(chunk)
-                if size > MAX_FILE_BYTES:
-                    raise InvalidFile("Files must be 100 MiB or smaller")
+                if size > max_file_bytes_for_name(file.filename or "attachment"):
+                    limit = "500 MiB" if media_kind_for_name(file.filename or "attachment") == "video" else "100 MiB"
+                    raise InvalidFile(f"Files must be {limit} or smaller")
                 output.write(chunk)
             output.flush()
             os.fsync(output.fileno())

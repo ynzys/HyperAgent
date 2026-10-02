@@ -37,12 +37,19 @@ type ComposerProps = {
   onSessionStateChange?: ComposerSessionUpdater;
 };
 
-const MAX_IMAGE_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+const MAX_IMAGE_ATTACHMENT_BYTES = 20 * 1024 * 1024;
 const MAX_FILE_ATTACHMENT_BYTES = 100 * 1024 * 1024;
-const MAX_MESSAGE_ATTACHMENT_BYTES = 200 * 1024 * 1024;
+const MAX_VIDEO_ATTACHMENT_BYTES = 500 * 1024 * 1024;
+const MAX_MESSAGE_ATTACHMENT_BYTES = 500 * 1024 * 1024;
 const SUPPORTED_IMAGE_MEDIA_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
 const SUPPORTED_FILE_EXTENSIONS = new Set([".txt", ".md", ".csv", ".json", ".html", ".htm", ".pdf", ".docx", ".xlsx", ".pptx"]);
 const SUPPORTED_MEDIA_EXTENSIONS = new Set([".aac", ".flac", ".m4a", ".mp3", ".oga", ".ogg", ".opus", ".wav", ".weba", ".avi", ".mkv", ".mov", ".mp4", ".mpeg", ".mpg", ".webm"]);
+const VIDEO_MEDIA_EXTENSIONS = new Set([".avi", ".mkv", ".mov", ".mp4", ".mpeg", ".mpg", ".webm"]);
+
+function attachmentLimit(file: File) {
+  const extension = `.${file.name.split(".").pop()?.toLowerCase() || ""}`;
+  return VIDEO_MEDIA_EXTENSIONS.has(extension) ? MAX_VIDEO_ATTACHMENT_BYTES : MAX_FILE_ATTACHMENT_BYTES;
+}
 
 function explicitDelegateFor(content: string, selectedAgents: string[], agentMode: AgentMode) {
   if (agentMode !== "delegate") return undefined;
@@ -180,9 +187,9 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
     const supportedFiles = regularFiles.filter((file) => SUPPORTED_FILE_EXTENSIONS.has(`.${file.name.split(".").pop()?.toLowerCase() || ""}`) || audioVideoFiles.includes(file));
     const unsupported = regularFiles.filter((file) => !supportedFiles.includes(file));
     const oversizedImages = images.filter((file) => file.size > MAX_IMAGE_ATTACHMENT_BYTES);
-    const oversizedFiles = supportedFiles.filter((file) => file.size > MAX_FILE_ATTACHMENT_BYTES);
+    const oversizedFiles = supportedFiles.filter((file) => file.size > attachmentLimit(file));
     const remainingSlots = Math.max(0, 8 - pendingImageAttachments.length);
-    let valid = [...images.filter((file) => file.size <= MAX_IMAGE_ATTACHMENT_BYTES), ...supportedFiles.filter((file) => file.size <= MAX_FILE_ATTACHMENT_BYTES)];
+    let valid = [...images.filter((file) => file.size <= MAX_IMAGE_ATTACHMENT_BYTES), ...supportedFiles.filter((file) => file.size <= attachmentLimit(file))];
     const hasMedia = audioVideoFiles.length > 0 || pendingImageAttachments.some((attachment) => attachment.kind === "audio" || attachment.kind === "video");
     const mediaConflict = hasMedia && (valid.length + pendingImageAttachments.length > 1);
     if (mediaConflict) valid = [];

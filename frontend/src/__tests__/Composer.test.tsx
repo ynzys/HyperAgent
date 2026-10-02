@@ -491,16 +491,16 @@ describe("Composer image attachments", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Unsupported image format: animated.gif. Use PNG, JPEG, or WebP.");
   });
 
-  it("reports images that exceed the 10 MB attachment limit before uploading", async () => {
+  it("reports images that exceed the 20 MiB attachment limit before uploading", async () => {
     const upload = vi.spyOn(api, "uploadImageAttachment");
     renderComposer();
-    const tooLarge = new File([new Uint8Array(10 * 1024 * 1024 + 1)], "too-large.png", { type: "image/png" });
+    const tooLarge = new File([new Uint8Array(20 * 1024 * 1024 + 1)], "too-large.png", { type: "image/png" });
 
     await act(async () => {
       fireEvent.change(document.querySelector(".composer-image-input") as HTMLInputElement, { target: { files: [tooLarge] } });
     });
 
-    expect(screen.getByRole("alert")).toHaveTextContent("Image exceeds the 10 MB limit: too-large.png.");
+    expect(screen.getByRole("alert")).toHaveTextContent("Image exceeds the 20 MiB limit: too-large.png.");
     expect(upload).not.toHaveBeenCalled();
 
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Try again" } });

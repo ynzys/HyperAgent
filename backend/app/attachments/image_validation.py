@@ -6,7 +6,7 @@ from io import BytesIO
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 
-MAX_IMAGE_BYTES = 10 * 1024 * 1024
+MAX_IMAGE_BYTES = 20 * 1024 * 1024
 MAX_IMAGE_PIXELS = 20_000_000
 SUPPORTED_IMAGE_FORMATS = {
     "PNG": ("image/png", ".png"),
@@ -34,7 +34,7 @@ def normalize_image(content: bytes) -> NormalizedImage:
     if not content:
         raise InvalidImage("Select a non-empty image file")
     if len(content) > MAX_IMAGE_BYTES:
-        raise InvalidImage("Images must be 10 MB or smaller")
+        raise InvalidImage("Images must be 20 MiB or smaller")
 
     try:
         with Image.open(BytesIO(content)) as probe:
@@ -69,7 +69,7 @@ def normalize_image(content: bytes) -> NormalizedImage:
         raise InvalidImage("The selected file is not a readable image") from exc
 
     if len(normalized) > MAX_IMAGE_BYTES:
-        raise InvalidImage("The normalized image exceeds the 10 MB limit")
+        raise InvalidImage("The normalized image exceeds the 20 MiB limit")
     return NormalizedImage(
         content=normalized,
         media_type=media_type,

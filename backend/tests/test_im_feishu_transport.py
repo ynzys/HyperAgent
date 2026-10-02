@@ -571,11 +571,11 @@ def test_feishu_inbound_media_download_stops_at_size_limit(monkeypatch) -> None:
 
         channel._ensure_http = ensure_http
         try:
-            with pytest.raises(ValueError, match="100 MiB"):
+            with pytest.raises(ValueError, match="500 MiB"):
                 await channel.fetch_remote_media("https://media.example/file")
             assert http.response.content.read_count == 2
             assert "https://media.example/file" in channel._hydro_oversized_media_urls
-            with pytest.raises(ValueError, match="100 MiB"):
+            with pytest.raises(ValueError, match="500 MiB"):
                 await channel.fetch_remote_media("https://media.example/file")
             assert http.requests == 1
         finally:

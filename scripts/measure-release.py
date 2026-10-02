@@ -208,7 +208,7 @@ def main() -> int:
     parser.add_argument("--json", type=Path, default=ROOT / "docs" / "s6-3-release-measurement.json")
     parser.add_argument("--markdown", type=Path, default=ROOT / "docs" / "s6-3-release-measurement.md")
     parser.add_argument("--target", default="x86_64-pc-windows-msvc")
-    parser.add_argument("--version", default="0.2.47")
+    parser.add_argument("--version", default="0.2.48")
     parser.add_argument("--runtime-json", type=Path)
     parser.add_argument("--venv", type=Path, default=ROOT / "backend" / ".venv")
     parser.add_argument("--build-commit")

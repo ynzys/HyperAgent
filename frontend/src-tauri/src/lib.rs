@@ -883,7 +883,12 @@ pub fn run() {
             {
                 let data_root = runtime_data_root()?;
                 let log_root = data_root.join("logs");
+                let clamav_db_root = data_root.join("runtime").join("clamav-db");
+                let clamav_resource_root = app.path().resource_dir()
+                    .map_err(|error| error.to_string())?
+                    .join("clamav");
                 std::fs::create_dir_all(&log_root)?;
+                std::fs::create_dir_all(&clamav_db_root)?;
                 let sidecar_log = std::fs::OpenOptions::new()
                     .create(true)
                     .append(true)
@@ -896,6 +901,8 @@ pub fn run() {
                     .map_err(|error| error.to_string())?
                     .env(env_name("DATA_DIR"), data_root.to_string_lossy().to_string())
                     .env(env_name("LOG_DIR"), log_root.to_string_lossy().to_string())
+                    .env(env_name("CLAMAV_DIR"), clamav_resource_root.to_string_lossy().to_string())
+                    .env(env_name("CLAMAV_DB_DIR"), clamav_db_root.to_string_lossy().to_string())
                     .env(env_name("RUNTIME_PORT"), "8765")
                     .spawn()
                     .map_err(|error| error.to_string())?;

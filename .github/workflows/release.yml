@@ -114,7 +114,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
 
       - name: Prepare updater configuration
+        if: matrix.platform == 'windows'
         run: python scripts/prepare-tauri-release-config.py --version "${{ steps.resolve.outputs.version }}"
+
+      - name: Prepare macOS ClamAV bundle
+        if: matrix.platform == 'macos'
+        run: python scripts/prepare-clamav.py --target "${{ matrix.target }}" --output ".build/clamav/${{ matrix.target }}"
+
+      - name: Prepare macOS updater configuration
+        if: matrix.platform == 'macos'
+        run: python scripts/prepare-tauri-release-config.py --version "${{ steps.resolve.outputs.version }}" --clamav-dir ".build/clamav/${{ matrix.target }}"
 
       - name: Build Runtime sidecar
         run: python scripts/build-sidecar.py --target "${{ matrix.target }}"

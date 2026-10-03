@@ -84,7 +84,12 @@ class AttachmentService:
             raise ValueError("The selected image must belong to this conversation's project")
         return self.create_image_draft(conversation_id, source.name, source.read_bytes())
 
-    def create_file_draft_from_path(self, conversation_id: str, original_name: str, source: Path) -> StoredAttachment:
+    def create_file_draft_from_path(
+        self,
+        conversation_id: str,
+        original_name: str,
+        source: Path,
+    ) -> StoredAttachment:
         self.cleanup_drafts_if_due()
         self.store.conversation_summary(conversation_id)
         safe_name = Path(original_name.replace("\\", "/")).name.strip()[:255]
@@ -115,8 +120,13 @@ class AttachmentService:
             self.storage.delete(storage_key)
             raise
 
-    def create_media_draft_from_path(self, conversation_id: str, original_name: str, source: Path) -> StoredAttachment:
-        """Validate and store one bounded, scanned audio or video draft."""
+    def create_media_draft_from_path(
+        self,
+        conversation_id: str,
+        original_name: str,
+        source: Path,
+    ) -> StoredAttachment:
+        """Validate and store one bounded audio or video draft."""
         self.cleanup_drafts_if_due()
         self.store.conversation_summary(conversation_id)
         safe_name = Path(original_name.replace("\\", "/")).name.strip()[:255]

@@ -360,7 +360,7 @@ flowchart LR
 1. adapter 只能使用所属平台 SDK 的认证下载能力；不得让 Runtime 或浏览器对平台提供的任意 URL 发起无认证下载，避免 SSRF 和凭证泄露。
 2. 下载使用流式、临时隔离目录、每文件/每消息/全局总量限制和超时；超过上限立即中止并删除临时文件。
 3. `AttachmentScanner` 是通用端口，返回 `clean`、`infected`、`rejected`、`unavailable` 或 `error`。图片先经过现有解码、像素限制和重编码去 EXIF；音频/视频验证容器与时长上限；普通文件只做受限内容探测，**不自动执行、解压或解析宏**。
-4. 通用文件、音频和视频在 scanner 不可用、超时或错误时 fail closed：保持隔离并拒绝摄取，绝不以“扫描未知”状态发送给 Agent 或其他 endpoint。具体 antivirus 实现（例如本机 ClamAV daemon）位于 `AttachmentScanner` adapter，不能散落在渠道代码。
+4. 通用文件、音频和视频在 scanner 不可用、超时或错误时 fail closed：保持隔离并拒绝摄取，绝不以“扫描未知”状态发送给 Agent 或其他 endpoint。macOS 发行包随包携带 ClamAV 和初始病毒库，病毒库复制到用户数据目录后由后台 `freshclam` 更新；更新失败保留旧库，首次没有可用病毒库时仍拒绝摄取。具体 antivirus 实现位于 `AttachmentScanner` adapter，不能散落在渠道代码。
 5. 一条带附件的 IM 消息在全部附件为 `clean` 前不得进入 Conversation、广播或触发 Run；任一附件失败则整条提交失败，并向来源 endpoint 返回明确原因。这样 Agent 不会在用户以为附件已提供时得到不完整输入。
 6. 平台 message ID 幂等记录应覆盖 `pending_scan`、`accepted`、`rejected` 等阶段，确保平台重试不会重复下载、扫描、建 Message 或启动 Run。
 
@@ -685,7 +685,7 @@ S4b 分两个有先后门槛的部分，避免桌面与 IM 入站同时变更附
 
 - 飞书入站支持一条消息携带文字和一个普通文件；音频、视频、图片与文件混发、多文件仍明确拒绝。
 - 文件由 harness-gateway 通过平台认证分块限额下载并缓存到 Runtime `gateway-media` 隔离目录；下载超过 500 MiB 即停止，随后由共享附件服务按文件类型执行 100/500 MiB 限制，临时缓存与已存附件共用 10 GiB 上限，处理结束后清理。再复用文件名清理、格式/Office ZIP 校验、扫描和附件配额逻辑。
-- 只有文件通过校验和 scanner 后，才创建正式附件并通过 `ConversationIngress` 绑定到 Message/Run；失败、超时、scanner 不可用均不创建会话消息或 Run。
+- 只有文件通过校验和 scanner 后，才创建正式附件并通过 `ConversationIngress` 绑定到 Message/Run；失败、超时、scanner 不可用均不创建会话消息或 Run。桌面端和 IM 入站共用同一条 fail-closed 规则。
 - 桌面端或 IM 入站产生的文件会由共享会话其他飞书 endpoint 从受控附件存储重新上传为 `FileContent`；上传、附件读取或目标投递失败会进入 `failed` 投递回执，不伪造成功。
 - 后端虚拟环境全量测试 `802 passed`；用户确认 S4b-2 阶段验收完成，S4b 关闭。
 
@@ -696,8 +696,8 @@ S4b 分两个有先后门槛的部分，避免桌面与 IM 入站同时变更附
 - 桌面端支持音频和视频的附件卡片及受控预览/播放或系统打开；上传阶段复用已打包 FFmpeg 校验真实容器、媒体流和时长，并按类型执行大小上限。
 - 飞书入站通过认证下载并执行流式大小限制、隔离、扫描和配额检查；仅 `clean` 媒体进入 Conversation。首期每条消息最多一个音频或视频，可带文字；多附件及音视频混发明确拒绝。
 - 已扫描媒体可从受控存储重新上传到共享 Conversation 的其他 endpoint；失败、不支持、媒体缺失均准确显示失败状态，不发送平台 URL。
-- 沿用普通文档/音频 100 MiB、视频 500 MiB、图片 20 MiB 单文件、500 MiB 单消息、单 Conversation 2 GiB、附件库与临时缓存总量 10 GiB 及 180 秒 scanner 超时边界；扫描不可用/错误仍 fail closed。媒体上传阶段执行真实容器、流、时长和短时解码校验。
-- 自动化覆盖支持扩展名、大小/总量边界、扫描失败、临时缓存清理和跨 endpoint 投递失败；后端虚拟环境全量测试 `813 passed`。Windows 发行环境已确认可使用 `C:\Program Files\Windows Defender\MpCmdRun.exe` 扫描，未安装 ClamAV；用户已完成真实飞书私聊/群聊音视频验收，S4c 关闭。
+- 沿用普通文档/音频 100 MiB、视频 500 MiB、图片 20 MiB 单文件、500 MiB 单消息、单 Conversation 2 GiB、附件库与临时缓存总量 10 GiB 及 180 秒 scanner 超时边界；扫描不可用/错误统一 fail closed。媒体上传阶段执行真实容器、流、时长和短时解码校验。
+- 自动化覆盖支持扩展名、大小/总量边界、扫描失败、临时缓存清理和跨 endpoint 投递失败；后端虚拟环境全量测试 `813 passed`。Windows 使用系统 Windows Defender；macOS 发行包使用随包 ClamAV 和用户目录病毒库，用户已完成真实飞书私聊/群聊音视频验收，S4c 关闭。
 - 音频转录、视频理解以及 PDF/Office/文本内容提取不在 S4c 内；作为后续独立阶段设计，不把未解析的附件内容交给模型猜测。
 
 #### S4c 当前实现进度（2026-09-28，已完成）

@@ -38,7 +38,12 @@ from .product import (
     resolve_state_root,
 )
 from .agents import AgentManager
-from .attachments.file_validation import max_file_bytes_for_name, InvalidFile
+from .attachments.file_validation import (
+    CLAMAV_UPDATE_INTERVAL_SECONDS,
+    InvalidFile,
+    max_file_bytes_for_name,
+    update_clamav_database,
+)
 from .attachments.audio_video_validation import media_kind_for_name
 from .im import BindingRegistry, BindingWizardRegistry, FakeImTransport, ImBinding, ImEndpoint, ImStatusHub
 from .im.binding_wizard import ImBindingWizard
@@ -425,6 +430,12 @@ async def lifespan(_app: FastAPI):
     if recovered_deliveries:
         logger.info("Recovered %d pending IM deliveries from the durable outbox", recovered_deliveries)
     im_gateway.start_delivery_worker()
+    async def refresh_clamav_database() -> None:
+        while True:
+            await asyncio.to_thread(update_clamav_database)
+            await asyncio.sleep(CLAMAV_UPDATE_INTERVAL_SECONDS)
+
+    clamav_update_task = asyncio.create_task(refresh_clamav_database())
     prewarm_task = asyncio.create_task(prewarm_runtime_dependencies())
     schedule_scheduler.start()
     try:
@@ -443,6 +454,12 @@ async def lifespan(_app: FastAPI):
             prewarm_task.cancel()
             try:
                 await prewarm_task
+            except asyncio.CancelledError:
+                pass
+        if not clamav_update_task.done():
+            clamav_update_task.cancel()
+            try:
+                await clamav_update_task
             except asyncio.CancelledError:
                 pass
         store.close()

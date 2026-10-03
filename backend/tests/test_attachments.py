@@ -519,6 +519,42 @@ def test_file_attachment_rejects_invalid_text_before_scan(tmp_path: Path, monkey
     assert not scanned
 
 
+def test_attachment_service_keeps_scanner_unavailable_fail_closed_by_default(tmp_path: Path, monkeypatch):
+    _store, _project, conversation, attachments = attachment_context(tmp_path)
+    source = tmp_path / "notes.txt"
+    source.write_text("safe", encoding="utf-8")
+    monkeypatch.setattr(
+        "app.attachments.service.scan_file",
+        lambda _path: (_ for _ in ()).throw(ValueError("scanner unavailable")),
+    )
+
+    with pytest.raises(ValueError, match="scanner unavailable"):
+        attachments.create_file_draft_from_path(conversation.id, source.name, source)
+
+
+def test_packaged_clamav_scanner_uses_bundled_database(tmp_path: Path, monkeypatch):
+    from types import SimpleNamespace
+
+    from app.attachments import file_validation
+
+    resource_root = tmp_path / "clamav"
+    (resource_root / "bin").mkdir(parents=True)
+    (resource_root / "db").mkdir()
+    (resource_root / "bin" / "clamscan").write_bytes(b"binary")
+    (resource_root / "db" / "main.cvd").write_bytes(b"database")
+    source = tmp_path / "notes.txt"
+    source.write_text("safe", encoding="utf-8")
+    calls: list[list[str]] = []
+    monkeypatch.setattr(file_validation, "os", SimpleNamespace(name="posix", environ=file_validation.os.environ))
+    monkeypatch.setenv("HYDROAGENT_CLAMAV_DIR", str(resource_root))
+    monkeypatch.delenv("HYDROAGENT_CLAMAV_DB_DIR", raising=False)
+    monkeypatch.setattr(file_validation.subprocess, "run", lambda command, **_kwargs: calls.append(command) or type("Result", (), {"returncode": 0})())
+
+    file_validation.scan_file(source)
+
+    assert calls == [[str(resource_root / "bin" / "clamscan"), "--no-summary", f"--database={resource_root / 'db'}", str(source)]]
+
+
 def test_file_attachment_rejects_extension_content_mismatch(tmp_path: Path):
     from app.attachments.file_validation import InvalidFile, validate_file
 

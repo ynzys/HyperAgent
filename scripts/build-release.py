@@ -123,7 +123,12 @@ def build_release(target: str, skip_sidecar: bool, version: str) -> None:
     shutil.copy2(TAURI_CONFIG, backup_path)
 
     try:
-        run_command([sys.executable, "scripts/prepare-tauri-release-config.py", "--version", version], cwd=ROOT)
+        config_command = [sys.executable, "scripts/prepare-tauri-release-config.py", "--version", version]
+        if target.endswith("-apple-darwin"):
+            clamav_dir = ROOT / ".build" / "clamav" / target
+            run_command([sys.executable, "scripts/prepare-clamav.py", "--target", target, "--output", str(clamav_dir)], cwd=ROOT)
+            config_command.extend(["--clamav-dir", str(clamav_dir)])
+        run_command(config_command, cwd=ROOT)
         if not skip_sidecar:
             run_command([sys.executable, "scripts/build-sidecar.py", "--target", target], cwd=ROOT)
 

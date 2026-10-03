@@ -13,7 +13,7 @@ CONFIG = ROOT / "frontend" / "src-tauri" / "tauri.conf.json"
 PRODUCT_CONFIG = ROOT / "product.config.json"
 
 
-def apply_product_identity(document: dict) -> None:
+def apply_product_identity(document: dict, *, clamav_dir: Path | None = None) -> None:
     product = json.loads(PRODUCT_CONFIG.read_text(encoding="utf-8"))
     document["productName"] = product["productName"]
     document["identifier"] = product["appIdentifier"]
@@ -21,11 +21,21 @@ def apply_product_identity(document: dict) -> None:
     if windows:
         windows[0]["title"] = product["productName"]
     document.setdefault("bundle", {})["externalBin"] = [f"binaries/{product['runtime']['sidecarName']}"]
+    bundle = document.setdefault("bundle", {})
+    resources = bundle.get("resources", {})
+    if clamav_dir is not None:
+        if not clamav_dir.is_dir():
+            raise SystemExit(f"ClamAV bundle does not exist: {clamav_dir}")
+        if isinstance(resources, list):
+            resources = {item: item for item in resources}
+        resources[str(clamav_dir.resolve())] = "clamav"
+    bundle["resources"] = resources
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", required=True, help="Release version to write into tauri.conf.json")
+    parser.add_argument("--clamav-dir", type=Path, help="Prepared macOS ClamAV resource directory")
     args = parser.parse_args()
 
     public_key = os.environ.get("TAURI_UPDATER_PUBLIC_KEY", "").strip()
@@ -34,7 +44,7 @@ def main() -> None:
         raise SystemExit("TAURI_UPDATER_PUBLIC_KEY and TAURI_UPDATER_ENDPOINT are required")
 
     document = json.loads(CONFIG.read_text(encoding="utf-8"))
-    apply_product_identity(document)
+    apply_product_identity(document, clamav_dir=args.clamav_dir)
     document["version"] = args.version
     plugins = document.setdefault("plugins", {})
     plugins["updater"] = {

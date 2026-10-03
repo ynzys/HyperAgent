@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import logging
 import os
 import shutil
 import subprocess
+import time
 import zipfile
+from contextlib import nullcontext
 from pathlib import Path
+from threading import RLock
 from xml.etree import ElementTree
 
 
@@ -16,6 +20,12 @@ MAX_MESSAGE_ATTACHMENT_BYTES = 500 * 1024 * 1024
 MAX_CONVERSATION_ATTACHMENT_BYTES = 2 * 1024 * 1024 * 1024
 MAX_GLOBAL_ATTACHMENT_BYTES = 10 * 1024 * 1024 * 1024
 SCAN_TIMEOUT_SECONDS = 180
+CLAMAV_UPDATE_TIMEOUT_SECONDS = 300
+CLAMAV_UPDATE_INTERVAL_SECONDS = 24 * 60 * 60
+CLAMAV_DIR_ENV = "HYDROAGENT_CLAMAV_DIR"
+CLAMAV_DB_DIR_ENV = "HYDROAGENT_CLAMAV_DB_DIR"
+logger = logging.getLogger(__name__)
+_clamav_database_lock = RLock()
 
 SUPPORTED_FILE_TYPES: dict[str, tuple[str, str]] = {
     ".txt": ("text/plain", "Text"),
@@ -124,21 +134,119 @@ def _validate_office_package(path: Path, suffix: str) -> None:
         raise InvalidFile("The file is not a readable Office document") from exc
 
 
+def _clamav_resource_root() -> Path | None:
+    configured = os.environ.get(CLAMAV_DIR_ENV, "").strip()
+    if not configured:
+        return None
+    root = Path(configured)
+    return root if root.is_dir() else None
+
+
+def _clamav_executable(name: str) -> Path | None:
+    resource_root = _clamav_resource_root()
+    candidates: list[Path] = []
+    if resource_root is not None:
+        candidates.extend((resource_root / "bin" / name, resource_root / name))
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    if resource_root is not None:
+        return None
+    resolved = shutil.which(name)
+    return Path(resolved) if resolved else None
+
+
+def _clamav_database_files(root: Path) -> list[Path]:
+    return sorted(
+        path for path in root.iterdir()
+        if path.is_file() and path.suffix.lower() in {".cvd", ".cld", ".db", ".inc"}
+    ) if root.is_dir() else []
+
+
+def _clamav_database_dir(*, initialize: bool) -> Path | None:
+    resource_root = _clamav_resource_root()
+    configured = os.environ.get(CLAMAV_DB_DIR_ENV, "").strip()
+    database_dir = Path(configured) if configured else None
+    bundled_dir = None
+    if resource_root is not None:
+        for candidate in (resource_root / "db", resource_root / "share" / "clamav"):
+            if _clamav_database_files(candidate):
+                bundled_dir = candidate
+                break
+    if database_dir is None:
+        return bundled_dir
+    if bundled_dir is not None and initialize:
+        with _clamav_database_lock:
+            database_dir.mkdir(parents=True, exist_ok=True)
+            if not _clamav_database_files(database_dir):
+                for source in _clamav_database_files(bundled_dir):
+                    temporary = database_dir / f".{source.name}.incoming"
+                    shutil.copy2(source, temporary)
+                    temporary.replace(database_dir / source.name)
+    return database_dir if _clamav_database_files(database_dir) else bundled_dir
+
+
+def update_clamav_database() -> bool:
+    """Copy bundled signatures and refresh them in the background when due."""
+
+    with _clamav_database_lock:
+        freshclam = _clamav_executable("freshclam")
+        resource_root = _clamav_resource_root()
+        configured_db = os.environ.get(CLAMAV_DB_DIR_ENV, "").strip()
+        if freshclam is None or resource_root is None or not configured_db:
+            return False
+        database_dir = Path(configured_db)
+        database_dir.mkdir(parents=True, exist_ok=True)
+        _clamav_database_dir(initialize=True)
+        marker = database_dir / ".last-update"
+        if marker.is_file() and time.time() - marker.stat().st_mtime < CLAMAV_UPDATE_INTERVAL_SECONDS:
+            return True
+        config = database_dir / "freshclam.conf"
+        if not config.exists():
+            config.write_text(
+                f"DatabaseDirectory {database_dir}\nDatabaseMirror database.clamav.net\nChecks 24\nForeground yes\n",
+                encoding="utf-8",
+            )
+        try:
+            result = subprocess.run(
+                [str(freshclam), f"--config-file={config}", f"--datadir={database_dir}"],
+                capture_output=True,
+                text=True,
+                timeout=CLAMAV_UPDATE_TIMEOUT_SECONDS,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            logger.warning("ClamAV signature update failed", exc_info=True)
+            return False
+        if result.returncode != 0:
+            logger.warning("ClamAV signature update returned %s: %s", result.returncode, result.stderr[-500:])
+            return False
+        marker.touch()
+        return True
+
+
 def scan_file(path: Path) -> None:
-    """Fail closed unless an installed platform scanner reports a clean file."""
+    """Scan an attachment and fail closed when ClamAV or its database is unavailable."""
     commands: list[list[str]] = []
     if os.name == "nt":
         defender = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Windows Defender" / "MpCmdRun.exe"
         if defender.is_file():
             commands.append([str(defender), "-Scan", "-ScanType", "3", "-File", str(path), "-DisableRemediation"])
     else:
-        clamscan = shutil.which("clamscan")
+        clamscan = _clamav_executable("clamscan")
         if clamscan:
-            commands.append([clamscan, "--no-summary", str(path)])
+            database_dir = _clamav_database_dir(initialize=True)
+            if _clamav_resource_root() is not None and database_dir is None:
+                raise InvalidFile("ClamAV virus database is unavailable; the file was not added")
+            command = [str(clamscan), "--no-summary"]
+            if database_dir is not None:
+                command.extend([f"--database={database_dir}"])
+            commands.append([*command, str(path)])
     if not commands:
         raise InvalidFile("No supported malware scanner is available; the file was not added")
     try:
-        result = subprocess.run(commands[0], capture_output=True, text=True, timeout=SCAN_TIMEOUT_SECONDS, check=False)
+        with _clamav_database_lock if _clamav_resource_root() is not None else nullcontext():
+            result = subprocess.run(commands[0], capture_output=True, text=True, timeout=SCAN_TIMEOUT_SECONDS, check=False)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise InvalidFile("Malware scan failed or timed out; the file was not added") from exc
     if result.returncode != 0:

@@ -396,13 +396,13 @@ describe("MessageView", () => {
     expect(onPreviewImage).toHaveBeenCalledWith(attachment);
   });
 
-  it("shows that file attachments are unreadable and opens them externally", () => {
+  it("shows that readable file attachments can be opened externally", () => {
     const attachment = { id: "file-1", original_name: "report.pdf", media_type: "application/pdf", byte_size: 2048, kind: "file" as const, width: null, height: null, created_at: "2026-08-15T09:00:00.000Z" };
     const onOpen = vi.fn();
     const message = { id: "file-message", role: "user" as const, content: "Review this", state: "complete", created_at: new Date().toISOString(), attachments: [attachment] };
 
     render(<MessageView message={message} onPreviewImage={onOpen} />);
-    expect(screen.getByText("Received; AI cannot read this file yet")).toBeInTheDocument();
+    expect(screen.getByText("Received; AI can read this file")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Open report.pdf with a system app" }));
     expect(onOpen).toHaveBeenCalledWith(attachment);
   });

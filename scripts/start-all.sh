@@ -21,6 +21,8 @@ DATA_DIR_NAME="$("$PRODUCT_PYTHON" "$ROOT/scripts/product-config.py" paths.dataD
 DATA_DIR_ENV="${TECHNICAL_PREFIX}_DATA_DIR"
 LOG_DIR_ENV="${TECHNICAL_PREFIX}_LOG_DIR"
 RUNTIME_PORT_ENV="${TECHNICAL_PREFIX}_RUNTIME_PORT"
+CLAMAV_DIR_ENV="${TECHNICAL_PREFIX}_CLAMAV_DIR"
+CLAMAV_DB_DIR_ENV="${TECHNICAL_PREFIX}_CLAMAV_DB_DIR"
 
 # The development launcher always uses a profile separate from installed
 # releases. This intentionally overrides any inherited DATA_DIR value.
@@ -60,6 +62,74 @@ resolve_cmd() {
     fi
   done
   return 1
+}
+
+ensure_clamav() {
+  local brew_path=""
+  local clamav_prefix=""
+  local clamscan_path=""
+  local freshclam_path=""
+  local db_root=""
+  local config_root=""
+  local config_file=""
+  local database_present=""
+
+  clamscan_path="$(command -v clamscan 2>/dev/null || true)"
+  if [ -z "$clamscan_path" ]; then
+    brew_path="$(command -v brew 2>/dev/null || true)"
+    if [ -z "$brew_path" ]; then
+      printf "${C_RED}未找到 ClamAV。请先安装 Homebrew，然后重新启动。${C_NC}\n" >&2
+      return 1
+    fi
+    printf "${C_YELLOW}未找到 ClamAV，正在通过 Homebrew 自动安装...${C_NC}\n"
+    if ! "$brew_path" install clamav; then
+      printf "${C_RED}ClamAV 自动安装失败。${C_NC}\n" >&2
+      return 1
+    fi
+  fi
+
+  brew_path="${brew_path:-$(command -v brew 2>/dev/null || true)}"
+  if [ -n "$brew_path" ]; then
+    clamav_prefix="$("$brew_path" --prefix clamav 2>/dev/null || true)"
+    if [ -n "$clamav_prefix" ] && [ -x "$clamav_prefix/bin/clamscan" ]; then
+      PATH="$clamav_prefix/bin:$PATH"
+      export PATH
+      clamscan_path="$clamav_prefix/bin/clamscan"
+      freshclam_path="$clamav_prefix/bin/freshclam"
+    fi
+  fi
+
+  clamscan_path="$(command -v clamscan 2>/dev/null || true)"
+  if [ -z "$clamscan_path" ]; then
+    printf "${C_RED}ClamAV 安装后仍未找到 clamscan。${C_NC}\n" >&2
+    return 1
+  fi
+
+  if [ -n "$clamav_prefix" ] && [ -x "$freshclam_path" ]; then
+    db_root="$DATA_ROOT/runtime/clamav-db"
+    config_root="$DATA_ROOT/runtime/clamav"
+    config_file="$config_root/freshclam.conf"
+    mkdir -p "$db_root" "$config_root"
+    export "${CLAMAV_DIR_ENV}=${clamav_prefix}"
+    export "${CLAMAV_DB_DIR_ENV}=${db_root}"
+
+    if [ ! -f "$config_file" ]; then
+      cat >"$config_file" <<EOF
+DatabaseDirectory $db_root
+DatabaseMirror database.clamav.net
+Checks 24
+Foreground yes
+EOF
+    fi
+
+    database_present="$(find "$db_root" -maxdepth 1 -type f \( -name '*.cvd' -o -name '*.cld' -o -name '*.db' \) -print -quit 2>/dev/null || true)"
+    if [ -z "$database_present" ]; then
+      printf "${C_YELLOW}ClamAV 病毒库不存在，正在自动初始化...${C_NC}\n"
+      if ! "$freshclam_path" --config-file="$config_file" --datadir="$db_root"; then
+        printf "${C_YELLOW}病毒库初始化失败，附件会暂时按安全策略拒绝，稍后可重试。${C_NC}\n" >&2
+      fi
+    fi
+  fi
 }
 
 port_in_use() {
@@ -138,6 +208,10 @@ trap cleanup EXIT
 printf "${C_CYAN}=== %s 一键启动 ===${C_NC}\n" "$PRODUCT_NAME"
 printf "${C_GRAY}数据目录: %s${C_NC}\n" "$DATA_ROOT"
 printf "${C_GRAY}日志目录: %s${C_NC}\n" "$LOG_ROOT"
+
+if ! ensure_clamav; then
+  exit 1
+fi
 
 HEALTH=""
 if port_in_use 8765; then

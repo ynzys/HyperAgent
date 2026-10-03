@@ -1,10 +1,10 @@
 # HydroAgent 版本号规则
 
-HydroAgent 从 `0.1.0` 开始启用版本号规则。当前版本 `0.2.49` 是 `0.2.0` 运行时基线上的补丁版本，完成开发环境和 macOS 安装包的常驻 ClamAV 扫描改造。
+HydroAgent 从 `0.1.0` 开始启用版本号规则。当前版本 `0.2.50` 是 `0.2.0` 运行时基线上的补丁版本，修复 macOS 安装包内 ClamAV 资源的代码签名。
 
 ## 当前基线
 
-- 当前版本：`0.2.49`
+- 当前版本：`0.2.50`
 - 发布基线提交：`dfd9715`（HydroAgent 产品身份改名）
 - Git tag：`v0.2.48`
 - Changelog：[`CHANGELOG.md`](../CHANGELOG.md)

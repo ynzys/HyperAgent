@@ -181,6 +181,46 @@ jobs:
           chmod 600 "$key_path"
           echo "APPLE_API_KEY_PATH=$key_path" >> "$GITHUB_ENV"
 
+      - name: Import Apple signing certificate for bundled resources
+        if: matrix.platform == 'macos'
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          keychain="$RUNNER_TEMP/clamav-signing.keychain-db"
+          certificate="$RUNNER_TEMP/DeveloperID.p12"
+          printf '%s' "$APPLE_CERTIFICATE" | tr -d ' \t\r\n' | openssl base64 -d -A -out "$certificate"
+          security create-keychain -p "" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "" "$keychain"
+          security import "$certificate" -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "" "$keychain"
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          security default-keychain -s "$keychain"
+
+      - name: Sign bundled ClamAV resources
+        if: matrix.platform == 'macos'
+        shell: bash
+        run: |
+          set -euo pipefail
+          clamav_dir=".build/clamav/${{ matrix.target }}"
+          identity="$(security find-identity -v -p codesigning | awk -F '\"' '/Developer ID Application/ { print $2; exit }')"
+          if [ -z "$identity" ]; then
+            echo "::error::Developer ID Application identity was not imported into the keychain"
+            exit 1
+          fi
+          # Tauri signs the app bundle, but does not sign arbitrary executable
+          # resources copied into Contents/Resources. Sign their dependencies
+          # first so Apple's nested-code verification accepts the final app.
+          while IFS= read -r library; do
+            codesign --force --options runtime --timestamp --sign "$identity" "$library"
+          done < <(find "$clamav_dir/lib" -type f -name '*.dylib' -print)
+          while IFS= read -r executable; do
+            codesign --force --options runtime --timestamp --sign "$identity" "$executable"
+          done < <(find "$clamav_dir/bin" -type f -perm -111 -print)
+
       - name: Build Tauri bundle (macOS)
         if: matrix.platform == 'macos'
         working-directory: frontend

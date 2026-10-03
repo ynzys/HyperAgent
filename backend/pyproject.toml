@@ -1,6 +1,6 @@
 [project]
 name = "hydroagent-runtime"
-version = "0.2.49"
+version = "0.2.50"
 description = "Local-first HydroAgent SDK and desktop runtime"
 requires-python = ">=3.11"
 dependencies = [

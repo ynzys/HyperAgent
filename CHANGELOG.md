@@ -6,6 +6,10 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.51] - 2026-10-03
+
+- 修复 ClamAV 安装包动态库未被复制的问题，确保 `clamd`、`clamdscan` 和 `freshclam` 在 macOS 安装包中可正常启动和扫描附件。
+
 ## [0.2.50] - 2026-10-03
 
 - 修复 macOS 发布构建：对安装包内的 ClamAV 动态库和可执行文件使用 Developer ID、Hardened Runtime 与安全时间戳签名，确保 Apple 公证通过。

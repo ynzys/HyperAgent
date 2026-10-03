@@ -65,6 +65,7 @@ def linked_libraries(path: Path) -> list[tuple[str, Path]]:
 
 def bundle_linked_libraries(root: Path, binaries: list[Path]) -> None:
     lib_dir = root / "lib"
+    lib_dir.mkdir(parents=True, exist_ok=True)
     pending = list(binaries)
     seen: set[Path] = set()
     while pending:

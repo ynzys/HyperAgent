@@ -6,6 +6,10 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.52] - 2026-10-03
+
+- 调整 macOS 安装包和开发模式图标的视觉留白，使 HydroAgent 在 Dock 和安装包中与系统应用保持一致的视觉尺寸；Windows 安装图标保持不变。
+
 ## [0.2.51] - 2026-10-03
 
 - 修复 ClamAV 安装包动态库未被复制的问题，确保 `clamd`、`clamdscan` 和 `freshclam` 在 macOS 安装包中可正常启动和扫描附件。

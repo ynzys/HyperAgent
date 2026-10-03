@@ -1,12 +1,12 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "HydroAgent",
-  "version": "0.2.48",
+  "version": "0.2.49",
   "identifier": "com.hydroagent.desktop",
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://127.0.0.1:7173",
-    "beforeDevCommand": "powershell -NoProfile -Command \"if (Get-NetTCPConnection -LocalPort 7173 -State Listen -ErrorAction SilentlyContinue) { exit 0 }; npm run dev\"",
+    "beforeDevCommand": "node scripts/tauri-before-dev.mjs",
     "beforeBuildCommand": "npm run build"
   },
   "app": {

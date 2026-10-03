@@ -6,6 +6,11 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.49] - 2026-10-03
+
+- 非图片附件扫描改为优先复用常驻 ClamAV `clamd`，开发环境和 macOS 安装包均自动管理扫描服务，降低重复加载病毒库造成的上传延迟。
+- macOS 安装包携带 `clamd`、`clamdscan`、`clamscan`、`freshclam`、动态库和病毒库，并在用户数据目录生成隔离配置。
+
 ## [0.2.48] - 2026-10-02
 
 - 加固附件处理链路：对附件搜索数量、文本字符数、处理耗时、视频时间范围和 ffmpeg 输出实施有界控制，并对同一附件解析增加并发去重，降低资源耗尽和重复执行风险。

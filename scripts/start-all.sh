@@ -23,6 +23,8 @@ LOG_DIR_ENV="${TECHNICAL_PREFIX}_LOG_DIR"
 RUNTIME_PORT_ENV="${TECHNICAL_PREFIX}_RUNTIME_PORT"
 CLAMAV_DIR_ENV="${TECHNICAL_PREFIX}_CLAMAV_DIR"
 CLAMAV_DB_DIR_ENV="${TECHNICAL_PREFIX}_CLAMAV_DB_DIR"
+CLAMAV_CONFIG_ENV="${TECHNICAL_PREFIX}_CLAMAV_CONFIG"
+CLAMAV_SOCKET_ENV="${TECHNICAL_PREFIX}_CLAMAV_SOCKET"
 
 # The development launcher always uses a profile separate from installed
 # releases. This intentionally overrides any inherited DATA_DIR value.
@@ -39,6 +41,7 @@ BACKEND_LOG="$LOG_ROOT/backend.log"
 BACKEND_ERR="$LOG_ROOT/backend.error.log"
 VITE_LOG="$LOG_ROOT/vite.log"
 VITE_ERR="$LOG_ROOT/vite.error.log"
+CLAMAV_LOG="$LOG_ROOT/clamd.log"
 
 # ANSI 颜色
 C_RED=$'\033[0;31m'
@@ -50,8 +53,10 @@ C_NC=$'\033[0m'
 
 BACKEND_PID=""
 VITE_PID=""
+CLAMD_PID=""
 OWNS_BACKEND=0
 OWNS_VITE=0
+OWNS_CLAMD=0
 
 # 依次尝试候选命令，返回首个可用的绝对路径
 resolve_cmd() {
@@ -69,6 +74,8 @@ ensure_clamav() {
   local clamav_prefix=""
   local clamscan_path=""
   local freshclam_path=""
+  local clamd_path=""
+  local clamdscan_path=""
   local db_root=""
   local config_root=""
   local config_file=""
@@ -96,6 +103,8 @@ ensure_clamav() {
       export PATH
       clamscan_path="$clamav_prefix/bin/clamscan"
       freshclam_path="$clamav_prefix/bin/freshclam"
+      clamdscan_path="$clamav_prefix/bin/clamdscan"
+      clamd_path="$clamav_prefix/sbin/clamd"
     fi
   fi
 
@@ -109,9 +118,13 @@ ensure_clamav() {
     db_root="$DATA_ROOT/runtime/clamav-db"
     config_root="$DATA_ROOT/runtime/clamav"
     config_file="$config_root/freshclam.conf"
+    local clamd_config="$config_root/clamd.conf"
+    local clamd_socket="$config_root/clamd.sock"
     mkdir -p "$db_root" "$config_root"
     export "${CLAMAV_DIR_ENV}=${clamav_prefix}"
     export "${CLAMAV_DB_DIR_ENV}=${db_root}"
+    export "${CLAMAV_CONFIG_ENV}=${clamd_config}"
+    export "${CLAMAV_SOCKET_ENV}=${clamd_socket}"
 
     if [ ! -f "$config_file" ]; then
       cat >"$config_file" <<EOF
@@ -128,6 +141,33 @@ EOF
       if ! "$freshclam_path" --config-file="$config_file" --datadir="$db_root"; then
         printf "${C_YELLOW}病毒库初始化失败，附件会暂时按安全策略拒绝，稍后可重试。${C_NC}\n" >&2
       fi
+    fi
+
+    if [ -x "$clamd_path" ] && [ -x "$clamdscan_path" ]; then
+      if [ ! -S "$clamd_socket" ]; then
+        rm -f "$clamd_socket"
+        cat >"$clamd_config" <<EOF
+DatabaseDirectory $db_root
+LocalSocket $clamd_socket
+PidFile $config_root/clamd.pid
+LogFile $CLAMAV_LOG
+Foreground yes
+EOF
+        printf "${C_YELLOW}正在启动 ClamAV 常驻扫描服务...${C_NC}\n"
+        "$clamd_path" --config-file="$clamd_config" >"$CLAMAV_LOG" 2>&1 &
+        CLAMD_PID=$!
+        OWNS_CLAMD=1
+        for _ in $(seq 1 30); do
+          [ -S "$clamd_socket" ] && break
+          sleep 0.5
+        done
+      fi
+      if [ ! -S "$clamd_socket" ]; then
+        printf "${C_RED}ClamAV 常驻扫描服务启动失败。${C_NC}\n" >&2
+        return 1
+      fi
+    else
+      printf "${C_YELLOW}未找到 clamd/clamdscan，将使用 clamscan 兼容模式。${C_NC}\n"
     fi
   fi
 }
@@ -201,6 +241,10 @@ cleanup() {
   if [ "$OWNS_BACKEND" = "1" ] && [ -n "$BACKEND_PID" ] && kill -0 "$BACKEND_PID" 2>/dev/null; then
     kill_tree "$BACKEND_PID"
     printf "  ${C_GRAY}已停止本次启动的 Runtime${C_NC}\n"
+  fi
+  if [ "$OWNS_CLAMD" = "1" ] && [ -n "$CLAMD_PID" ] && kill -0 "$CLAMD_PID" 2>/dev/null; then
+    kill_tree "$CLAMD_PID"
+    printf "  ${C_GRAY}已停止本次启动的 ClamAV 服务${C_NC}\n"
   fi
 }
 trap cleanup EXIT

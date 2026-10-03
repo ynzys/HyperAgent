@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import time
 import zipfile
+import atexit
 from contextlib import nullcontext
 from pathlib import Path
 from threading import RLock
@@ -24,8 +25,11 @@ CLAMAV_UPDATE_TIMEOUT_SECONDS = 300
 CLAMAV_UPDATE_INTERVAL_SECONDS = 24 * 60 * 60
 CLAMAV_DIR_ENV = "HYDROAGENT_CLAMAV_DIR"
 CLAMAV_DB_DIR_ENV = "HYDROAGENT_CLAMAV_DB_DIR"
+CLAMAV_CONFIG_ENV = "HYDROAGENT_CLAMAV_CONFIG"
+CLAMAV_SOCKET_ENV = "HYDROAGENT_CLAMAV_SOCKET"
 logger = logging.getLogger(__name__)
 _clamav_database_lock = RLock()
+_clamd_process: subprocess.Popen[bytes] | None = None
 
 SUPPORTED_FILE_TYPES: dict[str, tuple[str, str]] = {
     ".txt": ("text/plain", "Text"),
@@ -156,6 +160,75 @@ def _clamav_executable(name: str) -> Path | None:
     return Path(resolved) if resolved else None
 
 
+def _clamav_config_file() -> Path | None:
+    configured = os.environ.get(CLAMAV_CONFIG_ENV, "").strip()
+    if not configured:
+        return None
+    config = Path(configured)
+    return config if config.is_file() else None
+
+
+def _clamav_socket() -> Path | None:
+    configured = os.environ.get(CLAMAV_SOCKET_ENV, "").strip()
+    if not configured:
+        return None
+    socket = Path(configured)
+    return socket if socket.exists() else None
+
+
+def _ensure_clamd() -> None:
+    """Start the packaged daemon once, leaving explicit development startup intact."""
+    global _clamd_process
+    if os.name == "nt" or _clamav_socket() is not None:
+        return
+    resource_root = _clamav_resource_root()
+    database_dir = _clamav_database_dir(initialize=True)
+    if resource_root is None or database_dir is None:
+        return
+    clamd = _clamav_executable("clamd")
+    clamdscan = _clamav_executable("clamdscan")
+    if clamd is None or clamdscan is None:
+        return
+    config_root = database_dir.parent / "clamav"
+    config_root.mkdir(parents=True, exist_ok=True)
+    config = config_root / "clamd.conf"
+    socket = config_root / "clamd.sock"
+    config.write_text(
+        f"DatabaseDirectory {database_dir}\n"
+        f"LocalSocket {socket}\n"
+        f"PidFile {config_root / 'clamd.pid'}\n"
+        f"LogFile {config_root / 'clamd.log'}\n"
+        "Foreground yes\n",
+        encoding="utf-8",
+    )
+    os.environ[CLAMAV_CONFIG_ENV] = str(config)
+    os.environ[CLAMAV_SOCKET_ENV] = str(socket)
+    if _clamd_process is None or _clamd_process.poll() is not None:
+        try:
+            _clamd_process = subprocess.Popen(
+                [str(clamd), f"--config-file={config}"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except OSError:
+            _clamd_process = None
+            return
+    for _ in range(60):
+        if socket.exists():
+            return
+        if _clamd_process.poll() is not None:
+            return
+        time.sleep(0.1)
+
+
+def _stop_clamd() -> None:
+    if _clamd_process is not None and _clamd_process.poll() is None:
+        _clamd_process.terminate()
+
+
+atexit.register(_stop_clamd)
+
+
 def _clamav_database_files(root: Path) -> list[Path]:
     return sorted(
         path for path in root.iterdir()
@@ -233,8 +306,21 @@ def scan_file(path: Path) -> None:
         if defender.is_file():
             commands.append([str(defender), "-Scan", "-ScanType", "3", "-File", str(path), "-DisableRemediation"])
     else:
-        clamscan = _clamav_executable("clamscan")
-        if clamscan:
+        _ensure_clamd()
+        clamdscan = _clamav_executable("clamdscan")
+        config_file = _clamav_config_file()
+        socket = _clamav_socket()
+        if clamdscan and config_file and socket:
+            commands.append([
+                str(clamdscan),
+                "--no-summary",
+                "--fdpass",
+                f"--config-file={config_file}",
+                str(path),
+            ])
+        else:
+            clamscan = _clamav_executable("clamscan")
+        if not commands and clamscan:
             database_dir = _clamav_database_dir(initialize=True)
             if _clamav_resource_root() is not None and database_dir is None:
                 raise InvalidFile("ClamAV virus database is unavailable; the file was not added")
@@ -245,7 +331,10 @@ def scan_file(path: Path) -> None:
     if not commands:
         raise InvalidFile("No supported malware scanner is available; the file was not added")
     try:
-        with _clamav_database_lock if _clamav_resource_root() is not None else nullcontext():
+        # clamd keeps the signature database resident and handles its own request
+        # concurrency. The lock remains for direct clamscan and database setup.
+        lock = nullcontext() if commands[0][0].endswith("clamdscan") else _clamav_database_lock
+        with lock:
             result = subprocess.run(commands[0], capture_output=True, text=True, timeout=SCAN_TIMEOUT_SECONDS, check=False)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise InvalidFile("Malware scan failed or timed out; the file was not added") from exc

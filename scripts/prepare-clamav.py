@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import platform
 import shutil
 import stat
@@ -74,8 +75,25 @@ def bundle_linked_libraries(root: Path, binaries: list[Path]) -> None:
         seen.add(resolved)
         for _original, dependency in linked_libraries(current):
             destination = lib_dir / dependency.name
-            if not destination.exists():
+            if os.path.realpath(dependency.parent) == os.path.realpath(lib_dir):
+                if destination.is_file():
+                    pending.append(destination)
+                continue
+            if os.path.commonpath((os.path.realpath(dependency), os.path.realpath(root))) == os.path.realpath(root):
+                if destination.is_file():
+                    pending.append(destination)
+                continue
+            if not dependency.is_file() or not dependency.resolve().is_file():
+                continue
+            if destination.exists():
+                pending.append(destination)
+                continue
+            try:
                 shutil.copy2(dependency, destination)
+            except FileNotFoundError:
+                # Homebrew can expose a dangling versioned symlink while resolving
+                # @rpath dependencies; it is not a distributable library source.
+                continue
             pending.append(destination)
 
     for file in [*binaries, *sorted(lib_dir.glob("*.dylib"))]:
@@ -104,6 +122,7 @@ def prepare_database(prefix: Path, output: Path) -> None:
 def copy_license(prefix: Path, output: Path) -> None:
     candidates = (
         prefix / "COPYING",
+        prefix / "COPYING.txt",
         prefix / "share" / "doc" / "clamav" / "COPYING",
         prefix / "share" / "licenses" / "clamav" / "COPYING",
     )
@@ -135,8 +154,18 @@ def main() -> int:
         shutil.rmtree(output)
     (output / "bin").mkdir(parents=True)
     copy_executable(prefix / "bin" / "clamscan", output / "bin" / "clamscan")
+    copy_executable(prefix / "bin" / "clamdscan", output / "bin" / "clamdscan")
+    copy_executable(prefix / "sbin" / "clamd", output / "bin" / "clamd")
     copy_executable(prefix / "bin" / "freshclam", output / "bin" / "freshclam")
-    bundle_linked_libraries(output, [output / "bin" / "clamscan", output / "bin" / "freshclam"])
+    bundle_linked_libraries(
+        output,
+        [
+            output / "bin" / "clamscan",
+            output / "bin" / "clamdscan",
+            output / "bin" / "clamd",
+            output / "bin" / "freshclam",
+        ],
+    )
     prepare_database(prefix, output)
     copy_license(prefix, output)
     manifest = {

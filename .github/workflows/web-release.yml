@@ -39,6 +39,10 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci --include=optional
+
       - name: Resolve Web version
         id: version
         shell: bash

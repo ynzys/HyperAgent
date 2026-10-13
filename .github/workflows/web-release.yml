@@ -21,10 +21,15 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-22.04
-    outputs:
-      version: ${{ steps.version.outputs.version }}
-      archive: ${{ steps.archive.outputs.path }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: x86_64
+            runner: ubuntu-22.04
+          - architecture: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v5
 
@@ -63,20 +68,21 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Build Linux Web archive
-        run: python scripts/build-web-release.py --version "${{ steps.version.outputs.version }}"
+        run: python scripts/build-web-release.py --version "${{ steps.version.outputs.version }}" --architecture "${{ matrix.architecture }}"
 
       - name: Verify server prerequisites
-        run: .build/web-release/hydroagent-web-*-linux-x86_64/check-server.sh
+        run: .build/web-release/hydroagent-web-*-linux-${{ matrix.architecture }}/check-server.sh
 
       - name: Install packaged Python runtime
         shell: bash
         run: |
           set -euo pipefail
-          package="$(find .build/web-release -maxdepth 1 -type d -name 'hydroagent-web-*-linux-x86_64' -print -quit)"
+          package="$(find .build/web-release -maxdepth 1 -type d -name 'hydroagent-web-*-linux-${{ matrix.architecture }}' -print -quit)"
           python -m venv "$package/venv"
           "$package/venv/bin/pip" install "$package/packages/hydroagent-runtime"
           "$package/venv/bin/pip" install "$package/backend[deepagents]"
           echo "WEB_PACKAGE=$package" >> "$GITHUB_ENV"
+          echo "WEB_ARCHIVE=$(find .build/web-release -maxdepth 1 -type f -name '*.tar.gz' -print -quit)" >> "$GITHUB_ENV"
 
       - name: Smoke test Web UI, API, and Agent Service gateway
         shell: bash
@@ -105,46 +111,22 @@ jobs:
           test "$status" = 401
 
       - name: Upload Web archive artifact
-        id: archive
         shell: bash
         run: |
           set -euo pipefail
-          archive="$(find .build/web-release -maxdepth 1 -type f -name '*.tar.gz' -print -quit)"
+          archive="$WEB_ARCHIVE"
           test -n "$archive"
-          echo "path=$archive" >> "$GITHUB_OUTPUT"
-
-      - name: Create Web download page and latest manifest
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
-            tag="$GITHUB_REF_NAME"
-          else
-            tag="manual-${GITHUB_RUN_ID}"
-          fi
           mkdir -p release-artifacts
-          cp "${{ steps.archive.outputs.path }}" release-artifacts/
-          python scripts/make-web-release-index.py \
-            --version "${{ steps.version.outputs.version }}" \
-            --tag "$tag" \
-            --archive "${{ steps.archive.outputs.path }}" \
-            --out-dir release-artifacts
+          cp "$archive" release-artifacts/
 
       - name: Upload Web archive to workflow
         uses: actions/upload-artifact@v5
         with:
-          name: hydroagent-web-linux-x86_64
-          path: release-artifacts/*
+          name: hydroagent-web-linux-${{ matrix.architecture }}
+          path: release-artifacts/*.tar.gz
           if-no-files-found: error
 
-      - name: Publish GitHub Web release
-        if: startsWith(github.ref, 'refs/tags/web-v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: release-artifacts/*
-          generate_release_notes: true
-
-  publish-oss:
+  publish:
     needs: build
     if: startsWith(github.ref, 'refs/tags/web-v') || (github.event_name == 'workflow_dispatch' && inputs.publish_oss == true)
     runs-on: ubuntu-22.04
@@ -158,8 +140,9 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v5
         with:
-          name: hydroagent-web-linux-x86_64
+          pattern: hydroagent-web-linux-*
           path: release-artifacts
+          merge-multiple: true
 
       - name: Resolve release identity
         id: release
@@ -168,17 +151,32 @@ jobs:
           set -euo pipefail
           if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
             tag="$GITHUB_REF_NAME"
+            version="${tag#web-v}"
           else
             tag="manual-${GITHUB_RUN_ID}"
+            version="${{ inputs.version }}"
+            if [[ -z "$version" ]]; then
+              version="$(python -c 'import json; print(json.load(open("frontend/package.json", encoding="utf-8"))["version"])')"
+            fi
           fi
-          archive="$(find release-artifacts -maxdepth 1 -type f -name '*.tar.gz' -print -quit)"
-          test -n "$archive"
-          manifest_tag="$(python -c 'import json; print(json.load(open("release-artifacts/latest.json", encoding="utf-8"))["tag"])')"
-          [[ "$manifest_tag" == "$tag" ]]
+          mapfile -t archives < <(find release-artifacts -maxdepth 1 -type f -name '*.tar.gz' -print | sort)
+          test "${#archives[@]}" -eq 2
+          python scripts/make-web-release-index.py \
+            --version "$version" \
+            --tag "$tag" \
+            --archive "${archives[0]}" \
+            --archive "${archives[1]}" \
+            --out-dir release-artifacts
           oss_prefix="$(python scripts/product-config.py update.ossPrefix)/web"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "archive=$archive" >> "$GITHUB_OUTPUT"
           echo "oss_prefix=$oss_prefix" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Web release
+        if: startsWith(github.ref, 'refs/tags/web-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-artifacts/*
+          generate_release_notes: true
 
       - name: Validate OSS configuration
         shell: bash
@@ -205,9 +203,11 @@ jobs:
         run: |
           set -euo pipefail
           release_prefix="oss://${OSS_BUCKET}/${{ steps.release.outputs.oss_prefix }}/releases/${{ steps.release.outputs.tag }}"
-          /tmp/ossutil cp -f "${{ steps.release.outputs.archive }}" "$release_prefix/$(basename '${{ steps.release.outputs.archive }}')" \
-            -e "$OSS_ENDPOINT" -i "$OSS_ACCESS_KEY_ID" -k "$OSS_ACCESS_KEY_SECRET" \
-            --sign-version v4 --region "$OSS_REGION" --bigfile-threshold 8M --part-size 8M --parallel 8
+          for archive in release-artifacts/*.tar.gz; do
+            /tmp/ossutil cp -f "$archive" "$release_prefix/$(basename "$archive")" \
+              -e "$OSS_ENDPOINT" -i "$OSS_ACCESS_KEY_ID" -k "$OSS_ACCESS_KEY_SECRET" \
+              --sign-version v4 --region "$OSS_REGION" --bigfile-threshold 8M --part-size 8M --parallel 8
+          done
           /tmp/ossutil cp -f release-artifacts/latest.json "oss://${OSS_BUCKET}/${{ steps.release.outputs.oss_prefix }}/latest.json" \
             -e "$OSS_ENDPOINT" -i "$OSS_ACCESS_KEY_ID" -k "$OSS_ACCESS_KEY_SECRET" \
             --sign-version v4 --region "$OSS_REGION" --cache-control no-cache

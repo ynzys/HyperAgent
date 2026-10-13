@@ -6,8 +6,8 @@ if [[ "$(uname -s)" != "Linux" ]]; then
   echo "FAIL: this checker must run on Linux"; fail=1
 fi
 arch="$(uname -m)"
-if [[ "${arch}" != "x86_64" && "${arch}" != "amd64" ]]; then
-  echo "FAIL: first Web package supports Linux x86_64; detected ${arch}"; fail=1
+if [[ "${arch}" != "x86_64" && "${arch}" != "amd64" && "${arch}" != "aarch64" && "${arch}" != "arm64" ]]; then
+  echo "FAIL: Web package supports Linux x86_64 and aarch64; detected ${arch}"; fail=1
 else
   echo "OK: Linux ${arch}"
 fi

@@ -1,6 +1,6 @@
 # HydroAgent Web Linux 部署包
 
-第一版 Web 原生部署包面向 Linux x86_64，要求 Python 3.11 或更高版本、Python venv 模块和 systemd。Node.js 只参与构建前端，安装后不再需要 Node.js。
+Web 原生部署包支持 Linux x86_64 和 aarch64，要求 Python 3.11 或更高版本、Python venv 模块和 systemd。Node.js 只参与构建前端，安装后不再需要 Node.js。
 
 ```bash
 ./check-server.sh

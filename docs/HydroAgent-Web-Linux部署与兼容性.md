@@ -2,7 +2,7 @@
 
 ## 当前发行基线
 
-第一版原生 Web 部署包目标为 Linux x86_64，要求：
+原生 Web 部署包支持 Linux x86_64 和 aarch64，要求：
 
 - Python 3.11 或更高版本；
 - Python `venv` 模块（Debian/Ubuntu 通常来自 `python3-venv`）；
@@ -13,7 +13,7 @@ Node.js 只在构建前端时使用，安装运行 Web 服务不需要 Node.js�
 
 ## 发行内容
 
-运行 `python scripts/build-web-release.py` 会先构建 `frontend/dist`，然后生成：
+运行 `python scripts/build-web-release.py --architecture x86_64` 或 `--architecture aarch64` 会先构建 `frontend/dist`，然后生成：
 
 ```text
 .build/web-release/hydroagent-web-<version>-linux-x86_64.tar.gz
@@ -23,15 +23,15 @@ Node.js 只在构建前端时使用，安装运行 Web 服务不需要 Node.js�
 
 ## GitHub CI 发布
 
-`.github/workflows/web-linux-package.yml` 用于 PR 和手动验证，只上传 Actions artifact；它不会发布 GitHub Release 或修改 OSS。
+`.github/workflows/web-linux-package.yml` 用于 PR 和手动验证，会分别构建并上传 x86_64、aarch64 两个 Actions artifact；它不会发布 GitHub Release 或修改 OSS。
 
 正式发布使用独立的 `.github/workflows/web-release.yml`，避免触发桌面版的 Tauri 发布链。创建并推送 `web-v<版本>` 标签后，CI 会在 Ubuntu 22.04 上构建、检查服务器依赖、安装目标端 Python 依赖并执行 Web UI、API 和 Agent Service 网关冒烟测试，然后：
 
-- 将归档上传为 GitHub Release 资产；
+- 将 x86_64、aarch64 两个归档上传为 GitHub Release 资产；
 - 将归档上传到 `hydroagent/web/releases/<标签>/`；
 - 将当前 Web 版本清单上传到 `hydroagent/web/latest.json`。
 
-命名约定如下：桌面发行继续使用 `v<版本>`，Web Linux 发行使用 `web-v<版本>`；归档名称为 `hydroagent-web-<版本>-linux-x86_64.tar.gz`。两种标签属于不同发布通道，即使它们暂时共享同一个源代码版本号，也不会互相覆盖 GitHub Release 或 OSS 对象。
+命名约定如下：桌面发行继续使用 `v<版本>`，Web Linux 发行使用 `web-v<版本>`；归档名称为 `hydroagent-web-<版本>-linux-x86_64.tar.gz` 或 `hydroagent-web-<版本>-linux-aarch64.tar.gz`。两种标签属于不同发布通道，即使它们暂时共享同一个源代码版本号，也不会互相覆盖 GitHub Release 或 OSS 对象。
 
 OSS 发布使用仓库已有的 `OSS_ENDPOINT`、`OSS_REGION`、`OSS_BUCKET` 变量，以及 `OSS_ACCESS_KEY_ID`、`OSS_ACCESS_KEY_SECRET` 密钥。普通分支 push 不会发布 OSS；手动运行 workflow 时必须显式勾选 `publish_oss`。
 
@@ -72,6 +72,7 @@ Linux Web 包不使用 Tauri、Rust 或桌面 Runtime sidecar，也不修改现�
 
 | 平台 | Web 源码基础 | 本轮发行状态 |
 |---|---|---|
-| Linux x86_64 | Python/FastAPI/SQLite 跨平台代码 | 已建立原生 tar.gz + systemd 首版流程 |
+| Linux x86_64 | Python/FastAPI/SQLite 跨平台代码 | 已建立 tar.gz + systemd 流程 |
+| Linux aarch64 | Python/FastAPI/SQLite 跨平台代码 | 已建立 tar.gz + systemd 流程 |
 | Windows | Web 源码可运行，已有开发脚本 | 暂不纳入本轮服务器发行包 |
 | macOS | Web 源码具备基础兼容性 | 暂不纳入本轮服务器发行包 |

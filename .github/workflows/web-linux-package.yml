@@ -20,7 +20,15 @@ permissions:
 
 jobs:
   package-and-smoke:
-    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: x86_64
+            runner: ubuntu-22.04
+          - architecture: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v5
 
@@ -39,7 +47,7 @@ jobs:
         run: npm ci --include=optional
 
       - name: Build Linux Web archive
-        run: python scripts/build-web-release.py
+        run: python scripts/build-web-release.py --architecture "${{ matrix.architecture }}"
 
       - name: Verify server prerequisites
         run: .build/web-release/hydroagent-web-*/check-server.sh
@@ -48,7 +56,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          package="$(find .build/web-release -maxdepth 1 -type d -name 'hydroagent-web-*-linux-x86_64' -print -quit)"
+          package="$(find .build/web-release -maxdepth 1 -type d -name 'hydroagent-web-*-linux-${{ matrix.architecture }}' -print -quit)"
           python -m venv "$package/venv"
           "$package/venv/bin/pip" install "$package/packages/hydroagent-runtime"
           "$package/venv/bin/pip" install "$package/backend[deepagents]"
@@ -83,6 +91,6 @@ jobs:
       - name: Upload Linux Web archive
         uses: actions/upload-artifact@v5
         with:
-          name: hydroagent-web-linux-x86_64
-          path: .build/web-release/*.tar.gz
+          name: hydroagent-web-linux-${{ matrix.architecture }}
+          path: .build/web-release/hydroagent-web-*-linux-${{ matrix.architecture }}.tar.gz
           if-no-files-found: error

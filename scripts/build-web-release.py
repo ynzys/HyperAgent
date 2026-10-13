@@ -52,14 +52,14 @@ def copy_tree(source: Path, destination: Path) -> None:
     ))
 
 
-def stage(version: str, *, skip_frontend_build: bool) -> Path:
+def stage(version: str, *, architecture: str, skip_frontend_build: bool) -> Path:
     if not skip_frontend_build:
         build_frontend()
     dist = FRONTEND / "dist"
     if not (dist / "index.html").is_file():
         raise SystemExit("frontend/dist/index.html is missing; run npm run build:web first")
 
-    package_name = f"hydroagent-web-{version}-linux-x86_64"
+    package_name = f"hydroagent-web-{version}-linux-{architecture}"
     package_root = STAGING_ROOT / package_name
     if package_root.exists():
         shutil.rmtree(package_root)
@@ -101,13 +101,19 @@ def archive(package_root: Path, output: Path) -> Path:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--version", default="", help="Archive version; defaults to frontend/package.json")
+    parser.add_argument(
+        "--architecture",
+        choices=("x86_64", "aarch64"),
+        default="x86_64",
+        help="Target Linux architecture label for the deployment archive",
+    )
     parser.add_argument("--output", type=Path, default=None, help="Output .tar.gz path")
     parser.add_argument("--skip-frontend-build", action="store_true")
     args = parser.parse_args()
     version = args.version.strip() or product_version()
     if not version:
         raise SystemExit("Version must not be empty")
-    package_root = stage(version, skip_frontend_build=args.skip_frontend_build)
+    package_root = stage(version, architecture=args.architecture, skip_frontend_build=args.skip_frontend_build)
     output = args.output or (STAGING_ROOT / f"{package_root.name}.tar.gz")
     result = archive(package_root, output.resolve())
     print(f"Built {result}")

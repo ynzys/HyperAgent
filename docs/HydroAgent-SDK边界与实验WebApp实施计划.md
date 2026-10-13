@@ -1,6 +1,8 @@
 # HydroAgent Runtime Package 与实验性 Web App 实施计划
 
-> 状态：目标已确认，准备实施。
+> 公共能力抽取和 SDK/App 职责的完整边界，以 [HydroAgent SDK 与 App 公共能力边界规划](./HydroAgent-SDK与App公共能力边界规划.md) 为准；本文保留既有 SDK 实验记录。当前 Web 交付顺序和多用户设计以 [HydroAgent Web 模式与多用户改造详细设计](./HydroAgent-Web模式与多用户改造详细设计.md) 为准。
+
+> 状态：M0/M1/M2 已完成；桌面 Runtime adapter 已实现并通过回归测试。SDK/Runtime 实验保留但不阻塞 Web 第一版；Web App 改为直接通过 HTTP 复用 HydroAgent Python Web Server，具体方案见新的 Web 模式设计文档。
 >
 > 当前基线：HydroAgent `0.2.52`，桌面端是现有消费者；本计划增加第二个独立消费者：一个位于 HydroAgent 仓库之外的实验性专有 Web App。
 >
@@ -279,6 +281,10 @@ specialized-agent-web
 
 验收：没有未决的“外部 App 是否可以调用”问题；每个公开类型都有归属和用途。
 
+**实施快照（2026-10-09）**：`backend/app/service.py` 中的 `RuntimeService` 构造过程绑定 `Store` 并执行启动恢复、清理和修复；`backend/app/runtime.py` 中的 `RunRequest` 直接暴露 `thread_id`、`project_path`、Profile、能力和附件等内部执行字段。因此它们不会直接成为公共 SDK 合同。GitNexus 对两者的调用关系报告不完整（`lower-bound`，影响风险为 `UNKNOWN`），迁移时需保留兼容面并扩大源码/测试检查。桌面 sidecar 入口是 `backend/runtime_entry.py`，不是公共 Python import 包。
+
+现有 `backend/pyproject.toml` 继续以 `hydroagent-runtime` 发行，必须保持这个发行名以兼容已经安装的桌面后端用户。新的 `packages/hydroagent-runtime` 采用独立 `pyproject.toml` 和 `src` 布局，发行名为 `hydroagent-runtime-sdk`，Python 导入名仍为 `hydroagent_runtime`。两者不能通过同一个 pip distribution 名互相升级或覆盖。当前公开的是配置、数据合同、异常类型和 `RuntimeFacade` Protocol；Protocol 仅声明边界，不代表可执行 Runtime 已交付。
+
 ### M1：Runtime package 骨架
 
 目标：建立可构建、可安装的 package。
@@ -292,6 +298,8 @@ specialized-agent-web
 - package 单独安装测试。
 
 验收：在没有 frontend 和 Tauri 依赖的环境中可以安装并导入 package。
+
+**实施状态**：已完成独立 wheel 构建、公共包 editable 安装、导入检查和 3 项包合同测试。发行身份已修正为 `hydroagent-runtime-sdk`：桌面后端继续保留 `hydroagent-runtime`，避免公共包覆盖已安装的桌面后端。当前是合同/API 骨架，不包含可执行 Runtime Adapter；因此 M1 完成仅表示包可构建、可独立导入，M2 仍需接入可运行的 headless Facade 并通过完整消费者生命周期测试。
 
 ### M2：Facade、配置和事件合同
 
@@ -308,9 +316,11 @@ specialized-agent-web
 
 验收：一个 headless Python consumer 可以完成创建 Session、启动 Run、读取事件、取消和处理 Approval。
 
+**实施状态（2026-10-09）**：已加入 `InProcessRuntime`。它使用消费者显式提供的 `RuntimeConfig.data_dir` 建立独立 SQLite 数据根，持久化 Session/Run/Event/Approval；提供事件 `after` 续传、幂等键、取消、Approval 等待/决定和终态回放。Agent 执行器通过 `RunContext` 注入，只能发出公共事件、检查取消或请求 Approval，不接触桌面 `Store`、`thread_id` 或本机路径。
+
 ### M3：桌面消费者接入
 
-目标：确保 package 边界不会破坏现有桌面端。
+目标：确保 package 边界不会破坏现有桌面端，并让现有执行器可通过公共合同被调用。
 
 交付：
 
@@ -318,6 +328,8 @@ specialized-agent-web
 - 现有桌面 API 的兼容接入；
 - 关键后端回归测试；
 - 桌面开发启动和已有质量门禁通过。
+
+**实施状态（2026-10-09）**：已加入 `backend/app/runtime_sdk_adapter.py`。`DesktopRuntimeAdapter` 将公共 Session/Run/Event/Approval 操作映射到现有 `Store` 与 `RuntimeService`，保留取消、审批和事件续传能力；状态和错误被投影为 SDK 合同，事件中的路径、密钥和内部 action payload 做保守过滤。adapter 采用注入方式，不改变桌面现有 API、SSE 路由或安装包依赖；桌面回归 176 项、SDK 测试 7 项通过。
 
 验收：桌面聊天、审批、取消、恢复和 SSE 回放行为与迁移前一致。
 

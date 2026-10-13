@@ -1,0 +1,111 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AgentServiceAppSettings } from "../AgentServiceAppSettings";
+
+const apiMocks = vi.hoisted(() => ({
+  agentServiceApps: vi.fn(),
+  createAgentServiceApp: vi.fn(),
+  rotateAgentServiceAppKey: vi.fn(),
+  revokeAgentServiceAppKey: vi.fn(),
+  deleteAgentServiceApp: vi.fn(),
+}));
+
+vi.mock("../api", () => ({ api: apiMocks }));
+
+describe("AgentServiceAppSettings", () => {
+  let clipboardDescriptor: PropertyDescriptor | undefined;
+  let secureContextDescriptor: PropertyDescriptor | undefined;
+  let execCommandDescriptor: PropertyDescriptor | undefined;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    secureContextDescriptor = Object.getOwnPropertyDescriptor(window, "isSecureContext");
+    execCommandDescriptor = Object.getOwnPropertyDescriptor(document, "execCommand");
+    apiMocks.agentServiceApps.mockResolvedValue({ items: [{
+      id: "app_1234abcd5678efgh",
+      name: "Test Web App",
+      status: "pending",
+      credential_prefix: "ha1.app_1234abcd5678efgh.AbCd12",
+      created_at: "2026-10-12T00:00:00Z",
+      updated_at: "2026-10-12T00:00:00Z",
+    }] });
+    apiMocks.rotateAgentServiceAppKey.mockResolvedValue({
+      app: { id: "app_1234abcd5678efgh", name: "Test Web App", status: "active" },
+      api_key: "ha1.app_1234abcd5678efgh.AbCd12fake-secret-for-test-only",
+    });
+  });
+
+  afterEach(() => {
+    if (clipboardDescriptor) Object.defineProperty(navigator, "clipboard", clipboardDescriptor);
+    else Reflect.deleteProperty(navigator, "clipboard");
+    if (secureContextDescriptor) Object.defineProperty(window, "isSecureContext", secureContextDescriptor);
+    else Reflect.deleteProperty(window, "isSecureContext");
+    if (execCommandDescriptor) Object.defineProperty(document, "execCommand", execCommandDescriptor);
+    else Reflect.deleteProperty(document, "execCommand");
+  });
+
+  it("displays the stored credential identifier without implying it is the full key", async () => {
+    render(<AgentServiceAppSettings />);
+
+    expect(await screen.findByText((_, element) => element?.tagName === "SMALL" && element.textContent?.includes("应用 ID：app_1234abcd5678efgh"))).toBeInTheDocument();
+    expect(screen.getByText((_, element) => element?.tagName === "SMALL" && element.textContent?.includes("密钥标识（仅用于识别）：ha1.app_1234abcd5678efgh.AbCd12"))).toBeInTheDocument();
+  });
+
+  it("falls back to selecting the key and document copy when clipboard permission is denied", async () => {
+    const writeText = vi.fn().mockRejectedValue(new Error("clipboard permission denied"));
+    const execCommand = vi.fn(() => true);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    Object.defineProperty(window, "isSecureContext", { configurable: true, value: true });
+    Object.defineProperty(document, "execCommand", { configurable: true, value: execCommand });
+
+    render(<AgentServiceAppSettings />);
+    fireEvent.click(await screen.findByRole("button", { name: "签发并显示完整密钥" }));
+    expect(await screen.findByLabelText("新签发的应用密钥")).toHaveValue(
+      "ha1.app_1234abcd5678efgh.AbCd12fake-secret-for-test-only",
+    );
+    expect(screen.getByLabelText("新签发的应用密钥")).toHaveValue("ha1.app_1234abcd5678efgh.AbCd12fake-secret-for-test-only");
+    fireEvent.click(screen.getByRole("button", { name: "隐藏密钥" }));
+    expect(screen.getByLabelText("新签发的应用密钥")).toHaveValue("•".repeat("ha1.app_1234abcd5678efgh.AbCd12fake-secret-for-test-only".length));
+    fireEvent.click(screen.getByRole("button", { name: "显示密钥" }));
+    expect(screen.getByLabelText("新签发的应用密钥")).toHaveValue("ha1.app_1234abcd5678efgh.AbCd12fake-secret-for-test-only");
+    fireEvent.click(screen.getByRole("button", { name: "复制密钥" }));
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "已复制" })).toBeInTheDocument());
+    expect(writeText).toHaveBeenCalledWith("ha1.app_1234abcd5678efgh.AbCd12fake-secret-for-test-only");
+    expect(execCommand).toHaveBeenCalledWith("copy");
+
+  });
+
+  it("labels the stored prefix clearly and keeps the generated app id automatic", async () => {
+    render(<AgentServiceAppSettings />);
+    expect(await screen.findByText((_, element) => element?.tagName === "SMALL" && element.textContent?.includes("密钥标识（仅用于识别）：ha1.app_1234abcd5678efgh.AbCd12"))).toBeInTheDocument();
+    expect(screen.queryByText(/密钥标识（仅用于识别）：.*…/)).not.toBeInTheDocument();
+    expect(screen.getByText(/应用 ID 由系统自动生成/)).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("例如：我的 Web 应用")).toBeInTheDocument();
+    expect(screen.queryByText(/岩土服务端环境变量/)).not.toBeInTheDocument();
+  });
+
+  it("can collapse an issued key and explains that rotation cannot be undone", async () => {
+    render(<AgentServiceAppSettings />);
+    fireEvent.click(await screen.findByRole("button", { name: "签发并显示完整密钥" }));
+    expect(await screen.findAllByRole("button", { name: "关闭" })).toHaveLength(1);
+    expect(screen.getByText(/关闭后无法再次显示完整密钥/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+    expect(screen.queryByLabelText("新签发的应用密钥")).not.toBeInTheDocument();
+  });
+
+  it("deletes registered apps after confirmation and keeps historical sessions server-side", async () => {
+    apiMocks.deleteAgentServiceApp.mockResolvedValue({ id: "app_1234abcd5678efgh", deleted: true });
+    const confirmDescriptor = Object.getOwnPropertyDescriptor(window, "confirm");
+    const confirm = vi.fn(() => true);
+    Object.defineProperty(window, "confirm", { configurable: true, value: confirm });
+    render(<AgentServiceAppSettings />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "删除" }));
+    await waitFor(() => expect(apiMocks.deleteAgentServiceApp).toHaveBeenCalledWith("app_1234abcd5678efgh"));
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("已有历史会话会保留"));
+    if (confirmDescriptor) Object.defineProperty(window, "confirm", confirmDescriptor);
+    else Reflect.deleteProperty(window, "confirm");
+  });
+});

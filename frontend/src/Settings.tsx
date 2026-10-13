@@ -13,6 +13,8 @@ import { ScheduleSettings } from "./ScheduleSettings";
 import { ImSettings } from "./ImSettings";
 import { AudioTranscriptionSettings } from "./AudioTranscriptionSettings";
 import { VideoUnderstandingSettings } from "./VideoUnderstandingSettings";
+import { AgentServiceAppSettings } from "./AgentServiceAppSettings";
+import { IS_WEB_MODE } from "./product";
 import { localeLabels, type LocalePreference, type MessageKey, SUPPORTED_LOCALES, useI18n } from "./i18n";
 import type { UpdateCheckInfo } from "./useStartupUpdateCheck";
 import "./Settings.css";
@@ -118,7 +120,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
   const { preference, setPreference, t } = useI18n();
   const permissionTitle = (preset: ProjectPermissionPreset) => preset === "controlled" ? t("settings.permissionControlled") : t("settings.permissionFullAccess");
   const permissionDetail = (preset: ProjectPermissionPreset) => preset === "controlled" ? t("settings.permissionControlledDetail") : t("settings.permissionFullAccessDetail");
-  const [section, setSection] = useState<"models" | "context" | "web" | "im" | "audio" | "video" | "environment" | "permissions" | "skills" | "agents" | "mcp" | "schedules" | "appearance" | "updates">("models");
+  const [section, setSection] = useState<"models" | "context" | "web" | "im" | "audio" | "video" | "environment" | "permissions" | "skills" | "agents" | "mcp" | "schedules" | "appearance" | "updates" | "agent-apps">("models");
   const [selectedId, setSelectedId] = useState<string | null>(
     profiles.find((profile) => profile.is_default)?.id || profiles[0]?.id || null,
   );
@@ -908,13 +910,14 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
           <button type="button" className={section === "schedules" ? "selected" : ""} onClick={() => setSection("schedules")} aria-current={section === "schedules" ? "page" : undefined}><Clock size={16} /><span>{t("settings.schedules")}</span></button>
           <button type="button" className={section === "appearance" ? "selected" : ""} onClick={() => setSection("appearance")} aria-current={section === "appearance" ? "page" : undefined}><Palette size={16} /><span>{t("settings.appearance")}</span></button>
           <button type="button" className={section === "updates" ? "selected" : ""} onClick={() => setSection("updates")} aria-current={section === "updates" ? "page" : undefined}><Download size={16} /><span>{t("settings.updates")}</span>{startupUpdate?.available && <span className="settings-nav-update-dot" role="status" title={t("settings.updateAvailable")} aria-label={t("settings.updateAvailable")} />}</button>
+          {IS_WEB_MODE && <button type="button" className={section === "agent-apps" ? "selected" : ""} onClick={() => setSection("agent-apps")} aria-current={section === "agent-apps" ? "page" : undefined}><KeyRound size={16} /><span>应用接入</span></button>}
       </nav>
       <div className="settings-navigation-foot">
         <button type="button" className="settings-back settings-back-footer" onClick={onClose}><CornerDownLeft size={16} /> <span>{t("settings.backToApp")}</span></button>
       </div>
     </aside>
     <section className="settings-content" aria-label={t("settings.title")}>
-      {section === "models" ? <section className="settings-page">
+      {section === "agent-apps" ? <AgentServiceAppSettings /> : section === "models" ? <section className="settings-page">
         <header className="settings-page-header"><div><span className="eyebrow">{t("settings.runtime")}</span><h1>{t("settings.models")}</h1><p>{t("settings.manageProfiles")}</p></div></header>
         <div className="profile-layout">
           <aside className="profile-list">

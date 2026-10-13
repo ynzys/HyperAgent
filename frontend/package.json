@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "build:web": "tsc -b && vite build --mode web",
     "test": "vitest run",
     "smoke:tauri": "node scripts/tauri-smoke.mjs",
     "tauri": "tauri"

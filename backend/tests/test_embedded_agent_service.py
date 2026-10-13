@@ -1,0 +1,170 @@
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+
+
+def _admin_headers(main):
+    return {main.RUNTIME_WRITE_TOKEN_HEADER: main.RUNTIME_WRITE_TOKEN}
+
+
+def test_embedded_agent_sessions_are_owned_by_registered_app_keys(monkeypatch, tmp_path):
+    from app import main
+
+    monkeypatch.setattr(main, "WEB_MODE", True)
+    monkeypatch.setattr(main, "WEB_CONFIG", SimpleNamespace(project_root=tmp_path / "web-projects"))
+    client = TestClient(main.app)
+    admin_headers = _admin_headers(main)
+
+    denied_admin_list = client.get(
+        "/admin/agent-service-apps",
+        headers={main.RUNTIME_WRITE_TOKEN_HEADER: "invalid-admin-token"},
+    )
+    assert denied_admin_list.status_code == 403
+    app_created = client.post(
+        "/admin/agent-service-apps",
+        headers=admin_headers,
+        json={"name": "Integration Geotech App"},
+    )
+    assert app_created.status_code == 200
+    app_record = app_created.json()["app"]
+    app_key = app_created.json()["api_key"]
+    assert app_record["status"] == "active"
+    assert "credential_hash" not in app_record
+    assert app_key.startswith(app_record["credential_prefix"])
+    assert app_record["credential_prefix"] == app_key[:32]
+
+    external_key = "geotech-test-private-resume"
+    denied = client.post("/agent/v1/sessions", json={"external_key": external_key})
+    assert denied.status_code == 401
+
+    headers = {"X-HydroAgent-App-Key": app_key}
+    created = client.post(
+        "/agent/v1/sessions",
+        headers=headers,
+        json={"external_key": external_key, "context": "project facts v1"},
+    )
+    assert created.status_code == 200
+    first = created.json()
+    assert first["app_id"] == app_record["id"]
+    assert first["resumed"] is False
+
+    resumed = client.post(
+        "/agent/v1/sessions",
+        headers=headers,
+        json={"external_key": external_key, "context": "project facts v2"},
+    )
+    assert resumed.status_code == 200
+    assert resumed.json()["session_id"] == first["session_id"]
+    assert resumed.json()["resumed"] is True
+
+    detail = client.get(f"/agent/v1/sessions/{first['session_id']}", headers=headers)
+    assert detail.status_code == 200
+    assert detail.json()["context"] == "project facts v2"
+    assert detail.json()["conversation"]["messages"] == []
+
+    second_app = client.post(
+        "/admin/agent-service-apps",
+        headers=admin_headers,
+        json={"name": "Another Authorized App"},
+    ).json()
+    other_headers = {"X-HydroAgent-App-Key": second_app["api_key"]}
+    same_external_key = client.post(
+        "/agent/v1/sessions",
+        headers=other_headers,
+        json={"external_key": external_key, "context": "another app's independent context"},
+    )
+    assert same_external_key.status_code == 200
+    assert same_external_key.json()["session_id"] != first["session_id"]
+    assert same_external_key.json()["app_id"] == second_app["app"]["id"]
+    assert client.get(f"/agent/v1/sessions/{first['session_id']}", headers=other_headers).status_code == 404
+    assert client.get("/agent/v1/runs/not-a-run", headers=headers).status_code == 404
+
+def test_agent_service_app_keys_are_one_time_and_rotation_invalidates_old_key(monkeypatch):
+    from app import main
+
+    monkeypatch.setattr(main, "WEB_MODE", True)
+    client = TestClient(main.app)
+    headers = _admin_headers(main)
+    app_record = client.post(
+        "/admin/agent-service-apps", headers=headers, json={"name": "Key Rotation Test"}
+    ).json()
+    old_key = app_record["api_key"]
+    assert old_key.startswith(app_record["app"]["credential_prefix"])
+    rotated = client.post(
+        f"/admin/agent-service-apps/{app_record['app']['id']}/credential", headers=headers
+    ).json()
+    assert rotated["app"]["credential_prefix"] != app_record["app"]["credential_prefix"]
+    assert rotated["api_key"].startswith(rotated["app"]["credential_prefix"])
+    assert client.post(
+        "/agent/v1/sessions",
+        headers={"X-HydroAgent-App-Key": old_key},
+        json={"external_key": "rotation-test"},
+    ).status_code == 401
+
+
+def test_deleting_app_revokes_key_hides_app_and_preserves_sessions(tmp_path):
+    from app.store import Store
+
+    store = Store(tmp_path / "delete-app.sqlite3")
+    app = store.create_agent_service_app("delete-test", "Delete Test")
+    store.save_agent_service_app_credential("delete-test", "credential-hash", "ha1.delete-test.prefix")
+    project_path = tmp_path / "project"
+    project_path.mkdir()
+    project = store.open_project(str(project_path))
+    conversation = store.create_conversation(project.id)
+    store.upsert_embedded_agent_session({
+        "session_id": "session-to-preserve",
+        "app_id": app["id"],
+        "external_key": "external-history-key",
+        "conversation_id": conversation.id,
+        "project_id": project.id,
+        "agent_name": "specialized-geotech-assistant",
+        "context": "historical context",
+    })
+
+    assert store.delete_agent_service_app(app["id"]) == {"id": app["id"], "deleted": True}
+    assert store.list_agent_service_apps() == []
+    assert store.agent_service_app_credential(app["id"]) is None
+    assert store.embedded_agent_session("session-to-preserve", app["id"])["context"] == "historical context"
+    with pytest.raises(KeyError):
+        store.delete_agent_service_app(app["id"])
+
+
+def test_delete_app_admin_route(monkeypatch):
+    from app import main
+
+    monkeypatch.setattr(main, "WEB_MODE", True)
+    monkeypatch.setattr(main.store, "delete_agent_service_app", lambda app_id: {"id": app_id, "deleted": True})
+    client = TestClient(main.app)
+    headers = _admin_headers(main)
+
+    denied = client.delete("/admin/agent-service-apps/app_test", headers={main.RUNTIME_WRITE_TOKEN_HEADER: "invalid"})
+    assert denied.status_code == 403
+    deleted = client.delete("/admin/agent-service-apps/app_test", headers=headers)
+    assert deleted.status_code == 200
+    assert deleted.json() == {"id": "app_test", "deleted": True}
+
+
+def test_agent_service_and_admin_cors_preflights_reach_cors_middleware(monkeypatch):
+    from app import main
+
+    monkeypatch.setattr(main, "WEB_MODE", True)
+    origin = "http://localhost:7173"
+    client = TestClient(main.app)
+
+    for path, requested_headers, method in (
+        ("/admin/agent-service-apps", "x-hydroagent-runtime-token", "GET"),
+        ("/agent/v1/sessions", "x-hydroagent-app-key,content-type", "POST"),
+    ):
+        response = client.options(
+            path,
+            headers={
+                "Origin": origin,
+                "Access-Control-Request-Method": method,
+                "Access-Control-Request-Headers": requested_headers,
+                main.RUNTIME_WRITE_TOKEN_HEADER: "invalid-admin-token",
+            },
+        )
+        assert response.status_code == 200
+        assert response.headers["access-control-allow-origin"] == origin

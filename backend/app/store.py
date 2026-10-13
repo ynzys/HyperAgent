@@ -69,7 +69,7 @@ from .product import LOGGER_NAME, TECHNICAL_PREFIX, rename_legacy_env_name
 
 logger = logging.getLogger(f"{LOGGER_NAME}.store")
 
-SCHEMA_VERSION = 26
+SCHEMA_VERSION = 28
 MIGRATION_BACKUP_DIR_NAME = "migration-backups"
 
 # Run states that mean "this conversation is busy right now".
@@ -275,6 +275,30 @@ class Store:
               lifecycle_state TEXT NOT NULL, model_profile_id TEXT REFERENCES model_profiles(id),
               model_id TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, archived_at TEXT,
               list_order INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS agent_service_apps (
+              id TEXT PRIMARY KEY,
+              name TEXT NOT NULL,
+              status TEXT NOT NULL CHECK (status IN ('pending', 'active', 'revoked')),
+              credential_hash TEXT,
+              credential_prefix TEXT,
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL,
+              last_used_at TEXT,
+              revoked_at TEXT,
+              deleted_at TEXT
+            );
+            CREATE TABLE IF NOT EXISTS embedded_agent_sessions (
+              session_id TEXT PRIMARY KEY,
+              app_id TEXT NOT NULL REFERENCES agent_service_apps(id),
+              external_key TEXT NOT NULL,
+              conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+              project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+              agent_name TEXT NOT NULL,
+              context TEXT NOT NULL DEFAULT '',
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL,
+              UNIQUE(app_id, external_key)
             );
             CREATE TABLE IF NOT EXISTS runtime_bindings (
               conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
@@ -489,6 +513,9 @@ class Store:
             self.conn.execute("ALTER TABLE im_inbound_deduplication ADD COLUMN message_id TEXT")
         if "run_id" not in inbound_columns:
             self.conn.execute("ALTER TABLE im_inbound_deduplication ADD COLUMN run_id TEXT")
+        app_columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(agent_service_apps)")}
+        if "deleted_at" not in app_columns:
+            self.conn.execute("ALTER TABLE agent_service_apps ADD COLUMN deleted_at TEXT")
         if version < 2:
             self._migrate_model_profiles_to_provider_registry()
         if version < 3:
@@ -567,6 +594,10 @@ class Store:
               ON artifacts(run_id);
             CREATE INDEX IF NOT EXISTS idx_conversations_project
               ON conversations(project_id, lifecycle_state, list_order, id);
+            CREATE INDEX IF NOT EXISTS idx_embedded_agent_sessions_conversation
+              ON embedded_agent_sessions(conversation_id);
+            CREATE INDEX IF NOT EXISTS idx_embedded_agent_sessions_app
+              ON embedded_agent_sessions(app_id, updated_at);
             CREATE INDEX IF NOT EXISTS idx_schedules_due
               ON schedules(enabled, next_run_at, id);
             CREATE INDEX IF NOT EXISTS idx_schedules_project
@@ -585,6 +616,132 @@ class Store:
         )
         self.conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         self.conn.commit()
+
+    def ensure_agent_service_app(self, app_id: str, name: str) -> dict[str, Any]:
+        timestamp = now()
+        self.conn.execute(
+            """INSERT INTO agent_service_apps(id, name, status, created_at, updated_at)
+               VALUES (?, ?, 'pending', ?, ?)
+               ON CONFLICT(id) DO UPDATE SET name = excluded.name, updated_at = excluded.updated_at""",
+            (app_id, name.strip(), timestamp, timestamp),
+        )
+        self.conn.commit()
+        return self.agent_service_app(app_id)
+
+    def create_agent_service_app(self, app_id: str, name: str) -> dict[str, Any]:
+        timestamp = now()
+        self.conn.execute(
+            "INSERT INTO agent_service_apps(id, name, status, created_at, updated_at) VALUES (?, ?, 'pending', ?, ?)",
+            (app_id, name.strip(), timestamp, timestamp),
+        )
+        self.conn.commit()
+        return self.agent_service_app(app_id)
+
+    def agent_service_app(self, app_id: str) -> dict[str, Any]:
+        row = self.conn.execute(
+            "SELECT id, name, status, credential_prefix, created_at, updated_at, last_used_at, revoked_at FROM agent_service_apps WHERE id = ? AND deleted_at IS NULL",
+            (app_id,),
+        ).fetchone()
+        if not row:
+            raise KeyError("Agent Service app not found")
+        return dict(row)
+
+    def agent_service_app_credential(self, app_id: str) -> dict[str, Any] | None:
+        row = self.conn.execute(
+            "SELECT id, status, credential_hash FROM agent_service_apps WHERE id = ? AND deleted_at IS NULL",
+            (app_id,),
+        ).fetchone()
+        return dict(row) if row else None
+
+    def list_agent_service_apps(self) -> list[dict[str, Any]]:
+        return [dict(row) for row in self.conn.execute(
+            "SELECT id, name, status, credential_prefix, created_at, updated_at, last_used_at, revoked_at FROM agent_service_apps WHERE deleted_at IS NULL ORDER BY created_at, id"
+        ).fetchall()]
+
+    def save_agent_service_app_credential(self, app_id: str, credential_hash: str, prefix: str) -> dict[str, Any]:
+        timestamp = now()
+        changed = self.conn.execute(
+            """UPDATE agent_service_apps SET status = 'active', credential_hash = ?, credential_prefix = ?,
+               updated_at = ?, revoked_at = NULL WHERE id = ? AND deleted_at IS NULL""",
+            (credential_hash, prefix, timestamp, app_id),
+        ).rowcount
+        if not changed:
+            raise KeyError("Agent Service app not found")
+        self.conn.commit()
+        return self.agent_service_app(app_id)
+
+    def revoke_agent_service_app(self, app_id: str) -> dict[str, Any]:
+        timestamp = now()
+        changed = self.conn.execute(
+            """UPDATE agent_service_apps SET status = 'revoked', credential_hash = NULL,
+               updated_at = ?, revoked_at = ? WHERE id = ? AND deleted_at IS NULL""",
+            (timestamp, timestamp, app_id),
+        ).rowcount
+        if not changed:
+            raise KeyError("Agent Service app not found")
+        self.conn.commit()
+        return self.agent_service_app(app_id)
+
+    def delete_agent_service_app(self, app_id: str) -> dict[str, Any]:
+        timestamp = now()
+        changed = self.conn.execute(
+            """UPDATE agent_service_apps SET status = 'revoked', credential_hash = NULL,
+               updated_at = ?, revoked_at = ?, deleted_at = ?
+               WHERE id = ? AND deleted_at IS NULL""",
+            (timestamp, timestamp, timestamp, app_id),
+        ).rowcount
+        if not changed:
+            raise KeyError("Agent Service app not found")
+        self.conn.commit()
+        return {"id": app_id, "deleted": True}
+
+    def mark_agent_service_app_used(self, app_id: str) -> None:
+        self.conn.execute("UPDATE agent_service_apps SET last_used_at = ? WHERE id = ?", (now(), app_id))
+        self.conn.commit()
+
+    def upsert_embedded_agent_session(self, record: dict[str, Any]) -> dict[str, Any]:
+        timestamp = now()
+        self.conn.execute(
+            """INSERT INTO embedded_agent_sessions
+               (session_id, app_id, external_key, conversation_id, project_id, agent_name, context, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(app_id, external_key) DO UPDATE SET
+                 session_id = excluded.session_id, conversation_id = excluded.conversation_id,
+                 project_id = excluded.project_id, agent_name = excluded.agent_name,
+                 context = excluded.context, updated_at = excluded.updated_at""",
+            (record["session_id"], record["app_id"], record["external_key"], record["conversation_id"],
+             record["project_id"], record["agent_name"], record.get("context", ""),
+             record.get("created_at", timestamp), timestamp),
+        )
+        self.conn.commit()
+        return self.embedded_agent_session_by_external_key(record["app_id"], record["external_key"])
+
+    def embedded_agent_session_by_external_key(self, app_id: str, external_key: str) -> dict[str, Any] | None:
+        row = self.conn.execute(
+            "SELECT * FROM embedded_agent_sessions WHERE app_id = ? AND external_key = ?",
+            (app_id, external_key),
+        ).fetchone()
+        return dict(row) if row else None
+
+    def embedded_agent_session(self, session_id: str, app_id: str | None = None) -> dict[str, Any] | None:
+        if app_id:
+            row = self.conn.execute(
+                "SELECT * FROM embedded_agent_sessions WHERE session_id = ? AND app_id = ?",
+                (session_id, app_id),
+            ).fetchone()
+        else:
+            row = self.conn.execute("SELECT * FROM embedded_agent_sessions WHERE session_id = ?", (session_id,)).fetchone()
+        return dict(row) if row else None
+
+    def embedded_agent_session_for_conversation(self, conversation_id: str, app_id: str | None = None) -> dict[str, Any] | None:
+        if app_id:
+            row = self.conn.execute(
+                "SELECT * FROM embedded_agent_sessions WHERE conversation_id = ? AND app_id = ?",
+                (conversation_id, app_id),
+            ).fetchone()
+        else:
+            row = self.conn.execute("SELECT * FROM embedded_agent_sessions WHERE conversation_id = ?", (conversation_id,)).fetchone()
+        return dict(row) if row else None
 
     def _migrate_model_profiles_to_provider_registry(self) -> None:
         """Normalize legacy provider labels into the explicit provider registry."""

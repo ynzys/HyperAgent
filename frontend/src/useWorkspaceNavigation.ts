@@ -6,6 +6,7 @@ import { forEachWithConcurrency } from "./async-pool";
 import { LatestOrderWriteQueue } from "./order-write-queue";
 import { previewWorkspaceKey, type AppAction, type AppState } from "./app-state";
 import { useI18n } from "./i18n";
+import { IS_WEB_MODE } from "./product";
 
 export type ActiveConversationDrag = { projectId: string; conversationId: string } | null;
 
@@ -72,7 +73,9 @@ export function useWorkspaceNavigation({
     dispatch({ type: "SET", key: "isChoosingFolder", value: true });
     dispatch({ type: "SET", key: "notice", value: null });
     try {
-      const data = await api.chooseProjectFolder();
+      const data = IS_WEB_MODE
+        ? await createWebProject()
+        : await api.chooseProjectFolder();
       if (data.cancelled || !data.project || !data.conversations) return;
       updateProjectListState("active");
       dispatch({ type: "SET", key: "projects", value: await api.projects() });
@@ -82,6 +85,13 @@ export function useWorkspaceNavigation({
     } finally {
       dispatch({ type: "SET", key: "isChoosingFolder", value: false });
     }
+  }
+
+  async function createWebProject(): Promise<{ cancelled: boolean; project?: Project; conversations?: Conversation[] }> {
+    const name = window.prompt(t("workspace.newServerProjectPrompt"), "")?.trim();
+    if (!name) return { cancelled: true };
+    const result = await api.createWebProject(name);
+    return { cancelled: false, ...result };
   }
 
   async function changeProjectListState(nextState: ProjectListState) {

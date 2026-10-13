@@ -1,7 +1,7 @@
 import { isRunEventKind, RUN_EVENT_SOURCE_KINDS, parseRunEventFrame, type RunEvent } from "./run-events";
-import { PRODUCT_NAME, RUNTIME_WRITE_TOKEN_HEADER, viteEnvName } from "./product";
+import { IS_WEB_MODE, PRODUCT_NAME, RUNTIME_WRITE_TOKEN_HEADER, viteEnvName } from "./product";
 
-const API = (import.meta.env[viteEnvName("API_URL")] as string | undefined) || "http://127.0.0.1:8765";
+const API = (import.meta.env[viteEnvName("API_URL")] as string | undefined) || (IS_WEB_MODE ? window.location.origin : "http://127.0.0.1:8765");
 const SMOKE_PROJECT_PATH = (import.meta.env[viteEnvName("SMOKE_PROJECT_PATH")] as string | undefined)?.trim();
 export const CANCEL_REQUEST_TIMEOUT_MS = 8_000;
 export const EVENT_STREAM_STALL_MS = 8_000;
@@ -287,6 +287,7 @@ export type ProfileInput = Partial<Profile> & {
   discovered_models?: Array<Pick<ModelCapability, "model_id" | "context_window">>;
 };
 export type ChooseProjectResult = { cancelled: boolean; project?: Project; conversations?: Conversation[] };
+export type CreateWebProjectResult = { project: Project; conversations: Conversation[] };
 export type ModelCapability = {
   model_id: string;
   context_window: number | null;
@@ -316,6 +317,7 @@ export type PermissionDecision = "allow" | "interrupt" | "deny";
 export type ExecutionBackend = "filesystem" | "local_shell";
 export type ProjectPermissionPreset = "controlled" | "full_access";
 export type WebSearchProvider = "duckduckgo" | "tavily";
+export type AgentServiceApp = { id: string; name: string; status: "pending" | "active" | "revoked"; credential_prefix?: string | null; created_at: string; updated_at: string; last_used_at?: string | null; revoked_at?: string | null };
 export type PermissionPolicy = {
   execution_backend: ExecutionBackend;
   filesystem_read: PermissionDecision;
@@ -1139,6 +1141,11 @@ async function snapshotProjectImageAttachment(conversationId: string, projectId:
 }
 
 export const api = {
+  agentServiceApps: () => request<{ items: AgentServiceApp[] }>("/admin/agent-service-apps", undefined, false, true),
+  createAgentServiceApp: (name: string) => request<{ app: AgentServiceApp; api_key: string }>("/admin/agent-service-apps", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) }, false, true),
+  rotateAgentServiceAppKey: (id: string) => request<{ app: AgentServiceApp; api_key: string }>(`/admin/agent-service-apps/${encodeURIComponent(id)}/credential`, { method: "POST" }, false, true),
+  revokeAgentServiceAppKey: (id: string) => request<{ app: AgentServiceApp }>(`/admin/agent-service-apps/${encodeURIComponent(id)}/revoke`, { method: "POST" }, false, true),
+  deleteAgentServiceApp: (id: string) => request<{ id: string; deleted: boolean }>(`/admin/agent-service-apps/${encodeURIComponent(id)}`, { method: "DELETE" }, false, true),
   audioTranscriptionProfiles: () => request<AudioTranscriptionProfile[]>("/audio-transcription-profiles"),
   saveAudioTranscriptionProfile: (profile: AudioTranscriptionProfileInput) => request<AudioTranscriptionProfile>("/audio-transcription-profiles", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(profile) }),
   activateAudioTranscriptionProfile: (id: string) => request<AudioTranscriptionProfile>(`/audio-transcription-profiles/${id}/activate`, { method: "POST" }),
@@ -1153,6 +1160,7 @@ export const api = {
   projects: (state: ProjectListState = "active") => request<Project[]>(`/projects?state=${state}`, undefined, false, false, (body) => expectArray(body, "project list response", validateProject)),
   reorderProjects: (state: ProjectListState, projectIds: string[]) => request<Project[]>("/projects/order", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state, project_ids: projectIds }) }, false, false, (body) => expectArray(body, "project order response", validateProject)),
   chooseProjectFolder,
+  createWebProject: (name: string) => request<CreateWebProjectResult>("/web/projects", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) }, false, false, validateOpenProjectResponse),
   chooseSkillDirectory,
   chooseMcpFile,
   openProject: (path: string) => request<{ project: Project; conversations: Conversation[] }>("/projects/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) }, false, false, validateOpenProjectResponse),

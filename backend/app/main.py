@@ -107,6 +107,49 @@ if WEB_CONFIG is not None:
     # keeps Web state isolated even when the launcher only supplies WEB_* vars.
     os.environ["HYDROAGENT_DATA_DIR"] = str(WEB_CONFIG.data_dir)
 
+_agent_service_visibility_lock = threading.Lock()
+
+
+def _agent_service_visibility_path() -> Path | None:
+    data_dir = getattr(WEB_CONFIG, "data_dir", None)
+    return Path(data_dir) / "agent-service-management.json" if data_dir else None
+
+
+def _agent_service_projects_visible() -> bool:
+    path = _agent_service_visibility_path()
+    if path is None:
+        return False
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+        return value.get("show_projects") is True if isinstance(value, dict) else False
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError):
+        logger.warning("Unable to read Agent Service visibility preference; defaulting to hidden", exc_info=True)
+        return False
+
+
+def _save_agent_service_projects_visibility(visible: bool) -> None:
+    path = _agent_service_visibility_path()
+    if path is None:
+        raise HTTPException(404, "Agent Service app management is only available in Web mode")
+    with _agent_service_visibility_lock:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary_path = path.with_suffix(".tmp")
+        temporary_path.write_text(json.dumps({"show_projects": visible}, ensure_ascii=False), encoding="utf-8")
+        temporary_path.replace(path)
+
+
+def _is_agent_service_project(project: Any) -> bool:
+    if not WEB_MODE or WEB_CONFIG is None:
+        return False
+    root = (Path(WEB_CONFIG.project_root) / "agent-service-projects").resolve()
+    try:
+        Path(project.canonical_path).resolve().relative_to(root)
+        return True
+    except (AttributeError, OSError, ValueError):
+        return False
+
 if TYPE_CHECKING:
     from .models import Run
 
@@ -140,6 +183,10 @@ class AgentServiceAppCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str = Field(min_length=1, max_length=120)
+
+
+class AgentServiceProjectVisibilityRequest(BaseModel):
+    visible: bool
 
 # env_name("DATA_DIR") names the exact local state directory. Keep DATA_ROOT as
 # a public health-check alias while the runtime state lives directly beneath it.
@@ -529,16 +576,21 @@ if WEB_MODE:
                         **value, "app_id": app_id, "external_key": external_key,
                         "context": str(value.get("context") or ""),
                     })
+                except sqlite3.IntegrityError:
+                    store.conn.rollback()
+                    logger.warning("Skipping legacy embedded Agent session that no longer has valid Store references")
                 except (KeyError, ValueError):
                     logger.warning("Skipping legacy embedded Agent session that no longer has valid Store references")
     except (OSError, ValueError):
         pass
 
 
-def _embedded_agent_project(app_id: str, external_key: str):
+def _embedded_agent_project(app_id: str):
     if not WEB_MODE or WEB_CONFIG is None:
         raise HTTPException(404, "Embedded Agent service is only available in Web mode")
-    digest = hashlib.sha256(f"{app_id}:{external_key}".encode("utf-8")).hexdigest()[:24]
+    # An embedding application owns one stable workspace; each external key
+    # represents a conversation within that workspace, not a new project.
+    digest = hashlib.sha256(app_id.encode("utf-8")).hexdigest()[:24]
     root = WEB_CONFIG.project_root / "agent-service-projects" / digest
     root.mkdir(parents=True, exist_ok=True)
     return store.open_project(str(root))
@@ -574,6 +626,21 @@ def list_agent_service_apps():
     if not WEB_MODE:
         raise HTTPException(404, "Agent Service app management is only available in Web mode")
     return {"items": store.list_agent_service_apps()}
+
+
+@app.get("/admin/agent-service-apps/visibility")
+def get_agent_service_project_visibility():
+    if not WEB_MODE:
+        raise HTTPException(404, "Agent Service app management is only available in Web mode")
+    return {"show_projects": _agent_service_projects_visible()}
+
+
+@app.put("/admin/agent-service-apps/visibility")
+def save_agent_service_project_visibility(body: AgentServiceProjectVisibilityRequest):
+    if not WEB_MODE:
+        raise HTTPException(404, "Agent Service app management is only available in Web mode")
+    _save_agent_service_projects_visibility(body.visible)
+    return {"show_projects": body.visible}
 
 
 @app.post("/admin/agent-service-apps")
@@ -641,7 +708,7 @@ def create_embedded_agent_session(body: AgentServiceSessionRequest, request: Req
             existing["agent_name"] = body.agent_name
             store.upsert_embedded_agent_session(existing)
             return {**existing, "resumed": True}
-        project = _embedded_agent_project(app_id, body.external_key)
+        project = _embedded_agent_project(app_id)
         conversation = store.create_conversation(project.id)
         if body.title.strip():
             conversation = store.rename_conversation(conversation.id, body.title.strip())
@@ -657,6 +724,18 @@ def create_embedded_agent_session(body: AgentServiceSessionRequest, request: Req
         }
         store.upsert_embedded_agent_session(record)
         return {**record, "resumed": False}
+
+
+@app.get("/agent/v1/sessions")
+def list_embedded_agent_sessions(
+    request: Request,
+    external_key_prefix: str | None = Query(default=None, max_length=512),
+):
+    """List sessions owned by the authenticated embedding application."""
+
+    app_id = str(request.state.agent_service_app_id)
+    items = store.embedded_agent_sessions_for_app(app_id, external_key_prefix)
+    return {"items": items}
 
 
 @app.get("/agent/v1/sessions/{session_id}")
@@ -677,6 +756,26 @@ def get_embedded_agent_session(session_id: str, request: Request):
                         message["content"] = question
             return {**record, "conversation": public_detail}
     raise HTTPException(404, api_error("agent_session_not_found", "Embedded Agent session not found"))
+
+
+@app.delete("/agent/v1/sessions/{session_id}")
+async def delete_embedded_agent_session(session_id: str, request: Request):
+    """Delete only a session owned by the authenticated embedding application."""
+
+    app_id = str(request.state.agent_service_app_id)
+    with _embedded_agent_lock:
+        record = store.embedded_agent_session(session_id, app_id)
+        if record is None:
+            raise HTTPException(404, api_error("agent_session_not_found", "Embedded Agent session not found"))
+        try:
+            await service.delete_conversation(record["conversation_id"])
+        except KeyError as exc:
+            raise HTTPException(404, api_error("agent_session_not_found", "Embedded Agent session not found")) from exc
+        except RuntimeError as exc:
+            raise HTTPException(409, api_error("agent_session_unavailable", str(exc))) from exc
+        except CheckpointCleanupError as exc:
+            raise HTTPException(500, "Unable to clear the session runtime state; the session was not deleted.") from exc
+    return {"ok": True}
 
 
 @app.get("/agent/v1/runs/{run_id}")
@@ -2041,7 +2140,10 @@ async def refresh_mcp_server(scope: Literal["global", "project"], server_id: str
 @app.get("/projects")
 def list_projects(state: str | None = None, archived: bool = False):
     try:
-        return store.projects(state=state or ("archived" if archived else "active"))
+        projects = store.projects(state=state or ("archived" if archived else "active"))
+        if WEB_MODE and not _agent_service_projects_visible():
+            projects = [project for project in projects if not _is_agent_service_project(project)]
+        return projects
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
 

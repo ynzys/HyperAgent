@@ -165,6 +165,34 @@ export function App() {
   });
   workspaceRef.current = workspace;
 
+  useEffect(() => {
+    const onExternalProjectVisibilityChange = (event: Event) => {
+      const visible = (event as CustomEvent<{ visible?: boolean }>).detail?.visible === true;
+      void (async () => {
+        try {
+          const projects = await api.projects(projectListStateRef.current);
+          dispatch({ type: "SET", key: "projects", value: projects });
+          const currentProjectId = state.project?.id;
+          if (!visible && currentProjectId) {
+            const [activeProjects, archivedProjects, removedProjects] = await Promise.all([
+              api.projects("active"), api.projects("archived"), api.projects("removed"),
+            ]);
+            const stillVisible = [...activeProjects, ...archivedProjects, ...removedProjects].some((project) => project.id === currentProjectId);
+            if (!stillVisible) {
+              selectedConversationIdRef.current = null;
+              selectionRequestIdRef.current += 1;
+              dispatch({ type: "CLEAR_WORKSPACE" });
+            }
+          }
+        } catch (error) {
+          dispatch({ type: "SET", key: "notice", value: (error as Error).message });
+        }
+      })();
+    };
+    window.addEventListener("hydroagent:external-project-visibility-change", onExternalProjectVisibilityChange);
+    return () => window.removeEventListener("hydroagent:external-project-visibility-change", onExternalProjectVisibilityChange);
+  }, [state.project?.id]);
+
   const imBindingConversationIds = useMemo(
     () => [...new Set(Object.values(state.conversationLists).flatMap((lists) => Object.values(lists).flatMap((items) => (items || []).map((item) => item.id))))].sort(),
     [state.conversationLists],
@@ -799,8 +827,9 @@ export function App() {
       const navigation = workspaceRef.current;
       if (!navigation) return;
       const projectId = event.project_id as string;
-      const response = await api.project(projectId);
       const projects = await api.projects("active");
+      if (!projects.some((project) => project.id === projectId)) return;
+      const response = await api.project(projectId);
       navigation.updateProjectListState("active");
       navigation.updateConversationListState("active");
       dispatch({ type: "SET", key: "projects", value: projects });

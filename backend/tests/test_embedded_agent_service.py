@@ -63,6 +63,18 @@ def test_embedded_agent_sessions_are_owned_by_registered_app_keys(monkeypatch, t
     assert detail.json()["context"] == "project facts v2"
     assert detail.json()["conversation"]["messages"] == []
 
+    listed = client.get("/agent/v1/sessions?external_key_prefix=geotech-test", headers=headers)
+    assert listed.status_code == 200
+    assert [item["session_id"] for item in listed.json()["items"]] == [first["session_id"]]
+
+    second_session = client.post(
+        "/agent/v1/sessions",
+        headers=headers,
+        json={"external_key": "geotech-test-another-session", "context": "another conversation"},
+    )
+    assert second_session.status_code == 200
+    assert second_session.json()["project_id"] == first["project_id"]
+
     second_app = client.post(
         "/admin/agent-service-apps",
         headers=admin_headers,
@@ -77,8 +89,43 @@ def test_embedded_agent_sessions_are_owned_by_registered_app_keys(monkeypatch, t
     assert same_external_key.status_code == 200
     assert same_external_key.json()["session_id"] != first["session_id"]
     assert same_external_key.json()["app_id"] == second_app["app"]["id"]
+    assert same_external_key.json()["project_id"] != first["project_id"]
     assert client.get(f"/agent/v1/sessions/{first['session_id']}", headers=other_headers).status_code == 404
     assert client.get("/agent/v1/runs/not-a-run", headers=headers).status_code == 404
+
+
+def test_embedded_agent_sessions_can_be_deleted_only_by_their_owner(monkeypatch, tmp_path):
+    from app import main
+
+    monkeypatch.setattr(main, "WEB_MODE", True)
+    monkeypatch.setattr(main, "WEB_CONFIG", SimpleNamespace(project_root=tmp_path / "web-projects"))
+    client = TestClient(main.app)
+    admin_headers = _admin_headers(main)
+    registered = client.post(
+        "/admin/agent-service-apps", headers=admin_headers, json={"name": "Session Delete Test"}
+    ).json()
+    session_headers = {"X-HydroAgent-App-Key": registered["api_key"]}
+    created = client.post(
+        "/agent/v1/sessions",
+        headers=session_headers,
+        json={"external_key": "session-delete-test"},
+    ).json()
+    other_app = client.post(
+        "/admin/agent-service-apps", headers=admin_headers, json={"name": "Different Session Owner"}
+    ).json()
+    other_headers = {"X-HydroAgent-App-Key": other_app["api_key"]}
+
+    async def delete_conversation(conversation_id: str):
+        main.store.delete_conversation(conversation_id)
+
+    monkeypatch.setattr(main.service, "delete_conversation", delete_conversation)
+    denied = client.delete(f"/agent/v1/sessions/{created['session_id']}", headers=other_headers)
+    assert denied.status_code == 404
+    deleted = client.delete(f"/agent/v1/sessions/{created['session_id']}", headers=session_headers)
+    assert deleted.status_code == 200
+    assert deleted.json() == {"ok": True}
+    assert client.get("/agent/v1/sessions", headers=session_headers).json()["items"] == []
+    assert client.get(f"/agent/v1/sessions/{created['session_id']}", headers=session_headers).status_code == 404
 
 def test_agent_service_app_keys_are_one_time_and_rotation_invalidates_old_key(monkeypatch):
     from app import main
@@ -168,3 +215,30 @@ def test_agent_service_and_admin_cors_preflights_reach_cors_middleware(monkeypat
         )
         assert response.status_code == 200
         assert response.headers["access-control-allow-origin"] == origin
+
+
+def test_external_projects_are_hidden_from_workspace_until_admin_enables_them(monkeypatch, tmp_path):
+    from app import main
+
+    monkeypatch.setattr(main, "WEB_MODE", True)
+    monkeypatch.setattr(main, "WEB_CONFIG", SimpleNamespace(project_root=tmp_path / "web-projects", data_dir=tmp_path / "web-data"))
+    client = TestClient(main.app)
+    admin_headers = _admin_headers(main)
+
+    app_record = client.post("/admin/agent-service-apps", headers=admin_headers, json={"name": "Visibility Test"}).json()["app"]
+    project = main._embedded_agent_project(app_record["id"])
+
+    assert client.get("/admin/agent-service-apps/visibility", headers=admin_headers).json() == {"show_projects": False}
+    assert project.id not in {item["id"] for item in client.get("/projects?state=active").json()}
+    assert project.id not in {item["id"] for item in client.get("/projects?state=archived").json()}
+
+    denied = client.put("/admin/agent-service-apps/visibility", headers={main.RUNTIME_WRITE_TOKEN_HEADER: "invalid"}, json={"visible": True})
+    assert denied.status_code == 403
+    enabled = client.put("/admin/agent-service-apps/visibility", headers=admin_headers, json={"visible": True})
+    assert enabled.json() == {"show_projects": True}
+    assert project.id in {item["id"] for item in client.get("/projects?state=active").json()}
+
+    main.store.archive_project(project.id)
+    assert project.id in {item["id"] for item in client.get("/projects?state=archived").json()}
+    client.put("/admin/agent-service-apps/visibility", headers=admin_headers, json={"visible": False})
+    assert project.id not in {item["id"] for item in client.get("/projects?state=archived").json()}

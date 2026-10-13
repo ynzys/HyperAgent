@@ -723,6 +723,22 @@ class Store:
         ).fetchone()
         return dict(row) if row else None
 
+    def embedded_agent_sessions_for_app(
+        self, app_id: str, external_key_prefix: str | None = None,
+    ) -> list[dict[str, Any]]:
+        rows = self.conn.execute(
+            """SELECT s.session_id, s.app_id, s.external_key, s.conversation_id,
+                      s.project_id, s.agent_name, s.created_at,
+                      c.title, c.updated_at
+               FROM embedded_agent_sessions s
+               JOIN conversations c ON c.id = s.conversation_id
+               WHERE s.app_id = ?
+                 AND (? IS NULL OR substr(s.external_key, 1, length(?)) = ?)
+               ORDER BY c.updated_at DESC, s.created_at DESC""",
+            (app_id, external_key_prefix, external_key_prefix, external_key_prefix),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
     def embedded_agent_session(self, session_id: str, app_id: str | None = None) -> dict[str, Any] | None:
         if app_id:
             row = self.conn.execute(

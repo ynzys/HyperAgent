@@ -1142,6 +1142,8 @@ async function snapshotProjectImageAttachment(conversationId: string, projectId:
 
 export const api = {
   agentServiceApps: () => request<{ items: AgentServiceApp[] }>("/admin/agent-service-apps", undefined, false, true),
+  agentServiceProjectVisibility: () => request<{ show_projects: boolean }>("/admin/agent-service-apps/visibility", undefined, false, true),
+  saveAgentServiceProjectVisibility: (showProjects: boolean) => request<{ show_projects: boolean }>("/admin/agent-service-apps/visibility", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ visible: showProjects }) }, false, true),
   createAgentServiceApp: (name: string) => request<{ app: AgentServiceApp; api_key: string }>("/admin/agent-service-apps", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) }, false, true),
   rotateAgentServiceAppKey: (id: string) => request<{ app: AgentServiceApp; api_key: string }>(`/admin/agent-service-apps/${encodeURIComponent(id)}/credential`, { method: "POST" }, false, true),
   revokeAgentServiceAppKey: (id: string) => request<{ app: AgentServiceApp }>(`/admin/agent-service-apps/${encodeURIComponent(id)}/revoke`, { method: "POST" }, false, true),

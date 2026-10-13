@@ -4,6 +4,8 @@ import { AgentServiceAppSettings } from "../AgentServiceAppSettings";
 
 const apiMocks = vi.hoisted(() => ({
   agentServiceApps: vi.fn(),
+  agentServiceProjectVisibility: vi.fn(),
+  saveAgentServiceProjectVisibility: vi.fn(),
   createAgentServiceApp: vi.fn(),
   rotateAgentServiceAppKey: vi.fn(),
   revokeAgentServiceAppKey: vi.fn(),
@@ -19,6 +21,8 @@ describe("AgentServiceAppSettings", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    apiMocks.agentServiceProjectVisibility.mockResolvedValue({ show_projects: false });
+    apiMocks.saveAgentServiceProjectVisibility.mockImplementation(async (show_projects: boolean) => ({ show_projects }));
     clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
     secureContextDescriptor = Object.getOwnPropertyDescriptor(window, "isSecureContext");
     execCommandDescriptor = Object.getOwnPropertyDescriptor(document, "execCommand");
@@ -50,6 +54,21 @@ describe("AgentServiceAppSettings", () => {
 
     expect(await screen.findByText((_, element) => element?.tagName === "SMALL" && element.textContent?.includes("应用 ID：app_1234abcd5678efgh"))).toBeInTheDocument();
     expect(screen.getByText((_, element) => element?.tagName === "SMALL" && element.textContent?.includes("密钥标识（仅用于识别）：ha1.app_1234abcd5678efgh.AbCd12"))).toBeInTheDocument();
+  });
+
+  it("persists external project visibility and notifies the workspace to refresh", async () => {
+    const listener = vi.fn();
+    window.addEventListener("hydroagent:external-project-visibility-change", listener);
+    render(<AgentServiceAppSettings />);
+
+    const toggle = await screen.findByRole("switch", { name: "工程树显示外接应用" });
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    fireEvent.click(toggle);
+
+    await waitFor(() => expect(apiMocks.saveAgentServiceProjectVisibility).toHaveBeenCalledWith(true));
+    await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "true"));
+    expect(listener).toHaveBeenCalledWith(expect.objectContaining({ detail: { visible: true } }));
+    window.removeEventListener("hydroagent:external-project-visibility-change", listener);
   });
 
   it("falls back to selecting the key and document copy when clipboard permission is denied", async () => {

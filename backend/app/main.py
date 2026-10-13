@@ -96,6 +96,7 @@ from .skills import SkillManager
 from .store import Store
 from .web_access import TAVILY_API_KEY_ENV
 from .web_mode import WebConfigurationError, WebModeConfig, create_web_project_directory, web_mode_enabled
+from .web_static import mount_web_static
 
 logger = logging.getLogger(f"{LOGGER_NAME}.api")
 
@@ -4187,3 +4188,7 @@ def delete_profile(profile_id: str):
     except RuntimeError as exc:
         raise HTTPException(409, str(exc)) from exc
     return {"ok": True}
+
+
+if WEB_MODE and WEB_CONFIG is not None and WEB_CONFIG.static_dir is not None:
+    mount_web_static(app, WEB_CONFIG.static_dir)

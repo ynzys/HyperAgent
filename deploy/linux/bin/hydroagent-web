@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+: "${HYDROAGENT_WEB_DATA_DIR:=/var/lib/hydroagent-web/data}"
+: "${HYDROAGENT_WEB_PROJECT_ROOT:=/var/lib/hydroagent-web/projects}"
+: "${HYDROAGENT_WEB_HOST:=127.0.0.1}"
+: "${HYDROAGENT_WEB_PORT:=8766}"
+: "${HYDROAGENT_LOG_DIR:=/var/log/hydroagent-web}"
+
+export HYDROAGENT_MODE=web
+export HYDROAGENT_DATA_DIR="${HYDROAGENT_WEB_DATA_DIR}"
+export HYDROAGENT_WEB_DATA_DIR
+export HYDROAGENT_WEB_PROJECT_ROOT
+export HYDROAGENT_WEB_HOST
+export HYDROAGENT_WEB_PORT
+export HYDROAGENT_RUNTIME_PORT="${HYDROAGENT_WEB_PORT}"
+export HYDROAGENT_WEB_STATIC_DIR="${ROOT}/frontend/dist"
+export HYDROAGENT_LOG_DIR
+
+mkdir -p "${HYDROAGENT_WEB_DATA_DIR}" "${HYDROAGENT_WEB_PROJECT_ROOT}" "${HYDROAGENT_LOG_DIR}"
+exec "${ROOT}/venv/bin/python" -m uvicorn app.main:app --app-dir "${ROOT}/backend" \
+  --host "${HYDROAGENT_WEB_HOST}" --port "${HYDROAGENT_WEB_PORT}" \
+  --log-level "${HYDROAGENT_LOG_LEVEL:-info}"

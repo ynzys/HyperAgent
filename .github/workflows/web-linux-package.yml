@@ -1,0 +1,84 @@
+name: HydroAgent Web Linux package
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "backend/**"
+      - "frontend/src/**"
+      - "frontend/index.html"
+      - "frontend/package.json"
+      - "frontend/package-lock.json"
+      - "packages/hydroagent-runtime/**"
+      - "deploy/linux/**"
+      - "scripts/build-web-release.py"
+      - "scripts/check-web-linux.sh"
+      - ".github/workflows/web-linux-package.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  package-and-smoke:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build Linux Web archive
+        run: python scripts/build-web-release.py
+
+      - name: Verify server prerequisites
+        run: .build/web-release/hydroagent-web-*/check-server.sh
+
+      - name: Install packaged Python runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          package="$(find .build/web-release -maxdepth 1 -type d -name 'hydroagent-web-*-linux-x86_64' -print -quit)"
+          python -m venv "$package/venv"
+          "$package/venv/bin/pip" install "$package/packages/hydroagent-runtime"
+          "$package/venv/bin/pip" install "$package/backend[deepagents]"
+          echo "WEB_PACKAGE=$package" >> "$GITHUB_ENV"
+
+      - name: Smoke test Web UI, API, and Agent Service gateway
+        shell: bash
+        run: |
+          set -euo pipefail
+          export HYDROAGENT_MODE=web
+          export HYDROAGENT_WEB_DATA_DIR="$RUNNER_TEMP/hydroagent-web-data"
+          export HYDROAGENT_DATA_DIR="$HYDROAGENT_WEB_DATA_DIR"
+          export HYDROAGENT_WEB_PROJECT_ROOT="$RUNNER_TEMP/hydroagent-web-projects"
+          export HYDROAGENT_WEB_STATIC_DIR="$WEB_PACKAGE/frontend/dist"
+          export HYDROAGENT_WEB_HOST=127.0.0.1
+          export HYDROAGENT_WEB_PORT=8766
+          export HYDROAGENT_RUNTIME_PORT=8766
+          export HYDROAGENT_LOG_DIR="$RUNNER_TEMP/hydroagent-web-logs"
+          "$WEB_PACKAGE/venv/bin/python" -m uvicorn app.main:app --app-dir "$WEB_PACKAGE/backend" --host 127.0.0.1 --port 8766 >"$RUNNER_TEMP/hydroagent-web.log" 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          for _ in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:8766/health >/dev/null; then break; fi
+            if ! kill -0 "$server_pid" 2>/dev/null; then cat "$RUNNER_TEMP/hydroagent-web.log"; exit 1; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8766/health >/dev/null
+          curl -fsS http://127.0.0.1:8766/ | grep -q '<div id="root">'
+          status="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8766/agent/v1/sessions)"
+          test "$status" = 401
+
+      - name: Upload Linux Web archive
+        uses: actions/upload-artifact@v5
+        with:
+          name: hydroagent-web-linux-x86_64
+          path: .build/web-release/*.tar.gz
+          if-no-files-found: error

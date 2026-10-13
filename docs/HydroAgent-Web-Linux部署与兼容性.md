@@ -1,0 +1,77 @@
+# HydroAgent Web Linux 部署与兼容性
+
+## 当前发行基线
+
+第一版原生 Web 部署包目标为 Linux x86_64，要求：
+
+- Python 3.11 或更高版本；
+- Python `venv` 模块（Debian/Ubuntu 通常来自 `python3-venv`）；
+- systemd；
+- SQLite 3.35 或更高版本（由 Python 的 `sqlite3` 模块提供）。
+
+Node.js 只在构建前端时使用，安装运行 Web 服务不需要 Node.js。FFmpeg 由现有 Python 依赖提供；ClamAV 仍是可选的宿主机能力。
+
+## 发行内容
+
+运行 `python scripts/build-web-release.py` 会先构建 `frontend/dist`，然后生成：
+
+```text
+.build/web-release/hydroagent-web-<version>-linux-x86_64.tar.gz
+```
+
+归档包含 Python Web 后端、生产前端静态资源、公共 Runtime SDK、systemd unit、配置模板和安装脚本。Web API、Web 管理界面和 Agent Service 网关在同一个 Python 服务进程中运行。
+
+## GitHub CI 发布
+
+`.github/workflows/web-linux-package.yml` 用于 PR 和手动验证，只上传 Actions artifact；它不会发布 GitHub Release 或修改 OSS。
+
+正式发布使用独立的 `.github/workflows/web-release.yml`，避免触发桌面版的 Tauri 发布链。创建并推送 `web-v<版本>` 标签后，CI 会在 Ubuntu 22.04 上构建、检查服务器依赖、安装目标端 Python 依赖并执行 Web UI、API 和 Agent Service 网关冒烟测试，然后：
+
+- 将归档上传为 GitHub Release 资产；
+- 将归档上传到 `hydroagent/web/releases/<标签>/`；
+- 将当前 Web 版本清单上传到 `hydroagent/web/latest.json`。
+
+命名约定如下：桌面发行继续使用 `v<版本>`，Web Linux 发行使用 `web-v<版本>`；归档名称为 `hydroagent-web-<版本>-linux-x86_64.tar.gz`。两种标签属于不同发布通道，即使它们暂时共享同一个源代码版本号，也不会互相覆盖 GitHub Release 或 OSS 对象。
+
+OSS 发布使用仓库已有的 `OSS_ENDPOINT`、`OSS_REGION`、`OSS_BUCKET` 变量，以及 `OSS_ACCESS_KEY_ID`、`OSS_ACCESS_KEY_SECRET` 密钥。普通分支 push 不会发布 OSS；手动运行 workflow 时必须显式勾选 `publish_oss`。
+
+示例：
+
+```bash
+git tag web-v0.2.52
+git push origin web-v0.2.52
+```
+
+桌面版继续使用 `v<版本>` 标签和现有 `release.yml`，两套发布链互不触发。
+
+## 安装和目录
+
+```bash
+tar -xzf hydroagent-web-<version>-linux-x86_64.tar.gz
+cd hydroagent-web-<version>-linux-x86_64
+./check-server.sh
+sudo ./install.sh
+systemctl status hydroagent-web
+```
+
+安装后：
+
+- 程序：`/opt/hydroagent-web`；
+- 配置：`/etc/hydroagent-web/web.env`；
+- 数据和 HydroAgent 自己管理的 `.env`：`/var/lib/hydroagent-web/data`；
+- 服务端项目根目录：`/var/lib/hydroagent-web/projects`；
+- 日志：`/var/log/hydroagent-web`。
+
+默认监听 `127.0.0.1:8766`。对外提供服务时，需要由运维人员增加反向代理、HTTPS 和访问控制。当前 Web 模式仍然是受控部署形态，尚未提供公网多用户登录与资源 owner 隔离。
+
+## 与桌面发行的关系
+
+Linux Web 包不使用 Tauri、Rust 或桌面 Runtime sidecar，也不修改现有 Windows/macOS 桌面发行链。桌面发布仍由 `.github/workflows/release.yml` 管理；Web Linux 包由 `.github/workflows/web-linux-package.yml` 单独构建和验证。
+
+## 当前平台结论
+
+| 平台 | Web 源码基础 | 本轮发行状态 |
+|---|---|---|
+| Linux x86_64 | Python/FastAPI/SQLite 跨平台代码 | 已建立原生 tar.gz + systemd 首版流程 |
+| Windows | Web 源码可运行，已有开发脚本 | 暂不纳入本轮服务器发行包 |
+| macOS | Web 源码具备基础兼容性 | 暂不纳入本轮服务器发行包 |

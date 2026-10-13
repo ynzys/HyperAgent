@@ -123,6 +123,7 @@ npm run build
 - [Current Runtime API list](docs/HydroAgent-当前Runtime-API清单.md)
 - [后续开发计划与选项](docs/HydroAgent-后续开发计划与选项.md)
 - [Runtime Package 与实验性 Web App 实施计划](docs/HydroAgent-SDK边界与实验WebApp实施计划.md)
+- [Web Linux 部署与兼容性](docs/HydroAgent-Web-Linux部署与兼容性.md)
 - [IM integration design](docs/HydroAgent-IM接入设计.md)
 - [IM proactive send and binding design](docs/HydroAgent-IM主动发送与绑定设计.md)
 - [General Agent capability runtime detailed design](docs/HydroAgent-通用Agent能力运行时详细设计.md)

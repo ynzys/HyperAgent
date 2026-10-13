@@ -1,0 +1,212 @@
+name: HydroAgent Web Linux release
+
+on:
+  push:
+    tags:
+      - "web-v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Web package version (for validation runs; tags use the tag version)"
+        required: false
+        type: string
+      publish_oss:
+        description: "Upload a manually built package to Aliyun OSS"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      archive: ${{ steps.archive.outputs.path }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Resolve Web version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            version="${GITHUB_REF_NAME#web-v}"
+          else
+            version="${{ inputs.version }}"
+            if [[ -z "$version" ]]; then
+              version="$(python -c 'import json; print(json.load(open("frontend/package.json", encoding="utf-8"))["version"])')"
+            fi
+          fi
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]] || {
+            echo "Invalid Web version: $version" >&2
+            exit 1
+          }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Build Linux Web archive
+        run: python scripts/build-web-release.py --version "${{ steps.version.outputs.version }}"
+
+      - name: Verify server prerequisites
+        run: .build/web-release/hydroagent-web-*-linux-x86_64/check-server.sh
+
+      - name: Install packaged Python runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          package="$(find .build/web-release -maxdepth 1 -type d -name 'hydroagent-web-*-linux-x86_64' -print -quit)"
+          python -m venv "$package/venv"
+          "$package/venv/bin/pip" install "$package/packages/hydroagent-runtime"
+          "$package/venv/bin/pip" install "$package/backend[deepagents]"
+          echo "WEB_PACKAGE=$package" >> "$GITHUB_ENV"
+
+      - name: Smoke test Web UI, API, and Agent Service gateway
+        shell: bash
+        run: |
+          set -euo pipefail
+          export HYDROAGENT_MODE=web
+          export HYDROAGENT_WEB_DATA_DIR="$RUNNER_TEMP/hydroagent-web-data"
+          export HYDROAGENT_DATA_DIR="$HYDROAGENT_WEB_DATA_DIR"
+          export HYDROAGENT_WEB_PROJECT_ROOT="$RUNNER_TEMP/hydroagent-web-projects"
+          export HYDROAGENT_WEB_STATIC_DIR="$WEB_PACKAGE/frontend/dist"
+          export HYDROAGENT_WEB_HOST=127.0.0.1
+          export HYDROAGENT_WEB_PORT=8766
+          export HYDROAGENT_RUNTIME_PORT=8766
+          export HYDROAGENT_LOG_DIR="$RUNNER_TEMP/hydroagent-web-logs"
+          "$WEB_PACKAGE/venv/bin/python" -m uvicorn app.main:app --app-dir "$WEB_PACKAGE/backend" --host 127.0.0.1 --port 8766 >"$RUNNER_TEMP/hydroagent-web.log" 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          for _ in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:8766/health >/dev/null; then break; fi
+            if ! kill -0 "$server_pid" 2>/dev/null; then cat "$RUNNER_TEMP/hydroagent-web.log"; exit 1; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8766/health >/dev/null
+          curl -fsS http://127.0.0.1:8766/ | grep -q '<div id="root">'
+          status="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8766/agent/v1/sessions)"
+          test "$status" = 401
+
+      - name: Upload Web archive artifact
+        id: archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$(find .build/web-release -maxdepth 1 -type f -name '*.tar.gz' -print -quit)"
+          test -n "$archive"
+          echo "path=$archive" >> "$GITHUB_OUTPUT"
+
+      - name: Create Web download page and latest manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            tag="$GITHUB_REF_NAME"
+          else
+            tag="manual-${GITHUB_RUN_ID}"
+          fi
+          mkdir -p release-artifacts
+          cp "${{ steps.archive.outputs.path }}" release-artifacts/
+          python scripts/make-web-release-index.py \
+            --version "${{ steps.version.outputs.version }}" \
+            --tag "$tag" \
+            --archive "${{ steps.archive.outputs.path }}" \
+            --out-dir release-artifacts
+
+      - name: Upload Web archive to workflow
+        uses: actions/upload-artifact@v5
+        with:
+          name: hydroagent-web-linux-x86_64
+          path: release-artifacts/*
+          if-no-files-found: error
+
+      - name: Publish GitHub Web release
+        if: startsWith(github.ref, 'refs/tags/web-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-artifacts/*
+          generate_release_notes: true
+
+  publish-oss:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/web-v') || (github.event_name == 'workflow_dispatch' && inputs.publish_oss == true)
+    runs-on: ubuntu-22.04
+    env:
+      OSS_ENDPOINT: ${{ vars.OSS_ENDPOINT }}
+      OSS_REGION: ${{ vars.OSS_REGION }}
+      OSS_ACCESS_KEY_ID: ${{ secrets.OSS_ACCESS_KEY_ID }}
+      OSS_ACCESS_KEY_SECRET: ${{ secrets.OSS_ACCESS_KEY_SECRET }}
+      OSS_BUCKET: ${{ vars.OSS_BUCKET }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          name: hydroagent-web-linux-x86_64
+          path: release-artifacts
+
+      - name: Resolve release identity
+        id: release
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            tag="$GITHUB_REF_NAME"
+          else
+            tag="manual-${GITHUB_RUN_ID}"
+          fi
+          archive="$(find release-artifacts -maxdepth 1 -type f -name '*.tar.gz' -print -quit)"
+          test -n "$archive"
+          manifest_tag="$(python -c 'import json; print(json.load(open("release-artifacts/latest.json", encoding="utf-8"))["tag"])')"
+          [[ "$manifest_tag" == "$tag" ]]
+          oss_prefix="$(python scripts/product-config.py update.ossPrefix)/web"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "archive=$archive" >> "$GITHUB_OUTPUT"
+          echo "oss_prefix=$oss_prefix" >> "$GITHUB_OUTPUT"
+
+      - name: Validate OSS configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in OSS_ENDPOINT OSS_REGION OSS_ACCESS_KEY_ID OSS_ACCESS_KEY_SECRET OSS_BUCKET; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "Missing GitHub repository variable/secret: $name" >&2
+              exit 1
+            fi
+          done
+
+      - name: Install ossutil
+        shell: bash
+        run: |
+          set -euo pipefail
+          wget -q https://gosspublic.alicdn.com/ossutil/v2/2.2.1/ossutil-2.2.1-linux-amd64.zip -O /tmp/ossutil.zip
+          unzip -q /tmp/ossutil.zip -d /tmp/ossutil2
+          mv /tmp/ossutil2/ossutil-2.2.1-linux-amd64/ossutil /tmp/ossutil
+          chmod +x /tmp/ossutil
+
+      - name: Upload Web release assets to Aliyun OSS
+        shell: bash
+        run: |
+          set -euo pipefail
+          release_prefix="oss://${OSS_BUCKET}/${{ steps.release.outputs.oss_prefix }}/releases/${{ steps.release.outputs.tag }}"
+          /tmp/ossutil cp -f "${{ steps.release.outputs.archive }}" "$release_prefix/$(basename '${{ steps.release.outputs.archive }}')" \
+            -e "$OSS_ENDPOINT" -i "$OSS_ACCESS_KEY_ID" -k "$OSS_ACCESS_KEY_SECRET" \
+            --sign-version v4 --region "$OSS_REGION" --bigfile-threshold 8M --part-size 8M --parallel 8
+          /tmp/ossutil cp -f release-artifacts/latest.json "oss://${OSS_BUCKET}/${{ steps.release.outputs.oss_prefix }}/latest.json" \
+            -e "$OSS_ENDPOINT" -i "$OSS_ACCESS_KEY_ID" -k "$OSS_ACCESS_KEY_SECRET" \
+            --sign-version v4 --region "$OSS_REGION" --cache-control no-cache
+          /tmp/ossutil cp -f release-artifacts/download.html "oss://${OSS_BUCKET}/${{ steps.release.outputs.oss_prefix }}/download.html" \
+            -e "$OSS_ENDPOINT" -i "$OSS_ACCESS_KEY_ID" -k "$OSS_ACCESS_KEY_SECRET" \
+            --sign-version v4 --region "$OSS_REGION" --cache-control no-cache

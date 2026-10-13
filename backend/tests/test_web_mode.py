@@ -23,9 +23,20 @@ def test_web_mode_config_requires_explicit_isolated_roots(tmp_path):
     assert config.data_dir == data_dir.resolve()
     assert config.project_root == project_root.resolve()
     assert config.port == 8766
+    assert config.static_dir is None
     config.prepare_directories()
     assert data_dir.is_dir()
     assert project_root.is_dir()
+
+
+def test_web_mode_config_accepts_built_static_directory(tmp_path):
+    config = WebModeConfig.from_env({
+        "HYDROAGENT_WEB_DATA_DIR": str(tmp_path / "data"),
+        "HYDROAGENT_WEB_PROJECT_ROOT": str(tmp_path / "projects"),
+        "HYDROAGENT_WEB_STATIC_DIR": str(tmp_path / "dist"),
+    })
+
+    assert config.static_dir == (tmp_path / "dist").resolve()
 
 
 @pytest.mark.parametrize("project_suffix", ["web-data", "web-data/projects", ".."])

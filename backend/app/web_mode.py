@@ -79,6 +79,7 @@ class WebModeConfig:
     project_root: Path
     host: str = "127.0.0.1"
     port: int = 8766
+    static_dir: Path | None = None
 
     @classmethod
     def from_env(cls, environ: dict[str, str] | None = None) -> "WebModeConfig":
@@ -97,7 +98,9 @@ class WebModeConfig:
             raise WebConfigurationError("HYDROAGENT_WEB_PORT must be an integer") from exc
         if not 1 <= port <= 65535:
             raise WebConfigurationError("HYDROAGENT_WEB_PORT must be between 1 and 65535")
-        return cls(data_dir=data_dir, project_root=project_root, host=host, port=port)
+        static_value = values.get("HYDROAGENT_WEB_STATIC_DIR", "").strip()
+        static_dir = _resolved(static_value, name="HYDROAGENT_WEB_STATIC_DIR") if static_value else None
+        return cls(data_dir=data_dir, project_root=project_root, host=host, port=port, static_dir=static_dir)
 
     def prepare_directories(self) -> None:
         """Create configured roots without touching the desktop data directory."""

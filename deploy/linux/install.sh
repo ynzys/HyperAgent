@@ -26,7 +26,7 @@ if sys.version_info < (3, 11):
 try:
     import venv
 except ImportError as exc:
-    raise SystemExit("Python venv module is required (install python3-venv)") from exc
+    raise SystemExit("Python venv module is required (install the matching python3.X-venv package)") from exc
 PY
 
 if ! id hydroagent-web >/dev/null 2>&1; then
@@ -35,7 +35,10 @@ fi
 mkdir -p "${PREFIX}" "${STATE_ROOT}/data" "${STATE_ROOT}/projects" "${LOG_ROOT}"
 cp -a "${PACKAGE_ROOT}/backend" "${PACKAGE_ROOT}/frontend" "${PACKAGE_ROOT}/packages" "${PACKAGE_ROOT}/product.config.json" "${PREFIX}/"
 cp -a "${PACKAGE_ROOT}/bin" "${PREFIX}/"
-python3 -m venv "${PREFIX}/venv"
+if ! python3 -m venv --clear "${PREFIX}/venv"; then
+  echo "Python could not bootstrap ensurepip. Install the matching python3.X-venv package and rerun ./install.sh." >&2
+  exit 1
+fi
 "${PREFIX}/venv/bin/python" -m pip install --upgrade pip
 "${PREFIX}/venv/bin/python" -m pip install "${PREFIX}/packages/hydroagent-runtime"
 "${PREFIX}/venv/bin/python" -m pip install "${PREFIX}/backend[deepagents]"

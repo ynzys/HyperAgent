@@ -6,6 +6,7 @@
 
 - Python 3.11 或更高版本；
 - Python `venv` 模块（Debian/Ubuntu 通常来自 `python3-venv`）；
+- Python `ensurepip`（Debian/Ubuntu 需要安装与 Python 版本匹配的 `python3.X-venv`，例如 `python3.12-venv`）；
 - systemd；
 - SQLite 3.35 或更高版本（由 Python 的 `sqlite3` 模块提供）。
 

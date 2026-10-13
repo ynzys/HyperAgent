@@ -26,6 +26,20 @@ else
   echo "FAIL: Python SQLite 3.35 or newer is required"; fail=1
 fi
 if command -v systemctl >/dev/null 2>&1; then echo "OK: systemd available"; else echo "FAIL: systemd is required by the first Linux package"; fail=1; fi
-if python3 -c 'import venv' 2>/dev/null; then echo "OK: Python venv module"; else echo "FAIL: Python venv module is required (install python3-venv)"; fail=1; fi
+if python3 -c 'import venv' 2>/dev/null; then
+  probe_dir="$(mktemp -d)"
+  probe_log="${probe_dir}.log"
+  trap 'rm -rf "$probe_dir" "$probe_log"' EXIT
+  if python3 -m venv "$probe_dir" >"$probe_log" 2>&1; then
+    echo "OK: Python venv and ensurepip"
+  else
+    echo "FAIL: Python venv cannot bootstrap ensurepip (install the matching python3.X-venv package)"
+    sed -n '1,6p' "$probe_log"
+    fail=1
+  fi
+else
+  echo "FAIL: Python venv module is required (install the matching python3.X-venv package)"
+  fail=1
+fi
 if [[ "${fail}" -ne 0 ]]; then exit 1; fi
 echo "Linux Web deployment prerequisites are satisfied."

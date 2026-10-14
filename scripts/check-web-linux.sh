@@ -41,5 +41,14 @@ else
   echo "FAIL: Python venv module is required (install the matching python3.X-venv package)"
   fail=1
 fi
+if command -v clamscan >/dev/null 2>&1; then
+  if clamscan --version >/dev/null 2>&1; then
+    echo "OK: ClamAV $(clamscan --version | head -n 1)"
+  else
+    echo "WARN: clamscan is installed but cannot start; install.sh will try to repair ClamAV"
+  fi
+else
+  echo "WARN: ClamAV is not installed; install.sh will attempt automatic installation"
+fi
 if [[ "${fail}" -ne 0 ]]; then exit 1; fi
 echo "Linux Web deployment prerequisites are satisfied."

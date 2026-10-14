@@ -10,6 +10,92 @@ PACKAGE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PREFIX="${HYDROAGENT_WEB_PREFIX:-/opt/hydroagent-web}"
 STATE_ROOT="${HYDROAGENT_WEB_STATE_ROOT:-/var/lib/hydroagent-web}"
 LOG_ROOT="${HYDROAGENT_WEB_LOG_ROOT:-/var/log/hydroagent-web}"
+AUTO_INSTALL_CLAMAV="${HYDROAGENT_INSTALL_CLAMAV:-1}"
+
+has_clamav_signatures() {
+  local root
+  for root in /var/lib/clamav /var/lib/clamav-data /var/lib/clamav/clamav; do
+    if [[ -d "${root}" ]] && find "${root}" -maxdepth 1 -type f \
+      \( -name '*.cvd' -o -name '*.cld' -o -name '*.db' -o -name '*.inc' \) \
+      -print -quit 2>/dev/null | grep -q .; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+install_clamav_packages() {
+  if command -v clamscan >/dev/null 2>&1; then
+    return 0
+  fi
+  if [[ "${AUTO_INSTALL_CLAMAV}" == "0" || "${AUTO_INSTALL_CLAMAV}" == "false" ]]; then
+    echo "ClamAV is required for attachment uploads. Install it manually or rerun without HYDROAGENT_INSTALL_CLAMAV=0." >&2
+    return 1
+  fi
+  echo "ClamAV scanner not found; attempting automatic installation..." >&2
+  if command -v apt-get >/dev/null 2>&1; then
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    apt-get install -y clamav clamav-freshclam
+  elif command -v dnf >/dev/null 2>&1; then
+    dnf install -y clamav clamav-update
+  elif command -v yum >/dev/null 2>&1; then
+    yum install -y clamav clamav-update
+  elif command -v pacman >/dev/null 2>&1; then
+    pacman -Sy --noconfirm clamav
+  else
+    echo "Unable to install ClamAV automatically: supported package manager not found (apt-get, dnf, yum, or pacman)." >&2
+    return 1
+  fi
+  command -v clamscan >/dev/null 2>&1 || {
+    echo "ClamAV installation completed but clamscan is still unavailable." >&2
+    return 1
+  }
+}
+
+refresh_clamav_signatures() {
+  if has_clamav_signatures; then
+    return 0
+  fi
+  if command -v systemctl >/dev/null 2>&1; then
+    for unit in clamav-freshclam.service freshclam.service; do
+      if systemctl list-unit-files "${unit}" --no-legend 2>/dev/null | grep -q "${unit}"; then
+        systemctl enable --now "${unit}" || true
+        for _ in $(seq 1 30); do
+          has_clamav_signatures && return 0
+          sleep 2
+        done
+      fi
+    done
+  fi
+  if command -v freshclam >/dev/null 2>&1; then
+    echo "ClamAV signatures not found; downloading the initial database..." >&2
+    freshclam --stdout || true
+  fi
+  has_clamav_signatures
+}
+
+verify_clamav() {
+  local probe
+  probe="$(mktemp)"
+  printf 'HydroAgent ClamAV installation probe\n' > "${probe}"
+  if ! clamscan --no-summary "${probe}" >/dev/null 2>&1; then
+    rm -f "${probe}"
+    echo "ClamAV is installed but its virus database is unavailable or unusable." >&2
+    return 1
+  fi
+  rm -f "${probe}"
+}
+
+ensure_clamav() {
+  install_clamav_packages
+  refresh_clamav_signatures || {
+    echo "Unable to initialize the ClamAV virus database. Attachment uploads will not work until ClamAV is fixed." >&2
+    return 1
+  }
+  verify_clamav
+  echo "ClamAV scanner and virus database are ready." >&2
+}
 
 if ! command -v python3 >/dev/null 2>&1; then
   echo "python3 is required (Python 3.11 or newer)." >&2
@@ -28,6 +114,7 @@ try:
 except ImportError as exc:
     raise SystemExit("Python venv module is required (install the matching python3.X-venv package)") from exc
 PY
+ensure_clamav
 
 if ! id hydroagent-web >/dev/null 2>&1; then
   useradd --system --home-dir "${STATE_ROOT}" --shell /usr/sbin/nologin hydroagent-web

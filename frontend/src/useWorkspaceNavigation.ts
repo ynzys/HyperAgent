@@ -69,12 +69,12 @@ export function useWorkspaceNavigation({
     }
   }
 
-  async function openProject() {
+  async function openProject(projectName?: string) {
     dispatch({ type: "SET", key: "isChoosingFolder", value: true });
     dispatch({ type: "SET", key: "notice", value: null });
     try {
       const data = IS_WEB_MODE
-        ? await createWebProject()
+        ? await createWebProject(projectName)
         : await api.chooseProjectFolder();
       if (data.cancelled || !data.project || !data.conversations) return;
       updateProjectListState("active");
@@ -87,8 +87,8 @@ export function useWorkspaceNavigation({
     }
   }
 
-  async function createWebProject(): Promise<{ cancelled: boolean; project?: Project; conversations?: Conversation[] }> {
-    const name = window.prompt(t("workspace.newServerProjectPrompt"), "")?.trim();
+  async function createWebProject(projectName?: string): Promise<{ cancelled: boolean; project?: Project; conversations?: Conversation[] }> {
+    const name = projectName?.trim();
     if (!name) return { cancelled: true };
     const result = await api.createWebProject(name);
     return { cancelled: false, ...result };

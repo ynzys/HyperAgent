@@ -39,3 +39,59 @@
   color: var(--text-secondary);
   font-size: var(--font-size-control);
 }
+
+.project-create-dialog form {
+  display: grid;
+  gap: 8px;
+  margin-top: 18px;
+}
+
+.project-create-dialog label {
+  color: var(--text-secondary);
+  font-size: var(--font-size-control);
+}
+
+.project-create-dialog input {
+  width: 100%;
+  height: var(--control-height);
+  padding: 0 10px;
+  border: 1px solid var(--border-input);
+  border-radius: var(--radius-md);
+  outline: 0;
+  background: var(--surface-control);
+  color: var(--text-control);
+  font-size: var(--font-size-control);
+}
+
+.project-create-dialog input:focus-visible {
+  border-color: var(--accent-muted);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-muted) 20%, transparent);
+}
+
+.project-create-dialog form footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.project-create-dialog form footer > button {
+  min-height: var(--control-height-compact);
+  padding: 0 12px;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md);
+  background: var(--surface-control);
+  color: var(--text-secondary);
+  font-size: var(--font-size-control);
+}
+
+.project-create-dialog form footer > button.primary {
+  border-color: var(--accent-muted);
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.project-create-dialog form footer > button:disabled {
+  opacity: .55;
+  cursor: not-allowed;
+}

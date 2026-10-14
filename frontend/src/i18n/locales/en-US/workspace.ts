@@ -6,6 +6,7 @@ export const workspace = {
   "workspace.openLocalFolder": "Open local folder",
   "workspace.newServerProject": "New server project",
   "workspace.newServerProjectPrompt": "Enter a name for the server project",
+  "workspace.createProject": "Create project",
   "workspace.projectState": "Project state",
   "workspace.active": "Active",
   "workspace.archived": "Archived",

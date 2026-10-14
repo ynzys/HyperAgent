@@ -6,6 +6,7 @@ export const workspace = {
   "workspace.openLocalFolder": "打开本地文件夹",
   "workspace.newServerProject": "新建服务端项目",
   "workspace.newServerProjectPrompt": "请输入服务端项目名称",
+  "workspace.createProject": "创建项目",
   "workspace.projectState": "项目状态",
   "workspace.active": "活跃",
   "workspace.archived": "已归档",

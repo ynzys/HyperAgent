@@ -234,7 +234,14 @@ class McpRunToolSet:
         self._stack: AsyncExitStack | None = None
         self.server_transports: dict[str, str] = {}
         self._pending_calls: set[Any] = set()
+        self._pending_call_owners: dict[Any, str | None] = {}
         self._pending_calls_lock = threading.Lock()
+        self._call_owner = threading.local()
+
+    def bind_run(self, run_id: str) -> None:
+        """Associate calls made by the current agent worker with one Run."""
+
+        self._call_owner.run_id = run_id
 
     def start(self) -> list[Any]:
         if not self.refs:
@@ -256,6 +263,16 @@ class McpRunToolSet:
                 raise error
             raise McpConnectionError(f"MCP Run session initialization failed: {error}") from error
         return list(self.tools)
+
+    @property
+    def healthy(self) -> bool:
+        with self._phase_lock:
+            return (
+                not self._closed
+                and self._phase == "running"
+                and self._thread is not None
+                and self._thread.is_alive()
+            )
 
     def _thread_main(self) -> None:
         loop = asyncio.new_event_loop()
@@ -355,6 +372,7 @@ class McpRunToolSet:
                 future.cancel()
                 raise McpConnectionError("MCP Run session is closed")
             self._pending_calls.add(future)
+            self._pending_call_owners[future] = getattr(self._call_owner, "run_id", None)
         try:
             return future.result(timeout=300)
         except Exception:
@@ -363,6 +381,24 @@ class McpRunToolSet:
         finally:
             with self._pending_calls_lock:
                 self._pending_calls.discard(future)
+                self._pending_call_owners.pop(future, None)
+
+    def cancel_pending(self, run_id: str | None = None) -> None:
+        """Cancel calls belonging to a Run while keeping the MCP session alive."""
+
+        with self._pending_calls_lock:
+            if run_id is None:
+                pending_calls = tuple(self._pending_calls)
+            else:
+                pending_calls = tuple(
+                    future for future in self._pending_calls
+                    if self._pending_call_owners.get(future) == run_id
+                )
+            for future in pending_calls:
+                self._pending_calls.discard(future)
+                self._pending_call_owners.pop(future, None)
+        for future in pending_calls:
+            future.cancel()
 
     async def _close_async(self) -> None:
         if self._stack is not None:
@@ -378,11 +414,7 @@ class McpRunToolSet:
             phase = self._phase
         # A close from the Run cancellation path must also unblock a tool call
         # waiting in _submit(), rather than leaving it until the 300s timeout.
-        with self._pending_calls_lock:
-            pending_calls = tuple(self._pending_calls)
-            self._pending_calls.clear()
-        for future in pending_calls:
-            future.cancel()
+        self.cancel_pending()
         # Only the successful steady-state owns a running loop. During failed
         # startup the worker is already closing its AsyncExitStack, so do not
         # submit a second close task to a loop that is about to be closed.

@@ -8,6 +8,7 @@ from concurrent.futures import CancelledError as FutureCancelledError, TimeoutEr
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 import json
+import hashlib
 import logging
 import locale
 import os
@@ -3513,6 +3514,87 @@ class DeepAgentsAdapter:
         self._active_tool_bundles_guard = threading.Lock()
         self._effective_context_cache: dict[str, tuple[str, EffectiveThreadContext | None]] = {}
         self._effective_context_cache_guard = threading.Lock()
+        self._persistent_mcp_toolsets: dict[tuple[str, tuple[str, ...], str], McpRunToolSet] = {}
+        self._persistent_mcp_guard = threading.RLock()
+
+    @staticmethod
+    def _mcp_config_fingerprint(manager: McpManager, refs: tuple[str, ...], project_path: Path) -> str | None:
+        """Return a stable key only when every server is a stdio MCP server.
+
+        ``singleProcess`` is an optional host-level hint for stdio servers whose
+        launcher owns a machine-wide resource (SolidWorks is one example).
+        The SolidWorks launcher is also recognized from its command/arguments
+        so existing configurations get the correct process affinity.
+        """
+
+        configs: list[dict[str, Any]] = []
+        try:
+            for ref in refs:
+                scope, server_id = ref.split(":", 2)[1:]
+                config = manager.server_config(scope, server_id, project_path)
+                transport = str(config.get("type") or ("stdio" if config.get("command") else "http"))
+                if transport.lower() not in {"stdio", "local"}:
+                    return None
+                configs.append({"ref": ref, "config": config})
+        except (AttributeError, KeyError, TypeError, ValueError):
+            return None
+        encoded = json.dumps(configs, ensure_ascii=True, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        fingerprint = hashlib.sha256(encoded).hexdigest()
+        serialized = encoded.decode("utf-8").lower()
+        shared_process = any(
+            bool(item["config"].get("singleProcess"))
+            or "solidworks" in serialized
+            or "run-mcp-stdio" in serialized
+            for item in configs
+        )
+        return ("shared:" if shared_process else "project:") + fingerprint
+
+    def mcp_toolset(self, manager: McpManager, refs: tuple[str, ...], project_path: Path) -> tuple[McpRunToolSet, bool]:
+        """Get a project-scoped persistent stdio toolset, or a fresh HTTP toolset."""
+
+        fingerprint = self._mcp_config_fingerprint(manager, refs, project_path)
+        if fingerprint is None:
+            return McpRunToolSet(manager, refs, project_path), False
+        project_key = "__host__" if fingerprint.startswith("shared:") else str(project_path.resolve())
+        key = (project_key, tuple(refs), fingerprint)
+        stale_toolsets: list[McpRunToolSet] = []
+        with self._persistent_mcp_guard:
+            existing = self._persistent_mcp_toolsets.get(key)
+            if existing is not None:
+                if getattr(existing, "healthy", True):
+                    return existing, True
+                self._persistent_mcp_toolsets.pop(key, None)
+                stale_toolsets.append(existing)
+            stale_keys = [
+                old_key for old_key in self._persistent_mcp_toolsets
+                if old_key[:2] == key[:2] and old_key != key
+            ]
+            stale_toolsets.extend(self._persistent_mcp_toolsets.pop(old_key) for old_key in stale_keys)
+            # A launcher such as SolidWorks owns a host-level mutex. Release
+            # replaced instances before starting their replacement process.
+            for old_toolset in stale_toolsets:
+                try:
+                    old_toolset.close()
+                except Exception:
+                    logger.warning("Unable to close replaced persistent MCP connection", exc_info=True)
+            toolset = McpRunToolSet(manager, refs, project_path)
+            try:
+                toolset.start()
+            except Exception:
+                toolset.close()
+                raise
+            self._persistent_mcp_toolsets[key] = toolset
+        return toolset, True
+
+    def close_mcp_connections(self) -> None:
+        with self._persistent_mcp_guard:
+            toolsets = tuple(self._persistent_mcp_toolsets.values())
+            self._persistent_mcp_toolsets.clear()
+        for toolset in toolsets:
+            try:
+                toolset.close()
+            except Exception:
+                logger.warning("Unable to close persistent MCP connection", exc_info=True)
 
     def _thread_lock(self, thread_id: str) -> threading.Lock:
         with self._thread_locks_guard:
@@ -3978,6 +4060,11 @@ class DeepAgentsAdapter:
                     mcp_tools: list[Any] = []
                     agent_mcp_tools: list[Any] = []
                     mcp_run_tools: McpRunToolSet | None = None
+                    def _mcp_run_cleanup(toolset: McpRunToolSet, persistent: bool) -> None:
+                        if persistent:
+                            toolset.cancel_pending(request.run_id)
+                        else:
+                            toolset.close()
                     if skills_enabled or delegate_child_needs_skill_runtime:
                         try:
                             CompositeBackend, SkillsMiddleware = self._load_skill_runtime_dependencies()
@@ -4093,11 +4180,22 @@ class DeepAgentsAdapter:
                                     # Run; legacy direct adapter callers remain MCP-free.
                                     if request.mcp_manager is None:
                                         raise RuntimeError("MCP manager is not configured")
-                                    mcp_run_tools = McpRunToolSet(request.mcp_manager, request.mcp_capability_refs, request.project_path)
-                                    tool_bundle = ToolBundle.combine(tool_bundle, ToolBundle(close_callback=mcp_run_tools.close))
+                                    mcp_run_tools, mcp_persistent = self.mcp_toolset(
+                                        request.mcp_manager, request.mcp_capability_refs, request.project_path
+                                    )
+                                    bind_run = getattr(mcp_run_tools, "bind_run", None)
+                                    if callable(bind_run):
+                                        bind_run(request.run_id)
+                                    tool_bundle = ToolBundle.combine(
+                                        tool_bundle,
+                                        ToolBundle(close_callback=lambda: _mcp_run_cleanup(mcp_run_tools, mcp_persistent)),
+                                    )
                                     active_tool_bundle = ToolBundle.combine(tool_bundle, agent_tool_bundle)
                                     self._register_active_tool_bundle(request.run_id, active_tool_bundle)
-                                    mcp_tools = mcp_run_tools.start()
+                                    if not mcp_persistent:
+                                        mcp_tools = mcp_run_tools.start()
+                                    else:
+                                        mcp_tools = list(mcp_run_tools.tools)
                                     mcp_tools = _filter_mcp_tools_for_agent(
                                         mcp_tools, request.mcp_tool_filters
                                     )
@@ -4119,18 +4217,24 @@ class DeepAgentsAdapter:
                                         raise RuntimeError("MCP servers require a project permission policy.")
                                     if request.mcp_manager is None:
                                         raise RuntimeError("MCP manager is not configured")
-                                    agent_mcp_run_tools = McpRunToolSet(
+                                    agent_mcp_run_tools, agent_mcp_persistent = self.mcp_toolset(
                                         request.mcp_manager,
                                         request.agent_mcp_capability_refs,
                                         request.project_path,
                                     )
+                                    bind_run = getattr(agent_mcp_run_tools, "bind_run", None)
+                                    if callable(bind_run):
+                                        bind_run(request.run_id)
                                     agent_tool_bundle = ToolBundle.combine(
                                         agent_tool_bundle,
-                                        ToolBundle(close_callback=agent_mcp_run_tools.close),
+                                        ToolBundle(close_callback=lambda: _mcp_run_cleanup(agent_mcp_run_tools, agent_mcp_persistent)),
                                     )
                                     active_tool_bundle = ToolBundle.combine(tool_bundle, agent_tool_bundle)
                                     self._register_active_tool_bundle(request.run_id, active_tool_bundle)
-                                    agent_mcp_tools = agent_mcp_run_tools.start()
+                                    if not agent_mcp_persistent:
+                                        agent_mcp_tools = agent_mcp_run_tools.start()
+                                    else:
+                                        agent_mcp_tools = list(agent_mcp_run_tools.tools)
                                     agent_mcp_tools = _filter_mcp_tools_for_agent(
                                         agent_mcp_tools, request.agent_mcp_tool_filters
                                     )

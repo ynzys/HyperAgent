@@ -28,6 +28,70 @@ from app.tooling import ToolBinding, ToolBundle
 from app.product import env_name
 
 
+def test_stdio_mcp_toolset_is_reused_per_project_and_replaced_when_config_changes(tmp_path: Path, monkeypatch):
+    created: list[Any] = []
+
+    class FakeToolSet:
+        def __init__(self, manager, refs, project_path):
+            self.manager = manager
+            self.refs = refs
+            self.project_path = project_path
+            self.tools = [SimpleNamespace(name=f"tool-{len(created)}")]
+            self.start_calls = 0
+            self.close_calls = 0
+            self.cancel_calls = 0
+            created.append(self)
+
+        def start(self):
+            self.start_calls += 1
+            return self.tools
+
+        def cancel_pending(self):
+            self.cancel_calls += 1
+
+        def close(self):
+            self.close_calls += 1
+
+    class Manager:
+        def __init__(self):
+            self.version = "one"
+            self.shared = False
+
+        def server_config(self, scope, server_id, project_path):
+            return {
+                "type": "stdio",
+                "command": "solidworks",
+                "version": self.version,
+                "singleProcess": self.shared,
+            }
+
+    monkeypatch.setattr(runtime, "McpRunToolSet", FakeToolSet)
+    adapter = DeepAgentsAdapter(tmp_path / "runtime")
+    manager = Manager()
+    refs = ("mcp:global:solidworks",)
+
+    first, first_persistent = adapter.mcp_toolset(manager, refs, tmp_path)
+    second, second_persistent = adapter.mcp_toolset(manager, refs, tmp_path)
+    assert first is second
+    assert first_persistent and second_persistent
+    assert first.start_calls == 1
+
+    manager.version = "two"
+    replacement, replacement_persistent = adapter.mcp_toolset(manager, refs, tmp_path)
+    assert replacement is not first
+    assert replacement_persistent
+    assert first.close_calls == 1
+
+    manager.shared = True
+    shared_first, _ = adapter.mcp_toolset(manager, refs, tmp_path)
+    shared_second, _ = adapter.mcp_toolset(manager, refs, tmp_path / "another-project")
+    assert shared_first is shared_second
+
+    adapter.close_mcp_connections()
+    assert replacement.close_calls == 1
+    assert shared_first.close_calls == 1
+
+
 class _ToolBindingFakeModel(GenericFakeChatModel):
     """Minimal fake that accepts the tools Deep Agents binds before streaming."""
 

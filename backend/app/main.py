@@ -530,6 +530,10 @@ async def lifespan(_app: FastAPI):
         yield
     finally:
         try:
+            await asyncio.to_thread(service.adapter.close_mcp_connections)
+        except Exception:
+            logger.exception("Unable to close persistent MCP connections during shutdown")
+        try:
             await _persist_current_im_bindings()
         except Exception:
             logger.exception("Unable to persist current IM bindings during shutdown")

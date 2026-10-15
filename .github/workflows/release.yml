@@ -531,6 +531,8 @@ jobs:
           find release-artifacts -type f -name '*.app.tar.gz' -print
       - uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.resolve.outputs.tag }}
+          target_commitish: ${{ github.sha }}
           files: |
             release-artifacts/**/*.msi
             release-artifacts/**/*-setup.exe

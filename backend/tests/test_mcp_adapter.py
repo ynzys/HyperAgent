@@ -179,6 +179,28 @@ def test_run_toolset_closes_an_unsubmitted_coroutine_when_cancelled(tmp_path: Pa
     assert inspect.getcoroutinestate(coroutine) is inspect.CORO_CLOSED
 
 
+def test_run_toolset_defaults_to_serial_mcp_calls(tmp_path: Path):
+    toolset = McpRunToolSet(McpManager(tmp_path / "state"), (), tmp_path / "project")
+
+    assert toolset.max_concurrency == 1
+    assert toolset._call_slots._value == 1
+
+
+def test_run_toolset_draining_keeps_bound_run_until_release(tmp_path: Path):
+    toolset = McpRunToolSet(McpManager(tmp_path / "state"), (), tmp_path / "project")
+    toolset.bind_run("run-1")
+    toolset.begin_draining()
+
+    assert toolset.draining
+    assert toolset.active_runs == 1
+    with pytest.raises(McpConnectionError, match="session is closed"):
+        toolset.bind_run("run-2")
+
+    toolset.release_run("run-1")
+    assert toolset.active_runs == 0
+    assert toolset._closed
+
+
 def test_adapter_cancellation_closes_and_releases_active_tool_bundle(tmp_path: Path):
     class ActiveToolSet:
         def __init__(self) -> None:

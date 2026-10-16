@@ -3516,16 +3516,11 @@ class DeepAgentsAdapter:
         self._effective_context_cache_guard = threading.Lock()
         self._persistent_mcp_toolsets: dict[tuple[str, tuple[str, ...], str], McpRunToolSet] = {}
         self._persistent_mcp_guard = threading.RLock()
+        self._mcp_idle_timeout = 30 * 60
 
     @staticmethod
     def _mcp_config_fingerprint(manager: McpManager, refs: tuple[str, ...], project_path: Path) -> str | None:
-        """Return a stable key only when every server is a stdio MCP server.
-
-        ``singleProcess`` is an optional host-level hint for stdio servers whose
-        launcher owns a machine-wide resource (SolidWorks is one example).
-        The SolidWorks launcher is also recognized from its command/arguments
-        so existing configurations get the correct process affinity.
-        """
+        """Return a stable key only when every server is a stdio MCP server."""
 
         configs: list[dict[str, Any]] = []
         try:
@@ -3539,23 +3534,52 @@ class DeepAgentsAdapter:
         except (AttributeError, KeyError, TypeError, ValueError):
             return None
         encoded = json.dumps(configs, ensure_ascii=True, sort_keys=True, separators=(",", ":")).encode("utf-8")
-        fingerprint = hashlib.sha256(encoded).hexdigest()
-        serialized = encoded.decode("utf-8").lower()
-        shared_process = any(
-            bool(item["config"].get("singleProcess"))
-            or "solidworks" in serialized
-            or "run-mcp-stdio" in serialized
-            for item in configs
-        )
-        return ("shared:" if shared_process else "project:") + fingerprint
+        return hashlib.sha256(encoded).hexdigest()
+
+    @staticmethod
+    def _mcp_max_concurrency(manager: McpManager, refs: tuple[str, ...], project_path: Path) -> int:
+        """Return the conservative concurrency policy for a stdio session."""
+
+        limits: list[int] = []
+        for ref in refs:
+            try:
+                scope, server_id = ref.split(":", 2)[1:]
+                config = manager.server_config(scope, server_id, project_path)
+                value = config.get("maxConcurrency", 1)
+                if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                    raise ValueError("maxConcurrency must be a positive integer")
+                limits.append(value)
+            except (AttributeError, KeyError, TypeError, ValueError):
+                return 1
+        return min(limits, default=1)
+
+    def _reap_idle_mcp_toolsets(self) -> None:
+        cutoff = time.monotonic() - self._mcp_idle_timeout
+        with self._persistent_mcp_guard:
+            idle = [
+                (key, toolset)
+                for key, toolset in self._persistent_mcp_toolsets.items()
+                if getattr(toolset, "active_runs", 0) == 0
+                and getattr(toolset, "active_calls", 0) == 0
+                and getattr(toolset, "last_used", time.monotonic()) <= cutoff
+            ]
+            for key, _toolset in idle:
+                self._persistent_mcp_toolsets.pop(key, None)
+        for _key, toolset in idle:
+            begin_draining = getattr(toolset, "begin_draining", None)
+            if callable(begin_draining):
+                begin_draining()
+            else:
+                toolset.close()
 
     def mcp_toolset(self, manager: McpManager, refs: tuple[str, ...], project_path: Path) -> tuple[McpRunToolSet, bool]:
         """Get a project-scoped persistent stdio toolset, or a fresh HTTP toolset."""
 
+        self._reap_idle_mcp_toolsets()
         fingerprint = self._mcp_config_fingerprint(manager, refs, project_path)
         if fingerprint is None:
             return McpRunToolSet(manager, refs, project_path), False
-        project_key = "__host__" if fingerprint.startswith("shared:") else str(project_path.resolve())
+        project_key = str(project_path.resolve())
         key = (project_key, tuple(refs), fingerprint)
         stale_toolsets: list[McpRunToolSet] = []
         with self._persistent_mcp_guard:
@@ -3565,19 +3589,31 @@ class DeepAgentsAdapter:
                     return existing, True
                 self._persistent_mcp_toolsets.pop(key, None)
                 stale_toolsets.append(existing)
-            stale_keys = [
-                old_key for old_key in self._persistent_mcp_toolsets
-                if old_key[:2] == key[:2] and old_key != key
-            ]
+            stale_keys = [old_key for old_key in self._persistent_mcp_toolsets if old_key[0] == key[0] and old_key != key]
             stale_toolsets.extend(self._persistent_mcp_toolsets.pop(old_key) for old_key in stale_keys)
-            # A launcher such as SolidWorks owns a host-level mutex. Release
-            # replaced instances before starting their replacement process.
+            # Retire replaced sessions without interrupting active Runs.
             for old_toolset in stale_toolsets:
-                try:
-                    old_toolset.close()
-                except Exception:
-                    logger.warning("Unable to close replaced persistent MCP connection", exc_info=True)
-            toolset = McpRunToolSet(manager, refs, project_path)
+                begin_draining = getattr(old_toolset, "begin_draining", None)
+                wait_for_idle = getattr(old_toolset, "wait_for_idle", None)
+                if callable(begin_draining):
+                    begin_draining()
+                    if callable(wait_for_idle) and not wait_for_idle(timeout=30):
+                        logger.warning("Draining MCP session did not become idle before replacement; closing it")
+                old_toolset.close()
+            max_concurrency = self._mcp_max_concurrency(manager, refs, project_path)
+            try:
+                toolset = McpRunToolSet(
+                    manager,
+                    refs,
+                    project_path,
+                    max_concurrency=max_concurrency,
+                )
+            except TypeError as exc:
+                # Keep compatibility with lightweight test/integration doubles
+                # that still implement the pre-concurrency constructor.
+                if "max_concurrency" not in str(exc):
+                    raise
+                toolset = McpRunToolSet(manager, refs, project_path)
             try:
                 toolset.start()
             except Exception:
@@ -3592,6 +3628,9 @@ class DeepAgentsAdapter:
             self._persistent_mcp_toolsets.clear()
         for toolset in toolsets:
             try:
+                begin_draining = getattr(toolset, "begin_draining", None)
+                if callable(begin_draining):
+                    begin_draining()
                 toolset.close()
             except Exception:
                 logger.warning("Unable to close persistent MCP connection", exc_info=True)
@@ -4063,6 +4102,7 @@ class DeepAgentsAdapter:
                     def _mcp_run_cleanup(toolset: McpRunToolSet, persistent: bool) -> None:
                         if persistent:
                             toolset.cancel_pending(request.run_id)
+                            toolset.release_run(request.run_id)
                         else:
                             toolset.close()
                     if skills_enabled or delegate_child_needs_skill_runtime:

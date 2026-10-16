@@ -597,7 +597,7 @@ Skill 不等于工具集合：它提供任务知识、操作约束和能力依�
 MCP Gateway 的职责：
 
 1. 根据已解析的 MCP group 读取 App 配置；
-2. 通过 SecretProvider 建立短生命周期连接；
+2. 通过 SecretProvider 建立连接，并按传输类型管理 session 生命周期；
 3. 对 server/tool 做 allow-list 和权限校验；
 4. 只暴露当前 Run 需要的工具 schema；
 5. 将调用事件和脱敏结果交给 Foundation。
@@ -615,6 +615,14 @@ class ToolProvider(Protocol):
 ```
 
 `PermissionEngine` 位于 `invoke()` 之前；provider 不接收浏览器传来的原始 secret，也不能自行跳过 Host 的事件写入。
+
+#### stdio MCP session 生命周期（已落地）
+
+stdio MCP server 的本地进程由 MCP session 持有。对同一项目、作用域、refs 和配置指纹，Runtime 会在多个 Run 之间复用 session，避免每次 Run 重新拉起 stdio 进程。session 默认单并发；多个 stdio server 组合时取配置中的最小 `maxConcurrency`，缺失或非法值按 `1` 处理。
+
+每个 Run 获得一个临时 lease。Run 结束或取消时，只取消该 Run 的 pending 调用并释放 lease，不关闭仍被其他 Run 使用的 session。配置或 refs 变化时，旧 session 不再接受新 Run，进入 `draining`；已有 Run 和调用完成后关闭，再由下一次 Run 建立新 session。等待旧 session 空闲最多 30 秒，超时会记录 warning 并强制关闭。异常 session 会在下一次 Run 重新建立，空闲超过 30 分钟的 session 会被回收，应用退出时统一关闭全部持久化 session。
+
+因此，stdio MCP 配置更新后通常直接发起下一次 Run 即可生效，不需要重启 HydroAgent。删除后以不同配置重新添加也会在下一次 Run 替换旧 session；如果删除后用完全相同的配置立即重新添加，配置指纹无法区分这次删除/重建，若需要强制拉起新进程，应先执行应用级 MCP 连接清理或重启应用。SSE/Streamable HTTP 等远程 MCP 仍保持每个 Run 新建和释放连接的行为。
 
 ### 11.4 Agent Provider 与 Subagent
 

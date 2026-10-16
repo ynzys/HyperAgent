@@ -6,6 +6,8 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+- 完善 stdio MCP 生命周期：同一项目、作用域和配置的 session 跨 Run 复用，默认以单并发调用；Run 取消只清理自身 pending 调用。配置或 refs 变化时旧 session 进入 draining，等待活跃 Run 完成后关闭并由下一次 Run 启动新 session；增加空闲回收和应用退出清理。HTTP/SSE MCP 仍按 Run 创建和释放连接。
+
 ## [0.2.52] - 2026-10-03
 
 - 调整 macOS 安装包和开发模式图标的视觉留白，使 HydroAgent 在 Dock 和安装包中与系统应用保持一致的视觉尺寸；Windows 安装图标保持不变。

@@ -6,6 +6,7 @@ import os
 import re
 import asyncio
 import threading
+import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from contextlib import AsyncExitStack
@@ -219,10 +220,20 @@ class McpRunToolSet:
     request executes; no process or HTTP session is recreated per call.
     """
 
-    def __init__(self, manager: McpManager, refs: tuple[str, ...], project_path: Path) -> None:
+    def __init__(
+        self,
+        manager: McpManager,
+        refs: tuple[str, ...],
+        project_path: Path,
+        *,
+        max_concurrency: int = 1,
+    ) -> None:
+        if max_concurrency < 1:
+            raise ValueError("MCP max_concurrency must be at least 1")
         self.manager = manager
         self.refs = refs
         self.project_path = project_path
+        self.max_concurrency = max_concurrency
         self.tools: list[Any] = []
         self._loop: asyncio.AbstractEventLoop | None = None
         self._thread: threading.Thread | None = None
@@ -235,13 +246,80 @@ class McpRunToolSet:
         self.server_transports: dict[str, str] = {}
         self._pending_calls: set[Any] = set()
         self._pending_call_owners: dict[Any, str | None] = {}
-        self._pending_calls_lock = threading.Lock()
+        self._pending_calls_lock = threading.RLock()
         self._call_owner = threading.local()
+        self._call_slots = threading.BoundedSemaphore(max_concurrency)
+        self._active_calls = 0
+        self._run_owners: set[str] = set()
+        self._draining = False
+        self._last_used = time.monotonic()
+        self._state_condition = threading.Condition(self._pending_calls_lock)
 
     def bind_run(self, run_id: str) -> None:
         """Associate calls made by the current agent worker with one Run."""
 
-        self._call_owner.run_id = run_id
+        with self._state_condition:
+            if self._closed or self._draining:
+                raise McpConnectionError("MCP Run session is closed")
+            self._call_owner.run_id = run_id
+            self._run_owners.add(run_id)
+            self._last_used = time.monotonic()
+
+    @property
+    def active_runs(self) -> int:
+        with self._state_condition:
+            return len(self._run_owners)
+
+    @property
+    def active_calls(self) -> int:
+        with self._state_condition:
+            return self._active_calls
+
+    @property
+    def draining(self) -> bool:
+        with self._state_condition:
+            return self._draining
+
+    @property
+    def last_used(self) -> float:
+        with self._state_condition:
+            return self._last_used
+
+    def begin_draining(self) -> None:
+        """Stop assigning this session to new Runs and close it when idle."""
+
+        should_close = False
+        with self._state_condition:
+            self._draining = True
+            should_close = not self._run_owners and not self._active_calls
+        if should_close:
+            self.close()
+
+    def wait_for_idle(self, timeout: float | None = None) -> bool:
+        """Wait until all Run leases and in-flight calls have left the session."""
+
+        deadline = None if timeout is None else time.monotonic() + timeout
+        with self._state_condition:
+            while self._run_owners or self._active_calls:
+                if deadline is None:
+                    self._state_condition.wait()
+                    continue
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                self._state_condition.wait(timeout=remaining)
+            return True
+
+    def release_run(self, run_id: str) -> None:
+        """Release a Run lease and finish a draining session when it is idle."""
+
+        should_close = False
+        with self._state_condition:
+            self._run_owners.discard(run_id)
+            self._last_used = time.monotonic()
+            should_close = self._draining and not self._run_owners and not self._active_calls
+        if should_close:
+            self.close()
 
     def start(self) -> list[Any]:
         if not self.refs:
@@ -355,14 +433,39 @@ class McpRunToolSet:
             raise
 
     def _submit(self, coroutine: Any) -> Any:
-        if self._closed or self._loop is None:
+        owner = getattr(self._call_owner, "run_id", None)
+        with self._state_condition:
+            unavailable = self._closed or self._loop is None or (
+                self._draining and owner not in self._run_owners
+            )
+        if unavailable:
             close = getattr(coroutine, "close", None)
             if callable(close):
                 close()
             raise McpConnectionError("MCP Run session is closed")
+        while not self._call_slots.acquire(timeout=0.1):
+            with self._state_condition:
+                if self._closed or (self._draining and owner not in self._run_owners):
+                    close = getattr(coroutine, "close", None)
+                    if callable(close):
+                        close()
+                    raise McpConnectionError("MCP Run session is closed")
+        with self._state_condition:
+            if self._closed or (self._draining and owner not in self._run_owners):
+                self._call_slots.release()
+                close = getattr(coroutine, "close", None)
+                if callable(close):
+                    close()
+                raise McpConnectionError("MCP Run session is closed")
+            self._active_calls += 1
+            self._last_used = time.monotonic()
         try:
             future = asyncio.run_coroutine_threadsafe(coroutine, self._loop)
         except RuntimeError as exc:
+            with self._state_condition:
+                self._active_calls -= 1
+                self._state_condition.notify_all()
+            self._call_slots.release()
             close = getattr(coroutine, "close", None)
             if callable(close):
                 close()
@@ -370,9 +473,13 @@ class McpRunToolSet:
         with self._pending_calls_lock:
             if self._closed:
                 future.cancel()
+                with self._state_condition:
+                    self._active_calls -= 1
+                    self._state_condition.notify_all()
+                self._call_slots.release()
                 raise McpConnectionError("MCP Run session is closed")
             self._pending_calls.add(future)
-            self._pending_call_owners[future] = getattr(self._call_owner, "run_id", None)
+            self._pending_call_owners[future] = owner
         try:
             return future.result(timeout=300)
         except Exception:
@@ -382,6 +489,15 @@ class McpRunToolSet:
             with self._pending_calls_lock:
                 self._pending_calls.discard(future)
                 self._pending_call_owners.pop(future, None)
+            with self._state_condition:
+                self._active_calls -= 1
+                self._last_used = time.monotonic()
+                self._state_condition.notify_all()
+            self._call_slots.release()
+            with self._state_condition:
+                should_close = self._draining and not self._run_owners and not self._active_calls
+            if should_close:
+                self.close()
 
     def cancel_pending(self, run_id: str | None = None) -> None:
         """Cancel calls belonging to a Run while keeping the MCP session alive."""

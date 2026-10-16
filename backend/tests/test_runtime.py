@@ -55,20 +55,18 @@ def test_stdio_mcp_toolset_is_reused_per_project_and_replaced_when_config_change
     class Manager:
         def __init__(self):
             self.version = "one"
-            self.shared = False
 
         def server_config(self, scope, server_id, project_path):
             return {
                 "type": "stdio",
-                "command": "solidworks",
+                "command": "mcp-server",
                 "version": self.version,
-                "singleProcess": self.shared,
             }
 
     monkeypatch.setattr(runtime, "McpRunToolSet", FakeToolSet)
     adapter = DeepAgentsAdapter(tmp_path / "runtime")
     manager = Manager()
-    refs = ("mcp:global:solidworks",)
+    refs = ("mcp:global:example",)
 
     first, first_persistent = adapter.mcp_toolset(manager, refs, tmp_path)
     second, second_persistent = adapter.mcp_toolset(manager, refs, tmp_path)
@@ -82,14 +80,51 @@ def test_stdio_mcp_toolset_is_reused_per_project_and_replaced_when_config_change
     assert replacement_persistent
     assert first.close_calls == 1
 
-    manager.shared = True
-    shared_first, _ = adapter.mcp_toolset(manager, refs, tmp_path)
-    shared_second, _ = adapter.mcp_toolset(manager, refs, tmp_path / "another-project")
-    assert shared_first is shared_second
+    another_project, another_project_persistent = adapter.mcp_toolset(
+        manager, refs, tmp_path / "another-project"
+    )
+    assert another_project is not replacement
+    assert another_project_persistent
 
     adapter.close_mcp_connections()
     assert replacement.close_calls == 1
-    assert shared_first.close_calls == 1
+    assert another_project.close_calls == 1
+
+
+def test_stdio_mcp_toolset_uses_configured_concurrency_limit(tmp_path: Path, monkeypatch):
+    created: list[Any] = []
+
+    class FakeToolSet:
+        def __init__(self, manager, refs, project_path, *, max_concurrency=1):
+            self.tools = []
+            self.max_concurrency = max_concurrency
+            self.active_runs = 0
+            self.active_calls = 0
+            self.last_used = 0
+            created.append(self)
+
+        @property
+        def healthy(self):
+            return True
+
+        def start(self):
+            return self.tools
+
+        def close(self):
+            pass
+
+    class Manager:
+        def server_config(self, scope, server_id, project_path):
+            return {"type": "stdio", "command": "server", "maxConcurrency": 3}
+
+    monkeypatch.setattr(runtime, "McpRunToolSet", FakeToolSet)
+    adapter = DeepAgentsAdapter(tmp_path / "runtime")
+
+    toolset, persistent = adapter.mcp_toolset(Manager(), ("mcp:global:server",), tmp_path)
+
+    assert persistent
+    assert toolset.max_concurrency == 3
+    assert len(created) == 1
 
 
 class _ToolBindingFakeModel(GenericFakeChatModel):

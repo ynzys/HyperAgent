@@ -258,4 +258,21 @@ lane_released / lane_retired
 
 现在应先实施 R1，并用 R0 数据决定是否进入只覆盖 BaseChat 的 R2。R2 有明确的本机复用价值，但不是在证据不足时必须上的“Agent 池”；它不应提前把工作区、MCP、审批或 `canonical_path` 迁移带入问题域。
 
+## 14. 已落地的 stdio MCP 生命周期修补
+
+本节记录当前实现，优先级高于本文前面的通用提案。stdio MCP 已采用独立于 Agent/Lane 的 session 复用边界：session 持有本地 stdio 子进程和 MCP 工具目录，Run 只持有短期 lease。
+
+| 场景 | 当前行为 |
+| --- | --- |
+| 同一项目、同作用域、同 refs、配置未变化 | 多个 Run 复用同一 stdio session |
+| 并发调用 | 默认单并发；配置 `maxConcurrency` 后按值限制，多个 server 取最小值 |
+| Run 完成或取消 | 取消该 Run 的 pending 调用并释放 lease，不关闭共享 session |
+| 配置或 refs 变化 | 旧 session 进入 draining，等待活跃 Run 完成后关闭，下一次 Run 使用新 session |
+| session 异常 | 下一次 Run 检测到不健康并重建 |
+| 空闲 session | 超过 30 分钟且没有活跃 Run/调用时回收 |
+| 应用退出 | 统一关闭缓存的 stdio session |
+| HTTP/SSE/Streamable HTTP | 保持每个 Run 新建并释放连接 |
+
+配置更新通常不需要重启软件，直接发起下一次 Run 即可。删除后以不同配置重新添加也会触发替换；删除后用完全相同配置重新添加时，配置指纹无法识别删除动作，需通过 MCP 连接清理或重启应用来强制拉起新进程。
+
 因此答案是：**池化在测量证明本地初始化为主要瓶颈时有意义；正确对象是可回收的 Runtime Lane，而不是会话级 Agent。无论是否启用缓存，R1 的进程内运行时生命周期治理都与持久化模型无关。**

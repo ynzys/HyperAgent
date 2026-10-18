@@ -1,9 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentServiceAppSettings } from "../AgentServiceAppSettings";
 
 const apiMocks = vi.hoisted(() => ({
   agentServiceApps: vi.fn(),
+  saveAgentServiceAppPermissions: vi.fn(),
   agentServiceProjectVisibility: vi.fn(),
   saveAgentServiceProjectVisibility: vi.fn(),
   createAgentServiceApp: vi.fn(),
@@ -56,6 +57,18 @@ describe("AgentServiceAppSettings", () => {
     expect(screen.getByText((_, element) => element?.tagName === "SMALL" && element.textContent?.includes("密钥标识（仅用于识别）：ha1.app_1234abcd5678efgh.AbCd12"))).toBeInTheDocument();
   });
 
+  it("explicitly grants management only to the selected app", async () => {
+    apiMocks.saveAgentServiceAppPermissions.mockResolvedValue({ app: {
+      id: "app_1234abcd5678efgh", name: "Test Web App", status: "active", manage_integration: true,
+    } });
+    render(<AgentServiceAppSettings />);
+    const toggle = await screen.findByRole("switch", { name: "管理本应用助手配置：Test Web App" });
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    fireEvent.click(toggle);
+    await waitFor(() => expect(apiMocks.saveAgentServiceAppPermissions).toHaveBeenCalledWith("app_1234abcd5678efgh", true));
+    await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "true"));
+  });
+
   it("persists external project visibility and notifies the workspace to refresh", async () => {
     const listener = vi.fn();
     window.addEventListener("hydroagent:external-project-visibility-change", listener);
@@ -71,9 +84,12 @@ describe("AgentServiceAppSettings", () => {
     window.removeEventListener("hydroagent:external-project-visibility-change", listener);
   });
 
-  it("falls back to selecting the key and document copy when clipboard permission is denied", async () => {
+  it("copies the actual key through the fallback even when the displayed key is hidden", async () => {
     const writeText = vi.fn().mockRejectedValue(new Error("clipboard permission denied"));
-    const execCommand = vi.fn(() => true);
+    const execCommand = vi.fn(() => {
+      expect(document.activeElement).toHaveValue("ha1.app_1234abcd5678efgh.AbCd12fake-secret-for-test-only");
+      return true;
+    });
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
     Object.defineProperty(window, "isSecureContext", { configurable: true, value: true });
     Object.defineProperty(document, "execCommand", { configurable: true, value: execCommand });
@@ -88,6 +104,7 @@ describe("AgentServiceAppSettings", () => {
     expect(screen.getByLabelText("新签发的应用密钥")).toHaveValue("•".repeat("ha1.app_1234abcd5678efgh.AbCd12fake-secret-for-test-only".length));
     fireEvent.click(screen.getByRole("button", { name: "显示密钥" }));
     expect(screen.getByLabelText("新签发的应用密钥")).toHaveValue("ha1.app_1234abcd5678efgh.AbCd12fake-secret-for-test-only");
+    fireEvent.click(screen.getByRole("button", { name: "隐藏密钥" }));
     fireEvent.click(screen.getByRole("button", { name: "复制密钥" }));
 
     await waitFor(() => expect(screen.getByRole("button", { name: "已复制" })).toBeInTheDocument());
@@ -116,15 +133,40 @@ describe("AgentServiceAppSettings", () => {
 
   it("deletes registered apps after confirmation and keeps historical sessions server-side", async () => {
     apiMocks.deleteAgentServiceApp.mockResolvedValue({ id: "app_1234abcd5678efgh", deleted: true });
-    const confirmDescriptor = Object.getOwnPropertyDescriptor(window, "confirm");
-    const confirm = vi.fn(() => true);
-    Object.defineProperty(window, "confirm", { configurable: true, value: confirm });
     render(<AgentServiceAppSettings />);
 
     fireEvent.click(await screen.findByRole("button", { name: "删除" }));
+    const dialog = screen.getByRole("alertdialog", { name: "删除接入应用" });
+    expect(dialog).toHaveTextContent("已有历史会话会保留");
+    expect(apiMocks.deleteAgentServiceApp).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "确认删除" }));
     await waitFor(() => expect(apiMocks.deleteAgentServiceApp).toHaveBeenCalledWith("app_1234abcd5678efgh"));
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("已有历史会话会保留"));
-    if (confirmDescriptor) Object.defineProperty(window, "confirm", confirmDescriptor);
-    else Reflect.deleteProperty(window, "confirm");
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+  });
+
+  it("cancels deletion with Cancel or Escape without calling the API", async () => {
+    render(<AgentServiceAppSettings />);
+    const remove = await screen.findByRole("button", { name: "删除" });
+    fireEvent.click(remove);
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: /取消|Cancel/ }));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    fireEvent.click(remove);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(apiMocks.deleteAgentServiceApp).not.toHaveBeenCalled();
+  });
+
+  it("keeps confirmation busy until deletion completes and reports API errors", async () => {
+    let rejectDeletion!: (reason: Error) => void;
+    apiMocks.deleteAgentServiceApp.mockImplementation(() => new Promise((_, reject) => { rejectDeletion = reject; }));
+    render(<AgentServiceAppSettings />);
+    fireEvent.click(await screen.findByRole("button", { name: "删除" }));
+    fireEvent.click(screen.getByRole("button", { name: "确认删除" }));
+    expect(within(screen.getByRole("alertdialog")).getAllByRole("button").every(button => button.hasAttribute("disabled"))).toBe(true);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    rejectDeletion(new Error("删除失败，请重试"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("删除失败，请重试");
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 });

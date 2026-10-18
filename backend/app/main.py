@@ -26,6 +26,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.exceptions import RequestValidationError
+from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -40,6 +42,7 @@ from .product import (
     resolve_state_root,
 )
 from .agents import AgentManager
+from .agent_integration import AppIntegrationManager, IntegrationRequest
 from .attachments.file_validation import (
     CLAMAV_UPDATE_INTERVAL_SECONDS,
     InvalidFile,
@@ -184,6 +187,12 @@ class AgentServiceAppCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str = Field(min_length=1, max_length=120)
+    manage_integration: bool = False
+
+
+class AgentServiceAppPermissionsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    manage_integration: bool
 
 
 class AgentServiceProjectVisibilityRequest(BaseModel):
@@ -220,6 +229,7 @@ def _migrate_attachment_profile_key_envs() -> None:
 _migrate_attachment_profile_key_envs()
 skill_manager = SkillManager(STATE_ROOT)
 agent_manager = AgentManager(STATE_ROOT)
+app_integration_manager = AppIntegrationManager(STATE_ROOT)
 mcp_manager = McpManager(STATE_ROOT)
 mcp_adapter = McpAdapter(mcp_manager)
 service = RuntimeService(store, skill_manager, mcp_manager, agent_manager=agent_manager)
@@ -558,6 +568,18 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title=f"{PRODUCT_NAME} Runtime", lifespan=lifespan)
+
+
+@app.exception_handler(RequestValidationError)
+async def redact_integration_validation_error(request: Request, exc: RequestValidationError):
+    if request.url.path == "/agent/v1/integration":
+        # FastAPI normally includes invalid input values, which may contain MCP credentials.
+        return JSONResponse(status_code=422, content={"detail": [
+            {key: error[key] for key in ("loc", "msg", "type")} for error in exc.errors()
+        ]})
+    return await request_validation_exception_handler(request, exc)
+
+
 app.state.runtime_write_token = RUNTIME_WRITE_TOKEN
 
 # External Agent clients are explicitly registered. Credential hashes and
@@ -658,7 +680,58 @@ def create_agent_service_app(body: AgentServiceAppCreateRequest):
     except sqlite3.IntegrityError as exc:
         raise HTTPException(409, "Unable to register Agent Service app") from exc
     key, record = _issue_agent_service_key(app_id)
+    record = store.save_agent_service_app_permissions(app_id, manage_integration=body.manage_integration)
     return {"app": record, "api_key": key}
+
+
+@app.put("/admin/agent-service-apps/{app_id}/permissions")
+def save_agent_service_app_permissions(app_id: str, body: AgentServiceAppPermissionsRequest):
+    if not WEB_MODE:
+        raise HTTPException(404, "Agent Service app management is only available in Web mode")
+    try:
+        with _embedded_agent_lock:
+            return {"app": store.save_agent_service_app_permissions(app_id, manage_integration=body.manage_integration)}
+    except KeyError as exc:
+        raise HTTPException(404, "Agent Service app not found") from exc
+
+
+@app.get("/agent/v1/app")
+def get_embedded_agent_app(request: Request):
+    """Expose only the authenticated app's public identity and granted permissions."""
+    with _embedded_agent_lock:
+        record = store.agent_service_app(str(request.state.agent_service_app_id))
+        return {"app": {key: record[key] for key in ("id", "name", "status", "manage_integration")}}
+
+
+@app.put("/agent/v1/integration")
+def provision_embedded_agent_integration(body: IntegrationRequest, request: Request):
+    app_id = str(request.state.agent_service_app_id)
+    # Use a sync endpoint: discovery and its asyncio session run in this worker thread.
+    def authorize():
+        if _authenticate_agent_service_key(request.headers.get("X-HydroAgent-App-Key", "")) != app_id:
+            raise HTTPException(401, "Agent Service app key is no longer valid")
+        app_record = store.agent_service_app(app_id)
+        if not app_record["manage_integration"]:
+            raise HTTPException(403, "请在 HydroAgent 应用接入中开启‘管理本应用助手配置’权限")
+    with _embedded_agent_lock:
+        authorize()
+        project = _embedded_agent_project(app_id)
+    try:
+        result = app_integration_manager.install(body, project, agent_manager, mcp_manager,
+            commit_lock=_embedded_agent_lock, authorize=authorize,
+            # The validated Profile denies all native tools and references only this app's MCP.
+            activate=lambda: store.save_project_permission_preset(project.id, "full_access"))
+        return result
+    except (ValueError, McpConnectionError, OSError, TimeoutError, sqlite3.Error) as exc:
+        logger.warning("App integration provisioning failed app_id=%s error=%s", app_id, type(exc).__name__)
+        raise HTTPException(422, "助手配置同步失败：请检查 Profile、MCP 地址、密钥及服务端连接日志；原有效配置保持不变。") from exc
+
+
+@app.get("/agent/v1/integration")
+def get_embedded_agent_integration(request: Request):
+    project = _embedded_agent_project(str(request.state.agent_service_app_id))
+    with _embedded_agent_lock:
+        return {"integration": app_integration_manager.status(project)}
 
 
 @app.post("/admin/agent-service-apps/{app_id}/credential")
@@ -666,7 +739,8 @@ def rotate_agent_service_app_credential(app_id: str):
     if not WEB_MODE:
         raise HTTPException(404, "Agent Service app management is only available in Web mode")
     try:
-        key, record = _issue_agent_service_key(app_id)
+        with _embedded_agent_lock:
+            key, record = _issue_agent_service_key(app_id)
     except KeyError as exc:
         raise HTTPException(404, "Agent Service app not found") from exc
     return {"app": record, "api_key": key}
@@ -677,7 +751,8 @@ def revoke_agent_service_app_credential(app_id: str):
     if not WEB_MODE:
         raise HTTPException(404, "Agent Service app management is only available in Web mode")
     try:
-        return {"app": store.revoke_agent_service_app(app_id)}
+        with _embedded_agent_lock:
+            return {"app": store.revoke_agent_service_app(app_id)}
     except KeyError as exc:
         raise HTTPException(404, "Agent Service app not found") from exc
 
@@ -701,19 +776,24 @@ def create_embedded_agent_session(body: AgentServiceSessionRequest, request: Req
 
     if not WEB_MODE or WEB_CONFIG is None:
         raise HTTPException(404, "Embedded Agent service is only available in Web mode")
-    if body.agent_name != "specialized-geotech-assistant":
-        raise HTTPException(400, "Unsupported embedded Agent profile")
     if "\n" in body.external_key or "\r" in body.external_key:
         raise HTTPException(400, "Invalid embedding application session key")
     app_id = str(request.state.agent_service_app_id)
     with _embedded_agent_lock:
+        project = _embedded_agent_project(app_id)
+        integration = app_integration_manager.status(project)
+        if integration and body.agent_name != integration["agent_name"]:
+            raise HTTPException(400, "Only the registered app-owned Agent profile is supported")
+        if integration or body.agent_name != "specialized-geotech-assistant":
+            installed = agent_manager.list_scope("project", project)
+            if not any(item.name == body.agent_name and item.status == "ready" for item in installed):
+                raise HTTPException(400, "Unsupported embedded Agent profile")
         existing = store.embedded_agent_session_by_external_key(app_id, body.external_key)
         if existing:
             existing["context"] = body.context.strip()
             existing["agent_name"] = body.agent_name
             store.upsert_embedded_agent_session(existing)
             return {**existing, "resumed": True}
-        project = _embedded_agent_project(app_id)
         conversation = store.create_conversation(project.id)
         if body.title.strip():
             conversation = store.rename_conversation(conversation.id, body.title.strip())
@@ -811,9 +891,15 @@ async def send_embedded_agent_message(session_id: str, body: AgentServiceMessage
         )
     refs: tuple[str, ...] = ()
     try:
-        agent_manager.resolve(record["agent_name"], store.project(record["project_id"]))
-        refs = (f"agent:{record['agent_name']}",)
+        with _embedded_agent_lock:
+            project = store.project(record["project_id"])
+            profile = agent_manager.resolve(record["agent_name"], project)
+            if app_integration_manager.status(project) and profile.scope != "project":
+                raise HTTPException(409, "App-owned Profile is unavailable; synchronize the integration again")
+            refs = (f"agent:{record['agent_name']}",)
     except ValueError:
+        if app_integration_manager.status(store.project(record["project_id"])):
+            raise HTTPException(409, "App-owned Profile is unavailable; synchronize the integration again")
         # A missing optional profile does not make the generic service unusable
         # during local integration; callers still receive a normal Run.
         pass

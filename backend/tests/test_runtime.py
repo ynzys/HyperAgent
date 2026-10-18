@@ -28,7 +28,7 @@ from app.tooling import ToolBinding, ToolBundle
 from app.product import env_name
 
 
-def test_stdio_mcp_toolset_is_reused_per_project_and_replaced_when_config_changes(tmp_path: Path, monkeypatch):
+def test_stdio_mcp_toolset_defaults_to_conversation_scope_and_replaces_changed_config(tmp_path: Path, monkeypatch):
     created: list[Any] = []
 
     class FakeToolSet:
@@ -68,20 +68,27 @@ def test_stdio_mcp_toolset_is_reused_per_project_and_replaced_when_config_change
     manager = Manager()
     refs = ("mcp:global:example",)
 
-    first, first_persistent = adapter.mcp_toolset(manager, refs, tmp_path)
-    second, second_persistent = adapter.mcp_toolset(manager, refs, tmp_path)
+    first, first_persistent = adapter.mcp_toolset(manager, refs, tmp_path, thread_id="thread-one")
+    second, second_persistent = adapter.mcp_toolset(manager, refs, tmp_path, thread_id="thread-one")
     assert first is second
     assert first_persistent and second_persistent
     assert first.start_calls == 1
 
+    another_conversation, another_conversation_persistent = adapter.mcp_toolset(
+        manager, refs, tmp_path, thread_id="thread-two"
+    )
+    assert another_conversation is not first
+    assert another_conversation_persistent
+
     manager.version = "two"
-    replacement, replacement_persistent = adapter.mcp_toolset(manager, refs, tmp_path)
+    replacement, replacement_persistent = adapter.mcp_toolset(manager, refs, tmp_path, thread_id="thread-one")
     assert replacement is not first
     assert replacement_persistent
     assert first.close_calls == 1
+    assert another_conversation.close_calls == 1
 
     another_project, another_project_persistent = adapter.mcp_toolset(
-        manager, refs, tmp_path / "another-project"
+        manager, refs, tmp_path / "another-project", thread_id="thread-one"
     )
     assert another_project is not replacement
     assert another_project_persistent
@@ -120,11 +127,166 @@ def test_stdio_mcp_toolset_uses_configured_concurrency_limit(tmp_path: Path, mon
     monkeypatch.setattr(runtime, "McpRunToolSet", FakeToolSet)
     adapter = DeepAgentsAdapter(tmp_path / "runtime")
 
-    toolset, persistent = adapter.mcp_toolset(Manager(), ("mcp:global:server",), tmp_path)
+    toolset, persistent = adapter.mcp_toolset(Manager(), ("mcp:global:server",), tmp_path, thread_id="thread-one")
 
     assert persistent
     assert toolset.max_concurrency == 3
     assert len(created) == 1
+
+
+def test_stdio_mcp_toolset_can_be_shared_across_conversations_but_not_projects(tmp_path: Path, monkeypatch):
+    created: list[Any] = []
+
+    class FakeToolSet:
+        def __init__(self, manager, refs, project_path, *, max_concurrency=1):
+            self.tools = [SimpleNamespace(name=f"tool-{len(created)}")]
+            self.close_calls = 0
+            created.append(self)
+
+        def start(self):
+            return self.tools
+
+        def close(self):
+            self.close_calls += 1
+
+    class Manager:
+        def server_config(self, scope, server_id, project_path):
+            return {"type": "stdio", "command": "server", "reuseScope": "project"}
+
+    monkeypatch.setattr(runtime, "McpRunToolSet", FakeToolSet)
+    adapter = DeepAgentsAdapter(tmp_path / "runtime")
+    manager = Manager()
+    refs = ("mcp:global:server",)
+
+    first, first_persistent = adapter.mcp_toolset(manager, refs, tmp_path, thread_id="thread-one")
+    second, second_persistent = adapter.mcp_toolset(manager, refs, tmp_path, thread_id="thread-two")
+    separate_project, separate_project_persistent = adapter.mcp_toolset(
+        manager, refs, tmp_path / "another-project", thread_id="thread-two"
+    )
+
+    assert first is second
+    assert first_persistent and second_persistent and separate_project_persistent
+    assert separate_project is not first
+    adapter.close_mcp_connections()
+
+
+@pytest.mark.parametrize("scope", ["global", "project"])
+@pytest.mark.parametrize("include_http", [False, True])
+def test_stdio_mcp_toolset_requires_every_server_to_opt_into_project_sharing(tmp_path: Path, monkeypatch, scope, include_http):
+    created: list[Any] = []
+
+    class FakeToolSet:
+        def __init__(self, manager, refs, project_path, *, max_concurrency=1):
+            self.refs = refs
+            self.tools = [SimpleNamespace(name=refs[0])]
+            self.start_calls = 0
+            self.close_calls = 0
+            self.runs = set()
+            self.cancelled = []
+            self.server_transports = {ref: manager.server_config(scope, ref.split(":", 2)[2], project_path)["type"] for ref in refs}
+            created.append(self)
+
+        def start(self):
+            self.start_calls += 1
+            return self.tools
+
+        def bind_run(self, run_id):
+            self.runs.add(run_id)
+
+        def cancel_pending(self, run_id):
+            self.cancelled.append(run_id)
+
+        def release_run(self, run_id):
+            self.runs.discard(run_id)
+
+        def close(self):
+            self.close_calls += 1
+
+    class Manager:
+        def server_config(self, scope, server_id, project_path):
+            if server_id == "remote":
+                return {"type": "streamable_http", "url": "https://example.test/mcp"}
+            reuse_scope = "project" if server_id == "shared" else "conversation"
+            return {"type": "stdio", "command": "server", "reuseScope": reuse_scope}
+
+    monkeypatch.setattr(runtime, "McpRunToolSet", FakeToolSet)
+    adapter = DeepAgentsAdapter(tmp_path / "runtime")
+    manager = Manager()
+    refs = (f"mcp:{scope}:shared", f"mcp:{scope}:private")
+    if include_http:
+        refs += (f"mcp:{scope}:remote",)
+
+    first, _ = adapter.mcp_toolset(manager, refs, tmp_path, thread_id="thread-one")
+    first.bind_run("run-one")
+    first_tools = first.start()
+    second, _ = adapter.mcp_toolset(manager, refs, tmp_path, thread_id="thread-two")
+    second.bind_run("run-two")
+    second_tools = second.start()
+
+    assert first_tools[0] is second_tools[0]
+    assert first_tools[1] is not second_tools[1]
+    assert len(created) == (5 if include_http else 3)
+    shared = created[0]
+    assert shared.start_calls == 1
+    assert shared.runs == {"run-one", "run-two"}
+    assert first.server_transports[refs[0]] == "stdio"
+    if include_http:
+        assert first_tools[2] is not second_tools[2]
+        assert first.server_transports[refs[2]] == "streamable_http"
+
+    # Selecting a different set of MCPs must still reuse this server's process.
+    shared_alone, _ = adapter.mcp_toolset(manager, (refs[0],), tmp_path, thread_id="thread-three")
+    assert shared_alone is shared
+
+    first.close()
+    assert shared.runs == {"run-two"}
+    assert shared.cancelled == ["run-one"]
+    assert shared.close_calls == 0
+    assert created[1].runs == set()
+    if include_http:
+        assert created[2].close_calls == 1
+        assert created[-1].close_calls == 0
+    second.close()
+    assert shared.runs == set()
+    adapter.close_mcp_connections()
+    assert all(toolset.close_calls == 1 for toolset in created)
+
+
+def test_mcp_config_change_only_replaces_sessions_with_stale_server_configs(tmp_path: Path, monkeypatch):
+    created: list[Any] = []
+
+    class FakeToolSet:
+        def __init__(self, manager, refs, project_path, *, max_concurrency=1):
+            self.refs = refs
+            self.tools = []
+            self.close_calls = 0
+            created.append(self)
+
+        def start(self):
+            return self.tools
+
+        def close(self):
+            self.close_calls += 1
+
+    class Manager:
+        versions = {"one": "v1", "two": "v1"}
+
+        def server_config(self, scope, server_id, project_path):
+            return {"type": "stdio", "command": "server", "version": self.versions[server_id]}
+
+    monkeypatch.setattr(runtime, "McpRunToolSet", FakeToolSet)
+    adapter = DeepAgentsAdapter(tmp_path / "runtime")
+    manager = Manager()
+    first, _ = adapter.mcp_toolset(manager, ("mcp:global:one",), tmp_path, thread_id="thread-one")
+    independent, _ = adapter.mcp_toolset(manager, ("mcp:global:two",), tmp_path, thread_id="thread-one")
+
+    manager.versions["one"] = "v2"
+    replacement, _ = adapter.mcp_toolset(manager, ("mcp:global:one",), tmp_path, thread_id="thread-one")
+
+    assert replacement is not first
+    assert first.close_calls == 1
+    assert independent.close_calls == 0
+    adapter.close_mcp_connections()
 
 
 class _ToolBindingFakeModel(GenericFakeChatModel):

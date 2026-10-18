@@ -700,6 +700,9 @@ fn prepare_for_update_exit(app: &AppHandle) {
 }
 
 fn build_updater(app: &AppHandle, url: &str) -> Result<tauri_plugin_updater::Updater, String> {
+    if cfg!(debug_assertions) {
+        return Err("Updates are disabled in development builds".to_string());
+    }
     let parsed = tauri::Url::parse(url).map_err(|error| format!("Invalid update URL: {error}"))?;
     let app_for_exit = app.clone();
     app.updater_builder()

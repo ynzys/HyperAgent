@@ -9,6 +9,7 @@ import {
   onUpdateDownloaded,
   type UpdateDownloadedEvent,
 } from "./useStartupUpdateCheck";
+import { UPDATES_ENABLED } from "./product";
 
 export type UpdateReadyState = {
   ready: boolean;
@@ -22,7 +23,7 @@ export function useUpdateReadyReload(): {
   const [update, setUpdate] = useState<UpdateDownloadedEvent | null>(null);
 
   useEffect(() => {
-    if (!isTauri()) return;
+    if (!UPDATES_ENABLED || !isTauri()) return;
     let disposed = false;
     let unlisten: (() => void) | null = null;
     void getPendingUpdate().then((pending) => {
@@ -39,7 +40,7 @@ export function useUpdateReadyReload(): {
   }, []);
 
   async function restart() {
-    if (!isTauri()) return;
+    if (!UPDATES_ENABLED || !isTauri()) return;
     try {
       await installDownloaded();
       clearUpdateInstalling();

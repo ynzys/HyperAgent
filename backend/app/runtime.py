@@ -3500,6 +3500,58 @@ def _summarization_middleware(
     )
 
 
+class _McpRunToolSetGroup:
+    """A Run lease over independently cached stdio and transient HTTP servers."""
+
+    def __init__(self) -> None:
+        self.toolsets: list[tuple[McpRunToolSet, bool]] = []
+        self.tools: list[Any] = []
+        self._run_id: str | None = None
+        self._closed = False
+
+    @property
+    def server_transports(self) -> dict[str, str]:
+        return {
+            ref: transport
+            for toolset, _persistent in self.toolsets
+            for ref, transport in getattr(toolset, "server_transports", {}).items()
+        }
+
+    def bind_run(self, run_id: str) -> None:
+        self._run_id = run_id
+        try:
+            for toolset, _persistent in self.toolsets:
+                bind_run = getattr(toolset, "bind_run", None)
+                if callable(bind_run):
+                    bind_run(run_id)
+        except Exception:
+            self.close()
+            raise
+
+    def start(self) -> list[Any]:
+        self.tools = [
+            tool
+            for toolset, persistent in self.toolsets
+            for tool in (toolset.tools if persistent else toolset.start())
+        ]
+        return list(self.tools)
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        for toolset, persistent in self.toolsets:
+            try:
+                if persistent:
+                    if self._run_id is not None:
+                        toolset.cancel_pending(self._run_id)
+                        toolset.release_run(self._run_id)
+                else:
+                    toolset.close()
+            except Exception:
+                logger.warning("Unable to release MCP Run session", exc_info=True)
+
+
 class DeepAgentsAdapter:
     """Maps a HydroAgent Run to Deep Agents while retaining SDK-owned state."""
 
@@ -3514,7 +3566,7 @@ class DeepAgentsAdapter:
         self._active_tool_bundles_guard = threading.Lock()
         self._effective_context_cache: dict[str, tuple[str, EffectiveThreadContext | None]] = {}
         self._effective_context_cache_guard = threading.Lock()
-        self._persistent_mcp_toolsets: dict[tuple[str, tuple[str, ...], str], McpRunToolSet] = {}
+        self._persistent_mcp_toolsets: dict[tuple[str, str | None, tuple[str, ...], str], McpRunToolSet] = {}
         self._persistent_mcp_guard = threading.RLock()
         self._mcp_idle_timeout = 30 * 60
 
@@ -3572,24 +3624,64 @@ class DeepAgentsAdapter:
             else:
                 toolset.close()
 
-    def mcp_toolset(self, manager: McpManager, refs: tuple[str, ...], project_path: Path) -> tuple[McpRunToolSet, bool]:
-        """Get a project-scoped persistent stdio toolset, or a fresh HTTP toolset."""
+    def mcp_toolset(
+        self,
+        manager: McpManager,
+        refs: tuple[str, ...],
+        project_path: Path,
+        *,
+        thread_id: str,
+    ) -> tuple[McpRunToolSet | _McpRunToolSetGroup, bool]:
+        """Get a conversation-scoped stdio toolset, or project-share it by opt-in."""
+
+        if len(refs) > 1:
+            try:
+                for ref in refs:
+                    scope, server_id = ref.split(":", 2)[1:]
+                    manager.server_config(scope, server_id, project_path)
+            except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+                # Compatibility for integrations that cannot expose per-server
+                # metadata: keep the original multi-server toolset behavior.
+                return McpRunToolSet(manager, refs, project_path), False
+            group = _McpRunToolSetGroup()
+            try:
+                for ref in dict.fromkeys(refs):
+                    group.toolsets.append(self.mcp_toolset(manager, (ref,), project_path, thread_id=thread_id))
+            except Exception:
+                group.close()
+                raise
+            # The aggregate belongs to this Run; close() releases cached sessions
+            # and closes only its transient HTTP sessions.
+            return group, False
 
         self._reap_idle_mcp_toolsets()
         fingerprint = self._mcp_config_fingerprint(manager, refs, project_path)
-        if fingerprint is None:
-            return McpRunToolSet(manager, refs, project_path), False
         project_key = str(project_path.resolve())
-        key = (project_key, tuple(refs), fingerprint)
+        project_shared = False
+        if fingerprint is not None:
+            try:
+                project_shared = all(
+                    manager.server_config(ref.split(":", 2)[1], ref.split(":", 2)[2], project_path).get("reuseScope", "conversation") == "project"
+                    for ref in refs
+                )
+            except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+                fingerprint = None
+        reuse_owner = None if project_shared else thread_id
+        key = (project_key, reuse_owner, tuple(refs), fingerprint) if fingerprint is not None else None
         stale_toolsets: list[McpRunToolSet] = []
         with self._persistent_mcp_guard:
-            existing = self._persistent_mcp_toolsets.get(key)
+            existing = self._persistent_mcp_toolsets.get(key) if key is not None else None
             if existing is not None:
                 if getattr(existing, "healthy", True):
                     return existing, True
                 self._persistent_mcp_toolsets.pop(key, None)
                 stale_toolsets.append(existing)
-            stale_keys = [old_key for old_key in self._persistent_mcp_toolsets if old_key[0] == key[0] and old_key != key]
+            stale_keys = [
+                old_key for old_key in self._persistent_mcp_toolsets
+                if old_key[0] == project_key
+                and set(old_key[2]).intersection(refs)
+                and self._mcp_config_fingerprint(manager, old_key[2], project_path) != old_key[3]
+            ]
             stale_toolsets.extend(self._persistent_mcp_toolsets.pop(old_key) for old_key in stale_keys)
             # Retire replaced sessions without interrupting active Runs.
             for old_toolset in stale_toolsets:
@@ -3600,6 +3692,8 @@ class DeepAgentsAdapter:
                     if callable(wait_for_idle) and not wait_for_idle(timeout=30):
                         logger.warning("Draining MCP session did not become idle before replacement; closing it")
                 old_toolset.close()
+            if key is None:
+                return McpRunToolSet(manager, refs, project_path), False
             max_concurrency = self._mcp_max_concurrency(manager, refs, project_path)
             try:
                 toolset = McpRunToolSet(
@@ -4098,8 +4192,8 @@ class DeepAgentsAdapter:
                     skills_enabled = parent_skills_enabled or agent_skills_enabled
                     mcp_tools: list[Any] = []
                     agent_mcp_tools: list[Any] = []
-                    mcp_run_tools: McpRunToolSet | None = None
-                    def _mcp_run_cleanup(toolset: McpRunToolSet, persistent: bool) -> None:
+                    mcp_run_tools: McpRunToolSet | _McpRunToolSetGroup | None = None
+                    def _mcp_run_cleanup(toolset: McpRunToolSet | _McpRunToolSetGroup, persistent: bool) -> None:
                         if persistent:
                             toolset.cancel_pending(request.run_id)
                             toolset.release_run(request.run_id)
@@ -4221,7 +4315,8 @@ class DeepAgentsAdapter:
                                     if request.mcp_manager is None:
                                         raise RuntimeError("MCP manager is not configured")
                                     mcp_run_tools, mcp_persistent = self.mcp_toolset(
-                                        request.mcp_manager, request.mcp_capability_refs, request.project_path
+                                        request.mcp_manager, request.mcp_capability_refs, request.project_path,
+                                        thread_id=request.thread_id,
                                     )
                                     bind_run = getattr(mcp_run_tools, "bind_run", None)
                                     if callable(bind_run):
@@ -4261,6 +4356,7 @@ class DeepAgentsAdapter:
                                         request.mcp_manager,
                                         request.agent_mcp_capability_refs,
                                         request.project_path,
+                                        thread_id=request.thread_id,
                                     )
                                     bind_run = getattr(agent_mcp_run_tools, "bind_run", None)
                                     if callable(bind_run):

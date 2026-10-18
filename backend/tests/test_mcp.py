@@ -31,6 +31,27 @@ def test_server_request_normalizes_command_and_args_for_host():
         args=[r"C:\Users\alice\project\server.js"],
     )
     assert request.to_server_config()["args"] == [r"C:\Users\alice\project\server.js"]
+    assert request.to_server_config()["reuseScope"] == "conversation"
+
+
+def test_server_request_accepts_project_reuse_scope_and_rejects_unknown_values():
+    request = McpServerRequest(
+        scope="global",
+        server_id="filesystem",
+        transport="stdio",
+        command="node",
+        reuse_scope="project",
+    )
+    assert request.to_server_config()["reuseScope"] == "project"
+
+    with pytest.raises(ValueError):
+        McpServerRequest(
+            scope="global",
+            server_id="filesystem",
+            transport="stdio",
+            command="node",
+            reuse_scope="workspace",
+        )
 
 
 def test_request_allows_literal_sensitive_headers():
@@ -117,9 +138,12 @@ def test_manager_upsert_delete_and_import_are_file_backed(tmp_path: Path):
     )
     saved = manager.upsert(request, None)
     assert saved.server_id == "filesystem"
+    assert saved.reuse_scope == "conversation"
     assert saved.env_keys == ["ROOT"]
     assert saved.enabled is True
-    assert json.loads((manager.global_root / "servers.json").read_text(encoding="utf-8"))["mcpServers"]["filesystem"]["command"] == "npx"
+    persisted = json.loads((manager.global_root / "servers.json").read_text(encoding="utf-8"))["mcpServers"]["filesystem"]
+    assert persisted["command"] == "npx"
+    assert persisted["reuseScope"] == "conversation"
 
     with pytest.raises(ValueError, match="already exists"):
         manager.upsert(request, None)

@@ -19,7 +19,7 @@ export type UpdateDownloadedEvent = {
   body: string | null;
 };
 
-import { DEFAULT_UPDATE_URL, LEGACY_UPDATE_URL_STORAGE_KEY, UPDATE_INSTALLING_KEY, UPDATE_PROGRESS_KEY, UPDATE_URL_STORAGE_KEY, readStorageItem } from "./product";
+import { DEFAULT_UPDATE_URL, LEGACY_UPDATE_URL_STORAGE_KEY, UPDATE_INSTALLING_KEY, UPDATE_PROGRESS_KEY, UPDATE_URL_STORAGE_KEY, UPDATES_ENABLED, readStorageItem } from "./product";
 
 export { DEFAULT_UPDATE_URL, UPDATE_INSTALLING_KEY, UPDATE_PROGRESS_KEY, UPDATE_URL_STORAGE_KEY } from "./product";
 
@@ -85,43 +85,43 @@ export function setConfiguredUpdateUrl(url: string): void {
 }
 
 export async function checkUpdate(url: string): Promise<UpdateCheckInfo | null> {
-  if (!isTauri() || !url) return null;
+  if (!UPDATES_ENABLED || !isTauri() || !url) return null;
   return await invoke<UpdateCheckInfo>("check_update", { url });
 }
 
 export async function downloadUpdate(url: string): Promise<void> {
-  if (!isTauri() || !url) return;
+  if (!UPDATES_ENABLED || !isTauri() || !url) return;
   await invoke("download_update", { url });
 }
 
 export async function installDownloaded(): Promise<void> {
-  if (!isTauri()) return;
+  if (!UPDATES_ENABLED || !isTauri()) return;
   await invoke("install_downloaded");
 }
 
 export async function getPendingUpdate(): Promise<UpdateDownloadedEvent | null> {
-  if (!isTauri()) return null;
+  if (!UPDATES_ENABLED || !isTauri()) return null;
   return await invoke<UpdateDownloadedEvent | null>("get_pending_update");
 }
 
 export function onUpdateDownloadProgress(
   handler: (progress: UpdateDownloadProgress) => void,
 ): Promise<() => void> {
-  if (!isTauri()) return Promise.resolve(() => {});
+  if (!UPDATES_ENABLED || !isTauri()) return Promise.resolve(() => {});
   return listen<UpdateDownloadProgress>("update-download-progress", (event) => handler(event.payload));
 }
 
 export function onUpdateDownloaded(
   handler: (payload: UpdateDownloadedEvent) => void,
 ): Promise<() => void> {
-  if (!isTauri()) return Promise.resolve(() => {});
+  if (!UPDATES_ENABLED || !isTauri()) return Promise.resolve(() => {});
   return listen<UpdateDownloadedEvent>("update-downloaded", (event) => handler(event.payload));
 }
 
 export function useStartupUpdateCheck(): UpdateCheckInfo | null {
   const [update, setUpdate] = useState<UpdateCheckInfo | null>(null);
   useEffect(() => {
-    if (!isTauri()) return;
+    if (!UPDATES_ENABLED || !isTauri()) return;
     let disposed = false;
     let unlisten: (() => void) | null = null;
     void onUpdateDownloadProgress(storeUpdateProgress).then((callback) => {

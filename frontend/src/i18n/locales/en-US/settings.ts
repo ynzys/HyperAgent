@@ -94,6 +94,7 @@ export const settings = {
   "settings.updates": "Updates",
   "settings.updatesDescription": "Configure the update source URL, and check for and install signed {productName} updates.",
   "settings.updatesDesktopOnly": "Updates are available in the signed desktop application.",
+  "settings.updatesDevelopmentDisabled": "Updates are disabled in development builds. Use a signed desktop build to check or install updates.",
   "settings.updateUrl": "Update source URL",
   "settings.updateUrlPlaceholder": "https://example.com/updates/latest.json",
   "settings.updateUrlHint": "Leave empty to skip automatic checks. Changing the address or domain later only requires updating this setting, not a new release.",

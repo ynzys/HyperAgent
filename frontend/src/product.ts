@@ -12,6 +12,8 @@ const configuredRuntimeMode = (import.meta.env[viteEnvName("MODE")] as string | 
 export const RUNTIME_MODE: RuntimeMode = configuredRuntimeMode === "web" ? "web" : "desktop";
 export const IS_WEB_MODE = RUNTIME_MODE === "web";
 export const IS_DESKTOP_MODE = RUNTIME_MODE === "desktop";
+export const IS_DEVELOPMENT_BUILD = import.meta.env.MODE === "development";
+export const UPDATES_ENABLED = IS_DESKTOP_MODE && !IS_DEVELOPMENT_BUILD;
 export const ATTACHMENT_MARKER_PREFIX = productConfig.runtime.attachmentMarkerPrefix;
 export const LEGACY_ATTACHMENT_MARKER_PREFIX = productConfig.migration.legacyAttachmentMarkerPrefix;
 export const THEME_STORAGE_KEY = productConfig.storage.theme;

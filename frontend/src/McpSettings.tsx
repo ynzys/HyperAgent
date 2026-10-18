@@ -133,6 +133,7 @@ export function McpSettings({ project }: { project: Project | null }) {
   const [serverId, setServerId] = useState("");
   const [transport, setTransport] = useState<McpTransport>("stdio");
   const [launchMode, setLaunchMode] = useState<StdioLaunchMode>("npx");
+  const [reuseScope, setReuseScope] = useState<"conversation" | "project">("conversation");
   const [npmPackage, setNpmPackage] = useState("");
   const [command, setCommand] = useState("");
   const [args, setArgs] = useState("");
@@ -186,6 +187,7 @@ export function McpSettings({ project }: { project: Project | null }) {
     setCommand(next?.command || "npx");
     setArgs(next?.args.join("\n") || "");
     setLaunchMode(next ? (next.launch_mode === "npm_global" ? "npm_global" : next.command === "npx" ? "npx" : "custom") : "npx");
+    setReuseScope(next?.reuse_scope === "project" ? "project" : "conversation");
     setNpmPackage(next?.npm_package || "");
     setUrl(next?.url || "");
     setEnv([]);
@@ -387,6 +389,7 @@ export function McpSettings({ project }: { project: Project | null }) {
         headers: transport === "stdio" ? {} : parseMapping(headers, t),
         enabled,
         trusted,
+        reuse_scope: transport === "stdio" ? reuseScope : "conversation",
         tool_allowlist: splitLines(allowlist),
         tool_denylist: splitLines(denylist),
         replace: Boolean(selection),
@@ -549,6 +552,7 @@ export function McpSettings({ project }: { project: Project | null }) {
               serverId={serverId} setServerId={(value) => { setServerId(value); setFormDirty(true); }}
               transport={transport} setTransport={(value) => { setTransport(value); setFormDirty(true); }}
               launchMode={launchMode} setLaunchMode={(value) => { setLaunchMode(value); setFormDirty(true); }}
+              reuseScope={reuseScope} setReuseScope={(value) => { setReuseScope(value); setFormDirty(true); }}
               npmPackage={npmPackage} setNpmPackage={(value) => { setNpmPackage(value); setFormDirty(true); }}
               command={command} setCommand={(value) => { setCommand(value); setFormDirty(true); }}
               args={args} setArgs={(value) => { setArgs(value); setFormDirty(true); }}
@@ -598,6 +602,7 @@ export function McpSettings({ project }: { project: Project | null }) {
               serverId={serverId} setServerId={setServerId}
               transport={transport} setTransport={setTransport}
               launchMode={launchMode} setLaunchMode={setLaunchMode}
+              reuseScope={reuseScope} setReuseScope={setReuseScope}
               npmPackage={npmPackage} setNpmPackage={setNpmPackage}
               command={command} setCommand={setCommand}
               args={args} setArgs={setArgs}
@@ -633,6 +638,8 @@ type McpServerFieldsProps = {
   setTransport: (value: McpTransport) => void;
   launchMode: StdioLaunchMode;
   setLaunchMode: (value: StdioLaunchMode) => void;
+  reuseScope: "conversation" | "project";
+  setReuseScope: (value: "conversation" | "project") => void;
   npmPackage: string;
   setNpmPackage: (value: string) => void;
   command: string;
@@ -668,6 +675,8 @@ function McpServerFields({
   setTransport,
   launchMode,
   setLaunchMode,
+  reuseScope,
+  setReuseScope,
   npmPackage,
   setNpmPackage,
   command,
@@ -715,6 +724,7 @@ function McpServerFields({
       }}><option value="npx">{t("mcp.npxDemand")}</option><option value="npm_global">{t("mcp.npmGlobal")}</option><option value="custom">{t("mcp.customCommand")}</option></select></label>}
       {launchMode === "npm_global" && !selected ? <><label>{t("mcp.npmPackage")}<input required value={npmPackage} onChange={(event) => setNpmPackage(event.target.value)} placeholder="@modelcontextprotocol/server-filesystem" /><small>{t("mcp.npmPackageHint")}</small></label><label>{t("mcp.executableCommand")}<input value={command} onChange={(event) => setCommand(event.target.value)} placeholder={t("mcp.detectExecutable")} /><small>{t("mcp.executableHint")}</small></label></> : <label>{t("mcp.command")}<input required value={command} onChange={(event) => setCommand(event.target.value)} placeholder={launchMode === "npx" ? "npx" : "mcp-server-filesystem"} /></label>}
       <label>{t("mcp.arguments")}<textarea value={args} onChange={(event) => setArgs(event.target.value)} placeholder={launchMode === "npx" ? "-y\n@modelcontextprotocol/server-filesystem\nC:\\workspace" : "C:\\workspace"} /></label>
+      <label>{t("mcp.reuseScope")}<select value={reuseScope} onChange={(event) => setReuseScope(event.target.value as "conversation" | "project")}><option value="conversation">{t("mcp.reuseScopeConversation")}</option><option value="project">{t("mcp.reuseScopeProject")}</option></select><small>{t("mcp.reuseScopeHint")}</small></label>
     </> : <>
       <label>{t("mcp.serverUrl")}<input required type="url" value={url} onChange={(event) => setUrl(event.target.value)} placeholder="https://example.test/mcp" /></label>
     </>}

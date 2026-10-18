@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { Download, ExternalLink, RefreshCw, Save } from "lucide-react";
 import { getVersion } from "@tauri-apps/api/app";
-import { isTauri } from "@tauri-apps/api/core";
 import { useI18n } from "./i18n";
 import { api } from "./api";
+import { IS_DEVELOPMENT_BUILD, UPDATES_ENABLED } from "./product";
 import {
   checkUpdate,
   clearUpdateProgress,
@@ -45,7 +45,7 @@ export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: Updat
   const [urlError, setUrlError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!isTauri()) return;
+    if (!UPDATES_ENABLED) return;
     void getVersion().then(setCurrentVersion).catch(() => {});
   }, []);
 
@@ -79,7 +79,7 @@ export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: Updat
   }
 
   useEffect(() => {
-    if (!isTauri() || initialUpdate || autoCheckedRef.current) return;
+    if (!UPDATES_ENABLED || initialUpdate || autoCheckedRef.current) return;
     autoCheckedRef.current = true;
     void (async () => {
       const url = getConfiguredUpdateUrl();
@@ -99,7 +99,7 @@ export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: Updat
   }, []);
 
   useEffect(() => {
-    if (!isTauri()) return;
+    if (!UPDATES_ENABLED) return;
     let disposed = false;
     const unlisteners: Array<() => void> = [];
     void onUpdateDownloadProgress((nextProgress) => {
@@ -111,7 +111,7 @@ export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: Updat
   }, []);
 
   async function checkForUpdates() {
-    if (!isTauri()) return;
+    if (!UPDATES_ENABLED) return;
     setChecking(true);
     setError(null);
     setMessage(null);
@@ -160,8 +160,8 @@ export function UpdateSettings({ initialUpdate = null }: { initialUpdate?: Updat
         <p>{t("settings.updatesDescription")}</p>
       </div>
     </header>
-    {!isTauri() && <p className="settings-status">{t("settings.updatesDesktopOnly")}</p>}
-    {isTauri() && <div className="context-settings-form">
+    {!UPDATES_ENABLED && <p className="settings-status">{t(IS_DEVELOPMENT_BUILD ? "settings.updatesDevelopmentDisabled" : "settings.updatesDesktopOnly")}</p>}
+    {UPDATES_ENABLED && <div className="context-settings-form">
       <div className="settings-status">
         <strong>{t("settings.currentVersion")}</strong>
         <p>{currentVersion ?? "…"}</p>

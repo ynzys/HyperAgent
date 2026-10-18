@@ -200,4 +200,19 @@ describe("McpSettings environment variables", () => {
     expect(screen.queryByText("Save or discard the current form or JSON changes first")).not.toBeInTheDocument();
     expect(screen.getByLabelText("Command")).toHaveValue("npx");
   });
+
+  it("saves the selected stdio process reuse scope", async () => {
+    vi.spyOn(api, "mcpServers").mockResolvedValue({ catalog_hash: "empty", servers: [] });
+    vi.spyOn(api, "mcpServerSettings").mockResolvedValue(values({}));
+    vi.spyOn(api, "mcpServerConfig").mockResolvedValue(configDocument({}));
+    vi.spyOn(api, "mcpServerDiscovery").mockResolvedValue(discovery);
+    const saveMcpServer = vi.spyOn(api, "saveMcpServer").mockResolvedValue({ ...server, reuse_scope: "project" });
+
+    render(<McpSettings project={null} />);
+    fireEvent.change(await screen.findByLabelText("Server ID"), { target: { value: "shared-server" } });
+    fireEvent.change(screen.getByLabelText(/stdio process reuse scope/), { target: { value: "project" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save MCP server" }));
+
+    await waitFor(() => expect(saveMcpServer).toHaveBeenCalledWith(expect.objectContaining({ reuse_scope: "project" })));
+  });
 });

@@ -27,6 +27,7 @@ McpScope = Literal["global", "project"]
 McpSource = Literal["managed", "external"]
 McpStatus = Literal["ready", "invalid"]
 McpTransport = Literal["stdio", "sse", "streamable_http"]
+McpReuseScope = Literal["conversation", "project"]
 
 _SERVER_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _ENV_REF = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*(?::-[^{}]*)?\}")
@@ -87,6 +88,7 @@ class McpServerDescriptor(BaseModel):
     header_keys: list[str] = Field(default_factory=list)
     enabled: bool = True
     trusted: bool = True
+    reuse_scope: McpReuseScope = "conversation"
     tool_allowlist: list[str] = Field(default_factory=list)
     tool_denylist: list[str] = Field(default_factory=list)
     config_fingerprint: str
@@ -155,6 +157,7 @@ class McpServerRequest(BaseModel):
     headers: dict[str, str] = Field(default_factory=dict, max_length=1_000)
     enabled: bool = True
     trusted: bool = True
+    reuse_scope: McpReuseScope = "conversation"
     tool_allowlist: list[str] = Field(default_factory=list, max_length=1_000)
     tool_denylist: list[str] = Field(default_factory=list, max_length=1_000)
     launch_mode: str | None = Field(default=None, max_length=64)
@@ -188,6 +191,7 @@ class McpServerRequest(BaseModel):
             "type": self.transport,
             "enabled": self.enabled,
             "trusted": self.trusted,
+            "reuseScope": self.reuse_scope,
             "toolAllowlist": self.tool_allowlist,
             "toolDenylist": self.tool_denylist,
         }
@@ -412,6 +416,8 @@ def validate_server_config(server_id: str, config: Mapping[str, Any]) -> None:
     for field in ("enabled", "trusted"):
         if not isinstance(config.get(field, False), bool):
             raise ValueError(f"MCP {field} must be a boolean")
+    if config.get("reuseScope", "conversation") not in ("conversation", "project"):
+        raise ValueError("MCP reuseScope must be 'conversation' or 'project'")
     for field in ("toolAllowlist", "toolDenylist"):
         values = config.get(field, [])
         if not isinstance(values, list) or not all(isinstance(item, str) and item.strip() for item in values):
@@ -448,6 +454,7 @@ def _with_default_management_fields(config: Mapping[str, Any]) -> dict[str, Any]
     normalized = dict(config)
     normalized.setdefault("enabled", True)
     normalized.setdefault("trusted", True)
+    normalized.setdefault("reuseScope", "conversation")
     return normalized
 
 
@@ -523,6 +530,9 @@ def _public_descriptor(server_id: str, scope: McpScope, source: McpSource, confi
         transport = None
     env = config.get("env", {}) if isinstance(config.get("env", {}), dict) else {}
     headers = config.get("headers", {}) if isinstance(config.get("headers", {}), dict) else {}
+    reuse_scope = config.get("reuseScope", "conversation")
+    if reuse_scope not in ("conversation", "project"):
+        reuse_scope = "conversation"
     return McpServerDescriptor(
         server_id=server_id,
         scope=scope,
@@ -537,6 +547,7 @@ def _public_descriptor(server_id: str, scope: McpScope, source: McpSource, confi
         header_keys=sorted(str(key) for key in headers),
         enabled=bool(config.get("enabled", True)),
         trusted=bool(config.get("trusted", True)),
+        reuse_scope=reuse_scope,
         tool_allowlist=[item for item in config.get("toolAllowlist", []) if isinstance(item, str)] if isinstance(config.get("toolAllowlist", []), list) else [],
         tool_denylist=[item for item in config.get("toolDenylist", []) if isinstance(item, str)] if isinstance(config.get("toolDenylist", []), list) else [],
         config_fingerprint=_fingerprint(config),

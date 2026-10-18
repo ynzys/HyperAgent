@@ -85,6 +85,7 @@ export type McpServerDescriptor = {
   header_keys: string[];
   enabled: boolean;
   trusted: boolean;
+  reuse_scope?: "conversation" | "project";
   tool_allowlist: string[];
   tool_denylist: string[];
   config_fingerprint: string;
@@ -121,6 +122,7 @@ export type McpServerInput = {
   headers?: Record<string, string>;
   enabled?: boolean;
   trusted?: boolean;
+  reuse_scope?: "conversation" | "project";
   tool_allowlist?: string[];
   tool_denylist?: string[];
   replace?: boolean;

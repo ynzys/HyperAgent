@@ -94,6 +94,7 @@ export const settings = {
   "settings.updates": "更新",
   "settings.updatesDescription": "配置更新源地址,并检查、安装经过签名的 {productName} 更新。",
   "settings.updatesDesktopOnly": "更新功能仅在签名桌面应用中可用。",
+  "settings.updatesDevelopmentDisabled": "开发模式已禁用更新。请使用签名桌面版检查或安装更新。",
   "settings.updateUrl": "更新源地址",
   "settings.updateUrlPlaceholder": "https://example.com/updates/latest.json",
   "settings.updateUrlHint": "留空时不自动检查。修改地址或域名后只需在此更新配置,无需重新发布。",

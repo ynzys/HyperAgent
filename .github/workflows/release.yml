@@ -231,6 +231,15 @@ jobs:
             chmod +x "$executable"
             codesign --force --options runtime --timestamp --sign "$identity" "$executable"
           done < <(find "$clamav_dir/bin" -type f -print)
+          # codesign may attach macOS ACL/extended metadata to the source inode;
+          # rewrite the signed bytes to a clean inode so Rust/Tauri can
+          # canonicalize and copy the resource during its build script.
+          while IFS= read -r signed_file; do
+            clean_file="${signed_file}.clean"
+            cat "$signed_file" > "$clean_file"
+            chmod 755 "$clean_file"
+            mv -f "$clean_file" "$signed_file"
+          done < <(find "$clamav_dir/lib" "$clamav_dir/bin" -type f -print)
 
       - name: Build Tauri bundle (macOS)
         if: matrix.platform == 'macos'

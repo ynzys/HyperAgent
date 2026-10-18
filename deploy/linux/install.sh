@@ -120,6 +120,12 @@ if ! id hydroagent-web >/dev/null 2>&1; then
   useradd --system --home-dir "${STATE_ROOT}" --shell /usr/sbin/nologin hydroagent-web
 fi
 mkdir -p "${PREFIX}" "${STATE_ROOT}/data" "${STATE_ROOT}/projects" "${LOG_ROOT}"
+# Stop a running instance before replacing files so an old process can never
+# keep serving mixed old/new code, and drop stale files from prior versions.
+if systemctl list-unit-files hydroagent-web.service --no-legend 2>/dev/null | grep -q hydroagent-web; then
+  systemctl stop hydroagent-web.service 2>/dev/null || true
+fi
+rm -rf "${PREFIX}/backend" "${PREFIX}/frontend" "${PREFIX}/packages" "${PREFIX}/bin"
 cp -a "${PACKAGE_ROOT}/backend" "${PACKAGE_ROOT}/frontend" "${PACKAGE_ROOT}/packages" "${PACKAGE_ROOT}/product.config.json" "${PREFIX}/"
 cp -a "${PACKAGE_ROOT}/bin" "${PREFIX}/"
 if ! python3 -m venv --clear "${PREFIX}/venv"; then
@@ -136,7 +142,11 @@ if [[ ! -f /etc/hydroagent-web/web.env ]]; then
 fi
 install -m 0644 "${PACKAGE_ROOT}/systemd/hydroagent-web.service" /etc/systemd/system/hydroagent-web.service
 systemctl daemon-reload
-systemctl enable --now hydroagent-web.service
+systemctl enable hydroagent-web.service
+# Use restart instead of enable --now: enable --now is a no-op when the unit is
+# already running, which silently left upgraded code unloaded on upgrades.
+# restart both starts a fresh install and reloads new code on an upgrade.
+systemctl restart hydroagent-web.service
 echo "HydroAgent Web installed at ${PREFIX}."
 echo "Configuration: /etc/hydroagent-web/web.env"
 echo "Data: ${STATE_ROOT}/data"

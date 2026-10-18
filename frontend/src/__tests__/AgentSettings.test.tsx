@@ -34,4 +34,20 @@ describe("AgentSettings general-purpose toggle", () => {
     await waitFor(() => expect(saveApplicationSettings).toHaveBeenCalledWith({ enable_general_purpose_subagent: true }));
     await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "true"));
   });
+
+  it("shows the current project name in the project scope", async () => {
+    vi.spyOn(api, "agents").mockResolvedValue(catalog);
+    vi.spyOn(api, "applicationSettings").mockResolvedValue({
+      default_web_url: "https://www.baidu.com",
+      enable_general_purpose_subagent: false,
+    });
+
+    render(<AgentSettings project={{ id: "project-1", canonical_path: "C:/workspace/project", display_name: "Hydro Project", trust_state: "trusted", archived: false, removed: false }} />);
+
+    const projectTab = await screen.findByRole("tab", { name: "Project: Hydro Project" });
+    fireEvent.click(projectTab);
+
+    expect(await screen.findByRole("heading", { name: "Install to Project: Hydro Project" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Project: Hydro Project" })).toBeInTheDocument();
+  });
 });

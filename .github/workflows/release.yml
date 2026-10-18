@@ -214,6 +214,8 @@ jobs:
           # The restored Cargo cache may not preserve readable/executable
           # modes for downloaded ClamAV files. Normalize them before Tauri
           # copies the resources into the app bundle.
+          chmod -RN "$clamav_dir"
+          xattr -rc "$clamav_dir" 2>/dev/null || true
           find "$clamav_dir" -type f -exec chmod u+rwX,go+rX {} +
           # Tauri signs the app bundle, but does not sign arbitrary executable
           # resources copied into Contents/Resources. Sign their dependencies

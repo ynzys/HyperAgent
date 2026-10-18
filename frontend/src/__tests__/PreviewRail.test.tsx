@@ -24,6 +24,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 vi.mock("@tauri-apps/api/event", () => ({ listen: nativePreview.listen }));
 
 import { api, type Project } from "../api";
+import { IS_DESKTOP_MODE } from "../product";
 import { PreviewRail } from "../preview/PreviewRail";
 
 const project: Project = {
@@ -139,11 +140,18 @@ describe("PreviewRail", () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
-  it("opens the project root from the files toolbar", async () => {
+  it("only exposes opening the project root from the files toolbar on desktop", async () => {
     vi.spyOn(api, "tree").mockResolvedValue({ path: "", items: [] });
     const openProjectDirectory = vi.spyOn(api, "openProjectDirectory").mockResolvedValue({ ok: true });
 
     render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} />);
+    if (!IS_DESKTOP_MODE) {
+      expect(await screen.findByRole("button", { name: "Refresh files" })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Open project folder" })).not.toBeInTheDocument();
+      expect(openProjectDirectory).not.toHaveBeenCalled();
+      return;
+    }
+
     fireEvent.click(await screen.findByRole("button", { name: "Open project folder" }));
 
     await waitFor(() => expect(openProjectDirectory).toHaveBeenCalledWith(project.id));

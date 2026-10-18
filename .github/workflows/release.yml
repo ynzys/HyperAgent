@@ -263,6 +263,16 @@ jobs:
           fi
           xcrun stapler staple "$dmg"
           xcrun stapler validate "$dmg"
+          # Creating the DMG can replace the app bundle after Tauri has
+          # stapled it. Re-staple the final standalone app so the direct
+          # installer artifact and Gatekeeper verification carry a ticket.
+          app="$(find "frontend/src-tauri/target/${{ matrix.target }}/release/bundle/macos" -maxdepth 1 -name '*.app' -print -quit)"
+          if [ -z "$app" ]; then
+            echo "::error::No macOS app bundle was produced"
+            exit 1
+          fi
+          xcrun stapler staple "$app"
+          xcrun stapler validate "$app"
 
       - name: Verify macOS signature and notarization
         if: matrix.platform == 'macos'

@@ -79,10 +79,9 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            frontend/src-tauri/target
-          key: ${{ runner.os }}-${{ matrix.target }}-cargo-${{ hashFiles('frontend/src-tauri/Cargo.lock') }}
+          key: ${{ runner.os }}-${{ matrix.target }}-cargo-v2-${{ hashFiles('frontend/src-tauri/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-${{ matrix.target }}-cargo-
+            ${{ runner.os }}-${{ matrix.target }}-cargo-v2-
 
       - name: Install backend release dependencies
         run: python -m pip install -e "./backend[deepagents,release]"
@@ -128,13 +127,12 @@ jobs:
       - name: Build Runtime sidecar
         run: python scripts/build-sidecar.py --target "${{ matrix.target }}"
 
-      # The Rust target directory is restored from the build cache, and it also
-      # carries the previous bundle output. Tauri does not clear that output, so
-      # a stale installer from an earlier version would sit next to the new one,
-      # be uploaded with it, and could be picked as the updater payload.
-      - name: Clean cached bundle output
+      # Never reuse Tauri's target directory between release builds. Its build
+      # script copies resources into generated OUT_DIR paths, and stale macOS
+      # metadata/permissions can make that copy fail with EACCES.
+      - name: Clean Tauri build output
         shell: bash
-        run: rm -rf "frontend/src-tauri/target/${{ matrix.target }}/release/bundle"
+        run: rm -rf frontend/src-tauri/target
 
       - name: Build Tauri bundle (Windows)
         if: matrix.platform == 'windows'

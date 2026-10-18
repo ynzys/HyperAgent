@@ -216,6 +216,7 @@ jobs:
           # copies the resources into the app bundle.
           chmod -RN "$clamav_dir"
           xattr -rc "$clamav_dir" 2>/dev/null || true
+          find "$clamav_dir" -type d -exec chmod u+rwx,go+rx {} +
           find "$clamav_dir" -type f -exec chmod u+rwX,go+rX {} +
           # Tauri signs the app bundle, but does not sign arbitrary executable
           # resources copied into Contents/Resources. Sign their dependencies

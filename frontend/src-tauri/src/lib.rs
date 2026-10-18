@@ -906,7 +906,10 @@ pub fn run() {
                     .env(env_name("LOG_DIR"), log_root.to_string_lossy().to_string())
                     .env(env_name("CLAMAV_DIR"), clamav_resource_root.to_string_lossy().to_string())
                     .env(env_name("CLAMAV_DB_DIR"), clamav_db_root.to_string_lossy().to_string())
-                    .env(env_name("RUNTIME_PORT"), "8765")
+                    .env(
+                        env_name("RUNTIME_PORT"),
+                        product().runtime.desktop_port.to_string(),
+                    )
                     .spawn()
                     .map_err(|error| error.to_string())?;
                 if let Ok(mut sidecar) = app.state::<RuntimeSidecar>().0.lock() {
@@ -1024,6 +1027,11 @@ mod tests {
             sha256_hex(b"hydroagent"),
             "acd2676af4ea815782cc53cbca7ea4323a3cafeba29ba7f40bf0aa65eeadc575"
         );
+    }
+
+    #[test]
+    fn packaged_runtime_uses_release_port() {
+        assert_eq!(product().runtime.desktop_port, 8767);
     }
 
     #[test]

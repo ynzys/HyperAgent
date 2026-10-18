@@ -1,7 +1,8 @@
 import { isRunEventKind, RUN_EVENT_SOURCE_KINDS, parseRunEventFrame, type RunEvent } from "./run-events";
-import { IS_WEB_MODE, PRODUCT_NAME, RUNTIME_WRITE_TOKEN_HEADER, viteEnvName } from "./product";
+import { DESKTOP_RUNTIME_PORT, IS_WEB_MODE, PRODUCT_NAME, RUNTIME_WRITE_TOKEN_HEADER, viteEnvName } from "./product";
 
-const API = (import.meta.env[viteEnvName("API_URL")] as string | undefined) || (IS_WEB_MODE ? window.location.origin : "http://127.0.0.1:8765");
+const defaultDesktopApi = `http://127.0.0.1:${import.meta.env.DEV ? 8765 : DESKTOP_RUNTIME_PORT}`;
+const API = (import.meta.env[viteEnvName("API_URL")] as string | undefined) || (IS_WEB_MODE ? window.location.origin : defaultDesktopApi);
 const SMOKE_PROJECT_PATH = (import.meta.env[viteEnvName("SMOKE_PROJECT_PATH")] as string | undefined)?.trim();
 export const CANCEL_REQUEST_TIMEOUT_MS = 8_000;
 export const EVENT_STREAM_STALL_MS = 8_000;

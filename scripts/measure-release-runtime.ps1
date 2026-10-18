@@ -2,7 +2,7 @@ param(
     [string]$Executable = "frontend\src-tauri\target\x86_64-pc-windows-msvc\release\app.exe",
     [string]$RuntimeExecutable = "",
     [string]$DataRoot = "",
-    [int]$Port = 8765,
+    [int]$Port = 8767,
     [string]$HealthUrl = "",
     [string]$Output = "docs\s6-3-runtime-observation.json",
     [int]$TimeoutSeconds = 60

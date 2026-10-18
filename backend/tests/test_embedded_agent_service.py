@@ -1,3 +1,8 @@
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -6,6 +11,67 @@ from fastapi.testclient import TestClient
 
 def _admin_headers(main):
     return {main.RUNTIME_WRITE_TOKEN_HEADER: main.RUNTIME_WRITE_TOKEN}
+
+
+def test_web_startup_skips_legacy_sessions_for_deleted_apps(tmp_path):
+    from app.store import Store
+
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    project_path = tmp_path / "projects" / "legacy"
+    project_path.mkdir(parents=True)
+    database = data_dir / "foundation.sqlite3"
+    store = Store(database)
+    store.create_agent_service_app("geotech-webapp", "Deleted legacy app")
+    store.delete_agent_service_app("geotech-webapp")
+    deleted_at = store.conn.execute(
+        "SELECT deleted_at FROM agent_service_apps WHERE id = ?", ("geotech-webapp",)
+    ).fetchone()["deleted_at"]
+    project = store.open_project(str(project_path))
+    conversation = store.create_conversation(project.id)
+    store.conn.close()
+    legacy_session = {
+        "conversation_id": conversation.id,
+        "project_id": project.id,
+        "agent_name": "specialized-geotech-assistant",
+        "context": "historical context",
+    }
+    (data_dir / "embedded_agent_sessions.json").write_text(json.dumps({
+        "geotech:deleted": {**legacy_session, "session_id": "deleted-session"},
+        "other:valid": {**legacy_session, "session_id": "valid-session"},
+    }), encoding="utf-8")
+    child_env = {
+        key: value for key, value in os.environ.items()
+        if not key.startswith(("HYDROAGENT_", "HYPERAGENT_"))
+    }
+    child_env.update({
+        "HYDROAGENT_MODE": "web",
+        "HYDROAGENT_WEB_DATA_DIR": str(data_dir),
+        "HYDROAGENT_WEB_PROJECT_ROOT": str(tmp_path / "projects"),
+        "PYTHONIOENCODING": "utf-8",
+    })
+    startup = subprocess.run(
+        [sys.executable, "-c", "from app import main; assert main.WEB_MODE"],
+        cwd=Path(__file__).resolve().parents[1],
+        env=child_env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=60,
+    )
+    assert startup.returncode == 0, startup.stderr
+
+    restored = Store(database)
+    deleted_app = restored.conn.execute(
+        "SELECT status, deleted_at FROM agent_service_apps WHERE id = ?", ("geotech-webapp",)
+    ).fetchone()
+    assert deleted_app["status"] == "revoked"
+    assert deleted_app["deleted_at"] == deleted_at
+    with pytest.raises(KeyError):
+        restored.agent_service_app("geotech-webapp")
+    assert restored.embedded_agent_session("deleted-session") is None
+    assert restored.embedded_agent_session("valid-session", "legacy-import")["context"] == "historical context"
+    restored.conn.close()
 
 
 def test_embedded_agent_sessions_are_owned_by_registered_app_keys(monkeypatch, tmp_path):

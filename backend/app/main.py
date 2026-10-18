@@ -597,7 +597,17 @@ if WEB_MODE:
                 if not all(field in value for field in ("session_id", "conversation_id", "project_id", "agent_name")):
                     continue
                 app_id = "geotech-webapp" if external_key.startswith("geotech:") else "legacy-import"
-                store.ensure_agent_service_app(app_id, "旧版嵌入会话（历史兼容）" if app_id == "geotech-webapp" else "旧版嵌入会话（待重新授权）")
+                try:
+                    store.ensure_agent_service_app(
+                        app_id,
+                        "旧版嵌入会话（历史兼容）" if app_id == "geotech-webapp" else "旧版嵌入会话（待重新授权）",
+                    )
+                except KeyError:
+                    # A previously deleted app must remain deleted. Its legacy
+                    # session cannot be restored, but it must not prevent Web
+                    # startup or block migration of other legacy sessions.
+                    logger.warning("Skipping legacy embedded Agent session for deleted app_id=%s", app_id)
+                    continue
                 try:
                     store.upsert_embedded_agent_session({
                         **value, "app_id": app_id, "external_key": external_key,

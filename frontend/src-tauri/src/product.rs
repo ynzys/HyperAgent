@@ -15,6 +15,8 @@ pub struct ProductPaths {
 pub struct ProductRuntime {
     #[serde(rename = "sidecarName")]
     pub sidecar_name: String,
+    #[serde(rename = "desktopPort")]
+    pub desktop_port: u16,
 }
 
 #[derive(Debug, Deserialize)]

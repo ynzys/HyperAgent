@@ -244,6 +244,34 @@ describe("McpSettings environment variables", () => {
     expect(screen.getByLabelText("Command")).toHaveValue("npx");
   });
 
+  it("shows stdio connection ownership and can close all current connections", async () => {
+    vi.spyOn(api, "mcpServers").mockResolvedValue(catalog);
+    vi.spyOn(api, "mcpServerSettings").mockResolvedValue(values({}));
+    vi.spyOn(api, "mcpServerConfig").mockResolvedValue(configDocument({}));
+    vi.spyOn(api, "mcpServerDiscovery").mockResolvedValue(discovery);
+    vi.spyOn(api, "mcpServerConnections").mockResolvedValue([{
+      connection_id: "123",
+      scope: "global",
+      server_id: server.server_id,
+      project_name: "Engineering",
+      reuse_scope: "conversation",
+      conversation_id: "conversation-1",
+      conversation_title: "Debug MCP startup",
+      state: "idle",
+      active_runs: 0,
+      active_calls: 0,
+      healthy: true,
+    }]);
+    const closeAll = vi.spyOn(api, "closeAllMcpServerConnections").mockResolvedValue({ closed: 1, connections: [] });
+
+    render(<McpSettings project={null} />);
+    fireEvent.click(await screen.findByRole("button", { name: /demo-server/ }));
+    expect(await screen.findByText(/Debug MCP startup · Engineering/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Close all" }));
+
+    await waitFor(() => expect(closeAll).toHaveBeenCalledWith("global", server.server_id, undefined));
+  });
+
   it("saves the selected stdio process reuse scope", async () => {
     vi.spyOn(api, "mcpServers").mockResolvedValue({ catalog_hash: "empty", servers: [] });
     vi.spyOn(api, "mcpServerSettings").mockResolvedValue(values({}));

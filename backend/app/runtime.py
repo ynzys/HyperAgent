@@ -3567,6 +3567,7 @@ class DeepAgentsAdapter:
         self._effective_context_cache: dict[str, tuple[str, EffectiveThreadContext | None]] = {}
         self._effective_context_cache_guard = threading.Lock()
         self._persistent_mcp_toolsets: dict[tuple[str, str | None, tuple[str, ...], str], McpRunToolSet] = {}
+        self._retiring_mcp_toolsets: dict[int, McpRunToolSet] = {}
         self._persistent_mcp_guard = threading.RLock()
         self._mcp_idle_timeout = 30 * 60
 
@@ -3618,6 +3619,8 @@ class DeepAgentsAdapter:
             for key, _toolset in idle:
                 self._persistent_mcp_toolsets.pop(key, None)
         for _key, toolset in idle:
+            with self._persistent_mcp_guard:
+                self._retiring_mcp_toolsets[id(toolset)] = toolset
             begin_draining = getattr(toolset, "begin_draining", None)
             if callable(begin_draining):
                 begin_draining()
@@ -3685,6 +3688,7 @@ class DeepAgentsAdapter:
             stale_toolsets.extend(self._persistent_mcp_toolsets.pop(old_key) for old_key in stale_keys)
             # Retire replaced sessions without interrupting active Runs.
             for old_toolset in stale_toolsets:
+                self._retiring_mcp_toolsets[id(old_toolset)] = old_toolset
                 begin_draining = getattr(old_toolset, "begin_draining", None)
                 wait_for_idle = getattr(old_toolset, "wait_for_idle", None)
                 if callable(begin_draining):
@@ -3709,6 +3713,7 @@ class DeepAgentsAdapter:
                     raise
                 toolset = McpRunToolSet(manager, refs, project_path)
             try:
+                toolset.reuse_owner = reuse_owner
                 toolset.start()
             except Exception:
                 toolset.close()
@@ -3716,10 +3721,113 @@ class DeepAgentsAdapter:
             self._persistent_mcp_toolsets[key] = toolset
         return toolset, True
 
+    def list_mcp_connections(
+        self,
+        scope: str,
+        server_id: str,
+        project_path: Path | None = None,
+    ) -> list[dict[str, Any]]:
+        """List cached stdio sessions for one MCP server, including draining ones."""
+
+        ref = f"mcp:{scope}:{server_id}"
+        with self._persistent_mcp_guard:
+            for connection_id, toolset in tuple(self._retiring_mcp_toolsets.items()):
+                if getattr(toolset, "closed", False):
+                    self._retiring_mcp_toolsets.pop(connection_id, None)
+            active = [
+                (key, toolset)
+                for key, toolset in self._persistent_mcp_toolsets.items()
+                if ref in key[2]
+            ]
+            retiring = [
+                (None, toolset)
+                for toolset in self._retiring_mcp_toolsets.values()
+                if ref in getattr(toolset, "refs", ())
+            ]
+
+        expected_project = str(project_path.resolve()) if project_path is not None else None
+        connections: list[dict[str, Any]] = []
+        for key, toolset in (*active, *retiring):
+            actual_project = key[0] if key is not None else str(toolset.project_path.resolve())
+            if expected_project is not None and actual_project != expected_project:
+                continue
+            owner = key[1] if key is not None else None
+            if key is None:
+                # Retiring session keys are retained separately to preserve ownership.
+                owner = getattr(toolset, "reuse_owner", None)
+            active_runs = int(getattr(toolset, "active_runs", 0))
+            active_calls = int(getattr(toolset, "active_calls", 0))
+            draining = bool(getattr(toolset, "draining", False))
+            state = "draining" if draining else "active" if active_runs or active_calls else "idle"
+            connections.append({
+                "connection_id": str(id(toolset)),
+                "scope": scope,
+                "server_id": server_id,
+                "project_path": actual_project,
+                "conversation_thread_id": owner,
+                "reuse_scope": "project" if owner is None else "conversation",
+                "state": state,
+                "active_runs": active_runs,
+                "active_calls": active_calls,
+                "healthy": bool(getattr(toolset, "healthy", False)),
+            })
+        return sorted(connections, key=lambda item: (item["project_path"], item["conversation_thread_id"] or ""))
+
+    def close_mcp_connection(
+        self,
+        connection_id: str,
+        scope: str,
+        server_id: str,
+        project_path: Path | None = None,
+    ) -> bool:
+        """Retire one MCP session; active Runs may finish on the draining session."""
+
+        connections = self.list_mcp_connections(scope, server_id, project_path)
+        selected = next((item for item in connections if item["connection_id"] == connection_id), None)
+        if selected is None:
+            return False
+        target_id = int(connection_id)
+        with self._persistent_mcp_guard:
+            toolset = next(
+                (value for value in self._persistent_mcp_toolsets.values() if id(value) == target_id),
+                None,
+            ) or self._retiring_mcp_toolsets.get(target_id)
+            if toolset is None:
+                return False
+            for key, value in tuple(self._persistent_mcp_toolsets.items()):
+                if value is toolset:
+                    self._persistent_mcp_toolsets.pop(key, None)
+                    self._retiring_mcp_toolsets[target_id] = toolset
+                    break
+        begin_draining = getattr(toolset, "begin_draining", None)
+        if callable(begin_draining):
+            begin_draining()
+        else:
+            toolset.close()
+        if getattr(toolset, "closed", False):
+            with self._persistent_mcp_guard:
+                self._retiring_mcp_toolsets.pop(target_id, None)
+        return True
+
+    def close_mcp_connections_for_server(
+        self,
+        scope: str,
+        server_id: str,
+        project_path: Path | None = None,
+    ) -> int:
+        """Retire all cached sessions for one MCP server."""
+
+        connections = self.list_mcp_connections(scope, server_id, project_path)
+        return sum(
+            self.close_mcp_connection(item["connection_id"], scope, server_id, project_path)
+            for item in connections
+        )
+
     def close_mcp_connections(self) -> None:
         with self._persistent_mcp_guard:
             toolsets = tuple(self._persistent_mcp_toolsets.values())
             self._persistent_mcp_toolsets.clear()
+            self._retiring_mcp_toolsets.clear()
         for toolset in toolsets:
             try:
                 begin_draining = getattr(toolset, "begin_draining", None)

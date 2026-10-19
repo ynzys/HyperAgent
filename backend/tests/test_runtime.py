@@ -170,6 +170,62 @@ def test_stdio_mcp_toolset_can_be_shared_across_conversations_but_not_projects(t
     adapter.close_mcp_connections()
 
 
+def test_mcp_connection_registry_reports_owners_and_drains_selected_session(tmp_path: Path, monkeypatch):
+    created: list[Any] = []
+
+    class FakeToolSet:
+        def __init__(self, manager, refs, project_path, *, max_concurrency=1):
+            self.refs = refs
+            self.project_path = project_path
+            self.tools = []
+            self.active_runs = 0
+            self.active_calls = 0
+            self.healthy = True
+            self.draining = False
+            self.closed = False
+            created.append(self)
+
+        def start(self):
+            return self.tools
+
+        def begin_draining(self):
+            self.draining = True
+            if self.active_runs == 0 and self.active_calls == 0:
+                self.close()
+
+        def close(self):
+            self.closed = True
+
+    class Manager:
+        def server_config(self, scope, server_id, project_path):
+            return {"type": "stdio", "command": "server", "reuseScope": "conversation"}
+
+    monkeypatch.setattr(runtime, "McpRunToolSet", FakeToolSet)
+    adapter = DeepAgentsAdapter(tmp_path / "runtime")
+    refs = ("mcp:global:example",)
+    first, _ = adapter.mcp_toolset(Manager(), refs, tmp_path, thread_id="thread-one")
+    second, _ = adapter.mcp_toolset(Manager(), refs, tmp_path, thread_id="thread-two")
+    first.active_runs = 1
+
+    rows = adapter.list_mcp_connections("global", "example", tmp_path)
+    assert [row["reuse_scope"] for row in rows] == ["conversation", "conversation"]
+    assert {row["conversation_thread_id"] for row in rows} == {"thread-one", "thread-two"}
+    assert next(row for row in rows if row["conversation_thread_id"] == "thread-one")["state"] == "active"
+    assert adapter.list_mcp_connections("global", "example", tmp_path / "other") == []
+
+    first_row = next(row for row in rows if row["conversation_thread_id"] == "thread-one")
+    assert adapter.close_mcp_connection(first_row["connection_id"], "global", "example", tmp_path)
+    assert first.draining and not first.closed
+    assert next(row for row in adapter.list_mcp_connections("global", "example", tmp_path) if row["connection_id"] == first_row["connection_id"])["state"] == "draining"
+
+    first.active_runs = 0
+    first.close()
+    remaining = adapter.list_mcp_connections("global", "example", tmp_path)
+    assert len(remaining) == 1
+    assert remaining[0]["conversation_thread_id"] == "thread-two"
+    adapter.close_mcp_connections()
+
+
 @pytest.mark.parametrize("scope", ["global", "project"])
 @pytest.mark.parametrize("include_http", [False, True])
 def test_stdio_mcp_toolset_requires_every_server_to_opt_into_project_sharing(tmp_path: Path, monkeypatch, scope, include_http):

@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { Eye, EyeOff, FileInput, FilePenLine, FolderOpen, Grid2X2Plus, Plus, RefreshCw, Save, Trash2, Wifi } from "lucide-react";
-import { api, McpCatalog, McpDiscovery, McpScope, McpServerConfigDocument, McpServerConfigValues, McpServerDescriptor, McpServerInput, McpTransport, Project } from "./api";
+import { Eye, EyeOff, FileInput, FilePenLine, FolderOpen, Grid2X2Plus, Plus, RefreshCw, Save, Trash2, Wifi, X } from "lucide-react";
+import { api, McpCatalog, McpConnection, McpDiscovery, McpScope, McpServerConfigDocument, McpServerConfigValues, McpServerDescriptor, McpServerInput, McpTransport, Project } from "./api";
 import "./McpSettings.css";
 import { type MessageKey, useI18n } from "./i18n";
 
@@ -157,6 +157,10 @@ export function McpSettings({ project }: { project: Project | null }) {
   const [importPath, setImportPath] = useState("");
   const [importText, setImportText] = useState("");
   const [discovery, setDiscovery] = useState<McpDiscovery | null>(null);
+  const [connections, setConnections] = useState<McpConnection[]>([]);
+  const [loadingConnections, setLoadingConnections] = useState(false);
+  const [closingConnection, setClosingConnection] = useState<string | null>(null);
+  const [closingAllConnections, setClosingAllConnections] = useState(false);
   const editorSnapshot = useRef<EditorSnapshot | null>(null);
 
   const projectId = project?.id;
@@ -205,6 +209,7 @@ export function McpSettings({ project }: { project: Project | null }) {
     setImportPath("");
     setImportText("");
     setDiscovery(null);
+    setConnections([]);
   }
 
   function beginAdd(mode: AddMode = "manual") {
@@ -234,7 +239,53 @@ export function McpSettings({ project }: { project: Project | null }) {
     setEditMode("form");
     resetForm(next);
     setError(null);
-    void Promise.all([loadServerValues(next, false), loadServerConfig(next, false), loadServerDiscovery(next)]);
+    void Promise.all([loadServerValues(next, false), loadServerConfig(next, false), loadServerDiscovery(next), loadServerConnections(next)]);
+  }
+
+  async function loadServerConnections(next: McpServerDescriptor) {
+    if (next.transport !== "stdio") {
+      setConnections([]);
+      return;
+    }
+    setLoadingConnections(true);
+    try {
+      const rows = await api.mcpServerConnections(next.scope, next.server_id, next.scope === "project" ? projectId : undefined);
+      if (editorSnapshot.current?.server.scope === next.scope && editorSnapshot.current.server.server_id === next.server_id) setConnections(rows);
+    } catch (reason) {
+      setError((reason as Error).message);
+    } finally {
+      setLoadingConnections(false);
+    }
+  }
+
+  async function closeConnection(connectionId: string) {
+    if (!selected || selected.transport !== "stdio") return;
+    setClosingConnection(connectionId);
+    setError(null);
+    try {
+      const result = await api.closeMcpServerConnection(selected.scope, selected.server_id, connectionId, selected.scope === "project" ? projectId : undefined);
+      setConnections(result.connections);
+    } catch (reason) {
+      setError((reason as Error).message);
+      await loadServerConnections(selected);
+    } finally {
+      setClosingConnection(null);
+    }
+  }
+
+  async function closeAllConnections() {
+    if (!selected || selected.transport !== "stdio" || !connections.length) return;
+    setClosingAllConnections(true);
+    setError(null);
+    try {
+      const result = await api.closeAllMcpServerConnections(selected.scope, selected.server_id, selected.scope === "project" ? projectId : undefined);
+      setConnections(result.connections);
+    } catch (reason) {
+      setError((reason as Error).message);
+      await loadServerConnections(selected);
+    } finally {
+      setClosingAllConnections(false);
+    }
   }
 
   function applyServerValues(values: McpServerConfigValues, reveal: boolean) {
@@ -301,6 +352,7 @@ export function McpSettings({ project }: { project: Project | null }) {
       loadServerValues(next, false),
       loadServerConfig(next, false),
       loadServerDiscovery(next),
+      loadServerConnections(next),
     ]);
   }
 
@@ -546,7 +598,7 @@ export function McpSettings({ project }: { project: Project | null }) {
       </section>
 
       <section className="mcp-detail">
-        {selected ? <form onSubmit={save}>
+        {selected ? <><form onSubmit={save}>
           <div className="mcp-detail-heading">
               <div><span className="eyebrow">{t("mcp.editServer")}</span><h2>{selected.server_id}</h2></div>
               <div className="mcp-detail-actions">
@@ -560,6 +612,26 @@ export function McpSettings({ project }: { project: Project | null }) {
             <button type="button" role="tab" aria-selected={editMode === "json"} className={editMode === "json" ? "selected" : ""} onClick={() => chooseEditMode("json")}>{t("mcp.jsonConfiguration")}</button>
             <button type="button" role="tab" aria-selected={editMode === "catalog"} className={editMode === "catalog" ? "selected" : ""} onClick={() => chooseEditMode("catalog")}>{capabilityTabLabel}</button>
           </div>
+          {selected.transport === "stdio" && <section className="mcp-connections" aria-label={t("mcp.connections")}>
+            <div className="mcp-connections-heading">
+              <div><span className="eyebrow">{t("mcp.connections")}</span><strong>{loadingConnections ? t("common.loading") : t("mcp.connectionsCount", { count: connections.length })}</strong></div>
+              <div>
+                <button type="button" className="mcp-inline-icon" onClick={() => void loadServerConnections(selected)} disabled={loadingConnections || closingAllConnections} title={t("mcp.refreshConnections")} aria-label={t("mcp.refreshConnections")}><RefreshCw size={15} /></button>
+                <button type="button" className="mcp-close-all" onClick={() => void closeAllConnections()} disabled={!connections.length || closingAllConnections || Boolean(closingConnection)}>{closingAllConnections ? t("mcp.closing") : t("mcp.closeAllConnections")}</button>
+              </div>
+            </div>
+            <p className="mcp-connections-help">{t("mcp.connectionsHelp")}</p>
+            {!loadingConnections && connections.length === 0 ? <p className="mcp-discovery-empty">{t("mcp.noConnections")}</p> : <ul className="mcp-connection-list">
+              {connections.map((connection) => <li key={connection.connection_id}>
+                <div className="mcp-connection-info">
+                  <strong>{connection.reuse_scope === "project" ? t("mcp.projectConnectionOwner", { name: connection.project_name }) : t("mcp.conversationConnectionOwner", { title: connection.conversation_title || t("mcp.unknownConversation"), project: connection.project_name })}</strong>
+                  <span>{t(`mcp.connectionState.${connection.state}` as MessageKey)} · {connection.healthy ? t("mcp.connectionHealthy") : t("mcp.connectionUnhealthy")}</span>
+                  <small>{t("mcp.connectionActivity", { runs: connection.active_runs, calls: connection.active_calls })}</small>
+                </div>
+                <button type="button" className="mcp-connection-close" onClick={() => void closeConnection(connection.connection_id)} disabled={closingAllConnections || closingConnection === connection.connection_id || connection.state === "draining"} title={t("mcp.closeConnection")} aria-label={t("mcp.closeConnection")}><X size={16} /></button>
+              </li>)}
+            </ul>}
+          </section>}
           {editMode === "form" ? <>
             <McpServerFields
               selected
@@ -604,7 +676,8 @@ export function McpSettings({ project }: { project: Project | null }) {
               </div>
             </> : <p className="mcp-discovery-empty">{discovery?.status === "stale" ? t("mcp.staleHelp") : t("mcp.catalogNotLoadedHelp")}</p>}
           </section>}
-         </form> : <>
+         </form>
+         </> : <>
           <div className="mcp-detail-heading"><div><span className="eyebrow">{t("mcp.addServerHeading")}</span><h2>{t("mcp.addServerTo", { target: addTarget(scope, project, t) })}</h2></div></div>
           <div className="mcp-source-tabs" role="tablist" aria-label={t("mcp.serverSource")}>
             <button type="button" role="tab" aria-selected={addMode === "manual"} className={addMode === "manual" ? "selected" : ""} onClick={() => setAddMode("manual")}>{t("mcp.manualConfiguration")}</button>

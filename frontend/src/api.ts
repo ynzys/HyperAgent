@@ -140,6 +140,19 @@ export type McpDiscovery = {
   persisted?: boolean;
   discovery: { tools: Array<{ name: string; description?: string | null; input_schema: Record<string, unknown> }>; prompts: Array<{ name: string; description?: string | null; arguments: Array<Record<string, unknown>> }>; resources: Array<{ uri: string; name?: string | null; description?: string | null; mime_type?: string | null }> } | null;
 };
+export type McpConnection = {
+  connection_id: string;
+  scope: McpScope;
+  server_id: string;
+  project_name: string;
+  reuse_scope: "conversation" | "project";
+  conversation_id: string | null;
+  conversation_title: string | null;
+  state: "active" | "idle" | "draining";
+  active_runs: number;
+  active_calls: number;
+  healthy: boolean;
+};
 export type LocalSkillInstall = { scope: SkillScope; source_path: string; project_id?: string; replace?: boolean };
 export type GitSkillInstall = { scope: SkillScope; url: string; ref?: string; subdirectory?: string; project_id?: string; replace?: boolean };
 export type ProjectListState = "active" | "archived" | "removed";
@@ -1311,6 +1324,9 @@ export const api = {
   testMcpServer: (scope: McpScope, serverId: string, projectId?: string) => request<McpDiscovery>(`/mcp/servers/${scope}/${encodeURIComponent(serverId)}/test${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "POST" }),
   refreshMcpServer: (scope: McpScope, serverId: string, projectId?: string) => request<McpDiscovery>(`/mcp/servers/${scope}/${encodeURIComponent(serverId)}/refresh${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "POST" }),
   mcpServerDiscovery: (scope: McpScope, serverId: string, projectId?: string) => request<McpDiscovery>(`/mcp/servers/${scope}/${encodeURIComponent(serverId)}/discovery${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`),
+  mcpServerConnections: (scope: McpScope, serverId: string, projectId?: string) => request<McpConnection[]>(`/mcp/servers/${scope}/${encodeURIComponent(serverId)}/connections${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`),
+  closeMcpServerConnection: (scope: McpScope, serverId: string, connectionId: string, projectId?: string) => request<{ ok: boolean; connections: McpConnection[] }>(`/mcp/servers/${scope}/${encodeURIComponent(serverId)}/connections/${encodeURIComponent(connectionId)}/close${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "POST" }),
+  closeAllMcpServerConnections: (scope: McpScope, serverId: string, projectId?: string) => request<{ closed: number; connections: McpConnection[] }>(`/mcp/servers/${scope}/${encodeURIComponent(serverId)}/connections/close-all${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "POST" }),
   events: (runId: string, handler: (event: RunEvent) => void): RunEventStream => {
     const stream = new EventSource(`${API}/runs/${runId}/events`);
     let ended = false;

@@ -2238,6 +2238,75 @@ async def refresh_mcp_server(scope: Literal["global", "project"], server_id: str
         raise _mcp_http_error(ValueError(str(exc))) from exc
 
 
+def _mcp_connections_response(scope: Literal["global", "project"], server_id: str, project_id: str | None):
+    project_path = _mcp_project(project_id)
+    if scope == "project" and project_path is None:
+        raise HTTPException(422, api_error("mcp_invalid", "Project scope requires a project_id"))
+    rows = service.adapter.list_mcp_connections(scope, server_id, project_path)
+    projects_by_path = {
+        str(Path(item.canonical_path).resolve()): item
+        for state in ("active", "archived", "removed")
+        for item in store.projects(state)
+    }
+    conversations_by_thread = {
+        thread_id: conversation_id
+        for conversation_id, thread_id in store.conversation_runtime_bindings()
+    }
+    response = []
+    for row in rows:
+        conversation_id = conversations_by_thread.get(row["conversation_thread_id"])
+        try:
+            conversation = store.conversation_summary(conversation_id) if conversation_id else None
+        except KeyError:
+            conversation = None
+        project = projects_by_path.get(row["project_path"])
+        response.append({
+            **row,
+            "project_name": project.display_name if project else Path(row["project_path"]).name,
+            "conversation_id": conversation_id,
+            "conversation_title": conversation.title if conversation else None,
+        })
+    return response
+
+
+@app.get("/mcp/servers/{scope}/{server_id}/connections")
+def list_mcp_server_connections(
+    scope: Literal["global", "project"],
+    server_id: str,
+    project_id: str | None = None,
+):
+    return _mcp_connections_response(scope, server_id, project_id)
+
+
+@app.post("/mcp/servers/{scope}/{server_id}/connections/close-all")
+def close_all_mcp_server_connections(
+    scope: Literal["global", "project"],
+    server_id: str,
+    project_id: str | None = None,
+):
+    project_path = _mcp_project(project_id)
+    if scope == "project" and project_path is None:
+        raise HTTPException(422, api_error("mcp_invalid", "Project scope requires a project_id"))
+    closed = service.adapter.close_mcp_connections_for_server(scope, server_id, project_path)
+    return {"closed": closed, "connections": _mcp_connections_response(scope, server_id, project_id)}
+
+
+@app.post("/mcp/servers/{scope}/{server_id}/connections/{connection_id}/close")
+def close_mcp_server_connection(
+    scope: Literal["global", "project"],
+    server_id: str,
+    connection_id: str,
+    project_id: str | None = None,
+):
+    project_path = _mcp_project(project_id)
+    if scope == "project" and project_path is None:
+        raise HTTPException(422, api_error("mcp_invalid", "Project scope requires a project_id"))
+    closed = service.adapter.close_mcp_connection(connection_id, scope, server_id, project_path)
+    if not closed:
+        raise HTTPException(404, api_error("mcp_connection_not_found", "MCP connection not found"))
+    return {"ok": True, "connections": _mcp_connections_response(scope, server_id, project_id)}
+
+
 @app.get("/projects")
 def list_projects(state: str | None = None, archived: bool = False):
     try:

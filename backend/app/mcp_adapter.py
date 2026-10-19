@@ -281,6 +281,11 @@ class McpRunToolSet:
             return self._draining
 
     @property
+    def closed(self) -> bool:
+        with self._phase_lock:
+            return self._closed
+
+    @property
     def last_used(self) -> float:
         with self._state_condition:
             return self._last_used

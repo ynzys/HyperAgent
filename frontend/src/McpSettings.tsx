@@ -329,6 +329,20 @@ export function McpSettings({ project }: { project: Project | null }) {
       setError(t("mcp.invalidServerJson"));
       return;
     }
+    const document = parsed as Record<string, unknown>;
+    if (Object.hasOwn(document, "mcpServers")) {
+      const servers = document.mcpServers;
+      if (!servers || typeof servers !== "object" || Array.isArray(servers)) {
+        setError(t("mcp.invalidImportDocument"));
+        return;
+      }
+      const serverConfig = (servers as Record<string, unknown>)[selected.server_id];
+      if (!serverConfig || typeof serverConfig !== "object" || Array.isArray(serverConfig)) {
+        setError(t("mcp.serverJsonEntryMissing", { server: selected.server_id }));
+        return;
+      }
+      parsed = serverConfig;
+    }
     setSavingConfig(true);
     setError(null);
     try {

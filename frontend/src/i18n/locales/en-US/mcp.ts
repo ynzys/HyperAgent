@@ -105,4 +105,5 @@ export const mcp = {
   "mcp.invalidServerJson": "Installed JSON must be a JSON object for this server.",
   "mcp.invalidImportJson": "MCP JSON must be valid JSON.",
   "mcp.invalidImportDocument": "MCP JSON must be an object containing mcpServers.",
+  "mcp.serverJsonEntryMissing": "The JSON does not contain a configuration for the selected server “{server}”. Check the server name under mcpServers.",
 } as const satisfies MessageCatalog;

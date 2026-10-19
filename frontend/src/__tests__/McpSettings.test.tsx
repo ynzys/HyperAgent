@@ -66,6 +66,49 @@ function values(env: Record<string, string>): McpServerConfigValues {
 describe("McpSettings environment variables", () => {
   afterEach(() => vi.restoreAllMocks());
 
+  it("accepts a standard mcpServers document in the installed JSON editor", async () => {
+    const config = {
+      command: "C:\\Python313\\python.exe",
+      args: ["-m", "transformer_mcp.server"],
+      env: {
+        PYTHONPATH: "C:\\workspace\\develop\\SolidworksTransformer-agent\\src",
+        TRANSFORMER_AGENT_DB: "C:\\workspace\\develop\\SolidworksTransformer-agent\\artifacts\\checkpoints.sqlite3",
+      },
+    };
+    vi.spyOn(api, "mcpServers").mockResolvedValue(catalog);
+    vi.spyOn(api, "mcpServerSettings").mockResolvedValue(values({}));
+    vi.spyOn(api, "mcpServerConfig").mockResolvedValue(configDocument({}));
+    vi.spyOn(api, "mcpServerDiscovery").mockResolvedValue(discovery);
+    const saveMcpServerConfig = vi.spyOn(api, "saveMcpServerConfig").mockResolvedValue(server);
+
+    render(<McpSettings project={null} />);
+    fireEvent.click(await screen.findByRole("button", { name: /demo-server/ }));
+    fireEvent.click(screen.getByRole("tab", { name: "JSON configuration" }));
+    const editor = await screen.findByLabelText("Installed MCP server JSON");
+    fireEvent.change(editor, { target: { value: JSON.stringify({ mcpServers: { [server.server_id]: config } }, null, 2) } });
+    fireEvent.click(screen.getByRole("button", { name: "Save installed JSON" }));
+
+    await waitFor(() => expect(saveMcpServerConfig).toHaveBeenCalledWith("global", server.server_id, config, undefined));
+  });
+
+  it("explains when a pasted mcpServers document does not contain the selected server", async () => {
+    vi.spyOn(api, "mcpServers").mockResolvedValue(catalog);
+    vi.spyOn(api, "mcpServerSettings").mockResolvedValue(values({}));
+    vi.spyOn(api, "mcpServerConfig").mockResolvedValue(configDocument({}));
+    vi.spyOn(api, "mcpServerDiscovery").mockResolvedValue(discovery);
+    const saveMcpServerConfig = vi.spyOn(api, "saveMcpServerConfig").mockResolvedValue(server);
+
+    render(<McpSettings project={null} />);
+    fireEvent.click(await screen.findByRole("button", { name: /demo-server/ }));
+    fireEvent.click(screen.getByRole("tab", { name: "JSON configuration" }));
+    const editor = await screen.findByLabelText("Installed MCP server JSON");
+    fireEvent.change(editor, { target: { value: JSON.stringify({ mcpServers: { another_server: { command: "python" } } }, null, 2) } });
+    fireEvent.click(screen.getByRole("button", { name: "Save installed JSON" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("demo-server");
+    expect(saveMcpServerConfig).not.toHaveBeenCalled();
+  });
+
   it("edits repeatable environment values and refreshes both editors after each save", async () => {
     const initialEnvironment = { ROOT: "C:/workspace", TOKEN: "${MCP_TOKEN}" };
     const formEnvironment = { ROOT: "C:/workspace", DIRECT: "plain-value", REFERENCE: "${MCP_OTHER}" };

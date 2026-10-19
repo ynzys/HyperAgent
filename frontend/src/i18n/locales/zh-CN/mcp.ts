@@ -105,4 +105,5 @@ export const mcp = {
   "mcp.invalidServerJson": "已安装 JSON 必须是此服务器的 JSON 对象。",
   "mcp.invalidImportJson": "MCP JSON 必须是有效 JSON。",
   "mcp.invalidImportDocument": "MCP JSON 必须是包含 mcpServers 的对象。",
+  "mcp.serverJsonEntryMissing": "JSON 中找不到当前服务器“{server}”的配置项。请检查 mcpServers 下的服务器名称。",
 } as const satisfies MessageCatalog;

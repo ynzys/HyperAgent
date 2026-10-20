@@ -422,7 +422,7 @@ describe("MessageView", () => {
     expect(audio.preload).toBe("none");
     expect(audio.src).toContain("/attachments/audio-media/blob");
     expect(video.controls).toBe(true);
-    expect(video.preload).toBe("none");
+    expect(video.preload).toBe("metadata");
     expect(video.src).toContain("/attachments/video-media/blob");
   });
 

@@ -298,7 +298,39 @@ jobs:
             echo "::error::Stapler validation failed after 5 attempts: $target"
             return 1
           }
-          xcrun stapler staple "$dmg"
+          stapler_staple() {
+            local target="$1"
+            local attempt output status delay
+            for attempt in 1 2 3 4 5; do
+              if output="$(xcrun stapler staple "$target" 2>&1)"; then
+                printf '%s\n' "$output"
+                return 0
+              else
+                status=$?
+              fi
+              printf '%s\n' "$output"
+
+              # The request can complete at Apple's service even when the
+              # runner loses the response. Accept a valid ticket before retrying.
+              if xcrun stapler validate "$target"; then
+                echo "Stapler ticket is valid for $target despite staple exit $status"
+                return 0
+              fi
+
+              if ! printf '%s\n' "$output" | grep -Eiq 'NSURLErrorDomain|timed out|temporarily unavailable|network|connection.*(reset|interrupted|lost)|could not connect|CloudKit'; then
+                echo "::error::Stapling failed with a non-retryable error for $target (exit $status)"
+                return "$status"
+              fi
+              if [ "$attempt" -lt 5 ]; then
+                delay=$((10 * attempt))
+                echo "Transient stapler network error for $target (attempt $attempt/5, exit $status); retrying in ${delay}s..."
+                sleep "$delay"
+              fi
+            done
+            echo "::error::Stapling failed after 5 attempts: $target"
+            return 1
+          }
+          stapler_staple "$dmg"
           stapler_validate "$dmg"
           # Creating the DMG can replace the app bundle after Tauri has
           # stapled it. Re-staple the final standalone app so the direct
@@ -308,7 +340,7 @@ jobs:
             echo "::error::No macOS app bundle was produced"
             exit 1
           fi
-          xcrun stapler staple "$app"
+          stapler_staple "$app"
           stapler_validate "$app"
 
       - name: Verify macOS signature and notarization

@@ -1,12 +1,12 @@
 # HydroAgent 版本号规则
 
-HydroAgent 从 `0.1.0` 开始启用版本号规则。当前版本 `0.2.58` 是 `0.2.0` 运行时基线上的补丁版本，包含 MCP session 生命周期改进和连接管理控制。
+HydroAgent 从 `0.1.0` 开始启用版本号规则。当前版本 `0.2.59` 是 `0.2.0` 运行时基线上的补丁版本，包含 DeepAgents 0.7.28 升级。
 
 ## 当前基线
 
-- 当前版本：`0.2.58`
+- 当前版本：`0.2.59`
 - 发布基线提交：`dfd9715`（HydroAgent 产品身份改名）
-- Git tag：`v0.2.58`
+- Git tag：`v0.2.59`
 - Changelog：[`CHANGELOG.md`](../CHANGELOG.md)
 
 ## 版本格式
@@ -20,6 +20,8 @@ MAJOR.MINOR.PATCH
 在 `0.x` 阶段，HydroAgent 仍处于产品边界快速收敛期，因此版本语义按下面规则执行。
 
 ## 递增规则
+
+- `0.2.59`：DeepAgents 升级至 `0.7.28`，适配原生文件删除、Skills middleware 与手动上下文压缩，并补齐兼容性测试。
 
 - `0.2.46`：完成 S4c 音频与视频附件闭环，支持桌面端受控播放、飞书入站隔离下载/扫描/配额检查及跨 endpoint 转发；后端 `813 passed`、前端 `459 passed`，发行构建由 GitHub Actions 执行。
 

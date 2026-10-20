@@ -6,6 +6,10 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.59] - 2026-10-20
+
+- 将 DeepAgents 固定升级至 0.7.28，适配原生递归删除、Skills middleware、手动上下文压缩等运行时行为，并补充兼容性与权限回归测试。
+
 ## [0.2.58] - 2026-10-20
 
 - 完善 MCP 常驻连接生命周期管理：在 MCP 设置页查看连接归属、状态、健康度及活跃 Run/调用数，并可关闭单条或全部连接；关闭时先停止分配新 Run，待活跃运行结束后再退出。

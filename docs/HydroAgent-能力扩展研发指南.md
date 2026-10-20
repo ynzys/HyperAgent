@@ -8,7 +8,7 @@ HydroAgent 是 Deep Agents 的可视化本地运行 Harness，不重建其已有
 
 Deep Agents 负责：
 
-- 原生文件、搜索、编辑和执行工具：`ls`、`read_file`、`glob`、`grep`、`write_file`、`edit_file`、`delete_file`、`execute`。
+- 原生文件、搜索、编辑和执行工具：`ls`、`read_file`、`glob`、`grep`、`write_file`、`edit_file`、`delete`、`execute`。
 - `grep` 的挂载目录搜索若发生输出解析/解码异常，会返回明确的搜索失败结果，而非伪装成“无匹配”或直接中止 Run；Runtime 日志保留异常堆栈。审批中断与取消仍按原控制流传播。
 - `task` 子 Agent。
 - LangGraph checkpoint、流式执行、上下文压缩与原生 HITL interrupt/resume。
@@ -85,7 +85,7 @@ Command(resume={ decisions })
 | 字段 | 作用的原生工具 |
 | --- | --- |
 | `filesystem_read` | `ls`、`read_file`、`glob`、`grep` |
-| `filesystem_write` | `write_file`、`edit_file`、`delete_file` |
+| `filesystem_write` | `write_file`、`edit_file`、`delete` |
 | `execute` | `execute` |
 | `execution_backend` | `filesystem` 或 `local_shell` |
 

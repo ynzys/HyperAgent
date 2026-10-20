@@ -89,7 +89,7 @@ Skills（可选）
 | Agent 构建 | `graph.py:create_deep_agent` | 组合模型、工具、middleware、结构化输出、state schema、checkpointer、store | 返回 graph，不提供应用服务、项目或消息模型 |
 | 模型与 Profile | `_models.py`、`profiles/` | `provider:model` 或 `BaseChatModel`；provider/harness profile 可调整 prompt、middleware 和工具描述 | 生产应用应显式传入模型；隐式默认模型已进入弃用路径 |
 | 调用方工具 | `tools=` | 接受 LangChain `BaseTool`、callable 或 tool dict | Core 只消费“已经准备好的工具”，不负责工具目录、授权或生命周期 |
-| 文件工具 | `middleware/filesystem.py` + HydroAgent runtime | `ls`、`read_file`、`write_file`、`edit_file`、`delete_file`、`glob`、`grep`；大结果可写回 backend 并以引用返回 | `delete_file` 是 HydroAgent 在 deepagents 0.6.x 上补充的项目根单文件删除工具；默认 `StateBackend` 没有真实 shell |
+| 文件工具 | `middleware/filesystem.py` | `ls`、`read_file`、`write_file`、`edit_file`、`delete`、`glob`、`grep`；大结果可写回 backend 并以引用返回 | HydroAgent 使用 DeepAgents 0.7.28 原生 `delete`，递归删除受文件写权限、审批中断和 project-rooted backend 约束；默认 `StateBackend` 没有真实 shell |
 | Shell 执行 | `SandboxBackendProtocol`、`LocalShellBackend`、sandbox backends | 支持 `execute`，但仅在 backend 实现 shell 时暴露 | `LocalShellBackend` 是宿主机无隔离执行；虚拟根目录不约束 shell 命令 |
 | Skills | `middleware/skills.py` | 按 Agent Skills 风格扫描 `SKILL.md`；向模型注入元数据与路径，全文由模型按需 `read_file` | 仅是指令/资源的渐进披露，不会自动加载 MCP、工具、权限或新 Agent |
 | 同步子 Agent | `middleware/subagents.py` | Declarative `SubAgent` 或调用方提供的 `CompiledSubAgent`，通过 `task` 工具委派 | 不是 Agent registry 或生命周期平台；预编译子 Agent 不自动继承主 Agent middleware/state |

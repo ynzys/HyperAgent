@@ -151,7 +151,7 @@ capabilities:
     deny:
       - write_file
       - edit_file
-      - delete_file
+      - delete
       - task
 
   builtin:

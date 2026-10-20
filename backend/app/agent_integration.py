@@ -72,9 +72,15 @@ class AppIntegrationManager:
         if not isinstance(native, dict):
             raise ValueError("Invalid native tools")
         denied = native.get("deny")
+        canonical_denied = (
+            {"delete" if tool == "delete_file" else tool for tool in denied}
+            if isinstance(denied, list) and all(isinstance(tool, str) for tool in denied)
+            else set()
+        )
+        canonical_native_tools = set(_NATIVE_AGENT_TOOLS) - {"delete_file"}
         if (native.get("allow") or not isinstance(denied, list)
                 or any(not isinstance(tool, str) for tool in denied)
-                or set(denied) != set(_NATIVE_AGENT_TOOLS)):
+                or canonical_denied != canonical_native_tools):
             raise ValueError("App-managed profiles must deny all native tools")
         builtin = capabilities.get("builtin") or {}
         if not isinstance(builtin, dict):

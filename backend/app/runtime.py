@@ -74,6 +74,13 @@ _BASE_CHAT_TOOL_MESSAGE = (
 )
 _AUTO_COMPACT_KEEP_FRACTION = 0.10
 _GOOGLE_GENAI_API_VERSION_SEGMENTS = frozenset({"v1", "v1alpha", "v1beta"})
+_PRODUCT_AGENT_BASE_PROMPT = (
+    "You are HydroAgent, an AI assistant that helps users accomplish tasks using tools. "
+    "Be concise and direct; avoid unnecessary preambles. Prioritize accuracy and disagree respectfully when needed. "
+    "For complex tasks, inspect relevant context, act on the request, and verify the result. "
+    "Use reasonable defaults when intent is clear, and ask only for information needed to take the next useful step. "
+    "When an attempt fails, analyze the cause before retrying; continue until the task is complete or blocked."
+)
 
 
 _AUTO_COMPACT_THRESHOLD: contextvars.ContextVar[float | None] = contextvars.ContextVar(
@@ -146,6 +153,7 @@ def _install_general_purpose_override() -> None:
     if _general_purpose_override_installed:
         return
     import deepagents.graph as graph_mod
+    from langchain.agents.middleware import TodoListMiddleware
     from deepagents.profiles.harness.harness_profiles import (
         GeneralPurposeSubagentProfile,
         HarnessProfile,
@@ -163,7 +171,11 @@ def _install_general_purpose_override() -> None:
         if enabled is None:
             return profile
         override = HarnessProfile(
+            base_system_prompt="\n\n".join(
+                part for part in (profile.base_system_prompt, _PRODUCT_AGENT_BASE_PROMPT) if part
+            ),
             general_purpose_subagent=GeneralPurposeSubagentProfile(enabled=enabled),
+            extra_middleware=lambda: [TodoListMiddleware()],
         )
         return _merge_profiles(profile, override)
 
@@ -1221,10 +1233,7 @@ def _native_tool_policy(
     if policy.filesystem_read is PermissionDecision.DENY:
         denied.update({"ls", "read_file", "glob", "grep"})
     if policy.filesystem_write is PermissionDecision.DENY:
-        # DeepAgents 0.6.x does not provide a delete tool. HydroAgent adds
-        # `delete_file` below; keep the historical `delete` spelling here so
-        # an older/future native tool cannot bypass the same policy.
-        denied.update({"write_file", "edit_file", "delete_file", "delete"})
+        denied.update({"write_file", "edit_file", "delete"})
     if policy.execute is PermissionDecision.DENY:
         denied.add("execute")
         denied.add("task")
@@ -1419,20 +1428,20 @@ def _skill_sources_for_agent_profile(profile: dict[str, Any], union: SkillSource
     )
 
 
+def _canonical_native_tool_names(names: Any) -> frozenset[str]:
+    """Map historical Agent manifests onto current Deep Agents tool names."""
+
+    if not isinstance(names, (list, tuple, set, frozenset)):
+        return frozenset()
+    return frozenset("delete" if name == "delete_file" else name for name in names if isinstance(name, str))
+
+
 def _native_tool_names_for_profile(profile: dict[str, Any], *, script_root: Path | None) -> tuple[frozenset[str], bool]:
     raw_native_allow = profile.get("native_tool_allowlist")
     legacy = not isinstance(raw_native_allow, list)
     raw_native_deny = profile.get("native_tool_denylist", [])
-    native_allow = (
-        frozenset(value for value in raw_native_allow if isinstance(value, str))
-        if isinstance(raw_native_allow, list)
-        else frozenset()
-    )
-    native_deny = (
-        frozenset(value for value in raw_native_deny if isinstance(value, str))
-        if isinstance(raw_native_deny, list)
-        else frozenset()
-    )
+    native_allow = _canonical_native_tool_names(raw_native_allow)
+    native_deny = _canonical_native_tool_names(raw_native_deny)
     names = frozenset({"execute"}) if legacy and script_root is not None else native_allow - native_deny
     return names, legacy
 
@@ -1647,7 +1656,7 @@ def _delegated_agent_prompt(
 def _delegated_project_policy(policy: PermissionPolicy, native_tools: frozenset[str]) -> PermissionPolicy:
     return policy.model_copy(update={
         "filesystem_read": policy.filesystem_read if native_tools & {"ls", "read_file", "glob", "grep"} else PermissionDecision.DENY,
-        "filesystem_write": policy.filesystem_write if native_tools & {"write_file", "edit_file", "delete_file"} else PermissionDecision.DENY,
+        "filesystem_write": policy.filesystem_write if native_tools & {"write_file", "edit_file", "delete", "delete_file"} else PermissionDecision.DENY,
         "execute": policy.execute if "execute" in native_tools else PermissionDecision.DENY,
     })
 
@@ -1661,7 +1670,7 @@ def _direct_agent_prompt(instructions: str) -> str:
         "The native filesystem virtual root `/` is the project workspace; use native file tools for project files. "
         "Full access is still governed by the tools exposed in this Run and does not mount the Agent package under `/`. "
         "Use write_file for complete new-file contents and edit_file only with file_path, old_string, and new_string. "
-        "Native argument names are exact: ls, glob, and grep use path; read_file, write_file, edit_file, and delete_file use file_path; execute uses command. "
+        "Native argument names are exact: ls, glob, and grep use path; read_file, write_file, edit_file, and delete use file_path; execute uses command. "
         "Do not use shell heredocs or shell redirection to create or modify project files."
     )
 
@@ -1726,7 +1735,7 @@ def _refreshing_skills_middleware(SkillsMiddleware: Any, *, backend: Any, source
             # Keep both sources visible so users can choose a scope explicitly.
             from deepagents.middleware.skills import _list_skills_with_errors
 
-            resolved_backend = self._get_backend(fresh_state, runtime, config)
+            resolved_backend = self._backend
             metadata = []
             errors = []
             for source_path in self.sources:
@@ -1743,7 +1752,7 @@ def _refreshing_skills_middleware(SkillsMiddleware: Any, *, backend: Any, source
             fresh_state = self._fresh_state(state)
             from deepagents.middleware.skills import _alist_skills_with_errors
 
-            resolved_backend = self._get_backend(fresh_state, runtime, config)
+            resolved_backend = self._backend
             metadata = []
             errors = []
             for source_path in self.sources:
@@ -1770,7 +1779,7 @@ def _native_interrupts(policy: PermissionPolicy, *, local_shell: bool) -> dict[s
         if policy.filesystem_read is PermissionDecision.INTERRUPT:
             interrupts.update({"ls": True, "read_file": True, "glob": True, "grep": True})
         if policy.filesystem_write is PermissionDecision.INTERRUPT:
-            interrupts.update({"write_file": True, "edit_file": True, "delete_file": True, "delete": True})
+            interrupts.update({"write_file": True, "edit_file": True, "delete": True})
     if policy.execute is PermissionDecision.INTERRUPT:
         interrupts["execute"] = True
         interrupts["task"] = True
@@ -1969,12 +1978,11 @@ def _local_shell_backend_for_policy(
 
     from deepagents.backends.protocol import (
         EditResult,
+        DeleteResult,
         ExecuteResponse,
-        FileInfo,
         FileDownloadResponse,
         FileUploadResponse,
         GlobResult,
-        GrepMatch,
         GrepResult,
         LsResult,
         ReadResult,
@@ -2027,21 +2035,6 @@ def _local_shell_backend_for_policy(
                     matches=[],
                 )
 
-        def ls_info(self, path: str) -> list[FileInfo]:
-            if policy.filesystem_read is PermissionDecision.DENY:
-                return []
-            return super().ls_info(path)
-
-        def glob_info(self, pattern: str, path: str = "/") -> list[FileInfo]:
-            if policy.filesystem_read is PermissionDecision.DENY:
-                return []
-            return super().glob_info(pattern, path=path)
-
-        def grep_raw(self, pattern: str, path: str | None = None, glob: str | None = None) -> list[GrepMatch] | str:
-            if policy.filesystem_read is PermissionDecision.DENY:
-                return []
-            return super().grep_raw(pattern, path=path, glob=glob)
-
         def download_files(self, paths: list[str]) -> list[FileDownloadResponse]:
             if policy.filesystem_read is PermissionDecision.DENY:
                 return [FileDownloadResponse(path=path, error=PERMISSION_DENIED) for path in paths]
@@ -2050,12 +2043,60 @@ def _local_shell_backend_for_policy(
         def write(self, file_path: str, content: str) -> WriteResult:
             if policy.filesystem_write is PermissionDecision.DENY:
                 return WriteResult(error=denied("filesystem write"))
-            return super().write(file_path, content)
+            try:
+                resolved_path = self._resolve_path(file_path)
+                resolved_path.parent.mkdir(parents=True, exist_ok=True)
+                flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+                fd = os.open(resolved_path, flags, 0o644)
+                with os.fdopen(fd, "w", encoding="utf-8", newline="") as output:
+                    output.write(content)
+                return WriteResult(path=file_path)
+            except FileExistsError:
+                return WriteResult(error=f"File '{file_path}' already exists; use edit_file to change it.")
+            except (OSError, RuntimeError, UnicodeEncodeError) as exc:
+                return WriteResult(error=f"Error writing file '{file_path}': {exc}")
 
         def edit(self, file_path: str, old_string: str, new_string: str, replace_all: bool = False) -> EditResult:
             if policy.filesystem_write is PermissionDecision.DENY:
                 return EditResult(error=denied("filesystem write"))
             return super().edit(file_path, old_string, new_string, replace_all=replace_all)
+
+        def delete(self, file_path: str) -> DeleteResult:
+            if policy.filesystem_write is PermissionDecision.DENY:
+                return DeleteResult(error=denied("filesystem write"))
+            normalized_path = file_path.replace("\\", "/")
+            path_parts = normalized_path.split("/")
+            if ".." in path_parts or "." in path_parts:
+                return DeleteResult(error="Error: path traversal is not allowed.")
+            relative_parts = [part for part in path_parts if part]
+            if not relative_parts:
+                return DeleteResult(error="Error: the project root cannot be deleted.")
+            lexical_path = self.cwd.joinpath(*relative_parts)
+            try:
+                lexical_path.parent.resolve().relative_to(self.cwd)
+            except (OSError, RuntimeError, ValueError):
+                return DeleteResult(error="Error: path must stay within the selected project root.")
+            if lexical_path.is_symlink():
+                try:
+                    lexical_path.unlink()
+                    return DeleteResult(path=file_path)
+                except OSError as exc:
+                    return DeleteResult(error=f"Error deleting '{file_path}': {exc}")
+            is_junction = getattr(lexical_path, "is_junction", lambda: False)
+            if is_junction():
+                try:
+                    lexical_path.rmdir()
+                    return DeleteResult(path=file_path)
+                except OSError as exc:
+                    return DeleteResult(error=f"Error deleting '{file_path}': {exc}")
+            try:
+                resolved_path = self._resolve_path(file_path)
+                resolved_path.relative_to(self.cwd)
+            except (OSError, RuntimeError, ValueError):
+                return DeleteResult(error="Error: path must stay within the selected project root.")
+            if resolved_path == self.cwd:
+                return DeleteResult(error="Error: the project root cannot be deleted.")
+            return super().delete(file_path)
 
         def upload_files(self, files: list[tuple[str, bytes]]) -> list[FileUploadResponse]:
             if policy.filesystem_write is PermissionDecision.DENY:
@@ -2435,60 +2476,6 @@ def _builtin_agent_script_tool(
         description=(
             "Run one declared builtin Agent Python script without a shell. "
             "Use a relative script_path and string args only; do not pass an interpreter."
-        ),
-    )
-
-
-def _native_delete_file_tool(
-    *,
-    project_root: Path,
-    policy: PermissionPolicy,
-) -> Any:
-    """Build the project-rooted single-file delete tool absent from DA 0.6.x."""
-
-    from langchain_core.tools import StructuredTool
-    from pydantic import BaseModel, ConfigDict, Field
-
-    class DeleteFileInput(BaseModel):
-        model_config = ConfigDict(extra="forbid")
-
-        file_path: str = Field(
-            description="Absolute virtual path to one file to delete under the selected project root.",
-        )
-
-    resolved_root = project_root.resolve()
-
-    def delete_file(file_path: str) -> str:
-        if policy.filesystem_write is PermissionDecision.DENY:
-            return "Permission denied by project policy: filesystem write is disabled for this Run."
-        if not isinstance(file_path, str) or not file_path.startswith("/"):
-            return "Error: file_path must be an absolute virtual path beginning with '/'."
-        virtual_path = Path(file_path.replace("/", os.sep))
-        if any(part in {"", ".", ".."} for part in virtual_path.parts):
-            return "Error: file_path must not contain '.', '..', or empty path segments."
-        lexical_target = resolved_root / Path(*virtual_path.parts[1:])
-        target = lexical_target.resolve(strict=False)
-        try:
-            target.relative_to(resolved_root)
-        except ValueError:
-            return "Error: file_path must stay within the selected project root."
-        if lexical_target.is_symlink():
-            lexical_target.unlink()
-            return f"Deleted {file_path}."
-        if not target.exists():
-            return f"Error: file not found: {file_path}"
-        if not target.is_file():
-            return f"Error: delete_file only deletes one file, not directories: {file_path}"
-        target.unlink()
-        return f"Deleted {file_path}."
-
-    return StructuredTool.from_function(
-        func=delete_file,
-        name="delete_file",
-        args_schema=DeleteFileInput,
-        description=(
-            "Delete one file under the selected project root. The path must be an absolute virtual path. "
-            "Directories are not deleted."
         ),
     )
 
@@ -4243,12 +4230,8 @@ class DeepAgentsAdapter:
                     raw_native_allow = request.agent_profile.get("native_tool_allowlist") if direct_agent and request.agent_profile else []
                     legacy_agent_snapshot = direct_agent and request.agent_profile is not None and not isinstance(raw_native_allow, list)
                     raw_native_deny = request.agent_profile.get("native_tool_denylist", []) if direct_agent and request.agent_profile else []
-                    native_allow = (
-                        frozenset(value for value in raw_native_allow if isinstance(value, str))
-                        if isinstance(raw_native_allow, list)
-                        else frozenset()
-                    )
-                    native_deny = frozenset(value for value in raw_native_deny if isinstance(value, str)) if isinstance(raw_native_deny, list) else frozenset()
+                    native_allow = _canonical_native_tool_names(raw_native_allow)
+                    native_deny = _canonical_native_tool_names(raw_native_deny)
                     # Persisted pre-v2 Run snapshots did not include a native
                     # allowlist. Keep their frozen script validation behavior;
                     # manifest parsing itself only creates explicit v2 profiles.
@@ -4266,17 +4249,6 @@ class DeepAgentsAdapter:
                         child_skills = _skill_sources_for_agent_profile(profile, request.agent_skill_sources)
                         if child_skills and child_skills.enabled:
                             delegate_child_needs_skill_runtime = True
-                    if policy is not None and not base_chat:
-                        # DeepAgents 0.6.x has no native delete operation. Add
-                        # the guarded HydroAgent implementation to the same
-                        # bundle so events and approvals see it as a native tool.
-                        tool_bundle.add_tools(
-                            [_native_delete_file_tool(project_root=request.project_path, policy=policy)],
-                            source=DEFAULT_TOOL_SOURCE,
-                            requires_approval=False,
-                        )
-                        active_tool_bundle = ToolBundle.combine(tool_bundle, agent_tool_bundle)
-                        self._register_active_tool_bundle(request.run_id, active_tool_bundle)
                     base_chat_tool_names = tool_bundle.base_chat_tool_names if base_chat else frozenset()
                     tool_instructions = (
                         tool_bundle.system_prompt_instructions
@@ -4727,23 +4699,11 @@ class DeepAgentsAdapter:
                                             set(child_native_names) if delegated_project_access
                                             else {"ls", "read_file", "glob", "grep"}
                                         )
-                                        child_native_allow = (
-                                            frozenset(value for value in profile.get("native_tool_allowlist", []) if isinstance(value, str))
-                                            if isinstance(profile.get("native_tool_allowlist"), list)
-                                            else frozenset()
-                                        )
-                                        child_native_deny = (
-                                            frozenset(value for value in profile.get("native_tool_denylist", []) if isinstance(value, str))
-                                            if isinstance(profile.get("native_tool_denylist"), list)
-                                            else frozenset()
-                                        )
+                                        child_native_allow = _canonical_native_tool_names(profile.get("native_tool_allowlist", []))
+                                        child_native_deny = _canonical_native_tool_names(profile.get("native_tool_denylist", []))
                                         if not child_legacy and not delegated_project_access:
                                             delegated_native_tools.intersection_update(child_native_allow)
                                         delegated_native_tools.difference_update(child_native_deny)
-                                        if delegated_project_access and "delete_file" in delegated_native_tools:
-                                            child_tools.append(_native_delete_file_tool(
-                                                project_root=request.project_path, policy=delegated_policy,
-                                            ))
                                         child_tool_names = {
                                             name
                                             for tool in child_tools
@@ -5192,7 +5152,10 @@ class DeepAgentsAdapter:
 
                             messages_to_summarize, _preserved_messages = summarization._partition_messages(effective_messages, cutoff_index)
                             offloaded_messages, _failed_media = summarization._offload_inline_media(backend, messages_to_summarize)
-                            file_path = summarization._offload_to_backend(backend, offloaded_messages)
+                            from deepagents.middleware.summarization import SUMMARIZATION_SESSION_ID_KEY
+
+                            session_id = summarization._get_session_id(state)
+                            file_path = summarization._offload_to_backend(backend, offloaded_messages, session_id)
                             summary = summarization._create_summary(offloaded_messages)
                             state_cutoff = summarization._compute_state_cutoff(previous_event, cutoff_index)
                             summary_message = summarization._build_new_messages_with_path(summary, file_path)[0]
@@ -5207,6 +5170,7 @@ class DeepAgentsAdapter:
                                     "summary_message": summary_message,
                                     "file_path": file_path,
                                 },
+                                SUMMARIZATION_SESSION_ID_KEY: session_id,
                                 "jump_to": "end",
                             }
 

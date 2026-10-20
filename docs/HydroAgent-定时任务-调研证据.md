@@ -174,7 +174,7 @@ Devin（ACU 预算 + 默认 50 次/小时限流 + 网络策略白名单）、Git
 触发时调用 `service.start(conversation_id, prompt, capability_refs)`——**不传权限覆盖**：
 
 - **任务沿用项目权限，v1 不做任务级权限覆盖**：项目是 Full access 时任务可无人值守跑完；项目是 Controlled access 时工具调用会走正常的 Approval 中断，无人值守下会**停住**。我们不静默放大权限，而是把"等待审批"显示在任务上，并在出口事件里报"需要人介入"。
-- **为什么不做任务级覆盖（已查证代码）**：`runtime._native_interrupts` 的拦截粒度是"每个工具"（`ls`/`read_file`/`write_file`/`delete_file`/`execute`…），`execute` 一开就是整条命令行（分不出 `git push`、`rm` 与别的命令）；`models.normalize_permission_policy` 又会把手写的自定义策略收敛回两档，所以"文件放行 + 命令行仍拦"的中间态在存储层表达不了，属于权限模型改造。文件工具的删除有独立开关（`delete_file`/`delete`），shell 内的删除没有。
+- **为什么不做任务级覆盖（已查证代码）**：`runtime._native_interrupts` 的拦截粒度是"每个工具"（`ls`/`read_file`/`write_file`/`delete`/`execute`…），`execute` 一开就是整条命令行（分不出 `git push`、`rm` 与别的命令）；`models.normalize_permission_policy` 又会把手写的自定义策略收敛回两档，所以"文件放行 + 命令行仍拦"的中间态在存储层表达不了，属于权限模型改造。文件工具的删除有独立开关 `delete`，shell 内的删除没有。
 - **能力默认关闭**：`capability_refs` 默认为空；开启 web 能力才是显式动作（对齐 §3.3 的"反向默认"）。
 - **触发前置检查**：该任务的会话里仍有活动 Run 时直接跳过（§4.6），不会把新消息塞进队列与上一轮抢上下文。
 - **"不可溶解集"降级为后续项**：三条底线（删除类命令、工作区之外的写入、`git push`）只有在将来真的引入任务级全放行时才必须一并实现；以当前粒度，shell 内的删除与 push 无法单独拦截——这条写进那项工作的前置条件。

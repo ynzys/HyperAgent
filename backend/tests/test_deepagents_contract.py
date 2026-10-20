@@ -14,15 +14,14 @@ import inspect
 from packaging.version import Version
 import pytest
 
-MIN_DEEPAGENTS_VERSION = "0.6.12"
-MAX_DEEPAGENTS_VERSION = "0.7"
+TARGET_DEEPAGENTS_VERSION = "0.7.28"
 
 
 def test_deepagents_version_is_within_the_pinned_range():
     version = Version(importlib.metadata.version("deepagents"))
-    assert Version(MIN_DEEPAGENTS_VERSION) <= version < Version(MAX_DEEPAGENTS_VERSION), (
-        f"deepagents {version} is outside the pinned <{MAX_DEEPAGENTS_VERSION} range; "
-        "re-verify the private API sentinels before allowing it"
+    assert version == Version(TARGET_DEEPAGENTS_VERSION), (
+        f"deepagents {version} does not match the verified {TARGET_DEEPAGENTS_VERSION} target; "
+        "re-verify the runtime contract before changing the pin"
     )
 
 
@@ -42,6 +41,14 @@ def test_summarization_middleware_constructor_accepts_model_and_backend():
 
     params = inspect.signature(SummarizationMiddleware.__init__).parameters
     assert {"model", "backend"} <= set(params)
+
+
+def test_summarization_archive_helpers_keep_session_scoped_contract():
+    from deepagents.middleware.summarization import SummarizationMiddleware
+
+    params = inspect.signature(SummarizationMiddleware._offload_to_backend).parameters
+    assert {"backend", "messages", "session_id"} <= set(params)
+    assert callable(SummarizationMiddleware._get_session_id)
 
 
 def test_general_purpose_subagent_keeps_expected_shape():
@@ -66,6 +73,17 @@ def test_filesystem_permission_keeps_expected_fields_and_modes():
     assert FilesystemPermission(operations=["read"], paths=["/**"], mode="allow")
     assert FilesystemPermission(operations=["read"], paths=["/**"], mode="deny")
     assert FilesystemPermission(operations=["read"], paths=["/**"], mode="interrupt")
+
+
+def test_filesystem_middleware_exposes_the_native_delete_tool():
+    from deepagents.backends import FilesystemBackend
+    from deepagents.middleware.filesystem import FilesystemMiddleware
+
+    middleware = FilesystemMiddleware(backend=FilesystemBackend(), tools=["read_file", "delete"])
+    tool = middleware._create_delete_tool()
+
+    assert tool.name == "delete"
+    assert "file_path" in tool.args_schema.model_fields
 
 
 def test_harness_profile_can_disable_the_default_general_purpose_subagent():

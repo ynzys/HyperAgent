@@ -457,7 +457,7 @@ def test_direct_agent_uses_frozen_instructions_declared_tools_and_verified_scrip
     assert str(script_root.resolve()) in captured["agent"]["system_prompt"]
     assert "Do not use shell heredocs" in captured["agent"]["system_prompt"]
     assert captured["agent"]["subagents"] == []
-    assert [tool.name for tool in captured["agent"]["tools"]] == ["declared_tool", "delete_file"]
+    assert [tool.name for tool in captured["agent"]["tools"]] == ["declared_tool"]
     assert captured["backend"]["env"][env_name("AGENT_ROOT")] == str(script_root)
     native_policy = next(
         item
@@ -593,7 +593,7 @@ def test_delegate_agent_is_an_optional_task_subagent_with_parent_tools(tmp_path:
     assert "Frozen delegate instructions." in specialist["system_prompt"]
     assert "run_agent_script" in specialist["system_prompt"]
     assert any(type(item).__name__ == "AgentTurnLimitMiddleware" for item in specialist["middleware"])
-    assert [tool.name for tool in parent["tools"]] == ["parent_tool", "delete_file"]
+    assert [tool.name for tool in parent["tools"]] == ["parent_tool"]
     assert parent["checkpointer"] is not None
     assert parent["subagents"][0]["name"] == "industry-intelligence"
     assert parent["subagents"][0]["runnable"] is not None
@@ -782,7 +782,7 @@ def test_delegate_mode_compiles_multiple_specialists_without_tool_leakage(tmp_pa
     assert "Create a designed HTML slideshow." in second["system_prompt"]
     assert [item["name"] for item in parent["subagents"]] == ["html-slide-simple", "html-slide-designer"]
     assert all(item["runnable"] is not None for item in parent["subagents"])
-    assert [tool.name for tool in parent["tools"]] == ["parent_tool", "delete_file"]
+    assert [tool.name for tool in parent["tools"]] == ["parent_tool"]
 
 
 def test_delegated_agent_only_exposes_frozen_read_only_resources():
@@ -2512,7 +2512,7 @@ def test_base_chat_tool_policy_exposes_only_registered_builtin_tools():
 def test_native_tool_policy_hides_denied_native_tools_without_replacing_them():
     class FakeRequest:
         def __init__(self):
-            self.tools = [SimpleNamespace(name=name) for name in ("ls", "read_file", "write_file", "edit_file", "delete_file", "delete", "glob", "grep", "execute", "task", "run_agent_script")]
+            self.tools = [SimpleNamespace(name=name) for name in ("ls", "read_file", "write_file", "edit_file", "delete", "glob", "grep", "execute", "task", "run_agent_script")]
 
         def override(self, *, tools):
             self.tools = tools
@@ -2530,6 +2530,37 @@ def test_native_tool_policy_hides_denied_native_tools_without_replacing_them():
     result = runtime._native_tool_policy(FakeMiddleware, policy).wrap_model_call(request, lambda value: value)
 
     assert [tool.name for tool in result.tools] == []
+
+
+def test_native_tool_policy_exposes_sdk_delete_when_filesystem_write_is_allowed():
+    class FakeRequest:
+        def __init__(self):
+            self.tools = [
+                SimpleNamespace(name=name)
+                for name in ("read_file", "write_file", "edit_file", "delete")
+            ]
+
+        def override(self, *, tools):
+            self.tools = tools
+            return self
+
+    policy = PermissionPolicy(
+        filesystem_read=PermissionDecision.ALLOW,
+        filesystem_write=PermissionDecision.ALLOW,
+        execute=PermissionDecision.ALLOW,
+    )
+    guard = runtime._native_tool_policy(object, policy)
+    request = FakeRequest()
+    result = guard.wrap_model_call(request, lambda value: value)
+
+    assert [tool.name for tool in result.tools] == ["read_file", "write_file", "edit_file", "delete"]
+    called = []
+    result = guard.wrap_tool_call(
+        SimpleNamespace(tool_call={"name": "delete", "args": {"file_path": "/workspace"}, "id": "native-delete"}),
+        lambda request: called.append(request.tool_call["name"]) or "executed",
+    )
+    assert result == "executed"
+    assert called == ["delete"]
 
 
 def test_native_tool_policy_keeps_loaded_mcp_tools_visible_to_the_model():
@@ -2563,19 +2594,8 @@ def test_native_tool_policy_keeps_loaded_mcp_tools_visible_to_the_model():
     ]
 
 
-def test_native_delete_file_tool_deletes_only_project_files(tmp_path: Path):
-    target = tmp_path / "remove-me.txt"
-    target.write_text("temporary", encoding="utf-8")
-    tool = runtime._native_delete_file_tool(
-        project_root=tmp_path,
-        policy=permission_policy_for_preset(ProjectPermissionPreset.FULL_ACCESS),
-    )
-
-    assert tool.invoke({"file_path": "/remove-me.txt"}) == "Deleted /remove-me.txt."
-    assert not target.exists()
-    assert "must not contain" in tool.invoke({"file_path": "/../outside.txt"})
-    (tmp_path / "new-directory").mkdir()
-    assert "only deletes one file" in tool.invoke({"file_path": "/new-directory"})
+def test_legacy_delete_file_agent_capability_maps_to_native_delete():
+    assert runtime._canonical_native_tool_names(["read_file", "delete_file"]) == frozenset({"read_file", "delete"})
 
 
 def test_native_permissions_and_interrupts_match_deep_agents_modes():
@@ -2596,7 +2616,6 @@ def test_native_permissions_and_interrupts_match_deep_agents_modes():
         "grep": True,
         "write_file": True,
         "edit_file": True,
-        "delete_file": True,
         "delete": True,
         "execute": True,
         "task": True,
@@ -2659,10 +2678,111 @@ def test_local_shell_backend_policy_denies_direct_backend_calls(tmp_path: Path):
     assert write_result.error == "Permission denied by project policy: filesystem write is disabled for this Run."
     assert not (tmp_path / "created.txt").exists()
 
+    delete_target = tmp_path / "keep.txt"
+    delete_target.write_text("keep", encoding="utf-8")
+    delete_result = backend.delete("/keep.txt")
+    assert delete_result.error == "Permission denied by project policy: filesystem write is disabled for this Run."
+    assert delete_target.read_text(encoding="utf-8") == "keep"
+
+    async_delete_result = asyncio.run(backend.adelete("/keep.txt"))
+    assert async_delete_result.error == "Permission denied by project policy: filesystem write is disabled for this Run."
+    assert delete_target.read_text(encoding="utf-8") == "keep"
+
     execute_result = backend.execute("echo executed > executed.txt")
     assert execute_result.exit_code == 1
     assert execute_result.output == "Permission denied by project policy: shell execute is disabled for this Run."
     assert not (tmp_path / "executed.txt").exists()
+
+
+def test_native_delete_recursively_removes_project_subdirectories_but_not_project_root(tmp_path: Path):
+    from deepagents.backends import LocalShellBackend
+
+    project = tmp_path / "project"
+    nested = project / "nested"
+    nested.mkdir(parents=True)
+    (nested / "remove.txt").write_text("remove", encoding="utf-8")
+    backend = runtime._local_shell_backend_for_policy(
+        LocalShellBackend,
+        permission_policy_for_preset(ProjectPermissionPreset.FULL_ACCESS),
+        root_dir=project,
+    )
+
+    deleted = backend.delete("/nested")
+    assert deleted.error is None
+    assert not nested.exists()
+
+    root_delete = backend.delete("/")
+    assert "project root cannot be deleted" in (root_delete.error or "")
+    assert project.is_dir()
+
+
+def test_native_delete_removes_symlink_without_deleting_target(tmp_path: Path):
+    from deepagents.backends import LocalShellBackend
+
+    project = tmp_path / "project"
+    project.mkdir()
+    outside_target = tmp_path / "outside.txt"
+    outside_target.write_text("preserve", encoding="utf-8")
+    link = project / "outside-link.txt"
+    try:
+        link.symlink_to(outside_target)
+    except OSError as exc:
+        pytest.skip(f"Symlinks are unavailable: {exc}")
+    backend = runtime._local_shell_backend_for_policy(
+        LocalShellBackend,
+        permission_policy_for_preset(ProjectPermissionPreset.FULL_ACCESS),
+        root_dir=project,
+    )
+
+    result = backend.delete("/outside-link.txt")
+
+    assert result.error is None
+    assert not link.is_symlink()
+    assert outside_target.read_text(encoding="utf-8") == "preserve"
+
+
+def test_local_shell_backend_write_creates_only_new_files(tmp_path: Path):
+    from deepagents.backends import LocalShellBackend
+
+    policy = permission_policy_for_preset(ProjectPermissionPreset.FULL_ACCESS)
+    backend = runtime._local_shell_backend_for_policy(LocalShellBackend, policy, root_dir=tmp_path)
+
+    created = backend.write("/nested/new.txt", "new contents")
+    assert created.error is None
+    assert (tmp_path / "nested" / "new.txt").read_text(encoding="utf-8") == "new contents"
+
+    existing = backend.write("/nested/new.txt", "replacement")
+    assert "already exists" in (existing.error or "")
+    assert "edit_file" in (existing.error or "")
+    assert (tmp_path / "nested" / "new.txt").read_text(encoding="utf-8") == "new contents"
+
+
+def test_general_purpose_override_restores_todo_middleware(monkeypatch):
+    import deepagents.graph as graph_mod
+    from deepagents.profiles.harness.harness_profiles import HarnessProfile
+
+    monkeypatch.setattr(runtime, "_general_purpose_override_installed", False)
+    monkeypatch.setattr(
+        graph_mod,
+        "_harness_profile_for_model",
+        lambda _model, _spec=None: HarnessProfile(base_system_prompt="model-specific guidance"),
+    )
+    runtime._install_general_purpose_override()
+    token = runtime._GENERAL_PURPOSE_ENABLED.set(True)
+    try:
+        profile = graph_mod._harness_profile_for_model(object())
+        assert any(type(middleware).__name__ == "TodoListMiddleware" for middleware in profile.extra_middleware())
+        assert profile.base_system_prompt.startswith("model-specific guidance")
+        assert "Prioritize accuracy" in profile.base_system_prompt
+    finally:
+        runtime._GENERAL_PURPOSE_ENABLED.reset(token)
+
+
+def test_runtime_prompts_keep_general_agent_guidance():
+    policy = permission_policy_for_preset(ProjectPermissionPreset.FULL_ACCESS)
+
+    assert "Use the native Deep Agents tools" in runtime._system_prompt_for_run(policy)
+    assert runtime._direct_agent_prompt("Follow these instructions.").startswith("Follow these instructions.")
 
 
 def test_local_shell_backend_converts_grep_parser_failures_to_recoverable_errors(tmp_path: Path, monkeypatch):
@@ -2716,7 +2836,6 @@ def test_local_shell_backend_inherits_host_environment_and_injects_skill_roots(t
 @pytest.mark.parametrize("route", ["skills", "history"])
 def test_routed_grep_null_stdout_is_a_recoverable_error(tmp_path: Path, monkeypatch, caplog, async_search, route):
     from deepagents.backends import CompositeBackend, FilesystemBackend, LocalShellBackend
-    import deepagents.backends.filesystem as filesystem
 
     project = tmp_path / "project"
     project.mkdir()
@@ -2736,21 +2855,20 @@ def test_routed_grep_null_stdout_is_a_recoverable_error(tmp_path: Path, monkeypa
     history.mkdir(exist_ok=True, parents=True)
     (history / "archive.txt").write_text("A\n", encoding="utf-8")
     failed_root = skills if route == "skills" else history
-    real_run = filesystem.subprocess.run
+    original_ripgrep_search = FilesystemBackend._ripgrep_search
 
-    def null_output(cmd, **kwargs):
-        if kwargs.get("cwd") == str(failed_root):
-            return SimpleNamespace(returncode=0, stdout=None, stderr="")
-        return real_run(cmd, **kwargs)
+    def null_output(backend, pattern, base_full, include_glob, max_count=None):
+        if base_full == failed_root:
+            raise AttributeError("'NoneType' object has no attribute 'splitlines'")
+        return original_ripgrep_search(backend, pattern, base_full, include_glob, max_count)
 
-    monkeypatch.setattr(filesystem, "_resolve_ripgrep_path", lambda: "rg")
-    monkeypatch.setattr(filesystem.subprocess, "run", null_output)
+    monkeypatch.setattr(FilesystemBackend, "_ripgrep_search", null_output)
     result = asyncio.run(backend.agrep("A", glob="*.txt")) if async_search else backend.grep("A", glob="*.txt")
     assert result.error and "splitlines" in result.error
     assert result.matches == []
     assert any(record.exc_info for record in caplog.records)
 
-    monkeypatch.setattr(filesystem.subprocess, "run", real_run)
+    monkeypatch.setattr(FilesystemBackend, "_ripgrep_search", original_ripgrep_search)
     recovered = asyncio.run(backend.agrep("A", glob="*.txt")) if async_search else backend.grep("A", glob="*.txt")
     assert recovered.error is None
     assert any(match["path"] == "/test.txt" for match in recovered.matches)
@@ -2881,7 +2999,6 @@ def test_skill_resource_backend_is_read_only(tmp_path: Path):
                 "grep": True,
                 "write_file": True,
                 "edit_file": True,
-                "delete_file": True,
                 "delete": True,
                 "execute": True,
                 "task": True,
@@ -3297,7 +3414,7 @@ def test_mcp_capability_refs_are_resolved_into_agent_tools_and_closed(tmp_path: 
 
     assert events[-1].kind == "completed"
     assert captured["mcp_init"][1] == ("mcp:global:docs",)
-    assert [tool.name for tool in captured["agent"]["tools"]] == ["delete_file", mcp_tool.name]
+    assert [tool.name for tool in captured["agent"]["tools"]] == [mcp_tool.name]
     assert lifecycle == ["start", "close"]
     assert next(event.payload for event in events if event.kind == "runtime" and event.payload.get("phase") == "mcp_loaded") == {
         "phase": "mcp_loaded",
@@ -3404,7 +3521,7 @@ def test_builtin_tool_bundle_is_injected_and_closed(tmp_path: Path, monkeypatch)
     events = asyncio.run(_collect_runtime_events(adapter, request))
 
     assert events[-1].kind == "completed"
-    assert [tool.name for tool in captured["agent"]["tools"]] == [builtin_tool.name, "delete_file"]
+    assert [tool.name for tool in captured["agent"]["tools"]] == [builtin_tool.name]
     assert lifecycle == ["close"]
     assert not stale_temp.exists()
 
@@ -3544,8 +3661,8 @@ def test_nonvisual_attachment_keeps_raw_mcp_tools_visible_and_resolves_the_model
 
     assert not [event for event in events if event.kind.startswith("tool.")]
     agent_tools = captured["agent"]["tools"]
-    assert [tool.name for tool in agent_tools] == ["delete_file", vision_tool.name, publisher_tool.name]
-    assert agent_tools[1].args_schema is VisionInputs
+    assert [tool.name for tool in agent_tools] == [vision_tool.name, publisher_tool.name]
+    assert agent_tools[0].args_schema is VisionInputs
 
     class FakeAttachmentRequest:
         def __init__(self, messages):
@@ -3563,7 +3680,7 @@ def test_nonvisual_attachment_keeps_raw_mcp_tools_visible_and_resolves_the_model
     assert "The user attached an image without a written request." in hydrated.messages[0].content
     assert "Image attachment unavailable" not in hydrated.messages[0].content
 
-    assert agent_tools[1].invoke({"image_base64": "attachment://current_image_1"}) == "A diagram with three connected stages."
+    assert agent_tools[0].invoke({"image_base64": "attachment://current_image_1"}) == "A diagram with three connected stages."
     assert vision_tool.calls == [{"image_base64": "cG5nIQ=="}]
 
     class FakeModelRequest:
@@ -3578,7 +3695,7 @@ def test_nonvisual_attachment_keeps_raw_mcp_tools_visible_and_resolves_the_model
         FakeModelRequest([SimpleNamespace(name="glob"), *agent_tools]),
         lambda model_request: model_request,
     )
-    assert [tool.name for tool in allowed.tools] == ["glob", "delete_file", vision_tool.name, publisher_tool.name]
+    assert [tool.name for tool in allowed.tools] == ["glob", vision_tool.name, publisher_tool.name]
 
 
 def test_deep_agents_adapter_records_visual_input_rejection_from_the_production_attachment_middleware(tmp_path: Path, monkeypatch):
@@ -5086,7 +5203,12 @@ def test_manual_compaction_uses_the_sdk_summarizer_and_skips_the_reply_model(tmp
             return messages, 0
 
         @staticmethod
-        def _offload_to_backend(_backend, _messages):
+        def _get_session_id(_state):
+            return "session-thread-1"
+
+        @staticmethod
+        def _offload_to_backend(_backend, _messages, session_id):
+            captured["offload_session_id"] = session_id
             return "/conversation_history/thread-1.md"
 
         @staticmethod
@@ -5179,6 +5301,8 @@ def test_manual_compaction_uses_the_sdk_summarizer_and_skips_the_reply_model(tmp
     assert captured["stream_mode"] == "updates"
     assert captured["command"]["jump_to"] == "end"
     assert captured["command"]["_summarization_event"]["cutoff_index"] == 2
+    assert captured["command"]["_summarization_session_id"] == "session-thread-1"
+    assert captured["offload_session_id"] == "session-thread-1"
     assert captured["summarization"]["trigger"] == ("fraction", 0.72)
     assert captured["summary_override"] is True
 
@@ -5218,7 +5342,7 @@ def test_manual_compaction_commits_a_real_deep_agents_checkpoint_event(tmp_path:
     capability = ModelCapability(
         profile_id="profile-1",
         model_id="test-model",
-        context_window=1_000,
+        context_window=8_000,
         source="manual",
         discovered_at=now,
         updated_at=now,

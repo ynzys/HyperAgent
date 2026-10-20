@@ -52,6 +52,8 @@ _NATIVE_AGENT_TOOLS = frozenset(
         "grep",
         "write_file",
         "edit_file",
+        "delete",
+        # Legacy manifests may still name the HydroAgent 0.6.x tool.
         "delete_file",
         "execute",
         "task",

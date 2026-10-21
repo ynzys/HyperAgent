@@ -3641,7 +3641,15 @@ class DeepAgentsAdapter:
         except (AttributeError, KeyError, TypeError, ValueError):
             return None
         encoded = json.dumps(configs, ensure_ascii=True, sort_keys=True, separators=(",", ":")).encode("utf-8")
-        return hashlib.sha256(encoded).hexdigest()
+        fingerprint = hashlib.sha256(encoded).hexdigest()
+        serialized = encoded.decode("utf-8").lower()
+        shared_process = any(
+            bool(item["config"].get("singleProcess"))
+            or "solidworks" in serialized
+            or "run-mcp-stdio" in serialized
+            for item in configs
+        )
+        return ("shared:" if shared_process else "project:") + fingerprint
 
     @staticmethod
     def _mcp_max_concurrency(manager: McpManager, refs: tuple[str, ...], project_path: Path) -> int:
@@ -3723,19 +3731,23 @@ class DeepAgentsAdapter:
                 )
             except (AttributeError, IndexError, KeyError, TypeError, ValueError):
                 fingerprint = None
-        reuse_owner = None if project_shared else thread_id
+        host_shared = fingerprint is not None and fingerprint.startswith("shared:")
+        if host_shared:
+            project_key = "__host__"
+        reuse_owner = None if project_shared or host_shared else thread_id
         key = (project_key, reuse_owner, tuple(refs), fingerprint) if fingerprint is not None else None
         stale_toolsets: list[McpRunToolSet] = []
         with self._persistent_mcp_guard:
             existing = self._persistent_mcp_toolsets.get(key) if key is not None else None
             if existing is not None:
                 if getattr(existing, "healthy", True):
+                    existing.reuse_project_paths = getattr(existing, "reuse_project_paths", set()) | {str(project_path.resolve())}
                     return existing, True
                 self._persistent_mcp_toolsets.pop(key, None)
                 stale_toolsets.append(existing)
             stale_keys = [
                 old_key for old_key in self._persistent_mcp_toolsets
-                if old_key[0] == project_key
+                if old_key[0] in {project_key, str(project_path.resolve()), "__host__"}
                 and set(old_key[2]).intersection(refs)
                 and self._mcp_config_fingerprint(manager, old_key[2], project_path) != old_key[3]
             ]
@@ -3744,12 +3756,37 @@ class DeepAgentsAdapter:
             for old_toolset in stale_toolsets:
                 self._retiring_mcp_toolsets[id(old_toolset)] = old_toolset
                 begin_draining = getattr(old_toolset, "begin_draining", None)
-                wait_for_idle = getattr(old_toolset, "wait_for_idle", None)
                 if callable(begin_draining):
                     begin_draining()
-                    if callable(wait_for_idle) and not wait_for_idle(timeout=30):
-                        logger.warning("Draining MCP session did not become idle before replacement; closing it")
+            # Manual disconnects also leave a draining session here. Do not
+            # launch its replacement while it still owns the server mutex.
+            retiring = [
+                toolset for toolset in self._retiring_mcp_toolsets.values()
+                if set(getattr(toolset, "refs", ())).intersection(refs)
+                and (
+                    getattr(toolset, "reuse_host_shared", False)
+                    or str(project_path.resolve()) in getattr(toolset, "reuse_project_paths", set())
+                    or toolset in stale_toolsets
+                )
+            ]
+            for old_toolset in retiring:
+                wait_for_idle = getattr(old_toolset, "wait_for_idle", None)
+                if callable(wait_for_idle) and not wait_for_idle(timeout=30):
+                    raise RuntimeError("The previous MCP process is still used by an active Run. Finish or cancel that Run before reconnecting.")
+                if not getattr(old_toolset, "closed", False):
+                    old_toolset.close()
+                old_thread = getattr(old_toolset, "_thread", None)
+                if old_thread is not None and old_thread is not threading.current_thread():
+                    old_thread.join(timeout=10)
+                    if old_thread.is_alive():
+                        raise RuntimeError("The previous MCP process has not finished shutting down. Retry after it exits.")
+                self._retiring_mcp_toolsets.pop(id(old_toolset), None)
+            # Compatibility for older toolset implementations without refs.
+            for old_toolset in stale_toolsets:
+                if old_toolset in retiring:
+                    continue
                 old_toolset.close()
+                self._retiring_mcp_toolsets.pop(id(old_toolset), None)
             if key is None:
                 return McpRunToolSet(manager, refs, project_path), False
             max_concurrency = self._mcp_max_concurrency(manager, refs, project_path)
@@ -3768,6 +3805,8 @@ class DeepAgentsAdapter:
                 toolset = McpRunToolSet(manager, refs, project_path)
             try:
                 toolset.reuse_owner = reuse_owner
+                toolset.reuse_host_shared = host_shared
+                toolset.reuse_project_paths = {str(project_path.resolve())}
                 toolset.start()
             except Exception:
                 toolset.close()
@@ -3802,8 +3841,10 @@ class DeepAgentsAdapter:
         expected_project = str(project_path.resolve()) if project_path is not None else None
         connections: list[dict[str, Any]] = []
         for key, toolset in (*active, *retiring):
-            actual_project = key[0] if key is not None else str(toolset.project_path.resolve())
-            if expected_project is not None and actual_project != expected_project:
+            host_shared = key[0] == "__host__" if key is not None else getattr(toolset, "reuse_host_shared", False)
+            actual_project = str(toolset.project_path.resolve()) if host_shared or key is None else key[0]
+            visible_projects = getattr(toolset, "reuse_project_paths", {actual_project})
+            if expected_project is not None and expected_project not in visible_projects and not (host_shared and scope == "global"):
                 continue
             owner = key[1] if key is not None else None
             if key is None:
@@ -3879,7 +3920,10 @@ class DeepAgentsAdapter:
 
     def close_mcp_connections(self) -> None:
         with self._persistent_mcp_guard:
-            toolsets = tuple(self._persistent_mcp_toolsets.values())
+            toolsets = tuple({
+                id(toolset): toolset
+                for toolset in (*self._persistent_mcp_toolsets.values(), *self._retiring_mcp_toolsets.values())
+            }.values())
             self._persistent_mcp_toolsets.clear()
             self._retiring_mcp_toolsets.clear()
         for toolset in toolsets:

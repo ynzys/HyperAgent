@@ -5711,3 +5711,83 @@ def test_base_chat_error_flushes_trailing_guard_text(tmp_path: Path, monkeypatch
     error_events = [event for event in events if event.kind == "error"]
     assert error_events
     assert error_events[-1].payload["exception_type"] == "TimeoutError"
+
+
+@pytest.mark.parametrize("scope", ["global", "project"])
+def test_host_shared_mcp_connections_are_visible_and_can_be_restarted(tmp_path, monkeypatch, scope):
+    created = []
+
+    class ToolSet:
+        def __init__(self, manager, refs, project_path, **kwargs):
+            self.refs, self.project_path = refs, project_path
+            self.tools = []
+            self.closed = False
+            self.draining = False
+            self.active_runs = 0
+            self.active_calls = 0
+            self.healthy = True
+            self.idle = True
+            self.waited = False
+            created.append(self)
+
+        def start(self):
+            assert all(t.closed for t in created[:-1])
+            return self.tools
+
+        def begin_draining(self):
+            self.draining = True
+            if not self.active_runs:
+                self.close()
+
+        def wait_for_idle(self, timeout):
+            self.waited = True
+            return self.idle
+
+        def close(self):
+            self.closed = True
+
+    class Manager:
+        def server_config(self, scope, server_id, project_path):
+            return {"type": "stdio", "command": "server", "singleProcess": True}
+
+    monkeypatch.setattr(runtime, "McpRunToolSet", ToolSet)
+    adapter = DeepAgentsAdapter(tmp_path / "runtime")
+    manager = Manager()
+    ref = (f"mcp:{scope}:shared",)
+    first, _ = adapter.mcp_toolset(manager, ref, tmp_path, thread_id="one")
+    rows = adapter.list_mcp_connections(scope, "shared", tmp_path)
+    assert len(rows) == 1
+    assert rows[0]["project_path"] == str(tmp_path.resolve())
+    assert rows[0]["state"] == "idle"
+    # A second project using the same host instance must see it too.
+    reused, _ = adapter.mcp_toolset(manager, ref, tmp_path / "other", thread_id="two")
+    assert reused is first
+    assert len(adapter.list_mcp_connections(scope, "shared", tmp_path / "other")) == 1
+    if scope == "project":
+        assert adapter.list_mcp_connections(scope, "shared", tmp_path / "unrelated") == []
+    first.active_runs = 1
+    first.idle = False
+    assert adapter.close_mcp_connection(rows[0]["connection_id"], scope, "shared", tmp_path)
+    assert not first.closed
+    with pytest.raises(RuntimeError, match="Finish or cancel"):
+        adapter.mcp_toolset(manager, ref, tmp_path, thread_id="three")
+    assert len(created) == 1
+    assert adapter.list_mcp_connections(scope, "shared", tmp_path)[0]["state"] == "draining"
+    first.active_runs = 0
+    first.idle = True
+    replacement, _ = adapter.mcp_toolset(manager, ref, tmp_path, thread_id="three")
+    assert replacement is not first
+    assert first.closed and first.waited
+    assert adapter.close_mcp_connections_for_server(scope, "shared", tmp_path) == 1
+    assert replacement.closed
+    assert adapter.list_mcp_connections(scope, "shared", tmp_path) == []
+
+
+def test_shutdown_closes_retiring_mcp_sessions(tmp_path):
+    closed = []
+    toolset = SimpleNamespace(close=lambda: closed.append("closed"))
+    adapter = DeepAgentsAdapter(tmp_path / "runtime")
+    adapter._retiring_mcp_toolsets[id(toolset)] = toolset
+    adapter.close_mcp_connections()
+    assert closed == ["closed"]
+    assert not adapter._retiring_mcp_toolsets

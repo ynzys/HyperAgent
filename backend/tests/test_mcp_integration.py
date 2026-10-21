@@ -335,3 +335,29 @@ async def test_mcp_tool_approval_decision_is_persisted_and_resumed(tmp_path: Pat
         assert len(adapter.requests) == 1
         assert result.error_code == "tool_rejected"
     assert result.status is expected_status
+
+
+def test_disconnect_restarts_updated_stdio_code_without_config_change(tmp_path):
+    script = _write_server(tmp_path)
+    pid_file = tmp_path / "restart.pid"
+    manager = _manager_with_server(tmp_path, transport="stdio", command=sys.executable, args=[str(script), "stdio", str(pid_file)])
+    project = tmp_path / "project"
+    project.mkdir()
+    adapter = DeepAgentsAdapter(tmp_path / "runtime")
+    pids = []
+    try:
+        first, _ = adapter.mcp_toolset(manager, ("mcp:global:integration",), project, thread_id="thread")
+        pids.append(int(pid_file.read_text(encoding="utf-8")))
+        assert _tool_text(_tool(first, "mcp__global__integration__echo").invoke({"value": "before"})) == "echo:before"
+        script.write_text(MCP_SERVER_SOURCE.replace('f"echo:{value}"', 'f"updated:{value}"'), encoding="utf-8")
+        assert adapter.close_mcp_connections_for_server("global", "integration", project) == 1
+        _wait_for(lambda: not _pid_alive(pids[0]))
+        second, _ = adapter.mcp_toolset(manager, ("mcp:global:integration",), project, thread_id="thread")
+        pids.append(int(pid_file.read_text(encoding="utf-8")))
+        assert second is not first
+        assert pids[0] != pids[1]
+        assert _tool_text(_tool(second, "mcp__global__integration__echo").invoke({"value": "after"})) == "updated:after"
+    finally:
+        adapter.close_mcp_connections()
+    for pid in pids:
+        _wait_for(lambda: not _pid_alive(pid))

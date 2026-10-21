@@ -218,3 +218,35 @@ def test_adapter_cancellation_closes_and_releases_active_tool_bundle(tmp_path: P
 
     assert toolset.close_calls == 1
     assert adapter._active_tool_bundles == {}
+
+
+def test_release_run_wakes_waiting_reconnection(tmp_path):
+    import threading
+
+    toolset = McpRunToolSet(McpManager(tmp_path / "state"), (), tmp_path)
+    toolset.bind_run("run")
+    waiting = threading.Event()
+    finished = threading.Event()
+    result = []
+    original_wait = toolset._state_condition.wait
+
+    def wait(timeout=None):
+        waiting.set()
+        return original_wait(timeout)
+
+    toolset._state_condition.wait = wait
+
+    def reconnect():
+        result.append(toolset.wait_for_idle(timeout=3))
+        finished.set()
+
+    worker = threading.Thread(target=reconnect)
+    worker.start()
+    try:
+        assert waiting.wait(1)
+        toolset.release_run("run")
+        assert finished.wait(1)
+        assert result == [True]
+    finally:
+        worker.join(timeout=4)
+        toolset.close()

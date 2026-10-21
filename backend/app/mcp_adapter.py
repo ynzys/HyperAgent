@@ -323,6 +323,7 @@ class McpRunToolSet:
             self._run_owners.discard(run_id)
             self._last_used = time.monotonic()
             should_close = self._draining and not self._run_owners and not self._active_calls
+            self._state_condition.notify_all()
         if should_close:
             self.close()
 

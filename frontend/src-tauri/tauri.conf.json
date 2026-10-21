@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "HydroAgent",
-  "version": "0.2.59",
+  "version": "0.2.60",
   "identifier": "com.hydroagent.desktop",
   "build": {
     "frontendDist": "../dist",

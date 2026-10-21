@@ -1,12 +1,12 @@
 # HydroAgent 版本号规则
 
-HydroAgent 从 `0.1.0` 开始启用版本号规则。当前版本 `0.2.59` 是 `0.2.0` 运行时基线上的补丁版本，包含 DeepAgents 0.7.28 升级。
+HydroAgent 从 `0.1.0` 开始启用版本号规则。当前版本 `0.2.60` 是 `0.2.0` 运行时基线上的补丁版本，修复 Agent Skills 依赖加载、MCP 工具共享和连接生命周期。
 
 ## 当前基线
 
-- 当前版本：`0.2.59`
+- 当前版本：`0.2.60`
 - 发布基线提交：`dfd9715`（HydroAgent 产品身份改名）
-- Git tag：`v0.2.59`
+- Git tag：`v0.2.60`
 - Changelog：[`CHANGELOG.md`](../CHANGELOG.md)
 
 ## 版本格式
@@ -20,6 +20,8 @@ MAJOR.MINOR.PATCH
 在 `0.x` 阶段，HydroAgent 仍处于产品边界快速收敛期，因此版本语义按下面规则执行。
 
 ## 递增规则
+
+- `0.2.60`：修复子 Agent 声明的 Skills 访问、主子 Agent MCP 工具共享与 stdio 连接可见性、断开重连和退出清理。
 
 - `0.2.59`：DeepAgents 升级至 `0.7.28`，适配原生文件删除、Skills middleware 与手动上下文压缩，并补齐兼容性测试。
 

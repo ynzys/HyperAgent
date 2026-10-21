@@ -6,6 +6,12 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.60] - 2026-10-21
+
+- 修复子 Agent 声明的 Skills 访问，并等待 Agent MCP 依赖就绪后再发送运行请求。
+- 移除聊天中选择 Agent 时自动勾选 MCP 的行为；主、子 Agent 共享 MCP 连接和工具实例，同时保留各自的工具可见范围与审批规则，避免重复工具名冲突。
+- 修复共享 stdio MCP 连接未显示在连接列表的问题，完善断开、等待活跃运行结束后重连及应用退出清理，支持 MCP 程序更新后启动新进程。
+
 ## [0.2.59] - 2026-10-20
 
 - 将 DeepAgents 固定升级至 0.7.28，适配原生递归删除、Skills middleware、手动上下文压缩等运行时行为，并补充兼容性与权限回归测试。

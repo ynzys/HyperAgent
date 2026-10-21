@@ -1221,11 +1221,24 @@ def _base_chat_tool_policy(
     return BaseChatToolPolicyMiddleware()
 
 
+def _is_agent_skill_read(tool_call: dict[str, Any], paths: frozenset[str]) -> bool:
+    args = tool_call.get("args")
+    path = args.get("file_path") if isinstance(args, dict) else None
+    if tool_call.get("name") != "read_file" or not isinstance(path, str):
+        return False
+    normalized = path.replace("\\", "/")
+    return (
+        not any(part in {".", ".."} for part in normalized.split("/"))
+        and any(normalized.startswith(prefix) for prefix in paths)
+    )
+
+
 def _native_tool_policy(
     AgentMiddleware: Any,
     policy: PermissionPolicy,
     *,
     allowed_tool_names: frozenset[str] | None = None,
+    read_only_paths: frozenset[str] = frozenset(),
 ) -> Any:
     """Filter Deep Agents' native tools without replacing their implementations."""
 
@@ -1243,7 +1256,15 @@ def _native_tool_policy(
         from langchain_core.messages import ToolMessage
 
         name = request.tool_call["name"]
-        if name in denied or (allowed_tool_names is not None and name not in allowed_tool_names):
+        args = request.tool_call.get("args")
+        path = args.get("file_path") if isinstance(args, dict) else None
+        normalized_path = path.replace("\\", "/") if isinstance(path, str) else ""
+        safe_resource_read = _is_agent_skill_read(request.tool_call, read_only_paths)
+        if (
+            (name in denied and not safe_resource_read)
+            or (allowed_tool_names is not None and name not in allowed_tool_names and not safe_resource_read)
+            or (read_only_paths and name == "read_file" and normalized_path.startswith("/agent-skills/") and not safe_resource_read)
+        ):
             return ToolMessage(
                 content=f"Permission denied: {name} is not allowed by this Run's effective tool policy.",
                 name=name, tool_call_id=request.tool_call["id"], status="error",
@@ -1255,8 +1276,15 @@ def _native_tool_policy(
             tools = [
                 tool
                 for tool in model_request.tools
-                if getattr(tool, "name", None) not in denied
-                and (allowed_tool_names is None or getattr(tool, "name", None) in allowed_tool_names)
+                if (
+                    getattr(tool, "name", None) not in denied
+                    or (getattr(tool, "name", None) == "read_file" and bool(read_only_paths))
+                )
+                and (
+                    allowed_tool_names is None
+                    or getattr(tool, "name", None) in allowed_tool_names
+                    or (getattr(tool, "name", None) == "read_file" and bool(read_only_paths))
+                )
             ]
             return handler(model_request.override(tools=tools))
 
@@ -1536,6 +1564,34 @@ def _delegated_skill_routes(
     return routes, sources
 
 
+def _delegated_skill_read_paths(
+    profile: dict[str, Any],
+    skill_sources: SkillSources | None,
+) -> frozenset[str]:
+    """Return the exact read-only Skill directories frozen for this specialist."""
+
+    paths: set[str] = set()
+    resolved = profile.get("resolved_skills")
+    if skill_sources and skill_sources.enabled and isinstance(resolved, list):
+        available = {
+            (skill.scope, skill.name)
+            for skill in skill_sources.effective_skills
+        }
+        for item in resolved:
+            if not isinstance(item, dict):
+                continue
+            scope = item.get("scope")
+            name = item.get("name")
+            if scope in {"global", "project"} and isinstance(name, str) and (scope, name) in available:
+                paths.add(f"/agent-skills/{scope}/{name}/")
+
+    bundled = _agent_bundled_skill_root(profile)
+    if bundled is not None:
+        _root, names = bundled
+        paths.update(f"/agent-skills/bundled/{name}/" for name in names)
+    return frozenset(paths)
+
+
 def _native_permissions(policy: PermissionPolicy, *, skills_enabled: bool = False) -> list[Any]:
     """Create the SDK's own typed filesystem permission rules."""
 
@@ -1619,7 +1675,16 @@ def _delegated_agent_prompt(
     scripts_available: bool,
     script_runner_available: bool = False,
     project_access: bool = False,
+    skill_paths: frozenset[str] = frozenset(),
 ) -> str:
+    skill_instruction = ""
+    if skill_paths:
+        skill_lines = "\n".join(f"- {path}SKILL.md" for path in sorted(skill_paths))
+        skill_instruction = (
+            " Before using your task capabilities, read the full instructions for each declared Skill with read_file "
+            "and follow the applicable workflow. These paths are read-only Agent resources:\n"
+            f"{skill_lines}"
+        )
     if project_access:
         return (
             f"{instructions.strip()}\n\nOriginal user request (authoritative context):\n"
@@ -1630,6 +1695,7 @@ def _delegated_agent_prompt(
             "Return artifact paths and validation results, not complete file contents. "
             "Execute is host shell access, not a sandbox, and follows the parent's approval policy."
             + (" Declared scripts may also be called through run_agent_script." if script_runner_available else "")
+            + skill_instruction
         )
     resource_note = (
         (
@@ -1650,6 +1716,7 @@ def _delegated_agent_prompt(
         "Delegated-mode constraints: use only the tools and read-only resources exposed to you. "
         "Do not inspect the host environment, run shell commands, access project files, or create files. "
         f"{resource_note}"
+        f"{skill_instruction}"
     )
 
 
@@ -4387,15 +4454,18 @@ class DeepAgentsAdapter:
                                     return
                                 model = _build_chat_model(request, api_key, http_client)
                                 model.profile = {**(getattr(model, "profile", None) or {}), **capability_model_profile(request.capability)}
-                                if request.mcp_capability_refs:
+                                # One acquisition/lease per Run, including HTTP sessions. Agent
+                                # views below narrow the shared discovery without sharing authority.
+                                run_mcp_refs = tuple(dict.fromkeys((
+                                    *request.mcp_capability_refs, *request.agent_mcp_capability_refs,
+                                )))
+                                if run_mcp_refs:
                                     if base_chat:
                                         raise RuntimeError("MCP servers require a project permission policy.")
-                                    # The manager is injected by RuntimeService for the
-                                    # Run; legacy direct adapter callers remain MCP-free.
                                     if request.mcp_manager is None:
                                         raise RuntimeError("MCP manager is not configured")
                                     mcp_run_tools, mcp_persistent = self.mcp_toolset(
-                                        request.mcp_manager, request.mcp_capability_refs, request.project_path,
+                                        request.mcp_manager, run_mcp_refs, request.project_path,
                                         thread_id=request.thread_id,
                                     )
                                     bind_run = getattr(mcp_run_tools, "bind_run", None)
@@ -4407,67 +4477,50 @@ class DeepAgentsAdapter:
                                     )
                                     active_tool_bundle = ToolBundle.combine(tool_bundle, agent_tool_bundle)
                                     self._register_active_tool_bundle(request.run_id, active_tool_bundle)
-                                    if not mcp_persistent:
-                                        mcp_tools = mcp_run_tools.start()
-                                    else:
-                                        mcp_tools = list(mcp_run_tools.tools)
+                                    shared_mcp_tools = list(mcp_run_tools.tools) if mcp_persistent else mcp_run_tools.start()
                                     mcp_tools = _filter_mcp_tools_for_agent(
-                                        mcp_tools, request.mcp_tool_filters
+                                        [tool for tool in shared_mcp_tools if _mcp_ref_from_tool_name(tool.name) in request.mcp_capability_refs],
+                                        request.mcp_tool_filters,
                                     )
-                                    publish("runtime_event", RuntimeEvent(
-                                        kind="runtime",
-                                        payload=_mcp_loaded_runtime_payload(
-                                            request.mcp_capability_refs,
-                                            mcp_tools,
-                                            getattr(mcp_run_tools, "server_transports", None),
-                                            agent_name=(
-                                                str(request.agent_profile.get("name"))
-                                                if direct_agent and request.agent_profile.get("name")
-                                                else None
-                                            ),
-                                        ),
-                                    ))
-                                if request.agent_mcp_capability_refs:
-                                    if base_chat:
-                                        raise RuntimeError("MCP servers require a project permission policy.")
-                                    if request.mcp_manager is None:
-                                        raise RuntimeError("MCP manager is not configured")
-                                    agent_mcp_run_tools, agent_mcp_persistent = self.mcp_toolset(
-                                        request.mcp_manager,
-                                        request.agent_mcp_capability_refs,
-                                        request.project_path,
-                                        thread_id=request.thread_id,
-                                    )
-                                    bind_run = getattr(agent_mcp_run_tools, "bind_run", None)
-                                    if callable(bind_run):
-                                        bind_run(request.run_id)
-                                    agent_tool_bundle = ToolBundle.combine(
-                                        agent_tool_bundle,
-                                        ToolBundle(close_callback=lambda: _mcp_run_cleanup(agent_mcp_run_tools, agent_mcp_persistent)),
-                                    )
-                                    active_tool_bundle = ToolBundle.combine(tool_bundle, agent_tool_bundle)
-                                    self._register_active_tool_bundle(request.run_id, active_tool_bundle)
-                                    if not agent_mcp_persistent:
-                                        agent_mcp_tools = agent_mcp_run_tools.start()
-                                    else:
-                                        agent_mcp_tools = list(agent_mcp_run_tools.tools)
                                     agent_mcp_tools = _filter_mcp_tools_for_agent(
-                                        agent_mcp_tools, request.agent_mcp_tool_filters
+                                        [tool for tool in shared_mcp_tools if _mcp_ref_from_tool_name(tool.name) in request.agent_mcp_capability_refs],
+                                        request.agent_mcp_tool_filters,
                                     )
-                                    publish("runtime_event", RuntimeEvent(
-                                        kind="runtime",
-                                        payload=_mcp_loaded_runtime_payload(
-                                            request.agent_mcp_capability_refs,
-                                            agent_mcp_tools,
-                                            getattr(agent_mcp_run_tools, "server_transports", None),
-                                            agent_name=(
-                                                str(request.agent_profile.get("name"))
-                                                if request.agent_profile and request.agent_profile.get("name")
-                                                else None
+                                    if request.mcp_capability_refs:
+                                        publish("runtime_event", RuntimeEvent(
+                                            kind="runtime",
+                                            payload=_mcp_loaded_runtime_payload(
+                                                request.mcp_capability_refs,
+                                                mcp_tools,
+                                                getattr(mcp_run_tools, "server_transports", None),
+                                                agent_name=(
+                                                    str(request.agent_profile.get("name"))
+                                                    if direct_agent and request.agent_profile.get("name")
+                                                    else None
+                                                ),
                                             ),
-                                            agent_role="child",
-                                        ),
-                                    ))
+                                        ))
+                                    if request.agent_mcp_capability_refs:
+                                        publish("runtime_event", RuntimeEvent(
+                                            kind="runtime",
+                                            payload=_mcp_loaded_runtime_payload(
+                                                request.agent_mcp_capability_refs,
+                                                agent_mcp_tools,
+                                                getattr(mcp_run_tools, "server_transports", None),
+                                                agent_name=(
+                                                    str(request.agent_profile.get("name"))
+                                                    if request.agent_profile and request.agent_profile.get("name")
+                                                    else None
+                                                ),
+                                                agent_role="child",
+                                            ),
+                                        ))
+                                if request.cancel_event and request.cancel_event.is_set():
+                                    return
+                                tool_bundle.add_tools(mcp_tools, source="mcp", requires_approval=True)
+                                agent_tool_bundle.add_tools(agent_mcp_tools, source="mcp", requires_approval=True)
+                                active_tool_bundle = ToolBundle.combine(tool_bundle, agent_tool_bundle)
+                                self._register_active_tool_bundle(request.run_id, active_tool_bundle)
                                 preserve_provider_blocks = request.profile.provider is ModelProvider.GOOGLE_GENAI
                                 allow_image_input = _allow_image_input(request.capability)
                                 textify_tool_images = (
@@ -4518,12 +4571,7 @@ class DeepAgentsAdapter:
                                     if isinstance((name := getattr(tool, "name", None)), str) and name
                                 )
 
-                                if request.cancel_event and request.cancel_event.is_set():
-                                    return
-                                tool_bundle.add_tools(mcp_tools, source="mcp", requires_approval=True)
-                                agent_tool_bundle.add_tools(agent_mcp_tools, source="mcp", requires_approval=True)
-                                active_tool_bundle = ToolBundle.combine(tool_bundle, agent_tool_bundle)
-                                self._register_active_tool_bundle(request.run_id, active_tool_bundle)
+                                parent_mcp_tools_by_name = {tool.name: tool for tool in mcp_tools}
 
                                 middleware: list[Any] = [
                                     _tool_argument_repair_policy(AgentMiddleware),
@@ -4679,6 +4727,31 @@ class DeepAgentsAdapter:
                                             profile=profile,
                                             skill_sources=child_skill_sources,
                                         )
+                                        child_skill_read_paths = _delegated_skill_read_paths(profile, child_skill_sources)
+                                        child_permissions = None
+                                        if child_skill_read_paths and delegated_project_access:
+                                            from deepagents.middleware.filesystem import FilesystemPermission
+
+                                            # Scope rules to mounts: the SDK does not support global
+                                            # permission rules with a shell-capable default backend.
+                                            child_permissions = [
+                                                FilesystemPermission(operations=["read"], paths=[path + "**"], mode="allow")
+                                                for path in sorted(child_skill_read_paths)
+                                            ] + [
+                                                FilesystemPermission(operations=["read"], paths=[route + "**"], mode="deny")
+                                                for route, _label in child_skill_middleware_sources
+                                            ] + [
+                                                FilesystemPermission(operations=["write"], paths=[route + "**"], mode="deny")
+                                                for route, _label in child_skill_middleware_sources
+                                            ]
+                                        if child_skill_read_paths and child_interrupts.get("read_file"):
+                                            if delegated_policy.filesystem_read is PermissionDecision.INTERRUPT:
+                                                child_interrupts["read_file"] = {
+                                                    "allowed_decisions": ["approve", "edit", "reject"],
+                                                    "when": lambda req, paths=child_skill_read_paths: not _is_agent_skill_read(req.tool_call, paths),
+                                                }
+                                            else:
+                                                child_interrupts.pop("read_file")
                                         if child_script_root is not None:
                                             for resource in profile.get("script_resources", []):
                                                 raw_path = resource.get("path") if isinstance(resource, dict) else None
@@ -4722,6 +4795,7 @@ class DeepAgentsAdapter:
                                                 AgentMiddleware,
                                                 delegated_policy,
                                                 allowed_tool_names=delegated_native_tool_names,
+                                                read_only_paths=child_skill_read_paths,
                                             )
                                             if policy is not None and not base_chat
                                             else _base_chat_tool_policy(AgentMiddleware),
@@ -4755,7 +4829,7 @@ class DeepAgentsAdapter:
                                             "backend": delegated_backend,
                                             "middleware": agent_middleware,
                                             "subagents": [],
-                                            "permissions": None if delegated_project_access else _delegated_agent_permissions(
+                                            "permissions": child_permissions if delegated_project_access else _delegated_agent_permissions(
                                                 scripts_available=child_script_root is not None,
                                             ),
                                             "interrupt_on": child_interrupts or None,
@@ -4765,6 +4839,7 @@ class DeepAgentsAdapter:
                                                 scripts_available=child_script_root is not None,
                                                 script_runner_available=child_script_runner,
                                                 project_access=delegated_project_access,
+                                                skill_paths=child_skill_read_paths,
                                             ) + _execution_environment_prompt(
                                                 request.project_path,
                                                 execute_available=(delegated_project_access and delegated_policy.execute is not PermissionDecision.DENY),
@@ -4836,7 +4911,7 @@ class DeepAgentsAdapter:
                                         with _general_purpose_subagent_enabled(parent_general_purpose):
                                             agent = create_deep_agent(
                                             model=model,
-                                            tools=tool_bundle.tools,
+                                            tools=[parent_mcp_tools_by_name.get(tool.name, tool) for tool in tool_bundle.tools],
                                             backend=backend,
                                             checkpointer=checkpointer,
                                             middleware=middleware,

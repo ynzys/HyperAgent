@@ -244,3 +244,244 @@ def test_parent_deny_wins_over_agent_allow():
     for name in ("write_file", "execute"):
         result = guard.wrap_tool_call(SimpleNamespace(tool_call={"name": name, "id": name}), lambda _: pytest.fail("Denied"))
         assert result.status == "error"
+
+
+def test_denied_project_reads_allow_only_declared_agent_skill_files():
+    policy = PermissionPolicy(execution_backend="local_shell", filesystem_read="deny", filesystem_write="deny", execute="deny")
+    skill_path = "/agent-skills/bundled/assembly-structure-reading/"
+    guard = runtime._native_tool_policy(
+        object,
+        policy,
+        allowed_tool_names=frozenset({"inspect_assembly"}),
+        read_only_paths=frozenset({skill_path}),
+    )
+    model_request = SimpleNamespace(
+        tools=[SimpleNamespace(name=name) for name in ("read_file", "ls", "glob", "grep", "write_file", "inspect_assembly")],
+        override=lambda **kwargs: SimpleNamespace(**kwargs),
+    )
+    visible = guard.wrap_model_call(model_request, lambda request: request).tools
+    assert [tool.name for tool in visible] == ["read_file", "inspect_assembly"]
+
+    def read(path):
+        request = SimpleNamespace(tool_call={"name": "read_file", "args": {"file_path": path}, "id": "read"})
+        return guard.wrap_tool_call(request, lambda _: "read")
+
+    assert read(skill_path + "SKILL.md") == "read"
+    for path in (
+        "/README.md",
+        "/agent-skills/bundled/another-skill/SKILL.md",
+        skill_path + "../another-skill/SKILL.md",
+    ):
+        result = read(path)
+        assert result.status == "error"
+
+    write = SimpleNamespace(tool_call={"name": "write_file", "args": {}, "id": "write"})
+    assert guard.wrap_tool_call(write, lambda _: pytest.fail("Skill resources must stay read-only")).status == "error"
+
+
+@pytest.mark.parametrize("parent_read", ["deny", "interrupt", "allow"])
+def test_delegate_reads_bundled_skill_without_workspace_access(tmp_path, monkeypatch, parent_read):
+    package = tmp_path / "package"
+    skill = package / "skills" / "assembly-method"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("---\nname: assembly-method\ndescription: Read assemblies\n---\n\nUnique assembly workflow.\n", encoding="utf-8")
+    sibling = package / "skills" / "private-method"
+    sibling.mkdir()
+    (sibling / "SKILL.md").write_text("PRIVATE WORKFLOW", encoding="utf-8")
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / "secret.txt").write_text("WORKSPACE SECRET", encoding="utf-8")
+    fingerprint, _ = runtime._tree_fingerprint(skill)
+    skill_path = "/agent-skills/bundled/assembly-method/SKILL.md"
+    parent_messages = iter([
+        call("task", {"subagent_type": "reader", "description": "Read your Skill."}, "delegate"),
+        AIMessage(content="Done."),
+    ])
+    child_messages = iter([
+        call("read_file", {"file_path": skill_path, "limit": 1000}, "skill-read"),
+        call("read_file", {"file_path": "/secret.txt"}, "workspace-read"),
+        call("read_file", {"file_path": "/agent-skills/bundled/private-method/SKILL.md"}, "sibling-read"),
+        call("write_file", {"file_path": skill_path, "content": "changed"}, "skill-write"),
+        AIMessage(content="Finished."),
+    ])
+    observed_messages = []
+
+    class ObservedChildModel(_ToolBindingFakeModel):
+        def _generate(self, messages, *args, **kwargs):
+            observed_messages.extend(messages)
+            return super()._generate(messages, *args, **kwargs)
+
+    child_model = ObservedChildModel(messages=child_messages)
+
+    @contextmanager
+    def client(*_args, **_kwargs):
+        yield object()
+
+    monkeypatch.setattr(runtime, "model_http_client", client)
+    monkeypatch.setattr(runtime, "_build_chat_model", lambda request, *_: child_model if request.profile.model == "child" else _ToolBindingFakeModel(messages=parent_messages))
+    monkeypatch.setenv("TEST_DELEGATE_KEY", "test")
+    now = datetime.now(timezone.utc)
+    request = RunRequest(
+        run_id="skill-run", thread_id="skill-thread", project_path=workspace, prompt="Read your Skill",
+        profile=ModelProfile(id="p", name="test", model="parent", api_key_env="TEST_DELEGATE_KEY", api_key_configured=True, created_at=now, updated_at=now),
+        permission_policy=PermissionPolicy(execution_backend="local_shell", filesystem_read=parent_read, filesystem_write="deny", execute="allow"),
+        agent_mode="delegate",
+        agent_profile={"name": "reader", "model": "child", "description": "Reads assemblies", "instructions": "Use your Skill.", "native_tool_allowlist": [], "script_root": str(package),
+                       "bundled_skill_resources": [{"path": "skills/assembly-method", "name": "assembly-method", "content_hash": fingerprint}]},
+    )
+    adapter = DeepAgentsAdapter(tmp_path / "runtime")
+    events = asyncio.run(_collect_runtime_events(adapter, request))
+    for _ in range(3):
+        interrupts = [event for event in events if event.kind == "tool_interrupt"]
+        if not interrupts:
+            break
+        actions = interrupts[-1].payload["interrupt"]["action_requests"]
+        assert all(action["name"] in {"task", "write_file"} for action in actions)
+        request = replace(request, resume={"decisions": [{"type": "approve"} for _action in actions]})
+        events = asyncio.run(_collect_runtime_events(adapter, request))
+    assert not [e.payload for e in events if e.kind in {"error", "tool_interrupt"}]
+    assert events[-1].kind == "completed"
+    assert "read_file" in child_model.bound_tool_names
+    assert "write_file" not in child_model.bound_tool_names
+    results = {message.tool_call_id: str(message.content) for message in observed_messages if getattr(message, "type", None) == "tool"}
+    assert "Unique assembly workflow." in results["skill-read"]
+    assert "WORKSPACE SECRET" not in results["workspace-read"]
+    assert "PRIVATE WORKFLOW" not in results["sibling-read"]
+    assert "changed" not in (skill / "SKILL.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("controlled", [False, True])
+@pytest.mark.parametrize("parent_selected", [False, True])
+@pytest.mark.parametrize("transport", ["stdio", "streamable_http"])
+def test_parent_and_child_share_mcp_session_with_independent_tool_views(tmp_path, monkeypatch, parent_selected, transport, controlled):
+    shared_ref = "mcp:project:shared"
+    shared_name = "mcp__project__shared__inspect"
+    parent_only = "mcp__project__shared__parent_only"
+    child_only = "mcp__project__shared__child_only"
+    sessions = []
+    calls = []
+
+    class Manager:
+        def server_config(self, scope, server_id, project_path):
+            return {"type": transport, "command": "test-server", "url": "https://example.test/mcp"}
+
+    class ToolSet:
+        healthy = True
+
+        def __init__(self, manager, refs, project_path, **kwargs):
+            self.refs = refs
+            self.tools = []
+            self.server_transports = {ref: transport for ref in refs}
+            self.start_calls = 0
+            self.close_calls = 0
+            self.bound = []
+            self.released = []
+            sessions.append(self)
+
+        def start(self):
+            self.start_calls += 1
+            for ref in self.refs:
+                server = ref.split(":", 2)[2]
+                actions = ["inspect", "parent_only", "child_only"] if server == "shared" else ["inspect"]
+                for action in actions:
+                    name = f"mcp__project__{server}__{action}"
+
+                    def invoke(name=name):
+                        calls.append(name)
+                        return "Read completed"
+
+                    self.tools.append(StructuredTool.from_function(invoke, name=name, description="Read test data", args_schema={"type": "object", "properties": {}}))
+            return self.tools
+
+        def bind_run(self, run_id):
+            self.bound.append(run_id)
+
+        def cancel_pending(self, run_id):
+            pass
+
+        def release_run(self, run_id):
+            self.released.append(run_id)
+
+        def close(self):
+            self.close_calls += 1
+
+    parent_messages = iter([
+        *([call(shared_name, {}, "parent-inspect")] if parent_selected else []),
+        call("task", {"subagent_type": "reader", "description": "Inspect the shared data."}, "delegate"),
+        AIMessage(content="Done."),
+    ])
+    child_messages = iter([
+        call(shared_name, {}, "child-inspect"),
+        call(child_only, {}, "child-private"),
+        AIMessage(content="Inspected."),
+    ])
+
+    @contextmanager
+    def client(*args, **kwargs):
+        yield object()
+
+    monkeypatch.setattr(runtime, "McpRunToolSet", ToolSet)
+    monkeypatch.setattr(runtime, "model_http_client", client)
+    monkeypatch.setattr(runtime, "_build_chat_model", lambda request, *_args: _ToolBindingFakeModel(
+        messages=child_messages if request.profile.model == "child" else parent_messages,
+    ))
+    monkeypatch.setenv("TEST_SHARED_MCP_KEY", "test")
+    now = datetime.now(timezone.utc)
+    request = RunRequest(
+        run_id="shared-run", thread_id="thread", project_path=tmp_path, prompt="Inspect the data",
+        profile=ModelProfile(id="p", name="test", model="parent", api_key_env="TEST_SHARED_MCP_KEY", api_key_configured=True, created_at=now, updated_at=now),
+        permission_policy=PermissionPolicy(execution_backend="local_shell", filesystem_read="allow", filesystem_write="interrupt" if controlled else "allow", execute="allow"),
+        agent_mode="delegate", mcp_manager=Manager(),
+        mcp_capability_refs=(shared_ref, "mcp:project:parent-extra") if parent_selected else (),
+        mcp_tool_filters={shared_ref: ("inspect", "parent_only")},
+        agent_mcp_capability_refs=(shared_ref, "mcp:project:child-extra"),
+        agent_mcp_tool_filters={shared_ref: ("inspect", "child_only")},
+        agent_profile={
+            "name": "reader", "model": "child", "description": "Read data", "source": "local", "instructions": "Inspect the data.",
+            "native_tool_allowlist": [], "resolved_builtin_refs": [],
+            "resolved_mcp_refs": [shared_ref], "resolved_mcp_tool_filters": {shared_ref: ["inspect", "child_only"]},
+        },
+    )
+    adapter = DeepAgentsAdapter(tmp_path / "runtime")
+    dependencies = list(adapter._load_runtime_dependencies())
+    create = dependencies[0]
+    captured = []
+
+    def capture(**kwargs):
+        captured.append(kwargs)
+        return create(**kwargs)
+
+    dependencies[0] = capture
+    monkeypatch.setattr(adapter, "_load_runtime_dependencies", lambda: tuple(dependencies))
+    events = asyncio.run(_collect_runtime_events(adapter, request))
+    approvals = []
+    for _ in range(5):
+        assert not [e.payload for e in events if e.kind == "error"]
+        interrupts = [e for e in events if e.kind == "tool_interrupt"]
+        if not interrupts:
+            break
+        actions = interrupts[-1].payload["interrupt"]["action_requests"]
+        approvals.extend(action["name"] for action in actions)
+        request = replace(request, resume={"decisions": [{"type": "approve"} for _ in actions]})
+        events = asyncio.run(_collect_runtime_events(adapter, request))
+    assert events[-1].kind == "completed"
+    expected_approvals = ([shared_name] if parent_selected else []) + ["task", shared_name, child_only]
+    assert approvals == (expected_approvals if controlled else [])
+    child, parent = captured[-2:]
+    assert {tool.name for tool in child["tools"]} == {shared_name, child_only}
+    expected_parent = {shared_name, parent_only, "mcp__project__parent-extra__inspect"} if parent_selected else set()
+    assert {tool.name for tool in parent["tools"]} == expected_parent
+    assert calls == ([shared_name] if parent_selected else []) + [shared_name, child_only]
+    if parent_selected:
+        assert next(t for t in parent["tools"] if t.name == shared_name) is next(t for t in child["tools"] if t.name == shared_name)
+    cycles = len(captured) // 2
+    acquisitions = 1 if transport == "stdio" else cycles
+    assert len(sessions) == (3 if parent_selected else 2) * acquisitions
+    assert sum(shared_ref in session.refs for session in sessions) == acquisitions
+    assert all(session.start_calls == 1 for session in sessions)
+    if transport == "stdio":
+        assert all(session.bound == [request.run_id] * cycles and session.released == [request.run_id] * cycles for session in sessions)
+    else:
+        assert all(session.close_calls == 1 for session in sessions)
+    adapter.close_mcp_connections()
+    assert all(session.close_calls == 1 for session in sessions)

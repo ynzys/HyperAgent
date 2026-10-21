@@ -1,5 +1,4 @@
 import { type ClipboardEvent, type FormEvent, type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { LoaderCircle } from "lucide-react";
 import { api, type AgentMode, type MessageAttachment, type ModelCapability, type Profile, type Project, type VisionInputState } from "./api";
 import { ComposerActions } from "./ComposerActions";
 import { ComposerCapabilities } from "./ComposerCapabilities";
@@ -67,8 +66,6 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
   const [attachmentUploadCount, setAttachmentUploadCount] = useState(0);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [submissionId, setSubmissionId] = useState(0);
-  const [agentMcpPreparing, setAgentMcpPreparing] = useState(false);
-  const [agentMcpError, setAgentMcpError] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const historyIndexRef = useRef<number | null>(null);
@@ -152,7 +149,7 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
   async function submit(event: FormEvent) {
     event.preventDefault();
     const content = draft.trim();
-    if ((!content && pendingImageAttachments.length === 0) || archived || attachmentUploadCount > 0 || agentMcpPreparing) return;
+    if ((!content && pendingImageAttachments.length === 0) || archived || attachmentUploadCount > 0) return;
     historyIndexRef.current = null;
     draftBeforeHistoryRef.current = "";
     updateDraft("");
@@ -239,13 +236,12 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
   }
 
   return <form className="composer" onSubmit={submit}>
-    <div className="composer-status-row"><div><div className="queue-status" role="status">{t("chat.queue", { count: queueCount, noun: queueCount === 1 ? t("chat.queueMessage") : t("chat.queueMessages") })}</div>{agentMcpPreparing && <div className="queue-status" role="status"><span>{t("chat.preparingAgentTools")}</span></div>}</div><ContextUsageIndicator conversationId={conversationId} draft={draft} conversationRevision={conversationRevision} modelSelectionKey={contextModelKey} canCompact={!archived && !runActive} compacting={compacting} onCompact={() => void onCompact()} /></div>
-    {agentMcpError && <div className="composer-image-error" role="alert">{agentMcpError}</div>}
+    <div className="composer-status-row"><div><div className="queue-status" role="status">{t("chat.queue", { count: queueCount, noun: queueCount === 1 ? t("chat.queueMessage") : t("chat.queueMessages") })}</div></div><ContextUsageIndicator conversationId={conversationId} draft={draft} conversationRevision={conversationRevision} modelSelectionKey={contextModelKey} canCompact={!archived && !runActive} compacting={compacting} onCompact={() => void onCompact()} /></div>
     <div className="composer-input-wrap">
       <ComposerInput draft={draft} archived={archived} runActive={runActive} textareaRef={textareaRef} onDraftChange={handleDraftChange} onPaste={pasteImages} onHistoryNavigate={navigateMessageHistory} delegateMentionCandidates={delegateMentionCandidates} onCompleteDelegateMention={completeDelegateMention} pendingImageAttachments={pendingImageAttachments} attachmentUploadCount={attachmentUploadCount} attachmentError={attachmentError} onRemoveImage={(attachment) => void removeImageAttachment(attachment)} />
       <div className="composer-controls">
-        <ComposerCapabilities conversationId={conversationId} project={project} archived={archived} projectPolicyVersion={projectPolicyVersion} submissionId={submissionId} sessionState={activeSessionState} onSessionStateChange={updateSessionState} imageInputRef={imageInputRef} attachmentUploadCount={attachmentUploadCount} attachmentLimitReached={pendingImageAttachments.length >= 8} onImageFiles={(files) => void addImageFiles(files)} onFocusDraft={() => textareaRef.current?.focus()} onAgentMcpPreparationChange={(pending, error) => { setAgentMcpPreparing(pending); setAgentMcpError(error); }} />
-        <ComposerActions conversationId={conversationId} profiles={profiles} modelIdsByProfile={modelIdsByProfile} selectedProfileId={selectedProfileId} selectedModelId={selectedModelId} selectedModelCapability={selectedModelCapability} modelSelectionDisabled={modelSelectionDisabled} onModelSelect={onModelSelect} onVisionStateChange={onVisionStateChange} runActive={runActive} cancelling={cancelling} canStop={canStop} submitDisabled={(!draft.trim() && pendingImageAttachments.length === 0) || archived || attachmentUploadCount > 0 || agentMcpPreparing} onCancel={onCancel} />
+        <ComposerCapabilities conversationId={conversationId} project={project} archived={archived} projectPolicyVersion={projectPolicyVersion} submissionId={submissionId} sessionState={activeSessionState} onSessionStateChange={updateSessionState} imageInputRef={imageInputRef} attachmentUploadCount={attachmentUploadCount} attachmentLimitReached={pendingImageAttachments.length >= 8} onImageFiles={(files) => void addImageFiles(files)} onFocusDraft={() => textareaRef.current?.focus()} />
+        <ComposerActions conversationId={conversationId} profiles={profiles} modelIdsByProfile={modelIdsByProfile} selectedProfileId={selectedProfileId} selectedModelId={selectedModelId} selectedModelCapability={selectedModelCapability} modelSelectionDisabled={modelSelectionDisabled} onModelSelect={onModelSelect} onVisionStateChange={onVisionStateChange} runActive={runActive} cancelling={cancelling} canStop={canStop} submitDisabled={(!draft.trim() && pendingImageAttachments.length === 0) || archived || attachmentUploadCount > 0} onCancel={onCancel} />
       </div>
     </div>
   </form>;

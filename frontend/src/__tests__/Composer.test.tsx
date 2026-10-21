@@ -1081,7 +1081,7 @@ describe("Composer agent selection", () => {
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
     expect(onSend).toHaveBeenCalledWith(
       "Make slides",
-      ["mcp:global:research", "agent:html-slide-simple", "agent:html-slide-designer"],
+      ["agent:html-slide-simple", "agent:html-slide-designer"],
       [],
       "delegate",
     );
@@ -1095,7 +1095,7 @@ describe("Composer agent selection", () => {
     expect(onSend).toHaveBeenNthCalledWith(
       2,
       "@html-slide-designer Make a polished deck",
-      ["mcp:global:research", "agent:html-slide-simple", "agent:html-slide-designer"],
+      ["agent:html-slide-simple", "agent:html-slide-designer"],
       [],
       "delegate",
       "html-slide-designer",
@@ -1111,91 +1111,66 @@ describe("Composer agent selection", () => {
     expect(onSend).toHaveBeenNthCalledWith(
       3,
       "Use designer only",
-      ["mcp:global:research", "agent:html-slide-designer"],
+      ["agent:html-slide-designer"],
       [],
       "direct",
     );
   });
 
-  it("blocks sending until an Agent's MCP dependencies have been resolved", async () => {
+  it.each(["direct", "delegate"] as const)("selects an Agent in %s mode without fetching or selecting its MCP dependencies", async (mode) => {
     mockAgentCatalog();
-    const pendingCatalog = deferred<Awaited<ReturnType<typeof api.mcpServers>>>();
-    vi.spyOn(api, "mcpServers").mockReturnValue(pendingCatalog.promise);
+    const mcpServers = vi.spyOn(api, "mcpServers").mockRejectedValue(new Error("network offline"));
     const onSend = vi.fn().mockResolvedValue(undefined);
     renderAgentComposer(onSend);
 
     fireEvent.click(screen.getByRole("button", { name: "Select Agent" }));
-    fireEvent.click((await screen.findAllByRole("radio", { name: "Run directly" }))[0]);
-    expect(await screen.findByText("Preparing Agent tools")).toBeInTheDocument();
+    if (mode === "direct") fireEvent.click((await screen.findAllByRole("radio", { name: "Run directly" }))[0]);
+    else fireEvent.click((await screen.findAllByRole("checkbox", { name: "Allow delegation" }))[0]);
+    expect(screen.getByRole("button", { name: "Select Agent" })).toHaveTextContent("html-slide-simple");
+    expect(mcpServers).not.toHaveBeenCalled();
+    expect(screen.queryByText("Preparing Agent tools")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Select trusted MCP servers" })).not.toHaveTextContent("(1)");
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Use this Agent" } });
-    expect(screen.getByRole("button", { name: "Send message" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Send message" })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
-    expect(onSend).not.toHaveBeenCalled();
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith("Use this Agent", ["agent:html-slide-simple"], [], mode));
+  });
 
-    await act(async () => pendingCatalog.resolve({
+  it("preserves manual MCP selection when selecting, switching and clearing Agents", async () => {
+    mockAgentCatalog();
+    const mcpServers = vi.spyOn(api, "mcpServers").mockResolvedValue({
       catalog_hash: "mcp-catalog",
       servers: [{
         server_id: "research", scope: "global", source: "managed", status: "ready", enabled: true, trusted: true,
         transport: "stdio", command: null, args: [], url: null, env_keys: [], header_keys: [], tool_allowlist: [],
         tool_denylist: [], config_fingerprint: "research", origin: null, launch_mode: null, npm_package: null,
       }],
-    }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Select Agent" })).toHaveTextContent("html-slide-simple"));
-    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
-    await waitFor(() => expect(onSend).toHaveBeenCalledWith("Use this Agent", ["mcp:global:research", "agent:html-slide-simple"], [], "direct"));
-  });
-
-  it("reports unavailable required MCP servers and leaves the Agent unselected", async () => {
-    mockAgentCatalog();
-    vi.spyOn(api, "mcpServers").mockResolvedValue({ catalog_hash: "empty", servers: [] });
-    const onSend = vi.fn().mockResolvedValue(undefined);
-    renderAgentComposer(onSend);
-
-    fireEvent.click(screen.getByRole("button", { name: "Select Agent" }));
-    fireEvent.click((await screen.findAllByRole("radio", { name: "Run directly" }))[0]);
-    expect(await screen.findByRole("alert")).toHaveTextContent("research (global)");
-    expect(screen.getByRole("button", { name: "Select Agent" })).not.toHaveTextContent("html-slide-simple");
-    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Ordinary chat" } });
-    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
-    await waitFor(() => expect(onSend).toHaveBeenCalledWith("Ordinary chat"));
-  });
-
-  it("reports an MCP catalog load failure and allows retry without selecting the Agent", async () => {
-    mockAgentCatalog();
-    vi.spyOn(api, "mcpServers").mockRejectedValue(new Error("network offline"));
-    const onSend = vi.fn().mockResolvedValue(undefined);
-    renderAgentComposer(onSend);
-
-    fireEvent.click(screen.getByRole("button", { name: "Select Agent" }));
-    fireEvent.click((await screen.findAllByRole("radio", { name: "Run directly" }))[0]);
-    expect(await screen.findByRole("alert")).toHaveTextContent("Unable to load the MCP servers required by Agent");
-    expect(screen.getByRole("button", { name: "Select Agent" })).not.toHaveTextContent("html-slide-simple");
-    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Retry chat" } });
-    expect(screen.getByRole("button", { name: "Send message" })).toBeEnabled();
-  });
-
-  it("prefers a project MCP server over a global server for unscoped requirements", async () => {
-    const unscopedCatalog = {
-      ...agentCatalog,
-      effective_agents: [{ ...agentCatalog.effective_agents[0], mcp_requirements: [{ server: "research" }] }],
-    };
-    mockAgentCatalog(unscopedCatalog);
-    vi.spyOn(api, "mcpServers").mockResolvedValue({
-      catalog_hash: "both-scopes",
-      servers: (["global", "project"] as const).map((scope) => ({
-        server_id: "research", scope, source: "managed", status: "ready", enabled: true, trusted: true,
-        transport: "stdio", command: null, args: [], url: null, env_keys: [], header_keys: [], tool_allowlist: [],
-        tool_denylist: [], config_fingerprint: scope, origin: null, launch_mode: null, npm_package: null,
-      })),
     });
     const onSend = vi.fn().mockResolvedValue(undefined);
     renderAgentComposer(onSend);
 
+    const mcpSelector = screen.getByRole("button", { name: "Select trusted MCP servers" });
+    await waitFor(() => expect(mcpSelector).toBeEnabled());
+    fireEvent.click(mcpSelector);
+    fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: /research/ }));
+    expect(mcpSelector).toHaveTextContent("(1)");
+
     fireEvent.click(screen.getByRole("button", { name: "Select Agent" }));
     fireEvent.click((await screen.findAllByRole("radio", { name: "Run directly" }))[0]);
-    await waitFor(() => expect(screen.getByRole("button", { name: "Select Agent" })).toHaveTextContent("html-slide-simple"));
-    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Use this Agent" } });
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Direct request" } });
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
-    await waitFor(() => expect(onSend).toHaveBeenCalledWith("Use this Agent", ["mcp:project:research", "agent:html-slide-simple"], [], "direct"));
+    await waitFor(() => expect(onSend).toHaveBeenLastCalledWith("Direct request", ["mcp:global:research", "agent:html-slide-simple"], [], "direct"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Select Agent" }));
+    const delegates = await screen.findAllByRole("checkbox", { name: "Allow delegation" });
+    fireEvent.click(delegates[1]);
+    fireEvent.click(delegates[0]);
+    fireEvent.click(delegates[1]);
+    expect(mcpSelector).toHaveTextContent("(1)");
+    fireEvent.click(screen.getByRole("button", { name: "Clear Agent" }));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Manual tools only" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(onSend).toHaveBeenLastCalledWith("Manual tools only", ["mcp:global:research"]));
+    expect(mcpServers).toHaveBeenCalledTimes(1);
   });
 });

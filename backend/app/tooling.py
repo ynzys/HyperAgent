@@ -115,9 +115,26 @@ class ToolBundle:
 
     @classmethod
     def combine(cls, *bundles: "ToolBundle") -> "ToolBundle":
-        """Merge independent bundles and close their resources in reverse order."""
+        """Merge registrations, sharing identical MCP bindings across Agent views."""
 
-        bindings = tuple(binding for bundle in bundles for binding in bundle.bindings)
+        unique: dict[str, ToolBinding] = {}
+        for bundle in bundles:
+            for binding in bundle.bindings:
+                previous = unique.get(binding.name)
+                if previous is not None:
+                    if (
+                        previous.source == binding.source == "mcp"
+                        and previous.tool is binding.tool
+                        and previous.requires_approval == binding.requires_approval
+                        and previous.capability_ref == binding.capability_ref
+                    ):
+                        continue
+                    raise ValueError(
+                        f"Conflicting tool registration '{binding.name}' "
+                        f"from '{previous.source}' and '{binding.source}'"
+                    )
+                unique[binding.name] = binding
+        bindings = tuple(unique.values())
 
         def close_all() -> None:
             first_error: Exception | None = None

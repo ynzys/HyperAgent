@@ -81,6 +81,40 @@ def test_tool_bundle_rejects_duplicate_or_unnamed_tools():
         ToolBundle.from_tools([_tool("web.search"), _tool("web.search")], source="builtin", requires_approval=False)
 
 
+def test_tool_bundle_shares_identical_mcp_registration_but_closes_both_views():
+    shared = _tool("mcp__project__docs__search")
+    closed = []
+    parent = ToolBundle.from_tools([shared], source="mcp", requires_approval=True, close_callback=lambda: closed.append("parent"))
+    child = ToolBundle.from_tools([shared], source="mcp", requires_approval=True, close_callback=lambda: closed.append("child"))
+
+    combined = ToolBundle.combine(parent, child)
+
+    assert combined.tools == [shared]
+    assert parent.tools == child.tools == [shared]
+    assert combined.approval_tool_names == {shared.name}
+    combined.close()
+    combined.close()
+    assert closed == ["child", "parent"]
+
+
+@pytest.mark.parametrize("conflict", ["implementation", "schema", "source", "approval", "capability", "builtin"])
+def test_tool_bundle_rejects_conflicting_shared_registrations(conflict):
+    shared = _tool("mcp__project__docs__search")
+    source = "builtin" if conflict == "builtin" else "mcp"
+    parent = ToolBundle.from_tools([shared], source=source, requires_approval=True)
+    other = _tool(shared.name) if conflict in {"implementation", "schema"} else shared
+    if conflict == "schema":
+        shared.args_schema = {"type": "object"}
+        other.args_schema = {"type": "string"}
+    child = ToolBundle.from_tools(
+        [other], source="builtin" if conflict == "source" else source,
+        requires_approval=conflict != "approval",
+        capability_ref="mcp:project:other" if conflict == "capability" else None,
+    )
+    with pytest.raises(ValueError, match="Conflicting tool registration.*mcp__project__docs__search"):
+        ToolBundle.combine(parent, child)
+
+
 def test_builtin_catalog_uses_static_factories_and_rejects_unknown_or_duplicate_capabilities():
     catalog = BuiltinToolCatalog()
     catalog.register(

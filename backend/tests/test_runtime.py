@@ -798,6 +798,13 @@ def test_delegated_agent_only_exposes_frozen_read_only_resources():
         "Follow the specialist instructions.",
         scripts_available=True,
     )
+    skill_prompt = runtime._delegated_agent_prompt(
+        "Follow the specialist instructions.",
+        scripts_available=False,
+        skill_paths=frozenset({"/agent-skills/bundled/assembly-structure-reading/"}),
+    )
+    assert "Before using your task capabilities, read the full instructions" in skill_prompt
+    assert "/agent-skills/bundled/assembly-structure-reading/SKILL.md" in skill_prompt
     assert "no shell access" in runtime._delegated_agent_prompt(
         "Follow the specialist instructions.",
         scripts_available=False,

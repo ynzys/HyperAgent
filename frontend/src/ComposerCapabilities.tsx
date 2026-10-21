@@ -18,9 +18,10 @@ type ComposerCapabilitiesProps = {
   attachmentLimitReached: boolean;
   onImageFiles: (files: File[]) => void;
   onFocusDraft: () => void;
+  onAgentMcpPreparationChange: (pending: boolean, error: string | null) => void;
 };
 
-export function ComposerCapabilities({ conversationId, project, archived, projectPolicyVersion, submissionId, sessionState, onSessionStateChange, imageInputRef, attachmentUploadCount, attachmentLimitReached, onImageFiles, onFocusDraft }: ComposerCapabilitiesProps) {
+export function ComposerCapabilities({ conversationId, project, archived, projectPolicyVersion, submissionId, sessionState, onSessionStateChange, imageInputRef, attachmentUploadCount, attachmentLimitReached, onImageFiles, onFocusDraft, onAgentMcpPreparationChange }: ComposerCapabilitiesProps) {
   const { t } = useI18n();
   const [toolMenuOpen, setToolMenuOpen] = useState(false);
   const [skillMenuOpen, setSkillMenuOpen] = useState(false);
@@ -35,6 +36,7 @@ export function ComposerCapabilities({ conversationId, project, archived, projec
   const [agentCatalogLoading, setAgentCatalogLoading] = useState(false);
   const [agentCatalogError, setAgentCatalogError] = useState<string | null>(null);
   const [mcpCatalog, setMcpCatalog] = useState<McpCatalog | null>(null);
+  const [mcpCatalogProjectId, setMcpCatalogProjectId] = useState<string | null>(null);
   const [mcpCatalogLoading, setMcpCatalogLoading] = useState(false);
   const [mcpCatalogError, setMcpCatalogError] = useState<string | null>(null);
   const [mcpMenuOpen, setMcpMenuOpen] = useState(false);
@@ -47,6 +49,7 @@ export function ComposerCapabilities({ conversationId, project, archived, projec
   const agentMenuRef = useRef<HTMLDivElement>(null);
   const policyRequestVersionRef = useRef(0);
   const skillCatalogRequestVersionRef = useRef(0);
+  const agentMcpPreparationRef = useRef(false);
   const selectedMcpRefs = sessionState.selectedMcpRefs;
   const selectedAgents = sessionState.selectedAgents?.length ? sessionState.selectedAgents : (sessionState.selectedAgent ? [sessionState.selectedAgent] : []);
   const agentMode = sessionState.agentMode || "direct";
@@ -86,7 +89,7 @@ export function ComposerCapabilities({ conversationId, project, archived, projec
     if (!mcpMenuOpen) return;
     if (!project?.id) { setMcpCatalog(null); setMcpCatalogError(null); return; }
     setMcpCatalogLoading(true); setMcpCatalogError(null);
-    void api.mcpServers(project.id).then(setMcpCatalog).catch(() => { setMcpCatalog(null); setMcpCatalogError(t("chat.unableLoadMcp")); }).finally(() => setMcpCatalogLoading(false));
+    void api.mcpServers(project.id).then((catalog) => { setMcpCatalog(catalog); setMcpCatalogProjectId(project.id); }).catch(() => { setMcpCatalog(null); setMcpCatalogProjectId(null); setMcpCatalogError(t("chat.unableLoadMcp")); }).finally(() => setMcpCatalogLoading(false));
   }, [project?.id, mcpMenuOpen]);
   useEffect(() => {
     const requestVersion = ++policyRequestVersionRef.current;
@@ -136,14 +139,57 @@ export function ComposerCapabilities({ conversationId, project, archived, projec
   function updateSelectedMcpRefs(next: string[] | ((current: string[]) => string[])) { onSessionStateChange((current) => ({ ...current, selectedMcpRefs: typeof next === "function" ? next(current.selectedMcpRefs) : next })); }
   function updateWebCapability(key: "webSearchEnabled" | "webResearchEnabled", enabled: boolean) { onSessionStateChange((current) => ({ ...current, [key]: enabled })); }
   function activateSkill(skill: SkillDescriptor) { onSessionStateChange((current) => ({ ...current, draft: `/skill ${skill.scope}/${skill.name}\n${current.draft.replace(/^\/skill\s+(?:(?:global|project)\/)?[a-z0-9]+(?:-[a-z0-9]+)*\s*\n?/, "")}` })); setSkillMenuOpen(false); requestAnimationFrame(onFocusDraft); }
-  function selectAgent(agent: AgentDescriptor | null, mode: AgentMode = "direct") {
+  async function resolveAgentMcpRefs(agent: AgentDescriptor) {
+    const requirements = agent.mcp_requirements || [];
+    if (!requirements.length) return [];
+    if (!project?.id) throw new Error(t("chat.agentMcpProjectRequired", { agent: agent.name }));
+    let catalog: McpCatalog;
+    try {
+      catalog = mcpCatalog && mcpCatalogProjectId === project.id ? mcpCatalog : await api.mcpServers(project.id);
+      setMcpCatalog(catalog);
+      setMcpCatalogProjectId(project.id);
+    } catch {
+      throw new Error(t("chat.agentMcpLoadFailed", { agent: agent.name }));
+    }
+    const available = (catalog.servers || []).filter((server) => server.status === "ready" && server.enabled && server.trusted);
+    const refs: string[] = [];
+    const unavailable: string[] = [];
+    for (const requirement of requirements) {
+      const candidates = available.filter((server) => server.server_id === requirement.server && (!requirement.scope || server.scope === requirement.scope));
+      const server = requirement.scope ? candidates[0] : candidates.find((item) => item.scope === "project") || candidates.find((item) => item.scope === "global");
+      if (server) refs.push(`mcp:${server.scope}:${server.server_id}`);
+      else unavailable.push(requirement.scope ? `${requirement.server} (${requirement.scope})` : requirement.server);
+    }
+    if (unavailable.length) throw new Error(t("chat.agentMcpUnavailable", { agent: agent.name, servers: unavailable.join(", ") }));
+    return refs;
+  }
+  function selectAgent(agent: AgentDescriptor | null, mode: AgentMode = "direct", enabled = true) {
+    if (agentMcpPreparationRef.current) return;
+    if (agent && enabled) {
+      agentMcpPreparationRef.current = true;
+      onAgentMcpPreparationChange(true, null);
+      void resolveAgentMcpRefs(agent).then((requiredRefs) => {
+        onSessionStateChange((current) => {
+          const refs = [...new Set([...current.selectedMcpRefs, ...requiredRefs])];
+          if (mode === "direct") return { ...current, selectedAgent: agent.name, selectedAgents: [agent.name], agentMode: "direct", selectedMcpRefs: refs };
+          const currentNames = current.selectedAgents?.length ? current.selectedAgents : (current.selectedAgent ? [current.selectedAgent] : []);
+          const next = (current.agentMode || "direct") !== "delegate" ? [agent.name] : currentNames.includes(agent.name) ? currentNames : [...currentNames, agent.name];
+          return { ...current, selectedAgent: next[0] || null, selectedAgents: next, agentMode: next.length ? "delegate" : undefined, selectedMcpRefs: refs };
+        });
+        onAgentMcpPreparationChange(false, null);
+      }).catch((error: unknown) => {
+        onAgentMcpPreparationChange(false, error instanceof Error ? error.message : t("chat.agentMcpLoadFailed", { agent: agent.name }));
+      }).finally(() => { agentMcpPreparationRef.current = false; });
+      return;
+    }
     onSessionStateChange((current) => {
       if (!agent) return { ...current, selectedAgent: null, selectedAgents: [], agentMode: undefined };
       if (mode === "direct") return { ...current, selectedAgent: agent.name, selectedAgents: [agent.name], agentMode: "direct" };
       const currentNames = current.selectedAgents?.length ? current.selectedAgents : (current.selectedAgent ? [current.selectedAgent] : []);
-      const next = (current.agentMode || "direct") !== "delegate" ? [agent.name] : currentNames.includes(agent.name) ? currentNames.filter((name) => name !== agent.name) : [...currentNames, agent.name];
+      const next = (current.agentMode || "direct") !== "delegate" ? [] : currentNames.filter((name) => name !== agent.name);
       return { ...current, selectedAgent: next[0] || null, selectedAgents: next, agentMode: next.length ? "delegate" : undefined };
     });
+    onAgentMcpPreparationChange(false, null);
     if (mode === "direct" || !agent) setAgentMenuOpen(false);
   }
   async function setProjectPermissionPreset(preset: ProjectPermissionPreset) {
@@ -176,7 +222,7 @@ export function ComposerCapabilities({ conversationId, project, archived, projec
     </div>
     <div className="composer-skill-menu-anchor" ref={agentMenuRef}>
       <button type="button" className={`composer-skill-selector${selectedAgents.length ? " selected" : ""}`} onClick={() => { closeOtherMenus("agent"); setAgentMenuOpen((current) => !current); }} disabled={archived || !project} title={t("chat.selectAgent")} aria-label={t("chat.selectAgent")} aria-expanded={agentMenuOpen} aria-haspopup="true" aria-controls="agent-menu"><Bot size={17} aria-hidden="true" />{selectedAgents.length > 0 && <span className="composer-selection-count">({selectedAgents.join(", ")})</span>}</button>
-      {agentMenuOpen && <div id="agent-menu" className="composer-skill-menu composer-agent-menu" role="group" aria-label={t("chat.agents")}>{agentCatalogLoading && <div className="composer-skill-menu-status" role="status">{t("chat.loadingAgents")}</div>}{!agentCatalogLoading && agentCatalogError && <div className="composer-skill-menu-status error" role="alert">{agentCatalogError}</div>}{!agentCatalogLoading && !agentCatalogError && effectiveAgents.length === 0 && <div className="composer-skill-menu-status">{t("chat.noAgents")}</div>}{!agentCatalogLoading && effectiveAgents.map((agent) => { const directSelected = agentMode === "direct" && selectedAgents.length === 1 && selectedAgent === agent.name; const delegateSelected = agentMode === "delegate" && selectedAgents.includes(agent.name); return <div className={`composer-agent-option${selectedAgents.includes(agent.name) ? " selected" : ""}`} key={agent.name}><span className="composer-agent-option-name" title={agent.description || agent.name}>{agent.name}</span><label className="composer-agent-control" title={t("chat.agentDirect")}><input type="radio" name={`composer-agent-direct-${conversationId}`} aria-label={t("chat.agentDirect")} checked={directSelected} onChange={() => selectAgent(agent, "direct")} /></label><label className="composer-agent-control" title={t("chat.agentDelegate")}><input type="checkbox" aria-label={t("chat.agentDelegate")} checked={delegateSelected} onChange={() => selectAgent(agent, "delegate")} /></label></div>; })}{selectedAgents.length > 0 && <button type="button" className="composer-agent-clear" onClick={() => selectAgent(null)}>{t("chat.clearAgent")}</button>}</div>}
+      {agentMenuOpen && <div id="agent-menu" className="composer-skill-menu composer-agent-menu" role="group" aria-label={t("chat.agents")}>{agentCatalogLoading && <div className="composer-skill-menu-status" role="status">{t("chat.loadingAgents")}</div>}{!agentCatalogLoading && agentCatalogError && <div className="composer-skill-menu-status error" role="alert">{agentCatalogError}</div>}{!agentCatalogLoading && !agentCatalogError && effectiveAgents.length === 0 && <div className="composer-skill-menu-status">{t("chat.noAgents")}</div>}{!agentCatalogLoading && effectiveAgents.map((agent) => { const directSelected = agentMode === "direct" && selectedAgents.length === 1 && selectedAgent === agent.name; const delegateSelected = agentMode === "delegate" && selectedAgents.includes(agent.name); return <div className={`composer-agent-option${selectedAgents.includes(agent.name) ? " selected" : ""}`} key={agent.name}><span className="composer-agent-option-name" title={agent.description || agent.name}>{agent.name}</span><label className="composer-agent-control" title={t("chat.agentDirect")}><input type="radio" name={`composer-agent-direct-${conversationId}`} aria-label={t("chat.agentDirect")} checked={directSelected} onChange={() => selectAgent(agent, "direct")} /></label><label className="composer-agent-control" title={t("chat.agentDelegate")}><input type="checkbox" aria-label={t("chat.agentDelegate")} checked={delegateSelected} onChange={(event) => selectAgent(agent, "delegate", event.target.checked)} /></label></div>; })}{selectedAgents.length > 0 && <button type="button" className="composer-agent-clear" onClick={() => selectAgent(null)}>{t("chat.clearAgent")}</button>}</div>}
     </div>
     <div className="composer-skill-menu-anchor" ref={skillMenuRef}>
       <button type="button" className="composer-skill-selector" onClick={() => { closeOtherMenus("skill"); setSkillMenuOpen((current) => !current); }} disabled={archived || !project} title={t("chat.selectInstalledSkill")} aria-label={t("chat.selectInstalledSkill")} aria-expanded={skillMenuOpen} aria-haspopup="menu" aria-controls="installed-skills-menu"><Zap size={17} aria-hidden="true" /></button>

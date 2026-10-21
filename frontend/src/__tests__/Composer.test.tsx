@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Composer, type ComposerSessionState } from "../Composer";
-import { api, type AgentCatalog, type PermissionPolicy, type SkillCatalog } from "../api";
+import { api, type AgentCatalog, type AgentMode, type MessageAttachment, type PermissionPolicy, type SkillCatalog } from "../api";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -989,7 +989,7 @@ describe("Composer agent selection", () => {
     global_agents: [],
     project_agents: [],
     effective_agents: [
-      { name: "html-slide-simple", version: "1.0.0", description: "Simple HTML slides", scope: "global", source: "local", status: "ready", content_hash: "simple", capability_hash: "simple", resource_count: 1, effective: true },
+      { name: "html-slide-simple", version: "1.0.0", description: "Simple HTML slides", scope: "global", source: "local", status: "ready", content_hash: "simple", capability_hash: "simple", resource_count: 1, effective: true, mcp_requirements: [{ server: "research", scope: "global" }] },
       { name: "html-slide-designer", version: "1.0.0", description: "Designed HTML slides", scope: "global", source: "local", status: "ready", content_hash: "designer", capability_hash: "designer", resource_count: 1, effective: true },
     ],
     catalog_hash: "agents",
@@ -1002,10 +1002,39 @@ describe("Composer agent selection", () => {
     execute: "interrupt",
   };
 
+  function renderAgentComposer(onSend: (content: string, capabilityRefs?: string[], attachments?: MessageAttachment[], agentMode?: AgentMode, explicitAgent?: string) => Promise<void>) {
+    function Harness() {
+      const [state, setState] = useState<ComposerSessionState>({ draft: "", selectedMcpRefs: [] });
+      return <Composer
+        conversationId="conversation-1"
+        project={{ id: "project-1", canonical_path: "C:/workspace/demo", display_name: "Demo", trust_state: "trusted", archived: false, removed: false }}
+        queueCount={0} archived={false} runActive={false} compacting={false} cancelling={false} canStop={false}
+        profiles={[]} modelIdsByProfile={{}} selectedProfileId="" selectedModelId="" contextCapabilityKey=""
+        modelSelectionDisabled={false} conversationRevision="0" projectPolicyVersion={0} onSend={onSend}
+        onCompact={vi.fn().mockResolvedValue(undefined)} onCancel={vi.fn()} onModelSelect={vi.fn().mockResolvedValue(undefined)}
+        sessionState={state} onSessionStateChange={(updater) => setState(updater)}
+      />;
+    }
+    return render(<Harness />);
+  }
+
+  function mockAgentCatalog(catalog = agentCatalog) {
+    vi.spyOn(api, "contextUsage").mockResolvedValue({});
+    vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue(controlledPolicy);
+    vi.spyOn(api, "agents").mockResolvedValue(catalog);
+  }
   it("lets delegate mode select multiple specialists and keeps direct exclusive", async () => {
     vi.spyOn(api, "contextUsage").mockResolvedValue({});
     vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue(controlledPolicy);
     vi.spyOn(api, "agents").mockResolvedValue(agentCatalog);
+    vi.spyOn(api, "mcpServers").mockResolvedValue({
+      catalog_hash: "mcp-catalog",
+      servers: [{
+        server_id: "research", scope: "global", source: "managed", status: "ready", enabled: true, trusted: true,
+        transport: "stdio", command: null, args: [], url: null, env_keys: [], header_keys: [], tool_allowlist: [],
+        tool_denylist: [], config_fingerprint: "research", origin: null, launch_mode: null, npm_package: null,
+      }],
+    });
     const onSend = vi.fn().mockResolvedValue(undefined);
 
     function Harness() {
@@ -1042,8 +1071,9 @@ describe("Composer agent selection", () => {
     fireEvent.click(screen.getByRole("button", { name: "Select Agent" }));
     const delegateButtons = await screen.findAllByRole("checkbox", { name: "Allow delegation" });
     fireEvent.click(delegateButtons[0]);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Select Agent" })).toHaveTextContent("html-slide-simple"));
     fireEvent.click(delegateButtons[1]);
-    expect(screen.getByRole("button", { name: "Select Agent" })).toHaveTextContent("html-slide-simple, html-slide-designer");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Select Agent" })).toHaveTextContent("html-slide-simple, html-slide-designer"));
     fireEvent.click(screen.getByRole("button", { name: "Select Agent" }));
 
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Make slides" } });
@@ -1051,7 +1081,7 @@ describe("Composer agent selection", () => {
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
     expect(onSend).toHaveBeenCalledWith(
       "Make slides",
-      ["agent:html-slide-simple", "agent:html-slide-designer"],
+      ["mcp:global:research", "agent:html-slide-simple", "agent:html-slide-designer"],
       [],
       "delegate",
     );
@@ -1065,7 +1095,7 @@ describe("Composer agent selection", () => {
     expect(onSend).toHaveBeenNthCalledWith(
       2,
       "@html-slide-designer Make a polished deck",
-      ["agent:html-slide-simple", "agent:html-slide-designer"],
+      ["mcp:global:research", "agent:html-slide-simple", "agent:html-slide-designer"],
       [],
       "delegate",
       "html-slide-designer",
@@ -1074,15 +1104,98 @@ describe("Composer agent selection", () => {
     fireEvent.click(screen.getByRole("button", { name: "Select Agent" }));
     const directButtons = await screen.findAllByRole("radio", { name: "Run directly" });
     fireEvent.click(directButtons[1]);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Select Agent" })).toHaveTextContent("html-slide-designer"));
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Use designer only" } });
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(3));
     expect(onSend).toHaveBeenNthCalledWith(
       3,
       "Use designer only",
-      ["agent:html-slide-designer"],
+      ["mcp:global:research", "agent:html-slide-designer"],
       [],
       "direct",
     );
+  });
+
+  it("blocks sending until an Agent's MCP dependencies have been resolved", async () => {
+    mockAgentCatalog();
+    const pendingCatalog = deferred<Awaited<ReturnType<typeof api.mcpServers>>>();
+    vi.spyOn(api, "mcpServers").mockReturnValue(pendingCatalog.promise);
+    const onSend = vi.fn().mockResolvedValue(undefined);
+    renderAgentComposer(onSend);
+
+    fireEvent.click(screen.getByRole("button", { name: "Select Agent" }));
+    fireEvent.click((await screen.findAllByRole("radio", { name: "Run directly" }))[0]);
+    expect(await screen.findByText("Preparing Agent tools")).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Use this Agent" } });
+    expect(screen.getByRole("button", { name: "Send message" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    expect(onSend).not.toHaveBeenCalled();
+
+    await act(async () => pendingCatalog.resolve({
+      catalog_hash: "mcp-catalog",
+      servers: [{
+        server_id: "research", scope: "global", source: "managed", status: "ready", enabled: true, trusted: true,
+        transport: "stdio", command: null, args: [], url: null, env_keys: [], header_keys: [], tool_allowlist: [],
+        tool_denylist: [], config_fingerprint: "research", origin: null, launch_mode: null, npm_package: null,
+      }],
+    }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Select Agent" })).toHaveTextContent("html-slide-simple"));
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith("Use this Agent", ["mcp:global:research", "agent:html-slide-simple"], [], "direct"));
+  });
+
+  it("reports unavailable required MCP servers and leaves the Agent unselected", async () => {
+    mockAgentCatalog();
+    vi.spyOn(api, "mcpServers").mockResolvedValue({ catalog_hash: "empty", servers: [] });
+    const onSend = vi.fn().mockResolvedValue(undefined);
+    renderAgentComposer(onSend);
+
+    fireEvent.click(screen.getByRole("button", { name: "Select Agent" }));
+    fireEvent.click((await screen.findAllByRole("radio", { name: "Run directly" }))[0]);
+    expect(await screen.findByRole("alert")).toHaveTextContent("research (global)");
+    expect(screen.getByRole("button", { name: "Select Agent" })).not.toHaveTextContent("html-slide-simple");
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Ordinary chat" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith("Ordinary chat"));
+  });
+
+  it("reports an MCP catalog load failure and allows retry without selecting the Agent", async () => {
+    mockAgentCatalog();
+    vi.spyOn(api, "mcpServers").mockRejectedValue(new Error("network offline"));
+    const onSend = vi.fn().mockResolvedValue(undefined);
+    renderAgentComposer(onSend);
+
+    fireEvent.click(screen.getByRole("button", { name: "Select Agent" }));
+    fireEvent.click((await screen.findAllByRole("radio", { name: "Run directly" }))[0]);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Unable to load the MCP servers required by Agent");
+    expect(screen.getByRole("button", { name: "Select Agent" })).not.toHaveTextContent("html-slide-simple");
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Retry chat" } });
+    expect(screen.getByRole("button", { name: "Send message" })).toBeEnabled();
+  });
+
+  it("prefers a project MCP server over a global server for unscoped requirements", async () => {
+    const unscopedCatalog = {
+      ...agentCatalog,
+      effective_agents: [{ ...agentCatalog.effective_agents[0], mcp_requirements: [{ server: "research" }] }],
+    };
+    mockAgentCatalog(unscopedCatalog);
+    vi.spyOn(api, "mcpServers").mockResolvedValue({
+      catalog_hash: "both-scopes",
+      servers: (["global", "project"] as const).map((scope) => ({
+        server_id: "research", scope, source: "managed", status: "ready", enabled: true, trusted: true,
+        transport: "stdio", command: null, args: [], url: null, env_keys: [], header_keys: [], tool_allowlist: [],
+        tool_denylist: [], config_fingerprint: scope, origin: null, launch_mode: null, npm_package: null,
+      })),
+    });
+    const onSend = vi.fn().mockResolvedValue(undefined);
+    renderAgentComposer(onSend);
+
+    fireEvent.click(screen.getByRole("button", { name: "Select Agent" }));
+    fireEvent.click((await screen.findAllByRole("radio", { name: "Run directly" }))[0]);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Select Agent" })).toHaveTextContent("html-slide-simple"));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Use this Agent" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith("Use this Agent", ["mcp:project:research", "agent:html-slide-simple"], [], "direct"));
   });
 });

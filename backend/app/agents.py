@@ -74,6 +74,16 @@ _AGENT_MANIFEST_FIELDS = frozenset(
 )
 
 
+class AgentMcpRequirement(BaseModel):
+    """One v2 MCP request before the Runtime resolves its local scope."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    server: str
+    scope: Literal["global", "project"] | None = None
+    tools: tuple[str, ...] | None = None
+
+
 class AgentDescriptor(BaseModel):
     """Public, path-safe metadata for a discovered Agent Profile."""
 
@@ -88,6 +98,7 @@ class AgentDescriptor(BaseModel):
     content_hash: str
     capability_hash: str
     resource_count: int = Field(ge=0)
+    mcp_requirements: tuple[AgentMcpRequirement, ...] = ()
     overrides: AgentScope | None = None
     overridden_by: AgentScope | None = None
     effective: bool = False
@@ -96,16 +107,6 @@ class AgentDescriptor(BaseModel):
     git_subdirectory: str | None = None
     git_revision: str | None = None
     error: str | None = None
-
-
-class AgentMcpRequirement(BaseModel):
-    """One v2 MCP request before the Runtime resolves its local scope."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    server: str
-    scope: Literal["global", "project"] | None = None
-    tools: tuple[str, ...] | None = None
 
 
 class AgentProfile(AgentDescriptor):

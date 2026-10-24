@@ -90,6 +90,11 @@ fn runtime_data_root() -> Result<std::path::PathBuf, String> {
 }
 
 fn desktop_log_root() -> Option<std::path::PathBuf> {
+    if let Ok(configured) = std::env::var(env_name("LOG_DIR")) {
+        if !configured.trim().is_empty() {
+            return Some(std::path::PathBuf::from(configured));
+        }
+    }
     let home = std::env::var_os("USERPROFILE")
         .or_else(|| std::env::var_os("HOME"))
         .map(std::path::PathBuf::from)?;

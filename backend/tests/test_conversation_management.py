@@ -2,6 +2,7 @@ import importlib
 import sqlite3
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.models import RunStatus
@@ -130,7 +131,8 @@ def test_delete_removes_foundation_history_and_target_checkpoint(tmp_path: Path,
                     (current_thread_id, f"checkpoint-{current_thread_id}"),
                 )
                 cursor.execute(
-                    "INSERT INTO writes VALUES (?, '', ?, 'task', 0, 'channel', 'json', X'7B7D')",
+                    "INSERT INTO writes (thread_id, checkpoint_ns, checkpoint_id, task_id, idx, channel, type, value) "
+                    "VALUES (?, '', ?, 'task', 0, 'channel', 'json', X'7B7D')",
                     (current_thread_id, f"checkpoint-{current_thread_id}"),
                 )
 
@@ -187,3 +189,104 @@ def test_checkpoint_failure_preserves_foundation_conversation(tmp_path: Path, mo
 
     assert client.delete(f"/conversations/{conversation['id']}").status_code == 500
     assert client.get(f"/conversations/{conversation['id']}").status_code == 200
+
+
+def test_delete_removes_session_archives_from_all_checkpoints_and_namespaces(tmp_path: Path, monkeypatch):
+    from deepagents.backends import FilesystemBackend, StateBackend
+    from deepagents.middleware.summarization import SummarizationMiddleware
+    from langchain_core.messages import HumanMessage
+    from langgraph.checkpoint.base import empty_checkpoint
+    from langgraph.checkpoint.sqlite import SqliteSaver
+    from app.runtime import _conversation_history_backend
+
+    client, main = runtime_client(tmp_path, monkeypatch)
+    _project, conversation = create_project_and_conversation(client, tmp_path)
+    adapter = main.service.adapter
+    thread_id = main.store.binding(conversation["id"])["thread_id"]
+    backend = _conversation_history_backend(FilesystemBackend, StateBackend(), runtime_dir=adapter.runtime_dir)
+    summarizer = SummarizationMiddleware.__new__(SummarizationMiddleware)
+    summarizer._history_path_prefix = "/conversation_history"
+    archives = []
+    checkpoint_path = adapter.runtime_dir / "langgraph.sqlite3"
+    with SqliteSaver.from_conn_string(str(checkpoint_path)) as saver:
+        for owner, namespace in ((thread_id, ""), (thread_id, ""), (thread_id, "child:1"), ("other-thread", "")):
+            session_id = summarizer._get_session_id({})
+            path = summarizer._offload_to_backend(backend, [HumanMessage(content="archived context")], session_id)
+            archive = adapter.runtime_dir / path.lstrip("/")
+            assert archive.is_file()
+            archives.append(archive)
+            checkpoint = empty_checkpoint()
+            checkpoint["channel_values"] = {
+                "_summarization_session_id": session_id,
+                "_summarization_event": {"file_path": path},
+            }
+            saver.put({"configurable": {"thread_id": owner, "checkpoint_ns": namespace}}, checkpoint, {}, {})
+
+    assert client.delete(f"/conversations/{conversation['id']}").status_code == 200
+    assert all(not archive.exists() for archive in archives[:-1])
+    assert archives[-1].is_file()
+    with SqliteSaver.from_conn_string(str(checkpoint_path)) as saver:
+        assert list(saver.list({"configurable": {"thread_id": thread_id}})) == []
+        assert len(list(saver.list({"configurable": {"thread_id": "other-thread"}}))) == 1
+
+
+def test_history_cleanup_failure_preserves_checkpoint_for_retry(tmp_path: Path, monkeypatch):
+    from app.runtime import DeepAgentsAdapter
+    from langgraph.checkpoint.base import empty_checkpoint
+    from langgraph.checkpoint.sqlite import SqliteSaver
+
+    adapter = DeepAgentsAdapter(tmp_path / "runtime")
+    archive = adapter.runtime_dir / "conversation_history" / "session_retry.md"
+    archive.parent.mkdir(parents=True, exist_ok=True)
+    archive.write_text("preserve for retry", encoding="utf-8")
+    config = {"configurable": {"thread_id": "retry-thread", "checkpoint_ns": ""}}
+    checkpoint_path = adapter.runtime_dir / "langgraph.sqlite3"
+    with SqliteSaver.from_conn_string(str(checkpoint_path)) as saver:
+        checkpoint = empty_checkpoint()
+        checkpoint["channel_values"] = {"_summarization_session_id": "session_retry"}
+        saver.put(config, checkpoint, {}, {})
+    original_unlink = Path.unlink
+
+    def deny_archive_unlink(path, *args, **kwargs):
+        if path == archive:
+            raise PermissionError("archive is locked")
+        return original_unlink(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "unlink", deny_archive_unlink)
+        with pytest.raises(PermissionError, match="archive is locked"):
+            adapter.delete_thread("retry-thread")
+    with SqliteSaver.from_conn_string(str(checkpoint_path)) as saver:
+        assert saver.get_tuple(config) is not None
+    adapter.delete_thread("retry-thread")
+    assert not archive.exists()
+
+
+def test_archive_cleanup_uses_event_paths_and_rejects_paths_outside_history(tmp_path: Path):
+    from app.runtime import DeepAgentsAdapter
+    from langgraph.checkpoint.base import empty_checkpoint
+    from langgraph.checkpoint.sqlite import SqliteSaver
+
+    adapter = DeepAgentsAdapter(tmp_path / "runtime")
+    archive_root = adapter.runtime_dir / "conversation_history"
+    archive_root.mkdir(parents=True, exist_ok=True)
+    event_archive = archive_root / "session_event.md"
+    event_archive.write_text("remove this archive", encoding="utf-8")
+    unrelated = archive_root / "session_unrelated.md"
+    unrelated.write_text("keep unrelated archive", encoding="utf-8")
+    outside = adapter.runtime_dir / "outside.md"
+    outside.write_text("keep outside file", encoding="utf-8")
+    with SqliteSaver.from_conn_string(str(adapter.runtime_dir / "langgraph.sqlite3")) as saver:
+        for path in ("/conversation_history/session_event.md", "/conversation_history/../outside.md", str(outside)):
+            checkpoint = empty_checkpoint()
+            checkpoint["channel_values"] = {
+                "_summarization_session_id": "../outside",
+                "_summarization_event": {"file_path": path},
+            }
+            saver.put({"configurable": {"thread_id": "event-thread", "checkpoint_ns": ""}}, checkpoint, {}, {})
+
+    adapter.delete_thread("event-thread")
+    adapter.delete_thread("event-thread")
+    assert not event_archive.exists()
+    assert unrelated.read_text(encoding="utf-8") == "keep unrelated archive"
+    assert outside.read_text(encoding="utf-8") == "keep outside file"

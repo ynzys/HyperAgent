@@ -2190,34 +2190,39 @@ def _local_shell_backend_for_policy(
                     return value.decode(locale.getpreferredencoding(False), errors="replace")
 
             try:
-                result = subprocess.run(
-                    command,
-                    check=False,
-                    shell=True,
-                    capture_output=True,
-                    stdin=subprocess.DEVNULL,
-                    text=False,
-                    timeout=effective_timeout,
-                    env=self._env,
-                    cwd=str(self.cwd),
-                )
-                output_parts: list[str] = []
-                stdout = decode_output(result.stdout)
-                stderr = decode_output(result.stderr)
-                if stdout:
-                    output_parts.append(stdout)
-                if stderr:
-                    output_parts.extend(f"[stderr] {line}" for line in stderr.strip().split("\n"))
-                output = "\n".join(output_parts) if output_parts else "<no output>"
+                # A GUI launcher such as ``start SLDWORKS.exe`` can leave a
+                # descendant holding inherited stdout/stderr handles. With
+                # PIPEs, communicate() then waits for that descendant even
+                # after the shell command itself exits (and can outlive its
+                # timeout). A file-backed capture lets us wait on the shell
+                # process without making pipe EOF depend on GUI shutdown.
+                with tempfile.TemporaryFile() as output_file:
+                    process = subprocess.Popen(
+                        command,
+                        shell=True,
+                        stdout=output_file,
+                        stderr=subprocess.STDOUT,
+                        stdin=subprocess.DEVNULL,
+                        env=self._env,
+                        cwd=str(self.cwd),
+                    )
+                    try:
+                        process.wait(timeout=effective_timeout)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait()
+                        raise
+                    output_file.seek(0)
+                    output = decode_output(output_file.read()) or "<no output>"
 
                 truncated = False
                 if len(output) > self._max_output_bytes:
                     output = output[: self._max_output_bytes]
                     output += f"\n\n... Output truncated at {self._max_output_bytes} bytes."
                     truncated = True
-                if result.returncode != 0:
-                    output = f"{output.rstrip()}\n\nExit code: {result.returncode}"
-                return ExecuteResponse(output=output, exit_code=result.returncode, truncated=truncated)
+                if process.returncode != 0:
+                    output = f"{output.rstrip()}\n\nExit code: {process.returncode}"
+                return ExecuteResponse(output=output, exit_code=process.returncode, truncated=truncated)
             except subprocess.TimeoutExpired:
                 suffix = " (custom timeout)" if timeout is not None else ""
                 return ExecuteResponse(
@@ -2268,7 +2273,7 @@ def _read_only_skill_backend(
 ) -> Any:
     """Create a virtual filesystem backend that exposes Skill resources read-only."""
 
-    from deepagents.backends.protocol import EditResult, WriteResult
+    from deepagents.backends.protocol import DeleteResult, EditResult, WriteResult
 
     class ReadOnlySkillFilesystemBackend(FilesystemBackend):
         @staticmethod
@@ -2308,6 +2313,12 @@ def _read_only_skill_backend(
 
         def edit(self, file_path: str, old_string: str, new_string: str, replace_all: bool = False) -> EditResult:
             return EditResult(error=self._readonly_error())
+
+        def delete(self, file_path: str) -> DeleteResult:
+            return DeleteResult(error=self._readonly_error())
+
+        async def adelete(self, file_path: str) -> DeleteResult:
+            return self.delete(file_path)
 
     return ReadOnlySkillFilesystemBackend(root_dir=root_dir, virtual_mode=True)
 
@@ -3998,14 +4009,19 @@ class DeepAgentsAdapter:
         except OSError as exc:
             logger.warning("Unable to migrate legacy conversation history for thread %s: %s", thread_id, exc)
 
-    def _delete_history(self, thread_id: str) -> None:
-        """Remove the text archive for a deleted conversation."""
+    def _delete_history(self, thread_id: str, *, archive_paths: set[str] | None = None) -> None:
+        """Remove only this conversation's legacy and session-scoped archives."""
 
-        history = self.runtime_dir / "conversation_history" / f"{thread_id}.md"
-        try:
+        archive_root = (self.runtime_dir / "conversation_history").resolve()
+        paths = {f"/conversation_history/{thread_id}.md", *(archive_paths or ())}
+        for path in sorted(paths):
+            # Checkpoint data must not redirect cleanup outside the archive directory.
+            if not re.fullmatch(r"/conversation_history/[A-Za-z0-9_.-]+\.md", path):
+                logger.warning("Ignoring invalid conversation archive path for thread %s: %s", thread_id, path)
+                continue
+            history = archive_root / path.rsplit("/", 1)[-1]
+            # Unlink the entry itself, including symlinks, without following its target.
             history.unlink(missing_ok=True)
-        except OSError as exc:
-            logger.warning("Unable to remove conversation history for thread %s: %s", thread_id, exc)
 
     def delete_thread(self, thread_id: str) -> None:
         """Remove one Conversation's LangGraph checkpoint history.
@@ -4019,18 +4035,32 @@ class DeepAgentsAdapter:
         thread_lock = self._thread_lock(thread_id)
         with thread_lock:
             if not checkpoint_path.exists():
-                pass
+                self._delete_history(thread_id)
             else:
                 from langgraph.checkpoint.sqlite import SqliteSaver
 
                 with SqliteSaver.from_conn_string(str(checkpoint_path)) as checkpointer:
+                    archive_paths: set[str] = set()
+                    # Omitting checkpoint_ns includes child graphs. Scan history too:
+                    # older checkpoints can reference a different summarization session.
+                    for checkpoint_tuple in checkpointer.list({"configurable": {"thread_id": thread_id}}):
+                        values = checkpoint_tuple.checkpoint.get("channel_values", {})
+                        session_id = values.get("_summarization_session_id")
+                        if isinstance(session_id, str) and session_id:
+                            archive_paths.add(f"/conversation_history/{session_id}.md")
+                        event = values.get("_summarization_event")
+                        path = event.get("file_path") if isinstance(event, dict) else None
+                        if isinstance(path, str):
+                            archive_paths.add(path)
+                    # Preserve checkpoint ownership references if a file cannot be
+                    # removed, so the Conversation remains available for retry.
+                    self._delete_history(thread_id, archive_paths=archive_paths)
                     checkpointer.delete_thread(thread_id)
         with self._effective_context_cache_guard:
             self._effective_context_cache.pop(thread_id, None)
         with self._thread_locks_guard:
             if self._thread_locks.get(thread_id) is thread_lock:
                 self._thread_locks.pop(thread_id, None)
-        self._delete_history(thread_id)
 
     @staticmethod
     def _checkpoint_channel_value(checkpointer: Any, checkpoint_tuple: Any, channel: str) -> Any:

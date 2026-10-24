@@ -4,6 +4,7 @@ import json
 import os
 import sys
 import threading
+import time
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -2948,12 +2949,13 @@ def test_local_shell_backend_decodes_utf8_command_output(tmp_path: Path, monkeyp
 
     captured: dict[str, Any] = {}
 
-    def fake_run(command, **kwargs):
+    def fake_popen(command, **kwargs):
         captured["command"] = command
         captured["kwargs"] = kwargs
-        return SimpleNamespace(stdout='{"label":"雷斯林日记"}'.encode("utf-8"), stderr=b"", returncode=0)
+        kwargs["stdout"].write('{"label":"雷斯林日记"}'.encode("utf-8"))
+        return SimpleNamespace(returncode=0, wait=lambda timeout: 0)
 
-    monkeypatch.setattr(runtime.subprocess, "run", fake_run)
+    monkeypatch.setattr(runtime.subprocess, "Popen", fake_popen)
     backend = runtime._local_shell_backend_for_policy(
         LocalShellBackend,
         permission_policy_for_preset(ProjectPermissionPreset.FULL_ACCESS),
@@ -2965,7 +2967,7 @@ def test_local_shell_backend_decodes_utf8_command_output(tmp_path: Path, monkeyp
     assert result.exit_code == 0
     assert result.output == '{"label":"雷斯林日记"}'
     assert captured["command"] == "wop account:list"
-    assert captured["kwargs"]["text"] is False
+    assert captured["kwargs"]["shell"] is True
 
 
 def test_skill_resource_backend_is_read_only(tmp_path: Path):
@@ -5791,3 +5793,54 @@ def test_shutdown_closes_retiring_mcp_sessions(tmp_path):
     adapter.close_mcp_connections()
     assert closed == ["closed"]
     assert not adapter._retiring_mcp_toolsets
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows start reproduces inherited GUI process handles")
+def test_local_shell_execute_does_not_wait_for_detached_windows_child(tmp_path: Path):
+    from deepagents.backends import LocalShellBackend
+
+    backend = runtime._local_shell_backend_for_policy(
+        LocalShellBackend,
+        permission_policy_for_preset(ProjectPermissionPreset.FULL_ACCESS),
+        root_dir=tmp_path,
+    )
+    started = time.monotonic()
+
+    result = backend.execute(
+        'start "" /b powershell.exe -NoProfile -WindowStyle Hidden '
+        '-Command "Start-Sleep -Seconds 4"',
+        timeout=1,
+    )
+
+    assert result.exit_code == 0
+    assert time.monotonic() - started < 3
+
+
+@pytest.mark.parametrize("async_delete", [False, True])
+@pytest.mark.parametrize("route", ["/skills/global/", "/skills/project/", "/agent-skills/bundled/", "/agent-scripts/scripts/"])
+def test_read_only_resource_routes_reject_native_delete(tmp_path: Path, async_delete, route):
+    from deepagents.backends import CompositeBackend, FilesystemBackend
+
+    resources = tmp_path / "resources"
+    skill = resources / "example"
+    skill.mkdir(parents=True)
+    existing = skill / "SKILL.md"
+    existing.write_text("# Preserve this resource", encoding="utf-8")
+    project = tmp_path / "project"
+    project.mkdir()
+    generated = project / "generated.txt"
+    generated.write_text("temporary", encoding="utf-8")
+    backend = CompositeBackend(
+        default=FilesystemBackend(root_dir=project),
+        routes={route: runtime._read_only_skill_backend(FilesystemBackend, root_dir=resources)},
+    )
+
+    for suffix in ("example/SKILL.md", "example", ""):
+        path = route + suffix
+        result = asyncio.run(backend.adelete(path)) if async_delete else backend.delete(path)
+        assert result.error and "read-only" in result.error
+        assert existing.read_text(encoding="utf-8") == "# Preserve this resource"
+
+    result = asyncio.run(backend.adelete("/generated.txt")) if async_delete else backend.delete("/generated.txt")
+    assert result.error is None
+    assert not generated.exists()

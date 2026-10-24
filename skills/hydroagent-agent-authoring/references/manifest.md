@@ -14,7 +14,9 @@
 | `capabilities` | 否 | 工具声明；缺省等于继承父会话后再按白名单过滤 |
 | `skills` | 否 | 外部 Skill 或包内 Skill |
 | `scripts` | 否 | 仅支持包内脚本目录 |
-| `max_turns` | 否 | 1 到 100；达到后稳定中止 |
+| `max_turns` | 否 | 1 到 100；达到后稳定中止。开发规范默认设为 `60`；省略表示不设 Agent 轮数上限 |
+
+`max_turns` 统计模型调用轮数，不是 MCP 工具调用次数。除非任务有明确理由且另有 token、时间或运行预算护栏，否则新 Agent 应使用 `max_turns: 60`；不要用很低的值（例如 `12`）限制需要多步规划、工具调用和结果校验的专家任务。只有确认允许无轮数上限，并且已有其他成本/循环保护时，才省略该字段。
 
 不要写：`tools`、`source`、`permissions`、`cli`、`optional`（v1）、`scripts.external`。
 

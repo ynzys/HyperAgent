@@ -3,6 +3,7 @@ schema_version: 2
 name: my-agent
 version: 0.1.0
 description: 用一句话说明这个专家做什么、何时该交给它。
+max_turns: 60
 capabilities:
   inherit: parent
   native:

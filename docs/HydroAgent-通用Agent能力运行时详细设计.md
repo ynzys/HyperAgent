@@ -618,7 +618,7 @@ class ToolProvider(Protocol):
 
 #### stdio MCP session 生命周期（已落地）
 
-stdio MCP server 的本地进程由 MCP session 持有。对同一项目、作用域、refs 和配置指纹，Runtime 会在多个 Run 之间复用 session，避免每次 Run 重新拉起 stdio 进程。session 默认单并发；多个 stdio server 组合时取配置中的最小 `maxConcurrency`，缺失或非法值按 `1` 处理。
+stdio MCP server 的本地进程由 MCP session 持有。对同一作用域、refs 和配置指纹，Runtime 会在多个 Run 之间复用 session，避免每次 Run 重新拉起 stdio 进程。session 默认单并发；多个 stdio server 组合时取配置中的最小 `maxConcurrency`，缺失或非法值按 `1` 处理。
 
 每个 Run 获得一个临时 lease。Run 结束或取消时，只取消该 Run 的 pending 调用并释放 lease，不关闭仍被其他 Run 使用的 session。配置或 refs 变化时，旧 session 不再接受新 Run，进入 `draining`；已有 Run 和调用完成后关闭，再由下一次 Run 建立新 session。等待旧 session 空闲最多 30 秒，超时会记录 warning 并强制关闭。异常 session 会在下一次 Run 重新建立，空闲超过 30 分钟的 session 会被回收，应用退出时统一关闭全部持久化 session。
 

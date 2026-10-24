@@ -51,6 +51,8 @@ capabilities:
 
 必填项只有 `schema_version: 2`、`name`、`version`、`description` 和 Markdown 正文。完整字段见 `references/manifest.md`。可直接复制 `templates/AGENT.md` 后改名。
 
+新 Agent 默认将 `max_turns` 设为 `60`。该值限制模型调用轮数，复杂设计专家可以在多个阶段调用工具、根据结果修正并验证；过低的限制容易在任务尚未完成时中止。若省略 `max_turns`，运行时不设置 Agent 级轮数上限，因此只有在明确需要且另有 token、时间或运行预算护栏时才省略。运行轮数上限不能代替对工具 schema 的准确理解，提示词应要求先核对工具输入契约，避免用多轮试字段名的方式探测参数。
+
 ## 编写规则
 
 1. **UTF-8**，以 YAML frontmatter 开头。目录里不要放符号链接。

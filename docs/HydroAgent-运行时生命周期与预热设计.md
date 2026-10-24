@@ -264,7 +264,7 @@ lane_released / lane_retired
 
 | 场景 | 当前行为 |
 | --- | --- |
-| 同一项目、同作用域、同 refs、配置未变化 | 多个 Run 复用同一 stdio session |
+| 同作用域、同 refs、配置未变化 | 多个 Run 复用同一 stdio session |
 | 并发调用 | 默认单并发；配置 `maxConcurrency` 后按值限制，多个 server 取最小值 |
 | Run 完成或取消 | 取消该 Run 的 pending 调用并释放 lease，不关闭共享 session |
 | 配置或 refs 变化 | 旧 session 进入 draining，等待活跃 Run 完成后关闭，下一次 Run 使用新 session |

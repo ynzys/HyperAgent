@@ -9,7 +9,9 @@ $logRoot = Join-Path $stateRoot "logs"
 New-Item -ItemType Directory -Force -Path $logRoot | Out-Null
 Set-ProductEnvValue "DATA_DIR" $dataRoot
 Set-ProductEnvValue "LOG_DIR" $logRoot
-Set-ProductEnvValue "RUNTIME_PORT" "8765"
+$runtimePort = [int]$Product.ports.developmentRuntime
+$vitePort = [int]$Product.ports.viteDevelopment
+Set-ProductEnvValue "RUNTIME_PORT" "$runtimePort"
 
 $backendLog = Join-Path $logRoot "backend.log"
 $backendErrorLog = Join-Path $logRoot "backend.error.log"
@@ -40,7 +42,7 @@ function Wait-ForRuntime([int]$timeoutSeconds) {
     $deadline = (Get-Date).AddSeconds($timeoutSeconds)
     do {
         try {
-            $response = Invoke-RestMethod -Uri "http://127.0.0.1:8765/health" -TimeoutSec 2
+            $response = Invoke-RestMethod -Uri "http://127.0.0.1:$runtimePort/health" -TimeoutSec 2
             if ($response.ok -eq $true) { return $response }
         } catch {
             # Runtime is still starting.
@@ -58,16 +60,16 @@ $backendProcess = $null
 $ownsBackend = $false
 
 try {
-    $portCheck = Get-NetTCPConnection -LocalPort 8765 -State Listen -ErrorAction SilentlyContinue
+    $portCheck = Get-NetTCPConnection -LocalPort $runtimePort -State Listen -ErrorAction SilentlyContinue
     if ($portCheck) {
-        Write-Host "[1/2] 端口 8765 已被占用，复用已有后端..." -ForegroundColor Yellow
+        Write-Host "[1/2] 端口 $runtimePort 已被占用，复用已有后端..." -ForegroundColor Yellow
     } else {
-        Write-Host "[1/2] 启动后端 (port 8765)..." -ForegroundColor Yellow
+        Write-Host "[1/2] 启动后端 (port $runtimePort)..." -ForegroundColor Yellow
         $venvPython = Join-Path $root "backend\.venv\Scripts\python.exe"
         $python = if (Test-Path -LiteralPath $venvPython) { $venvPython } else { Resolve-Executable "python" }
         $backendProcess = Start-Process `
             -FilePath $python `
-            -ArgumentList @("-m", "uvicorn", "app.main:app", "--app-dir", "backend", "--host", "127.0.0.1", "--port", "8765", "--reload") `
+            -ArgumentList @("-m", "uvicorn", "app.main:app", "--app-dir", "backend", "--host", "127.0.0.1", "--port", "$runtimePort", "--reload") `
             -WorkingDirectory $root `
             -RedirectStandardOutput $backendLog `
             -RedirectStandardError $backendErrorLog `
@@ -84,7 +86,7 @@ try {
     }
     Write-Host "  后端已就绪 ✅" -ForegroundColor Green
 
-    Write-Host "[2/2] 启动前端 (port 7173)..." -ForegroundColor Yellow
+    Write-Host "[2/2] 启动前端 (port $vitePort)..." -ForegroundColor Yellow
     Set-Location (Join-Path $root "frontend")
     npm.cmd run dev
     if ($LASTEXITCODE -ne 0) {

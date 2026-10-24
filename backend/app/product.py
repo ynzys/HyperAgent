@@ -44,6 +44,7 @@ TEMP_ATTACHMENT_PREFIX = str(PRODUCT["runtime"]["tempAttachmentPrefix"])
 USER_AGENT = str(PRODUCT["web"]["userAgent"])
 DEFAULT_UPDATE_URL = str(PRODUCT["update"]["defaultUrl"])
 OSS_PREFIX = str(PRODUCT["update"]["ossPrefix"])
+PORTS = PRODUCT["ports"]
 LEGACY_PRODUCT_NAME = str(PRODUCT["migration"]["legacyProductName"])
 LEGACY_TECHNICAL_PREFIX = str(PRODUCT["migration"]["legacyTechnicalPrefix"])
 LEGACY_DATA_DIR_NAME = str(PRODUCT["migration"]["legacyDataDirName"])

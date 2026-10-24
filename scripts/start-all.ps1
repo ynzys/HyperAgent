@@ -12,7 +12,9 @@ $logRoot = Join-Path $stateRoot "logs"
 New-Item -ItemType Directory -Force -Path $logRoot | Out-Null
 Set-ProductEnvValue "DATA_DIR" $dataRoot
 Set-ProductEnvValue "LOG_DIR" $logRoot
-Set-ProductEnvValue "RUNTIME_PORT" "8765"
+$runtimePort = [int]$Product.ports.developmentRuntime
+$vitePort = [int]$Product.ports.viteDevelopment
+Set-ProductEnvValue "RUNTIME_PORT" "$runtimePort"
 
 $backendLog = Join-Path $logRoot "backend.log"
 $backendErrorLog = Join-Path $logRoot "backend.error.log"
@@ -151,24 +153,24 @@ $ownsVite = $false
 
 try {
     Update-SidecarIfNeeded
-    $backendPort = Get-NetTCPConnection -LocalPort 8765 -State Listen -ErrorAction SilentlyContinue
+    $backendPort = Get-NetTCPConnection -LocalPort $runtimePort -State Listen -ErrorAction SilentlyContinue
     if ($backendPort) {
-        Write-Host "[1/3] 端口 8765 已被占用，复用已有后端..." -ForegroundColor Yellow
-        $health = Wait-ForRuntime -port 8765 -timeoutSeconds 10
+        Write-Host "[1/3] 端口 $runtimePort 已被占用，复用已有后端..." -ForegroundColor Yellow
+        $health = Wait-ForRuntime -port $runtimePort -timeoutSeconds 10
     } else {
-        Write-Host "[1/3] 启动后端 (port 8765)..." -ForegroundColor Yellow
+        Write-Host "[1/3] 启动后端 (port $runtimePort)..." -ForegroundColor Yellow
         $venvPython = Join-Path $root "backend\.venv\Scripts\python.exe"
         $python = if (Test-Path -LiteralPath $venvPython) { $venvPython } else { Resolve-Executable "python" }
         $backendProcess = Start-Process `
             -FilePath $python `
             -ArgumentList @(
-                "-m", "uvicorn", "app.main:app", "--app-dir", "backend", "--host", "127.0.0.1", "--port", "8765",
+                "-m", "uvicorn", "app.main:app", "--app-dir", "backend", "--host", "127.0.0.1", "--port", "$runtimePort",
                 # Watch the app package only: watching the repository root makes the reloader
                 # react to test runs, index rebuilds and git churn, which can leave it wedged
                 # with the port open and every request timing out.
                 "--reload", "--reload-dir", (Join-Path $root "backend\app"),
                 # The desktop keeps SSE connections open; bound the graceful
-                # shutdown so a reload cannot leave the reloader holding 8765.
+                # shutdown so a reload cannot leave the reloader holding $runtimePort.
                 "--timeout-graceful-shutdown", "3"
             ) `
             -WorkingDirectory $root `
@@ -177,7 +179,7 @@ try {
             -WindowStyle Hidden `
             -PassThru
         $ownsBackend = $true
-        $health = Wait-ForRuntime -port 8765 -timeoutSeconds 60
+        $health = Wait-ForRuntime -port $runtimePort -timeoutSeconds 60
     }
     if (-not $health) {
         Show-LogTail $backendLog
@@ -188,11 +190,11 @@ try {
     Write-Host "  Runtime data_root: $($health.data_root)" -ForegroundColor DarkGray
     Write-Host "  Runtime log_root: $($health.log_root)" -ForegroundColor DarkGray
 
-    $vitePort = Get-NetTCPConnection -LocalPort 7173 -State Listen -ErrorAction SilentlyContinue
-    if ($vitePort) {
-        Write-Host "[2/3] 端口 7173 已被占用，复用已有前端..." -ForegroundColor Yellow
+    $viteListener = Get-NetTCPConnection -LocalPort $vitePort -State Listen -ErrorAction SilentlyContinue
+    if ($viteListener) {
+        Write-Host "[2/3] 端口 $vitePort 已被占用，复用已有前端..." -ForegroundColor Yellow
     } else {
-        Write-Host "[2/3] 启动前端 Vite (port 7173)..." -ForegroundColor Yellow
+        Write-Host "[2/3] 启动前端 Vite (port $vitePort)..." -ForegroundColor Yellow
         $npm = Resolve-Executable "npm.cmd"
         $viteProcess = Start-Process `
             -FilePath $npm `
@@ -205,7 +207,7 @@ try {
         $ownsVite = $true
         $deadline = (Get-Date).AddSeconds(30)
         do {
-            $viteReady = Get-NetTCPConnection -LocalPort 7173 -State Listen -ErrorAction SilentlyContinue
+            $viteReady = Get-NetTCPConnection -LocalPort $vitePort -State Listen -ErrorAction SilentlyContinue
             if ($viteReady) { break }
             Start-Sleep -Milliseconds 500
         } while ((Get-Date) -lt $deadline)
@@ -218,7 +220,7 @@ try {
     Write-Host "  前端已就绪 ✅" -ForegroundColor Green
 
     Write-Host "  检查 Vite 页面可用性..." -ForegroundColor DarkGray
-    $viteWarmed = Wait-ViteWarmed -port 7173 -timeoutSeconds 180
+    $viteWarmed = Wait-ViteWarmed -port $vitePort -timeoutSeconds 180
     if (-not $viteWarmed) {
         Show-LogTail $viteLog
         Show-LogTail $viteErrorLog

@@ -104,7 +104,7 @@ export function ModelPicker({ conversationId, profiles, modelIdsByProfile, selec
   }
 
   return <div className="model-picker" ref={rootRef}>
-    <button type="button" ref={triggerRef} className="model-picker-trigger" onClick={openPicker} disabled={isDisabled} aria-haspopup="dialog" aria-expanded={open} title={label}>
+    <button type="button" ref={triggerRef} className="model-picker-trigger" onClick={openPicker} disabled={isDisabled} aria-haspopup="dialog" aria-expanded={open} title={label} aria-label={label}>
       <Bot size={16} />
       <span>{label}</span>
       <ChevronDown size={15} />

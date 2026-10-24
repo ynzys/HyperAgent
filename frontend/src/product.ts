@@ -6,7 +6,6 @@ export const PRODUCT_DISPLAY_NAME = productConfig.displayName || productConfig.p
 export const PRODUCT_NAME_UPPER = productConfig.productName.toUpperCase();
 export const PRODUCT_SLUG = productConfig.slug;
 export const TECHNICAL_PREFIX = productConfig.technicalPrefix;
-export const DESKTOP_RUNTIME_PORT = Number(productConfig.runtime.desktopPort);
 export const RUNTIME_WRITE_TOKEN_HEADER = productConfig.runtime.writeTokenHeader;
 export type RuntimeMode = "desktop" | "web";
 const configuredRuntimeMode = (import.meta.env[viteEnvName("MODE")] as string | undefined)?.trim().toLowerCase();

@@ -5,12 +5,17 @@ set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(dirname "$SCRIPT_DIR")"
-PRODUCT_NAME="HydroAgent"
 if command -v python3 >/dev/null 2>&1; then
-  PRODUCT_NAME="$(python3 "$ROOT/scripts/product-config.py" productName 2>/dev/null || printf "%s" "$PRODUCT_NAME")"
+  PRODUCT_PYTHON="$(command -v python3)"
 elif command -v python >/dev/null 2>&1; then
-  PRODUCT_NAME="$(python "$ROOT/scripts/product-config.py" productName 2>/dev/null || printf "%s" "$PRODUCT_NAME")"
+  PRODUCT_PYTHON="$(command -v python)"
+else
+  printf "未找到 python3/python。\n" >&2
+  exit 1
 fi
+PRODUCT_NAME="$("$PRODUCT_PYTHON" "$ROOT/scripts/product-config.py" productName)"
+RUNTIME_PORT="$("$PRODUCT_PYTHON" "$ROOT/scripts/product-config.py" ports.developmentRuntime)"
+VITE_PORT="$("$PRODUCT_PYTHON" "$ROOT/scripts/product-config.py" ports.viteDevelopment)"
 
 C_RED=$'\033[0;31m'
 C_GREEN=$'\033[0;32m'
@@ -38,22 +43,22 @@ kill_tree() {
 
 printf "${C_CYAN}=== %s 停止 ===${C_NC}\n" "$PRODUCT_NAME"
 
-# 1. 停止后端 uvicorn (port 8765)
-printf "${C_YELLOW}[1/3] 停止后端 (port 8765)...${C_NC}\n"
-if port_in_use 8765; then
+# 1. 停止后端 uvicorn (port ${RUNTIME_PORT})
+printf "${C_YELLOW}[1/3] 停止后端 (port ${RUNTIME_PORT})...${C_NC}\n"
+if port_in_use ${RUNTIME_PORT}; then
   # 先按命令匹配 uvicorn（含 --reload 的父进程），再兜底按端口清理监听者
-  UVICORN_PIDS="$(pgrep -f 'uvicorn.*8765' 2>/dev/null || true)"
+  UVICORN_PIDS="$(pgrep -f "uvicorn.*${RUNTIME_PORT}" 2>/dev/null || true)"
   for pid in $UVICORN_PIDS; do
     kill_tree "$pid"
     printf "  ${C_GRAY}停止 PID %s (uvicorn)${C_NC}\n" "$pid"
   done
-  for pid in $(lsof -nP -iTCP:8765 -sTCP:LISTEN -t 2>/dev/null); do
+  for pid in $(lsof -nP -iTCP:${RUNTIME_PORT} -sTCP:LISTEN -t 2>/dev/null); do
     kill_tree "$pid"
-    printf "  ${C_GRAY}停止 PID %s (监听 8765)${C_NC}\n" "$pid"
+    printf "  ${C_GRAY}停止 PID %s (监听 ${RUNTIME_PORT})${C_NC}\n" "$pid"
   done
   sleep 1
-  if port_in_use 8765; then
-    printf "  ${C_RED}后端端口 8765 仍被占用${C_NC}\n"
+  if port_in_use ${RUNTIME_PORT}; then
+    printf "  ${C_RED}后端端口 ${RUNTIME_PORT} 仍被占用${C_NC}\n"
     STOP_FAILED=1
   else
     printf "  ${C_GREEN}后端已停止 ✅${C_NC}\n"
@@ -87,16 +92,16 @@ else
   printf "  ${C_GRAY}Tauri App 未在运行${C_NC}\n"
 fi
 
-# 3. 停止 Vite dev server (port 7173)
-printf "${C_YELLOW}[3/3] 停止前端 Vite (port 7173)...${C_NC}\n"
-if port_in_use 7173; then
-  for pid in $(lsof -nP -iTCP:7173 -sTCP:LISTEN -t 2>/dev/null); do
+# 3. 停止 Vite dev server (port ${VITE_PORT})
+printf "${C_YELLOW}[3/3] 停止前端 Vite (port ${VITE_PORT})...${C_NC}\n"
+if port_in_use ${VITE_PORT}; then
+  for pid in $(lsof -nP -iTCP:${VITE_PORT} -sTCP:LISTEN -t 2>/dev/null); do
     kill_tree "$pid"
     printf "  ${C_GRAY}停止 PID %s (Vite)${C_NC}\n" "$pid"
   done
   sleep 0.5
-  if port_in_use 7173; then
-    printf "  ${C_RED}前端端口 7173 仍被占用${C_NC}\n"
+  if port_in_use ${VITE_PORT}; then
+    printf "  ${C_RED}前端端口 ${VITE_PORT} 仍被占用${C_NC}\n"
     STOP_FAILED=1
   else
     printf "  ${C_GREEN}前端已停止 ✅${C_NC}\n"

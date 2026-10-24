@@ -684,7 +684,7 @@ describe("App transcript scrolling", () => {
     fireEvent.click((await screen.findByText("Existing chat")).closest("button")!);
     await screen.findByText("Just chat normally");
 
-    expect(screen.getByText("Run active")).toBeInTheDocument();
+    expect(screen.getAllByText("Run active")).toHaveLength(2);
     expect(screen.getByText("Model is responding")).toBeInTheDocument();
     expect(screen.queryByText(/Run #9/)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Show event log" })).not.toBeInTheDocument();

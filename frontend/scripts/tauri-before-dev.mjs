@@ -1,7 +1,9 @@
 import net from "node:net";
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 
-const port = 7173;
+const productConfig = JSON.parse(readFileSync(new URL("../../product.config.json", import.meta.url), "utf8"));
+const port = Number(productConfig.ports.viteDevelopment);
 
 function portIsOpen() {
   return new Promise((resolve) => {

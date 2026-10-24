@@ -558,6 +558,37 @@
   line-height: 1.25;
 }
 
+.composer-status-primary {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+
+.composer-run-indicator {
+  padding-bottom: 7px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: var(--font-size-help);
+  line-height: 1.25;
+}
+
+.composer-run-indicator svg {
+  flex: 0 0 auto;
+  color: var(--accent);
+  animation: composer-run-spin 1.1s linear infinite;
+}
+
+@keyframes composer-run-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-run-indicator svg { animation: none; }
+}
+
 .context-usage {
   position: relative;
   margin-left: auto;

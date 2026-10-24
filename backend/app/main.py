@@ -34,6 +34,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from .env_store import LocalEnvStore
 from .product import (
     LOGGER_NAME,
+    PRODUCT,
     PRODUCT_NAME,
     RUNTIME_WRITE_TOKEN_HEADER as PRODUCT_WRITE_TOKEN_HEADER,
     adopt_legacy_process_env,
@@ -487,12 +488,12 @@ async def _restore_persisted_im_bindings() -> None:
     await im_binding_registry.restore(bindings)
 
 RUNTIME_API_HOST = "127.0.0.1"
-RUNTIME_API_PORT = env("RUNTIME_PORT", "8765") or "8765"
+RUNTIME_API_PORT = env("RUNTIME_PORT", str(PRODUCT["ports"]["installedRuntime"])) or str(PRODUCT["ports"]["installedRuntime"])
 RUNTIME_WRITE_TOKEN_HEADER = PRODUCT_WRITE_TOKEN_HEADER
 RUNTIME_WRITE_TOKEN = secrets.token_urlsafe(32)
 ALLOWED_ORIGINS = [
-    "http://127.0.0.1:7173",
-    "http://localhost:7173",
+    f"http://127.0.0.1:{PRODUCT['ports']['viteDevelopment']}",
+    f"http://localhost:{PRODUCT['ports']['viteDevelopment']}",
     # Tauri v2 production webview origins: Windows uses http://tauri.localhost,
     # macOS/Linux use the custom tauri:// scheme. Without the latter, the
     # packaged app's fetches are blocked by CORS ("Load failed").

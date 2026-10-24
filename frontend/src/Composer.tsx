@@ -1,3 +1,4 @@
+import { LoaderCircle } from "lucide-react";
 import { type ClipboardEvent, type FormEvent, type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, type AgentMode, type MessageAttachment, type ModelCapability, type Profile, type Project, type VisionInputState } from "./api";
 import { ComposerActions } from "./ComposerActions";
@@ -236,7 +237,7 @@ export function Composer({ conversationId, project, queueCount, archived, runAct
   }
 
   return <form className="composer" onSubmit={submit}>
-    <div className="composer-status-row"><div><div className="queue-status" role="status">{t("chat.queue", { count: queueCount, noun: queueCount === 1 ? t("chat.queueMessage") : t("chat.queueMessages") })}</div></div><ContextUsageIndicator conversationId={conversationId} draft={draft} conversationRevision={conversationRevision} modelSelectionKey={contextModelKey} canCompact={!archived && !runActive} compacting={compacting} onCompact={() => void onCompact()} /></div>
+    <div className="composer-status-row"><div className="composer-status-primary"><div className="queue-status" role="status">{t("chat.queue", { count: queueCount, noun: queueCount === 1 ? t("chat.queueMessage") : t("chat.queueMessages") })}</div>{runActive && <div className="composer-run-indicator"><LoaderCircle size={16} aria-hidden="true" /><span>{t("chat.runActive")}</span></div>}</div><ContextUsageIndicator conversationId={conversationId} draft={draft} conversationRevision={conversationRevision} modelSelectionKey={contextModelKey} canCompact={!archived && !runActive} compacting={compacting} onCompact={() => void onCompact()} /></div>
     <div className="composer-input-wrap">
       <ComposerInput draft={draft} archived={archived} runActive={runActive} textareaRef={textareaRef} onDraftChange={handleDraftChange} onPaste={pasteImages} onHistoryNavigate={navigateMessageHistory} delegateMentionCandidates={delegateMentionCandidates} onCompleteDelegateMention={completeDelegateMention} pendingImageAttachments={pendingImageAttachments} attachmentUploadCount={attachmentUploadCount} attachmentError={attachmentError} onRemoveImage={(attachment) => void removeImageAttachment(attachment)} />
       <div className="composer-controls">

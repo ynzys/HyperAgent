@@ -913,7 +913,7 @@ pub fn run() {
                     .env(env_name("CLAMAV_DB_DIR"), clamav_db_root.to_string_lossy().to_string())
                     .env(
                         env_name("RUNTIME_PORT"),
-                        product().runtime.desktop_port.to_string(),
+                        product().ports.installed_runtime.to_string(),
                     )
                     .spawn()
                     .map_err(|error| error.to_string())?;
@@ -1036,7 +1036,7 @@ mod tests {
 
     #[test]
     fn packaged_runtime_uses_release_port() {
-        assert_eq!(product().runtime.desktop_port, 8767);
+        assert_eq!(product().ports.installed_runtime, 8767);
     }
 
     #[test]

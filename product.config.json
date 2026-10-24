@@ -13,7 +13,6 @@
   },
   "runtime": {
     "sidecarName": "hydroagent-runtime",
-    "desktopPort": 8767,
     "writeTokenHeader": "X-HydroAgent-Request-Token",
     "attachmentMarkerPrefix": "hydroagent-image-attachment",
     "tempAttachmentPrefix": ".hydroagent-vision-"
@@ -58,5 +57,10 @@
     "legacyUpdateUrl": "hyperagent.updateUrl",
     "legacyUpdateInstalling": "hyperagent.updateInstalling",
     "legacyUpdateProgress": "hyperagent.updateProgress"
+  },
+  "ports": {
+    "developmentRuntime": 8765,
+    "installedRuntime": 8767,
+    "viteDevelopment": 7173
   }
 }

@@ -4,6 +4,8 @@ $ErrorActionPreference = "Stop"
 $ErrorActionPreference = "SilentlyContinue"
 
 $root = Split-Path -Parent $PSScriptRoot
+$runtimePort = [int]$Product.ports.developmentRuntime
+$vitePort = [int]$Product.ports.viteDevelopment
 $rootPrefix = [IO.Path]::GetFullPath($root).TrimEnd("\") + "\"
 
 Write-Host "=== $($Product.productName) 停止 ===" -ForegroundColor Cyan
@@ -18,10 +20,10 @@ function Test-PortFree([int]$port) {
     return -not (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue)
 }
 
-# 1. 停止后端 uvicorn (port 8765)
-Write-Host "[1/3] 停止后端 (port 8765)..." -ForegroundColor Yellow
+# 1. 停止后端 uvicorn (port $runtimePort)
+Write-Host "[1/3] 停止后端 (port $runtimePort)..." -ForegroundColor Yellow
 $uvicornProcs = Get-CimInstance Win32_Process -Filter "Name='python.exe'" |
-    Where-Object { $_.CommandLine -match "uvicorn.*8765" }
+    Where-Object { $_.CommandLine -match "uvicorn.*$runtimePort" }
 if ($uvicornProcs) {
     $uvicornProcs | ForEach-Object {
         Write-Host "  停止 PID $($_.ProcessId) (uvicorn reloader)" -ForegroundColor Gray
@@ -36,10 +38,10 @@ if ($uvicornProcs) {
         Stop-Process -Id $_.ProcessId -Force
     }
     Start-Sleep -Seconds 1
-    if (Test-PortFree 8765) {
+    if (Test-PortFree $runtimePort) {
         Write-Host "  后端已停止 ✅" -ForegroundColor Green
     } else {
-        Write-Host "  后端端口 8765 仍被占用" -ForegroundColor Red
+        Write-Host "  后端端口 $runtimePort 仍被占用" -ForegroundColor Red
         $stopFailed = $true
     }
 } else {
@@ -78,8 +80,8 @@ if ($tauriDevProcs) {
     }
 }
 
-# 3. 停止 Vite dev server (port 7173)
-Write-Host "[3/3] 停止前端 Vite (port 7173)..." -ForegroundColor Yellow
+# 3. 停止 Vite dev server (port $vitePort)
+Write-Host "[3/3] 停止前端 Vite (port $vitePort)..." -ForegroundColor Yellow
 $viteProcs = Get-CimInstance Win32_Process -Filter "Name='node.exe'" |
     Where-Object { $_.CommandLine -match "vite" }
 if ($viteProcs) {
@@ -88,10 +90,10 @@ if ($viteProcs) {
         Stop-Process -Id $_.ProcessId -Force
     }
     Start-Sleep -Milliseconds 500
-    if (Test-PortFree 7173) {
+    if (Test-PortFree $vitePort) {
         Write-Host "  前端已停止 ✅" -ForegroundColor Green
     } else {
-        Write-Host "  前端端口 7173 仍被占用" -ForegroundColor Red
+        Write-Host "  前端端口 $vitePort 仍被占用" -ForegroundColor Red
         $stopFailed = $true
     }
 } else {

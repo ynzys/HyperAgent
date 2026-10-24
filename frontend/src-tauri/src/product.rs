@@ -15,14 +15,18 @@ pub struct ProductPaths {
 pub struct ProductRuntime {
     #[serde(rename = "sidecarName")]
     pub sidecar_name: String,
-    #[serde(rename = "desktopPort")]
-    pub desktop_port: u16,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct ProductMigration {
     #[serde(rename = "legacyDataDirName")]
     pub legacy_data_dir_name: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ProductPorts {
+    #[serde(rename = "installedRuntime")]
+    pub installed_runtime: u16,
 }
 
 #[derive(Debug, Deserialize)]
@@ -33,6 +37,7 @@ pub struct ProductConfig {
     pub technical_prefix: String,
     pub paths: ProductPaths,
     pub runtime: ProductRuntime,
+    pub ports: ProductPorts,
     pub migration: ProductMigration,
 }
 

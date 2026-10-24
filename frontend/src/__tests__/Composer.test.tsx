@@ -1,4 +1,4 @@
-﻿import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Composer, type ComposerSessionState } from "../Composer";
@@ -154,6 +154,12 @@ describe("Composer project tool permissions", () => {
     expect(await screen.findByRole("button", { name: "Project tool permission: Full access" })).toBeInTheDocument();
     await act(async () => { requests[1].resolve(controlledPolicy); });
     expect(screen.getByRole("button", { name: "Project tool permission: Full access" })).toBeInTheDocument();
+
+    view.rerender(<Composer {...props} runActive />);
+    expect(screen.getByText("Run active")).toBeInTheDocument();
+    expect(document.querySelector(".composer-run-indicator svg")).toBeInTheDocument();
+    view.rerender(<Composer {...props} />);
+    expect(screen.queryByText("Run active")).not.toBeInTheDocument();
   });
 
   it("retains the last successful policy when a menu refresh fails", async () => {

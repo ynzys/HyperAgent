@@ -18,6 +18,8 @@ fi
 PRODUCT_NAME="$("$PRODUCT_PYTHON" "$ROOT/scripts/product-config.py" productName)"
 TECHNICAL_PREFIX="$("$PRODUCT_PYTHON" "$ROOT/scripts/product-config.py" technicalPrefix)"
 DATA_DIR_NAME="$("$PRODUCT_PYTHON" "$ROOT/scripts/product-config.py" paths.dataDirName)"
+RUNTIME_PORT="$("$PRODUCT_PYTHON" "$ROOT/scripts/product-config.py" ports.developmentRuntime)"
+VITE_PORT="$("$PRODUCT_PYTHON" "$ROOT/scripts/product-config.py" ports.viteDevelopment)"
 DATA_DIR_ENV="${TECHNICAL_PREFIX}_DATA_DIR"
 LOG_DIR_ENV="${TECHNICAL_PREFIX}_LOG_DIR"
 RUNTIME_PORT_ENV="${TECHNICAL_PREFIX}_RUNTIME_PORT"
@@ -35,7 +37,7 @@ mkdir -p "$LOG_ROOT"
 
 export "${DATA_DIR_ENV}=${DATA_ROOT}"
 export "${LOG_DIR_ENV}=${LOG_ROOT}"
-export "${RUNTIME_PORT_ENV}=8765"
+export "${RUNTIME_PORT_ENV}=${RUNTIME_PORT}"
 
 BACKEND_LOG="$LOG_ROOT/backend.log"
 BACKEND_ERR="$LOG_ROOT/backend.error.log"
@@ -258,11 +260,11 @@ if ! ensure_clamav; then
 fi
 
 HEALTH=""
-if port_in_use 8765; then
-  printf "${C_YELLOW}[1/3] 端口 8765 已被占用，复用已有后端...${C_NC}\n"
-  HEALTH="$(wait_for_runtime 8765 10)"
+if port_in_use ${RUNTIME_PORT}; then
+  printf "${C_YELLOW}[1/3] 端口 ${RUNTIME_PORT} 已被占用，复用已有后端...${C_NC}\n"
+  HEALTH="$(wait_for_runtime ${RUNTIME_PORT} 10)"
 else
-  printf "${C_YELLOW}[1/3] 启动后端 (port 8765)...${C_NC}\n"
+  printf "${C_YELLOW}[1/3] 启动后端 (port ${RUNTIME_PORT})...${C_NC}\n"
   # 优先使用后端 venv（含 uvicorn），再回退到系统 python3/python
   if [ -x "$ROOT/backend/.venv/bin/python" ]; then
     PYTHON="$ROOT/backend/.venv/bin/python"
@@ -275,11 +277,11 @@ else
   fi
   (
     cd "$ROOT" || exit 1
-    exec "$PYTHON" -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8765 --reload
+    exec "$PYTHON" -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port ${RUNTIME_PORT} --reload
   ) >"$BACKEND_LOG" 2>"$BACKEND_ERR" &
   BACKEND_PID=$!
   OWNS_BACKEND=1
-  HEALTH="$(wait_for_runtime 8765 60)"
+  HEALTH="$(wait_for_runtime ${RUNTIME_PORT} 60)"
 fi
 
 if [ -z "$HEALTH" ]; then
@@ -300,17 +302,17 @@ if [ -z "$NPM" ]; then
   exit 1
 fi
 
-if port_in_use 7173; then
-  printf "${C_YELLOW}[2/3] 端口 7173 已被占用，复用已有前端...${C_NC}\n"
+if port_in_use ${VITE_PORT}; then
+  printf "${C_YELLOW}[2/3] 端口 ${VITE_PORT} 已被占用，复用已有前端...${C_NC}\n"
 else
-  printf "${C_YELLOW}[2/3] 启动前端 Vite (port 7173)...${C_NC}\n"
+  printf "${C_YELLOW}[2/3] 启动前端 Vite (port ${VITE_PORT})...${C_NC}\n"
   (
     cd "$ROOT/frontend" || exit 1
     exec "$NPM" run dev
   ) >"$VITE_LOG" 2>"$VITE_ERR" &
   VITE_PID=$!
   OWNS_VITE=1
-  if ! wait_for_port 7173 30; then
+  if ! wait_for_port ${VITE_PORT} 30; then
     show_log_tail "$VITE_LOG"
     show_log_tail "$VITE_ERR"
     printf "${C_RED}Vite 启动失败或超时。${C_NC}\n"

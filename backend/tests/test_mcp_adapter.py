@@ -250,3 +250,134 @@ def test_release_run_wakes_waiting_reconnection(tmp_path):
     finally:
         worker.join(timeout=4)
         toolset.close()
+
+
+@pytest.mark.parametrize("url, direct", [
+    ("http://127.0.0.1/mcp", True),
+    ("http://127.0.0.2/mcp", True),
+    ("http://localhost/mcp", True),
+    ("http://localhost./mcp", True),
+    ("http://0.0.0.0/mcp", True),
+    ("http://10.1.2.3/mcp", True),
+    ("http://192.168.112.132/mcp", True),
+    ("http://172.16.0.1/mcp", True),
+    ("http://172.31.255.254/mcp", True),
+    ("http://169.254.10.20/mcp", True),
+    ("http://[::1]/mcp", True),
+    ("http://[fd12::1]/mcp", True),
+    ("http://[fc00::1]/mcp", True),
+    ("http://[fe80::1]/mcp", True),
+    ("http://[::ffff:192.168.1.1]/mcp", True),
+    ("http://ontology-server/mcp", True),
+    ("http://ontology-server.LOCAL./mcp", True),
+    ("http://test.localhost/mcp", True),
+    ("https://example.test/mcp", False),
+    ("https://10.example.com/mcp", False),
+    ("https://192.168.example.com/mcp", False),
+    ("https://172.16.example.com/mcp", False),
+    ("http://172.15.255.255/mcp", False),
+    ("http://172.32.0.1/mcp", False),
+    ("http://8.8.8.8/mcp", False),
+    ("http://[2606:4700:4700::1111]/mcp", False),
+    ("http://[::ffff:8.8.8.8]/mcp", False),
+    ("http://192.0.2.1/mcp", False),
+    ("http://100.64.0.1/mcp", False),
+    ("http://224.0.0.1/mcp", False),
+    ("http://[invalid/mcp", False),
+    ("/mcp", False),
+])
+def test_mcp_direct_url_detection(url, direct):
+    from app.mcp_adapter import _is_direct_url
+
+    assert _is_direct_url(url) is direct
+
+
+@pytest.mark.parametrize("transport", ["sse", "streamable_http"])
+@pytest.mark.parametrize("host", ["192.168.112.132", "ontology-server.local"])
+def test_lan_http_request_bypasses_environment_proxy(monkeypatch, transport, host):
+    import anyio
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(self.headers["X-MCP-Token"].encode())
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    original_connect_tcp = anyio.connect_tcp
+
+    async def connect_tcp(*, remote_host, **kwargs):
+        # Redirect only the test endpoint to our real local TCP server.
+        # Any accidental proxy connection still targets the closed proxy port.
+        if remote_host == host:
+            remote_host = "127.0.0.1"
+        return await original_connect_tcp(remote_host=remote_host, **kwargs)
+
+    monkeypatch.setattr(anyio, "connect_tcp", connect_tcp)
+    for key in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+        monkeypatch.setenv(key, "http://127.0.0.1:1")
+    monkeypatch.setenv("NO_PROXY", "")
+    connection = connection_from_config({
+        "type": transport,
+        "url": f"http://{host}:{server.server_port}/mcp",
+        "headers": {"X-MCP-Token": "test-token"},
+    })
+
+    async def request():
+        async with connection["httpx_client_factory"](
+            headers=connection["headers"], timeout=2,
+        ) as client:
+            response = await client.get(connection["url"])
+            assert response.status_code == 200
+            assert response.text == "test-token"
+
+    try:
+        asyncio.run(request())
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=2)
+
+
+@pytest.mark.parametrize("transport", ["sse", "streamable_http"])
+def test_public_mcp_endpoint_keeps_default_client(monkeypatch, transport):
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:1")
+    connection = connection_from_config({
+        "type": transport, "url": "https://10.example.com/mcp",
+    })
+    assert "httpx_client_factory" not in connection
+
+
+@pytest.mark.parametrize("variable", ["SSL_CERT_FILE", "SSL_CERT_DIR"])
+def test_direct_mcp_client_preserves_environment_ca(monkeypatch, variable):
+    import ssl
+    import certifi
+
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+    value = certifi.where() if variable == "SSL_CERT_FILE" else str(Path(certifi.where()).parent)
+    monkeypatch.setenv(variable, value)
+    original_create_context = ssl.create_default_context
+    calls = []
+
+    def create_context(*args, **kwargs):
+        calls.append(kwargs)
+        return original_create_context(*args, **kwargs)
+
+    monkeypatch.setattr(ssl, "create_default_context", create_context)
+    connection = connection_from_config({"type": "sse", "url": "https://192.168.1.1/mcp"})
+
+    async def open_client():
+        async with connection["httpx_client_factory"]() as client:
+            assert client.trust_env is False
+
+    asyncio.run(open_client())
+    argument = "cafile" if variable == "SSL_CERT_FILE" else "capath"
+    assert any(call.get(argument) == value for call in calls)

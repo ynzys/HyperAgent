@@ -7,6 +7,7 @@ import re
 import asyncio
 import threading
 import time
+from ipaddress import ip_address, ip_network
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from contextlib import AsyncExitStack
@@ -27,6 +28,9 @@ except ImportError:  # pragma: no cover - MCP HTTP transports require httpx
 _ENV_REF = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-(.*?))?\}")
 
 _LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost", "0.0.0.0", "[::1]"}
+_LAN_NETWORKS = tuple(ip_network(value) for value in (
+    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7",
+))
 
 
 def _is_loopback_url(value: str) -> bool:
@@ -43,9 +47,42 @@ def _is_loopback_url(value: str) -> bool:
     return host in _LOOPBACK_HOSTS
 
 
+def _is_direct_url(value: str) -> bool:
+    """Recognize local/LAN endpoints without resolving arbitrary DNS names."""
+
+    if _is_loopback_url(value):
+        return True
+    try:
+        host = (urlsplit(value).hostname or "").lower().rstrip(".")
+    except ValueError:
+        return False
+    if not host:
+        return False
+    try:
+        address = ip_address(host)
+    except ValueError:
+        # Single-label names and mDNS .local names normally belong to the LAN.
+        # Never infer an IP range from a domain prefix such as 10.example.com.
+        return bool(host) and ":" not in host and (
+            "." not in host or host.endswith(".local") or host.endswith(".localhost")
+        )
+    if address.version == 6 and address.ipv4_mapped is not None:
+        address = address.ipv4_mapped
+    return address.is_loopback or address.is_link_local or any(
+        address.version == network.version and address in network
+        for network in _LAN_NETWORKS
+    )
+
+
 def _loopback_http_client_factory(headers=None, timeout=None, auth=None):
-    """httpx.AsyncClient factory that ignores proxy environment for loopback MCP."""
-    return httpx.AsyncClient(headers=headers, timeout=timeout, auth=auth, trust_env=False)
+    """Bypass environment proxies while preserving environment CA settings."""
+    # The transport reads SSL_CERT_FILE/SSL_CERT_DIR but does not discover
+    # proxies. Proxy discovery belongs to AsyncClient and is disabled there.
+    transport = httpx.AsyncHTTPTransport(trust_env=True)
+    return httpx.AsyncClient(
+        headers=headers, timeout=timeout, auth=auth,
+        transport=transport, trust_env=False,
+    )
 
 
 class McpToolDescriptor(BaseModel):
@@ -141,8 +178,8 @@ def connection_from_config(config: Mapping[str, Any]) -> dict[str, Any]:
     else:
         connection["url"] = _expand(str(config["url"]), field="url", variables=variables)
         connection["headers"] = _expanded_mapping(config.get("headers", {}), field="headers", variables=variables)
-        if httpx is not None and _is_loopback_url(connection["url"]):
-            # Local HTTP MCP servers must not be routed through a system proxy.
+        if httpx is not None and _is_direct_url(connection["url"]):
+            # Local and LAN HTTP MCP servers must bypass environment proxies.
             connection["httpx_client_factory"] = _loopback_http_client_factory
     return connection
 

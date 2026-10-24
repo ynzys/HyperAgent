@@ -11,7 +11,7 @@ def main() -> None:
     uvicorn.run(
         "app.main:app",
         host="127.0.0.1",
-        port=int(env("RUNTIME_PORT", str(PORTS["installedRuntime"])) or str(PORTS["installedRuntime"])),
+        port=int(env("RUNTIME_PORT", str(PORTS["developmentRuntime"])) or str(PORTS["developmentRuntime"])),
         log_level=env("LOG_LEVEL", "info") or "info",
     )
 

@@ -488,7 +488,8 @@ async def _restore_persisted_im_bindings() -> None:
     await im_binding_registry.restore(bindings)
 
 RUNTIME_API_HOST = "127.0.0.1"
-RUNTIME_API_PORT = env("RUNTIME_PORT", str(PRODUCT["ports"]["installedRuntime"])) or str(PRODUCT["ports"]["installedRuntime"])
+# Source launches use the development port; Tauri supplies the installed port explicitly.
+RUNTIME_API_PORT = env("RUNTIME_PORT", str(PRODUCT["ports"]["developmentRuntime"])) or str(PRODUCT["ports"]["developmentRuntime"])
 RUNTIME_WRITE_TOKEN_HEADER = PRODUCT_WRITE_TOKEN_HEADER
 RUNTIME_WRITE_TOKEN = secrets.token_urlsafe(32)
 ALLOWED_ORIGINS = [

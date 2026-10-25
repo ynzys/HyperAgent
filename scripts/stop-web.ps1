@@ -19,7 +19,7 @@ foreach ($name in @("web-backend.pid", "web-vite.pid")) {
     Remove-Item -LiteralPath $pidPath -Force
 }
 
-$remaining = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object LocalPort -in 8766, 7174)
+$remaining = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object LocalPort -in $Product.ports.webDevelopmentRuntime, $Product.ports.webViteDevelopment)
 if ($remaining.Count -gt 0) {
     throw "实验 Web 服务仍占用端口: $($remaining.LocalPort -join ', ')"
 }

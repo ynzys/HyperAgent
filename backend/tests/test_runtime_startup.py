@@ -24,6 +24,8 @@ def test_runtime_entry_and_host_validation_use_the_same_port(tmp_path, runtime_p
         env_name("DATA_DIR"): str(tmp_path / "data"),
         env_name("LOG_DIR"): str(tmp_path / "logs"),
         "PYTHONIOENCODING": "utf-8",
+        env_name("PUBLISH_DIR"): os.environ[env_name("PUBLISH_DIR")],
+        env_name("PUBLISH_PORT"): os.environ[env_name("PUBLISH_PORT")],
     })
     if runtime_port is not None:
         child_env[env_name("RUNTIME_PORT")] = runtime_port

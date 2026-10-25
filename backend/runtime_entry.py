@@ -2,12 +2,24 @@
 
 from __future__ import annotations
 
-import uvicorn
+import sys
 
 from app.product import PORTS, env
 
 
 def main() -> None:
+    if sys.argv[1:2] == ["--publisher-admin"]:
+        from app.publishing import admin_main
+        sys.argv.pop(1)
+        admin_main()
+        return
+    if sys.argv[1:2] == ["--publisher"]:
+        from app.publisher_server import main as publisher_main
+        sys.argv.pop(1)
+        publisher_main()
+        return
+    import uvicorn
+
     uvicorn.run(
         "app.main:app",
         host="127.0.0.1",

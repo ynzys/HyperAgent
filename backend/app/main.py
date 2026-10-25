@@ -101,6 +101,7 @@ from .store import Store
 from .web_access import TAVILY_API_KEY_ENV
 from .web_mode import WebConfigurationError, WebModeConfig, create_web_project_directory, web_mode_enabled
 from .web_static import mount_web_static
+from .publishing import get_local_publisher
 
 logger = logging.getLogger(f"{LOGGER_NAME}.api")
 
@@ -539,6 +540,10 @@ async def lifespan(_app: FastAPI):
     prewarm_task = asyncio.create_task(prewarm_runtime_dependencies())
     schedule_scheduler.start()
     try:
+        try:
+            await asyncio.to_thread(get_local_publisher(STATE_ROOT).start)
+        except (OSError, ValueError, RuntimeError):
+            logger.exception("Independent publisher unavailable; host remains usable, publishing tools will report the error")
         yield
     finally:
         try:

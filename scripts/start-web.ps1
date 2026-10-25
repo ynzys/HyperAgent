@@ -8,8 +8,8 @@ $webRoot = Join-Path $env:USERPROFILE "$($Product.paths.dataDirName)-web-dev"
 $dataRoot = Join-Path $webRoot "data"
 $projectRoot = Join-Path $webRoot "projects"
 $logRoot = Join-Path $webRoot "logs"
-$backendPort = 8766
-$vitePort = 7174
+$backendPort = [int]$Product.ports.webDevelopmentRuntime
+$vitePort = [int]$Product.ports.webViteDevelopment
 $venvPython = Join-Path $root "backend\.venv\Scripts\python.exe"
 $python = if (Test-Path -LiteralPath $venvPython) { $venvPython } else { "python" }
 $backendLog = Join-Path $logRoot "backend.log"
@@ -19,6 +19,7 @@ $viteErrorLog = Join-Path $logRoot "vite.error.log"
 
 New-Item -ItemType Directory -Force -Path $projectRoot, $logRoot | Out-Null
 $env:HYDROAGENT_MODE = "web"
+$env:HYDROAGENT_ENVIRONMENT = "web-development"
 $env:HYDROAGENT_DATA_DIR = $dataRoot
 $env:HYDROAGENT_WEB_DATA_DIR = $dataRoot
 $env:HYDROAGENT_WEB_PROJECT_ROOT = $projectRoot

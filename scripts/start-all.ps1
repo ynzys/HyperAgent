@@ -13,6 +13,8 @@ New-Item -ItemType Directory -Force -Path $logRoot | Out-Null
 Set-ProductEnvValue "DATA_DIR" $dataRoot
 Set-ProductEnvValue "LOG_DIR" $logRoot
 $runtimePort = [int]$Product.ports.developmentRuntime
+$env:HYDROAGENT_MODE = "desktop"
+$env:HYDROAGENT_ENVIRONMENT = "desktop-development"
 $vitePort = [int]$Product.ports.viteDevelopment
 Set-ProductEnvValue "RUNTIME_PORT" "$runtimePort"
 

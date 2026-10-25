@@ -11,6 +11,8 @@ EnvironmentFile=-/etc/hydroagent-web/web.env
 ExecStart=/opt/hydroagent-web/bin/hydroagent-web
 Restart=on-failure
 RestartSec=5
+# The detached publisher must survive stopping/restarting the host service.
+KillMode=process
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=full

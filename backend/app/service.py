@@ -38,7 +38,8 @@ from .skills import SkillManager, SkillSources, _tree_fingerprint
 from .mcp import McpManager
 from .store import Store
 from .product import PRODUCT_NAME
-from .tooling import BuiltinToolCatalog
+from .tooling import BuiltinToolCatalog, ToolBundle
+from .publishing import create_publishing_bundle, get_local_publisher
 from .web_access import WEB_ACCESS_CAPABILITY, create_web_access_bundle
 from .web_research import (
     DEFAULT_WEB_RESEARCH_MAX_CALLS_PER_RUN,
@@ -1291,7 +1292,11 @@ class RuntimeService:
                     mcp_capability_refs=mcp_capability_refs,
                     mcp_tool_filters=mcp_tool_filters,
                     builtin_capability_refs=builtin_capability_refs,
-                    builtin_tool_bundle=(
+                    builtin_tool_bundle=ToolBundle.combine(
+                        create_publishing_bundle(
+                            get_local_publisher(self.store.path.parent),
+                            Path(project.canonical_path), project.id,
+                        ) if agent_mode != "direct" or inherits_parent else ToolBundle(),
                         self.builtin_tool_catalog.resolve(
                             builtin_capability_refs,
                             run_id=run_id,
@@ -1305,7 +1310,7 @@ class RuntimeService:
                             attachments=attachments,
                         )
                         if builtin_capability_refs
-                        else None
+                        else ToolBundle(),
                     ),
                     agent_builtin_tool_bundle=(
                         self.builtin_tool_catalog.resolve(

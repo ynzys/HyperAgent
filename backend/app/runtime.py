@@ -4995,7 +4995,7 @@ class DeepAgentsAdapter:
                                             system_prompt=(
                                                 _direct_agent_prompt(
                                                     str(request.agent_profile.get("instructions", "")),
-                                                )
+                                                ) + ("\n\n" + " ".join(tool_instructions) if tool_instructions else "")
                                                 if direct_agent
                                                 else _system_prompt_for_run(
                                                     policy,

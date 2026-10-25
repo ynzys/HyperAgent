@@ -9,6 +9,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 : "${HYDROAGENT_LOG_DIR:=/var/log/hydroagent-web}"
 
 export HYDROAGENT_MODE=web
+export HYDROAGENT_ENVIRONMENT=web-installed
 export HYDROAGENT_DATA_DIR="${HYDROAGENT_WEB_DATA_DIR}"
 export HYDROAGENT_WEB_DATA_DIR
 export HYDROAGENT_WEB_PROJECT_ROOT

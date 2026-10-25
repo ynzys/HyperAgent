@@ -32,7 +32,10 @@ if ($uvicornProcs) {
     # uvicorn reloader 的子进程（multiprocessing worker）继承 socket，
     # 需要一并清理，否则端口会被残留 worker 占用
     $workerProcs = Get-CimInstance Win32_Process -Filter "Name='python.exe'" |
-        Where-Object { $_.ParentProcessId -in $uvicornProcs.ProcessId }
+        Where-Object {
+            $_.ParentProcessId -in $uvicornProcs.ProcessId -and
+            $_.CommandLine -notmatch '(--publisher\b|publisher-[a-f0-9]+\.py)'
+        }
     $workerProcs | ForEach-Object {
         Write-Host "  停止 PID $($_.ProcessId) (uvicorn worker)" -ForegroundColor Gray
         Stop-Process -Id $_.ProcessId -Force
@@ -82,8 +85,10 @@ if ($tauriDevProcs) {
 
 # 3. 停止 Vite dev server (port $vitePort)
 Write-Host "[3/3] 停止前端 Vite (port $vitePort)..." -ForegroundColor Yellow
+$viteProcessIds = @(Get-NetTCPConnection -LocalPort $vitePort -State Listen -ErrorAction SilentlyContinue |
+    Select-Object -ExpandProperty OwningProcess -Unique)
 $viteProcs = Get-CimInstance Win32_Process -Filter "Name='node.exe'" |
-    Where-Object { $_.CommandLine -match "vite" }
+    Where-Object { $_.ProcessId -in $viteProcessIds -and $_.CommandLine -match "vite" }
 if ($viteProcs) {
     $viteProcs | ForEach-Object {
         Write-Host "  停止 PID $($_.ProcessId) (Vite)" -ForegroundColor Gray
@@ -115,4 +120,4 @@ if ($stopFailed) {
     exit 1
 }
 
-Write-Host "`n=== 所有服务已停止 ===" -ForegroundColor Green
+Write-Host "`n=== 桌面开发服务已停止，独立网页发布服务保持运行 ===" -ForegroundColor Green

@@ -61,6 +61,10 @@
   "ports": {
     "developmentRuntime": 8765,
     "installedRuntime": 8767,
-    "viteDevelopment": 7173
+    "viteDevelopment": 7173,
+    "webInstalledRuntime": 8766,
+    "webDevelopmentRuntime": 8768,
+    "webViteDevelopment": 7174,
+    "publisher": 8770
   }
 }

@@ -74,7 +74,8 @@ def test_service_approves_identical_parent_and_child_reads_independently(tmp_pat
         approval_ids = set()
         for index, name in enumerate(["read_file", "task", "read_file"]):
             approval = None
-            for _ in range(300):
+            deadline = asyncio.get_running_loop().time() + 5
+            while approval is None:
                 pending = [
                     item for item in store.conversation_detail(conversation.id).approvals
                     if item.status.value == "pending" and item.id not in approval_ids
@@ -82,8 +83,16 @@ def test_service_approves_identical_parent_and_child_reads_independently(tmp_pat
                 if pending:
                     approval = pending[0]
                     break
+                if asyncio.get_running_loop().time() >= deadline:
+                    approvals = [
+                        (item.id, item.status.value, item.action_payload.get("tools", [{}])[0].get("name"))
+                        for item in store.conversation_detail(conversation.id).approvals
+                    ]
+                    pytest.fail(
+                        f"approval {index + 1} was not created within 5s; "
+                        f"run={store.run(run.id).status.value}, approvals={approvals}"
+                    )
                 await asyncio.sleep(0.01)
-            assert approval is not None, f"approval {index + 1} was not created"
             approval_ids.add(approval.id)
             assert approval.action_payload["tools"][0]["name"] == name
             interrupt_id = approval.action_payload["interrupt_id"]

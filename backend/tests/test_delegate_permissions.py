@@ -85,7 +85,7 @@ def test_service_approves_identical_parent_and_child_reads_independently(tmp_pat
                     break
                 if asyncio.get_running_loop().time() >= deadline:
                     approvals = [
-                        (item.id, item.status.value, item.action_payload.get("tools", [{}])[0].get("name"))
+                        (item.id, item.status.value, (item.action_payload.get("tools") or [{}])[0].get("name"))
                         for item in store.conversation_detail(conversation.id).approvals
                     ]
                     pytest.fail(

@@ -1,6 +1,6 @@
 # HydroAgent Web 模式与多用户改造详细设计
 
-> 状态：当前实施基线（2026-10-09）
+> 状态：历史 Web 启动与部署设计基线（2026-10-09）。账号、访问 Key、权限和交付顺序已由 [Web 服务与统一访问 Key 总体设计（2026-10-26）](HydroAgent-Web服务与统一访问Key总体设计-2026-10-26.md) 取代；本文保留为背景参考。
 >
 > 本文根据“通过 HTTP 复用现有 HydroAgent Python 后端、暂不拆分桌面执行主链路”的决策，取代《HydroAgent Runtime Package 与实验性 Web App 实施计划》作为 Web 交付顺序的依据。SDK/App 边界规划保留为长期架构参考；已完成的 Runtime SDK 合同、独立 Runtime 和桌面 adapter 保留为实验，不是 Web 第一版的依赖。
 

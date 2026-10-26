@@ -1,0 +1,583 @@
+"""Web-only authentication API; never mounted by the desktop profile."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import hmac
+import logging
+import os
+import secrets
+import sqlite3
+import smtplib
+import threading
+import time
+from collections import defaultdict, deque
+from functools import lru_cache
+from datetime import UTC, datetime
+from email.message import EmailMessage
+from email.utils import formataddr
+from pathlib import Path
+from smtplib import SMTP, SMTP_SSL
+from typing import Callable
+from urllib.parse import urlsplit
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel, ConfigDict, Field
+
+from .web_identity import IdentityError, WebAccount, WebIdentityStore, digest_token
+from .env_store import LocalEnvStore
+
+logger = logging.getLogger("hydroagent.web_auth")
+SESSION_COOKIE = "__Host-hydroagent_session"
+CSRF_COOKIE = "__Host-hydroagent_csrf"
+_CSRF_HEADER = "x-hydroagent-csrf"
+_GENERIC_REGISTER_MESSAGE = "If registration can proceed, check the supplied address for next steps."
+
+
+class AuthRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    login: str = Field(min_length=1, max_length=64)
+    email: str = Field(min_length=3, max_length=254)
+    display_name: str = Field(min_length=1, max_length=120)
+    password: str = Field(min_length=12, max_length=128)
+    password_confirm: str = Field(min_length=12, max_length=128)
+
+
+class LoginRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    login: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=128)
+
+
+class VerifyEmailRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    token: str = Field(min_length=32, max_length=256)
+
+
+class PasswordResetRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    email: str = Field(min_length=3, max_length=254)
+
+
+class PasswordResetConfirmRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    token: str = Field(min_length=32, max_length=256)
+    new_password: str = Field(min_length=12, max_length=128)
+
+
+class AccountDeletionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    password: str = Field(min_length=1, max_length=128)
+    confirm: str = Field(pattern="^DELETE MY ACCOUNT$")
+
+
+class AdminAccountStatusRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    status: str = Field(pattern="^(active|disabled|deleting)$")
+    password: str | None = Field(default=None, min_length=1, max_length=128)
+
+
+class SmtpSettingsRequest(BaseModel):
+    # Older open Web tabs may still submit the read-only password_configured
+    # field returned by GET. Ignore that compatibility field on save.
+    model_config = ConfigDict(extra="ignore")
+    host: str = Field(min_length=1, max_length=255)
+    port: int = Field(ge=1, le=65535)
+    tls: str = Field(pattern="^(implicit|starttls|none)$")
+    from_address: str = Field(min_length=3, max_length=254)
+    username: str = Field(max_length=254)
+    password: str = Field(default="", max_length=512)
+
+
+class SmtpDeliveryError(RuntimeError):
+    """A safe, coarse SMTP failure class exposed only to administrators."""
+
+    def __init__(self, category: str) -> None:
+        super().__init__(category)
+        self.category = category
+
+
+class RegistrationEmailSender:
+    """SMTP adapter configured from process environment; never logs tokens."""
+
+    def __init__(self, environ: dict[str, str] | None = None) -> None:
+        self._env = os.environ if environ is None else environ
+
+    def configured(self) -> bool:
+        return all(self._env.get(key, "").strip() for key in ("HYDROAGENT_WEB_SMTP_HOST", "HYDROAGENT_WEB_SMTP_FROM"))
+
+    def send_verification(self, email: str, token: str, public_origin: str) -> None:
+        self._send_action_email(
+            email=email,
+            token=token,
+            public_origin=public_origin,
+            subject="Verify your HydroAgent account",
+            action="verify-email",
+            instruction="Complete registration by opening this link within 24 hours:",
+        )
+
+    def send_password_reset(self, email: str, token: str, public_origin: str) -> None:
+        self._send_action_email(
+            email=email,
+            token=token,
+            public_origin=public_origin,
+            subject="Reset your HydroAgent password",
+            action="reset-password",
+            instruction="Reset your password by opening this link within 24 hours:",
+        )
+
+    def _send_action_email(
+        self, *, email: str, token: str, public_origin: str, subject: str, action: str, instruction: str,
+    ) -> None:
+        if not self.configured():
+            raise RuntimeError("Web registration email transport is not configured")
+        host = self._env["HYDROAGENT_WEB_SMTP_HOST"].strip()
+        sender = self._env["HYDROAGENT_WEB_SMTP_FROM"].strip()
+        origin = public_origin.rstrip("/")
+        parsed = urlsplit(origin)
+        if parsed.scheme != "https" and self._env.get("HYDROAGENT_ENVIRONMENT", "").lower() not in {"development", "web-development", "test"}:
+            raise RuntimeError("Public Web origin must use HTTPS")
+        message = EmailMessage()
+        message["Subject"] = subject
+        message["From"] = sender
+        message["To"] = email
+        message.set_content(
+            f"{instruction}\n"
+            f"{origin}/#/{action}?token={token}\n"
+            "If you did not request an account, you can ignore this message."
+        )
+        port = int(self._env.get("HYDROAGENT_WEB_SMTP_PORT", "465"))
+        username = self._env.get("HYDROAGENT_WEB_SMTP_USERNAME", "").strip()
+        password = self._env.get("HYDROAGENT_WEB_SMTP_PASSWORD", "")
+        timeout = float(self._env.get("HYDROAGENT_WEB_SMTP_TIMEOUT", "10"))
+        use_ssl = self._env.get("HYDROAGENT_WEB_SMTP_TLS", "implicit").lower() == "implicit"
+        client_type = SMTP_SSL if use_ssl else SMTP
+        try:
+            with client_type(host, port, timeout=timeout) as client:
+                if not use_ssl and self._env.get("HYDROAGENT_WEB_SMTP_TLS", "starttls").lower() == "starttls":
+                    client.starttls()
+                if username:
+                    client.login(username, password)
+                client.send_message(message)
+        except smtplib.SMTPAuthenticationError as exc:
+            raise SmtpDeliveryError("authentication") from exc
+        except smtplib.SMTPServerDisconnected as exc:
+            raise SmtpDeliveryError("connection") from exc
+        except (TimeoutError, OSError) as exc:
+            raise SmtpDeliveryError("connection") from exc
+        except smtplib.SMTPException as exc:
+            raise SmtpDeliveryError("server") from exc
+
+
+class SlidingWindowLimiter:
+    def __init__(self, *, limit: int, window_seconds: int, max_keys: int = 10000) -> None:
+        self.limit = limit
+        self.window_seconds = window_seconds
+        self.max_keys = max_keys
+        self._events: dict[str, deque[float]] = defaultdict(deque)
+        self._lock = threading.Lock()
+
+    def allow(self, key: str, *, now: float | None = None) -> bool:
+        timestamp = time.monotonic() if now is None else now
+        cutoff = timestamp - self.window_seconds
+        with self._lock:
+            events = self._events.get(key)
+            if events is None:
+                if len(self._events) >= self.max_keys:
+                    oldest_key = min(self._events, key=lambda item: self._events[item][-1] if self._events[item] else 0)
+                    self._events.pop(oldest_key, None)
+                events = self._events[key]
+            while events and events[0] <= cutoff:
+                events.popleft()
+            if len(events) >= self.limit:
+                return False
+            events.append(timestamp)
+            return True
+
+
+def _client_ip(request: Request) -> str:
+    # Do not trust forwarded headers until a configured proxy trust policy exists.
+    return request.client.host if request.client else "unknown"
+
+
+def _account_payload(account: WebAccount) -> dict[str, object]:
+    return {
+        "id": account.id,
+        "login": account.login_key,
+        "email": account.email,
+        "display_name": account.display_name,
+        "role": account.role,
+        "status": account.status,
+        "email_verified": account.email_verified_at is not None,
+        "api_enabled": False,
+    }
+
+
+def create_web_auth_router(
+    store: WebIdentityStore,
+    *,
+    public_origin: str,
+    sender: RegistrationEmailSender | None = None,
+    login_limiter: SlidingWindowLimiter | None = None,
+    registration_limiter: SlidingWindowLimiter | None = None,
+    verify_limiter: SlidingWindowLimiter | None = None,
+    secure_cookies: bool = True,
+    send_email: Callable[[str, str, str], None] | None = None,
+    admin_token: str | None = None,
+    env_store: LocalEnvStore | None = None,
+) -> APIRouter:
+    router = APIRouter(prefix="/api/web/v1/auth", tags=["web-auth"])
+    session_cookie = SESSION_COOKIE if secure_cookies else "hydroagent_dev_session"
+    csrf_cookie = CSRF_COOKIE if secure_cookies else "hydroagent_dev_csrf"
+    mailer = sender or RegistrationEmailSender()
+    login_limit = login_limiter or SlidingWindowLimiter(limit=10, window_seconds=300)
+    register_limit = registration_limiter or SlidingWindowLimiter(limit=5, window_seconds=3600)
+    register_identity_limit = SlidingWindowLimiter(limit=3, window_seconds=3600)
+    verify_limit = verify_limiter or SlidingWindowLimiter(limit=30, window_seconds=300)
+    verify_token_limit = SlidingWindowLimiter(limit=8, window_seconds=3600)
+    reset_limit = SlidingWindowLimiter(limit=5, window_seconds=3600)
+    reset_confirm_limit = SlidingWindowLimiter(limit=10, window_seconds=300)
+    reset_token_limit = SlidingWindowLimiter(limit=8, window_seconds=3600)
+    deliver = send_email or mailer.send_verification
+    deliver_reset = send_email or mailer.send_password_reset
+
+    @router.get("/csrf")
+    async def csrf_seed(response: Response):
+        token = secrets.token_urlsafe(32)
+        response.set_cookie(csrf_cookie, token, httponly=False, secure=secure_cookies, samesite="lax", path="/")
+        response.headers["Cache-Control"] = "no-store"
+        return {"csrf_token": token}
+
+    @router.post("/register")
+    async def register(body: AuthRequest, request: Request):
+        if not register_limit.allow(_client_ip(request)):
+            raise HTTPException(429, "Registration rate limit exceeded", headers={"Retry-After": "3600"})
+        try:
+            identity_rate_key = hashlib.sha256(body.email.strip().casefold().encode("utf-8")).hexdigest()
+        except AttributeError:
+            identity_rate_key = "invalid"
+        if not register_identity_limit.allow(identity_rate_key):
+            raise HTTPException(429, "Registration rate limit exceeded", headers={"Retry-After": "3600"})
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        if not hmac.compare_digest(body.password, body.password_confirm):
+            raise HTTPException(422, "Passwords do not match")
+        # Create a generic response for duplicate identity, but do not leave an
+        # unverified pending account when either normalized identity is taken.
+        try:
+            account, token = await asyncio.to_thread(
+                store.create_pending_account,
+                login=body.login,
+                email=body.email,
+                display_name=body.display_name,
+                password=body.password,
+            )
+        except sqlite3.IntegrityError:
+            return {"message": _GENERIC_REGISTER_MESSAGE}
+        except IdentityError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        try:
+            await asyncio.to_thread(deliver, account.email, token, public_origin)
+        except SmtpDeliveryError as exc:
+            # Roll back the pending account and its action token so a later
+            # attempt can safely retry; never return the raw token to a client.
+            await asyncio.to_thread(_rollback_unverified_account, store, account.id)
+            logger.warning("Registration email delivery failed category=%s", exc.category, exc_info=True)
+            detail = {
+                "authentication": "Registration email authentication failed; check the SMTP authorization code",
+                "connection": "Registration email connection failed; check the SMTP host, port, and TLS mode",
+                "server": "Registration email was rejected by the SMTP server; check sender and account limits",
+            }.get(exc.category, "Registration email could not be sent; retry later")
+            raise HTTPException(503, detail) from exc
+        except Exception as exc:
+            await asyncio.to_thread(_rollback_unverified_account, store, account.id)
+            logger.warning("Registration email delivery failed", exc_info=True)
+            raise HTTPException(503, "Registration email could not be sent; retry later") from exc
+        return {"message": _GENERIC_REGISTER_MESSAGE}
+
+    @router.post("/verify-email")
+    async def verify_email(body: VerifyEmailRequest, request: Request):
+        if not verify_limit.allow(_client_ip(request)):
+            raise HTTPException(429, "Verification rate limit exceeded", headers={"Retry-After": "300"})
+        if not verify_token_limit.allow(digest_token(body.token)):
+            raise HTTPException(429, "Verification rate limit exceeded", headers={"Retry-After": "3600"})
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        try:
+            account = await asyncio.to_thread(store.verify_email, body.token)
+        except IdentityError as exc:
+            raise HTTPException(400, "Verification token is invalid or expired") from exc
+        return {"account": _account_payload(account), "message": "Email verified. You can now sign in."}
+
+    @router.post("/password-reset/request")
+    async def request_password_reset(body: PasswordResetRequest, request: Request):
+        if not reset_limit.allow(_client_ip(request)):
+            raise HTTPException(429, "Password reset rate limit exceeded", headers={"Retry-After": "3600"})
+        identity_key = hashlib.sha256(body.email.strip().casefold().encode("utf-8")).hexdigest()
+        if not register_identity_limit.allow(f"reset:{identity_key}"):
+            raise HTTPException(429, "Password reset rate limit exceeded", headers={"Retry-After": "3600"})
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        try:
+            result = await asyncio.to_thread(store.create_password_reset, body.email)
+        except IdentityError:
+            result = None
+        if result is not None:
+            account, token = result
+            try:
+                await asyncio.to_thread(deliver_reset, account.email, token, public_origin)
+            except Exception:
+                logger.warning("Password reset email delivery failed", exc_info=True)
+        # Keep both success and unknown identities indistinguishable.
+        return {"message": "If the address belongs to an active account, reset instructions will be sent."}
+
+    @router.post("/password-reset/confirm")
+    async def confirm_password_reset(body: PasswordResetConfirmRequest, request: Request, response: Response):
+        if not reset_confirm_limit.allow(_client_ip(request)):
+            raise HTTPException(429, "Password reset rate limit exceeded", headers={"Retry-After": "300"})
+        if not reset_token_limit.allow(digest_token(body.token)):
+            raise HTTPException(429, "Password reset rate limit exceeded", headers={"Retry-After": "3600"})
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        try:
+            await asyncio.to_thread(store.reset_password, body.token, body.new_password)
+        except IdentityError as exc:
+            raise HTTPException(400, "Password reset token is invalid or expired") from exc
+        response.delete_cookie(session_cookie, path="/", secure=secure_cookies, httponly=True, samesite="lax")
+        response.headers["Cache-Control"] = "no-store"
+        return {"message": "Password updated. Please sign in again."}
+
+    @router.post("/login")
+    async def login(body: LoginRequest, request: Request, response: Response):
+        if not login_limit.allow(_client_ip(request)):
+            raise HTTPException(429, "Login rate limit exceeded", headers={"Retry-After": "300"})
+        login_key = hashlib.sha256(body.login.strip().casefold().encode("utf-8")).hexdigest()
+        if not login_limit.allow(f"login:{login_key}"):
+            raise HTTPException(429, "Login rate limit exceeded", headers={"Retry-After": "300"})
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        try:
+            result = await asyncio.to_thread(store.authenticate, login=body.login, password=body.password)
+        except IdentityError:
+            result = None
+        if result is None:
+            # Equalize the missing-user path against normal Argon2 verification.
+            await asyncio.to_thread(_dummy_password_check, body.password)
+            raise HTTPException(401, "Invalid login or password")
+        account, session_token = result
+        csrf_token = secrets.token_urlsafe(32)
+        response.set_cookie(session_cookie, session_token, httponly=True, secure=secure_cookies, samesite="lax", path="/")
+        response.set_cookie(csrf_cookie, csrf_token, httponly=False, secure=secure_cookies, samesite="lax", path="/")
+        response.headers["Cache-Control"] = "no-store"
+        return {"account": _account_payload(account), "csrf_token": csrf_token}
+
+    @router.post("/logout")
+    async def logout(request: Request, response: Response):
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        token = request.cookies.get(session_cookie)
+        if token:
+            await asyncio.to_thread(store.revoke_session, token)
+        response.delete_cookie(session_cookie, path="/", secure=secure_cookies, httponly=True, samesite="lax")
+        response.delete_cookie(csrf_cookie, path="/", secure=secure_cookies, httponly=False, samesite="lax")
+        response.headers["Cache-Control"] = "no-store"
+        return {"ok": True}
+
+    @router.get("/me")
+    async def me(request: Request):
+        account = await _authenticated_account(request, store, session_cookie)
+        return {"account": _account_payload(account)}
+
+    @router.post("/account/delete")
+    async def request_account_deletion(body: AccountDeletionRequest, request: Request, response: Response):
+        account = await _authenticated_account(request, store, session_cookie)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        try:
+            authenticated = await asyncio.to_thread(store.authenticate, login=account.login_key, password=body.password)
+        except IdentityError:
+            authenticated = None
+        if authenticated is None:
+            raise HTTPException(403, "Recent authentication failed")
+        try:
+            deleting = await asyncio.to_thread(store.begin_account_deletion, account.id, actor_account_id=account.id)
+        except IdentityError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        token = request.cookies.get(session_cookie)
+        if token:
+            await asyncio.to_thread(store.revoke_session, token)
+        response.delete_cookie(session_cookie, path="/", secure=secure_cookies, httponly=True, samesite="lax")
+        response.headers["Cache-Control"] = "no-store"
+        return {"account": _account_payload(deleting), "cleanup": "pending"}
+
+    @router.get("/admin/accounts")
+    async def admin_list_accounts(request: Request):
+        await _require_admin(request, store, session_cookie, admin_token)
+        accounts = await asyncio.to_thread(store.list_accounts)
+        return {"items": [_account_payload(account) for account in accounts]}
+
+    @router.get("/admin/smtp")
+    async def get_smtp_settings(request: Request):
+        await _require_admin(request, store, session_cookie, admin_token)
+        if env_store is None:
+            raise HTTPException(503, "SMTP settings storage is unavailable")
+        return _smtp_payload(env_store)
+
+    @router.put("/admin/smtp")
+    async def save_smtp_settings(body: SmtpSettingsRequest, request: Request):
+        await _require_admin(request, store, session_cookie, admin_token)
+        if env_store is None:
+            raise HTTPException(503, "SMTP settings storage is unavailable")
+        if not _valid_email(body.from_address):
+            raise HTTPException(422, "A valid sender address is required")
+        values = {
+            "HYDROAGENT_WEB_SMTP_HOST": body.host.strip(),
+            "HYDROAGENT_WEB_SMTP_PORT": str(body.port),
+            "HYDROAGENT_WEB_SMTP_TLS": body.tls,
+            "HYDROAGENT_WEB_SMTP_FROM": body.from_address.strip(),
+            "HYDROAGENT_WEB_SMTP_USERNAME": body.username.strip(),
+        }
+        for name, value in values.items():
+            env_store.set(name, value)
+        if body.password:
+            env_store.set("HYDROAGENT_WEB_SMTP_PASSWORD", body.password)
+        return _smtp_payload(env_store)
+
+    @router.post("/admin/smtp/test")
+    async def test_smtp_settings(request: Request):
+        actor = await _require_admin(request, store, session_cookie, admin_token)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        try:
+            await asyncio.to_thread(_check_smtp_connection)
+        except SmtpDeliveryError as exc:
+            logger.warning("Administrator SMTP check failed category=%s actor=%s", exc.category, actor.id)
+            detail = {
+                "authentication": "SMTP authentication failed; check the authorization code",
+                "connection": "SMTP connection failed; check the host, port, and TLS mode",
+                "server": "SMTP server rejected the connection settings",
+            }.get(exc.category, "SMTP connection test failed")
+            raise HTTPException(502, detail) from exc
+        return {"ok": True}
+
+    @router.put("/admin/accounts/{account_id}/status")
+    async def admin_change_account_status(account_id: str, body: AdminAccountStatusRequest, request: Request):
+        actor = await _require_admin(request, store, session_cookie, admin_token)
+        if body.status == "deleting":
+            if not body.password:
+                raise HTTPException(422, "Recent authentication is required for account deletion")
+            try:
+                authenticated = await asyncio.to_thread(store.authenticate, login=actor.login_key, password=body.password)
+            except IdentityError:
+                authenticated = None
+            if authenticated is None:
+                raise HTTPException(403, "Recent authentication failed")
+            try:
+                account = await asyncio.to_thread(store.begin_account_deletion, account_id, actor_account_id=actor.id)
+            except IdentityError as exc:
+                raise HTTPException(409, str(exc)) from exc
+            return {"account": _account_payload(account), "cleanup": "pending"}
+        try:
+            account = await asyncio.to_thread(store.set_account_status, account_id, body.status, actor_account_id=actor.id)
+        except IdentityError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return {"account": _account_payload(account)}
+
+    return router
+
+
+async def _authenticated_account(request: Request, store: WebIdentityStore, session_cookie: str) -> WebAccount:
+    token = request.cookies.get(session_cookie)
+    if not token:
+        raise HTTPException(401, "Authentication required")
+    account = await asyncio.to_thread(store.account_for_session, token)
+    if account is None:
+        raise HTTPException(401, "Authentication required")
+    return account
+
+
+async def _require_admin(
+    request: Request, store: WebIdentityStore, session_cookie: str, admin_token: str | None,
+) -> WebAccount:
+    account = await _authenticated_account(request, store, session_cookie)
+    provided = request.headers.get("x-hydroagent-runtime-token", "")
+    if account.role != "admin":
+        raise HTTPException(403, "Administrator authentication required")
+    if admin_token is not None and not hmac.compare_digest(provided, admin_token):
+        raise HTTPException(403, "Administrator authentication required")
+    return account
+
+
+def _check_smtp_connection() -> None:
+    host = os.environ.get("HYDROAGENT_WEB_SMTP_HOST", "").strip()
+    if not host:
+        raise SmtpDeliveryError("connection")
+    port = int(os.environ.get("HYDROAGENT_WEB_SMTP_PORT", "465"))
+    timeout = float(os.environ.get("HYDROAGENT_WEB_SMTP_TIMEOUT", "10"))
+    use_ssl = os.environ.get("HYDROAGENT_WEB_SMTP_TLS", "implicit").lower() == "implicit"
+    client_type = SMTP_SSL if use_ssl else SMTP
+    try:
+        with client_type(host, port, timeout=timeout) as client:
+            if not use_ssl and os.environ.get("HYDROAGENT_WEB_SMTP_TLS", "").lower() == "starttls":
+                client.starttls()
+            username = os.environ.get("HYDROAGENT_WEB_SMTP_USERNAME", "").strip()
+            if username:
+                client.login(username, os.environ.get("HYDROAGENT_WEB_SMTP_PASSWORD", ""))
+    except smtplib.SMTPAuthenticationError as exc:
+        raise SmtpDeliveryError("authentication") from exc
+    except smtplib.SMTPServerDisconnected as exc:
+        raise SmtpDeliveryError("connection") from exc
+    except (TimeoutError, OSError) as exc:
+        raise SmtpDeliveryError("connection") from exc
+    except smtplib.SMTPException as exc:
+        raise SmtpDeliveryError("server") from exc
+
+def _valid_email(value: str) -> bool:
+    local, separator, domain = value.strip().partition("@")
+    return bool(separator and local and domain and "." in domain and len(value) <= 254)
+
+
+def _smtp_payload(env_store: LocalEnvStore) -> dict[str, object]:
+    return {
+        "host": env_store.value("HYDROAGENT_WEB_SMTP_HOST"),
+        "port": int(env_store.value("HYDROAGENT_WEB_SMTP_PORT") or "465"),
+        "tls": env_store.value("HYDROAGENT_WEB_SMTP_TLS") or "implicit",
+        "from_address": env_store.value("HYDROAGENT_WEB_SMTP_FROM"),
+        "username": env_store.value("HYDROAGENT_WEB_SMTP_USERNAME"),
+        "password_configured": bool(env_store.value("HYDROAGENT_WEB_SMTP_PASSWORD")),
+    }
+
+
+def _csrf_valid(request: Request, csrf_cookie: str) -> bool:
+    cookie = request.cookies.get(csrf_cookie, "")
+    header = request.headers.get(_CSRF_HEADER, "")
+    if not cookie or not header or not hmac.compare_digest(cookie, header):
+        return False
+    origin = request.headers.get("origin")
+    if not origin:
+        return False
+    parsed_origin = urlsplit(origin)
+    parsed_public = urlsplit(request.app.state.web_public_origin)
+    return (parsed_origin.scheme, parsed_origin.netloc) == (parsed_public.scheme, parsed_public.netloc)
+
+
+def _dummy_password_check(password: str) -> None:
+    from .web_identity import verify_password
+    verify_password(_dummy_password_hash(), password)
+
+
+@lru_cache(maxsize=1)
+def _dummy_password_hash() -> str:
+    from .web_identity import hash_password
+    return hash_password("web-auth-dummy-password-not-a-user")
+
+
+def _rollback_unverified_account(store: WebIdentityStore, account_id: str) -> None:
+    with store._lock:
+        store._conn.execute("BEGIN IMMEDIATE")
+        store._conn.execute("DELETE FROM web_accounts WHERE id=? AND status='pending_email'", (account_id,))
+        store._conn.commit()
+
+
+__all__ = ["CSRF_COOKIE", "SESSION_COOKIE", "RegistrationEmailSender", "SlidingWindowLimiter", "create_web_auth_router"]

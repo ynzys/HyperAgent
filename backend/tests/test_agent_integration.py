@@ -37,7 +37,7 @@ def integration(monkeypatch, tmp_path):
     monkeypatch.setattr(main, "WEB_MODE", True)
     monkeypatch.setattr(main, "WEB_CONFIG", SimpleNamespace(project_root=tmp_path / "projects"))
     monkeypatch.setattr(main, "app_integration_manager", AppIntegrationManager(main.STATE_ROOT))
-    client = TestClient(main.app)
+    client = _legacy_client(main, monkeypatch)
     admin = {main.RUNTIME_WRITE_TOKEN_HEADER: main.RUNTIME_WRITE_TOKEN}
     record = client.post("/admin/agent-service-apps", headers=admin, json={"name": "Scoped tools"}).json()
     headers = {"X-HydroAgent-App-Key": record["api_key"], main.RUNTIME_WRITE_TOKEN_HEADER: "not-admin"}
@@ -52,6 +52,15 @@ def integration(monkeypatch, tmp_path):
         return McpDiscoveryResult(tools=[McpToolDescriptor(name=t) for t in ["get_project_context", "submit_analysis_proposal"]])
     monkeypatch.setattr(McpAdapter, "discover", discover)
     return main, client, admin, record, headers, payload, calls
+
+
+def _legacy_client(main, monkeypatch):
+    # Exercise legacy route handlers behind the app's Web-profile 404 gate.
+    middleware = [item for item in main.app.user_middleware
+                  if getattr(item.kwargs.get("dispatch"), "__name__", "") != "gate_web_profile_until_authorized"]
+    monkeypatch.setattr(main.app, "user_middleware", middleware)
+    monkeypatch.setattr(main.app, "middleware_stack", None)
+    return TestClient(main.app)
 
 
 def enable(integration):

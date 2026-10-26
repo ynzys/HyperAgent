@@ -1015,6 +1015,65 @@ async function request<T>(path: string, init?: RequestInit, retried = false, alw
   return validate ? validate(body) : body;
 }
 
+export type WebAccount = {
+  id: string;
+  login: string;
+  email: string;
+  display_name: string;
+  role: string;
+  status: string;
+  email_verified: boolean;
+  api_enabled: boolean;
+};
+
+type WebAuthResponse = { account: WebAccount; csrf_token?: string };
+export type WebSmtpSettings = { host: string; port: number; tls: "implicit" | "starttls" | "none"; from_address: string; username: string; password_configured: boolean };
+
+async function webAuthRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  const method = (init?.method || "GET").toUpperCase();
+  const headers = new Headers(init?.headers);
+  if (method !== "GET") {
+    const csrf = await webAuth.csrf();
+    headers.set("X-HydroAgent-CSRF", csrf);
+    headers.set("Content-Type", "application/json");
+  }
+  const controller = new AbortController();
+  const timeoutMs = method === "POST" && path === "/register" ? 60_000 : 30_000;
+  const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(`${API}/api/web/v1/auth${path}`, { ...init, headers, credentials: "include", signal: controller.signal });
+    if (!response.ok) throw await runtimeError(response);
+    return await response.json() as T;
+  } catch (requestError) {
+    if (requestError instanceof DOMException && requestError.name === "AbortError") {
+      throw new Error(method === "POST" && path === "/register"
+        ? "注册请求超时，请检查 SMTP 配置后重试；已发送的部分不会创建可登录账号。"
+        : "Web 请求超时，请确认 Runtime 正常运行后重试。");
+    }
+    throw requestError;
+  } finally {
+    window.clearTimeout(timeout);
+  }
+}
+
+const webAuth = {
+  csrf: async (): Promise<string> => {
+    const response = await fetch(`${API}/api/web/v1/auth/csrf`, { credentials: "include", cache: "no-store" });
+    if (!response.ok) throw await runtimeError(response);
+    const body = await response.json() as { csrf_token?: unknown };
+    if (typeof body.csrf_token !== "string" || !body.csrf_token) throw new Error("Web authentication returned an invalid CSRF token");
+    return body.csrf_token;
+  },
+  me: () => webAuthRequest<{ account: WebAccount }>("/me"),
+  login: (login: string, password: string) => webAuthRequest<WebAuthResponse>("/login", { method: "POST", body: JSON.stringify({ login, password }) }),
+  register: (input: { login: string; email: string; display_name: string; password: string; password_confirm: string }) => webAuthRequest<{ message: string }>("/register", { method: "POST", body: JSON.stringify(input) }),
+  verifyEmail: (token: string) => webAuthRequest<{ account: WebAccount; message: string }>("/verify-email", { method: "POST", body: JSON.stringify({ token }) }),
+  smtpSettings: () => webAuthRequest<WebSmtpSettings>("/admin/smtp"),
+  saveSmtpSettings: (settings: { host: string; port: number; tls: WebSmtpSettings["tls"]; from_address: string; username: string; password?: string }) => webAuthRequest<WebSmtpSettings>("/admin/smtp", { method: "PUT", body: JSON.stringify(settings) }),
+  testSmtpSettings: () => webAuthRequest<{ ok: boolean }>("/admin/smtp/test", { method: "POST", body: "{}" }),
+  logout: () => webAuthRequest<{ ok: boolean }>("/logout", { method: "POST", body: "{}" }),
+};
+
 async function waitForRuntime(timeoutMs = 45_000): Promise<void> {
   if (!("__TAURI_INTERNALS__" in window)) return;
   const deadline = Date.now() + timeoutMs;
@@ -1157,6 +1216,7 @@ async function snapshotProjectImageAttachment(conversationId: string, projectId:
 }
 
 export const api = {
+  webAuth,
   agentServiceApps: () => request<{ items: AgentServiceApp[] }>("/admin/agent-service-apps", undefined, false, true),
   saveAgentServiceAppPermissions: (id: string, manageIntegration: boolean) => request<{ app: AgentServiceApp }>(`/admin/agent-service-apps/${encodeURIComponent(id)}/permissions`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ manage_integration: manageIntegration }) }, false, true),
   agentServiceProjectVisibility: () => request<{ show_projects: boolean }>("/admin/agent-service-apps/visibility", undefined, false, true),

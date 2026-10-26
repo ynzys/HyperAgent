@@ -33,6 +33,24 @@ def test_registration_stores_only_password_and_action_token_hashes(tmp_path):
         store.close()
 
 
+def test_bootstrap_admin_is_created_once_and_is_active(tmp_path):
+    store = WebIdentityStore(tmp_path / "web-security.sqlite3")
+    try:
+        admin = store.bootstrap_admin(
+            login="admin", email="admin@example.com", display_name="System Admin", password="admin-password-123"
+        )
+        assert admin is not None
+        assert admin.role == "admin"
+        assert admin.status == "active"
+        assert admin.email_verified_at
+        assert store.authenticate(login="admin", password="admin-password-123") is not None
+        assert store.bootstrap_admin(
+            login="other", email="other@example.com", display_name="Other", password="other-password-123"
+        ) is None
+    finally:
+        store.close()
+
+
 def test_verification_token_is_single_use_and_creates_secure_session(tmp_path):
     store = WebIdentityStore(tmp_path / "web-security.sqlite3")
     try:
@@ -100,3 +118,44 @@ def test_password_verification_handles_bad_hash_without_leaking_errors():
     assert verify_password(password_hash, "correct-horse-battery-staple")
     assert not verify_password(password_hash, "wrong-password")
     assert not verify_password("not-a-hash", "wrong-password")
+
+
+def test_disabling_and_deleting_accounts_revoke_sessions_and_protect_last_admin(tmp_path):
+    store = WebIdentityStore(tmp_path / "web-security.sqlite3")
+    try:
+        _pending, verify_token = store.create_pending_account(
+            login="member", email="member@example.com", display_name="Member", password="member-password-123"
+        )
+        member = store.verify_email(verify_token)
+        _account, member_session = store.authenticate(login="member", password="member-password-123")
+        disabled = store.set_account_status(member.id, "disabled", actor_account_id="admin-id")
+        assert disabled.status == "disabled"
+        assert store.account_for_session(member_session) is None
+        enabled = store.set_account_status(member.id, "active", actor_account_id="admin-id")
+        assert enabled.status == "active"
+        assert store.account_for_session(member_session) is None
+
+        with store._lock:
+            store._conn.execute("UPDATE web_accounts SET role='admin' WHERE id=?", (member.id,))
+        with pytest.raises(IdentityError, match="last active administrator"):
+            store.set_account_status(member.id, "disabled")
+        with pytest.raises(IdentityError, match="last active administrator"):
+            store.begin_account_deletion(member.id)
+        assert store.account(member.id).status == "active"
+
+        # Restore a regular role to exercise the fail-closed deletion state.
+        with store._lock:
+            store._conn.execute("UPDATE web_accounts SET role='user' WHERE id=?", (member.id,))
+        _account, member_session = store.authenticate(login="member", password="member-password-123")
+        deleting = store.begin_account_deletion(member.id, actor_account_id=member.id)
+        assert deleting.status == "deleting"
+        assert store.account_for_session(member_session) is None
+        assert store.authenticate(login="member", password="member-password-123") is None
+        actions = [row[0] for row in store._conn.execute(
+            "SELECT action FROM web_audit_events WHERE account_id=? ORDER BY created_at,id", (member.id,)
+        )]
+        assert "account.disabled" in actions
+        assert "account.enabled" in actions
+        assert "account.deletion_started" in actions
+    finally:
+        store.close()

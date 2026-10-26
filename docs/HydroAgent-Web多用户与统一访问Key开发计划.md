@@ -32,8 +32,13 @@
 
 - 文档基线已提交：`24bf700`。
 - P0 现状盘点完成：Web 配置和项目目录工具已存在；Web 身份、账号所有权与安全 schema 尚不存在；`main.py` 使用模块级 Store/服务实例和现有桌面路由，因此 Web 业务 API 尚未开放。
-- P1 首个隔离切片已实现：新增独立 `WebIdentityStore`、独立 `web_schema_migrations`、Argon2id 密码摘要、邮箱验证令牌摘要/一次消费、登录 session 摘要/绝对与空闲过期、撤销和基础无正文审计。当前尚未挂接 HTTP 路由或真实邮件发送，不能视为可部署注册/登录功能。
-- 当前验证：`test_web_identity.py` 与 `test_web_mode.py` 共 21 项通过；后续接入路由前仍需补注册/登录速率限制、邮件投递和安全响应合同。
+- P1 Web auth HTTP 切片已接入 Web profile：CSRF 双提交与精确 Origin 校验、邮箱验证注册、登录/登出/me、Secure HttpOnly session cookie、限速、SMTP 投递和 fail-closed 启动配置。Web profile 仍仅放行健康、静态 UI 与 auth API；桌面 profile 不挂载 Web auth schema/路由。
+- P1 密码重置切片已实现：重置请求不泄露邮箱是否存在，令牌摘要存储、24 小时过期与一次消费；成功更新密码后递增授权修订并撤销账号全部 session。
+- P1 账号生命周期安全锁已实现：管理员可查看账号、停用/重新启用以及将账号转为 `deleting`；管理员操作同时要求管理员账号 session 与 Runtime 管理令牌。用户自助删除要求有效 session、当前密码和明确二次确认。停用/删除立即递增授权修订、撤销全部 session 与待处理动作 token，并写入无正文审计；最后一个有效管理员不能被停用或删除。
+- `deleting` 当前表示“访问已锁定、等待清理”，不代表资源已物理删除。项目/附件/checkpoint/Key/后台委托清理、重试编排与备份恢复 tombstone 依赖后续 P2/P4/P5，完成这些工作前不可将注销闭环对外宣称为完成。
+- Web 模式 legacy Agent App/管理/会话路由测试合同已调整为明确 404；旧启动测试显式提供生产 Origin/SMTP 配置。
+- 管理员 SMTP 配置已接入 Web `.env` 持久化，授权码不回显；旧页面提交只读 `password_configured` 字段时保持兼容。管理员可执行 SMTP 连接/认证自检，注册发信失败会按授权、连接/TLS、服务端拒信给出安全分类提示。
+- 最近验证：身份生命周期/auth 定向测试 21 项通过；Web 模式隔离测试 15 项通过；前端生产构建通过；`git diff --check` 通过。注册真实 SMTP 投递、管理员 MFA 和端到端浏览器验收仍需完成或发布前验证。
 
 ## 验证策略
 

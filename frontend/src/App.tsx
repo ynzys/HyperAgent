@@ -28,6 +28,7 @@ import { activeRun, activeRunId, useRunLifecycle, type PendingConversationResult
 import { useManualCompaction } from "./useManualCompaction";
 import { useI18n } from "./i18n";
 import type { ChatReference } from "./ChatLinkedText";
+import { WebAuthGate } from "./WebAuthGate";
 
 const DEFAULT_SIDEBAR_WIDTH = 280;
 const DEFAULT_PREVIEW_WIDTH = 420;
@@ -103,6 +104,11 @@ function clampLayoutPrefs(prefs: ShellLayoutPrefs, viewportWidth: number, previe
 const CONVERSATION_RUN_POLL_MS = 5_000;
 
 export function App() {
+  if (IS_WEB_MODE) return <WebAuthGate />;
+  return <DesktopApp />;
+}
+
+function DesktopApp() {
   const { t } = useI18n();
   const [state, dispatch] = useReducer(appReducer, null, createInitialState);
   const [systemTheme, setSystemTheme] = useState<"dark" | "light">(() => typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");

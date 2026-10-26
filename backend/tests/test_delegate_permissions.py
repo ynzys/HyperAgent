@@ -71,9 +71,20 @@ def test_service_approves_identical_parent_and_child_reads_independently(tmp_pat
     async def scenario():
         _, run, _ = await service.start(conversation.id, "Delegate a read")
         ids = []
+        approval_ids = set()
         for index, name in enumerate(["read_file", "task", "read_file"]):
-            await wait_for(lambda: store.run(run.id).status is RunStatus.WAITING_APPROVAL)
-            approval = next(a for a in store.conversation_detail(conversation.id).approvals if a.status.value == "pending")
+            approval = None
+            for _ in range(300):
+                pending = [
+                    item for item in store.conversation_detail(conversation.id).approvals
+                    if item.status.value == "pending" and item.id not in approval_ids
+                ]
+                if pending:
+                    approval = pending[0]
+                    break
+                await asyncio.sleep(0.01)
+            assert approval is not None, f"approval {index + 1} was not created"
+            approval_ids.add(approval.id)
             assert approval.action_payload["tools"][0]["name"] == name
             interrupt_id = approval.action_payload["interrupt_id"]
             assert interrupt_id and interrupt_id not in ids

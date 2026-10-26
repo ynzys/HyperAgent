@@ -101,17 +101,24 @@ from .store import Store
 from .web_access import TAVILY_API_KEY_ENV
 from .web_mode import WebConfigurationError, WebModeConfig, create_web_project_directory, web_mode_enabled
 from .web_static import mount_web_static
+from .web_identity import WebIdentityStore
+from .web_auth import create_web_auth_router
 from .publishing import get_local_publisher
 
 logger = logging.getLogger(f"{LOGGER_NAME}.api")
 
 WEB_MODE = web_mode_enabled()
 WEB_CONFIG = WebModeConfig.from_env() if WEB_MODE else None
+WEB_IDENTITY_STORE: WebIdentityStore | None = None
+WEB_ENV_STORE: LocalEnvStore | None = None
 if WEB_CONFIG is not None:
     WEB_CONFIG.prepare_directories()
     # Resolve the Web profile before the module-level Store is constructed. This
     # keeps Web state isolated even when the launcher only supplies WEB_* vars.
     os.environ["HYDROAGENT_DATA_DIR"] = str(WEB_CONFIG.data_dir)
+    WEB_IDENTITY_STORE = WebIdentityStore(WEB_CONFIG.data_dir / "web-security.sqlite3")
+    WEB_ENV_STORE = LocalEnvStore(WEB_CONFIG.data_dir / ".env")
+    WEB_ENV_STORE.load_into_process()
 
 _agent_service_visibility_lock = threading.Lock()
 
@@ -508,10 +515,38 @@ if os.environ.get("HYDROAGENT_MODE", "desktop").strip().lower() == "web":
     web_origin = os.environ.get("HYDROAGENT_WEB_ORIGIN", "").strip()
     if web_origin and web_origin not in ALLOWED_ORIGINS:
         ALLOWED_ORIGINS.append(web_origin)
+    public_web_origin = os.environ.get("HYDROAGENT_WEB_PUBLIC_ORIGIN", "").strip()
+    if public_web_origin and public_web_origin not in ALLOWED_ORIGINS:
+        ALLOWED_ORIGINS.append(public_web_origin)
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    if WEB_MODE and WEB_IDENTITY_STORE is not None:
+        bootstrap_values = {
+            key: os.environ.get(key, "").strip()
+            for key in (
+                "HYDROAGENT_WEB_BOOTSTRAP_ADMIN_LOGIN",
+                "HYDROAGENT_WEB_BOOTSTRAP_ADMIN_EMAIL",
+                "HYDROAGENT_WEB_BOOTSTRAP_ADMIN_DISPLAY_NAME",
+                "HYDROAGENT_WEB_BOOTSTRAP_ADMIN_PASSWORD",
+            )
+        }
+        if all(bootstrap_values.values()):
+            try:
+                account = await asyncio.to_thread(
+                    WEB_IDENTITY_STORE.bootstrap_admin,
+                    login=bootstrap_values["HYDROAGENT_WEB_BOOTSTRAP_ADMIN_LOGIN"],
+                    email=bootstrap_values["HYDROAGENT_WEB_BOOTSTRAP_ADMIN_EMAIL"],
+                    display_name=bootstrap_values["HYDROAGENT_WEB_BOOTSTRAP_ADMIN_DISPLAY_NAME"],
+                    password=bootstrap_values["HYDROAGENT_WEB_BOOTSTRAP_ADMIN_PASSWORD"],
+                )
+                if account is not None:
+                    logger.warning("Created the initial Web administrator '%s'; remove bootstrap credentials after first login", account.login_key)
+            except Exception:
+                logger.exception("Web administrator bootstrap failed")
+                raise
+
     async def prewarm_runtime_dependencies() -> None:
         """Load the optional agent stack while the API is already starting."""
 
@@ -546,6 +581,8 @@ async def lifespan(_app: FastAPI):
             logger.exception("Independent publisher unavailable; host remains usable, publishing tools will report the error")
         yield
     finally:
+        if WEB_IDENTITY_STORE is not None:
+            WEB_IDENTITY_STORE.close()
         try:
             await asyncio.to_thread(service.adapter.close_mcp_connections)
         except Exception:
@@ -588,6 +625,31 @@ async def redact_integration_validation_error(request: Request, exc: RequestVali
 
 
 app.state.runtime_write_token = RUNTIME_WRITE_TOKEN
+
+if WEB_MODE and WEB_CONFIG is not None and WEB_IDENTITY_STORE is not None:
+    _web_public_origin = os.environ.get("HYDROAGENT_WEB_PUBLIC_ORIGIN", "").strip()
+    _web_development = os.environ.get("HYDROAGENT_ENVIRONMENT", "").lower() in {"development", "web-development", "test"}
+    if not _web_public_origin:
+        if _web_development:
+            _web_public_origin = os.environ.get("HYDROAGENT_WEB_ORIGIN", "").strip()
+        else:
+            raise WebConfigurationError("HYDROAGENT_WEB_PUBLIC_ORIGIN must be configured for Web authentication")
+    if not _web_public_origin:
+        raise WebConfigurationError("HYDROAGENT_WEB_PUBLIC_ORIGIN or development HYDROAGENT_WEB_ORIGIN is required")
+    _parsed_web_origin = urlsplit(_web_public_origin)
+    if _parsed_web_origin.scheme not in ({"http", "https"} if _web_development else {"https"}) or not _parsed_web_origin.netloc:
+        raise WebConfigurationError("Web public origin must be an absolute HTTPS URL (HTTP is allowed only in development)")
+    if not _web_development and not all(os.environ.get(key, "").strip() for key in ("HYDROAGENT_WEB_SMTP_HOST", "HYDROAGENT_WEB_SMTP_FROM")):
+        raise WebConfigurationError("Production Web mode requires HYDROAGENT_WEB_SMTP_HOST and HYDROAGENT_WEB_SMTP_FROM")
+    app.state.web_public_origin = _web_public_origin
+    _web_secure_cookies = not _web_development
+    app.include_router(create_web_auth_router(
+        WEB_IDENTITY_STORE,
+        public_origin=_web_public_origin,
+        secure_cookies=_web_secure_cookies,
+        admin_token=None,
+        env_store=WEB_ENV_STORE,
+    ))
 
 # External Agent clients are explicitly registered. Credential hashes and
 # app/session ownership live in the Store; raw keys are only returned at issue time.
@@ -932,6 +994,7 @@ async def send_embedded_agent_message(session_id: str, body: AgentServiceMessage
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
+    allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -988,6 +1051,10 @@ async def require_runtime_write_token(request: Request, call_next):
     # validate and answer them before applying endpoint authentication.
     if request.method == "OPTIONS":
         return await call_next(request)
+    # Web authentication has its own CSRF and session checks. Requiring the
+    # desktop Runtime token here would make login and registration impossible.
+    if WEB_MODE and request.url.path.startswith("/api/web/v1/auth/"):
+        return await call_next(request)
     if request.url.path.startswith("/agent/v1/"):
         if not WEB_MODE:
             return JSONResponse(status_code=404, content={"detail": "Agent Service is only available in Web mode"})
@@ -1017,6 +1084,25 @@ async def restrict_runtime_hosts(request: Request, call_next):
     if request.headers.get("host", "").lower() not in allowed_runtime_hosts():
         return JSONResponse(status_code=404, content={"detail": "Not found"})
     return await call_next(request)
+
+
+@app.middleware("http")
+async def gate_web_profile_until_authorized(request: Request, call_next):
+    """Expose only authentication, health, and static UI until scoped APIs exist."""
+
+    if not WEB_MODE:
+        return await call_next(request)
+    path = request.url.path
+    if path == "/health" or path.startswith("/api/web/v1/auth/"):
+        return await call_next(request)
+    if request.method == "OPTIONS":
+        return await call_next(request)
+    if request.method in {"GET", "HEAD"} and (
+        path in {"/", "/index.html", "/favicon.ico", "/vite.svg"}
+        or path.startswith("/assets/")
+    ):
+        return await call_next(request)
+    return JSONResponse(status_code=404, content={"detail": "Not found"})
 
 
 class OpenProjectRequest(BaseModel):

@@ -19,7 +19,20 @@ foreach ($name in @("web-backend.pid", "web-vite.pid")) {
     Remove-Item -LiteralPath $pidPath -Force
 }
 
-$remaining = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object LocalPort -in $Product.ports.webDevelopmentRuntime, $Product.ports.webViteDevelopment)
+# Uvicorn reload starts a worker child. Stop listeners by the configured
+# development ports as a fallback so a detached worker cannot survive.
+$configuredPorts = @($Product.ports.webDevelopmentRuntime, $Product.ports.webViteDevelopment)
+$remaining = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object LocalPort -in $configuredPorts)
+foreach ($listener in $remaining) {
+    $listenerProcess = Get-CimInstance Win32_Process -Filter "ProcessId=$($listener.OwningProcess)" -ErrorAction SilentlyContinue
+    $commandLine = [string]$listenerProcess.CommandLine
+    if ($commandLine -match "uvicorn\s+app\.main:app" -or $commandLine -match "vite\.js.*--port\s+$($Product.ports.webViteDevelopment)") {
+        Stop-Process -Id $listener.OwningProcess -Force -ErrorAction SilentlyContinue
+        try { Wait-Process -Id $listener.OwningProcess -Timeout 5 -ErrorAction Stop } catch { }
+    }
+}
+Start-Sleep -Milliseconds 300
+$remaining = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object LocalPort -in $configuredPorts)
 if ($remaining.Count -gt 0) {
     throw "实验 Web 服务仍占用端口: $($remaining.LocalPort -join ', ')"
 }

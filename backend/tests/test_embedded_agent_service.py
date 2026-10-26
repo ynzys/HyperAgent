@@ -13,6 +13,31 @@ def _admin_headers(main):
     return {main.RUNTIME_WRITE_TOKEN_HEADER: main.RUNTIME_WRITE_TOKEN}
 
 
+def _legacy_client(main, monkeypatch):
+    middleware = [item for item in main.app.user_middleware
+                  if getattr(item.kwargs.get("dispatch"), "__name__", "") != "gate_web_profile_until_authorized"]
+    monkeypatch.setattr(main.app, "user_middleware", middleware)
+    monkeypatch.setattr(main.app, "middleware_stack", None)
+    return TestClient(main.app)
+
+
+def test_legacy_agent_routes_are_hidden_in_web_mode(monkeypatch):
+    from app import main
+
+    monkeypatch.setattr(main, "WEB_MODE", True)
+    client = TestClient(main.app)
+    for method, path in (
+        ("get", "/admin/agent-service-apps"),
+        ("post", "/admin/agent-service-apps"),
+        ("get", "/admin/agent-service-apps/visibility"),
+        ("delete", "/admin/agent-service-apps/app_test"),
+        ("get", "/agent/v1/app"),
+        ("post", "/agent/v1/sessions"),
+        ("get", "/agent/v1/runs/run_test"),
+    ):
+        assert getattr(client, method)(path).status_code == 404
+
+
 def test_web_startup_skips_legacy_sessions_for_deleted_apps(tmp_path):
     from app.store import Store
 
@@ -48,6 +73,9 @@ def test_web_startup_skips_legacy_sessions_for_deleted_apps(tmp_path):
         "HYDROAGENT_MODE": "web",
         "HYDROAGENT_WEB_DATA_DIR": str(data_dir),
         "HYDROAGENT_WEB_PROJECT_ROOT": str(tmp_path / "projects"),
+        "HYDROAGENT_WEB_PUBLIC_ORIGIN": "https://hydroagent.example",
+        "HYDROAGENT_WEB_SMTP_HOST": "mail.example",
+        "HYDROAGENT_WEB_SMTP_FROM": "noreply@hydroagent.example",
         "PYTHONIOENCODING": "utf-8",
     })
     startup = subprocess.run(
@@ -79,7 +107,7 @@ def test_embedded_agent_sessions_are_owned_by_registered_app_keys(monkeypatch, t
 
     monkeypatch.setattr(main, "WEB_MODE", True)
     monkeypatch.setattr(main, "WEB_CONFIG", SimpleNamespace(project_root=tmp_path / "web-projects"))
-    client = TestClient(main.app)
+    client = _legacy_client(main, monkeypatch)
     admin_headers = _admin_headers(main)
 
     denied_admin_list = client.get(
@@ -165,7 +193,7 @@ def test_embedded_agent_sessions_can_be_deleted_only_by_their_owner(monkeypatch,
 
     monkeypatch.setattr(main, "WEB_MODE", True)
     monkeypatch.setattr(main, "WEB_CONFIG", SimpleNamespace(project_root=tmp_path / "web-projects"))
-    client = TestClient(main.app)
+    client = _legacy_client(main, monkeypatch)
     admin_headers = _admin_headers(main)
     registered = client.post(
         "/admin/agent-service-apps", headers=admin_headers, json={"name": "Session Delete Test"}
@@ -197,7 +225,7 @@ def test_agent_service_app_keys_are_one_time_and_rotation_invalidates_old_key(mo
     from app import main
 
     monkeypatch.setattr(main, "WEB_MODE", True)
-    client = TestClient(main.app)
+    client = _legacy_client(main, monkeypatch)
     headers = _admin_headers(main)
     app_record = client.post(
         "/admin/agent-service-apps", headers=headers, json={"name": "Key Rotation Test"}
@@ -249,7 +277,7 @@ def test_delete_app_admin_route(monkeypatch):
 
     monkeypatch.setattr(main, "WEB_MODE", True)
     monkeypatch.setattr(main.store, "delete_agent_service_app", lambda app_id: {"id": app_id, "deleted": True})
-    client = TestClient(main.app)
+    client = _legacy_client(main, monkeypatch)
     headers = _admin_headers(main)
 
     denied = client.delete("/admin/agent-service-apps/app_test", headers={main.RUNTIME_WRITE_TOKEN_HEADER: "invalid"})
@@ -264,7 +292,7 @@ def test_agent_service_and_admin_cors_preflights_reach_cors_middleware(monkeypat
 
     monkeypatch.setattr(main, "WEB_MODE", True)
     origin = "http://localhost:7173"
-    client = TestClient(main.app)
+    client = _legacy_client(main, monkeypatch)
 
     for path, requested_headers, method in (
         ("/admin/agent-service-apps", "x-hydroagent-runtime-token", "GET"),
@@ -288,7 +316,7 @@ def test_external_projects_are_hidden_from_workspace_until_admin_enables_them(mo
 
     monkeypatch.setattr(main, "WEB_MODE", True)
     monkeypatch.setattr(main, "WEB_CONFIG", SimpleNamespace(project_root=tmp_path / "web-projects", data_dir=tmp_path / "web-data"))
-    client = TestClient(main.app)
+    client = _legacy_client(main, monkeypatch)
     admin_headers = _admin_headers(main)
 
     app_record = client.post("/admin/agent-service-apps", headers=admin_headers, json={"name": "Visibility Test"}).json()["app"]

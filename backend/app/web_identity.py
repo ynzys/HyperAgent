@@ -45,6 +45,11 @@ def _token_digest(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+def digest_token(token: str) -> str:
+    """Return a one-way digest for storing a bearer/action token."""
+    return _token_digest(token)
+
+
 def normalize_login(value: str) -> str:
     normalized = value.strip().casefold()
     if not _LOGIN_KEY_RE.fullmatch(normalized):
@@ -203,6 +208,45 @@ class WebIdentityStore:
             row = self._conn.execute("SELECT * FROM web_accounts WHERE id=?", (account_id,)).fetchone()
         return self._account(row), token
 
+    def bootstrap_admin(self, *, login: str, email: str, display_name: str, password: str) -> WebAccount | None:
+        """Create the first active administrator exactly once.
+
+        This is intended for an explicit deployment bootstrap configuration. Once
+        an active administrator exists, later starts are a no-op.
+        """
+        login_key = normalize_login(login)
+        normalized_email = normalize_email(email)
+        label = " ".join(display_name.strip().split())
+        if not label or len(label) > 120:
+            raise IdentityError("Display name must be between 1 and 120 characters")
+        password_hash = hash_password(password)
+        account_id = str(uuid.uuid4())
+        now = _utcnow()
+        with self._lock:
+            try:
+                self._conn.execute("BEGIN IMMEDIATE")
+                existing_admin = self._conn.execute(
+                    "SELECT * FROM web_accounts WHERE role='admin' AND status='active' LIMIT 1"
+                ).fetchone()
+                if existing_admin is not None:
+                    self._conn.commit()
+                    return None
+                self._conn.execute(
+                    "INSERT INTO web_accounts(id,login_key,email,display_name,password_hash,status,role,email_verified_at,created_at,updated_at) "
+                    "VALUES(?,?,?,?,?,'active','admin',?,?,?)",
+                    (account_id, login_key, normalized_email, label, password_hash, _stamp(now), _stamp(now), _stamp(now)),
+                )
+                self._conn.execute(
+                    "INSERT INTO web_audit_events(id,account_id,action,result,created_at) VALUES(?,?,'account.bootstrap_admin','success',?)",
+                    (str(uuid.uuid4()), account_id, _stamp(now)),
+                )
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+            row = self._conn.execute("SELECT * FROM web_accounts WHERE id=?", (account_id,)).fetchone()
+        return self._account(row)
+
     def verify_email(self, token: str) -> WebAccount:
         now = _utcnow()
         with self._lock:
@@ -236,6 +280,89 @@ class WebIdentityStore:
             verified = self._conn.execute("SELECT * FROM web_accounts WHERE id=?", (row["id"],)).fetchone()
         return self._account(verified)
 
+    def create_password_reset(self, email: str) -> tuple[WebAccount, str] | None:
+        """Create a one-use password reset action for an active account."""
+        normalized_email = normalize_email(email)
+        now = _utcnow()
+        token = secrets.token_urlsafe(32)
+        with self._lock:
+            try:
+                self._conn.execute("BEGIN IMMEDIATE")
+                row = self._conn.execute(
+                    "SELECT * FROM web_accounts WHERE email=? AND status='active'",
+                    (normalized_email,),
+                ).fetchone()
+                if row is None:
+                    self._conn.rollback()
+                    return None
+                self._conn.execute(
+                    "UPDATE account_action_tokens SET consumed_at=? "
+                    "WHERE account_id=? AND purpose='password_reset' AND consumed_at IS NULL",
+                    (_stamp(now), row["id"]),
+                )
+                self._conn.execute(
+                    "INSERT INTO account_action_tokens(token_hash,account_id,purpose,expires_at,created_at) "
+                    "VALUES(?,?,'password_reset',?,?)",
+                    (_token_digest(token), row["id"], _stamp(now + _ACTION_TOKEN_TTL), _stamp(now)),
+                )
+                self._conn.execute(
+                    "INSERT INTO web_audit_events(id,account_id,action,result,created_at) "
+                    "VALUES(?,?,'account.password_reset_requested','success',?)",
+                    (str(uuid.uuid4()), row["id"], _stamp(now)),
+                )
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+        return self._account(row), token
+
+    def reset_password(self, token: str, new_password: str) -> WebAccount:
+        """Consume a password reset token and revoke all existing sessions."""
+        password_hash = hash_password(new_password)
+        now = _utcnow()
+        token_hash = _token_digest(token)
+        with self._lock:
+            try:
+                self._conn.execute("BEGIN IMMEDIATE")
+                row = self._conn.execute(
+                    "SELECT a.* FROM account_action_tokens t JOIN web_accounts a ON a.id=t.account_id "
+                    "WHERE t.token_hash=? AND t.purpose='password_reset' AND t.consumed_at IS NULL "
+                    "AND t.expires_at>? AND a.status='active'",
+                    (token_hash, _stamp(now)),
+                ).fetchone()
+                if row is None:
+                    raise IdentityError("Password reset token is invalid or expired")
+                changed = self._conn.execute(
+                    "UPDATE account_action_tokens SET consumed_at=? WHERE token_hash=? AND consumed_at IS NULL",
+                    (_stamp(now), token_hash),
+                ).rowcount
+                if changed != 1:
+                    raise IdentityError("Password reset token is invalid or expired")
+                self._conn.execute(
+                    "UPDATE web_accounts SET password_hash=?,authz_revision=authz_revision+1,updated_at=? WHERE id=?",
+                    (password_hash, _stamp(now), row["id"]),
+                )
+                self._conn.execute(
+                    "UPDATE auth_sessions SET revoked_at=? WHERE account_id=? AND revoked_at IS NULL",
+                    (_stamp(now), row["id"]),
+                )
+                self._conn.execute(
+                    "UPDATE account_action_tokens SET consumed_at=? WHERE account_id=? "
+                    "AND purpose='password_reset' AND consumed_at IS NULL",
+                    (_stamp(now), row["id"]),
+                )
+                self._conn.execute(
+                    "INSERT INTO web_audit_events(id,account_id,action,result,created_at) "
+                    "VALUES(?,?,'account.password_reset','success',?)",
+                    (str(uuid.uuid4()), row["id"], _stamp(now)),
+                )
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+            updated = self._conn.execute("SELECT * FROM web_accounts WHERE id=?", (row["id"],)).fetchone()
+        return self._account(updated)
+
     def authenticate(self, *, login: str, password: str) -> tuple[WebAccount, str] | None:
         login_key = normalize_login(login)
         with self._lock:
@@ -249,6 +376,102 @@ class WebIdentityStore:
                 (str(uuid.uuid4()), row["id"], _token_digest(raw_token), _stamp(now), _stamp(now), _stamp(now + _SESSION_TTL)),
             )
             return self._account(row), raw_token
+
+    def account(self, account_id: str) -> WebAccount | None:
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM web_accounts WHERE id=?", (account_id,)).fetchone()
+        return self._account(row) if row is not None else None
+
+    def list_accounts(self) -> list[WebAccount]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM web_accounts ORDER BY created_at,id"
+            ).fetchall()
+        return [self._account(row) for row in rows]
+
+    def set_account_status(self, account_id: str, status: str, *, actor_account_id: str | None = None) -> WebAccount:
+        if status not in {"active", "disabled"}:
+            raise IdentityError("Unsupported account status transition")
+        now = _utcnow()
+        with self._lock:
+            try:
+                self._conn.execute("BEGIN IMMEDIATE")
+                row = self._conn.execute("SELECT * FROM web_accounts WHERE id=?", (account_id,)).fetchone()
+                if row is None or row["status"] not in {"active", "disabled"}:
+                    raise IdentityError("Account is unavailable")
+                if row["status"] == status:
+                    self._conn.commit()
+                    return self._account(row)
+                if status == "disabled" and row["role"] == "admin":
+                    active_admins = self._conn.execute(
+                        "SELECT COUNT(*) FROM web_accounts WHERE role='admin' AND status='active'"
+                    ).fetchone()[0]
+                    if active_admins <= 1:
+                        raise IdentityError("The last active administrator cannot be disabled")
+                self._conn.execute(
+                    "UPDATE web_accounts SET status=?,authz_revision=authz_revision+1,updated_at=? WHERE id=?",
+                    (status, _stamp(now), account_id),
+                )
+                if status == "disabled":
+                    self._conn.execute(
+                        "UPDATE auth_sessions SET revoked_at=? WHERE account_id=? AND revoked_at IS NULL",
+                        (_stamp(now), account_id),
+                    )
+                    self._conn.execute(
+                        "UPDATE account_action_tokens SET consumed_at=? WHERE account_id=? AND consumed_at IS NULL",
+                        (_stamp(now), account_id),
+                    )
+                self._conn.execute(
+                    "INSERT INTO web_audit_events(id,actor_account_id,account_id,action,result,created_at) "
+                    "VALUES(?,?,?,?,?,?)",
+                    (str(uuid.uuid4()), actor_account_id, account_id,
+                     "account.disabled" if status == "disabled" else "account.enabled", "success", _stamp(now)),
+                )
+                self._conn.commit()
+                updated = self._conn.execute("SELECT * FROM web_accounts WHERE id=?", (account_id,)).fetchone()
+            except Exception:
+                self._conn.rollback()
+                raise
+        return self._account(updated)
+
+    def begin_account_deletion(self, account_id: str, *, actor_account_id: str | None = None) -> WebAccount:
+        """Immediately lock an account while a later cleanup workflow removes owned resources."""
+        now = _utcnow()
+        with self._lock:
+            try:
+                self._conn.execute("BEGIN IMMEDIATE")
+                row = self._conn.execute("SELECT * FROM web_accounts WHERE id=?", (account_id,)).fetchone()
+                if row is None or row["status"] not in {"active", "disabled"}:
+                    raise IdentityError("Account is unavailable")
+                if row["role"] == "admin":
+                    active_admins = self._conn.execute(
+                        "SELECT COUNT(*) FROM web_accounts WHERE role='admin' AND status='active'"
+                    ).fetchone()[0]
+                    if row["status"] == "active" and active_admins <= 1:
+                        raise IdentityError("The last active administrator cannot be deleted")
+                self._conn.execute(
+                    "UPDATE web_accounts SET status='deleting',authz_revision=authz_revision+1,updated_at=? WHERE id=?",
+                    (_stamp(now), account_id),
+                )
+                self._conn.execute(
+                    "UPDATE auth_sessions SET revoked_at=? WHERE account_id=? AND revoked_at IS NULL",
+                    (_stamp(now), account_id),
+                )
+                self._conn.execute(
+                    "UPDATE account_action_tokens SET consumed_at=? WHERE account_id=? AND consumed_at IS NULL",
+                    (_stamp(now), account_id),
+                )
+                self._conn.execute(
+                    "INSERT INTO web_audit_events(id,actor_account_id,account_id,action,result,created_at) "
+                    "VALUES(?,?,?,?,?,?)",
+                    (str(uuid.uuid4()), actor_account_id, account_id, "account.deletion_started", "cleanup_pending", _stamp(now)),
+                )
+                self._conn.commit()
+                updated = self._conn.execute("SELECT * FROM web_accounts WHERE id=?", (account_id,)).fetchone()
+            except Exception:
+                self._conn.rollback()
+                raise
+        return self._account(updated)
 
     def account_for_session(self, raw_token: str, *, touch: bool = True) -> WebAccount | None:
         now = _utcnow()
@@ -278,4 +501,4 @@ class WebIdentityStore:
             return int(self._conn.execute("SELECT COUNT(*) FROM web_audit_events WHERE account_id=?", (account_id,)).fetchone()[0])
 
 
-__all__ = ["IdentityError", "WebAccount", "WebIdentityStore", "hash_password", "normalize_email", "normalize_login", "verify_password"]
+__all__ = ["IdentityError", "WebAccount", "WebIdentityStore", "digest_token", "hash_password", "normalize_email", "normalize_login", "verify_password"]

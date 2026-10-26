@@ -1,5 +1,12 @@
 ﻿# HydroAgent 实验 Web 启动：Python HTTP 服务 + 同一套 React/Vite 前端
-# 当前仅用于本机开发验证。用户认证和资源归属校验完成前，固定绑定 127.0.0.1。
+# 当前仅用于本机开发验证，固定绑定 127.0.0.1。
+param(
+    [string]$BootstrapAdminLogin = "admin",
+    [string]$BootstrapAdminEmail = "admin@localhost.test",
+    [string]$BootstrapAdminDisplayName = "系统管理员",
+    [string]$BootstrapAdminPassword = "",
+    [bool]$Reload = $true
+)
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot "product.ps1")
@@ -30,6 +37,13 @@ $env:HYDROAGENT_WEB_ORIGIN = "http://127.0.0.1:$vitePort"
 $env:HYDROAGENT_LOG_DIR = $logRoot
 $env:VITE_HYDROAGENT_API_URL = "http://127.0.0.1:$backendPort"
 $env:VITE_HYDROAGENT_MODE = "web"
+if (-not $BootstrapAdminPassword) {
+    $BootstrapAdminPassword = "Ha-" + [Guid]::NewGuid().ToString("N") + "-Aa9!"
+}
+$env:HYDROAGENT_WEB_BOOTSTRAP_ADMIN_LOGIN = $BootstrapAdminLogin
+$env:HYDROAGENT_WEB_BOOTSTRAP_ADMIN_EMAIL = $BootstrapAdminEmail
+$env:HYDROAGENT_WEB_BOOTSTRAP_ADMIN_DISPLAY_NAME = $BootstrapAdminDisplayName
+$env:HYDROAGENT_WEB_BOOTSTRAP_ADMIN_PASSWORD = $BootstrapAdminPassword
 
 function Wait-Http([string]$url, [int]$timeoutSeconds) {
     $deadline = (Get-Date).AddSeconds($timeoutSeconds)
@@ -47,9 +61,17 @@ Write-Host "=== $($Product.productName) 实验 Web 启动 ===" -ForegroundColor 
 Write-Host "Web API: http://127.0.0.1:$backendPort" -ForegroundColor DarkGray
 Write-Host "Web UI:  http://127.0.0.1:$vitePort" -ForegroundColor DarkGray
 Write-Host "数据目录: $dataRoot" -ForegroundColor DarkGray
+Write-Host "后端热重载: $(if ($Reload) { "已开启" } else { "已关闭" })" -ForegroundColor DarkGray
 Write-Host "项目根目录: $projectRoot" -ForegroundColor DarkGray
+Write-Host "首次初始化管理员: $BootstrapAdminLogin / $BootstrapAdminPassword" -ForegroundColor Yellow
+Write-Host "若数据目录已有活动管理员，本次启动不会修改其密码。" -ForegroundColor DarkYellow
 
-$backend = Start-Process -FilePath $python -ArgumentList @("-m", "uvicorn", "app.main:app", "--app-dir", "backend", "--host", "127.0.0.1", "--port", "$backendPort") -WorkingDirectory $root -RedirectStandardOutput $backendLog -RedirectStandardError $backendErrorLog -WindowStyle Hidden -PassThru
+$backendArguments = @("-m", "uvicorn", "app.main:app", "--app-dir", "backend", "--host", "127.0.0.1", "--port", "$backendPort")
+if ($Reload) {
+    $backendArguments += @("--reload", "--reload-dir", (Join-Path $root "backend\app"))
+}
+
+$backend = Start-Process -FilePath $python -ArgumentList $backendArguments -WorkingDirectory $root -RedirectStandardOutput $backendLog -RedirectStandardError $backendErrorLog -WindowStyle Hidden -PassThru
 if (-not (Wait-Http "http://127.0.0.1:$backendPort/health" 60)) {
     Get-Content -LiteralPath $backendErrorLog -Tail 40 -ErrorAction SilentlyContinue
     Stop-Process -Id $backend.Id -Force -ErrorAction SilentlyContinue

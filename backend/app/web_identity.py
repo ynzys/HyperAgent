@@ -13,6 +13,7 @@ import secrets
 import sqlite3
 import threading
 import uuid
+import json
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -88,10 +89,35 @@ class WebAccount:
     email_verified_at: str | None
 
 
+@dataclass(frozen=True)
+class AccountServiceGrant:
+    account_id: str
+    api_enabled: bool
+    service_enabled: bool
+    allowed_agents: tuple[str, ...]
+    allowed_models: tuple[str, ...]
+    monthly_quota: int
+    concurrency_limit: int
+    revision: int
+
+
+@dataclass(frozen=True)
+class PermissionChangeRequest:
+    id: str
+    account_id: str
+    requested_by: str
+    kind: str
+    payload: dict[str, object]
+    status: str
+    reviewed_by: str | None
+    created_at: str
+    reviewed_at: str | None
+
+
 class WebIdentityStore:
     """Web-only SQLite store with independent schema versioning."""
 
-    SCHEMA_VERSION = 1
+    SCHEMA_VERSION = 3
 
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
@@ -166,6 +192,57 @@ class WebIdentityStore:
                 COMMIT;
                 """
             )
+            version = 1
+            if version < 2:
+                self._conn.executescript(
+                    """
+                    BEGIN IMMEDIATE;
+                    CREATE TABLE IF NOT EXISTS account_service_grants (
+                        account_id TEXT PRIMARY KEY REFERENCES web_accounts(id) ON DELETE CASCADE,
+                        api_enabled INTEGER NOT NULL DEFAULT 0 CHECK(api_enabled IN (0,1)),
+                        allowed_agents TEXT NOT NULL DEFAULT '[]',
+                        allowed_models TEXT NOT NULL DEFAULT '[]',
+                        monthly_quota INTEGER NOT NULL DEFAULT 0 CHECK(monthly_quota >= 0),
+                        concurrency_limit INTEGER NOT NULL DEFAULT 1 CHECK(concurrency_limit > 0),
+                        revision INTEGER NOT NULL DEFAULT 1,
+                        updated_at TEXT NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS web_project_owners (
+                        project_id TEXT PRIMARY KEY,
+                        owner_account_id TEXT NOT NULL REFERENCES web_accounts(id) ON DELETE CASCADE,
+                        created_at TEXT NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS ix_project_owners_account ON web_project_owners(owner_account_id, project_id);
+                    CREATE TABLE IF NOT EXISTS permission_change_requests (
+                        id TEXT PRIMARY KEY,
+                        account_id TEXT NOT NULL REFERENCES web_accounts(id) ON DELETE CASCADE,
+                        requested_by TEXT NOT NULL REFERENCES web_accounts(id),
+                        kind TEXT NOT NULL,
+                        payload TEXT NOT NULL,
+                        status TEXT NOT NULL CHECK(status IN ('pending','approved','rejected','cancelled')),
+                        reviewed_by TEXT REFERENCES web_accounts(id),
+                        created_at TEXT NOT NULL,
+                        reviewed_at TEXT
+                    );
+                    CREATE INDEX IF NOT EXISTS ix_permission_requests_account ON permission_change_requests(account_id,status,created_at);
+                    INSERT OR IGNORE INTO web_schema_migrations(version,applied_at)
+                        VALUES(2,strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+                    COMMIT;
+                    """
+                )
+            if version < 3:
+                self._conn.executescript(
+                    """
+                    BEGIN IMMEDIATE;
+                    ALTER TABLE account_service_grants ADD COLUMN service_enabled INTEGER NOT NULL DEFAULT 0 CHECK(service_enabled IN (0,1));
+                    UPDATE account_service_grants SET service_enabled=1
+                        WHERE allowed_agents NOT IN ('[]','') OR allowed_models NOT IN ('[]','')
+                           OR monthly_quota > 0 OR concurrency_limit > 1;
+                    INSERT OR IGNORE INTO web_schema_migrations(version,applied_at)
+                        VALUES(3,strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+                    COMMIT;
+                    """
+                )
 
     @staticmethod
     def _account(row: sqlite3.Row) -> WebAccount:
@@ -500,5 +577,206 @@ class WebIdentityStore:
         with self._lock:
             return int(self._conn.execute("SELECT COUNT(*) FROM web_audit_events WHERE account_id=?", (account_id,)).fetchone()[0])
 
+    def service_grant(self, account_id: str) -> AccountServiceGrant:
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM account_service_grants WHERE account_id=?", (account_id,)).fetchone()
+        if row is None:
+            return AccountServiceGrant(account_id, False, False, (), (), 0, 1, 1)
+        return AccountServiceGrant(
+            account_id=row["account_id"], api_enabled=bool(row["api_enabled"]),
+            service_enabled=bool(row["service_enabled"]),
+            allowed_agents=tuple(json.loads(row["allowed_agents"])),
+            allowed_models=tuple(json.loads(row["allowed_models"])), monthly_quota=int(row["monthly_quota"]),
+            concurrency_limit=int(row["concurrency_limit"]), revision=int(row["revision"]),
+        )
 
-__all__ = ["IdentityError", "WebAccount", "WebIdentityStore", "digest_token", "hash_password", "normalize_email", "normalize_login", "verify_password"]
+    def set_service_grant(self, account_id: str, *, api_enabled: bool, service_enabled: bool,
+                          allowed_agents: list[str], allowed_models: list[str],
+                          monthly_quota: int, concurrency_limit: int,
+                          actor_account_id: str) -> AccountServiceGrant:
+        if monthly_quota < 0 or concurrency_limit < 1:
+            raise IdentityError("Invalid service grant limits")
+        agents = sorted({str(value).strip() for value in allowed_agents if str(value).strip()})
+        models = sorted({str(value).strip() for value in allowed_models if str(value).strip()})
+        now = _stamp(_utcnow())
+        with self._lock:
+            try:
+                self._conn.execute("BEGIN IMMEDIATE")
+                if self._conn.execute("SELECT 1 FROM web_accounts WHERE id=?", (account_id,)).fetchone() is None:
+                    raise IdentityError("Account is unavailable")
+                self._conn.execute(
+                    "INSERT INTO account_service_grants(account_id,api_enabled,service_enabled,allowed_agents,allowed_models,monthly_quota,concurrency_limit,revision,updated_at) "
+                    "VALUES(?,?,?,?,?,?,?,1,?) ON CONFLICT(account_id) DO UPDATE SET api_enabled=excluded.api_enabled,service_enabled=excluded.service_enabled,allowed_agents=excluded.allowed_agents,allowed_models=excluded.allowed_models,monthly_quota=excluded.monthly_quota,concurrency_limit=excluded.concurrency_limit,revision=account_service_grants.revision+1,updated_at=excluded.updated_at",
+                    (account_id, int(api_enabled), int(service_enabled), json.dumps(agents), json.dumps(models), monthly_quota, concurrency_limit, now),
+                )
+                self._conn.execute("UPDATE web_accounts SET api_enabled=?,authz_revision=authz_revision+1,updated_at=? WHERE id=?", (int(api_enabled), now, account_id))
+                self._conn.execute("INSERT INTO web_audit_events(id,actor_account_id,account_id,action,result,created_at) VALUES(?,?,?,?,?,?)", (str(uuid.uuid4()), actor_account_id, account_id, "authorization.grant_updated", "success", now))
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+        return self.service_grant(account_id)
+
+    def set_project_owner(self, project_id: str, owner_account_id: str) -> None:
+        if not project_id.strip():
+            raise IdentityError("Project id is required")
+        now = _stamp(_utcnow())
+        with self._lock:
+            try:
+                self._conn.execute("BEGIN IMMEDIATE")
+                if self._conn.execute("SELECT 1 FROM web_accounts WHERE id=?", (owner_account_id,)).fetchone() is None:
+                    raise IdentityError("Account is unavailable")
+                self._conn.execute("INSERT INTO web_project_owners(project_id,owner_account_id,created_at) VALUES(?,?,?) ON CONFLICT(project_id) DO UPDATE SET owner_account_id=excluded.owner_account_id", (project_id, owner_account_id, now))
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+
+    def owned_project_ids(self, account_id: str) -> list[str]:
+        with self._lock:
+            rows = self._conn.execute("SELECT project_id FROM web_project_owners WHERE owner_account_id=? ORDER BY project_id", (account_id,)).fetchall()
+        return [str(row[0]) for row in rows]
+
+    @staticmethod
+    def grant_satisfies(kind: str, grant: AccountServiceGrant) -> bool:
+        """Whether the currently effective grant already covers this request kind."""
+        # Effective grant decides; request history is only an audit trail.
+        if kind == "api_access":
+            return grant.api_enabled
+        if kind == "service_grant":
+            return grant.service_enabled
+        return False
+
+    def effective_grant(self, account_id: str) -> AccountServiceGrant:
+        return self.service_grant(account_id)
+
+    def create_permission_request(self, account_id: str, *, kind: str, payload: dict[str, object]) -> PermissionChangeRequest:
+        if kind not in {"api_access", "service_grant"}:
+            raise IdentityError("Unsupported permission request")
+        request_id, now = str(uuid.uuid4()), _stamp(_utcnow())
+        with self._lock:
+            if self.grant_satisfies(kind, self.service_grant(account_id)):
+                raise IdentityError("Permission is already effective")
+            pending = self._conn.execute(
+                "SELECT * FROM permission_change_requests WHERE account_id=? AND kind=? AND status='pending' "
+                "ORDER BY created_at DESC, id DESC LIMIT 1",
+                (account_id, kind),
+            ).fetchone()
+            if pending is not None:
+                return self._permission_request(pending)
+            self._conn.execute("INSERT INTO permission_change_requests(id,account_id,requested_by,kind,payload,status,created_at) VALUES(?,?,?,?,?,'pending',?)", (request_id, account_id, account_id, kind, json.dumps(payload, sort_keys=True), now))
+            row = self._conn.execute("SELECT * FROM permission_change_requests WHERE id=?", (request_id,)).fetchone()
+        return self._permission_request(row)
+
+    @staticmethod
+    def _permission_request(row: sqlite3.Row) -> PermissionChangeRequest:
+        return PermissionChangeRequest(row["id"], row["account_id"], row["requested_by"], row["kind"], json.loads(row["payload"]), row["status"], row["reviewed_by"], row["created_at"], row["reviewed_at"])
+
+    def permission_requests(self, *, account_id: str | None = None, status: str | None = None) -> list[PermissionChangeRequest]:
+        clauses, values = [], []
+        if account_id: clauses.append("account_id=?"); values.append(account_id)
+        if status: clauses.append("status=?"); values.append(status)
+        where = " WHERE " + " AND ".join(clauses) if clauses else ""
+        with self._lock:
+            rows = self._conn.execute(f"SELECT * FROM permission_change_requests{where} ORDER BY created_at,id", values).fetchall()
+        grants: dict[str, AccountServiceGrant] = {}
+        result: list[PermissionChangeRequest] = []
+        active_seen: set[tuple[str, str]] = set()
+        for row in reversed(rows):
+            account_id, kind = str(row["account_id"]), str(row["kind"])
+            key = (account_id, kind)
+            if row["status"] in {"pending", "approved"}:
+                if key in active_seen:
+                    continue
+                active_seen.add(key)
+            if row["status"] == "approved":
+                # An approval only stays visible while the grant it produced is still in force.
+                # Once an administrator revokes it, the row is history and must not gate new requests.
+                if account_id not in grants:
+                    grants[account_id] = self.service_grant(account_id)
+                if not self.grant_satisfies(kind, grants[account_id]):
+                    continue
+            result.append(self._permission_request(row))
+        result.reverse()
+        return result
+
+    def _apply_approved_request(self, account_id: str, kind: str, payload: dict[str, object], *,
+                                actor_account_id: str, now: str) -> AccountServiceGrant:
+        """Materialize an approved permission request into the live service grant.
+
+        Runs inside the caller's transaction; it must not open a new one.
+        """
+        current = self._conn.execute("SELECT * FROM account_service_grants WHERE account_id=?", (account_id,)).fetchone()
+        api_enabled = bool(current["api_enabled"]) if current is not None else False
+        service_enabled = bool(current["service_enabled"]) if current is not None else False
+        agents = list(json.loads(current["allowed_agents"])) if current is not None else []
+        models = list(json.loads(current["allowed_models"])) if current is not None else []
+        quota = int(current["monthly_quota"]) if current is not None else 0
+        concurrency = int(current["concurrency_limit"]) if current is not None else 1
+
+        if kind == "api_access":
+            api_enabled = True
+        elif kind == "service_grant":
+            # Service grants widen Agent/quota/concurrency; they must not silently grant API access.
+            service_enabled = True
+            requested_agents = payload.get("allowed_agents")
+            requested_models = payload.get("allowed_models")
+            if isinstance(requested_agents, list):
+                agents = [str(value) for value in requested_agents]
+            if isinstance(requested_models, list):
+                models = [str(value) for value in requested_models]
+            requested_quota = payload.get("monthly_quota")
+            if isinstance(requested_quota, int) and not isinstance(requested_quota, bool) and requested_quota >= 0:
+                quota = requested_quota
+            requested_concurrency = payload.get("concurrency_limit")
+            if isinstance(requested_concurrency, int) and not isinstance(requested_concurrency, bool) and requested_concurrency >= 1:
+                concurrency = requested_concurrency
+
+        clean_agents = sorted({value.strip() for value in agents if value.strip()})
+        clean_models = sorted({value.strip() for value in models if value.strip()})
+        self._conn.execute(
+            "INSERT INTO account_service_grants(account_id,api_enabled,service_enabled,allowed_agents,allowed_models,monthly_quota,concurrency_limit,revision,updated_at) "
+            "VALUES(?,?,?,?,?,?,?,1,?) ON CONFLICT(account_id) DO UPDATE SET api_enabled=excluded.api_enabled,service_enabled=excluded.service_enabled,"
+            "allowed_agents=excluded.allowed_agents,allowed_models=excluded.allowed_models,monthly_quota=excluded.monthly_quota,"
+            "concurrency_limit=excluded.concurrency_limit,revision=account_service_grants.revision+1,updated_at=excluded.updated_at",
+            (account_id, int(api_enabled), int(service_enabled), json.dumps(clean_agents), json.dumps(clean_models), quota, concurrency, now),
+        )
+        self._conn.execute(
+            "UPDATE web_accounts SET api_enabled=?,authz_revision=authz_revision+1,updated_at=? WHERE id=?",
+            (int(api_enabled), now, account_id),
+        )
+        self._conn.execute(
+            "INSERT INTO web_audit_events(id,actor_account_id,account_id,action,result,created_at) VALUES(?,?,?,?,?,?)",
+            (str(uuid.uuid4()), actor_account_id, account_id, "authorization.grant_applied", "success", now),
+        )
+        return self.service_grant(account_id)
+
+    def review_permission_request(self, request_id: str, *, approved: bool, reviewer_id: str) -> PermissionChangeRequest:
+        now = _stamp(_utcnow())
+        with self._lock:
+            try:
+                self._conn.execute("BEGIN IMMEDIATE")
+                row = self._conn.execute("SELECT * FROM permission_change_requests WHERE id=?", (request_id,)).fetchone()
+                if row is None or row["status"] != "pending":
+                    raise IdentityError("Permission request is no longer pending")
+                status = "approved" if approved else "rejected"
+                self._conn.execute("UPDATE permission_change_requests SET status=?,reviewed_by=?,reviewed_at=? WHERE id=? AND status='pending'", (status, reviewer_id, now, request_id))
+                if approved:
+                    self._conn.execute(
+                        "UPDATE permission_change_requests SET status='cancelled',reviewed_by=?,reviewed_at=? "
+                        "WHERE account_id=? AND kind=? AND status='pending' AND id<>?",
+                        (reviewer_id, now, row["account_id"], row["kind"], request_id),
+                    )
+                    self._apply_approved_request(
+                        str(row["account_id"]), str(row["kind"]), json.loads(row["payload"]), actor_account_id=reviewer_id, now=now,
+                    )
+                self._conn.execute("INSERT INTO web_audit_events(id,actor_account_id,account_id,action,result,created_at) VALUES(?,?,?,?,?,?)", (str(uuid.uuid4()), reviewer_id, row["account_id"], "authorization.request_reviewed", status, now))
+                self._conn.commit()
+                updated = self._conn.execute("SELECT * FROM permission_change_requests WHERE id=?", (request_id,)).fetchone()
+            except Exception:
+                self._conn.rollback()
+                raise
+        return self._permission_request(updated)
+
+
+__all__ = ["AccountServiceGrant", "IdentityError", "PermissionChangeRequest", "WebAccount", "WebIdentityStore", "digest_token", "hash_password", "normalize_email", "normalize_login", "verify_password"]

@@ -1005,7 +1005,8 @@ async function request<T>(path: string, init?: RequestInit, retried = false, alw
   const needsWriteToken = alwaysToken || WRITE_METHODS.has(method);
   const headers = new Headers(init?.headers);
   if (needsWriteToken) headers.set(RUNTIME_WRITE_TOKEN_HEADER, await getRuntimeWriteToken());
-  const response = await fetch(`${API}${path}`, needsWriteToken ? { ...init, headers } : init);
+  // Web mode needs cookies for the session; desktop keeps the original init shape untouched.
+  const response = await fetch(`${API}${path}`, IS_WEB_MODE ? { ...init, headers, credentials: "include" } : (needsWriteToken ? { ...init, headers } : init));
   if (response.status === 403 && needsWriteToken && !retried) {
     runtimeWriteToken = null;
     return request<T>(path, init, true, alwaysToken, validate);
@@ -1028,6 +1029,9 @@ export type WebAccount = {
 
 type WebAuthResponse = { account: WebAccount; csrf_token?: string };
 export type WebSmtpSettings = { host: string; port: number; tls: "implicit" | "starttls" | "none"; from_address: string; username: string; password_configured: boolean };
+export type WebGrant = { account_id: string; api_enabled: boolean; service_enabled: boolean; allowed_agents: string[]; allowed_models: string[]; monthly_quota: number; concurrency_limit: number; revision: number };
+export type WebPermissionRequest = { id: string; account_id: string; kind: "api_access" | "service_grant"; payload: Record<string, unknown>; status: string; created_at: string; reviewed_by: string | null; reviewed_at: string | null };
+export type WebPermissions = { account: WebAccount; grant: WebGrant; projects: string[]; effective: { api_access: boolean; service_grant: boolean }; requests: WebPermissionRequest[] };
 
 async function webAuthRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const method = (init?.method || "GET").toUpperCase();
@@ -1065,12 +1069,19 @@ const webAuth = {
     return body.csrf_token;
   },
   me: () => webAuthRequest<{ account: WebAccount }>("/me"),
+  permissions: () => webAuthRequest<WebPermissions>("/me/permissions"),
+  requestPermission: (kind: WebPermissionRequest["kind"], payload: Record<string, unknown>) => webAuthRequest<{ request: WebPermissionRequest }>("/me/permission-requests", { method: "POST", body: JSON.stringify({ kind, payload }) }),
   login: (login: string, password: string) => webAuthRequest<WebAuthResponse>("/login", { method: "POST", body: JSON.stringify({ login, password }) }),
   register: (input: { login: string; email: string; display_name: string; password: string; password_confirm: string }) => webAuthRequest<{ message: string }>("/register", { method: "POST", body: JSON.stringify(input) }),
   verifyEmail: (token: string) => webAuthRequest<{ account: WebAccount; message: string }>("/verify-email", { method: "POST", body: JSON.stringify({ token }) }),
   smtpSettings: () => webAuthRequest<WebSmtpSettings>("/admin/smtp"),
+  adminAccounts: () => webAuthRequest<{ items: WebAccount[] }>("/admin/accounts"),
   saveSmtpSettings: (settings: { host: string; port: number; tls: WebSmtpSettings["tls"]; from_address: string; username: string; password?: string }) => webAuthRequest<WebSmtpSettings>("/admin/smtp", { method: "PUT", body: JSON.stringify(settings) }),
   testSmtpSettings: () => webAuthRequest<{ ok: boolean }>("/admin/smtp/test", { method: "POST", body: "{}" }),
+  adminPermissionRequests: () => webAuthRequest<{ items: WebPermissionRequest[] }>("/admin/permission-requests"),
+  reviewPermission: (id: string, approved: boolean) => webAuthRequest<{ request: WebPermissionRequest }>(`/admin/permission-requests/${encodeURIComponent(id)}/review`, { method: "POST", body: JSON.stringify({ approved }) }),
+  adminAuthorization: (id: string) => webAuthRequest<{ account: WebAccount; grant: WebGrant }>(`/admin/accounts/${encodeURIComponent(id)}/authorization`),
+  saveAuthorization: (id: string, grant: Omit<WebGrant, "account_id" | "revision">) => webAuthRequest<{ grant: WebGrant }>(`/admin/accounts/${encodeURIComponent(id)}/authorization`, { method: "PUT", body: JSON.stringify(grant) }),
   logout: () => webAuthRequest<{ ok: boolean }>("/logout", { method: "POST", body: "{}" }),
 };
 

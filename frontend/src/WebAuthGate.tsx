@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useState } from "react";
-import { api, type WebAccount, type WebSmtpSettings } from "./api";
+import { api, type WebAccount, type WebGrant, type WebPermissionRequest, type WebPermissions, type WebSmtpSettings } from "./api";
 import "./WebAuthGate.css";
 
 type AuthMode = "login" | "register" | "verify";
@@ -13,7 +13,7 @@ function verificationTokenFromLocation(): string | null {
   return token || null;
 }
 
-export function WebAuthGate() {
+export function WebAuthGate({ onAuthenticated }: { onAuthenticated?: (authenticated: boolean) => void }) {
   const [verificationToken] = useState(verificationTokenFromLocation);
   const [mode, setMode] = useState<AuthMode>(() => verificationTokenFromLocation() ? "verify" : "login");
   const [login, setLogin] = useState("");
@@ -31,6 +31,13 @@ export function WebAuthGate() {
   const [smtpMessage, setSmtpMessage] = useState<string | null>(null);
   const [smtpMessageKind, setSmtpMessageKind] = useState<"success" | "error">("success");
   const [passwordVisible, setPasswordVisible] = useState(false);
+  const [permissions, setPermissions] = useState<WebPermissions | null>(null);
+  const [permissionMessage, setPermissionMessage] = useState<string | null>(null);
+  const [permissionBusy, setPermissionBusy] = useState(false);
+  const [adminRequests, setAdminRequests] = useState<WebPermissionRequest[]>([]);
+  const [managedAccountId, setManagedAccountId] = useState("");
+  const [managedGrant, setManagedGrant] = useState<WebGrant | null>(null);
+  const [adminAccounts, setAdminAccounts] = useState<WebAccount[]>([]);
 
   useEffect(() => {
     let active = true;
@@ -50,7 +57,7 @@ export function WebAuthGate() {
       return () => { active = false; };
     }
     void api.webAuth.me().then(({ account }) => {
-      if (active) setAccount(account);
+      if (active) { setAccount(account); onAuthenticated?.(true); }
     }).catch((requestError) => {
       if (!active) return;
       if (requestError instanceof DOMException && requestError.name === "AbortError") {
@@ -67,11 +74,19 @@ export function WebAuthGate() {
     void api.webAuth.smtpSettings().then(setSmtp).catch((requestError) => { setSmtpMessageKind("error"); setSmtpMessage(requestError instanceof Error ? requestError.message : "邮件配置读取失败"); });
   }, [account]);
 
+  useEffect(() => {
+    if (!account) return;
+    void api.webAuth.permissions().then(setPermissions).catch((requestError) => setPermissionMessage(requestError instanceof Error ? requestError.message : "权限目录读取失败"));
+    if (account.role === "admin") void api.webAuth.adminPermissionRequests().then(({ items }) => setAdminRequests(items)).catch(() => undefined);
+    if (account.role === "admin") void api.webAuth.adminAccounts().then(({ items }) => setAdminAccounts(items)).catch(() => undefined);
+  }, [account]);
+
   async function logout() {
     setBusy(true);
     try {
       await api.webAuth.logout();
       setAccount(null);
+      onAuthenticated?.(false);
       setMessage(null);
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "Logout failed");
@@ -119,6 +134,95 @@ export function WebAuthGate() {
     }
   }
 
+  async function submitPermissionRequest(kind: WebPermissionRequest["kind"]) {
+    setPermissionBusy(true);
+    setPermissionMessage(null);
+    try {
+      await api.webAuth.requestPermission(kind, { reason: "用户从 Web 权限页提交" });
+      setPermissionMessage("申请已提交，批准前不会改变当前有效权限。");
+    } catch (requestError) {
+      setPermissionMessage(requestError instanceof Error ? requestError.message : "权限申请失败");
+    } finally {
+      // Always resync: server-side state decides whether the button stays enabled.
+      await api.webAuth.permissions().then(setPermissions).catch(() => undefined);
+      // Admins are their own approver too; without this the request only shows after a reload.
+      if (account?.role === "admin") {
+        await api.webAuth.adminPermissionRequests().then(({ items }) => setAdminRequests(items)).catch(() => undefined);
+      }
+      setPermissionBusy(false);
+    }
+  }
+
+  // Gates follow the *effective* grant from the server. Request history is only an audit trail:
+  // a grant revoked by an admin must immediately become re-requestable.
+  const permissionActions = (["api_access", "service_grant"] as const).map((kind) => {
+    const label = kind === "api_access" ? "API 使用资格" : "服务权限";
+    const latest = permissions?.requests.find((item) => item.kind === kind);
+    if (permissions?.effective[kind]) {
+      return { kind, label: `${label}已开通`, disabled: true, disabledReason: "当前账号已具备该权限，无需重复申请。" };
+    }
+    if (latest?.status === "pending") {
+      return { kind, label: `${label}审核中`, disabled: true, disabledReason: "申请正在等待管理员审批。" };
+    }
+    return { kind, label: `申请${label === "API 使用资格" ? " API 使用资格" : "服务权限"}`, disabled: false, disabledReason: null };
+  });
+
+  function accountLabel(accountId: string): string {
+    const found = adminAccounts.find((item) => item.id === accountId);
+    return found ? `${found.display_name}（${found.login}）` : accountId;
+  }
+
+  async function reviewPermission(item: WebPermissionRequest, approved: boolean) {
+    setPermissionBusy(true);
+    setPermissionMessage(null);
+    try {
+      await api.webAuth.reviewPermission(item.id, approved);
+      setAdminRequests((items) => items.filter((pending) => pending.id !== item.id));
+      setPermissionMessage(approved ? "已批准，授权已立即生效。" : "已拒绝，账号权限未变更。");
+      // Keep the admin grant form truthful: approving mutates the live grant.
+      if (approved && managedAccountId === item.account_id && managedGrant) {
+        setManagedGrant((await api.webAuth.adminAuthorization(item.account_id)).grant);
+      }
+      setPermissions(await api.webAuth.permissions());
+    } catch (requestError) {
+      setPermissionMessage(requestError instanceof Error ? requestError.message : "审批失败");
+    } finally { setPermissionBusy(false); }
+  }
+
+  // Selecting an account loads its grant automatically; there is no separate confirm step.
+  async function loadManagedAuthorization(accountId: string) {
+    if (!accountId) { setManagedGrant(null); return; }
+    setPermissionBusy(true);
+    setPermissionMessage(null);
+    try {
+      const result = await api.webAuth.adminAuthorization(accountId);
+      setManagedGrant(result.grant);
+    } catch (requestError) {
+      setManagedGrant(null);
+      setPermissionMessage(requestError instanceof Error ? requestError.message : "账号授权读取失败");
+    } finally { setPermissionBusy(false); }
+  }
+
+  async function saveManagedAuthorization() {
+    if (!managedGrant) return;
+    setPermissionBusy(true);
+    setPermissionMessage(null);
+    try {
+      const result = await api.webAuth.saveAuthorization(managedGrant.account_id, {
+        api_enabled: managedGrant.api_enabled, service_enabled: managedGrant.service_enabled,
+        allowed_agents: managedGrant.allowed_agents,
+        allowed_models: managedGrant.allowed_models, monthly_quota: managedGrant.monthly_quota,
+        concurrency_limit: managedGrant.concurrency_limit,
+      });
+      setManagedGrant(result.grant);
+      setPermissionMessage("账号授权已更新。");
+      // Revoking a grant must unlock re-application immediately for the affected account view.
+      if (result.grant.account_id === account?.id) setPermissions(await api.webAuth.permissions());
+    } catch (requestError) {
+      setPermissionMessage(requestError instanceof Error ? requestError.message : "账号授权保存失败");
+    } finally { setPermissionBusy(false); }
+  }
+
   async function submit(event: FormEvent) {
     event.preventDefault();
     setError(null);
@@ -138,6 +242,7 @@ export function WebAuthGate() {
       } else {
         const result = await api.webAuth.login(login, password);
         setAccount(result.account);
+        onAuthenticated?.(true);
       }
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "Authentication failed");
@@ -148,8 +253,23 @@ export function WebAuthGate() {
 
   if (busy && !error && !message) return <main className="web-auth-page"><div className="web-auth-panel"><p>{mode === "verify" ? "正在验证邮箱…" : "正在检查登录状态…"}</p></div></main>;
 
-  if (account) return <main className="web-auth-page"><section className="web-auth-panel" aria-labelledby="web-auth-title"><h1 id="web-auth-title">HydroAgent Web</h1><p className="web-auth-subtitle">已登录：{account.display_name}</p>{account.role === "admin" && <div className="web-auth-smtp"><h2>邮件服务（SMTP）</h2><p className="web-auth-hint">配置后，注册验证邮件会通过该服务发送。密码只写入服务端 .env，不会回显。</p><label>SMTP 主机<input value={smtp.host} onChange={(event) => setSmtp({ ...smtp, host: event.target.value })} placeholder="smtp.163.com" /></label><label>端口<input type="number" min={1} max={65535} value={smtp.port} onChange={(event) => setSmtp({ ...smtp, port: Number(event.target.value) })} /></label><label>TLS 模式<select value={smtp.tls} onChange={(event) => setSmtp({ ...smtp, tls: event.target.value as WebSmtpSettings["tls"] })}><option value="implicit">Implicit TLS</option><option value="starttls">STARTTLS</option><option value="none">无</option></select></label><label>发件人邮箱<input type="email" value={smtp.from_address} onChange={(event) => setSmtp({ ...smtp, from_address: event.target.value })} placeholder="yourname@163.com" /></label><label>SMTP 用户名<input value={smtp.username} onChange={(event) => setSmtp({ ...smtp, username: event.target.value })} /></label><label>SMTP 授权码{smtp.password_configured && <span className="web-auth-hint">（已配置，留空保持不变）</span>}<input type="password" value={smtpPassword} onChange={(event) => setSmtpPassword(event.target.value)} autoComplete="new-password" /></label>{smtpMessage && <p className={smtpMessageKind === "error" ? "web-auth-error" : "web-auth-message"} role={smtpMessageKind === "error" ? "alert" : "status"}>{smtpMessage}</p>}<div className="web-auth-actions"><button className="web-auth-submit" type="button" onClick={() => void saveSmtp()} disabled={smtpBusy}>{smtpBusy ? "处理中…" : "保存 SMTP 配置"}</button><button className="web-auth-secondary" type="button" onClick={() => void testSmtp()} disabled={smtpBusy}>测试连接</button></div></div>}<p className="web-auth-message">账号认证已完成。Web 工作区接口正在接入中，当前不会加载桌面本地项目数据。</p><button className="web-auth-submit" type="button" onClick={() => void logout()} disabled={busy}>退出登录</button></section></main>;
-
+  if (account) return (
+    <main className="web-auth-page web-auth-shell"><aside className="web-auth-sidebar" aria-label="Web 后台导航"><div className="web-auth-brand">HydroAgent <span>Web</span></div><nav><a className="active" href="#permissions">权限与资源</a><a href="#access">访问 Key</a><a href="#activity">运行与审计</a>{account.role === "admin" && <><a href="#authorization">账号授权</a><a href="#smtp">邮件服务</a></>}</nav><div className="web-auth-sidebar-account"><strong>{account.display_name}</strong><span>{account.role === "admin" ? "管理员" : "用户"}</span></div></aside><section className="web-auth-panel web-auth-workspace" aria-labelledby="web-auth-title">
+      <div className="web-auth-header"><div><h1 id="web-auth-title">HydroAgent Web</h1><p className="web-auth-subtitle">已登录：{account.display_name} · {account.role === "admin" ? "管理员" : "用户"}</p></div><button className="web-auth-secondary" type="button" onClick={() => void logout()} disabled={busy}>退出登录</button></div>
+      <section id="permissions" className="web-auth-section"><h2>我的权限与资源</h2><p className="web-auth-hint">这里只显示当前账号有效的服务授权和项目归属；申请批准前不会改变权限。</p>
+        {permissions && <div className="web-auth-summary"><div><span>API 使用</span><strong>{permissions.grant.api_enabled ? "已启用" : "未启用"}</strong></div><div><span>额度 / 月</span><strong>{permissions.grant.monthly_quota}</strong></div><div><span>并发上限</span><strong>{permissions.grant.concurrency_limit}</strong></div><div><span>项目数</span><strong>{permissions.projects.length}</strong></div></div>}
+        {permissions && <div className="web-auth-columns"><div><h3>可用 Agent</h3><p>{permissions.grant.allowed_agents.length ? permissions.grant.allowed_agents.join("、") : "暂无已授权 Agent"}</p></div><div><h3>项目</h3><p>{permissions.projects.length ? permissions.projects.join("、") : "暂无归属项目"}</p></div></div>}
+        {permissions && permissions.requests.length > 0 && <div className="web-auth-permission-requests"><h3>权限申请</h3>{permissions.requests.map((item) => <div className="web-auth-permission-request" key={item.id}><span>{item.kind === "api_access" ? "API 使用资格" : "服务权限"}</span><strong className={`web-auth-request-status status-${item.status}`}>{item.status === "pending" ? "审核中" : item.status === "approved" ? "已批准" : item.status === "rejected" ? "已拒绝" : "已取消"}</strong></div>)}</div>}
+        {permissionMessage && <p className="web-auth-message" role="status">{permissionMessage}</p>}
+        <div className="web-auth-actions">
+          {permissionActions.map((action) => <button key={action.kind} className="web-auth-secondary" type="button" onClick={() => void submitPermissionRequest(action.kind)} disabled={permissionBusy || action.disabled} title={action.disabledReason ?? undefined}>{action.label}</button>)}
+        </div>
+      </section>
+      {account.role === "admin" && <section id="authorization" className="web-auth-section"><h2>授权申请</h2>{adminRequests.length ? adminRequests.map((item) => <div className="web-auth-request" key={item.id}><div><strong>{item.kind === "api_access" ? "API 使用资格" : "服务权限"}</strong><span>{accountLabel(item.account_id)}</span></div><div className="web-auth-actions"><button className="web-auth-secondary" type="button" onClick={() => void reviewPermission(item, false)} disabled={permissionBusy}>拒绝</button><button className="web-auth-submit" type="button" onClick={() => void reviewPermission(item, true)} disabled={permissionBusy}>批准</button></div></div>) : <p className="web-auth-hint">暂无待处理申请。</p>}</section>}
+      {account.role === "admin" && <section id="access" className="web-auth-section"><h2>账号授权管理</h2><div className="web-auth-inline"><select aria-label="选择账号" value={managedAccountId} onChange={(event) => { const next = event.target.value; setManagedAccountId(next); void loadManagedAuthorization(next); }}><option value="">选择账号</option>{adminAccounts.map((item) => <option key={item.id} value={item.id}>{item.display_name}（{item.login} · {item.email}）</option>)}</select></div><p className="web-auth-hint">选择账号后自动载入其当前授权，无需再次确认。</p>{managedGrant && <div className="web-auth-grant-form"><label className="web-auth-grant-toggle"><span>API 使用资格</span><input type="checkbox" checked={managedGrant.api_enabled} onChange={(event) => setManagedGrant({ ...managedGrant, api_enabled: event.target.checked })} /></label><label className="web-auth-grant-toggle"><span>服务权限（Agent / 额度 / 并发）</span><input type="checkbox" checked={managedGrant.service_enabled} onChange={(event) => setManagedGrant({ ...managedGrant, service_enabled: event.target.checked })} /></label><p className="web-auth-hint">服务权限控制该账号可使用的 Agent 清单、月额度与并发上限；开启后需同时填好 Agent 与额度才会实际放宽范围。</p><fieldset className="web-auth-grant-scope" disabled={!managedGrant.service_enabled} aria-describedby="web-auth-grant-scope-hint"><label>Agent（逗号分隔）<input value={managedGrant.allowed_agents.join(", ")} onChange={(event) => setManagedGrant({ ...managedGrant, allowed_agents: event.target.value.split(",").map((value) => value.trim()).filter(Boolean) })} /></label><label>月额度<input type="number" min={0} value={managedGrant.monthly_quota} onChange={(event) => setManagedGrant({ ...managedGrant, monthly_quota: Number(event.target.value) })} /></label><label>并发上限<input type="number" min={1} value={managedGrant.concurrency_limit} onChange={(event) => setManagedGrant({ ...managedGrant, concurrency_limit: Number(event.target.value) })} /></label></fieldset><p id="web-auth-grant-scope-hint" className="web-auth-hint">{managedGrant.service_enabled ? "服务权限已开启，可调整下方范围。" : "未开启服务权限，下方 Agent、月额度与并发上限不生效。"}</p><button className="web-auth-submit" type="button" onClick={() => void saveManagedAuthorization()} disabled={permissionBusy}>保存账号授权</button></div>}</section>}
+      {account.role === "admin" && <section id="smtp" className="web-auth-section"><h2>邮件服务（SMTP）</h2><p className="web-auth-hint">配置注册验证邮件。密码只写入服务端，不会回显。</p><label>SMTP 主机<input value={smtp.host} onChange={(event) => setSmtp({ ...smtp, host: event.target.value })} placeholder="smtp.163.com" /></label><label>端口<input type="number" min={1} max={65535} value={smtp.port} onChange={(event) => setSmtp({ ...smtp, port: Number(event.target.value) })} /></label><label>TLS 模式<select value={smtp.tls} onChange={(event) => setSmtp({ ...smtp, tls: event.target.value as WebSmtpSettings["tls"] })}><option value="implicit">Implicit TLS</option><option value="starttls">STARTTLS</option><option value="none">无</option></select></label><label>发件人邮箱<input type="email" value={smtp.from_address} onChange={(event) => setSmtp({ ...smtp, from_address: event.target.value })} /></label><label>SMTP 用户名<input value={smtp.username} onChange={(event) => setSmtp({ ...smtp, username: event.target.value })} /></label><label>SMTP 授权码<input type="password" value={smtpPassword} onChange={(event) => setSmtpPassword(event.target.value)} autoComplete="new-password" /></label>{smtpMessage && <p className={smtpMessageKind === "error" ? "web-auth-error" : "web-auth-message"}>{smtpMessage}</p>}<div className="web-auth-actions"><button className="web-auth-submit" type="button" onClick={() => void saveSmtp()} disabled={smtpBusy}>保存 SMTP 配置</button><button className="web-auth-secondary" type="button" onClick={() => void testSmtp()} disabled={smtpBusy}>测试连接</button></div></section>}
+    </section></main>
+  );
   return (
     <main className="web-auth-page">
       <section className="web-auth-panel" aria-labelledby="web-auth-title">

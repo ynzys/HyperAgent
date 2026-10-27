@@ -159,3 +159,66 @@ def test_disabling_and_deleting_accounts_revoke_sessions_and_protect_last_admin(
         assert "account.deletion_started" in actions
     finally:
         store.close()
+
+
+def test_authorization_catalog_ownership_and_approval_are_scoped(tmp_path):
+    store = WebIdentityStore(tmp_path / "web-security.sqlite3")
+    try:
+        _, token_a = store.create_pending_account(login="alice", email="alice@example.com", display_name="Alice", password="alice-password-123")
+        alice = store.verify_email(token_a)
+        _, token_b = store.create_pending_account(login="bob", email="bob@example.com", display_name="Bob", password="bob-password-123")
+        bob = store.verify_email(token_b)
+        assert store.service_grant(alice.id).api_enabled is False
+        store.set_project_owner("project-a", alice.id)
+        store.set_project_owner("project-b", bob.id)
+        assert store.owned_project_ids(alice.id) == ["project-a"]
+
+        request = store.create_permission_request(alice.id, kind="api_access", payload={"reason": "automation"})
+        duplicate = store.create_permission_request(alice.id, kind="api_access", payload={"reason": "second click"})
+        assert duplicate.id == request.id
+        assert [item.id for item in store.permission_requests(account_id=alice.id, status="pending")] == [request.id]
+
+        reviewed = store.review_permission_request(request.id, approved=True, reviewer_id=bob.id)
+        assert reviewed.status == "approved"
+        # Approving api_access must materialize into the live grant, not just the request row.
+        enabled = store.service_grant(alice.id)
+        assert enabled.api_enabled is True
+        assert store.permission_requests(account_id=alice.id, status="pending") == []
+        assert store.grant_satisfies("api_access", enabled) is True
+        with pytest.raises(IdentityError):
+            store.create_permission_request(alice.id, kind="api_access", payload={"reason": "after approval"})
+
+        # Revoking the grant re-opens application; the old approved row must not block it.
+        store.set_service_grant(alice.id, api_enabled=False, service_enabled=False, allowed_agents=[], allowed_models=[], monthly_quota=0, concurrency_limit=1, actor_account_id=bob.id)
+        revoked = store.service_grant(alice.id)
+        assert revoked.api_enabled is False
+        assert store.permission_requests(account_id=alice.id, status="approved") == []
+        again = store.create_permission_request(alice.id, kind="api_access", payload={"reason": "after revoke"})
+        assert again.id != request.id
+        assert again.status == "pending"
+
+        # service_grant approval widens agent/quota scope but must not silently enable API access.
+        store.set_service_grant(alice.id, api_enabled=False, service_enabled=False, allowed_agents=[], allowed_models=[], monthly_quota=0, concurrency_limit=1, actor_account_id=bob.id)
+        service_request = store.create_permission_request(alice.id, kind="service_grant", payload={"allowed_agents": ["writer", " writer ", "reviewer"], "monthly_quota": 500, "concurrency_limit": 3})
+        store.review_permission_request(service_request.id, approved=True, reviewer_id=bob.id)
+        scoped = store.service_grant(alice.id)
+        assert scoped.allowed_agents == ("reviewer", "writer")
+        assert scoped.monthly_quota == 500
+        assert scoped.concurrency_limit == 3
+        assert scoped.service_enabled is True
+        assert scoped.api_enabled is False
+        assert store.grant_satisfies("service_grant", scoped) is True
+        assert store.grant_satisfies("api_access", scoped) is False
+
+        # Revoking service scope must reopen the service request while api_access stays untouched.
+        store.set_service_grant(alice.id, api_enabled=False, service_enabled=False, allowed_agents=[], allowed_models=[], monthly_quota=0, concurrency_limit=1, actor_account_id=bob.id)
+        reopened = store.service_grant(alice.id)
+        assert store.grant_satisfies("service_grant", reopened) is False
+        reapply = store.create_permission_request(alice.id, kind="service_grant", payload={"allowed_agents": ["writer"]})
+        assert reapply.id != service_request.id
+
+        rejected = store.create_permission_request(bob.id, kind="api_access", payload={})
+        store.review_permission_request(rejected.id, approved=False, reviewer_id=alice.id)
+        assert store.service_grant(bob.id).api_enabled is False
+    finally:
+        store.close()

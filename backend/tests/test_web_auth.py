@@ -433,3 +433,73 @@ def test_admin_account_controls_require_admin_role_and_runtime_token(tmp_path):
     finally:
         client.close()
         store.close()
+
+
+def test_approving_a_permission_request_enables_the_grant_end_to_end(tmp_path):
+    delivered = []
+    store, client = _client(tmp_path, mailer=lambda _email, token, _origin: delivered.append(token))
+    try:
+        csrf = _csrf(client)
+        body = {"login": "alice", "email": "alice@example.com", "display_name": "Alice",
+                "password": "a-long-test-password", "password_confirm": "a-long-test-password"}
+        client.post("/api/web/v1/auth/register", headers=csrf, json=body)
+        client.post("/api/web/v1/auth/verify-email", headers=_csrf(client), json={"token": delivered[-1]})
+        client.post("/api/web/v1/auth/login", headers=_csrf(client), json={
+            "login": "alice", "password": body["password"],
+        })
+
+        requested = client.post("/api/web/v1/auth/me/permission-requests", headers=_csrf(client),
+                                json={"kind": "api_access", "payload": {"reason": "need api"}})
+        assert requested.status_code == 200
+        request_id = requested.json()["request"]["id"]
+        before = client.get("/api/web/v1/auth/me/permissions").json()
+        assert before["grant"]["api_enabled"] is False
+
+        alice_id = store._conn.execute("SELECT id FROM web_accounts WHERE login_key='alice'").fetchone()[0]
+        with store._lock:
+            store._conn.execute("UPDATE web_accounts SET role='admin' WHERE id=?", (alice_id,))
+            store._conn.commit()
+        admin_headers = {"x-hydroagent-runtime-token": "test-admin-token"}
+        pending = client.get("/api/web/v1/auth/admin/permission-requests", headers=admin_headers)
+        assert pending.status_code == 200
+        assert [item["id"] for item in pending.json()["items"]] == [request_id]
+
+        reviewed = client.post(f"/api/web/v1/auth/admin/permission-requests/{request_id}/review",
+                               headers={**admin_headers, **_csrf(client)}, json={"approved": True})
+        assert reviewed.status_code == 200
+        assert reviewed.json()["request"]["status"] == "approved"
+
+        # The live grant must reflect approval, which is what the admin form renders.
+        grant = client.get(f"/api/web/v1/auth/admin/accounts/{alice_id}/authorization", headers=admin_headers)
+        assert grant.status_code == 200
+        assert grant.json()["grant"]["api_enabled"] is True
+        assert grant.json()["grant"]["service_enabled"] is False
+        assert grant.json()["account"]["api_enabled"] is True
+        after = client.get("/api/web/v1/auth/me/permissions").json()
+        assert after["grant"]["api_enabled"] is True
+        assert after["requests"][0]["status"] == "approved"
+        assert client.get("/api/web/v1/auth/admin/permission-requests", headers=admin_headers).json()["items"] == []
+
+        saved = client.put(f"/api/web/v1/auth/admin/accounts/{alice_id}/authorization",
+                           headers={**admin_headers, **_csrf(client)},
+                           json={"api_enabled": True, "service_enabled": True, "allowed_agents": ["analyst"], "allowed_models": [], "monthly_quota": 250, "concurrency_limit": 4})
+        assert saved.status_code == 200
+        assert saved.json()["grant"]["service_enabled"] is True
+        permissions = client.get("/api/web/v1/auth/me/permissions").json()
+        assert permissions["effective"]["service_grant"] is True
+        assert permissions["grant"]["monthly_quota"] == 250
+
+        revoked = client.put(f"/api/web/v1/auth/admin/accounts/{alice_id}/authorization",
+                             headers={**admin_headers, **_csrf(client)},
+                             json={"api_enabled": False, "service_enabled": False, "allowed_agents": [], "allowed_models": [], "monthly_quota": 0, "concurrency_limit": 1})
+        assert revoked.status_code == 200
+        cleared = client.get("/api/web/v1/auth/me/permissions").json()
+        assert cleared["effective"] == {"api_access": False, "service_grant": False}
+        assert cleared["requests"] == []
+        reapply = client.post("/api/web/v1/auth/me/permission-requests", headers=_csrf(client),
+                              json={"kind": "api_access", "payload": {"reason": "after revoke"}})
+        assert reapply.status_code == 200
+        assert reapply.json()["request"]["status"] == "pending"
+    finally:
+        client.close()
+        store.close()

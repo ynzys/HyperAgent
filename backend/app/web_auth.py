@@ -25,7 +25,7 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from .web_identity import IdentityError, WebAccount, WebIdentityStore, digest_token
+from .web_identity import AccountServiceGrant, IdentityError, WebAccount, WebIdentityStore, digest_token
 from .env_store import LocalEnvStore
 
 logger = logging.getLogger("hydroagent.web_auth")
@@ -76,6 +76,27 @@ class AdminAccountStatusRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     status: str = Field(pattern="^(active|disabled|deleting)$")
     password: str | None = Field(default=None, min_length=1, max_length=128)
+
+
+class PermissionRequestBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: str = Field(pattern="^(api_access|service_grant)$")
+    payload: dict[str, object] = Field(default_factory=dict)
+
+
+class AdminServiceGrantRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    api_enabled: bool
+    service_enabled: bool = False
+    allowed_agents: list[str] = Field(default_factory=list, max_length=100)
+    allowed_models: list[str] = Field(default_factory=list, max_length=100)
+    monthly_quota: int = Field(default=0, ge=0, le=10_000_000)
+    concurrency_limit: int = Field(default=1, ge=1, le=100)
+
+
+class AdminPermissionReviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    approved: bool
 
 
 class SmtpSettingsRequest(BaseModel):
@@ -201,7 +222,7 @@ def _client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
-def _account_payload(account: WebAccount) -> dict[str, object]:
+def _account_payload(account: WebAccount, grant: AccountServiceGrant | None = None) -> dict[str, object]:
     return {
         "id": account.id,
         "login": account.login_key,
@@ -210,7 +231,7 @@ def _account_payload(account: WebAccount) -> dict[str, object]:
         "role": account.role,
         "status": account.status,
         "email_verified": account.email_verified_at is not None,
-        "api_enabled": False,
+        "api_enabled": grant.api_enabled if grant is not None else False,
     }
 
 
@@ -387,7 +408,37 @@ def create_web_auth_router(
     @router.get("/me")
     async def me(request: Request):
         account = await _authenticated_account(request, store, session_cookie)
-        return {"account": _account_payload(account)}
+        return {"account": _account_payload(account, await asyncio.to_thread(store.service_grant, account.id))}
+
+    @router.get("/me/permissions")
+    async def my_permissions(request: Request):
+        account = await _authenticated_account(request, store, session_cookie)
+        grant = await asyncio.to_thread(store.service_grant, account.id)
+        requests = await asyncio.to_thread(store.permission_requests, account_id=account.id)
+        return {"account": _account_payload(account, grant), "grant": {
+            "api_enabled": grant.api_enabled, "service_enabled": grant.service_enabled,
+            "allowed_agents": list(grant.allowed_agents),
+            "allowed_models": list(grant.allowed_models), "monthly_quota": grant.monthly_quota,
+            "concurrency_limit": grant.concurrency_limit, "revision": grant.revision,
+        }, "projects": await asyncio.to_thread(store.owned_project_ids, account.id),
+        # Effective authorization wins over request history: an approval that was later revoked
+        # must not keep the UI in a "already granted" state.
+        "effective": {
+            "api_access": WebIdentityStore.grant_satisfies("api_access", grant),
+            "service_grant": WebIdentityStore.grant_satisfies("service_grant", grant),
+        },
+        "requests": [_permission_request_payload(item) for item in requests]}
+
+    @router.post("/me/permission-requests")
+    async def request_permission(body: PermissionRequestBody, request: Request):
+        account = await _authenticated_account(request, store, session_cookie)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        try:
+            item = await asyncio.to_thread(store.create_permission_request, account.id, kind=body.kind, payload=body.payload)
+        except IdentityError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return {"request": _permission_request_payload(item)}
 
     @router.post("/account/delete")
     async def request_account_deletion(body: AccountDeletionRequest, request: Request, response: Response):
@@ -416,6 +467,46 @@ def create_web_auth_router(
         await _require_admin(request, store, session_cookie, admin_token)
         accounts = await asyncio.to_thread(store.list_accounts)
         return {"items": [_account_payload(account) for account in accounts]}
+
+    @router.get("/admin/accounts/{account_id}/authorization")
+    async def admin_get_authorization(account_id: str, request: Request):
+        await _require_admin(request, store, session_cookie, admin_token)
+        account = await asyncio.to_thread(store.account, account_id)
+        if account is None:
+            raise HTTPException(404, "Account not found")
+        grant = await asyncio.to_thread(store.service_grant, account_id)
+        return {"account": _account_payload(account, grant), "grant": _grant_payload(grant)}
+
+    @router.put("/admin/accounts/{account_id}/authorization")
+    async def admin_set_authorization(account_id: str, body: AdminServiceGrantRequest, request: Request):
+        actor = await _require_admin(request, store, session_cookie, admin_token)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        try:
+            grant = await asyncio.to_thread(store.set_service_grant, account_id, api_enabled=body.api_enabled, service_enabled=body.service_enabled,
+                allowed_agents=body.allowed_agents, allowed_models=body.allowed_models,
+                monthly_quota=body.monthly_quota, concurrency_limit=body.concurrency_limit,
+                actor_account_id=actor.id)
+        except IdentityError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return {"grant": _grant_payload(grant)}
+
+    @router.get("/admin/permission-requests")
+    async def admin_permission_requests(request: Request):
+        await _require_admin(request, store, session_cookie, admin_token)
+        items = await asyncio.to_thread(store.permission_requests, status="pending")
+        return {"items": [_permission_request_payload(item) for item in items]}
+
+    @router.post("/admin/permission-requests/{request_id}/review")
+    async def admin_review_permission(request_id: str, body: AdminPermissionReviewRequest, request: Request):
+        actor = await _require_admin(request, store, session_cookie, admin_token)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        try:
+            item = await asyncio.to_thread(store.review_permission_request, request_id, approved=body.approved, reviewer_id=actor.id)
+        except IdentityError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return {"request": _permission_request_payload(item)}
 
     @router.get("/admin/smtp")
     async def get_smtp_settings(request: Request):
@@ -547,6 +638,19 @@ def _smtp_payload(env_store: LocalEnvStore) -> dict[str, object]:
         "username": env_store.value("HYDROAGENT_WEB_SMTP_USERNAME"),
         "password_configured": bool(env_store.value("HYDROAGENT_WEB_SMTP_PASSWORD")),
     }
+
+
+def _grant_payload(grant: AccountServiceGrant) -> dict[str, object]:
+    return {"account_id": grant.account_id, "api_enabled": grant.api_enabled, "service_enabled": grant.service_enabled,
+            "allowed_agents": list(grant.allowed_agents), "allowed_models": list(grant.allowed_models),
+            "monthly_quota": grant.monthly_quota, "concurrency_limit": grant.concurrency_limit,
+            "revision": grant.revision}
+
+
+def _permission_request_payload(item) -> dict[str, object]:
+    return {"id": item.id, "account_id": item.account_id, "kind": item.kind,
+            "payload": item.payload, "status": item.status, "created_at": item.created_at,
+            "reviewed_by": item.reviewed_by, "reviewed_at": item.reviewed_at}
 
 
 def _csrf_valid(request: Request, csrf_cookie: str) -> bool:

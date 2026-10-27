@@ -3,6 +3,8 @@ backend/.pytest_cache/
 backend/hyperagent_runtime.egg-info/
 backend/hydroagent_runtime.egg-info/
 backend/**/__pycache__/
+packages/**/__pycache__/
+packages/**/*.egg-info/
 scripts/__pycache__/
 /.build/
 wxpub_output/

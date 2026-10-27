@@ -192,7 +192,9 @@ class WebIdentityStore:
                 COMMIT;
                 """
             )
-            version = 1
+            # Keep the real version; a literal 1 here would re-run every later step
+            # on an already-migrated database (v3's ALTER would fail on a v2 store).
+            version = max(version, 1)
             if version < 2:
                 self._conn.executescript(
                     """
@@ -230,6 +232,7 @@ class WebIdentityStore:
                     COMMIT;
                     """
                 )
+                version = 2
             if version < 3:
                 self._conn.executescript(
                     """
@@ -243,6 +246,7 @@ class WebIdentityStore:
                     COMMIT;
                     """
                 )
+                version = 3
 
     @staticmethod
     def _account(row: sqlite3.Row) -> WebAccount:
@@ -598,6 +602,10 @@ class WebIdentityStore:
             raise IdentityError("Invalid service grant limits")
         agents = sorted({str(value).strip() for value in allowed_agents if str(value).strip()})
         models = sorted({str(value).strip() for value in allowed_models if str(value).strip()})
+        if service_enabled and not (agents or models or monthly_quota > 0 or concurrency_limit > 1):
+            raise IdentityError(
+                "Service permission needs at least one Agent, model, quota or a concurrency limit above 1"
+            )
         now = _stamp(_utcnow())
         with self._lock:
             try:
@@ -638,13 +646,23 @@ class WebIdentityStore:
         return [str(row[0]) for row in rows]
 
     @staticmethod
+    def scope_is_meaningful(grant: AccountServiceGrant) -> bool:
+        """A service grant only means something once it actually widens some scope.
+
+        `service_enabled` alone is not enough: an enabled grant with no agents, no
+        quota and the default concurrency would block re-application while granting
+        nothing, which is a dead end for the user.
+        """
+        return bool(grant.allowed_agents or grant.allowed_models) or grant.monthly_quota > 0 or grant.concurrency_limit > 1
+
+    @staticmethod
     def grant_satisfies(kind: str, grant: AccountServiceGrant) -> bool:
         """Whether the currently effective grant already covers this request kind."""
         # Effective grant decides; request history is only an audit trail.
         if kind == "api_access":
             return grant.api_enabled
         if kind == "service_grant":
-            return grant.service_enabled
+            return grant.service_enabled and WebIdentityStore.scope_is_meaningful(grant)
         return False
 
     def effective_grant(self, account_id: str) -> AccountServiceGrant:
@@ -697,7 +715,7 @@ class WebIdentityStore:
                 if not self.grant_satisfies(kind, grants[account_id]):
                     continue
             result.append(self._permission_request(row))
-        result.reverse()
+        # Newest first: callers (and the Web UI) treat index 0 as the latest state.
         return result
 
     def _apply_approved_request(self, account_id: str, kind: str, payload: dict[str, object], *,
@@ -734,6 +752,16 @@ class WebIdentityStore:
 
         clean_agents = sorted({value.strip() for value in agents if value.strip()})
         clean_models = sorted({value.strip() for value in models if value.strip()})
+
+        # Approving a service request with nothing to grant would create an enabled-but-empty
+        # grant that blocks future requests while giving the user no capability. Refuse instead.
+        if kind == "service_grant" and not (
+            clean_agents or clean_models or quota > 0 or concurrency > 1
+        ):
+            raise IdentityError(
+                "Service permission needs at least one Agent, model, quota or a concurrency limit above 1"
+            )
+
         self._conn.execute(
             "INSERT INTO account_service_grants(account_id,api_enabled,service_enabled,allowed_agents,allowed_models,monthly_quota,concurrency_limit,revision,updated_at) "
             "VALUES(?,?,?,?,?,?,?,1,?) ON CONFLICT(account_id) DO UPDATE SET api_enabled=excluded.api_enabled,service_enabled=excluded.service_enabled,"

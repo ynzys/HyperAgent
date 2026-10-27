@@ -222,3 +222,52 @@ def test_authorization_catalog_ownership_and_approval_are_scoped(tmp_path):
         assert store.service_grant(bob.id).api_enabled is False
     finally:
         store.close()
+
+
+def test_service_grant_without_scope_is_never_treated_as_effective(tmp_path):
+    """An enabled-but-empty service grant must not block re-application (dead end)."""
+    store = WebIdentityStore(tmp_path / "web-security.sqlite3")
+    try:
+        _, token = store.create_pending_account(login="alice", email="alice@example.com", display_name="Alice", password="alice-password-123")
+        alice = store.verify_email(token)
+        _, admin_token = store.create_pending_account(login="adm", email="adm@example.com", display_name="Admin", password="admin-password-123")
+        admin = store.verify_email(admin_token)
+
+        # Approving a scope-less request must be refused instead of creating an empty grant.
+        request = store.create_permission_request(alice.id, kind="service_grant", payload={"reason": "no scope"})
+        with pytest.raises(IdentityError):
+            store.review_permission_request(request.id, approved=True, reviewer_id=admin.id)
+        after = store.service_grant(alice.id)
+        assert after.service_enabled is False
+        # The request is still pending, so the admin can reject it explicitly.
+        assert [item.status for item in store.permission_requests(account_id=alice.id)] == ["pending"]
+
+        # Writing an enabled grant with no scope is refused too.
+        with pytest.raises(IdentityError):
+            store.set_service_grant(alice.id, api_enabled=False, service_enabled=True,
+                                    allowed_agents=[], allowed_models=[], monthly_quota=0,
+                                    concurrency_limit=1, actor_account_id=admin.id)
+        assert store.grant_satisfies("service_grant", store.service_grant(alice.id)) is False
+    finally:
+        store.close()
+
+
+def test_permission_requests_are_returned_newest_first(tmp_path):
+    """The Web UI reads index 0 as the current state, so ordering must be newest-first."""
+    store = WebIdentityStore(tmp_path / "web-security.sqlite3")
+    try:
+        _, token = store.create_pending_account(login="alice", email="alice@example.com", display_name="Alice", password="alice-password-123")
+        alice = store.verify_email(token)
+        _, admin_token = store.create_pending_account(login="adm", email="adm@example.com", display_name="Admin", password="admin-password-123")
+        admin = store.verify_email(admin_token)
+
+        first = store.create_permission_request(alice.id, kind="api_access", payload={})
+        store.review_permission_request(first.id, approved=False, reviewer_id=admin.id)
+        second = store.create_permission_request(alice.id, kind="api_access", payload={})
+
+        items = store.permission_requests(account_id=alice.id)
+        assert [item.id for item in items] == [second.id, first.id]
+        assert items[0].status == "pending"
+        assert items[1].status == "rejected"
+    finally:
+        store.close()

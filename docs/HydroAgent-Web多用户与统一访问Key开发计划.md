@@ -46,7 +46,14 @@
 - P2 首个权限目录切片已实现：Web schema v2 新增账号服务授权、项目 owner 关系和权限变更申请/审批；`/me/permissions` 与 `/me/permission-requests` 提供本人只读权限/项目目录及申请入口；管理员可查看/更新账号授权并审批申请。授权更新递增账号 `authz_revision` 并写入审计，项目 owner 查询按账号限定。
 - P2 首个切片手测反馈修正：审批通过后现在会把结果真正写入账号授权（此前只改申请单状态，导致管理端仍显示未勾选）；管理员撤销授权后，历史 `approved` 申请不再阻塞再次申请——前端按钮与后端幂等判定都改为以「当前有效授权」为准，申请记录仅作审计历史；`/me/permissions` 新增 `effective` 字段；`service_grant` 审批不再隐式开启 API 资格；禁用态光标由 `wait` 改为 `not-allowed`，已获批按钮文案改为状态化。全量后端 1046 通过、前端 478 通过、构建通过。
 - P2 手测第二轮修正：管理员自助申请后立即刷新审批列表（此前必须手动刷新页面）；账号授权管理改为下拉即自动载入（移除「读取授权」按钮）；Web schema v3 新增 `account_service_grants.service_enabled`，「服务权限」从隐式判定改为显式开关，管理界面提供独立勾选项并说明其含义（Agent 清单 / 月额度 / 并发上限），审批通过时按申请类型分别落库。全量后端 1046 通过、前端 478 通过、构建通过。
-- 尚未完成（不得对外宣称）：P2 权限目录/资源归属与授权管理面；管理员 MFA；Linux 公网部署演练与独立安全复核。
+- P2 首个权限目录切片已提交 `eb4eca2`（feat: complete web permission catalog and admin authorization surface），9 files / +709 −14。包含 Web schema v3、服务权限显式开关、审批落地授权、有效授权优先于申请历史、`effective` 视图、管理员自助申请即时刷新、授权下拉即载入、权限开关联动与禁用态修正。
+- P2 首个切片代码审查已提交 `bf2934b`（fix: close authorization dead ends and stabilize web schema migration）。审查发现并修复三项：
+  1. **空范围服务权限死锁**：审批把 `service_enabled` 置真但 Agent/额度/并发全空，既无实际能力又因 `effective=true` 永久挡住重新申请。新增 `scope_is_meaningful()`，`service_enabled` 必须同时具备某一实际范围才算有效；审批与保存两条路径均拒绝空范围并返回明确错误。
+  2. **申请列表顺序错误**：按时间正序返回而前端用 `.find` 取首条，重新申请后仍显示旧的「已拒绝」。改为最新在前。
+  3. **迁移版本倒退**：`_migrate` 把 `version` 硬编码回 1 并提前 return，导致已有 v2/v3 库在下次加 schema v4 时会重跑 v3 的 `ALTER` 并启动失败。改为保留真实版本、逐级递进；已用「v2 降级再升级」场景验证。
+- 审查遗留项（明确延期，非遗漏）：管理员接口的 Runtime 管理令牌校验在 `admin_token=None` 时整体跳过，仅依赖 session role。当前为开发期简化，与管理员 MFA 一并在 P0/P9 决策中处理，不单独修改。
+- 最近验证（`bf2934b` 后）：全量后端 1047 passed（`test_publisher_process` 单次因文件锁偶发失败，复跑通过）；前端 478 passed（48 files）；生产构建通过；`git diff --check` 通过。
+- 尚未完成（不得对外宣称）：P2 全部交付项（`ScopedRepository`/`AuthorizationService`、列表/详情/搜索/计数/批量/下载/SSE 的 A/B 全隔离）；管理员 MFA；Linux 公网部署演练与独立安全复核。
 
 ## 验证策略
 

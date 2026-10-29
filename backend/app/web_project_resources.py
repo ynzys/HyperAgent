@@ -7,6 +7,8 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
+from .web_authorization import WebAuthorizationService
+
 
 _MAX_INLINE_BYTES = 2 * 1024 * 1024
 _TREE_PAGE_SIZE = 250
@@ -20,18 +22,19 @@ _TEXT_SUFFIXES = {
 class WebProjectResourceAccess:
     """Resolve only owned projects beneath the configured Web project root."""
 
-    def __init__(self, identity_store, runtime_store, web_project_root: Path | None) -> None:
-        self._identity_store = identity_store
+    def __init__(self, identity_store, runtime_store, web_project_root: Path | None,
+                 authorization: WebAuthorizationService | None = None) -> None:
         self._runtime_store = runtime_store
         self._web_project_root = web_project_root
+        self._authorization = authorization or WebAuthorizationService(identity_store, runtime_store)
 
     def _project_root(self, account_id: str, project_id: str) -> Path:
         if self._runtime_store is None or self._web_project_root is None:
             raise HTTPException(503, "Project resource access is unavailable")
-        if project_id not in self._identity_store.owned_project_ids(account_id):
-            raise HTTPException(404, "Project not found")
         try:
-            project = self._runtime_store.project(project_id)
+            project = self._authorization.project(account_id, project_id)
+            if project is None:
+                raise KeyError(project_id)
             root = Path(project.canonical_path).resolve(strict=True)
             web_root = Path(self._web_project_root).resolve(strict=True)
             root.relative_to(web_root)

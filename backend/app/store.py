@@ -1298,6 +1298,25 @@ class Store:
         predicate = predicates[state]
         return [self._project(r) for r in self.conn.execute(f"SELECT * FROM projects WHERE {predicate} ORDER BY list_order, id")]
 
+    def projects_for_ids(self, project_ids: set[str] | frozenset[str], state: str = "active") -> list[Project]:
+        """Return an explicitly scoped project set without scanning other owners' rows."""
+        predicates = {
+            "active": "archived_at IS NULL AND removed_at IS NULL",
+            "archived": "archived_at IS NOT NULL AND removed_at IS NULL",
+            "removed": "removed_at IS NOT NULL",
+        }
+        if state not in predicates:
+            raise ValueError("Project state must be active, archived, or removed")
+        if not project_ids:
+            return []
+        ids = sorted(project_ids)
+        placeholders = ", ".join("?" for _ in ids)
+        rows = self.conn.execute(
+            f"SELECT * FROM projects WHERE {predicates[state]} AND id IN ({placeholders}) ORDER BY list_order, id",
+            ids,
+        )
+        return [self._project(row) for row in rows]
+
     def reorder_projects(self, state: str, project_ids: list[str]) -> list[Project]:
         predicates = {
             "active": "archived_at IS NULL AND removed_at IS NULL",

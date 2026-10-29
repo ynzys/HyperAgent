@@ -46,6 +46,7 @@ from .models import (
     normalize_request_protocol_for_provider, normalize_transport_settings, official_base_url_for_provider,
 )
 from .web_project_resources import WebProjectResourceAccess
+from .web_authorization import WebAuthorizationService
 
 logger = logging.getLogger("hydroagent.web_auth")
 SESSION_COOKIE = "__Host-hydroagent_session"
@@ -389,10 +390,12 @@ def create_web_auth_router(
     session_cookie = SESSION_COOKIE if secure_cookies else "hydroagent_dev_session"
     csrf_cookie = CSRF_COOKIE if secure_cookies else "hydroagent_dev_csrf"
     mailer = sender or RegistrationEmailSender()
+    authorization = WebAuthorizationService(store, runtime_store)
     project_resources = WebProjectResourceAccess(
         store,
         runtime_store,
         Path(web_config.project_root) if web_config is not None else None,
+        authorization,
     )
     login_limit = login_limiter or SlidingWindowLimiter(limit=10, window_seconds=300)
     register_limit = registration_limiter or SlidingWindowLimiter(limit=5, window_seconds=3600)
@@ -473,14 +476,26 @@ def create_web_auth_router(
         account = await _authenticated_account(request, store, session_cookie)
         if runtime_store is None:
             raise HTTPException(503, "Run catalog is unavailable")
-        try:
-            run = await asyncio.to_thread(runtime_store.run, run_id)
-            conversation = await asyncio.to_thread(runtime_store.conversation_summary, run.conversation_id)
-        except KeyError as exc:
-            raise HTTPException(404, "Run not found") from exc
-        if conversation.project_id not in await asyncio.to_thread(store.owned_project_ids, account.id):
+        run = await asyncio.to_thread(authorization.run, account.id, run_id)
+        if run is None:
             raise HTTPException(404, "Run not found")
         return account, run
+
+    async def require_owned_project(account: WebAccount, project_id: str) -> object:
+        if runtime_store is None:
+            raise HTTPException(503, "Project catalog is unavailable")
+        project = await asyncio.to_thread(authorization.project, account.id, project_id)
+        if project is None:
+            raise HTTPException(404, "Project not found")
+        return project
+
+    async def require_owned_conversation(account: WebAccount, conversation_id: str) -> object:
+        if runtime_store is None:
+            raise HTTPException(503, "Conversation catalog is unavailable")
+        summary = await asyncio.to_thread(authorization.conversation, account.id, conversation_id)
+        if summary is None:
+            raise HTTPException(404, "Conversation not found")
+        return summary
     verify_limit = verify_limiter or SlidingWindowLimiter(limit=30, window_seconds=300)
     verify_token_limit = SlidingWindowLimiter(limit=8, window_seconds=3600)
     reset_limit = SlidingWindowLimiter(limit=5, window_seconds=3600)
@@ -643,17 +658,15 @@ def create_web_auth_router(
             raise HTTPException(503, "Project catalog is unavailable")
         if state not in {"active", "archived", "removed"}:
             raise HTTPException(400, "Project state must be active, archived, or removed")
-        project_ids = set(await asyncio.to_thread(store.owned_project_ids, account.id))
-        projects = await asyncio.to_thread(runtime_store.projects, state)
-        return {"items": [project_payload(project) for project in projects if project.id in project_ids]}
+        projects = await asyncio.to_thread(authorization.projects, account.id, state)
+        return {"items": [project_payload(project) for project in projects]}
 
     @catalog_router.get("/projects/{project_id}/permission-policy")
     async def get_owned_project_permission_policy(project_id: str, request: Request):
         account = await _authenticated_account(request, store, session_cookie)
         if runtime_store is None:
             raise HTTPException(503, "Project catalog is unavailable")
-        if project_id not in await asyncio.to_thread(store.owned_project_ids, account.id):
-            raise HTTPException(404, "Project not found")
+        await require_owned_project(account, project_id)
         try:
             policy = await asyncio.to_thread(runtime_store.project_permission_policy, project_id)
             return policy.model_dump(mode="json")
@@ -667,8 +680,7 @@ def create_web_auth_router(
             raise HTTPException(403, "CSRF validation failed")
         if runtime_store is None:
             raise HTTPException(503, "Project catalog is unavailable")
-        if project_id not in await asyncio.to_thread(store.owned_project_ids, account.id):
-            raise HTTPException(404, "Project not found")
+        await require_owned_project(account, project_id)
         try:
             policy = await asyncio.to_thread(runtime_store.save_project_permission_preset, project_id, body.preset)
             return policy.model_dump(mode="json")
@@ -774,15 +786,8 @@ def create_web_auth_router(
     @catalog_router.get("/projects/{project_id}")
     async def get_owned_project(project_id: str, request: Request):
         account = await _authenticated_account(request, store, session_cookie)
-        if runtime_store is None:
-            raise HTTPException(503, "Project catalog is unavailable")
-        if project_id not in await asyncio.to_thread(store.owned_project_ids, account.id):
-            raise HTTPException(404, "Project not found")
-        try:
-            project = await asyncio.to_thread(runtime_store.project, project_id)
-            return project_payload(project)
-        except KeyError as exc:
-            raise HTTPException(404, "Project not found") from exc
+        project = await require_owned_project(account, project_id)
+        return project_payload(project)
 
     @catalog_router.patch("/projects/{project_id}")
     async def rename_owned_project(project_id: str, body: WebProjectRenameBody, request: Request):
@@ -791,8 +796,7 @@ def create_web_auth_router(
             raise HTTPException(403, "CSRF validation failed")
         if runtime_store is None:
             raise HTTPException(503, "Project catalog is unavailable")
-        if project_id not in await asyncio.to_thread(store.owned_project_ids, account.id):
-            raise HTTPException(404, "Project not found")
+        await require_owned_project(account, project_id)
         try:
             project = await asyncio.to_thread(runtime_store.rename_project, project_id, body.name)
             return project_payload(project)
@@ -808,8 +812,7 @@ def create_web_auth_router(
             raise HTTPException(403, "CSRF validation failed")
         if runtime_store is None:
             raise HTTPException(503, "Project catalog is unavailable")
-        if project_id not in await asyncio.to_thread(store.owned_project_ids, account.id):
-            raise HTTPException(404, "Project not found")
+        await require_owned_project(account, project_id)
         try:
             project = await asyncio.to_thread(runtime_store.archive_project, project_id)
             return project_payload(project)
@@ -825,8 +828,7 @@ def create_web_auth_router(
             raise HTTPException(403, "CSRF validation failed")
         if runtime_store is None:
             raise HTTPException(503, "Project catalog is unavailable")
-        if project_id not in await asyncio.to_thread(store.owned_project_ids, account.id):
-            raise HTTPException(404, "Project not found")
+        await require_owned_project(account, project_id)
         try:
             project = await asyncio.to_thread(runtime_store.restore_project, project_id)
             return project_payload(project)
@@ -842,10 +844,8 @@ def create_web_auth_router(
             raise HTTPException(503, "Project catalog is unavailable")
         if state not in {"active", "archived", "removed"}:
             raise HTTPException(400, "Conversation state must be active, archived, or removed")
-        if project_id not in await asyncio.to_thread(store.owned_project_ids, account.id):
-            raise HTTPException(404, "Project not found")
+        await require_owned_project(account, project_id)
         try:
-            await asyncio.to_thread(runtime_store.project, project_id)
             items = await asyncio.to_thread(runtime_store.conversations, project_id, state)
         except KeyError as exc:
             raise HTTPException(404, "Project not found") from exc
@@ -858,12 +858,7 @@ def create_web_auth_router(
             raise HTTPException(503, "Agent catalog is unavailable")
         project = None
         if project_id is not None:
-            if runtime_store is None or project_id not in await asyncio.to_thread(store.owned_project_ids, account.id):
-                raise HTTPException(404, "Project not found")
-            try:
-                project = await asyncio.to_thread(runtime_store.project, project_id)
-            except KeyError as exc:
-                raise HTTPException(404, "Project not found") from exc
+            project = await require_owned_project(account, project_id)
         grant = None
         if account.role != "admin":
             grant = await asyncio.to_thread(store.service_grant, account.id)
@@ -1133,8 +1128,7 @@ def create_web_auth_router(
             raise HTTPException(403, "CSRF validation failed")
         if runtime_store is None:
             raise HTTPException(503, "Conversation catalog is unavailable")
-        if project_id not in await asyncio.to_thread(store.owned_project_ids, account.id):
-            raise HTTPException(404, "Project not found")
+        await require_owned_project(account, project_id)
         try:
             model_profile_id = body.model_profile_id if body else None
             model_id = body.model_id if body else None
@@ -1143,9 +1137,22 @@ def create_web_auth_router(
                 grant = await asyncio.to_thread(store.service_grant, account.id)
                 if not grant.service_enabled:
                     raise HTTPException(403, "Service access is not enabled")
+                allowed_models = set(grant.allowed_models)
                 if model_profile_id is None:
-                    default_profile = await asyncio.to_thread(runtime_store.default_profile)
-                    model_profile_id = default_profile.id if default_profile else None
+                    # A request without an explicit model must resolve to an
+                    # authorized profile. The service default may belong to a
+                    # different grant, so never use it blindly for Web users.
+                    profiles = await asyncio.to_thread(runtime_store.model_profiles)
+                    candidates = []
+                    for candidate in profiles:
+                        candidate_models = set(await asyncio.to_thread(runtime_store.models_for_profile, candidate.id)) & allowed_models
+                        if candidate_models:
+                            candidates.append((candidate, candidate_models))
+                    default_entry = next((entry for entry in candidates if entry[0].is_default), None)
+                    selected_entry = default_entry or (candidates[0] if candidates else None)
+                    model_profile_id = selected_entry[0].id if selected_entry else None
+                    if model_id is None and selected_entry:
+                        model_id = selected_entry[0].model if selected_entry[0].model in selected_entry[1] else sorted(selected_entry[1])[0]
                 if model_profile_id is None:
                     raise HTTPException(403, "No authorized model is available")
                 try:
@@ -1153,7 +1160,7 @@ def create_web_auth_router(
                 except KeyError as exc:
                     raise HTTPException(404, "Model profile not found") from exc
                 model_id = model_id or profile.model
-                if model_id not in set(grant.allowed_models) or model_id not in set(await asyncio.to_thread(runtime_store.models_for_profile, model_profile_id)):
+                if model_id not in allowed_models or model_id not in set(await asyncio.to_thread(runtime_store.models_for_profile, model_profile_id)):
                     raise HTTPException(403, "Requested model is outside the authorized scope")
             item = await asyncio.to_thread(
                 runtime_store.create_conversation,
@@ -1174,12 +1181,7 @@ def create_web_auth_router(
         account = await _authenticated_account(request, store, session_cookie)
         if runtime_store is None:
             raise HTTPException(503, "Conversation catalog is unavailable")
-        try:
-            summary = await asyncio.to_thread(runtime_store.conversation_summary, conversation_id)
-        except KeyError as exc:
-            raise HTTPException(404, "Conversation not found") from exc
-        if summary.project_id not in await asyncio.to_thread(store.owned_project_ids, account.id):
-            raise HTTPException(404, "Conversation not found")
+        summary = await require_owned_conversation(account, conversation_id)
         try:
             detail = await asyncio.to_thread(runtime_store.conversation_detail, conversation_id)
             return conversation_detail_payload(detail)
@@ -1193,12 +1195,7 @@ def create_web_auth_router(
             raise HTTPException(403, "CSRF validation failed")
         if runtime_store is None:
             raise HTTPException(503, "Conversation catalog is unavailable")
-        try:
-            summary = await asyncio.to_thread(runtime_store.conversation_summary, conversation_id)
-        except KeyError as exc:
-            raise HTTPException(404, "Conversation not found") from exc
-        if summary.project_id not in await asyncio.to_thread(store.owned_project_ids, account.id):
-            raise HTTPException(404, "Conversation not found")
+        summary = await require_owned_conversation(account, conversation_id)
         if account.role != "admin":
             grant = await asyncio.to_thread(store.service_grant, account.id)
             if not grant.service_enabled:
@@ -1228,12 +1225,7 @@ def create_web_auth_router(
         account = await _authenticated_account(request, store, session_cookie)
         if runtime_store is None or runtime_service is None:
             raise HTTPException(503, "Context usage is unavailable")
-        try:
-            summary = await asyncio.to_thread(runtime_store.conversation_summary, conversation_id)
-        except KeyError as exc:
-            raise HTTPException(404, "Conversation not found") from exc
-        if summary.project_id not in await asyncio.to_thread(store.owned_project_ids, account.id):
-            raise HTTPException(404, "Conversation not found")
+        summary = await require_owned_conversation(account, conversation_id)
         usage = await asyncio.to_thread(runtime_service.context_usage, conversation_id, body.draft)
         return usage.model_dump(mode="json")
 
@@ -1244,13 +1236,8 @@ def create_web_auth_router(
             raise HTTPException(403, "CSRF validation failed")
         if runtime_store is None or runtime_service is None:
             raise HTTPException(503, "Web Run service is unavailable")
-        try:
-            summary = await asyncio.to_thread(runtime_store.conversation_summary, conversation_id)
-        except KeyError as exc:
-            raise HTTPException(404, "Conversation not found") from exc
-        owned_projects = set(await asyncio.to_thread(store.owned_project_ids, account.id))
-        if summary.project_id not in owned_projects:
-            raise HTTPException(404, "Conversation not found")
+        summary = await require_owned_conversation(account, conversation_id)
+        owned_projects = await asyncio.to_thread(authorization.project_ids, account.id)
 
         grant = None
         if account.role != "admin":
@@ -1399,13 +1386,6 @@ def create_web_auth_router(
         except RuntimeError as exc:
             raise HTTPException(409, str(exc)) from exc
 
-        if summary.project_id not in await asyncio.to_thread(store.owned_project_ids, account.id):
-            raise HTTPException(404, "Conversation not found")
-        try:
-            return await asyncio.to_thread(runtime_store.conversation_detail, conversation_id)
-        except KeyError as exc:
-            raise HTTPException(404, "Conversation not found") from exc
-
     @router.get("/me/permissions")
     async def my_permissions(request: Request):
         account = await _authenticated_account(request, store, session_cookie)
@@ -1413,10 +1393,11 @@ def create_web_auth_router(
         requests = await asyncio.to_thread(store.permission_requests, account_id=account.id)
         return {"account": _account_payload(account, grant), "grant": {
             "api_enabled": grant.api_enabled, "service_enabled": grant.service_enabled,
+            "all_agents": grant.all_agents,
             "allowed_agents": list(grant.allowed_agents),
             "allowed_models": list(grant.allowed_models), "monthly_quota": grant.monthly_quota,
             "concurrency_limit": grant.concurrency_limit, "revision": grant.revision,
-        }, "projects": await asyncio.to_thread(store.owned_project_ids, account.id),
+        }, "projects": sorted(await asyncio.to_thread(authorization.project_ids, account.id)),
         # Effective authorization wins over request history: an approval that was later revoked
         # must not keep the UI in a "already granted" state.
         "effective": {

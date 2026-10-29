@@ -487,6 +487,20 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
 
   useEffect(() => { void bootstrap(); }, []);
 
+  // Web grants are changed by an administrator in another session. Refresh the
+  // model catalog when the workspace becomes visible so a newly granted model
+  // is available without restarting the backend or reloading the whole app.
+  useEffect(() => {
+    if (!IS_WEB_MODE || !webAccount) return;
+    const refreshOnFocus = () => { void refreshProfiles().catch(() => undefined); };
+    window.addEventListener("focus", refreshOnFocus);
+    document.addEventListener("visibilitychange", refreshOnFocus);
+    return () => {
+      window.removeEventListener("focus", refreshOnFocus);
+      document.removeEventListener("visibilitychange", refreshOnFocus);
+    };
+  }, [webAccount]);
+
   useEffect(() => {
     const closeMenus = (event: globalThis.PointerEvent) => {
       const menuType = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-action-menu]")?.dataset.actionMenu : undefined;
@@ -615,10 +629,15 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
 
   async function createConversation(projectId = state.project?.id) {
     if (!projectId) return;
-    const defaultProfile = state.profiles.find((profile) => profile.is_default) || state.profiles[0];
-    const model = defaultProfile?.model || state.catalogs[defaultProfile?.id || ""]?.models[0] || null;
     try {
-      const next = await api.createConversation(projectId, defaultProfile ? { model_profile_id: defaultProfile.id, model_id: model } : undefined);
+      // The Web endpoint resolves the model against the current account grant.
+      // Do not submit a cached profile/model pair here: an administrator may
+      // have changed the grant since the workspace loaded, leaving that pair
+      // outside the authorized scope even though the profile is still visible
+      // in the local state. Desktop keeps its existing explicit selection.
+      const defaultProfile = state.profiles.find((profile) => profile.is_default) || state.profiles[0];
+      const model = defaultProfile?.model || state.catalogs[defaultProfile?.id || ""]?.models[0] || null;
+      const next = IS_WEB_MODE ? await api.createConversation(projectId) : await api.createConversation(projectId, defaultProfile ? { model_profile_id: defaultProfile.id, model_id: model } : undefined);
       workspace.updateConversationListState("active");
       const project = state.projects.find((item) => item.id === projectId) || state.project;
       if (project) await workspace.expandProject(project, true);

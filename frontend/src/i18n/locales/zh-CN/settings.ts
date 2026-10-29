@@ -5,6 +5,8 @@ export const settings = {
   "settings.title": "设置",
   "settings.sections": "设置分区",
   "settings.models": "模型配置",
+  "settings.availableModels": "可用模型",
+  "settings.availableModelsDescription": "模型由管理员配置。你可以在聊天中选择当前账号已授权的模型。",
   "settings.context": "上下文",
   "settings.web": "网页访问",
   "settings.im": "IM 渠道",

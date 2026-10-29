@@ -123,12 +123,25 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
   const { preference, setPreference, t } = useI18n();
   const permissionTitle = (preset: ProjectPermissionPreset) => preset === "controlled" ? t("settings.permissionControlled") : t("settings.permissionFullAccess");
   const permissionDetail = (preset: ProjectPermissionPreset) => preset === "controlled" ? t("settings.permissionControlledDetail") : t("settings.permissionFullAccessDetail");
-  const [section, setSection] = useState<"models" | "context" | "web" | "im" | "audio" | "video" | "environment" | "permissions" | "skills" | "agents" | "mcp" | "schedules" | "appearance" | "updates" | "agent-apps" | "account">("models");
+  const [section, setSection] = useState<"models" | "context" | "web" | "im" | "audio" | "video" | "environment" | "permissions" | "skills" | "agents" | "mcp" | "schedules" | "appearance" | "updates" | "agent-apps" | "account">(IS_WEB_MODE && webAccount?.role !== "admin" ? "permissions" : "models");
   const [selectedId, setSelectedId] = useState<string | null>(
     profiles.find((profile) => profile.is_default)?.id || profiles[0]?.id || null,
   );
   const selected = profiles.find((profile) => profile.id === selectedId);
-  const canManageModels = !IS_WEB_MODE || webAccount?.role === "admin";
+  const isWebAdmin = IS_WEB_MODE && webAccount?.role === "admin";
+  const canManageServiceSettings = !IS_WEB_MODE || isWebAdmin;
+  const canManageModels = canManageServiceSettings;
+  const canViewAccountSettings = IS_WEB_MODE;
+
+  // Web users only receive settings that are meaningful for their own account
+  // and projects. Keep the desktop surface unchanged and let administrators
+  // retain the full service-level settings surface.
+  const userVisibleSections = new Set(["permissions", "appearance", "account"]);
+
+  useEffect(() => {
+    if (!IS_WEB_MODE || canManageServiceSettings || userVisibleSections.has(section)) return;
+    setSection("permissions");
+  }, [canManageServiceSettings, section]);
 
   const [provider, setProvider] = useState<ModelProvider>(DEFAULT_PROVIDER);
   const [name, setName] = useState("");
@@ -299,7 +312,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
   }, [section]);
 
   useEffect(() => {
-    if (section !== "web" && section !== "permissions") return;
+    if (!canManageServiceSettings || (section !== "web" && section !== "permissions")) return;
     let disposed = false;
     setApplicationSettingsLoading(true);
     void api.applicationSettings()
@@ -313,7 +326,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
       .catch((reason) => { if (!disposed) setApplicationSettingsError((reason as Error).message); })
       .finally(() => { if (!disposed) setApplicationSettingsLoading(false); });
     return () => { disposed = true; };
-  }, [section]);
+  }, [canManageServiceSettings, section]);
 
   useEffect(() => {
     if (section !== "permissions" || !project) {
@@ -901,22 +914,26 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
     <aside className="settings-navigation">
         <span className="settings-navigation-label">{t("settings.title")}</span>
         <nav className="settings-navigation-list" aria-label={t("settings.sections")}>
-          <button type="button" className={section === "models" ? "selected" : ""} onClick={() => setSection("models")} aria-current={section === "models" ? "page" : undefined}><Settings2 size={16} /><span>{t("settings.models")}</span></button>
-          <button type="button" className={section === "context" ? "selected" : ""} onClick={() => setSection("context")} aria-current={section === "context" ? "page" : undefined}><Gauge size={16} /><span>{t("settings.context")}</span></button>
-          <button type="button" className={section === "web" ? "selected" : ""} onClick={() => setSection("web")} aria-current={section === "web" ? "page" : undefined}><Globe size={16} /><span>{t("settings.web")}</span></button>
-          <button type="button" className={section === "im" ? "selected" : ""} onClick={() => setSection("im")} aria-current={section === "im" ? "page" : undefined}><MessageSquare size={16} /><span>{t("settings.im")}</span></button>
-          <button type="button" className={section === "audio" ? "selected" : ""} onClick={() => setSection("audio")} aria-current={section === "audio" ? "page" : undefined}><Mic size={16} /><span>{t("settings.audioTranscription")}</span></button>
-          <button type="button" className={section === "video" ? "selected" : ""} onClick={() => setSection("video")} aria-current={section === "video" ? "page" : undefined}><Video size={16} /><span>{t("settings.videoUnderstanding")}</span></button>
-          <button type="button" className={section === "environment" ? "selected" : ""} onClick={() => setSection("environment")} aria-current={section === "environment" ? "page" : undefined}><KeyRound size={16} /><span>{t("settings.environment")}</span></button>
+          {canManageServiceSettings && <button type="button" className={section === "models" ? "selected" : ""} onClick={() => setSection("models")} aria-current={section === "models" ? "page" : undefined}><Settings2 size={16} /><span>{t("settings.models")}</span></button>}
+          {canManageServiceSettings && <>
+            <button type="button" className={section === "context" ? "selected" : ""} onClick={() => setSection("context")} aria-current={section === "context" ? "page" : undefined}><Gauge size={16} /><span>{t("settings.context")}</span></button>
+            <button type="button" className={section === "web" ? "selected" : ""} onClick={() => setSection("web")} aria-current={section === "web" ? "page" : undefined}><Globe size={16} /><span>{t("settings.web")}</span></button>
+            <button type="button" className={section === "im" ? "selected" : ""} onClick={() => setSection("im")} aria-current={section === "im" ? "page" : undefined}><MessageSquare size={16} /><span>{t("settings.im")}</span></button>
+            <button type="button" className={section === "audio" ? "selected" : ""} onClick={() => setSection("audio")} aria-current={section === "audio" ? "page" : undefined}><Mic size={16} /><span>{t("settings.audioTranscription")}</span></button>
+            <button type="button" className={section === "video" ? "selected" : ""} onClick={() => setSection("video")} aria-current={section === "video" ? "page" : undefined}><Video size={16} /><span>{t("settings.videoUnderstanding")}</span></button>
+            <button type="button" className={section === "environment" ? "selected" : ""} onClick={() => setSection("environment")} aria-current={section === "environment" ? "page" : undefined}><KeyRound size={16} /><span>{t("settings.environment")}</span></button>
+          </>}
           <button type="button" className={section === "permissions" ? "selected" : ""} onClick={() => setSection("permissions")} aria-current={section === "permissions" ? "page" : undefined}><ShieldCheck size={16} /><span>{t("settings.permissions")}</span></button>
-          <button type="button" className={section === "skills" ? "selected" : ""} onClick={() => setSection("skills")} aria-current={section === "skills" ? "page" : undefined}><Zap size={16} /><span>{t("settings.skills")}</span></button>
-          <button type="button" className={section === "agents" ? "selected" : ""} onClick={() => setSection("agents")} aria-current={section === "agents" ? "page" : undefined}><Bot size={16} /><span>{t("settings.agents")}</span></button>
-          <button type="button" className={section === "mcp" ? "selected" : ""} onClick={() => setSection("mcp")} aria-current={section === "mcp" ? "page" : undefined}><Grid2X2Plus size={16} /><span>{t("settings.mcp")}</span></button>
-          <button type="button" className={section === "schedules" ? "selected" : ""} onClick={() => setSection("schedules")} aria-current={section === "schedules" ? "page" : undefined}><Clock size={16} /><span>{t("settings.schedules")}</span></button>
+          {canManageServiceSettings && <>
+            <button type="button" className={section === "skills" ? "selected" : ""} onClick={() => setSection("skills")} aria-current={section === "skills" ? "page" : undefined}><Zap size={16} /><span>{t("settings.skills")}</span></button>
+            <button type="button" className={section === "agents" ? "selected" : ""} onClick={() => setSection("agents")} aria-current={section === "agents" ? "page" : undefined}><Bot size={16} /><span>{t("settings.agents")}</span></button>
+            <button type="button" className={section === "mcp" ? "selected" : ""} onClick={() => setSection("mcp")} aria-current={section === "mcp" ? "page" : undefined}><Grid2X2Plus size={16} /><span>{t("settings.mcp")}</span></button>
+            <button type="button" className={section === "schedules" ? "selected" : ""} onClick={() => setSection("schedules")} aria-current={section === "schedules" ? "page" : undefined}><Clock size={16} /><span>{t("settings.schedules")}</span></button>
+          </>}
           <button type="button" className={section === "appearance" ? "selected" : ""} onClick={() => setSection("appearance")} aria-current={section === "appearance" ? "page" : undefined}><Palette size={16} /><span>{t("settings.appearance")}</span></button>
-          <button type="button" className={section === "updates" ? "selected" : ""} onClick={() => setSection("updates")} aria-current={section === "updates" ? "page" : undefined}><Download size={16} /><span>{t("settings.updates")}</span>{startupUpdate?.available && <span className="settings-nav-update-dot" role="status" title={t("settings.updateAvailable")} aria-label={t("settings.updateAvailable")} />}</button>
-          {IS_WEB_MODE && <button type="button" className={section === "agent-apps" ? "selected" : ""} onClick={() => setSection("agent-apps")} aria-current={section === "agent-apps" ? "page" : undefined}><KeyRound size={16} /><span>应用接入</span></button>}
-          {IS_WEB_MODE && <button type="button" className={section === "account" ? "selected" : ""} onClick={() => setSection("account")} aria-current={section === "account" ? "page" : undefined}><UserRound size={16} /><span>账号与权限</span></button>}
+          {canManageServiceSettings && <button type="button" className={section === "updates" ? "selected" : ""} onClick={() => setSection("updates")} aria-current={section === "updates" ? "page" : undefined}><Download size={16} /><span>{t("settings.updates")}</span>{startupUpdate?.available && <span className="settings-nav-update-dot" role="status" title={t("settings.updateAvailable")} aria-label={t("settings.updateAvailable")} />}</button>}
+          {canManageServiceSettings && IS_WEB_MODE && <button type="button" className={section === "agent-apps" ? "selected" : ""} onClick={() => setSection("agent-apps")} aria-current={section === "agent-apps" ? "page" : undefined}><KeyRound size={16} /><span>应用接入</span></button>}
+          {canViewAccountSettings && <button type="button" className={section === "account" ? "selected" : ""} onClick={() => setSection("account")} aria-current={section === "account" ? "page" : undefined}><UserRound size={16} /><span>账号与权限</span></button>}
       </nav>
       <div className="settings-navigation-foot">
         <button type="button" className="settings-back settings-back-footer" onClick={onClose}><CornerDownLeft size={16} /> <span>{t("settings.backToApp")}</span></button>
@@ -926,7 +943,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
       {section === "account" ? <section className="settings-page">
         <WebAuthGate embedded embeddedAccount={webAccount} onAuthenticated={(account) => { onWebAccountChange?.(account); if (!account) onClose(); }} />
       </section> : section === "agent-apps" ? <AgentServiceAppSettings /> : section === "models" ? <section className="settings-page">
-        <header className="settings-page-header"><div><span className="eyebrow">{t("settings.runtime")}</span><h1>{t("settings.models")}</h1><p>{t("settings.manageProfiles")}</p></div></header>
+        <header className="settings-page-header"><div><span className="eyebrow">{t("settings.runtime")}</span><h1>{canManageServiceSettings ? t("settings.models") : t("settings.availableModels")}</h1><p>{canManageServiceSettings ? t("settings.manageProfiles") : t("settings.availableModelsDescription")}</p></div></header>
         <div className="profile-layout">
           <aside className="profile-list">
             <div className="profile-list-head"><span>{t("settings.connections")}</span>{canManageModels && <button type="button" onClick={createProfile} title={t("settings.addModelConfiguration")} aria-label={t("settings.addModelConfiguration")}>+</button>}</div>
@@ -951,9 +968,9 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
             {error && <div className="form-error" role="alert">{error}</div>}
             <p className="secret-note">{t("settings.apiKeyStorage")}</p>
             <footer className="settings-save-footer"><button className="primary" disabled={saving || !canSaveConfiguration}>{saving ? t("common.saving") : t("settings.saveConfiguration")}</button></footer>
-          </form> : <section className="profile-form" aria-label={t("settings.models")}>
+          </form> : <section className="profile-form" aria-label={t("settings.availableModels")}>
             <div className="form-heading"><div><span className="eyebrow">{t("settings.models")}</span><h2>{selected?.name || t("settings.models")}</h2></div></div>
-            <p>{t("settings.manageProfiles")}</p>
+            <p>{t("settings.availableModelsDescription")}</p>
             {selected && <><label>{t("settings.connectionName")}<input value={selected.name} readOnly /></label><label>{t("settings.modelList")}<select className="settings-select" value={model} disabled={!catalogModelIds.length} onChange={(event) => setModel(event.target.value)}>{catalogModelIds.map((modelId) => <option key={modelId} value={modelId}>{modelId}</option>)}</select></label></>}
           </section>}
         </div>
@@ -1035,7 +1052,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
         </div>
       </section> : section === "permissions" ? <section className="settings-page permissions-page">
         <header className="settings-page-header"><div><span className="eyebrow">{t("settings.accessControl")}</span><h1>{t("settings.permissions")}</h1><p>{t("settings.permissionsDescription")}</p></div></header>
-        <section className="permission-section" aria-labelledby="permission-default-heading">
+        {canManageServiceSettings && <section className="permission-section" aria-labelledby="permission-default-heading">
           <div className="permission-section-heading"><div><h2 id="permission-default-heading">{t("settings.defaultFutureDirectories")}</h2><p>{t("settings.defaultFutureDirectoriesHint")}</p></div></div>
           <div className="permission-presets" role="radiogroup" aria-label={t("settings.defaultProjectPermission")}>
             {PERMISSION_PRESETS.map((preset) => <button type="button" key={preset.id} className={`permission-preset${defaultPermissionPreset === preset.id ? " selected" : ""}`} onClick={() => setDefaultPermissionPreset(preset.id)} role="radio" aria-checked={defaultPermissionPreset === preset.id}>
@@ -1044,7 +1061,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
           </div>
           {applicationSettingsError && <div className="form-error" role="alert">{applicationSettingsError}</div>}
           <footer className="settings-save-footer"><button className="primary" type="button" onClick={(event) => void saveDefaultPermissionSettings(event)} disabled={applicationSettingsLoading || applicationSettingsSaving}>{applicationSettingsSaving ? t("common.saving") : t("settings.savePolicy")}</button></footer>
-        </section>
+        </section>}
         <section className="permission-section" aria-labelledby="permission-project-heading">
           <div className="permission-section-heading"><div><h2 id="permission-project-heading">{t("settings.currentDirectoryPolicy")}</h2><p>{project ? <><strong>{project.display_name}</strong><span className="permission-project-path">{project.canonical_path}</span><small className="permission-project-note">{t("settings.sharedProjectPolicy")}</small></> : t("settings.openProjectPermissions")}</p></div></div>
           {permissionPolicyLoading && <p className="permission-status">{t("settings.loadingProjectPolicy")}</p>}

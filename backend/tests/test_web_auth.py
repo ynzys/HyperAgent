@@ -12,6 +12,7 @@ from app.web_auth import RegistrationEmailSender, SlidingWindowLimiter, SmtpDeli
 from app.web_identity import WebIdentityStore
 from app.env_store import LocalEnvStore
 from app.store import Store
+from app.web_authorization import WebAuthorizationService
 from app.model_catalog import DiscoveredModel
 from app.models import Run, RunStatus
 
@@ -295,6 +296,29 @@ def test_web_project_and_conversation_catalog_is_scoped_to_owner(tmp_path):
         store.close()
 
 
+def test_scoped_project_query_reads_only_owned_projects_and_keeps_runtime_order(tmp_path):
+    identity = WebIdentityStore(tmp_path / "web-security.sqlite3")
+    runtime = Store(tmp_path / "runtime.sqlite3")
+    first_root = tmp_path / "first"
+    second_root = tmp_path / "second"
+    first_root.mkdir()
+    second_root.mkdir()
+    first = runtime.open_project(str(first_root))
+    second = runtime.open_project(str(second_root))
+    alice, alice_token = identity.create_pending_account(
+        login="alice", email="alice@example.com", display_name="Alice", password="a-long-test-password"
+    )
+    identity.verify_email(alice_token)
+    identity.set_project_owner(first.id, alice.id)
+
+    try:
+        assert [project.id for project in WebAuthorizationService(identity, runtime).projects(alice.id, "active")] == [first.id]
+        assert [project.id for project in runtime.projects_for_ids({first.id, second.id}, "active")] == [first.id, second.id]
+    finally:
+        identity.close()
+        runtime.close()
+
+
 def test_web_run_event_stream_survives_idle_interval_before_first_delta(tmp_path):
     store = WebIdentityStore(tmp_path / "web-security.sqlite3")
     catalog = _ProjectCatalog()
@@ -518,8 +542,10 @@ def test_web_project_resources_are_read_only_and_scoped_to_owned_project_root(tm
 
         bob_id = _active_account(store, client, login="bob")
         assert bob_id != alice_id
+        assert client.get("/api/web/v1/projects").json()["items"] == []
         assert client.get("/api/web/v1/projects/project-a/tree").status_code == 404
         assert client.get("/api/web/v1/projects/project-a/resources/metadata", params={"path": "notes.txt"}).status_code == 404
+        assert client.get("/api/web/v1/projects/project-a/resources/content", params={"path": "notes.txt"}).status_code == 404
         assert client.get("/api/web/v1/projects/project-a/resources/blob", params={"path": "pixel.png"}).status_code == 404
         assert client.get("/api/web/v1/projects/project-a/resources/preview/preview.html").status_code == 404
 

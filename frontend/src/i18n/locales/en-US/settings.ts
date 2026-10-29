@@ -5,6 +5,8 @@ export const settings = {
   "settings.title": "SETTINGS",
   "settings.sections": "Settings sections",
   "settings.models": "Model configurations",
+  "settings.availableModels": "Available models",
+  "settings.availableModelsDescription": "Models are configured by an administrator. You can select models authorized for your account in chat.",
   "settings.context": "Context",
   "settings.web": "Web access",
   "settings.im": "IM channels",

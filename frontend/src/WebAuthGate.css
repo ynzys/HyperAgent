@@ -65,6 +65,12 @@
 .web-auth-summary strong { font-size: 15px; }
 .web-auth-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .web-auth-columns p { margin: 4px 0 0; font-size: 14px; line-height: 1.5; }
+.web-auth-authorized-models { display: grid; gap: 8px; }
+.web-auth-authorized-models h3 { margin: 0; font-size: 14px; }
+.web-auth-authorized-models .web-auth-hint { margin: 0; }
+.web-auth-model-group { display: grid; gap: 6px; padding: 8px 10px; border: 1px solid var(--border-color, #d7dfe2); border-radius: 6px; background: var(--subtle-background, #f4f7f8); }
+.web-auth-model-group h4 { margin: 0; color: var(--muted-text, #63727a); font-size: 13px; font-weight: 600; }
+.web-auth-model-group p { margin: 0; font-size: 14px; line-height: 1.5; }
 .web-auth-request { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border-color, #d7dfe2); }
 .web-auth-request > div:first-child { display: grid; gap: 3px; }
 .web-auth-request-service { align-items: flex-start; }
@@ -93,6 +99,10 @@
 .web-auth-grant-form .web-auth-grant-scope { display: grid; gap: 10px; margin: 0; padding: 0; border: 0; min-width: 0; }
 .web-auth-grant-form .web-auth-grant-scope:disabled { opacity: .55; }
 .web-auth-grant-form .web-auth-grant-scope:disabled input { background: var(--input-disabled-background, #eef1f2); color: var(--muted-text, #63727a); cursor: not-allowed; }
+.web-auth-model-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; color: var(--muted-text, #63727a); font-size: 13px; }
+.web-auth-link-button { min-height: 28px; padding: 0 8px; border: 1px solid var(--border-color, #c6d0d4); border-radius: 4px; background: var(--input-background, #fff); color: var(--accent-color, #1d6f8a); font-size: 13px; cursor: pointer; }
+.web-auth-link-button:disabled { cursor: not-allowed; opacity: .5; }
+.web-auth-grant-scope > .web-auth-model-group { margin-top: 2px; }
 .web-auth-grant-form > .web-auth-hint { margin: 0; }
 .web-auth-agent-picker { position: relative; display: grid; gap: 6px; }
 .web-auth-agent-picker > label { font-size: 14px; }

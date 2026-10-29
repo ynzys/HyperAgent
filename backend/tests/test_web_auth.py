@@ -281,6 +281,33 @@ def test_admin_can_save_smtp_settings_without_reading_password(tmp_path):
         store.close()
 
 
+def test_admin_smtp_and_account_status_mutations_require_csrf(tmp_path):
+    env_store = LocalEnvStore(tmp_path / ".env")
+    store, client = _client(tmp_path, env_store=env_store)
+    try:
+        _active_account(store, client, login="admin", role="admin")
+        target_id = _active_account(store, client, login="member")
+        headers = {"x-hydroagent-runtime-token": "test-admin-token"}
+
+        smtp = client.put("/api/web/v1/auth/admin/smtp", headers=headers, json={
+            "host": "smtp.example.com", "port": 465, "tls": "implicit",
+            "from_address": "admin@example.com", "username": "admin", "password": "secret",
+        })
+        assert smtp.status_code == 403
+        assert env_store.value("HYDROAGENT_WEB_SMTP_HOST") == ""
+
+        status = client.put(
+            f"/api/web/v1/auth/admin/accounts/{target_id}/status",
+            headers=headers,
+            json={"status": "disabled"},
+        )
+        assert status.status_code == 403
+        assert store.account(target_id).status == "active"
+    finally:
+        client.close()
+        store.close()
+
+
 def test_admin_smtp_save_ignores_readonly_password_configured_field(tmp_path):
     env_store = LocalEnvStore(tmp_path / ".env")
     env_store.set("HYDROAGENT_WEB_SMTP_PASSWORD", "existing-secret")
@@ -593,11 +620,11 @@ def test_admin_account_controls_require_admin_role_and_runtime_token(tmp_path):
         assert listed.json()["items"][0]["role"] == "admin"
 
         missing_reauth = client.put("/api/web/v1/auth/admin/accounts/fake/status", headers={
-            "x-hydroagent-runtime-token": "test-admin-token",
+            "x-hydroagent-runtime-token": "test-admin-token", **_csrf(client),
         }, json={"status": "deleting"})
         assert missing_reauth.status_code == 422
         last_admin = client.put(f"/api/web/v1/auth/admin/accounts/{account_id}/status", headers={
-            "x-hydroagent-runtime-token": "test-admin-token",
+            "x-hydroagent-runtime-token": "test-admin-token", **_csrf(client),
         }, json={"status": "disabled"})
         assert last_admin.status_code == 409
         assert store.account(account_id).status == "active"

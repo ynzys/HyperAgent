@@ -27,7 +27,16 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from .web_identity import AccountServiceGrant, IdentityError, WebAccount, WebIdentityStore, digest_token
+from .web_identity import (
+    MAX_CONCURRENCY_LIMIT,
+    MAX_MONTHLY_QUOTA,
+    MAX_SERVICE_GRANT_ITEMS,
+    AccountServiceGrant,
+    IdentityError,
+    WebAccount,
+    WebIdentityStore,
+    digest_token,
+)
 from .env_store import LocalEnvStore
 
 logger = logging.getLogger("hydroagent.web_auth")
@@ -112,10 +121,10 @@ class AdminServiceGrantRequest(BaseModel):
     api_enabled: bool
     service_enabled: bool = False
     all_agents: bool = False
-    allowed_agents: list[str] = Field(default_factory=list, max_length=100)
-    allowed_models: list[str] = Field(default_factory=list, max_length=100)
-    monthly_quota: int = Field(default=0, ge=0, le=10_000_000)
-    concurrency_limit: int = Field(default=1, ge=1, le=100)
+    allowed_agents: list[str] = Field(default_factory=list, max_length=MAX_SERVICE_GRANT_ITEMS)
+    allowed_models: list[str] = Field(default_factory=list, max_length=MAX_SERVICE_GRANT_ITEMS)
+    monthly_quota: int = Field(default=0, ge=0, le=MAX_MONTHLY_QUOTA)
+    concurrency_limit: int = Field(default=1, ge=1, le=MAX_CONCURRENCY_LIMIT)
 
 
 class AdminPermissionReviewRequest(BaseModel):
@@ -124,10 +133,10 @@ class AdminPermissionReviewRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")
     approved: bool
     all_agents: bool | None = None
-    allowed_agents: list[str] | None = Field(default=None, max_length=100)
-    allowed_models: list[str] | None = Field(default=None, max_length=100)
-    monthly_quota: int | None = Field(default=None, ge=0, le=10_000_000)
-    concurrency_limit: int | None = Field(default=None, ge=1, le=100)
+    allowed_agents: list[str] | None = Field(default=None, max_length=MAX_SERVICE_GRANT_ITEMS)
+    allowed_models: list[str] | None = Field(default=None, max_length=MAX_SERVICE_GRANT_ITEMS)
+    monthly_quota: int | None = Field(default=None, ge=0, le=MAX_MONTHLY_QUOTA)
+    concurrency_limit: int | None = Field(default=None, ge=1, le=MAX_CONCURRENCY_LIMIT)
 
 
 class SmtpSettingsRequest(BaseModel):
@@ -855,6 +864,8 @@ def create_web_auth_router(
     @router.put("/admin/smtp")
     async def save_smtp_settings(body: SmtpSettingsRequest, request: Request):
         await _require_admin(request, store, session_cookie, admin_token)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
         if env_store is None:
             raise HTTPException(503, "SMTP settings storage is unavailable")
         if not _valid_email(body.from_address):
@@ -892,6 +903,8 @@ def create_web_auth_router(
     @router.put("/admin/accounts/{account_id}/status")
     async def admin_change_account_status(account_id: str, body: AdminAccountStatusRequest, request: Request):
         actor = await _require_admin(request, store, session_cookie, admin_token)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
         if body.status == "deleting":
             if not body.password:
                 raise HTTPException(422, "Recent authentication is required for account deletion")

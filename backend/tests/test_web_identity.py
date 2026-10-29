@@ -255,6 +255,39 @@ def test_service_grant_without_scope_is_never_treated_as_effective(tmp_path):
         store.close()
 
 
+def test_service_grant_approval_rejects_unbounded_applicant_scope(tmp_path):
+    store = WebIdentityStore(tmp_path / "web-security.sqlite3")
+    try:
+        _, token = store.create_pending_account(login="alice", email="alice@example.com", display_name="Alice", password="alice-password-123")
+        alice = store.verify_email(token)
+        _, admin_token = store.create_pending_account(login="adm", email="adm@example.com", display_name="Admin", password="admin-password-123")
+        admin = store.verify_email(admin_token)
+
+        request = store.create_permission_request(alice.id, kind="service_grant", payload={
+            "all_agents": True,
+            "monthly_quota": 10_000_001,
+            "concurrency_limit": 101,
+        })
+        with pytest.raises(IdentityError, match="maximum"):
+            store.review_permission_request(request.id, approved=True, reviewer_id=admin.id)
+
+        # Failed approval is atomic: it cannot mark the request approved or persist any part of the grant.
+        assert [item.status for item in store.permission_requests(account_id=alice.id)] == ["pending"]
+        grant = store.service_grant(alice.id)
+        assert grant.service_enabled is False
+        assert grant.monthly_quota == 0
+        assert grant.concurrency_limit == 1
+
+        with pytest.raises(IdentityError, match="limits"):
+            store.set_service_grant(
+                alice.id, api_enabled=False, service_enabled=True, allowed_agents=["writer"],
+                allowed_models=[], monthly_quota=10_000_001, concurrency_limit=1,
+                actor_account_id=admin.id,
+            )
+    finally:
+        store.close()
+
+
 def test_permission_requests_are_returned_newest_first(tmp_path):
     """The Web UI reads index 0 as the current state, so ordering must be newest-first."""
     store = WebIdentityStore(tmp_path / "web-security.sqlite3")

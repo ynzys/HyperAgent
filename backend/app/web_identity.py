@@ -28,6 +28,9 @@ _EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 _ACTION_TOKEN_TTL = timedelta(hours=24)
 _SESSION_TTL = timedelta(hours=8)
 _SESSION_IDLE_TTL = timedelta(minutes=30)
+MAX_SERVICE_GRANT_ITEMS = 100
+MAX_MONTHLY_QUOTA = 10_000_000
+MAX_CONCURRENCY_LIMIT = 100
 
 
 class IdentityError(ValueError):
@@ -611,10 +614,12 @@ class WebIdentityStore:
                           allowed_agents: list[str], allowed_models: list[str],
                           monthly_quota: int, concurrency_limit: int, all_agents: bool = False,
                           actor_account_id: str) -> AccountServiceGrant:
-        if monthly_quota < 0 or concurrency_limit < 1:
+        if not 0 <= monthly_quota <= MAX_MONTHLY_QUOTA or not 1 <= concurrency_limit <= MAX_CONCURRENCY_LIMIT:
             raise IdentityError("Invalid service grant limits")
         agents = sorted({str(value).strip() for value in allowed_agents if str(value).strip()})
         models = sorted({str(value).strip() for value in allowed_models if str(value).strip()})
+        if len(agents) > MAX_SERVICE_GRANT_ITEMS or len(models) > MAX_SERVICE_GRANT_ITEMS:
+            raise IdentityError("Service grant scope exceeds the supported number of Agents or models")
         all_agents = bool(all_agents)
         if all_agents:
             agents = []
@@ -778,6 +783,10 @@ class WebIdentityStore:
 
         clean_agents = sorted({value.strip() for value in agents if value.strip()})
         clean_models = sorted({value.strip() for value in models if value.strip()})
+        if len(clean_agents) > MAX_SERVICE_GRANT_ITEMS or len(clean_models) > MAX_SERVICE_GRANT_ITEMS:
+            raise IdentityError("Service grant scope exceeds the supported number of Agents or models")
+        if not 0 <= quota <= MAX_MONTHLY_QUOTA or not 1 <= concurrency <= MAX_CONCURRENCY_LIMIT:
+            raise IdentityError("Service grant limits exceed the supported maximum")
         if all_agents:
             clean_agents = []
 

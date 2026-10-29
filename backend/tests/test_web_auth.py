@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from pydantic import BaseModel
 
 from app.web_auth import RegistrationEmailSender, SlidingWindowLimiter, SmtpDeliveryError, create_web_auth_router
 from app.web_identity import WebIdentityStore
@@ -26,6 +29,84 @@ def _client(tmp_path, *, mailer=None, **kwargs):
     return store, TestClient(app)
 
 
+class _CatalogItem(BaseModel):
+    id: str
+    project_id: str = ""
+    display_name: str = ""
+    archived: bool = False
+    removed: bool = False
+    title: str = "Chat"
+    lifecycle_state: str = "active"
+    updated_at: str | None = None
+    active_run_status: str | None = None
+    messages: list[object] = []
+
+
+class _ProjectCatalog:
+    def __init__(self):
+        self.items = [_CatalogItem(id="project-a", display_name="A")]
+
+    def projects(self, state="active"):
+        return list(self.items)
+
+    def project(self, project_id):
+        for item in self.items:
+            if item.id == project_id:
+                return item
+        raise KeyError(project_id)
+
+    def rename_project(self, project_id, name):
+        item = self.project(project_id)
+        item.display_name = name
+        return item
+
+    def archive_project(self, project_id):
+        item = self.project(project_id)
+        item.archived = True
+        return item
+
+    def restore_project(self, project_id):
+        item = self.project(project_id)
+        item.archived = False
+        return item
+
+    def conversations(self, project_id, state="active"):
+        return [_CatalogItem(id="chat-a", project_id=project_id)]
+
+    def create_conversation(self, project_id, model_profile_id=None, model_id=None):
+        return _CatalogItem(id="chat-new", project_id=project_id)
+
+    def conversation_summary(self, conversation_id):
+        if conversation_id != "chat-a":
+            raise KeyError(conversation_id)
+        return _CatalogItem(id=conversation_id, project_id="project-a")
+
+    def conversation_detail(self, conversation_id):
+        return SimpleNamespace(
+            conversation=self.conversation_summary(conversation_id),
+            messages=[SimpleNamespace(id="message-a", conversation_id=conversation_id, run_id=None, role="user", content="hello", state="complete", created_at=None, completed_at=None, attachments=[], source={"provider": "private"})],
+            runs=[SimpleNamespace(id="run-a", trigger_message_id="m", sequence=1, status="completed", started_at=None, finished_at=None, capability_snapshot={"secret": True})],
+            approvals=[SimpleNamespace(id="approval-a", run_id="run-a", status="pending", action_kind="tool", requested_at=None, decided_at=None, action_payload={"path": "private"})],
+            artifacts=[SimpleNamespace(id="artifact-a", run_id="run-a", kind="file", display_name="result", created_at=None, locator="private-path", metadata={"secret": True})],
+        )
+
+    def run(self, run_id):
+        if run_id != "run-a":
+            raise KeyError(run_id)
+        return SimpleNamespace(id=run_id, conversation_id="chat-a")
+
+    def events_after(self, run_id, sequence):
+        return [(1, "completed", {"ok": True})] if run_id == "run-a" else []
+
+
+class _RunService:
+    async def events(self, run_id, after_sequence=0):
+        yield SimpleNamespace(sequence=1, kind="completed", model_dump=lambda: {"sequence": 1, "kind": "completed", "payload": {"ok": True}})
+
+    async def cancel(self, run_id):
+        return SimpleNamespace(id=run_id, conversation_id="chat-a", status="cancelled", model_snapshot={"secret": "never expose"})
+
+
 def _csrf(client: TestClient) -> dict[str, str]:
     response = client.get("/api/web/v1/auth/csrf")
     assert response.status_code == 200
@@ -33,6 +114,96 @@ def _csrf(client: TestClient) -> dict[str, str]:
         "origin": ORIGIN,
         "x-hydroagent-csrf": response.json()["csrf_token"],
     }
+
+
+def _active_account(store, client, *, login="alice", role="user"):
+    account, token = store.create_pending_account(
+        login=login, email=f"{login}@example.com", display_name=login.title(), password="a-long-test-password"
+    )
+    store.verify_email(token)
+    if role == "admin":
+        with store._lock:
+            store._conn.execute("UPDATE web_accounts SET role='admin' WHERE id=?", (account.id,))
+    headers = _csrf(client)
+    response = client.post("/api/web/v1/auth/login", headers=headers, json={"login": login, "password": "a-long-test-password"})
+    assert response.status_code == 200
+    return account.id
+
+
+def test_web_project_and_conversation_catalog_is_scoped_to_owner(tmp_path):
+    store = WebIdentityStore(tmp_path / "web-security.sqlite3")
+    catalog = _ProjectCatalog()
+    app = FastAPI()
+    app.state.web_public_origin = ORIGIN
+    app.include_router(create_web_auth_router(store, public_origin=ORIGIN, secure_cookies=False, runtime_store=catalog, runtime_service=_RunService()))
+    client = TestClient(app)
+    try:
+        alice_id = _active_account(store, client, login="alice")
+        store.set_project_owner("project-a", alice_id)
+        project_list = client.get("/api/web/v1/projects").json()["items"]
+        assert [item["id"] for item in project_list] == ["project-a"]
+        assert "canonical_path" not in project_list[0]
+        assert client.get("/api/web/v1/projects/project-a/conversations").json()["items"][0]["id"] == "chat-a"
+        detail = client.get("/api/web/v1/conversations/chat-a").json()
+        assert "source" not in detail["messages"][0]
+        assert "capability_snapshot" not in detail["runs"][0]
+        assert "action_payload" not in detail["approvals"][0]
+        assert "locator" not in detail["artifacts"][0]
+        created = client.post("/api/web/v1/projects/project-a/conversations", headers=_csrf(client), json={})
+        assert created.status_code == 200
+        assert created.json()["conversation"]["id"] == "chat-new"
+        assert client.get("/api/web/v1/runs/run-a/event-log").json()["events"][0]["kind"] == "completed"
+        stream = client.get("/api/web/v1/runs/run-a/events")
+        assert stream.status_code == 200
+        assert "event: completed" in stream.text
+        cancelled = client.post("/api/web/v1/runs/run-a/cancel", headers=_csrf(client))
+        assert cancelled.status_code == 200
+        assert cancelled.json()["run"]["status"] == "cancelled"
+        assert "model_snapshot" not in cancelled.json()["run"]
+        renamed = client.patch("/api/web/v1/projects/project-a", headers=_csrf(client), json={"name": "Renamed"})
+        assert renamed.status_code == 200
+        assert renamed.json()["display_name"] == "Renamed"
+        assert client.post("/api/web/v1/projects/project-a/archive", headers=_csrf(client)).json()["archived"] is True
+        assert client.post("/api/web/v1/projects/project-a/restore", headers=_csrf(client)).json()["archived"] is False
+
+        bob_id = _active_account(store, client, login="bob")
+        assert bob_id != alice_id
+        assert client.get("/api/web/v1/projects").json()["items"] == []
+        assert client.get("/api/web/v1/projects/project-a").status_code == 404
+        assert client.get("/api/web/v1/projects/project-a/conversations").status_code == 404
+        assert client.get("/api/web/v1/conversations/chat-a").status_code == 404
+        assert client.post("/api/web/v1/projects/project-a/conversations", headers=_csrf(client), json={}).status_code == 404
+        assert client.patch("/api/web/v1/projects/project-a", headers=_csrf(client), json={"name": "intrusion"}).status_code == 404
+        assert client.post("/api/web/v1/projects/project-a/archive", headers=_csrf(client)).status_code == 404
+        assert client.get("/api/web/v1/runs/run-a/event-log").status_code == 404
+        assert client.get("/api/web/v1/runs/run-a/events").status_code == 404
+        assert client.post("/api/web/v1/runs/run-a/cancel", headers=_csrf(client)).status_code == 404
+    finally:
+        client.close()
+        store.close()
+
+
+def test_admin_project_owner_transfer_is_audited_and_takes_effect_immediately(tmp_path):
+    store, client = _client(tmp_path, runtime_store=_ProjectCatalog())
+    try:
+        admin_id = _active_account(store, client, login="admin", role="admin")
+        alice, alice_token = store.create_pending_account(
+            login="alice", email="alice@example.com", display_name="Alice", password="a-long-test-password"
+        )
+        store.verify_email(alice_token)
+        alice_id = alice.id
+        store.set_project_owner("project-a", alice_id)
+        headers = _csrf(client)
+        headers["x-hydroagent-runtime-token"] = "test-admin-token"
+        response = client.put("/api/web/v1/admin/projects/project-a/owner", headers=headers, json={"account_id": admin_id})
+        assert response.status_code == 200
+        assert store.owned_project_ids(admin_id) == ["project-a"]
+        assert store.owned_project_ids(alice_id) == []
+        audit = store._conn.execute("SELECT action FROM web_audit_events WHERE action LIKE 'project.owner_%'").fetchone()
+        assert audit[0] == "project.owner_transferred"
+    finally:
+        client.close()
+        store.close()
 
 
 def test_registration_verification_login_and_logout_cookie_lifecycle(tmp_path):
@@ -469,11 +640,25 @@ def test_approving_a_permission_request_enables_the_grant_end_to_end(tmp_path):
         assert reviewed.status_code == 200
         assert reviewed.json()["request"]["status"] == "approved"
 
+        service_requested = client.post("/api/web/v1/auth/me/permission-requests", headers={**admin_headers, **_csrf(client)},
+                                        json={"kind": "service_grant", "payload": {"reason": "need agents"}})
+        assert service_requested.status_code == 200
+        service_request_id = service_requested.json()["request"]["id"]
+        service_reviewed = client.post(
+            f"/api/web/v1/auth/admin/permission-requests/{service_request_id}/review",
+            headers={**admin_headers, **_csrf(client)},
+            json={"approved": True, "allowed_agents": ["writer"], "monthly_quota": 250, "concurrency_limit": 3},
+        )
+        assert service_reviewed.status_code == 200
+        assert service_reviewed.json()["request"]["status"] == "approved"
+
         # The live grant must reflect approval, which is what the admin form renders.
         grant = client.get(f"/api/web/v1/auth/admin/accounts/{alice_id}/authorization", headers=admin_headers)
         assert grant.status_code == 200
         assert grant.json()["grant"]["api_enabled"] is True
-        assert grant.json()["grant"]["service_enabled"] is False
+        assert grant.json()["grant"]["service_enabled"] is True
+        assert grant.json()["grant"]["allowed_agents"] == ["writer"]
+        assert grant.json()["grant"]["concurrency_limit"] == 3
         assert grant.json()["account"]["api_enabled"] is True
         after = client.get("/api/web/v1/auth/me/permissions").json()
         assert after["grant"]["api_enabled"] is True
@@ -500,6 +685,71 @@ def test_approving_a_permission_request_enables_the_grant_end_to_end(tmp_path):
                               json={"kind": "api_access", "payload": {"reason": "after revoke"}})
         assert reapply.status_code == 200
         assert reapply.json()["request"]["status"] == "pending"
+    finally:
+        client.close()
+        store.close()
+
+
+def test_approving_all_agents_with_default_limits_is_valid(tmp_path):
+    delivered = []
+    store, client = _client(tmp_path, mailer=lambda _email, token, _origin: delivered.append(token))
+    try:
+        registration = {"login": "all-agents", "email": "all-agents@example.com", "display_name": "All Agents",
+                       "password": "a-long-test-password", "password_confirm": "a-long-test-password"}
+        client.post("/api/web/v1/auth/register", headers=_csrf(client), json=registration)
+        client.post("/api/web/v1/auth/verify-email", headers=_csrf(client), json={"token": delivered[-1]})
+        client.post("/api/web/v1/auth/login", headers=_csrf(client), json={
+            "login": registration["login"], "password": registration["password"],
+        })
+        requested = client.post("/api/web/v1/auth/me/permission-requests", headers=_csrf(client),
+                                json={"kind": "service_grant", "payload": {"reason": "need all agents"}})
+        assert requested.status_code == 200
+
+        account_id = requested.json()["request"]["account_id"]
+        with store._lock:
+            store._conn.execute("UPDATE web_accounts SET role='admin' WHERE id=?", (account_id,))
+            store._conn.commit()
+        admin_headers = {"x-hydroagent-runtime-token": "test-admin-token"}
+        reviewed = client.post(
+            f"/api/web/v1/auth/admin/permission-requests/{requested.json()['request']['id']}/review",
+            headers={**admin_headers, **_csrf(client)},
+            json={"approved": True, "all_agents": True, "allowed_agents": [], "allowed_models": [],
+                  "monthly_quota": 0, "concurrency_limit": 1},
+        )
+        assert reviewed.status_code == 200, reviewed.text
+        grant = client.get(f"/api/web/v1/auth/admin/accounts/{account_id}/authorization", headers=admin_headers)
+        assert grant.status_code == 200
+        assert grant.json()["grant"]["all_agents"] is True
+        assert grant.json()["grant"]["allowed_agents"] == []
+    finally:
+        client.close()
+        store.close()
+
+
+def test_permission_review_ignores_stale_form_fields(tmp_path):
+    delivered = []
+    store, client = _client(tmp_path, mailer=lambda _email, token, _origin: delivered.append(token))
+    try:
+        registration = {"login": "stale-fields", "email": "stale-fields@example.com", "display_name": "Stale Fields",
+                       "password": "a-long-test-password", "password_confirm": "a-long-test-password"}
+        client.post("/api/web/v1/auth/register", headers=_csrf(client), json=registration)
+        client.post("/api/web/v1/auth/verify-email", headers=_csrf(client), json={"token": delivered[-1]})
+        client.post("/api/web/v1/auth/login", headers=_csrf(client), json={
+            "login": registration["login"], "password": registration["password"],
+        })
+        requested = client.post("/api/web/v1/auth/me/permission-requests", headers=_csrf(client),
+                                json={"kind": "service_grant", "payload": {"reason": "request"}})
+        account_id = requested.json()["request"]["account_id"]
+        with store._lock:
+            store._conn.execute("UPDATE web_accounts SET role='admin' WHERE id=?", (account_id,))
+            store._conn.commit()
+        reviewed = client.post(
+            f"/api/web/v1/auth/admin/permission-requests/{requested.json()['request']['id']}/review",
+            headers={"x-hydroagent-runtime-token": "test-admin-token", **_csrf(client)},
+            json={"approved": True, "all_agents": True, "allowed_agents": [], "allowed_models": [],
+                  "monthly_quota": 0, "concurrency_limit": 1, "service_enabled": True},
+        )
+        assert reviewed.status_code == 200, reviewed.text
     finally:
         client.close()
         store.close()

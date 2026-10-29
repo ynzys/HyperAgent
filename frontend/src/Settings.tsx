@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Bot, Check, Clock, Copy, CornerDownLeft, ExternalLink, Eye, EyeOff, Gauge, Globe, Grid2X2Plus, KeyRound, ListCollapse, MessageSquare, Mic, Monitor, Moon, Palette, Rows3, Settings2, ShieldCheck, Sun, Trash2, Undo2, Zap, Download, Video } from "lucide-react";
-import { api, ModelCatalog, ModelProvider, PermissionPolicy, Profile, Project, ProjectPermissionPreset, ProtocolProbeOutcome, RequestProtocol, TransportMode, WebSearchProvider } from "./api";
+import { Bot, Check, Clock, Copy, CornerDownLeft, ExternalLink, Eye, EyeOff, Gauge, Globe, Grid2X2Plus, KeyRound, ListCollapse, MessageSquare, Mic, Monitor, Moon, Palette, Rows3, Settings2, ShieldCheck, Sun, Trash2, Undo2, Zap, Download, Video, UserRound } from "lucide-react";
+import { api, ModelCatalog, ModelProvider, PermissionPolicy, Profile, Project, ProjectPermissionPreset, ProtocolProbeOutcome, RequestProtocol, TransportMode, WebSearchProvider, WebAccount } from "./api";
 import type { AccentPreference, ChatDensity, ThemePreference } from "./appearance-types";
 import type { WebCapabilityDefaults } from "./web-defaults";
 import { ModelCapabilityEditor } from "./ModelCapabilityEditor";
@@ -14,6 +14,7 @@ import { ImSettings } from "./ImSettings";
 import { AudioTranscriptionSettings } from "./AudioTranscriptionSettings";
 import { VideoUnderstandingSettings } from "./VideoUnderstandingSettings";
 import { AgentServiceAppSettings } from "./AgentServiceAppSettings";
+import { WebAuthGate } from "./WebAuthGate";
 import { IS_WEB_MODE } from "./product";
 import { localeLabels, type LocalePreference, type MessageKey, SUPPORTED_LOCALES, useI18n } from "./i18n";
 import type { UpdateCheckInfo } from "./useStartupUpdateCheck";
@@ -114,17 +115,20 @@ type SettingsProps = {
   onModelCapabilitySaved?: (profileId: string, capability: ModelCatalog["capabilities"][number]) => void;
   onPermissionSaved: () => void;
   onOpenConversation?: (projectId: string, conversationId: string) => void;
+  webAccount?: WebAccount | null;
+  onWebAccountChange?: (account: WebAccount | null) => void;
 };
 
-export function Settings({ profiles, catalogs = {}, project = null, theme, resolvedTheme, accent, chatDensity, webCapabilityDefaults, startupUpdate = null, onClose, onThemeChange, onAccentChange, onChatDensityChange, onWebCapabilityDefaultsChange, onSaved, onModelCapabilitySaved, onPermissionSaved, onOpenConversation }: SettingsProps) {
+export function Settings({ profiles, catalogs = {}, project = null, theme, resolvedTheme, accent, chatDensity, webCapabilityDefaults, startupUpdate = null, onClose, onThemeChange, onAccentChange, onChatDensityChange, onWebCapabilityDefaultsChange, onSaved, onModelCapabilitySaved, onPermissionSaved, onOpenConversation, webAccount = null, onWebAccountChange }: SettingsProps) {
   const { preference, setPreference, t } = useI18n();
   const permissionTitle = (preset: ProjectPermissionPreset) => preset === "controlled" ? t("settings.permissionControlled") : t("settings.permissionFullAccess");
   const permissionDetail = (preset: ProjectPermissionPreset) => preset === "controlled" ? t("settings.permissionControlledDetail") : t("settings.permissionFullAccessDetail");
-  const [section, setSection] = useState<"models" | "context" | "web" | "im" | "audio" | "video" | "environment" | "permissions" | "skills" | "agents" | "mcp" | "schedules" | "appearance" | "updates" | "agent-apps">("models");
+  const [section, setSection] = useState<"models" | "context" | "web" | "im" | "audio" | "video" | "environment" | "permissions" | "skills" | "agents" | "mcp" | "schedules" | "appearance" | "updates" | "agent-apps" | "account">("models");
   const [selectedId, setSelectedId] = useState<string | null>(
     profiles.find((profile) => profile.is_default)?.id || profiles[0]?.id || null,
   );
   const selected = profiles.find((profile) => profile.id === selectedId);
+
   const [provider, setProvider] = useState<ModelProvider>(DEFAULT_PROVIDER);
   const [name, setName] = useState("");
   const [baseUrl, setBaseUrl] = useState("");
@@ -911,13 +915,16 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
           <button type="button" className={section === "appearance" ? "selected" : ""} onClick={() => setSection("appearance")} aria-current={section === "appearance" ? "page" : undefined}><Palette size={16} /><span>{t("settings.appearance")}</span></button>
           <button type="button" className={section === "updates" ? "selected" : ""} onClick={() => setSection("updates")} aria-current={section === "updates" ? "page" : undefined}><Download size={16} /><span>{t("settings.updates")}</span>{startupUpdate?.available && <span className="settings-nav-update-dot" role="status" title={t("settings.updateAvailable")} aria-label={t("settings.updateAvailable")} />}</button>
           {IS_WEB_MODE && <button type="button" className={section === "agent-apps" ? "selected" : ""} onClick={() => setSection("agent-apps")} aria-current={section === "agent-apps" ? "page" : undefined}><KeyRound size={16} /><span>应用接入</span></button>}
+          {IS_WEB_MODE && <button type="button" className={section === "account" ? "selected" : ""} onClick={() => setSection("account")} aria-current={section === "account" ? "page" : undefined}><UserRound size={16} /><span>账号与权限</span></button>}
       </nav>
       <div className="settings-navigation-foot">
         <button type="button" className="settings-back settings-back-footer" onClick={onClose}><CornerDownLeft size={16} /> <span>{t("settings.backToApp")}</span></button>
       </div>
     </aside>
     <section className="settings-content" aria-label={t("settings.title")}>
-      {section === "agent-apps" ? <AgentServiceAppSettings /> : section === "models" ? <section className="settings-page">
+      {section === "account" ? <section className="settings-page">
+        <WebAuthGate embedded embeddedAccount={webAccount} onAuthenticated={(account) => { onWebAccountChange?.(account); if (!account) onClose(); }} />
+      </section> : section === "agent-apps" ? <AgentServiceAppSettings /> : section === "models" ? <section className="settings-page">
         <header className="settings-page-header"><div><span className="eyebrow">{t("settings.runtime")}</span><h1>{t("settings.models")}</h1><p>{t("settings.manageProfiles")}</p></div></header>
         <div className="profile-layout">
           <aside className="profile-list">

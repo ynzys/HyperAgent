@@ -1,6 +1,6 @@
 import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { api, type ApprovalDecision, type Conversation, type Detail, type ImBinding, type McpServerDescriptor, type MessageAttachment, type ModelCapability, type Profile, type Project, type ProjectListState, type Schedule, type VisionInputState } from "./api";
+import { api, type ApprovalDecision, type Conversation, type Detail, type ImBinding, type McpServerDescriptor, type MessageAttachment, type ModelCapability, type Profile, type Project, type ProjectListState, type Schedule, type VisionInputState, type WebAccount } from "./api";
 import { ArchiveProjectDialog, DeleteConversationDialog, DeleteProjectDialog, RemoveProjectDialog } from "./DeleteDialog";
 import { CreateProjectDialog } from "./CreateProjectDialog";
 import type { PendingDeletion } from "./DeleteDialog";
@@ -104,11 +104,15 @@ function clampLayoutPrefs(prefs: ShellLayoutPrefs, viewportWidth: number, previe
 const CONVERSATION_RUN_POLL_MS = 5_000;
 
 export function App() {
-  if (IS_WEB_MODE) return <WebAuthGate />;
+  const [webWorkspace, setWebWorkspace] = useState(false);
+  const [webAccount, setWebAccount] = useState<WebAccount | null>(null);
+  if (IS_WEB_MODE) return webWorkspace
+    ? <DesktopApp webAccount={webAccount} onWebAccountChange={(account) => { setWebAccount(account); if (!account) setWebWorkspace(false); }} />
+    : <WebAuthGate onAuthenticated={(account) => { setWebAccount(account); setWebWorkspace(Boolean(account)); }} onEnterWorkspace={() => setWebWorkspace(true)} />;
   return <DesktopApp />;
 }
 
-function DesktopApp() {
+function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccount | null; onWebAccountChange?: (account: WebAccount | null) => void } = {}) {
   const { t } = useI18n();
   const [state, dispatch] = useReducer(appReducer, null, createInitialState);
   const [systemTheme, setSystemTheme] = useState<"dark" | "light">(() => typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
@@ -579,7 +583,7 @@ function DesktopApp() {
     try {
       if (isTauri()) await api.waitForRuntime();
       setRuntimeReady(true);
-      const [savedProjects, savedProfiles] = await Promise.all([api.projects(), api.profiles()]);
+      const [savedProjects, savedProfiles] = await Promise.all([api.projects(), IS_WEB_MODE ? Promise.resolve([] as Profile[]) : api.profiles()]);
       dispatch({ type: "SET", key: "projects", value: savedProjects });
       dispatch({ type: "SET", key: "profiles", value: savedProfiles });
       void loadCatalogs(savedProfiles);
@@ -1071,6 +1075,7 @@ function DesktopApp() {
         project: state.project,
         queueCount: 0,
         archived: Boolean(isArchivedConversation),
+        sendingDisabled: IS_WEB_MODE,
         runActive: isSelectedConversationRunning,
         compacting: isCompacting,
         cancelling: isCancellingSelectedRun,
@@ -1166,6 +1171,8 @@ function DesktopApp() {
       chatDensity={state.chatDensity}
       webCapabilityDefaults={state.webCapabilityDefaults}
       startupUpdate={startupUpdate}
+      webAccount={webAccount}
+      onWebAccountChange={onWebAccountChange}
       onClose={closeSettings}
       onThemeChange={(theme) => dispatch({ type: "SET_THEME", value: theme })}
       onAccentChange={(accent) => dispatch({ type: "SET_ACCENT", value: accent })}

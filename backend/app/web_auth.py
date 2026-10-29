@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import json
 import logging
 import os
 import secrets
@@ -23,6 +24,7 @@ from typing import Callable
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from .web_identity import AccountServiceGrant, IdentityError, WebAccount, WebIdentityStore, digest_token
@@ -84,10 +86,32 @@ class PermissionRequestBody(BaseModel):
     payload: dict[str, object] = Field(default_factory=dict)
 
 
+class WebProjectCreateBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=120)
+
+
+class WebProjectRenameBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=120)
+
+
+class AdminProjectOwnerBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    account_id: str = Field(min_length=1, max_length=128)
+
+
+class WebConversationCreateBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    model_profile_id: str | None = None
+    model_id: str | None = None
+
+
 class AdminServiceGrantRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     api_enabled: bool
     service_enabled: bool = False
+    all_agents: bool = False
     allowed_agents: list[str] = Field(default_factory=list, max_length=100)
     allowed_models: list[str] = Field(default_factory=list, max_length=100)
     monthly_quota: int = Field(default=0, ge=0, le=10_000_000)
@@ -95,8 +119,15 @@ class AdminServiceGrantRequest(BaseModel):
 
 
 class AdminPermissionReviewRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    # Review forms evolve independently in already-open Web tabs. Ignore stale
+    # presentation-only fields while validating and applying this explicit allowlist.
+    model_config = ConfigDict(extra="ignore")
     approved: bool
+    all_agents: bool | None = None
+    allowed_agents: list[str] | None = Field(default=None, max_length=100)
+    allowed_models: list[str] | None = Field(default=None, max_length=100)
+    monthly_quota: int | None = Field(default=None, ge=0, le=10_000_000)
+    concurrency_limit: int | None = Field(default=None, ge=1, le=100)
 
 
 class SmtpSettingsRequest(BaseModel):
@@ -247,14 +278,66 @@ def create_web_auth_router(
     send_email: Callable[[str, str, str], None] | None = None,
     admin_token: str | None = None,
     env_store: LocalEnvStore | None = None,
+    runtime_store=None,
+    web_config=None,
+    runtime_service=None,
 ) -> APIRouter:
     router = APIRouter(prefix="/api/web/v1/auth", tags=["web-auth"])
+    catalog_router = APIRouter(prefix="/api/web/v1", tags=["web-catalog"])
     session_cookie = SESSION_COOKIE if secure_cookies else "hydroagent_dev_session"
     csrf_cookie = CSRF_COOKIE if secure_cookies else "hydroagent_dev_csrf"
     mailer = sender or RegistrationEmailSender()
     login_limit = login_limiter or SlidingWindowLimiter(limit=10, window_seconds=300)
     register_limit = registration_limiter or SlidingWindowLimiter(limit=5, window_seconds=3600)
     register_identity_limit = SlidingWindowLimiter(limit=3, window_seconds=3600)
+
+    def project_payload(project) -> dict[str, object]:
+        return {
+            "id": project.id,
+            "display_name": project.display_name,
+            "archived": getattr(project, "archived", False),
+            "removed": getattr(project, "removed", False),
+            "created_at": getattr(project, "created_at", None),
+            "last_opened_at": getattr(project, "last_opened_at", None),
+        }
+
+    def conversation_payload(conversation) -> dict[str, object]:
+        status = getattr(conversation, "active_run_status", None)
+        lifecycle = getattr(conversation, "lifecycle_state", "active")
+        return {
+            "id": conversation.id,
+            "project_id": conversation.project_id,
+            "title": conversation.title,
+            "lifecycle_state": lifecycle.value if hasattr(lifecycle, "value") else str(lifecycle),
+            "updated_at": getattr(conversation, "updated_at", None),
+            "active_run_status": status.value if hasattr(status, "value") else status,
+        }
+
+    def conversation_detail_payload(detail) -> dict[str, object]:
+        messages = [{
+            "id": item.id, "conversation_id": item.conversation_id, "run_id": item.run_id,
+            "role": item.role.value if hasattr(item.role, "value") else str(item.role),
+            "content": item.content, "state": item.state, "created_at": item.created_at,
+            "completed_at": item.completed_at,
+            "attachments": [{key: getattr(file, key, None) for key in ("id", "original_name", "media_type", "byte_size", "kind", "width", "height", "created_at")} for file in item.attachments],
+        } for item in detail.messages]
+        runs = [{key: getattr(item, key, None) for key in ("id", "trigger_message_id", "sequence", "status", "started_at", "finished_at")} for item in detail.runs]
+        approvals = [{key: getattr(item, key, None) for key in ("id", "run_id", "status", "action_kind", "requested_at", "decided_at")} for item in detail.approvals]
+        artifacts = [{key: getattr(item, key, None) for key in ("id", "run_id", "kind", "display_name", "created_at")} for item in detail.artifacts]
+        return {"conversation": conversation_payload(detail.conversation), "messages": messages, "runs": runs, "approvals": approvals, "artifacts": artifacts}
+
+    async def require_owned_run(run_id: str, request: Request) -> tuple[WebAccount, object]:
+        account = await _authenticated_account(request, store, session_cookie)
+        if runtime_store is None:
+            raise HTTPException(503, "Run catalog is unavailable")
+        try:
+            run = await asyncio.to_thread(runtime_store.run, run_id)
+            conversation = await asyncio.to_thread(runtime_store.conversation_summary, run.conversation_id)
+        except KeyError as exc:
+            raise HTTPException(404, "Run not found") from exc
+        if conversation.project_id not in await asyncio.to_thread(store.owned_project_ids, account.id):
+            raise HTTPException(404, "Run not found")
+        return account, run
     verify_limit = verify_limiter or SlidingWindowLimiter(limit=30, window_seconds=300)
     verify_token_limit = SlidingWindowLimiter(limit=8, window_seconds=3600)
     reset_limit = SlidingWindowLimiter(limit=5, window_seconds=3600)
@@ -410,6 +493,247 @@ def create_web_auth_router(
         account = await _authenticated_account(request, store, session_cookie)
         return {"account": _account_payload(account, await asyncio.to_thread(store.service_grant, account.id))}
 
+    @catalog_router.get("/projects")
+    async def list_owned_projects(request: Request, state: str = "active"):
+        account = await _authenticated_account(request, store, session_cookie)
+        if runtime_store is None:
+            raise HTTPException(503, "Project catalog is unavailable")
+        if state not in {"active", "archived", "removed"}:
+            raise HTTPException(400, "Project state must be active, archived, or removed")
+        project_ids = set(await asyncio.to_thread(store.owned_project_ids, account.id))
+        projects = await asyncio.to_thread(runtime_store.projects, state)
+        return {"items": [project_payload(project) for project in projects if project.id in project_ids]}
+
+    @catalog_router.put("/admin/projects/{project_id}/owner")
+    async def transfer_project_owner(project_id: str, body: AdminProjectOwnerBody, request: Request):
+        actor = await _require_admin(request, store, session_cookie, admin_token)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        if runtime_store is None:
+            raise HTTPException(503, "Project catalog is unavailable")
+        try:
+            await asyncio.to_thread(runtime_store.project, project_id)
+            await asyncio.to_thread(store.set_project_owner, project_id, body.account_id, actor_account_id=actor.id)
+            return {"ok": True}
+        except KeyError as exc:
+            raise HTTPException(404, "Project not found") from exc
+        except IdentityError as exc:
+            raise HTTPException(404, "Account not found") from exc
+
+    @catalog_router.post("/projects")
+    async def create_owned_project(body: WebProjectCreateBody, request: Request):
+        account = await _authenticated_account(request, store, session_cookie)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        if runtime_store is None or web_config is None:
+            raise HTTPException(503, "Project catalog is unavailable")
+        try:
+            from .web_mode import create_web_project_directory
+            project_path, display_name = await asyncio.to_thread(create_web_project_directory, web_config, body.name)
+            project = await asyncio.to_thread(runtime_store.open_project, str(project_path))
+            if display_name != project.display_name:
+                project = await asyncio.to_thread(runtime_store.rename_project, project.id, display_name)
+            await asyncio.to_thread(store.set_project_owner, project.id, account.id)
+            conversations = await asyncio.to_thread(runtime_store.conversations, project.id)
+            return {"project": project_payload(project), "conversations": [conversation_payload(item) for item in conversations]}
+        except (ValueError, OSError) as exc:
+            raise HTTPException(400, "Unable to create project") from exc
+
+    @catalog_router.get("/projects/{project_id}")
+    async def get_owned_project(project_id: str, request: Request):
+        account = await _authenticated_account(request, store, session_cookie)
+        if runtime_store is None:
+            raise HTTPException(503, "Project catalog is unavailable")
+        if project_id not in await asyncio.to_thread(store.owned_project_ids, account.id):
+            raise HTTPException(404, "Project not found")
+        try:
+            project = await asyncio.to_thread(runtime_store.project, project_id)
+            return project_payload(project)
+        except KeyError as exc:
+            raise HTTPException(404, "Project not found") from exc
+
+    @catalog_router.patch("/projects/{project_id}")
+    async def rename_owned_project(project_id: str, body: WebProjectRenameBody, request: Request):
+        account = await _authenticated_account(request, store, session_cookie)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        if runtime_store is None:
+            raise HTTPException(503, "Project catalog is unavailable")
+        if project_id not in await asyncio.to_thread(store.owned_project_ids, account.id):
+            raise HTTPException(404, "Project not found")
+        try:
+            project = await asyncio.to_thread(runtime_store.rename_project, project_id, body.name)
+            return project_payload(project)
+        except KeyError as exc:
+            raise HTTPException(404, "Project not found") from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @catalog_router.post("/projects/{project_id}/archive")
+    async def archive_owned_project(project_id: str, request: Request):
+        account = await _authenticated_account(request, store, session_cookie)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        if runtime_store is None:
+            raise HTTPException(503, "Project catalog is unavailable")
+        if project_id not in await asyncio.to_thread(store.owned_project_ids, account.id):
+            raise HTTPException(404, "Project not found")
+        try:
+            project = await asyncio.to_thread(runtime_store.archive_project, project_id)
+            return project_payload(project)
+        except KeyError as exc:
+            raise HTTPException(404, "Project not found") from exc
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @catalog_router.post("/projects/{project_id}/restore")
+    async def restore_owned_project(project_id: str, request: Request):
+        account = await _authenticated_account(request, store, session_cookie)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        if runtime_store is None:
+            raise HTTPException(503, "Project catalog is unavailable")
+        if project_id not in await asyncio.to_thread(store.owned_project_ids, account.id):
+            raise HTTPException(404, "Project not found")
+        try:
+            project = await asyncio.to_thread(runtime_store.restore_project, project_id)
+            return project_payload(project)
+        except KeyError as exc:
+            raise HTTPException(404, "Project not found") from exc
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @catalog_router.get("/projects/{project_id}/conversations")
+    async def list_owned_conversations(project_id: str, request: Request, state: str = "active"):
+        account = await _authenticated_account(request, store, session_cookie)
+        if runtime_store is None:
+            raise HTTPException(503, "Project catalog is unavailable")
+        if state not in {"active", "archived", "removed"}:
+            raise HTTPException(400, "Conversation state must be active, archived, or removed")
+        if project_id not in await asyncio.to_thread(store.owned_project_ids, account.id):
+            raise HTTPException(404, "Project not found")
+        try:
+            await asyncio.to_thread(runtime_store.project, project_id)
+            items = await asyncio.to_thread(runtime_store.conversations, project_id, state)
+        except KeyError as exc:
+            raise HTTPException(404, "Project not found") from exc
+        return {"items": [conversation_payload(item) for item in items]}
+
+    @catalog_router.post("/projects/{project_id}/conversations")
+    async def create_owned_conversation(project_id: str, request: Request, body: WebConversationCreateBody | None = None):
+        account = await _authenticated_account(request, store, session_cookie)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        if runtime_store is None:
+            raise HTTPException(503, "Conversation catalog is unavailable")
+        if project_id not in await asyncio.to_thread(store.owned_project_ids, account.id):
+            raise HTTPException(404, "Project not found")
+        try:
+            item = await asyncio.to_thread(
+                runtime_store.create_conversation,
+                project_id,
+                body.model_profile_id if body else None,
+                body.model_id if body else None,
+            )
+            return {"conversation": conversation_payload(item)}
+        except KeyError as exc:
+            raise HTTPException(404, "Project not found") from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @catalog_router.get("/conversations/{conversation_id}")
+    async def get_owned_conversation(conversation_id: str, request: Request):
+        account = await _authenticated_account(request, store, session_cookie)
+        if runtime_store is None:
+            raise HTTPException(503, "Conversation catalog is unavailable")
+        try:
+            summary = await asyncio.to_thread(runtime_store.conversation_summary, conversation_id)
+        except KeyError as exc:
+            raise HTTPException(404, "Conversation not found") from exc
+        if summary.project_id not in await asyncio.to_thread(store.owned_project_ids, account.id):
+            raise HTTPException(404, "Conversation not found")
+        try:
+            detail = await asyncio.to_thread(runtime_store.conversation_detail, conversation_id)
+            return conversation_detail_payload(detail)
+        except KeyError as exc:
+            raise HTTPException(404, "Conversation not found") from exc
+
+    @catalog_router.get("/runs/{run_id}/event-log")
+    async def get_owned_run_event_log(run_id: str, request: Request):
+        await require_owned_run(run_id, request)
+        events = await asyncio.to_thread(runtime_store.events_after, run_id, 0)
+        return {"events": [{"sequence": sequence, "kind": kind, "payload": payload} for sequence, kind, payload in events]}
+
+    @catalog_router.get("/runs/{run_id}/events")
+    async def stream_owned_run_events(run_id: str, request: Request):
+        await require_owned_run(run_id, request)
+        if runtime_service is None:
+            raise HTTPException(503, "Run event stream is unavailable")
+        cursor_text = request.headers.get("last-event-id") or request.query_params.get("after", "0")
+        cursor = int(cursor_text) if cursor_text.isdigit() else 0
+
+        async def source():
+            iterator = runtime_service.events(run_id, after_sequence=cursor).__aiter__()
+            last_keepalive = time.monotonic()
+            try:
+                yield ": ready\n\n"
+                while True:
+                    try:
+                        event = await asyncio.wait_for(anext(iterator), timeout=0.5)
+                    except asyncio.TimeoutError:
+                        try:
+                            await require_owned_run(run_id, request)
+                        except HTTPException:
+                            break
+                        if time.monotonic() - last_keepalive >= 15:
+                            yield ": keep-alive\n\n"
+                            last_keepalive = time.monotonic()
+                        if await request.is_disconnected():
+                            break
+                        continue
+                    except StopAsyncIteration:
+                        break
+                    try:
+                        await require_owned_run(run_id, request)
+                    except HTTPException:
+                        break
+                    prefix = f"id: {event.sequence}\n" if event.sequence is not None else ""
+                    yield f"{prefix}event: {event.kind}\ndata: {json.dumps(event.model_dump())}\n\n"
+                yield "event: end\ndata: {}\n\n"
+            finally:
+                await iterator.aclose()
+
+        return StreamingResponse(source(), media_type="text/event-stream", headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+    @catalog_router.post("/runs/{run_id}/cancel")
+    async def cancel_owned_run(run_id: str, request: Request):
+        await require_owned_run(run_id, request)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        if runtime_service is None:
+            raise HTTPException(503, "Run cancellation is unavailable")
+        try:
+            run = await runtime_service.cancel(run_id)
+            # Do not return model/capability snapshots from the internal Run object.
+            return {"run": {
+                "id": run.id,
+                "conversation_id": run.conversation_id,
+                "status": run.status.value if hasattr(run.status, "value") else str(run.status),
+            }}
+        except KeyError as exc:
+            raise HTTPException(404, "Run not found") from exc
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+        if summary.project_id not in await asyncio.to_thread(store.owned_project_ids, account.id):
+            raise HTTPException(404, "Conversation not found")
+        try:
+            return await asyncio.to_thread(runtime_store.conversation_detail, conversation_id)
+        except KeyError as exc:
+            raise HTTPException(404, "Conversation not found") from exc
+
     @router.get("/me/permissions")
     async def my_permissions(request: Request):
         account = await _authenticated_account(request, store, session_cookie)
@@ -484,6 +808,7 @@ def create_web_auth_router(
             raise HTTPException(403, "CSRF validation failed")
         try:
             grant = await asyncio.to_thread(store.set_service_grant, account_id, api_enabled=body.api_enabled, service_enabled=body.service_enabled,
+                all_agents=body.all_agents,
                 allowed_agents=body.allowed_agents, allowed_models=body.allowed_models,
                 monthly_quota=body.monthly_quota, concurrency_limit=body.concurrency_limit,
                 actor_account_id=actor.id)
@@ -503,7 +828,19 @@ def create_web_auth_router(
         if not _csrf_valid(request, csrf_cookie):
             raise HTTPException(403, "CSRF validation failed")
         try:
-            item = await asyncio.to_thread(store.review_permission_request, request_id, approved=body.approved, reviewer_id=actor.id)
+            approval_payload = {
+                key: value for key, value in {
+                    "all_agents": body.all_agents,
+                    "allowed_agents": body.allowed_agents,
+                    "allowed_models": body.allowed_models,
+                    "monthly_quota": body.monthly_quota,
+                    "concurrency_limit": body.concurrency_limit,
+                }.items() if value is not None
+            }
+            item = await asyncio.to_thread(
+                store.review_permission_request, request_id, approved=body.approved,
+                reviewer_id=actor.id, approval_payload=approval_payload or None,
+            )
         except IdentityError as exc:
             raise HTTPException(409, str(exc)) from exc
         return {"request": _permission_request_payload(item)}
@@ -575,6 +912,9 @@ def create_web_auth_router(
             raise HTTPException(409, str(exc)) from exc
         return {"account": _account_payload(account)}
 
+    # Keep the catalog at /api/web/v1 beside /auth; including it as a child
+    # router would accidentally nest it below /auth.
+    router.routes.extend(catalog_router.routes)
     return router
 
 
@@ -642,6 +982,7 @@ def _smtp_payload(env_store: LocalEnvStore) -> dict[str, object]:
 
 def _grant_payload(grant: AccountServiceGrant) -> dict[str, object]:
     return {"account_id": grant.account_id, "api_enabled": grant.api_enabled, "service_enabled": grant.service_enabled,
+            "all_agents": grant.all_agents,
             "allowed_agents": list(grant.allowed_agents), "allowed_models": list(grant.allowed_models),
             "monthly_quota": grant.monthly_quota, "concurrency_limit": grant.concurrency_limit,
             "revision": grant.revision}

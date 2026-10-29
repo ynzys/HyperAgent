@@ -649,6 +649,9 @@ if WEB_MODE and WEB_CONFIG is not None and WEB_IDENTITY_STORE is not None:
         secure_cookies=_web_secure_cookies,
         admin_token=None,
         env_store=WEB_ENV_STORE,
+        runtime_store=store,
+        web_config=WEB_CONFIG,
+        runtime_service=service,
     ))
 
 # External Agent clients are explicitly registered. Credential hashes and
@@ -1088,13 +1091,22 @@ async def restrict_runtime_hosts(request: Request, call_next):
 
 @app.middleware("http")
 async def gate_web_profile_until_authorized(request: Request, call_next):
-    """Expose only authentication, health, and static UI until scoped APIs exist."""
+    """Expose only authentication, health, static UI, and explicitly scoped Web APIs."""
 
     if not WEB_MODE:
         return await call_next(request)
     path = request.url.path
     if path == "/health" or path.startswith("/api/web/v1/auth/"):
         return await call_next(request)
+    if path.startswith("/api/web/v1/"):
+        if path.startswith((
+            "/api/web/v1/projects",
+            "/api/web/v1/conversations",
+            "/api/web/v1/runs",
+            "/api/web/v1/admin/projects/",
+        )):
+            return await call_next(request)
+        return JSONResponse(status_code=404, content={"detail": "Not found"})
     if request.method == "OPTIONS":
         return await call_next(request)
     if request.method in {"GET", "HEAD"} and (

@@ -1,9 +1,12 @@
 import importlib
 import json
+import asyncio
 from io import BytesIO
 
 import pytest
 from fastapi.testclient import TestClient
+from starlette.requests import Request
+from starlette.responses import PlainTextResponse
 from PIL import Image
 
 from app.models import ExecutionBackend, PermissionDecision, PermissionPolicy, RunStatus
@@ -17,6 +20,29 @@ def main_app(tmp_path, monkeypatch):
     import app.main as main
 
     return importlib.reload(main)
+
+
+def test_web_profile_allowlists_admin_project_owner_transfer_only(main_app, monkeypatch):
+    monkeypatch.setattr(main_app, "WEB_MODE", True)
+
+    def request_for(path: str) -> Request:
+        return Request({
+            "type": "http", "method": "PUT", "path": path, "raw_path": path.encode(),
+            "query_string": b"", "headers": [], "server": ("testserver", 80),
+            "client": ("testclient", 1234), "scheme": "http",
+        })
+
+    async def downstream(_request):
+        return PlainTextResponse("reached router")
+
+    allowed = asyncio.run(main_app.gate_web_profile_until_authorized(
+        request_for("/api/web/v1/admin/projects/project-a/owner"), downstream,
+    ))
+    denied = asyncio.run(main_app.gate_web_profile_until_authorized(
+        request_for("/api/web/v1/admin/accounts"), downstream,
+    ))
+    assert allowed.status_code == 200
+    assert denied.status_code == 404
 
 
 @pytest.mark.parametrize("route,method,payload", [

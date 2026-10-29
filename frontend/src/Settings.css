@@ -1202,3 +1202,7 @@
   .settings-navigation-list button { min-height: 34px; }
   .settings-page-header h1 { font-size: 24px; }
 }
+.web-account-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 20px 0; }
+.web-account-summary > div { display: grid; gap: 6px; padding: 14px; border: 1px solid var(--border-color, #d7dfe2); border-radius: 8px; background: var(--panel-background, #fff); }
+.web-account-summary span { color: var(--muted-text, #63727a); font-size: 13px; }
+.web-account-summary strong { font-size: 15px; }

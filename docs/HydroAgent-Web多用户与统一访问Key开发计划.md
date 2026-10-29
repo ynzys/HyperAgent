@@ -53,6 +53,10 @@
   3. **迁移版本倒退**：`_migrate` 把 `version` 硬编码回 1 并提前 return，导致已有 v2/v3 库在下次加 schema v4 时会重跑 v3 的 `ALTER` 并启动失败。改为保留真实版本、逐级递进；已用「v2 降级再升级」场景验证。
 - 审查遗留项（明确延期，非遗漏）：管理员接口的 Runtime 管理令牌校验在 `admin_token=None` 时整体跳过，仅依赖 session role。当前为开发期简化，与管理员 MFA 一并在 P0/P9 决策中处理，不单独修改。
 - 最近验证（`bf2934b` 后）：全量后端 1047 passed（`test_publisher_process` 单次因文件锁偶发失败，复跑通过）；前端 478 passed（48 files）；生产构建通过；`git diff --check` 通过。
+- P2 权限申请历史策略：数据库保留所有 `approved` / `rejected` / `cancelled` 记录作为审计历史；用户只能看到自己的申请历史，管理员当前审批队列只显示 `pending`。拒绝记录不阻止重新申请，当前有效授权优先决定是否可再申请。重复拒绝可能让用户视图出现多条相同类型的历史记录，后续前端应按权限类型收敛为最新状态，并把完整历史放入可展开的申请记录/审计视图。
+- P3a 首个后端切片进行中：新增 `/api/web/v1/projects` 项目列表/创建、项目详情、改名、归档/恢复、项目会话目录/创建、会话详情，以及 Run 事件日志/SSE/取消；每个查询和副作用先经 `web_project_owners` 验证当前账号，非本人资源统一返回 404。创建仅接收项目名称，由服务端在 Web 项目根创建目录并绑定当前账号；管理员可通过 `/api/web/v1/admin/projects/{project_id}/owner` 转移归属，写入审计并立即改变双方可见范围。SSE 在等待和发送事件前重新核验 Session 与归属。项目、会话、Run、Approval、Artifact 响应使用显式字段投影，不返回 canonical path、MCP/能力快照、Approval 动作载荷或 Artifact locator。历史项目没有明确 owner 时不自动回填。
+- P3a Web API 门禁回归已修复：此前 Web profile 中项目 API 即使命中路径白名单，写请求仍会被静态资源分支默认 404；管理员项目归属路径也未进入允许路径。现在白名单内的 `/projects`、`/conversations`、`/runs` 和管理员项目归属路由明确交给路由处理，其余 Web API 仍 fail-closed。定向门禁与 P3 路由测试 18 项通过。
+- Run 发起尚未开放：目前授权目录有 Agent/模型 allow-list 和 monthly quota 字段，但还没有可原子预占/结算的用量台账，也没有统一 Web Run 准入服务。直接调用桌面 `ConversationIngress` 会绕过 P2 授权与额度边界，因此消息/Run 创建需等准入层补齐后再接入。
 - 尚未完成（不得对外宣称）：P2 全部交付项（`ScopedRepository`/`AuthorizationService`、列表/详情/搜索/计数/批量/下载/SSE 的 A/B 全隔离）；管理员 MFA；Linux 公网部署演练与独立安全复核。
 
 ## 验证策略

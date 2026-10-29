@@ -199,8 +199,11 @@ def test_authorization_catalog_ownership_and_approval_are_scoped(tmp_path):
 
         # service_grant approval widens agent/quota scope but must not silently enable API access.
         store.set_service_grant(alice.id, api_enabled=False, service_enabled=False, allowed_agents=[], allowed_models=[], monthly_quota=0, concurrency_limit=1, actor_account_id=bob.id)
-        service_request = store.create_permission_request(alice.id, kind="service_grant", payload={"allowed_agents": ["writer", " writer ", "reviewer"], "monthly_quota": 500, "concurrency_limit": 3})
-        store.review_permission_request(service_request.id, approved=True, reviewer_id=bob.id)
+        service_request = store.create_permission_request(alice.id, kind="service_grant", payload={"reason": "admin fills scope"})
+        store.review_permission_request(
+            service_request.id, approved=True, reviewer_id=bob.id,
+            approval_payload={"allowed_agents": ["writer", " writer ", "reviewer"], "monthly_quota": 500, "concurrency_limit": 3},
+        )
         scoped = store.service_grant(alice.id)
         assert scoped.allowed_agents == ("reviewer", "writer")
         assert scoped.monthly_quota == 500

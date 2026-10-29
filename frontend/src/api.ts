@@ -477,6 +477,18 @@ function errorMessageFromBody(body: unknown, fallback: string) {
     : {};
   const detail = record.detail;
   if (typeof detail === "string" && detail) return detail;
+  if (Array.isArray(detail)) {
+    const issues = detail.flatMap((item) => {
+      if (typeof item !== "object" || item === null || Array.isArray(item)) return [];
+      const issue = item as Record<string, unknown>;
+      if (typeof issue.msg !== "string" || !issue.msg) return [];
+      const location = Array.isArray(issue.loc)
+        ? issue.loc.filter((part): part is string | number => typeof part === "string" || typeof part === "number").join(".")
+        : "";
+      return [location ? `${location}: ${issue.msg}` : issue.msg];
+    });
+    if (issues.length) return issues.join("；");
+  }
   if (typeof detail === "object" && detail !== null && !Array.isArray(detail)) {
     const detailRecord = detail as Record<string, unknown>;
     if (typeof detailRecord.detail === "string" && detailRecord.detail) return detailRecord.detail;
@@ -1026,11 +1038,14 @@ export type WebAccount = {
   email_verified: boolean;
   api_enabled: boolean;
 };
+export type WebProjectSummary = { id: string; display_name: string; archived: boolean; removed: boolean; created_at: string | null; last_opened_at: string | null };
+export type WebConversationSummary = { id: string; project_id: string; title: string; lifecycle_state: string; updated_at: string | null; active_run_status: string | null };
 
 type WebAuthResponse = { account: WebAccount; csrf_token?: string };
 export type WebSmtpSettings = { host: string; port: number; tls: "implicit" | "starttls" | "none"; from_address: string; username: string; password_configured: boolean };
-export type WebGrant = { account_id: string; api_enabled: boolean; service_enabled: boolean; allowed_agents: string[]; allowed_models: string[]; monthly_quota: number; concurrency_limit: number; revision: number };
+export type WebGrant = { account_id: string; api_enabled: boolean; service_enabled: boolean; all_agents: boolean; allowed_agents: string[]; allowed_models: string[]; monthly_quota: number; concurrency_limit: number; revision: number };
 export type WebPermissionRequest = { id: string; account_id: string; kind: "api_access" | "service_grant"; payload: Record<string, unknown>; status: string; created_at: string; reviewed_by: string | null; reviewed_at: string | null };
+export type WebServiceGrantApproval = { all_agents: boolean; allowed_agents: string[]; allowed_models?: string[]; monthly_quota: number; concurrency_limit: number };
 export type WebPermissions = { account: WebAccount; grant: WebGrant; projects: string[]; effective: { api_access: boolean; service_grant: boolean }; requests: WebPermissionRequest[] };
 
 async function webAuthRequest<T>(path: string, init?: RequestInit): Promise<T> {
@@ -1060,6 +1075,42 @@ async function webAuthRequest<T>(path: string, init?: RequestInit): Promise<T> {
   }
 }
 
+async function webCatalogRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  const method = (init?.method || "GET").toUpperCase();
+  const headers = new Headers(init?.headers);
+  if (method !== "GET") {
+    headers.set("X-HydroAgent-CSRF", await webAuth.csrf());
+    headers.set("Content-Type", "application/json");
+  }
+  const response = await fetch(`${API}/api/web/v1${path}`, { ...init, headers, credentials: "include" });
+  if (!response.ok) throw await runtimeError(response);
+  return await response.json() as T;
+}
+
+function webProjectAsDesktopProject(project: WebProjectSummary): Project {
+  return { id: project.id, canonical_path: "", display_name: project.display_name, trust_state: "trusted", archived: project.archived, removed: project.removed };
+}
+
+function webConversationAsDesktopConversation(item: WebConversationSummary): Conversation {
+  return { id: item.id, project_id: item.project_id, title: item.title, lifecycle_state: item.lifecycle_state === "archived" ? "archived" : "active", updated_at: item.updated_at || "", active_run_status: item.active_run_status };
+}
+
+function webDetailAsDesktopDetail(value: unknown): Detail {
+  const detail = expectRecord(value, "web conversation detail");
+  const conversation = webConversationAsDesktopConversation(detail.conversation as WebConversationSummary);
+  const runs = expectArray(detail.runs, "web conversation runs", (item, label) => {
+    const run = expectRecord(item, label);
+    return { id: expectString(run, "id", label), trigger_message_id: expectString(run, "trigger_message_id", label), sequence: expectNumber(run, "sequence", label), status: expectString(run, "status", label), started_at: optionalString(run, "started_at", label), finished_at: optionalString(run, "finished_at", label), capability_summary: null, side_effect_event_count: 0 };
+  });
+  const approvals = expectArray(detail.approvals, "web conversation approvals", (item, label) => {
+    const approval = expectRecord(item, label);
+    return { id: expectString(approval, "id", label), run_id: expectString(approval, "run_id", label), status: expectString(approval, "status", label) as Approval["status"], action_kind: expectString(approval, "action_kind", label), action_payload: (approval.action_payload && typeof approval.action_payload === "object" ? approval.action_payload : {}) as Record<string, unknown>, requested_at: expectString(approval, "requested_at", label), decided_at: optionalString(approval, "decided_at", label) };
+  });
+  const messages = expectArray(detail.messages, "web conversation messages", (item, label) => validateMessage(item, label));
+  return { conversation, messages, runs, approvals, artifacts: Array.isArray(detail.artifacts) ? detail.artifacts : [] };
+}
+
+
 const webAuth = {
   csrf: async (): Promise<string> => {
     const response = await fetch(`${API}/api/web/v1/auth/csrf`, { credentials: "include", cache: "no-store" });
@@ -1079,11 +1130,12 @@ const webAuth = {
   saveSmtpSettings: (settings: { host: string; port: number; tls: WebSmtpSettings["tls"]; from_address: string; username: string; password?: string }) => webAuthRequest<WebSmtpSettings>("/admin/smtp", { method: "PUT", body: JSON.stringify(settings) }),
   testSmtpSettings: () => webAuthRequest<{ ok: boolean }>("/admin/smtp/test", { method: "POST", body: "{}" }),
   adminPermissionRequests: () => webAuthRequest<{ items: WebPermissionRequest[] }>("/admin/permission-requests"),
-  reviewPermission: (id: string, approved: boolean) => webAuthRequest<{ request: WebPermissionRequest }>(`/admin/permission-requests/${encodeURIComponent(id)}/review`, { method: "POST", body: JSON.stringify({ approved }) }),
+  reviewPermission: (id: string, approved: boolean, grant?: WebServiceGrantApproval) => webAuthRequest<{ request: WebPermissionRequest }>(`/admin/permission-requests/${encodeURIComponent(id)}/review`, { method: "POST", body: JSON.stringify({ approved, ...(grant ?? {}) }) }),
   adminAuthorization: (id: string) => webAuthRequest<{ account: WebAccount; grant: WebGrant }>(`/admin/accounts/${encodeURIComponent(id)}/authorization`),
   saveAuthorization: (id: string, grant: Omit<WebGrant, "account_id" | "revision">) => webAuthRequest<{ grant: WebGrant }>(`/admin/accounts/${encodeURIComponent(id)}/authorization`, { method: "PUT", body: JSON.stringify(grant) }),
   logout: () => webAuthRequest<{ ok: boolean }>("/logout", { method: "POST", body: "{}" }),
 };
+
 
 async function waitForRuntime(timeoutMs = 45_000): Promise<void> {
   if (!("__TAURI_INTERNALS__" in window)) return;
@@ -1247,10 +1299,18 @@ export const api = {
   deleteVideoUnderstandingProfile: (id: string) => request<{ ok: boolean }>(`/video-understanding-profiles/${id}`, { method: "DELETE" }),
   videoUnderstandingProfileApiKey: (id: string) => request<{ api_key: string }>(`/video-understanding-profiles/${id}/api-key`, undefined, false, true),
   waitForRuntime,
-  projects: (state: ProjectListState = "active") => request<Project[]>(`/projects?state=${state}`, undefined, false, false, (body) => expectArray(body, "project list response", validateProject)),
+  projects: async (state: ProjectListState = "active") => IS_WEB_MODE
+    ? (await webCatalogRequest<{ items: WebProjectSummary[] }>(`/projects?state=${state}`)).items.map(webProjectAsDesktopProject)
+    : request<Project[]>(`/projects?state=${state}`, undefined, false, false, (body) => expectArray(body, "project list response", validateProject)),
   reorderProjects: (state: ProjectListState, projectIds: string[]) => request<Project[]>("/projects/order", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state, project_ids: projectIds }) }, false, false, (body) => expectArray(body, "project order response", validateProject)),
   chooseProjectFolder,
-  createWebProject: (name: string) => request<CreateWebProjectResult>("/web/projects", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) }, false, false, validateOpenProjectResponse),
+  createWebProject: async (name: string) => {
+    if (IS_WEB_MODE) {
+      const result = await webCatalogRequest<{ project: WebProjectSummary; conversations: WebConversationSummary[] }>("/projects", { method: "POST", body: JSON.stringify({ name }) });
+      return { project: webProjectAsDesktopProject(result.project), conversations: result.conversations.map(webConversationAsDesktopConversation) };
+    }
+    return request<CreateWebProjectResult>("/web/projects", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) }, false, false, validateOpenProjectResponse);
+  },
   chooseSkillDirectory,
   chooseMcpFile,
   openProject: (path: string) => request<{ project: Project; conversations: Conversation[] }>("/projects/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) }, false, false, validateOpenProjectResponse),
@@ -1262,7 +1322,9 @@ export const api = {
   restoreProjectToList: (id: string) => request<Project>(`/projects/${id}/restore-to-list`, { method: "POST" }, false, false, validateProject),
   openProjectDirectory: (id: string) => request<{ ok: boolean }>(`/projects/${id}/open-directory`, { method: "POST" }),
   deleteProject: (id: string) => request<{ ok: boolean }>(`/projects/${id}`, { method: "DELETE" }),
-  conversations: (projectId: string, state: ConversationState) => request<Conversation[]>(`/projects/${projectId}/conversations?state=${encodeURIComponent(state)}`, undefined, false, false, (body) => expectArray(body, "chat list response", validateConversation)),
+  conversations: async (projectId: string, state: ConversationState) => IS_WEB_MODE
+    ? (await webCatalogRequest<{ items: WebConversationSummary[] }>(`/projects/${encodeURIComponent(projectId)}/conversations?state=${encodeURIComponent(state)}`)).items.map(webConversationAsDesktopConversation)
+    : request<Conversation[]>(`/projects/${projectId}/conversations?state=${encodeURIComponent(state)}`, undefined, false, false, (body) => expectArray(body, "chat list response", validateConversation)),
   reorderConversations: (projectId: string, state: ConversationState, conversationIds: string[]) => request<Conversation[]>(`/projects/${projectId}/conversations/order`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state, conversation_ids: conversationIds }) }, false, false, (body) => expectArray(body, "chat order response", validateConversation)),
   tree: (id: string, path = "", offset = 0) => request<TreePage>(`/projects/${id}/tree?path=${encodeURIComponent(path)}&offset=${offset}`),
   resourceMetadata: (projectId: string, path: string) => request<TreeItem>(`/projects/${projectId}/resources/metadata?path=${encodeURIComponent(path)}`, undefined, false, false, validateTreeItem),
@@ -1283,8 +1345,12 @@ export const api = {
   openLocalPathExternally: (path: string) => request<{ ok: boolean }>("/local-preview/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) }),
   openExternalUrl: (url: string) => request<{ ok: boolean }>("/external/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url }) }),
   revealResource: (projectId: string, path: string) => request<{ ok: boolean }>(`/projects/${projectId}/resources/reveal`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) }),
-  createConversation: (projectId: string, model?: { model_profile_id: string; model_id?: string | null }) => request<Conversation>(`/projects/${projectId}/conversations`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(model || {}) }, false, false, validateConversation),
-  conversation: (id: string) => request<Detail>(`/conversations/${id}`, undefined, false, false, validateDetail),
+  createConversation: async (projectId: string, model?: { model_profile_id: string; model_id?: string | null }) => IS_WEB_MODE
+    ? webConversationAsDesktopConversation((await webCatalogRequest<{ conversation: WebConversationSummary }>(`/projects/${encodeURIComponent(projectId)}/conversations`, { method: "POST", body: JSON.stringify(model || {}) })).conversation)
+    : request<Conversation>(`/projects/${projectId}/conversations`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(model || {}) }, false, false, validateConversation),
+  conversation: (id: string) => IS_WEB_MODE
+    ? webCatalogRequest<unknown>(`/conversations/${encodeURIComponent(id)}`).then(webDetailAsDesktopDetail)
+    : request<Detail>(`/conversations/${id}`, undefined, false, false, validateDetail),
   runtimeEvents: (handler: (event: RuntimeRunEvent) => void): RunEventStream => {
     const stream = new EventSource(`${API}/events`);
     stream.onmessage = (message) => {

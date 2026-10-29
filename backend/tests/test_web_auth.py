@@ -1,14 +1,19 @@
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
 
+from app.agents import AgentCatalogResponse, AgentDescriptor
 from app.web_auth import RegistrationEmailSender, SlidingWindowLimiter, SmtpDeliveryError, create_web_auth_router
 from app.web_identity import WebIdentityStore
 from app.env_store import LocalEnvStore
+from app.store import Store
+from app.model_catalog import DiscoveredModel
+from app.models import Run, RunStatus
 
 
 ORIGIN = "http://testserver"
@@ -32,6 +37,9 @@ def _client(tmp_path, *, mailer=None, **kwargs):
 class _CatalogItem(BaseModel):
     id: str
     project_id: str = ""
+    model_profile_id: str | None = "profile-a"
+    model_id: str | None = "model-a"
+    canonical_path: str = ""
     display_name: str = ""
     archived: bool = False
     removed: bool = False
@@ -45,6 +53,22 @@ class _CatalogItem(BaseModel):
 class _ProjectCatalog:
     def __init__(self):
         self.items = [_CatalogItem(id="project-a", display_name="A")]
+        self.permission_preset = "controlled"
+
+    def project_permission_policy(self, project_id):
+        self.project(project_id)
+        preset = self.permission_preset
+        return SimpleNamespace(model_dump=lambda mode="json": {
+            "execution_backend": "local_shell",
+            "filesystem_read": "interrupt" if preset == "controlled" else "allow",
+            "filesystem_write": "interrupt" if preset == "controlled" else "allow",
+            "execute": "interrupt" if preset == "controlled" else "allow",
+        })
+
+    def save_project_permission_preset(self, project_id, preset):
+        self.project(project_id)
+        self.permission_preset = preset
+        return self.project_permission_policy(project_id)
 
     def projects(self, state="active"):
         return list(self.items)
@@ -76,6 +100,12 @@ class _ProjectCatalog:
     def create_conversation(self, project_id, model_profile_id=None, model_id=None):
         return _CatalogItem(id="chat-new", project_id=project_id)
 
+    def default_profile(self):
+        return None
+
+    def models_for_profile(self, _profile_id):
+        return ["model-a"]
+
     def conversation_summary(self, conversation_id):
         if conversation_id != "chat-a":
             raise KeyError(conversation_id)
@@ -85,7 +115,7 @@ class _ProjectCatalog:
         return SimpleNamespace(
             conversation=self.conversation_summary(conversation_id),
             messages=[SimpleNamespace(id="message-a", conversation_id=conversation_id, run_id=None, role="user", content="hello", state="complete", created_at=None, completed_at=None, attachments=[], source={"provider": "private"})],
-            runs=[SimpleNamespace(id="run-a", trigger_message_id="m", sequence=1, status="completed", started_at=None, finished_at=None, capability_snapshot={"secret": True})],
+            runs=[SimpleNamespace(id="run-a", trigger_message_id="m", sequence=1, status="completed", started_at=None, finished_at=None, error_code=None, error_message=None, side_effect_event_count=3, capability_summary=SimpleNamespace(model_dump=lambda mode="json": {"version": "run_capability_summary.v1", "snapshot_version": "capability_snapshot.v1", "snapshot_revision": 2, "tool_runtime_version": "native-v1", "execution_backend": "filesystem", "model_id": "model-a", "model_context_window": 32768, "model_capability_source": "manual", "permission_preset": "controlled", "approval_required": True, "tool_permissions": [{"id": "workspace.read", "decision": "interrupt"}]}), capability_snapshot={"secret": True})],
             approvals=[SimpleNamespace(id="approval-a", run_id="run-a", status="pending", action_kind="tool", requested_at=None, decided_at=None, action_payload={"path": "private"})],
             artifacts=[SimpleNamespace(id="artifact-a", run_id="run-a", kind="file", display_name="result", created_at=None, locator="private-path", metadata={"secret": True})],
         )
@@ -94,6 +124,9 @@ class _ProjectCatalog:
         if run_id != "run-a":
             raise KeyError(run_id)
         return SimpleNamespace(id=run_id, conversation_id="chat-a")
+
+    def side_effect_event_count_for_run(self, _run_id):
+        return 0
 
     def events_after(self, run_id, sequence):
         return [(1, "completed", {"ok": True})] if run_id == "run-a" else []
@@ -105,6 +138,22 @@ class _RunService:
 
     async def cancel(self, run_id):
         return SimpleNamespace(id=run_id, conversation_id="chat-a", status="cancelled", model_snapshot={"secret": "never expose"})
+
+    def context_usage(self, conversation_id, draft):
+        return SimpleNamespace(model_dump=lambda mode="json": {"conversation_id": conversation_id, "draft": draft})
+
+
+class _DelayedRunService:
+    async def events(self, run_id, after_sequence=0):
+        events = [
+            (1, "assistant_delta", {"text": "Visible before completion"}),
+            (2, "model_usage", {"output_tokens": 3}),
+            (3, "completed", {}),
+        ]
+        for sequence, kind, payload in events:
+            await asyncio.sleep(0.7)
+            frame = {"sequence": sequence, "kind": kind, "payload": payload}
+            yield SimpleNamespace(sequence=sequence, kind=kind, model_dump=lambda frame=frame: frame)
 
 
 def _csrf(client: TestClient) -> dict[str, str]:
@@ -130,6 +179,55 @@ def _active_account(store, client, *, login="alice", role="user"):
     return account.id
 
 
+def test_web_model_profiles_are_admin_managed_and_scoped_to_granted_models(tmp_path):
+    identity = WebIdentityStore(tmp_path / "web-security.sqlite3")
+    runtime = Store(tmp_path / "runtime.sqlite3")
+    env_store = LocalEnvStore(tmp_path / ".env")
+    app = FastAPI()
+    app.state.web_public_origin = ORIGIN
+    app.include_router(create_web_auth_router(identity, public_origin=ORIGIN, secure_cookies=False,
+        admin_token="test-admin-token", runtime_store=runtime, env_store=env_store))
+    client = TestClient(app)
+    try:
+        admin_id = _active_account(identity, client, login="admin", role="admin")
+        csrf = {**_csrf(client), "x-hydroagent-runtime-token": "test-admin-token"}
+        saved = client.post("/api/web/v1/models", headers=csrf, json={
+            "name": "Primary", "provider": "openai_compatible", "base_url": "https://models.example/v1",
+            "model": "model-a", "api_key": "secret-model-key", "is_default": True,
+            "discovered_models": [
+                {"model_id": "model-a", "context_window": 32000},
+                {"model_id": "model-b", "context_window": 64000},
+            ],
+        })
+        assert saved.status_code == 200
+        profile = saved.json()
+        assert profile["api_key_configured"] is True
+        assert "api_key" not in profile
+        assert env_store.value(profile["api_key_env"]) == "secret-model-key"
+        assert "secret-model-key" not in (tmp_path / "runtime.sqlite3").read_bytes().decode("latin1")
+
+        assert client.get("/api/web/v1/models").json()[0]["id"] == profile["id"]
+        assert client.get(f"/api/web/v1/models/{profile['id']}/catalog").json()["models"] == ["model-a", "model-b"]
+
+        user_id = _active_account(identity, client, login="alice")
+        identity.set_service_grant(user_id, api_enabled=False, service_enabled=True,
+            allowed_agents=[], allowed_models=["model-b"], monthly_quota=0, concurrency_limit=1,
+            actor_account_id=admin_id)
+        visible_profiles = client.get("/api/web/v1/models")
+        assert visible_profiles.status_code == 200
+        assert len(visible_profiles.json()) == 1
+        assert visible_profiles.json()[0]["model"] == "model-b"
+        visible_catalog = client.get(f"/api/web/v1/models/{profile['id']}/catalog")
+        assert visible_catalog.json()["models"] == ["model-b"]
+        denied_write = client.post("/api/web/v1/models", headers=_csrf(client), json={"name": "No", "model": "model-x"})
+        assert denied_write.status_code == 403
+        assert client.get(f"/api/web/v1/models/{profile['id']}/api-key").status_code == 404
+    finally:
+        client.close()
+        identity.close()
+        runtime.close()
+
+
 def test_web_project_and_conversation_catalog_is_scoped_to_owner(tmp_path):
     store = WebIdentityStore(tmp_path / "web-security.sqlite3")
     catalog = _ProjectCatalog()
@@ -143,15 +241,26 @@ def test_web_project_and_conversation_catalog_is_scoped_to_owner(tmp_path):
         project_list = client.get("/api/web/v1/projects").json()["items"]
         assert [item["id"] for item in project_list] == ["project-a"]
         assert "canonical_path" not in project_list[0]
+        policy = client.get("/api/web/v1/projects/project-a/permission-policy")
+        assert policy.status_code == 200
+        assert policy.json()["filesystem_write"] == "interrupt"
+        changed_policy = client.put("/api/web/v1/projects/project-a/permission-policy", headers=_csrf(client), json={"preset": "full_access"})
+        assert changed_policy.status_code == 200
+        assert changed_policy.json()["filesystem_write"] == "allow"
         assert client.get("/api/web/v1/projects/project-a/conversations").json()["items"][0]["id"] == "chat-a"
         detail = client.get("/api/web/v1/conversations/chat-a").json()
         assert "source" not in detail["messages"][0]
         assert "capability_snapshot" not in detail["runs"][0]
+        assert detail["runs"][0]["side_effect_event_count"] == 3
+        assert detail["runs"][0]["capability_summary"]["model_id"] == "model-a"
+        assert "capability_snapshot" not in detail["runs"][0]
         assert "action_payload" not in detail["approvals"][0]
         assert "locator" not in detail["artifacts"][0]
+        usage = client.post("/api/web/v1/conversations/chat-a/context-usage", json={"draft": "hello"})
+        assert usage.status_code == 200
+        assert usage.json() == {"conversation_id": "chat-a", "draft": "hello"}
         created = client.post("/api/web/v1/projects/project-a/conversations", headers=_csrf(client), json={})
-        assert created.status_code == 200
-        assert created.json()["conversation"]["id"] == "chat-new"
+        assert created.status_code == 403
         assert client.get("/api/web/v1/runs/run-a/event-log").json()["events"][0]["kind"] == "completed"
         stream = client.get("/api/web/v1/runs/run-a/events")
         assert stream.status_code == 200
@@ -169,15 +278,253 @@ def test_web_project_and_conversation_catalog_is_scoped_to_owner(tmp_path):
         bob_id = _active_account(store, client, login="bob")
         assert bob_id != alice_id
         assert client.get("/api/web/v1/projects").json()["items"] == []
+        assert client.get("/api/web/v1/projects/project-a/permission-policy").status_code == 404
+        assert client.put("/api/web/v1/projects/project-a/permission-policy", headers=_csrf(client), json={"preset": "controlled"}).status_code == 404
         assert client.get("/api/web/v1/projects/project-a").status_code == 404
         assert client.get("/api/web/v1/projects/project-a/conversations").status_code == 404
         assert client.get("/api/web/v1/conversations/chat-a").status_code == 404
+        assert client.post("/api/web/v1/conversations/chat-a/context-usage", json={"draft": "private"}).status_code == 404
         assert client.post("/api/web/v1/projects/project-a/conversations", headers=_csrf(client), json={}).status_code == 404
         assert client.patch("/api/web/v1/projects/project-a", headers=_csrf(client), json={"name": "intrusion"}).status_code == 404
         assert client.post("/api/web/v1/projects/project-a/archive", headers=_csrf(client)).status_code == 404
         assert client.get("/api/web/v1/runs/run-a/event-log").status_code == 404
         assert client.get("/api/web/v1/runs/run-a/events").status_code == 404
         assert client.post("/api/web/v1/runs/run-a/cancel", headers=_csrf(client)).status_code == 404
+    finally:
+        client.close()
+        store.close()
+
+
+def test_web_run_event_stream_survives_idle_interval_before_first_delta(tmp_path):
+    store = WebIdentityStore(tmp_path / "web-security.sqlite3")
+    catalog = _ProjectCatalog()
+    app = FastAPI()
+    app.state.web_public_origin = ORIGIN
+    app.include_router(create_web_auth_router(
+        store,
+        public_origin=ORIGIN,
+        secure_cookies=False,
+        admin_token="test-admin-token",
+        runtime_store=catalog,
+        runtime_service=_DelayedRunService(),
+    ))
+    client = TestClient(app)
+    try:
+        account_id = _active_account(store, client, login="alice")
+        store.set_project_owner("project-a", account_id)
+
+        response = client.get("/api/web/v1/runs/run-a/events")
+
+        assert response.status_code == 200
+        assert "event: assistant_delta" in response.text
+        assert "Visible before completion" in response.text
+        assert "event: model_usage" in response.text
+        assert "event: completed" in response.text
+        assert response.text.index("event: assistant_delta") < response.text.index("event: model_usage") < response.text.index("event: completed")
+    finally:
+        client.close()
+        store.close()
+
+
+def test_web_agent_catalog_is_scoped_to_service_grant_and_project_owner(tmp_path):
+    store = WebIdentityStore(tmp_path / "web-security.sqlite3")
+
+    class _AgentManager:
+        def catalog(self, project=None):
+            writer = AgentDescriptor(name="writer", version="1", description="Writer", scope="distribution", source="builtin", content_hash="a", capability_hash="b", resource_count=0, effective=True)
+            analyst = AgentDescriptor(name="analyst", version="1", description="Analyst", scope="distribution", source="builtin", content_hash="c", capability_hash="d", resource_count=0, effective=True)
+            return AgentCatalogResponse(distribution_agents=[writer, analyst], effective_agents=[writer, analyst], catalog_hash="catalog")
+
+    catalog = _ProjectCatalog()
+    app = FastAPI()
+    app.state.web_public_origin = ORIGIN
+    app.include_router(create_web_auth_router(store, public_origin=ORIGIN, secure_cookies=False,
+                                               runtime_store=catalog, agent_manager=_AgentManager()))
+    client = TestClient(app)
+    try:
+        alice_id = _active_account(store, client, login="alice")
+        store.set_project_owner("project-a", alice_id)
+        assert client.get("/api/web/v1/agents").status_code == 403
+        store.set_service_grant(alice_id, api_enabled=False, service_enabled=True, allowed_agents=["writer"],
+                                allowed_models=[], monthly_quota=0, concurrency_limit=1, actor_account_id=alice_id)
+        response = client.get("/api/web/v1/agents")
+        assert response.status_code == 200
+        assert [item["name"] for item in response.json()["effective_agents"]] == ["writer"]
+        assert [item["name"] for item in response.json()["distribution_agents"]] == ["writer"]
+        assert client.get("/api/web/v1/agents", params={"project_id": "foreign-project"}).status_code == 404
+
+        bob_id = _active_account(store, client, login="bob")
+        assert bob_id != alice_id
+        assert client.get("/api/web/v1/agents").status_code == 403
+    finally:
+        client.close()
+        store.close()
+
+
+def test_web_message_run_requires_owner_service_grant_and_authorized_agent(tmp_path):
+    from datetime import UTC, datetime
+
+    store = WebIdentityStore(tmp_path / "web-security.sqlite3")
+    catalog = _ProjectCatalog()
+    calls = []
+
+    class _Service(_RunService):
+        async def start(self, conversation_id, content, capability_refs=(), attachment_ids=(), **kwargs):
+            calls.append((conversation_id, content, capability_refs, kwargs))
+            return (
+                SimpleNamespace(id="message-new", conversation_id=conversation_id, run_id="run-new", role="user", content=content, state="complete", created_at=None, completed_at=None),
+                Run(
+                    id="run-new", conversation_id=conversation_id, trigger_message_id="message-new", sequence=2,
+                    status=RunStatus.RUNNING,
+                    capability_snapshot={
+                        "version": "capability_snapshot.v1", "revision": 2,
+                        "tool_runtime": {"version": "native-v1", "execution_backend": "filesystem"},
+                        "model_capability": {"model_id": "model-a", "context_window": 32768, "source": "manual"},
+                    },
+                ),
+                False,
+            )
+
+    app = FastAPI()
+    app.state.web_public_origin = ORIGIN
+    app.include_router(create_web_auth_router(
+        store, public_origin=ORIGIN, secure_cookies=False,
+        runtime_store=catalog, runtime_service=_Service(),
+    ))
+    client = TestClient(app)
+    try:
+        account_id = _active_account(store, client, login="alice")
+        store.set_project_owner("project-a", account_id)
+        store.set_service_grant(
+            account_id, api_enabled=False, service_enabled=True, allowed_agents=["writer"],
+            allowed_models=["model-a"], monthly_quota=0, concurrency_limit=1, actor_account_id=account_id,
+        )
+        headers = _csrf(client)
+        denied = client.post("/api/web/v1/conversations/chat-a/messages", headers=headers,
+                             json={"content": "hello", "capability_refs": ["agent:analyst"]})
+        assert denied.status_code == 403
+        assert calls == []
+
+        allowed = client.post("/api/web/v1/conversations/chat-a/messages", headers=headers,
+                              json={"content": "hello", "capability_refs": ["agent:writer"]})
+        assert allowed.status_code == 200
+        assert allowed.json()["run"]["id"] == "run-new"
+        assert allowed.json()["run"]["sequence"] == 2
+        assert allowed.json()["run"]["capability_summary"]["model_id"] == "model-a"
+        assert "capability_snapshot" not in allowed.json()["run"]
+        assert calls[0][2] == ("agent:writer",)
+
+        store.set_service_grant(
+            account_id, api_enabled=False, service_enabled=True, allowed_agents=["writer"],
+                allowed_models=["model-a"], monthly_quota=50, concurrency_limit=1, actor_account_id=account_id,
+        )
+        original_detail = catalog.conversation_detail
+
+        def detail_with_current_run(conversation_id):
+            detail = original_detail(conversation_id)
+            detail.runs[0].started_at = datetime.now(UTC).isoformat()
+            return detail
+
+        catalog.conversation_detail = detail_with_current_run
+        catalog.events_after = lambda _run_id, _sequence: [(1, "model_usage", {"total_tokens": 50})]
+        over_quota = client.post("/api/web/v1/conversations/chat-a/messages", headers=headers,
+                                 json={"content": "blocked", "capability_refs": ["agent:writer"]})
+        assert over_quota.status_code == 429
+        assert "quota" in over_quota.json()["detail"].lower()
+        assert len(calls) == 1
+
+        _active_account(store, client, login="bob")
+        foreign = client.post("/api/web/v1/conversations/chat-a/messages", headers=_csrf(client),
+                              json={"content": "hello"})
+        assert foreign.status_code == 404
+    finally:
+        client.close()
+        store.close()
+
+
+def test_web_project_resources_are_read_only_and_scoped_to_owned_project_root(tmp_path):
+    web_root = tmp_path / "web-projects"
+    project_root = web_root / "project-a"
+    project_root.mkdir(parents=True)
+    (project_root / "notes.txt").write_text("hello from the project", encoding="utf-8")
+    (project_root / "nested").mkdir()
+    (project_root / "nested" / "data.json").write_text('{"ok": true}', encoding="utf-8")
+    (project_root / "preview.html").write_text("<h1>Preview</h1>", encoding="utf-8")
+    (project_root / "pixel.png").write_bytes(b"\x89PNG\r\n\x1a\nweb-image")
+    outside_file = tmp_path / "outside.txt"
+    outside_file.write_text("outside", encoding="utf-8")
+    outside_link = project_root / "outside-link.txt"
+    try:
+        outside_link.symlink_to(outside_file)
+    except (OSError, NotImplementedError):
+        outside_link = None
+
+    store = WebIdentityStore(tmp_path / "web-security.sqlite3")
+    catalog = _ProjectCatalog()
+    catalog.items[0].canonical_path = str(project_root)
+    app = FastAPI()
+    app.state.web_public_origin = ORIGIN
+    app.include_router(create_web_auth_router(
+        store,
+        public_origin=ORIGIN,
+        secure_cookies=False,
+        runtime_store=catalog,
+        web_config=SimpleNamespace(project_root=web_root),
+    ))
+    client = TestClient(app)
+    try:
+        alice_id = _active_account(store, client, login="alice")
+        store.set_project_owner("project-a", alice_id)
+
+        tree = client.get("/api/web/v1/projects/project-a/tree")
+        assert tree.status_code == 200
+        assert {item["path"] for item in tree.json()["items"]} == {"nested", "notes.txt", "pixel.png", "preview.html"}
+        metadata = client.get("/api/web/v1/projects/project-a/resources/metadata", params={"path": "notes.txt"})
+        assert metadata.status_code == 200
+        assert metadata.json() == {"name": "notes.txt", "path": "notes.txt", "kind": "file"}
+        assert str(project_root) not in metadata.text
+
+        content = client.get("/api/web/v1/projects/project-a/resources/content", params={"path": "nested/data.json"})
+        assert content.status_code == 200
+        assert content.json()["content"] == '{"ok": true}'
+        assert str(project_root) not in content.text
+
+        blob = client.get("/api/web/v1/projects/project-a/resources/blob", params={"path": "pixel.png"})
+        assert blob.status_code == 200
+        assert blob.headers["content-type"] == "image/png"
+        assert blob.headers["cache-control"] == "private, no-store"
+        assert blob.headers["x-content-type-options"] == "nosniff"
+        assert blob.content == b"\x89PNG\r\n\x1a\nweb-image"
+        preview = client.get("/api/web/v1/projects/project-a/resources/preview/preview.html")
+        assert preview.status_code == 200
+        assert preview.headers["content-type"].startswith("text/html")
+        assert preview.headers["cache-control"] == "private, no-store"
+        assert preview.headers["x-content-type-options"] == "nosniff"
+        assert preview.headers["content-security-policy"].startswith("sandbox;")
+
+        assert client.get("/api/web/v1/projects/project-a/tree", params={"path": "../"}).status_code == 404
+        assert client.get("/api/web/v1/projects/project-a/resources/content", params={"path": "../outside.txt"}).status_code == 404
+        if outside_link is not None:
+            assert "outside-link.txt" not in {item["name"] for item in tree.json()["items"]}
+            assert client.get(
+                "/api/web/v1/projects/project-a/resources/content", params={"path": "outside-link.txt"}
+            ).status_code == 404
+        assert client.put(
+            "/api/web/v1/projects/project-a/resources/content",
+            headers=_csrf(client),
+            json={"path": "notes.txt", "content": "changed"},
+        ).status_code in {404, 405}
+        assert (project_root / "notes.txt").read_text(encoding="utf-8") == "hello from the project"
+
+        bob_id = _active_account(store, client, login="bob")
+        assert bob_id != alice_id
+        assert client.get("/api/web/v1/projects/project-a/tree").status_code == 404
+        assert client.get("/api/web/v1/projects/project-a/resources/metadata", params={"path": "notes.txt"}).status_code == 404
+        assert client.get("/api/web/v1/projects/project-a/resources/blob", params={"path": "pixel.png"}).status_code == 404
+        assert client.get("/api/web/v1/projects/project-a/resources/preview/preview.html").status_code == 404
+
+        catalog.items[0].canonical_path = str(tmp_path / ".." / "outside-project")
+        assert client.get("/api/web/v1/projects/project-a/tree").status_code == 404
     finally:
         client.close()
         store.close()

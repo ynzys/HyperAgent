@@ -652,6 +652,7 @@ if WEB_MODE and WEB_CONFIG is not None and WEB_IDENTITY_STORE is not None:
         runtime_store=store,
         web_config=WEB_CONFIG,
         runtime_service=service,
+        agent_manager=agent_manager,
     ))
 
 # External Agent clients are explicitly registered. Credential hashes and
@@ -1056,7 +1057,9 @@ async def require_runtime_write_token(request: Request, call_next):
         return await call_next(request)
     # Web authentication has its own CSRF and session checks. Requiring the
     # desktop Runtime token here would make login and registration impossible.
-    if WEB_MODE and request.url.path.startswith("/api/web/v1/auth/"):
+    # The Web Catalog uses the same session + CSRF boundary for its mutations;
+    # do not require the desktop-only Runtime token on this API namespace.
+    if WEB_MODE and request.url.path.startswith("/api/web/v1/"):
         return await call_next(request)
     if request.url.path.startswith("/agent/v1/"):
         if not WEB_MODE:
@@ -1104,7 +1107,8 @@ async def gate_web_profile_until_authorized(request: Request, call_next):
             "/api/web/v1/conversations",
             "/api/web/v1/runs",
             "/api/web/v1/admin/projects/",
-        )):
+            "/api/web/v1/models",
+        )) or path == "/api/web/v1/agents":
             return await call_next(request)
         return JSONResponse(status_code=404, content={"detail": "Not found"})
     if request.method == "OPTIONS":

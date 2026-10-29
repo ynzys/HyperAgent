@@ -583,7 +583,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
     try {
       if (isTauri()) await api.waitForRuntime();
       setRuntimeReady(true);
-      const [savedProjects, savedProfiles] = await Promise.all([api.projects(), IS_WEB_MODE ? Promise.resolve([] as Profile[]) : api.profiles()]);
+      const [savedProjects, savedProfiles] = await Promise.all([api.projects(), api.profiles()]);
       dispatch({ type: "SET", key: "projects", value: savedProjects });
       dispatch({ type: "SET", key: "profiles", value: savedProfiles });
       void loadCatalogs(savedProfiles);
@@ -1075,7 +1075,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
         project: state.project,
         queueCount: 0,
         archived: Boolean(isArchivedConversation),
-        sendingDisabled: IS_WEB_MODE,
+        sendingDisabled: false,
         runActive: isSelectedConversationRunning,
         compacting: isCompacting,
         cancelling: isCancellingSelectedRun,

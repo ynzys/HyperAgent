@@ -682,11 +682,33 @@ export const RunTimeline = memo(function RunTimeline({ run, approvals, onOpenPat
   }, [run.id, run.status, defaultProcessOpen]);
 
   useEffect(() => {
-    if (!processOpen) return;
-    if (loaded && !ACTIVE_RUN_STATUSES.has(run.status)) return;
+    const active = ACTIVE_RUN_STATUSES.has(run.status);
+    if (!active) return;
     setLoading(true);
     setError(null);
-    if (!ACTIVE_RUN_STATUSES.has(run.status)) {
+    const stream = api.events(run.id, (event) => {
+      if (event.kind === "end") {
+        setLoaded(true);
+        setLoading(false);
+        return;
+      }
+      setEvents((current) => {
+        if (event.sequence !== null && current.some((item) => item.sequence === event.sequence)) return current;
+        return [...current, event];
+      });
+    });
+    return () => {
+      stream.close();
+      setLoading(false);
+    };
+  }, [run.id, run.status]);
+
+  useEffect(() => {
+    if (ACTIVE_RUN_STATUSES.has(run.status) || !processOpen) return;
+    if (loaded) return;
+    setLoading(true);
+    setError(null);
+    {
       let cancelled = false;
       api.runEventLog(run.id)
         .then((log) => {
@@ -706,21 +728,6 @@ export const RunTimeline = memo(function RunTimeline({ run, approvals, onOpenPat
         setLoading(false);
       };
     }
-    const stream = api.events(run.id, (event) => {
-      if (event.kind === "end") {
-        setLoaded(true);
-        setLoading(false);
-        return;
-      }
-      setEvents((current) => {
-        if (event.sequence !== null && current.some((item) => item.sequence === event.sequence)) return current;
-        return [...current, event];
-      });
-    });
-    return () => {
-      stream.close();
-      setLoading(false);
-    };
   }, [processOpen, loaded, run.id, run.status]);
 
   const visibleEvents = useMemo(() => userVisibleTimelineEvents(events), [events]);

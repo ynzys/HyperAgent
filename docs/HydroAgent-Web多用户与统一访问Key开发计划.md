@@ -56,7 +56,10 @@
 - P2 权限申请历史策略：数据库保留所有 `approved` / `rejected` / `cancelled` 记录作为审计历史；用户只能看到自己的申请历史，管理员当前审批队列只显示 `pending`。拒绝记录不阻止重新申请，当前有效授权优先决定是否可再申请。重复拒绝可能让用户视图出现多条相同类型的历史记录，后续前端应按权限类型收敛为最新状态，并把完整历史放入可展开的申请记录/审计视图。
 - P3a 首个后端切片进行中：新增 `/api/web/v1/projects` 项目列表/创建、项目详情、改名、归档/恢复、项目会话目录/创建、会话详情，以及 Run 事件日志/SSE/取消；每个查询和副作用先经 `web_project_owners` 验证当前账号，非本人资源统一返回 404。创建仅接收项目名称，由服务端在 Web 项目根创建目录并绑定当前账号；管理员可通过 `/api/web/v1/admin/projects/{project_id}/owner` 转移归属，写入审计并立即改变双方可见范围。SSE 在等待和发送事件前重新核验 Session 与归属。项目、会话、Run、Approval、Artifact 响应使用显式字段投影，不返回 canonical path、MCP/能力快照、Approval 动作载荷或 Artifact locator。历史项目没有明确 owner 时不自动回填。
 - P3a Web API 门禁回归已修复：此前 Web profile 中项目 API 即使命中路径白名单，写请求仍会被静态资源分支默认 404；管理员项目归属路径也未进入允许路径。现在白名单内的 `/projects`、`/conversations`、`/runs` 和管理员项目归属路由明确交给路由处理，其余 Web API 仍 fail-closed。定向门禁与 P3 路由测试 18 项通过。
-- Run 发起尚未开放：目前授权目录有 Agent/模型 allow-list 和 monthly quota 字段，但还没有可原子预占/结算的用量台账，也没有统一 Web Run 准入服务。直接调用桌面 `ConversationIngress` 会绕过 P2 授权与额度边界，因此消息/Run 创建需等准入层补齐后再接入。
+- P3a 项目资源只读切片已接入：Web 工作区项目树、资源元数据、文本内容、二进制资源和 HTML 预览请求改走 Web Catalog API；后端只允许当前账号拥有且位于配置的 Web 项目根目录内的项目，并拒绝路径穿越、根目录外 symlink 和写入请求。内联文本预览限制为 2 MiB，文件预览加 `nosniff`、私有不缓存策略和 sandbox CSP，路径/响应仅返回项目内相对路径，不暴露宿主绝对路径。Web 工作区编辑入口同时禁用。新增隔离、越界、symlink、只读和响应脱敏回归测试。
+- P3a 工作区只读依赖补齐：Agent 目录在 Web 模式改走 `/api/web/v1/agents`，管理员可查看目录，普通账号必须拥有服务授权且只返回授权 Agent；项目级目录参数同时验证项目 owner。上下文用量改走 Web Catalog API 并先核对会话所属项目；Web 门禁只精确放行 Agent 目录路由，未知 `/agents/...` 路由仍拒绝。会话详情路由的 owner 检查与响应已恢复在正确的 handler 中。
+- P3b Web 文本消息/Run 准入首切片已接入：`POST /api/web/v1/conversations/{id}/messages` 单独走 RuntimeService，不复用桌面/IM ingress；创建前校验 Session、CSRF、会话 owner、服务授权、Agent/模型 allow-list 和账号并发上限。月 Token 用量从当前账号拥有项目的持久化 `model_usage` Run 事件汇总，达到上限后拒绝新 Run；额度仍未做原子预占/结算，正在运行的单个 Run 也可能超过余额，不能按硬上限对外承诺。附件上传/删除与配额原子预占/终态结算仍待完成。
+- P3 模型连接设置已接入 Web Catalog API：管理员可在复用的设置页维护 Profile、API Key、默认模型、模型发现与能力；密钥留在 Runtime `.env`，Web API 不回显密钥，普通用户只读看到授权模型，且创建/切换会话和启动 Run 都在后端再次校验模型授权。账号没有获批模型时不能启动模型会话。下一步完成附件 Web API 与额度的原子预占/结算，再验证多用户端到端流程。
 - 尚未完成（不得对外宣称）：P2 全部交付项（`ScopedRepository`/`AuthorizationService`、列表/详情/搜索/计数/批量/下载/SSE 的 A/B 全隔离）；管理员 MFA；Linux 公网部署演练与独立安全复核。
 
 ## 验证策略

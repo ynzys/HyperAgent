@@ -3,7 +3,7 @@ import { createElement, useReducer, useRef } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { api, type Approval, type Detail, type Message, type RunEvent } from "../api";
 import { appReducer, createInitialState } from "../app-state";
-import { approvalFromEventPayload, streamAssistantInsertionIndex, upsertApproval, useRunLifecycle } from "../useRunLifecycle";
+import { approvalFromEventPayload, streamAssistantInsertionIndex, syncPersistedAssistantRun, upsertApproval, useRunLifecycle } from "../useRunLifecycle";
 
 const runId = "run-1";
 const user: Message = { id: "user-1", run_id: runId, role: "user", content: "Continue", state: "complete", created_at: "2026-07-29T00:00:00Z" };
@@ -21,6 +21,25 @@ describe("streamAssistantInsertionIndex", () => {
 
   it("keeps a normal streaming reply directly after its user message", () => {
     expect(streamAssistantInsertionIndex([user], runId, 0)).toBe(0);
+  });
+});
+
+describe("Web live reply recovery", () => {
+  it("merges persisted assistant deltas into the active transcript without losing newer text", () => {
+    const current: Detail = {
+      conversation: { id: "c1", project_id: "p1", title: "Chat", lifecycle_state: "active", updated_at: "now" },
+      messages: [user, { id: `stream-${runId}`, run_id: runId, role: "assistant", content: "Hello, newer", state: "streaming", created_at: "now" }],
+      approvals: [], artifacts: [], runs: [{ id: runId, status: "running", trigger_message_id: user.id, sequence: 1, capability_summary: null, side_effect_event_count: 0 }],
+    };
+    const refreshed: Detail = {
+      ...current,
+      messages: [user, { id: "assistant-1", run_id: runId, role: "assistant", content: "Hello", state: "streaming", created_at: "now" }],
+    };
+
+    const merged = syncPersistedAssistantRun(current, refreshed, runId);
+    expect(merged?.messages.filter((message) => message.role === "assistant")).toEqual([
+      expect.objectContaining({ id: "assistant-1", content: "Hello, newer", state: "streaming" }),
+    ]);
   });
 });
 

@@ -1043,7 +1043,7 @@ export type WebConversationSummary = { id: string; project_id: string; title: st
 
 type WebAuthResponse = { account: WebAccount; csrf_token?: string };
 export type WebSmtpSettings = { host: string; port: number; tls: "implicit" | "starttls" | "none"; from_address: string; username: string; password_configured: boolean };
-export type WebGrant = { account_id: string; api_enabled: boolean; service_enabled: boolean; all_agents: boolean; allowed_agents: string[]; allowed_models: string[]; monthly_quota: number; concurrency_limit: number; revision: number };
+export type WebGrant = { account_id: string; api_enabled: boolean; service_enabled: boolean; all_agents: boolean; allowed_agents: string[]; allowed_models: string[]; monthly_quota: number; monthly_quota_unit?: "tokens"; concurrency_limit: number; revision: number };
 export type WebPermissionRequest = { id: string; account_id: string; kind: "api_access" | "service_grant"; payload: Record<string, unknown>; status: string; created_at: string; reviewed_by: string | null; reviewed_at: string | null };
 export type WebServiceGrantApproval = { all_agents: boolean; allowed_agents: string[]; allowed_models?: string[]; monthly_quota: number; concurrency_limit: number };
 export type WebPermissions = { account: WebAccount; grant: WebGrant; projects: string[]; effective: { api_access: boolean; service_grant: boolean }; requests: WebPermissionRequest[] };
@@ -1100,7 +1100,7 @@ function webDetailAsDesktopDetail(value: unknown): Detail {
   const conversation = webConversationAsDesktopConversation(detail.conversation as WebConversationSummary);
   const runs = expectArray(detail.runs, "web conversation runs", (item, label) => {
     const run = expectRecord(item, label);
-    return { id: expectString(run, "id", label), trigger_message_id: expectString(run, "trigger_message_id", label), sequence: expectNumber(run, "sequence", label), status: expectString(run, "status", label), started_at: optionalString(run, "started_at", label), finished_at: optionalString(run, "finished_at", label), capability_summary: null, side_effect_event_count: 0 };
+    return { id: expectString(run, "id", label), trigger_message_id: expectString(run, "trigger_message_id", label), sequence: expectNumber(run, "sequence", label), status: expectString(run, "status", label), error_code: optionalString(run, "error_code", label), error_message: optionalString(run, "error_message", label), started_at: optionalString(run, "started_at", label), finished_at: optionalString(run, "finished_at", label), capability_summary: validateRunCapabilitySummary(run.capability_summary, `${label} capability_summary`), side_effect_event_count: optionalNumber(run, "side_effect_event_count", label) ?? 0 };
   });
   const approvals = expectArray(detail.approvals, "web conversation approvals", (item, label) => {
     const approval = expectRecord(item, label);
@@ -1211,7 +1211,11 @@ async function chooseMcpFile(): Promise<string | null> {
 }
 
 async function sendMessage(conversationId: string, content: string, capabilityRefs: string[] = [], attachmentIds: string[] = [], agentMode?: AgentMode, explicitAgent?: string): Promise<SendResult> {
-  const result = await request<Partial<SendResult>>(`/conversations/${conversationId}/messages`, {
+  const path = IS_WEB_MODE
+    ? `/conversations/${encodeURIComponent(conversationId)}/messages`
+    : `/conversations/${conversationId}/messages`;
+  const sendRequest = IS_WEB_MODE ? webCatalogRequest<Partial<SendResult>> : request<Partial<SendResult>>;
+  const result = await sendRequest(path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ content, capability_refs: capabilityRefs, attachment_ids: attachmentIds, ...(agentMode ? { agent_mode: agentMode } : {}), ...(explicitAgent ? { explicit_agent: explicitAgent } : {}) }),
@@ -1326,18 +1330,30 @@ export const api = {
     ? (await webCatalogRequest<{ items: WebConversationSummary[] }>(`/projects/${encodeURIComponent(projectId)}/conversations?state=${encodeURIComponent(state)}`)).items.map(webConversationAsDesktopConversation)
     : request<Conversation[]>(`/projects/${projectId}/conversations?state=${encodeURIComponent(state)}`, undefined, false, false, (body) => expectArray(body, "chat list response", validateConversation)),
   reorderConversations: (projectId: string, state: ConversationState, conversationIds: string[]) => request<Conversation[]>(`/projects/${projectId}/conversations/order`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state, conversation_ids: conversationIds }) }, false, false, (body) => expectArray(body, "chat order response", validateConversation)),
-  tree: (id: string, path = "", offset = 0) => request<TreePage>(`/projects/${id}/tree?path=${encodeURIComponent(path)}&offset=${offset}`),
-  resourceMetadata: (projectId: string, path: string) => request<TreeItem>(`/projects/${projectId}/resources/metadata?path=${encodeURIComponent(path)}`, undefined, false, false, validateTreeItem),
-  runEventLog: (runId: string) => request<{ events: RunEvent[] }>(`/runs/${runId}/event-log`, undefined, false, false, validateRunEventLog),
+  tree: (id: string, path = "", offset = 0) => IS_WEB_MODE
+    ? webCatalogRequest<TreePage>(`/projects/${encodeURIComponent(id)}/tree?path=${encodeURIComponent(path)}&offset=${offset}`)
+    : request<TreePage>(`/projects/${id}/tree?path=${encodeURIComponent(path)}&offset=${offset}`),
+  resourceMetadata: (projectId: string, path: string) => IS_WEB_MODE
+    ? webCatalogRequest<TreeItem>(`/projects/${encodeURIComponent(projectId)}/resources/metadata?path=${encodeURIComponent(path)}`)
+    : request<TreeItem>(`/projects/${projectId}/resources/metadata?path=${encodeURIComponent(path)}`, undefined, false, false, validateTreeItem),
+  runEventLog: (runId: string) => IS_WEB_MODE
+    ? webCatalogRequest<{ events: RunEvent[] }>(`/runs/${encodeURIComponent(runId)}/event-log`).then(validateRunEventLog)
+    : request<{ events: RunEvent[] }>(`/runs/${runId}/event-log`, undefined, false, false, validateRunEventLog),
   localPreviewMetadata: (path: string) => request<TreeItem>(`/local-preview/metadata?path=${encodeURIComponent(path)}`, undefined, false, false, validateTreeItem),
-  resourceContent: (projectId: string, path: string) => request<ResourceContent>(`/projects/${projectId}/resources/content?path=${encodeURIComponent(path)}`),
+  resourceContent: (projectId: string, path: string) => IS_WEB_MODE
+    ? webCatalogRequest<ResourceContent>(`/projects/${encodeURIComponent(projectId)}/resources/content?path=${encodeURIComponent(path)}`)
+    : request<ResourceContent>(`/projects/${projectId}/resources/content?path=${encodeURIComponent(path)}`),
   localPreviewContent: (path: string) => request<ResourceContent>(`/local-preview/content?path=${encodeURIComponent(path)}`),
   saveResourceContent: (projectId: string, path: string, content: string, expectedRevision: string | null) => request<{ path: string; revision: string }>(`/projects/${projectId}/resources/content`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path, content, expected_revision: expectedRevision }) }),
-  resourceBlobUrl: (projectId: string, path: string) => `${API}/projects/${projectId}/resources/blob?path=${encodeURIComponent(path)}`,
+  resourceBlobUrl: (projectId: string, path: string) => IS_WEB_MODE
+    ? `${API}/api/web/v1/projects/${encodeURIComponent(projectId)}/resources/blob?path=${encodeURIComponent(path)}`
+    : `${API}/projects/${projectId}/resources/blob?path=${encodeURIComponent(path)}`,
   localPreviewBlobUrl: (path: string) => `${API}/local-preview/blob?path=${encodeURIComponent(path)}`,
   attachmentBlobUrl: (attachmentId: string) => `${API}/attachments/${attachmentId}/blob`,
   openAttachmentExternally: (attachmentId: string) => request<{ ok: boolean }>(`/attachments/${attachmentId}/open`, { method: "POST" }),
-  resourcePreviewUrl: (projectId: string, path: string) => `${PREVIEW_API.origin}/projects/${projectId}/resources/preview/${path.split("/").map(encodeURIComponent).join("/")}`,
+  resourcePreviewUrl: (projectId: string, path: string) => IS_WEB_MODE
+    ? `${API}/api/web/v1/projects/${encodeURIComponent(projectId)}/resources/preview/${path.split("/").map(encodeURIComponent).join("/")}`
+    : `${PREVIEW_API.origin}/projects/${projectId}/resources/preview/${path.split("/").map(encodeURIComponent).join("/")}`,
   localPreviewUrl: (path: string) => `${PREVIEW_API.origin}/local-preview/preview/${path.replaceAll("\\", "/").split("/").map(encodeURIComponent).join("/")}`,
   renameResource: (projectId: string, path: string, newName: string) => request<TreeItem>(`/projects/${projectId}/resources/rename`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path, new_name: newName }) }),
   deleteResource: (projectId: string, path: string) => request<{ ok: boolean }>(`/projects/${projectId}/resources?path=${encodeURIComponent(path)}`, { method: "DELETE" }),
@@ -1374,24 +1390,52 @@ export const api = {
   archiveConversation: (id: string) => request<Conversation>(`/conversations/${id}/archive`, { method: "POST" }, false, false, validateConversation),
   restoreConversation: (id: string) => request<Conversation>(`/conversations/${id}/restore`, { method: "POST" }, false, false, validateConversation),
   deleteConversation: (id: string) => request<{ ok: boolean }>(`/conversations/${id}`, { method: "DELETE" }),
-  setConversationModel: (id: string, model: { model_profile_id: string | null; model_id?: string | null }) => request<Conversation>(`/conversations/${id}/model-profile`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(model) }),
-  contextUsage: (id: string, draft = "", signal?: AbortSignal) => request<ContextUsage>(`/conversations/${id}/context-usage`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(draft ? { draft } : {}), signal }),
+  setConversationModel: (id: string, model: { model_profile_id: string | null; model_id?: string | null }) => IS_WEB_MODE
+    ? webCatalogRequest<Conversation>(`/conversations/${encodeURIComponent(id)}/model-profile`, { method: "PATCH", body: JSON.stringify(model) })
+    : request<Conversation>(`/conversations/${id}/model-profile`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(model) }),
+  contextUsage: (id: string, draft = "", signal?: AbortSignal) => IS_WEB_MODE
+    ? webCatalogRequest<ContextUsage>(`/conversations/${encodeURIComponent(id)}/context-usage`, { method: "POST", body: JSON.stringify({ draft }), signal })
+    : request<ContextUsage>(`/conversations/${id}/context-usage`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(draft ? { draft } : {}), signal }),
   compactConversation: (id: string) => request<CompactionResult>(`/conversations/${id}/compact`, { method: "POST" }),
   send: sendMessage,
   decideApproval: (id: string, decision: ApprovalDecision) => request<{ approval: Approval; run: Run }>(`/approvals/${id}/decision`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ decision }) }),
-  cancel: (id: string) => request(`/runs/${id}/cancel`, { method: "POST", signal: AbortSignal.timeout(CANCEL_REQUEST_TIMEOUT_MS) }),
-  profiles: () => request<Profile[]>("/model-profiles"),
-  saveProfile: (profile: ProfileInput) => request<Profile>("/model-profiles", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(profile) }),
-  setDefaultProfile: (id: string) => request<Profile>(`/model-profiles/${id}/default`, { method: "POST" }),
-  deleteProfile: (id: string) => request<{ ok: boolean }>(`/model-profiles/${id}`, { method: "DELETE" }),
-  profileApiKey: (id: string) => request<{ api_key: string }>(`/model-profiles/${id}/api-key`, undefined, false, true),
-  profileModels: (id: string) => request<ModelCatalog>(`/model-profiles/${id}/models`),
-  previewProfileModels: (profile: ProfileInput) => request<ModelCatalog>("/model-profiles/models/preview", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(profile) }),
-  detectProfileProtocol: (profile: ProfileInput) => request<ProtocolProbe>("/model-profiles/models/detect-protocol", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(profile) }),
-  refreshProfileModels: (id: string) => request<ModelCatalog>(`/model-profiles/${id}/models/refresh`, { method: "POST" }),
-  saveModelCapability: (id: string, capability: ModelCapabilityInput) => request<ModelCapability>(`/model-profiles/${id}/model-capabilities`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(capability) }),
-  autoModelCapability: (id: string, modelId: string) => request<ModelCapability>(`/model-profiles/${id}/model-capabilities/auto`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model_id: modelId }) }),
-  deleteModelCapability: (id: string, modelId: string) => request<ModelCatalog>(`/model-profiles/${id}/model-capabilities?model_id=${encodeURIComponent(modelId)}`, { method: "DELETE" }),
+  cancel: (id: string) => IS_WEB_MODE
+    ? webCatalogRequest(`/runs/${encodeURIComponent(id)}/cancel`, { method: "POST", signal: AbortSignal.timeout(CANCEL_REQUEST_TIMEOUT_MS) })
+    : request(`/runs/${id}/cancel`, { method: "POST", signal: AbortSignal.timeout(CANCEL_REQUEST_TIMEOUT_MS) }),
+  profiles: () => IS_WEB_MODE ? webCatalogRequest<Profile[]>("/models") : request<Profile[]>("/model-profiles"),
+  saveProfile: (profile: ProfileInput) => IS_WEB_MODE
+    ? webCatalogRequest<Profile>("/models", { method: "POST", body: JSON.stringify(profile) })
+    : request<Profile>("/model-profiles", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(profile) }),
+  setDefaultProfile: (id: string) => IS_WEB_MODE
+    ? webCatalogRequest<Profile>(`/models/${encodeURIComponent(id)}/default`, { method: "POST", body: "{}" })
+    : request<Profile>(`/model-profiles/${id}/default`, { method: "POST" }),
+  deleteProfile: (id: string) => IS_WEB_MODE
+    ? webCatalogRequest<{ ok: boolean }>(`/models/${encodeURIComponent(id)}`, { method: "DELETE" })
+    : request<{ ok: boolean }>(`/model-profiles/${id}`, { method: "DELETE" }),
+  profileApiKey: (id: string) => IS_WEB_MODE
+    ? Promise.reject(new Error("Saved API keys cannot be revealed in Web mode"))
+    : request<{ api_key: string }>(`/model-profiles/${id}/api-key`, undefined, false, true),
+  profileModels: (id: string) => IS_WEB_MODE
+    ? webCatalogRequest<ModelCatalog>(`/models/${encodeURIComponent(id)}/catalog`)
+    : request<ModelCatalog>(`/model-profiles/${id}/models`),
+  previewProfileModels: (profile: ProfileInput) => IS_WEB_MODE
+    ? webCatalogRequest<ModelCatalog>("/models/preview", { method: "POST", body: JSON.stringify(profile) })
+    : request<ModelCatalog>("/model-profiles/models/preview", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(profile) }),
+  detectProfileProtocol: (profile: ProfileInput) => IS_WEB_MODE
+    ? webCatalogRequest<ProtocolProbe>("/models/detect-protocol", { method: "POST", body: JSON.stringify(profile) })
+    : request<ProtocolProbe>("/model-profiles/models/detect-protocol", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(profile) }),
+  refreshProfileModels: (id: string) => IS_WEB_MODE
+    ? webCatalogRequest<ModelCatalog>(`/models/${encodeURIComponent(id)}/catalog/refresh`, { method: "POST", body: "{}" })
+    : request<ModelCatalog>(`/model-profiles/${id}/models/refresh`, { method: "POST" }),
+  saveModelCapability: (id: string, capability: ModelCapabilityInput) => IS_WEB_MODE
+    ? webCatalogRequest<ModelCapability>(`/models/${encodeURIComponent(id)}/capabilities`, { method: "PUT", body: JSON.stringify(capability) })
+    : request<ModelCapability>(`/model-profiles/${id}/model-capabilities`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(capability) }),
+  autoModelCapability: (id: string, modelId: string) => IS_WEB_MODE
+    ? webCatalogRequest<ModelCapability>(`/models/${encodeURIComponent(id)}/capabilities/auto`, { method: "POST", body: JSON.stringify({ model_id: modelId }) })
+    : request<ModelCapability>(`/model-profiles/${id}/model-capabilities/auto`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model_id: modelId }) }),
+  deleteModelCapability: (id: string, modelId: string) => IS_WEB_MODE
+    ? webCatalogRequest<ModelCatalog>(`/models/${encodeURIComponent(id)}/capabilities?model_id=${encodeURIComponent(modelId)}`, { method: "DELETE" })
+    : request<ModelCatalog>(`/model-profiles/${id}/model-capabilities?model_id=${encodeURIComponent(modelId)}`, { method: "DELETE" }),
   contextSettings: () => request<ContextSettings>("/context-settings"),
   saveContextSettings: (settings: ContextSettings) => request<ContextSettings>("/context-settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settings) }),
   applicationSettings: () => request<ApplicationSettings>("/application-settings"),
@@ -1428,8 +1472,12 @@ export const api = {
     false, false, (value) => validateImFeishuChannel(value, "IM channel toggle response"),
   ),
   deleteImFeishuChannel: (channelId: string) => request<{ deleted: string }>(`/im/channels/feishu/${encodeURIComponent(channelId)}`, { method: "DELETE" }),
-  projectPermissionPolicy: (id: string, signal?: AbortSignal) => request<PermissionPolicy>(`/projects/${id}/permission-policy`, { signal }),
-  saveProjectPermissionPreset: (id: string, preset: ProjectPermissionPreset) => request<PermissionPolicy>(`/projects/${id}/permission-policy`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ preset }) }),
+  projectPermissionPolicy: (id: string, signal?: AbortSignal) => IS_WEB_MODE
+    ? webCatalogRequest<PermissionPolicy>(`/projects/${encodeURIComponent(id)}/permission-policy`, { signal })
+    : request<PermissionPolicy>(`/projects/${id}/permission-policy`, { signal }),
+  saveProjectPermissionPreset: (id: string, preset: ProjectPermissionPreset) => IS_WEB_MODE
+    ? webCatalogRequest<PermissionPolicy>(`/projects/${encodeURIComponent(id)}/permission-policy`, { method: "PUT", body: JSON.stringify({ preset }) })
+    : request<PermissionPolicy>(`/projects/${id}/permission-policy`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ preset }) }),
   skills: (projectId?: string) => request<SkillCatalog>(`/skills${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`),
   skill: (scope: SkillScope, name: string, projectId?: string) => request<{ content: string }>(`/skills/${scope}/${encodeURIComponent(name)}${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`),
   saveSkill: (scope: SkillScope, name: string, content: string, projectId?: string) => request<SkillDescriptor>(`/skills/${scope}/${encodeURIComponent(name)}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content, project_id: projectId }) }),
@@ -1438,7 +1486,9 @@ export const api = {
   installLocalSkill: (input: LocalSkillInstall) => request<SkillDescriptor>("/skills/install/local", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
   installGitSkill: (input: GitSkillInstall) => request<SkillDescriptor>("/skills/install/git", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
   refreshGitSkill: (scope: SkillScope, name: string, projectId?: string) => request<SkillDescriptor>(`/skills/${scope}/${encodeURIComponent(name)}/refresh`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ project_id: projectId }) }),
-  agents: (projectId?: string) => request<AgentCatalog>(`/agents${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`),
+  agents: (projectId?: string) => IS_WEB_MODE
+    ? webCatalogRequest<AgentCatalog>(`/agents${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`)
+    : request<AgentCatalog>(`/agents${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`),
   agent: (scope: AgentScope, name: string, projectId?: string) => request<{ content: string }>(`/agents/${scope}/${encodeURIComponent(name)}${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`),
   saveAgent: (scope: MutableAgentScope, name: string, content: string, projectId?: string) => request<AgentDescriptor>(`/agents/${scope}/${encodeURIComponent(name)}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content, project_id: projectId }) }),
   deleteAgent: (scope: MutableAgentScope, name: string, projectId?: string) => request<{ ok: boolean }>(`/agents/${scope}/${encodeURIComponent(name)}${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "DELETE" }),
@@ -1465,7 +1515,8 @@ export const api = {
   closeMcpServerConnection: (scope: McpScope, serverId: string, connectionId: string, projectId?: string) => request<{ ok: boolean; connections: McpConnection[] }>(`/mcp/servers/${scope}/${encodeURIComponent(serverId)}/connections/${encodeURIComponent(connectionId)}/close${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "POST" }),
   closeAllMcpServerConnections: (scope: McpScope, serverId: string, projectId?: string) => request<{ closed: number; connections: McpConnection[] }>(`/mcp/servers/${scope}/${encodeURIComponent(serverId)}/connections/close-all${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "POST" }),
   events: (runId: string, handler: (event: RunEvent) => void): RunEventStream => {
-    const stream = new EventSource(`${API}/runs/${runId}/events`);
+    const eventsPath = IS_WEB_MODE ? `/api/web/v1/runs/${encodeURIComponent(runId)}/events` : `/runs/${runId}/events`;
+    const stream = new EventSource(`${API}${eventsPath}`, IS_WEB_MODE ? { withCredentials: true } : undefined);
     let ended = false;
     let stallTimer: number | undefined;
     const clearStallTimer = () => {

@@ -1,6 +1,7 @@
 import importlib
 
 import pytest
+from fastapi import FastAPI, HTTPException
 from app.product import RUNTIME_WRITE_TOKEN_HEADER, env_name
 from fastapi.testclient import TestClient
 
@@ -45,6 +46,26 @@ def test_write_with_token_passes_security_gates(client, tmp_path):
         headers={RUNTIME_WRITE_TOKEN_HEADER: main.RUNTIME_WRITE_TOKEN},
     )
     assert response.status_code == 200
+
+
+def test_web_catalog_mutations_use_session_csrf_instead_of_desktop_token(client, monkeypatch):
+    c, main = client
+    monkeypatch.setattr(main, "WEB_MODE", True)
+    web_app = FastAPI()
+
+    @web_app.middleware("http")
+    async def runtime_token_gate(request, call_next):
+        return await main.require_runtime_write_token(request, call_next)
+
+    @web_app.post("/api/web/v1/projects")
+    async def web_project_create():
+        raise HTTPException(401, "Web session required")
+
+    # An unauthenticated Web request must reach the Web route's session check;
+    # the desktop Runtime-token middleware must not intercept it first.
+    response = TestClient(web_app).post("/api/web/v1/projects", json={"name": "Example"})
+    assert response.status_code == 401
+    assert response.json()["detail"] != "Runtime request token is required"
 
 
 def test_request_token_rejects_foreign_origin(client):

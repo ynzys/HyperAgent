@@ -123,11 +123,11 @@ describe("RunTimeline", () => {
   });
 
   it("keeps the process collapsed in compact density until the reader asks", async () => {
-    vi.spyOn(api, "events");
+    vi.spyOn(api, "events").mockImplementation((_runId, _handler) => ({ close: vi.fn() }));
     render(<RunTimeline run={{ ...run, status: "running" }} approvals={[]} density="compact" />);
 
     expect(screen.getByRole("button", { name: "Show process" })).toBeInTheDocument();
-    expect(api.events).not.toHaveBeenCalled();
+    expect(api.events).toHaveBeenCalledWith("run-1", expect.any(Function));
   });
 
   it("keeps a failed process collapsed in compact density", async () => {

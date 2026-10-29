@@ -48,6 +48,53 @@ function visibleAssistantContent(content: string) {
   }
 }
 
+export function visibleStreamingEnvelopeContent(content: string) {
+  const outputStep = /"kind"\s*:\s*"output"[\s\S]*?"value"\s*:\s*"/.exec(content);
+  if (!outputStep) return "";
+  const start = outputStep.index + outputStep[0].length;
+  let value = "";
+  for (let index = start; index < content.length; index += 1) {
+    const character = content[index];
+    if (character === '"') break;
+    if (character !== "\\") {
+      value += character;
+      continue;
+    }
+    const escape = content[index + 1];
+    if (escape === undefined) break;
+    const escapedCharacters: Record<string, string> = {
+      '"': '"',
+      "\\": "\\",
+      "/": "/",
+      b: "\b",
+      f: "\f",
+      n: "\n",
+      r: "\r",
+      t: "\t",
+    };
+    if (escape in escapedCharacters) {
+      value += escapedCharacters[escape];
+      index += 1;
+      continue;
+    }
+    if (escape === "u") {
+      const hex = content.slice(index + 2, index + 6);
+      if (hex.length < 4 || !/^[\da-f]{4}$/i.test(hex)) break;
+      value += String.fromCharCode(Number.parseInt(hex, 16));
+      index += 5;
+      continue;
+    }
+    break;
+  }
+  return trimLeadingBlankLines(stripThinkingBlocks(value));
+}
+
+export function visibleAssistantMessageContent(message: Message) {
+  return message.state === "streaming"
+    ? visibleStreamingEnvelopeContent(message.content) || visibleAssistantContent(message.content)
+    : visibleAssistantContent(message.content);
+}
+
 function messageTimestamp(message: Message) {
   if (message.role === "assistant") {
     return message.state === "streaming" ? null : message.completed_at || message.created_at;
@@ -113,7 +160,7 @@ export const MessageView = memo(function MessageView({ message, onPreviewImage, 
   const sourceLabel = !assistant && message.source
     ? imSourceLabel(message.source, t)
     : null;
-  const content = assistant ? visibleAssistantContent(message.content) : visibleUserMessageContent(message.content);
+  const content = assistant ? visibleAssistantMessageContent(message) : visibleUserMessageContent(message.content);
   const timestamp = messageTimestamp(message);
   const copied = copiedMessageId === message.id;
   // A finished turn can legitimately carry no visible text: a persisted tool payload, a

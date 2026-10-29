@@ -41,8 +41,16 @@ def test_web_profile_allowlists_admin_project_owner_transfer_only(main_app, monk
     denied = asyncio.run(main_app.gate_web_profile_until_authorized(
         request_for("/api/web/v1/admin/accounts"), downstream,
     ))
+    models = asyncio.run(main_app.gate_web_profile_until_authorized(
+        request_for("/api/web/v1/models"), downstream,
+    ))
+    unrelated = asyncio.run(main_app.gate_web_profile_until_authorized(
+        request_for("/model-profiles"), downstream,
+    ))
     assert allowed.status_code == 200
     assert denied.status_code == 404
+    assert models.status_code == 200
+    assert unrelated.status_code == 404
 
 
 @pytest.mark.parametrize("route,method,payload", [

@@ -1,8 +1,9 @@
 import { useEffect, useRef, type Dispatch, type MutableRefObject } from "react";
-import { api, CANCEL_REQUEST_TIMEOUT_MS, type AgentMode, type Approval, type Message, type MessageAttachment, type Run, type RunEventStream } from "./api";
+import { api, CANCEL_REQUEST_TIMEOUT_MS, type AgentMode, type Approval, type Detail, type Message, type MessageAttachment, type Run, type RunEventStream } from "./api";
 import type { AppAction, AppState } from "./app-state";
 import { useI18n } from "./i18n";
 import { toolMayChangeWorkspace } from "./workspace-mutation";
+import { IS_WEB_MODE } from "./product";
 
 const ACTIVE_RUN_STATUSES = new Set(["queued", "resolving", "running", "waiting_approval", "resuming"]);
 const EXECUTING_RUN_STATUSES = new Set(["resolving", "running", "waiting_approval", "resuming"]);
@@ -27,6 +28,28 @@ export type PendingConversationResult = {
 
 export function streamAssistantInsertionIndex(messages: Message[], runId: string, anchorIndex: number) {
   return anchorIndex;
+}
+
+export function syncPersistedAssistantRun(current: Detail, refreshed: Detail, runId: string) {
+  if (current.conversation.id !== refreshed.conversation.id) return current;
+  const persisted = refreshed.messages.filter((message) => message.role === "assistant" && message.run_id === runId);
+  if (persisted.length === 0) return current;
+  const messages = [...current.messages];
+  for (const answer of persisted) {
+    const index = messages.findIndex((message) => message.role === "assistant" && (message.id === answer.id || message.run_id === runId));
+    if (index >= 0) {
+      const existing = messages[index];
+      messages[index] = {
+        ...answer,
+        content: existing.content.length > answer.content.length ? existing.content : answer.content,
+      };
+    } else {
+      const run = current.runs.find((item) => item.id === runId);
+      const anchorIndex = run ? messages.findIndex((message) => message.id === runAnchorMessageId(run, messages)) : messages.length - 1;
+      messages.splice(streamAssistantInsertionIndex(messages, runId, anchorIndex) + 1, 0, answer);
+    }
+  }
+  return { ...current, messages };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -234,16 +257,22 @@ export function useRunLifecycle({
   }
 
   const activeStreamsRef = useRef(new Map<string, RunEventStream>());
+  const activeWebPollTimersRef = useRef(new Map<string, number>());
+  const disposedRef = useRef(false);
   const lastEventSequenceRef = useRef(new Map<string, number>());
 
   // Close any still-open SSE stream when the component unmounts. Streams normally
   // self-close on the "end" event, but a Run that outlives the window would leak
   // its connection otherwise. This is also the pattern later SSE consumers copy.
   useEffect(() => {
+    disposedRef.current = false;
     const streams = activeStreamsRef.current;
     return () => {
+      disposedRef.current = true;
       for (const stream of streams.values()) stream.close();
       streams.clear();
+      for (const timer of activeWebPollTimersRef.current.values()) window.clearTimeout(timer);
+      activeWebPollTimersRef.current.clear();
     };
   }, []);
 
@@ -257,6 +286,9 @@ export function useRunLifecycle({
     const finishRun = async () => {
       if (finished) return;
       finished = true;
+      const pollTimer = activeWebPollTimersRef.current.get(runId);
+      if (pollTimer !== undefined) window.clearTimeout(pollTimer);
+      activeWebPollTimersRef.current.delete(runId);
       settleLiveAssistant(conversationId, runId);
       stream.close();
       activeStreamsRef.current.delete(runId);
@@ -280,6 +312,22 @@ export function useRunLifecycle({
         if (!rewatched) dispatch({ type: "MARK_CONVERSATION_RUN", conversationId, active: false, runId });
       }
     };
+    if (IS_WEB_MODE) {
+      const pollPersistedReply = async () => {
+        if (finished || disposedRef.current) return;
+        try {
+          const refreshed = await api.conversation(conversationId);
+          if (!finished && selectedConversationIdRef.current === conversationId) {
+            dispatch({ type: "SET_CONVERSATION", value: null, transform: (current) => syncPersistedAssistantRun(current, refreshed, runId) });
+          }
+        } catch {
+          // SSE remains the primary transport; a later poll can recover transient API failures.
+        } finally {
+          if (!finished && !disposedRef.current) activeWebPollTimersRef.current.set(runId, window.setTimeout(() => void pollPersistedReply(), 750));
+        }
+      };
+      activeWebPollTimersRef.current.set(runId, window.setTimeout(() => void pollPersistedReply(), 750));
+    }
     const stream = api.events(runId, (event) => {
       const sequence = event.sequence;
       if (sequence !== null) {

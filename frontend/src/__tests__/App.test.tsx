@@ -200,6 +200,7 @@ describe("App transcript scrolling", () => {
     vi.spyOn(api, "profiles").mockResolvedValue([]);
     vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
     vi.spyOn(api, "conversation").mockResolvedValue(reusableDetail);
+    const events = vi.spyOn(api, "events").mockImplementation((_runId, _handler) => ({ close: vi.fn() }));
     const send = vi.spyOn(api, "send").mockResolvedValue({
       message: { id: "message-user-3", role: "user", content: "Revised request", state: "complete", created_at: "2026-07-29T00:00:04Z", run_id: "run-2" },
       run: { id: "run-2", trigger_message_id: "message-user-3", status: "queued", sequence: 2, capability_summary: null, side_effect_event_count: 0 },
@@ -221,6 +222,7 @@ describe("App transcript scrolling", () => {
 
     await waitFor(() => expect(send).toHaveBeenCalledWith(conversation.id, "Revised request", [], [], undefined, undefined));
     expect(screen.queryByRole("textbox", { name: "Edit message" })).not.toBeInTheDocument();
+    await waitFor(() => expect(events).toHaveBeenCalledWith("run-2", expect.any(Function)));
   });
 
   it("notices a Run that a scheduled task started while the chat stayed open", async () => {
@@ -526,7 +528,7 @@ describe("App transcript scrolling", () => {
       runs: [{ ...runningDetail.runs[0], status: "waiting_approval" }],
       approvals: [approval],
     };
-    let eventHandler: ((event: Parameters<typeof api.events>[1] extends (event: infer Event) => void ? Event : never) => void) | null = null;
+    const eventHandlers: ((event: Parameters<typeof api.events>[1] extends (event: infer Event) => void ? Event : never) => void)[] = [];
     vi.spyOn(api, "projects").mockResolvedValue([project]);
     vi.spyOn(api, "profiles").mockResolvedValue([]);
     vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
@@ -534,7 +536,7 @@ describe("App transcript scrolling", () => {
       .mockResolvedValueOnce(runningDetail)
       .mockResolvedValue(waitingApprovalDetail);
     vi.spyOn(api, "events").mockImplementation((_runId, handler) => {
-      eventHandler = handler;
+      eventHandlers.push(handler);
       return { close: vi.fn() };
     });
 
@@ -542,13 +544,13 @@ describe("App transcript scrolling", () => {
     const projectExpander = await screen.findByLabelText(/(Expand|Collapse) chats for Demo/);
     if (projectExpander.getAttribute("aria-label")?.startsWith("Expand")) fireEvent.click(projectExpander);
     fireEvent.click((await screen.findByText("Existing chat")).closest("button")!);
-    await waitFor(() => expect(eventHandler).not.toBeNull());
+    await waitFor(() => expect(eventHandlers.length).toBeGreaterThan(0));
     const transcript = document.querySelector<HTMLDivElement>(".transcript")!;
     scrollTo.mockClear();
     fireEvent.scroll(transcript);
 
     await act(async () => {
-      eventHandler!({ kind: "approval_required", sequence: 1, payload: { approval } });
+      for (const handler of eventHandlers) handler({ kind: "approval_required", sequence: 1, payload: { approval } });
     });
 
     expect(await screen.findByRole("button", { name: "Approve" })).toBeInTheDocument();
@@ -666,7 +668,7 @@ describe("App transcript scrolling", () => {
     expect(screen.queryByRole("button", { name: "Show event log" })).not.toBeInTheDocument();
   });
 
-  it("shows a lightweight active indicator before side-effect events arrive", async () => {
+  it("shows the active Run timeline before side-effect events arrive", async () => {
     vi.spyOn(api, "projects").mockResolvedValue([project]);
     vi.spyOn(api, "profiles").mockResolvedValue([]);
     vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
@@ -684,10 +686,33 @@ describe("App transcript scrolling", () => {
     fireEvent.click((await screen.findByText("Existing chat")).closest("button")!);
     await screen.findByText("Just chat normally");
 
-    expect(screen.getAllByText("Run active")).toHaveLength(2);
-    expect(screen.getByText("Model is responding")).toBeInTheDocument();
-    expect(screen.queryByText(/Run #9/)).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Show event log" })).not.toBeInTheDocument();
+    expect(screen.getAllByText("Running")).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "Hide process (0)" })).toBeInTheDocument();
+    expect(document.querySelector(".run-activity-indicator")).not.toBeInTheDocument();
+  });
+
+  it("keeps the latest Run timeline mounted while conversation activity is newer than its Run summary", async () => {
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
+    const events = vi.spyOn(api, "events").mockImplementation((_runId, _handler) => ({ close: vi.fn() }));
+    vi.spyOn(api, "conversation").mockResolvedValue({
+      ...detail,
+      conversation: { ...detail.conversation, active_run_status: "running" },
+      messages: [
+        { id: "message-1", role: "user", content: "Just chat normally", state: "complete", created_at: "2026-07-29T00:00:00Z", run_id: "run-1" },
+      ],
+      runs: [{ id: "run-1", trigger_message_id: "message-1", status: "succeeded", sequence: 9, capability_summary: null, side_effect_event_count: 0 }],
+    });
+
+    render(<App />);
+    await screen.findByText("Existing chat");
+    fireEvent.click((await screen.findByText("Existing chat")).closest("button")!);
+    await screen.findByText("Just chat normally");
+
+    await waitFor(() => expect(events).toHaveBeenCalledWith("run-1", expect.any(Function)));
+    expect(screen.getByRole("button", { name: "Hide process (0)" })).toBeInTheDocument();
+    expect(document.querySelector(".run-activity-indicator")).not.toBeInTheDocument();
   });
 
   it("keeps successful Runs visible when side-effect events were recorded", async () => {

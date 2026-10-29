@@ -9,12 +9,18 @@ import { type MessageKey, useI18n } from "./i18n";
 import { MessageView, visibleUserMessageContent } from "./MessageView";
 import { RunTimeline } from "./RunTimeline";
 import { anchorCorrection, captureAnchor, captureVisibleAnchor, isPinnedToBottom, isUsableAnchor, type TranscriptAnchor } from "./transcript-anchor";
-import { runAnchorMessageId } from "./useRunLifecycle";
+import { activeRun, runAnchorMessageId } from "./useRunLifecycle";
 import type { ChatReference } from "./ChatLinkedText";
 
 const RUN_TIMELINE_TERMINAL_VISIBLE_STATUSES = new Set(["failed", "cancelled", "interrupted"]);
+const ACTIVE_RUN_STATUSES = new Set(["queued", "resolving", "running", "waiting_approval", "resuming"]);
 
 function shouldShowRunTimeline(run: Run) {
+  // Subscribe while a Run is active even before its first tool event arrives.
+  // The timeline owns an independent event stream; waiting for the primary
+  // lifecycle stream to mark a side effect made the first tool event invisible
+  // whenever that stream connected late or missed its initial frame.
+  if (ACTIVE_RUN_STATUSES.has(run.status)) return true;
   if (RUN_TIMELINE_TERMINAL_VISIBLE_STATUSES.has(run.status)) return true;
   if (run.error_code || run.error_message) return true;
   if (typeof run.side_effect_event_count !== "number") return true;
@@ -86,7 +92,31 @@ export function ConversationWorkbench({ project, detail, imBindings, loading, hi
     (approval) => approval.status === "pending" && approvableRunIds.has(approval.run_id),
   ) || [], [approvableRunIds, detail?.approvals]);
   const pendingApprovalKey = visiblePendingApprovals.map((approval) => approval.id).sort().join("\u0000");
-  const currentRun = detail && activeRunId ? detail.runs.find((run) => run.id === activeRunId) : undefined;
+  const selectedRunId = activeRunId || (detail ? activeRun(detail.runs)?.id : null);
+  const currentRun = detail && selectedRunId ? detail.runs.find((run) => run.id === selectedRunId) : undefined;
+  const latestRun = detail?.runs.reduce<Run | undefined>(
+    (latest, run) => !latest || run.sequence > latest.sequence ? run : latest,
+    undefined,
+  );
+  // A conversation can report an active Run before its Run summary refreshes.
+  // Keep the known Run mounted in that window so its timeline can replay and
+  // subscribe to tool events instead of falling back to the generic activity pill.
+  const fallbackRun = isRunning ? currentRun || latestRun : undefined;
+  const currentRunId = selectedRunId || fallbackRun?.id || null;
+  const timelineRun = currentRun && (!isRunning || ACTIVE_RUN_STATUSES.has(currentRun.status))
+    ? currentRun
+    : detail && isRunning && fallbackRun
+      ? { ...fallbackRun, status: detail.conversation.active_run_status || "running" }
+      : detail && isRunning && currentRunId
+        ? {
+          id: currentRunId,
+          trigger_message_id: [...detail.messages].reverse().find((message) => message.role === "user")?.id || "",
+          status: detail.conversation.active_run_status || "running",
+          sequence: Math.max(0, ...detail.runs.map((run) => run.sequence)) + 1,
+          capability_summary: null,
+          side_effect_event_count: 0,
+        } satisfies Run
+        : currentRun;
   const runTimelineGroups = useMemo(() => {
     const byMessage = new Map<string, Run[]>();
     const orphaned: Run[] = [];
@@ -125,7 +155,7 @@ export function ConversationWorkbench({ project, detail, imBindings, loading, hi
     message.role === "user" && detail.runs.some((run) => run.status === "queued" && (message.run_id === run.id || message.id === run.trigger_message_id))
   )).length || 0;
   const archived = detail?.conversation.lifecycle_state === "archived";
-  const showRunActivityIndicator = isRunning && visiblePendingApprovals.length === 0 && (!currentRun || !shouldShowRunTimeline(currentRun));
+  const showRunActivityIndicator = isRunning && visiblePendingApprovals.length === 0 && (!timelineRun || !shouldShowRunTimeline(timelineRun));
   const latestUserMessage = [...(detail?.messages || [])].reverse().find((message) => message.role === "user");
   const messageHistory = useMemo(() => [...(detail?.messages || [])]
     .reverse()
@@ -315,6 +345,7 @@ export function ConversationWorkbench({ project, detail, imBindings, loading, hi
             })
             : <div className="start-copy">{t("chat.ready")}</div>}
           {runTimelineGroups.orphaned.map((run) => <RunTimeline key={run.id} run={run} approvals={detail.approvals} density={chatDensity} onOpenPath={openProcessPath} />)}
+          {timelineRun && ![...runTimelineGroups.byMessage.values()].some((runs) => runs.some((run) => run.id === timelineRun.id)) && !runTimelineGroups.orphaned.some((run) => run.id === timelineRun.id) && <RunTimeline run={timelineRun} approvals={detail.approvals} density={chatDensity} onOpenPath={openProcessPath} />}
           {showRunActivityIndicator && <RunActivityIndicator status={currentRun?.status || detail.conversation.active_run_status} />}
           {visiblePendingApprovals.map((approval: Approval) => <ApprovalCard key={approval.id} approval={approval} deciding={decidingApprovalId === approval.id} onDecide={onDecideApproval} />)}
           </div>

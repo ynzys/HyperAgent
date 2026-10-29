@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import json
 import logging
+import mimetypes
 import os
 import secrets
 import sqlite3
@@ -23,9 +24,9 @@ from smtplib import SMTP, SMTP_SSL
 from typing import Callable
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.responses import FileResponse, StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .web_identity import (
     MAX_CONCURRENCY_LIMIT,
@@ -38,6 +39,13 @@ from .web_identity import (
     digest_token,
 )
 from .env_store import LocalEnvStore
+from .model_catalog import DiscoveredModel, fetch_provider_model_catalog, normalize_base_url, probe_request_protocol, PROBE_UNSUPPORTED
+from .models import (
+    ModelCapabilitySource, ModelProvider, RequestProtocol, RunSummary, TransportMode, VisionInputState,
+    is_openai_compatible_provider, normalize_model_provider, normalize_profile_base_url,
+    normalize_request_protocol_for_provider, normalize_transport_settings, official_base_url_for_provider,
+)
+from .web_project_resources import WebProjectResourceAccess
 
 logger = logging.getLogger("hydroagent.web_auth")
 SESSION_COOKIE = "__Host-hydroagent_session"
@@ -105,6 +113,11 @@ class WebProjectRenameBody(BaseModel):
     name: str = Field(min_length=1, max_length=120)
 
 
+class WebProjectPermissionPresetBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    preset: str = Field(pattern="^(controlled|full_access)$")
+
+
 class AdminProjectOwnerBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     account_id: str = Field(min_length=1, max_length=128)
@@ -114,6 +127,85 @@ class WebConversationCreateBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     model_profile_id: str | None = None
     model_id: str | None = None
+
+
+class WebConversationModelBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    model_profile_id: str | None = None
+    model_id: str | None = None
+
+
+class WebDiscoveredModelRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    model_id: str = Field(min_length=1, max_length=512)
+    context_window: int | None = Field(default=None, ge=1)
+    vision_input: bool | None = None
+
+
+class WebModelProfileRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str | None = None
+    name: str = Field(min_length=1, max_length=120)
+    provider: ModelProvider = ModelProvider.OPENAI_COMPATIBLE
+    base_url: str = Field(default="", max_length=2_000)
+    model: str = Field(default="", max_length=512)
+    api_key_env: str = Field(default="", max_length=120)
+    api_key: str | None = Field(default=None, min_length=1, max_length=10_000, exclude=True)
+    clear_api_key: bool = False
+    temperature: float = Field(default=0.2, ge=0, le=2)
+    request_protocol: RequestProtocol = RequestProtocol.CHAT_COMPLETIONS
+    transport_mode: TransportMode = TransportMode.SYSTEM
+    proxy_url: str = Field(default="", max_length=2_000)
+    is_default: bool = False
+    discovered_models: list[WebDiscoveredModelRequest] = Field(default_factory=list, max_length=1_000)
+
+    @model_validator(mode="after")
+    def normalize_profile(self) -> "WebModelProfileRequest":
+        self.name = self.name.strip()
+        self.model = self.model.strip()
+        if not self.name:
+            raise ValueError("A profile name is required")
+        if self.model:
+            self.model = self.model.strip()
+        self.provider = normalize_model_provider(self.provider)
+        self.base_url = normalize_profile_base_url(self.base_url)
+        if not self.base_url and self.provider is not ModelProvider.OPENAI_COMPATIBLE:
+            self.base_url = official_base_url_for_provider(self.provider)
+        self.transport_mode, self.proxy_url = normalize_transport_settings(self.transport_mode, self.proxy_url)
+        self.request_protocol = normalize_request_protocol_for_provider(self.provider, self.request_protocol)
+        return self
+
+
+class WebModelCapabilityRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    model_id: str = Field(min_length=1, max_length=512)
+    context_window: int | None = Field(default=None, ge=1)
+    vision_state: VisionInputState = VisionInputState.UNSUPPORTED
+
+
+class WebModelCapabilityAutoRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    model_id: str = Field(min_length=1, max_length=512)
+
+
+class WebContextUsageBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    draft: str = Field(default="", max_length=100_000)
+
+
+class WebMessageBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    content: str = Field(default="", max_length=100_000)
+    capability_refs: list[str] = Field(default_factory=list, max_length=64)
+    attachment_ids: list[str] = Field(default_factory=list, max_length=8)
+    agent_mode: str | None = Field(default=None, pattern="^(direct|delegate)$")
+    explicit_agent: str | None = Field(default=None, min_length=1, max_length=128)
+
+    @model_validator(mode="after")
+    def require_message_or_attachment(self) -> "WebMessageBody":
+        if not self.content.strip() and not self.attachment_ids:
+            raise ValueError("Enter a message or attach an image")
+        return self
 
 
 class AdminServiceGrantRequest(BaseModel):
@@ -290,15 +382,22 @@ def create_web_auth_router(
     runtime_store=None,
     web_config=None,
     runtime_service=None,
+    agent_manager=None,
 ) -> APIRouter:
     router = APIRouter(prefix="/api/web/v1/auth", tags=["web-auth"])
     catalog_router = APIRouter(prefix="/api/web/v1", tags=["web-catalog"])
     session_cookie = SESSION_COOKIE if secure_cookies else "hydroagent_dev_session"
     csrf_cookie = CSRF_COOKIE if secure_cookies else "hydroagent_dev_csrf"
     mailer = sender or RegistrationEmailSender()
+    project_resources = WebProjectResourceAccess(
+        store,
+        runtime_store,
+        Path(web_config.project_root) if web_config is not None else None,
+    )
     login_limit = login_limiter or SlidingWindowLimiter(limit=10, window_seconds=300)
     register_limit = registration_limiter or SlidingWindowLimiter(limit=5, window_seconds=3600)
     register_identity_limit = SlidingWindowLimiter(limit=3, window_seconds=3600)
+    account_run_locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
 
     def project_payload(project) -> dict[str, object]:
         return {
@@ -330,10 +429,45 @@ def create_web_auth_router(
             "completed_at": item.completed_at,
             "attachments": [{key: getattr(file, key, None) for key in ("id", "original_name", "media_type", "byte_size", "kind", "width", "height", "created_at")} for file in item.attachments],
         } for item in detail.messages]
-        runs = [{key: getattr(item, key, None) for key in ("id", "trigger_message_id", "sequence", "status", "started_at", "finished_at")} for item in detail.runs]
+        runs = []
+        for item in detail.runs:
+            capability_summary = getattr(item, "capability_summary", None)
+            runs.append({
+                key: getattr(item, key, None)
+                for key in ("id", "trigger_message_id", "sequence", "status", "error_code", "error_message", "started_at", "finished_at", "side_effect_event_count")
+            } | {
+                "capability_summary": capability_summary.model_dump(mode="json") if capability_summary is not None else None,
+            })
         approvals = [{key: getattr(item, key, None) for key in ("id", "run_id", "status", "action_kind", "requested_at", "decided_at")} for item in detail.approvals]
         artifacts = [{key: getattr(item, key, None) for key in ("id", "run_id", "kind", "display_name", "created_at")} for item in detail.artifacts]
         return {"conversation": conversation_payload(detail.conversation), "messages": messages, "runs": runs, "approvals": approvals, "artifacts": artifacts}
+
+    def model_profile_payload(profile) -> dict[str, object]:
+        key = env_store.value(profile.api_key_env) if env_store is not None else ""
+        return profile.model_dump(mode="json") | {
+            "api_key_configured": bool(key) or bool(os.environ.get(profile.api_key_env)),
+            "api_key_length": len(key or os.environ.get(profile.api_key_env, "")),
+        }
+
+    def model_catalog_payload(profile, allowed_models: set[str] | None = None) -> dict[str, object]:
+        capabilities = runtime_store.model_capabilities_for_profile(profile.id)
+        if allowed_models is not None:
+            capabilities = [item for item in capabilities if item.model_id in allowed_models]
+        return {
+            "base_url": normalize_base_url(profile.base_url),
+            "models": [item.model_id for item in capabilities],
+            "capabilities": [item.model_dump(mode="json") for item in capabilities],
+        }
+
+    async def model_access(request: Request):
+        account = await _authenticated_account(request, store, session_cookie)
+        if account.role == "admin":
+            return account, None, None
+        grant = await asyncio.to_thread(store.service_grant, account.id)
+        if not grant.service_enabled:
+            raise HTTPException(403, "Service access is not enabled")
+        allowed = set(grant.allowed_models)
+        return account, grant, allowed
 
     async def require_owned_run(run_id: str, request: Request) -> tuple[WebAccount, object]:
         account = await _authenticated_account(request, store, session_cookie)
@@ -513,6 +647,95 @@ def create_web_auth_router(
         projects = await asyncio.to_thread(runtime_store.projects, state)
         return {"items": [project_payload(project) for project in projects if project.id in project_ids]}
 
+    @catalog_router.get("/projects/{project_id}/permission-policy")
+    async def get_owned_project_permission_policy(project_id: str, request: Request):
+        account = await _authenticated_account(request, store, session_cookie)
+        if runtime_store is None:
+            raise HTTPException(503, "Project catalog is unavailable")
+        if project_id not in await asyncio.to_thread(store.owned_project_ids, account.id):
+            raise HTTPException(404, "Project not found")
+        try:
+            policy = await asyncio.to_thread(runtime_store.project_permission_policy, project_id)
+            return policy.model_dump(mode="json")
+        except KeyError as exc:
+            raise HTTPException(404, "Project not found") from exc
+
+    @catalog_router.put("/projects/{project_id}/permission-policy")
+    async def save_owned_project_permission_policy(project_id: str, body: WebProjectPermissionPresetBody, request: Request):
+        account = await _authenticated_account(request, store, session_cookie)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        if runtime_store is None:
+            raise HTTPException(503, "Project catalog is unavailable")
+        if project_id not in await asyncio.to_thread(store.owned_project_ids, account.id):
+            raise HTTPException(404, "Project not found")
+        try:
+            policy = await asyncio.to_thread(runtime_store.save_project_permission_preset, project_id, body.preset)
+            return policy.model_dump(mode="json")
+        except KeyError as exc:
+            raise HTTPException(404, "Project not found") from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @catalog_router.get("/projects/{project_id}/tree")
+    async def get_owned_project_tree(
+        project_id: str,
+        request: Request,
+        path: str = Query(default="", max_length=2_000),
+        offset: int = Query(default=0, ge=0),
+    ):
+        account = await _authenticated_account(request, store, session_cookie)
+        return await asyncio.to_thread(project_resources.tree, account.id, project_id, path, offset)
+
+    @catalog_router.get("/projects/{project_id}/resources/metadata")
+    async def get_owned_resource_metadata(
+        project_id: str,
+        request: Request,
+        path: str = Query(min_length=1, max_length=2_000),
+    ):
+        account = await _authenticated_account(request, store, session_cookie)
+        return await asyncio.to_thread(project_resources.metadata, account.id, project_id, path)
+
+    @catalog_router.get("/projects/{project_id}/resources/content")
+    async def get_owned_resource_content(
+        project_id: str,
+        request: Request,
+        path: str = Query(min_length=1, max_length=2_000),
+    ):
+        account = await _authenticated_account(request, store, session_cookie)
+        return await asyncio.to_thread(project_resources.text_content, account.id, project_id, path)
+
+    @catalog_router.get("/projects/{project_id}/resources/blob")
+    async def get_owned_resource_blob(
+        project_id: str,
+        request: Request,
+        path: str = Query(min_length=1, max_length=2_000),
+    ):
+        account = await _authenticated_account(request, store, session_cookie)
+        target = await asyncio.to_thread(project_resources.file_path, account.id, project_id, path)
+        return FileResponse(
+            target,
+            media_type=mimetypes.guess_type(target.name)[0] or "application/octet-stream",
+            headers={
+                "Cache-Control": "private, no-store",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
+    @catalog_router.get("/projects/{project_id}/resources/preview/{path:path}")
+    async def get_owned_resource_preview(project_id: str, path: str, request: Request):
+        account = await _authenticated_account(request, store, session_cookie)
+        target = await asyncio.to_thread(project_resources.file_path, account.id, project_id, path)
+        return FileResponse(
+            target,
+            media_type=mimetypes.guess_type(target.name)[0] or "application/octet-stream",
+            headers={
+                "Cache-Control": "private, no-store",
+                "X-Content-Type-Options": "nosniff",
+                "Content-Security-Policy": "sandbox; default-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'",
+            },
+        )
+
     @catalog_router.put("/admin/projects/{project_id}/owner")
     async def transfer_project_owner(project_id: str, body: AdminProjectOwnerBody, request: Request):
         actor = await _require_admin(request, store, session_cookie, admin_token)
@@ -628,6 +851,281 @@ def create_web_auth_router(
             raise HTTPException(404, "Project not found") from exc
         return {"items": [conversation_payload(item) for item in items]}
 
+    @catalog_router.get("/agents")
+    async def list_web_agents(request: Request, project_id: str | None = None):
+        account = await _authenticated_account(request, store, session_cookie)
+        if agent_manager is None:
+            raise HTTPException(503, "Agent catalog is unavailable")
+        project = None
+        if project_id is not None:
+            if runtime_store is None or project_id not in await asyncio.to_thread(store.owned_project_ids, account.id):
+                raise HTTPException(404, "Project not found")
+            try:
+                project = await asyncio.to_thread(runtime_store.project, project_id)
+            except KeyError as exc:
+                raise HTTPException(404, "Project not found") from exc
+        grant = None
+        if account.role != "admin":
+            grant = await asyncio.to_thread(store.service_grant, account.id)
+            if not grant.service_enabled:
+                raise HTTPException(403, "Service access is not enabled")
+        catalog = await asyncio.to_thread(agent_manager.catalog, project)
+        if account.role == "admin" or grant.all_agents:
+            return catalog.model_dump(mode="json")
+        allowed_names = set(grant.allowed_agents)
+        effective = [item for item in catalog.effective_agents if item.name in allowed_names]
+        visible_names = {item.name for item in effective}
+        return {
+            "distribution_agents": [item.model_dump(mode="json") for item in catalog.distribution_agents if item.name in visible_names],
+            "global_agents": [item.model_dump(mode="json") for item in catalog.global_agents if item.name in visible_names],
+            "project_agents": [item.model_dump(mode="json") for item in catalog.project_agents if item.name in visible_names],
+            "effective_agents": [item.model_dump(mode="json") for item in effective],
+            "catalog_hash": catalog.catalog_hash,
+        }
+
+    @catalog_router.get("/models")
+    async def list_web_model_profiles(request: Request):
+        account, _grant, allowed_models = await model_access(request)
+        if runtime_store is None:
+            raise HTTPException(503, "Model profile catalog is unavailable")
+        profiles = await asyncio.to_thread(runtime_store.model_profiles)
+        visible: list[tuple[object, list[object]]] = []
+        for profile in profiles:
+            capabilities = await asyncio.to_thread(runtime_store.model_capabilities_for_profile, profile.id)
+            scoped = capabilities if allowed_models is None else [item for item in capabilities if item.model_id in allowed_models]
+            if scoped:
+                visible.append((profile, scoped))
+        if account.role != "admin" and not visible:
+            return []
+        default_id = next((profile.id for profile, _ in visible if profile.is_default), visible[0][0].id if visible else None)
+        result = []
+        for profile, scoped in visible:
+            payload = model_profile_payload(profile)
+            if allowed_models is not None:
+                payload.pop("api_key_env", None)
+                payload.pop("api_key_length", None)
+                model_ids = {item.model_id for item in scoped}
+                if payload["model"] not in model_ids:
+                    payload["model"] = next((item.model_id for item in scoped), "")
+            payload["is_default"] = profile.id == default_id
+            result.append(payload)
+        return result
+
+    @catalog_router.get("/models/{profile_id}/catalog")
+    async def get_web_model_catalog(profile_id: str, request: Request):
+        _account, _grant, allowed_models = await model_access(request)
+        if runtime_store is None:
+            raise HTTPException(503, "Model profile catalog is unavailable")
+        try:
+            profile = await asyncio.to_thread(runtime_store.profile_or_raise, profile_id)
+        except KeyError as exc:
+            raise HTTPException(404, "Model profile not found") from exc
+        catalog = model_catalog_payload(profile, allowed_models)
+        if allowed_models is not None and not catalog["models"]:
+            raise HTTPException(404, "Model profile not found")
+        return catalog
+
+    @catalog_router.post("/models")
+    async def save_web_model_profile(body: WebModelProfileRequest, request: Request):
+        await _require_admin(request, store, session_cookie, admin_token)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        if runtime_store is None or env_store is None:
+            raise HTTPException(503, "Model profile storage is unavailable")
+        if not body.model:
+            raise HTTPException(422, "A model ID is required")
+        try:
+            profile_data = body.model_dump(exclude={"api_key", "clear_api_key", "discovered_models"})
+            profile = await asyncio.to_thread(runtime_store.save_profile, profile_data)
+            if body.clear_api_key:
+                env_store.remove(profile.api_key_env)
+            elif body.api_key:
+                env_store.set(profile.api_key_env, body.api_key)
+            if body.discovered_models:
+                await asyncio.to_thread(runtime_store.replace_models_for_profile, profile.id, [
+                    DiscoveredModel(model_id=item.model_id, context_window=item.context_window, vision_input=item.vision_input)
+                    for item in body.discovered_models
+                ])
+            return model_profile_payload(profile)
+        except (ValueError, KeyError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @catalog_router.post("/models/preview")
+    async def preview_web_model_catalog(body: WebModelProfileRequest, request: Request):
+        await _require_admin(request, store, session_cookie, admin_token)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        if runtime_store is None or env_store is None:
+            raise HTTPException(503, "Model profile storage is unavailable")
+        try:
+            base_url = normalize_base_url(body.base_url)
+            api_key = body.api_key or ""
+            if not api_key and body.id:
+                saved = await asyncio.to_thread(runtime_store.profile_or_raise, body.id)
+                api_key = env_store.value(saved.api_key_env)
+            if not base_url:
+                raise ValueError("Set an API URL before loading models")
+            if not api_key:
+                raise ValueError("Enter an API key before loading models")
+            models = await asyncio.to_thread(fetch_provider_model_catalog, body.provider, base_url, api_key,
+                transport_mode=body.transport_mode, proxy_url=body.proxy_url)
+            by_id = {item.model_id: item for item in models if item.model_id.strip()}
+            capabilities = [{
+                "model_id": item.model_id,
+                "context_window": item.context_window,
+                "vision_input": item.vision_input,
+                "source": "provider" if item.context_window is not None else "unknown",
+                "vision_source": "provider" if item.vision_input is not None else "unknown",
+                "vision_state": "supported" if item.vision_input else "unsupported" if item.vision_input is not None else "unknown",
+            } for item in sorted(by_id.values(), key=lambda item: item.model_id)]
+            return {"base_url": normalize_base_url(base_url), "models": [item["model_id"] for item in capabilities], "capabilities": capabilities}
+        except KeyError as exc:
+            raise HTTPException(404, "Model profile not found") from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @catalog_router.post("/models/detect-protocol")
+    async def detect_web_model_protocol(body: WebModelProfileRequest, request: Request):
+        await _require_admin(request, store, session_cookie, admin_token)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        try:
+            base_url = normalize_base_url(body.base_url)
+            if not base_url:
+                raise ValueError("Set an API URL before detecting the request protocol")
+            if not is_openai_compatible_provider(body.provider):
+                return {"base_url": base_url, "request_protocol": None, "outcome": PROBE_UNSUPPORTED}
+            api_key = body.api_key or ""
+            if not api_key and body.id and runtime_store is not None and env_store is not None:
+                saved = await asyncio.to_thread(runtime_store.profile_or_raise, body.id)
+                api_key = env_store.value(saved.api_key_env)
+            probe = await asyncio.to_thread(probe_request_protocol, base_url, api_key,
+                transport_mode=body.transport_mode, proxy_url=body.proxy_url)
+            return {"base_url": base_url, "request_protocol": probe.protocol.value if probe.protocol else None, "outcome": probe.outcome}
+        except KeyError as exc:
+            raise HTTPException(404, "Model profile not found") from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @catalog_router.post("/models/{profile_id}/catalog/refresh")
+    async def refresh_web_model_catalog(profile_id: str, request: Request):
+        await _require_admin(request, store, session_cookie, admin_token)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        if runtime_store is None or env_store is None:
+            raise HTTPException(503, "Model profile storage is unavailable")
+        try:
+            profile = await asyncio.to_thread(runtime_store.profile_or_raise, profile_id)
+            api_key = env_store.value(profile.api_key_env) or os.environ.get(profile.api_key_env, "")
+            if not normalize_base_url(profile.base_url):
+                raise ValueError("Set an API URL before loading models")
+            if not api_key:
+                raise ValueError("Save an API key before loading models")
+            models = await asyncio.to_thread(fetch_provider_model_catalog, profile.provider, normalize_base_url(profile.base_url), api_key,
+                transport_mode=profile.transport_mode, proxy_url=profile.proxy_url)
+            await asyncio.to_thread(runtime_store.replace_models_for_profile, profile.id, models)
+            return model_catalog_payload(profile)
+        except KeyError as exc:
+            raise HTTPException(404, "Model profile not found") from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @catalog_router.put("/models/{profile_id}/capabilities")
+    async def save_web_model_capability(profile_id: str, body: WebModelCapabilityRequest, request: Request):
+        await _require_admin(request, store, session_cookie, admin_token)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        if runtime_store is None:
+            raise HTTPException(503, "Model profile catalog is unavailable")
+        try:
+            await asyncio.to_thread(runtime_store.profile_or_raise, profile_id)
+            capability = await asyncio.to_thread(runtime_store.save_model_capability, profile_id, body.model_id,
+                context_window=body.context_window, vision_state=body.vision_state)
+            return capability.model_dump(mode="json")
+        except KeyError as exc:
+            raise HTTPException(404, "Model profile not found") from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @catalog_router.post("/models/{profile_id}/capabilities/auto")
+    async def auto_web_model_capability(profile_id: str, body: WebModelCapabilityAutoRequest, request: Request):
+        await _require_admin(request, store, session_cookie, admin_token)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        if runtime_store is None or env_store is None:
+            raise HTTPException(503, "Model profile storage is unavailable")
+        try:
+            profile = await asyncio.to_thread(runtime_store.profile_or_raise, profile_id)
+            api_key = env_store.value(profile.api_key_env) or os.environ.get(profile.api_key_env, "")
+            if not api_key:
+                raise HTTPException(400, "Save an API key before loading model capabilities")
+            discovered = await asyncio.to_thread(fetch_provider_model_catalog, profile.provider, normalize_base_url(profile.base_url), api_key,
+                transport_mode=profile.transport_mode, proxy_url=profile.proxy_url)
+            match = next((item for item in discovered if item.model_id == body.model_id.strip()), None)
+            if match is None:
+                raise HTTPException(400, "This endpoint does not list the requested model")
+            if match.context_window is None and match.vision_input is None:
+                raise HTTPException(400, "This endpoint advertises no model capabilities")
+            existing = await asyncio.to_thread(runtime_store.model_capability_for_profile, profile.id, body.model_id.strip())
+            if match.vision_input is None:
+                vision_state, vision_source = existing.vision_state, existing.vision_source
+            else:
+                vision_state = VisionInputState.SUPPORTED if match.vision_input else VisionInputState.UNSUPPORTED
+                vision_source = ModelCapabilitySource.PROVIDER
+            capability = await asyncio.to_thread(runtime_store.save_model_capability, profile.id, body.model_id.strip(),
+                context_window=match.context_window if match.context_window is not None else existing.context_window,
+                vision_state=vision_state,
+                source=ModelCapabilitySource.PROVIDER if match.context_window is not None else existing.source,
+                vision_source=vision_source)
+            return capability.model_dump(mode="json")
+        except KeyError as exc:
+            raise HTTPException(404, "Model profile not found") from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @catalog_router.delete("/models/{profile_id}/capabilities")
+    async def delete_web_model_capability(profile_id: str, request: Request, model_id: str = Query(..., min_length=1, max_length=512)):
+        await _require_admin(request, store, session_cookie, admin_token)
+        if runtime_store is None:
+            raise HTTPException(503, "Model profile catalog is unavailable")
+        try:
+            profile = await asyncio.to_thread(runtime_store.profile_or_raise, profile_id)
+            await asyncio.to_thread(runtime_store.delete_model_capability, profile_id, model_id)
+            return model_catalog_payload(profile)
+        except KeyError as exc:
+            raise HTTPException(404, "Model profile not found") from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @catalog_router.post("/models/{profile_id}/default")
+    async def set_web_default_model_profile(profile_id: str, request: Request):
+        await _require_admin(request, store, session_cookie, admin_token)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        if runtime_store is None:
+            raise HTTPException(503, "Model profile catalog is unavailable")
+        try:
+            return model_profile_payload(await asyncio.to_thread(runtime_store.set_default_profile, profile_id))
+        except KeyError as exc:
+            raise HTTPException(404, "Model profile not found") from exc
+
+    @catalog_router.delete("/models/{profile_id}")
+    async def delete_web_model_profile(profile_id: str, request: Request):
+        await _require_admin(request, store, session_cookie, admin_token)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        if runtime_store is None:
+            raise HTTPException(503, "Model profile catalog is unavailable")
+        try:
+            profile = await asyncio.to_thread(runtime_store.delete_profile, profile_id)
+            if env_store is not None and not await asyncio.to_thread(runtime_store.api_key_env_is_referenced, profile.api_key_env):
+                env_store.remove(profile.api_key_env)
+            return {"ok": True}
+        except KeyError as exc:
+            raise HTTPException(404, "Model profile not found") from exc
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
     @catalog_router.post("/projects/{project_id}/conversations")
     async def create_owned_conversation(project_id: str, request: Request, body: WebConversationCreateBody | None = None):
         account = await _authenticated_account(request, store, session_cookie)
@@ -638,11 +1136,30 @@ def create_web_auth_router(
         if project_id not in await asyncio.to_thread(store.owned_project_ids, account.id):
             raise HTTPException(404, "Project not found")
         try:
+            model_profile_id = body.model_profile_id if body else None
+            model_id = body.model_id if body else None
+            grant = None
+            if account.role != "admin":
+                grant = await asyncio.to_thread(store.service_grant, account.id)
+                if not grant.service_enabled:
+                    raise HTTPException(403, "Service access is not enabled")
+                if model_profile_id is None:
+                    default_profile = await asyncio.to_thread(runtime_store.default_profile)
+                    model_profile_id = default_profile.id if default_profile else None
+                if model_profile_id is None:
+                    raise HTTPException(403, "No authorized model is available")
+                try:
+                    profile = await asyncio.to_thread(runtime_store.profile_or_raise, model_profile_id)
+                except KeyError as exc:
+                    raise HTTPException(404, "Model profile not found") from exc
+                model_id = model_id or profile.model
+                if model_id not in set(grant.allowed_models) or model_id not in set(await asyncio.to_thread(runtime_store.models_for_profile, model_profile_id)):
+                    raise HTTPException(403, "Requested model is outside the authorized scope")
             item = await asyncio.to_thread(
                 runtime_store.create_conversation,
                 project_id,
-                body.model_profile_id if body else None,
-                body.model_id if body else None,
+                model_profile_id,
+                model_id,
             )
             return {"conversation": conversation_payload(item)}
         except KeyError as exc:
@@ -669,6 +1186,141 @@ def create_web_auth_router(
         except KeyError as exc:
             raise HTTPException(404, "Conversation not found") from exc
 
+    @catalog_router.patch("/conversations/{conversation_id}/model-profile")
+    async def set_owned_conversation_model(conversation_id: str, body: WebConversationModelBody, request: Request):
+        account = await _authenticated_account(request, store, session_cookie)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        if runtime_store is None:
+            raise HTTPException(503, "Conversation catalog is unavailable")
+        try:
+            summary = await asyncio.to_thread(runtime_store.conversation_summary, conversation_id)
+        except KeyError as exc:
+            raise HTTPException(404, "Conversation not found") from exc
+        if summary.project_id not in await asyncio.to_thread(store.owned_project_ids, account.id):
+            raise HTTPException(404, "Conversation not found")
+        if account.role != "admin":
+            grant = await asyncio.to_thread(store.service_grant, account.id)
+            if not grant.service_enabled:
+                raise HTTPException(403, "Service access is not enabled")
+            if body.model_profile_id is None:
+                if body.model_id is not None:
+                    raise HTTPException(403, "An authorized model profile is required")
+            else:
+                try:
+                    profile = await asyncio.to_thread(runtime_store.profile_or_raise, body.model_profile_id)
+                except KeyError as exc:
+                    raise HTTPException(404, "Model profile not found") from exc
+                requested_model = body.model_id or profile.model
+                if requested_model not in set(grant.allowed_models) or requested_model not in set(await asyncio.to_thread(runtime_store.models_for_profile, body.model_profile_id)):
+                    raise HTTPException(403, "Requested model is outside the authorized scope")
+        try:
+            item = await asyncio.to_thread(runtime_store.set_conversation_model_profile,
+                conversation_id, body.model_profile_id, body.model_id)
+            return conversation_payload(item)
+        except KeyError as exc:
+            raise HTTPException(404, "Conversation or model profile not found") from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @catalog_router.post("/conversations/{conversation_id}/context-usage")
+    async def get_owned_context_usage(conversation_id: str, body: WebContextUsageBody, request: Request):
+        account = await _authenticated_account(request, store, session_cookie)
+        if runtime_store is None or runtime_service is None:
+            raise HTTPException(503, "Context usage is unavailable")
+        try:
+            summary = await asyncio.to_thread(runtime_store.conversation_summary, conversation_id)
+        except KeyError as exc:
+            raise HTTPException(404, "Conversation not found") from exc
+        if summary.project_id not in await asyncio.to_thread(store.owned_project_ids, account.id):
+            raise HTTPException(404, "Conversation not found")
+        usage = await asyncio.to_thread(runtime_service.context_usage, conversation_id, body.draft)
+        return usage.model_dump(mode="json")
+
+    @catalog_router.post("/conversations/{conversation_id}/messages")
+    async def send_owned_message(conversation_id: str, body: WebMessageBody, request: Request):
+        account = await _authenticated_account(request, store, session_cookie)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        if runtime_store is None or runtime_service is None:
+            raise HTTPException(503, "Web Run service is unavailable")
+        try:
+            summary = await asyncio.to_thread(runtime_store.conversation_summary, conversation_id)
+        except KeyError as exc:
+            raise HTTPException(404, "Conversation not found") from exc
+        owned_projects = set(await asyncio.to_thread(store.owned_project_ids, account.id))
+        if summary.project_id not in owned_projects:
+            raise HTTPException(404, "Conversation not found")
+
+        grant = None
+        if account.role != "admin":
+            grant = await asyncio.to_thread(store.service_grant, account.id)
+            if not grant.service_enabled or not WebIdentityStore.scope_is_meaningful(grant):
+                raise HTTPException(403, "Service access is not enabled")
+            requested_agents = {ref.removeprefix("agent:") for ref in body.capability_refs if ref.startswith("agent:")}
+            if body.explicit_agent:
+                requested_agents.add(body.explicit_agent)
+            if requested_agents and not grant.all_agents and not requested_agents.issubset(set(grant.allowed_agents)):
+                raise HTTPException(403, "Requested Agent is outside the authorized scope")
+            if (not summary.model_id or summary.model_id not in grant.allowed_models
+                    or (summary.model_profile_id and summary.model_id not in await asyncio.to_thread(runtime_store.models_for_profile, summary.model_profile_id))):
+                raise HTTPException(403, "Conversation model is outside the authorized scope")
+
+        async with account_run_locks[account.id]:
+            if grant is not None:
+                active_runs = 0
+                used_tokens = 0
+                now = datetime.now(UTC)
+                month_prefix = f"{now.year:04d}-{now.month:02d}-"
+                for project_id in owned_projects:
+                    try:
+                        conversations = await asyncio.to_thread(runtime_store.conversations, project_id, "active")
+                    except TypeError:
+                        conversations = await asyncio.to_thread(runtime_store.conversations, project_id)
+                    for conversation in conversations:
+                        detail = await asyncio.to_thread(runtime_store.conversation_detail, conversation.id)
+                        for item in detail.runs:
+                            status = str(getattr(item.status, "value", item.status))
+                            if status in {"queued", "resolving", "running", "waiting_approval", "resuming"}:
+                                active_runs += 1
+                            started_at = getattr(item, "started_at", None)
+                            if grant.monthly_quota > 0 and started_at and str(started_at).startswith(month_prefix):
+                                events = await asyncio.to_thread(runtime_store.events_after, item.id, 0)
+                                used_tokens += sum(
+                                    int(payload.get("total_tokens", 0))
+                                    for _, kind, payload in events
+                                    if kind == "model_usage" and isinstance(payload, dict)
+                                    and isinstance(payload.get("total_tokens"), int)
+                                    and payload["total_tokens"] > 0
+                                )
+                if active_runs >= grant.concurrency_limit:
+                    raise HTTPException(429, "Service concurrency limit reached")
+                if grant.monthly_quota > 0 and used_tokens >= grant.monthly_quota:
+                    raise HTTPException(429, "Monthly Token quota reached")
+            try:
+                message, run, queued = await runtime_service.start(
+                    conversation_id,
+                    body.content,
+                    tuple(body.capability_refs),
+                    tuple(body.attachment_ids),
+                    agent_mode=body.agent_mode,
+                    explicit_agent=body.explicit_agent,
+                )
+            except KeyError as exc:
+                raise HTTPException(404, "Conversation or attachment not found") from exc
+            except ValueError as exc:
+                raise HTTPException(400, str(exc)) from exc
+            except RuntimeError as exc:
+                raise HTTPException(409, "Conversation is not available for a new Run") from exc
+        return {
+            "message": {key: getattr(message, key, None) for key in ("id", "conversation_id", "run_id", "role", "content", "state", "created_at", "completed_at")},
+            "run": RunSummary.from_run(
+                run,
+                side_effect_event_count=await asyncio.to_thread(runtime_store.side_effect_event_count_for_run, run.id),
+            ).model_dump(mode="json"),
+            "queued": queued,
+        }
+
     @catalog_router.get("/runs/{run_id}/event-log")
     async def get_owned_run_event_log(run_id: str, request: Request):
         await require_owned_run(run_id, request)
@@ -685,23 +1337,23 @@ def create_web_auth_router(
 
         async def source():
             iterator = runtime_service.events(run_id, after_sequence=cursor).__aiter__()
+            next_event = asyncio.create_task(anext(iterator))
             last_keepalive = time.monotonic()
             try:
                 yield ": ready\n\n"
                 while True:
-                    try:
-                        event = await asyncio.wait_for(anext(iterator), timeout=0.5)
-                    except asyncio.TimeoutError:
-                        try:
-                            await require_owned_run(run_id, request)
-                        except HTTPException:
-                            break
+                    ready, _ = await asyncio.wait({next_event}, timeout=0.5)
+                    if not ready:
                         if time.monotonic() - last_keepalive >= 15:
+                            try:
+                                await require_owned_run(run_id, request)
+                            except HTTPException:
+                                break
                             yield ": keep-alive\n\n"
                             last_keepalive = time.monotonic()
-                        if await request.is_disconnected():
-                            break
                         continue
+                    try:
+                        event = next_event.result()
                     except StopAsyncIteration:
                         break
                     try:
@@ -710,8 +1362,19 @@ def create_web_auth_router(
                         break
                     prefix = f"id: {event.sequence}\n" if event.sequence is not None else ""
                     yield f"{prefix}event: {event.kind}\ndata: {json.dumps(event.model_dump())}\n\n"
+                    # Keep the underlying async generator alive while waiting for the
+                    # next event. Cancelling anext() on a keep-alive timeout closes
+                    # async generators, which silently ended Web streams before the
+                    # first assistant_delta arrived. Desktop streams iterate directly.
+                    next_event = asyncio.create_task(anext(iterator))
                 yield "event: end\ndata: {}\n\n"
             finally:
+                if not next_event.done():
+                    next_event.cancel()
+                    try:
+                        await next_event
+                    except (asyncio.CancelledError, StopAsyncIteration):
+                        pass
                 await iterator.aclose()
 
         return StreamingResponse(source(), media_type="text/event-stream", headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
@@ -997,7 +1660,8 @@ def _grant_payload(grant: AccountServiceGrant) -> dict[str, object]:
     return {"account_id": grant.account_id, "api_enabled": grant.api_enabled, "service_enabled": grant.service_enabled,
             "all_agents": grant.all_agents,
             "allowed_agents": list(grant.allowed_agents), "allowed_models": list(grant.allowed_models),
-            "monthly_quota": grant.monthly_quota, "concurrency_limit": grant.concurrency_limit,
+            "monthly_quota": grant.monthly_quota, "monthly_quota_unit": "tokens",
+            "concurrency_limit": grant.concurrency_limit,
             "revision": grant.revision}
 
 

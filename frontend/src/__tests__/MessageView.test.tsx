@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { MessageView } from "../MessageView";
+import { MessageView, visibleAssistantMessageContent, visibleStreamingEnvelopeContent } from "../MessageView";
 
 describe("MessageView", () => {
   it("renders a user message", () => {
@@ -267,6 +267,25 @@ describe("MessageView", () => {
 
     expect(screen.getByText("已完成预览区导航修复。")) .toBeInTheDocument();
     expect(screen.queryByText(/\{"steps"/)).not.toBeInTheDocument();
+  });
+
+  it("shows the output step while its JSON envelope is still streaming in Web mode", () => {
+    const content = '{"steps":[{"kind":"output","value":"实时结果已经';
+    const message = {
+      id: "stream-envelope",
+      role: "assistant" as const,
+      content,
+      state: "streaming",
+      created_at: new Date().toISOString(),
+    };
+
+    expect(visibleAssistantMessageContent(message)).toBe("实时结果已经");
+    expect(visibleAssistantMessageContent({ ...message, content: `${content}显示。` })).toBe("实时结果已经显示。");
+  });
+
+  it("decodes escaped characters in an incomplete output envelope", () => {
+    expect(visibleStreamingEnvelopeContent('{"steps":[{"kind":"output","value":"line one\\nline \\\"two\\\"'))
+      .toBe('line one\nline "two"');
   });
 
   it("shows typing indicator when streaming with no content", () => {

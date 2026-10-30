@@ -1162,6 +1162,47 @@ class WebIdentityStore:
             )
             return cursor.rowcount == 1
 
+    def reconcile_run_quota_reservations(
+        self,
+        account_id: str,
+        *,
+        active_run_ids: set[str],
+        active_conversation_ids: set[str],
+        run_usage: dict[str, int],
+    ) -> tuple[int, int]:
+        """Close reservations whose Run or pre-Run request is no longer active."""
+
+        now = _stamp(_utcnow())
+        settled = released = 0
+        with self._lock:
+            try:
+                self._conn.execute("BEGIN IMMEDIATE")
+                rows = self._conn.execute(
+                    "SELECT id,run_id,conversation_id FROM web_run_quota_reservations "
+                    "WHERE account_id=? AND status='reserved'",
+                    (account_id,),
+                ).fetchall()
+                for row in rows:
+                    run_id = row["run_id"]
+                    if run_id and run_id not in active_run_ids:
+                        changed = self._conn.execute(
+                            "UPDATE web_run_quota_reservations SET status='settled',settled_tokens=?,settled_at=?,updated_at=? "
+                            "WHERE id=? AND status='reserved'",
+                            (max(int(run_usage.get(run_id, 0)), 0), now, now, row["id"]),
+                        ).rowcount
+                        settled += changed
+                    elif run_id is None and row["conversation_id"] not in active_conversation_ids:
+                        released += self._conn.execute(
+                            "UPDATE web_run_quota_reservations SET status='released',updated_at=? "
+                            "WHERE id=? AND status='reserved'",
+                            (now, row["id"]),
+                        ).rowcount
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+        return settled, released
+
     def set_service_grant(self, account_id: str, *, api_enabled: bool, service_enabled: bool,
                           allowed_agents: list[str], allowed_models: list[str],
                           monthly_quota: int, concurrency_limit: int, all_agents: bool = False,

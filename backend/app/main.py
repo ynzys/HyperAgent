@@ -548,10 +548,70 @@ async def _process_web_account_cleanup_jobs() -> None:
                 logger.exception("Unable to reschedule Web account cleanup job_id=%s", job.id)
 
 
+async def _reconcile_web_quota_reservations() -> None:
+    """Reconcile durable reservations after a process restart or lost Run event."""
+
+    if not WEB_MODE or WEB_IDENTITY_STORE is None:
+        return
+    for account in await asyncio.to_thread(WEB_IDENTITY_STORE.list_accounts):
+        active_run_ids: set[str] = set()
+        active_conversation_ids: set[str] = set()
+        run_usage: dict[str, int] = {}
+        project_ids = await asyncio.to_thread(WEB_IDENTITY_STORE.owned_project_ids, account.id)
+        for project_id in project_ids:
+            conversations_by_id: dict[str, Any] = {}
+            for lifecycle_state in ("active", "archived"):
+                try:
+                    conversations = await asyncio.to_thread(store.conversations, project_id, lifecycle_state)
+                except (KeyError, TypeError):
+                    continue
+                conversations_by_id.update({conversation.id: conversation for conversation in conversations})
+            for conversation in conversations_by_id.values():
+                try:
+                    detail = await asyncio.to_thread(store.conversation_detail, conversation.id)
+                except KeyError:
+                    continue
+                for run in detail.runs:
+                    status = str(getattr(run.status, "value", run.status))
+                    if status in {"queued", "resolving", "running", "waiting_approval", "resuming"}:
+                        active_run_ids.add(run.id)
+                        active_conversation_ids.add(conversation.id)
+                    tokens = 0
+                    try:
+                        events = await asyncio.to_thread(store.events_after, run.id, 0)
+                    except KeyError:
+                        events = ()
+                    for _, kind, payload in events:
+                        if kind != "model_usage" or not isinstance(payload, dict):
+                            continue
+                        total = payload.get("total_tokens")
+                        if not isinstance(total, int) or isinstance(total, bool) or total <= 0:
+                            input_tokens = payload.get("input_tokens", 0)
+                            output_tokens = payload.get("output_tokens", 0)
+                            total = (
+                                input_tokens if isinstance(input_tokens, int) and not isinstance(input_tokens, bool) else 0
+                            ) + (
+                                output_tokens if isinstance(output_tokens, int) and not isinstance(output_tokens, bool) else 0
+                            )
+                        tokens += max(total, 0)
+                    run_usage[run.id] = tokens
+        await asyncio.to_thread(
+            WEB_IDENTITY_STORE.reconcile_run_quota_reservations,
+            account.id,
+            active_run_ids=active_run_ids,
+            active_conversation_ids=active_conversation_ids,
+            run_usage=run_usage,
+        )
+
+
 async def _web_account_cleanup_loop() -> None:
+    next_quota_reconcile = 0.0
     while True:
         try:
             await _process_web_account_cleanup_jobs()
+            if time.monotonic() >= next_quota_reconcile:
+                await _reconcile_web_quota_reservations()
+                next_quota_reconcile = time.monotonic() + 30.0
         except Exception:
             logger.exception("Web account cleanup worker failed")
         await asyncio.sleep(5)

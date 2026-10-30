@@ -292,6 +292,33 @@ def test_web_run_quota_reservation_serializes_separate_sqlite_connections(tmp_pa
         first_store.close()
 
 
+def test_web_run_quota_reconciliation_closes_orphaned_reservations(tmp_path):
+    store = WebIdentityStore(tmp_path / "web-security.sqlite3")
+    try:
+        _pending, token = store.create_pending_account(
+            login="reconcile-user", email="reconcile@example.com", display_name="Reconcile User", password="reconcile-user-password"
+        )
+        account = store.verify_email(token)
+        for reservation_id, conversation_id in (("reservation-bound", "chat-bound"), ("reservation-pending", "chat-pending")):
+            store.reserve_run_quota(
+                account.id, reservation_id=reservation_id, conversation_id=conversation_id, month_key="2026-10",
+                monthly_quota=0, concurrency_limit=3, used_tokens=0, active_run_ids=set(),
+                active_conversation_ids=set(), run_usage={}, estimated_tokens=10,
+            )
+        store.bind_run_quota_reservation("reservation-bound", "run-finished")
+        assert store.reconcile_run_quota_reservations(
+            account.id, active_run_ids=set(), active_conversation_ids=set(), run_usage={"run-finished": 37}
+        ) == (1, 1)
+        rows = store._conn.execute(
+            "SELECT id,status,settled_tokens FROM web_run_quota_reservations ORDER BY id"
+        ).fetchall()
+        assert [tuple(row) for row in rows] == [
+            ("reservation-bound", "settled", 37), ("reservation-pending", "released", None),
+        ]
+    finally:
+        store.close()
+
+
 def test_web_quota_ledger_migrates_existing_v4_identity_database(tmp_path):
     path = tmp_path / "web-security.sqlite3"
     store = WebIdentityStore(path)

@@ -117,7 +117,7 @@ def test_web_run_quota_reservations_are_atomic_and_settle_idempotently(tmp_path)
         finally:
             conn.close()
         assert (status, settled_tokens) == ("settled", 42)
-        assert version == WebIdentityStore.SCHEMA_VERSION == 7
+        assert version == WebIdentityStore.SCHEMA_VERSION == 8
     finally:
         store.close()
 
@@ -144,25 +144,45 @@ def test_web_quota_compaction_reservation_settles_by_id_once(tmp_path):
         store.close()
 
 
-def test_access_key_schema_v7_migrates_from_v6_without_losing_data(tmp_path):
+def test_access_key_schema_v8_migrates_from_v7_without_losing_data(tmp_path):
     path = tmp_path / "web-security.sqlite3"
     store = WebIdentityStore(path)
     account, _ = store.create_pending_account(
         login="migration-user", email="migration@example.com", display_name="Migration User", password="migration-user-password"
     )
-    store._conn.execute("DROP TABLE service_access_keys")
-    store._conn.execute("DELETE FROM web_schema_migrations WHERE version=7")
+    store._conn.execute("DROP INDEX ix_service_access_keys_owner")
+    store._conn.execute("ALTER TABLE service_access_keys RENAME TO service_access_keys_v8")
+    store._conn.executescript(f"""
+        CREATE TABLE service_access_keys (
+            id TEXT PRIMARY KEY, owner_account_id TEXT NOT NULL REFERENCES web_accounts(id) ON DELETE CASCADE,
+            secret_hash TEXT NOT NULL UNIQUE, display_prefix TEXT NOT NULL, name TEXT NOT NULL,
+            scopes TEXT NOT NULL, allowed_agents TEXT, project_ids TEXT,
+            created_by TEXT NOT NULL REFERENCES web_accounts(id), created_at TEXT NOT NULL,
+            expires_at TEXT NOT NULL, last_used_at TEXT, revoked_at TEXT
+        );
+        INSERT INTO service_access_keys(id,owner_account_id,secret_hash,display_prefix,name,scopes,
+            allowed_agents,project_ids,created_by,created_at,expires_at,last_used_at,revoked_at)
+        SELECT 'key_existing',id,'existing-hash','ha.key_existing.','Existing', '["catalog:read"]',
+            NULL,NULL,id,'2026-10-01T00:00:00+00:00','2026-12-30T00:00:00+00:00',NULL,NULL
+        FROM web_accounts WHERE id='{account.id}';
+        DROP TABLE service_access_keys_v8;
+        CREATE INDEX ix_service_access_keys_owner ON service_access_keys(owner_account_id,created_at);
+    """)
+    store._conn.execute("DELETE FROM web_schema_migrations WHERE version=8")
     store._conn.commit()
     store.close()
 
     migrated = WebIdentityStore(path)
     try:
         versions = [row[0] for row in migrated._conn.execute("SELECT version FROM web_schema_migrations ORDER BY version")]
-        assert versions[-1] == 7
-        assert versions == list(range(1, 8))
+        assert versions[-1] == 8
+        assert versions == list(range(1, 9))
         assert migrated.account(account.id) is not None
         columns = {row["name"] for row in migrated._conn.execute("PRAGMA table_info(service_access_keys)")}
         assert {"secret_hash", "owner_account_id", "scopes", "expires_at", "revoked_at"}.issubset(columns)
+        expires_column = next(row for row in migrated._conn.execute("PRAGMA table_info(service_access_keys)") if row["name"] == "expires_at")
+        assert expires_column["notnull"] == 0
+        assert migrated.list_service_access_keys(account.id)[0]["id"] == "key_existing"
     finally:
         migrated.close()
 
@@ -178,7 +198,7 @@ def test_access_key_authentication_checks_hash_expiry_revocation_and_current_gra
             account.id, api_enabled=True, service_enabled=True, allowed_agents=["writer"],
             allowed_models=["model-a"], monthly_quota=1000, concurrency_limit=1, actor_account_id=account.id,
         )
-        raw_key = "ha2.key_test.secret-value"
+        raw_key = "ha.key_test.secret-value"
         item = store.create_service_access_key(
             account.id, key_id="key_test", secret_hash=digest_token(raw_key), display_prefix=raw_key[:32],
             name="test", scopes=["catalog:read"], allowed_agents=["writer"], project_ids=None,
@@ -190,8 +210,24 @@ def test_access_key_authentication_checks_hash_expiry_revocation_and_current_gra
             "allowed_agents": ["writer"], "project_ids": None, "expires_at": item["expires_at"],
         }
         assert store._conn.execute("SELECT last_used_at FROM service_access_keys WHERE id='key_test'").fetchone()[0]
-        assert store.authenticate_service_access_key("ha2.key_test.wrong-secret") is None
+        legacy_key = "ha2.key_legacy.secret-value"
+        store.create_service_access_key(
+            account.id, key_id="key_legacy", secret_hash=digest_token(legacy_key), display_prefix="ha2.key_legacy.",
+            name="previous format", scopes=["catalog:read"], allowed_agents=["writer"], project_ids=None,
+            expires_at=(datetime.now(UTC) + timedelta(days=1)).isoformat(), created_by=account.id,
+        )
+        assert store.authenticate_service_access_key(legacy_key)["account_id"] == account.id
+        assert store.authenticate_service_access_key("ha.key_test.wrong-secret") is None
         assert store.authenticate_service_access_key("ha1.key_test.secret-value") is None
+
+        permanent_key = "ha.key_permanent.permanent-secret"
+        permanent_item = store.create_service_access_key(
+            account.id, key_id="key_permanent", secret_hash=digest_token(permanent_key),
+            display_prefix="ha.key_permanent.", name="permanent", scopes=["catalog:read"],
+            allowed_agents=["writer"], project_ids=None, expires_at=None, created_by=account.id,
+        )
+        assert permanent_item["expires_at"] is None and permanent_item["status"] == "active"
+        assert store.authenticate_service_access_key(permanent_key)["expires_at"] is None
 
         store.set_service_grant(
             account.id, api_enabled=False, service_enabled=True, allowed_agents=["writer"],
@@ -202,7 +238,7 @@ def test_access_key_authentication_checks_hash_expiry_revocation_and_current_gra
             account.id, api_enabled=True, service_enabled=True, allowed_agents=["writer"],
             allowed_models=["model-a"], monthly_quota=1000, concurrency_limit=1, actor_account_id=account.id,
         )
-        expired_key = "ha2.key_expired.expired-secret"
+        expired_key = "ha.key_expired.expired-secret"
         store.create_service_access_key(
             account.id, key_id="key_expired", secret_hash=digest_token(expired_key), display_prefix=expired_key[:32],
             name="expired", scopes=["catalog:read"], allowed_agents=None, project_ids=None,
@@ -277,7 +313,7 @@ def test_web_quota_ledger_migrates_existing_v4_identity_database(tmp_path):
             ).fetchone()
         finally:
             conn.close()
-        assert version == WebIdentityStore.SCHEMA_VERSION == 7
+        assert version == WebIdentityStore.SCHEMA_VERSION == 8
         assert table is not None
     finally:
         migrated.close()

@@ -771,6 +771,13 @@ class Store:
             row = self.conn.execute("SELECT * FROM embedded_agent_sessions WHERE conversation_id = ?", (conversation_id,)).fetchone()
         return dict(row) if row else None
 
+    def delete_embedded_agent_session(self, session_id: str, app_id: str) -> None:
+        self.conn.execute(
+            "DELETE FROM embedded_agent_sessions WHERE session_id = ? AND app_id = ?",
+            (session_id, app_id),
+        )
+        self.conn.commit()
+
     def _migrate_model_profiles_to_provider_registry(self) -> None:
         """Normalize legacy provider labels into the explicit provider registry."""
 

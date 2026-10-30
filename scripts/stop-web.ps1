@@ -1,4 +1,4 @@
-# 停止实验 Web API 与 Web UI
+﻿# 停止实验 Web API 与 Web UI
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot "product.ps1")

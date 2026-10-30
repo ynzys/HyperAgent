@@ -123,7 +123,7 @@ class PermissionChangeRequest:
 class WebIdentityStore:
     """Web-only SQLite store with independent schema versioning."""
 
-    SCHEMA_VERSION = 7
+    SCHEMA_VERSION = 8
 
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
@@ -334,6 +334,41 @@ class WebIdentityStore:
                     """
                 )
                 version = 7
+            if version < 8:
+                self._conn.executescript(
+                    """
+                    BEGIN IMMEDIATE;
+                    DROP INDEX IF EXISTS ix_service_access_keys_owner;
+                    ALTER TABLE service_access_keys RENAME TO service_access_keys_v7;
+                    CREATE TABLE service_access_keys (
+                        id TEXT PRIMARY KEY,
+                        owner_account_id TEXT NOT NULL REFERENCES web_accounts(id) ON DELETE CASCADE,
+                        secret_hash TEXT NOT NULL UNIQUE,
+                        display_prefix TEXT NOT NULL,
+                        name TEXT NOT NULL,
+                        scopes TEXT NOT NULL,
+                        allowed_agents TEXT,
+                        project_ids TEXT,
+                        created_by TEXT NOT NULL REFERENCES web_accounts(id),
+                        created_at TEXT NOT NULL,
+                        expires_at TEXT,
+                        last_used_at TEXT,
+                        revoked_at TEXT
+                    );
+                    INSERT INTO service_access_keys(
+                        id,owner_account_id,secret_hash,display_prefix,name,scopes,allowed_agents,
+                        project_ids,created_by,created_at,expires_at,last_used_at,revoked_at
+                    ) SELECT id,owner_account_id,secret_hash,display_prefix,name,scopes,allowed_agents,
+                        project_ids,created_by,created_at,expires_at,last_used_at,revoked_at
+                    FROM service_access_keys_v7;
+                    DROP TABLE service_access_keys_v7;
+                    CREATE INDEX ix_service_access_keys_owner ON service_access_keys(owner_account_id,created_at);
+                    INSERT OR IGNORE INTO web_schema_migrations(version,applied_at)
+                        VALUES(8,strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+                    COMMIT;
+                    """
+                )
+                version = 8
 
     @staticmethod
     def _account(row: sqlite3.Row) -> WebAccount:
@@ -695,7 +730,7 @@ class WebIdentityStore:
         now = _stamp(_utcnow())
         revoked_at = row["revoked_at"]
         expires_at = row["expires_at"]
-        status = "revoked" if revoked_at else "expired" if expires_at <= now else "active"
+        status = "revoked" if revoked_at else "expired" if expires_at is not None and expires_at <= now else "active"
         return {
             "id": row["id"],
             "name": row["name"],
@@ -713,7 +748,7 @@ class WebIdentityStore:
     def create_service_access_key(
         self, account_id: str, *, key_id: str, secret_hash: str, display_prefix: str, name: str,
         scopes: list[str], allowed_agents: list[str] | None, project_ids: list[str] | None,
-        expires_at: str, created_by: str,
+        expires_at: str | None, created_by: str,
     ) -> dict[str, object]:
         normalized_name = " ".join(name.strip().split())
         normalized_scopes = sorted(set(scopes))
@@ -736,7 +771,7 @@ class WebIdentityStore:
                 if account["role"] != "admin" and agents is not None and not account["all_agents"] and not set(agents).issubset(granted_agents):
                     raise IdentityError("Access Key Agent scope exceeds the account grant")
                 active_count = self._conn.execute(
-                    "SELECT COUNT(*) FROM service_access_keys WHERE owner_account_id=? AND revoked_at IS NULL AND expires_at>?",
+                    "SELECT COUNT(*) FROM service_access_keys WHERE owner_account_id=? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>?)",
                     (account_id, now),
                 ).fetchone()[0]
                 if active_count >= MAX_ACCESS_KEYS_PER_ACCOUNT:
@@ -744,7 +779,7 @@ class WebIdentityStore:
                 self._conn.execute(
                     "INSERT INTO service_access_keys(id,owner_account_id,secret_hash,display_prefix,name,scopes,allowed_agents,project_ids,created_by,created_at,expires_at) "
                     "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                    (key_id, account_id, secret_hash, f"ha2.{key_id}.", normalized_name, json.dumps(normalized_scopes),
+                    (key_id, account_id, secret_hash, display_prefix, normalized_name, json.dumps(normalized_scopes),
                      json.dumps(agents) if agents is not None else None, json.dumps(projects) if projects is not None else None,
                      created_by, now, expires_at),
                 )
@@ -799,7 +834,7 @@ class WebIdentityStore:
 
     def authenticate_service_access_key(self, raw_key: str) -> dict[str, object] | None:
         parts = raw_key.split(".") if isinstance(raw_key, str) else []
-        if len(parts) != 3 or parts[0] != "ha2" or not parts[1] or not parts[2]:
+        if len(parts) != 3 or parts[0] not in {"ha", "ha2"} or not parts[1] or not parts[2]:
             return None
         now = _utcnow()
         now_text = _stamp(now)
@@ -811,7 +846,7 @@ class WebIdentityStore:
                 "LEFT JOIN account_service_grants g ON g.account_id=a.id WHERE k.id=?",
                 (parts[1],),
             ).fetchone()
-            if (row is None or row["revoked_at"] is not None or row["expires_at"] <= now_text
+            if (row is None or row["revoked_at"] is not None or (row["expires_at"] is not None and row["expires_at"] <= now_text)
                     or row["account_status"] != "active" or not row["api_enabled"] or not row["service_enabled"]
                     or not secrets.compare_digest(str(row["secret_hash"]), digest)):
                 return None

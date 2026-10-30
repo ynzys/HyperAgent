@@ -37,6 +37,11 @@ def test_access_key_scope_maps_conversation_attachment_upload_routes():
         assert _service_access_key_scope(path, "GET") is None
 
 
+def test_access_key_scope_maps_model_profile_catalog_reads():
+    assert _service_access_key_scope("/api/web/v1/models/profile-a/catalog", "GET") == "catalog:read"
+    assert _service_access_key_scope("/api/web/v1/models/profile-a/catalog", "POST") is None
+
+
 def _client(tmp_path, *, mailer=None, **kwargs):
     store = WebIdentityStore(tmp_path / "web-security.sqlite3")
     app = FastAPI()
@@ -205,6 +210,39 @@ def _active_account(store, client, *, login="alice", role="user"):
     return account.id
 
 
+def test_web_agent_service_session_list_uses_runtime_store(tmp_path):
+    identity = WebIdentityStore(tmp_path / "web-security.sqlite3")
+    runtime = Store(tmp_path / "runtime.sqlite3")
+    project_path = tmp_path / "project"
+    project_path.mkdir()
+    project = runtime.open_project(str(project_path))
+    manager = SimpleNamespace(status=lambda _project: {"status": "ready", "agent_name": "geotech-workbench"})
+    app = FastAPI()
+    app.state.web_public_origin = ORIGIN
+    app.include_router(create_web_auth_router(
+        identity, public_origin=ORIGIN, secure_cookies=False, runtime_store=runtime,
+        app_integration_manager=manager,
+    ))
+    client = TestClient(app)
+    try:
+        account_id = _active_account(identity, client)
+        identity.set_project_owner(project.id, account_id)
+        runtime.ensure_agent_service_app(account_id, "Web account: alice")
+        conversation = runtime.create_conversation(project.id)
+        runtime.upsert_embedded_agent_session({
+            "session_id": "session-a", "app_id": account_id, "external_key": "geotech:session-a",
+            "conversation_id": conversation.id, "project_id": project.id,
+            "agent_name": "geotech-workbench", "context": "",
+        })
+
+        response = client.get(f"/api/web/v1/projects/{project.id}/agent-service/sessions")
+
+        assert response.status_code == 200
+        assert [item["session_id"] for item in response.json()["items"]] == ["session-a"]
+    finally:
+        client.close()
+
+
 def test_web_model_profiles_are_admin_managed_and_scoped_to_granted_models(tmp_path):
     identity = WebIdentityStore(tmp_path / "web-security.sqlite3")
     runtime = Store(tmp_path / "runtime.sqlite3")
@@ -236,7 +274,7 @@ def test_web_model_profiles_are_admin_managed_and_scoped_to_granted_models(tmp_p
         assert client.get(f"/api/web/v1/models/{profile['id']}/catalog").json()["models"] == ["model-a", "model-b"]
 
         user_id = _active_account(identity, client, login="alice")
-        identity.set_service_grant(user_id, api_enabled=False, service_enabled=True,
+        identity.set_service_grant(user_id, api_enabled=True, service_enabled=True,
             allowed_agents=[], allowed_models=["model-b"], monthly_quota=0, concurrency_limit=1,
             actor_account_id=admin_id)
         visible_profiles = client.get("/api/web/v1/models")
@@ -245,6 +283,23 @@ def test_web_model_profiles_are_admin_managed_and_scoped_to_granted_models(tmp_p
         assert visible_profiles.json()[0]["model"] == "model-b"
         visible_catalog = client.get(f"/api/web/v1/models/{profile['id']}/catalog")
         assert visible_catalog.json()["models"] == ["model-b"]
+
+        key_id = "key_model_catalog"
+        raw_key = f"ha.{key_id}.test-secret"
+        identity.create_service_access_key(
+            user_id, key_id=key_id, secret_hash=digest_token(raw_key),
+            display_prefix=f"ha.{key_id}.", name="model catalog client",
+            scopes=["catalog:read"], allowed_agents=None, project_ids=None,
+            expires_at=None, created_by=admin_id,
+        )
+        with TestClient(app) as bearer_client:
+            key_catalog = bearer_client.get(
+                f"/api/web/v1/models/{profile['id']}/catalog",
+                headers={"Authorization": f"Bearer {raw_key}"},
+            )
+            assert key_catalog.status_code == 200
+            assert key_catalog.json()["models"] == ["model-b"]
+
         denied_write = client.post("/api/web/v1/models", headers=_csrf(client), json={"name": "No", "model": "model-x"})
         assert denied_write.status_code == 403
         assert client.get(f"/api/web/v1/models/{profile['id']}/api-key").status_code == 404
@@ -409,7 +464,7 @@ def test_web_access_keys_are_one_time_scoped_hashed_and_owner_managed(tmp_path):
         result = created.json()
         plaintext = result["access_key"]
         item = result["item"]
-        assert plaintext.startswith(f"ha2.{item['id']}.")
+        assert plaintext.startswith(f"ha.{item['id']}.")
         assert item["name"] == "CI client"
         assert item["status"] == "active"
         assert item["scopes"] == ["catalog:read", "runs:create", "sessions:read"]
@@ -419,7 +474,7 @@ def test_web_access_keys_are_one_time_scoped_hashed_and_owner_managed(tmp_path):
         row = store._conn.execute("SELECT secret_hash,display_prefix FROM service_access_keys WHERE id=?", (item["id"],)).fetchone()
         assert row["secret_hash"] == digest_token(plaintext)
         assert row["secret_hash"] != plaintext
-        assert row["display_prefix"] == f"ha2.{item['id']}."
+        assert row["display_prefix"] == f"ha.{item['id']}."
         assert plaintext.removeprefix(row["display_prefix"]) not in str(item)
 
         listed = client.get("/api/web/v1/me/access-keys")
@@ -438,7 +493,7 @@ def test_web_access_keys_are_one_time_scoped_hashed_and_owner_managed(tmp_path):
             assert bearer_client.post("/api/web/v1/projects/project-a/conversations", headers=bearer).status_code == 403
             assert bearer_client.get("/api/web/v1/auth/me", headers=bearer).status_code == 403
             assert bearer_client.get("/api/web/v1/me/access-keys", headers=bearer).status_code == 403
-            assert bearer_client.get("/api/web/v1/projects", headers={"Authorization": "Bearer ha2.invalid.value"}).status_code == 401
+            assert bearer_client.get("/api/web/v1/projects", headers={"Authorization": "Bearer ha.invalid.value"}).status_code == 401
             assert client.get("/api/web/v1/projects", headers=bearer).status_code == 400
         finally:
             bearer_client.close()
@@ -449,6 +504,12 @@ def test_web_access_keys_are_one_time_scoped_hashed_and_owner_managed(tmp_path):
         assert invalid_scope.status_code == 422
         foreign_project = client.post("/api/web/v1/me/access-keys", headers=_csrf(client), json={**payload, "project_ids": ["project-b"]})
         assert foreign_project.status_code == 404
+
+        permanent_payload = {key: value for key, value in payload.items() if key != "expires_in_days"}
+        permanent = client.post("/api/web/v1/me/access-keys", headers=_csrf(client), json=permanent_payload)
+        assert permanent.status_code == 200
+        assert permanent.json()["item"]["expires_at"] is None
+        assert store.authenticate_service_access_key(permanent.json()["access_key"])["expires_at"] is None
 
         revoked = client.post(f"/api/web/v1/me/access-keys/{item['id']}/revoke", headers=_csrf(client))
         assert revoked.status_code == 200

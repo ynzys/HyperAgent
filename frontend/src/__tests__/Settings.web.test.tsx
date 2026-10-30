@@ -9,7 +9,7 @@ vi.mock("../product", async (importOriginal) => ({
 }));
 
 vi.mock("../WebAuthGate", () => ({
-  WebAuthGate: () => <><header className="settings-page-header"><h1>账号</h1></header><div data-testid="embedded-account-content">账号内容</div></>,
+  WebAuthGate: ({ accessKeysOnly = false }: { accessKeysOnly?: boolean }) => <><header className="settings-page-header"><h1>{accessKeysOnly ? "API Key" : "账号"}</h1></header><div data-testid={accessKeysOnly ? "embedded-access-key-content" : "embedded-account-content"}>{accessKeysOnly ? "密钥内容" : "账号内容"}</div></>,
 }));
 
 import { Settings } from "../Settings";
@@ -71,6 +71,31 @@ describe("Web Settings", () => {
     expect(screen.getByRole("button", { name: "账号" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("button", { name: "Model configurations" })).not.toHaveAttribute("aria-current", "page");
     expect(screen.queryByRole("button", { name: "Environment" })).not.toBeInTheDocument();
+  });
+
+  it("opens API Key management from its own settings section for regular users", () => {
+    render(<Settings
+      profiles={[]}
+      theme="dark"
+      resolvedTheme="dark"
+      accent="neutral"
+      chatDensity="standard"
+      webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }}
+      webAccount={account}
+      onClose={vi.fn()}
+      onThemeChange={vi.fn()}
+      onAccentChange={vi.fn()}
+      onChatDensityChange={vi.fn()}
+      onWebCapabilityDefaultsChange={vi.fn()}
+      onSaved={vi.fn().mockResolvedValue(undefined)}
+      onPermissionSaved={vi.fn()}
+    />);
+
+    fireEvent.click(screen.getByRole("button", { name: "API Key" }));
+
+    expect(screen.getByRole("heading", { name: "API Key", level: 1 })).toBeInTheDocument();
+    expect(screen.getByTestId("embedded-access-key-content")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "API Key" })).toHaveAttribute("aria-current", "page");
   });
 
   it("keeps Web credentials write-only in the administrator settings page", async () => {

@@ -13,7 +13,6 @@ import { ScheduleSettings } from "./ScheduleSettings";
 import { ImSettings } from "./ImSettings";
 import { AudioTranscriptionSettings } from "./AudioTranscriptionSettings";
 import { VideoUnderstandingSettings } from "./VideoUnderstandingSettings";
-import { AgentServiceAppSettings } from "./AgentServiceAppSettings";
 import { WebAuthGate } from "./WebAuthGate";
 import { IS_WEB_MODE } from "./product";
 import { localeLabels, type LocalePreference, type MessageKey, SUPPORTED_LOCALES, useI18n } from "./i18n";
@@ -123,7 +122,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
   const { preference, setPreference, t } = useI18n();
   const permissionTitle = (preset: ProjectPermissionPreset) => preset === "controlled" ? t("settings.permissionControlled") : t("settings.permissionFullAccess");
   const permissionDetail = (preset: ProjectPermissionPreset) => preset === "controlled" ? t("settings.permissionControlledDetail") : t("settings.permissionFullAccessDetail");
-  const [section, setSection] = useState<"models" | "context" | "web" | "im" | "audio" | "video" | "environment" | "permissions" | "skills" | "agents" | "mcp" | "schedules" | "appearance" | "updates" | "agent-apps" | "account">(IS_WEB_MODE ? "account" : "models");
+  const [section, setSection] = useState<"models" | "context" | "web" | "im" | "audio" | "video" | "environment" | "permissions" | "skills" | "agents" | "mcp" | "schedules" | "appearance" | "updates" | "account" | "accessKeys">(IS_WEB_MODE ? "account" : "models");
   const [selectedId, setSelectedId] = useState<string | null>(
     profiles.find((profile) => profile.is_default)?.id || profiles[0]?.id || null,
   );
@@ -136,7 +135,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
   // Web users only receive settings that are meaningful for their own account
   // and projects. Keep the desktop surface unchanged and let administrators
   // retain the full service-level settings surface.
-  const userVisibleSections = new Set(["permissions", "appearance", "account"]);
+  const userVisibleSections = new Set(["permissions", "appearance", "account", "accessKeys"]);
 
   useEffect(() => {
     if (!IS_WEB_MODE || canManageServiceSettings || userVisibleSections.has(section)) return;
@@ -915,6 +914,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
         <span className="settings-navigation-label">{t("settings.title")}</span>
         <nav className="settings-navigation-list" aria-label={t("settings.sections")}>
           {canViewAccountSettings && <button type="button" className={section === "account" ? "selected" : ""} onClick={() => setSection("account")} aria-current={section === "account" ? "page" : undefined}><UserRound size={16} /><span>账号</span></button>}
+          {canViewAccountSettings && <button type="button" className={section === "accessKeys" ? "selected" : ""} onClick={() => setSection("accessKeys")} aria-current={section === "accessKeys" ? "page" : undefined}><KeyRound size={16} /><span>API Key</span></button>}
           {canManageServiceSettings && <button type="button" className={section === "models" ? "selected" : ""} onClick={() => setSection("models")} aria-current={section === "models" ? "page" : undefined}><Settings2 size={16} /><span>{t("settings.models")}</span></button>}
           {canManageServiceSettings && <>
             <button type="button" className={section === "context" ? "selected" : ""} onClick={() => setSection("context")} aria-current={section === "context" ? "page" : undefined}><Gauge size={16} /><span>{t("settings.context")}</span></button>
@@ -933,7 +933,6 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
           </>}
           <button type="button" className={section === "appearance" ? "selected" : ""} onClick={() => setSection("appearance")} aria-current={section === "appearance" ? "page" : undefined}><Palette size={16} /><span>{t("settings.appearance")}</span></button>
           {canManageServiceSettings && <button type="button" className={section === "updates" ? "selected" : ""} onClick={() => setSection("updates")} aria-current={section === "updates" ? "page" : undefined}><Download size={16} /><span>{t("settings.updates")}</span>{startupUpdate?.available && <span className="settings-nav-update-dot" role="status" title={t("settings.updateAvailable")} aria-label={t("settings.updateAvailable")} />}</button>}
-          {canManageServiceSettings && IS_WEB_MODE && <button type="button" className={section === "agent-apps" ? "selected" : ""} onClick={() => setSection("agent-apps")} aria-current={section === "agent-apps" ? "page" : undefined}><KeyRound size={16} /><span>应用接入</span></button>}
       </nav>
       <div className="settings-navigation-foot">
         <button type="button" className="settings-back settings-back-footer" onClick={onClose}><CornerDownLeft size={16} /> <span>{t("settings.backToApp")}</span></button>
@@ -942,7 +941,9 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
     <section className="settings-content" aria-label={t("settings.title")}>
       {section === "account" ? <section className="settings-page">
         <WebAuthGate embedded embeddedAccount={webAccount} onAuthenticated={(account) => { onWebAccountChange?.(account); if (!account) onClose(); }} />
-      </section> : section === "agent-apps" ? <AgentServiceAppSettings /> : section === "models" ? <section className="settings-page">
+      </section> : section === "accessKeys" ? <section className="settings-page">
+        <WebAuthGate embedded accessKeysOnly embeddedAccount={webAccount} onAuthenticated={(account) => { onWebAccountChange?.(account); if (!account) onClose(); }} />
+      </section> : section === "models" ? <section className="settings-page">
         <header className="settings-page-header"><div><span className="eyebrow">{t("settings.runtime")}</span><h1>{canManageServiceSettings ? t("settings.models") : t("settings.availableModels")}</h1><p>{canManageServiceSettings ? t("settings.manageProfiles") : t("settings.availableModelsDescription")}</p></div></header>
         <div className="profile-layout">
           <aside className="profile-list">

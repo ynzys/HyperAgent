@@ -654,6 +654,8 @@ if WEB_MODE and WEB_CONFIG is not None and WEB_IDENTITY_STORE is not None:
         web_config=WEB_CONFIG,
         runtime_service=service,
         agent_manager=agent_manager,
+        mcp_manager=mcp_manager,
+        app_integration_manager=app_integration_manager,
     ))
 
 # External Agent clients are explicitly registered. Credential hashes and
@@ -1213,6 +1215,8 @@ async def gate_web_profile_until_authorized(request: Request, call_next):
     if not WEB_MODE:
         return await call_next(request)
     path = request.url.path
+    if path.startswith(("/agent/v1/", "/admin/agent-service-apps")):
+        return JSONResponse(status_code=404, content={"detail": "Not found"})
     if _is_web_disabled_runtime_route(request):
         return JSONResponse(status_code=404, content={"detail": "Not found"})
     if path == "/health" or path.startswith("/api/web/v1/auth/"):
@@ -1226,6 +1230,8 @@ async def gate_web_profile_until_authorized(request: Request, call_next):
             "/api/web/v1/runs",
             "/api/web/v1/approvals",
             "/api/web/v1/attachments/",
+            "/api/web/v1/agent-service/sessions/",
+            "/api/web/v1/agent-service/runs/",
             "/api/web/v1/me/access-keys",
             "/api/web/v1/admin/projects/",
             "/api/web/v1/models",

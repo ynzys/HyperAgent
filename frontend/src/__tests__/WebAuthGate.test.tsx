@@ -11,7 +11,7 @@ vi.mock("../api", () => ({ api: { agents: vi.fn(), profiles: vi.fn(), profileMod
 const account = (role: "admin" | "user"): WebAccount => ({ id: "account-1", login: "tester", email: "tester@example.com", display_name: "Tester", role, status: "active", email_verified: true, api_enabled: true });
 const permissions = { account: account("user"), grant: { account_id: "account-1", api_enabled: true, service_enabled: false, all_agents: false, allowed_agents: [], allowed_models: [], monthly_quota: 0, concurrency_limit: 1, revision: 1 }, projects: [], effective: { api_access: true, service_grant: false }, requests: [] };
 const request = (id: string, status: string, kind: WebPermissionRequest["kind"] = "api_access"): WebPermissionRequest => ({ id, account_id: id, kind, payload: {}, status, created_at: "2026-10-29T00:00:00Z", reviewed_by: status === "pending" ? null : "admin", reviewed_at: status === "pending" ? null : "2026-10-29T00:01:00Z" });
-const accessKey: WebAccessKey = { id: "key_123", name: "CI", display_prefix: "ha2.key_123.", scopes: ["runs:create"], allowed_agents: null, project_ids: null, status: "active", created_at: "2026-10-29T00:00:00Z", expires_at: "2027-01-27T00:00:00Z", last_used_at: null, revoked_at: null };
+const accessKey: WebAccessKey = { id: "key_123", name: "CI", display_prefix: "ha.key_123.", scopes: ["runs:create"], allowed_agents: null, project_ids: null, status: "active", created_at: "2026-10-29T00:00:00Z", expires_at: "2027-01-27T00:00:00Z", last_used_at: null, revoked_at: null };
 
 describe("embedded Web account settings", () => {
   beforeEach(() => {
@@ -21,7 +21,7 @@ describe("embedded Web account settings", () => {
     vi.mocked(api.projects).mockResolvedValue([]);
     vi.mocked(api.webAuth.permissions).mockResolvedValue(permissions);
     vi.mocked(api.webAuth.accessKeys).mockResolvedValue({ items: [] });
-    vi.mocked(api.webAuth.createAccessKey).mockResolvedValue({ access_key: "ha2.key_123.secret-once", item: accessKey });
+    vi.mocked(api.webAuth.createAccessKey).mockResolvedValue({ access_key: "ha.key_123.secret-once", item: accessKey });
     vi.mocked(api.webAuth.revokeAccessKey).mockResolvedValue({ item: { ...accessKey, status: "revoked", revoked_at: "2026-10-29T01:00:00Z" } });
     vi.mocked(api.webAuth.smtpSettings).mockResolvedValue({ host: "", port: 465, tls: "implicit", from_address: "", username: "", password_configured: false });
     vi.mocked(api.webAuth.adminPermissionRequests).mockResolvedValue({ items: [] });
@@ -40,31 +40,43 @@ describe("embedded Web account settings", () => {
     expect(api.webAuth.me).not.toHaveBeenCalled();
   });
 
-  it("creates an access Key, shows the plaintext once, and lists only its safe prefix", async () => {
+  it("creates a permanent all-scope access Key on its dedicated page and shows plaintext once", async () => {
     vi.mocked(api.webAuth.permissions).mockResolvedValue({
       ...permissions,
       grant: { ...permissions.grant, service_enabled: true },
       effective: { api_access: true, service_grant: true },
     });
-    render(<WebAuthGate embedded embeddedAccount={account("user")} />);
+    render(<WebAuthGate embedded accessKeysOnly embeddedAccount={account("user")} />);
 
     fireEvent.change(await screen.findByLabelText("名称"), { target: { value: "CI" } });
     fireEvent.change(screen.getByLabelText("当前密码"), { target: { value: "current-password" } });
-    fireEvent.click(screen.getByRole("button", { name: "创建访问 Key" }));
+    fireEvent.click(screen.getByRole("button", { name: "创建 API Key" }));
 
-    expect(await screen.findByText("ha2.key_123.secret-once")).toBeInTheDocument();
-    expect(screen.getByText("ha2.key_123.…")).toBeInTheDocument();
-    expect(api.webAuth.createAccessKey).toHaveBeenCalledWith(expect.objectContaining({ name: "CI", password: "current-password", expires_in_days: 90 }));
+    expect(await screen.findByText("ha.key_123.secret-once")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "复制 API Key" })).toBeInTheDocument();
+    expect(screen.getByText("ha.key_123.…")).toBeInTheDocument();
+    expect(api.webAuth.createAccessKey).toHaveBeenCalledWith(expect.objectContaining({
+      name: "CI", password: "current-password", expires_in_days: null,
+      scopes: ["catalog:read", "sessions:read", "sessions:create", "sessions:update", "sessions:delete", "runs:create", "runs:read", "runs:cancel", "approvals:decide", "attachments:read", "attachments:write", "agent-service:sync"],
+    }));
   });
 
-  it("revokes an active access Key from the account page", async () => {
+  it("revokes an active access Key from its dedicated page", async () => {
     vi.mocked(api.webAuth.accessKeys).mockResolvedValue({ items: [accessKey] });
-    render(<WebAuthGate embedded embeddedAccount={account("user")} />);
+    render(<WebAuthGate embedded accessKeysOnly embeddedAccount={account("user")} />);
 
     fireEvent.click(await screen.findByRole("button", { name: "撤销" }));
     await waitFor(() => expect(api.webAuth.revokeAccessKey).toHaveBeenCalledWith("key_123"));
     expect(await screen.findByText("已撤销")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "撤销" })).not.toBeInTheDocument();
+  });
+
+  it("keeps API Key management out of the account permissions page", async () => {
+    render(<WebAuthGate embedded embeddedAccount={account("user")} />);
+
+    expect(await screen.findByRole("heading", { name: "我的权限与资源" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "API Key" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "创建 API Key" })).not.toBeInTheDocument();
   });
 
   it("shows an explicit all-Agent grant in the account summary", async () => {

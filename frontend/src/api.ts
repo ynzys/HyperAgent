@@ -333,7 +333,6 @@ export type PermissionDecision = "allow" | "interrupt" | "deny";
 export type ExecutionBackend = "filesystem" | "local_shell";
 export type ProjectPermissionPreset = "controlled" | "full_access";
 export type WebSearchProvider = "duckduckgo" | "tavily";
-export type AgentServiceApp = { id: string; name: string; status: "pending" | "active" | "revoked"; manage_integration?: boolean; credential_prefix?: string | null; created_at: string; updated_at: string; last_used_at?: string | null; revoked_at?: string | null };
 export type PermissionPolicy = {
   execution_backend: ExecutionBackend;
   filesystem_read: PermissionDecision;
@@ -1065,7 +1064,7 @@ export type WebAccessKey = {
   project_ids: string[] | null;
   status: "active" | "expired" | "revoked";
   created_at: string;
-  expires_at: string;
+  expires_at: string | null;
   last_used_at: string | null;
   revoked_at: string | null;
 };
@@ -1075,7 +1074,7 @@ export type WebAccessKeyCreate = {
   scopes: string[];
   allowed_agents?: string[] | null;
   project_ids?: string[] | null;
-  expires_in_days: number;
+  expires_in_days: number | null;
 };
 
 async function webAuthRequest<T>(path: string, init?: RequestInit): Promise<T> {
@@ -1336,14 +1335,6 @@ async function snapshotProjectImageAttachment(conversationId: string, projectId:
 
 export const api = {
   webAuth,
-  agentServiceApps: () => request<{ items: AgentServiceApp[] }>("/admin/agent-service-apps", undefined, false, true),
-  saveAgentServiceAppPermissions: (id: string, manageIntegration: boolean) => request<{ app: AgentServiceApp }>(`/admin/agent-service-apps/${encodeURIComponent(id)}/permissions`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ manage_integration: manageIntegration }) }, false, true),
-  agentServiceProjectVisibility: () => request<{ show_projects: boolean }>("/admin/agent-service-apps/visibility", undefined, false, true),
-  saveAgentServiceProjectVisibility: (showProjects: boolean) => request<{ show_projects: boolean }>("/admin/agent-service-apps/visibility", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ visible: showProjects }) }, false, true),
-  createAgentServiceApp: (name: string) => request<{ app: AgentServiceApp; api_key: string }>("/admin/agent-service-apps", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) }, false, true),
-  rotateAgentServiceAppKey: (id: string) => request<{ app: AgentServiceApp; api_key: string }>(`/admin/agent-service-apps/${encodeURIComponent(id)}/credential`, { method: "POST" }, false, true),
-  revokeAgentServiceAppKey: (id: string) => request<{ app: AgentServiceApp }>(`/admin/agent-service-apps/${encodeURIComponent(id)}/revoke`, { method: "POST" }, false, true),
-  deleteAgentServiceApp: (id: string) => request<{ id: string; deleted: boolean }>(`/admin/agent-service-apps/${encodeURIComponent(id)}`, { method: "DELETE" }, false, true),
   audioTranscriptionProfiles: () => request<AudioTranscriptionProfile[]>("/audio-transcription-profiles"),
   saveAudioTranscriptionProfile: (profile: AudioTranscriptionProfileInput) => request<AudioTranscriptionProfile>("/audio-transcription-profiles", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(profile) }),
   activateAudioTranscriptionProfile: (id: string) => request<AudioTranscriptionProfile>(`/audio-transcription-profiles/${id}/activate`, { method: "POST" }),

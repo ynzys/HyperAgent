@@ -26,6 +26,7 @@ class IntegrationRequest(BaseModel):
     server_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
     mcp_url: str = Field(max_length=2_000)
     mcp_bearer: str = Field(min_length=1, max_length=4_096, repr=False)
+    model_ids: list[str] = Field(default_factory=list, max_length=100)
 
     @field_validator("mcp_url")
     @classmethod
@@ -43,6 +44,14 @@ class IntegrationRequest(BaseModel):
         if any(c in value for c in ("\r", "\n", "${")):
             raise ValueError("Invalid MCP credential")
         return value
+
+    @field_validator("model_ids")
+    @classmethod
+    def validate_model_ids(cls, value: list[str]) -> list[str]:
+        normalized = sorted({item.strip() for item in value if isinstance(item, str) and item.strip()})
+        if len(normalized) != len(value):
+            raise ValueError("Model IDs must be unique, non-empty strings")
+        return normalized
 
 
 class AppIntegrationManager:
@@ -129,7 +138,7 @@ class AppIntegrationManager:
             receipt = {"status": "ready", "scope": "project", "project_id": project.id,
                     "agent_name": profile.name, "agent_version": profile.version,
                     "content_hash": profile.content_hash, "server_id": body.server_id,
-                    "tools": sorted(set(tools))}
+                    "tools": sorted(set(tools)), "model_ids": body.model_ids}
             with commit_lock:
                 # Revocation/rotation during a network test must prevent the pending write.
                 authorize()

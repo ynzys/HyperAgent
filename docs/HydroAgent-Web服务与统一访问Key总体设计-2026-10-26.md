@@ -37,9 +37,9 @@ HydroAgent Web 是由管理员配置、发布和运营的 Agent 服务。普通�
 | D02 | 只有一套新增的服务访问 Key 模型 | 使用场景只是标签；统一创建、验证、限权、撤销和审计 |
 | D03 | 管理员授权账号，账号可查看自己的有效权限并在许可内管理自己的 Key | 普通用户创建 Key 不等于授权应用接入或配置平台能力；权限可见不等于可自行提权 |
 | D04 | 平台管理权限不放入普通服务 Key | 管理员账号的 Key 也不自动继承管理员控制台权限 |
-| D05 | Web session 与访问 Key 是不同认证方式，汇入同一业务授权 | Cookie 用于网页与控制台；Key 用于 Agent Service；凭据不互相替代 |
+| D05 | Web session 与访问 Key 是不同认证方式，汇入同一业务授权 | Cookie 用于网页与控制台；Key 用于客户端 API；凭据不互相替代 |
 | D06 | 模型、MCP、Agent、Skill 的管理与发布只对管理员开放 | 用户只拿已发布能力的安全视图，项目拥有权不授予配置编辑权 |
-| D07 | 旧 App Key 通过兼容适配纳入统一 Key 服务 | 保留旧请求头、格式、摘要和原有资源/能力范围，不强制客户端改造 |
+| D07 | 普通客户端统一使用账号访问 Key | 客户端允许配合修改；旧 App Key 协议不作为长期兼容产品 |
 | D08 | 不因统一 Key 而合并旧应用数据范围 | 保留旧 app_id 命名空间；归属转换必须显式确认，不能自动扩权 |
 | D09 | 权限、文件、事件、后台任务与工具执行共同隔离 | 登录页和前端隐藏不足以证明多用户安全 |
 | D10 | 单个 Web SQLite 与单个服务执行进程 | 无法通过增加 ASGI workers 直接扩容，容量通过有界调度和实测确定 |
@@ -56,7 +56,7 @@ HydroAgent Web 是由管理员配置、发布和运营的 Agent 服务。普通�
 | 业务库 schema 29 没有 Web 用户所有权 | `store.py:234` 起 | 新增身份/授权关系，原始 Store 查询不能直接成为公开 API |
 | 模型 Profile 全局共享，部分设置为 singleton | `store.py` | 平台配置与个人偏好分开，普通用户不可修改全局配置 |
 | 当前写令牌是服务实例级，浏览器可获取 | `main.py:984`、`main.py:1615`、`frontend/src/api.ts:987` | Web 使用账号 session/CSRF，不暴露 Runtime request token |
-| 旧 App Key 为 `ha1.<app_id>.<secret>`，只存摘要 | `main.py:641–666` | 兼容原摘要验证，不可能也不应恢复明文重签 |
+| 旧 App Key 为 `ha1.<app_id>.<secret>`，只存摘要 | `main.py:641–666` | 作为历史凭据停止认证，不可能也不应恢复明文重签 |
 | 旧应用有 app_id、状态、manage_integration 和 app 内会话归属 | `agent-service-integration.md`、`store.py` | 按兼容范围保留，不从用户角色自动推导集成权限 |
 | `/health` 返回路径、数据库与通道统计 | `main.py:1596` | 公开接口只返回最小健康信息，诊断归管理面 |
 | 全局 Run 与 IM 通知向订阅者广播 | `service.py:679`、`main.py:3236/3687` | 服务器按资源范围分发，不能依赖浏览器过滤 |
@@ -82,7 +82,7 @@ flowchart TB
   ADM[平台管理员] --> AA[管理员 session 与角色校验]
   AA --> MG[平台管理与能力发布]
   C[脚本 / CLI / 自建客户端 / 业务系统] --> KA[统一访问 Key 验证]
-  OLD[现有 ha1 客户端] --> LC[兼容解析与旧授权范围]
+  OLD[客户端更新后使用 ha Bearer Key] --> LC[账号授权与 Key scope]
   LC --> KA
   WA --> CT[调用上下文]
   KA --> CT
@@ -179,7 +179,7 @@ Key 签发/限制放宽需近期 session 重新认证；Key 自身不能创建/�
 
 ### 6.2 凭据格式、传输与存储
 
-目标统一接口采用 `Authorization: Bearer <access-key>`。新格式建议 `ha2.<key-id>.<random-secret>`，版本前缀只表示格式，不表示个人或应用；secret 至少 256 bit 随机。key-id 是公开查找标识，仍须通过摘要常量时间校验秘密，不能仅凭前缀或 ID 认证。
+目标统一接口采用 `Authorization: Bearer <access-key>`。Key 格式为 `ha.<key-id>.<random-secret>`；secret 至少 256 bit 随机。key-id 是公开查找标识，仍须通过摘要常量时间校验秘密，不能仅凭前缀或 ID 认证。已签发的 `ha2` Key 在过期或撤销前继续验证，所有新签发值只使用 `ha.`。
 
 数据库只保存秘密的安全摘要、脱敏展示标识和元数据，不保存可读回的明文。创建/轮换仅一次返回原值，响应与界面不缓存、不记日志。响应丢失后无法读回，只能撤销/重新签发。平台应限制每账号有效 Key 数量，建议首轮上限 10，按实际需要调整。
 
@@ -264,7 +264,7 @@ erDiagram
 | `web_accounts` | id、login_key UNIQUE、display_name、password_hash、status、role、api_enabled、authz_revision | 账号身份与服务授权资格 |
 | `auth_sessions` | id、account_id、token_hash UNIQUE、expires_at、revoked_at、last_interaction_at | 浏览器会话，支持按账号撤销 |
 | `account_action_tokens` | token_hash、account_id、purpose、expires_at、consumed_at | 邀请、密码重置一次消费 |
-| `service_access_keys` | id、owner_account_id、secret_hash、name、scopes、expires_at、revoked_at、format_version、created_by | 唯一新增访问 Key 模型；兼容未绑定记录的 owner 暂可为空，但必须有明确 legacy binding |
+| `service_access_keys` | id、owner_account_id、secret_hash、name、scopes、expires_at、revoked_at、format_version、created_by | 唯一访问 Key 模型；每把 Key 必须归属一个账号，不存放旧 App 凭据 |
 | `key_resource_grants` | key_id、resource_scope/project_id、allowed_agents、限额 | Key 对账号权限的进一步收窄，缺省策略明确 |
 | `account_service_grants` | account_id、agent/model 集合、策略 revision、额度 | 管理员授予的可用服务集合 |
 | `web_project_owners` | project_id PK FK、owner_account_id NOT NULL、created_at | 新 Web 账号项目归属，索引支持账号列表 |
@@ -326,37 +326,29 @@ namespace 为服务端认可的非认证隔离维度；新账号默认 `default`
 
 旧接入继续按 `(legacy_app_id, external_key)` 去重，通过兼容绑定映射到独立 namespace。不能把几个旧应用映射到同一账号后按 external_key 合并会话，也不能因为 owner 相同使原旧 Key 访问其他应用或账号的全部会话。
 
-## 10. 现有 App Key 与集成的兼容方案
+## 10. 旧 App Key 退场
 
-### 10.1 保留协议，统一验证和管理
+### 10.1 普通客户端迁移到账号 Key
 
-现有 `X-HydroAgent-App-Key`、`ha1.<app_id>.<secret>`、SHA-256 摘要、app_id、external_key、会话 ID 及已有调用响应合同保留。格式版本和兼容字段只是旧协议标记，界面新增概念统一称“访问 Key”。
+普通客户端通过账号页创建访问 Key，以 `Authorization: Bearer` 调用 `/api/web/v1/*`。不再创建独立 App 身份，也不再接受 `X-HydroAgent-App-Key` 或 `ha1.<app_id>.<secret>`。
 
-统一认证服务接受新 Bearer 载体，并为旧请求头提供明确适配：先按格式选择验证器，验证成功后输出统一 KeyContext。无效旧 Key 不能回退为新 Key 或 Cookie；同时提交多个 API 凭据载体明确拒绝。
+Web profile 对 `/agent/v1/*` 与 `/admin/agent-service-apps/*` 返回 404。客户端改用账号 Key 的 Web API；Key 只代表所属账号，并受账号授权、scope、项目/Agent 范围和账号额度约束。Key 名称仅是用途备注，不创建额外身份或数据空间。
 
-旧凭据摘要不复制成两个可独立启停的权威源。迁移窗口由适配器读取原 agent_service_apps 凭据字段；完成已确认的原子迁移后，统一凭据表成为权威，旧管理端点通过 facade 写同一服务。credential_source/binding_state 决定唯一来源，启动校验状态，不能“两个来源任意一个通过就允许”。
+旧 App Key 和 app 记录保留在 Runtime 数据库中供历史数据处置，不再签发或认证；旧会话与项目不会自动并入某个用户账号。如需保留历史内容，必须显式确认归属并迁入账号资源目录。
 
-旧已撤销/删除记录不会恢复 active；原摘要无法推导明文，因此兼容不要求客户端先换 Key。旧轮换/撤销接口仍执行原语义，并与新管理列表、缓存失效同步。一次性新 Key 返回仅限获授权操作者。
+曾签发的 `ha2` 账号 Key 属于同一账号 Key 模型的旧字符串格式，在到期或撤销前继续有效；不可恢复的明文不做格式重写，用户可新建 `ha.` Key 后撤销旧值。
 
-### 10.2 归属与状态迁移
+### 10.2 历史资源归属
 
-已有应用 scope 在升级后继续保持原边界，不根据“是谁注册的”自动归给其个人账户，也不为全部旧接入自动创建可登录账号。未确认归属的兼容 Key 可继续按原 scope 验证，普通账号页面看不到其内容；这是一段迁移状态，不是另开一套新 Key 产品。
+旧 App 项目、会话和配置不根据创建管理员自动归给其个人账号，也不为每个旧接入创建用户账号。历史内容在明确归属前继续隔离，普通账号不能看到。
 
 管理员可经显式映射把旧 scope 托管到指定资源账号，并保留该 Key 的原项目/namespace 限制与额度分组。映射不等于向该 Key 开放账号全部数据，也不默认把原应用内容展示给托管人的个人网页；内容访问授权需要另行确认。若无法确定合适长期拥有者，可保持兼容绑定，直到服务账号/归属转交方案完成。
 
 映射前先核对停用、配额、已有任务和内容可见性变化。映射后账号停用按已确认规则影响该 scope；映射前仅管理人的停用不改变旧接入。旧应用状态、Key 轮换、主体停服与取消已接受 Run 是不同操作，不能用一个复合布尔值代替。
 
-### 10.3 manage_integration 是额外授权，不是第二种 Key
+### 10.3 Agent 与 MCP 配置边界
 
-现有 `/agent/v1/app` 是旧接入身份回执，继续按其原合同提供；新通用身份接口可以返回 key_id、owner 的安全信息与有效 scope，不伪造 app_id。
-
-现有 `/agent/v1/integration` 的 Agent/MCP 同步只对管理员明确批准的绑定范围开放。`manage_integration` 在统一授权服务中适配为限定资源的特殊 grant；普通用户自建的访问 Key 没有此 grant，也不能通过改 scope、文件名或 Agent 请求参数获得它。
-
-关闭 manage_integration 只禁止后续配置同步，保留已有合法会话调用。同步前/网络发现后/提交前复查 Key 与 grant，保留既有 Profile 限制：拒绝原生工具、不声明 builtin/skills/scripts/model，仅调用声明的本范围 MCP。既有声明工具直接执行、不等待 Web 管理员审批的合同保留。
-
-经明确批准的回环/内网 MCP 可以继续使用；公开网页检索的公共地址限制不能一刀切替代此 grant 的出口范围。新增收紧通过显式配置和迁移评审实施。全局模型/MCP/Agent/Skill 管理权不因该 grant 开放。
-
-新用户正常使用已发布 Agent 不经过集成同步。这保留原有客户端价值，同时使“是否能管理特定集成”成为权限差异，而不是 Key 产品类型差异。
+`/agent/v1/integration` 和 `manage_integration` 属于旧应用接入合同，Web profile 下线。客户端使用账号 Key 只能调用账号获准的项目、已发布 Agent 与模型；模型、MCP、Agent、Skill 的配置继续由管理员设置页维护，不从 Key scope 推导配置管理权。
 
 ## 11. 执行、凭据与网络边界
 
@@ -530,12 +522,12 @@ RPO ≤ 24 小时、RTO ≤ 2 小时可作待演练目标，不是已验证 SLA�
 | 阶段 | 交付 | 退出条件 |
 |---|---|---|
 | P0 设计与盘点 | 本文、170 路由清单、Key/资源合同、迁移映射方案、容量模型 | 不存在两套新 Key/双状态权威/未分类入口，账号与旧 scope 关系明确 |
-| P1 入口与兼容骨架 | app factory、Web/管理/服务路由 allow-list、统一 Context、旧认证适配 | 旧 App Key 与桌面合同回归；未完成新认证时仅本地验证 |
+| P1 入口与兼容骨架 | app factory、Web/管理/服务路由 allow-list、统一 Context | Web 与桌面合同回归；未完成新认证时仅本地验证 |
 | P2 账号与资源隔离 | 登录/CSRF/MFA 基础、账号授权、ScopedRepository、owner 迁移、DTO | A/B、两个旧接入、列表/批量/下载/SSE 归属测试通过 |
-| P3 统一访问 Key | 一张新增 Key 主表、账号 API 资格、本人/管理 Key 操作、scope、撤销、共同额度 | 一个账号多 Key 可用；跨 Key 重试、范围收窄、旧协议兼容、禁止管理提权全部通过 |
+| P3 统一访问 Key | 一张 Key 主表、账号 API 资格、本人/管理 Key 操作、scope、撤销、共同额度 | 一个账号多 Key 可用；跨 Key 重试、范围收窄、旧入口拒绝、禁止管理提权全部通过 |
 | P4 执行与可靠运行 | ServiceExecutionPolicy、出站凭据、文件/网络限制、调度/额度、定向事件 | 网页与 Key 同上限；子 Agent/后台无旁路，故障与恢复用例通过 |
 | P5 产品闭环 | 用户/管理员界面、Key 使用示例、迁移/恢复工具与双模式回归 | 真实浏览器从建账号到网页/API 完成同一 Agent 任务闭环 |
-| G1 受控内测 | P1–P5 全部产物和报告 | 统一 Key 属于本轮闭环；已有客户端无需重注册/换 Key，基础隔离与恢复演练通过 |
+| G1 受控内测 | P1–P5 全部产物和报告 | 统一 Key 属于本轮闭环；客户端改用账号 Bearer Key，基础隔离与恢复演练通过 |
 | P6 专项与正式交付 | 新定时/IM/隔离预览专项、生产 MFA/HTTPS、容量/监控、运维手册 | 每项独立验收后启用，不捆绑未完成能力；公网门禁全部通过 |
 | 后续扩展 | OIDC、服务账号、协作、用户出站凭据、E2 沙箱、多实例 | 单独 ADR、权限/迁移与端到端测试，不作为首期隐含依赖 |
 
@@ -543,13 +535,13 @@ RPO ≤ 24 小时、RTO ≤ 2 小时可作待演练目标，不是已验证 SLA�
 
 ### 18.1 模块建议
 
-`bootstrap/ServiceContainer` 装配显式模式；`web/auth` 管 session/账户；公共 `access_keys` 管所有服务 Key 和兼容解析；`authorization/scoped_repository` 管资源/scope/grant；`execution_context/service_execution_policy` 管执行边界；`credential_resolver` 管出站凭据；`dispatcher/quotas` 管准入；`event_projector/event_router` 管输出与分发；各入口 router/DTO 只做其合同适配。
+`bootstrap/ServiceContainer` 装配显式模式；`web/auth` 管 session/账户；公共 `access_keys` 管账号服务 Key；`authorization/scoped_repository` 管资源/scope/grant；`execution_context/service_execution_policy` 管执行边界；`credential_resolver` 管出站凭据；`dispatcher/quotas` 管准入；`event_projector/event_router` 管输出与分发；各入口 router/DTO 只做其合同适配。
 
 模块路径实施前按现有依赖调整，不必一次全仓重构。按 AGENTS.md，修改任一函数/类/方法前做 GitNexus upstream impact、报告高风险与 d=1 调用者；修改后做 detect_changes 范围核验，提交前完成仓库要求。
 
 ### 18.2 必须通过的验证矩阵
 
-测试至少包含普通账号 A/B、管理员、A 的两个范围不同 Key、B Key、管理员服务 Key、两个旧 ha1 接入及其集成、未映射项目、撤销/过期 Key。
+测试至少包含普通账号 A/B、管理员、A 的两个范围不同 Key、B Key、管理员服务 Key、旧 App Key 路由拒绝、未映射项目、撤销/过期 Key。
 
 | 类别 | 必测场景 | 判定 |
 |---|---|---|
@@ -558,16 +550,16 @@ RPO ≤ 24 小时、RTO ≤ 2 小时可作待演练目标，不是已验证 SLA�
 | 管理隔离 | 普通/管理员服务 Key 直调管理 API，用户调 project-scope 模型/MCP/Agent/Skill 配置 | 全部拒绝；只允许安全已发布目录 |
 | 资源范围 | A/B 互访，同账号受限 Key 访问其他项目，列表/计数/批量/附件/HEAD/Range/下载/SSE | 无越权内容/元数据；非法批量无部分写入 |
 | 网页/API 一致 | 同账号两个入口访问相同项目/会话，多 Key 并发、总预算、Key 删除后网页读内容 | 同归属/总额度；Key 删除不删业务数据；不得绕过总并发 |
-| 幂等/namespace | 跨 Key 轮换重试，同键异 body，同名 external_key 跨账号/旧接入 | 去重正确，结果仍须当前授权；旧应用会话不合并 |
-| 兼容 | 原 ha1/header/hash/response、revoked/deleted、原轮换/撤销、未绑定旧 scope | 不换 Key、不复活、不扩大范围、不受创建管理员登出影响 |
-| 特殊 grant | manage_integration 开关/提交前撤销、原 MCP 直执行、普通 Key 调同步接口 | 保留原批准合同；普通 Key 无配置同步/全局管理权 |
+| 幂等/namespace | 跨 Key 轮换重试，同键异 body | 去重正确，结果仍须当前授权 |
+| 旧入口 | 旧 ha1/header、`/agent/v1` 和应用管理路径 | 全部 fail-closed；历史记录不认证、不自动转移归属 |
+| 特殊 grant | 普通 Key 调模型/MCP/Agent 配置接口 | 拒绝配置管理；仅管理员管理平台能力 |
 | 执行路径 | Controlled 归一化、子 Agent/脚本/MCP、手动压缩/提取、审批取消竞态 | 无宿主执行/权限旁路；全部经过执行与额度准入 |
 | 文件/网络 | 路径编码/UNC/ADS/symlink/junction/竞态，history/thread 猜测，SSRF/DNS/重定向 | 不读写其他资源、不泄露出站秘密，精确出口生效 |
 | 主动内容/上传 | HTML/SVG/PDF/Markdown、票据重放、慢提取/压缩炸弹/扫描故障 | 主站身份隔离；staging/输出有界；未扫描不当作安全 |
 | 事件/浏览器 | 旧事件投影、raw interrupt、通知范围、慢流/重连、撤销、A→B 异步回填 | 无跨范围/跨身份串流；序号回放与 resync 可恢复 |
 | 故障/清理 | 各提交点崩溃、checkpoint/业务不一致、未知外部副作用、删除失败重试 | 不盲目重放；对账与清理有结果，不留下可访问孤儿 |
 | 后台来源 | 定时 DST/catch-up/停用，IM 签名/重放/审批人与绑定代次 | 委托明确且可撤销，无隐式管理员权限 |
-| 迁移/恢复 | 真实旧库混合数据、归属未确认、重跑、旧 Key 范围、备份后撤销 | 不合并资源/扩权/复活 Key；不能对账时不开外部 API |
+| 迁移/恢复 | 真实旧库混合数据、归属未确认、重跑、旧 Key 撤销、备份后撤销 | 不合并资源/扩权/复活 Key；不能对账时不开外部 API |
 | 桌面/UI | 本地模型/Key/原生功能/聊天/SSE/更新、各页计算样式、移动/键盘/读屏 | 桌面合同与 token 基线无回归，权限入口正确 |
 
 初始性能目标：约定负载下普通列表/详情服务端 P95 ≤ 300 ms，事件落库到客户端 P95 ≤ 1 秒，撤销流兜底 ≤ 15 秒，24 小时运行无无界队列/内存/临时文件增长。外部 Provider 首响应单独测量，这些目标尚未压测，不应作为当前 SLA。
@@ -576,7 +568,7 @@ RPO ≤ 24 小时、RTO ≤ 2 小时可作待演练目标，不是已验证 SLA�
 
 ## 19. 当前默认项、剩余决策与资料
 
-已由本轮讨论明确的方向：开放自助注册并验证邮箱；用户可自行注销，管理员可停用或删除账号；普通用户能查看自己的权限、资源和 Key 有效范围，可申请权限变更但不能自行提权；普通用户仅管理自身数据和获准凭据；新账号默认不自动获得 API 资格或访问 Key；平台能力由管理员提供；账号可通过网页/API 使用同一服务；不为普通客户端强制注册应用；原 App Key 合同兼容；本轮只设计。
+已由本轮讨论明确的方向：开放自助注册并验证邮箱；用户可自行注销，管理员可停用或删除账号；普通用户能查看自己的权限、资源和 Key 有效范围，可申请权限变更但不能自行提权；普通用户仅管理自身数据和获准凭据；新账号默认不自动获得 API 资格或访问 Key；平台能力由管理员提供；账号可通过网页/API 使用同一服务；客户端使用账号访问 Key，不单独注册应用，旧 App Key 接口下线。
 
 仍需在开发冻结时确定的实施参数：注册默认开放的 Agent 与初始额度/并发、是否按风险启用 CAPTCHA/邀请码、Key 最长有效期/数量、API 资格开通流程、首发模型范围、公开部署/MFA 方案、历史数据接收者、旧接入托管归属及具体子限额、附件允许类型/扫描依赖、删除宽限/清理时限/备份保留期和实际容量。文中给出建议初值，未将这些当作用户已批准的运营承诺。
 

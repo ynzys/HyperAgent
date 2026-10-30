@@ -1334,7 +1334,9 @@ export const api = {
   projects: async (state: ProjectListState = "active") => IS_WEB_MODE
     ? (await webCatalogRequest<{ items: WebProjectSummary[] }>(`/projects?state=${state}`)).items.map(webProjectAsDesktopProject)
     : request<Project[]>(`/projects?state=${state}`, undefined, false, false, (body) => expectArray(body, "project list response", validateProject)),
-  reorderProjects: (state: ProjectListState, projectIds: string[]) => request<Project[]>("/projects/order", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state, project_ids: projectIds }) }, false, false, (body) => expectArray(body, "project order response", validateProject)),
+  reorderProjects: async (state: ProjectListState, projectIds: string[]) => IS_WEB_MODE
+    ? (await webCatalogRequest<WebProjectSummary[]>("/projects/order", { method: "PUT", body: JSON.stringify({ state, project_ids: projectIds }) })).map(webProjectAsDesktopProject)
+    : request<Project[]>("/projects/order", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state, project_ids: projectIds }) }, false, false, (body) => expectArray(body, "project order response", validateProject)),
   chooseProjectFolder,
   createWebProject: async (name: string) => {
     if (IS_WEB_MODE) {
@@ -1347,17 +1349,31 @@ export const api = {
   chooseMcpFile,
   openProject: (path: string) => request<{ project: Project; conversations: Conversation[] }>("/projects/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) }, false, false, validateOpenProjectResponse),
   project: (id: string) => request<{ project: Project; conversations: Conversation[] }>(`/projects/${id}`, undefined, false, false, validateOpenProjectResponse),
-  renameProject: (id: string, displayName: string) => request<Project>(`/projects/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ display_name: displayName }) }, false, false, validateProject),
-  archiveProject: (id: string) => request<Project>(`/projects/${id}/archive`, { method: "POST" }, false, false, validateProject),
-  restoreProject: (id: string) => request<Project>(`/projects/${id}/restore`, { method: "POST" }, false, false, validateProject),
-  removeProject: (id: string) => request<Project>(`/projects/${id}/remove`, { method: "POST" }, false, false, validateProject),
-  restoreProjectToList: (id: string) => request<Project>(`/projects/${id}/restore-to-list`, { method: "POST" }, false, false, validateProject),
+  renameProject: async (id: string, displayName: string) => IS_WEB_MODE
+    ? webProjectAsDesktopProject(await webCatalogRequest<WebProjectSummary>(`/projects/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ name: displayName }) }))
+    : request<Project>(`/projects/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ display_name: displayName }) }, false, false, validateProject),
+  archiveProject: async (id: string) => IS_WEB_MODE
+    ? webProjectAsDesktopProject(await webCatalogRequest<WebProjectSummary>(`/projects/${encodeURIComponent(id)}/archive`, { method: "POST" }))
+    : request<Project>(`/projects/${id}/archive`, { method: "POST" }, false, false, validateProject),
+  restoreProject: async (id: string) => IS_WEB_MODE
+    ? webProjectAsDesktopProject(await webCatalogRequest<WebProjectSummary>(`/projects/${encodeURIComponent(id)}/restore`, { method: "POST" }))
+    : request<Project>(`/projects/${id}/restore`, { method: "POST" }, false, false, validateProject),
+  removeProject: async (id: string) => IS_WEB_MODE
+    ? webProjectAsDesktopProject(await webCatalogRequest<WebProjectSummary>(`/projects/${encodeURIComponent(id)}/remove`, { method: "POST" }))
+    : request<Project>(`/projects/${id}/remove`, { method: "POST" }, false, false, validateProject),
+  restoreProjectToList: async (id: string) => IS_WEB_MODE
+    ? webProjectAsDesktopProject(await webCatalogRequest<WebProjectSummary>(`/projects/${encodeURIComponent(id)}/restore-to-list`, { method: "POST" }))
+    : request<Project>(`/projects/${id}/restore-to-list`, { method: "POST" }, false, false, validateProject),
   openProjectDirectory: (id: string) => request<{ ok: boolean }>(`/projects/${id}/open-directory`, { method: "POST" }),
-  deleteProject: (id: string) => request<{ ok: boolean }>(`/projects/${id}`, { method: "DELETE" }),
+  deleteProject: (id: string) => IS_WEB_MODE
+    ? webCatalogRequest<{ ok: boolean }>(`/projects/${encodeURIComponent(id)}`, { method: "DELETE" })
+    : request<{ ok: boolean }>(`/projects/${id}`, { method: "DELETE" }),
   conversations: async (projectId: string, state: ConversationState) => IS_WEB_MODE
     ? (await webCatalogRequest<{ items: WebConversationSummary[] }>(`/projects/${encodeURIComponent(projectId)}/conversations?state=${encodeURIComponent(state)}`)).items.map(webConversationAsDesktopConversation)
     : request<Conversation[]>(`/projects/${projectId}/conversations?state=${encodeURIComponent(state)}`, undefined, false, false, (body) => expectArray(body, "chat list response", validateConversation)),
-  reorderConversations: (projectId: string, state: ConversationState, conversationIds: string[]) => request<Conversation[]>(`/projects/${projectId}/conversations/order`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state, conversation_ids: conversationIds }) }, false, false, (body) => expectArray(body, "chat order response", validateConversation)),
+  reorderConversations: async (projectId: string, state: ConversationState, conversationIds: string[]) => IS_WEB_MODE
+    ? (await webCatalogRequest<WebConversationSummary[]>(`/projects/${encodeURIComponent(projectId)}/conversations/order`, { method: "PUT", body: JSON.stringify({ state, conversation_ids: conversationIds }) })).map(webConversationAsDesktopConversation)
+    : request<Conversation[]>(`/projects/${projectId}/conversations/order`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state, conversation_ids: conversationIds }) }, false, false, (body) => expectArray(body, "chat order response", validateConversation)),
   tree: (id: string, path = "", offset = 0) => IS_WEB_MODE
     ? webCatalogRequest<TreePage>(`/projects/${encodeURIComponent(id)}/tree?path=${encodeURIComponent(path)}&offset=${offset}`)
     : request<TreePage>(`/projects/${id}/tree?path=${encodeURIComponent(path)}&offset=${offset}`),
@@ -1418,10 +1434,18 @@ export const api = {
     ? webCatalogRequest<{ ok: boolean }>(`/conversations/${encodeURIComponent(conversationId)}/attachments/${encodeURIComponent(attachmentId)}`, { method: "DELETE" })
     : request<{ ok: boolean }>(`/conversations/${conversationId}/attachments/${attachmentId}`, { method: "DELETE" }),
   snapshotProjectImageAttachment,
-  renameConversation: (id: string, title: string) => request<Conversation>(`/conversations/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title }) }, false, false, validateConversation),
-  archiveConversation: (id: string) => request<Conversation>(`/conversations/${id}/archive`, { method: "POST" }, false, false, validateConversation),
-  restoreConversation: (id: string) => request<Conversation>(`/conversations/${id}/restore`, { method: "POST" }, false, false, validateConversation),
-  deleteConversation: (id: string) => request<{ ok: boolean }>(`/conversations/${id}`, { method: "DELETE" }),
+  renameConversation: async (id: string, title: string) => IS_WEB_MODE
+    ? webConversationAsDesktopConversation(await webCatalogRequest<WebConversationSummary>(`/conversations/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ title }) }))
+    : request<Conversation>(`/conversations/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title }) }, false, false, validateConversation),
+  archiveConversation: async (id: string) => IS_WEB_MODE
+    ? webConversationAsDesktopConversation(await webCatalogRequest<WebConversationSummary>(`/conversations/${encodeURIComponent(id)}/archive`, { method: "POST" }))
+    : request<Conversation>(`/conversations/${id}/archive`, { method: "POST" }, false, false, validateConversation),
+  restoreConversation: async (id: string) => IS_WEB_MODE
+    ? webConversationAsDesktopConversation(await webCatalogRequest<WebConversationSummary>(`/conversations/${encodeURIComponent(id)}/restore`, { method: "POST" }))
+    : request<Conversation>(`/conversations/${id}/restore`, { method: "POST" }, false, false, validateConversation),
+  deleteConversation: (id: string) => IS_WEB_MODE
+    ? webCatalogRequest<{ ok: boolean }>(`/conversations/${encodeURIComponent(id)}`, { method: "DELETE" })
+    : request<{ ok: boolean }>(`/conversations/${id}`, { method: "DELETE" }),
   setConversationModel: (id: string, model: { model_profile_id: string | null; model_id?: string | null }) => IS_WEB_MODE
     ? webCatalogRequest<Conversation>(`/conversations/${encodeURIComponent(id)}/model-profile`, { method: "PATCH", body: JSON.stringify(model) })
     : request<Conversation>(`/conversations/${id}/model-profile`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(model) }),

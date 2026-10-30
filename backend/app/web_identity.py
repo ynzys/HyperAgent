@@ -121,7 +121,7 @@ class PermissionChangeRequest:
 class WebIdentityStore:
     """Web-only SQLite store with independent schema versioning."""
 
-    SCHEMA_VERSION = 5
+    SCHEMA_VERSION = 6
 
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
@@ -287,6 +287,24 @@ class WebIdentityStore:
                     """
                 )
                 version = 5
+            if version < 6:
+                self._conn.executescript(
+                    """
+                    BEGIN IMMEDIATE;
+                    CREATE TABLE IF NOT EXISTS web_account_project_orders (
+                        account_id TEXT NOT NULL REFERENCES web_accounts(id) ON DELETE CASCADE,
+                        state TEXT NOT NULL CHECK(state IN ('active','archived','removed')),
+                        project_id TEXT NOT NULL,
+                        position INTEGER NOT NULL CHECK(position >= 0),
+                        PRIMARY KEY(account_id,state,project_id),
+                        UNIQUE(account_id,state,position)
+                    );
+                    INSERT OR IGNORE INTO web_schema_migrations(version,applied_at)
+                        VALUES(6,strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+                    COMMIT;
+                    """
+                )
+                version = 6
 
     @staticmethod
     def _account(row: sqlite3.Row) -> WebAccount:
@@ -798,6 +816,52 @@ class WebIdentityStore:
         with self._lock:
             rows = self._conn.execute("SELECT project_id FROM web_project_owners WHERE owner_account_id=? ORDER BY project_id", (account_id,)).fetchall()
         return [str(row[0]) for row in rows]
+
+    def delete_project_owner(self, project_id: str) -> None:
+        with self._lock:
+            try:
+                self._conn.execute("BEGIN IMMEDIATE")
+                self._conn.execute("DELETE FROM web_project_owners WHERE project_id=?", (project_id,))
+                self._conn.execute("DELETE FROM web_account_project_orders WHERE project_id=?", (project_id,))
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+
+    def project_order(self, account_id: str, state: str) -> list[str]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT project_id FROM web_account_project_orders WHERE account_id=? AND state=? ORDER BY position",
+                (account_id, state),
+            ).fetchall()
+        return [str(row[0]) for row in rows]
+
+    def set_project_order(
+        self,
+        account_id: str,
+        state: str,
+        project_ids: list[str],
+        visible_project_ids: list[str],
+    ) -> None:
+        if state not in {"active", "archived", "removed"}:
+            raise IdentityError("Project state is invalid")
+        if len(project_ids) != len(set(project_ids)) or set(project_ids) != set(visible_project_ids):
+            raise IdentityError("Project order must include every owned project in the selected list exactly once")
+        with self._lock:
+            try:
+                self._conn.execute("BEGIN IMMEDIATE")
+                self._conn.execute(
+                    "DELETE FROM web_account_project_orders WHERE account_id=? AND state=?",
+                    (account_id, state),
+                )
+                self._conn.executemany(
+                    "INSERT INTO web_account_project_orders(account_id,state,project_id,position) VALUES(?,?,?,?)",
+                    ((account_id, state, project_id, position) for position, project_id in enumerate(project_ids)),
+                )
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
 
     @staticmethod
     def scope_is_meaningful(grant: AccountServiceGrant) -> bool:

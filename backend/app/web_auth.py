@@ -49,6 +49,7 @@ from .models import (
 )
 from .web_project_resources import WebProjectResourceAccess
 from .web_authorization import WebAuthorizationService
+from .service import CheckpointCleanupError
 from .attachments.audio_video_validation import media_kind_for_name
 from .attachments.file_validation import InvalidFile, max_file_bytes_for_name
 from .attachments.image_validation import InvalidImage, MAX_IMAGE_BYTES
@@ -117,6 +118,23 @@ class WebProjectCreateBody(BaseModel):
 class WebProjectRenameBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1, max_length=120)
+
+
+class WebConversationRenameBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: str = Field(min_length=1, max_length=120)
+
+
+class WebConversationOrderBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    state: str = Field(pattern="^(active|archived)$")
+    conversation_ids: list[str] = Field(max_length=10_000)
+
+
+class WebProjectOrderBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    state: str = Field(pattern="^(active|archived|removed)$")
+    project_ids: list[str] = Field(max_length=10_000)
 
 
 class WebProjectPermissionPresetBody(BaseModel):
@@ -695,7 +713,34 @@ def create_web_auth_router(
         if state not in {"active", "archived", "removed"}:
             raise HTTPException(400, "Project state must be active, archived, or removed")
         projects = await asyncio.to_thread(authorization.projects, account.id, state)
+        saved_order = await asyncio.to_thread(store.project_order, account.id, state)
+        project_by_id = {project.id: project for project in projects}
+        ordered_ids = [project_id for project_id in saved_order if project_id in project_by_id]
+        ordered_ids.extend(project_id for project_id in project_by_id if project_id not in set(ordered_ids))
+        projects = [project_by_id[project_id] for project_id in ordered_ids]
         return {"items": [project_payload(project) for project in projects]}
+
+    @catalog_router.put("/projects/order")
+    async def reorder_owned_projects(body: WebProjectOrderBody, request: Request):
+        account = await _authenticated_account(request, store, session_cookie)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        if runtime_store is None:
+            raise HTTPException(503, "Project catalog is unavailable")
+        visible_projects = await asyncio.to_thread(authorization.projects, account.id, body.state)
+        visible_project_ids = [project.id for project in visible_projects]
+        try:
+            await asyncio.to_thread(
+                store.set_project_order,
+                account.id,
+                body.state,
+                body.project_ids,
+                visible_project_ids,
+            )
+        except IdentityError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        ordered_by_id = {project.id: project for project in visible_projects}
+        return [project_payload(ordered_by_id[project_id]) for project_id in body.project_ids]
 
     @catalog_router.get("/projects/{project_id}/permission-policy")
     async def get_owned_project_permission_policy(project_id: str, request: Request):
@@ -1011,6 +1056,56 @@ def create_web_auth_router(
         except RuntimeError as exc:
             raise HTTPException(409, str(exc)) from exc
 
+    @catalog_router.post("/projects/{project_id}/remove")
+    async def remove_owned_project(project_id: str, request: Request):
+        account = await _authenticated_account(request, store, session_cookie)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        await require_owned_project(account, project_id)
+        if runtime_service is None:
+            raise HTTPException(503, "Project lifecycle is unavailable")
+        try:
+            return project_payload(await runtime_service.remove_project(project_id))
+        except KeyError as exc:
+            raise HTTPException(404, "Project not found") from exc
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @catalog_router.post("/projects/{project_id}/restore-to-list")
+    async def restore_owned_project_to_list(project_id: str, request: Request):
+        account = await _authenticated_account(request, store, session_cookie)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        await require_owned_project(account, project_id)
+        if runtime_store is None:
+            raise HTTPException(503, "Project catalog is unavailable")
+        try:
+            project = await asyncio.to_thread(runtime_store.restore_project_to_list, project_id)
+            return project_payload(project)
+        except KeyError as exc:
+            raise HTTPException(404, "Project not found") from exc
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @catalog_router.delete("/projects/{project_id}")
+    async def delete_owned_project(project_id: str, request: Request):
+        account = await _authenticated_account(request, store, session_cookie)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        await require_owned_project(account, project_id)
+        if runtime_service is None:
+            raise HTTPException(503, "Project lifecycle is unavailable")
+        try:
+            await runtime_service.delete_project(project_id)
+            await asyncio.to_thread(store.delete_project_owner, project_id)
+            return {"ok": True}
+        except KeyError as exc:
+            raise HTTPException(404, "Project not found") from exc
+        except CheckpointCleanupError as exc:
+            raise HTTPException(500, "Unable to clear the project runtime state; the project was not deleted.") from exc
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
     @catalog_router.get("/projects/{project_id}/conversations")
     async def list_owned_conversations(project_id: str, request: Request, state: str = "active"):
         account = await _authenticated_account(request, store, session_cookie)
@@ -1024,6 +1119,22 @@ def create_web_auth_router(
         except KeyError as exc:
             raise HTTPException(404, "Project not found") from exc
         return {"items": [conversation_payload(item) for item in items]}
+
+    @catalog_router.put("/projects/{project_id}/conversations/order")
+    async def reorder_owned_conversations(project_id: str, body: WebConversationOrderBody, request: Request):
+        account = await _authenticated_account(request, store, session_cookie)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        await require_owned_project(account, project_id)
+        if runtime_store is None:
+            raise HTTPException(503, "Conversation catalog is unavailable")
+        try:
+            items = await asyncio.to_thread(runtime_store.reorder_conversations, project_id, body.state, body.conversation_ids)
+            return [conversation_payload(item) for item in items]
+        except KeyError as exc:
+            raise HTTPException(404, "Project not found") from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
 
     @catalog_router.get("/agents")
     async def list_web_agents(request: Request, project_id: str | None = None):
@@ -1361,6 +1472,70 @@ def create_web_auth_router(
             return conversation_detail_payload(detail)
         except KeyError as exc:
             raise HTTPException(404, "Conversation not found") from exc
+
+    @catalog_router.patch("/conversations/{conversation_id}")
+    async def rename_owned_conversation(conversation_id: str, body: WebConversationRenameBody, request: Request):
+        account = await _authenticated_account(request, store, session_cookie)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        await require_owned_conversation(account, conversation_id)
+        if runtime_service is None:
+            raise HTTPException(503, "Conversation lifecycle is unavailable")
+        try:
+            item = await runtime_service.rename_conversation(conversation_id, body.title)
+            return conversation_payload(item)
+        except KeyError as exc:
+            raise HTTPException(404, "Conversation not found") from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @catalog_router.post("/conversations/{conversation_id}/archive")
+    async def archive_owned_conversation(conversation_id: str, request: Request):
+        account = await _authenticated_account(request, store, session_cookie)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        await require_owned_conversation(account, conversation_id)
+        if runtime_service is None:
+            raise HTTPException(503, "Conversation lifecycle is unavailable")
+        try:
+            return conversation_payload(await runtime_service.archive_conversation(conversation_id))
+        except KeyError as exc:
+            raise HTTPException(404, "Conversation not found") from exc
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @catalog_router.post("/conversations/{conversation_id}/restore")
+    async def restore_owned_conversation(conversation_id: str, request: Request):
+        account = await _authenticated_account(request, store, session_cookie)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        await require_owned_conversation(account, conversation_id)
+        if runtime_service is None:
+            raise HTTPException(503, "Conversation lifecycle is unavailable")
+        try:
+            return conversation_payload(await runtime_service.restore_conversation(conversation_id))
+        except KeyError as exc:
+            raise HTTPException(404, "Conversation not found") from exc
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @catalog_router.delete("/conversations/{conversation_id}")
+    async def delete_owned_conversation(conversation_id: str, request: Request):
+        account = await _authenticated_account(request, store, session_cookie)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        await require_owned_conversation(account, conversation_id)
+        if runtime_service is None:
+            raise HTTPException(503, "Conversation lifecycle is unavailable")
+        try:
+            await runtime_service.delete_conversation(conversation_id)
+            return {"ok": True}
+        except KeyError as exc:
+            raise HTTPException(404, "Conversation not found") from exc
+        except CheckpointCleanupError as exc:
+            raise HTTPException(500, "Unable to clear the conversation runtime state; the conversation was not deleted.") from exc
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc)) from exc
 
     @catalog_router.patch("/conversations/{conversation_id}/model-profile")
     async def set_owned_conversation_model(conversation_id: str, body: WebConversationModelBody, request: Request):

@@ -117,7 +117,7 @@ def test_web_run_quota_reservations_are_atomic_and_settle_idempotently(tmp_path)
         finally:
             conn.close()
         assert (status, settled_tokens) == ("settled", 42)
-        assert version == WebIdentityStore.SCHEMA_VERSION == 5
+        assert version == WebIdentityStore.SCHEMA_VERSION == 6
     finally:
         store.close()
 
@@ -169,7 +169,7 @@ def test_web_quota_ledger_migrates_existing_v4_identity_database(tmp_path):
     store.close()
     conn = sqlite3.connect(path)
     try:
-        conn.execute("DELETE FROM web_schema_migrations WHERE version=5")
+        conn.execute("DELETE FROM web_schema_migrations WHERE version>=5")
         conn.commit()
     finally:
         conn.close()
@@ -184,7 +184,7 @@ def test_web_quota_ledger_migrates_existing_v4_identity_database(tmp_path):
             ).fetchone()
         finally:
             conn.close()
-        assert version == WebIdentityStore.SCHEMA_VERSION == 5
+        assert version == WebIdentityStore.SCHEMA_VERSION == 6
         assert table is not None
     finally:
         migrated.close()

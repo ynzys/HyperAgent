@@ -63,4 +63,54 @@ describe("Web attachment API", () => {
     const init = fetchMock.mock.calls[1][1] as RequestInit;
     expect(new Headers(init.headers).get("X-HydroAgent-CSRF")).toBe("csrf-token");
   });
+
+  it("routes project and conversation lifecycle actions through owner-scoped Web APIs", async () => {
+    const project = { id: "project/1", display_name: "Project", archived: true, removed: false, created_at: null, last_opened_at: null };
+    const conversation = { id: "chat-1", project_id: "project-1", title: "Renamed", lifecycle_state: "active", updated_at: null, active_run_status: null };
+    const fetchMock = vi.fn();
+    for (const body of [
+      { csrf_token: "csrf-1" }, project,
+      { csrf_token: "csrf-2" }, conversation,
+      { csrf_token: "csrf-3" }, [conversation],
+    ]) fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(body), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(api.archiveProject("project/1")).resolves.toMatchObject({ id: "project/1", archived: true });
+    await expect(api.renameConversation("chat/1", "Renamed")).resolves.toMatchObject({ id: "chat-1", title: "Renamed" });
+    await expect(api.reorderConversations("project/1", "active", ["chat-1"])).resolves.toMatchObject([{ id: "chat-1" }]);
+
+    expect(fetchMock).toHaveBeenNthCalledWith(2,
+      `${window.location.origin}/api/web/v1/projects/project%2F1/archive`,
+      expect.objectContaining({ credentials: "include", method: "POST" }),
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(4,
+      `${window.location.origin}/api/web/v1/conversations/chat%2F1`,
+      expect.objectContaining({ credentials: "include", method: "PATCH" }),
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(6,
+      `${window.location.origin}/api/web/v1/projects/project%2F1/conversations/order`,
+      expect.objectContaining({ credentials: "include", method: "PUT" }),
+    );
+  });
+
+  it("persists project ordering through the account-scoped Web catalog", async () => {
+    const projects = [
+      { id: "project-b", display_name: "B", archived: false, removed: false, created_at: null, last_opened_at: null },
+      { id: "project-a", display_name: "A", archived: false, removed: false, created_at: null, last_opened_at: null },
+    ];
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ csrf_token: "csrf-order" }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(projects), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(api.reorderProjects("active", ["project-b", "project-a"]))
+      .resolves.toMatchObject([{ id: "project-b" }, { id: "project-a" }]);
+    expect(fetchMock).toHaveBeenNthCalledWith(2,
+      `${window.location.origin}/api/web/v1/projects/order`,
+      expect.objectContaining({ credentials: "include", method: "PUT" }),
+    );
+    const init = fetchMock.mock.calls[1][1] as RequestInit;
+    expect(new Headers(init.headers).get("X-HydroAgent-CSRF")).toBe("csrf-order");
+    expect(JSON.parse(String(init.body))).toEqual({ state: "active", project_ids: ["project-b", "project-a"] });
+  });
 });

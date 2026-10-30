@@ -356,6 +356,132 @@ def test_web_project_creation_assigns_owner_and_hides_it_from_other_accounts(tmp
         runtime.close()
 
 
+def test_web_project_and_conversation_lifecycle_is_owner_scoped(tmp_path):
+    identity = WebIdentityStore(tmp_path / "web-security.sqlite3")
+    runtime = Store(tmp_path / "runtime.sqlite3")
+    project_root = tmp_path / "web-projects" / "alice"
+    project_root.mkdir(parents=True)
+    project = runtime.open_project(str(project_root))
+    second_root = tmp_path / "web-projects" / "alice-second"
+    second_root.mkdir(parents=True)
+    second_project = runtime.open_project(str(second_root))
+    first = runtime.create_conversation(project.id)
+    second = runtime.create_conversation(project.id)
+
+    class _LifecycleService:
+        async def rename_conversation(self, conversation_id, title):
+            return runtime.rename_conversation(conversation_id, title)
+
+        async def archive_conversation(self, conversation_id):
+            return runtime.archive_conversation(conversation_id)
+
+        async def restore_conversation(self, conversation_id):
+            return runtime.restore_conversation(conversation_id)
+
+        async def delete_conversation(self, conversation_id):
+            runtime.delete_conversation(conversation_id)
+
+        async def remove_project(self, project_id):
+            return runtime.remove_project(project_id)
+
+        async def delete_project(self, project_id):
+            runtime.delete_project(project_id)
+
+    app = FastAPI()
+    app.state.web_public_origin = ORIGIN
+    app.include_router(create_web_auth_router(
+        identity,
+        public_origin=ORIGIN,
+        secure_cookies=False,
+        runtime_store=runtime,
+        runtime_service=_LifecycleService(),
+        web_config=SimpleNamespace(project_root=tmp_path / "web-projects"),
+    ))
+    client = TestClient(app)
+    try:
+        alice_id = _active_account(identity, client, login="alice")
+        identity.set_project_owner(project.id, alice_id)
+        identity.set_project_owner(second_project.id, alice_id)
+        alice_session = client.cookies.get("hydroagent_dev_session")
+        alice_csrf = client.cookies.get("hydroagent_dev_csrf")
+
+        bob_id = _active_account(identity, client, login="bob")
+        assert bob_id != alice_id
+        assert client.put(
+            "/api/web/v1/projects/order",
+            headers=_csrf(client),
+            json={"state": "active", "project_ids": [project.id, second_project.id]},
+        ).status_code == 400
+        assert client.post(f"/api/web/v1/projects/{project.id}/archive", headers=_csrf(client)).status_code == 404
+        assert client.patch(
+            f"/api/web/v1/conversations/{first.id}", headers=_csrf(client), json={"title": "intrusion"},
+        ).status_code == 404
+        assert runtime.project(project.id).archived is False
+
+        client.cookies.clear()
+        client.cookies.set("hydroagent_dev_session", alice_session)
+        client.cookies.set("hydroagent_dev_csrf", alice_csrf)
+        without_csrf = client.put(
+            "/api/web/v1/projects/order",
+            json={"state": "active", "project_ids": [second_project.id, project.id]},
+        )
+        assert without_csrf.status_code == 403
+        reordered_projects = client.put(
+            "/api/web/v1/projects/order",
+            headers=_csrf(client),
+            json={"state": "active", "project_ids": [second_project.id, project.id]},
+        )
+        assert reordered_projects.status_code == 200
+        assert [item["id"] for item in client.get("/api/web/v1/projects?state=active").json()["items"]] == [second_project.id, project.id]
+        invalid_project_order = client.put(
+            "/api/web/v1/projects/order",
+            headers=_csrf(client),
+            json={"state": "active", "project_ids": [project.id]},
+        )
+        assert invalid_project_order.status_code == 400
+        archived_project = client.post(f"/api/web/v1/projects/{project.id}/archive", headers=_csrf(client))
+        assert archived_project.status_code == 200
+        assert archived_project.json()["archived"] is True
+        restored_project = client.post(f"/api/web/v1/projects/{project.id}/restore", headers=_csrf(client))
+        assert restored_project.status_code == 200
+        removed_project = client.post(f"/api/web/v1/projects/{project.id}/remove", headers=_csrf(client))
+        assert removed_project.status_code == 200
+        assert removed_project.json()["removed"] is True
+        restored_to_list = client.post(f"/api/web/v1/projects/{project.id}/restore-to-list", headers=_csrf(client))
+        assert restored_to_list.status_code == 200
+        assert restored_to_list.json()["removed"] is False
+
+        renamed = client.patch(
+            f"/api/web/v1/conversations/{first.id}", headers=_csrf(client), json={"title": "Renamed chat"},
+        )
+        assert renamed.status_code == 200
+        assert renamed.json()["title"] == "Renamed chat"
+        archived_chat = client.post(f"/api/web/v1/conversations/{first.id}/archive", headers=_csrf(client))
+        assert archived_chat.status_code == 200
+        assert archived_chat.json()["lifecycle_state"] == "archived"
+        restored_chat = client.post(f"/api/web/v1/conversations/{first.id}/restore", headers=_csrf(client))
+        assert restored_chat.status_code == 200
+        ordered = client.put(
+            f"/api/web/v1/projects/{project.id}/conversations/order",
+            headers=_csrf(client),
+            json={"state": "active", "conversation_ids": [second.id, first.id]},
+        )
+        assert ordered.status_code == 200
+        assert [item["id"] for item in ordered.json()] == [second.id, first.id]
+
+        deleted_chat = client.delete(f"/api/web/v1/conversations/{first.id}", headers=_csrf(client))
+        assert deleted_chat.status_code == 200
+        assert client.get(f"/api/web/v1/conversations/{first.id}").status_code == 404
+        deleted_project = client.delete(f"/api/web/v1/projects/{project.id}", headers=_csrf(client))
+        assert deleted_project.status_code == 200
+        assert project.id not in identity.owned_project_ids(alice_id)
+        assert client.get(f"/api/web/v1/projects/{project.id}").status_code == 404
+    finally:
+        client.close()
+        identity.close()
+        runtime.close()
+
+
 def test_web_attachments_are_scoped_to_the_owned_conversation(tmp_path, monkeypatch):
     identity = WebIdentityStore(tmp_path / "web-security.sqlite3")
     runtime = Store(tmp_path / "runtime.sqlite3")

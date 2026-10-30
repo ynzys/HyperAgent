@@ -91,6 +91,28 @@ def test_web_health_exposes_only_minimal_liveness_while_desktop_keeps_diagnostic
     assert {"data_root", "state_root", "log_root", "database", "runtime_dir"}.issubset(desktop_response.json())
 
 
+def test_web_security_headers_are_profile_scoped_and_hsts_is_production_only(main_app, monkeypatch):
+    client = TestClient(main_app.app)
+
+    monkeypatch.setattr(main_app, "WEB_MODE", True)
+    main_app.app.state.web_development = True
+    development = client.get("/health")
+    assert development.headers["x-content-type-options"] == "nosniff"
+    assert development.headers["referrer-policy"] == "strict-origin-when-cross-origin"
+    assert development.headers["permissions-policy"] == "camera=(), geolocation=(), microphone=()"
+    assert development.headers["content-security-policy"] == "base-uri 'self'; object-src 'none'; frame-ancestors 'none'"
+    assert development.headers["x-frame-options"] == "DENY"
+    assert "strict-transport-security" not in development.headers
+
+    main_app.app.state.web_development = False
+    production = client.get("/health")
+    assert production.headers["strict-transport-security"] == "max-age=31536000; includeSubDomains"
+
+    monkeypatch.setattr(main_app, "WEB_MODE", False)
+    desktop = client.get("/health")
+    assert "x-content-type-options" not in desktop.headers
+
+
 def test_web_admin_mcp_config_reads_never_reveal_sensitive_values(main_app, monkeypatch):
     monkeypatch.setattr(main_app, "WEB_MODE", True)
     monkeypatch.setattr(main_app, "WEB_IDENTITY_STORE", SimpleNamespace(owned_project_ids=lambda _account_id: []))

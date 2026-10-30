@@ -744,6 +744,24 @@ async def redact_integration_validation_error(request: Request, exc: RequestVali
 
 app.state.runtime_write_token = RUNTIME_WRITE_TOKEN
 
+
+@app.middleware("http")
+async def add_web_security_headers(request: Request, call_next):
+    """Apply browser security headers only to the isolated Web profile."""
+
+    response = await call_next(request)
+    if not WEB_MODE:
+        return response
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "camera=(), geolocation=(), microphone=()")
+    response.headers.setdefault("Content-Security-Policy", "base-uri 'self'; object-src 'none'; frame-ancestors 'none'")
+    if not is_preview_resource_request(request):
+        response.headers.setdefault("X-Frame-Options", "DENY")
+    if not bool(getattr(request.app.state, "web_development", False)):
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+    return response
+
 if WEB_MODE and WEB_CONFIG is not None and WEB_IDENTITY_STORE is not None:
     _web_public_origin = os.environ.get("HYDROAGENT_WEB_PUBLIC_ORIGIN", "").strip()
     _web_development = os.environ.get("HYDROAGENT_ENVIRONMENT", "").lower() in {"development", "web-development", "test"}
@@ -759,6 +777,7 @@ if WEB_MODE and WEB_CONFIG is not None and WEB_IDENTITY_STORE is not None:
         raise WebConfigurationError("Web public origin must be an absolute HTTPS URL (HTTP is allowed only in development)")
     if not _web_development and not all(os.environ.get(key, "").strip() for key in ("HYDROAGENT_WEB_SMTP_HOST", "HYDROAGENT_WEB_SMTP_FROM")):
         raise WebConfigurationError("Production Web mode requires HYDROAGENT_WEB_SMTP_HOST and HYDROAGENT_WEB_SMTP_FROM")
+    app.state.web_development = _web_development
     app.state.web_public_origin = _web_public_origin
     _web_secure_cookies = not _web_development
     app.include_router(create_web_auth_router(

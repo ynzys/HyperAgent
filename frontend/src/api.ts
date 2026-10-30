@@ -1388,7 +1388,9 @@ export const api = {
     ? webCatalogRequest<ResourceContent>(`/projects/${encodeURIComponent(projectId)}/resources/content?path=${encodeURIComponent(path)}`)
     : request<ResourceContent>(`/projects/${projectId}/resources/content?path=${encodeURIComponent(path)}`),
   localPreviewContent: (path: string) => request<ResourceContent>(`/local-preview/content?path=${encodeURIComponent(path)}`),
-  saveResourceContent: (projectId: string, path: string, content: string, expectedRevision: string | null) => request<{ path: string; revision: string }>(`/projects/${projectId}/resources/content`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path, content, expected_revision: expectedRevision }) }),
+  saveResourceContent: (projectId: string, path: string, content: string, expectedRevision: string | null) => IS_WEB_MODE
+    ? webCatalogRequest<{ path: string; revision: string }>(`/projects/${encodeURIComponent(projectId)}/resources/content`, { method: "PUT", body: JSON.stringify({ path, content, expected_revision: expectedRevision }) })
+    : request<{ path: string; revision: string }>(`/projects/${projectId}/resources/content`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path, content, expected_revision: expectedRevision }) }),
   resourceBlobUrl: (projectId: string, path: string) => IS_WEB_MODE
     ? `${API}/api/web/v1/projects/${encodeURIComponent(projectId)}/resources/blob?path=${encodeURIComponent(path)}`
     : `${API}/projects/${projectId}/resources/blob?path=${encodeURIComponent(path)}`,
@@ -1401,8 +1403,12 @@ export const api = {
     ? `${API}/api/web/v1/projects/${encodeURIComponent(projectId)}/resources/preview/${path.split("/").map(encodeURIComponent).join("/")}`
     : `${PREVIEW_API.origin}/projects/${projectId}/resources/preview/${path.split("/").map(encodeURIComponent).join("/")}`,
   localPreviewUrl: (path: string) => `${PREVIEW_API.origin}/local-preview/preview/${path.replaceAll("\\", "/").split("/").map(encodeURIComponent).join("/")}`,
-  renameResource: (projectId: string, path: string, newName: string) => request<TreeItem>(`/projects/${projectId}/resources/rename`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path, new_name: newName }) }),
-  deleteResource: (projectId: string, path: string) => request<{ ok: boolean }>(`/projects/${projectId}/resources?path=${encodeURIComponent(path)}`, { method: "DELETE" }),
+  renameResource: (projectId: string, path: string, newName: string) => IS_WEB_MODE
+    ? webCatalogRequest<TreeItem>(`/projects/${encodeURIComponent(projectId)}/resources/rename`, { method: "POST", body: JSON.stringify({ path, new_name: newName }) })
+    : request<TreeItem>(`/projects/${projectId}/resources/rename`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path, new_name: newName }) }),
+  deleteResource: (projectId: string, path: string) => IS_WEB_MODE
+    ? webCatalogRequest<{ ok: boolean }>(`/projects/${encodeURIComponent(projectId)}/resources?path=${encodeURIComponent(path)}`, { method: "DELETE" })
+    : request<{ ok: boolean }>(`/projects/${projectId}/resources?path=${encodeURIComponent(path)}`, { method: "DELETE" }),
   openResourceExternally: (projectId: string, path: string) => request<{ ok: boolean }>(`/projects/${projectId}/resources/open`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) }),
   openLocalPathExternally: (path: string) => request<{ ok: boolean }>("/local-preview/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) }),
   openExternalUrl: (url: string) => request<{ ok: boolean }>("/external/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url }) }),

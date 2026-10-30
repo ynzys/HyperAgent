@@ -28,7 +28,7 @@ from urllib.parse import quote, urlsplit
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .web_identity import (
     MAX_CONCURRENCY_LIMIT,
@@ -135,6 +135,34 @@ class WebProjectOrderBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     state: str = Field(pattern="^(active|archived|removed)$")
     project_ids: list[str] = Field(max_length=10_000)
+
+
+class WebResourceContentBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    path: str = Field(min_length=1, max_length=2_000)
+    content: str = Field(max_length=2 * 1024 * 1024)
+    expected_revision: str | None = Field(default=None, max_length=120)
+
+    @field_validator("content")
+    @classmethod
+    def validate_content_size(cls, value: str) -> str:
+        if len(value.encode("utf-8")) > 2 * 1024 * 1024:
+            raise ValueError("Text content must not exceed 2 MB when encoded as UTF-8")
+        return value
+
+
+class WebResourceRenameBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    path: str = Field(min_length=1, max_length=2_000)
+    new_name: str = Field(min_length=1, max_length=255)
+
+    @field_validator("new_name")
+    @classmethod
+    def validate_new_name(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized or normalized in {".", ".."} or "/" in normalized or "\\" in normalized:
+            raise ValueError("Resource name must be a single non-empty file or folder name")
+        return normalized
 
 
 class WebProjectPermissionPresetBody(BaseModel):
@@ -797,6 +825,39 @@ def create_web_auth_router(
     ):
         account = await _authenticated_account(request, store, session_cookie)
         return await asyncio.to_thread(project_resources.text_content, account.id, project_id, path)
+
+    @catalog_router.put("/projects/{project_id}/resources/content")
+    async def save_owned_resource_content(project_id: str, body: WebResourceContentBody, request: Request):
+        account = await _authenticated_account(request, store, session_cookie)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        return await asyncio.to_thread(
+            project_resources.save_text_content,
+            account.id,
+            project_id,
+            body.path,
+            body.content,
+            body.expected_revision,
+        )
+
+    @catalog_router.post("/projects/{project_id}/resources/rename")
+    async def rename_owned_resource(project_id: str, body: WebResourceRenameBody, request: Request):
+        account = await _authenticated_account(request, store, session_cookie)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        return await asyncio.to_thread(project_resources.rename, account.id, project_id, body.path, body.new_name)
+
+    @catalog_router.delete("/projects/{project_id}/resources")
+    async def delete_owned_resource(
+        project_id: str,
+        request: Request,
+        path: str = Query(min_length=1, max_length=2_000),
+    ):
+        account = await _authenticated_account(request, store, session_cookie)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        await asyncio.to_thread(project_resources.delete, account.id, project_id, path)
+        return {"ok": True}
 
     @catalog_router.get("/projects/{project_id}/resources/blob")
     async def get_owned_resource_blob(

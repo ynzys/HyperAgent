@@ -3,6 +3,11 @@
 from __future__ import annotations
 
 import mimetypes
+import os
+import shutil
+import stat
+import tempfile
+import threading
 from pathlib import Path
 
 from fastapi import HTTPException
@@ -12,6 +17,7 @@ from .web_authorization import WebAuthorizationService
 
 _MAX_INLINE_BYTES = 2 * 1024 * 1024
 _TREE_PAGE_SIZE = 250
+_RESOURCE_WRITE_LOCK = threading.Lock()
 _TEXT_SUFFIXES = {
     ".md", ".mdx", ".txt", ".rst", ".py", ".ts", ".tsx", ".js", ".jsx", ".json", ".yaml", ".yml",
     ".toml", ".ini", ".cfg", ".conf", ".css", ".scss", ".html", ".htm", ".xml", ".csv", ".sql", ".sh",
@@ -56,6 +62,133 @@ class WebProjectResourceAccess:
         except (OSError, ValueError) as exc:
             raise HTTPException(404, "Project resource not found") from exc
         return target
+
+    def _mutable_target(self, account_id: str, project_id: str, relative_path: str) -> tuple[Path, Path]:
+        root = self._project_root(account_id, project_id)
+        if not relative_path or "\\" in relative_path or "\x00" in relative_path:
+            raise HTTPException(404, "Project resource not found")
+        parts = Path(relative_path).parts
+        if any(part in {".", ".."} for part in parts):
+            raise HTTPException(404, "Project resource not found")
+        candidate = root.joinpath(*parts)
+        current = root
+        for part in parts:
+            current = current / part
+            if current.is_symlink():
+                raise HTTPException(404, "Project resource not found")
+        target = self._relative_target(root, relative_path)
+        if target != candidate.resolve(strict=True):
+            raise HTTPException(404, "Project resource not found")
+        return root, target
+
+    @staticmethod
+    def _decode_text(data: bytes) -> tuple[str, str]:
+        if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+            return data.decode("utf-16"), "utf-16"
+        if b"\x00" in data:
+            raise UnicodeDecodeError("utf-8", data, 0, 1, "NUL bytes in text resource")
+        try:
+            return data.decode("utf-8-sig"), "utf-8"
+        except UnicodeDecodeError:
+            try:
+                return data.decode("gbk"), "gbk"
+            except UnicodeDecodeError:
+                return data.decode("gb18030"), "gb18030"
+
+    @staticmethod
+    def _encode_text(content: str, encoding: str, newline: str) -> bytes:
+        normalized = content.replace("\r\n", "\n").replace("\r", "\n")
+        if newline != "\n":
+            normalized = normalized.replace("\n", newline)
+        return normalized.encode(encoding)
+
+    @staticmethod
+    def _revision(target: Path) -> str:
+        info = target.stat()
+        return f"{info.st_mtime_ns}:{info.st_size}"
+
+    def save_text_content(
+        self,
+        account_id: str,
+        project_id: str,
+        relative_path: str,
+        content: str,
+        expected_revision: str | None,
+    ) -> dict[str, str]:
+        root, target = self._mutable_target(account_id, project_id, relative_path)
+        if not target.is_file():
+            raise HTTPException(400, "Path is not a file")
+        media_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+        if target.suffix.lower() not in _TEXT_SUFFIXES and not (
+            media_type.startswith("text/")
+            or media_type in {"application/json", "application/xml", "application/javascript"}
+        ):
+            raise HTTPException(415, "This resource is not a supported text file")
+        if len(content.encode("utf-8")) > _MAX_INLINE_BYTES:
+            raise HTTPException(413, "Text content must not exceed 2 MB when encoded as UTF-8")
+
+        with _RESOURCE_WRITE_LOCK:
+            try:
+                info = target.stat()
+                if info.st_size > _MAX_INLINE_BYTES:
+                    raise HTTPException(413, "Text files larger than 2 MB cannot be opened inline")
+                revision = f"{info.st_mtime_ns}:{info.st_size}"
+                if expected_revision and expected_revision != revision:
+                    raise HTTPException(409, "The file changed outside HydroAgent. Reload it before saving.")
+                current_bytes = target.read_bytes()
+                _, encoding = self._decode_text(current_bytes)
+                newline = "\r\n" if b"\r\n" in current_bytes else "\r" if b"\r" in current_bytes else "\n"
+                payload = self._encode_text(content, encoding, newline)
+                if len(payload) > _MAX_INLINE_BYTES:
+                    raise HTTPException(413, "Text files larger than 2 MB cannot be opened inline")
+                descriptor, temporary_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent)
+                temporary_path = Path(temporary_name)
+                try:
+                    with os.fdopen(descriptor, "wb") as temporary_file:
+                        temporary_file.write(payload)
+                        temporary_file.flush()
+                        os.fsync(temporary_file.fileno())
+                    if self._revision(target) != revision:
+                        raise HTTPException(409, "The file changed while it was being saved. Reload it before saving.")
+                    os.chmod(temporary_path, stat.S_IMODE(info.st_mode))
+                    os.replace(temporary_path, target)
+                finally:
+                    temporary_path.unlink(missing_ok=True)
+            except UnicodeDecodeError as exc:
+                raise HTTPException(415, "This text resource could not be decoded") from exc
+            except UnicodeEncodeError as exc:
+                raise HTTPException(415, f"This file is {encoding}-encoded and cannot store some edited characters") from exc
+            except OSError as exc:
+                raise HTTPException(503, "Unable to save the resource") from exc
+        return {"path": target.relative_to(root).as_posix(), "revision": self._revision(target)}
+
+    def rename(self, account_id: str, project_id: str, relative_path: str, new_name: str) -> dict[str, str]:
+        root, target = self._mutable_target(account_id, project_id, relative_path)
+        if target == root:
+            raise HTTPException(400, "The project root cannot be renamed as a resource")
+        destination = target.with_name(new_name)
+        if destination == target:
+            return {"name": target.name, "path": target.relative_to(root).as_posix(), "kind": "directory" if target.is_dir() else "file"}
+        if destination.exists():
+            raise HTTPException(409, "A resource with that name already exists")
+        try:
+            destination.parent.resolve(strict=True).relative_to(root)
+            target.rename(destination)
+        except (OSError, ValueError) as exc:
+            raise HTTPException(503, "Unable to rename the resource") from exc
+        return {"name": destination.name, "path": destination.relative_to(root).as_posix(), "kind": "directory" if destination.is_dir() else "file"}
+
+    def delete(self, account_id: str, project_id: str, relative_path: str) -> None:
+        root, target = self._mutable_target(account_id, project_id, relative_path)
+        if target == root:
+            raise HTTPException(400, "The project root cannot be deleted as a resource")
+        try:
+            if target.is_dir():
+                shutil.rmtree(target)
+            else:
+                target.unlink()
+        except OSError as exc:
+            raise HTTPException(503, "Unable to delete the resource") from exc
 
     def tree(self, account_id: str, project_id: str, path: str, offset: int) -> dict[str, object]:
         root = self._project_root(account_id, project_id)

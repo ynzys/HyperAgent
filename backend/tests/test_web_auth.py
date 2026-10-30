@@ -746,7 +746,7 @@ def test_web_message_run_requires_owner_service_grant_and_authorized_agent(tmp_p
         store.close()
 
 
-def test_web_project_resources_are_read_only_and_scoped_to_owned_project_root(tmp_path):
+def test_web_project_resources_are_owner_scoped_with_safe_writes(tmp_path):
     web_root = tmp_path / "web-projects"
     project_root = web_root / "project-a"
     project_root.mkdir(parents=True)
@@ -813,12 +813,50 @@ def test_web_project_resources_are_read_only_and_scoped_to_owned_project_root(tm
             assert client.get(
                 "/api/web/v1/projects/project-a/resources/content", params={"path": "outside-link.txt"}
             ).status_code == 404
-        assert client.put(
+        notes_content = client.get("/api/web/v1/projects/project-a/resources/content", params={"path": "notes.txt"})
+        original_revision = notes_content.json()["revision"]
+        saved = client.put(
             "/api/web/v1/projects/project-a/resources/content",
             headers=_csrf(client),
-            json={"path": "notes.txt", "content": "changed"},
-        ).status_code in {404, 405}
-        assert (project_root / "notes.txt").read_text(encoding="utf-8") == "hello from the project"
+            json={"path": "notes.txt", "content": "updated\r\nline", "expected_revision": original_revision},
+        )
+        assert saved.status_code == 200, saved.text
+        assert (project_root / "notes.txt").read_bytes() == b"updated\nline"
+        stale_write = client.put(
+            "/api/web/v1/projects/project-a/resources/content",
+            headers=_csrf(client),
+            json={"path": "notes.txt", "content": "stale", "expected_revision": original_revision},
+        )
+        assert stale_write.status_code == 409
+        renamed = client.post(
+            "/api/web/v1/projects/project-a/resources/rename",
+            headers=_csrf(client),
+            json={"path": "notes.txt", "new_name": "renamed.txt"},
+        )
+        assert renamed.status_code == 200
+        assert renamed.json()["path"] == "renamed.txt"
+        assert (project_root / "renamed.txt").read_text(encoding="utf-8") == "updated\nline"
+        removed = client.delete(
+            "/api/web/v1/projects/project-a/resources",
+            headers=_csrf(client),
+            params={"path": "renamed.txt"},
+        )
+        assert removed.status_code == 200
+        assert not (project_root / "renamed.txt").exists()
+        assert client.delete(
+            "/api/web/v1/projects/project-a/resources", headers=_csrf(client), params={"path": ""},
+        ).status_code == 422
+        assert client.post(
+            "/api/web/v1/projects/project-a/resources/rename",
+            headers=_csrf(client),
+            json={"path": "nested", "new_name": "../escape"},
+        ).status_code == 422
+        if outside_link is not None:
+            assert client.put(
+                "/api/web/v1/projects/project-a/resources/content",
+                headers=_csrf(client),
+                json={"path": "outside-link.txt", "content": "do not follow"},
+            ).status_code == 404
 
         bob_id = _active_account(store, client, login="bob")
         assert bob_id != alice_id
@@ -826,6 +864,19 @@ def test_web_project_resources_are_read_only_and_scoped_to_owned_project_root(tm
         assert client.get("/api/web/v1/projects/project-a/tree").status_code == 404
         assert client.get("/api/web/v1/projects/project-a/resources/metadata", params={"path": "notes.txt"}).status_code == 404
         assert client.get("/api/web/v1/projects/project-a/resources/content", params={"path": "notes.txt"}).status_code == 404
+        assert client.put(
+            "/api/web/v1/projects/project-a/resources/content",
+            headers=_csrf(client),
+            json={"path": "notes.txt", "content": "intrusion"},
+        ).status_code == 404
+        assert client.post(
+            "/api/web/v1/projects/project-a/resources/rename",
+            headers=_csrf(client),
+            json={"path": "nested/data.json", "new_name": "secret.json"},
+        ).status_code == 404
+        assert client.delete(
+            "/api/web/v1/projects/project-a/resources", headers=_csrf(client), params={"path": "nested/data.json"},
+        ).status_code == 404
         assert client.get("/api/web/v1/projects/project-a/resources/blob", params={"path": "pixel.png"}).status_code == 404
         assert client.get("/api/web/v1/projects/project-a/resources/preview/preview.html").status_code == 404
 

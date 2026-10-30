@@ -113,4 +113,34 @@ describe("Web attachment API", () => {
     expect(new Headers(init.headers).get("X-HydroAgent-CSRF")).toBe("csrf-order");
     expect(JSON.parse(String(init.body))).toEqual({ state: "active", project_ids: ["project-b", "project-a"] });
   });
+
+  it("saves, renames, and deletes project resources through the Web catalog", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ csrf_token: "csrf-save" }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ path: "notes.md", revision: "2:12" }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ csrf_token: "csrf-rename" }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ path: "renamed.md", name: "renamed.md", kind: "file" }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ csrf_token: "csrf-delete" }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(api.saveResourceContent("project/1", "notes.md", "updated", "1:7"))
+      .resolves.toEqual({ path: "notes.md", revision: "2:12" });
+    await expect(api.renameResource("project/1", "notes.md", "renamed.md"))
+      .resolves.toMatchObject({ path: "renamed.md" });
+    await expect(api.deleteResource("project/1", "renamed.md")).resolves.toEqual({ ok: true });
+
+    expect(fetchMock).toHaveBeenNthCalledWith(2,
+      `${window.location.origin}/api/web/v1/projects/project%2F1/resources/content`,
+      expect.objectContaining({ credentials: "include", method: "PUT" }),
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(4,
+      `${window.location.origin}/api/web/v1/projects/project%2F1/resources/rename`,
+      expect.objectContaining({ credentials: "include", method: "POST" }),
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(6,
+      `${window.location.origin}/api/web/v1/projects/project%2F1/resources?path=renamed.md`,
+      expect.objectContaining({ credentials: "include", method: "DELETE" }),
+    );
+  });
 });

@@ -606,12 +606,16 @@ async def _reconcile_web_quota_reservations() -> None:
 
 async def _web_account_cleanup_loop() -> None:
     next_quota_reconcile = 0.0
+    next_audit_prune = 0.0
     while True:
         try:
             await _process_web_account_cleanup_jobs()
             if time.monotonic() >= next_quota_reconcile:
                 await _reconcile_web_quota_reservations()
                 next_quota_reconcile = time.monotonic() + 30.0
+            if time.monotonic() >= next_audit_prune:
+                await asyncio.to_thread(WEB_IDENTITY_STORE.prune_audit_events)
+                next_audit_prune = time.monotonic() + 3600.0
         except Exception:
             logger.exception("Web account cleanup worker failed")
         await asyncio.sleep(5)

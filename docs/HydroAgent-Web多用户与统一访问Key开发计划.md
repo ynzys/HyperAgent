@@ -86,7 +86,7 @@
 P2 路由隔离、P3 Web Catalog 与聊天闭环、P4 统一服务访问 Key 已完成；P5 已开始，首个切片落地可重试的账号清理任务与 tombstone。旧 Runtime 资源操作继续不可从 Web 使用，安全替代的 Web Catalog 生命周期、排序、文件操作、会话压缩与审批 API 已开放；管理员 MFA、公网部署与独立安全复核属于 P6。工作树中的 `AGENTS.md`、`CLAUDE.md` 含有本地既有改动，不属于本切片。
 
 - P4 统一服务访问 Key 已收口：新签发格式为 `ha.<key-id>.<secret>`，仅一次展示、哈希存储、Bearer 认证、scope/项目/Agent 限制、到期与撤销均已实现；同账号多个 Key 共用账号授权和额度，单个 Key 撤销不影响其他 Key。客户端已统一改用账号 Bearer Key；Web 旧 `/agent/v1/*` 和 `/admin/agent-service-apps/*` 入口 fail-closed，账号设置不再提供独立“应用接入”Key 管理。已签发的 `ha2` 账号 Key 在撤销/过期前保持可用，旧 App 数据保留但不再认证或自动归属。P4 路由合同、Key 生命周期和客户端调用测试已通过。
-- P5 首个可靠性切片已实现：Web schema v9 新增账号清理任务与 tombstone。注销立即锁定账号、撤销 Session/动作 Token，并记录待处理任务和项目 ID；单进程 Web worker 以租约方式领取任务，清理项目的 Foundation/Checkpoint/附件数据后再原子删除账号侧授权、Key、额度预留、项目归属和排序记录，保留不可复活的 login/email tombstone。任务失败会记录错误并按退避重试；已完成任务可幂等重放。worker 同时周期性扫描各账号的 Run 与用量事件，结算终态遗留预留、释放未绑定请求，避免进程重启后并发槽或月额度永久占用。当前仍需继续补齐备份恢复演练和审计清理策略。
+- P5 首个可靠性切片已实现：Web schema v10 新增账号清理任务、tombstone 和审计时间索引。注销立即锁定账号、撤销 Session/动作 Token，并记录待处理任务和项目 ID；单进程 Web worker 以租约方式领取任务，清理项目的 Foundation/Checkpoint/附件数据后再原子删除账号侧授权、Key、额度预留、项目归属和排序记录，保留不可复活的 login/email tombstone。任务失败会记录错误并按退避重试；已完成任务可幂等重放。worker 同时周期性扫描各账号的 Run 与用量事件，结算终态遗留预留、释放未绑定请求，避免进程重启后并发槽或月额度永久占用，并按保留期批量清理普通审计事件、保留账号删除证据。当前仍需继续补齐备份恢复演练。
 
 ## 验证策略
 

@@ -53,6 +53,31 @@ def test_bootstrap_admin_is_created_once_and_is_active(tmp_path):
         store.close()
 
 
+def test_audit_retention_prunes_old_rows_but_keeps_deletion_evidence(tmp_path):
+    store = WebIdentityStore(tmp_path / "web-security.sqlite3")
+    try:
+        account, token = store.create_pending_account(
+            login="audit-user", email="audit@example.com", display_name="Audit User", password="audit-user-password"
+        )
+        store.verify_email(token)
+        old = (datetime.now(UTC) - timedelta(days=10)).isoformat()
+        with store._lock:
+            store._conn.execute(
+                "INSERT INTO web_audit_events(id,account_id,action,result,created_at) VALUES(?,?,?,?,?)",
+                ("old-login", account.id, "account.login", "success", old),
+            )
+            store._conn.execute(
+                "INSERT INTO web_audit_events(id,account_id,action,result,created_at) VALUES(?,?,?,?,?)",
+                ("old-delete", account.id, "account.deleted", "success", old),
+            )
+            store._conn.commit()
+        assert store.prune_audit_events(retention=timedelta(days=1), batch_size=10) == 1
+        assert store._conn.execute("SELECT 1 FROM web_audit_events WHERE id='old-login'").fetchone() is None
+        assert store._conn.execute("SELECT 1 FROM web_audit_events WHERE id='old-delete'").fetchone() is not None
+    finally:
+        store.close()
+
+
 def test_web_run_quota_reservations_are_atomic_and_settle_idempotently(tmp_path):
     store = WebIdentityStore(tmp_path / "web-security.sqlite3")
     try:
@@ -117,7 +142,7 @@ def test_web_run_quota_reservations_are_atomic_and_settle_idempotently(tmp_path)
         finally:
             conn.close()
         assert (status, settled_tokens) == ("settled", 42)
-        assert version == WebIdentityStore.SCHEMA_VERSION == 9
+        assert version == WebIdentityStore.SCHEMA_VERSION == 10
     finally:
         store.close()
 
@@ -175,8 +200,8 @@ def test_access_key_schema_v8_migrates_from_v7_without_losing_data(tmp_path):
     migrated = WebIdentityStore(path)
     try:
         versions = [row[0] for row in migrated._conn.execute("SELECT version FROM web_schema_migrations ORDER BY version")]
-        assert versions[-1] == 9
-        assert versions == list(range(1, 10))
+        assert versions[-1] == 10
+        assert versions == list(range(1, 11))
         assert migrated.account(account.id) is not None
         columns = {row["name"] for row in migrated._conn.execute("PRAGMA table_info(service_access_keys)")}
         assert {"secret_hash", "owner_account_id", "scopes", "expires_at", "revoked_at"}.issubset(columns)
@@ -340,7 +365,7 @@ def test_web_quota_ledger_migrates_existing_v4_identity_database(tmp_path):
             ).fetchone()
         finally:
             conn.close()
-        assert version == WebIdentityStore.SCHEMA_VERSION == 9
+        assert version == WebIdentityStore.SCHEMA_VERSION == 10
         assert table is not None
     finally:
         migrated.close()

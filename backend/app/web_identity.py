@@ -138,7 +138,7 @@ class PermissionChangeRequest:
 class WebIdentityStore:
     """Web-only SQLite store with independent schema versioning."""
 
-    SCHEMA_VERSION = 9
+    SCHEMA_VERSION = 10
 
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
@@ -417,6 +417,18 @@ class WebIdentityStore:
                     """
                 )
                 version = 9
+            if version < 10:
+                self._conn.executescript(
+                    """
+                    BEGIN IMMEDIATE;
+                    CREATE INDEX IF NOT EXISTS ix_web_audit_events_created_at
+                        ON web_audit_events(created_at);
+                    INSERT OR IGNORE INTO web_schema_migrations(version,applied_at)
+                        VALUES(10,strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+                    COMMIT;
+                    """
+                )
+                version = 10
 
     @staticmethod
     def _account(row: sqlite3.Row) -> WebAccount:
@@ -897,6 +909,41 @@ class WebIdentityStore:
     def audit_count(self, account_id: str) -> int:
         with self._lock:
             return int(self._conn.execute("SELECT COUNT(*) FROM web_audit_events WHERE account_id=?", (account_id,)).fetchone()[0])
+
+    def prune_audit_events(
+        self,
+        *,
+        retention: timedelta = timedelta(days=365),
+        batch_size: int = 500,
+        now: datetime | None = None,
+    ) -> int:
+        """Delete expired audit rows while retaining account deletion evidence."""
+
+        if retention <= timedelta(0) or not 1 <= batch_size <= 5_000:
+            raise IdentityError("Invalid audit retention policy")
+        cutoff = _stamp((now or _utcnow()) - retention)
+        with self._lock:
+            try:
+                self._conn.execute("BEGIN IMMEDIATE")
+                rows = self._conn.execute(
+                    "SELECT id FROM web_audit_events WHERE created_at<? "
+                    "AND action NOT IN ('account.deleted','account.deletion_started') "
+                    "ORDER BY created_at,id LIMIT ?",
+                    (cutoff, batch_size),
+                ).fetchall()
+                if not rows:
+                    self._conn.commit()
+                    return 0
+                ids = [row["id"] for row in rows]
+                placeholders = ",".join("?" for _ in ids)
+                deleted = self._conn.execute(
+                    f"DELETE FROM web_audit_events WHERE id IN ({placeholders})", ids,
+                ).rowcount
+                self._conn.commit()
+                return int(deleted)
+            except Exception:
+                self._conn.rollback()
+                raise
 
     def service_grant(self, account_id: str) -> AccountServiceGrant:
         with self._lock:

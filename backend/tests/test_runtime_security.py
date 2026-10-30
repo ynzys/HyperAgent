@@ -158,3 +158,67 @@ def test_mcp_sensitive_values_require_token_and_are_not_cached(client):
     assert revealed_config.json()["config"]["headers"] == {"Authorization": "Bearer header-secret"}
     assert revealed_settings.headers["cache-control"] == "no-store"
     assert revealed_config.headers["cache-control"] == "no-store"
+
+
+def test_web_runtime_settings_use_admin_session_and_csrf_instead_of_desktop_token(client, tmp_path, monkeypatch):
+    c, main = client
+    from app.web_auth import create_web_auth_router
+    from app.web_identity import WebIdentityStore
+
+    identity = WebIdentityStore(tmp_path / "web-identities.sqlite3")
+    admin = identity.bootstrap_admin(
+        login="admin", email="admin@example.com", display_name="Admin", password="a-long-test-password"
+    )
+    user, verification = identity.create_pending_account(
+        login="user", email="user@example.com", display_name="User", password="a-long-test-password"
+    )
+    identity.verify_email(verification)
+    monkeypatch.setattr(main, "WEB_MODE", True)
+    monkeypatch.setattr(main, "WEB_IDENTITY_STORE", identity)
+
+    auth_app = FastAPI()
+    auth_app.state.web_public_origin = "http://testserver"
+    auth_app.include_router(create_web_auth_router(
+        identity, public_origin="http://testserver", secure_cookies=False, admin_token="test-admin-token"
+    ))
+
+    def credentials(login: str) -> tuple[str, str]:
+        auth = TestClient(auth_app)
+        csrf = auth.get("/api/web/v1/auth/csrf").json()["csrf_token"]
+        response = auth.post(
+            "/api/web/v1/auth/login",
+            headers={"origin": "http://testserver", "x-hydroagent-csrf": csrf},
+            json={"login": login, "password": "a-long-test-password"},
+        )
+        assert response.status_code == 200
+        return auth.cookies.get("hydroagent_dev_session"), auth.cookies.get("hydroagent_dev_csrf")
+
+    admin_session, admin_csrf = credentials("admin")
+    user_session, user_csrf = credentials("user")
+    del admin, user
+
+    main.local_env.set("MCP_TOKEN", "web-secret")
+    main.local_env.set(main.TAVILY_API_KEY_ENV, "web-tavily-secret")
+    assert c.get("/environment-settings/MCP_TOKEN/value").status_code == 404
+
+    c.cookies.set("hydroagent_dev_session", user_session)
+    c.cookies.set("hydroagent_dev_csrf", user_csrf)
+    assert c.get("/environment-settings/MCP_TOKEN/value").status_code == 404
+
+    c.cookies.set("hydroagent_dev_session", admin_session)
+    c.cookies.set("hydroagent_dev_csrf", admin_csrf)
+    revealed = c.get("/environment-settings/MCP_TOKEN/value")
+    assert revealed.status_code == 200
+    assert revealed.json() == {"value": "web-secret"}
+    tavily = c.get("/web-settings/tavily-api-key")
+    assert tavily.status_code == 200
+    assert tavily.json() == {"api_key": "web-tavily-secret"}
+
+    denied_write = c.put("/environment-settings", json={"name": "MCP_TOKEN", "value": "changed"})
+    assert denied_write.status_code == 403
+    saved = c.put(
+        "/environment-settings",
+        headers={"x-hydroagent-csrf": admin_csrf},
+        json={"name": "MCP_TOKEN", "value": "changed"},
+    )
+    assert saved.status_code == 200

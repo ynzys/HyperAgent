@@ -123,7 +123,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
   const { preference, setPreference, t } = useI18n();
   const permissionTitle = (preset: ProjectPermissionPreset) => preset === "controlled" ? t("settings.permissionControlled") : t("settings.permissionFullAccess");
   const permissionDetail = (preset: ProjectPermissionPreset) => preset === "controlled" ? t("settings.permissionControlledDetail") : t("settings.permissionFullAccessDetail");
-  const [section, setSection] = useState<"models" | "context" | "web" | "im" | "audio" | "video" | "environment" | "permissions" | "skills" | "agents" | "mcp" | "schedules" | "appearance" | "updates" | "agent-apps" | "account">(IS_WEB_MODE && webAccount?.role !== "admin" ? "permissions" : "models");
+  const [section, setSection] = useState<"models" | "context" | "web" | "im" | "audio" | "video" | "environment" | "permissions" | "skills" | "agents" | "mcp" | "schedules" | "appearance" | "updates" | "agent-apps" | "account">(IS_WEB_MODE ? "account" : "models");
   const [selectedId, setSelectedId] = useState<string | null>(
     profiles.find((profile) => profile.is_default)?.id || profiles[0]?.id || null,
   );
@@ -914,6 +914,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
     <aside className="settings-navigation">
         <span className="settings-navigation-label">{t("settings.title")}</span>
         <nav className="settings-navigation-list" aria-label={t("settings.sections")}>
+          {canViewAccountSettings && <button type="button" className={section === "account" ? "selected" : ""} onClick={() => setSection("account")} aria-current={section === "account" ? "page" : undefined}><UserRound size={16} /><span>账号</span></button>}
           {canManageServiceSettings && <button type="button" className={section === "models" ? "selected" : ""} onClick={() => setSection("models")} aria-current={section === "models" ? "page" : undefined}><Settings2 size={16} /><span>{t("settings.models")}</span></button>}
           {canManageServiceSettings && <>
             <button type="button" className={section === "context" ? "selected" : ""} onClick={() => setSection("context")} aria-current={section === "context" ? "page" : undefined}><Gauge size={16} /><span>{t("settings.context")}</span></button>
@@ -933,7 +934,6 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
           <button type="button" className={section === "appearance" ? "selected" : ""} onClick={() => setSection("appearance")} aria-current={section === "appearance" ? "page" : undefined}><Palette size={16} /><span>{t("settings.appearance")}</span></button>
           {canManageServiceSettings && <button type="button" className={section === "updates" ? "selected" : ""} onClick={() => setSection("updates")} aria-current={section === "updates" ? "page" : undefined}><Download size={16} /><span>{t("settings.updates")}</span>{startupUpdate?.available && <span className="settings-nav-update-dot" role="status" title={t("settings.updateAvailable")} aria-label={t("settings.updateAvailable")} />}</button>}
           {canManageServiceSettings && IS_WEB_MODE && <button type="button" className={section === "agent-apps" ? "selected" : ""} onClick={() => setSection("agent-apps")} aria-current={section === "agent-apps" ? "page" : undefined}><KeyRound size={16} /><span>应用接入</span></button>}
-          {canViewAccountSettings && <button type="button" className={section === "account" ? "selected" : ""} onClick={() => setSection("account")} aria-current={section === "account" ? "page" : undefined}><UserRound size={16} /><span>账号与权限</span></button>}
       </nav>
       <div className="settings-navigation-foot">
         <button type="button" className="settings-back settings-back-footer" onClick={onClose}><CornerDownLeft size={16} /> <span>{t("settings.backToApp")}</span></button>

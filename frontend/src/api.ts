@@ -1016,7 +1016,16 @@ async function request<T>(path: string, init?: RequestInit, retried = false, alw
   const method = (init?.method || "GET").toUpperCase();
   const needsWriteToken = alwaysToken || WRITE_METHODS.has(method);
   const headers = new Headers(init?.headers);
-  if (needsWriteToken) headers.set(RUNTIME_WRITE_TOKEN_HEADER, await getRuntimeWriteToken());
+  if (needsWriteToken) {
+    // Web settings reuse the Runtime endpoints, but authentication is session
+    // based. Use the Web CSRF token there and keep the desktop Runtime token
+    // path untouched for the native app.
+    if (IS_WEB_MODE) {
+      headers.set("X-HydroAgent-CSRF", await webAuth.csrf());
+    } else {
+      headers.set(RUNTIME_WRITE_TOKEN_HEADER, await getRuntimeWriteToken());
+    }
+  }
   // Web mode needs cookies for the session; desktop keeps the original init shape untouched.
   const response = await fetch(`${API}${path}`, IS_WEB_MODE ? { ...init, headers, credentials: "include" } : (needsWriteToken ? { ...init, headers } : init));
   if (response.status === 403 && needsWriteToken && !retried) {

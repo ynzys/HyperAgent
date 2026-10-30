@@ -102,7 +102,7 @@ from .web_access import TAVILY_API_KEY_ENV
 from .web_mode import WebConfigurationError, WebModeConfig, create_web_project_directory, web_mode_enabled
 from .web_static import mount_web_static
 from .web_identity import WebIdentityStore
-from .web_auth import create_web_auth_router
+from .web_auth import CSRF_COOKIE, SESSION_COOKIE, create_web_auth_router
 from .publishing import get_local_publisher
 
 logger = logging.getLogger(f"{LOGGER_NAME}.api")
@@ -1047,6 +1047,41 @@ async def restrict_local_preview_origin(request: Request, call_next):
     return await call_next(request)
 
 
+# These endpoints are the existing desktop settings surface. In Web mode they
+# remain available only to an authenticated administrator so the settings UI
+# can reuse the same implementation without exposing Runtime state to users.
+_WEB_ADMIN_RUNTIME_PATH_PREFIXES = (
+    "/context-settings",
+    "/application-settings",
+    "/web-settings",
+    "/environment-settings",
+    "/skills",
+    "/agents",
+    "/mcp",
+    "/schedules",
+    "/im/",
+    "/admin/agent-service-apps",
+    "/audio-transcription-profiles",
+    "/video-understanding-profiles",
+)
+
+
+def _is_web_admin_runtime_path(path: str) -> bool:
+    return WEB_MODE and any(path == prefix or path.startswith(f"{prefix}/") for prefix in _WEB_ADMIN_RUNTIME_PATH_PREFIXES)
+
+
+async def _web_admin_account(request: Request):
+    if WEB_IDENTITY_STORE is None:
+        return None
+    for cookie_name in (SESSION_COOKIE, "hydroagent_dev_session"):
+        token = request.cookies.get(cookie_name)
+        if token:
+            account = await asyncio.to_thread(WEB_IDENTITY_STORE.account_for_session, token)
+            if account is not None:
+                return account
+    return None
+
+
 @app.middleware("http")
 async def require_runtime_write_token(request: Request, call_next):
     """Reject Runtime mutations without this app instance's token, regardless of Host."""
@@ -1059,7 +1094,7 @@ async def require_runtime_write_token(request: Request, call_next):
     # desktop Runtime token here would make login and registration impossible.
     # The Web Catalog uses the same session + CSRF boundary for its mutations;
     # do not require the desktop-only Runtime token on this API namespace.
-    if WEB_MODE and request.url.path.startswith("/api/web/v1/"):
+    if WEB_MODE and (request.url.path.startswith("/api/web/v1/") or _is_web_admin_runtime_path(request.url.path)):
         return await call_next(request)
     if request.url.path.startswith("/agent/v1/"):
         if not WEB_MODE:
@@ -1111,6 +1146,16 @@ async def gate_web_profile_until_authorized(request: Request, call_next):
         )) or path == "/api/web/v1/agents":
             return await call_next(request)
         return JSONResponse(status_code=404, content={"detail": "Not found"})
+    if _is_web_admin_runtime_path(path):
+        account = await _web_admin_account(request)
+        if account is None or account.role != "admin":
+            return JSONResponse(status_code=404, content={"detail": "Not found"})
+        if request.method not in {"GET", "HEAD", "OPTIONS"}:
+            csrf_cookie = request.cookies.get(CSRF_COOKIE) or request.cookies.get("hydroagent_dev_csrf")
+            csrf_header = request.headers.get("x-hydroagent-csrf", "")
+            if not csrf_cookie or not csrf_header or not secrets.compare_digest(csrf_cookie, csrf_header):
+                return JSONResponse(status_code=403, content={"detail": "CSRF validation failed"})
+        return await call_next(request)
     if request.method == "OPTIONS":
         return await call_next(request)
     if request.method in {"GET", "HEAD"} and (
@@ -1772,9 +1817,10 @@ def get_web_settings():
 
 @app.get("/web-settings/tavily-api-key")
 def tavily_api_key(request: Request):
-    provided_token = request.headers.get(RUNTIME_WRITE_TOKEN_HEADER, "")
-    if not secrets.compare_digest(provided_token, RUNTIME_WRITE_TOKEN):
-        raise HTTPException(403, "Runtime request token is required")
+    if not WEB_MODE:
+        provided_token = request.headers.get(RUNTIME_WRITE_TOKEN_HEADER, "")
+        if not secrets.compare_digest(provided_token, RUNTIME_WRITE_TOKEN):
+            raise HTTPException(403, "Runtime request token is required")
     if not local_env.configured(TAVILY_API_KEY_ENV):
         raise HTTPException(404, "Tavily API key is not configured")
     return JSONResponse({"api_key": local_env.value(TAVILY_API_KEY_ENV)}, headers={"Cache-Control": "no-store"})
@@ -1849,9 +1895,10 @@ def get_environment_settings():
 
 @app.get("/environment-settings/{name}/value")
 def get_environment_variable_value(name: str, request: Request):
-    provided_token = request.headers.get(RUNTIME_WRITE_TOKEN_HEADER, "")
-    if not secrets.compare_digest(provided_token, RUNTIME_WRITE_TOKEN):
-        raise HTTPException(403, "Runtime request token is required")
+    if not WEB_MODE:
+        provided_token = request.headers.get(RUNTIME_WRITE_TOKEN_HEADER, "")
+        if not secrets.compare_digest(provided_token, RUNTIME_WRITE_TOKEN):
+            raise HTTPException(403, "Runtime request token is required")
     try:
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
             raise ValueError("Invalid environment variable name")
@@ -2172,7 +2219,7 @@ def mcp_server_settings(
     project_id: str | None = None,
     reveal_sensitive: bool = False,
 ):
-    if reveal_sensitive:
+    if reveal_sensitive and not WEB_MODE:
         provided_token = request.headers.get(RUNTIME_WRITE_TOKEN_HEADER, "")
         if not secrets.compare_digest(provided_token, RUNTIME_WRITE_TOKEN):
             raise HTTPException(403, "Runtime request token is required")
@@ -2198,7 +2245,7 @@ def mcp_server_config(
     project_id: str | None = None,
     reveal_sensitive: bool = False,
 ):
-    if reveal_sensitive:
+    if reveal_sensitive and not WEB_MODE:
         provided_token = request.headers.get(RUNTIME_WRITE_TOKEN_HEADER, "")
         if not secrets.compare_digest(provided_token, RUNTIME_WRITE_TOKEN):
             raise HTTPException(403, "Runtime request token is required")
@@ -4066,9 +4113,10 @@ def delete_audio_transcription_profile(profile_id: str):
 
 @app.get("/audio-transcription-profiles/{profile_id}/api-key")
 def audio_transcription_profile_api_key(profile_id: str, request: Request):
-    provided_token = request.headers.get(RUNTIME_WRITE_TOKEN_HEADER, "")
-    if not secrets.compare_digest(provided_token, RUNTIME_WRITE_TOKEN):
-        raise HTTPException(403, "Runtime request token is required")
+    if not WEB_MODE:
+        provided_token = request.headers.get(RUNTIME_WRITE_TOKEN_HEADER, "")
+        if not secrets.compare_digest(provided_token, RUNTIME_WRITE_TOKEN):
+            raise HTTPException(403, "Runtime request token is required")
     try:
         profile = store.audio_transcription_profile(profile_id)
         return {"api_key": local_env.value(profile["api_key_env"])}
@@ -4133,9 +4181,10 @@ def delete_video_understanding_profile(profile_id: str):
 
 @app.get("/video-understanding-profiles/{profile_id}/api-key")
 def video_understanding_profile_api_key(profile_id: str, request: Request):
-    provided_token = request.headers.get(RUNTIME_WRITE_TOKEN_HEADER, "")
-    if not secrets.compare_digest(provided_token, RUNTIME_WRITE_TOKEN):
-        raise HTTPException(403, "Runtime request token is required")
+    if not WEB_MODE:
+        provided_token = request.headers.get(RUNTIME_WRITE_TOKEN_HEADER, "")
+        if not secrets.compare_digest(provided_token, RUNTIME_WRITE_TOKEN):
+            raise HTTPException(403, "Runtime request token is required")
     try:
         profile = store.video_understanding_profile(profile_id)
         return {"api_key": local_env.value(profile["api_key_env"])}

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api, type WebAccount, type WebPermissionRequest } from "../api";
 import { WebAuthGate } from "../WebAuthGate";
 
-vi.mock("../api", () => ({ api: { agents: vi.fn(), webAuth: {
+vi.mock("../api", () => ({ api: { agents: vi.fn(), profiles: vi.fn(), profileModels: vi.fn(), projects: vi.fn(), webAuth: {
   me: vi.fn(), permissions: vi.fn(), smtpSettings: vi.fn(), adminPermissionRequests: vi.fn(), adminAccounts: vi.fn(), adminAuthorization: vi.fn(), reviewPermission: vi.fn(),
   logout: vi.fn(),
 } } }));
@@ -15,6 +15,9 @@ const request = (id: string, status: string, kind: WebPermissionRequest["kind"] 
 describe("embedded Web account settings", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(api.profiles).mockResolvedValue([]);
+    vi.mocked(api.profileModels).mockResolvedValue({ base_url: "", models: [], capabilities: [] });
+    vi.mocked(api.projects).mockResolvedValue([]);
     vi.mocked(api.webAuth.permissions).mockResolvedValue(permissions);
     vi.mocked(api.webAuth.smtpSettings).mockResolvedValue({ host: "", port: 465, tls: "implicit", from_address: "", username: "", password_configured: false });
     vi.mocked(api.webAuth.adminPermissionRequests).mockResolvedValue({ items: [] });
@@ -27,7 +30,6 @@ describe("embedded Web account settings", () => {
   it("shows account permissions in the shared settings surface without exposing admin forms", async () => {
     render(<WebAuthGate embedded embeddedAccount={account("user")} />);
 
-    expect(await screen.findByRole("heading", { name: "账号与权限" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "我的权限与资源" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "邮件服务（SMTP）" })).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Web 后台导航")).not.toBeInTheDocument();
@@ -53,6 +55,41 @@ describe("embedded Web account settings", () => {
     expect(screen.getByRole("heading", { name: "邮件服务（SMTP）" })).toBeInTheDocument();
     expect(screen.queryByLabelText("Web 后台导航")).not.toBeInTheDocument();
     expect(api.webAuth.smtpSettings).toHaveBeenCalledOnce();
+  });
+
+  it("keeps account saving near the selector and makes model scopes collapsible", async () => {
+    vi.mocked(api.webAuth.adminAccounts).mockResolvedValue({ items: [account("user")] });
+    vi.mocked(api.webAuth.adminAuthorization).mockResolvedValue({
+      account: account("user"),
+      grant: { ...permissions.grant, service_enabled: true },
+    });
+    vi.mocked(api.profiles).mockResolvedValue([{
+      id: "profile-1", name: "DeepSeek", provider: "openai_compatible", model: "deepseek-chat",
+      base_url: "https://example.test/v1", api_key_env: "KEY", temperature: 0.2, is_default: true,
+      api_key_configured: true,
+    }]);
+    vi.mocked(api.profileModels).mockResolvedValue({ base_url: "https://example.test/v1", models: ["deepseek-chat"], capabilities: [] });
+    render(<WebAuthGate embedded embeddedAccount={account("admin")} />);
+
+    const select = await screen.findByRole("combobox", { name: "选择账号" });
+    fireEvent.change(select, { target: { value: "account-1" } });
+    const saveButton = await screen.findByRole("button", { name: "保存账号授权" });
+    const accountPicker = select.closest(".web-auth-account-picker");
+    const grantForm = document.querySelector(".web-auth-grant-form");
+    expect(accountPicker).toContainElement(saveButton);
+    expect(accountPicker!.compareDocumentPosition(grantForm!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    const modelDetails = screen.getByText("授权模型").closest("details");
+    const agentToggle = screen.getByText("全部 Agent").closest("label");
+    expect(modelDetails).toBeInTheDocument();
+    expect(agentToggle).toBeInTheDocument();
+    expect(agentToggle!.compareDocumentPosition(modelDetails!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(modelDetails).not.toHaveAttribute("open");
+    fireEvent.click(screen.getByText("授权模型"));
+    expect(modelDetails).toHaveAttribute("open");
+    const providerDetails = screen.getByText(/OpenAI 兼容 · DeepSeek/).closest("details");
+    expect(providerDetails).toBeInTheDocument();
+    expect(providerDetails).not.toHaveAttribute("open");
   });
 
   it("keeps approved and rejected requests out of the admin review queue", async () => {

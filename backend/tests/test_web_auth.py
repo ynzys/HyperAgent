@@ -121,14 +121,19 @@ class _ProjectCatalog:
             conversation=self.conversation_summary(conversation_id),
             messages=[SimpleNamespace(id="message-a", conversation_id=conversation_id, run_id=None, role="user", content="hello", state="complete", created_at=None, completed_at=None, attachments=[], source={"provider": "private"})],
             runs=[SimpleNamespace(id="run-a", trigger_message_id="m", sequence=1, status="completed", started_at=None, finished_at=None, error_code=None, error_message=None, side_effect_event_count=3, capability_summary=SimpleNamespace(model_dump=lambda mode="json": {"version": "run_capability_summary.v1", "snapshot_version": "capability_snapshot.v1", "snapshot_revision": 2, "tool_runtime_version": "native-v1", "execution_backend": "filesystem", "model_id": "model-a", "model_context_window": 32768, "model_capability_source": "manual", "permission_preset": "controlled", "approval_required": True, "tool_permissions": [{"id": "workspace.read", "decision": "interrupt"}]}), capability_snapshot={"secret": True})],
-            approvals=[SimpleNamespace(id="approval-a", run_id="run-a", status="pending", action_kind="tool", requested_at=None, decided_at=None, action_payload={"path": "private"})],
+            approvals=[SimpleNamespace(id="approval-a", run_id="run-a", status="pending", action_kind="tool", decision=None, requested_at=None, decided_at=None, action_payload={"interrupt": {"action_requests": [{"name": "read_file", "args": {"file_path": "C:/private.txt", "api_key": "never expose"}, "private": "never expose"}]}, "checkpoint": "never expose"})],
             artifacts=[SimpleNamespace(id="artifact-a", run_id="run-a", kind="file", display_name="result", created_at=None, locator="private-path", metadata={"secret": True})],
         )
 
     def run(self, run_id):
         if run_id != "run-a":
             raise KeyError(run_id)
-        return SimpleNamespace(id=run_id, conversation_id="chat-a")
+        return SimpleNamespace(id=run_id, conversation_id="chat-a", capability_snapshot={"model_capability": {"model_id": "model-a"}}, model_snapshot={})
+
+    def approval(self, approval_id):
+        if approval_id != "approval-a":
+            raise KeyError(approval_id)
+        return self.conversation_detail("chat-a").approvals[0]
 
     def side_effect_event_count_for_run(self, _run_id):
         return 0
@@ -146,6 +151,9 @@ class _RunService:
 
     def context_usage(self, conversation_id, draft):
         return SimpleNamespace(model_dump=lambda mode="json": {"conversation_id": conversation_id, "draft": draft})
+
+    async def compact(self, conversation_id):
+        return SimpleNamespace(compacted=True, summarized_message_count=3)
 
 
 class _DelayedRunService:
@@ -259,7 +267,10 @@ def test_web_project_and_conversation_catalog_is_scoped_to_owner(tmp_path):
         assert detail["runs"][0]["side_effect_event_count"] == 3
         assert detail["runs"][0]["capability_summary"]["model_id"] == "model-a"
         assert "capability_snapshot" not in detail["runs"][0]
-        assert "action_payload" not in detail["approvals"][0]
+        safe_payload = detail["approvals"][0]["action_payload"]
+        assert safe_payload["tool_summaries"][0]["name"] == "read_file"
+        assert "C:/private.txt" in str(safe_payload)
+        assert "never expose" not in str(safe_payload)
         assert "locator" not in detail["artifacts"][0]
         usage = client.post("/api/web/v1/conversations/chat-a/context-usage", json={"draft": "hello"})
         assert usage.status_code == 200
@@ -295,6 +306,65 @@ def test_web_project_and_conversation_catalog_is_scoped_to_owner(tmp_path):
         assert client.get("/api/web/v1/runs/run-a/event-log").status_code == 404
         assert client.get("/api/web/v1/runs/run-a/events").status_code == 404
         assert client.post("/api/web/v1/runs/run-a/cancel", headers=_csrf(client)).status_code == 404
+    finally:
+        client.close()
+        store.close()
+
+
+def test_web_approval_decision_and_compaction_use_owner_scoped_routes(tmp_path):
+    from app.models import Run, RunStatus
+
+    store = WebIdentityStore(tmp_path / "web-security.sqlite3")
+    catalog = _ProjectCatalog()
+    decisions = []
+    compacted = []
+
+    class _Service(_RunService):
+        async def decide_approval(self, approval_id, decision):
+            decisions.append((approval_id, decision.value))
+            approval = catalog.approval(approval_id)
+            decided = SimpleNamespace(**(vars(approval) | {"status": "approved", "decision": decision.value}))
+            run = Run(id="run-a", conversation_id="chat-a", trigger_message_id="message-a", sequence=1,
+                      status=RunStatus.QUEUED, capability_snapshot={"model_capability": {"model_id": "model-a"}})
+            return decided, run
+
+        async def compact(self, conversation_id):
+            compacted.append(conversation_id)
+            return SimpleNamespace(compacted=True, summarized_message_count=3)
+
+    app = FastAPI()
+    app.state.web_public_origin = ORIGIN
+    app.include_router(create_web_auth_router(
+        store, public_origin=ORIGIN, secure_cookies=False, runtime_store=catalog, runtime_service=_Service(),
+    ))
+    client = TestClient(app)
+    try:
+        alice_id = _active_account(store, client, login="alice")
+        store.set_project_owner("project-a", alice_id)
+        store.set_service_grant(
+            alice_id, api_enabled=False, service_enabled=True, allowed_agents=[], allowed_models=["model-a"],
+            monthly_quota=0, concurrency_limit=1, actor_account_id=alice_id,
+        )
+        headers = _csrf(client)
+        approved = client.post("/api/web/v1/approvals/approval-a/decision", headers=headers, json={"decision": "approve"})
+        assert approved.status_code == 200
+        assert approved.json()["approval"]["status"] == "approved"
+        assert approved.json()["run"]["status"] == "queued"
+        assert "never expose" not in approved.text
+        assert decisions == [("approval-a", "approve")]
+
+        compacted_response = client.post("/api/web/v1/conversations/chat-a/compact", headers=headers)
+        assert compacted_response.status_code == 200
+        assert compacted_response.json() == {"compacted": True, "summarized_message_count": 3}
+        assert compacted == ["chat-a"]
+
+        _active_account(store, client, login="bob")
+        foreign_approval = client.post("/api/web/v1/approvals/approval-a/decision", headers=_csrf(client), json={"decision": "reject"})
+        foreign_compaction = client.post("/api/web/v1/conversations/chat-a/compact", headers=_csrf(client))
+        assert foreign_approval.status_code == 404
+        assert foreign_compaction.status_code == 404
+        assert decisions == [("approval-a", "approve")]
+        assert compacted == ["chat-a"]
     finally:
         client.close()
         store.close()

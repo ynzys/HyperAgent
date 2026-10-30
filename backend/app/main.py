@@ -1220,6 +1220,7 @@ async def gate_web_profile_until_authorized(request: Request, call_next):
             "/api/web/v1/projects",
             "/api/web/v1/conversations",
             "/api/web/v1/runs",
+            "/api/web/v1/approvals",
             "/api/web/v1/admin/projects/",
             "/api/web/v1/models",
         )) or path == "/api/web/v1/agents":

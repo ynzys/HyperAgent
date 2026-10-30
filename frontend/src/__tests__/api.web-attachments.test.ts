@@ -15,6 +15,28 @@ beforeEach(async () => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("Web attachment API", () => {
+  it("routes manual compaction and approval decisions through CSRF protected Web APIs", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ csrf_token: "csrf-compact" }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ compacted: true, summarized_message_count: 4 }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ csrf_token: "csrf-approval" }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ approval: {}, run: {} }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(api.compactConversation("chat/1")).resolves.toEqual({ compacted: true, summarized_message_count: 4 });
+    await expect(api.decideApproval("approval/1", "approve")).resolves.toEqual({ approval: {}, run: {} });
+
+    expect(fetchMock).toHaveBeenNthCalledWith(2,
+      `${window.location.origin}/api/web/v1/conversations/chat%2F1/compact`,
+      expect.objectContaining({ credentials: "include", method: "POST" }),
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(4,
+      `${window.location.origin}/api/web/v1/approvals/approval%2F1/decision`,
+      expect.objectContaining({ credentials: "include", method: "POST", body: JSON.stringify({ decision: "approve" }) }),
+    );
+    expect(new Headers((fetchMock.mock.calls[3][1] as RequestInit).headers).get("X-HydroAgent-CSRF")).toBe("csrf-approval");
+  });
+
   it("uploads multipart content through the session API with CSRF and cookies", async () => {
     const attachment = {
       id: "attachment-1",

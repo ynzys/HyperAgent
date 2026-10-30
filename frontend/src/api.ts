@@ -1458,9 +1458,13 @@ export const api = {
   contextUsage: (id: string, draft = "", signal?: AbortSignal) => IS_WEB_MODE
     ? webCatalogRequest<ContextUsage>(`/conversations/${encodeURIComponent(id)}/context-usage`, { method: "POST", body: JSON.stringify({ draft }), signal })
     : request<ContextUsage>(`/conversations/${id}/context-usage`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(draft ? { draft } : {}), signal }),
-  compactConversation: (id: string) => request<CompactionResult>(`/conversations/${id}/compact`, { method: "POST" }),
+  compactConversation: (id: string) => IS_WEB_MODE
+    ? webCatalogRequest<CompactionResult>(`/conversations/${encodeURIComponent(id)}/compact`, { method: "POST" })
+    : request<CompactionResult>(`/conversations/${id}/compact`, { method: "POST" }),
   send: sendMessage,
-  decideApproval: (id: string, decision: ApprovalDecision) => request<{ approval: Approval; run: Run }>(`/approvals/${id}/decision`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ decision }) }),
+  decideApproval: (id: string, decision: ApprovalDecision) => IS_WEB_MODE
+    ? webCatalogRequest<{ approval: Approval; run: Run }>(`/approvals/${encodeURIComponent(id)}/decision`, { method: "POST", body: JSON.stringify({ decision }) })
+    : request<{ approval: Approval; run: Run }>(`/approvals/${id}/decision`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ decision }) }),
   cancel: (id: string) => IS_WEB_MODE
     ? webCatalogRequest(`/runs/${encodeURIComponent(id)}/cancel`, { method: "POST", signal: AbortSignal.timeout(CANCEL_REQUEST_TIMEOUT_MS) })
     : request(`/runs/${id}/cancel`, { method: "POST", signal: AbortSignal.timeout(CANCEL_REQUEST_TIMEOUT_MS) }),

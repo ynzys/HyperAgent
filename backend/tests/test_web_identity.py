@@ -122,6 +122,28 @@ def test_web_run_quota_reservations_are_atomic_and_settle_idempotently(tmp_path)
         store.close()
 
 
+def test_web_quota_compaction_reservation_settles_by_id_once(tmp_path):
+    store = WebIdentityStore(tmp_path / "web-security.sqlite3")
+    try:
+        _, token = store.create_pending_account(
+            login="compact-user", email="compact@example.com", display_name="Compact User", password="compact-user-password"
+        )
+        account = store.verify_email(token)
+        store.reserve_run_quota(
+            account.id, reservation_id="compact-reservation", conversation_id="chat-a", month_key="2026-10",
+            monthly_quota=100, concurrency_limit=1, used_tokens=0, active_run_ids=set(),
+            active_conversation_ids=set(), run_usage={}, estimated_tokens=25,
+        )
+        assert store.settle_run_quota_reservation_by_id("compact-reservation", 25) is True
+        assert store.settle_run_quota_reservation_by_id("compact-reservation", 25) is False
+        row = store._conn.execute(
+            "SELECT status,settled_tokens FROM web_run_quota_reservations WHERE id='compact-reservation'"
+        ).fetchone()
+        assert tuple(row) == ("settled", 25)
+    finally:
+        store.close()
+
+
 def test_web_run_quota_reservation_serializes_separate_sqlite_connections(tmp_path):
     path = tmp_path / "web-security.sqlite3"
     first_store = WebIdentityStore(path)

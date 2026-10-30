@@ -755,6 +755,15 @@ class WebIdentityStore:
             )
             return cursor.rowcount == 1
 
+    def settle_run_quota_reservation_by_id(self, reservation_id: str, actual_tokens: int) -> bool:
+        now = _stamp(_utcnow())
+        with self._lock:
+            cursor = self._conn.execute(
+                "UPDATE web_run_quota_reservations SET status='settled',settled_tokens=?,settled_at=?,updated_at=? WHERE id=? AND status='reserved' AND run_id IS NULL",
+                (max(actual_tokens, 0), now, now, reservation_id),
+            )
+            return cursor.rowcount == 1
+
     def set_service_grant(self, account_id: str, *, api_enabled: bool, service_enabled: bool,
                           allowed_agents: list[str], allowed_models: list[str],
                           monthly_quota: int, concurrency_limit: int, all_agents: bool = False,

@@ -43,13 +43,14 @@ from .web_identity import (
 from .env_store import LocalEnvStore
 from .model_catalog import DiscoveredModel, fetch_provider_model_catalog, normalize_base_url, probe_request_protocol, PROBE_UNSUPPORTED
 from .models import (
-    ModelCapabilitySource, ModelProvider, RequestProtocol, RunSummary, TransportMode, VisionInputState,
+    ApprovalDecision, ModelCapabilitySource, ModelProvider, RequestProtocol, RunSummary, TransportMode, VisionInputState,
     is_openai_compatible_provider, normalize_model_provider, normalize_profile_base_url,
     normalize_request_protocol_for_provider, normalize_transport_settings, official_base_url_for_provider,
 )
 from .web_project_resources import WebProjectResourceAccess
 from .web_authorization import WebAuthorizationService
 from .service import CheckpointCleanupError
+from .run_event_payloads import approval_tool_review_summaries, tool_action_summaries
 from .attachments.audio_video_validation import media_kind_for_name
 from .attachments.file_validation import InvalidFile, max_file_bytes_for_name
 from .attachments.image_validation import InvalidImage, MAX_IMAGE_BYTES
@@ -123,6 +124,11 @@ class WebProjectRenameBody(BaseModel):
 class WebConversationRenameBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     title: str = Field(min_length=1, max_length=120)
+
+
+class WebApprovalDecisionBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    decision: str = Field(pattern="^(approve|reject)$")
 
 
 class WebConversationOrderBody(BaseModel):
@@ -498,7 +504,24 @@ def create_web_auth_router(
             } | {
                 "capability_summary": capability_summary.model_dump(mode="json") if capability_summary is not None else None,
             })
-        approvals = [{key: getattr(item, key, None) for key in ("id", "run_id", "status", "action_kind", "requested_at", "decided_at")} for item in detail.approvals]
+        approvals = []
+        for item in detail.approvals:
+            payload = getattr(item, "action_payload", None)
+            interrupt = payload.get("interrupt") if isinstance(payload, dict) else None
+            actions = interrupt.get("action_requests") if isinstance(interrupt, dict) else None
+            if not isinstance(actions, list) and isinstance(payload, dict):
+                actions = payload.get("tools")
+            actions = actions if isinstance(actions, list) else []
+            safe_actions = tool_action_summaries(actions, approval_id=item.id)
+            approvals.append({
+                key: getattr(item, key, None)
+                for key in ("id", "run_id", "status", "action_kind", "decision", "requested_at", "decided_at")
+            } | {
+                "action_payload": {
+                    "tool_summaries": safe_actions,
+                    "review_summaries": approval_tool_review_summaries(actions),
+                } if safe_actions else {},
+            })
         artifacts = [{key: getattr(item, key, None) for key in ("id", "run_id", "kind", "display_name", "created_at")} for item in detail.artifacts]
         return {"conversation": conversation_payload(detail.conversation), "messages": messages, "runs": runs, "approvals": approvals, "artifacts": artifacts}
 
@@ -1638,6 +1661,160 @@ def create_web_auth_router(
         summary = await require_owned_conversation(account, conversation_id)
         usage = await asyncio.to_thread(runtime_service.context_usage, conversation_id, body.draft)
         return usage.model_dump(mode="json")
+
+    @catalog_router.post("/conversations/{conversation_id}/compact")
+    async def compact_owned_conversation(conversation_id: str, request: Request):
+        account = await _authenticated_account(request, store, session_cookie)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        if runtime_store is None or runtime_service is None:
+            raise HTTPException(503, "Conversation compaction is unavailable")
+        summary = await require_owned_conversation(account, conversation_id)
+        grant = None
+        if account.role != "admin":
+            grant = await asyncio.to_thread(store.service_grant, account.id)
+            if not grant.service_enabled or not WebIdentityStore.scope_is_meaningful(grant):
+                raise HTTPException(403, "Service access is not enabled")
+            if (not summary.model_id or summary.model_id not in grant.allowed_models
+                    or (summary.model_profile_id and summary.model_id not in await asyncio.to_thread(runtime_store.models_for_profile, summary.model_profile_id))):
+                raise HTTPException(403, "Conversation model is outside the authorized scope")
+
+        reservation_id = None
+        async with account_run_locks[account.id]:
+            if grant is not None:
+                month_key = datetime.now(UTC).strftime("%Y-%m")
+                active_run_ids: set[str] = set()
+                active_conversation_ids: set[str] = set()
+                run_usage: dict[str, int] = {}
+                used_tokens = 0
+                for project_id in await asyncio.to_thread(authorization.project_ids, account.id):
+                    conversations = {}
+                    for state in ("active", "archived"):
+                        try:
+                            items = await asyncio.to_thread(runtime_store.conversations, project_id, state)
+                        except TypeError:
+                            items = await asyncio.to_thread(runtime_store.conversations, project_id)
+                        conversations.update({item.id: item for item in items})
+                    for conversation in conversations.values():
+                        detail = await asyncio.to_thread(runtime_store.conversation_detail, conversation.id)
+                        for run in detail.runs:
+                            status = str(getattr(run.status, "value", run.status))
+                            if status in {"queued", "resolving", "running", "waiting_approval", "resuming"}:
+                                active_run_ids.add(run.id)
+                                active_conversation_ids.add(conversation.id)
+                            tokens = 0
+                            if grant.monthly_quota > 0:
+                                for _, kind, payload in await asyncio.to_thread(runtime_store.events_after, run.id, 0):
+                                    if kind != "model_usage" or not isinstance(payload, dict):
+                                        continue
+                                    total = payload.get("total_tokens")
+                                    if not isinstance(total, int) or isinstance(total, bool) or total <= 0:
+                                        input_tokens = payload.get("input_tokens", 0)
+                                        output_tokens = payload.get("output_tokens", 0)
+                                        total = (input_tokens if isinstance(input_tokens, int) and not isinstance(input_tokens, bool) else 0) + (output_tokens if isinstance(output_tokens, int) and not isinstance(output_tokens, bool) else 0)
+                                    tokens += max(total, 0)
+                                run_usage[run.id] = tokens
+                                started_at = getattr(run, "started_at", None)
+                                if started_at and str(started_at).startswith(month_key):
+                                    used_tokens += tokens
+                reserved_tokens = 0
+                if grant.monthly_quota > 0:
+                    try:
+                        estimate = await asyncio.to_thread(runtime_service.context_usage, conversation_id, "")
+                    except Exception as exc:
+                        raise HTTPException(503, "Unable to estimate token usage; manual compaction is unavailable") from exc
+                    prompt_tokens = getattr(estimate, "estimated_prompt_tokens", None)
+                    if not isinstance(prompt_tokens, int) or isinstance(prompt_tokens, bool) or prompt_tokens < 0:
+                        raise HTTPException(503, "Unable to estimate token usage; manual compaction is unavailable")
+                    reserved_tokens = max(prompt_tokens, 1) + min(512, max(1, grant.monthly_quota // 4))
+                reservation_id = uuid.uuid4().hex
+                try:
+                    await asyncio.to_thread(
+                        store.reserve_run_quota,
+                        account.id,
+                        reservation_id=reservation_id,
+                        conversation_id=conversation_id,
+                        month_key=month_key,
+                        monthly_quota=grant.monthly_quota,
+                        concurrency_limit=grant.concurrency_limit,
+                        used_tokens=used_tokens,
+                        active_run_ids=active_run_ids,
+                        active_conversation_ids=active_conversation_ids,
+                        run_usage=run_usage,
+                        estimated_tokens=reserved_tokens,
+                    )
+                except IdentityError as exc:
+                    raise HTTPException(429, str(exc)) from exc
+            try:
+                result = await runtime_service.compact(conversation_id)
+            except KeyError as exc:
+                if reservation_id:
+                    await asyncio.to_thread(store.release_run_quota_reservation, reservation_id)
+                raise HTTPException(404, "Conversation not found") from exc
+            except RuntimeError as exc:
+                if reservation_id:
+                    await asyncio.to_thread(store.release_run_quota_reservation, reservation_id)
+                raise HTTPException(409, str(exc)) from exc
+            if reservation_id:
+                charged_tokens = reserved_tokens if result.compacted else 0
+                await asyncio.to_thread(store.settle_run_quota_reservation_by_id, reservation_id, charged_tokens)
+        return {"compacted": result.compacted, "summarized_message_count": result.summarized_message_count}
+
+    @catalog_router.post("/approvals/{approval_id}/decision")
+    async def decide_owned_approval(approval_id: str, body: WebApprovalDecisionBody, request: Request):
+        account = await _authenticated_account(request, store, session_cookie)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        if runtime_store is None or runtime_service is None:
+            raise HTTPException(503, "Approval service is unavailable")
+        try:
+            approval = await asyncio.to_thread(runtime_store.approval, approval_id)
+        except KeyError as exc:
+            raise HTTPException(404, "Approval not found") from exc
+        run = await asyncio.to_thread(authorization.run, account.id, approval.run_id)
+        if run is None:
+            raise HTTPException(404, "Approval not found")
+        if account.role != "admin":
+            grant = await asyncio.to_thread(store.service_grant, account.id)
+            if not grant.service_enabled or not WebIdentityStore.scope_is_meaningful(grant):
+                raise HTTPException(403, "Service access is not enabled")
+            snapshot = run.capability_snapshot if isinstance(run.capability_snapshot, dict) else {}
+            model_snapshot = snapshot.get("model_capability") if isinstance(snapshot.get("model_capability"), dict) else {}
+            profile_snapshot = run.model_snapshot.get("profile") if isinstance(run.model_snapshot, dict) else None
+            model_id = model_snapshot.get("model_id") if isinstance(model_snapshot, dict) else None
+            if not model_id and isinstance(profile_snapshot, dict):
+                model_id = profile_snapshot.get("model")
+            if not isinstance(model_id, str) or model_id not in grant.allowed_models:
+                raise HTTPException(403, "Run model is outside the current authorized scope")
+            agent_snapshot = snapshot.get("agent") if isinstance(snapshot.get("agent"), dict) else {}
+            agent_refs = agent_snapshot.get("refs") if isinstance(agent_snapshot.get("refs"), list) else []
+            agent_names = {ref.removeprefix("agent:") for ref in agent_refs if isinstance(ref, str) and ref.startswith("agent:")}
+            if agent_names and not grant.all_agents and not agent_names.issubset(set(grant.allowed_agents)):
+                raise HTTPException(403, "Run Agent is outside the current authorized scope")
+        try:
+            decided, updated_run = await runtime_service.decide_approval(approval_id, ApprovalDecision(body.decision))
+        except (KeyError, ValueError) as exc:
+            raise HTTPException(404, "Approval not found") from exc
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        await settle_terminal_run_quota(updated_run.id, updated_run)
+        payload = decided.action_payload if isinstance(decided.action_payload, dict) else {}
+        interrupt = payload.get("interrupt")
+        actions = interrupt.get("action_requests") if isinstance(interrupt, dict) else None
+        if not isinstance(actions, list):
+            actions = payload.get("tools") if isinstance(payload.get("tools"), list) else []
+        safe_actions = tool_action_summaries(actions, approval_id=decided.id)
+        safe_approval = {
+            key: getattr(decided, key, None)
+            for key in ("id", "run_id", "status", "action_kind", "decision", "requested_at", "decided_at")
+        } | {"action_payload": {
+            "tool_summaries": safe_actions,
+            "review_summaries": approval_tool_review_summaries(actions),
+        } if safe_actions else {}}
+        return {"approval": safe_approval, "run": RunSummary.from_run(
+            updated_run,
+            side_effect_event_count=await asyncio.to_thread(runtime_store.side_effect_event_count_for_run, updated_run.id),
+        ).model_dump(mode="json")}
 
     @catalog_router.post("/conversations/{conversation_id}/messages")
     async def send_owned_message(conversation_id: str, body: WebMessageBody, request: Request):

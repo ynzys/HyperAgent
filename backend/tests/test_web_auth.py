@@ -11,7 +11,13 @@ from PIL import Image
 
 from app.agents import AgentCatalogResponse, AgentDescriptor
 from app.attachments.service import AttachmentService
-from app.web_auth import RegistrationEmailSender, SlidingWindowLimiter, SmtpDeliveryError, create_web_auth_router
+from app.web_auth import (
+    RegistrationEmailSender,
+    SlidingWindowLimiter,
+    SmtpDeliveryError,
+    _service_access_key_scope,
+    create_web_auth_router,
+)
 from app.web_identity import WebIdentityStore, digest_token
 from app.web_mode import WebModeConfig
 from app.env_store import LocalEnvStore
@@ -22,6 +28,13 @@ from app.models import Run, RunStatus
 
 
 ORIGIN = "http://testserver"
+
+
+def test_access_key_scope_maps_conversation_attachment_upload_routes():
+    for attachment_type in ("images", "files"):
+        path = f"/api/web/v1/conversations/chat-a/attachments/{attachment_type}"
+        assert _service_access_key_scope(path, "POST") == "attachments:write"
+        assert _service_access_key_scope(path, "GET") is None
 
 
 def _client(tmp_path, *, mailer=None, **kwargs):
@@ -388,7 +401,7 @@ def test_web_access_keys_are_one_time_scoped_hashed_and_owner_managed(tmp_path):
             actor_account_id=alice_id,
         )
         payload = {
-            "name": " CI client ", "password": "a-long-test-password", "scopes": ["sessions:read", "runs:create"],
+            "name": " CI client ", "password": "a-long-test-password", "scopes": ["catalog:read", "sessions:read", "runs:create"],
             "allowed_agents": ["writer"], "project_ids": ["project-a"], "expires_in_days": 30,
         }
         created = client.post("/api/web/v1/me/access-keys", headers=_csrf(client), json=payload)
@@ -399,7 +412,7 @@ def test_web_access_keys_are_one_time_scoped_hashed_and_owner_managed(tmp_path):
         assert plaintext.startswith(f"ha2.{item['id']}.")
         assert item["name"] == "CI client"
         assert item["status"] == "active"
-        assert item["scopes"] == ["runs:create", "sessions:read"]
+        assert item["scopes"] == ["catalog:read", "runs:create", "sessions:read"]
         assert item["allowed_agents"] == ["writer"]
         assert item["project_ids"] == ["project-a"]
         assert "access_key" not in item and plaintext not in str(item)
@@ -413,6 +426,22 @@ def test_web_access_keys_are_one_time_scoped_hashed_and_owner_managed(tmp_path):
         assert listed.headers["cache-control"] == "no-store"
         assert listed.json()["items"] == [item]
         assert plaintext not in listed.text
+
+        bearer_client = TestClient(app)
+        try:
+            bearer = {"Authorization": f"Bearer {plaintext}"}
+            projects = bearer_client.get("/api/web/v1/projects", headers=bearer)
+            assert projects.status_code == 200
+            assert [item["id"] for item in projects.json()["items"]] == ["project-a"]
+            assert bearer_client.get("/api/web/v1/conversations/chat-a", headers=bearer).status_code == 200
+            assert bearer_client.get("/api/web/v1/projects/project-b", headers=bearer).status_code == 404
+            assert bearer_client.post("/api/web/v1/projects/project-a/conversations", headers=bearer).status_code == 403
+            assert bearer_client.get("/api/web/v1/auth/me", headers=bearer).status_code == 403
+            assert bearer_client.get("/api/web/v1/me/access-keys", headers=bearer).status_code == 403
+            assert bearer_client.get("/api/web/v1/projects", headers={"Authorization": "Bearer ha2.invalid.value"}).status_code == 401
+            assert client.get("/api/web/v1/projects", headers=bearer).status_code == 400
+        finally:
+            bearer_client.close()
 
         bad_password = client.post("/api/web/v1/me/access-keys", headers=_csrf(client), json={**payload, "password": "wrong-password"})
         assert bad_password.status_code == 403

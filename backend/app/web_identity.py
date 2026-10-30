@@ -8,6 +8,7 @@ hashed action/session tokens and Argon2id password verification.
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import secrets
 import sqlite3
@@ -83,6 +84,50 @@ def verify_password(password_hash: str, password: str) -> bool:
         return False
 
 
+class _WebRevocationLog:
+    """Durable revocation fence that survives restoring an older SQLite backup.
+
+    The file intentionally lives outside the SQLite file's parent directory. A
+    backup of the Web data directory can therefore be restored without removing
+    the revocation evidence written after that backup was taken.
+    """
+
+    def __init__(self, database_path: Path) -> None:
+        data_dir = database_path.parent
+        self.path = data_dir.parent / f".{data_dir.name}-web-revocations.jsonl"
+        self._lock = threading.RLock()
+
+    def revoke(self, digests: list[str] | tuple[str, ...] | set[str], *, revoked_at: str) -> None:
+        values = sorted({value for value in digests if isinstance(value, str) and value})
+        if not values:
+            return
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self._lock:
+            with self.path.open("a", encoding="utf-8") as handle:
+                for digest in values:
+                    handle.write(json.dumps({"digest": digest, "revoked_at": revoked_at}, separators=(",", ":")) + "\n")
+                handle.flush()
+                os.fsync(handle.fileno())
+
+    def contains(self, digest: str) -> bool:
+        if not self.path.is_file():
+            return False
+        with self._lock:
+            try:
+                with self.path.open("r", encoding="utf-8") as handle:
+                    for line in handle:
+                        try:
+                            payload = json.loads(line)
+                            if isinstance(payload, dict) and payload.get("digest") == digest:
+                                return True
+                        except (TypeError, ValueError):
+                            continue
+            except (OSError, UnicodeError):
+                # A failed revocation read must fail closed for authentication.
+                return True
+        return False
+
+
 @dataclass(frozen=True)
 class WebAccount:
     id: str
@@ -144,6 +189,7 @@ class WebIdentityStore:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
+        self._revocations = _WebRevocationLog(self.path)
         self._conn = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA foreign_keys=ON")
@@ -623,6 +669,10 @@ class WebIdentityStore:
                     "UPDATE web_accounts SET password_hash=?,authz_revision=authz_revision+1,updated_at=? WHERE id=?",
                     (password_hash, _stamp(now), row["id"]),
                 )
+                session_hashes = [item[0] for item in self._conn.execute(
+                    "SELECT token_hash FROM auth_sessions WHERE account_id=? AND revoked_at IS NULL", (row["id"],)
+                ).fetchall()]
+                self._revocations.revoke(session_hashes, revoked_at=_stamp(now))
                 self._conn.execute(
                     "UPDATE auth_sessions SET revoked_at=? WHERE account_id=? AND revoked_at IS NULL",
                     (_stamp(now), row["id"]),
@@ -702,6 +752,13 @@ class WebIdentityStore:
                     (status, _stamp(now), account_id),
                 )
                 if status == "disabled":
+                    session_hashes = [item[0] for item in self._conn.execute(
+                        "SELECT token_hash FROM auth_sessions WHERE account_id=? AND revoked_at IS NULL", (account_id,)
+                    ).fetchall()]
+                    key_hashes = [item[0] for item in self._conn.execute(
+                        "SELECT secret_hash FROM service_access_keys WHERE owner_account_id=? AND revoked_at IS NULL", (account_id,)
+                    ).fetchall()]
+                    self._revocations.revoke(session_hashes + key_hashes, revoked_at=_stamp(now))
                     self._conn.execute(
                         "UPDATE auth_sessions SET revoked_at=? WHERE account_id=? AND revoked_at IS NULL",
                         (_stamp(now), account_id),
@@ -742,6 +799,13 @@ class WebIdentityStore:
                     "UPDATE web_accounts SET status='deleting',authz_revision=authz_revision+1,updated_at=? WHERE id=?",
                     (_stamp(now), account_id),
                 )
+                session_hashes = [item[0] for item in self._conn.execute(
+                    "SELECT token_hash FROM auth_sessions WHERE account_id=? AND revoked_at IS NULL", (account_id,)
+                ).fetchall()]
+                key_hashes = [item[0] for item in self._conn.execute(
+                    "SELECT secret_hash FROM service_access_keys WHERE owner_account_id=? AND revoked_at IS NULL", (account_id,)
+                ).fetchall()]
+                self._revocations.revoke(session_hashes + key_hashes, revoked_at=_stamp(now))
                 self._conn.execute(
                     "UPDATE auth_sessions SET revoked_at=? WHERE account_id=? AND revoked_at IS NULL",
                     (_stamp(now), account_id),
@@ -886,25 +950,38 @@ class WebIdentityStore:
     def account_for_session(self, raw_token: str, *, touch: bool = True) -> WebAccount | None:
         now = _utcnow()
         idle_after = _stamp(now - _SESSION_IDLE_TTL)
+        token_hash = _token_digest(raw_token)
         with self._lock:
             row = self._conn.execute(
                 "SELECT a.*,s.id AS session_id,s.last_interaction_at FROM auth_sessions s "
                 "JOIN web_accounts a ON a.id=s.account_id WHERE s.token_hash=? AND s.revoked_at IS NULL "
                 "AND s.expires_at>? AND s.last_interaction_at>? AND a.status='active'",
-                (_token_digest(raw_token), _stamp(now), idle_after),
+                (token_hash, _stamp(now), idle_after),
             ).fetchone()
-            if row is None:
+            if row is None or self._revocations.contains(token_hash):
                 return None
             if touch:
                 self._conn.execute("UPDATE auth_sessions SET last_interaction_at=? WHERE id=?", (_stamp(now), row["session_id"]))
             return self._account(row)
 
     def revoke_session(self, raw_token: str) -> bool:
+        token_hash = _token_digest(raw_token)
+        now = _stamp(_utcnow())
         with self._lock:
-            return self._conn.execute(
+            existing = self._conn.execute(
+                "SELECT token_hash FROM auth_sessions WHERE token_hash=?", (token_hash,)
+            ).fetchone()
+            if existing is None:
+                return False
+            # Write the external fence before the SQLite update. If the process
+            # fails between the two operations, the safe outcome is an
+            # over-revoked token rather than a token revived by a restored DB.
+            self._revocations.revoke([token_hash], revoked_at=now)
+            changed = self._conn.execute(
                 "UPDATE auth_sessions SET revoked_at=? WHERE token_hash=? AND revoked_at IS NULL",
-                (_stamp(_utcnow()), _token_digest(raw_token)),
+                (now, token_hash),
             ).rowcount == 1
+            return changed
 
     def audit_count(self, account_id: str) -> int:
         with self._lock:
@@ -1046,6 +1123,12 @@ class WebIdentityStore:
                     (now, key_id, account_id),
                 ).rowcount
                 if changed:
+                    key_hash = self._conn.execute(
+                        "SELECT secret_hash FROM service_access_keys WHERE id=? AND owner_account_id=?",
+                        (key_id, account_id),
+                    ).fetchone()
+                    if key_hash is not None:
+                        self._revocations.revoke([key_hash[0]], revoked_at=now)
                     self._conn.execute(
                         "UPDATE web_accounts SET authz_revision=authz_revision+1,updated_at=? WHERE id=?",
                         (now, account_id),
@@ -1080,7 +1163,7 @@ class WebIdentityStore:
                 "LEFT JOIN account_service_grants g ON g.account_id=a.id WHERE k.id=?",
                 (parts[1],),
             ).fetchone()
-            if (row is None or row["revoked_at"] is not None or (row["expires_at"] is not None and row["expires_at"] <= now_text)
+            if (row is None or self._revocations.contains(digest) or row["revoked_at"] is not None or (row["expires_at"] is not None and row["expires_at"] <= now_text)
                     or row["account_status"] != "active" or not row["api_enabled"] or not row["service_enabled"]
                     or not secrets.compare_digest(str(row["secret_hash"]), digest)):
                 return None

@@ -83,10 +83,10 @@
 
 审计发现并修复两项 Web 泄露：公开 `/health` 曾回传数据库/数据根/日志路径及 IM 诊断，现 Web 仅返回 `{"ok": true}`，桌面诊断响应保留；MCP settings/config 的 `reveal_sensitive=true` 曾在 Web 管理会话回显密钥，现 Web 返回 404，桌面 Runtime-token 读取合同不变。新增真实子进程验证 Web 与桌面启动使用独立 `foundation.sqlite3` 根、Web 初始化不改写桌面数据库；新增项目创建 owner 绑定与第二账号不可见测试。完整后端回归 **1075 passed**，`git diff --check` 通过。GitNexus impact 对 Python 路由 handler 返回 UNKNOWN/partial，未发现 HIGH/CRITICAL 风险结论；因此通过 handler 路由匹配、HTTP 权限矩阵和全量测试核验。
 
-P2 路由隔离、P3 Web Catalog 与聊天闭环、P4 统一服务访问 Key 已完成；P5 已开始，首个切片落地可重试的账号清理任务与 tombstone。旧 Runtime 资源操作继续不可从 Web 使用，安全替代的 Web Catalog 生命周期、排序、文件操作、会话压缩与审批 API 已开放；管理员 MFA、公网部署与独立安全复核属于 P6。工作树中的 `AGENTS.md`、`CLAUDE.md` 含有本地既有改动，不属于本切片。
+P2 路由隔离、P3 Web Catalog 与聊天闭环、P4 统一服务访问 Key、P5 执行准入与可靠性已完成；P5 收口包含可重试的账号清理任务与 tombstone、用量预留对账、审计保留、单进程 SQLite 启动门禁，以及独立撤销日志保护备份恢复后的 Session/Key 失效。旧 Runtime 资源操作继续不可从 Web 使用，安全替代的 Web Catalog 生命周期、排序、文件操作、会话压缩与审批 API 已开放；管理员 MFA、公网部署与独立安全复核属于 P6。工作树中的 `AGENTS.md`、`CLAUDE.md` 含有本地既有改动，不属于本切片。
 
 - P4 统一服务访问 Key 已收口：新签发格式为 `ha.<key-id>.<secret>`，仅一次展示、哈希存储、Bearer 认证、scope/项目/Agent 限制、到期与撤销均已实现；同账号多个 Key 共用账号授权和额度，单个 Key 撤销不影响其他 Key。客户端已统一改用账号 Bearer Key；Web 旧 `/agent/v1/*` 和 `/admin/agent-service-apps/*` 入口 fail-closed，账号设置不再提供独立“应用接入”Key 管理。已签发的 `ha2` 账号 Key 在撤销/过期前保持可用，旧 App 数据保留但不再认证或自动归属。P4 路由合同、Key 生命周期和客户端调用测试已通过。
-- P5 首个可靠性切片已实现：Web schema v10 新增账号清理任务、tombstone 和审计时间索引。注销立即锁定账号、撤销 Session/动作 Token，并记录待处理任务和项目 ID；单进程 Web worker 以租约方式领取任务，清理项目的 Foundation/Checkpoint/附件数据后再原子删除账号侧授权、Key、额度预留、项目归属和排序记录，保留不可复活的 login/email tombstone。任务失败会记录错误并按退避重试；已完成任务可幂等重放。worker 同时周期性扫描各账号的 Run 与用量事件，结算终态遗留预留、释放未绑定请求，避免进程重启后并发槽或月额度永久占用，并按保留期批量清理普通审计事件、保留账号删除证据。当前仍需继续补齐备份恢复演练。
+- P5 已收口：Web schema v10 新增账号清理任务、tombstone 和审计时间索引。注销立即锁定账号、撤销 Session/动作 Token，并记录待处理任务和项目 ID；单进程 Web worker 以租约方式领取任务，清理项目的 Foundation/Checkpoint/附件数据后再原子删除账号侧授权、Key、额度预留、项目归属和排序记录，保留不可复活的 login/email tombstone。任务失败会记录错误并按退避重试；已完成任务可幂等重放。worker 同时周期性扫描各账号的 Run 与用量事件，结算终态遗留预留、释放未绑定请求，避免进程重启后并发槽或月额度永久占用，并按保留期批量清理普通审计事件、保留账号删除证据。Web 启动现在持有数据目录级 OS 进程锁，误配置第二个服务进程会 fail closed；Session/Key 撤销摘要写入 Web 数据目录之外的追加日志，恢复旧 SQLite 备份后仍拒绝已撤销凭据。后端全量回归 **1094 passed**。
 
 ## 验证策略
 
@@ -100,6 +100,6 @@ P2 路由隔离、P3 Web Catalog 与聊天闭环、P4 统一服务访问 Key 已
 
 - 账号 owner 关系若无法从历史数据确定，隔离该资源并等待明确归属，不按首个注册者或创建管理员猜测。
 - `main.py` 当前模块级单例使入口拆分有较大回归面；先建立独立 ServiceContainer/allow-list，再逐步迁移路由。
-- 当前共享 SQLite 与单进程状态不支持直接多 worker 横向扩容；部署门禁需拒绝误配置多个服务进程。
+- 当前共享 SQLite 与单进程状态不支持直接多 worker 横向扩容；Web 数据目录已通过 OS 进程锁拒绝误配置多个服务进程。
 - 邮件验证、管理员 MFA、清理/备份保留、初始 Agent/额度属于开放运营前置参数。缺省不安全时服务启动或注册必须 fail-closed。
 - 任何阶段出现未覆盖的资源 ID 入口、跨账号内容/元数据泄露、Key/模型 secret 回显或删除后可恢复访问，均阻断该阶段发布。

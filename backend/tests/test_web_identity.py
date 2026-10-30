@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+import shutil
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
@@ -396,6 +397,48 @@ def test_verification_token_is_single_use_and_creates_secure_session(tmp_path):
         assert store.audit_count(active.id) == 2
     finally:
         store.close()
+
+
+def test_revoked_session_and_key_stay_revoked_after_restoring_an_older_database_backup(tmp_path):
+    path = tmp_path / "web-security.sqlite3"
+    backup = tmp_path / "web-security-before-revocation.sqlite3"
+    store = WebIdentityStore(path)
+    try:
+        _pending, verification = store.create_pending_account(
+            login="restore-user", email="restore@example.com", display_name="Restore User",
+            password="restore-user-password",
+        )
+        account = store.verify_email(verification)
+        _account, session = store.authenticate(login="restore-user", password="restore-user-password")
+        store.set_service_grant(
+            account.id, api_enabled=True, service_enabled=True, allowed_agents=["writer"],
+            allowed_models=["model-a"], monthly_quota=100, concurrency_limit=1,
+            actor_account_id=account.id,
+        )
+        key = "ha.restore-key.restore-secret"
+        store.create_service_access_key(
+            account.id, key_id="restore-key", secret_hash=digest_token(key), display_prefix="ha.restore-key.",
+            name="restore", scopes=["catalog:read"], allowed_agents=["writer"], project_ids=None,
+            expires_at=None, created_by=account.id,
+        )
+        backup_connection = sqlite3.connect(backup)
+        try:
+            store._conn.backup(backup_connection)
+        finally:
+            backup_connection.close()
+
+        assert store.revoke_session(session) is True
+        store.revoke_service_access_key(account.id, "restore-key", actor_account_id=account.id)
+    finally:
+        store.close()
+
+    shutil.copy2(backup, path)
+    restored = WebIdentityStore(path)
+    try:
+        assert restored.account_for_session(session) is None
+        assert restored.authenticate_service_access_key(key) is None
+    finally:
+        restored.close()
 
 
 def test_expired_verification_and_idle_sessions_are_rejected(tmp_path):

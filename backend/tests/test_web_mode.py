@@ -15,6 +15,7 @@ from app.web_mode import (
     normalize_web_project_name,
     web_mode_enabled,
 )
+from app.web_process import WebProcessLock, WebProcessLockError
 
 
 def test_web_mode_config_requires_explicit_isolated_roots(tmp_path):
@@ -142,3 +143,30 @@ def test_web_project_directory_uses_opaque_child_name(tmp_path):
     assert path.parent == config.project_root.resolve()
     assert path.is_dir()
     assert path.name.startswith("Research Demo-")
+
+
+def test_web_process_lock_blocks_a_second_process(tmp_path):
+    lock_path = tmp_path / "web-data"
+    backend_root = Path(__file__).resolve().parents[1]
+    child_code = (
+        "import sys, time; from pathlib import Path; "
+        "from app.web_process import WebProcessLock; "
+        "lock=WebProcessLock(Path(sys.argv[1])); lock.acquire(); "
+        "print('locked', flush=True); time.sleep(30)"
+    )
+    child = subprocess.Popen(
+        [sys.executable, "-c", child_code, str(lock_path)],
+        cwd=backend_root,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+    )
+    try:
+        assert child.stdout is not None
+        assert child.stdout.readline().strip() == "locked"
+        with pytest.raises(WebProcessLockError):
+            WebProcessLock(lock_path).acquire()
+    finally:
+        child.terminate()
+        child.wait(timeout=10)

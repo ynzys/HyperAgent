@@ -101,6 +101,7 @@ from .skills import SkillManager
 from .store import Store
 from .web_access import TAVILY_API_KEY_ENV
 from .web_mode import WebConfigurationError, WebModeConfig, create_web_project_directory, web_mode_enabled
+from .web_process import WebProcessLock, WebProcessLockError
 from .web_static import mount_web_static
 from .web_identity import WebIdentityStore
 from .web_auth import CSRF_COOKIE, SESSION_COOKIE, create_web_auth_router
@@ -112,8 +113,15 @@ WEB_MODE = web_mode_enabled()
 WEB_CONFIG = WebModeConfig.from_env() if WEB_MODE else None
 WEB_IDENTITY_STORE: WebIdentityStore | None = None
 WEB_ENV_STORE: LocalEnvStore | None = None
+WEB_PROCESS_LOCK: WebProcessLock | None = None
 if WEB_CONFIG is not None:
     WEB_CONFIG.prepare_directories()
+    WEB_PROCESS_LOCK = WebProcessLock(WEB_CONFIG.data_dir)
+    try:
+        WEB_PROCESS_LOCK.acquire()
+    except WebProcessLockError:
+        logger.critical("Web data directory is already in use by another HydroAgent Web process")
+        raise
     # Resolve the Web profile before the module-level Store is constructed. This
     # keeps Web state isolated even when the launcher only supplies WEB_* vars.
     os.environ["HYDROAGENT_DATA_DIR"] = str(WEB_CONFIG.data_dir)
@@ -683,6 +691,8 @@ async def lifespan(_app: FastAPI):
             logger.exception("Independent publisher unavailable; host remains usable, publishing tools will report the error")
         yield
     finally:
+        if WEB_PROCESS_LOCK is not None:
+            WEB_PROCESS_LOCK.release()
         if WEB_IDENTITY_STORE is not None:
             WEB_IDENTITY_STORE.close()
         try:

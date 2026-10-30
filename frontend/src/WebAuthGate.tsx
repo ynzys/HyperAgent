@@ -3,7 +3,7 @@ import { Copy } from "lucide-react";
 import { api, type Profile, type WebAccessKey, type WebAccount, type WebGrant, type WebPermissionRequest, type WebPermissions, type WebServiceGrantApproval, type WebSmtpSettings } from "./api";
 import "./WebAuthGate.css";
 
-type AuthMode = "login" | "register" | "verify";
+type AuthMode = "login" | "register" | "verify" | "mfa";
 type ServiceGrantDraft = WebServiceGrantApproval;
 type ModelAuthorizationOption = { id: string; profileId: string; profileName: string; provider: Profile["provider"] };
 const ACCESS_KEY_SCOPES = [
@@ -55,6 +55,8 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
   const [displayName, setDisplayName] = useState("");
   const [password, setPassword] = useState("");
   const [passwordConfirm, setPasswordConfirm] = useState("");
+  const [mfaChallenge, setMfaChallenge] = useState<string | null>(null);
+  const [mfaCode, setMfaCode] = useState("");
   const [busy, setBusy] = useState(true);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -64,6 +66,13 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
   const [smtpBusy, setSmtpBusy] = useState(false);
   const [smtpMessage, setSmtpMessage] = useState<string | null>(null);
   const [smtpMessageKind, setSmtpMessageKind] = useState<"success" | "error">("success");
+  const [mfaEnabled, setMfaEnabled] = useState(false);
+  const [mfaEnrollment, setMfaEnrollment] = useState<{ secret: string; recovery_codes: string[]; otpauth_uri: string } | null>(null);
+  const [mfaPassword, setMfaPassword] = useState("");
+  const [mfaActionCode, setMfaActionCode] = useState("");
+  const [mfaBusy, setMfaBusy] = useState(false);
+  const [mfaMessage, setMfaMessage] = useState<string | null>(null);
+  const [mfaError, setMfaError] = useState<string | null>(null);
   const [passwordVisible, setPasswordVisible] = useState(false);
   const [permissions, setPermissions] = useState<WebPermissions | null>(null);
   const [projectNames, setProjectNames] = useState<Record<string, string>>({});
@@ -179,6 +188,7 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
     }
     if (account.role === "admin" && !accessKeysOnly) {
       void api.webAuth.smtpSettings().then(setSmtp).catch((requestError) => { setSmtpMessageKind("error"); setSmtpMessage(requestError instanceof Error ? requestError.message : "邮件配置读取失败"); });
+      void api.webAuth.adminMfaStatus().then(({ enabled }) => setMfaEnabled(enabled)).catch((requestError) => { setMfaError(requestError instanceof Error ? requestError.message : "MFA 状态读取失败"); });
     }
     void api.agents().then((catalog) => setAgentNames(catalog.effective_agents.filter((agent) => agent.status === "ready").map((agent) => agent.name))).catch(() => setAgentNames([]));
     if (accessKeysOnly) return;
@@ -295,6 +305,58 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
       setSmtpMessage(requestError instanceof Error ? requestError.message : "SMTP 连接测试失败");
     } finally {
       setSmtpBusy(false);
+    }
+  }
+
+  async function beginMfaEnrollment() {
+    setMfaBusy(true);
+    setMfaError(null);
+    setMfaMessage(null);
+    try {
+      const enrollment = await api.webAuth.beginAdminMfaEnrollment(mfaPassword);
+      setMfaEnrollment(enrollment);
+      setMfaPassword("");
+      setMfaMessage("请将密钥添加到验证器，确认验证码后才会启用 MFA。恢复码只显示这一次，请妥善保存。");
+    } catch (requestError) {
+      setMfaError(requestError instanceof Error ? requestError.message : "MFA 初始化失败");
+    } finally {
+      setMfaBusy(false);
+    }
+  }
+
+  async function confirmMfaEnrollment() {
+    setMfaBusy(true);
+    setMfaError(null);
+    setMfaMessage(null);
+    try {
+      await api.webAuth.confirmAdminMfaEnrollment(mfaActionCode);
+      setMfaEnabled(true);
+      setMfaEnrollment(null);
+      setMfaActionCode("");
+      setMfaMessage("MFA 已启用，请重新登录。");
+      setAccount(null);
+      onAuthenticated?.(null);
+    } catch (requestError) {
+      setMfaError(requestError instanceof Error ? requestError.message : "MFA 验证失败");
+    } finally {
+      setMfaBusy(false);
+    }
+  }
+
+  async function disableMfa() {
+    setMfaBusy(true);
+    setMfaError(null);
+    setMfaMessage(null);
+    try {
+      await api.webAuth.disableAdminMfa(mfaActionCode, mfaPassword);
+      setMfaEnabled(false);
+      setMfaActionCode("");
+      setMfaPassword("");
+      setMfaMessage("MFA 已停用。");
+    } catch (requestError) {
+      setMfaError(requestError instanceof Error ? requestError.message : "MFA 停用失败");
+    } finally {
+      setMfaBusy(false);
     }
   }
 
@@ -434,10 +496,25 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
         setMode("login");
         setPassword("");
         setPasswordConfirm("");
+      } else if (mode === "mfa") {
+        if (!mfaChallenge) throw new Error("MFA 登录状态已失效，请重新登录。");
+        const result = await api.webAuth.loginMfa(mfaChallenge, mfaCode);
+        setAccount(result.account);
+        setMfaChallenge(null);
+        setMfaCode("");
+        onAuthenticated?.(result.account);
       } else {
         const result = await api.webAuth.login(login, password);
-        setAccount(result.account);
-        onAuthenticated?.(result.account);
+        if ("mfa_required" in result && result.mfa_required) {
+          setMfaChallenge(result.challenge_token);
+          setMfaCode("");
+          setMode("mfa");
+          setPassword("");
+          setMessage("请输入管理员验证器中的 6 位验证码，或输入一次性恢复码。");
+        } else if ("account" in result) {
+          setAccount(result.account);
+          onAuthenticated?.(result.account);
+        }
       }
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "Authentication failed");
@@ -446,10 +523,10 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
     }
   }
 
-  if (busy && !error && !message) return <main className="web-auth-page"><div className="web-auth-panel"><p>{mode === "verify" ? "正在验证邮箱…" : "正在检查登录状态…"}</p></div></main>;
+  if (busy && !error && !message) return <main className="web-auth-page"><div className="web-auth-panel"><p>{mode === "verify" ? "正在验证邮箱…" : mode === "mfa" ? "正在验证 MFA…" : "正在检查登录状态…"}</p></div></main>;
 
   if (account) return (
-    <main className={`${embedded ? "web-auth-embedded" : "web-auth-page web-auth-shell"}${accessKeysOnly ? " access-keys-only" : ""}`}>{!embedded && <aside className="web-auth-sidebar" aria-label="Web 后台导航"><div className="web-auth-brand">HydroAgent <span>Web</span></div><nav><a className="active" href="#permissions">权限与资源</a><a href="#keys">API Key</a><a href="#activity">运行与审计</a>{account.role === "admin" && <><a href="#authorization">账号授权</a><a href="#smtp">邮件服务</a></>}</nav><div className="web-auth-sidebar-account"><strong>{account.display_name}</strong><span>{account.role === "admin" ? "管理员" : "用户"}</span></div></aside>}<section className={`web-auth-panel web-auth-workspace${embedded ? " web-auth-embedded-content" : ""}`} aria-labelledby="web-auth-title">
+    <main className={`${embedded ? "web-auth-embedded" : "web-auth-page web-auth-shell"}${accessKeysOnly ? " access-keys-only" : ""}`}>{!embedded && <aside className="web-auth-sidebar" aria-label="Web 后台导航"><div className="web-auth-brand">HydroAgent <span>Web</span></div><nav><a className="active" href="#permissions">权限与资源</a><a href="#keys">API Key</a><a href="#activity">运行与审计</a>{account.role === "admin" && <><a href="#authorization">账号授权</a><a href="#mfa">管理员 MFA</a><a href="#smtp">邮件服务</a></>}</nav><div className="web-auth-sidebar-account"><strong>{account.display_name}</strong><span>{account.role === "admin" ? "管理员" : "用户"}</span></div></aside>}<section className={`web-auth-panel web-auth-workspace${embedded ? " web-auth-embedded-content" : ""}`} aria-labelledby="web-auth-title">
       {embedded ? <header className="settings-page-header web-auth-account-page-header"><div><span className="eyebrow">{accessKeysOnly ? "账号与权限 / API Key" : "权限与资源"}</span><h1>{accessKeysOnly ? "API Key" : "账号"}</h1><p>{accessKeysOnly ? "管理用于客户端和程序调用的 API Key。" : "查看当前账号信息、有效权限与项目归属。"}</p><p className="web-auth-account-identity">已登录：{account.display_name} · {account.role === "admin" ? "管理员" : "用户"}</p></div><button className="web-auth-secondary" type="button" onClick={() => void logout()} disabled={busy}>退出登录</button></header> : <div className="web-auth-header"><div><h1 id="web-auth-title">HydroAgent Web</h1><p className="web-auth-subtitle">已登录：{account.display_name} · {account.role === "admin" ? "管理员" : "用户"}</p></div><div className="web-auth-header-actions"><button className="web-auth-submit" type="button" onClick={() => onEnterWorkspace?.()}>进入工作区</button><button className="web-auth-secondary" type="button" onClick={() => void logout()} disabled={busy}>退出登录</button></div></div>}
       {!accessKeysOnly && <section id="permissions" className="web-auth-section"><h2>我的权限与资源</h2><p className="web-auth-hint">这里只显示当前账号有效的服务授权和项目归属；申请批准前不会改变权限。</p>
         {permissions && <div className="web-auth-summary"><div><span>API 使用</span><strong>{permissions.grant.api_enabled ? "已启用" : "未启用"}</strong></div><div><span>Token额度 / 月</span><strong>{permissions.grant.monthly_quota}</strong></div><div><span>并发上限</span><strong>{permissions.grant.concurrency_limit}</strong></div><div><span>项目数</span><strong>{permissions.projects.length}</strong></div></div>}
@@ -551,6 +628,7 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
           </fieldset>
         </div>}
       </section>}
+      {account.role === "admin" && <section id="mfa" className="web-auth-section"><h2>管理员 MFA</h2><p className="web-auth-hint">为管理员登录增加验证器验证码。普通用户不受影响。</p><p className="web-auth-message" role="status">当前状态：{mfaEnabled ? "已启用" : "未启用"}</p>{mfaError && <p className="web-auth-error" role="alert">{mfaError}</p>}{mfaMessage && <p className="web-auth-message" role="status">{mfaMessage}</p>}{!mfaEnabled && !mfaEnrollment && <><label>当前密码<input type="password" value={mfaPassword} onChange={(event) => setMfaPassword(event.target.value)} autoComplete="current-password" /></label><div className="web-auth-actions"><button className="web-auth-submit" type="button" onClick={() => void beginMfaEnrollment()} disabled={mfaBusy || !mfaPassword}>启用 MFA</button></div></>}{mfaEnrollment && <div className="web-auth-mfa-enrollment"><p>验证器密钥</p><code>{mfaEnrollment.secret}</code><p>配置 URI（可复制到支持 URI 的验证器）：</p><code>{mfaEnrollment.otpauth_uri}</code><p>恢复码（仅此处显示一次）</p><div className="web-auth-mfa-recovery">{mfaEnrollment.recovery_codes.map((code) => <code key={code}>{code}</code>)}</div><label>输入验证器验证码<input value={mfaActionCode} onChange={(event) => setMfaActionCode(event.target.value)} inputMode="numeric" autoComplete="one-time-code" /></label><div className="web-auth-actions"><button className="web-auth-submit" type="button" onClick={() => void confirmMfaEnrollment()} disabled={mfaBusy || !mfaActionCode}>确认并启用</button></div></div>}{mfaEnabled && <div className="web-auth-mfa-disable"><label>当前密码<input type="password" value={mfaPassword} onChange={(event) => setMfaPassword(event.target.value)} autoComplete="current-password" /></label><label>验证器验证码<input value={mfaActionCode} onChange={(event) => setMfaActionCode(event.target.value)} inputMode="numeric" autoComplete="one-time-code" /></label><div className="web-auth-actions"><button className="web-auth-danger" type="button" onClick={() => void disableMfa()} disabled={mfaBusy || !mfaPassword || !mfaActionCode}>停用 MFA</button></div></div>}</section>}
       {account.role === "admin" && <section id="smtp" className="web-auth-section"><h2>邮件服务（SMTP）</h2><p className="web-auth-hint">配置注册验证邮件。密码只写入服务端，不会回显。</p><label>SMTP 主机<input value={smtp.host} onChange={(event) => setSmtp({ ...smtp, host: event.target.value })} placeholder="smtp.163.com" /></label><label>端口<input type="number" min={1} max={65535} value={smtp.port} onChange={(event) => setSmtp({ ...smtp, port: Number(event.target.value) })} /></label><label>TLS 模式<select value={smtp.tls} onChange={(event) => setSmtp({ ...smtp, tls: event.target.value as WebSmtpSettings["tls"] })}><option value="implicit">Implicit TLS</option><option value="starttls">STARTTLS</option><option value="none">无</option></select></label><label>发件人邮箱<input type="email" value={smtp.from_address} onChange={(event) => setSmtp({ ...smtp, from_address: event.target.value })} /></label><label>SMTP 用户名<input value={smtp.username} onChange={(event) => setSmtp({ ...smtp, username: event.target.value })} /></label><label>SMTP 授权码<input type="password" value={smtpPassword} onChange={(event) => setSmtpPassword(event.target.value)} autoComplete="new-password" /></label>{smtpMessage && <p className={smtpMessageKind === "error" ? "web-auth-error" : "web-auth-message"}>{smtpMessage}</p>}<div className="web-auth-actions"><button className="web-auth-submit" type="button" onClick={() => void saveSmtp()} disabled={smtpBusy}>保存 SMTP 配置</button><button className="web-auth-secondary" type="button" onClick={() => void testSmtp()} disabled={smtpBusy}>测试连接</button></div></section>}
     </section></main>
   );
@@ -558,22 +636,27 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
     <main className="web-auth-page">
       <section className="web-auth-panel" aria-labelledby="web-auth-title">
         <h1 id="web-auth-title">HydroAgent Web</h1>
-        <p className="web-auth-subtitle">{mode === "login" ? "登录管理空间" : "创建管理空间账号"}</p>
-        <div className="web-auth-tabs" role="tablist" aria-label="认证方式">
+        <p className="web-auth-subtitle">{mode === "login" ? "登录管理空间" : mode === "mfa" ? "完成管理员 MFA 验证" : "创建管理空间账号"}</p>
+        {mode !== "mfa" && <div className="web-auth-tabs" role="tablist" aria-label="认证方式">
           <button type="button" className={mode === "login" ? "selected" : ""} onClick={() => { setMode("login"); setError(null); setMessage(null); setPasswordConfirm(""); }} aria-selected={mode === "login"}>登录</button>
           <button type="button" className={mode === "register" ? "selected" : ""} onClick={() => { setMode("register"); setError(null); setMessage(null); }} aria-selected={mode === "register"}>注册</button>
-        </div>
+        </div>}
         <form onSubmit={(event) => void submit(event)}>
-          <label>登录名<input value={login} onChange={(event) => setLogin(event.target.value)} autoComplete="username" required maxLength={64} /></label>
+          {mode === "mfa" ? <>
+            <p className="web-auth-hint">账号：{login}。验证码每 30 秒更新一次；恢复码只能使用一次。</p>
+            <label>验证器验证码或恢复码<input value={mfaCode} onChange={(event) => setMfaCode(event.target.value)} autoComplete="one-time-code" inputMode="numeric" required minLength={6} maxLength={32} /></label>
+          </> : <>
+            <label>登录名<input value={login} onChange={(event) => setLogin(event.target.value)} autoComplete="username" required maxLength={64} /></label>
           {mode === "register" && <>
             <label>邮箱<input type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="email" required maxLength={254} /></label>
             <label>显示名称<input value={displayName} onChange={(event) => setDisplayName(event.target.value)} autoComplete="name" required maxLength={120} /></label>
           </>}
           <label>密码<div className="web-auth-password-field"><input type={passwordVisible ? "text" : "password"} value={password} onChange={(event) => setPassword(event.target.value)} autoComplete={mode === "login" ? "current-password" : "new-password"} required minLength={mode === "login" ? 1 : 12} maxLength={128} /><button type="button" className="web-auth-password-toggle" onClick={() => setPasswordVisible((visible) => !visible)} aria-label={passwordVisible ? "隐藏密码" : "显示密码"} aria-pressed={passwordVisible}>{passwordVisible ? "隐藏" : "显示"}</button></div>{mode === "register" && <span className="web-auth-hint">请使用 12–128 个字符；密码以密文显示，不会只允许一个字符。</span>}</label>
           {mode === "register" && <label>确认密码<div className="web-auth-password-field"><input type={passwordVisible ? "text" : "password"} value={passwordConfirm} onChange={(event) => setPasswordConfirm(event.target.value)} autoComplete="new-password" required minLength={12} maxLength={128} aria-invalid={passwordConfirm.length > 0 && password !== passwordConfirm} /></div>{passwordConfirm.length > 0 && password !== passwordConfirm && <span className="web-auth-error">两次输入的密码不一致。</span>}</label>}
+          </>}
           {message && <p className="web-auth-message" role="status">{message}</p>}
           {error && <p className="web-auth-error" role="alert">{error}</p>}
-          <button className="web-auth-submit" type="submit" disabled={busy}>{busy ? "处理中…" : mode === "login" ? "登录" : "提交注册"}</button>
+          <button className="web-auth-submit" type="submit" disabled={busy}>{busy ? "处理中…" : mode === "mfa" ? "验证并登录" : mode === "login" ? "登录" : "提交注册"}</button>
         </form>
         {mode === "register" && <p className="web-auth-hint">注册后请通过邮件验证账号，再登录管理空间。</p>}
       </section>

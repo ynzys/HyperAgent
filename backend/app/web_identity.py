@@ -22,6 +22,14 @@ from pathlib import Path
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 
+from .web_mfa import (
+    MfaSecretCipher,
+    generate_recovery_codes,
+    generate_totp_secret,
+    recovery_code_digest,
+    verify_totp_code,
+)
+
 
 _PASSWORD_HASHER = PasswordHasher(time_cost=3, memory_cost=65536, parallelism=1)
 _LOGIN_KEY_RE = re.compile(r"^[^\s@]{1,64}$")
@@ -137,6 +145,7 @@ class WebAccount:
     status: str
     role: str
     email_verified_at: str | None
+    mfa_enabled: bool = False
 
 
 @dataclass(frozen=True)
@@ -183,13 +192,14 @@ class PermissionChangeRequest:
 class WebIdentityStore:
     """Web-only SQLite store with independent schema versioning."""
 
-    SCHEMA_VERSION = 10
+    SCHEMA_VERSION = 11
 
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self._revocations = _WebRevocationLog(self.path)
+        self._mfa_cipher = MfaSecretCipher(self.path)
         self._conn = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA foreign_keys=ON")
@@ -475,6 +485,38 @@ class WebIdentityStore:
                     """
                 )
                 version = 10
+            if version < 11:
+                self._conn.execute("BEGIN IMMEDIATE")
+                account_columns = {row[1] for row in self._conn.execute("PRAGMA table_info(web_accounts)")}
+                if "mfa_enabled" not in account_columns:
+                    self._conn.execute(
+                        "ALTER TABLE web_accounts ADD COLUMN mfa_enabled INTEGER NOT NULL DEFAULT 0 CHECK(mfa_enabled IN (0,1))"
+                    )
+                if "mfa_secret_ciphertext" not in account_columns:
+                    self._conn.execute("ALTER TABLE web_accounts ADD COLUMN mfa_secret_ciphertext TEXT")
+                if "mfa_recovery_code_hashes" not in account_columns:
+                    self._conn.execute(
+                        "ALTER TABLE web_accounts ADD COLUMN mfa_recovery_code_hashes TEXT NOT NULL DEFAULT '[]'"
+                    )
+                self._conn.execute(
+                    """CREATE TABLE IF NOT EXISTS mfa_login_challenges (
+                        token_hash TEXT PRIMARY KEY,
+                        account_id TEXT NOT NULL REFERENCES web_accounts(id) ON DELETE CASCADE,
+                        expires_at TEXT NOT NULL,
+                        consumed_at TEXT,
+                        created_at TEXT NOT NULL
+                    )"""
+                )
+                self._conn.execute(
+                    """CREATE INDEX IF NOT EXISTS ix_mfa_login_challenges_account
+                    ON mfa_login_challenges(account_id,expires_at,consumed_at)"""
+                )
+                self._conn.execute(
+                    """INSERT OR IGNORE INTO web_schema_migrations(version,applied_at)
+                    VALUES(11,strftime('%Y-%m-%dT%H:%M:%fZ','now'))"""
+                )
+                self._conn.commit()
+                version = 11
 
     @staticmethod
     def _account(row: sqlite3.Row) -> WebAccount:
@@ -482,6 +524,7 @@ class WebIdentityStore:
             id=row["id"], login_key=row["login_key"], email=row["email"],
             display_name=row["display_name"], status=row["status"], role=row["role"],
             email_verified_at=row["email_verified_at"],
+            mfa_enabled=bool(row["mfa_enabled"]) if "mfa_enabled" in row.keys() else False,
         )
 
     @staticmethod
@@ -694,19 +737,193 @@ class WebIdentityStore:
             updated = self._conn.execute("SELECT * FROM web_accounts WHERE id=?", (row["id"],)).fetchone()
         return self._account(updated)
 
+    def _create_session_locked(self, account_id: str, now: datetime) -> str:
+        raw_token = secrets.token_urlsafe(32)
+        self._conn.execute(
+            "INSERT INTO auth_sessions(id,account_id,token_hash,created_at,last_interaction_at,expires_at) VALUES(?,?,?,?,?,?)",
+            (str(uuid.uuid4()), account_id, _token_digest(raw_token), _stamp(now), _stamp(now), _stamp(now + _SESSION_TTL)),
+        )
+        return raw_token
+
     def authenticate(self, *, login: str, password: str) -> tuple[WebAccount, str] | None:
+        """Authenticate non-MFA accounts; MFA admins must use the Web challenge flow."""
+        login_key = normalize_login(login)
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM web_accounts WHERE login_key=?", (login_key,)).fetchone()
+            if row is None or row["status"] != "active" or not verify_password(row["password_hash"], password):
+                return None
+            if row["role"] == "admin" and bool(row["mfa_enabled"]):
+                return None
+            now = _utcnow()
+            return self._account(row), self._create_session_locked(row["id"], now)
+
+    def authenticate_for_login(self, *, login: str, password: str) -> tuple[WebAccount, str | None, str | None] | None:
+        """Return account/session for ordinary users or a one-use MFA challenge for admins."""
         login_key = normalize_login(login)
         with self._lock:
             row = self._conn.execute("SELECT * FROM web_accounts WHERE login_key=?", (login_key,)).fetchone()
             if row is None or row["status"] != "active" or not verify_password(row["password_hash"], password):
                 return None
             now = _utcnow()
-            raw_token = secrets.token_urlsafe(32)
+            if row["role"] != "admin" or not bool(row["mfa_enabled"]):
+                return self._account(row), self._create_session_locked(row["id"], now), None
+            raw_challenge = secrets.token_urlsafe(32)
             self._conn.execute(
-                "INSERT INTO auth_sessions(id,account_id,token_hash,created_at,last_interaction_at,expires_at) VALUES(?,?,?,?,?,?)",
-                (str(uuid.uuid4()), row["id"], _token_digest(raw_token), _stamp(now), _stamp(now), _stamp(now + _SESSION_TTL)),
+                "INSERT INTO mfa_login_challenges(token_hash,account_id,expires_at,created_at) VALUES(?,?,?,?)",
+                (_token_digest(raw_challenge), row["id"], _stamp(now + timedelta(minutes=5)), _stamp(now)),
             )
-            return self._account(row), raw_token
+            self._conn.execute(
+                "DELETE FROM mfa_login_challenges WHERE account_id=? AND (consumed_at IS NOT NULL OR expires_at<=?)",
+                (row["id"], _stamp(now)),
+            )
+            return self._account(row), None, raw_challenge
+
+    def complete_mfa_login(self, challenge: str, code: str) -> tuple[WebAccount, str] | None:
+        now = _utcnow()
+        challenge_hash = _token_digest(challenge)
+        with self._lock:
+            try:
+                self._conn.execute("BEGIN IMMEDIATE")
+                row = self._conn.execute(
+                    "SELECT a.*,c.token_hash AS challenge_hash,c.expires_at AS challenge_expires_at "
+                    "FROM mfa_login_challenges c JOIN web_accounts a ON a.id=c.account_id "
+                    "WHERE c.token_hash=? AND c.consumed_at IS NULL AND c.expires_at>? "
+                    "AND a.status='active' AND a.role='admin' AND a.mfa_enabled=1",
+                    (challenge_hash, _stamp(now)),
+                ).fetchone()
+                if row is None:
+                    self._conn.rollback()
+                    return None
+                secret_ciphertext = row["mfa_secret_ciphertext"]
+                valid = False
+                if isinstance(secret_ciphertext, str) and secret_ciphertext:
+                    try:
+                        valid = verify_totp_code(self._mfa_cipher.decrypt(secret_ciphertext), code)
+                    except (ValueError, TypeError):
+                        valid = False
+                if not valid:
+                    try:
+                        parsed_hashes = json.loads(row["mfa_recovery_code_hashes"] or "[]")
+                    except (TypeError, ValueError, json.JSONDecodeError):
+                        parsed_hashes = []
+                    hashes = {item for item in parsed_hashes if isinstance(item, str)} if isinstance(parsed_hashes, list) else set()
+                    digest = recovery_code_digest(code)
+                    if digest in hashes:
+                        hashes.remove(digest)
+                        self._conn.execute(
+                            "UPDATE web_accounts SET mfa_recovery_code_hashes=? WHERE id=?",
+                            (json.dumps(sorted(hashes)), row["id"]),
+                        )
+                        valid = True
+                if not valid:
+                    self._conn.rollback()
+                    return None
+                self._conn.execute(
+                    "UPDATE mfa_login_challenges SET consumed_at=? WHERE token_hash=? AND consumed_at IS NULL",
+                    (_stamp(now), challenge_hash),
+                )
+                token = self._create_session_locked(row["id"], now)
+                self._conn.commit()
+                return self._account(row), token
+            except Exception:
+                self._conn.rollback()
+                raise
+
+    def mfa_status(self, account_id: str) -> bool:
+        with self._lock:
+            row = self._conn.execute("SELECT mfa_enabled FROM web_accounts WHERE id=?", (account_id,)).fetchone()
+        return bool(row is not None and row["mfa_enabled"])
+
+    def begin_mfa_enrollment(self, account_id: str, *, actor_account_id: str) -> dict[str, object]:
+        secret = generate_totp_secret()
+        recovery_codes = generate_recovery_codes()
+        now = _stamp(_utcnow())
+        with self._lock:
+            try:
+                self._conn.execute("BEGIN IMMEDIATE")
+                row = self._conn.execute("SELECT login_key,role,status,mfa_enabled FROM web_accounts WHERE id=?", (account_id,)).fetchone()
+                if row is None or row["status"] != "active" or row["role"] != "admin":
+                    raise IdentityError("Administrator account is unavailable")
+                if row["mfa_enabled"]:
+                    raise IdentityError("MFA is already enabled")
+                self._conn.execute(
+                    "UPDATE web_accounts SET mfa_enabled=0,mfa_secret_ciphertext=?,mfa_recovery_code_hashes=?,authz_revision=authz_revision+1,updated_at=? WHERE id=?",
+                    (self._mfa_cipher.encrypt(secret), json.dumps([recovery_code_digest(code) for code in recovery_codes]), now, account_id),
+                )
+                self._conn.execute(
+                    "INSERT INTO web_audit_events(id,actor_account_id,account_id,action,result,created_at) VALUES(?,?,?,?,?,?)",
+                    (str(uuid.uuid4()), actor_account_id, account_id, "account.mfa_enrollment_started", "success", now),
+                )
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+        return {"secret": secret, "recovery_codes": recovery_codes}
+
+    def confirm_mfa_enrollment(self, account_id: str, *, code: str, actor_account_id: str) -> None:
+        now = _stamp(_utcnow())
+        with self._lock:
+            try:
+                self._conn.execute("BEGIN IMMEDIATE")
+                row = self._conn.execute(
+                    "SELECT mfa_secret_ciphertext,status,role FROM web_accounts WHERE id=?", (account_id,)
+                ).fetchone()
+                if row is None or row["status"] != "active" or row["role"] != "admin" or not row["mfa_secret_ciphertext"]:
+                    raise IdentityError("MFA enrollment is not pending")
+                try:
+                    valid = verify_totp_code(self._mfa_cipher.decrypt(row["mfa_secret_ciphertext"]), code)
+                except (ValueError, TypeError):
+                    valid = False
+                if not valid:
+                    raise IdentityError("MFA code is invalid")
+                self._conn.execute(
+                    "UPDATE web_accounts SET mfa_enabled=1,authz_revision=authz_revision+1,updated_at=? WHERE id=?",
+                    (now, account_id),
+                )
+                session_hashes = [item[0] for item in self._conn.execute(
+                    "SELECT token_hash FROM auth_sessions WHERE account_id=? AND revoked_at IS NULL", (account_id,)
+                ).fetchall()]
+                self._revocations.revoke(session_hashes, revoked_at=now)
+                self._conn.execute(
+                    "UPDATE auth_sessions SET revoked_at=? WHERE account_id=? AND revoked_at IS NULL", (now, account_id)
+                )
+                self._conn.execute(
+                    "INSERT INTO web_audit_events(id,actor_account_id,account_id,action,result,created_at) VALUES(?,?,?,?,?,?)",
+                    (str(uuid.uuid4()), actor_account_id, account_id, "account.mfa_enabled", "success", now),
+                )
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+
+    def disable_mfa(self, account_id: str, *, code: str, actor_account_id: str) -> None:
+        now = _stamp(_utcnow())
+        with self._lock:
+            try:
+                self._conn.execute("BEGIN IMMEDIATE")
+                row = self._conn.execute(
+                    "SELECT mfa_enabled,mfa_secret_ciphertext,status,role FROM web_accounts WHERE id=?", (account_id,)
+                ).fetchone()
+                if row is None or row["status"] != "active" or row["role"] != "admin" or not row["mfa_enabled"]:
+                    raise IdentityError("MFA is not enabled")
+                try:
+                    valid = verify_totp_code(self._mfa_cipher.decrypt(row["mfa_secret_ciphertext"]), code)
+                except (ValueError, TypeError):
+                    valid = False
+                if not valid:
+                    raise IdentityError("MFA code is invalid")
+                self._conn.execute(
+                    "UPDATE web_accounts SET mfa_enabled=0,mfa_secret_ciphertext=NULL,mfa_recovery_code_hashes='[]',authz_revision=authz_revision+1,updated_at=? WHERE id=?",
+                    (now, account_id),
+                )
+                self._conn.execute(
+                    "INSERT INTO web_audit_events(id,actor_account_id,account_id,action,result,created_at) VALUES(?,?,?,?,?,?)",
+                    (str(uuid.uuid4()), actor_account_id, account_id, "account.mfa_disabled", "success", now),
+                )
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
 
     def verify_account_password(self, account_id: str, password: str) -> bool:
         with self._lock:

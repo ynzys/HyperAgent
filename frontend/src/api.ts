@@ -1045,11 +1045,13 @@ export type WebAccount = {
   status: string;
   email_verified: boolean;
   api_enabled: boolean;
+  mfa_enabled: boolean;
 };
 export type WebProjectSummary = { id: string; display_name: string; archived: boolean; removed: boolean; created_at: string | null; last_opened_at: string | null };
 export type WebConversationSummary = { id: string; project_id: string; title: string; lifecycle_state: string; updated_at: string | null; active_run_status: string | null };
 
-type WebAuthResponse = { account: WebAccount; csrf_token?: string };
+type WebAuthResponse = { account: WebAccount; csrf_token?: string } | { mfa_required: true; challenge_token: string };
+export type WebMfaEnrollment = { secret: string; recovery_codes: string[]; otpauth_uri: string };
 export type WebSmtpSettings = { host: string; port: number; tls: "implicit" | "starttls" | "none"; from_address: string; username: string; password_configured: boolean };
 export type WebGrant = { account_id: string; api_enabled: boolean; service_enabled: boolean; all_agents: boolean; allowed_agents: string[]; allowed_models: string[]; monthly_quota: number; monthly_quota_unit?: "tokens"; concurrency_limit: number; revision: number };
 export type WebPermissionRequest = { id: string; account_id: string; kind: "api_access" | "service_grant"; payload: Record<string, unknown>; status: string; created_at: string; reviewed_by: string | null; reviewed_at: string | null };
@@ -1155,6 +1157,7 @@ const webAuth = {
   createAccessKey: (input: WebAccessKeyCreate) => webCatalogRequest<{ access_key: string; item: WebAccessKey }>("/me/access-keys", { method: "POST", body: JSON.stringify(input) }),
   revokeAccessKey: (id: string) => webCatalogRequest<{ item: WebAccessKey }>(`/me/access-keys/${encodeURIComponent(id)}/revoke`, { method: "POST", body: "{}" }),
   login: (login: string, password: string) => webAuthRequest<WebAuthResponse>("/login", { method: "POST", body: JSON.stringify({ login, password }) }),
+  loginMfa: (challenge_token: string, code: string) => webAuthRequest<{ account: WebAccount; csrf_token?: string }>("/login/mfa", { method: "POST", body: JSON.stringify({ challenge_token, code }) }),
   register: (input: { login: string; email: string; display_name: string; password: string; password_confirm: string }) => webAuthRequest<{ message: string }>("/register", { method: "POST", body: JSON.stringify(input) }),
   verifyEmail: (token: string) => webAuthRequest<{ account: WebAccount; message: string }>("/verify-email", { method: "POST", body: JSON.stringify({ token }) }),
   smtpSettings: () => webAuthRequest<WebSmtpSettings>("/admin/smtp"),
@@ -1165,6 +1168,10 @@ const webAuth = {
   reviewPermission: (id: string, approved: boolean, grant?: WebServiceGrantApproval) => webAuthRequest<{ request: WebPermissionRequest }>(`/admin/permission-requests/${encodeURIComponent(id)}/review`, { method: "POST", body: JSON.stringify({ approved, ...(grant ?? {}) }) }),
   adminAuthorization: (id: string) => webAuthRequest<{ account: WebAccount; grant: WebGrant }>(`/admin/accounts/${encodeURIComponent(id)}/authorization`),
   saveAuthorization: (id: string, grant: Omit<WebGrant, "account_id" | "revision">) => webAuthRequest<{ grant: WebGrant }>(`/admin/accounts/${encodeURIComponent(id)}/authorization`, { method: "PUT", body: JSON.stringify(grant) }),
+  adminMfaStatus: () => webAuthRequest<{ enabled: boolean }>("/admin/mfa"),
+  beginAdminMfaEnrollment: (password: string) => webAuthRequest<WebMfaEnrollment>("/admin/mfa/enroll", { method: "POST", body: JSON.stringify({ password }) }),
+  confirmAdminMfaEnrollment: (code: string) => webAuthRequest<{ enabled: boolean; message: string }>("/admin/mfa/confirm", { method: "POST", body: JSON.stringify({ code }) }),
+  disableAdminMfa: (code: string, password: string) => webAuthRequest<{ enabled: boolean; message: string }>("/admin/mfa/disable", { method: "POST", body: JSON.stringify({ code, password }) }),
   logout: () => webAuthRequest<{ ok: boolean }>("/logout", { method: "POST", body: "{}" }),
 };
 

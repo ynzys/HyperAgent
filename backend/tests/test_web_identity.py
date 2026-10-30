@@ -143,7 +143,7 @@ def test_web_run_quota_reservations_are_atomic_and_settle_idempotently(tmp_path)
         finally:
             conn.close()
         assert (status, settled_tokens) == ("settled", 42)
-        assert version == WebIdentityStore.SCHEMA_VERSION == 10
+        assert version == WebIdentityStore.SCHEMA_VERSION == 11
     finally:
         store.close()
 
@@ -201,8 +201,8 @@ def test_access_key_schema_v8_migrates_from_v7_without_losing_data(tmp_path):
     migrated = WebIdentityStore(path)
     try:
         versions = [row[0] for row in migrated._conn.execute("SELECT version FROM web_schema_migrations ORDER BY version")]
-        assert versions[-1] == 10
-        assert versions == list(range(1, 11))
+        assert versions[-1] == 11
+        assert versions == list(range(1, 12))
         assert migrated.account(account.id) is not None
         columns = {row["name"] for row in migrated._conn.execute("PRAGMA table_info(service_access_keys)")}
         assert {"secret_hash", "owner_account_id", "scopes", "expires_at", "revoked_at"}.issubset(columns)
@@ -366,7 +366,7 @@ def test_web_quota_ledger_migrates_existing_v4_identity_database(tmp_path):
             ).fetchone()
         finally:
             conn.close()
-        assert version == WebIdentityStore.SCHEMA_VERSION == 10
+            assert version == WebIdentityStore.SCHEMA_VERSION == 11
         assert table is not None
     finally:
         migrated.close()

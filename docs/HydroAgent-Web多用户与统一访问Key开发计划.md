@@ -61,7 +61,7 @@
 - P3b Web 文本消息/Run 准入已接入：`POST /api/web/v1/conversations/{id}/messages` 单独走 RuntimeService，不复用桌面/IM ingress；创建前校验 Session、CSRF、会话 owner、服务授权及 Agent/模型 allow-list。Web schema v5 新增 Run quota ledger，跨 SQLite 连接以 `BEGIN IMMEDIATE` 原子占用并发槽与月额度预留；启动失败释放，Run 与预留绑定后按 model usage 终态幂等结算，后续准入会对账未结算终态与过期的未绑定预留。月用量从账号拥有的活跃/归档项目、活跃/归档会话的持久化 Run 事件汇总。Token 预留基于上下文估算并加固定输出余量，实际模型用量可能超过预留，因此它保证并发准入与月额度预算核算，不是单次模型调用的中途硬熔断；完整浏览器端到端用量验证仍待完成。
 - P3c Web 附件 API 已接入 Web Catalog：图片/普通文件/音视频上传、项目图片快照、草稿删除和 Blob 读取使用账号 Session；写操作校验 CSRF。上传、删除先验证 Conversation owner；项目图片快照同时验证 Project owner 与 Conversation → Project 关系；Blob 通过 Attachment → Conversation → Project 归属链校验。保留现有格式验证、病毒扫描、单文件大小/会话与全局存储上限及私有缓存/`nosniff` 响应头；桌面端继续走既有 Runtime 附件路由。新增两账号隔离、项目/会话错配、上传/快照/读取/删除回归测试。后端全量 1079 passed，前端全量 498 passed，Web 构建和 `git diff --check` 通过。
 - P3 模型连接设置已接入 Web Catalog API：管理员可在复用的设置页维护 Profile、API Key、默认模型、模型发现与能力；密钥留在 Runtime `.env`，Web API 不回显密钥，普通用户只读看到授权模型，且创建/切换会话和启动 Run 都在后端再次校验模型授权。账号没有获批模型时不能启动模型会话。附件 API、额度预占/结算、项目/会话生命周期与排序、项目资源保存/改名/删除、会话压缩与审批 API 均已实现；双账号浏览器端到端验证仍待完成。
-- P2 权限目录与资源隔离已经接入 `WebAuthorizationService`，并在 2026-10-30 完成 170 条路由的当前行为/身份/owner/测试证据审计、A/B 访问验证和桌面数据根回归；尚未完成（不得对外宣称整体多用户集成）：旧资源操作的 Web API、统一服务 Key、管理员 MFA、Linux 公网部署演练与独立安全复核。附件接口与 Run quota ledger 已实现，仍需包含在后续端到端验收中。
+- P2 权限目录与资源隔离已经接入 `WebAuthorizationService`，并在 2026-10-30 完成 170 条路由的当前行为/身份/owner/测试证据审计、A/B 访问验证和桌面数据根回归；尚未完成（不得对外宣称整体多用户集成）：旧资源操作的 Web API、统一服务 Key、Linux 公网部署演练与独立安全复核。附件接口与 Run quota ledger 已实现，仍需包含在后续端到端验收中。
 
 ## 剩余工作重排（2026-10-30）
 
@@ -85,10 +85,11 @@
 
 P2 路由隔离、P3 Web Catalog 与聊天闭环、P4 统一服务访问 Key、P5 执行准入与可靠性已完成；P5 收口包含可重试的账号清理任务与 tombstone、用量预留对账、审计保留、单进程 SQLite 启动门禁，以及独立撤销日志保护备份恢复后的 Session/Key 失效。旧 Runtime 资源操作继续不可从 Web 使用，安全替代的 Web Catalog 生命周期、排序、文件操作、会话压缩与审批 API 已开放；管理员 MFA、公网部署与独立安全复核属于 P6。工作树中的 `AGENTS.md`、`CLAUDE.md` 含有本地既有改动，不属于本切片。
 
-- P6 首个发布安全切片已实现：Web 响应统一附加 `nosniff`、严格 Referrer Policy、Permissions Policy、基础 CSP 和 `frame-ancestors`；生产 Web 额外附加 HSTS，桌面响应保持原样，项目预览响应保留独立的 sandbox/CSP 合同。管理员 MFA、Linux systemd/HTTPS 演练和独立安全复核仍是 P6 后续切片。
+- P6 首个发布安全切片已实现：Web 响应统一附加 `nosniff`、严格 Referrer Policy、Permissions Policy、基础 CSP 和 `frame-ancestors`；生产 Web 额外附加 HSTS，桌面响应保持原样，项目预览响应保留独立的 sandbox/CSP 合同。Linux systemd/HTTPS 演练和独立安全复核仍是 P6 后续切片。
 
 - P4 统一服务访问 Key 已收口：新签发格式为 `ha.<key-id>.<secret>`，仅一次展示、哈希存储、Bearer 认证、scope/项目/Agent 限制、到期与撤销均已实现；同账号多个 Key 共用账号授权和额度，单个 Key 撤销不影响其他 Key。客户端已统一改用账号 Bearer Key；Web 旧 `/agent/v1/*` 和 `/admin/agent-service-apps/*` 入口 fail-closed，账号设置不再提供独立“应用接入”Key 管理。已签发的 `ha2` 账号 Key 在撤销/过期前保持可用，旧 App 数据保留但不再认证或自动归属。P4 路由合同、Key 生命周期和客户端调用测试已通过。
 - P5 已收口：Web schema v10 新增账号清理任务、tombstone 和审计时间索引。注销立即锁定账号、撤销 Session/动作 Token，并记录待处理任务和项目 ID；单进程 Web worker 以租约方式领取任务，清理项目的 Foundation/Checkpoint/附件数据后再原子删除账号侧授权、Key、额度预留、项目归属和排序记录，保留不可复活的 login/email tombstone。任务失败会记录错误并按退避重试；已完成任务可幂等重放。worker 同时周期性扫描各账号的 Run 与用量事件，结算终态遗留预留、释放未绑定请求，避免进程重启后并发槽或月额度永久占用，并按保留期批量清理普通审计事件、保留账号删除证据。Web 启动现在持有数据目录级 OS 进程锁，误配置第二个服务进程会 fail closed；Session/Key 撤销摘要写入 Web 数据目录之外的追加日志，恢复旧 SQLite 备份后仍拒绝已撤销凭据。后端全量回归 **1094 passed**。
+- P6 管理员 MFA 切片已实现：Web schema v11 增加管理员 MFA 状态、加密 TOTP secret、一次性恢复码摘要和登录 challenge；TOTP 加密密钥使用 Web 数据目录之外的原子创建文件，恢复 SQLite 备份时必须保留该密钥文件。管理员账号页可用当前密码启用 MFA、确认验证器验证码、查看一次性恢复码并停用 MFA；管理员登录先返回 5 分钟一次性 challenge，再通过 TOTP 或未使用的恢复码建立 Session，普通用户登录链路不变。错误/损坏恢复码数据 fail closed，启用 MFA 会撤销该管理员现有 Session 并要求重新登录。前端 MFA 登录/管理流程、后端迁移/路由/恢复码/挑战登录测试和前端生产构建已通过；P6 剩余 Linux 部署、HTTPS 同源代理、备份恢复演练及独立安全复核待完成。
 
 ## 验证策略
 

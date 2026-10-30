@@ -4,11 +4,11 @@ import { api, type WebAccessKey, type WebAccount, type WebPermissionRequest } fr
 import { WebAuthGate } from "../WebAuthGate";
 
 vi.mock("../api", () => ({ api: { agents: vi.fn(), profiles: vi.fn(), profileModels: vi.fn(), projects: vi.fn(), webAuth: {
-  me: vi.fn(), permissions: vi.fn(), accessKeys: vi.fn(), createAccessKey: vi.fn(), revokeAccessKey: vi.fn(), smtpSettings: vi.fn(), adminPermissionRequests: vi.fn(), adminAccounts: vi.fn(), adminAuthorization: vi.fn(), reviewPermission: vi.fn(),
+  me: vi.fn(), login: vi.fn(), loginMfa: vi.fn(), permissions: vi.fn(), accessKeys: vi.fn(), createAccessKey: vi.fn(), revokeAccessKey: vi.fn(), smtpSettings: vi.fn(), adminPermissionRequests: vi.fn(), adminAccounts: vi.fn(), adminAuthorization: vi.fn(), reviewPermission: vi.fn(), adminMfaStatus: vi.fn(), beginAdminMfaEnrollment: vi.fn(), confirmAdminMfaEnrollment: vi.fn(), disableAdminMfa: vi.fn(),
   logout: vi.fn(),
 } } }));
 
-const account = (role: "admin" | "user"): WebAccount => ({ id: "account-1", login: "tester", email: "tester@example.com", display_name: "Tester", role, status: "active", email_verified: true, api_enabled: true });
+const account = (role: "admin" | "user"): WebAccount => ({ id: "account-1", login: "tester", email: "tester@example.com", display_name: "Tester", role, status: "active", email_verified: true, api_enabled: true, mfa_enabled: false });
 const permissions = { account: account("user"), grant: { account_id: "account-1", api_enabled: true, service_enabled: false, all_agents: false, allowed_agents: [], allowed_models: [], monthly_quota: 0, concurrency_limit: 1, revision: 1 }, projects: [], effective: { api_access: true, service_grant: false }, requests: [] };
 const request = (id: string, status: string, kind: WebPermissionRequest["kind"] = "api_access"): WebPermissionRequest => ({ id, account_id: id, kind, payload: {}, status, created_at: "2026-10-29T00:00:00Z", reviewed_by: status === "pending" ? null : "admin", reviewed_at: status === "pending" ? null : "2026-10-29T00:01:00Z" });
 const accessKey: WebAccessKey = { id: "key_123", name: "CI", display_prefix: "ha.key_123.", scopes: ["runs:create"], allowed_agents: null, project_ids: null, status: "active", created_at: "2026-10-29T00:00:00Z", expires_at: "2027-01-27T00:00:00Z", last_used_at: null, revoked_at: null };
@@ -24,6 +24,7 @@ describe("embedded Web account settings", () => {
     vi.mocked(api.webAuth.createAccessKey).mockResolvedValue({ access_key: "ha.key_123.secret-once", item: accessKey });
     vi.mocked(api.webAuth.revokeAccessKey).mockResolvedValue({ item: { ...accessKey, status: "revoked", revoked_at: "2026-10-29T01:00:00Z" } });
     vi.mocked(api.webAuth.smtpSettings).mockResolvedValue({ host: "", port: 465, tls: "implicit", from_address: "", username: "", password_configured: false });
+    vi.mocked(api.webAuth.adminMfaStatus).mockResolvedValue({ enabled: false });
     vi.mocked(api.webAuth.adminPermissionRequests).mockResolvedValue({ items: [] });
     vi.mocked(api.webAuth.adminAccounts).mockResolvedValue({ items: [] });
     vi.mocked(api.webAuth.reviewPermission).mockResolvedValue({ request: request("request-1", "approved", "service_grant") });
@@ -38,6 +39,34 @@ describe("embedded Web account settings", () => {
     expect(screen.queryByRole("heading", { name: "邮件服务（SMTP）" })).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Web 后台导航")).not.toBeInTheDocument();
     expect(api.webAuth.me).not.toHaveBeenCalled();
+  });
+
+  it("shows the MFA challenge returned for an administrator login", async () => {
+    vi.mocked(api.webAuth.me).mockRejectedValue(new Error("not logged in"));
+    vi.mocked(api.webAuth.login).mockResolvedValue({ mfa_required: true, challenge_token: "challenge-token" });
+    vi.mocked(api.webAuth.loginMfa).mockResolvedValue({ account: account("admin") });
+    render(<WebAuthGate />);
+
+    fireEvent.change(await screen.findByLabelText("登录名"), { target: { value: "admin" } });
+    fireEvent.change(document.querySelector('input[type="password"]')!, { target: { value: "admin-password" } });
+    fireEvent.click(screen.getAllByRole("button", { name: "登录" })[1]);
+    expect(await screen.findByLabelText("验证器验证码或恢复码")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("验证器验证码或恢复码"), { target: { value: "123456" } });
+    fireEvent.click(screen.getByRole("button", { name: "验证并登录" }));
+    await waitFor(() => expect(api.webAuth.loginMfa).toHaveBeenCalledWith("challenge-token", "123456"));
+  });
+
+  it("enrolls administrator MFA from the shared account settings page", async () => {
+    vi.mocked(api.webAuth.beginAdminMfaEnrollment).mockResolvedValue({ secret: "JBSWY3DPEHPK3PXP", recovery_codes: ["ABC123"], otpauth_uri: "otpauth://totp/HydroAgent" });
+    vi.mocked(api.webAuth.confirmAdminMfaEnrollment).mockResolvedValue({ enabled: true, message: "MFA enabled" });
+    render(<WebAuthGate embedded embeddedAccount={account("admin")} />);
+
+    fireEvent.change(await screen.findByLabelText("当前密码"), { target: { value: "admin-password" } });
+    fireEvent.click(screen.getByRole("button", { name: "启用 MFA" }));
+    expect(await screen.findByText("JBSWY3DPEHPK3PXP")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("输入验证器验证码"), { target: { value: "123456" } });
+    fireEvent.click(screen.getByRole("button", { name: "确认并启用" }));
+    await waitFor(() => expect(api.webAuth.confirmAdminMfaEnrollment).toHaveBeenCalledWith("123456"));
   });
 
   it("creates a permanent all-scope access Key on its dedicated page and shows plaintext once", async () => {

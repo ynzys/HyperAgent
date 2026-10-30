@@ -23,6 +23,7 @@ const account: WebAccount = {
   status: "active",
   email_verified: true,
   api_enabled: true,
+  mfa_enabled: false,
 };
 
 describe("Web Settings", () => {

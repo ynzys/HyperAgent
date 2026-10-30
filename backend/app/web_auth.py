@@ -89,6 +89,23 @@ class LoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=128)
 
 
+class MfaLoginRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    challenge_token: str = Field(min_length=32, max_length=256)
+    code: str = Field(min_length=6, max_length=20)
+
+
+class MfaEnrollmentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    password: str = Field(min_length=1, max_length=128)
+
+
+class MfaCodeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    code: str = Field(min_length=6, max_length=20)
+    password: str | None = Field(default=None, min_length=1, max_length=128)
+
+
 class VerifyEmailRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     token: str = Field(min_length=32, max_length=256)
@@ -460,6 +477,7 @@ def _account_payload(account: WebAccount, grant: AccountServiceGrant | None = No
         "status": account.status,
         "email_verified": account.email_verified_at is not None,
         "api_enabled": grant.api_enabled if grant is not None else False,
+        "mfa_enabled": account.mfa_enabled,
     }
 
 
@@ -763,13 +781,33 @@ def create_web_auth_router(
         if not _csrf_valid(request, csrf_cookie):
             raise HTTPException(403, "CSRF validation failed")
         try:
-            result = await asyncio.to_thread(store.authenticate, login=body.login, password=body.password)
+            result = await asyncio.to_thread(store.authenticate_for_login, login=body.login, password=body.password)
         except IdentityError:
             result = None
         if result is None:
             # Equalize the missing-user path against normal Argon2 verification.
             await asyncio.to_thread(_dummy_password_check, body.password)
             raise HTTPException(401, "Invalid login or password")
+        account, session_token, challenge_token = result
+        if challenge_token is not None:
+            response.headers["Cache-Control"] = "no-store"
+            return {"mfa_required": True, "challenge_token": challenge_token}
+        assert session_token is not None
+        csrf_token = secrets.token_urlsafe(32)
+        response.set_cookie(session_cookie, session_token, httponly=True, secure=secure_cookies, samesite="lax", path="/")
+        response.set_cookie(csrf_cookie, csrf_token, httponly=False, secure=secure_cookies, samesite="lax", path="/")
+        response.headers["Cache-Control"] = "no-store"
+        return {"account": _account_payload(account), "csrf_token": csrf_token}
+
+    @router.post("/login/mfa")
+    async def login_mfa(body: MfaLoginRequest, request: Request, response: Response):
+        if not login_limit.allow(_client_ip(request)):
+            raise HTTPException(429, "Login rate limit exceeded", headers={"Retry-After": "300"})
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        result = await asyncio.to_thread(store.complete_mfa_login, body.challenge_token, body.code)
+        if result is None:
+            raise HTTPException(401, "MFA authentication failed")
         account, session_token = result
         csrf_token = secrets.token_urlsafe(32)
         response.set_cookie(session_cookie, session_token, httponly=True, secure=secure_cookies, samesite="lax", path="/")
@@ -2431,6 +2469,47 @@ def create_web_auth_router(
         await _require_admin(request, store, session_cookie, admin_token)
         accounts = await asyncio.to_thread(store.list_accounts)
         return {"items": [_account_payload(account) for account in accounts]}
+
+    @router.get("/admin/mfa")
+    async def admin_mfa_status(request: Request):
+        account = await _require_admin(request, store, session_cookie, admin_token)
+        return {"enabled": await asyncio.to_thread(store.mfa_status, account.id)}
+
+    @router.post("/admin/mfa/enroll")
+    async def admin_mfa_enroll(body: MfaEnrollmentRequest, request: Request):
+        account = await _require_admin(request, store, session_cookie, admin_token)
+        if not await asyncio.to_thread(store.verify_account_password, account.id, body.password):
+            raise HTTPException(403, "Current password is incorrect")
+        try:
+            result = await asyncio.to_thread(store.begin_mfa_enrollment, account.id, actor_account_id=account.id)
+        except IdentityError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        label = quote(f"HydroAgent:{account.email}", safe="")
+        issuer = quote("HydroAgent", safe="")
+        result["otpauth_uri"] = (
+            f"otpauth://totp/{label}?secret={result['secret']}&issuer={issuer}&digits=6&period=30"
+        )
+        return result
+
+    @router.post("/admin/mfa/confirm")
+    async def admin_mfa_confirm(body: MfaCodeRequest, request: Request):
+        account = await _require_admin(request, store, session_cookie, admin_token)
+        try:
+            await asyncio.to_thread(store.confirm_mfa_enrollment, account.id, code=body.code, actor_account_id=account.id)
+        except IdentityError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return {"enabled": True, "message": "MFA enabled. Please sign in again."}
+
+    @router.post("/admin/mfa/disable")
+    async def admin_mfa_disable(body: MfaCodeRequest, request: Request):
+        account = await _require_admin(request, store, session_cookie, admin_token)
+        if not body.password or not await asyncio.to_thread(store.verify_account_password, account.id, body.password):
+            raise HTTPException(403, "Current password is incorrect")
+        try:
+            await asyncio.to_thread(store.disable_mfa, account.id, code=body.code, actor_account_id=account.id)
+        except IdentityError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return {"enabled": False, "message": "MFA disabled."}
 
     @router.get("/admin/accounts/{account_id}/authorization")
     async def admin_get_authorization(account_id: str, request: Request):

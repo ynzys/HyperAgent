@@ -124,6 +124,8 @@ npm run build
 - [后续开发计划与选项](docs/HydroAgent-后续开发计划与选项.md)
 - [Runtime Package 与实验性 Web App 实施计划](docs/HydroAgent-SDK边界与实验WebApp实施计划.md)
 - [Web Linux 部署与兼容性](docs/HydroAgent-Web-Linux部署与兼容性.md)
+- [Web 统一访问 Key 使用与客户端接入指南](docs/HydroAgent-Web统一访问Key使用与客户端接入指南.md)
+- [Web 服务与统一访问 Key 总体设计](docs/HydroAgent-Web服务与统一访问Key总体设计-2026-10-26.md)
 - [IM integration design](docs/HydroAgent-IM接入设计.md)
 - [IM proactive send and binding design](docs/HydroAgent-IM主动发送与绑定设计.md)
 - [General Agent capability runtime detailed design](docs/HydroAgent-通用Agent能力运行时详细设计.md)

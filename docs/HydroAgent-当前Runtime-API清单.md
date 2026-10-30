@@ -1,7 +1,7 @@
 # HydroAgent 当前 Runtime API 清单
 
 > 事实来源：`backend/app/main.py` 路由与 `frontend/src/api.ts` 的实际消费。
-> 复核日期：2026-10-13。当前版本带 `id:` 前缀与 `last-event-id`/`after` 续传的 SSE 事件流（见 [B3 修复]），并在 Web mode 下提供管理员管理的嵌入式 Agent Service 合同。
+> 复核日期：2026-10-31。当前版本带 `id:` 前缀与 `last-event-id`/`after` 续传的 SSE 事件流，并在 Web mode 下提供账号登录、统一访问 Key 和 owner-scoped Web Catalog 合同。
 >
 > 本文只列**当前可用**的 HTTP/SSE 合同，不展开未来设计 API。设计文档中的目标接口一律不算当前合同，两者冲突时以本文与代码为准。
 
@@ -9,10 +9,12 @@
 
 - 写令牌：所有写方法（POST/PUT/PATCH/DELETE）需要 `X-HydroAgent-Request-Token` 头，令牌来自 `GET /runtime/request-token`。Host 白名单默认 `127.0.0.1:{port}`、`localhost:{port}`，可用 `HYDROAGENT_ALLOWED_HOSTS` 追加。
 - 数据根：`HYDROAGENT_DATA_DIR`（默认 `%USERPROFILE%\.hydroagent`），业务库为该目录下的 `foundation.sqlite3`。
-- Web profile 由 `HYDROAGENT_MODE=web` 显式启用；独立路径分别为 `HYDROAGENT_WEB_DATA_DIR` 和 `HYDROAGENT_WEB_PROJECT_ROOT`，不能与桌面数据/项目目录重叠。当前 `start-web.ps1` 固定监听 `127.0.0.1`，Web 模式目前没有用户登录或多用户资源归属校验。
-- Web 管理员的 `/admin/agent-service-apps*` 使用 `X-HydroAgent-Request-Token`；外接应用的 `/agent/v1/*` 使用 `X-HydroAgent-App-Key`。后者只授予对应 app 的嵌入式会话范围，不是用户登录令牌。
+- Web profile 由 `HYDROAGENT_MODE=web` 显式启用；独立路径分别为 `HYDROAGENT_WEB_DATA_DIR` 和 `HYDROAGENT_WEB_PROJECT_ROOT`，不能与桌面数据/项目目录重叠。Web 使用登录 session 或 `Authorization: Bearer ha.<key-id>.<secret>`，项目、会话、Run、附件和文件资源均按账号 owner 校验。
+- Web 管理面只接受管理员 session、角色和 CSRF；普通服务 Key 不能访问用户管理、模型/MCP/Agent/Skill 配置接口。旧 `/agent/v1/*`、`/admin/agent-service-apps*` 和 `X-HydroAgent-App-Key` 入口在 Web profile 下 fail-closed；新客户端使用 `/api/web/v1/*`，详见[统一访问 Key 使用与客户端接入指南](HydroAgent-Web统一访问Key使用与客户端接入指南.md)。
 
 ## 2. 运行与系统
+
+以下第 2–5 节默认描述桌面/本机 Runtime 路由；Web 多用户客户端应使用第 7 节的 `/api/web/v1/*` 合同，不能把桌面写令牌或本机路径 API 暴露给外部程序。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
@@ -91,22 +93,21 @@ SSE 事件 kind（完整语义与载荷见 [RunEvent 当前合同](RunEvent-当�
 - 当前可用 API 见上文第 2-5 节；`GET /runs/{id}/events` 已支持 `last-event-id` 头与 `after=` 参数续传。
 - 设计文档（如 `通用Agent能力运行时详细设计.md`）中的目标 API、typed event parser、capability/approval 扩展路由等均属未来合同，不作为当前实现依据。两者冲突时以本文与代码为准。
 
-## 7. Web 管理与嵌入式 Agent Service（当前合同）
+## 7. Web 账号、统一访问 Key 与 Agent Service（当前合同）
 
-以下路由仅在 `HYDROAGENT_MODE=web` 可用。`/admin/agent-service-apps*` 路由均要求 `X-HydroAgent-Request-Token`；`/agent/v1/*` 路由均要求有效的 `X-HydroAgent-App-Key: ha1.<app_id>.<secret>`。完整 app key 仅在注册/轮换响应中返回一次，数据库只保存其 SHA-256 摘要和 UI 用前缀。
+以下路由仅在 `HYDROAGENT_MODE=web` 可用。浏览器使用 `/api/web/v1/auth/*` 的 Cookie session；客户端使用 `/api/web/v1/*` 的 Bearer Key。新 Key 只在创建响应中展示一次，数据库只保存摘要。旧 `/agent/v1/*`、`/admin/agent-service-apps*` 和 `X-HydroAgent-App-Key` 入口不属于当前 Web 合同。
 
-| 方法 | 路径 | 说明 |
-|---|---|---|
-| GET | `/admin/agent-service-apps` | 列出已登记应用及状态、前缀、时间信息；不返回完整密钥。 |
-| GET/PUT | `/admin/agent-service-apps/visibility` | 读取/保存 `show_projects`；控制 Web 管理工程树是否显示外接应用创建的工程。仅隐藏列表，不删数据或撤销授权。 |
-| POST | `/admin/agent-service-apps` | `{ "name": "..." }` 注册应用，自动生成 `app_id` 并立即签发密钥；响应包含 `{ "app", "api_key" }`。 |
-| POST | `/admin/agent-service-apps/{app_id}/credential` | 轮换并返回一次新密钥；旧密钥立即失效。 |
-| POST | `/admin/agent-service-apps/{app_id}/revoke` | 撤销密钥并禁用后续 app 请求。 |
-| DELETE | `/admin/agent-service-apps/{app_id}` | 软删除应用、撤销密钥；历史会话记录保留。 |
-| POST | `/agent/v1/sessions` | 按 `external_key` 为当前 app 创建或恢复会话；`agent_name` 当前只支持 `specialized-geotech-assistant`，`context` 可带业务上下文。每个 app 共享一个稳定服务端 Project，每个 external key 对应一个 Conversation。 |
-| GET | `/agent/v1/sessions?external_key_prefix=` | 列出当前密钥所属 app 的会话，可按外部 key 前缀过滤。 |
-| GET/DELETE | `/agent/v1/sessions/{session_id}` | 读取当前 app 所属会话详情 / 删除该会话。跨 app 查询统一返回 404。 |
-| POST | `/agent/v1/sessions/{session_id}/messages` | 给当前 app 所属会话发消息并创建 Agent Run；响应含 `session_id`、`message_id`、Run 摘要和 `queued`。 |
-| GET | `/agent/v1/runs/{run_id}` | 查询当前 app 所拥有会话内的 Run；跨 app Run 返回 404。 |
+| 方法 | 路径 | 需要的认证/Scope | 说明 |
+|---|---|---|---|
+| GET | `/api/web/v1/auth/me/permissions` | Web session | 当前账号有效授权、项目和申请状态。 |
+| GET/POST | `/api/web/v1/me/access-keys` | session；创建需 CSRF + 当前密码 | 查看或创建账号 Key；创建响应只返回一次明文。 |
+| POST | `/api/web/v1/me/access-keys/{key_id}/revoke` | session + CSRF | 撤销本账号 Key。 |
+| GET | `/api/web/v1/projects` | `catalog:read` | 列出当前账号可见项目。 |
+| POST | `/api/web/v1/projects/{project_id}/conversations` | `sessions:create` | 创建账号项目内会话。 |
+| POST | `/api/web/v1/conversations/{conversation_id}/messages` | `runs:create` | 发送消息并创建 Run。 |
+| GET | `/api/web/v1/runs/{run_id}/event-log` 或 `/events` | `runs:read` | 读取持久事件或实时 SSE。 |
+| POST | `/api/web/v1/runs/{run_id}/cancel` | `runs:cancel` | 取消当前账号可见 Run。 |
+| GET/PUT | `/api/web/v1/projects/{project_id}/agent-service/integration` | `catalog:read` / `agent-service:sync` | 查询或同步客户端 Agent Profile 与项目 MCP。 |
+| GET/POST | `/api/web/v1/projects/{project_id}/agent-service/sessions` | `sessions:read` / `sessions:create` | 查询或创建外部 Agent Service 会话。 |
 
-外接项目显示开关持久化于 Web data dir 的 `agent-service-management.json`。该能力仅为 app 凭证隔离，不提供 Web 用户身份、用户级资源授权或多租户边界；目前 Web 服务只用于 loopback 开发验证。
+完整 scope、请求体和 Geotech 接入示例见[统一访问 Key 使用与客户端接入指南](HydroAgent-Web统一访问Key使用与客户端接入指南.md)。

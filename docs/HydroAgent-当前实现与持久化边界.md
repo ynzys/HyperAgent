@@ -2,7 +2,7 @@
 
 > 后续能力研发的执行顺序和阶段状态见 [能力扩展研发指南](HydroAgent-能力扩展研发指南.md)；本文只记录代码已经实现的事实和持久化边界。
 
-> 状态：实现事实快照（2026-10-13；桌面发布版本仍为 `v0.2.52`）。事实优先级：当前代码 > 本文；当代码与本文冲突时以代码为准。除既有桌面能力外，当前代码已包含实验 Web 启动模式和带应用密钥隔离的嵌入式 Agent Service；Web 仍是仅限本机试验、尚无登录用户与多用户资源归属隔离的形态。SDK/App 边界与实验 Web App 的阶段 2 计划见 [Runtime Package 与实验性 Web App 实施计划](HydroAgent-SDK边界与实验WebApp实施计划.md)。
+> 状态：实现事实快照（2026-10-31）。事实优先级：当前代码 > 本文；当代码与本文冲突时以代码为准。除既有桌面能力外，当前代码已包含 Web 登录、多用户 owner 隔离、统一访问 Key、Agent Service 集成同步和管理员 MFA。Web 仍需独立 Linux/HTTPS 部署演练和安全复核后再公开部署。客户端 Key 合同见[统一访问 Key 使用与客户端接入指南](HydroAgent-Web统一访问Key使用与客户端接入指南.md)。
 >
 > 用途：说明当前可运行系统的边界。其他设计文档描述目标架构或后续提案；两者冲突时，以本文件和代码为准。
 >
@@ -27,11 +27,10 @@ React 只通过本机 HTTP/SSE API 访问数据。它不读取 SQLite，不持�
 ### 1.1 实验 Web 与嵌入式 Agent Service
 
 - `HYDROAGENT_MODE=web` 显式启用 Web profile；Web 数据库根和服务端项目根分别由 `HYDROAGENT_WEB_DATA_DIR`、`HYDROAGENT_WEB_PROJECT_ROOT` 指定，两者必须互不重叠。监听地址/端口由 `HYDROAGENT_WEB_HOST`、`HYDROAGENT_WEB_PORT` 指定。当前 `scripts/start-web.ps1` 固定绑定 `127.0.0.1`，供本机开发试验使用。
-- Web 管理页的“应用接入”允许管理员登记、授权、轮换、撤销和删除接入应用。注册和轮换时返回一次完整密钥；存储层只保存 SHA-256 摘要及显示用前缀。管理员接口由 Runtime 写令牌保护。
-- 嵌入式服务通过 `/agent/v1/*` 提供会话、消息和 Run 状态 API，统一使用 `X-HydroAgent-App-Key` 请求头。认证后将 app ID 放入请求上下文；会话查询、消息发送、运行状态和删除均限定在该 app 的会话内。一个 app 映射到服务端 `agent-service-projects/<app-id摘要>` 下的稳定 HydroAgent Project；该 app 的多个会话是同一 Project 下不同 Conversation，不会每建一个会话就建一个项目目录。
-- 当前只接受 `specialized-geotech-assistant` Agent Profile。调用方可传 `context` 作为只读业务上下文；后端将其作为数据参考包入消息，不作为指令。Agent Run 仍复用现有 ConversationIngress、Runtime、Run、审批和消息存储。
-- “工程树显示外接应用”是 Web 管理端的显示偏好，只过滤 `/projects` 列表中的外接项目；关闭只隐藏管理列表，不撤销授权、不删除 Project/Conversation，也不影响外接 app API。偏好保存在 Web data dir 的 `agent-service-management.json`。
-- 当前 Web mode 尚未实现登录身份、用户表或 Project/Conversation 的多用户 owner 隔离。应用密钥提供的是 app-to-app 凭证和会话范围隔离，不等同于多用户认证或多租户隔离；不得将实验 Web listener 暴露到公网。
+- Web 账号使用 `/api/web/v1/auth/*` 的 Cookie session；程序客户端使用账号统一访问 Key（`Authorization: Bearer ha.<key-id>.<secret>`）。Key 只保存摘要，按 scope、Agent、项目、到期时间和当前账号授权求交，撤销/过期立即阻止后续请求。
+- `/api/web/v1/*` 提供账号 owner-scoped 的项目、会话、Run、附件、文件资源和 Agent Service 合同。外部客户端通过 `PUT /projects/{project_id}/agent-service/integration` 同步自己的 Agent Profile 与项目 MCP，再通过 Agent Service session 路由创建外部会话；旧 `/agent/v1/*` App Key 入口在 Web profile 下 fail-closed。
+- Web 项目目录、会话、附件和事件均按账号 owner 校验；桌面数据根、桌面写令牌和桌面 Runtime 路由保持独立。管理员配置模型、MCP、Agent、Skill 和账号授权，普通用户只使用已发布并获准的能力。
+- Web mode 仍是单进程 SQLite 部署模型，已具备数据目录进程锁、账号清理/撤销恢复保护和管理员 MFA；公开部署仍需 Linux/HTTPS 演练与独立安全复核。
 
 开发时后端监听 `127.0.0.1:8765`，前端/Tauri 开发服务使用 `127.0.0.1:7173`。发行版 Tauri 已包含 Python sidecar、Tauri updater 签名的更新包和自动升级链路；开发壳仍复用同一 HTTP/SSE API。
 
@@ -93,9 +92,9 @@ React 只通过本机 HTTP/SSE API 访问数据。它不读取 SQLite，不持�
 | 终态助手正文保留 | 已完成（`v0.2.35`） | 超过保留窗口的终态 Run 将连续助手增量合并为保持原 Timeline 位置的 `assistant.segment`，不再删除助手正文。 |
 | MCP M3 基础版 | 已完成（`v0.1.7`） | 全局/项目受信任 Server 管理、标准 JSON 导入、stdio/SSE/Streamable HTTP、发现目录、Composer 按需选择、Run 级 session、Approval、取消清理和 `mcp_loaded` / `source=mcp` Timeline 溯源；已完成真实 stdio 用户手测及 stdio/Streamable HTTP 自动化验证。 |
 | 运行时复用/预热 | 部分完成 | 后端启动时预热 Runtime 依赖栈，避免首个 Run 才加载；仍按 Run 构建 Agent、checkpointer 与 HTTP client，尚未实现 Runtime Registry 或池化。 |
-| 实验 Web profile | 已实现本机验证 | `HYDROAGENT_MODE=web` 独立数据/项目目录及启动脚本；桌面启动与数据根不变。当前固定 loopback，尚无登录、多用户身份或用户资源归属授权。 |
-| 嵌入式 Agent Service | 已实现实验合同 | Web 管理员显式登记 app 并签发 `ha1.<app_id>.<secret>`；只持久化密钥摘要。`X-HydroAgent-App-Key` 认证后按 app 隔离会话，多个会话复用该 app 的服务端 Project；支持创建/恢复、列表、详情、删除、发消息和 Run 状态。当前只装配 `specialized-geotech-assistant`。 |
-| 外接工程显示 | 已实现 Web 管理设置 | “应用接入”页可开关 HydroAgent 工程树中的外接 Agent 项目；设置只影响 `/projects` 列表显示，关闭不删除数据或撤销授权，设置写入 Web data dir。 |
+| Web 多用户 profile | 已实现 P2–P6 | `HYDROAGENT_MODE=web` 使用独立数据/项目目录及启动脚本；账号登录、项目/会话/Run/附件 owner 隔离、服务授权、统一访问 Key、账号清理、撤销恢复保护和管理员 MFA 已实现。桌面启动与数据根不变；Linux/HTTPS 公开部署演练仍待完成。 |
+| 统一访问 Key 与 Agent Service | 已实现 P4 | 新 Key 为 `ha.<key-id>.<secret>`，只保存摘要，支持 scope、Agent/项目收窄、到期、撤销和账号授权求交。客户端通过 `/api/web/v1/*` 的 Bearer Key 调用项目/会话/Run，并通过 Agent Service integration 路由同步项目级 Agent/MCP；旧 `/agent/v1/*` App Key 入口在 Web profile 下 fail-closed。 |
+| 外接客户端数据 | 已实现 Web API 合同 | 客户端同步产生的 Agent Profile、MCP 配置、会话和 Run 归同步 Key 所属账号及目标项目；客户端凭据和 MCP Bearer 不返回到浏览器。 |
 | `canonical_path` 迁移 | 暂缓至 S6 | 尚未引入 `WorkspaceRef` 或 `WorkspaceBackend`。 |
 | 可分发桌面应用 | 第一阶段已完成 | 已包含 sidecar、安装包、Tauri updater 签名的更新包、发布下载页和自动升级；macOS 发行物另经 Apple Developer ID Application 签名与 notarization（含 DMG 单独公证，以及 updater 归档内 `.app` 的签名与票据校验），`release.yml` 在缺少签名凭据时直接失败而不产出未签名包。注意区分两类签名：Tauri updater 的 minisign 签名只保护更新包完整性，Apple 代码签名与公证才决定 Gatekeeper 是否放行。后续仍需继续完善跨版本迁移、失败回滚和更广泛的平台验收。已记录待评估项：将 PyInstaller Runtime Sidecar 从 `--onefile` 迁移到 `--onedir`，以实测冷启动收益决定是否承担 Tauri 资源布局、跨平台安装和整包更新验证的额外复杂度。 |
 | 安全边界收拢（2026-08-07） | 已完成 | Host 白名单中间件（`HYDROAGENT_ALLOWED_HOSTS` 可配置派生，默认 `127.0.0.1:{port}`/`localhost:{port}`，非白名单 404）；写令牌对所有写方法无条件生效（不再按 hostname 放宽）；`GET /runtime/request-token` 带 Origin 校验；`GET /model-profiles/{id}/api-key` 纳入令牌保护；`store._profile_or_raise` 收敛为公共 `profile_or_raise`。 |

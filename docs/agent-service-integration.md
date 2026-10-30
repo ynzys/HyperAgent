@@ -1,4 +1,6 @@
-# 外接应用自动注册助手与 MCP
+# 外接应用自动注册助手与 MCP（历史兼容协议）
+
+> 本文保留旧的 App Key 集成合同，供仍未升级、且运行在保留旧协议的历史部署上的客户端参考。当前 Web profile 已关闭 `/agent/v1/*` 和 `X-HydroAgent-App-Key` 入口。新客户端应使用账号统一访问 Key（`Authorization: Bearer ha...`）和 Web API；请先阅读[统一访问 Key 使用与客户端接入指南](HydroAgent-Web统一访问Key使用与客户端接入指南.md)。历史 App Key 不会自动转换为新 Key，也不应把两者当作同一条凭据。
 
 外接 Web 应用在自己的接入设置中保存配置时，可用 App Key 同步它自带的 Agent Profile 和 MCP。
 该接口沿用 Agent Service 会话与正常 Run；无需另一套推理引擎，也不接收客户端指定的文件路径。

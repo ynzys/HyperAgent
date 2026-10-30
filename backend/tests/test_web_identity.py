@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -49,6 +51,143 @@ def test_bootstrap_admin_is_created_once_and_is_active(tmp_path):
         ) is None
     finally:
         store.close()
+
+
+def test_web_run_quota_reservations_are_atomic_and_settle_idempotently(tmp_path):
+    store = WebIdentityStore(tmp_path / "web-security.sqlite3")
+    try:
+        pending, token = store.create_pending_account(
+            login="quota-user", email="quota@example.com", display_name="Quota User", password="quota-user-password"
+        )
+        account = store.verify_email(token)
+        reservation_id = "reservation-a"
+        store.reserve_run_quota(
+            account.id,
+            reservation_id=reservation_id,
+            conversation_id="chat-a",
+            month_key="2026-10",
+            monthly_quota=100,
+            concurrency_limit=1,
+            used_tokens=20,
+            active_run_ids=set(),
+            active_conversation_ids=set(),
+            run_usage={},
+            estimated_tokens=30,
+        )
+        store.bind_run_quota_reservation(reservation_id, "run-a")
+
+        with pytest.raises(IdentityError, match="concurrency"):
+            store.reserve_run_quota(
+                account.id,
+                reservation_id="reservation-b",
+                conversation_id="chat-b",
+                month_key="2026-10",
+                monthly_quota=100,
+                concurrency_limit=1,
+                used_tokens=20,
+                active_run_ids={"run-a"},
+                active_conversation_ids={"chat-a"},
+                run_usage={},
+                estimated_tokens=10,
+            )
+
+        assert store.settle_run_quota_reservation("run-a", 42) is True
+        assert store.settle_run_quota_reservation("run-a", 42) is False
+        with pytest.raises(IdentityError, match="quota"):
+            store.reserve_run_quota(
+                account.id,
+                reservation_id="reservation-c",
+                conversation_id="chat-c",
+                month_key="2026-10",
+                monthly_quota=100,
+                concurrency_limit=1,
+                used_tokens=80,
+                active_run_ids=set(),
+                active_conversation_ids=set(),
+                run_usage={"run-a": 42},
+                estimated_tokens=30,
+            )
+
+        conn = sqlite3.connect(store.path)
+        try:
+            status, settled_tokens = conn.execute(
+                "SELECT status,settled_tokens FROM web_run_quota_reservations WHERE run_id='run-a'"
+            ).fetchone()
+            version = conn.execute("SELECT MAX(version) FROM web_schema_migrations").fetchone()[0]
+        finally:
+            conn.close()
+        assert (status, settled_tokens) == ("settled", 42)
+        assert version == WebIdentityStore.SCHEMA_VERSION == 5
+    finally:
+        store.close()
+
+
+def test_web_run_quota_reservation_serializes_separate_sqlite_connections(tmp_path):
+    path = tmp_path / "web-security.sqlite3"
+    first_store = WebIdentityStore(path)
+    second_store = WebIdentityStore(path)
+    try:
+        _, token = first_store.create_pending_account(
+            login="parallel-user", email="parallel@example.com", display_name="Parallel User", password="parallel-user-password"
+        )
+        account = first_store.verify_email(token)
+        barrier = threading.Barrier(2)
+
+        def reserve(store, reservation_id):
+            barrier.wait(timeout=3)
+            try:
+                store.reserve_run_quota(
+                    account.id,
+                    reservation_id=reservation_id,
+                    conversation_id=reservation_id,
+                    month_key="2026-10",
+                    monthly_quota=100,
+                    concurrency_limit=2,
+                    used_tokens=0,
+                    active_run_ids=set(),
+                    active_conversation_ids=set(),
+                    run_usage={},
+                    estimated_tokens=60,
+                )
+                return True
+            except IdentityError:
+                return False
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            results = list(executor.map(lambda pair: reserve(*pair), (
+                (first_store, "reservation-a"), (second_store, "reservation-b"),
+            )))
+        assert sum(results) == 1
+    finally:
+        second_store.close()
+        first_store.close()
+
+
+def test_web_quota_ledger_migrates_existing_v4_identity_database(tmp_path):
+    path = tmp_path / "web-security.sqlite3"
+    store = WebIdentityStore(path)
+    store.close()
+    conn = sqlite3.connect(path)
+    try:
+        conn.execute("DELETE FROM web_schema_migrations WHERE version=5")
+        conn.commit()
+    finally:
+        conn.close()
+
+    migrated = WebIdentityStore(path)
+    try:
+        conn = sqlite3.connect(path)
+        try:
+            version = conn.execute("SELECT MAX(version) FROM web_schema_migrations").fetchone()[0]
+            table = conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='web_run_quota_reservations'"
+            ).fetchone()
+        finally:
+            conn.close()
+        assert version == WebIdentityStore.SCHEMA_VERSION == 5
+        assert table is not None
+    finally:
+        migrated.close()
 
 
 def test_verification_token_is_single_use_and_creates_secure_session(tmp_path):

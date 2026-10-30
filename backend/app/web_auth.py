@@ -12,8 +12,10 @@ import os
 import secrets
 import sqlite3
 import smtplib
+import tempfile
 import threading
 import time
+import uuid
 from collections import defaultdict, deque
 from functools import lru_cache
 from datetime import UTC, datetime
@@ -22,9 +24,9 @@ from email.utils import formataddr
 from pathlib import Path
 from smtplib import SMTP, SMTP_SSL
 from typing import Callable
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -47,6 +49,9 @@ from .models import (
 )
 from .web_project_resources import WebProjectResourceAccess
 from .web_authorization import WebAuthorizationService
+from .attachments.audio_video_validation import media_kind_for_name
+from .attachments.file_validation import InvalidFile, max_file_bytes_for_name
+from .attachments.image_validation import InvalidImage, MAX_IMAGE_BYTES
 
 logger = logging.getLogger("hydroagent.web_auth")
 SESSION_COOKIE = "__Host-hydroagent_session"
@@ -117,6 +122,12 @@ class WebProjectRenameBody(BaseModel):
 class WebProjectPermissionPresetBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     preset: str = Field(pattern="^(controlled|full_access)$")
+
+
+class WebProjectImageAttachmentBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    project_id: str = Field(min_length=1, max_length=128)
+    path: str = Field(min_length=1, max_length=2_000)
 
 
 class AdminProjectOwnerBody(BaseModel):
@@ -481,6 +492,31 @@ def create_web_auth_router(
             raise HTTPException(404, "Run not found")
         return account, run
 
+    async def settle_terminal_run_quota(run_id: str, run: object | None = None) -> None:
+        if runtime_store is None:
+            return
+        try:
+            run = run or await asyncio.to_thread(runtime_store.run, run_id)
+        except KeyError:
+            return
+        status = str(getattr(getattr(run, "status", None), "value", getattr(run, "status", "")))
+        if status not in {"succeeded", "failed", "cancelled", "interrupted"}:
+            return
+        events = await asyncio.to_thread(runtime_store.events_after, run_id, 0)
+        actual_tokens = 0
+        for _, kind, payload in events:
+            if kind != "model_usage" or not isinstance(payload, dict):
+                continue
+            total = payload.get("total_tokens")
+            if not isinstance(total, int) or isinstance(total, bool) or total <= 0:
+                input_tokens = payload.get("input_tokens", 0)
+                output_tokens = payload.get("output_tokens", 0)
+                total = (input_tokens if isinstance(input_tokens, int) and not isinstance(input_tokens, bool) else 0) + (
+                    output_tokens if isinstance(output_tokens, int) and not isinstance(output_tokens, bool) else 0
+                )
+            actual_tokens += max(total, 0)
+        await asyncio.to_thread(store.settle_run_quota_reservation, run_id, actual_tokens)
+
     async def require_owned_project(account: WebAccount, project_id: str) -> object:
         if runtime_store is None:
             raise HTTPException(503, "Project catalog is unavailable")
@@ -747,6 +783,144 @@ def create_web_auth_router(
                 "Content-Security-Policy": "sandbox; default-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'",
             },
         )
+
+    @catalog_router.post("/conversations/{conversation_id}/attachments/images")
+    async def upload_owned_image_attachment(
+        conversation_id: str,
+        request: Request,
+        file: UploadFile = File(...),
+    ):
+        account = await _authenticated_account(request, store, session_cookie)
+        await require_owned_conversation(account, conversation_id)
+        if runtime_service is None or not hasattr(runtime_service, "attachments"):
+            raise HTTPException(503, "Attachment service is unavailable")
+        content = bytearray()
+        try:
+            while chunk := await file.read(1024 * 1024):
+                content.extend(chunk)
+                if len(content) > MAX_IMAGE_BYTES:
+                    raise HTTPException(400, "Images must be 20 MiB or smaller")
+            attachment = await asyncio.to_thread(
+                runtime_service.attachments.create_image_draft,
+                conversation_id,
+                file.filename or "image",
+                bytes(content),
+            )
+            return attachment.descriptor().model_dump(mode="json")
+        except KeyError as exc:
+            raise HTTPException(404, "Conversation not found") from exc
+        except InvalidImage as exc:
+            raise HTTPException(400, str(exc)) from exc
+        finally:
+            await file.close()
+
+    @catalog_router.post("/conversations/{conversation_id}/attachments/files")
+    async def upload_owned_file_attachment(
+        conversation_id: str,
+        request: Request,
+        file: UploadFile = File(...),
+    ):
+        account = await _authenticated_account(request, store, session_cookie)
+        await require_owned_conversation(account, conversation_id)
+        if runtime_service is None or not hasattr(runtime_service, "attachments"):
+            raise HTTPException(503, "Attachment service is unavailable")
+        attachments = runtime_service.attachments
+        descriptor, temporary_name = tempfile.mkstemp(
+            prefix=".incoming-", suffix=".upload", dir=attachments.storage.root,
+        )
+        temporary_path = Path(temporary_name)
+        size = 0
+        try:
+            with os.fdopen(descriptor, "wb") as output:
+                while chunk := await file.read(1024 * 1024):
+                    size += len(chunk)
+                    if size > max_file_bytes_for_name(file.filename or "attachment"):
+                        limit = "500 MiB" if media_kind_for_name(file.filename or "attachment") == "video" else "100 MiB"
+                        raise HTTPException(400, f"Files must be {limit} or smaller")
+                    output.write(chunk)
+                output.flush()
+                os.fsync(output.fileno())
+            create_attachment = (
+                attachments.create_media_draft_from_path
+                if media_kind_for_name(file.filename or "attachment")
+                else attachments.create_file_draft_from_path
+            )
+            attachment = await asyncio.to_thread(
+                create_attachment,
+                conversation_id,
+                file.filename or "attachment",
+                temporary_path,
+            )
+            return attachment.descriptor().model_dump(mode="json")
+        except KeyError as exc:
+            raise HTTPException(404, "Conversation not found") from exc
+        except InvalidFile as exc:
+            raise HTTPException(400, str(exc)) from exc
+        finally:
+            temporary_path.unlink(missing_ok=True)
+            await file.close()
+
+    @catalog_router.delete("/conversations/{conversation_id}/attachments/{attachment_id}")
+    async def delete_owned_image_attachment(conversation_id: str, attachment_id: str, request: Request):
+        account = await _authenticated_account(request, store, session_cookie)
+        await require_owned_conversation(account, conversation_id)
+        if runtime_service is None or not hasattr(runtime_service, "attachments"):
+            raise HTTPException(503, "Attachment service is unavailable")
+        try:
+            await asyncio.to_thread(runtime_service.attachments.delete_draft, attachment_id, conversation_id)
+        except KeyError as exc:
+            raise HTTPException(404, "Attachment not found") from exc
+        return {"ok": True}
+
+    @catalog_router.post("/conversations/{conversation_id}/attachments/from-project-image")
+    async def snapshot_owned_project_image_attachment(
+        conversation_id: str,
+        body: WebProjectImageAttachmentBody,
+        request: Request,
+    ):
+        account = await _authenticated_account(request, store, session_cookie)
+        await require_owned_conversation(account, conversation_id)
+        await require_owned_project(account, body.project_id)
+        if runtime_service is None or not hasattr(runtime_service, "attachments"):
+            raise HTTPException(503, "Attachment service is unavailable")
+        source = await asyncio.to_thread(project_resources.file_path, account.id, body.project_id, body.path)
+        try:
+            attachment = await asyncio.to_thread(
+                runtime_service.attachments.snapshot_project_image,
+                conversation_id,
+                body.project_id,
+                source,
+            )
+            return attachment.descriptor().model_dump(mode="json")
+        except KeyError as exc:
+            raise HTTPException(404, "Conversation not found") from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @catalog_router.get("/attachments/{attachment_id}/blob")
+    async def get_owned_attachment_blob(attachment_id: str, request: Request):
+        account = await _authenticated_account(request, store, session_cookie)
+        if runtime_store is None:
+            raise HTTPException(503, "Attachment catalog is unavailable")
+        if runtime_service is None or not hasattr(runtime_service, "attachments"):
+            raise HTTPException(503, "Attachment service is unavailable")
+        try:
+            attachment = await asyncio.to_thread(runtime_store.attachment, attachment_id)
+        except KeyError as exc:
+            raise HTTPException(404, "Attachment not found") from exc
+        await require_owned_conversation(account, attachment.conversation_id)
+        try:
+            path = runtime_service.attachments.storage.path_for(attachment.storage_key)
+        except ValueError as exc:
+            raise HTTPException(404, "Attachment not found") from exc
+        if not path.is_file():
+            raise HTTPException(404, "Attachment data is no longer available")
+        headers = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
+        if not attachment.media_type.startswith(("image/", "audio/", "video/")):
+            headers["Content-Disposition"] = f"attachment; filename*=UTF-8''{quote(attachment.original_name)}"
+        elif attachment.media_type.startswith(("audio/", "video/")):
+            headers["Content-Disposition"] = f"inline; filename*=UTF-8''{quote(attachment.original_name)}"
+        return FileResponse(path, media_type=attachment.media_type, headers=headers)
 
     @catalog_router.put("/admin/projects/{project_id}/owner")
     async def transfer_project_owner(project_id: str, body: AdminProjectOwnerBody, request: Request):
@@ -1254,36 +1428,79 @@ def create_web_auth_router(
                 raise HTTPException(403, "Conversation model is outside the authorized scope")
 
         async with account_run_locks[account.id]:
+            reservation_id = None
             if grant is not None:
-                active_runs = 0
+                active_run_ids: set[str] = set()
+                active_conversation_ids: set[str] = set()
                 used_tokens = 0
+                run_usage: dict[str, int] = {}
                 now = datetime.now(UTC)
-                month_prefix = f"{now.year:04d}-{now.month:02d}-"
+                month_key = f"{now.year:04d}-{now.month:02d}"
                 for project_id in owned_projects:
-                    try:
-                        conversations = await asyncio.to_thread(runtime_store.conversations, project_id, "active")
-                    except TypeError:
-                        conversations = await asyncio.to_thread(runtime_store.conversations, project_id)
-                    for conversation in conversations:
+                    conversations_by_id = {}
+                    for lifecycle_state in ("active", "archived"):
+                        try:
+                            conversations = await asyncio.to_thread(runtime_store.conversations, project_id, lifecycle_state)
+                        except TypeError:
+                            conversations = await asyncio.to_thread(runtime_store.conversations, project_id)
+                        conversations_by_id.update({conversation.id: conversation for conversation in conversations})
+                    for conversation in conversations_by_id.values():
                         detail = await asyncio.to_thread(runtime_store.conversation_detail, conversation.id)
                         for item in detail.runs:
                             status = str(getattr(item.status, "value", item.status))
                             if status in {"queued", "resolving", "running", "waiting_approval", "resuming"}:
-                                active_runs += 1
+                                active_run_ids.add(item.id)
+                                active_conversation_ids.add(conversation.id)
                             started_at = getattr(item, "started_at", None)
-                            if grant.monthly_quota > 0 and started_at and str(started_at).startswith(month_prefix):
-                                events = await asyncio.to_thread(runtime_store.events_after, item.id, 0)
-                                used_tokens += sum(
-                                    int(payload.get("total_tokens", 0))
-                                    for _, kind, payload in events
-                                    if kind == "model_usage" and isinstance(payload, dict)
-                                    and isinstance(payload.get("total_tokens"), int)
-                                    and payload["total_tokens"] > 0
-                                )
-                if active_runs >= grant.concurrency_limit:
-                    raise HTTPException(429, "Service concurrency limit reached")
-                if grant.monthly_quota > 0 and used_tokens >= grant.monthly_quota:
-                    raise HTTPException(429, "Monthly Token quota reached")
+                            if grant.monthly_quota <= 0:
+                                continue
+                            events = await asyncio.to_thread(runtime_store.events_after, item.id, 0)
+                            tokens_for_run = 0
+                            for _, kind, payload in events:
+                                if kind != "model_usage" or not isinstance(payload, dict):
+                                    continue
+                                total = payload.get("total_tokens")
+                                if not isinstance(total, int) or isinstance(total, bool) or total <= 0:
+                                    input_tokens = payload.get("input_tokens", 0)
+                                    output_tokens = payload.get("output_tokens", 0)
+                                    total = (input_tokens if isinstance(input_tokens, int) and not isinstance(input_tokens, bool) else 0) + (
+                                        output_tokens if isinstance(output_tokens, int) and not isinstance(output_tokens, bool) else 0
+                                    )
+                                tokens_for_run += max(total, 0)
+                            run_usage[item.id] = tokens_for_run
+                            if started_at and str(started_at).startswith(f"{month_key}-"):
+                                used_tokens += tokens_for_run
+
+                estimated_tokens = 0
+                if grant.monthly_quota > 0:
+                    try:
+                        estimate = await asyncio.to_thread(runtime_service.context_usage, conversation_id, body.content)
+                    except Exception:
+                        estimate = None
+                    estimated_prompt_tokens = getattr(estimate, "estimated_prompt_tokens", None)
+                    if not isinstance(estimated_prompt_tokens, int) or isinstance(estimated_prompt_tokens, bool):
+                        estimated_prompt_tokens = max((len(body.content) + 3) // 4, 1)
+                    estimated_prompt_tokens = max(estimated_prompt_tokens, 1)
+                    output_reserve = min(512, max(1, grant.monthly_quota // 4))
+                    estimated_tokens = estimated_prompt_tokens + output_reserve
+                reservation_id = uuid.uuid4().hex
+                try:
+                    await asyncio.to_thread(
+                        store.reserve_run_quota,
+                        account.id,
+                        reservation_id=reservation_id,
+                        conversation_id=conversation_id,
+                        month_key=month_key,
+                        monthly_quota=grant.monthly_quota,
+                        concurrency_limit=grant.concurrency_limit,
+                        used_tokens=used_tokens,
+                        active_run_ids=active_run_ids,
+                        active_conversation_ids=active_conversation_ids,
+                        run_usage=run_usage,
+                        estimated_tokens=estimated_tokens,
+                    )
+                except IdentityError as exc:
+                    raise HTTPException(429, str(exc)) from exc
             try:
                 message, run, queued = await runtime_service.start(
                     conversation_id,
@@ -1294,11 +1511,19 @@ def create_web_auth_router(
                     explicit_agent=body.explicit_agent,
                 )
             except KeyError as exc:
+                if reservation_id:
+                    await asyncio.to_thread(store.release_run_quota_reservation, reservation_id)
                 raise HTTPException(404, "Conversation or attachment not found") from exc
             except ValueError as exc:
+                if reservation_id:
+                    await asyncio.to_thread(store.release_run_quota_reservation, reservation_id)
                 raise HTTPException(400, str(exc)) from exc
             except RuntimeError as exc:
+                if reservation_id:
+                    await asyncio.to_thread(store.release_run_quota_reservation, reservation_id)
                 raise HTTPException(409, "Conversation is not available for a new Run") from exc
+            if reservation_id:
+                await asyncio.to_thread(store.bind_run_quota_reservation, reservation_id, run.id)
         return {
             "message": {key: getattr(message, key, None) for key in ("id", "conversation_id", "run_id", "role", "content", "state", "created_at", "completed_at")},
             "run": RunSummary.from_run(
@@ -1310,8 +1535,9 @@ def create_web_auth_router(
 
     @catalog_router.get("/runs/{run_id}/event-log")
     async def get_owned_run_event_log(run_id: str, request: Request):
-        await require_owned_run(run_id, request)
+        _, run = await require_owned_run(run_id, request)
         events = await asyncio.to_thread(runtime_store.events_after, run_id, 0)
+        await settle_terminal_run_quota(run_id, run)
         return {"events": [{"sequence": sequence, "kind": kind, "payload": payload} for sequence, kind, payload in events]}
 
     @catalog_router.get("/runs/{run_id}/events")
@@ -1342,6 +1568,7 @@ def create_web_auth_router(
                     try:
                         event = next_event.result()
                     except StopAsyncIteration:
+                        await settle_terminal_run_quota(run_id)
                         break
                     try:
                         await require_owned_run(run_id, request)
@@ -1375,6 +1602,7 @@ def create_web_auth_router(
             raise HTTPException(503, "Run cancellation is unavailable")
         try:
             run = await runtime_service.cancel(run_id)
+            await settle_terminal_run_quota(run_id, run)
             # Do not return model/capability snapshots from the internal Run object.
             return {"run": {
                 "id": run.id,

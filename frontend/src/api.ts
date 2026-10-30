@@ -1089,7 +1089,7 @@ async function webCatalogRequest<T>(path: string, init?: RequestInit): Promise<T
   const headers = new Headers(init?.headers);
   if (method !== "GET") {
     headers.set("X-HydroAgent-CSRF", await webAuth.csrf());
-    headers.set("Content-Type", "application/json");
+    if (!(init?.body instanceof FormData)) headers.set("Content-Type", "application/json");
   }
   const response = await fetch(`${API}/api/web/v1${path}`, { ...init, headers, credentials: "include" });
   if (!response.ok) throw await runtimeError(response);
@@ -1238,7 +1238,13 @@ async function sendMessage(conversationId: string, content: string, capabilityRe
 async function uploadImageAttachment(conversationId: string, file: File): Promise<MessageAttachment> {
   const form = new FormData();
   form.append("file", file, file.name || "image");
-  return request<MessageAttachment>(`/conversations/${conversationId}/attachments/images`, { method: "POST", body: form }, false, false, (body) => {
+  const path = IS_WEB_MODE
+    ? `/conversations/${encodeURIComponent(conversationId)}/attachments/images`
+    : `/conversations/${conversationId}/attachments/images`;
+  const body = IS_WEB_MODE
+    ? await webCatalogRequest<unknown>(path, { method: "POST", body: form })
+    : await request<unknown>(path, { method: "POST", body: form });
+  return ((body: unknown) => {
     const record = expectRecord(body, "image attachment response");
     return {
       id: expectString(record, "id", "image attachment response"),
@@ -1250,13 +1256,19 @@ async function uploadImageAttachment(conversationId: string, file: File): Promis
       height: typeof record.height === "number" ? record.height : null,
       created_at: expectString(record, "created_at", "image attachment response"),
     };
-  });
+  })(body);
 }
 
 async function uploadFileAttachment(conversationId: string, file: File): Promise<MessageAttachment> {
   const form = new FormData();
   form.append("file", file, file.name || "attachment");
-  return request<MessageAttachment>(`/conversations/${conversationId}/attachments/files`, { method: "POST", body: form }, false, false, (body) => {
+  const path = IS_WEB_MODE
+    ? `/conversations/${encodeURIComponent(conversationId)}/attachments/files`
+    : `/conversations/${conversationId}/attachments/files`;
+  const body = IS_WEB_MODE
+    ? await webCatalogRequest<unknown>(path, { method: "POST", body: form })
+    : await request<unknown>(path, { method: "POST", body: form });
+  return ((body: unknown) => {
     const record = expectRecord(body, "file attachment response");
     return {
       id: expectString(record, "id", "file attachment response"),
@@ -1268,15 +1280,22 @@ async function uploadFileAttachment(conversationId: string, file: File): Promise
       height: null,
       created_at: expectString(record, "created_at", "file attachment response"),
     };
-  });
+  })(body);
 }
 
 async function snapshotProjectImageAttachment(conversationId: string, projectId: string, path: string): Promise<MessageAttachment> {
-  return request<MessageAttachment>(`/conversations/${conversationId}/attachments/from-project-image`, {
+  const route = IS_WEB_MODE
+    ? `/conversations/${encodeURIComponent(conversationId)}/attachments/from-project-image`
+    : `/conversations/${conversationId}/attachments/from-project-image`;
+  const init = {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ project_id: projectId, path }),
-  }, false, false, (body) => {
+  };
+  const body = IS_WEB_MODE
+    ? await webCatalogRequest<unknown>(route, init)
+    : await request<unknown>(route, init);
+  return ((body: unknown) => {
     const record = expectRecord(body, "project image attachment response");
     return {
       id: expectString(record, "id", "project image attachment response"),
@@ -1288,7 +1307,7 @@ async function snapshotProjectImageAttachment(conversationId: string, projectId:
       height: expectNumber(record, "height", "project image attachment response"),
       created_at: expectString(record, "created_at", "project image attachment response"),
     };
-  });
+  })(body);
 }
 
 export const api = {
@@ -1358,7 +1377,9 @@ export const api = {
     ? `${API}/api/web/v1/projects/${encodeURIComponent(projectId)}/resources/blob?path=${encodeURIComponent(path)}`
     : `${API}/projects/${projectId}/resources/blob?path=${encodeURIComponent(path)}`,
   localPreviewBlobUrl: (path: string) => `${API}/local-preview/blob?path=${encodeURIComponent(path)}`,
-  attachmentBlobUrl: (attachmentId: string) => `${API}/attachments/${attachmentId}/blob`,
+  attachmentBlobUrl: (attachmentId: string) => IS_WEB_MODE
+    ? `${API}/api/web/v1/attachments/${encodeURIComponent(attachmentId)}/blob`
+    : `${API}/attachments/${attachmentId}/blob`,
   openAttachmentExternally: (attachmentId: string) => request<{ ok: boolean }>(`/attachments/${attachmentId}/open`, { method: "POST" }),
   resourcePreviewUrl: (projectId: string, path: string) => IS_WEB_MODE
     ? `${API}/api/web/v1/projects/${encodeURIComponent(projectId)}/resources/preview/${path.split("/").map(encodeURIComponent).join("/")}`
@@ -1393,7 +1414,9 @@ export const api = {
   },
   uploadImageAttachment,
   uploadFileAttachment,
-  deleteImageAttachment: (conversationId: string, attachmentId: string) => request<{ ok: boolean }>(`/conversations/${conversationId}/attachments/${attachmentId}`, { method: "DELETE" }),
+  deleteImageAttachment: (conversationId: string, attachmentId: string) => IS_WEB_MODE
+    ? webCatalogRequest<{ ok: boolean }>(`/conversations/${encodeURIComponent(conversationId)}/attachments/${encodeURIComponent(attachmentId)}`, { method: "DELETE" })
+    : request<{ ok: boolean }>(`/conversations/${conversationId}/attachments/${attachmentId}`, { method: "DELETE" }),
   snapshotProjectImageAttachment,
   renameConversation: (id: string, title: string) => request<Conversation>(`/conversations/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title }) }, false, false, validateConversation),
   archiveConversation: (id: string) => request<Conversation>(`/conversations/${id}/archive`, { method: "POST" }, false, false, validateConversation),

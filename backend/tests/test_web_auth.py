@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import asyncio
+from io import BytesIO
 from types import SimpleNamespace
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
+from PIL import Image
 
 from app.agents import AgentCatalogResponse, AgentDescriptor
+from app.attachments.service import AttachmentService
 from app.web_auth import RegistrationEmailSender, SlidingWindowLimiter, SmtpDeliveryError, create_web_auth_router
 from app.web_identity import WebIdentityStore
 from app.web_mode import WebModeConfig
@@ -353,6 +356,118 @@ def test_web_project_creation_assigns_owner_and_hides_it_from_other_accounts(tmp
         runtime.close()
 
 
+def test_web_attachments_are_scoped_to_the_owned_conversation(tmp_path, monkeypatch):
+    identity = WebIdentityStore(tmp_path / "web-security.sqlite3")
+    runtime = Store(tmp_path / "runtime.sqlite3")
+    project_root = tmp_path / "web-projects" / "alice"
+    project_root.mkdir(parents=True)
+    project = runtime.open_project(str(project_root))
+    conversation = runtime.create_conversation(project.id)
+    attachments = AttachmentService(runtime, tmp_path / "runtime-files")
+    app = FastAPI()
+    app.state.web_public_origin = ORIGIN
+    app.include_router(create_web_auth_router(
+        identity,
+        public_origin=ORIGIN,
+        secure_cookies=False,
+        runtime_store=runtime,
+        runtime_service=SimpleNamespace(attachments=attachments),
+        web_config=SimpleNamespace(project_root=tmp_path / "web-projects"),
+    ))
+    client = TestClient(app)
+    try:
+        alice_id = _active_account(identity, client, login="alice")
+        identity.set_project_owner(project.id, alice_id)
+        alice_session = client.cookies.get("hydroagent_dev_session")
+        alice_csrf = client.cookies.get("hydroagent_dev_csrf")
+        headers = _csrf(client)
+
+        image = BytesIO()
+        Image.new("RGB", (4, 3), (20, 120, 180)).save(image, format="PNG")
+        uploaded_image = client.post(
+            f"/api/web/v1/conversations/{conversation.id}/attachments/images",
+            headers=headers,
+            files={"file": ("pixel.png", image.getvalue(), "image/png")},
+        )
+        assert uploaded_image.status_code == 200, uploaded_image.text
+        image_id = uploaded_image.json()["id"]
+        assert uploaded_image.json()["kind"] == "image"
+        image_blob = client.get(f"/api/web/v1/attachments/{image_id}/blob")
+        assert image_blob.status_code == 200
+        assert image_blob.headers["content-type"] == "image/png"
+        assert image_blob.headers["cache-control"] == "private, no-store"
+        assert image_blob.headers["x-content-type-options"] == "nosniff"
+
+        project_image = project_root / "project-image.png"
+        project_image.write_bytes(image.getvalue())
+        snapshot = client.post(
+            f"/api/web/v1/conversations/{conversation.id}/attachments/from-project-image",
+            headers=headers,
+            json={"project_id": project.id, "path": "project-image.png"},
+        )
+        assert snapshot.status_code == 200, snapshot.text
+        snapshot_id = snapshot.json()["id"]
+        assert client.get(f"/api/web/v1/attachments/{snapshot_id}/blob").status_code == 200
+        other_project_root = tmp_path / "web-projects" / "alice-other"
+        other_project_root.mkdir(parents=True)
+        other_project = runtime.open_project(str(other_project_root))
+        identity.set_project_owner(other_project.id, alice_id)
+        (other_project_root / "other.png").write_bytes(image.getvalue())
+        mismatched_snapshot = client.post(
+            f"/api/web/v1/conversations/{conversation.id}/attachments/from-project-image",
+            headers=headers,
+            json={"project_id": other_project.id, "path": "other.png"},
+        )
+        assert mismatched_snapshot.status_code == 400
+        assert all(item.original_name != "other.png" for item in runtime.attachments_for_conversation(conversation.id))
+
+        monkeypatch.setattr("app.attachments.service.scan_file", lambda _path: None)
+        uploaded_file = client.post(
+            f"/api/web/v1/conversations/{conversation.id}/attachments/files",
+            headers=headers,
+            files={"file": ("notes.txt", b"private note", "text/plain")},
+        )
+        assert uploaded_file.status_code == 200, uploaded_file.text
+        file_id = uploaded_file.json()["id"]
+        file_blob = client.get(f"/api/web/v1/attachments/{file_id}/blob")
+        assert file_blob.status_code == 200
+        assert file_blob.content == b"private note"
+        assert file_blob.headers["content-disposition"].startswith("attachment;")
+
+        bob_id = _active_account(identity, client, login="bob")
+        assert bob_id != alice_id
+        assert client.get(f"/api/web/v1/conversations/{conversation.id}").status_code == 404
+        assert client.post(
+            f"/api/web/v1/conversations/{conversation.id}/attachments/images",
+            headers=_csrf(client),
+            files={"file": ("intrusion.png", image.getvalue(), "image/png")},
+        ).status_code == 404
+        assert client.post(
+            f"/api/web/v1/conversations/{conversation.id}/attachments/from-project-image",
+            headers=_csrf(client),
+            json={"project_id": project.id, "path": "project-image.png"},
+        ).status_code == 404
+        assert client.get(f"/api/web/v1/attachments/{image_id}/blob").status_code == 404
+        assert client.get(f"/api/web/v1/attachments/{file_id}/blob").status_code == 404
+        assert client.get(f"/api/web/v1/attachments/{snapshot_id}/blob").status_code == 404
+        assert client.delete(
+            f"/api/web/v1/conversations/{conversation.id}/attachments/{image_id}", headers=_csrf(client),
+        ).status_code == 404
+        assert runtime.attachment(image_id).conversation_id == conversation.id
+
+        client.cookies.set("hydroagent_dev_session", alice_session)
+        client.cookies.set("hydroagent_dev_csrf", alice_csrf)
+        deleted = client.delete(
+            f"/api/web/v1/conversations/{conversation.id}/attachments/{image_id}", headers=_csrf(client),
+        )
+        assert deleted.status_code == 200
+        assert client.get(f"/api/web/v1/attachments/{image_id}/blob").status_code == 404
+    finally:
+        client.close()
+        identity.close()
+        runtime.close()
+
+
 def test_web_run_event_stream_survives_idle_interval_before_first_delta(tmp_path):
     store = WebIdentityStore(tmp_path / "web-security.sqlite3")
     catalog = _ProjectCatalog()
@@ -471,6 +586,11 @@ def test_web_message_run_requires_owner_service_grant_and_authorized_agent(tmp_p
         assert allowed.json()["run"]["capability_summary"]["model_id"] == "model-a"
         assert "capability_snapshot" not in allowed.json()["run"]
         assert calls[0][2] == ("agent:writer",)
+        reservation = store._conn.execute(
+            "SELECT status,run_id FROM web_run_quota_reservations WHERE account_id=?",
+            (account_id,),
+        ).fetchone()
+        assert tuple(reservation) == ("reserved", "run-new")
 
         store.set_service_grant(
             account_id, api_enabled=False, service_enabled=True, allowed_agents=["writer"],

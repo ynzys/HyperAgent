@@ -121,7 +121,7 @@ class PermissionChangeRequest:
 class WebIdentityStore:
     """Web-only SQLite store with independent schema versioning."""
 
-    SCHEMA_VERSION = 4
+    SCHEMA_VERSION = 5
 
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
@@ -262,6 +262,31 @@ class WebIdentityStore:
                     """
                 )
                 version = 4
+            if version < 5:
+                self._conn.executescript(
+                    """
+                    BEGIN IMMEDIATE;
+                    CREATE TABLE IF NOT EXISTS web_run_quota_reservations (
+                        id TEXT PRIMARY KEY,
+                        account_id TEXT NOT NULL REFERENCES web_accounts(id) ON DELETE CASCADE,
+                        conversation_id TEXT NOT NULL,
+                        run_id TEXT UNIQUE,
+                        month_key TEXT NOT NULL,
+                        reserved_tokens INTEGER NOT NULL CHECK(reserved_tokens >= 0),
+                        settled_tokens INTEGER,
+                        status TEXT NOT NULL CHECK(status IN ('reserved','settled','released')),
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL,
+                        settled_at TEXT
+                    );
+                    CREATE INDEX IF NOT EXISTS ix_web_run_quota_account_month
+                        ON web_run_quota_reservations(account_id,month_key,status);
+                    INSERT OR IGNORE INTO web_schema_migrations(version,applied_at)
+                        VALUES(5,strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+                    COMMIT;
+                    """
+                )
+                version = 5
 
     @staticmethod
     def _account(row: sqlite3.Row) -> WebAccount:
@@ -609,6 +634,108 @@ class WebIdentityStore:
             concurrency_limit=int(row["concurrency_limit"]), revision=int(row["revision"]),
             all_agents=bool(row["all_agents"]),
         )
+
+    def reserve_run_quota(
+        self,
+        account_id: str,
+        *,
+        reservation_id: str,
+        conversation_id: str,
+        month_key: str,
+        monthly_quota: int,
+        concurrency_limit: int,
+        used_tokens: int,
+        active_run_ids: set[str],
+        active_conversation_ids: set[str],
+        run_usage: dict[str, int],
+        estimated_tokens: int,
+    ) -> None:
+        """Atomically reserve one Web Run slot and its estimated monthly tokens."""
+        current = _utcnow()
+        now = _stamp(current)
+        stale_pending_before = _stamp(current - timedelta(minutes=2))
+        active_ids = set(active_run_ids)
+        with self._lock:
+            try:
+                self._conn.execute("BEGIN IMMEDIATE")
+                rows = self._conn.execute(
+                    "SELECT * FROM web_run_quota_reservations WHERE account_id=? AND status='reserved'",
+                    (account_id,),
+                ).fetchall()
+                reserved_run_ids = {row["run_id"] for row in rows if row["run_id"]}
+                terminal_run_ids: set[str] = set()
+                released_pending_ids: set[str] = set()
+                for row in rows:
+                    run_id = row["run_id"]
+                    if run_id and run_id not in active_ids:
+                        settled_tokens = max(int(run_usage.get(run_id, 0)), 0)
+                        self._conn.execute(
+                            "UPDATE web_run_quota_reservations SET status='settled',settled_tokens=?,settled_at=?,updated_at=? WHERE id=? AND status='reserved'",
+                            (settled_tokens, now, now, row["id"]),
+                        )
+                        reserved_run_ids.discard(run_id)
+                        terminal_run_ids.add(run_id)
+                    elif (run_id is None and row["conversation_id"] not in active_conversation_ids
+                          and row["created_at"] < stale_pending_before):
+                        self._conn.execute(
+                            "UPDATE web_run_quota_reservations SET status='released',updated_at=? WHERE id=? AND status='reserved'",
+                            (now, row["id"]),
+                        )
+                        released_pending_ids.add(row["id"])
+
+                pending_count = sum(1 for row in rows if row["run_id"] is None and row["id"] not in released_pending_ids)
+                active_count = len(active_ids | reserved_run_ids) + pending_count
+                if active_count >= concurrency_limit:
+                    self._conn.commit()
+                    raise IdentityError("Service concurrency limit reached")
+
+                if monthly_quota > 0:
+                    reserved_tokens = 0
+                    for row in rows:
+                        if (row["month_key"] != month_key or row["status"] != "reserved"
+                                or row["run_id"] in terminal_run_ids
+                                or row["id"] in released_pending_ids):
+                            continue
+                        run_id = row["run_id"]
+                        actual = max(int(run_usage.get(run_id, 0)), 0) if run_id else 0
+                        reserved_tokens += max(int(row["reserved_tokens"]) - actual, 0)
+                    if used_tokens + reserved_tokens + estimated_tokens > monthly_quota:
+                        self._conn.commit()
+                        raise IdentityError("Monthly Token quota would be exceeded")
+
+                self._conn.execute(
+                    "INSERT INTO web_run_quota_reservations(id,account_id,conversation_id,month_key,reserved_tokens,status,created_at,updated_at) VALUES(?,?,?,?,?,'reserved',?,?)",
+                    (reservation_id, account_id, conversation_id, month_key, max(estimated_tokens, 0), now, now),
+                )
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+
+    def bind_run_quota_reservation(self, reservation_id: str, run_id: str) -> None:
+        with self._lock:
+            cursor = self._conn.execute(
+                "UPDATE web_run_quota_reservations SET run_id=?,updated_at=? WHERE id=? AND status='reserved' AND run_id IS NULL",
+                (run_id, _stamp(_utcnow()), reservation_id),
+            )
+            if cursor.rowcount != 1:
+                raise IdentityError("Run quota reservation is no longer available")
+
+    def release_run_quota_reservation(self, reservation_id: str) -> None:
+        with self._lock:
+            self._conn.execute(
+                "UPDATE web_run_quota_reservations SET status='released',updated_at=? WHERE id=? AND status='reserved'",
+                (_stamp(_utcnow()), reservation_id),
+            )
+
+    def settle_run_quota_reservation(self, run_id: str, actual_tokens: int) -> bool:
+        now = _stamp(_utcnow())
+        with self._lock:
+            cursor = self._conn.execute(
+                "UPDATE web_run_quota_reservations SET status='settled',settled_tokens=?,settled_at=?,updated_at=? WHERE run_id=? AND status='reserved'",
+                (max(actual_tokens, 0), now, now, run_id),
+            )
+            return cursor.rowcount == 1
 
     def set_service_grant(self, account_id: str, *, api_enabled: bool, service_enabled: bool,
                           allowed_agents: list[str], allowed_models: list[str],

@@ -58,9 +58,10 @@
 - P3a Web API 门禁回归已修复：此前 Web profile 中项目 API 即使命中路径白名单，写请求仍会被静态资源分支默认 404；管理员项目归属路径也未进入允许路径。现在白名单内的 `/projects`、`/conversations`、`/runs` 和管理员项目归属路由明确交给路由处理，其余 Web API 仍 fail-closed。定向门禁与 P3 路由测试 18 项通过。
 - P3a 项目资源只读切片已接入：Web 工作区项目树、资源元数据、文本内容、二进制资源和 HTML 预览请求改走 Web Catalog API；后端只允许当前账号拥有且位于配置的 Web 项目根目录内的项目，并拒绝路径穿越、根目录外 symlink 和写入请求。内联文本预览限制为 2 MiB，文件预览加 `nosniff`、私有不缓存策略和 sandbox CSP，路径/响应仅返回项目内相对路径，不暴露宿主绝对路径。Web 工作区编辑入口同时禁用。新增隔离、越界、symlink、只读和响应脱敏回归测试。
 - P3a 工作区只读依赖补齐：Agent 目录在 Web 模式改走 `/api/web/v1/agents`，管理员可查看目录，普通账号必须拥有服务授权且只返回授权 Agent；项目级目录参数同时验证项目 owner。上下文用量改走 Web Catalog API 并先核对会话所属项目；Web 门禁只精确放行 Agent 目录路由，未知 `/agents/...` 路由仍拒绝。会话详情路由的 owner 检查与响应已恢复在正确的 handler 中。
-- P3b Web 文本消息/Run 准入首切片已接入：`POST /api/web/v1/conversations/{id}/messages` 单独走 RuntimeService，不复用桌面/IM ingress；创建前校验 Session、CSRF、会话 owner、服务授权、Agent/模型 allow-list 和账号并发上限。月 Token 用量从当前账号拥有项目的持久化 `model_usage` Run 事件汇总，达到上限后拒绝新 Run；额度仍未做原子预占/结算，正在运行的单个 Run 也可能超过余额，不能按硬上限对外承诺。附件上传/删除与配额原子预占/终态结算仍待完成。
-- P3 模型连接设置已接入 Web Catalog API：管理员可在复用的设置页维护 Profile、API Key、默认模型、模型发现与能力；密钥留在 Runtime `.env`，Web API 不回显密钥，普通用户只读看到授权模型，且创建/切换会话和启动 Run 都在后端再次校验模型授权。账号没有获批模型时不能启动模型会话。下一步完成附件 Web API 与额度的原子预占/结算，再验证多用户端到端流程。
-- P2 权限目录与资源隔离已经接入 `WebAuthorizationService`，并在 2026-10-30 完成 170 条路由的当前行为/身份/owner/测试证据审计、A/B 访问验证和桌面数据根回归；尚未完成（不得对外宣称整体多用户集成）：19 条旧资源操作的 Web API、附件、额度原子结算、统一服务 Key、管理员 MFA、Linux 公网部署演练与独立安全复核。
+- P3b Web 文本消息/Run 准入已接入：`POST /api/web/v1/conversations/{id}/messages` 单独走 RuntimeService，不复用桌面/IM ingress；创建前校验 Session、CSRF、会话 owner、服务授权及 Agent/模型 allow-list。Web schema v5 新增 Run quota ledger，跨 SQLite 连接以 `BEGIN IMMEDIATE` 原子占用并发槽与月额度预留；启动失败释放，Run 与预留绑定后按 model usage 终态幂等结算，后续准入会对账未结算终态与过期的未绑定预留。月用量从账号拥有的活跃/归档项目、活跃/归档会话的持久化 Run 事件汇总。Token 预留基于上下文估算并加固定输出余量，实际模型用量可能超过预留，因此它保证并发准入与月额度预算核算，不是单次模型调用的中途硬熔断；完整浏览器端到端用量验证仍待完成。
+- P3c Web 附件 API 已接入 Web Catalog：图片/普通文件/音视频上传、项目图片快照、草稿删除和 Blob 读取使用账号 Session；写操作校验 CSRF。上传、删除先验证 Conversation owner；项目图片快照同时验证 Project owner 与 Conversation → Project 关系；Blob 通过 Attachment → Conversation → Project 归属链校验。保留现有格式验证、病毒扫描、单文件大小/会话与全局存储上限及私有缓存/`nosniff` 响应头；桌面端继续走既有 Runtime 附件路由。新增两账号隔离、项目/会话错配、上传/快照/读取/删除回归测试。后端全量 1079 passed，前端全量 498 passed，Web 构建和 `git diff --check` 通过。
+- P3 模型连接设置已接入 Web Catalog API：管理员可在复用的设置页维护 Profile、API Key、默认模型、模型发现与能力；密钥留在 Runtime `.env`，Web API 不回显密钥，普通用户只读看到授权模型，且创建/切换会话和启动 Run 都在后端再次校验模型授权。账号没有获批模型时不能启动模型会话。附件 API 与额度预占/结算子切片现已完成；项目与会话生命周期、排序、资源修改/压缩、审批操作及浏览器端到端验证仍待完成。
+- P2 权限目录与资源隔离已经接入 `WebAuthorizationService`，并在 2026-10-30 完成 170 条路由的当前行为/身份/owner/测试证据审计、A/B 访问验证和桌面数据根回归；尚未完成（不得对外宣称整体多用户集成）：旧资源操作的 Web API、统一服务 Key、管理员 MFA、Linux 公网部署演练与独立安全复核。附件接口与 Run quota ledger 已实现，仍需包含在后续端到端验收中。
 
 ## 剩余工作重排（2026-10-30）
 
@@ -76,7 +77,7 @@
 | 6 | P5 生命周期与可靠性 | 完成账号删除的异步清理和 tombstone、附件/项目/Checkpoint/Key 级联策略、用量对账与审计保留；明确单进程 SQLite 的部署约束和故障恢复流程。 | 删除任务可重试且不复活账号；备份恢复后已撤销 Session/Key 不恢复；并发/用量/审计可对账；多 worker 误配置会 fail closed。 |
 | 7 | P6 管理员 MFA 与发布验收 | 决策并实现管理员 MFA；完成 Linux 部署、HTTPS 同源代理、Cookie/安全头、迁移和备份恢复演练；安排独立安全复核。 | 桌面与 Web 发布互不影响；公开部署通过端到端和安全复核；P2/P3 门槛全部通过后再对外宣称多用户集成完成。 |
 
-**当前状态：顺序 1 的 P2 路由隔离验收已于 2026-10-30 通过。** 路由清单 170 行均补充当前 Web 行为、身份边界、owner 边界及测试证据；新增测试逐行确认 HTTP method/path 命中清单指定的 FastAPI handler，并逐条验证管理员旧 Runtime 接口拒绝普通账号、旧项目/会话/资源/附件/审批 Runtime 路由对匿名、普通用户和管理员均 fail-closed。当前可用的 `/api/web/v1` 项目/会话/Run API 经 `WebAuthorizationService` 沿 Project → Conversation → Run 父链检查 owner；列表、详情、项目资源/Blob/预览、Run SSE/取消及服务授权都有 A/B 或越界测试。19 条仍无 Web API 替代的旧资源操作在矩阵明确标为 `legacy_blocked_web_api_not_implemented`，不得视作已集成；附件及这些生命周期/资源操作列入顺序 2 逐项决策和实施。
+**当前状态：顺序 1 的 P2 路由隔离验收已于 2026-10-30 通过；顺序 2 的附件 API 子切片和顺序 3 的 quota reservation 子切片已实现验证，顺序 2 生命周期/资源操作与端到端验收仍未完成。** 路由清单 170 行均补充当前 Web 行为、身份边界、owner 边界及测试证据；新增测试逐行确认 HTTP method/path 命中清单指定的 FastAPI handler，并逐条验证管理员旧 Runtime 接口拒绝普通账号、旧项目/会话/资源/附件/审批 Runtime 路由对匿名、普通用户和管理员均 fail-closed。当前可用的 `/api/web/v1` 项目/会话/Run API 经 `WebAuthorizationService` 沿 Project → Conversation → Run 父链检查 owner；列表、详情、项目资源/Blob/预览、Run SSE/取消及服务授权都有 A/B 或越界测试。仍未补齐项目/会话生命周期、排序、资源修改/压缩与审批操作，也未完成浏览器端到端验收；旧 Runtime 路由继续 fail-closed，不得视为已集成。
 
 审计发现并修复两项 Web 泄露：公开 `/health` 曾回传数据库/数据根/日志路径及 IM 诊断，现 Web 仅返回 `{"ok": true}`，桌面诊断响应保留；MCP settings/config 的 `reveal_sensitive=true` 曾在 Web 管理会话回显密钥，现 Web 返回 404，桌面 Runtime-token 读取合同不变。新增真实子进程验证 Web 与桌面启动使用独立 `foundation.sqlite3` 根、Web 初始化不改写桌面数据库；新增项目创建 owner 绑定与第二账号不可见测试。完整后端回归 **1075 passed**，`git diff --check` 通过。GitNexus impact 对 Python 路由 handler 返回 UNKNOWN/partial，未发现 HIGH/CRITICAL 风险结论；因此通过 handler 路由匹配、HTTP 权限矩阵和全量测试核验。
 

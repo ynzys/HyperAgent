@@ -1056,6 +1056,27 @@ export type WebGrant = { account_id: string; api_enabled: boolean; service_enabl
 export type WebPermissionRequest = { id: string; account_id: string; kind: "api_access" | "service_grant"; payload: Record<string, unknown>; status: string; created_at: string; reviewed_by: string | null; reviewed_at: string | null };
 export type WebServiceGrantApproval = { all_agents: boolean; allowed_agents: string[]; allowed_models?: string[]; monthly_quota: number; concurrency_limit: number };
 export type WebPermissions = { account: WebAccount; grant: WebGrant; projects: string[]; effective: { api_access: boolean; service_grant: boolean }; requests: WebPermissionRequest[] };
+export type WebAccessKey = {
+  id: string;
+  name: string;
+  display_prefix: string;
+  scopes: string[];
+  allowed_agents: string[] | null;
+  project_ids: string[] | null;
+  status: "active" | "expired" | "revoked";
+  created_at: string;
+  expires_at: string;
+  last_used_at: string | null;
+  revoked_at: string | null;
+};
+export type WebAccessKeyCreate = {
+  name: string;
+  password: string;
+  scopes: string[];
+  allowed_agents?: string[] | null;
+  project_ids?: string[] | null;
+  expires_in_days: number;
+};
 
 async function webAuthRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const method = (init?.method || "GET").toUpperCase();
@@ -1131,6 +1152,9 @@ const webAuth = {
   me: () => webAuthRequest<{ account: WebAccount }>("/me"),
   permissions: () => webAuthRequest<WebPermissions>("/me/permissions"),
   requestPermission: (kind: WebPermissionRequest["kind"], payload: Record<string, unknown>) => webAuthRequest<{ request: WebPermissionRequest }>("/me/permission-requests", { method: "POST", body: JSON.stringify({ kind, payload }) }),
+  accessKeys: () => webCatalogRequest<{ items: WebAccessKey[] }>("/me/access-keys"),
+  createAccessKey: (input: WebAccessKeyCreate) => webCatalogRequest<{ access_key: string; item: WebAccessKey }>("/me/access-keys", { method: "POST", body: JSON.stringify(input) }),
+  revokeAccessKey: (id: string) => webCatalogRequest<{ item: WebAccessKey }>(`/me/access-keys/${encodeURIComponent(id)}/revoke`, { method: "POST", body: "{}" }),
   login: (login: string, password: string) => webAuthRequest<WebAuthResponse>("/login", { method: "POST", body: JSON.stringify({ login, password }) }),
   register: (input: { login: string; email: string; display_name: string; password: string; password_confirm: string }) => webAuthRequest<{ message: string }>("/register", { method: "POST", body: JSON.stringify(input) }),
   verifyEmail: (token: string) => webAuthRequest<{ account: WebAccount; message: string }>("/verify-email", { method: "POST", body: JSON.stringify({ token }) }),

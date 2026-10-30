@@ -31,6 +31,8 @@ _SESSION_IDLE_TTL = timedelta(minutes=30)
 MAX_SERVICE_GRANT_ITEMS = 100
 MAX_MONTHLY_QUOTA = 10_000_000
 MAX_CONCURRENCY_LIMIT = 100
+MAX_ACCESS_KEYS_PER_ACCOUNT = 10
+MAX_ACCESS_KEY_TTL_DAYS = 90
 
 
 class IdentityError(ValueError):
@@ -121,7 +123,7 @@ class PermissionChangeRequest:
 class WebIdentityStore:
     """Web-only SQLite store with independent schema versioning."""
 
-    SCHEMA_VERSION = 6
+    SCHEMA_VERSION = 7
 
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
@@ -305,6 +307,33 @@ class WebIdentityStore:
                     """
                 )
                 version = 6
+            if version < 7:
+                self._conn.executescript(
+                    """
+                    BEGIN IMMEDIATE;
+                    CREATE TABLE IF NOT EXISTS service_access_keys (
+                        id TEXT PRIMARY KEY,
+                        owner_account_id TEXT NOT NULL REFERENCES web_accounts(id) ON DELETE CASCADE,
+                        secret_hash TEXT NOT NULL UNIQUE,
+                        display_prefix TEXT NOT NULL,
+                        name TEXT NOT NULL,
+                        scopes TEXT NOT NULL,
+                        allowed_agents TEXT,
+                        project_ids TEXT,
+                        created_by TEXT NOT NULL REFERENCES web_accounts(id),
+                        created_at TEXT NOT NULL,
+                        expires_at TEXT NOT NULL,
+                        last_used_at TEXT,
+                        revoked_at TEXT
+                    );
+                    CREATE INDEX IF NOT EXISTS ix_service_access_keys_owner
+                        ON service_access_keys(owner_account_id,created_at);
+                    INSERT OR IGNORE INTO web_schema_migrations(version,applied_at)
+                        VALUES(7,strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+                    COMMIT;
+                    """
+                )
+                version = 7
 
     @staticmethod
     def _account(row: sqlite3.Row) -> WebAccount:
@@ -516,6 +545,14 @@ class WebIdentityStore:
             )
             return self._account(row), raw_token
 
+    def verify_account_password(self, account_id: str, password: str) -> bool:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT password_hash,status FROM web_accounts WHERE id=?",
+                (account_id,),
+            ).fetchone()
+        return bool(row is not None and row["status"] == "active" and verify_password(row["password_hash"], password))
+
     def account(self, account_id: str) -> WebAccount | None:
         with self._lock:
             row = self._conn.execute("SELECT * FROM web_accounts WHERE id=?", (account_id,)).fetchone()
@@ -652,6 +689,145 @@ class WebIdentityStore:
             concurrency_limit=int(row["concurrency_limit"]), revision=int(row["revision"]),
             all_agents=bool(row["all_agents"]),
         )
+
+    @staticmethod
+    def _access_key_payload(row: sqlite3.Row) -> dict[str, object]:
+        now = _stamp(_utcnow())
+        revoked_at = row["revoked_at"]
+        expires_at = row["expires_at"]
+        status = "revoked" if revoked_at else "expired" if expires_at <= now else "active"
+        return {
+            "id": row["id"],
+            "name": row["name"],
+            "display_prefix": row["display_prefix"],
+            "scopes": json.loads(row["scopes"]),
+            "allowed_agents": json.loads(row["allowed_agents"]) if row["allowed_agents"] is not None else None,
+            "project_ids": json.loads(row["project_ids"]) if row["project_ids"] is not None else None,
+            "status": status,
+            "created_at": row["created_at"],
+            "expires_at": expires_at,
+            "last_used_at": row["last_used_at"],
+            "revoked_at": revoked_at,
+        }
+
+    def create_service_access_key(
+        self, account_id: str, *, key_id: str, secret_hash: str, display_prefix: str, name: str,
+        scopes: list[str], allowed_agents: list[str] | None, project_ids: list[str] | None,
+        expires_at: str, created_by: str,
+    ) -> dict[str, object]:
+        normalized_name = " ".join(name.strip().split())
+        normalized_scopes = sorted(set(scopes))
+        agents = sorted(set(allowed_agents)) if allowed_agents is not None else None
+        projects = sorted(set(project_ids)) if project_ids is not None else None
+        now = _stamp(_utcnow())
+        with self._lock:
+            try:
+                self._conn.execute("BEGIN IMMEDIATE")
+                account = self._conn.execute(
+                    "SELECT a.status,a.role,g.api_enabled,g.service_enabled,g.allowed_agents,g.all_agents "
+                    "FROM web_accounts a LEFT JOIN account_service_grants g ON g.account_id=a.id WHERE a.id=?",
+                    (account_id,),
+                ).fetchone()
+                if account is None or account["status"] != "active":
+                    raise IdentityError("Account is unavailable")
+                if not account["api_enabled"] or not account["service_enabled"]:
+                    raise IdentityError("API and service access must be enabled before creating an access Key")
+                granted_agents = set(json.loads(account["allowed_agents"] or "[]"))
+                if account["role"] != "admin" and agents is not None and not account["all_agents"] and not set(agents).issubset(granted_agents):
+                    raise IdentityError("Access Key Agent scope exceeds the account grant")
+                active_count = self._conn.execute(
+                    "SELECT COUNT(*) FROM service_access_keys WHERE owner_account_id=? AND revoked_at IS NULL AND expires_at>?",
+                    (account_id, now),
+                ).fetchone()[0]
+                if active_count >= MAX_ACCESS_KEYS_PER_ACCOUNT:
+                    raise IdentityError(f"At most {MAX_ACCESS_KEYS_PER_ACCOUNT} active access Keys are allowed per account")
+                self._conn.execute(
+                    "INSERT INTO service_access_keys(id,owner_account_id,secret_hash,display_prefix,name,scopes,allowed_agents,project_ids,created_by,created_at,expires_at) "
+                    "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                    (key_id, account_id, secret_hash, f"ha2.{key_id}.", normalized_name, json.dumps(normalized_scopes),
+                     json.dumps(agents) if agents is not None else None, json.dumps(projects) if projects is not None else None,
+                     created_by, now, expires_at),
+                )
+                self._conn.execute(
+                    "INSERT INTO web_audit_events(id,actor_account_id,account_id,action,result,created_at) VALUES(?,?,?,?,?,?)",
+                    (str(uuid.uuid4()), created_by, account_id, "access_key.created", "success", now),
+                )
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+            row = self._conn.execute("SELECT * FROM service_access_keys WHERE id=?", (key_id,)).fetchone()
+        return self._access_key_payload(row)
+
+    def list_service_access_keys(self, account_id: str) -> list[dict[str, object]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM service_access_keys WHERE owner_account_id=? ORDER BY created_at DESC,id DESC",
+                (account_id,),
+            ).fetchall()
+        return [self._access_key_payload(row) for row in rows]
+
+    def revoke_service_access_key(self, account_id: str, key_id: str, *, actor_account_id: str) -> dict[str, object]:
+        now = _stamp(_utcnow())
+        with self._lock:
+            try:
+                self._conn.execute("BEGIN IMMEDIATE")
+                changed = self._conn.execute(
+                    "UPDATE service_access_keys SET revoked_at=? WHERE id=? AND owner_account_id=? AND revoked_at IS NULL",
+                    (now, key_id, account_id),
+                ).rowcount
+                if changed:
+                    self._conn.execute(
+                        "UPDATE web_accounts SET authz_revision=authz_revision+1,updated_at=? WHERE id=?",
+                        (now, account_id),
+                    )
+                    self._conn.execute(
+                        "INSERT INTO web_audit_events(id,actor_account_id,account_id,action,result,created_at) VALUES(?,?,?,?,?,?)",
+                        (str(uuid.uuid4()), actor_account_id, account_id, "access_key.revoked", "success", now),
+                    )
+                row = self._conn.execute(
+                    "SELECT * FROM service_access_keys WHERE id=? AND owner_account_id=?",
+                    (key_id, account_id),
+                ).fetchone()
+                if row is None:
+                    raise KeyError("Access Key not found")
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+        return self._access_key_payload(row)
+
+    def authenticate_service_access_key(self, raw_key: str) -> dict[str, object] | None:
+        parts = raw_key.split(".") if isinstance(raw_key, str) else []
+        if len(parts) != 3 or parts[0] != "ha2" or not parts[1] or not parts[2]:
+            return None
+        now = _utcnow()
+        now_text = _stamp(now)
+        digest = _token_digest(raw_key)
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT k.*,a.status AS account_status,a.role,g.api_enabled,g.service_enabled "
+                "FROM service_access_keys k JOIN web_accounts a ON a.id=k.owner_account_id "
+                "LEFT JOIN account_service_grants g ON g.account_id=a.id WHERE k.id=?",
+                (parts[1],),
+            ).fetchone()
+            if (row is None or row["revoked_at"] is not None or row["expires_at"] <= now_text
+                    or row["account_status"] != "active" or not row["api_enabled"] or not row["service_enabled"]
+                    or not secrets.compare_digest(str(row["secret_hash"]), digest)):
+                return None
+            last_used = row["last_used_at"]
+            should_touch = not last_used or last_used < _stamp(now - timedelta(minutes=5))
+            if should_touch:
+                self._conn.execute("UPDATE service_access_keys SET last_used_at=? WHERE id=?", (now_text, parts[1]))
+        return {
+            "key_id": row["id"],
+            "account_id": row["owner_account_id"],
+            "role": row["role"],
+            "scopes": json.loads(row["scopes"]),
+            "allowed_agents": json.loads(row["allowed_agents"]) if row["allowed_agents"] is not None else None,
+            "project_ids": json.loads(row["project_ids"]) if row["project_ids"] is not None else None,
+            "expires_at": row["expires_at"],
+        }
 
     def reserve_run_quota(
         self,

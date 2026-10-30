@@ -18,7 +18,7 @@ import time
 import uuid
 from collections import defaultdict, deque
 from functools import lru_cache
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
 from email.utils import formataddr
 from pathlib import Path
@@ -32,6 +32,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from .web_identity import (
     MAX_CONCURRENCY_LIMIT,
+    MAX_ACCESS_KEY_TTL_DAYS,
     MAX_MONTHLY_QUOTA,
     MAX_SERVICE_GRANT_ITEMS,
     AccountServiceGrant,
@@ -91,6 +92,16 @@ class PasswordResetConfirmRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     token: str = Field(min_length=32, max_length=256)
     new_password: str = Field(min_length=12, max_length=128)
+
+
+class WebAccessKeyCreateBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=80)
+    password: str = Field(min_length=1, max_length=128)
+    scopes: list[str] = Field(min_length=1, max_length=16)
+    allowed_agents: list[str] | None = Field(default=None, max_length=MAX_SERVICE_GRANT_ITEMS)
+    project_ids: list[str] | None = Field(default=None, max_length=10_000)
+    expires_in_days: int = Field(default=MAX_ACCESS_KEY_TTL_DAYS, ge=1, le=MAX_ACCESS_KEY_TTL_DAYS)
 
 
 class AccountDeletionRequest(BaseModel):
@@ -606,6 +617,7 @@ def create_web_auth_router(
     reset_limit = SlidingWindowLimiter(limit=5, window_seconds=3600)
     reset_confirm_limit = SlidingWindowLimiter(limit=10, window_seconds=300)
     reset_token_limit = SlidingWindowLimiter(limit=8, window_seconds=3600)
+    access_key_limiter = SlidingWindowLimiter(limit=5, window_seconds=300)
     deliver = send_email or mailer.send_verification
     deliver_reset = send_email or mailer.send_password_reset
 
@@ -2046,6 +2058,76 @@ def create_web_auth_router(
             "service_grant": WebIdentityStore.grant_satisfies("service_grant", grant),
         },
         "requests": [_permission_request_payload(item) for item in requests]}
+
+    @catalog_router.get("/me/access-keys")
+    async def list_my_access_keys(request: Request, response: Response):
+        account = await _authenticated_account(request, store, session_cookie)
+        response.headers["Cache-Control"] = "no-store"
+        return {"items": await asyncio.to_thread(store.list_service_access_keys, account.id)}
+
+    @catalog_router.post("/me/access-keys")
+    async def create_my_access_key(body: WebAccessKeyCreateBody, request: Request, response: Response):
+        account = await _authenticated_account(request, store, session_cookie)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        if not access_key_limiter.allow(account.id):
+            raise HTTPException(429, "Access Key creation rate limit exceeded", headers={"Retry-After": "300"})
+        if not await asyncio.to_thread(store.verify_account_password, account.id, body.password):
+            raise HTTPException(403, "Recent authentication failed")
+        allowed_scope_names = {
+            "catalog:read", "sessions:read", "sessions:create", "sessions:update", "sessions:delete",
+            "runs:create", "runs:read", "runs:cancel", "approvals:decide", "attachments:read", "attachments:write",
+        }
+        scopes = sorted(set(body.scopes))
+        if not scopes or not set(scopes).issubset(allowed_scope_names):
+            raise HTTPException(422, "Access Key contains an unsupported scope")
+        name = " ".join(body.name.strip().split())
+        if not name:
+            raise HTTPException(422, "Access Key name is required")
+        grant = await asyncio.to_thread(store.service_grant, account.id)
+        if not grant.api_enabled or not grant.service_enabled:
+            raise HTTPException(403, "API and service access must be enabled before creating an access Key")
+        if body.allowed_agents is not None and account.role != "admin":
+            if not grant.all_agents and not set(body.allowed_agents).issubset(set(grant.allowed_agents)):
+                raise HTTPException(403, "Access Key Agent scope exceeds the account grant")
+        if body.project_ids is not None:
+            owned_project_ids = await asyncio.to_thread(authorization.project_ids, account.id)
+            if not set(body.project_ids).issubset(owned_project_ids):
+                raise HTTPException(404, "One or more projects are unavailable")
+        key_id = f"key_{secrets.token_hex(12)}"
+        secret = secrets.token_urlsafe(32)
+        plaintext_key = f"ha2.{key_id}.{secret}"
+        expires_at = (datetime.now(UTC) + timedelta(days=body.expires_in_days)).isoformat()
+        try:
+            metadata = await asyncio.to_thread(
+                store.create_service_access_key,
+                account.id,
+                key_id=key_id,
+                secret_hash=digest_token(plaintext_key),
+                display_prefix=f"ha2.{key_id}.",
+                name=name,
+                scopes=scopes,
+                allowed_agents=body.allowed_agents,
+                project_ids=body.project_ids,
+                expires_at=expires_at,
+                created_by=account.id,
+            )
+        except IdentityError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        response.headers["Cache-Control"] = "no-store"
+        return {"access_key": plaintext_key, "item": metadata}
+
+    @catalog_router.post("/me/access-keys/{key_id}/revoke")
+    async def revoke_my_access_key(key_id: str, request: Request, response: Response):
+        account = await _authenticated_account(request, store, session_cookie)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        try:
+            item = await asyncio.to_thread(store.revoke_service_access_key, account.id, key_id, actor_account_id=account.id)
+        except KeyError as exc:
+            raise HTTPException(404, "Access Key not found") from exc
+        response.headers["Cache-Control"] = "no-store"
+        return {"item": item}
 
     @router.post("/me/permission-requests")
     async def request_permission(body: PermissionRequestBody, request: Request):

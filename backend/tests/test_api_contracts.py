@@ -51,6 +51,9 @@ def test_web_profile_allowlists_admin_project_owner_transfer_only(main_app, monk
     approvals = asyncio.run(main_app.gate_web_profile_until_authorized(
         request_for("/api/web/v1/approvals/approval-a/decision"), downstream,
     ))
+    access_keys = asyncio.run(main_app.gate_web_profile_until_authorized(
+        request_for("/api/web/v1/me/access-keys"), downstream,
+    ))
     unrelated = asyncio.run(main_app.gate_web_profile_until_authorized(
         request_for("/model-profiles"), downstream,
     ))
@@ -58,6 +61,7 @@ def test_web_profile_allowlists_admin_project_owner_transfer_only(main_app, monk
     assert denied.status_code == 404
     assert models.status_code == 200
     assert approvals.status_code == 200
+    assert access_keys.status_code == 200
     assert unrelated.status_code == 404
 
 

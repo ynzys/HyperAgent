@@ -15,6 +15,26 @@ beforeEach(async () => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("Web attachment API", () => {
+  it("lists, creates, and revokes account access Keys through the CSRF protected Web catalog", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ items: [] }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ csrf_token: "csrf-create-key" }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ access_key: "ha2.key.secret", item: { id: "key" } }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ csrf_token: "csrf-revoke-key" }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ item: { id: "key", status: "revoked" } }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(api.webAuth.accessKeys()).resolves.toEqual({ items: [] });
+    await expect(api.webAuth.createAccessKey({ name: "CI", password: "password", scopes: ["runs:create"], expires_in_days: 30 })).resolves.toMatchObject({ access_key: "ha2.key.secret" });
+    await expect(api.webAuth.revokeAccessKey("key/1")).resolves.toMatchObject({ item: { status: "revoked" } });
+
+    expect(fetchMock).toHaveBeenNthCalledWith(1, `${window.location.origin}/api/web/v1/me/access-keys`, expect.objectContaining({ credentials: "include" }));
+    expect(fetchMock).toHaveBeenNthCalledWith(3, `${window.location.origin}/api/web/v1/me/access-keys`, expect.objectContaining({ method: "POST", credentials: "include" }));
+    expect(fetchMock.mock.calls[2][1]?.headers).toBeInstanceOf(Headers);
+    expect((fetchMock.mock.calls[2][1]?.headers as Headers).get("X-HydroAgent-CSRF")).toBe("csrf-create-key");
+    expect(fetchMock).toHaveBeenNthCalledWith(5, `${window.location.origin}/api/web/v1/me/access-keys/key%2F1/revoke`, expect.objectContaining({ method: "POST", credentials: "include" }));
+  });
+
   it("routes manual compaction and approval decisions through CSRF protected Web APIs", async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(new Response(JSON.stringify({ csrf_token: "csrf-compact" }), { status: 200 }))

@@ -12,7 +12,7 @@ from PIL import Image
 from app.agents import AgentCatalogResponse, AgentDescriptor
 from app.attachments.service import AttachmentService
 from app.web_auth import RegistrationEmailSender, SlidingWindowLimiter, SmtpDeliveryError, create_web_auth_router
-from app.web_identity import WebIdentityStore
+from app.web_identity import WebIdentityStore, digest_token
 from app.web_mode import WebModeConfig
 from app.env_store import LocalEnvStore
 from app.store import Store
@@ -365,6 +365,90 @@ def test_web_approval_decision_and_compaction_use_owner_scoped_routes(tmp_path):
         assert foreign_compaction.status_code == 404
         assert decisions == [("approval-a", "approve")]
         assert compacted == ["chat-a"]
+    finally:
+        client.close()
+        store.close()
+
+
+def test_web_access_keys_are_one_time_scoped_hashed_and_owner_managed(tmp_path):
+    store = WebIdentityStore(tmp_path / "web-security.sqlite3")
+    catalog = _ProjectCatalog()
+    app = FastAPI()
+    app.state.web_public_origin = ORIGIN
+    app.include_router(create_web_auth_router(
+        store, public_origin=ORIGIN, secure_cookies=False, runtime_store=catalog,
+    ))
+    client = TestClient(app)
+    try:
+        alice_id = _active_account(store, client, login="alice")
+        store.set_project_owner("project-a", alice_id)
+        store.set_service_grant(
+            alice_id, api_enabled=True, service_enabled=True, allowed_agents=["writer"],
+            allowed_models=["model-a"], monthly_quota=1000, concurrency_limit=1,
+            actor_account_id=alice_id,
+        )
+        payload = {
+            "name": " CI client ", "password": "a-long-test-password", "scopes": ["sessions:read", "runs:create"],
+            "allowed_agents": ["writer"], "project_ids": ["project-a"], "expires_in_days": 30,
+        }
+        created = client.post("/api/web/v1/me/access-keys", headers=_csrf(client), json=payload)
+        assert created.status_code == 200
+        result = created.json()
+        plaintext = result["access_key"]
+        item = result["item"]
+        assert plaintext.startswith(f"ha2.{item['id']}.")
+        assert item["name"] == "CI client"
+        assert item["status"] == "active"
+        assert item["scopes"] == ["runs:create", "sessions:read"]
+        assert item["allowed_agents"] == ["writer"]
+        assert item["project_ids"] == ["project-a"]
+        assert "access_key" not in item and plaintext not in str(item)
+        row = store._conn.execute("SELECT secret_hash,display_prefix FROM service_access_keys WHERE id=?", (item["id"],)).fetchone()
+        assert row["secret_hash"] == digest_token(plaintext)
+        assert row["secret_hash"] != plaintext
+        assert row["display_prefix"] == f"ha2.{item['id']}."
+        assert plaintext.removeprefix(row["display_prefix"]) not in str(item)
+
+        listed = client.get("/api/web/v1/me/access-keys")
+        assert listed.headers["cache-control"] == "no-store"
+        assert listed.json()["items"] == [item]
+        assert plaintext not in listed.text
+
+        bad_password = client.post("/api/web/v1/me/access-keys", headers=_csrf(client), json={**payload, "password": "wrong-password"})
+        assert bad_password.status_code == 403
+        invalid_scope = client.post("/api/web/v1/me/access-keys", headers=_csrf(client), json={**payload, "scopes": ["admin:all"]})
+        assert invalid_scope.status_code == 422
+        foreign_project = client.post("/api/web/v1/me/access-keys", headers=_csrf(client), json={**payload, "project_ids": ["project-b"]})
+        assert foreign_project.status_code == 404
+
+        revoked = client.post(f"/api/web/v1/me/access-keys/{item['id']}/revoke", headers=_csrf(client))
+        assert revoked.status_code == 200
+        assert revoked.json()["item"]["status"] == "revoked"
+        assert client.post(f"/api/web/v1/me/access-keys/{item['id']}/revoke", headers=_csrf(client)).json()["item"]["status"] == "revoked"
+        _active_account(store, client, login="bob")
+        assert client.post(f"/api/web/v1/me/access-keys/{item['id']}/revoke", headers=_csrf(client)).status_code == 404
+    finally:
+        client.close()
+        store.close()
+
+
+def test_web_access_keys_require_current_api_and_service_grants(tmp_path):
+    store = WebIdentityStore(tmp_path / "web-security.sqlite3")
+    app = FastAPI()
+    app.state.web_public_origin = ORIGIN
+    app.include_router(create_web_auth_router(store, public_origin=ORIGIN, secure_cookies=False))
+    client = TestClient(app)
+    try:
+        account_id = _active_account(store, client, login="alice")
+        store.set_service_grant(
+            account_id, api_enabled=False, service_enabled=True, allowed_agents=[], allowed_models=["model-a"],
+            monthly_quota=1000, concurrency_limit=1, actor_account_id=account_id,
+        )
+        response = client.post("/api/web/v1/me/access-keys", headers=_csrf(client), json={
+            "name": "automation", "password": "a-long-test-password", "scopes": ["catalog:read"],
+        })
+        assert response.status_code == 403
+        assert store.list_service_access_keys(account_id) == []
     finally:
         client.close()
         store.close()

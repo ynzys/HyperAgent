@@ -1,10 +1,23 @@
 import { FormEvent, useEffect, useState } from "react";
-import { api, type Profile, type WebAccount, type WebGrant, type WebPermissionRequest, type WebPermissions, type WebServiceGrantApproval, type WebSmtpSettings } from "./api";
+import { api, type Profile, type WebAccessKey, type WebAccount, type WebGrant, type WebPermissionRequest, type WebPermissions, type WebServiceGrantApproval, type WebSmtpSettings } from "./api";
 import "./WebAuthGate.css";
 
 type AuthMode = "login" | "register" | "verify";
 type ServiceGrantDraft = WebServiceGrantApproval;
 type ModelAuthorizationOption = { id: string; profileId: string; profileName: string; provider: Profile["provider"] };
+const ACCESS_KEY_SCOPES = [
+  ["catalog:read", "读取模型与服务目录"],
+  ["sessions:read", "读取会话"],
+  ["sessions:create", "创建会话"],
+  ["sessions:update", "更新会话"],
+  ["sessions:delete", "删除会话"],
+  ["runs:create", "发起运行"],
+  ["runs:read", "读取运行结果"],
+  ["runs:cancel", "取消运行"],
+  ["approvals:decide", "处理运行审批"],
+  ["attachments:read", "读取附件"],
+  ["attachments:write", "上传附件"],
+] as const;
 
 function providerLabel(provider: Profile["provider"]): string {
   if (provider === "anthropic") return "Anthropic";
@@ -54,6 +67,19 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
   const [projectNames, setProjectNames] = useState<Record<string, string>>({});
   const [permissionMessage, setPermissionMessage] = useState<string | null>(null);
   const [permissionBusy, setPermissionBusy] = useState(false);
+  const [accessKeys, setAccessKeys] = useState<WebAccessKey[]>([]);
+  const [accessKeyName, setAccessKeyName] = useState("");
+  const [accessKeyPassword, setAccessKeyPassword] = useState("");
+  const [accessKeyScopes, setAccessKeyScopes] = useState<string[]>(["catalog:read", "sessions:read", "runs:create", "runs:read"]);
+  const [accessKeyExpiry, setAccessKeyExpiry] = useState(90);
+  const [accessKeyAgentsLimited, setAccessKeyAgentsLimited] = useState(false);
+  const [accessKeyAgents, setAccessKeyAgents] = useState<string[]>([]);
+  const [accessKeyProjectsLimited, setAccessKeyProjectsLimited] = useState(false);
+  const [accessKeyProjects, setAccessKeyProjects] = useState<string[]>([]);
+  const [accessKeyPlaintext, setAccessKeyPlaintext] = useState<string | null>(null);
+  const [accessKeyMessage, setAccessKeyMessage] = useState<string | null>(null);
+  const [accessKeyError, setAccessKeyError] = useState<string | null>(null);
+  const [accessKeyBusy, setAccessKeyBusy] = useState(false);
   const [adminRequests, setAdminRequests] = useState<WebPermissionRequest[]>([]);
   const [managedAccountId, setManagedAccountId] = useState("");
   const [managedGrant, setManagedGrant] = useState<WebGrant | null>(null);
@@ -151,8 +177,8 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
     }
     if (account.role === "admin") {
       void api.webAuth.smtpSettings().then(setSmtp).catch((requestError) => { setSmtpMessageKind("error"); setSmtpMessage(requestError instanceof Error ? requestError.message : "邮件配置读取失败"); });
-      void api.agents().then((catalog) => setAgentNames(catalog.effective_agents.filter((agent) => agent.status === "ready").map((agent) => agent.name))).catch(() => setAgentNames([]));
     }
+    void api.agents().then((catalog) => setAgentNames(catalog.effective_agents.filter((agent) => agent.status === "ready").map((agent) => agent.name))).catch(() => setAgentNames([]));
     if (typeof api.profiles !== "function") return;
     void api.profiles().then(async (profiles) => {
       const catalogs = await Promise.all(profiles.map(async (profile) => {
@@ -169,9 +195,52 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
   useEffect(() => {
     if (!account) return;
     void api.webAuth.permissions().then(setPermissions).catch((requestError) => setPermissionMessage(requestError instanceof Error ? requestError.message : "权限目录读取失败"));
+    void api.webAuth.accessKeys().then(({ items }) => setAccessKeys(items)).catch((requestError) => setAccessKeyError(requestError instanceof Error ? requestError.message : "访问 Key 读取失败"));
     if (account.role === "admin") void api.webAuth.adminPermissionRequests().then(({ items }) => setAdminRequests(items)).catch(() => undefined);
     if (account.role === "admin") void api.webAuth.adminAccounts().then(({ items }) => setAdminAccounts(items)).catch(() => undefined);
   }, [account]);
+
+  async function createAccessKey(event: FormEvent) {
+    event.preventDefault();
+    setAccessKeyBusy(true);
+    setAccessKeyError(null);
+    setAccessKeyMessage(null);
+    setAccessKeyPlaintext(null);
+    try {
+      const result = await api.webAuth.createAccessKey({
+        name: accessKeyName,
+        password: accessKeyPassword,
+        scopes: accessKeyScopes,
+        allowed_agents: accessKeyAgentsLimited ? accessKeyAgents : null,
+        project_ids: accessKeyProjectsLimited ? accessKeyProjects : null,
+        expires_in_days: accessKeyExpiry,
+      });
+      setAccessKeys((items) => [result.item, ...items.filter((item) => item.id !== result.item.id)]);
+      setAccessKeyPlaintext(result.access_key);
+      setAccessKeyName("");
+      setAccessKeyPassword("");
+      setAccessKeyMessage("访问 Key 已创建。明文只显示这一次，请立即复制保存。");
+    } catch (requestError) {
+      setAccessKeyError(requestError instanceof Error ? requestError.message : "访问 Key 创建失败");
+    } finally {
+      setAccessKeyBusy(false);
+    }
+  }
+
+  async function revokeAccessKey(id: string) {
+    setAccessKeyBusy(true);
+    setAccessKeyError(null);
+    setAccessKeyMessage(null);
+    try {
+      const { item } = await api.webAuth.revokeAccessKey(id);
+      setAccessKeys((items) => items.map((current) => current.id === item.id ? item : current));
+      setAccessKeyMessage("访问 Key 已撤销。");
+    } catch (requestError) {
+      setAccessKeyError(requestError instanceof Error ? requestError.message : "访问 Key 撤销失败");
+    } finally {
+      setAccessKeyBusy(false);
+    }
+  }
 
   async function logout() {
     setBusy(true);
@@ -377,7 +446,7 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
   if (busy && !error && !message) return <main className="web-auth-page"><div className="web-auth-panel"><p>{mode === "verify" ? "正在验证邮箱…" : "正在检查登录状态…"}</p></div></main>;
 
   if (account) return (
-    <main className={embedded ? "web-auth-embedded" : "web-auth-page web-auth-shell"}>{!embedded && <aside className="web-auth-sidebar" aria-label="Web 后台导航"><div className="web-auth-brand">HydroAgent <span>Web</span></div><nav><a className="active" href="#permissions">权限与资源</a><a href="#access">访问 Key</a><a href="#activity">运行与审计</a>{account.role === "admin" && <><a href="#authorization">账号授权</a><a href="#smtp">邮件服务</a></>}</nav><div className="web-auth-sidebar-account"><strong>{account.display_name}</strong><span>{account.role === "admin" ? "管理员" : "用户"}</span></div></aside>}<section className={`web-auth-panel web-auth-workspace${embedded ? " web-auth-embedded-content" : ""}`} aria-labelledby="web-auth-title">
+    <main className={embedded ? "web-auth-embedded" : "web-auth-page web-auth-shell"}>{!embedded && <aside className="web-auth-sidebar" aria-label="Web 后台导航"><div className="web-auth-brand">HydroAgent <span>Web</span></div><nav><a className="active" href="#permissions">权限与资源</a><a href="#keys">访问 Key</a><a href="#activity">运行与审计</a>{account.role === "admin" && <><a href="#authorization">账号授权</a><a href="#smtp">邮件服务</a></>}</nav><div className="web-auth-sidebar-account"><strong>{account.display_name}</strong><span>{account.role === "admin" ? "管理员" : "用户"}</span></div></aside>}<section className={`web-auth-panel web-auth-workspace${embedded ? " web-auth-embedded-content" : ""}`} aria-labelledby="web-auth-title">
       {embedded ? <header className="settings-page-header web-auth-account-page-header"><div><span className="eyebrow">权限与资源</span><h1>账号</h1><p>查看当前账号信息、有效权限与项目归属。</p><p className="web-auth-account-identity">已登录：{account.display_name} · {account.role === "admin" ? "管理员" : "用户"}</p></div><button className="web-auth-secondary" type="button" onClick={() => void logout()} disabled={busy}>退出登录</button></header> : <div className="web-auth-header"><div><h1 id="web-auth-title">HydroAgent Web</h1><p className="web-auth-subtitle">已登录：{account.display_name} · {account.role === "admin" ? "管理员" : "用户"}</p></div><div className="web-auth-header-actions"><button className="web-auth-submit" type="button" onClick={() => onEnterWorkspace?.()}>进入工作区</button><button className="web-auth-secondary" type="button" onClick={() => void logout()} disabled={busy}>退出登录</button></div></div>}
       <section id="permissions" className="web-auth-section"><h2>我的权限与资源</h2><p className="web-auth-hint">这里只显示当前账号有效的服务授权和项目归属；申请批准前不会改变权限。</p>
         {permissions && <div className="web-auth-summary"><div><span>API 使用</span><strong>{permissions.grant.api_enabled ? "已启用" : "未启用"}</strong></div><div><span>Token额度 / 月</span><strong>{permissions.grant.monthly_quota}</strong></div><div><span>并发上限</span><strong>{permissions.grant.concurrency_limit}</strong></div><div><span>项目数</span><strong>{permissions.projects.length}</strong></div></div>}
@@ -387,6 +456,40 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
         <div className="web-auth-actions">
           {permissionActions.map((action) => <button key={action.kind} className="web-auth-secondary" type="button" onClick={() => void submitPermissionRequest(action.kind)} disabled={permissionBusy || action.disabled} title={action.disabledReason ?? undefined}>{action.label}</button>)}
         </div>
+      </section>
+      <section id="keys" className="web-auth-section">
+        <h2>访问 Key</h2>
+        <p className="web-auth-hint">访问 Key 用于程序调用 Web 服务，权限不能超过当前账号授权。创建时需验证当前密码，密钥明文只展示一次。</p>
+        {accessKeyError && <p className="web-auth-error" role="alert">{accessKeyError}</p>}
+        {accessKeyMessage && <p className="web-auth-message" role="status">{accessKeyMessage}</p>}
+        {accessKeyPlaintext && <div className="web-auth-key-secret"><code>{accessKeyPlaintext}</code><button className="web-auth-secondary" type="button" onClick={() => { void navigator.clipboard?.writeText(accessKeyPlaintext).then(() => setAccessKeyMessage("访问 Key 已复制。"), () => setAccessKeyError("复制失败，请手动复制密钥。")); }}>复制</button></div>}
+        <form className="web-auth-key-form" onSubmit={(event) => void createAccessKey(event)}>
+          <label>名称<input value={accessKeyName} onChange={(event) => setAccessKeyName(event.target.value)} required maxLength={80} placeholder="例如：CI 部署" /></label>
+          <label>当前密码<input type="password" value={accessKeyPassword} onChange={(event) => setAccessKeyPassword(event.target.value)} required autoComplete="current-password" /></label>
+          <label>有效期<select value={accessKeyExpiry} onChange={(event) => setAccessKeyExpiry(Number(event.target.value))}><option value={30}>30 天</option><option value={90}>90 天</option></select></label>
+          <fieldset className="web-auth-key-scopes"><legend>操作范围</legend>{ACCESS_KEY_SCOPES.map(([scope, label]) => <label className="web-auth-grant-toggle" key={scope}><span>{label}<small>{scope}</small></span><input type="checkbox" checked={accessKeyScopes.includes(scope)} onChange={(event) => setAccessKeyScopes((selected) => event.target.checked ? [...new Set([...selected, scope])] : selected.filter((item) => item !== scope))} /></label>)}</fieldset>
+          <fieldset className="web-auth-key-scopes">
+            <legend>Agent 范围</legend>
+            <p className="web-auth-hint">默认继承账号当前授权；勾选限制后，只能使用所选 Agent。</p>
+            <label className="web-auth-grant-toggle"><span>限制到指定 Agent</span><input type="checkbox" checked={accessKeyAgentsLimited} onChange={(event) => setAccessKeyAgentsLimited(event.target.checked)} /></label>
+            {accessKeyAgentsLimited && (agentNames.length ? <div className="web-auth-key-options">{agentNames.map((name) => <label className="web-auth-grant-toggle" key={name}><span>{name}</span><input type="checkbox" checked={accessKeyAgents.includes(name)} onChange={(event) => setAccessKeyAgents((selected) => event.target.checked ? [...new Set([...selected, name])] : selected.filter((item) => item !== name))} /></label>)}</div> : <p className="web-auth-hint">当前没有可列出的 Agent；如需限制，请先由管理员配置并授权 Agent。</p>)}
+          </fieldset>
+          <fieldset className="web-auth-key-scopes">
+            <legend>项目范围</legend>
+            <p className="web-auth-hint">默认继承账号当前可访问的全部项目；勾选限制后，只能访问所选项目。</p>
+            <label className="web-auth-grant-toggle"><span>限制到指定项目</span><input type="checkbox" checked={accessKeyProjectsLimited} onChange={(event) => setAccessKeyProjectsLimited(event.target.checked)} /></label>
+            {accessKeyProjectsLimited && <div className="web-auth-key-options">{permissions?.projects.map((id) => <label className="web-auth-grant-toggle" key={id}><span>{projectNames[id] || id}</span><input type="checkbox" checked={accessKeyProjects.includes(id)} onChange={(event) => setAccessKeyProjects((selected) => event.target.checked ? [...new Set([...selected, id])] : selected.filter((item) => item !== id))} /></label>)}{!permissions?.projects.length && <p className="web-auth-hint">当前账号没有可限制的项目。</p>}</div>}
+          </fieldset>
+          <div className="web-auth-actions"><button className="web-auth-submit" type="submit" disabled={accessKeyBusy || !permissions?.effective.api_access || !permissions.effective.service_grant || accessKeyScopes.length === 0}>{accessKeyBusy ? "处理中…" : "创建访问 Key"}</button></div>
+          {(!permissions?.effective.api_access || !permissions.effective.service_grant) && <p className="web-auth-hint">创建访问 Key 前需要先开通 API 使用资格和服务权限。</p>}
+        </form>
+        <div className="web-auth-key-list" aria-label="访问 Key 列表">{accessKeys.length ? accessKeys.map((item) => <article className="web-auth-key-item" key={item.id}>
+          <div className="web-auth-key-heading"><div><strong>{item.name}</strong><code>{item.display_prefix}…</code></div><span className={`web-auth-key-status status-${item.status}`}>{item.status === "active" ? "有效" : item.status === "expired" ? "已过期" : "已撤销"}</span></div>
+          <p>范围：{item.scopes.map((scope) => ACCESS_KEY_SCOPES.find(([key]) => key === scope)?.[1] || scope).join("、")}</p>
+          <p>Agent：{item.allowed_agents === null ? "继承账号授权" : item.allowed_agents.length ? item.allowed_agents.join("、") : "无"}；项目：{item.project_ids === null ? "继承账号授权" : item.project_ids.length ? item.project_ids.map((id) => projectNames[id] || id).join("、") : "无"}</p>
+          <p className="web-auth-key-meta">创建 {new Date(item.created_at).toLocaleString()} · 到期 {new Date(item.expires_at).toLocaleString()} · 最近使用 {item.last_used_at ? new Date(item.last_used_at).toLocaleString() : "从未"}</p>
+          {item.status === "active" && <button className="web-auth-danger" type="button" onClick={() => void revokeAccessKey(item.id)} disabled={accessKeyBusy}>撤销</button>}
+        </article>) : <p className="web-auth-hint">暂无访问 Key。</p>}</div>
       </section>
       {account.role === "admin" && <section id="authorization" className="web-auth-section"><h2>待处理授权申请</h2>{pendingAdminRequests.length ? pendingAdminRequests.map((item) => {
         const draft = item.kind === "service_grant" ? serviceGrantDraft(item) : null;

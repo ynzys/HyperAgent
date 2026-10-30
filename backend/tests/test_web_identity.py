@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from app.web_identity import IdentityError, WebIdentityStore, hash_password, verify_password
+from app.web_identity import IdentityError, WebIdentityStore, digest_token, hash_password, verify_password
 
 
 def test_registration_stores_only_password_and_action_token_hashes(tmp_path):
@@ -117,7 +117,7 @@ def test_web_run_quota_reservations_are_atomic_and_settle_idempotently(tmp_path)
         finally:
             conn.close()
         assert (status, settled_tokens) == ("settled", 42)
-        assert version == WebIdentityStore.SCHEMA_VERSION == 6
+        assert version == WebIdentityStore.SCHEMA_VERSION == 7
     finally:
         store.close()
 
@@ -140,6 +140,77 @@ def test_web_quota_compaction_reservation_settles_by_id_once(tmp_path):
             "SELECT status,settled_tokens FROM web_run_quota_reservations WHERE id='compact-reservation'"
         ).fetchone()
         assert tuple(row) == ("settled", 25)
+    finally:
+        store.close()
+
+
+def test_access_key_schema_v7_migrates_from_v6_without_losing_data(tmp_path):
+    path = tmp_path / "web-security.sqlite3"
+    store = WebIdentityStore(path)
+    account, _ = store.create_pending_account(
+        login="migration-user", email="migration@example.com", display_name="Migration User", password="migration-user-password"
+    )
+    store._conn.execute("DROP TABLE service_access_keys")
+    store._conn.execute("DELETE FROM web_schema_migrations WHERE version=7")
+    store._conn.commit()
+    store.close()
+
+    migrated = WebIdentityStore(path)
+    try:
+        versions = [row[0] for row in migrated._conn.execute("SELECT version FROM web_schema_migrations ORDER BY version")]
+        assert versions[-1] == 7
+        assert versions == list(range(1, 8))
+        assert migrated.account(account.id) is not None
+        columns = {row["name"] for row in migrated._conn.execute("PRAGMA table_info(service_access_keys)")}
+        assert {"secret_hash", "owner_account_id", "scopes", "expires_at", "revoked_at"}.issubset(columns)
+    finally:
+        migrated.close()
+
+
+def test_access_key_authentication_checks_hash_expiry_revocation_and_current_grant(tmp_path):
+    store = WebIdentityStore(tmp_path / "web-security.sqlite3")
+    try:
+        account, token = store.create_pending_account(
+            login="key-user", email="key@example.com", display_name="Key User", password="key-user-password"
+        )
+        account = store.verify_email(token)
+        store.set_service_grant(
+            account.id, api_enabled=True, service_enabled=True, allowed_agents=["writer"],
+            allowed_models=["model-a"], monthly_quota=1000, concurrency_limit=1, actor_account_id=account.id,
+        )
+        raw_key = "ha2.key_test.secret-value"
+        item = store.create_service_access_key(
+            account.id, key_id="key_test", secret_hash=digest_token(raw_key), display_prefix=raw_key[:32],
+            name="test", scopes=["catalog:read"], allowed_agents=["writer"], project_ids=None,
+            expires_at=(datetime.now(UTC) + timedelta(days=1)).isoformat(), created_by=account.id,
+        )
+        authenticated = store.authenticate_service_access_key(raw_key)
+        assert authenticated == {
+            "key_id": item["id"], "account_id": account.id, "role": "user", "scopes": ["catalog:read"],
+            "allowed_agents": ["writer"], "project_ids": None, "expires_at": item["expires_at"],
+        }
+        assert store._conn.execute("SELECT last_used_at FROM service_access_keys WHERE id='key_test'").fetchone()[0]
+        assert store.authenticate_service_access_key("ha2.key_test.wrong-secret") is None
+        assert store.authenticate_service_access_key("ha1.key_test.secret-value") is None
+
+        store.set_service_grant(
+            account.id, api_enabled=False, service_enabled=True, allowed_agents=["writer"],
+            allowed_models=["model-a"], monthly_quota=1000, concurrency_limit=1, actor_account_id=account.id,
+        )
+        assert store.authenticate_service_access_key(raw_key) is None
+        store.set_service_grant(
+            account.id, api_enabled=True, service_enabled=True, allowed_agents=["writer"],
+            allowed_models=["model-a"], monthly_quota=1000, concurrency_limit=1, actor_account_id=account.id,
+        )
+        expired_key = "ha2.key_expired.expired-secret"
+        store.create_service_access_key(
+            account.id, key_id="key_expired", secret_hash=digest_token(expired_key), display_prefix=expired_key[:32],
+            name="expired", scopes=["catalog:read"], allowed_agents=None, project_ids=None,
+            expires_at=(datetime.now(UTC) - timedelta(days=1)).isoformat(), created_by=account.id,
+        )
+        assert store.authenticate_service_access_key(expired_key) is None
+        store.revoke_service_access_key(account.id, "key_test", actor_account_id=account.id)
+        assert store.authenticate_service_access_key(raw_key) is None
     finally:
         store.close()
 
@@ -206,7 +277,7 @@ def test_web_quota_ledger_migrates_existing_v4_identity_database(tmp_path):
             ).fetchone()
         finally:
             conn.close()
-        assert version == WebIdentityStore.SCHEMA_VERSION == 6
+        assert version == WebIdentityStore.SCHEMA_VERSION == 7
         assert table is not None
     finally:
         migrated.close()

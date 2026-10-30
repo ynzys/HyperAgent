@@ -77,15 +77,15 @@
 | 6 | P5 生命周期与可靠性 | 完成账号删除的异步清理和 tombstone、附件/项目/Checkpoint/Key 级联策略、用量对账与审计保留；明确单进程 SQLite 的部署约束和故障恢复流程。 | 删除任务可重试且不复活账号；备份恢复后已撤销 Session/Key 不恢复；并发/用量/审计可对账；多 worker 误配置会 fail closed。 |
 | 7 | P6 管理员 MFA 与发布验收 | 决策并实现管理员 MFA；完成 Linux 部署、HTTPS 同源代理、Cookie/安全头、迁移和备份恢复演练；安排独立安全复核。 | 桌面与 Web 发布互不影响；公开部署通过端到端和安全复核；P2/P3 门槛全部通过后再对外宣称多用户集成完成。 |
 
-**当前状态：顺序 1 的 P2 路由隔离验收已于 2026-10-30 通过；顺序 2 的附件 API、项目/会话生命周期与排序、项目资源写入、会话压缩和审批操作子切片已实现；顺序 3 的 quota reservation 子切片已实现；双账号浏览器端到端验收仍未完成。** 路由清单 170 行均补充当前 Web 行为、身份边界、owner 边界及测试证据；新增测试逐行确认 HTTP method/path 命中清单指定的 FastAPI handler，并逐条验证管理员旧 Runtime 接口拒绝普通账号、旧项目/会话/资源/附件/审批 Runtime 路由对匿名、普通用户和管理员均 fail-closed。当前可用的 `/api/web/v1` 项目/会话/Run API 经 `WebAuthorizationService` 沿 Project → Conversation → Run 父链检查 owner；列表、详情、生命周期排序、项目资源读写/Blob/预览、Run SSE/取消及服务授权都有隔离或越界测试。桌面 Runtime 路由继续 fail-closed，不得视为已集成。
+**当前状态：P2 路由隔离验收、P3 Web 项目/聊天闭环和 P4 统一服务访问 Key 已完成；P3/P4 的浏览器端到端验收已由 geotech 客户端实际调用验证，双普通账号完整矩阵仍保留为发布前复核项。** 路由清单 170 行均补充当前 Web 行为、身份边界、owner 边界及测试证据；新增测试逐行确认 HTTP method/path 命中清单指定的 FastAPI handler，并逐条验证管理员旧 Runtime 接口拒绝普通账号、旧项目/会话/资源/附件/审批 Runtime 路由对匿名、普通用户和管理员均 fail-closed。当前可用的 `/api/web/v1` 项目/会话/Run API 经 `WebAuthorizationService` 沿 Project → Conversation → Run 父链检查 owner；列表、详情、生命周期排序、项目资源读写/Blob/预览、Run SSE/取消及服务授权都有隔离或越界测试。桌面 Runtime 路由继续 fail-closed，不得视为已集成。
 
 - P3 剩余操作切片已接入 Web Catalog：会话详情仅投影脱敏的审批工具摘要；`/api/web/v1/approvals/{id}/decision` 通过 Approval → Run → Conversation → Project 校验 owner、要求 CSRF，并返回安全审批/Run DTO；`/api/web/v1/conversations/{id}/compact` 要求 owner、服务授权和已授权模型，按账号串行使用原子并发/额度预留，压缩成功按上下文估算 token 数结算，失败释放预留。旧桌面 Runtime 路由和桌面 API 调用保持原样。定向后端与 Web API 测试、前端全量测试和 Web 构建已通过；浏览器端到端验证仍待用户手测。
 
 审计发现并修复两项 Web 泄露：公开 `/health` 曾回传数据库/数据根/日志路径及 IM 诊断，现 Web 仅返回 `{"ok": true}`，桌面诊断响应保留；MCP settings/config 的 `reveal_sensitive=true` 曾在 Web 管理会话回显密钥，现 Web 返回 404，桌面 Runtime-token 读取合同不变。新增真实子进程验证 Web 与桌面启动使用独立 `foundation.sqlite3` 根、Web 初始化不改写桌面数据库；新增项目创建 owner 绑定与第二账号不可见测试。完整后端回归 **1075 passed**，`git diff --check` 通过。GitNexus impact 对 Python 路由 handler 返回 UNKNOWN/partial，未发现 HIGH/CRITICAL 风险结论；因此通过 handler 路由匹配、HTTP 权限矩阵和全量测试核验。
 
-P2 路由隔离验收已完成，但多用户功能集成尚未整体完成：旧 Runtime 资源操作继续不可从 Web 使用，安全替代的 Web Catalog 生命周期、排序、文件操作、会话压缩与审批 API 已开放；统一 Key、端到端浏览器验收、管理员 MFA 和公网部署仍按后续顺序处理。工作树中的 `AGENTS.md`、`CLAUDE.md` 含有本地既有改动，不属于本切片。
+P2 路由隔离、P3 Web Catalog 与聊天闭环、P4 统一服务访问 Key 已完成；旧 Runtime 资源操作继续不可从 Web 使用，安全替代的 Web Catalog 生命周期、排序、文件操作、会话压缩与审批 API 已开放。下一阶段为 P5 执行准入、用量可靠性、删除清理和恢复对账；管理员 MFA、公网部署与独立安全复核属于 P6。工作树中的 `AGENTS.md`、`CLAUDE.md` 含有本地既有改动，不属于本切片。
 
-- P4 单一访问 Key 重构进行中：新签发格式确定为 `ha.<key-id>.<secret>`，仍使用 Bearer；已签发的 `ha2` 账号 Key 在撤销/过期前保持可用。Web 旧 `/agent/v1/*` 和 `/admin/agent-service-apps/*` 入口 fail-closed，账号设置移除独立“应用接入”Key 管理；旧 App 数据保留但不再认证或自动归属。正在验证前后端与路由合同，P4 尚未收口。
+- P4 统一服务访问 Key 已收口：新签发格式为 `ha.<key-id>.<secret>`，仅一次展示、哈希存储、Bearer 认证、scope/项目/Agent 限制、到期与撤销均已实现；同账号多个 Key 共用账号授权和额度，单个 Key 撤销不影响其他 Key。客户端已统一改用账号 Bearer Key；Web 旧 `/agent/v1/*` 和 `/admin/agent-service-apps/*` 入口 fail-closed，账号设置不再提供独立“应用接入”Key 管理。已签发的 `ha2` 账号 Key 在撤销/过期前保持可用，旧 App 数据保留但不再认证或自动归属。P4 路由合同、Key 生命周期和客户端调用测试已通过。
 
 ## 验证策略
 

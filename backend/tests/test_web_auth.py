@@ -511,10 +511,30 @@ def test_web_access_keys_are_one_time_scoped_hashed_and_owner_managed(tmp_path):
         assert permanent.json()["item"]["expires_at"] is None
         assert store.authenticate_service_access_key(permanent.json()["access_key"])["expires_at"] is None
 
+        second_key = "ha.key_second.second-secret"
+        store.create_service_access_key(
+            alice_id, key_id="key_second", secret_hash=digest_token(second_key),
+            display_prefix="ha.key_second.", name="session client", scopes=["sessions:read"],
+            allowed_agents=["writer"], project_ids=["project-a"], expires_at=None, created_by=alice_id,
+        )
+        second_client = TestClient(app)
+        try:
+            second_bearer = {"Authorization": f"Bearer {second_key}"}
+            assert second_client.get("/api/web/v1/projects", headers=second_bearer).status_code == 403
+            assert second_client.get("/api/web/v1/conversations/chat-a", headers=second_bearer).status_code == 200
+            first_identity = store.authenticate_service_access_key(plaintext)
+            second_identity = store.authenticate_service_access_key(second_key)
+            assert first_identity["account_id"] == second_identity["account_id"] == alice_id
+            assert first_identity["allowed_agents"] == second_identity["allowed_agents"] == ["writer"]
+        finally:
+            second_client.close()
+
         revoked = client.post(f"/api/web/v1/me/access-keys/{item['id']}/revoke", headers=_csrf(client))
         assert revoked.status_code == 200
         assert revoked.json()["item"]["status"] == "revoked"
         assert client.post(f"/api/web/v1/me/access-keys/{item['id']}/revoke", headers=_csrf(client)).json()["item"]["status"] == "revoked"
+        assert store.authenticate_service_access_key(plaintext) is None
+        assert store.authenticate_service_access_key(second_key)["account_id"] == alice_id
         _active_account(store, client, login="bob")
         assert client.post(f"/api/web/v1/me/access-keys/{item['id']}/revoke", headers=_csrf(client)).status_code == 404
     finally:

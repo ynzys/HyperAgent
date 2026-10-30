@@ -85,6 +85,9 @@
 
 P2 路由隔离验收已完成，但多用户功能集成尚未整体完成：旧 Runtime 资源操作继续不可从 Web 使用，安全替代的 Web Catalog 生命周期、排序、文件操作、会话压缩与审批 API 已开放；统一 Key、端到端浏览器验收、管理员 MFA 和公网部署仍按后续顺序处理。工作树中的 `AGENTS.md`、`CLAUDE.md` 含有本地既有改动，不属于本切片。
 
+- P4 新 Key 使用切片已提交 `3b32429` 与 `16e1fd8`：账号页创建/一次展示/列表/撤销 `ha2` Key；Bearer 可按 scope 调用 Web Catalog API，并受项目、Agent、账号当前授权约束，管理和 Key 管理路由拒绝 Bearer。补齐图片/文件附件上传的 `attachments:write` scope 映射。全量后端 **1087 passed**。
+- P4 旧协议兼容首切片进行中：Web profile 恢复现有 `X-HydroAgent-App-Key` (`ha1`) 对 `/agent/v1/*` 的访问，仍由旧凭据摘要和 app_id 会话命名空间校验；同时拒绝在同一请求混用旧 Key、Bearer 或浏览器 Session，管理路由继续关闭。定向测试 **47 passed**、全量后端 **1087 passed**。尚未完成统一 KeyContext 适配、旧凭据单一权威迁移及跨 Key 配额/幂等合同，不视为 P4 完成。
+
 ## 验证策略
 
 - 后端一律使用 `backend\.venv\Scripts\python.exe -m pytest backend\tests ...`。

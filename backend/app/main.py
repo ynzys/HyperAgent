@@ -1176,6 +1176,8 @@ async def require_runtime_write_token(request: Request, call_next):
     if request.url.path.startswith("/agent/v1/"):
         if not WEB_MODE:
             return JSONResponse(status_code=404, content={"detail": "Agent Service is only available in Web mode"})
+        if request.headers.get("authorization") is not None or request.cookies.get(SESSION_COOKIE) or request.cookies.get("hydroagent_dev_session"):
+            return JSONResponse(status_code=400, content={"detail": "Use only one authentication method per request"})
         app_id = _authenticate_agent_service_key(request.headers.get("X-HydroAgent-App-Key", ""))
         if not app_id:
             return JSONResponse(status_code=401, content={"detail": "A valid Agent Service app key is required"})
@@ -1214,6 +1216,8 @@ async def gate_web_profile_until_authorized(request: Request, call_next):
     if _is_web_disabled_runtime_route(request):
         return JSONResponse(status_code=404, content={"detail": "Not found"})
     if path == "/health" or path.startswith("/api/web/v1/auth/"):
+        return await call_next(request)
+    if path.startswith("/agent/v1/"):
         return await call_next(request)
     if path.startswith("/api/web/v1/"):
         if path.startswith((

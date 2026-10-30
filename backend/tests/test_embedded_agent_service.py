@@ -21,21 +21,37 @@ def _legacy_client(main, monkeypatch):
     return TestClient(main.app)
 
 
-def test_legacy_agent_routes_are_hidden_in_web_mode(monkeypatch):
+def test_legacy_agent_routes_require_ha1_in_web_mode(monkeypatch, tmp_path):
     from app import main
+    from app.store import Store
 
     monkeypatch.setattr(main, "WEB_MODE", True)
+    store = Store(tmp_path / "runtime.sqlite3")
+    monkeypatch.setattr(main, "store", store)
+    store.create_agent_service_app("compat-app", "Compatibility app")
+    key, _record = main._issue_agent_service_key("compat-app")
     client = TestClient(main.app)
     for method, path in (
         ("get", "/admin/agent-service-apps"),
         ("post", "/admin/agent-service-apps"),
         ("get", "/admin/agent-service-apps/visibility"),
         ("delete", "/admin/agent-service-apps/app_test"),
+    ):
+        assert getattr(client, method)(path).status_code == 404
+    for method, path in (
         ("get", "/agent/v1/app"),
         ("post", "/agent/v1/sessions"),
         ("get", "/agent/v1/runs/run_test"),
     ):
-        assert getattr(client, method)(path).status_code == 404
+        assert getattr(client, method)(path).status_code == 401
+
+    headers = {"X-HydroAgent-App-Key": key}
+    assert client.get("/agent/v1/app", headers=headers).status_code == 200
+    assert client.get("/agent/v1/app", headers={**headers, "Authorization": "Bearer other"}).status_code == 400
+    client.cookies.set("hydroagent_dev_session", "browser-session")
+    assert client.get("/agent/v1/app", headers=headers).status_code == 400
+    client.close()
+    store.close()
 
 
 def test_web_startup_skips_legacy_sessions_for_deleted_apps(tmp_path):

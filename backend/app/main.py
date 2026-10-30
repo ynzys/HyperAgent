@@ -521,6 +521,42 @@ if os.environ.get("HYDROAGENT_MODE", "desktop").strip().lower() == "web":
         ALLOWED_ORIGINS.append(public_web_origin)
 
 
+async def _process_web_account_cleanup_jobs() -> None:
+    """Delete external Web project state before finalizing account tombstones."""
+
+    if not WEB_MODE or WEB_IDENTITY_STORE is None:
+        return
+    jobs = await asyncio.to_thread(WEB_IDENTITY_STORE.claim_account_cleanup_jobs)
+    for job in jobs:
+        try:
+            for project_id in job.project_ids:
+                try:
+                    await service.delete_project(project_id)
+                except KeyError:
+                    # A previous attempt may have removed the project while
+                    # the identity transaction was waiting to finalize.
+                    continue
+            await asyncio.to_thread(WEB_IDENTITY_STORE.complete_account_cleanup, job.id)
+        except Exception as exc:
+            logger.warning(
+                "Web account cleanup deferred account_id=%s job_id=%s error=%s",
+                job.account_id, job.id, type(exc).__name__,
+            )
+            try:
+                await asyncio.to_thread(WEB_IDENTITY_STORE.fail_account_cleanup_job, job.id, type(exc).__name__)
+            except Exception:
+                logger.exception("Unable to reschedule Web account cleanup job_id=%s", job.id)
+
+
+async def _web_account_cleanup_loop() -> None:
+    while True:
+        try:
+            await _process_web_account_cleanup_jobs()
+        except Exception:
+            logger.exception("Web account cleanup worker failed")
+        await asyncio.sleep(5)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     if WEB_MODE and WEB_IDENTITY_STORE is not None:
@@ -574,6 +610,7 @@ async def lifespan(_app: FastAPI):
 
     clamav_update_task = asyncio.create_task(refresh_clamav_database())
     prewarm_task = asyncio.create_task(prewarm_runtime_dependencies())
+    cleanup_task = asyncio.create_task(_web_account_cleanup_loop()) if WEB_MODE else None
     schedule_scheduler.start()
     try:
         try:
@@ -607,6 +644,12 @@ async def lifespan(_app: FastAPI):
             clamav_update_task.cancel()
             try:
                 await clamav_update_task
+            except asyncio.CancelledError:
+                pass
+        if cleanup_task is not None and not cleanup_task.done():
+            cleanup_task.cancel()
+            try:
+                await cleanup_task
             except asyncio.CancelledError:
                 pass
         store.close()

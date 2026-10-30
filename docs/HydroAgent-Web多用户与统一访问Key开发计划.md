@@ -83,9 +83,10 @@
 
 审计发现并修复两项 Web 泄露：公开 `/health` 曾回传数据库/数据根/日志路径及 IM 诊断，现 Web 仅返回 `{"ok": true}`，桌面诊断响应保留；MCP settings/config 的 `reveal_sensitive=true` 曾在 Web 管理会话回显密钥，现 Web 返回 404，桌面 Runtime-token 读取合同不变。新增真实子进程验证 Web 与桌面启动使用独立 `foundation.sqlite3` 根、Web 初始化不改写桌面数据库；新增项目创建 owner 绑定与第二账号不可见测试。完整后端回归 **1075 passed**，`git diff --check` 通过。GitNexus impact 对 Python 路由 handler 返回 UNKNOWN/partial，未发现 HIGH/CRITICAL 风险结论；因此通过 handler 路由匹配、HTTP 权限矩阵和全量测试核验。
 
-P2 路由隔离、P3 Web Catalog 与聊天闭环、P4 统一服务访问 Key 已完成；旧 Runtime 资源操作继续不可从 Web 使用，安全替代的 Web Catalog 生命周期、排序、文件操作、会话压缩与审批 API 已开放。下一阶段为 P5 执行准入、用量可靠性、删除清理和恢复对账；管理员 MFA、公网部署与独立安全复核属于 P6。工作树中的 `AGENTS.md`、`CLAUDE.md` 含有本地既有改动，不属于本切片。
+P2 路由隔离、P3 Web Catalog 与聊天闭环、P4 统一服务访问 Key 已完成；P5 已开始，首个切片落地可重试的账号清理任务与 tombstone。旧 Runtime 资源操作继续不可从 Web 使用，安全替代的 Web Catalog 生命周期、排序、文件操作、会话压缩与审批 API 已开放；管理员 MFA、公网部署与独立安全复核属于 P6。工作树中的 `AGENTS.md`、`CLAUDE.md` 含有本地既有改动，不属于本切片。
 
 - P4 统一服务访问 Key 已收口：新签发格式为 `ha.<key-id>.<secret>`，仅一次展示、哈希存储、Bearer 认证、scope/项目/Agent 限制、到期与撤销均已实现；同账号多个 Key 共用账号授权和额度，单个 Key 撤销不影响其他 Key。客户端已统一改用账号 Bearer Key；Web 旧 `/agent/v1/*` 和 `/admin/agent-service-apps/*` 入口 fail-closed，账号设置不再提供独立“应用接入”Key 管理。已签发的 `ha2` 账号 Key 在撤销/过期前保持可用，旧 App 数据保留但不再认证或自动归属。P4 路由合同、Key 生命周期和客户端调用测试已通过。
+- P5 首个可靠性切片已实现：Web schema v9 新增账号清理任务与 tombstone。注销立即锁定账号、撤销 Session/动作 Token，并记录待处理任务和项目 ID；单进程 Web worker 以租约方式领取任务，清理项目的 Foundation/Checkpoint/附件数据后再原子删除账号侧授权、Key、额度预留、项目归属和排序记录，保留不可复活的 login/email tombstone。任务失败会记录错误并按退避重试；已完成任务可幂等重放。当前仍需继续补齐用量对账、备份恢复演练和审计清理策略。
 
 ## 验证策略
 

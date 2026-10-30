@@ -117,7 +117,7 @@ def test_web_run_quota_reservations_are_atomic_and_settle_idempotently(tmp_path)
         finally:
             conn.close()
         assert (status, settled_tokens) == ("settled", 42)
-        assert version == WebIdentityStore.SCHEMA_VERSION == 8
+        assert version == WebIdentityStore.SCHEMA_VERSION == 9
     finally:
         store.close()
 
@@ -168,15 +168,15 @@ def test_access_key_schema_v8_migrates_from_v7_without_losing_data(tmp_path):
         DROP TABLE service_access_keys_v8;
         CREATE INDEX ix_service_access_keys_owner ON service_access_keys(owner_account_id,created_at);
     """)
-    store._conn.execute("DELETE FROM web_schema_migrations WHERE version=8")
+    store._conn.execute("DELETE FROM web_schema_migrations WHERE version>=8")
     store._conn.commit()
     store.close()
 
     migrated = WebIdentityStore(path)
     try:
         versions = [row[0] for row in migrated._conn.execute("SELECT version FROM web_schema_migrations ORDER BY version")]
-        assert versions[-1] == 8
-        assert versions == list(range(1, 9))
+        assert versions[-1] == 9
+        assert versions == list(range(1, 10))
         assert migrated.account(account.id) is not None
         columns = {row["name"] for row in migrated._conn.execute("PRAGMA table_info(service_access_keys)")}
         assert {"secret_hash", "owner_account_id", "scopes", "expires_at", "revoked_at"}.issubset(columns)
@@ -313,7 +313,7 @@ def test_web_quota_ledger_migrates_existing_v4_identity_database(tmp_path):
             ).fetchone()
         finally:
             conn.close()
-        assert version == WebIdentityStore.SCHEMA_VERSION == 8
+        assert version == WebIdentityStore.SCHEMA_VERSION == 9
         assert table is not None
     finally:
         migrated.close()
@@ -425,6 +425,59 @@ def test_disabling_and_deleting_accounts_revoke_sessions_and_protect_last_admin(
         assert "account.disabled" in actions
         assert "account.enabled" in actions
         assert "account.deletion_started" in actions
+    finally:
+        store.close()
+
+
+def test_account_deletion_enqueues_retryable_cleanup_and_leaves_tombstone(tmp_path):
+    store = WebIdentityStore(tmp_path / "web-security.sqlite3")
+    try:
+        _pending, verify_token = store.create_pending_account(
+            login="cleanup-user", email="cleanup@example.com", display_name="Cleanup User", password="cleanup-password-123"
+        )
+        account = store.verify_email(verify_token)
+        store.set_project_owner("project-a", account.id)
+        store.set_project_owner("project-b", account.id)
+        store.set_service_grant(
+            account.id, api_enabled=True, service_enabled=True, allowed_agents=["writer"],
+            allowed_models=["model-a"], monthly_quota=100, concurrency_limit=1, actor_account_id=account.id,
+        )
+        key = store.create_service_access_key(
+            account.id, key_id="cleanup-key", secret_hash=digest_token("ha.cleanup-key.secret"),
+            display_prefix="ha.cleanup-key.", name="cleanup", scopes=["catalog:read"],
+            allowed_agents=["writer"], project_ids=["project-a"], expires_at=None, created_by=account.id,
+        )
+        deleting = store.begin_account_deletion(account.id, actor_account_id=account.id)
+        assert deleting.status == "deleting"
+
+        claimed = store.claim_account_cleanup_jobs()
+        assert len(claimed) == 1
+        assert claimed[0].project_ids == ("project-a", "project-b")
+        assert claimed[0].attempts == 1
+        failed = store.fail_account_cleanup_job(claimed[0].id, "checkpoint temporarily unavailable", retry_after=timedelta(0))
+        assert failed.state == "failed"
+
+        retried = store.claim_account_cleanup_jobs()
+        assert retried[0].id == claimed[0].id
+        assert retried[0].attempts == 2
+        completed = store.complete_account_cleanup(retried[0].id)
+        assert completed.state == "completed"
+        assert store.complete_account_cleanup(completed.id).state == "completed"
+        assert store.account(account.id) is None
+        assert store.authenticate_service_access_key("ha.cleanup-key.secret") is None
+        assert store.owned_project_ids(account.id) == []
+        tombstone = store._conn.execute(
+            "SELECT account_id,login_key,email FROM web_account_tombstones WHERE account_id=?", (account.id,)
+        ).fetchone()
+        assert tuple(tombstone) == (account.id, "cleanup-user", "cleanup@example.com")
+        with pytest.raises(IdentityError, match="identity is unavailable"):
+            store.create_pending_account(
+                login="cleanup-user", email="cleanup@example.com", display_name="Reused", password="cleanup-password-456"
+            )
+        assert store._conn.execute(
+            "SELECT result FROM web_audit_events WHERE account_id=? AND action='account.deleted'", (account.id,)
+        ).fetchone()[0] == "success"
+        assert key["id"] == "cleanup-key"
     finally:
         store.close()
 

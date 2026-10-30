@@ -95,6 +95,21 @@ class WebAccount:
 
 
 @dataclass(frozen=True)
+class AccountCleanupJob:
+    id: str
+    account_id: str
+    project_ids: tuple[str, ...]
+    state: str
+    attempts: int
+    available_at: str
+    locked_at: str | None
+    last_error: str | None
+    created_at: str
+    updated_at: str
+    completed_at: str | None
+
+
+@dataclass(frozen=True)
 class AccountServiceGrant:
     account_id: str
     api_enabled: bool
@@ -123,7 +138,7 @@ class PermissionChangeRequest:
 class WebIdentityStore:
     """Web-only SQLite store with independent schema versioning."""
 
-    SCHEMA_VERSION = 8
+    SCHEMA_VERSION = 9
 
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
@@ -369,6 +384,39 @@ class WebIdentityStore:
                     """
                 )
                 version = 8
+            if version < 9:
+                self._conn.executescript(
+                    """
+                    BEGIN IMMEDIATE;
+                    CREATE TABLE IF NOT EXISTS web_account_cleanup_jobs (
+                        id TEXT PRIMARY KEY,
+                        account_id TEXT NOT NULL,
+                        project_ids TEXT NOT NULL DEFAULT '[]',
+                        kind TEXT NOT NULL CHECK(kind = 'account_delete'),
+                        state TEXT NOT NULL CHECK(state IN ('pending','running','completed','failed')),
+                        attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts >= 0),
+                        available_at TEXT NOT NULL,
+                        locked_at TEXT,
+                        last_error TEXT,
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL,
+                        completed_at TEXT,
+                        UNIQUE(account_id, kind)
+                    );
+                    CREATE INDEX IF NOT EXISTS ix_web_account_cleanup_jobs_ready
+                        ON web_account_cleanup_jobs(state, available_at, created_at);
+                    CREATE TABLE IF NOT EXISTS web_account_tombstones (
+                        account_id TEXT PRIMARY KEY,
+                        login_key TEXT NOT NULL UNIQUE,
+                        email TEXT NOT NULL UNIQUE,
+                        deleted_at TEXT NOT NULL
+                    );
+                    INSERT OR IGNORE INTO web_schema_migrations(version,applied_at)
+                        VALUES(9,strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+                    COMMIT;
+                    """
+                )
+                version = 9
 
     @staticmethod
     def _account(row: sqlite3.Row) -> WebAccount:
@@ -376,6 +424,19 @@ class WebIdentityStore:
             id=row["id"], login_key=row["login_key"], email=row["email"],
             display_name=row["display_name"], status=row["status"], role=row["role"],
             email_verified_at=row["email_verified_at"],
+        )
+
+    @staticmethod
+    def _cleanup_job(row: sqlite3.Row) -> AccountCleanupJob:
+        try:
+            project_ids = tuple(str(item) for item in json.loads(row["project_ids"]))
+        except (TypeError, ValueError, json.JSONDecodeError):
+            project_ids = ()
+        return AccountCleanupJob(
+            id=row["id"], account_id=row["account_id"], project_ids=project_ids,
+            state=row["state"], attempts=int(row["attempts"]), available_at=row["available_at"],
+            locked_at=row["locked_at"], last_error=row["last_error"],
+            created_at=row["created_at"], updated_at=row["updated_at"], completed_at=row["completed_at"],
         )
 
     def create_pending_account(self, *, login: str, email: str, display_name: str, password: str) -> tuple[WebAccount, str]:
@@ -391,6 +452,11 @@ class WebIdentityStore:
         with self._lock:
             try:
                 self._conn.execute("BEGIN IMMEDIATE")
+                if self._conn.execute(
+                    "SELECT 1 FROM web_account_tombstones WHERE login_key=? OR email=? LIMIT 1",
+                    (login_key, normalized_email),
+                ).fetchone() is not None:
+                    raise IdentityError("Account identity is unavailable")
                 self._conn.execute(
                     "INSERT INTO web_accounts(id,login_key,email,display_name,password_hash,status,created_at,updated_at) "
                     "VALUES(?,?,?,?,?,'pending_email',?,?)",
@@ -672,6 +738,20 @@ class WebIdentityStore:
                     "UPDATE account_action_tokens SET consumed_at=? WHERE account_id=? AND consumed_at IS NULL",
                     (_stamp(now), account_id),
                 )
+                project_rows = self._conn.execute(
+                    "SELECT project_id FROM web_project_owners WHERE owner_account_id=? ORDER BY project_id",
+                    (account_id,),
+                ).fetchall()
+                self._conn.execute(
+                    "INSERT OR IGNORE INTO web_account_cleanup_jobs("
+                    "id,account_id,project_ids,kind,state,attempts,available_at,created_at,updated_at"
+                    ") VALUES(?,?,?,'account_delete','pending',0,?,?,?)",
+                    (
+                        str(uuid.uuid4()), account_id,
+                        json.dumps([row["project_id"] for row in project_rows], sort_keys=True),
+                        _stamp(now), _stamp(now), _stamp(now),
+                    ),
+                )
                 self._conn.execute(
                     "INSERT INTO web_audit_events(id,actor_account_id,account_id,action,result,created_at) "
                     "VALUES(?,?,?,?,?,?)",
@@ -683,6 +763,113 @@ class WebIdentityStore:
                 self._conn.rollback()
                 raise
         return self._account(updated)
+
+    def claim_account_cleanup_jobs(self, *, limit: int = 10) -> list[AccountCleanupJob]:
+        """Claim due account deletion jobs; stale claims become retryable."""
+
+        if not 1 <= limit <= 100:
+            raise IdentityError("Cleanup batch size is out of range")
+        now = _utcnow()
+        now_text = _stamp(now)
+        stale_before = _stamp(now - timedelta(minutes=5))
+        with self._lock:
+            try:
+                self._conn.execute("BEGIN IMMEDIATE")
+                self._conn.execute(
+                    "UPDATE web_account_cleanup_jobs SET state='pending',locked_at=NULL,updated_at=? "
+                    "WHERE state='running' AND locked_at IS NOT NULL AND locked_at<?",
+                    (now_text, stale_before),
+                )
+                rows = self._conn.execute(
+                    "SELECT * FROM web_account_cleanup_jobs "
+                    "WHERE state IN ('pending','failed') AND available_at<=? "
+                    "ORDER BY created_at,id LIMIT ?",
+                    (now_text, limit),
+                ).fetchall()
+                claimed: list[AccountCleanupJob] = []
+                for row in rows:
+                    self._conn.execute(
+                        "UPDATE web_account_cleanup_jobs SET state='running',attempts=attempts+1,locked_at=?,updated_at=? WHERE id=?",
+                        (now_text, now_text, row["id"]),
+                    )
+                    claimed_row = self._conn.execute(
+                        "SELECT * FROM web_account_cleanup_jobs WHERE id=?", (row["id"],)
+                    ).fetchone()
+                    claimed.append(self._cleanup_job(claimed_row))
+                self._conn.commit()
+                return claimed
+            except Exception:
+                self._conn.rollback()
+                raise
+
+    def fail_account_cleanup_job(self, job_id: str, error: str, *, retry_after: timedelta = timedelta(seconds=30)) -> AccountCleanupJob:
+        now = _utcnow()
+        message = str(error).strip()[:500] or "Account cleanup failed"
+        with self._lock:
+            try:
+                self._conn.execute("BEGIN IMMEDIATE")
+                changed = self._conn.execute(
+                    "UPDATE web_account_cleanup_jobs SET state='failed',locked_at=NULL,last_error=?,available_at=?,updated_at=? "
+                    "WHERE id=? AND state='running'",
+                    (message, _stamp(now + retry_after), _stamp(now), job_id),
+                ).rowcount
+                if changed != 1:
+                    raise IdentityError("Account cleanup job is not running")
+                row = self._conn.execute("SELECT * FROM web_account_cleanup_jobs WHERE id=?", (job_id,)).fetchone()
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+        return self._cleanup_job(row)
+
+    def complete_account_cleanup(self, job_id: str) -> AccountCleanupJob:
+        """Finalize a deletion after its external project resources are gone."""
+
+        now = _utcnow()
+        now_text = _stamp(now)
+        with self._lock:
+            try:
+                self._conn.execute("BEGIN IMMEDIATE")
+                job = self._conn.execute("SELECT * FROM web_account_cleanup_jobs WHERE id=?", (job_id,)).fetchone()
+                if job is None:
+                    raise IdentityError("Account cleanup job not found")
+                if job["state"] == "completed":
+                    self._conn.commit()
+                    return self._cleanup_job(job)
+                account = self._conn.execute("SELECT * FROM web_accounts WHERE id=?", (job["account_id"],)).fetchone()
+                if account is not None and account["status"] != "deleting":
+                    raise IdentityError("Account is not pending deletion")
+                if account is not None:
+                    self._conn.execute(
+                        "INSERT OR IGNORE INTO web_account_tombstones(account_id,login_key,email,deleted_at) VALUES(?,?,?,?)",
+                        (account["id"], account["login_key"], account["email"], now_text),
+                    )
+                    self._conn.execute(
+                        "INSERT INTO web_audit_events(id,account_id,action,result,created_at) VALUES(?,?,?,?,?)",
+                        (str(uuid.uuid4()), account["id"], "account.deleted", "success", now_text),
+                    )
+                    for table, column in (
+                        ("account_action_tokens", "account_id"),
+                        ("auth_sessions", "account_id"),
+                        ("permission_change_requests", "account_id"),
+                        ("account_service_grants", "account_id"),
+                        ("web_account_project_orders", "account_id"),
+                        ("web_run_quota_reservations", "account_id"),
+                        ("service_access_keys", "owner_account_id"),
+                        ("web_project_owners", "owner_account_id"),
+                    ):
+                        self._conn.execute(f"DELETE FROM {table} WHERE {column}=?", (account["id"],))
+                    self._conn.execute("DELETE FROM web_accounts WHERE id=?", (account["id"],))
+                self._conn.execute(
+                    "UPDATE web_account_cleanup_jobs SET state='completed',locked_at=NULL,last_error=NULL,completed_at=?,updated_at=? WHERE id=?",
+                    (now_text, now_text, job_id),
+                )
+                completed = self._conn.execute("SELECT * FROM web_account_cleanup_jobs WHERE id=?", (job_id,)).fetchone()
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+        return self._cleanup_job(completed)
 
     def account_for_session(self, raw_token: str, *, touch: bool = True) -> WebAccount | None:
         now = _utcnow()
@@ -1264,4 +1451,4 @@ class WebIdentityStore:
         return self._permission_request(updated)
 
 
-__all__ = ["AccountServiceGrant", "IdentityError", "PermissionChangeRequest", "WebAccount", "WebIdentityStore", "digest_token", "hash_password", "normalize_email", "normalize_login", "verify_password"]
+__all__ = ["AccountCleanupJob", "AccountServiceGrant", "IdentityError", "PermissionChangeRequest", "WebAccount", "WebIdentityStore", "digest_token", "hash_password", "normalize_email", "normalize_login", "verify_password"]

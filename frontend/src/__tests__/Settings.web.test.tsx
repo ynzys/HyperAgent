@@ -1,5 +1,6 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { api } from "../api";
 import type { WebAccount } from "../api";
 
 vi.mock("../product", async (importOriginal) => ({
@@ -46,6 +47,7 @@ describe("Web Settings", () => {
     expect(screen.getByRole("heading", { name: "账号", level: 1 })).toBeInTheDocument();
     expect(screen.getByTestId("embedded-account-content")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "账号" })).toHaveAttribute("aria-current", "page");
+    expect(screen.queryByRole("button", { name: "Environment" })).not.toBeInTheDocument();
   });
 
   it("opens administrators on the account page instead of model configuration", () => {
@@ -68,5 +70,44 @@ describe("Web Settings", () => {
 
     expect(screen.getByRole("button", { name: "账号" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("button", { name: "Model configurations" })).not.toHaveAttribute("aria-current", "page");
+    expect(screen.queryByRole("button", { name: "Environment" })).not.toBeInTheDocument();
+  });
+
+  it("keeps Web credentials write-only in the administrator settings page", async () => {
+    vi.spyOn(api, "webSettings").mockResolvedValue({
+      provider: "tavily",
+      max_search_calls_per_run: 8,
+      tavily_api_key_configured: true,
+      tavily_api_key_length: 32,
+    });
+    vi.spyOn(api, "applicationSettings").mockResolvedValue({
+      default_web_url: "https://www.baidu.com",
+      web_search_max_calls_per_run: 8,
+      default_project_permission_preset: "controlled",
+    });
+
+    render(<Settings
+      profiles={[]}
+      theme="dark"
+      resolvedTheme="dark"
+      accent="neutral"
+      chatDensity="standard"
+      webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }}
+      webAccount={{ ...account, role: "admin" }}
+      onClose={vi.fn()}
+      onThemeChange={vi.fn()}
+      onAccentChange={vi.fn()}
+      onChatDensityChange={vi.fn()}
+      onWebCapabilityDefaultsChange={vi.fn()}
+      onSaved={vi.fn().mockResolvedValue(undefined)}
+      onPermissionSaved={vi.fn()}
+    />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Web access" }));
+    const keyInput = await screen.findByPlaceholderText("Paste Tavily API key");
+    await waitFor(() => expect(keyInput).toHaveValue("*".repeat(32)));
+    expect(keyInput).toHaveAttribute("type", "password");
+    expect(screen.queryByRole("button", { name: "Show Tavily API key" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Copy Tavily API key" })).not.toBeInTheDocument();
   });
 });

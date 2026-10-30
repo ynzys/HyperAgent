@@ -1,7 +1,11 @@
 import importlib
 import json
 import asyncio
+import csv
+import re
 from io import BytesIO
+from types import SimpleNamespace
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -51,6 +55,219 @@ def test_web_profile_allowlists_admin_project_owner_transfer_only(main_app, monk
     assert denied.status_code == 404
     assert models.status_code == 200
     assert unrelated.status_code == 404
+
+
+def test_web_health_exposes_only_minimal_liveness_while_desktop_keeps_diagnostics(main_app, monkeypatch):
+    client = TestClient(main_app.app)
+
+    monkeypatch.setattr(main_app, "WEB_MODE", True)
+    web_response = client.get("/health")
+    assert web_response.status_code == 200
+    assert web_response.json() == {"ok": True}
+
+    monkeypatch.setattr(main_app, "WEB_MODE", False)
+    desktop_response = client.get("/health")
+    assert desktop_response.status_code == 200
+    assert {"data_root", "state_root", "log_root", "database", "runtime_dir"}.issubset(desktop_response.json())
+
+
+def test_web_admin_mcp_config_reads_never_reveal_sensitive_values(main_app, monkeypatch):
+    monkeypatch.setattr(main_app, "WEB_MODE", True)
+    monkeypatch.setattr(main_app, "WEB_IDENTITY_STORE", SimpleNamespace(owned_project_ids=lambda _account_id: []))
+    admin = SimpleNamespace(id="admin-account", role="admin")
+
+    async def authenticated_admin(_request):
+        return admin
+
+    monkeypatch.setattr(main_app, "_web_admin_account", authenticated_admin)
+    main_app.mcp_manager.upsert(main_app.McpServerRequest(
+        scope="global",
+        server_id="web-secret-test",
+        transport="streamhttp",
+        url="https://example.test/mcp",
+        env={"MCP_TOKEN": "must-not-leak"},
+        headers={"Authorization": "Bearer must-not-leak"},
+    ), None)
+
+    client = TestClient(main_app.app)
+    client.cookies.set("hydroagent_dev_session", "admin-session")
+    settings_path = "/mcp/servers/global/web-secret-test/settings"
+    config_path = "/mcp/servers/global/web-secret-test/config"
+    settings = client.get(settings_path)
+    config = client.get(config_path)
+    assert settings.status_code == 200
+    assert config.status_code == 200
+    assert "must-not-leak" not in settings.text + config.text
+    assert client.get(f"{settings_path}?reveal_sensitive=true").status_code == 404
+    assert client.get(f"{config_path}?reveal_sensitive=true").status_code == 404
+
+
+def test_web_admin_runtime_routes_are_limited_to_owned_projects(main_app, tmp_path, monkeypatch):
+    monkeypatch.setattr(main_app, "WEB_MODE", True)
+    admin = SimpleNamespace(id="admin-account", role="admin")
+
+    class IdentityStore:
+        def owned_project_ids(self, account_id):
+            assert account_id == admin.id
+            return [owned_project.id]
+
+    monkeypatch.setattr(main_app, "WEB_IDENTITY_STORE", IdentityStore())
+
+    async def authenticated_admin(_request):
+        return admin
+
+    monkeypatch.setattr(main_app, "_web_admin_account", authenticated_admin)
+    owned_path = tmp_path / "owned"
+    other_path = tmp_path / "other"
+    owned_path.mkdir()
+    other_path.mkdir()
+    owned_project = main_app.store.open_project(str(owned_path))
+    other_project = main_app.store.open_project(str(other_path))
+    other_chat = main_app.store.create_conversation(other_project.id)
+    other_schedule = main_app.store.create_schedule(
+        project_id=other_project.id,
+        conversation_id=other_chat.id,
+        name="Other account task",
+        prompt="Do not expose this task",
+        cron="0 9 * * *",
+        timezone="UTC",
+        next_run_at="2030-01-01T09:00:00+00:00",
+    )
+
+    client = TestClient(main_app.app)
+    client.cookies.set("hydroagent_dev_session", "test-session")
+    client.cookies.set("hydroagent_dev_csrf", "csrf-token")
+    csrf_headers = {"x-hydroagent-csrf": "csrf-token"}
+
+    assert client.get("/skills", params={"project_id": owned_project.id}).status_code == 200
+    assert client.get("/skills", params={"project_id": other_project.id}).status_code == 404
+    assert client.get("/mcp/servers", params={"project_id": other_project.id, "scope": "project"}).status_code == 404
+    assert client.post("/mcp/servers", json={
+        "scope": "project", "project_id": other_project.id,
+    }, headers=csrf_headers).status_code == 404
+    assert client.post("/schedules", json={
+        "project_id": other_project.id,
+        "name": "Unauthorized task",
+        "prompt": "Run this",
+        "cron": "0 9 * * *",
+        "timezone": "UTC",
+    }, headers=csrf_headers).status_code == 404
+    own_schedule = client.post("/schedules", json={
+        "project_id": owned_project.id,
+        "name": "Owned task",
+        "prompt": "Run for the owning account",
+        "cron": "0 9 * * *",
+        "timezone": "UTC",
+    }, headers=csrf_headers)
+    assert own_schedule.status_code == 200
+    assert [item["id"] for item in client.get("/schedules").json()["schedules"]] == [own_schedule.json()["id"]]
+    assert client.get(f"/schedules/{other_schedule.id}/runs").status_code == 404
+    assert client.delete(f"/schedules/{other_schedule.id}", headers=csrf_headers).status_code == 404
+
+
+def test_web_route_inventory_matches_registered_handlers(main_app):
+    inventory = Path(__file__).resolve().parents[2] / "docs" / "design" / "web-multi-user-route-inventory-2026-10-25.csv"
+    with inventory.open(encoding="utf-8-sig", newline="") as source:
+        rows = list(csv.DictReader(source))
+
+    assert len(rows) == 170
+    for item in rows:
+        path = re.sub(r"\{([^}:]+):path\}", "fixture", item["current_path"])
+        path = re.sub(r"\{[^}]+\}", "fixture", path)
+        matching = [
+            route for route in main_app.app.routes
+            if getattr(route, "path_regex", None)
+            and route.path_regex.fullmatch(path)
+            and item["method"] in (getattr(route, "methods", None) or set())
+            and getattr(getattr(route, "endpoint", None), "__name__", None) == item["current_handler"]
+        ]
+        assert matching, f"{item['method']} {item['current_path']} does not resolve to {item['current_handler']}"
+
+
+def test_all_admin_runtime_inventory_routes_reject_non_admin_sessions(main_app, monkeypatch):
+    monkeypatch.setattr(main_app, "WEB_MODE", True)
+    monkeypatch.setattr(main_app, "WEB_IDENTITY_STORE", object())
+
+    async def authenticated_user(_request):
+        return SimpleNamespace(id="ordinary-account", role="user")
+
+    monkeypatch.setattr(main_app, "_web_admin_account", authenticated_user)
+    client = TestClient(main_app.app)
+    inventory = Path(__file__).resolve().parents[2] / "docs" / "design" / "web-multi-user-route-inventory-2026-10-25.csv"
+    admin_dispositions = {
+        "ADMIN_CAPABILITY_REPLACEMENT",
+        "ADMIN_CATALOG_REPLACEMENT",
+        "ADMIN_INTEGRATION_REPLACEMENT",
+        "ADMIN_LEGACY_COMPAT_FACADE",
+        "ADMIN_MODEL_REPLACEMENT",
+        "ADMIN_V1_REPLACEMENT",
+        "SCOPED_SCHEDULE_REPLACEMENT",
+        "SIGNED_WEBHOOK_REPLACEMENT",
+        "SPLIT_SETTINGS_REPLACEMENT",
+        "USER_CATALOG_PROJECTION",
+    }
+
+    with inventory.open(encoding="utf-8-sig", newline="") as source:
+        for item in csv.DictReader(source):
+            if item["proposed_disposition"] not in admin_dispositions:
+                continue
+            path = re.sub(r"\{scope\}", "global", item["current_path"])
+            path = re.sub(r"\{([^}:]+):path\}", "fixture", path)
+            path = re.sub(r"\{[^}]+\}", "fixture", path)
+            response = client.request(item["method"], path)
+            assert response.status_code == 404, f"{item['method']} {item['current_path']} was reachable to a user"
+
+
+@pytest.mark.parametrize("role", [None, "user", "admin"])
+def test_legacy_scoped_runtime_inventory_routes_fail_closed_in_web_mode(main_app, monkeypatch, role):
+    monkeypatch.setattr(main_app, "WEB_MODE", True)
+    monkeypatch.setattr(main_app, "WEB_IDENTITY_STORE", object())
+
+    async def account_for_role(_request):
+        return SimpleNamespace(id="test-account", role=role) if role else None
+
+    monkeypatch.setattr(main_app, "_web_admin_account", account_for_role)
+    client = TestClient(main_app.app)
+    inventory = Path(__file__).resolve().parents[2] / "docs" / "design" / "web-multi-user-route-inventory-2026-10-25.csv"
+    fail_closed_dispositions = {
+        "ISOLATED_PREVIEW_REPLACEMENT",
+        "SCOPED_EVENT_STREAM",
+        "SCOPED_POLICY_REPLACEMENT",
+        "SCOPED_RESOURCE_REPLACEMENT",
+    }
+
+    with inventory.open(encoding="utf-8-sig", newline="") as source:
+        for item in csv.DictReader(source):
+            if item["proposed_disposition"] not in fail_closed_dispositions:
+                continue
+            path = re.sub(r"\{scope\}", "global", item["current_path"])
+            path = re.sub(r"\{([^}:]+):path\}", "fixture.txt", path)
+            path = re.sub(r"\{[^}]+\}", "fixture", path)
+            response = client.request(item["method"], path)
+            assert response.status_code == 404, f"legacy {item['method']} {item['current_path']} was reachable"
+
+
+@pytest.mark.parametrize("role", ["admin", "user"])
+def test_all_disabled_web_inventory_routes_are_unreachable_to_authenticated_users(main_app, monkeypatch, role):
+    monkeypatch.setattr(main_app, "WEB_MODE", True)
+    monkeypatch.setattr(main_app, "WEB_IDENTITY_STORE", object())
+
+    async def authenticated_admin(_request):
+        return SimpleNamespace(id="admin-account", role=role)
+
+    monkeypatch.setattr(main_app, "_web_admin_account", authenticated_admin)
+    client = TestClient(main_app.app)
+    inventory = Path(__file__).resolve().parents[2] / "docs" / "design" / "web-multi-user-route-inventory-2026-10-25.csv"
+
+    with inventory.open(encoding="utf-8-sig", newline="") as source:
+        for route in csv.DictReader(source):
+            if route["proposed_disposition"] != "DISABLED_WEB":
+                continue
+            path = re.sub(r"\{scope\}", "global", route["current_path"])
+            path = re.sub(r"\{[^}:]+:path\}", "fixture.txt", path)
+            path = re.sub(r"\{[^}]+\}", "fixture", path)
+            response = client.request(route["method"], path)
+            assert response.status_code == 404, f"{route['method']} {route['current_path']} was reachable"
 
 
 @pytest.mark.parametrize("route,method,payload", [

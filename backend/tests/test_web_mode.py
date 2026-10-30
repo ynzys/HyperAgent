@@ -1,5 +1,11 @@
 from __future__ import annotations
 
+import hashlib
+import os
+import subprocess
+import sys
+from pathlib import Path
+
 import pytest
 
 from app.web_mode import (
@@ -64,6 +70,60 @@ def test_web_mode_requires_explicit_mode_selection():
     assert web_mode_enabled({}) is False
     assert web_mode_enabled({"HYDROAGENT_MODE": "desktop"}) is False
     assert web_mode_enabled({"HYDROAGENT_MODE": "WEB"}) is True
+
+
+def test_web_and_desktop_startup_use_separate_runtime_data_roots(tmp_path):
+    desktop_root = tmp_path / "desktop-data"
+    web_root = tmp_path / "web-data"
+    project_root = tmp_path / "web-projects"
+    backend_root = Path(__file__).resolve().parents[1]
+    startup_check = (
+        "import os; from pathlib import Path; from app import main; "
+        "assert main.WEB_MODE is (os.environ['HYDROAGENT_EXPECT_WEB'] == '1'); "
+        "assert main.STATE_ROOT.resolve() == Path(os.environ['HYDROAGENT_EXPECT_STATE_ROOT']).resolve(); "
+        "assert main.store.path.resolve() == (Path(os.environ['HYDROAGENT_EXPECT_STATE_ROOT']) / 'foundation.sqlite3').resolve()"
+    )
+
+    def start_runtime(*, web: bool, expected_root: Path) -> None:
+        child_env = {
+            key: value for key, value in os.environ.items()
+            if not key.startswith(("HYDROAGENT_", "HYPERAGENT_"))
+        }
+        child_env.update({
+            "HYDROAGENT_MODE": "web" if web else "desktop",
+            "HYDROAGENT_DATA_DIR": str(desktop_root),
+            "HYDROAGENT_EXPECT_WEB": "1" if web else "0",
+            "HYDROAGENT_EXPECT_STATE_ROOT": str(expected_root),
+            "PYTHONIOENCODING": "utf-8",
+        })
+        if web:
+            child_env.update({
+                "HYDROAGENT_WEB_DATA_DIR": str(web_root),
+                "HYDROAGENT_WEB_PROJECT_ROOT": str(project_root),
+                "HYDROAGENT_WEB_PUBLIC_ORIGIN": "http://127.0.0.1:8766",
+                "HYDROAGENT_ENVIRONMENT": "development",
+            })
+        startup = subprocess.run(
+            [sys.executable, "-c", startup_check],
+            cwd=backend_root,
+            env=child_env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=60,
+        )
+        assert startup.returncode == 0, startup.stderr
+
+    start_runtime(web=False, expected_root=desktop_root)
+    desktop_database = desktop_root / "foundation.sqlite3"
+    assert desktop_database.is_file()
+    desktop_digest = hashlib.sha256(desktop_database.read_bytes()).digest()
+
+    start_runtime(web=True, expected_root=web_root)
+
+    assert (web_root / "foundation.sqlite3").is_file()
+    assert hashlib.sha256(desktop_database.read_bytes()).digest() == desktop_digest
+    assert not (project_root / "foundation.sqlite3").exists()
 
 
 @pytest.mark.parametrize("name", ["", "   ", ".", "..", "a/b", r"a\\b", "line\nfeed"])

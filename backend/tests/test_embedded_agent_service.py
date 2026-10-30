@@ -311,7 +311,7 @@ def test_agent_service_and_admin_cors_preflights_reach_cors_middleware(monkeypat
         assert response.headers["access-control-allow-origin"] == origin
 
 
-def test_external_projects_are_hidden_from_workspace_until_admin_enables_them(monkeypatch, tmp_path):
+def test_external_projects_remain_hidden_from_workspace_without_legacy_global_toggle(monkeypatch, tmp_path):
     from app import main
 
     monkeypatch.setattr(main, "WEB_MODE", True)
@@ -322,17 +322,9 @@ def test_external_projects_are_hidden_from_workspace_until_admin_enables_them(mo
     app_record = client.post("/admin/agent-service-apps", headers=admin_headers, json={"name": "Visibility Test"}).json()["app"]
     project = main._embedded_agent_project(app_record["id"])
 
-    assert client.get("/admin/agent-service-apps/visibility", headers=admin_headers).json() == {"show_projects": False}
+    assert main._agent_service_projects_visible() is False
     assert project.id not in {item["id"] for item in client.get("/projects?state=active").json()}
     assert project.id not in {item["id"] for item in client.get("/projects?state=archived").json()}
 
-    denied = client.put("/admin/agent-service-apps/visibility", headers={main.RUNTIME_WRITE_TOKEN_HEADER: "invalid"}, json={"visible": True})
-    assert denied.status_code == 403
-    enabled = client.put("/admin/agent-service-apps/visibility", headers=admin_headers, json={"visible": True})
-    assert enabled.json() == {"show_projects": True}
-    assert project.id in {item["id"] for item in client.get("/projects?state=active").json()}
-
     main.store.archive_project(project.id)
-    assert project.id in {item["id"] for item in client.get("/projects?state=archived").json()}
-    client.put("/admin/agent-service-apps/visibility", headers=admin_headers, json={"visible": False})
     assert project.id not in {item["id"] for item in client.get("/projects?state=archived").json()}

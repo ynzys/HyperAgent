@@ -160,7 +160,7 @@ def test_mcp_sensitive_values_require_token_and_are_not_cached(client):
     assert revealed_config.headers["cache-control"] == "no-store"
 
 
-def test_web_runtime_settings_use_admin_session_and_csrf_instead_of_desktop_token(client, tmp_path, monkeypatch):
+def test_web_environment_and_secret_reveal_routes_are_disabled(client, tmp_path, monkeypatch):
     c, main = client
     from app.web_auth import create_web_auth_router
     from app.web_identity import WebIdentityStore
@@ -207,18 +207,23 @@ def test_web_runtime_settings_use_admin_session_and_csrf_instead_of_desktop_toke
 
     c.cookies.set("hydroagent_dev_session", admin_session)
     c.cookies.set("hydroagent_dev_csrf", admin_csrf)
-    revealed = c.get("/environment-settings/MCP_TOKEN/value")
-    assert revealed.status_code == 200
-    assert revealed.json() == {"value": "web-secret"}
-    tavily = c.get("/web-settings/tavily-api-key")
-    assert tavily.status_code == 200
-    assert tavily.json() == {"api_key": "web-tavily-secret"}
-
-    denied_write = c.put("/environment-settings", json={"name": "MCP_TOKEN", "value": "changed"})
-    assert denied_write.status_code == 403
-    saved = c.put(
+    for path in (
+        "/environment-settings",
+        "/environment-settings/MCP_TOKEN/value",
+        "/web-settings/tavily-api-key",
+    ):
+        assert c.get(path).status_code == 404
+    assert c.put(
         "/environment-settings",
         headers={"x-hydroagent-csrf": admin_csrf},
         json={"name": "MCP_TOKEN", "value": "changed"},
+    ).status_code == 404
+
+    settings = c.put(
+        "/web-settings",
+        headers={"x-hydroagent-csrf": admin_csrf},
+        json={"provider": "tavily", "max_search_calls_per_run": 5, "tavily_api_key": "replacement"},
     )
-    assert saved.status_code == 200
+    assert settings.status_code == 200
+    assert settings.json()["tavily_api_key_configured"] is True
+    assert "tavily_api_key" not in settings.json()

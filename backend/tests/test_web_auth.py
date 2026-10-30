@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from app.agents import AgentCatalogResponse, AgentDescriptor
 from app.web_auth import RegistrationEmailSender, SlidingWindowLimiter, SmtpDeliveryError, create_web_auth_router
 from app.web_identity import WebIdentityStore
+from app.web_mode import WebModeConfig
 from app.env_store import LocalEnvStore
 from app.store import Store
 from app.web_authorization import WebAuthorizationService
@@ -315,6 +316,39 @@ def test_scoped_project_query_reads_only_owned_projects_and_keeps_runtime_order(
         assert [project.id for project in WebAuthorizationService(identity, runtime).projects(alice.id, "active")] == [first.id]
         assert [project.id for project in runtime.projects_for_ids({first.id, second.id}, "active")] == [first.id, second.id]
     finally:
+        identity.close()
+        runtime.close()
+
+
+def test_web_project_creation_assigns_owner_and_hides_it_from_other_accounts(tmp_path):
+    identity = WebIdentityStore(tmp_path / "web-security.sqlite3")
+    runtime = Store(tmp_path / "runtime.sqlite3")
+    project_root = tmp_path / "web-projects"
+    config = WebModeConfig(data_dir=tmp_path / "web-data", project_root=project_root)
+    app = FastAPI()
+    app.state.web_public_origin = ORIGIN
+    app.include_router(create_web_auth_router(
+        identity,
+        public_origin=ORIGIN,
+        secure_cookies=False,
+        runtime_store=runtime,
+        web_config=config,
+    ))
+    client = TestClient(app)
+    try:
+        alice_id = _active_account(identity, client, login="alice")
+        created = client.post("/api/web/v1/projects", headers=_csrf(client), json={"name": "Alice workspace"})
+        assert created.status_code == 200, created.text
+        project_id = created.json()["project"]["id"]
+        assert identity.owned_project_ids(alice_id) == [project_id]
+        assert runtime.project(project_id).canonical_path.startswith(str(project_root.resolve()))
+
+        bob_id = _active_account(identity, client, login="bob")
+        assert bob_id != alice_id
+        assert client.get(f"/api/web/v1/projects/{project_id}").status_code == 404
+        assert client.get("/api/web/v1/projects").json()["items"] == []
+    finally:
+        client.close()
         identity.close()
         runtime.close()
 

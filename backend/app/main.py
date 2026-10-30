@@ -30,6 +30,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from starlette.routing import Match
 
 from .env_store import LocalEnvStore
 from .product import (
@@ -1065,9 +1066,79 @@ _WEB_ADMIN_RUNTIME_PATH_PREFIXES = (
     "/video-understanding-profiles",
 )
 
+_WEB_DISABLED_RUNTIME_HANDLERS = frozenset({
+    "get_agent_service_project_visibility",
+    "save_agent_service_project_visibility",
+    "runtime_request_token",
+    "tavily_api_key",
+    "get_environment_settings",
+    "get_environment_variable_value",
+    "save_environment_variable",
+    "delete_environment_variable",
+    "open_skill_directory",
+    "choose_skill_directory",
+    "choose_mcp_file",
+    "install_local_skill",
+    "open_agent_directory",
+    "install_local_agent",
+    "open_mcp_server_config",
+    "install_npm_global_mcp_server",
+    "read_mcp_import_file",
+    "open_project",
+    "choose_project_folder",
+    "open_project_directory",
+    "local_preview_metadata",
+    "local_preview_content",
+    "local_preview_blob",
+    "local_preview_resource",
+    "open_resource_externally",
+    "open_local_preview_path",
+    "open_url_externally",
+    "reveal_resource_externally",
+    "register_fake_im_endpoint",
+    "fake_im_inbound",
+    "decide_im_approval",
+    "open_attachment_externally",
+    "audio_transcription_profile_api_key",
+    "video_understanding_profile_api_key",
+    "profile_api_key",
+})
+_WEB_DISABLED_RUNTIME_PATH_PREFIXES = (
+    "/admin/agent-service-apps/visibility",
+    "/runtime/request-token",
+    "/web-settings/tavily-api-key",
+    "/environment-settings",
+    "/skills/",
+    "/agents/",
+    "/mcp/",
+    "/projects",
+    "/local-preview",
+    "/external",
+    "/im/",
+    "/attachments/",
+    "/audio-transcription-profiles/",
+    "/video-understanding-profiles/",
+    "/model-profiles/",
+)
+
 
 def _is_web_admin_runtime_path(path: str) -> bool:
     return WEB_MODE and any(path == prefix or path.startswith(f"{prefix}/") for prefix in _WEB_ADMIN_RUNTIME_PATH_PREFIXES)
+
+
+def _is_web_disabled_runtime_route(request: Request) -> bool:
+    path = request.url.path
+    if not any(path == prefix.rstrip("/") or path.startswith(prefix) for prefix in _WEB_DISABLED_RUNTIME_PATH_PREFIXES):
+        return False
+    for route in app.routes:
+        matcher = getattr(route, "matches", None)
+        if matcher is None:
+            continue
+        match, _ = matcher(request.scope)
+        endpoint = getattr(route, "endpoint", None)
+        if match is Match.FULL and getattr(endpoint, "__name__", None) in _WEB_DISABLED_RUNTIME_HANDLERS:
+            return True
+    return False
 
 
 async def _web_admin_account(request: Request):
@@ -1094,6 +1165,12 @@ async def require_runtime_write_token(request: Request, call_next):
     # desktop Runtime token here would make login and registration impossible.
     # The Web Catalog uses the same session + CSRF boundary for its mutations;
     # do not require the desktop-only Runtime token on this API namespace.
+    if WEB_MODE and request.url.path.startswith("/admin/agent-service-apps"):
+        if await _web_admin_account(request) is None:
+            provided_token = request.headers.get(RUNTIME_WRITE_TOKEN_HEADER, "")
+            if not secrets.compare_digest(provided_token, RUNTIME_WRITE_TOKEN):
+                return JSONResponse(status_code=403, content={"detail": "Runtime administrator token is required"})
+        return await call_next(request)
     if WEB_MODE and (request.url.path.startswith("/api/web/v1/") or _is_web_admin_runtime_path(request.url.path)):
         return await call_next(request)
     if request.url.path.startswith("/agent/v1/"):
@@ -1134,6 +1211,8 @@ async def gate_web_profile_until_authorized(request: Request, call_next):
     if not WEB_MODE:
         return await call_next(request)
     path = request.url.path
+    if _is_web_disabled_runtime_route(request):
+        return JSONResponse(status_code=404, content={"detail": "Not found"})
     if path == "/health" or path.startswith("/api/web/v1/auth/"):
         return await call_next(request)
     if path.startswith("/api/web/v1/"):
@@ -1150,11 +1229,45 @@ async def gate_web_profile_until_authorized(request: Request, call_next):
         account = await _web_admin_account(request)
         if account is None or account.role != "admin":
             return JSONResponse(status_code=404, content={"detail": "Not found"})
+        request.state.web_admin_account = account
         if request.method not in {"GET", "HEAD", "OPTIONS"}:
             csrf_cookie = request.cookies.get(CSRF_COOKIE) or request.cookies.get("hydroagent_dev_csrf")
             csrf_header = request.headers.get("x-hydroagent-csrf", "")
             if not csrf_cookie or not csrf_header or not secrets.compare_digest(csrf_cookie, csrf_header):
                 return JSONResponse(status_code=403, content={"detail": "CSRF validation failed"})
+
+        project_id = request.query_params.get("project_id")
+        request_scope = request.query_params.get("scope")
+        if request.method not in {"GET", "HEAD", "OPTIONS"} and request.headers.get("content-type", "").startswith("application/json"):
+            try:
+                body = await request.json()
+            except (ValueError, json.JSONDecodeError):
+                body = None
+            if isinstance(body, dict):
+                project_id = project_id or body.get("project_id")
+                request_scope = request_scope or body.get("scope")
+                server = body.get("server")
+                if not project_id and isinstance(server, dict):
+                    project_id = server.get("project_id")
+
+        path_parts = [part for part in path.split("/") if part]
+        if path_parts and path_parts[0] in {"skills", "agents"} and len(path_parts) > 1:
+            request_scope = request_scope or path_parts[1]
+        elif path_parts and path_parts[0] == "mcp" and len(path_parts) > 2 and path_parts[1] == "servers":
+            request_scope = request_scope or path_parts[2]
+
+        if path_parts and path_parts[0] == "schedules" and len(path_parts) > 1 and path_parts[1] != "preview":
+            try:
+                project_id = project_id or store.schedule(path_parts[1]).project_id
+            except KeyError:
+                pass
+
+        if WEB_IDENTITY_STORE is None:
+            return JSONResponse(status_code=404, content={"detail": "Not found"})
+        if request_scope == "project" and not project_id:
+            return JSONResponse(status_code=404, content={"detail": "Not found"})
+        if project_id and project_id not in WEB_IDENTITY_STORE.owned_project_ids(account.id):
+            return JSONResponse(status_code=404, content={"detail": "Not found"})
         return await call_next(request)
     if request.method == "OPTIONS":
         return await call_next(request)
@@ -1742,6 +1855,8 @@ class McpImportFileRequest(BaseModel):
 
 @app.get("/health")
 def health():
+    if WEB_MODE:
+        return {"ok": True}
     return {
         "ok": True,
         "schema_version": store.conn.execute("PRAGMA user_version").fetchone()[0],
@@ -2219,6 +2334,8 @@ def mcp_server_settings(
     project_id: str | None = None,
     reveal_sensitive: bool = False,
 ):
+    if WEB_MODE and reveal_sensitive:
+        raise HTTPException(404, "Not found")
     if reveal_sensitive and not WEB_MODE:
         provided_token = request.headers.get(RUNTIME_WRITE_TOKEN_HEADER, "")
         if not secrets.compare_digest(provided_token, RUNTIME_WRITE_TOKEN):
@@ -2245,6 +2362,8 @@ def mcp_server_config(
     project_id: str | None = None,
     reveal_sensitive: bool = False,
 ):
+    if WEB_MODE and reveal_sensitive:
+        raise HTTPException(404, "Not found")
     if reveal_sensitive and not WEB_MODE:
         provided_token = request.headers.get(RUNTIME_WRITE_TOKEN_HEADER, "")
         if not secrets.compare_digest(provided_token, RUNTIME_WRITE_TOKEN):
@@ -2542,8 +2661,15 @@ def schedule_response(schedule: Schedule) -> dict[str, Any]:
 
 
 @app.get("/schedules")
-def list_schedules(project_id: str | None = None):
-    return {"schedules": [schedule_response(item) for item in store.schedules(project_id)]}
+def list_schedules(request: Request, project_id: str | None = None):
+    schedules = store.schedules(project_id)
+    if WEB_MODE:
+        account = getattr(request.state, "web_admin_account", None)
+        if account is None or WEB_IDENTITY_STORE is None:
+            raise HTTPException(404, "Not found")
+        owned_project_ids = set(WEB_IDENTITY_STORE.owned_project_ids(account.id))
+        schedules = [item for item in schedules if item.project_id in owned_project_ids]
+    return {"schedules": [schedule_response(item) for item in schedules]}
 
 
 @app.get("/schedules/preview")

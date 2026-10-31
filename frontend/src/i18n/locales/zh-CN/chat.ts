@@ -301,6 +301,8 @@ export const chat = {
   "chat.read": "读取",
   "chat.write": "写入",
   "chat.execute": "执行",
+  "chat.agentTask": "子 Agent",
+  "chat.agentScript": "Agent 脚本",
   "chat.runTimeline": "任务 {sequence} 时间线",
   "chat.approvalNeeded": "需要审批",
   "chat.permissions": "权限",

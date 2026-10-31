@@ -301,6 +301,8 @@ export const chat = {
   "chat.read": "Read",
   "chat.write": "Write",
   "chat.execute": "Execute",
+  "chat.agentTask": "Subagent",
+  "chat.agentScript": "Agent script",
   "chat.runTimeline": "Run {sequence} timeline",
   "chat.approvalNeeded": "Approval needed",
   "chat.permissions": "Permissions",

@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from enum import StrEnum
 from math import isfinite
+import os
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
@@ -61,6 +62,8 @@ class PermissionPolicy(BaseModel):
     filesystem_read: PermissionDecision = PermissionDecision.INTERRUPT
     filesystem_write: PermissionDecision = PermissionDecision.INTERRUPT
     execute: PermissionDecision = PermissionDecision.DENY
+    task: PermissionDecision = PermissionDecision.DENY
+    run_agent_script: PermissionDecision = PermissionDecision.DENY
 
     @model_validator(mode="before")
     @classmethod
@@ -79,12 +82,14 @@ class PermissionPolicy(BaseModel):
             if native not in policy and legacy in policy:
                 policy[native] = policy[legacy]
             policy.pop(legacy, None)
+        policy.setdefault("task", policy.get("execute", PermissionDecision.DENY.value))
+        policy.setdefault("run_agent_script", policy.get("execute", PermissionDecision.DENY.value))
         if legacy_execute == PermissionDecision.ALLOW.value and "execution_backend" not in policy:
             policy["execution_backend"] = ExecutionBackend.LOCAL_SHELL.value
         policy.pop("workspace_scope", None)
         policy.pop("network_request", None)
         policy.pop("mcp_invoke", None)
-        for name in ("filesystem_read", "filesystem_write", "execute"):
+        for name in ("filesystem_read", "filesystem_write", "execute", "task", "run_agent_script"):
             if policy.get(name) == "approval":
                 policy[name] = PermissionDecision.INTERRUPT.value
         return policy
@@ -115,27 +120,66 @@ def permission_policy_for_preset(preset: ProjectPermissionPreset | str) -> Permi
             filesystem_read=PermissionDecision.ALLOW,
             filesystem_write=PermissionDecision.ALLOW,
             execute=PermissionDecision.ALLOW,
+            task=PermissionDecision.ALLOW,
+            run_agent_script=PermissionDecision.ALLOW,
         )
     return PermissionPolicy(
         execution_backend=ExecutionBackend.LOCAL_SHELL,
         filesystem_read=PermissionDecision.INTERRUPT,
         filesystem_write=PermissionDecision.INTERRUPT,
         execute=PermissionDecision.INTERRUPT,
+        task=PermissionDecision.INTERRUPT,
+        run_agent_script=PermissionDecision.INTERRUPT,
+    )
+
+
+def web_permission_policy_for_preset(preset: ProjectPermissionPreset | str) -> PermissionPolicy:
+    """Web projects can access their filesystem workspace but never the host shell."""
+    selected = normalize_project_permission_preset(preset)
+    if selected is ProjectPermissionPreset.FULL_ACCESS:
+        return PermissionPolicy(
+            execution_backend=ExecutionBackend.FILESYSTEM,
+            filesystem_read=PermissionDecision.ALLOW,
+            filesystem_write=PermissionDecision.ALLOW,
+            execute=PermissionDecision.DENY,
+            task=PermissionDecision.ALLOW,
+            run_agent_script=PermissionDecision.ALLOW,
+        )
+    return PermissionPolicy(
+        execution_backend=ExecutionBackend.FILESYSTEM,
+        filesystem_read=PermissionDecision.INTERRUPT,
+        filesystem_write=PermissionDecision.INTERRUPT,
+        execute=PermissionDecision.DENY,
+        task=PermissionDecision.INTERRUPT,
+        run_agent_script=PermissionDecision.INTERRUPT,
     )
 
 
 def preset_for_permission_policy(policy: PermissionPolicy) -> ProjectPermissionPreset:
     """Return the user-facing preset represented by a stored native policy."""
 
+    if policy.execution_backend is ExecutionBackend.FILESYSTEM:
+        return (
+            ProjectPermissionPreset.FULL_ACCESS
+            if policy.filesystem_read is PermissionDecision.ALLOW
+            and policy.filesystem_write is PermissionDecision.ALLOW
+            else ProjectPermissionPreset.CONTROLLED
+        )
     if normalize_permission_policy(policy) == permission_policy_for_preset(ProjectPermissionPreset.FULL_ACCESS):
         return ProjectPermissionPreset.FULL_ACCESS
     return ProjectPermissionPreset.CONTROLLED
 
 
-def normalize_permission_policy(policy: PermissionPolicy) -> PermissionPolicy:
+def normalize_permission_policy(
+    policy: PermissionPolicy,
+    *,
+    preserve_filesystem: bool = False,
+) -> PermissionPolicy:
     """Reduce historical and custom policies to the two supported access levels."""
 
     normalized = PermissionPolicy.model_validate(policy)
+    if preserve_filesystem and normalized.execution_backend is ExecutionBackend.FILESYSTEM:
+        return normalized.model_copy(update={"execute": PermissionDecision.DENY})
     if normalized == permission_policy_for_preset(ProjectPermissionPreset.FULL_ACCESS):
         return normalized
     return permission_policy_for_preset(ProjectPermissionPreset.CONTROLLED)
@@ -549,7 +593,8 @@ class RunCapabilitySummary(BaseModel):
         # The runtime normalizes historical policies before selecting the
         # backend. Mirror that decision in the public Run projection so old
         # snapshots never describe permissions that will not be applied.
-        policy = normalize_permission_policy(run.permission_policy) if run.permission_policy else None
+        preserve_filesystem = os.environ.get("HYDROAGENT_MODE", "desktop").strip().lower() == "web"
+        policy = normalize_permission_policy(run.permission_policy, preserve_filesystem=preserve_filesystem) if run.permission_policy else None
         permission_preset = preset_for_permission_policy(policy) if policy else None
         approval_required = False
         if policy:
@@ -557,6 +602,8 @@ class RunCapabilitySummary(BaseModel):
                 RunToolPermissionSummary(id="workspace.read", decision=policy.filesystem_read),
                 RunToolPermissionSummary(id="workspace.write", decision=policy.filesystem_write),
                 RunToolPermissionSummary(id="shell.execute", decision=policy.execute),
+                RunToolPermissionSummary(id="agent.task", decision=policy.task),
+                RunToolPermissionSummary(id="agent.script", decision=policy.run_agent_script),
             ]
             approval_required = any(
                 decision is PermissionDecision.INTERRUPT
@@ -564,6 +611,8 @@ class RunCapabilitySummary(BaseModel):
                     policy.filesystem_read,
                     policy.filesystem_write,
                     policy.execute,
+                    policy.task,
+                    policy.run_agent_script,
                 )
             )
         else:

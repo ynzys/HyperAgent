@@ -277,6 +277,8 @@ function toolPermissionName(id: string, translate: Translate) {
   if (id === "workspace.read") return translate("chat.read");
   if (id === "workspace.write") return translate("chat.write");
   if (id === "shell.execute") return translate("chat.execute");
+  if (id === "agent.task") return translate("chat.agentTask");
+  if (id === "agent.script") return translate("chat.agentScript");
   return id;
 }
 

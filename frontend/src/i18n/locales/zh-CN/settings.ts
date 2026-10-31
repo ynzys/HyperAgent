@@ -412,4 +412,6 @@ export const settings = {
   "settings.permissionControlledDetail": "每次文件、命令、任务、子代理和 MCP 操作前请求审批。",
   "settings.permissionFullAccess": "完全访问",
   "settings.permissionFullAccessDetail": "无需审批即可使用文件、命令和子代理工具。",
+  "settings.permissionControlledDetailWeb": "文件、工具、子 Agent、脚本和 MCP 调用均需逐次审批；shell 执行始终关闭。",
+  "settings.permissionFullAccessDetailWeb": "文件、工具、子 Agent、脚本和 MCP 调用免逐次审批；shell 执行仍关闭。",
 } as const satisfies MessageCatalog;

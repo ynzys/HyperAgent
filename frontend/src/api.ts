@@ -338,6 +338,8 @@ export type PermissionPolicy = {
   filesystem_read: PermissionDecision;
   filesystem_write: PermissionDecision;
   execute: PermissionDecision;
+  task?: PermissionDecision;
+  run_agent_script?: PermissionDecision;
 };
 export type ApplicationSettings = {
   default_web_url: string;

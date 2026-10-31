@@ -22,7 +22,7 @@ from PIL import Image
 from pydantic import BaseModel, Field
 
 import app.runtime as runtime
-from app.models import ModelCapability, ModelProfile, ModelProvider, PermissionDecision, PermissionPolicy, ProjectPermissionPreset, VisionInputState, permission_policy_for_preset
+from app.models import ModelCapability, ModelProfile, ModelProvider, PermissionDecision, PermissionPolicy, ProjectPermissionPreset, VisionInputState, permission_policy_for_preset, web_permission_policy_for_preset
 from app.runtime import DeepAgentsAdapter, EffectiveThreadContext, ManualCompactionResult, RunRequest
 from app.skills import SkillDescriptor, SkillSources
 from app.tooling import ToolBinding, ToolBundle
@@ -2602,6 +2602,31 @@ def test_native_tool_policy_keeps_loaded_mcp_tools_visible_to_the_model():
     ]
 
 
+def test_native_tool_policy_keeps_task_and_agent_scripts_independent_from_shell_execute():
+    class FakeRequest:
+        def __init__(self):
+            self.tools = [SimpleNamespace(name=name) for name in ("execute", "task", "run_agent_script")]
+
+        def override(self, *, tools):
+            self.tools = tools
+            return self
+
+    policy = PermissionPolicy(
+        execute=PermissionDecision.DENY,
+        task=PermissionDecision.ALLOW,
+        run_agent_script=PermissionDecision.INTERRUPT,
+    )
+    request = FakeRequest()
+    filtered = runtime._native_tool_policy(object, policy).wrap_model_call(request, lambda value: value)
+
+    assert [tool.name for tool in filtered.tools] == ["task", "run_agent_script"]
+    assert runtime._native_interrupts(policy, local_shell=False) == {}
+    runner_bundle = ToolBundle.from_tools(
+        [SimpleNamespace(name="run_agent_script")], source="builtin", requires_approval=True,
+    )
+    assert runtime._external_tool_interrupts(policy, runner_bundle) == {"run_agent_script": True}
+
+
 def test_legacy_delete_file_agent_capability_maps_to_native_delete():
     assert runtime._canonical_native_tool_names(["read_file", "delete_file"]) == frozenset({"read_file", "delete"})
 
@@ -2649,8 +2674,17 @@ def test_mcp_tools_require_approval_unless_the_run_has_full_access():
         tools,
     ) == {}
 
+    web_controlled = web_permission_policy_for_preset(ProjectPermissionPreset.CONTROLLED)
+    web_full_access = web_permission_policy_for_preset(ProjectPermissionPreset.FULL_ACCESS)
+    assert runtime._mcp_tool_interrupts(web_controlled, tools) == expected
+    assert runtime._mcp_tool_interrupts(web_full_access, tools) == {}
+    assert runtime._native_interrupts(web_controlled, local_shell=False) == {"task": True}
+    assert runtime._native_interrupts(web_full_access, local_shell=False) == {}
+    assert web_controlled.execute is PermissionDecision.DENY
+    assert web_full_access.execute is PermissionDecision.DENY
 
-def test_builtin_agent_script_uses_the_existing_execute_approval_policy():
+
+def test_agent_script_approval_tracks_the_independent_script_policy():
     runner = SimpleNamespace(name="run_agent_script")
     controlled = ToolBundle.from_tools([runner], source="builtin", requires_approval=True)
     full_access = ToolBundle.from_tools([runner], source="builtin", requires_approval=False)
@@ -2661,6 +2695,14 @@ def test_builtin_agent_script_uses_the_existing_execute_approval_policy():
     ) == {"run_agent_script": True}
     assert runtime._external_tool_interrupts(
         permission_policy_for_preset(ProjectPermissionPreset.FULL_ACCESS),
+        full_access,
+    ) == {}
+    assert runtime._external_tool_interrupts(
+        web_permission_policy_for_preset(ProjectPermissionPreset.CONTROLLED),
+        controlled,
+    ) == {"run_agent_script": True}
+    assert runtime._external_tool_interrupts(
+        web_permission_policy_for_preset(ProjectPermissionPreset.FULL_ACCESS),
         full_access,
     ) == {}
 
@@ -3021,6 +3063,7 @@ def test_skill_resource_backend_is_read_only(tmp_path: Path):
         ),
     ],
 )
+@pytest.mark.parametrize("web_mode", [False, True])
 def test_adapter_uses_native_backends_and_interrupt_configuration(
     tmp_path: Path,
     monkeypatch,
@@ -3028,6 +3071,7 @@ def test_adapter_uses_native_backends_and_interrupt_configuration(
     expected_backend: str,
     expected_permissions,
     expected_interrupts,
+    web_mode: bool,
 ):
     captured: dict[str, Any] = {}
 
@@ -3071,6 +3115,24 @@ def test_adapter_uses_native_backends_and_interrupt_configuration(
     @contextmanager
     def fake_checkpointer(*_args, **_kwargs):
         yield object()
+
+    if web_mode:
+        monkeypatch.setenv("HYDROAGENT_MODE", "web")
+        selected_preset = (
+            ProjectPermissionPreset.FULL_ACCESS
+            if policy.execute is PermissionDecision.ALLOW
+            else ProjectPermissionPreset.CONTROLLED
+        )
+        policy = web_permission_policy_for_preset(selected_preset)
+        if selected_preset is ProjectPermissionPreset.CONTROLLED:
+            expected_interrupts = {
+                name: enabled
+                for name, enabled in expected_interrupts.items()
+                if name != "execute"
+            }
+            expected_interrupts["run_agent_script"] = True
+    else:
+        monkeypatch.setenv("HYDROAGENT_MODE", "desktop")
 
     now = datetime.now(timezone.utc)
     request = RunRequest(
@@ -3120,10 +3182,12 @@ def test_adapter_uses_native_backends_and_interrupt_configuration(
         for rule in captured_permissions
     ]) == expected_permissions
     assert captured["agent"]["interrupt_on"] == (expected_interrupts or None)
+    tool_names = {tool.name for tool in captured["agent"]["tools"]}
+    assert ("run_agent_script" in tool_names) is web_mode
     assert captured["agent"]["subagents"] is None
     environment_prompt = captured["agent"]["system_prompt"]
-    assert environment_prompt.count("Actual execution environment") == 1
-    assert str(tmp_path.resolve()) in environment_prompt
+    assert environment_prompt.count("Actual execution environment") == (0 if web_mode else 1)
+    assert (str(tmp_path.resolve()) in environment_prompt) == (not web_mode)
     assert env_name("AGENT_ROOT") not in environment_prompt
 
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import hashlib
 import sqlite3
@@ -57,6 +58,7 @@ from .models import (
     normalize_permission_policy,
     official_base_url_for_provider,
     permission_policy_for_preset,
+    web_permission_policy_for_preset,
 )
 from .model_catalog import DiscoveredModel
 from .attachments.models import StoredAttachment
@@ -1276,12 +1278,21 @@ class Store:
         if not row:
             raise KeyError("Project not found")
         raw = row["permission_policy_json"]
+        if os.environ.get("HYDROAGENT_MODE", "desktop").strip().lower() == "web":
+            policy = PermissionPolicy.model_validate_json(raw) if raw else permission_policy_for_preset(DEFAULT_PROJECT_PERMISSION_PRESET)
+            preset = ProjectPermissionPreset.FULL_ACCESS if policy.filesystem_read.value == "allow" and policy.filesystem_write.value == "allow" else ProjectPermissionPreset.CONTROLLED
+            return web_permission_policy_for_preset(preset)
         if not raw:
             return permission_policy_for_preset(DEFAULT_PROJECT_PERMISSION_PRESET)
-        return normalize_permission_policy(PermissionPolicy.model_validate_json(raw))
+        policy = normalize_permission_policy(PermissionPolicy.model_validate_json(raw))
+        return policy
 
     def save_project_permission_policy(self, project_id: str, policy: PermissionPolicy) -> PermissionPolicy:
-        normalized = normalize_permission_policy(policy)
+        if os.environ.get("HYDROAGENT_MODE", "desktop").strip().lower() == "web":
+            preset = ProjectPermissionPreset.FULL_ACCESS if policy.filesystem_read.value == "allow" and policy.filesystem_write.value == "allow" else ProjectPermissionPreset.CONTROLLED
+            normalized = web_permission_policy_for_preset(preset)
+        else:
+            normalized = normalize_permission_policy(policy)
         with self.transaction() as conn:
             updated = conn.execute(
                 "UPDATE projects SET permission_policy_json = ? WHERE id = ?",
@@ -1292,6 +1303,8 @@ class Store:
         return normalized
 
     def save_project_permission_preset(self, project_id: str, preset: ProjectPermissionPreset | str) -> PermissionPolicy:
+        if os.environ.get("HYDROAGENT_MODE", "desktop").strip().lower() == "web":
+            return self.save_project_permission_policy(project_id, web_permission_policy_for_preset(preset))
         return self.save_project_permission_policy(project_id, permission_policy_for_preset(preset))
 
     def projects(self, state: str = "active") -> list[Project]:

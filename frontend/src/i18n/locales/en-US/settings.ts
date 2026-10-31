@@ -412,4 +412,6 @@ export const settings = {
   "settings.permissionControlledDetail": "Ask before every file, command, task, subagent, and MCP action.",
   "settings.permissionFullAccess": "Full access",
   "settings.permissionFullAccessDetail": "Allow file, command, and subagent tools without approval.",
+  "settings.permissionControlledDetailWeb": "Require approval for files, tools, subagents, scripts, and MCP calls. Shell execution stays disabled.",
+  "settings.permissionFullAccessDetailWeb": "Allow files, tools, subagents, scripts, and MCP calls without per-action approval. Shell execution stays disabled.",
 } as const satisfies MessageCatalog;

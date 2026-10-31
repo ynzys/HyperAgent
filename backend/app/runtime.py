@@ -51,6 +51,7 @@ from .skills import SkillSources, _tree_fingerprint
 from .mcp import McpManager
 from .mcp_adapter import McpRunToolSet
 from .tooling import ToolBundle
+from .project_scripts import build_project_script_tool
 from .attachments.models import StoredAttachment
 from .attachments.vision import (
     ATTACHMENT_TOOL_AVAILABILITY_NOTICE,
@@ -1249,7 +1250,9 @@ def _native_tool_policy(
         denied.update({"write_file", "edit_file", "delete"})
     if policy.execute is PermissionDecision.DENY:
         denied.add("execute")
+    if policy.task is PermissionDecision.DENY:
         denied.add("task")
+    if policy.run_agent_script is PermissionDecision.DENY:
         denied.add("run_agent_script")
 
     def rejection(request):
@@ -1849,6 +1852,7 @@ def _native_interrupts(policy: PermissionPolicy, *, local_shell: bool) -> dict[s
             interrupts.update({"write_file": True, "edit_file": True, "delete": True})
     if policy.execute is PermissionDecision.INTERRUPT:
         interrupts["execute"] = True
+    if policy.task is PermissionDecision.INTERRUPT:
         interrupts["task"] = True
     return interrupts
 
@@ -1857,10 +1861,17 @@ def _external_tool_interrupts(policy: PermissionPolicy, tools: ToolBundle) -> di
     """Require approval for selected external tools outside Full access."""
 
     is_full_access = (
-        policy.execution_backend.value == "local_shell"
-        and policy.filesystem_read is PermissionDecision.ALLOW
+        policy.filesystem_read is PermissionDecision.ALLOW
         and policy.filesystem_write is PermissionDecision.ALLOW
-        and policy.execute is PermissionDecision.ALLOW
+        and (
+            (policy.execution_backend.value == "local_shell" and policy.execute is PermissionDecision.ALLOW)
+            or (
+                policy.execution_backend.value == "filesystem"
+                and policy.execute is PermissionDecision.DENY
+                and policy.task is PermissionDecision.ALLOW
+                and policy.run_agent_script is PermissionDecision.ALLOW
+            )
+        )
     )
     if is_full_access:
         return {}
@@ -4361,7 +4372,30 @@ class DeepAgentsAdapter:
                         return
                     log_timing("dependencies_loaded")
 
-                    policy = normalize_permission_policy(request.permission_policy) if request.permission_policy is not None else None
+                    preserve_filesystem = os.environ.get("HYDROAGENT_MODE", "desktop").strip().lower() == "web"
+                    policy = (
+                        normalize_permission_policy(request.permission_policy, preserve_filesystem=preserve_filesystem)
+                        if request.permission_policy is not None
+                        else None
+                    )
+                    if (
+                        preserve_filesystem
+                        and policy is not None
+                        and policy.execution_backend.value == "filesystem"
+                        and policy.run_agent_script is not PermissionDecision.DENY
+                        and "run_agent_script" not in tool_bundle.tool_sources
+                        and "run_agent_script" not in agent_tool_bundle.tool_sources
+                    ):
+                        tool_bundle.add_tools(
+                            [build_project_script_tool(
+                                project_root=request.project_path,
+                                cancel_event=request.cancel_event,
+                            )],
+                            source="builtin",
+                            requires_approval=True,
+                        )
+                        active_tool_bundle = ToolBundle.combine(tool_bundle, agent_tool_bundle)
+                        self._register_active_tool_bundle(request.run_id, active_tool_bundle)
                     base_chat = policy is None
                     direct_agent = request.agent_profile is not None and request.agent_mode == "direct"
                     delegate_profiles = _delegate_profiles(request)
@@ -4667,7 +4701,9 @@ class DeepAgentsAdapter:
                                         AgentMiddleware,
                                         policy,
                                         allowed_tool_names=(
-                                            frozenset(tool_bundle.tool_sources) | agent_native_tool_names
+                                            frozenset(tool_bundle.tool_sources)
+                                            | agent_native_tool_names
+                                            | ({"task"} if delegate_agent else set())
                                             if direct_agent
                                             else None
                                         ),
@@ -4749,7 +4785,7 @@ class DeepAgentsAdapter:
                                             and profile.get("source") == "builtin"
                                             and policy is not None
                                             and not base_chat
-                                            and policy.execute is not PermissionDecision.DENY
+                                            and policy.run_agent_script is not PermissionDecision.DENY
                                             and (child_legacy or "execute" in child_native_names)
                                         )
                                         child_skill_sources = _skill_sources_for_agent_profile(profile, request.agent_skill_sources)
@@ -4780,7 +4816,7 @@ class DeepAgentsAdapter:
                                             for name, required in _external_tool_interrupts(policy, agent_tool_bundle).items():
                                                 if name in child_approval_names:
                                                     child_interrupts[name] = required
-                                            if child_script_runner and policy.execute is PermissionDecision.INTERRUPT:
+                                            if child_script_runner and policy.run_agent_script is PermissionDecision.INTERRUPT:
                                                 child_interrupts["run_agent_script"] = True
                                         delegated_project_access = policy is not None and not child_legacy
                                         delegated_policy = (

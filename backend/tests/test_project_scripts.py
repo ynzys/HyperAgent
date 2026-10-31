@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from pathlib import Path
 
 from app.project_scripts import build_project_script_tool
@@ -57,3 +58,43 @@ def test_project_script_tool_honors_timeout_and_cancellation(tmp_path: Path):
     cancelled.set()
     tool = build_project_script_tool(project_root=tmp_path, cancel_event=cancelled)
     assert tool.invoke({"script_path": "wait.py"}) == "Script cancelled."
+
+
+def test_project_script_tool_kills_child_processes_when_cancelled(tmp_path: Path):
+    marker = tmp_path / "child-survived.txt"
+    child_code = (
+        "import time; from pathlib import Path; time.sleep(0.7); "
+        f"Path({str(marker)!r}).write_text('still running')"
+    )
+    (tmp_path / "spawn_child.py").write_text(
+        "import subprocess, sys, time\n"
+        f"subprocess.Popen([sys.executable, '-c', {child_code!r}])\n"
+        "time.sleep(30)\n",
+        encoding="utf-8",
+    )
+    cancelled = threading.Event()
+    threading.Timer(0.3, cancelled.set).start()
+    tool = build_project_script_tool(project_root=tmp_path, cancel_event=cancelled)
+
+    assert tool.invoke({"script_path": "spawn_child.py"}) == "Script cancelled."
+    time.sleep(0.9)
+    assert not marker.exists()
+
+
+def test_project_script_tool_kills_child_processes_on_timeout(tmp_path: Path):
+    marker = tmp_path / "child-survived-timeout.txt"
+    child_code = (
+        "import time; from pathlib import Path; time.sleep(0.7); "
+        f"Path({str(marker)!r}).write_text('still running')"
+    )
+    (tmp_path / "spawn_child.py").write_text(
+        "import subprocess, sys, time\n"
+        f"subprocess.Popen([sys.executable, '-c', {child_code!r}])\n"
+        "time.sleep(30)\n",
+        encoding="utf-8",
+    )
+    tool = build_project_script_tool(project_root=tmp_path, timeout_seconds=0.3)
+
+    assert "timed out" in tool.invoke({"script_path": "spawn_child.py"})
+    time.sleep(0.9)
+    assert not marker.exists()

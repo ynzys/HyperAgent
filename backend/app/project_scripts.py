@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path, PurePosixPath
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -12,6 +13,78 @@ import tempfile
 import threading
 import time
 from typing import Any
+
+
+def _terminate_process_tree(process: subprocess.Popen[bytes], *, grace_seconds: float = 2) -> None:
+    if process.poll() is not None:
+        return
+
+    if os.name == "nt":
+        taskkill = shutil.which("taskkill")
+        if taskkill is None:
+            system_root = os.environ.get("SystemRoot", r"C:\Windows")
+            candidate = Path(system_root) / "System32" / "taskkill.exe"
+            if candidate.is_file():
+                taskkill = str(candidate)
+        if taskkill:
+            try:
+                subprocess.run(
+                    [taskkill, "/PID", str(process.pid), "/T", "/F"],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    check=False,
+                    timeout=5,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        if process.poll() is None:
+            process.kill()
+        try:
+            process.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=2)
+        return
+
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    except OSError:
+        if process.poll() is None:
+            process.terminate()
+
+    deadline = time.monotonic() + grace_seconds
+    try:
+        process.wait(timeout=grace_seconds)
+    except subprocess.TimeoutExpired:
+        pass
+
+    while time.monotonic() < deadline:
+        try:
+            os.killpg(process.pid, 0)
+        except ProcessLookupError:
+            break
+        except OSError:
+            break
+        time.sleep(0.05)
+    else:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        except OSError:
+            if process.poll() is None:
+                process.kill()
+
+    if process.poll() is None:
+        try:
+            process.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=2)
 
 
 def _safe_script_file(root: Path, script_path: str) -> Path:
@@ -95,7 +168,12 @@ def build_project_script_tool(
                     stderr=subprocess.STDOUT,
                     shell=False,
                     env={**os.environ, "PYTHONNOUSERSITE": "1", "PYTHONDONTWRITEBYTECODE": "1"},
-                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0,
+                    start_new_session=os.name != "nt",
+                    creationflags=(
+                        (getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+                        if os.name == "nt"
+                        else 0
+                    ),
                 )
                 started = time.monotonic()
                 reason = ""
@@ -111,12 +189,7 @@ def build_project_script_tool(
                     time.sleep(0.02)
 
                 if reason and process.poll() is None:
-                    process.terminate()
-                    try:
-                        process.wait(timeout=2)
-                    except subprocess.TimeoutExpired:
-                        process.kill()
-                        process.wait(timeout=2)
+                    _terminate_process_tree(process)
                 output.seek(0)
                 data = output.read(max_output_bytes + 1)
                 text = data[:max_output_bytes].decode("utf-8", errors="replace")
@@ -131,8 +204,7 @@ def build_project_script_tool(
             return f"Script execution failed ({type(exc).__name__}): {exc}"
         finally:
             if process is not None and process.poll() is None:
-                process.kill()
-                process.wait(timeout=2)
+                _terminate_process_tree(process)
 
     return StructuredTool.from_function(
         func=run_agent_script,

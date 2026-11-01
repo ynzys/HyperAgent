@@ -32,6 +32,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from starlette.routing import Match
 
+from .resource_limits import join_thread
 from .env_store import LocalEnvStore
 from .product import (
     LOGGER_NAME,
@@ -534,7 +535,7 @@ async def _process_web_account_cleanup_jobs() -> None:
 
     if not WEB_MODE or WEB_IDENTITY_STORE is None:
         return
-    jobs = await asyncio.to_thread(WEB_IDENTITY_STORE.claim_account_cleanup_jobs)
+    jobs = await join_thread(WEB_IDENTITY_STORE.claim_account_cleanup_jobs)
     for job in jobs:
         try:
             for project_id in job.project_ids:
@@ -544,14 +545,14 @@ async def _process_web_account_cleanup_jobs() -> None:
                     # A previous attempt may have removed the project while
                     # the identity transaction was waiting to finalize.
                     continue
-            await asyncio.to_thread(WEB_IDENTITY_STORE.complete_account_cleanup, job.id)
+            await join_thread(WEB_IDENTITY_STORE.complete_account_cleanup, job.id)
         except Exception as exc:
             logger.warning(
                 "Web account cleanup deferred account_id=%s job_id=%s error=%s",
                 job.account_id, job.id, type(exc).__name__,
             )
             try:
-                await asyncio.to_thread(WEB_IDENTITY_STORE.fail_account_cleanup_job, job.id, type(exc).__name__)
+                await join_thread(WEB_IDENTITY_STORE.fail_account_cleanup_job, job.id, type(exc).__name__)
             except Exception:
                 logger.exception("Unable to reschedule Web account cleanup job_id=%s", job.id)
 
@@ -561,22 +562,22 @@ async def _reconcile_web_quota_reservations() -> None:
 
     if not WEB_MODE or WEB_IDENTITY_STORE is None:
         return
-    for account in await asyncio.to_thread(WEB_IDENTITY_STORE.list_accounts):
+    for account in await join_thread(WEB_IDENTITY_STORE.list_accounts):
         active_run_ids: set[str] = set()
         active_conversation_ids: set[str] = set()
         run_usage: dict[str, int] = {}
-        project_ids = await asyncio.to_thread(WEB_IDENTITY_STORE.owned_project_ids, account.id)
+        project_ids = await join_thread(WEB_IDENTITY_STORE.owned_project_ids, account.id)
         for project_id in project_ids:
             conversations_by_id: dict[str, Any] = {}
             for lifecycle_state in ("active", "archived"):
                 try:
-                    conversations = await asyncio.to_thread(store.conversations, project_id, lifecycle_state)
+                    conversations = await join_thread(store.conversations, project_id, lifecycle_state)
                 except (KeyError, TypeError):
                     continue
                 conversations_by_id.update({conversation.id: conversation for conversation in conversations})
             for conversation in conversations_by_id.values():
                 try:
-                    detail = await asyncio.to_thread(store.conversation_detail, conversation.id)
+                    detail = await join_thread(store.conversation_detail, conversation.id)
                 except KeyError:
                     continue
                 for run in detail.runs:
@@ -586,7 +587,7 @@ async def _reconcile_web_quota_reservations() -> None:
                         active_conversation_ids.add(conversation.id)
                     tokens = 0
                     try:
-                        events = await asyncio.to_thread(store.events_after, run.id, 0)
+                        events = await join_thread(store.events_after, run.id, 0)
                     except KeyError:
                         events = ()
                     for _, kind, payload in events:
@@ -603,7 +604,7 @@ async def _reconcile_web_quota_reservations() -> None:
                             )
                         tokens += max(total, 0)
                     run_usage[run.id] = tokens
-        await asyncio.to_thread(
+        await join_thread(
             WEB_IDENTITY_STORE.reconcile_run_quota_reservations,
             account.id,
             active_run_ids=active_run_ids,
@@ -622,7 +623,7 @@ async def _web_account_cleanup_loop() -> None:
                 await _reconcile_web_quota_reservations()
                 next_quota_reconcile = time.monotonic() + 30.0
             if time.monotonic() >= next_audit_prune:
-                await asyncio.to_thread(WEB_IDENTITY_STORE.prune_audit_events)
+                await join_thread(WEB_IDENTITY_STORE.prune_audit_events)
                 next_audit_prune = time.monotonic() + 3600.0
         except Exception:
             logger.exception("Web account cleanup worker failed")
@@ -631,102 +632,107 @@ async def _web_account_cleanup_loop() -> None:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    if WEB_MODE and WEB_IDENTITY_STORE is not None:
-        bootstrap_values = {
-            key: os.environ.get(key, "").strip()
-            for key in (
-                "HYDROAGENT_WEB_BOOTSTRAP_ADMIN_LOGIN",
-                "HYDROAGENT_WEB_BOOTSTRAP_ADMIN_EMAIL",
-                "HYDROAGENT_WEB_BOOTSTRAP_ADMIN_DISPLAY_NAME",
-                "HYDROAGENT_WEB_BOOTSTRAP_ADMIN_PASSWORD",
-            )
-        }
-        if all(bootstrap_values.values()):
-            try:
-                account = await asyncio.to_thread(
-                    WEB_IDENTITY_STORE.bootstrap_admin,
-                    login=bootstrap_values["HYDROAGENT_WEB_BOOTSTRAP_ADMIN_LOGIN"],
-                    email=bootstrap_values["HYDROAGENT_WEB_BOOTSTRAP_ADMIN_EMAIL"],
-                    display_name=bootstrap_values["HYDROAGENT_WEB_BOOTSTRAP_ADMIN_DISPLAY_NAME"],
-                    password=bootstrap_values["HYDROAGENT_WEB_BOOTSTRAP_ADMIN_PASSWORD"],
-                )
-                if account is not None:
-                    logger.warning("Created the initial Web administrator '%s'; remove bootstrap credentials after first login", account.login_key)
-            except Exception:
-                logger.exception("Web administrator bootstrap failed")
-                raise
-
-    async def prewarm_runtime_dependencies() -> None:
-        """Load the optional agent stack while the API is already starting."""
-
+    prewarm_task = clamav_update_task = cleanup_task = maintenance_task = None
+    service._closing = False
+    async def cleanup(name, operation):
         try:
-            await asyncio.to_thread(service.adapter._load_runtime_dependencies)
+            await operation()
         except Exception:
-            # A missing optional dependency is still reported by the first Run;
-            # it must not make the health endpoint fail during startup.
-            logger.debug("Runtime dependency prewarm failed", exc_info=True)
+            logger.exception("Shutdown cleanup failed: %s", name)
 
-    _im_channel_enabled_overrides.clear()
-    await im_binding_registry.clear()
-    await _restore_persisted_im_bindings()
-    await fake_im_transport.start(conversation_ingress.accept)
-    await _reload_feishu_channels()
-    recovered_deliveries = await im_gateway.recover_pending_deliveries()
-    if recovered_deliveries:
-        logger.info("Recovered %d pending IM deliveries from the durable outbox", recovered_deliveries)
-    im_gateway.start_delivery_worker()
-    async def refresh_clamav_database() -> None:
-        while True:
-            await asyncio.to_thread(update_clamav_database)
-            await asyncio.sleep(CLAMAV_UPDATE_INTERVAL_SECONDS)
-
-    clamav_update_task = asyncio.create_task(refresh_clamav_database())
-    prewarm_task = asyncio.create_task(prewarm_runtime_dependencies())
-    cleanup_task = asyncio.create_task(_web_account_cleanup_loop()) if WEB_MODE else None
-    schedule_scheduler.start()
     try:
+        if WEB_MODE and WEB_IDENTITY_STORE is not None:
+            bootstrap_values = {
+                key: os.environ.get(key, "").strip()
+                for key in (
+                    "HYDROAGENT_WEB_BOOTSTRAP_ADMIN_LOGIN",
+                    "HYDROAGENT_WEB_BOOTSTRAP_ADMIN_EMAIL",
+                    "HYDROAGENT_WEB_BOOTSTRAP_ADMIN_DISPLAY_NAME",
+                    "HYDROAGENT_WEB_BOOTSTRAP_ADMIN_PASSWORD",
+                )
+            }
+            if all(bootstrap_values.values()):
+                try:
+                    account = await asyncio.to_thread(
+                        WEB_IDENTITY_STORE.bootstrap_admin,
+                        login=bootstrap_values["HYDROAGENT_WEB_BOOTSTRAP_ADMIN_LOGIN"],
+                        email=bootstrap_values["HYDROAGENT_WEB_BOOTSTRAP_ADMIN_EMAIL"],
+                        display_name=bootstrap_values["HYDROAGENT_WEB_BOOTSTRAP_ADMIN_DISPLAY_NAME"],
+                        password=bootstrap_values["HYDROAGENT_WEB_BOOTSTRAP_ADMIN_PASSWORD"],
+                    )
+                    if account is not None:
+                        logger.warning("Created the initial Web administrator '%s'; remove bootstrap credentials after first login", account.login_key)
+                except Exception:
+                    logger.exception("Web administrator bootstrap failed")
+                    raise
+
+        async def prewarm_runtime_dependencies() -> None:
+            """Load the optional agent stack while the API is already starting."""
+
+            try:
+                await asyncio.to_thread(service.adapter._load_runtime_dependencies)
+            except Exception:
+                # A missing optional dependency is still reported by the first Run;
+                # it must not make the health endpoint fail during startup.
+                logger.debug("Runtime dependency prewarm failed", exc_info=True)
+
+        _im_channel_enabled_overrides.clear()
+        await im_binding_registry.clear()
+        await _restore_persisted_im_bindings()
+        await fake_im_transport.start(conversation_ingress.accept)
+        await _reload_feishu_channels()
+        recovered_deliveries = await im_gateway.recover_pending_deliveries()
+        if recovered_deliveries:
+            logger.info("Recovered %d pending IM deliveries from the durable outbox", recovered_deliveries)
+        im_gateway.start_delivery_worker()
+        async def refresh_clamav_database() -> None:
+            while True:
+                await asyncio.to_thread(update_clamav_database)
+                await asyncio.sleep(CLAMAV_UPDATE_INTERVAL_SECONDS)
+
+        async def maintain_runtime_resources():
+            while True:
+                await asyncio.sleep(60)
+                maintain = getattr(service.adapter, "maintain_resources", None)
+                if callable(maintain):
+                    try:
+                        await join_thread(maintain)
+                    except Exception:
+                        logger.exception("Runtime resource maintenance failed")
+
+        maintenance_task = asyncio.create_task(maintain_runtime_resources())
+        clamav_update_task = asyncio.create_task(refresh_clamav_database())
+        prewarm_task = asyncio.create_task(prewarm_runtime_dependencies())
+        cleanup_task = asyncio.create_task(_web_account_cleanup_loop()) if WEB_MODE else None
+        schedule_scheduler.start()
         try:
             await asyncio.to_thread(get_local_publisher(STATE_ROOT).start)
         except (OSError, ValueError, RuntimeError):
             logger.exception("Independent publisher unavailable; host remains usable, publishing tools will report the error")
         yield
     finally:
-        if WEB_PROCESS_LOCK is not None:
-            WEB_PROCESS_LOCK.release()
-        if WEB_IDENTITY_STORE is not None:
-            WEB_IDENTITY_STORE.close()
+        # Stop producers before consumers, and databases before the process lock.
+        service._closing = True
+        await cleanup("scheduler", schedule_scheduler.stop)
+        await cleanup("Feishu ingress", feishu_im_transport.stop)
+        await cleanup("fake ingress", fake_im_transport.stop)
+        await cleanup("IM bindings persistence", _persist_current_im_bindings)
+        await cleanup("IM relay and delivery", im_gateway.stop_delivery_worker)
+        for task in (prewarm_task, clamav_update_task, cleanup_task, maintenance_task):
+            if task is not None:
+                task.cancel()
+        await asyncio.gather(*(task for task in (prewarm_task, clamav_update_task, cleanup_task, maintenance_task) if task is not None), return_exceptions=True)
+        await cleanup("active runs and model transports", service.shutdown)
+        await cleanup("IM registry", im_binding_registry.clear)
         try:
-            await asyncio.to_thread(service.adapter.close_mcp_connections)
-        except Exception:
-            logger.exception("Unable to close persistent MCP connections during shutdown")
-        try:
-            await _persist_current_im_bindings()
-        except Exception:
-            logger.exception("Unable to persist current IM bindings during shutdown")
-        await im_gateway.stop_delivery_worker()
-        await feishu_im_transport.stop()
-        await fake_im_transport.stop()
-        await schedule_scheduler.stop()
-        await im_binding_registry.clear()
-        if not prewarm_task.done():
-            prewarm_task.cancel()
+            if WEB_IDENTITY_STORE is not None:
+                WEB_IDENTITY_STORE.close()
+        finally:
             try:
-                await prewarm_task
-            except asyncio.CancelledError:
-                pass
-        if not clamav_update_task.done():
-            clamav_update_task.cancel()
-            try:
-                await clamav_update_task
-            except asyncio.CancelledError:
-                pass
-        if cleanup_task is not None and not cleanup_task.done():
-            cleanup_task.cancel()
-            try:
-                await cleanup_task
-            except asyncio.CancelledError:
-                pass
-        store.close()
+                store.close()
+            finally:
+                if WEB_PROCESS_LOCK is not None:
+                    WEB_PROCESS_LOCK.release()
 
 
 app = FastAPI(title=f"{PRODUCT_NAME} Runtime", lifespan=lifespan)

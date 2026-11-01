@@ -22,4 +22,4 @@ export HYDROAGENT_LOG_DIR
 mkdir -p "${HYDROAGENT_WEB_DATA_DIR}" "${HYDROAGENT_WEB_PROJECT_ROOT}" "${HYDROAGENT_LOG_DIR}"
 exec "${ROOT}/venv/bin/python" -m uvicorn app.main:app --app-dir "${ROOT}/backend" \
   --host "${HYDROAGENT_WEB_HOST}" --port "${HYDROAGENT_WEB_PORT}" \
-  --log-level "${HYDROAGENT_LOG_LEVEL:-info}"
+  --timeout-graceful-shutdown 10 --log-level "${HYDROAGENT_LOG_LEVEL:-info}"

@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+export HYDROAGENT_MODE=web
+export HYDROAGENT_ENVIRONMENT=web-installed
+export HYDROAGENT_DATA_DIR="${HYDROAGENT_WEB_DATA_DIR:-/var/lib/hydroagent-web/data}"
+export HYDROAGENT_WEB_DATA_DIR="${HYDROAGENT_DATA_DIR}"
+export HYDROAGENT_WEB_STATIC_DIR="${ROOT}/frontend/dist"
+cd "${ROOT}/backend"
+exec "${ROOT}/venv/bin/python" -m app.publisher_supervised

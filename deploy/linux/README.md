@@ -15,3 +15,8 @@ systemctl status hydroagent-web
 默认只监听 `127.0.0.1:8766`。对外提供服务时，应在反向代理层配置 HTTPS，并明确设置 `HYDROAGENT_WEB_HOST`、允许来源和访问控制。当前 Web 模式仍是受控部署形态，未提供公网多用户登录和资源归属隔离。
 
 模型 API Key、Agent Service App Key 等运行时密钥由 HydroAgent 自己持久化到 `/var/lib/hydroagent-web/data/.env`，不应写入发行包或 systemd unit。
+
+
+Web 与发布器分别由 `hydroagent-web.service` 和 `hydroagent-publisher.service` 管理。停止或重启 Web 服务会回收其 Run/MCP 子进程；已发布网站继续由独立发布器提供。需要停止发布器时执行 `systemctl stop hydroagent-publisher`。升级安装程序会重启发布器，并保留已发布的网站快照；卸载会停止两个服务，保留数据目录。
+
+Web 启动入口为 SSE 等连接设置 10 秒退出等待上限；systemd 在 40 秒停止期限后回收剩余子进程。`HYDROAGENT_PUBLISH_SUPERVISED=1` 禁止 Web 服务在自身 cgroup 中派生独立发布器。发布路径/端口可通过 `HYDROAGENT_PUBLISH_DIR` / `HYDROAGENT_PUBLISH_PORT` 同时配置给两个 unit。

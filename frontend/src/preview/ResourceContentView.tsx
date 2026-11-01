@@ -5,6 +5,7 @@ import { type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactN
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { api } from "../api";
+import { IS_WEB_MODE } from "../product";
 import { resourceKind, type ResourceTab } from "./resource-types";
 import { useI18n } from "../i18n";
 
@@ -234,7 +235,7 @@ export function WebContentView({ tabId, previewKey, title, url, active, visible,
     };
   }, [layoutEpoch, nativeLabel, nativeReady, usingNativeWebview, visible, zoom]);
 
-  const fallbackFrame = url
+  const fallbackFrame = url && (!IS_WEB_MODE || active)
     ? <iframe key={`${tabId}:${reloadKey}`} title={title} src={url} sandbox={sandbox} style={{ width: frameSize, height: frameSize, transform: `scale(${frameScale})` }} />
     : <div className="resource-empty"><Globe2 size={24} /><strong>{t("preview.enterWebAddress")}</strong><span>{t("preview.webAddressHint")}</span></div>;
 

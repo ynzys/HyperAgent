@@ -125,9 +125,11 @@ mkdir -p "${PREFIX}" "${STATE_ROOT}/data" "${STATE_ROOT}/projects" "${LOG_ROOT}"
 if systemctl list-unit-files hydroagent-web.service --no-legend 2>/dev/null | grep -q hydroagent-web; then
   systemctl stop hydroagent-web.service 2>/dev/null || true
 fi
+systemctl stop hydroagent-publisher.service 2>/dev/null || true
 rm -rf "${PREFIX}/backend" "${PREFIX}/frontend" "${PREFIX}/packages" "${PREFIX}/bin"
 cp -a "${PACKAGE_ROOT}/backend" "${PACKAGE_ROOT}/frontend" "${PACKAGE_ROOT}/packages" "${PACKAGE_ROOT}/product.config.json" "${PREFIX}/"
 cp -a "${PACKAGE_ROOT}/bin" "${PREFIX}/"
+chmod 0755 "${PREFIX}/bin/hydroagent-publisher"
 if ! python3 -m venv --clear "${PREFIX}/venv"; then
   echo "Python could not bootstrap ensurepip. Install the matching python3.X-venv package and rerun ./install.sh." >&2
   exit 1
@@ -140,9 +142,11 @@ install -d -m 0755 /etc/hydroagent-web /etc/systemd/system
 if [[ ! -f /etc/hydroagent-web/web.env ]]; then
   install -m 0640 -o root -g hydroagent-web "${PACKAGE_ROOT}/config/web.env.example" /etc/hydroagent-web/web.env
 fi
+install -m 0644 "${PACKAGE_ROOT}/systemd/hydroagent-publisher.service" /etc/systemd/system/hydroagent-publisher.service
 install -m 0644 "${PACKAGE_ROOT}/systemd/hydroagent-web.service" /etc/systemd/system/hydroagent-web.service
 systemctl daemon-reload
-systemctl enable hydroagent-web.service
+systemctl enable hydroagent-web.service hydroagent-publisher.service
+systemctl restart hydroagent-publisher.service
 # Use restart instead of enable --now: enable --now is a no-op when the unit is
 # already running, which silently left upgraded code unloaded on upgrades.
 # restart both starts a fresh install and reloads new code on an upgrade.

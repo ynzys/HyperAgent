@@ -50,6 +50,25 @@ const WORKSPACE_REFRESH_DEBOUNCE_MS = 300;
 // Cap retained preview workspaces so switching across many project/conversation
 // pairs cannot grow this map without bound. The active workspace is never evicted.
 const MAX_WORKSPACES = 12;
+const MAX_PREVIEW_TABS = 32;
+const MAX_PREVIEW_CONTENT_BYTES = 16 * 1024 * 1024;
+
+function limitPreviewWorkspace(workspace: ProjectPreviewWorkspace): ProjectPreviewWorkspace {
+  const tabs = [...workspace.tabs];
+  const contents = { ...workspace.contents };
+  let bytes = Object.values(contents).reduce((size, item) => size + item.content.length * 2, 0);
+  for (const tab of [...tabs]) {
+    if (tabs.length <= MAX_PREVIEW_TABS && bytes <= MAX_PREVIEW_CONTENT_BYTES) break;
+    if (tab.id === workspace.activeId || (tab.kind === "file" && contents[tab.path]?.dirty)) continue;
+    tabs.splice(tabs.indexOf(tab), 1);
+    if (tab.kind === "file" && !tabs.some((item) => item.kind === "file" && item.path === tab.path)) {
+      bytes -= (contents[tab.path]?.content.length || 0) * 2;
+      delete contents[tab.path];
+    }
+  }
+  const retain = <T,>(values: Record<string, T>) => Object.fromEntries(Object.entries(values || {}).filter(([id]) => tabs.some((tab) => tab.id === id)));
+  return { ...workspace, tabs, contents, webDrafts: retain(workspace.webDrafts), webFrameKeys: retain(workspace.webFrameKeys), webZooms: retain(workspace.webZooms), imageFits: retain(workspace.imageFits), imageZooms: retain(workspace.imageZooms) };
+}
 
 function resourcePathContains(path: string, ancestor: string) {
   return path === ancestor || path.startsWith(`${ancestor}/`);
@@ -145,7 +164,7 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
       const { [targetWorkspaceKey]: existing, ...rest } = current;
       const next: Record<string, ProjectPreviewWorkspace> = {
         ...rest,
-        [targetWorkspaceKey]: update(existing || createProjectPreviewWorkspace(targetProjectId)),
+        [targetWorkspaceKey]: limitPreviewWorkspace(update(existing || createProjectPreviewWorkspace(targetProjectId))),
       };
       const keys = Object.keys(next);
       if (keys.length > MAX_WORKSPACES) {
@@ -284,11 +303,18 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
     const activePath = activeTab.path;
     const kind = resourceKind(activeTab.path);
     if (!["markdown", "html", "text"].includes(kind) || contents[activePath]) return;
-    updateWorkspace(activeWorkspaceKey, project.id, (current) => ({ ...current, contents: { ...current.contents, [activePath]: { content: "", revision: null, loading: true, error: null, dirty: false, encoding: null } } }));
+    const pending: CachedContent = { content: "", revision: null, loading: true, error: null, dirty: false, encoding: null };
+    updateWorkspace(activeWorkspaceKey, project.id, (current) => ({ ...current, contents: { ...current.contents, [activePath]: pending } }));
+    const complete = (value: CachedContent) => setWorkspaces((current) => {
+      const owner = current[activeWorkspaceKey];
+      // Closing, evicting, or reopening the tab invalidates this request's token.
+      if (!owner || owner.contents[activePath] !== pending) return current;
+      return { ...current, [activeWorkspaceKey]: limitPreviewWorkspace({ ...owner, contents: { ...owner.contents, [activePath]: value } }) };
+    });
     const loadContent = activeTab.source === "local" ? api.localPreviewContent(activePath) : api.resourceContent(project.id, activePath);
     void loadContent
-      .then((result) => updateWorkspace(activeWorkspaceKey, project.id, (current) => ({ ...current, contents: { ...current.contents, [activePath]: { content: result.content, revision: result.revision, loading: false, error: null, dirty: false, encoding: result.encoding || "utf-8" } } })))
-      .catch((error) => updateWorkspace(activeWorkspaceKey, project.id, (current) => ({ ...current, contents: { ...current.contents, [activePath]: { content: "", revision: null, loading: false, error: (error as Error).message, dirty: false, encoding: null } } })));
+      .then((result) => complete({ content: result.content, revision: result.revision, loading: false, error: null, dirty: false, encoding: result.encoding || "utf-8" }))
+      .catch((error) => complete({ content: "", revision: null, loading: false, error: (error as Error).message, dirty: false, encoding: null }));
   }, [activeTab?.id, project?.id, activeWorkspaceKey]);
 
   async function refreshRoot(targetProjectId = project?.id, targetWorkspaceKey = activeWorkspaceKey) {
@@ -555,7 +581,9 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
       const { [id]: _zoom, ...webZooms } = current.webZooms || {};
       const { [id]: _imageFit, ...imageFits } = current.imageFits || {};
       const { [id]: _imageZoom, ...imageZooms } = current.imageZooms || {};
-      return { ...current, tabs: next, activeId: current.activeId === id ? next[index]?.id || next[index - 1]?.id || null : current.activeId, editing: current.activeId === id ? false : current.editing, webDrafts, webFrameKeys, webZooms, imageFits, imageZooms };
+      const nextContents = { ...current.contents };
+      if (tab?.kind === "file" && !next.some((item) => item.kind === "file" && item.path === tab.path)) delete nextContents[tab.path];
+      return { ...current, contents: nextContents, tabs: next, activeId: current.activeId === id ? next[index]?.id || next[index - 1]?.id || null : current.activeId, editing: current.activeId === id ? false : current.editing, webDrafts, webFrameKeys, webZooms, imageFits, imageZooms };
     });
     if (closesLastTab) onClose?.();
   }

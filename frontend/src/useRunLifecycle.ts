@@ -259,6 +259,7 @@ export function useRunLifecycle({
   const activeStreamsRef = useRef(new Map<string, RunEventStream>());
   const activeWebPollTimersRef = useRef(new Map<string, number>());
   const disposedRef = useRef(false);
+  const lifetimeRef = useRef(0);
   const lastEventSequenceRef = useRef(new Map<string, number>());
 
   // Close any still-open SSE stream when the component unmounts. Streams normally
@@ -266,9 +267,13 @@ export function useRunLifecycle({
   // its connection otherwise. This is also the pattern later SSE consumers copy.
   useEffect(() => {
     disposedRef.current = false;
+    lifetimeRef.current += 1;
     const streams = activeStreamsRef.current;
     return () => {
       disposedRef.current = true;
+      lifetimeRef.current += 1;
+      watchedRunIdsRef.current.clear();
+      lastEventSequenceRef.current.clear();
       for (const stream of streams.values()) stream.close();
       streams.clear();
       for (const timer of activeWebPollTimersRef.current.values()) window.clearTimeout(timer);
@@ -277,14 +282,16 @@ export function useRunLifecycle({
   }, []);
 
   function watchRun(conversationId: string, runId: string) {
-    if (watchedRunIdsRef.current.has(runId)) return;
+    if (disposedRef.current || watchedRunIdsRef.current.has(runId)) return;
+    const lifetime = lifetimeRef.current;
+    const isCurrent = () => !disposedRef.current && lifetimeRef.current === lifetime;
     watchedRunIdsRef.current.add(runId);
     dispatch({ type: "MARK_CONVERSATION_RUN", conversationId, active: true, runId });
     let finished = false;
     let terminalEventReceived = false;
     let rewatched = false;
     const finishRun = async () => {
-      if (finished) return;
+      if (finished || !isCurrent()) return;
       finished = true;
       const pollTimer = activeWebPollTimersRef.current.get(runId);
       if (pollTimer !== undefined) window.clearTimeout(pollTimer);
@@ -298,8 +305,10 @@ export function useRunLifecycle({
       dispatch({ type: "INCREMENT_WORKSPACE_REVISION" });
       try {
         const refreshed = await api.conversation(conversationId);
+        if (!isCurrent()) return;
         if (selectedConversationIdRef.current === conversationId) dispatch({ type: "SET_CONVERSATION", value: refreshed });
         await refreshConversationList(refreshed.conversation.project_id);
+        if (!isCurrent()) return;
         const nextRun = activeRun(refreshed.runs);
         if (nextRun && nextRun.id !== runId) {
           rewatched = true;
@@ -307,28 +316,31 @@ export function useRunLifecycle({
           return;
         }
       } catch (error) {
+        if (!isCurrent()) return;
         dispatch({ type: "SET", key: "notice", value: t("chat.runRefreshFailed", { message: (error as Error).message }) });
       } finally {
-        if (!rewatched) dispatch({ type: "MARK_CONVERSATION_RUN", conversationId, active: false, runId });
+        if (isCurrent() && !rewatched) dispatch({ type: "MARK_CONVERSATION_RUN", conversationId, active: false, runId });
       }
     };
     if (IS_WEB_MODE) {
       const pollPersistedReply = async () => {
-        if (finished || disposedRef.current) return;
+        if (finished || !isCurrent()) return;
         try {
           const refreshed = await api.conversation(conversationId);
+          if (!isCurrent()) return;
           if (!finished && selectedConversationIdRef.current === conversationId) {
             dispatch({ type: "SET_CONVERSATION", value: null, transform: (current) => syncPersistedAssistantRun(current, refreshed, runId) });
           }
         } catch {
           // SSE remains the primary transport; a later poll can recover transient API failures.
         } finally {
-          if (!finished && !disposedRef.current) activeWebPollTimersRef.current.set(runId, window.setTimeout(() => void pollPersistedReply(), 750));
+          if (!finished && isCurrent()) activeWebPollTimersRef.current.set(runId, window.setTimeout(() => void pollPersistedReply(), 750));
         }
       };
       activeWebPollTimersRef.current.set(runId, window.setTimeout(() => void pollPersistedReply(), 750));
     }
     const stream = api.events(runId, (event) => {
+      if (!isCurrent()) return;
       const sequence = event.sequence;
       if (sequence !== null) {
         const last = lastEventSequenceRef.current.get(runId) ?? 0;
@@ -372,7 +384,9 @@ export function useRunLifecycle({
   }
 
   async function send(content: string, capabilityRefs: string[] = [], attachments: MessageAttachment[] = [], agentMode?: AgentMode, explicitAgent?: string) {
-    if (!state.conversation || (!content.trim() && attachments.length === 0) || state.isLoadingConversation || isArchivedConversation) return;
+    const lifetime = lifetimeRef.current;
+    const isCurrent = () => !disposedRef.current && lifetimeRef.current === lifetime;
+    if (!isCurrent() || !state.conversation || (!content.trim() && attachments.length === 0) || state.isLoadingConversation || isArchivedConversation) return;
     const conversationId = state.conversation.conversation.id;
     const messageContent = content.trim();
     shouldFollowTranscriptRef.current = true;
@@ -380,6 +394,7 @@ export function useRunLifecycle({
     dispatch({ type: "SET_CONVERSATION", value: null, transform: (current) => current.conversation.id === conversationId ? { ...current, messages: [...current.messages, optimistic] } : current });
     try {
       const result = await api.send(conversationId, messageContent, capabilityRefs, attachments.map((attachment) => attachment.id), agentMode, explicitAgent);
+      if (!isCurrent()) return;
       const runResult = result.run;
       if (!result.message?.id || !runResult?.id) throw new Error(t("chat.invalidRuntimeResponse"));
       if (pendingConversationResultsRef) {
@@ -397,6 +412,7 @@ export function useRunLifecycle({
       dispatch({ type: "SET_CONVERSATION", value: null, transform: (current) => current.conversation.id === conversationId ? { ...current, conversation: { ...current.conversation, active_run_status: runResult.status } } : current });
       if (!result.queued) watchRun(conversationId, runResult.id);
     } catch (error) {
+      if (!isCurrent()) return;
       dispatch({ type: "SET_CONVERSATION", value: null, transform: (current) => current.conversation.id === conversationId ? {
         ...current,
         messages: current.messages.filter((message) => message.id !== optimistic.id),
@@ -407,7 +423,9 @@ export function useRunLifecycle({
   }
 
   async function cancel() {
-    if (!state.conversation || !selectedConversationActiveRunId || isCancellingSelectedRun) return;
+    const lifetime = lifetimeRef.current;
+    const isCurrent = () => !disposedRef.current && lifetimeRef.current === lifetime;
+    if (!isCurrent() || !state.conversation || !selectedConversationActiveRunId || isCancellingSelectedRun) return;
     const conversationId = state.conversation.conversation.id;
     const runId = selectedConversationActiveRunId;
     dispatch({ type: "SET", key: "cancellingRunIds", value: new Set(state.cancellingRunIds).add(runId) });
@@ -423,8 +441,10 @@ export function useRunLifecycle({
     } finally {
       window.clearTimeout(timer);
     }
+    if (!isCurrent()) return;
     try {
       const refreshed = await api.conversation(conversationId);
+      if (!isCurrent()) return;
       if (selectedConversationIdRef.current === conversationId) dispatch({ type: "SET_CONVERSATION", value: refreshed });
       const nextRun = activeRun(refreshed.runs);
       if (!nextRun || nextRun.id !== runId) {
@@ -434,8 +454,9 @@ export function useRunLifecycle({
         settleLiveAssistant(conversationId, runId);
       }
     } catch {
-      settleLiveAssistant(conversationId, runId);
+      if (isCurrent()) settleLiveAssistant(conversationId, runId);
     } finally {
+      if (!isCurrent()) return;
       dispatch({ type: "SET", key: "cancellingRunIds", value: (() => { const next = new Set(state.cancellingRunIds); next.delete(runId); return next; })() });
       if (cancelError && selectedConversationIdRef.current === conversationId) {
         dispatch({ type: "SET", key: "notice", value: cancelError.name === "AbortError" ? t("chat.stopTimedOut") : cancelError.message });

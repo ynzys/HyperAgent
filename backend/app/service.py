@@ -5,6 +5,7 @@ import hashlib
 import json
 import logging
 import threading
+import weakref
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -111,12 +112,38 @@ class RuntimeService:
         self.store.prune_terminal_reasoning()
         self.adapter = DeepAgentsAdapter(store.path.parent / "runtime")
         self.attachments = attachment_service or AttachmentService(store, store.path.parent / "runtime")
+        self._closing = False
+        self._queue_tasks: set[asyncio.Task] = set()
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._cancel_events: dict[str, threading.Event] = {}
-        self._locks: dict[str, asyncio.Lock] = {}
-        self._lifecycle_locks: dict[str, asyncio.Lock] = {}
+        self._locks: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
+        self._lifecycle_locks: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
         self._event_subscribers: set[asyncio.Queue[dict[str, Any]]] = set()
         self._reconcile_checkpoint_compactions()
+
+    async def shutdown(self) -> None:
+        self._closing = True
+        for event in self._cancel_events.values():
+            event.set()
+        tasks = tuple(self._tasks.items())
+        for _, task in tasks:
+            task.cancel()
+        for task in tuple(self._queue_tasks):
+            task.cancel()
+        await asyncio.gather(*(self._interrupt_run_transport(run_id, task) for run_id, task in tasks), return_exceptions=True)
+        await asyncio.gather(*(task for _, task in tasks), *tuple(self._queue_tasks), return_exceptions=True)
+        # Done callbacks persist cancellation before the database can be closed.
+        await asyncio.sleep(0)
+        shutdown_adapter = getattr(self.adapter, "shutdown", None)
+        if callable(shutdown_adapter):
+            await shutdown_adapter()
+        else:
+            close = getattr(self.adapter, "close_mcp_connections", None)
+            if callable(close):
+                await asyncio.to_thread(close)
+        self._event_subscribers.clear()
+        self._locks.clear()
+        self._lifecycle_locks.clear()
 
     def _partition_capability_refs(self, capability_refs: tuple[str, ...]) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
         """Validate the shared capability input while keeping each capability type separate."""
@@ -654,6 +681,8 @@ class RuntimeService:
         im_source: dict[str, Any] | None = None,
     ):
         """Persist a Run and start it when it reaches the front of the queue."""
+        if self._closing:
+            raise RuntimeError("Runtime is shutting down")
 
         async with self._lifecycle_lock(conversation_id):
             kind, user_message, run = await asyncio.to_thread(
@@ -731,6 +760,8 @@ class RuntimeService:
 
     async def decide_approval(self, approval_id: str, decision: ApprovalDecision):
         """Resume a Deep Agents tool-call interrupt with its native decision."""
+        if self._closing:
+            raise RuntimeError("Runtime is shutting down")
 
         approval = self.store.approval(approval_id)
         run = self.store.run(approval.run_id)
@@ -845,6 +876,8 @@ class RuntimeService:
 
     async def compact(self, conversation_id: str) -> ManualCompactionResult:
         """Compact one idle conversation without creating a user-facing Run."""
+        if self._closing:
+            raise RuntimeError("Runtime is shutting down")
 
         async with self._lifecycle_lock(conversation_id):
             conversation = self.store.conversation_summary(conversation_id)
@@ -982,6 +1015,8 @@ class RuntimeService:
         return self.store.application_settings().enable_general_purpose_subagent
 
     def _launch_run(self, run) -> None:
+        if self._closing:
+            raise RuntimeError("Runtime is shutting down")
         cancel_event = threading.Event()
         inputs = self.store.run_input_messages(run.id)
         if not inputs:
@@ -1005,6 +1040,8 @@ class RuntimeService:
         self._publish_run_event("run.started", run.conversation_id, run.id, RunStatus.RESOLVING.value)
 
     def _start_next_queued_run_locked(self, conversation_id: str):
+        if self._closing:
+            return None
         if self.store.has_executing_run(conversation_id) or any(
             not task.done() and self.store.run(run_id).conversation_id == conversation_id
             for run_id, task in self._tasks.items()
@@ -1111,7 +1148,10 @@ class RuntimeService:
         # One place to close the loop for every terminal path: success, failure,
         # cancellation or an approval wait all leave `_execute` through here.
         self._publish_run_event("run.finished", run.conversation_id, run_id, run.status.value)
-        asyncio.get_running_loop().create_task(self._start_next_queued_run(run.conversation_id))
+        if not self._closing:
+            queued = asyncio.create_task(self._start_next_queued_run(run.conversation_id))
+            self._queue_tasks.add(queued)
+            queued.add_done_callback(self._queue_tasks.discard)
 
     async def _execute(
         self,

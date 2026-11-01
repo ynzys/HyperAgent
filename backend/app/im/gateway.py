@@ -11,6 +11,7 @@ import secrets
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any, Protocol
 
+from ..resource_limits import join_thread
 from .bindings import BindingRegistry, KeyedAsyncLockPool
 from .contracts import ImEndpoint
 from .approval_interactions import ApprovalInteractionRegistry, approval_card_payload
@@ -147,7 +148,7 @@ class ConversationIngress:
             binding = await self.registry.binding_for_endpoint(endpoint.key)
             if binding is None or binding.endpoint.key != endpoint.key or binding.state != "active":
                 raise ValueError("The IM endpoint is not actively bound")
-            existing = await asyncio.to_thread(self.store.im_inbound_result, endpoint.key, platform_message_id)
+            existing = await join_thread(self.store.im_inbound_result, endpoint.key, platform_message_id)
             if existing is not None:
                 return {"duplicate": True, "conversation_id": binding.conversation_id}
             safe_source_metadata = {
@@ -298,7 +299,7 @@ class ImGateway:
     async def _send_join_context(self, binding, *, allow_joining: bool) -> tuple[str, str | None]:
         summary_error: str | None = None
         try:
-            messages = await asyncio.to_thread(
+            messages = await join_thread(
                 self.store.conversation_user_assistant_messages, binding.conversation_id,
             )
             recent_messages = [
@@ -370,10 +371,11 @@ class ImGateway:
 
     async def stop_delivery_worker(self) -> None:
         task, self._delivery_worker = self._delivery_worker, None
-        if task is None:
-            return
-        task.cancel()
-        await asyncio.gather(task, return_exceptions=True)
+        tasks = tuple(self._relay_tasks.values()) + ((task,) if task else ())
+        for pending in tasks:
+            pending.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        self._relay_tasks.clear()
 
     def wake_delivery_worker(self) -> None:
         self._delivery_wakeup.set()
@@ -396,7 +398,7 @@ class ImGateway:
         delivery_error = error if isinstance(error, ImDeliveryError) else None
         if delivery_error is not None:
             error = delivery_error.as_text()
-        await asyncio.to_thread(self.store.finalize_im_delivery, delivery_key, status, error)
+        await join_thread(self.store.finalize_im_delivery, delivery_key, status, error)
         if status != "failed":
             return
         if delivery_error is not None:
@@ -406,7 +408,7 @@ class ImGateway:
                     delivery_key, delivery_error.category, error,
                 )
                 return
-        attempts = await asyncio.to_thread(self.store.im_delivery_attempts, delivery_key)
+        attempts = await join_thread(self.store.im_delivery_attempts, delivery_key)
         if attempts >= 5:
             logger.error("IM delivery permanently failed delivery_key=%s attempts=%d error=%s", delivery_key, attempts, error)
             return
@@ -416,7 +418,7 @@ class ImGateway:
             if match:
                 retry_after = int(match.group(1))
         delay = min(300, retry_after if retry_after is not None else 5 * (2 ** max(0, attempts - 1)))
-        await asyncio.to_thread(self.store.schedule_im_delivery_retry, delivery_key, error, delay)
+        await join_thread(self.store.schedule_im_delivery_retry, delivery_key, error, delay)
         logger.warning(
             "IM delivery scheduled for retry delivery_key=%s attempt=%d delay=%ss retry_after=%s error=%s",
             delivery_key, attempts, delay, retry_after, error,
@@ -425,7 +427,7 @@ class ImGateway:
     async def recover_pending_deliveries(self) -> int:
         """Resume durable IM deliveries without recreating long-lived bindings."""
 
-        rows = await asyncio.to_thread(self.store.pending_im_deliveries)
+        rows = await join_thread(self.store.pending_im_deliveries)
         recovered = 0
         for row in rows:
             try:
@@ -434,7 +436,7 @@ class ImGateway:
                 if not isinstance(payload, dict):
                     raise ValueError("The persisted IM delivery payload is not an object")
             except (TypeError, ValueError, json.JSONDecodeError) as exc:
-                await asyncio.to_thread(
+                await join_thread(
                     self.store.finalize_im_delivery,
                     row["delivery_key"], "failed", f"Invalid persisted IM delivery: {str(exc)[:300]}",
                 )
@@ -445,7 +447,7 @@ class ImGateway:
                 binding.conversation_id != row["conversation_id"]
                 or binding.generation != row["generation"]
             ):
-                await asyncio.to_thread(
+                await join_thread(
                     self.store.finalize_im_delivery,
                     row["delivery_key"], "skipped_unbound", "The endpoint binding changed before delivery recovery",
                 )
@@ -459,7 +461,7 @@ class ImGateway:
             async def deliver() -> None:
                 await self.transport.send(endpoint, payload)
 
-            started = await asyncio.to_thread(self.store.start_im_delivery, row["delivery_key"])
+            started = await join_thread(self.store.start_im_delivery, row["delivery_key"])
             if not started:
                 continue
             status, error = "delivered", None
@@ -488,7 +490,7 @@ class ImGateway:
         }, exclude_endpoint_key=exclude_endpoint_key)
 
     async def _relay_run(self, run_id: str) -> None:
-        run = await asyncio.to_thread(self.store.run, run_id)
+        run = await join_thread(self.store.run, run_id)
         cursor = 0
         terminal = {"succeeded", "failed", "cancelled", "interrupted"}
         initial_snapshot = await self.registry.snapshot(run.conversation_id)
@@ -522,7 +524,7 @@ class ImGateway:
                     if aggregate_deltas:
                         await flush_assistant(cursor)
                     await self._fanout(run_id, run.conversation_id, cursor, event.kind, event.payload)
-            run = await asyncio.to_thread(self.store.run, run_id)
+            run = await join_thread(self.store.run, run_id)
             if run.status.value not in terminal:
                 await asyncio.sleep(0.05)
         if aggregate_deltas:
@@ -553,7 +555,7 @@ class ImGateway:
                 delivery_key = hashlib.sha256(
                     f"{run_id}:{sequence}:{binding.endpoint.key}:{binding.generation}:{kind}:{serialized}".encode(),
                 ).hexdigest()
-                claimed = await asyncio.to_thread(
+                claimed = await join_thread(
                     self.store.claim_im_delivery,
                     delivery_key=delivery_key, run_id=run_id, conversation_id=conversation_id,
                     endpoint_key=binding.endpoint.key, generation=binding.generation, kind=kind,
@@ -561,7 +563,7 @@ class ImGateway:
                 )
                 if not claimed:
                     continue
-                started = await asyncio.to_thread(self.store.start_im_delivery, delivery_key)
+                started = await join_thread(self.store.start_im_delivery, delivery_key)
                 if not started:
                     continue
                 status, error = "delivered", None
@@ -588,13 +590,13 @@ class ImGateway:
     async def decide_approval(
         self, approval_id: str, endpoint_key: str, actor_id: str, decision,
     ):
-        approval = await asyncio.to_thread(self.store.approval, approval_id)
-        run = await asyncio.to_thread(self.store.run, approval.run_id)
+        approval = await join_thread(self.store.approval, approval_id)
+        run = await join_thread(self.store.run, approval.run_id)
         binding = await self.registry.binding_for_endpoint(endpoint_key)
         if binding is None or binding.state != "active" or binding.conversation_id != run.conversation_id:
             raise ValueError("The approving endpoint is not bound to this Conversation")
         decided = await self.service.decide_approval(approval_id, decision)
-        await asyncio.to_thread(
+        await join_thread(
             self.store.record_im_approval_decision,
             approval_id, endpoint_key, actor_id, decision.value,
         )

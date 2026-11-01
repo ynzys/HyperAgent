@@ -21,6 +21,7 @@ import sys
 import tempfile
 
 import threading
+import weakref
 import time
 from types import SimpleNamespace
 import httpx
@@ -30,6 +31,8 @@ from typing import Any, Iterator, Literal, Mapping
 from urllib.parse import urlsplit, urlunsplit
 from uuid import UUID
 
+from .resource_limits import BoundedCache
+from .project_scripts import _terminate_process_tree
 from .product import LOGGER_NAME, PRODUCT_NAME, TEMP_ATTACHMENT_PREFIX, env_name
 
 logger = logging.getLogger(f"{LOGGER_NAME}.runtime")
@@ -2045,6 +2048,7 @@ def _local_shell_backend_for_policy(
     root_dir: Path,
     skill_sources: SkillSources | None = None,
     agent_script_root: Path | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> Any:
     """Create a LocalShellBackend with execution-time DENY guardrails.
 
@@ -2216,19 +2220,34 @@ def _local_shell_backend_for_policy(
                         stdin=subprocess.DEVNULL,
                         env=self._env,
                         cwd=str(self.cwd),
+                        start_new_session=os.name != "nt",
                     )
                     try:
-                        process.wait(timeout=effective_timeout)
+                        if cancel_event is None:
+                            process.wait(timeout=effective_timeout)
+                        else:
+                            deadline = time.monotonic() + effective_timeout
+                            while True:
+                                if cancel_event.is_set():
+                                    _terminate_process_tree(process)
+                                    return ExecuteResponse(output="Command cancelled", exit_code=130, truncated=False)
+                                remaining = deadline - time.monotonic()
+                                if remaining <= 0:
+                                    raise subprocess.TimeoutExpired(command, effective_timeout)
+                                try:
+                                    process.wait(timeout=min(0.2, remaining))
+                                    break
+                                except subprocess.TimeoutExpired:
+                                    continue
                     except subprocess.TimeoutExpired:
-                        process.kill()
-                        process.wait()
+                        _terminate_process_tree(process)
                         raise
                     output_file.seek(0)
-                    output = decode_output(output_file.read()) or "<no output>"
+                    raw_output = output_file.read(self._max_output_bytes + 1)
+                    truncated = len(raw_output) > self._max_output_bytes
+                    output = decode_output(raw_output[:self._max_output_bytes]) or "<no output>"
 
-                truncated = False
-                if len(output) > self._max_output_bytes:
-                    output = output[: self._max_output_bytes]
+                if truncated:
                     output += f"\n\n... Output truncated at {self._max_output_bytes} bytes."
                     truncated = True
                 if process.returncode != 0:
@@ -3634,13 +3653,15 @@ class DeepAgentsAdapter:
     def __init__(self, runtime_dir: Path) -> None:
         self.runtime_dir = runtime_dir
         self.runtime_dir.mkdir(parents=True, exist_ok=True)
-        self._thread_locks: dict[str, threading.Lock] = {}
+        self._thread_locks: weakref.WeakValueDictionary[str, threading.Lock] = weakref.WeakValueDictionary()
         self._thread_locks_guard = threading.Lock()
         self._active_clients: dict[str, Any] = {}
         self._active_clients_guard = threading.Lock()
         self._active_tool_bundles: dict[str, ToolBundle] = {}
         self._active_tool_bundles_guard = threading.Lock()
-        self._effective_context_cache: dict[str, tuple[str, EffectiveThreadContext | None]] = {}
+        self._effective_context_cache = BoundedCache()
+        self._closing = False
+        self._workers: set[asyncio.Task] = set()
         self._effective_context_cache_guard = threading.Lock()
         self._persistent_mcp_toolsets: dict[tuple[str, str | None, tuple[str, ...], str], McpRunToolSet] = {}
         self._retiring_mcp_toolsets: dict[int, McpRunToolSet] = {}
@@ -3941,6 +3962,8 @@ class DeepAgentsAdapter:
         )
 
     def close_mcp_connections(self) -> None:
+        with self._effective_context_cache_guard:
+            self._effective_context_cache.clear()
         with self._persistent_mcp_guard:
             toolsets = tuple({
                 id(toolset): toolset
@@ -3956,6 +3979,32 @@ class DeepAgentsAdapter:
                 toolset.close()
             except Exception:
                 logger.warning("Unable to close persistent MCP connection", exc_info=True)
+
+    def maintain_resources(self) -> None:
+        with self._effective_context_cache_guard:
+            self._effective_context_cache.prune()
+        self._reap_idle_mcp_toolsets()
+        with self._persistent_mcp_guard:
+            for key, toolset in tuple(self._retiring_mcp_toolsets.items()):
+                if getattr(toolset, "closed", False):
+                    self._retiring_mcp_toolsets.pop(key, None)
+
+    async def shutdown(self) -> None:
+        with self._effective_context_cache_guard:
+            self._closing = True
+        with self._active_clients_guard:
+            run_ids = set(self._active_clients)
+        with self._active_tool_bundles_guard:
+            run_ids.update(self._active_tool_bundles)
+        try:
+            await asyncio.wait_for(asyncio.gather(*(asyncio.to_thread(self.cancel_run, run_id) for run_id in run_ids), return_exceptions=True), timeout=5)
+        except TimeoutError:
+            logger.warning("Native transport cleanup exceeded shutdown deadline")
+        if self._workers:
+            _, pending = await asyncio.wait(tuple(self._workers), timeout=5)
+            if pending:
+                logger.warning("%d native model workers still draining after shutdown deadline", len(pending))
+        await asyncio.to_thread(self.close_mcp_connections)
 
     def _thread_lock(self, thread_id: str) -> threading.Lock:
         with self._thread_locks_guard:
@@ -4145,7 +4194,8 @@ class DeepAgentsAdapter:
             event_fingerprint=previous_context.event_fingerprint,
         )
         with self._effective_context_cache_guard:
-            self._effective_context_cache[thread_id] = (checkpoint_id, context)
+            if not self._closing:
+                self._effective_context_cache[thread_id] = (checkpoint_id, context)
 
     def effective_context(self, thread_id: str) -> EffectiveThreadContext | None:
         """Reconstruct the post-compaction context without creating a model request.
@@ -4210,7 +4260,8 @@ class DeepAgentsAdapter:
             return None
 
         with self._effective_context_cache_guard:
-            self._effective_context_cache[thread_id] = (checkpoint_id, context)
+            if not self._closing:
+                self._effective_context_cache[thread_id] = (checkpoint_id, context)
         return context
 
     def _load_runtime_dependencies(self) -> tuple[Any, ...]:
@@ -4471,6 +4522,7 @@ class DeepAgentsAdapter:
                             root_dir=request.project_path,
                             skill_sources=request.skill_sources if parent_skills_enabled else None,
                             agent_script_root=agent_script_root,
+                            cancel_event=request.cancel_event,
                         )
                     agent_skill_routes = {}
                     if skills_enabled:
@@ -5159,6 +5211,8 @@ class DeepAgentsAdapter:
                     publish("done")
 
             worker = asyncio.create_task(asyncio.to_thread(run_sync_agent))
+            self._workers.add(worker)
+            worker.add_done_callback(self._workers.discard)
             stream_guard = BaseChatStreamGuard() if request.permission_policy is None else None
             last_metadata: Any = {}
             pending_delta = ""
@@ -5245,18 +5299,19 @@ class DeepAgentsAdapter:
                             yield event
                         for event in flush_reasoning():
                             yield event
-                        await worker
+                        await asyncio.shield(worker)
                         raise payload
                     else:
                         for event in flush_reasoning():
                             yield event
-                        await worker
+                        await asyncio.shield(worker)
                         break
             finally:
                 consumer_detached.set()
                 get_chunk.cancel()
-                if not worker.done():
-                    worker.cancel()
+                await asyncio.gather(get_chunk, return_exceptions=True)
+                # Cancelling a to_thread task hides a still-running native worker.
+                # Keep ownership until the actual thread returns; shutdown interrupts transports.
             trailing_text = stream_guard.finish() if stream_guard else []
             for safe_text in trailing_text:
                 pending_delta += safe_text

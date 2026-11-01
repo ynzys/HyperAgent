@@ -1,0 +1,22 @@
+[Unit]
+Description=HydroAgent independent website publisher
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=hydroagent-web
+Group=hydroagent-web
+EnvironmentFile=-/etc/hydroagent-web/web.env
+ExecStart=/opt/hydroagent-web/bin/hydroagent-publisher
+Restart=on-failure
+RestartSec=5
+KillMode=control-group
+TimeoutStopSec=15
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ReadWritePaths=/var/lib/hydroagent-web /var/log/hydroagent-web
+
+[Install]
+WantedBy=multi-user.target

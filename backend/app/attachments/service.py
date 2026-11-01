@@ -24,6 +24,7 @@ from .transcription import TRANSCRIBER_ID, TRANSCRIBER_VERSION, TranscriptionRes
 from .video import extract_video_audio, understand_video, validate_video_time_range
 from .storage import AttachmentStorage
 from ..store import Store
+from ..resource_limits import KeyedLockPool
 
 
 _DRAFT_CLEANUP_INTERVAL_SECONDS = 60 * 60
@@ -37,12 +38,9 @@ class AttachmentService:
         self.storage = AttachmentStorage(runtime_dir / "message-attachments")
         self.extraction_storage = AttachmentStorage(runtime_dir / "message-extractions")
         self._draft_cleanup_lock = Lock()
-        self._transcription_locks_guard = Lock()
-        self._transcription_locks: dict[str, Lock] = {}
-        self._text_extraction_locks_guard = Lock()
-        self._text_extraction_locks: dict[str, Lock] = {}
-        self._video_locks_guard = Lock()
-        self._video_locks: dict[str, Lock] = {}
+        self._transcription_locks = KeyedLockPool()
+        self._text_extraction_locks = KeyedLockPool()
+        self._video_locks = KeyedLockPool()
         self._last_draft_cleanup = float("-inf")
         self._cleanup_orphan_uploads()
         self.cleanup_drafts_if_due()
@@ -179,9 +177,7 @@ class AttachmentService:
         """Return one persisted extraction, deduplicating concurrent first reads."""
 
         lock_key = f"{attachment.id}:{attachment.sha256}:{EXTRACTOR_VERSION}"
-        with self._text_extraction_locks_guard:
-            lock = self._text_extraction_locks.setdefault(lock_key, Lock())
-        with lock:
+        with self._text_extraction_locks.hold(lock_key):
             return self._ensure_text_extraction(attachment)
 
     def _ensure_text_extraction(self, attachment: StoredAttachment) -> str | None:
@@ -271,9 +267,7 @@ class AttachmentService:
             f"{profile.get('protocol', 'auto') if profile else 'cached'}".encode("utf-8")
         ).hexdigest()[:20]
         lock_key = f"{attachment.id}:{fingerprint}"
-        with self._transcription_locks_guard:
-            lock = self._transcription_locks.setdefault(lock_key, Lock())
-        with lock:
+        with self._transcription_locks.hold(lock_key):
             return self._ensure_audio_transcription(attachment, profile, api_key)
 
     def _ensure_audio_transcription(
@@ -387,9 +381,7 @@ class AttachmentService:
             f"{max(0.0, start_seconds):.3f}\n{end_seconds}\nvideo-audio-1".encode("utf-8")
         ).hexdigest()[:20]
         lock_key = f"{attachment.id}:video-audio:{fingerprint}"
-        with self._transcription_locks_guard:
-            lock = self._transcription_locks.setdefault(lock_key, Lock())
-        with lock:
+        with self._transcription_locks.hold(lock_key):
             return self._ensure_video_audio_transcription(
                 attachment, profile, api_key, start_seconds=start_seconds,
                 end_seconds=end_seconds, fingerprint=fingerprint,
@@ -538,9 +530,7 @@ class AttachmentService:
         ).hexdigest()[:20]
         version = f"video:{fingerprint}"
         lock_key = f"{attachment.id}:{version}"
-        with self._video_locks_guard:
-            lock = self._video_locks.setdefault(lock_key, Lock())
-        with lock:
+        with self._video_locks.hold(lock_key):
             saved = self.store.attachment_extraction(attachment.id, "video_understanding", attachment.sha256, version)
             if saved is not None and saved["result_storage_key"]:
                 try:

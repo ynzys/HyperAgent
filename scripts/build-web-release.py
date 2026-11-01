@@ -84,7 +84,7 @@ def stage(version: str, *, architecture: str, skip_frontend_build: bool) -> Path
         "Persistent data: /var/lib/hydroagent-web\n",
         encoding="utf-8",
     )
-    for path in (package_root / "bin" / "hydroagent-web", package_root / "install.sh",
+    for path in (package_root / "bin" / "hydroagent-web", package_root / "bin" / "hydroagent-publisher", package_root / "install.sh",
                  package_root / "uninstall.sh", package_root / "check-server.sh"):
         path.chmod(0o755)
     return package_root

@@ -122,6 +122,8 @@ class PublisherClient:
             return self.status()
         except (OSError, ValueError, RuntimeError):
             pass
+        if env("PUBLISH_SUPERVISED", "0") == "1":
+            raise RuntimeError("Publisher is supervised by systemd; inspect hydroagent-publisher.service")
         with startup_lock(self.root):
             try:
                 return self.status()

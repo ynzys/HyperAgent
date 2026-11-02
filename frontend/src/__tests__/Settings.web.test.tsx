@@ -9,7 +9,7 @@ vi.mock("../product", async (importOriginal) => ({
 }));
 
 vi.mock("../WebAuthGate", () => ({
-  WebAuthGate: ({ accessKeysOnly = false }: { accessKeysOnly?: boolean }) => <><header className="settings-page-header"><h1>{accessKeysOnly ? "API Key" : "账号"}</h1></header><div data-testid={accessKeysOnly ? "embedded-access-key-content" : "embedded-account-content"}>{accessKeysOnly ? "密钥内容" : "账号内容"}</div></>,
+  WebAuthGate: ({ accessKeysOnly = false, passwordOnly = false }: { accessKeysOnly?: boolean; passwordOnly?: boolean }) => <><header className="settings-page-header"><h1>{passwordOnly ? "密码管理" : accessKeysOnly ? "API Key" : "账号"}</h1></header><div data-testid={passwordOnly ? "embedded-password-content" : accessKeysOnly ? "embedded-access-key-content" : "embedded-account-content"}>{passwordOnly ? "密码表单" : accessKeysOnly ? "密钥内容" : "账号内容"}</div></>,
 }));
 
 vi.mock("../ScheduleSettings", () => ({
@@ -108,6 +108,31 @@ describe("Web Settings", () => {
     expect(screen.getByRole("heading", { name: "API Key", level: 1 })).toBeInTheDocument();
     expect(screen.getByTestId("embedded-access-key-content")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "API Key" })).toHaveAttribute("aria-current", "page");
+  });
+
+  it("opens password management from a dedicated settings section", () => {
+    render(<Settings
+      profiles={[]}
+      theme="dark"
+      resolvedTheme="dark"
+      accent="neutral"
+      chatDensity="standard"
+      webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }}
+      webAccount={account}
+      onClose={vi.fn()}
+      onThemeChange={vi.fn()}
+      onAccentChange={vi.fn()}
+      onChatDensityChange={vi.fn()}
+      onWebCapabilityDefaultsChange={vi.fn()}
+      onSaved={vi.fn().mockResolvedValue(undefined)}
+      onPermissionSaved={vi.fn()}
+    />);
+
+    fireEvent.click(screen.getByRole("button", { name: "密码管理" }));
+
+    expect(screen.getByRole("heading", { name: "密码管理", level: 1 })).toBeInTheDocument();
+    expect(screen.getByTestId("embedded-password-content")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "密码管理" })).toHaveAttribute("aria-current", "page");
   });
 
   it("lets ordinary users open scheduled task management while keeping service configuration hidden", () => {

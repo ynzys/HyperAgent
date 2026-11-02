@@ -268,6 +268,21 @@ class WebDefaultModelBody(BaseModel):
     model_id: str = Field(min_length=1, max_length=512)
 
 
+class PasswordChangeBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=12, max_length=128)
+    new_password_confirm: str = Field(min_length=12, max_length=128)
+
+    @model_validator(mode="after")
+    def passwords_match(self):
+        if self.new_password != self.new_password_confirm:
+            raise ValueError("New passwords do not match")
+        if self.current_password == self.new_password:
+            raise ValueError("New password must differ from the current password")
+        return self
+
+
 class WebContextSettingsBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     auto_compact_threshold: float = Field(gt=0, lt=1)
@@ -968,6 +983,7 @@ def create_web_auth_router(
     verify_token_limit = SlidingWindowLimiter(limit=8, window_seconds=3600)
     reset_limit = SlidingWindowLimiter(limit=5, window_seconds=3600)
     reset_confirm_limit = SlidingWindowLimiter(limit=10, window_seconds=300)
+    password_change_limit = SlidingWindowLimiter(limit=5, window_seconds=300)
     reset_token_limit = SlidingWindowLimiter(limit=8, window_seconds=3600)
     access_key_limiter = SlidingWindowLimiter(limit=5, window_seconds=300)
     deliver = send_email or mailer.send_verification
@@ -1139,6 +1155,22 @@ def create_web_auth_router(
     async def me(request: Request):
         account = await _authenticated_account(request, store, session_cookie)
         return {"account": _account_payload(account, await asyncio.to_thread(store.service_grant, account.id))}
+
+    @router.put("/me/password")
+    async def change_my_password(body: PasswordChangeBody, request: Request, response: Response):
+        account = await _authenticated_account(request, store, session_cookie)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        if not password_change_limit.allow(f"{account.id}:{_client_ip(request)}"):
+            raise HTTPException(429, "Password change rate limit exceeded", headers={"Retry-After": "300"})
+        try:
+            await asyncio.to_thread(store.change_password, account.id, body.current_password, body.new_password)
+        except IdentityError as exc:
+            raise HTTPException(403, str(exc)) from exc
+        response.delete_cookie(session_cookie, path="/", secure=secure_cookies, httponly=True, samesite="lax")
+        response.delete_cookie(csrf_cookie, path="/", secure=secure_cookies, httponly=False, samesite="lax")
+        response.headers["Cache-Control"] = "no-store"
+        return {"message": "Password changed. Please sign in again."}
 
     @router.get("/me/default-model")
     async def get_my_default_model(request: Request):

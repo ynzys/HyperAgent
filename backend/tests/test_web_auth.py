@@ -1685,6 +1685,47 @@ def test_password_reset_is_generic_one_use_and_revokes_existing_sessions(tmp_pat
         store.close()
 
 
+def test_authenticated_password_change_requires_current_password_and_reauthenticates(tmp_path):
+    store, client = _client(tmp_path)
+    try:
+        _pending, verification_token = store.create_pending_account(
+            login="password-user", email="password@example.com", display_name="Password User",
+            password="original-password-123",
+        )
+        store.verify_email(verification_token)
+
+        login = client.post("/api/web/v1/auth/login", headers=_csrf(client), json={
+            "login": "password-user", "password": "original-password-123",
+        })
+        assert login.status_code == 200
+        _account, another_session = store.authenticate(login="password-user", password="original-password-123")
+        payload = {
+            "current_password": "wrong-password", "new_password": "replacement-password-123",
+            "new_password_confirm": "replacement-password-123",
+        }
+        wrong = client.put("/api/web/v1/auth/me/password", headers=_csrf(client), json=payload)
+        assert wrong.status_code == 403
+        assert client.get("/api/web/v1/auth/me").status_code == 200
+
+        payload["current_password"] = "original-password-123"
+        changed = client.put("/api/web/v1/auth/me/password", headers=_csrf(client), json=payload)
+        assert changed.status_code == 200
+        assert changed.json()["message"] == "Password changed. Please sign in again."
+        assert client.get("/api/web/v1/auth/me").status_code == 401
+        assert store.account_for_session(another_session) is None
+        assert store.authenticate(login="password-user", password="original-password-123") is None
+        assert store.authenticate(login="password-user", password="replacement-password-123") is not None
+
+        mismatch = client.put("/api/web/v1/auth/me/password", headers=_csrf(client), json={
+            "current_password": "original-password-123", "new_password": "replacement-password-456",
+            "new_password_confirm": "different-password-789",
+        })
+        assert mismatch.status_code == 422
+    finally:
+        client.close()
+        store.close()
+
+
 def test_csrf_requires_double_submit_and_exact_origin(tmp_path):
     store, client = _client(tmp_path, mailer=lambda *_: None)
     try:

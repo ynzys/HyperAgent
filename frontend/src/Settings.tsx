@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Bot, Check, Clock, Copy, CornerDownLeft, ExternalLink, Eye, EyeOff, Gauge, Globe, Grid2X2Plus, KeyRound, ListCollapse, LogOut, MessageSquare, Mic, Monitor, Moon, Palette, Rows3, Settings2, ShieldCheck, Sun, Trash2, Undo2, Zap, Download, Video, UserRound } from "lucide-react";
+import { Bot, Check, Clock, Copy, CornerDownLeft, ExternalLink, Eye, EyeOff, Gauge, Globe, Grid2X2Plus, KeyRound, ListCollapse, LockKeyhole, LogOut, MessageSquare, Mic, Monitor, Moon, Palette, Rows3, Settings2, ShieldCheck, Sun, Trash2, Undo2, Zap, Download, Video, UserRound } from "lucide-react";
 import { api, ModelCatalog, ModelProvider, PermissionPolicy, Profile, Project, ProjectPermissionPreset, ProtocolProbeOutcome, RequestProtocol, TransportMode, WebSearchProvider, WebAccount } from "./api";
 import type { AccentPreference, ChatDensity, ThemePreference } from "./appearance-types";
 import type { WebCapabilityDefaults } from "./web-defaults";
@@ -125,7 +125,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
   const permissionDetail = (preset: ProjectPermissionPreset) => IS_WEB_MODE
     ? t(preset === "controlled" ? "settings.permissionControlledDetailWeb" : "settings.permissionFullAccessDetailWeb")
     : t(preset === "controlled" ? "settings.permissionControlledDetail" : "settings.permissionFullAccessDetail");
-  const [section, setSection] = useState<"models" | "context" | "web" | "im" | "audio" | "video" | "environment" | "permissions" | "skills" | "agents" | "mcp" | "schedules" | "appearance" | "updates" | "account" | "accessKeys">(IS_WEB_MODE ? "account" : "models");
+  const [section, setSection] = useState<"models" | "context" | "web" | "im" | "audio" | "video" | "environment" | "permissions" | "skills" | "agents" | "mcp" | "schedules" | "appearance" | "updates" | "account" | "accessKeys" | "password">(IS_WEB_MODE ? "account" : "models");
   const [selectedId, setSelectedId] = useState<string | null>(
     profiles.find((profile) => profile.is_default)?.id || profiles[0]?.id || null,
   );
@@ -137,7 +137,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
   // Web users only receive settings that are meaningful for their own account
   // and projects. Keep the desktop surface unchanged and let administrators
   // retain the full service-level settings surface.
-  const userVisibleSections = new Set(["permissions", "appearance", "account", "accessKeys", "schedules"]);
+  const userVisibleSections = new Set(["permissions", "appearance", "account", "accessKeys", "password", "schedules"]);
 
   useEffect(() => {
     if (!IS_WEB_MODE || canManageServiceSettings || userVisibleSections.has(section)) return;
@@ -916,6 +916,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
         <span className="settings-navigation-label">{t("settings.title")}</span>
         <nav className="settings-navigation-list" aria-label={t("settings.sections")}>
           {canViewAccountSettings && <button type="button" className={section === "account" ? "selected" : ""} onClick={() => setSection("account")} aria-current={section === "account" ? "page" : undefined}><UserRound size={16} /><span>账号</span></button>}
+          {canViewAccountSettings && <button type="button" className={section === "password" ? "selected" : ""} onClick={() => setSection("password")} aria-current={section === "password" ? "page" : undefined}><LockKeyhole size={16} /><span>密码管理</span></button>}
           {canViewAccountSettings && <button type="button" className={section === "accessKeys" ? "selected" : ""} onClick={() => setSection("accessKeys")} aria-current={section === "accessKeys" ? "page" : undefined}><KeyRound size={16} /><span>API Key</span></button>}
           {canManageServiceSettings && <button type="button" className={section === "models" ? "selected" : ""} onClick={() => setSection("models")} aria-current={section === "models" ? "page" : undefined}><Settings2 size={16} /><span>{t("settings.models")}</span></button>}
           {canManageServiceSettings && <>
@@ -944,6 +945,8 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
     <section className="settings-content" aria-label={t("settings.title")}>
       {section === "account" ? <section className="settings-page">
         <WebAuthGate embedded embeddedAccount={webAccount} onAuthenticated={(account) => { onWebAccountChange?.(account); if (!account) onClose(); }} />
+      </section> : section === "password" ? <section className="settings-page">
+        <WebAuthGate embedded passwordOnly embeddedAccount={webAccount} onAuthenticated={(account) => { onWebAccountChange?.(account); if (!account) onClose(); }} />
       </section> : section === "accessKeys" ? <section className="settings-page">
         <WebAuthGate embedded accessKeysOnly embeddedAccount={webAccount} onAuthenticated={(account) => { onWebAccountChange?.(account); if (!account) onClose(); }} />
       </section> : section === "models" ? <section className="settings-page">

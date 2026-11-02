@@ -949,6 +949,47 @@ class WebIdentityStore:
             ).fetchone()
         return bool(row is not None and row["status"] == "active" and verify_password(row["password_hash"], password))
 
+    def change_password(self, account_id: str, current_password: str, new_password: str) -> None:
+        """Change an account password and revoke all browser sessions."""
+        new_password_hash = hash_password(new_password)
+        now = _stamp(_utcnow())
+        with self._lock:
+            try:
+                self._conn.execute("BEGIN IMMEDIATE")
+                row = self._conn.execute(
+                    "SELECT password_hash,status FROM web_accounts WHERE id=?",
+                    (account_id,),
+                ).fetchone()
+                if row is None or row["status"] != "active" or not verify_password(row["password_hash"], current_password):
+                    raise IdentityError("Current password is incorrect")
+                self._conn.execute(
+                    "UPDATE web_accounts SET password_hash=?,updated_at=? WHERE id=?",
+                    (new_password_hash, now, account_id),
+                )
+                session_hashes = [item[0] for item in self._conn.execute(
+                    "SELECT token_hash FROM auth_sessions WHERE account_id=? AND revoked_at IS NULL",
+                    (account_id,),
+                ).fetchall()]
+                self._revocations.revoke(session_hashes, revoked_at=now)
+                self._conn.execute(
+                    "UPDATE auth_sessions SET revoked_at=? WHERE account_id=? AND revoked_at IS NULL",
+                    (now, account_id),
+                )
+                self._conn.execute(
+                    "UPDATE account_action_tokens SET consumed_at=? WHERE account_id=? "
+                    "AND purpose='password_reset' AND consumed_at IS NULL",
+                    (now, account_id),
+                )
+                self._conn.execute(
+                    "INSERT INTO web_audit_events(id,account_id,action,result,created_at) "
+                    "VALUES(?,?,'account.password_changed','success',?)",
+                    (str(uuid.uuid4()), account_id, now),
+                )
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+
     def account(self, account_id: str) -> WebAccount | None:
         with self._lock:
             row = self._conn.execute("SELECT * FROM web_accounts WHERE id=?", (account_id,)).fetchone()

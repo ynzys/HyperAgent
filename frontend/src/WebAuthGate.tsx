@@ -51,7 +51,7 @@ function verificationTokenFromLocation(): string | null {
   return token || null;
 }
 
-export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = false, embeddedAccount = null, accessKeysOnly = false }: { onAuthenticated?: (account: WebAccount | null) => void; onEnterWorkspace?: () => void; embedded?: boolean; embeddedAccount?: WebAccount | null; accessKeysOnly?: boolean }) {
+export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = false, embeddedAccount = null, accessKeysOnly = false, passwordOnly = false }: { onAuthenticated?: (account: WebAccount | null) => void; onEnterWorkspace?: () => void; embedded?: boolean; embeddedAccount?: WebAccount | null; accessKeysOnly?: boolean; passwordOnly?: boolean }) {
   const [verificationToken] = useState(verificationTokenFromLocation);
   const [mode, setMode] = useState<AuthMode>(() => verificationTokenFromLocation() ? "verify" : "login");
   const [login, setLogin] = useState("");
@@ -78,6 +78,11 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
   const [mfaMessage, setMfaMessage] = useState<string | null>(null);
   const [mfaError, setMfaError] = useState<string | null>(null);
   const [passwordVisible, setPasswordVisible] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [newPasswordConfirm, setNewPasswordConfirm] = useState("");
+  const [passwordChangeError, setPasswordChangeError] = useState<string | null>(null);
+  const [passwordChangeBusy, setPasswordChangeBusy] = useState(false);
   const [permissions, setPermissions] = useState<WebPermissions | null>(null);
   const [projectNames, setProjectNames] = useState<Record<string, string>>({});
   const [permissionMessage, setPermissionMessage] = useState<string | null>(null);
@@ -192,6 +197,7 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
 
   useEffect(() => {
     if (!account) return;
+    if (passwordOnly) return;
     if (typeof api.projects === "function") {
       void api.projects().then((projects) => setProjectNames(Object.fromEntries(projects.map((project) => [project.id, project.display_name])))).catch(() => setProjectNames({}));
     }
@@ -212,10 +218,11 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
       });
       setModelAuthorizationOptions(options.filter((option, index, all) => all.findIndex((candidate) => candidate.scope === option.scope) === index));
     }).catch(() => setModelAuthorizationOptions([]));
-  }, [account, accessKeysOnly]);
+  }, [account, accessKeysOnly, passwordOnly]);
 
   useEffect(() => {
     if (!account) return;
+    if (passwordOnly) return;
     void api.webAuth.permissions().then(setPermissions).catch((requestError) => setPermissionMessage(requestError instanceof Error ? requestError.message : "权限目录读取失败"));
     void api.webAuth.accessKeys().then(({ items }) => setAccessKeys(items)).catch((requestError) => setAccessKeyError(requestError instanceof Error ? requestError.message : "API Key 读取失败"));
     if (!accessKeysOnly) {
@@ -225,7 +232,7 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
     }
     if (account.role === "admin") void api.webAuth.adminPermissionRequests().then(({ items }) => setAdminRequests(items)).catch(() => undefined);
     if (account.role === "admin") void api.webAuth.adminAccounts().then(({ items }) => setAdminAccounts(items)).catch(() => undefined);
-  }, [account, accessKeysOnly]);
+  }, [account, accessKeysOnly, passwordOnly]);
 
   async function saveDefaultModel() {
     const selected = visibleModelOptions.find((option) => option.scope === defaultModelDraft);
@@ -297,6 +304,25 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
       setError(requestError instanceof Error ? requestError.message : "Logout failed");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function changePassword(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setPasswordChangeBusy(true);
+    setPasswordChangeError(null);
+    try {
+      await api.webAuth.changePassword({ current_password: currentPassword, new_password: newPassword, new_password_confirm: newPasswordConfirm });
+      setAccount(null);
+      onAuthenticated?.(null);
+      setMessage("密码已修改，请使用新密码重新登录。");
+      setCurrentPassword("");
+      setNewPassword("");
+      setNewPasswordConfirm("");
+    } catch (requestError) {
+      setPasswordChangeError(requestError instanceof Error ? requestError.message : "密码修改失败");
+    } finally {
+      setPasswordChangeBusy(false);
     }
   }
 
@@ -557,9 +583,9 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
   if (busy && !error && !message) return <main className="web-auth-page"><div className="web-auth-panel"><p>{mode === "verify" ? "正在验证邮箱…" : mode === "mfa" ? "正在验证 MFA…" : "正在检查登录状态…"}</p></div></main>;
 
   if (account) return (
-    <main className={`${embedded ? "web-auth-embedded" : "web-auth-page web-auth-shell"}${accessKeysOnly ? " access-keys-only" : ""}`}>{!embedded && <aside className="web-auth-sidebar" aria-label="Web 后台导航"><div className="web-auth-brand">HydroAgent <span>Web</span></div><nav><a className="active" href="#permissions">权限与资源</a><a href="#keys">API Key</a><a href="#activity">运行与审计</a>{account.role === "admin" && <><a href="#authorization">账号授权</a><a href="#mfa">管理员 MFA</a><a href="#smtp">邮件服务</a></>}</nav><div className="web-auth-sidebar-account"><strong>{account.display_name}</strong><span>{account.role === "admin" ? "管理员" : "用户"}</span></div></aside>}<section className={`web-auth-panel web-auth-workspace${embedded ? " web-auth-embedded-content" : ""}`} aria-labelledby="web-auth-title">
-      {embedded ? <header className="settings-page-header web-auth-account-page-header"><div><span className="eyebrow">{accessKeysOnly ? "账号与权限 / API Key" : "权限与资源"}</span><h1>{accessKeysOnly ? "API Key" : "账号"}</h1><p>{accessKeysOnly ? "管理用于客户端和程序调用的 API Key。" : "查看当前账号信息、有效权限与项目归属。"}</p><p className="web-auth-account-identity">已登录：{account.display_name} · {account.role === "admin" ? "管理员" : "用户"}</p></div><button className="web-auth-secondary web-auth-logout-button" type="button" onClick={() => void logout()} disabled={busy} title="退出登录" aria-label="退出登录"><LogOut size={16} aria-hidden="true" /></button></header> : <div className="web-auth-header"><div><h1 id="web-auth-title">HydroAgent Web</h1><p className="web-auth-subtitle">已登录：{account.display_name} · {account.role === "admin" ? "管理员" : "用户"}</p></div><div className="web-auth-header-actions"><button className="web-auth-submit" type="button" onClick={() => onEnterWorkspace?.()}>进入工作区</button><button className="web-auth-secondary" type="button" onClick={() => void logout()} disabled={busy}>退出登录</button></div></div>}
-      {!accessKeysOnly && <section id="permissions" className="web-auth-section"><h2>我的权限与资源</h2><p className="web-auth-hint">这里只显示当前账号有效的服务授权和项目归属；申请批准前不会改变权限。</p>
+    <main className={`${embedded ? "web-auth-embedded" : "web-auth-page web-auth-shell"}${accessKeysOnly ? " access-keys-only" : ""}${passwordOnly ? " password-only" : ""}`}>{!embedded && <aside className="web-auth-sidebar" aria-label="Web 后台导航"><div className="web-auth-brand">HydroAgent <span>Web</span></div><nav><a className="active" href="#permissions">权限与资源</a><a href="#keys">API Key</a><a href="#activity">运行与审计</a>{account.role === "admin" && <><a href="#authorization">账号授权</a><a href="#mfa">管理员 MFA</a><a href="#smtp">邮件服务</a></>}</nav><div className="web-auth-sidebar-account"><strong>{account.display_name}</strong><span>{account.role === "admin" ? "管理员" : "用户"}</span></div></aside>}<section className={`web-auth-panel web-auth-workspace${embedded ? " web-auth-embedded-content" : ""}`} aria-labelledby="web-auth-title">
+      {embedded ? <header className="settings-page-header web-auth-account-page-header"><div><span className="eyebrow">{passwordOnly ? "账号 / 安全" : accessKeysOnly ? "账号与权限 / API Key" : "权限与资源"}</span><h1>{passwordOnly ? "密码管理" : accessKeysOnly ? "API Key" : "账号"}</h1><p>{passwordOnly ? "更新当前账号的登录密码。" : accessKeysOnly ? "管理用于客户端和程序调用的 API Key。" : "查看当前账号信息、有效权限与项目归属。"}</p><p className="web-auth-account-identity">已登录：{account.display_name} · {account.role === "admin" ? "管理员" : "用户"}</p></div><button className="web-auth-secondary web-auth-logout-button" type="button" onClick={() => void logout()} disabled={busy} title="退出登录" aria-label="退出登录"><LogOut size={16} aria-hidden="true" /></button></header> : <div className="web-auth-header"><div><h1 id="web-auth-title">HydroAgent Web</h1><p className="web-auth-subtitle">已登录：{account.display_name} · {account.role === "admin" ? "管理员" : "用户"}</p></div><div className="web-auth-header-actions"><button className="web-auth-submit" type="button" onClick={() => onEnterWorkspace?.()}>进入工作区</button><button className="web-auth-secondary" type="button" onClick={() => void logout()} disabled={busy}>退出登录</button></div></div>}
+      {!accessKeysOnly && !passwordOnly && <section id="permissions" className="web-auth-section"><h2>我的权限与资源</h2><p className="web-auth-hint">这里只显示当前账号有效的服务授权和项目归属；申请批准前不会改变权限。</p>
         {permissions && <div className="web-auth-summary"><div><span>API 使用</span><strong>{permissions.grant.api_enabled ? "已启用" : "未启用"}</strong></div><div><span>Token额度 / 月</span><strong>{permissions.grant.monthly_quota}</strong></div><div><span>并发上限</span><strong>{permissions.grant.concurrency_limit}</strong></div><div><span>项目数</span><strong>{permissions.projects.length}</strong></div></div>}
         {permissions && <div className="web-auth-columns"><div><h3>可用 Agent</h3><p>{permissions.grant.all_agents ? "全部 Agent" : permissions.grant.allowed_agents.length ? permissions.grant.allowed_agents.join("、") : "暂无已授权 Agent"}</p></div><div><h3>项目</h3><p>{permissions.projects.length ? permissions.projects.map((id) => projectNames[id] || id).join("、") : "暂无归属项目"}</p></div></div>}
         {permissions && <div className="web-auth-authorized-models"><h3>已授权模型</h3>{account.role === "admin" ? <p className="web-auth-hint">管理员默认拥有全部模型。</p> : visibleModelGroups.length ? visibleModelGroups.map((group) => <div className="web-auth-model-group" key={`visible-${group.key}`}><h4>{group.title}</h4><p>{group.options.map((option) => option.id).join("、")}</p></div>) : <p className="web-auth-hint">暂无已授权模型，请联系管理员开通服务权限。</p>}</div>}
@@ -583,6 +609,17 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
         <div className="web-auth-actions">
           {permissionActions.map((action) => <button key={action.kind} className="web-auth-secondary" type="button" onClick={() => void submitPermissionRequest(action.kind)} disabled={permissionBusy || action.disabled} title={action.disabledReason ?? undefined}>{action.label}</button>)}
         </div>
+      </section>}
+      {passwordOnly && <section id="password" className="web-auth-section web-auth-password-settings">
+        <h2>修改登录密码</h2>
+        <p className="web-auth-hint">修改密码后，所有已登录设备都会退出，需要使用新密码重新登录。</p>
+        {passwordChangeError && <p className="web-auth-error" role="alert">{passwordChangeError}</p>}
+        <form className="web-auth-password-form" onSubmit={(event) => void changePassword(event)}>
+          <label>当前登录密码<input type="password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} autoComplete="current-password" required maxLength={128} /></label>
+          <label>新密码<input type="password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} autoComplete="new-password" required minLength={12} maxLength={128} /></label>
+          <label>确认新密码<input type="password" value={newPasswordConfirm} onChange={(event) => setNewPasswordConfirm(event.target.value)} autoComplete="new-password" required minLength={12} maxLength={128} /></label>
+          <div className="web-auth-actions"><button className="web-auth-submit" type="submit" disabled={passwordChangeBusy || newPassword.length < 12 || newPassword !== newPasswordConfirm}>{passwordChangeBusy ? "正在修改…" : "修改密码"}</button></div>
+        </form>
       </section>}
       {accessKeysOnly && <section id="keys" className="web-auth-section">
         <h2>API Key</h2>

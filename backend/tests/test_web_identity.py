@@ -483,6 +483,35 @@ def test_password_verification_handles_bad_hash_without_leaking_errors():
     assert not verify_password("not-a-hash", "wrong-password")
 
 
+def test_change_password_verifies_current_password_and_revokes_all_sessions(tmp_path):
+    store = WebIdentityStore(tmp_path / "web-security.sqlite3")
+    try:
+        _pending, verification = store.create_pending_account(
+            login="password-user", email="password@example.com", display_name="Password User",
+            password="original-password-123",
+        )
+        account = store.verify_email(verification)
+        _account, first_session = store.authenticate(login="password-user", password="original-password-123")
+        _account, second_session = store.authenticate(login="password-user", password="original-password-123")
+
+        with pytest.raises(IdentityError, match="Current password is incorrect"):
+            store.change_password(account.id, "wrong-password", "replacement-password-123")
+        assert store.account_for_session(first_session) is not None
+
+        store.change_password(account.id, "original-password-123", "replacement-password-123")
+
+        assert store.account_for_session(first_session) is None
+        assert store.account_for_session(second_session) is None
+        assert store.authenticate(login="password-user", password="original-password-123") is None
+        assert store.authenticate(login="password-user", password="replacement-password-123") is not None
+        actions = [row[0] for row in store._conn.execute(
+            "SELECT action FROM web_audit_events WHERE account_id=? ORDER BY created_at,id", (account.id,)
+        )]
+        assert "account.password_changed" in actions
+    finally:
+        store.close()
+
+
 def test_disabling_and_deleting_accounts_revoke_sessions_and_protect_last_admin(tmp_path):
     store = WebIdentityStore(tmp_path / "web-security.sqlite3")
     try:

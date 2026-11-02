@@ -1179,6 +1179,7 @@ const webAuth = {
   permissions: () => webAuthRequest<WebPermissions>("/me/permissions"),
   defaultModel: () => webAuthRequest<{ default_model: WebDefaultModel | null }>("/me/default-model"),
   saveDefaultModel: (model: WebDefaultModel) => webAuthRequest<{ default_model: WebDefaultModel }>("/me/default-model", { method: "PUT", body: JSON.stringify(model) }),
+  changePassword: (input: { current_password: string; new_password: string; new_password_confirm: string }) => webAuthRequest<{ message: string }>("/me/password", { method: "PUT", body: JSON.stringify(input) }),
   requestPermission: (kind: WebPermissionRequest["kind"], payload: Record<string, unknown>) => webAuthRequest<{ request: WebPermissionRequest }>("/me/permission-requests", { method: "POST", body: JSON.stringify({ kind, payload }) }),
   accessKeys: () => webCatalogRequest<{ items: WebAccessKey[] }>("/me/access-keys"),
   createAccessKey: (input: WebAccessKeyCreate) => webCatalogRequest<{ access_key: string; item: WebAccessKey }>("/me/access-keys", { method: "POST", body: JSON.stringify(input) }),

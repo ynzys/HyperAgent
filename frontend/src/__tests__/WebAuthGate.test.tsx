@@ -4,7 +4,7 @@ import { api, type WebAccessKey, type WebAccount, type WebPermissionRequest } fr
 import { WebAuthGate } from "../WebAuthGate";
 
 vi.mock("../api", () => ({ api: { agents: vi.fn(), profiles: vi.fn(), profileModels: vi.fn(), projects: vi.fn(), webAuth: {
-  me: vi.fn(), login: vi.fn(), loginMfa: vi.fn(), permissions: vi.fn(), defaultModel: vi.fn(), saveDefaultModel: vi.fn(), accessKeys: vi.fn(), createAccessKey: vi.fn(), revokeAccessKey: vi.fn(), smtpSettings: vi.fn(), adminPermissionRequests: vi.fn(), adminAccounts: vi.fn(), adminAuthorization: vi.fn(), saveAuthorization: vi.fn(), reviewPermission: vi.fn(), adminMfaStatus: vi.fn(), beginAdminMfaEnrollment: vi.fn(), confirmAdminMfaEnrollment: vi.fn(), disableAdminMfa: vi.fn(),
+  me: vi.fn(), login: vi.fn(), loginMfa: vi.fn(), permissions: vi.fn(), defaultModel: vi.fn(), saveDefaultModel: vi.fn(), changePassword: vi.fn(), accessKeys: vi.fn(), createAccessKey: vi.fn(), revokeAccessKey: vi.fn(), smtpSettings: vi.fn(), adminPermissionRequests: vi.fn(), adminAccounts: vi.fn(), adminAuthorization: vi.fn(), saveAuthorization: vi.fn(), reviewPermission: vi.fn(), adminMfaStatus: vi.fn(), beginAdminMfaEnrollment: vi.fn(), confirmAdminMfaEnrollment: vi.fn(), disableAdminMfa: vi.fn(),
   logout: vi.fn(),
 } } }));
 
@@ -22,6 +22,7 @@ describe("embedded Web account settings", () => {
     vi.mocked(api.webAuth.permissions).mockResolvedValue(permissions);
     vi.mocked(api.webAuth.defaultModel).mockResolvedValue({ default_model: null });
     vi.mocked(api.webAuth.saveDefaultModel).mockResolvedValue({ default_model: { model_profile_id: "profile-b", model_id: "model-b" } });
+    vi.mocked(api.webAuth.changePassword).mockResolvedValue({ message: "Password changed. Please sign in again." });
     vi.mocked(api.webAuth.accessKeys).mockResolvedValue({ items: [] });
     vi.mocked(api.webAuth.createAccessKey).mockResolvedValue({ access_key: "ha.key_123.secret-once", item: accessKey });
     vi.mocked(api.webAuth.revokeAccessKey).mockResolvedValue({ item: { ...accessKey, status: "revoked", revoked_at: "2026-10-29T01:00:00Z" } });
@@ -40,6 +41,7 @@ describe("embedded Web account settings", () => {
 
     expect(screen.getByRole("heading", { name: "我的权限与资源" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "邮件服务（SMTP）" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "修改登录密码" })).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Web 后台导航")).not.toBeInTheDocument();
     expect(api.webAuth.me).not.toHaveBeenCalled();
   });
@@ -80,6 +82,30 @@ describe("embedded Web account settings", () => {
 
     await waitFor(() => expect(api.webAuth.logout).toHaveBeenCalledOnce());
     expect(onAuthenticated).toHaveBeenCalledWith(null);
+  });
+
+  it("changes the current user's password and returns them to login", async () => {
+    const onAuthenticated = vi.fn();
+    render(<WebAuthGate embedded passwordOnly embeddedAccount={account("admin")} onAuthenticated={onAuthenticated} />);
+
+    fireEvent.change(screen.getByLabelText("当前登录密码"), { target: { value: "current-password-123" } });
+    fireEvent.change(screen.getByLabelText("新密码"), { target: { value: "replacement-password-123" } });
+    fireEvent.change(screen.getByLabelText("确认新密码"), { target: { value: "replacement-password-123" } });
+    fireEvent.click(screen.getByRole("button", { name: "修改密码" }));
+
+    await waitFor(() => expect(api.webAuth.changePassword).toHaveBeenCalledWith({
+      current_password: "current-password-123",
+      new_password: "replacement-password-123",
+      new_password_confirm: "replacement-password-123",
+    }));
+    expect(onAuthenticated).toHaveBeenCalledWith(null);
+    expect(await screen.findByLabelText("登录名")).toBeInTheDocument();
+    expect(api.webAuth.permissions).not.toHaveBeenCalled();
+    expect(api.webAuth.accessKeys).not.toHaveBeenCalled();
+    expect(api.agents).not.toHaveBeenCalled();
+    expect(screen.queryByRole("heading", { name: "待处理授权申请" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "管理员 MFA" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "邮件服务（SMTP）" })).not.toBeInTheDocument();
   });
 
   it("shows the MFA challenge returned for an administrator login", async () => {

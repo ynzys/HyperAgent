@@ -14,6 +14,7 @@ export const workspace = {
   "workspace.chats": "CHATS",
   "workspace.chatState": "Chat state",
   "workspace.settings": "Settings",
+  "workspace.logout": "Log out",
   "workspace.reloadApp": "Refresh app",
   "workspace.lightTheme": "light",
   "workspace.darkTheme": "dark",

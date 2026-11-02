@@ -465,6 +465,15 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
     }
   }
 
+  async function logoutWebAccount() {
+    try {
+      await api.webAuth.logout();
+      onWebAccountChange?.(null);
+    } catch (error) {
+      dispatch({ type: "SET", key: "notice", value: (error as Error).message });
+    }
+  }
+
   /** The row marker's menu entry: show the task that drives this chat, in place. */
   function openConversationSchedule(item: Conversation) {
     dispatch({ type: "SET", key: "openConversationMenuId", value: null });
@@ -1072,7 +1081,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
     <main className={`shell${previewOpen ? " preview-open" : ""}${previewMaximized ? " preview-maximized" : ""}${shellLayout.sidebarCollapsed ? " sidebar-collapsed" : ""}${state.showSettings ? " shell-hidden" : ""}`} style={shellStyle} data-theme={resolvedTheme} data-accent={state.accent} hidden={state.showSettings} aria-hidden={state.showSettings || undefined} onContextMenu={(event) => { if (shouldSuppressWorkspaceContextMenu(event.target)) event.preventDefault(); }}>
     {isTauri() && !runtimeReady && <div className="runtime-startup" role="status" aria-live="polite" aria-busy="true"><div className="runtime-startup-card"><span className="runtime-startup-spinner" aria-hidden="true" /><strong>{t("chat.startingRuntime")}</strong><div className="runtime-startup-progress" aria-hidden="true"><span /></div></div></div>}
     <div ref={conversationDragOverlayRootRef} className="conversation-drag-overlay-root" />
-    {!shellLayout.sidebarCollapsed && <WorkspaceSidebar projectListState={state.projectListState} isChoosingFolder={state.isChoosingFolder} isLoadingConversations={state.isLoadingConversations} conversationListState={state.conversationListState} theme={state.theme} resolvedTheme={resolvedTheme} onOpenProject={() => IS_WEB_MODE ? setCreateProjectDialogOpen(true) : void workspace.openProject()} onProjectListStateChange={(nextState) => void workspace.changeProjectListState(nextState)} onConversationListStateChange={(nextState) => void workspace.changeConversationListState(nextState)} onOpenSettings={() => dispatch({ type: "SET", key: "showSettings", value: true })} onReload={() => window.location.reload()} onToggleTheme={toggleTheme} onCollapse={toggleSidebarCollapse}>
+    {!shellLayout.sidebarCollapsed && <WorkspaceSidebar projectListState={state.projectListState} isChoosingFolder={state.isChoosingFolder} isLoadingConversations={state.isLoadingConversations} conversationListState={state.conversationListState} theme={state.theme} resolvedTheme={resolvedTheme} onOpenProject={() => IS_WEB_MODE ? setCreateProjectDialogOpen(true) : void workspace.openProject()} onProjectListStateChange={(nextState) => void workspace.changeProjectListState(nextState)} onConversationListStateChange={(nextState) => void workspace.changeConversationListState(nextState)} onOpenSettings={() => dispatch({ type: "SET", key: "showSettings", value: true })} onLogout={IS_WEB_MODE && webAccount ? () => void logoutWebAccount() : undefined} onReload={() => window.location.reload()} onToggleTheme={toggleTheme} onCollapse={toggleSidebarCollapse}>
       <WorkspaceProjectList
         projects={state.projects}
         project={state.project}
@@ -1257,6 +1266,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
       startupUpdate={startupUpdate}
       webAccount={webAccount}
       onWebAccountChange={onWebAccountChange}
+      onLogout={IS_WEB_MODE && webAccount ? () => void logoutWebAccount() : undefined}
       onClose={closeSettings}
       onThemeChange={(theme) => dispatch({ type: "SET_THEME", value: theme })}
       onAccentChange={(accent) => dispatch({ type: "SET_ACCENT", value: accent })}

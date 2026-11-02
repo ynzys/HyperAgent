@@ -72,6 +72,16 @@ describe("embedded Web account settings", () => {
     await waitFor(() => expect(api.webAuth.saveDefaultModel).toHaveBeenCalledWith({ model_profile_id: profileB.id, model_id: "model-b" }));
   });
 
+  it("logs out from the account settings icon", async () => {
+    const onAuthenticated = vi.fn();
+    render(<WebAuthGate embedded embeddedAccount={account("user")} onAuthenticated={onAuthenticated} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "退出登录" }));
+
+    await waitFor(() => expect(api.webAuth.logout).toHaveBeenCalledOnce());
+    expect(onAuthenticated).toHaveBeenCalledWith(null);
+  });
+
   it("shows the MFA challenge returned for an administrator login", async () => {
     vi.mocked(api.webAuth.me).mockRejectedValue(new Error("not logged in"));
     vi.mocked(api.webAuth.login).mockResolvedValue({ mfa_required: true, challenge_token: "challenge-token" });

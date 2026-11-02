@@ -164,6 +164,41 @@ def test_web_schedule_configuration_and_run_use_owner_and_service_grant(settings
     assert client.delete(f"{PREFIX}/schedules/{schedule_id}", headers=csrf(client)).status_code == 200
 
 
+def test_web_im_channel_settings_are_read_only_until_web_setup_is_enabled(tmp_path):
+    identity = WebIdentityStore(tmp_path / "identity.sqlite3")
+    runtime = Store(tmp_path / "runtime.sqlite3")
+    app = FastAPI()
+    app.state.web_public_origin = ORIGIN
+    app.include_router(create_web_auth_router(
+        identity, public_origin=ORIGIN, secure_cookies=False, runtime_store=runtime,
+        im_channels_callback=lambda: {"channels": []},
+    ))
+    client = TestClient(app)
+    try:
+        login(client, identity)
+        assert client.get(f"{PREFIX}/admin/settings/im/channels").json() == {"channels": []}
+        headers = csrf(client)
+        assert client.post(
+            f"{PREFIX}/admin/settings/im/channels/feishu", headers=headers,
+            json={"name": "test", "app_id": "app", "enabled": False},
+        ).status_code == 503
+        assert client.patch(
+            f"{PREFIX}/admin/settings/im/channels/feishu/channel-1", headers=headers,
+            json={"name": "test", "app_id": "app", "enabled": False},
+        ).status_code == 503
+        assert client.patch(
+            f"{PREFIX}/admin/settings/im/channels/feishu/channel-1/enabled", headers=headers,
+            json={"enabled": False},
+        ).status_code == 503
+        assert client.delete(
+            f"{PREFIX}/admin/settings/im/channels/feishu/channel-1", headers=headers,
+        ).status_code == 503
+    finally:
+        client.close()
+        identity.close()
+        runtime.close()
+
+
 def test_automatic_web_schedule_run_uses_current_project_owner_grant(settings_client, tmp_path):
     client, identity, runtime = settings_client
     account_id = login(client, identity, "user")

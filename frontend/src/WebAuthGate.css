@@ -76,6 +76,9 @@
 .web-auth-embedded .web-auth-section h2, .web-auth-embedded .web-auth-section h3 { color: var(--text-strong); }
 .web-auth-embedded .web-auth-section input:not([type="checkbox"]), .web-auth-embedded .web-auth-section select { box-sizing: border-box; min-height: var(--control-height); padding: 9px; border: 1px solid var(--input-border-color); border-radius: var(--radius-md); outline: none; background: var(--canvas); color: var(--text-strong); font: inherit; font-size: var(--font-size-control); line-height: 1.4; }
 .web-auth-embedded .web-auth-section input:not([type="checkbox"]):focus, .web-auth-embedded .web-auth-section select:focus { border-color: var(--accent-muted); }
+.web-auth-default-model-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.web-auth-default-model-controls select { flex: 1 1 240px; min-width: 0; }
+.web-auth-default-model-controls .web-auth-submit { flex: 0 0 auto; padding: 0 12px; }
 .web-auth-embedded .web-auth-section .web-auth-grant-toggle input { width: 16px; min-height: 16px; padding: 0; }
 .web-auth-embedded .web-auth-section input[type="checkbox"] { accent-color: var(--accent-color); }
 .web-auth-embedded .web-auth-section .web-auth-agent-picker > input { width: 100%; }
@@ -85,6 +88,7 @@
 .web-auth-embedded .web-auth-submit { min-height: var(--control-height); border: 1px solid var(--accent-color); border-radius: var(--radius-md); background: var(--accent-color); color: var(--accent-foreground); font-size: var(--font-size-control); }
 .web-auth-embedded .web-auth-submit:hover:not(:disabled) { border-color: var(--accent-hover-color); background: var(--accent-hover-color); }
 .web-auth-embedded .web-auth-secondary { min-height: var(--control-height); padding: 0 12px; border: 1px solid var(--border-control); border-radius: var(--radius-md); background: var(--surface-control); color: var(--text-control); font-size: var(--font-size-control); }
+.web-auth-embedded .web-auth-logout-button { width: var(--control-height); padding: 0; display: inline-grid; flex: 0 0 var(--control-height); place-items: center; border: 0; background: transparent; }
 .web-auth-embedded .web-auth-secondary:hover:not(:disabled) { border-color: var(--border-hover); background: var(--surface-hover); color: var(--text-strong); }
 .web-auth-embedded .web-auth-summary > div { padding: 12px; border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--surface-rail-alt); }
 .web-auth-embedded .web-auth-summary span { font-size: var(--font-size-meta); }

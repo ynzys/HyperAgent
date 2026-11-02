@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Bot, Check, Clock, Copy, CornerDownLeft, ExternalLink, Eye, EyeOff, Gauge, Globe, Grid2X2Plus, KeyRound, ListCollapse, MessageSquare, Mic, Monitor, Moon, Palette, Rows3, Settings2, ShieldCheck, Sun, Trash2, Undo2, Zap, Download, Video, UserRound } from "lucide-react";
+import { Bot, Check, Clock, Copy, CornerDownLeft, ExternalLink, Eye, EyeOff, Gauge, Globe, Grid2X2Plus, KeyRound, ListCollapse, LogOut, MessageSquare, Mic, Monitor, Moon, Palette, Rows3, Settings2, ShieldCheck, Sun, Trash2, Undo2, Zap, Download, Video, UserRound } from "lucide-react";
 import { api, ModelCatalog, ModelProvider, PermissionPolicy, Profile, Project, ProjectPermissionPreset, ProtocolProbeOutcome, RequestProtocol, TransportMode, WebSearchProvider, WebAccount } from "./api";
 import type { AccentPreference, ChatDensity, ThemePreference } from "./appearance-types";
 import type { WebCapabilityDefaults } from "./web-defaults";
@@ -106,6 +106,7 @@ type SettingsProps = {
   webCapabilityDefaults: WebCapabilityDefaults;
   startupUpdate?: UpdateCheckInfo | null;
   onClose: () => void;
+  onLogout?: () => void;
   onThemeChange: (theme: ThemePreference) => void;
   onAccentChange: (accent: AccentPreference) => void;
   onChatDensityChange: (density: ChatDensity) => void;
@@ -118,7 +119,7 @@ type SettingsProps = {
   onWebAccountChange?: (account: WebAccount | null) => void;
 };
 
-export function Settings({ profiles, catalogs = {}, project = null, theme, resolvedTheme, accent, chatDensity, webCapabilityDefaults, startupUpdate = null, onClose, onThemeChange, onAccentChange, onChatDensityChange, onWebCapabilityDefaultsChange, onSaved, onModelCapabilitySaved, onPermissionSaved, onOpenConversation, webAccount = null, onWebAccountChange }: SettingsProps) {
+export function Settings({ profiles, catalogs = {}, project = null, theme, resolvedTheme, accent, chatDensity, webCapabilityDefaults, startupUpdate = null, onClose, onLogout, onThemeChange, onAccentChange, onChatDensityChange, onWebCapabilityDefaultsChange, onSaved, onModelCapabilitySaved, onPermissionSaved, onOpenConversation, webAccount = null, onWebAccountChange }: SettingsProps) {
   const { preference, setPreference, t } = useI18n();
   const permissionTitle = (preset: ProjectPermissionPreset) => preset === "controlled" ? t("settings.permissionControlled") : t("settings.permissionFullAccess");
   const permissionDetail = (preset: ProjectPermissionPreset) => IS_WEB_MODE
@@ -920,7 +921,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
           {canManageServiceSettings && <>
             <button type="button" className={section === "context" ? "selected" : ""} onClick={() => setSection("context")} aria-current={section === "context" ? "page" : undefined}><Gauge size={16} /><span>{t("settings.context")}</span></button>
             <button type="button" className={section === "web" ? "selected" : ""} onClick={() => setSection("web")} aria-current={section === "web" ? "page" : undefined}><Globe size={16} /><span>{t("settings.web")}</span></button>
-            <button type="button" className={section === "im" ? "selected" : ""} onClick={() => setSection("im")} aria-current={section === "im" ? "page" : undefined}><MessageSquare size={16} /><span>{t("settings.im")}</span></button>
+            {!IS_WEB_MODE && <button type="button" className={section === "im" ? "selected" : ""} onClick={() => setSection("im")} aria-current={section === "im" ? "page" : undefined}><MessageSquare size={16} /><span>{t("settings.im")}</span></button>}
             <button type="button" className={section === "audio" ? "selected" : ""} onClick={() => setSection("audio")} aria-current={section === "audio" ? "page" : undefined}><Mic size={16} /><span>{t("settings.audioTranscription")}</span></button>
             <button type="button" className={section === "video" ? "selected" : ""} onClick={() => setSection("video")} aria-current={section === "video" ? "page" : undefined}><Video size={16} /><span>{t("settings.videoUnderstanding")}</span></button>
             {!IS_WEB_MODE && <button type="button" className={section === "environment" ? "selected" : ""} onClick={() => setSection("environment")} aria-current={section === "environment" ? "page" : undefined}><KeyRound size={16} /><span>{t("settings.environment")}</span></button>}
@@ -935,8 +936,9 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
           <button type="button" className={section === "appearance" ? "selected" : ""} onClick={() => setSection("appearance")} aria-current={section === "appearance" ? "page" : undefined}><Palette size={16} /><span>{t("settings.appearance")}</span></button>
           {canManageServiceSettings && <button type="button" className={section === "updates" ? "selected" : ""} onClick={() => setSection("updates")} aria-current={section === "updates" ? "page" : undefined}><Download size={16} /><span>{t("settings.updates")}</span>{startupUpdate?.available && <span className="settings-nav-update-dot" role="status" title={t("settings.updateAvailable")} aria-label={t("settings.updateAvailable")} />}</button>}
       </nav>
-      <div className="settings-navigation-foot">
+      <div className={`settings-navigation-foot${IS_WEB_MODE && onLogout ? " settings-navigation-foot-logout" : ""}`}>
         <button type="button" className="settings-back settings-back-footer" onClick={onClose}><CornerDownLeft size={16} /> <span>{t("settings.backToApp")}</span></button>
+        {IS_WEB_MODE && onLogout && <button type="button" className="settings-logout-icon" onClick={onLogout} title={t("workspace.logout")} aria-label={t("workspace.logout")}><LogOut size={16} aria-hidden="true" /></button>}
       </div>
     </aside>
     <section className="settings-content" aria-label={t("settings.title")}>
@@ -1023,7 +1025,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
              <p className="secret-note">{t("settings.webDefaultsSaved")}</p>
           </section>
         </div>
-      </section> : section === "im" ? <ImSettings /> : section === "environment" ? <section className="settings-page environment-settings-page">
+      </section> : section === "im" && !IS_WEB_MODE ? <ImSettings /> : section === "environment" ? <section className="settings-page environment-settings-page">
         <header className="settings-page-header"><div><span className="eyebrow">{t("settings.runtime")}</span><h1>{t("settings.environment")}</h1><p>{t("settings.environmentDescription")}</p></div></header>
         <div className="environment-settings-form">
           <section className="appearance-section web-settings-section" aria-labelledby="environment-managed-heading">

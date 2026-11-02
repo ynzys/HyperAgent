@@ -32,6 +32,7 @@ const account: WebAccount = {
 
 describe("Web Settings", () => {
   it("opens ordinary users on the shared account page with the standard page header", () => {
+    const onLogout = vi.fn();
     render(<Settings
       profiles={[]}
       theme="dark"
@@ -40,6 +41,7 @@ describe("Web Settings", () => {
       chatDensity="standard"
       webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }}
       webAccount={account}
+      onLogout={onLogout}
       onClose={vi.fn()}
       onThemeChange={vi.fn()}
       onAccentChange={vi.fn()}
@@ -53,6 +55,10 @@ describe("Web Settings", () => {
     expect(screen.getByTestId("embedded-account-content")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "账号" })).toHaveAttribute("aria-current", "page");
     expect(screen.queryByRole("button", { name: "Environment" })).not.toBeInTheDocument();
+    const logoutButton = screen.getByRole("button", { name: "Log out" });
+    expect(logoutButton).toHaveClass("settings-logout-icon");
+    fireEvent.click(logoutButton);
+    expect(onLogout).toHaveBeenCalledOnce();
   });
 
   it("opens administrators on the account page instead of model configuration", () => {
@@ -76,6 +82,7 @@ describe("Web Settings", () => {
     expect(screen.getByRole("button", { name: "账号" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("button", { name: "Model configurations" })).not.toHaveAttribute("aria-current", "page");
     expect(screen.queryByRole("button", { name: "Environment" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "IM" })).not.toBeInTheDocument();
   });
 
   it("opens API Key management from its own settings section for regular users", () => {

@@ -22,4 +22,15 @@ describe("WorkspaceSidebar", () => {
     fireEvent.click(screen.getByRole("button", { name: "Refresh app" }));
     expect(onReload).toHaveBeenCalledOnce();
   });
+
+  it("shows and invokes the logout control when supplied by the web workspace", () => {
+    const onLogout = vi.fn();
+
+    render(<I18nProvider><WorkspaceSidebar projectListState="active" isChoosingFolder={false} isLoadingConversations={false} conversationListState="active" theme="dark" resolvedTheme="dark" onOpenProject={vi.fn()} onProjectListStateChange={vi.fn()} onConversationListStateChange={vi.fn()} onOpenSettings={vi.fn()} onLogout={onLogout} onReload={vi.fn()} onToggleTheme={vi.fn()} onCollapse={vi.fn()}><div /></WorkspaceSidebar></I18nProvider>);
+
+    const footer = document.querySelector<HTMLElement>(".rail-footer-actions")!;
+    expect(within(footer).getAllByRole("button").map((button) => button.getAttribute("aria-label") || button.textContent?.trim())).toEqual(["Settings", "Switch to light theme", "Refresh app", "Log out"]);
+    fireEvent.click(screen.getByRole("button", { name: "Log out" }));
+    expect(onLogout).toHaveBeenCalledOnce();
+  });
 });

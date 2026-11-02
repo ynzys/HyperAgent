@@ -753,6 +753,8 @@ def create_web_auth_router(
     catalog_router = APIRouter(prefix="/api/web/v1", tags=["web-catalog"])
     session_cookie = SESSION_COOKIE if secure_cookies else "hydroagent_dev_session"
     csrf_cookie = CSRF_COOKIE if secure_cookies else "hydroagent_dev_csrf"
+    parsed_public_origin = urlsplit(public_origin)
+    preview_frame_origin = f"{parsed_public_origin.scheme}://{parsed_public_origin.netloc}"
     mailer = sender or RegistrationEmailSender()
     authorization = WebAuthorizationService(store, runtime_store)
     project_resources = WebProjectResourceAccess(
@@ -1351,6 +1353,7 @@ def create_web_auth_router(
             headers={
                 "Cache-Control": "private, no-store",
                 "X-Content-Type-Options": "nosniff",
+                "Content-Security-Policy": f"base-uri 'self'; object-src 'none'; frame-ancestors 'self' {preview_frame_origin}",
             },
         )
 
@@ -1364,7 +1367,7 @@ def create_web_auth_router(
             headers={
                 "Cache-Control": "private, no-store",
                 "X-Content-Type-Options": "nosniff",
-                "Content-Security-Policy": "sandbox; default-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'",
+                "Content-Security-Policy": f"sandbox; default-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; frame-ancestors 'self' {preview_frame_origin}",
             },
         )
 

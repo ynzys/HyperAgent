@@ -1296,6 +1296,7 @@ def test_web_project_resources_are_owner_scoped_with_safe_writes(tmp_path):
     (project_root / "nested" / "data.json").write_text('{"ok": true}', encoding="utf-8")
     (project_root / "preview.html").write_text("<h1>Preview</h1>", encoding="utf-8")
     (project_root / "pixel.png").write_bytes(b"\x89PNG\r\n\x1a\nweb-image")
+    (project_root / "document.pdf").write_bytes(b"%PDF-1.4\n% test PDF\n")
     outside_file = tmp_path / "outside.txt"
     outside_file.write_text("outside", encoding="utf-8")
     outside_link = project_root / "outside-link.txt"
@@ -1307,11 +1308,12 @@ def test_web_project_resources_are_owner_scoped_with_safe_writes(tmp_path):
     store = WebIdentityStore(tmp_path / "web-security.sqlite3")
     catalog = _ProjectCatalog()
     catalog.items[0].canonical_path = str(project_root)
+    preview_origin = "http://web-ui.test:5173"
     app = FastAPI()
     app.state.web_public_origin = ORIGIN
     app.include_router(create_web_auth_router(
         store,
-        public_origin=ORIGIN,
+        public_origin=preview_origin,
         secure_cookies=False,
         runtime_store=catalog,
         web_config=SimpleNamespace(project_root=web_root),
@@ -1323,7 +1325,7 @@ def test_web_project_resources_are_owner_scoped_with_safe_writes(tmp_path):
 
         tree = client.get("/api/web/v1/projects/project-a/tree")
         assert tree.status_code == 200
-        assert {item["path"] for item in tree.json()["items"]} == {"nested", "notes.txt", "pixel.png", "preview.html"}
+        assert {item["path"] for item in tree.json()["items"]} == {"document.pdf", "nested", "notes.txt", "pixel.png", "preview.html"}
         metadata = client.get("/api/web/v1/projects/project-a/resources/metadata", params={"path": "notes.txt"})
         assert metadata.status_code == 200
         assert metadata.json() == {"name": "notes.txt", "path": "notes.txt", "kind": "file"}
@@ -1340,12 +1342,20 @@ def test_web_project_resources_are_owner_scoped_with_safe_writes(tmp_path):
         assert blob.headers["cache-control"] == "private, no-store"
         assert blob.headers["x-content-type-options"] == "nosniff"
         assert blob.content == b"\x89PNG\r\n\x1a\nweb-image"
+        assert "x-frame-options" not in blob.headers
+        pdf = client.get("/api/web/v1/projects/project-a/resources/blob", params={"path": "document.pdf"})
+        assert pdf.status_code == 200
+        assert pdf.headers["content-type"] == "application/pdf"
+        assert pdf.headers["content-security-policy"] == f"base-uri 'self'; object-src 'none'; frame-ancestors 'self' {preview_origin}"
+        assert "x-frame-options" not in pdf.headers
+        assert pdf.content.startswith(b"%PDF-")
         preview = client.get("/api/web/v1/projects/project-a/resources/preview/preview.html")
         assert preview.status_code == 200
         assert preview.headers["content-type"].startswith("text/html")
         assert preview.headers["cache-control"] == "private, no-store"
         assert preview.headers["x-content-type-options"] == "nosniff"
-        assert preview.headers["content-security-policy"].startswith("sandbox;")
+        assert preview.headers["content-security-policy"] == f"sandbox; default-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; frame-ancestors 'self' {preview_origin}"
+        assert "x-frame-options" not in preview.headers
 
         assert client.get("/api/web/v1/projects/project-a/tree", params={"path": "../"}).status_code == 404
         assert client.get("/api/web/v1/projects/project-a/resources/content", params={"path": "../outside.txt"}).status_code == 404

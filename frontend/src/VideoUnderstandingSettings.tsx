@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useState } from "react";
 import { Check, Copy, Eye, EyeOff } from "lucide-react";
 import { api, VideoUnderstandingProfile, VideoUnderstandingProfileInput } from "./api";
 import { useI18n } from "./i18n";
+import { IS_WEB_MODE } from "./product";
 
 const EMPTY_PROFILE: VideoUnderstandingProfileInput = {
   name: "", base_url: "https://maas.qianwenaiapi.com/compatible-mode/v1", model: "qwen3.8-omni-flash",
@@ -50,9 +51,11 @@ export function VideoUnderstandingSettings() {
   function restoreApiKeyMask() { if (!apiKey && keyConfigured) { setApiKey(apiKeyMask(draft.id ? profiles.find((item) => item.id === draft.id)?.api_key_length : undefined)); setApiKeyMasked(true); } }
   async function copyApiKey() {
     if (!apiKey) return;
+    if (IS_WEB_MODE && apiKeyMasked) return;
     try { const value = apiKeyMasked && draft.id ? (await api.videoUnderstandingProfileApiKey(draft.id)).api_key : apiKey; await navigator.clipboard.writeText(value); setApiKeyCopied(true); window.setTimeout(() => setApiKeyCopied(false), 2000); } catch { /* Clipboard is optional. */ }
   }
   async function toggleApiKeyVisible() {
+    if (IS_WEB_MODE && apiKeyMasked) return;
     if (apiKeyVisible) { setApiKeyVisible(false); return; }
     if (apiKeyMasked && draft.id) { try { setApiKey((await api.videoUnderstandingProfileApiKey(draft.id)).api_key); } catch (reason) { setError((reason as Error).message); return; } }
     setApiKeyVisible(true);
@@ -70,7 +73,7 @@ export function VideoUnderstandingSettings() {
         <label>{t("settings.videoUnderstandingEndpoint")}<input required type="url" value={draft.base_url} onChange={(event) => updateDraft("base_url", event.target.value)} placeholder="https://maas.qianwenaiapi.com/compatible-mode/v1" /></label>
         <label>{t("settings.videoUnderstandingModel")}<input required value={draft.model} onChange={(event) => updateDraft("model", event.target.value)} placeholder="qwen3.8-omni-flash" /></label>
         <label>{t("settings.videoUnderstandingKeyEnv")}<input required value={draft.api_key_env} onChange={(event) => updateDraft("api_key_env", event.target.value)} placeholder="HYDROAGENT_QIANWEN_VIDEO_API_KEY" /></label>
-        <label><span className="profile-field-label"><span>{t("settings.videoUnderstandingApiKey")}</span><button type="button" className="settings-inline-link" onClick={() => void api.openExternalUrl("https://platform.qianwenai.com/home/api-keys").catch((reason) => setError((reason as Error).message))}>{t("settings.applyApiKey")}</button></span><div className="api-key-control"><input type={apiKeyVisible ? "text" : "password"} autoComplete="new-password" value={apiKey} onFocus={beginApiKeyEdit} onBlur={restoreApiKeyMask} onChange={(event) => { setApiKey(event.target.value); setApiKeyMasked(false); }} placeholder={keyConfigured ? t("settings.enterReplacementKey") : t("settings.pasteApiKey")} /><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void copyApiKey()} title={t("settings.copyApiKey")} aria-label={t("settings.copyApiKey")} disabled={!apiKey}>{apiKeyCopied ? <Check size={16} /> : <Copy size={16} />}</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void toggleApiKeyVisible()} title={apiKeyVisible ? t("settings.hideApiKey") : t("settings.showApiKey")} aria-label={apiKeyVisible ? t("settings.hideApiKey") : t("settings.showApiKey")}>{apiKeyVisible ? <EyeOff size={16} /> : <Eye size={16} />}</button></div></label>
+        <label><span className="profile-field-label"><span>{t("settings.videoUnderstandingApiKey")}</span>{!IS_WEB_MODE && <button type="button" className="settings-inline-link" onClick={() => void api.openExternalUrl("https://platform.qianwenai.com/home/api-keys").catch((reason) => setError((reason as Error).message))}>{t("settings.applyApiKey")}</button>}</span><div className="api-key-control"><input type={apiKeyVisible ? "text" : "password"} autoComplete="new-password" value={apiKey} onFocus={beginApiKeyEdit} onBlur={restoreApiKeyMask} onChange={(event) => { setApiKey(event.target.value); setApiKeyMasked(false); }} placeholder={keyConfigured ? t("settings.enterReplacementKey") : t("settings.pasteApiKey")} /><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void copyApiKey()} title={t("settings.copyApiKey")} aria-label={t("settings.copyApiKey")} disabled={!apiKey || (IS_WEB_MODE && apiKeyMasked)}>{apiKeyCopied ? <Check size={16} /> : <Copy size={16} />}</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void toggleApiKeyVisible()} title={apiKeyVisible ? t("settings.hideApiKey") : t("settings.showApiKey")} aria-label={apiKeyVisible ? t("settings.hideApiKey") : t("settings.showApiKey")} disabled={IS_WEB_MODE && apiKeyMasked}>{apiKeyVisible ? <EyeOff size={16} /> : <Eye size={16} />}</button></div></label>
         <p className="secret-note">{t("settings.videoUnderstandingApiKeyHint")}</p>
         {error && <div className="form-error" role="alert">{error}</div>}
         <p className="secret-note">{draft.is_active ? t("settings.videoUnderstandingActiveHint") : t("settings.videoUnderstandingInactiveHint")}</p>

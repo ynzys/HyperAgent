@@ -291,6 +291,7 @@ describe("PreviewRail", () => {
     const { rerender } = render(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} previewOpenRequest={{ kind: "path", path: "notes.md", requestId: "file-request" }} />);
     expect(await screen.findByRole("tab", { name: "notes.md" })).toHaveAttribute("aria-selected", "true");
     expect(await screen.findByRole("heading", { name: "Notes" })).toBeInTheDocument();
+    expect(document.querySelector(".resource-explorer")).not.toBeInTheDocument();
 
     rerender(<PreviewRail project={project} open onClose={vi.fn()} onNotice={vi.fn()} previewOpenRequest={{ kind: "web", url: "https://example.com/docs", requestId: "web-request" }} />);
     expect(await screen.findByRole("tab", { name: "example.com" })).toHaveAttribute("aria-selected", "true");

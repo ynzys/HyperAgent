@@ -449,7 +449,7 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
     });
   }
 
-  function openFile(item: TreeItem) {
+  function openFile(item: TreeItem, hideExplorer = false) {
     if (!project) return;
     if (["office", "unknown"].includes(resourceKind(item.path))) {
       void openResourceExternally(project.id, item.path);
@@ -461,10 +461,11 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
       tabs: current.tabs.some((tab) => tab.id === id) ? current.tabs : [...current.tabs, { id, kind: "file", path: item.path, name: item.name, source: "project" }],
       activeId: id,
       editing: false,
+      explorerVisible: hideExplorer ? false : current.explorerVisible,
     }));
   }
 
-  function openLocalFile(path: string, name: string) {
+  function openLocalFile(path: string, name: string, hideExplorer = false) {
     if (!project) return;
     if (["office", "unknown"].includes(resourceKind(path))) {
       void openLocalPathExternally(path);
@@ -476,10 +477,11 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
       tabs: current.tabs.some((tab) => tab.id === id) ? current.tabs : [...current.tabs, { id, kind: "file", path, name, source: "local" }],
       activeId: id,
       editing: false,
+      explorerVisible: hideExplorer ? false : current.explorerVisible,
     }));
   }
 
-  async function openResolvedResource(resource: TreeItem, local: boolean) {
+  async function openResolvedResource(resource: TreeItem, local: boolean, hideExplorer = false) {
     if (resource.kind === "directory") {
       if (!local && (resource.path === "." || resource.path === project?.canonical_path)) {
         await openProjectFolder();
@@ -489,8 +491,8 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
       else await openResourceExternally(project!.id, resource.path);
       return;
     }
-    if (local) openLocalFile(resource.path, resource.name);
-    else openFile(resource);
+    if (local) openLocalFile(resource.path, resource.name, hideExplorer);
+    else openFile(resource, hideExplorer);
   }
 
   async function openPathInPreview(path: string) {
@@ -502,16 +504,16 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
         await openProjectFolder();
         return;
       }
-      if (isAbsoluteChatPath(candidate)) {
+      if (isAbsoluteChatPath(candidate) && !IS_WEB_MODE) {
         try {
-          await openResolvedResource(await api.localPreviewMetadata(candidate), true);
+          await openResolvedResource(await api.localPreviewMetadata(candidate), true, true);
           return;
         } catch (error) {
           lastError = error;
         }
       }
       try {
-        await openResolvedResource(await api.resourceMetadata(project.id, candidate), false);
+        await openResolvedResource(await api.resourceMetadata(project.id, candidate), false, true);
         return;
       } catch (error) {
         lastError = error;
@@ -836,9 +838,9 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
         : ownerKind === "html"
           ? <>
             <WebContentView tabId={tab.id} previewKey={`${ownerWorkspaceKey}:${tab.id}`} title={tab.name} url={tab.source === "local" ? api.localPreviewUrl(tab.path) : api.resourcePreviewUrl(ownerWorkspace.projectId, tab.path)} active={active && !((IS_DESKTOP_MODE || IS_WEB_MODE) && ownerWorkspace.editing)} visible={active && !((IS_DESKTOP_MODE || IS_WEB_MODE) && ownerWorkspace.editing) && open && !occluded && !resourceMenu && !renameTarget} layoutEpoch={nativeLayoutEpoch} reloadKey={ownerWorkspace.webFrameKeys[tab.id] || 0} zoom={ownerWorkspace.webZooms[tab.id] || 1} sandbox="allow-forms allow-popups allow-scripts" onWebNavigation={(url) => reflectWebNavigation(ownerWorkspaceKey, ownerWorkspace.projectId, tab.id, url)} onWebOpenRequest={(url) => openNativeWebAtUrl(`${ownerWorkspaceKey}:${tab.id}`, url)} onNativeError={onNotice} />
-            {(IS_DESKTOP_MODE || IS_WEB_MODE) && active && ownerWorkspace.editing && tab.source !== "local" && <ResourceContentView projectId={ownerWorkspace.projectId} tab={tab} content={ownerContent?.content || ""} loading={Boolean(ownerContent?.loading)} error={ownerContent?.error || null} encoding={ownerContent?.encoding} editing onContentChange={(value) => updateContent(ownerWorkspaceKey, ownerWorkspace.projectId, tab.path, value)} onOpenExternal={() => void openResourceExternally(ownerWorkspace.projectId, tab.path)} onWebOpenRequest={openWebAtUrl} />}
+            {(IS_DESKTOP_MODE || IS_WEB_MODE) && active && ownerWorkspace.editing && tab.source !== "local" && <ResourceContentView projectId={ownerWorkspace.projectId} tab={tab} content={ownerContent?.content || ""} loading={Boolean(ownerContent?.loading)} error={ownerContent?.error || null} encoding={ownerContent?.encoding} editing onContentChange={(value) => updateContent(ownerWorkspaceKey, ownerWorkspace.projectId, tab.path, value)} showExternalAction={!IS_WEB_MODE} onOpenExternal={() => void openResourceExternally(ownerWorkspace.projectId, tab.path)} onWebOpenRequest={openWebAtUrl} />}
           </>
-          : <ResourceContentView projectId={ownerWorkspace.projectId} tab={tab} blobUrl={tab.source === "local" ? api.localPreviewBlobUrl(tab.path) : undefined} content={ownerContent?.content || ""} loading={Boolean(ownerContent?.loading)} error={ownerContent?.error || null} encoding={ownerContent?.encoding} editing={(IS_DESKTOP_MODE || IS_WEB_MODE) && active && ownerWorkspace.editing && tab.source !== "local"} imageFit={ownerWorkspace.imageFits?.[tab.id] ?? true} imageZoom={ownerWorkspace.imageZooms[tab.id] || 1} onContentChange={(value) => updateContent(ownerWorkspaceKey, ownerWorkspace.projectId, tab.path, value)} onImageZoom={(zoom) => updateWorkspace(ownerWorkspaceKey, ownerWorkspace.projectId, (current) => ({ ...current, imageFits: { ...(current.imageFits || {}), [tab.id]: false }, imageZooms: { ...(current.imageZooms || {}), [tab.id]: Math.round(Math.min(IMAGE_ZOOM_MAX, Math.max(IMAGE_ZOOM_MIN, zoom)) * 100) / 100 } }))} onOpenExternal={() => void (tab.source === "local" ? openLocalPathExternally(tab.path) : openResourceExternally(ownerWorkspace.projectId, tab.path))} onWebOpenRequest={openWebAtUrl} />}
+          : <ResourceContentView projectId={ownerWorkspace.projectId} tab={tab} blobUrl={tab.source === "local" ? api.localPreviewBlobUrl(tab.path) : undefined} content={ownerContent?.content || ""} loading={Boolean(ownerContent?.loading)} error={ownerContent?.error || null} encoding={ownerContent?.encoding} editing={(IS_DESKTOP_MODE || IS_WEB_MODE) && active && ownerWorkspace.editing && tab.source !== "local"} imageFit={ownerWorkspace.imageFits?.[tab.id] ?? true} imageZoom={ownerWorkspace.imageZooms[tab.id] || 1} onContentChange={(value) => updateContent(ownerWorkspaceKey, ownerWorkspace.projectId, tab.path, value)} onImageZoom={(zoom) => updateWorkspace(ownerWorkspaceKey, ownerWorkspace.projectId, (current) => ({ ...current, imageFits: { ...(current.imageFits || {}), [tab.id]: false }, imageZooms: { ...(current.imageZooms || {}), [tab.id]: Math.round(Math.min(IMAGE_ZOOM_MAX, Math.max(IMAGE_ZOOM_MIN, zoom)) * 100) / 100 } }))} showExternalAction={!IS_WEB_MODE} onOpenExternal={() => void (tab.source === "local" ? openLocalPathExternally(tab.path) : openResourceExternally(ownerWorkspace.projectId, tab.path))} onWebOpenRequest={openWebAtUrl} />}
     </div>;
   }));
 
@@ -878,8 +880,8 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
         {activeFileActions}
         {activePageActions}
         {activeImageActions}
-        {activeTab && !activeTab.previewUrl && <button type="button" onClick={() => void openActiveExternally()} title={t("preview.openExternally")} aria-label={t("preview.openExternally")}><ExternalLink size={15} /></button>}
-        {activeTab?.kind === "file" && activeTab.source !== "local" && !activeTab.previewUrl && <button type="button" onClick={() => project && void openResourceExternally(project.id, activeTab.path, true)} title={t("preview.revealExplorer")} aria-label={t("preview.revealExplorer")}><FolderOpen size={16} /></button>}
+        {activeTab && !activeTab.previewUrl && !IS_WEB_MODE && <button type="button" onClick={() => void openActiveExternally()} title={t("preview.openExternally")} aria-label={t("preview.openExternally")}><ExternalLink size={15} /></button>}
+        {activeTab?.kind === "file" && activeTab.source !== "local" && !activeTab.previewUrl && !IS_WEB_MODE && <button type="button" onClick={() => project && void openResourceExternally(project.id, activeTab.path, true)} title={t("preview.revealExplorer")} aria-label={t("preview.revealExplorer")}><FolderOpen size={16} /></button>}
         <button type="button" onClick={() => updateCurrentWorkspace((current) => activeTab?.kind === "web" ? { ...current, webExplorerVisible: !current.webExplorerVisible } : { ...current, explorerVisible: !current.explorerVisible })} title={explorerVisible ? t("preview.hideExplorer") : t("preview.showExplorer")} aria-label={explorerVisible ? t("preview.hideExplorer") : t("preview.showExplorer")}>{explorerVisible ? <ChevronsRight size={16} /> : <ChevronsLeft size={16} />}</button>
       </div>
     </div>
@@ -933,7 +935,7 @@ export function PreviewRail({ project, workspaceKey, open, occluded = false, wor
         </section>
       </>}
     </div>
-    {resourceMenu && <ResourceContextMenu item={resourceMenu.item} position={resourceMenu.position} onClose={() => setResourceMenu(null)} onRename={() => beginResourceRename(resourceMenu.item)} onCopyPath={() => void copyResourcePath(resourceMenu.item.path)} onRecognizeImage={() => { const path = resourceMenu.item.path; setResourceMenu(null); if (onRecognizeImage) void onRecognizeImage(path); else onNotice(t("preview.recognizeChat")); }} imageRecognitionDisabled={!canRecognizeImages} onDelete={() => void deleteResource(resourceMenu.item)} onOpenExternally={() => { setResourceMenu(null); if (project) void openResourceExternally(project.id, resourceMenu.item.path, resourceMenu.item.kind === "directory"); }} />}
+    {resourceMenu && <ResourceContextMenu item={resourceMenu.item} position={resourceMenu.position} onClose={() => setResourceMenu(null)} onRename={() => beginResourceRename(resourceMenu.item)} onCopyPath={() => void copyResourcePath(resourceMenu.item.path)} onRecognizeImage={() => { const path = resourceMenu.item.path; setResourceMenu(null); if (onRecognizeImage) void onRecognizeImage(path); else onNotice(t("preview.recognizeChat")); }} imageRecognitionDisabled={!canRecognizeImages} onDelete={() => void deleteResource(resourceMenu.item)} showExternalAction={!IS_WEB_MODE} onOpenExternally={() => { setResourceMenu(null); if (project) void openResourceExternally(project.id, resourceMenu.item.path, resourceMenu.item.kind === "directory"); }} />}
     {renameTarget && <div className="resource-rename-backdrop" role="presentation" onPointerDown={(event) => { if (event.target === event.currentTarget) cancelResourceRename(); }}>
       <form className="resource-rename-dialog" role="dialog" aria-modal="true" aria-labelledby="resource-rename-title" onSubmit={(event) => void submitResourceRename(event)} onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); cancelResourceRename(); } }}>
         <h2 id="resource-rename-title">{t("preview.renameResource", { name: renameTarget.name })}</h2>

@@ -1,8 +1,9 @@
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { Download, FileCode2, FolderOpen, GitBranch, Plus, RefreshCw, Save, Trash2 } from "lucide-react";
 import { api, type AgentCatalog, type AgentDescriptor, type AgentScope, type Project } from "./api";
 import { ConfirmDialog } from "./DeleteDialog";
 import { type MessageKey, useI18n } from "./i18n";
+import { IS_WEB_MODE } from "./product";
 import "./SkillSettings.css";
 
 function scopeTitle(scope: AgentScope, project: Project | null, t: (key: MessageKey, values?: Record<string, string | number>) => string) {
@@ -23,8 +24,10 @@ export function AgentSettings({ project }: { project: Project | null }) {
   const [selection, setSelection] = useState<AgentDescriptor | null>(null);
   const [installMode, setInstallMode] = useState(true);
   const [content, setContent] = useState("");
-  const [source, setSource] = useState<"local" | "git">("local");
+  const [source, setSource] = useState<"local" | "git" | "upload">(IS_WEB_MODE ? "upload" : "local");
   const [localPath, setLocalPath] = useState("");
+  const [archiveFile, setArchiveFile] = useState<File | null>(null);
+  const archiveInputRef = useRef<HTMLInputElement>(null);
   const [gitUrl, setGitUrl] = useState("");
   const [gitRef, setGitRef] = useState("");
   const [gitSubdirectory, setGitSubdirectory] = useState("");
@@ -94,12 +97,15 @@ export function AgentSettings({ project }: { project: Project | null }) {
     setError(null);
     try {
       const installScope = scope as "global" | "project";
-      const descriptor = source === "local"
+      const descriptor = IS_WEB_MODE
+        ? archiveFile ? await api.uploadAgentArchive({ scope: scope as "global" | "project", file: archiveFile, ...(scope === "project" ? { project_id: projectId } : {}), ...(replace ? { replace: true } : {}) }) : (() => { throw new Error(t("agents.installAction")); })()
+        : source === "local"
         ? await api.installLocalAgent({ scope: installScope, source_path: localPath.trim(), ...(scope === "project" ? { project_id: projectId } : {}), ...(replace ? { replace: true } : {}) })
         : await api.installGitAgent({ scope: installScope, url: gitUrl.trim(), ...(gitRef.trim() ? { ref: gitRef.trim() } : {}), ...(gitSubdirectory.trim() ? { subdirectory: gitSubdirectory.trim() } : {}), ...(scope === "project" ? { project_id: projectId } : {}), ...(replace ? { replace: true } : {}) });
       await load();
       await select(descriptor);
       setInstallMode(false);
+      setArchiveFile(null);
     } catch (reason) {
       const message = (reason as Error).message;
       if (!replace && message.toLowerCase().includes("already exists")) setPendingReplace(true);
@@ -112,7 +118,9 @@ export function AgentSettings({ project }: { project: Project | null }) {
   async function install(event: FormEvent) {
     event.preventDefault();
     if (scope === "distribution" || (scope === "project" && !projectId)) return;
-    const sourceName = source === "local"
+    const sourceName = source === "upload"
+      ? archiveFile?.name.replace(/\.zip$/i, "")
+      : source === "local"
       ? localPath.trim().replace(/[\\/]+$/, "").split(/[\\/]/).pop()
       : (gitSubdirectory.trim() || gitUrl.trim().replace(/[\\/]+$/, "").split(/[\\/]/).pop()?.replace(/\.git$/, ""));
     const existing = Boolean(sourceName && agents.some((agent) => agent.name === sourceName));
@@ -193,7 +201,7 @@ export function AgentSettings({ project }: { project: Project | null }) {
           <div className="skill-detail-heading">
             <div><span className="eyebrow">{selection.source}</span><h2>{selection.name}</h2><p>{selection.description}</p></div>
             <div className="skill-detail-actions">
-              <button type="button" onClick={() => void api.openAgentDirectory(selection.scope, selection.name, selection.scope === "project" ? projectId : undefined)} title={t("agents.openFolder")} aria-label={t("agents.openFolder")}><FolderOpen size={15} /></button>
+              {!IS_WEB_MODE && <button type="button" onClick={() => void api.openAgentDirectory(selection.scope, selection.name, selection.scope === "project" ? projectId : undefined)} title={t("agents.openFolder")} aria-label={t("agents.openFolder")}><FolderOpen size={15} /></button>}
               {selection.source === "git" && <button type="button" onClick={() => void api.refreshGitAgent(selection.scope as "global" | "project", selection.name, selection.scope === "project" ? projectId : undefined).then(load).catch((reason) => setError((reason as Error).message))} title={t("agents.refreshSource")} aria-label={t("agents.refreshSource")}><RefreshCw size={15} /></button>}
               {selection.scope !== "distribution" && <button type="button" className="danger" onClick={() => void remove()} title={t("agents.delete")} aria-label={t("agents.delete")} disabled={saving}><Trash2 size={15} /></button>}
             </div>
@@ -204,9 +212,9 @@ export function AgentSettings({ project }: { project: Project | null }) {
           {selection.scope !== "distribution" && <footer className="settings-save-footer"><button className="primary" type="button" onClick={() => void save()} disabled={saving}><Save size={15} />{t("agents.save")}</button></footer>}
         </> : scope !== "distribution" ? <form className="skill-install-form" onSubmit={install}>
           <div className="skill-detail-heading"><div><span className="eyebrow">{t("agents.install")}</span><h2>{t("agents.installTo", { scope: scopeTitle(scope, project, t) })}</h2></div></div>
-          <div className="skill-source-tabs" role="tablist" aria-label={t("agents.source")}><button type="button" role="tab" aria-selected={source === "local"} className={source === "local" ? "selected" : ""} onClick={() => setSource("local")}><FolderOpen size={15} />{t("agents.localFolder")}</button><button type="button" role="tab" aria-selected={source === "git"} className={source === "git" ? "selected" : ""} onClick={() => setSource("git")}><GitBranch size={15} />{t("agents.gitRepository")}</button></div>
-          {source === "local" ? <label>{t("agents.directory")}<input aria-label={t("agents.directory")} required value={localPath} onChange={(event) => setLocalPath(event.target.value)} onClick={() => void chooseLocalDirectory()} placeholder="C:\\Agents\\my-agent" /></label> : <><label>{t("agents.repositoryUrl")}<input aria-label={t("agents.repositoryUrl")} required value={gitUrl} onChange={(event) => setGitUrl(event.target.value)} placeholder="https://github.com/org/agent-repo.git" /></label><label>{t("agents.gitRef")}<input aria-label={t("agents.gitRef")} value={gitRef} onChange={(event) => setGitRef(event.target.value)} placeholder="main" /></label><label>{t("agents.subdirectory")}<input aria-label={t("agents.subdirectory")} value={gitSubdirectory} onChange={(event) => setGitSubdirectory(event.target.value)} placeholder="agents/my-agent" /></label></>}
-          <button type="submit" className="primary skill-command-button" disabled={installing || (source === "local" ? !localPath.trim() : !gitUrl.trim())}><Download size={15} />{installing ? t("agents.installing") : t("agents.installAction")}</button>
+          <div className="skill-source-tabs" role="tablist" aria-label={t("agents.source")}>{IS_WEB_MODE ? <button type="button" role="tab" aria-selected={source === "upload"} className={source === "upload" ? "selected" : ""} onClick={() => setSource("upload")}><FolderOpen size={15} />{t("agents.localFolder")}</button> : <><button type="button" role="tab" aria-selected={source === "local"} className={source === "local" ? "selected" : ""} onClick={() => setSource("local")}><FolderOpen size={15} />{t("agents.localFolder")}</button><button type="button" role="tab" aria-selected={source === "git"} className={source === "git" ? "selected" : ""} onClick={() => setSource("git")}><GitBranch size={15} />{t("agents.gitRepository")}</button></>}</div>
+          {IS_WEB_MODE ? <div className="skill-install-field"><label htmlFor="agent-archive-path">{t("agents.localFolder")}</label><input id="agent-archive-path" type="text" readOnly required value={archiveFile?.name || ""} placeholder={t("agents.chooseArchive")} onClick={() => archiveInputRef.current?.click()} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); archiveInputRef.current?.click(); } }} /><input ref={archiveInputRef} type="file" accept=".zip,application/zip" required style={{ display: "none" }} onChange={(event) => setArchiveFile(event.currentTarget.files?.[0] || null)} /></div> : source === "local" ? <label>{t("agents.directory")}<input aria-label={t("agents.directory")} required value={localPath} onChange={(event) => setLocalPath(event.target.value)} onClick={() => void chooseLocalDirectory()} placeholder="C:\\Agents\\my-agent" /></label> : <><label>{t("agents.repositoryUrl")}<input aria-label={t("agents.repositoryUrl")} required value={gitUrl} onChange={(event) => setGitUrl(event.target.value)} placeholder="https://github.com/org/agent-repo.git" /></label><label>{t("agents.gitRef")}<input aria-label={t("agents.gitRef")} value={gitRef} onChange={(event) => setGitRef(event.target.value)} placeholder="main" /></label><label>{t("agents.subdirectory")}<input aria-label={t("agents.subdirectory")} value={gitSubdirectory} onChange={(event) => setGitSubdirectory(event.target.value)} placeholder="agents/my-agent" /></label></>}
+          <button type="submit" className="primary skill-command-button" disabled={installing || (IS_WEB_MODE ? !archiveFile : source === "local" ? !localPath.trim() : !gitUrl.trim())}><Download size={15} />{installing ? t("agents.installing") : t("agents.installAction")}</button>
         </form> : <div className="skill-empty">{t("agents.select")}</div>}
       </section>
     </div>

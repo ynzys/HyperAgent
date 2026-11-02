@@ -1,10 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api, type WebAccessKey, type WebAccount, type WebPermissionRequest } from "../api";
 import { WebAuthGate } from "../WebAuthGate";
 
 vi.mock("../api", () => ({ api: { agents: vi.fn(), profiles: vi.fn(), profileModels: vi.fn(), projects: vi.fn(), webAuth: {
-  me: vi.fn(), login: vi.fn(), loginMfa: vi.fn(), permissions: vi.fn(), accessKeys: vi.fn(), createAccessKey: vi.fn(), revokeAccessKey: vi.fn(), smtpSettings: vi.fn(), adminPermissionRequests: vi.fn(), adminAccounts: vi.fn(), adminAuthorization: vi.fn(), reviewPermission: vi.fn(), adminMfaStatus: vi.fn(), beginAdminMfaEnrollment: vi.fn(), confirmAdminMfaEnrollment: vi.fn(), disableAdminMfa: vi.fn(),
+  me: vi.fn(), login: vi.fn(), loginMfa: vi.fn(), permissions: vi.fn(), defaultModel: vi.fn(), saveDefaultModel: vi.fn(), accessKeys: vi.fn(), createAccessKey: vi.fn(), revokeAccessKey: vi.fn(), smtpSettings: vi.fn(), adminPermissionRequests: vi.fn(), adminAccounts: vi.fn(), adminAuthorization: vi.fn(), saveAuthorization: vi.fn(), reviewPermission: vi.fn(), adminMfaStatus: vi.fn(), beginAdminMfaEnrollment: vi.fn(), confirmAdminMfaEnrollment: vi.fn(), disableAdminMfa: vi.fn(),
   logout: vi.fn(),
 } } }));
 
@@ -20,6 +20,8 @@ describe("embedded Web account settings", () => {
     vi.mocked(api.profileModels).mockResolvedValue({ base_url: "", models: [], capabilities: [] });
     vi.mocked(api.projects).mockResolvedValue([]);
     vi.mocked(api.webAuth.permissions).mockResolvedValue(permissions);
+    vi.mocked(api.webAuth.defaultModel).mockResolvedValue({ default_model: null });
+    vi.mocked(api.webAuth.saveDefaultModel).mockResolvedValue({ default_model: { model_profile_id: "profile-b", model_id: "model-b" } });
     vi.mocked(api.webAuth.accessKeys).mockResolvedValue({ items: [] });
     vi.mocked(api.webAuth.createAccessKey).mockResolvedValue({ access_key: "ha.key_123.secret-once", item: accessKey });
     vi.mocked(api.webAuth.revokeAccessKey).mockResolvedValue({ item: { ...accessKey, status: "revoked", revoked_at: "2026-10-29T01:00:00Z" } });
@@ -29,6 +31,7 @@ describe("embedded Web account settings", () => {
     vi.mocked(api.webAuth.adminAccounts).mockResolvedValue({ items: [] });
     vi.mocked(api.webAuth.reviewPermission).mockResolvedValue({ request: request("request-1", "approved", "service_grant") });
     vi.mocked(api.webAuth.adminAuthorization).mockResolvedValue({ account: account("admin"), grant: permissions.grant });
+    vi.mocked(api.webAuth.saveAuthorization).mockImplementation(async (_id, grant) => ({ grant: { ...permissions.grant, ...grant, account_id: "account-1", revision: 2 } }));
     vi.mocked(api.agents).mockResolvedValue({ effective_agents: [] } as never);
   });
 
@@ -39,6 +42,34 @@ describe("embedded Web account settings", () => {
     expect(screen.queryByRole("heading", { name: "邮件服务（SMTP）" })).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Web 后台导航")).not.toBeInTheDocument();
     expect(api.webAuth.me).not.toHaveBeenCalled();
+  });
+
+  it("keeps one default-model selector and saves only a model authorized for the account", async () => {
+    const profileA = { id: "profile-a", name: "Provider A", provider: "openai_compatible" as const, model: "model-a", base_url: "https://a.example/v1", api_key_env: "KEY_A", temperature: 0.2, is_default: true, api_key_configured: true };
+    const profileB = { id: "profile-b", name: "Provider B", provider: "anthropic" as const, model: "model-b", base_url: "https://b.example", api_key_env: "KEY_B", temperature: 0.2, is_default: false, api_key_configured: true };
+    const authorizedScope = "profile:v1:profile-b:model-b";
+    vi.mocked(api.profiles).mockResolvedValue([profileA, profileB]);
+    vi.mocked(api.profileModels).mockImplementation(async (id) => ({
+      base_url: id === profileA.id ? profileA.base_url : profileB.base_url,
+      models: [id === profileA.id ? "model-a" : "model-b"],
+      capabilities: [],
+    }));
+    vi.mocked(api.webAuth.permissions).mockResolvedValue({
+      ...permissions,
+      grant: { ...permissions.grant, service_enabled: true, allowed_models: [authorizedScope] },
+      effective: { api_access: true, service_grant: true },
+    });
+
+    render(<WebAuthGate embedded embeddedAccount={account("user")} />);
+
+    const selector = await screen.findByRole("combobox", { name: "个人默认模型" });
+    expect(screen.getAllByLabelText("个人默认模型")).toHaveLength(1);
+    expect(within(selector).getByRole("option", { name: "model-b" })).toBeInTheDocument();
+    expect(within(selector).queryByRole("option", { name: "model-a" })).not.toBeInTheDocument();
+    fireEvent.change(selector, { target: { value: authorizedScope } });
+    fireEvent.click(screen.getByRole("button", { name: "保存默认模型" }));
+
+    await waitFor(() => expect(api.webAuth.saveDefaultModel).toHaveBeenCalledWith({ model_profile_id: profileB.id, model_id: "model-b" }));
   });
 
   it("shows the MFA challenge returned for an administrator login", async () => {
@@ -120,6 +151,42 @@ describe("embedded Web account settings", () => {
     expect(screen.queryByText("暂无已授权 Agent")).not.toBeInTheDocument();
   });
 
+  it("shows a same-named model only under its specifically authorized provider profile", async () => {
+    const deepseekScope = "profile:v1:deepseek-profile:deepseek-chat";
+    vi.mocked(api.webAuth.permissions).mockResolvedValue({
+      ...permissions,
+      grant: { ...permissions.grant, service_enabled: true, allowed_models: [deepseekScope] },
+      effective: { api_access: true, service_grant: true },
+    });
+    vi.mocked(api.profiles).mockResolvedValue([
+      { id: "deepseek-profile", name: "DeepSeek", provider: "openai_compatible", model: "deepseek-chat", base_url: "https://deepseek.example/v1", api_key_env: "DEEPSEEK_KEY", temperature: 0.2, is_default: true, api_key_configured: true },
+      { id: "other-profile", name: "Other Provider", provider: "openai_compatible", model: "deepseek-chat", base_url: "https://other.example/v1", api_key_env: "OTHER_KEY", temperature: 0.2, is_default: false, api_key_configured: true },
+    ]);
+    vi.mocked(api.profileModels).mockResolvedValue({ base_url: "", models: ["deepseek-chat"], capabilities: [] });
+
+    render(<WebAuthGate embedded embeddedAccount={account("user")} />);
+
+    expect(await screen.findByText("OpenAI 兼容 · DeepSeek")).toBeInTheDocument();
+    expect(screen.queryByText("OpenAI 兼容 · Other Provider")).not.toBeInTheDocument();
+  });
+
+  it("does not treat a bare model ID as an authorization scope", async () => {
+    vi.mocked(api.webAuth.permissions).mockResolvedValue({
+      ...permissions,
+      grant: { ...permissions.grant, service_enabled: true, allowed_models: ["deepseek-chat"] },
+      effective: { api_access: true, service_grant: true },
+    });
+    vi.mocked(api.profiles).mockResolvedValue([
+      { id: "deepseek-profile", name: "DeepSeek", provider: "openai_compatible", model: "deepseek-chat", base_url: "https://deepseek.example/v1", api_key_env: "DEEPSEEK_KEY", temperature: 0.2, is_default: true, api_key_configured: true },
+    ]);
+    vi.mocked(api.profileModels).mockResolvedValue({ base_url: "", models: ["deepseek-chat"], capabilities: [] });
+
+    render(<WebAuthGate embedded embeddedAccount={account("user")} />);
+
+    expect(await screen.findByText("暂无已授权模型，请联系管理员开通服务权限。")).toBeInTheDocument();
+    expect(screen.queryByText("OpenAI 兼容 · DeepSeek")).not.toBeInTheDocument();
+  });
+
   it("reuses the existing admin authorization and SMTP forms inside the shared settings surface", async () => {
     render(<WebAuthGate embedded embeddedAccount={account("admin")} />);
 
@@ -162,6 +229,26 @@ describe("embedded Web account settings", () => {
     const providerDetails = screen.getByText(/OpenAI 兼容 · DeepSeek/).closest("details");
     expect(providerDetails).toBeInTheDocument();
     expect(providerDetails).not.toHaveAttribute("open");
+  });
+
+  it("saves authorization by profile and model when model IDs collide across providers", async () => {
+    vi.mocked(api.webAuth.adminAccounts).mockResolvedValue({ items: [account("user")] });
+    vi.mocked(api.webAuth.adminAuthorization).mockResolvedValue({ account: account("user"), grant: { ...permissions.grant, service_enabled: true } });
+    vi.mocked(api.profiles).mockResolvedValue([
+      { id: "deepseek-profile", name: "DeepSeek", provider: "openai_compatible", model: "deepseek-chat", base_url: "https://deepseek.example/v1", api_key_env: "DEEPSEEK_KEY", temperature: 0.2, is_default: true, api_key_configured: true },
+      { id: "other-profile", name: "Other Provider", provider: "anthropic", model: "deepseek-chat", base_url: "https://other.example/v1", api_key_env: "OTHER_KEY", temperature: 0.2, is_default: false, api_key_configured: true },
+    ]);
+    vi.mocked(api.profileModels).mockResolvedValue({ base_url: "", models: ["deepseek-chat"], capabilities: [] });
+    render(<WebAuthGate embedded embeddedAccount={account("admin")} />);
+
+    fireEvent.change(await screen.findByRole("combobox", { name: "选择账号" }), { target: { value: "account-1" } });
+    const provider = await screen.findByText("OpenAI 兼容 · DeepSeek");
+    fireEvent.click(within(provider.closest("details")!).getByRole("checkbox"));
+    fireEvent.click(screen.getByRole("button", { name: "保存账号授权" }));
+
+    await waitFor(() => expect(api.webAuth.saveAuthorization).toHaveBeenCalledWith("account-1", expect.objectContaining({
+      allowed_models: ["profile:v1:deepseek-profile:deepseek-chat"],
+    })));
   });
 
   it("keeps approved and rejected requests out of the admin review queue", async () => {

@@ -12,6 +12,7 @@ import { useScheduleIndex } from "./useScheduleIndex";
 import { useStartupUpdateCheck } from "./useStartupUpdateCheck";
 import { type ComposerSessionState } from "./Composer";
 import { ConversationWorkbench } from "./ConversationWorkbench";
+import type { ModelDirectorySnapshot } from "./ModelPicker";
 import { modelCapabilityVersionKey } from "./model-capability-key";
 import { canRecognizeImages } from "./vision-state";
 import { PreviewRail, type MessageImagePreview } from "./preview/PreviewRail";
@@ -35,6 +36,15 @@ const DEFAULT_PREVIEW_WIDTH = 420;
 const PANE_RESIZER_WIDTH = 8;
 const DESKTOP_LAYOUT_FALLBACK_WIDTH = 1440;
 const EMPTY_COMPOSER_SESSION_STATE: ComposerSessionState = { draft: "", selectedMcpRefs: [] };
+const INLINE_ATTACHMENT_TYPES = new Set(["application/pdf", "text/plain", "text/markdown", "text/csv", "application/json"]);
+
+function attachmentOpenUrl(attachment: MessageAttachment) {
+  const previewable = attachment.media_type.startsWith(("image/"))
+    || attachment.media_type.startsWith("audio/")
+    || attachment.media_type.startsWith("video/")
+    || INLINE_ATTACHMENT_TYPES.has(attachment.media_type);
+  return previewable ? api.attachmentPreviewUrl(attachment.id) : api.attachmentBlobUrl(attachment.id);
+}
 
 export function mergePendingConversationResults(detail: Detail, results: PendingConversationResult[]): Detail {
   if (results.length === 0) return detail;
@@ -140,9 +150,12 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
   const [scheduleDialog, setScheduleDialog] = useState<{ project: Project; schedule: Schedule | null; conversation: { id: string; title: string } | null } | null>(null);
   const scheduleIndex = useScheduleIndex(state.showSettings);
   const schedulesByConversation = scheduleIndex.byConversation;
+  const selectedConversationHasSchedule = Boolean(state.selectedConversationId && schedulesByConversation.has(state.selectedConversationId));
   const conversationDragOverlayRootRef = useRef<HTMLDivElement>(null);
   const shouldFollowTranscriptRef = useRef(true);
   const selectedConversationIdRef = useRef<string | null>(null);
+  const selectedConversationDetailRef = useRef(state.conversation);
+  selectedConversationDetailRef.current = state.conversation;
   const workspaceEventQueueRef = useRef(Promise.resolve());
   const workspaceRef = useRef<ReturnType<typeof useWorkspaceNavigation> | null>(null);
   const selectConversationRef = useRef<((id: string, owner?: Project) => Promise<void>) | null>(null);
@@ -328,6 +341,10 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
 
   function previewMessageImage(attachment: MessageAttachment) {
     if (attachment.kind === "file") {
+      if (IS_WEB_MODE) {
+        window.open(attachmentOpenUrl(attachment), "_blank", "noopener,noreferrer");
+        return;
+      }
       void api.openAttachmentExternally(attachment.id).catch((error) => {
         dispatch({ type: "SET", key: "notice", value: (error as Error).message });
       });
@@ -360,6 +377,14 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
     if (reference.kind === "url") {
       dispatch({ type: "SET_PREVIEW_OPEN", workspaceKey: activePreviewWorkspaceKey, value: true });
       setPreviewOpenRequest({ kind: "web", url: reference.value, requestId: crypto.randomUUID(), conversationId });
+      return;
+    }
+    const normalizedReference = reference.value.replace(/\\/g, "/").split("/").filter(Boolean).at(-1)?.toLocaleLowerCase();
+    const matchingAttachments = (state.conversation?.messages || []).flatMap((message) => message.attachments || [])
+      .filter((attachment) => attachment.original_name.toLocaleLowerCase() === reference.value.toLocaleLowerCase()
+        || attachment.original_name.replace(/\\/g, "/").split("/").at(-1)?.toLocaleLowerCase() === normalizedReference);
+    if (IS_WEB_MODE && matchingAttachments.length === 1) {
+      window.open(attachmentOpenUrl(matchingAttachments[0]), "_blank", "noopener,noreferrer");
       return;
     }
     const project = state.project;
@@ -621,6 +646,29 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
     dispatch({ type: "SET_CATALOGS", value: Object.fromEntries(entries) });
   }
 
+  async function refreshPickerModelDirectory(): Promise<ModelDirectorySnapshot> {
+    try {
+      const profiles = await api.profiles();
+      const catalogs = await Promise.all(profiles.map(async (profile) => {
+        try {
+          return [profile.id, await api.profileModels(profile.id)] as const;
+        } catch {
+          return [profile.id, { base_url: profile.base_url, models: [], capabilities: [] }] as const;
+        }
+      }));
+      return {
+        profiles,
+        modelIdsByProfile: Object.fromEntries(catalogs.map(([profileId, catalog]) => [
+          profileId,
+          [...new Set([catalog.models, catalog.capabilities.map((item) => item.model_id)].flat().filter(Boolean))],
+        ])),
+      };
+    } catch (error) {
+      dispatch({ type: "SET", key: "notice", value: (error as Error).message });
+      throw error;
+    }
+  }
+
   async function refreshProfiles() {
     const nextProfiles = await api.profiles();
     dispatch({ type: "SET", key: "profiles", value: nextProfiles });
@@ -654,6 +702,12 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
     try {
       const refreshed = await api.conversation(conversationId);
       if (selectedConversationIdRef.current !== conversationId) return;
+      const currentActiveRunId = activeRunId(selectedConversationDetailRef.current?.runs ?? []);
+      const refreshedActiveRun = currentActiveRunId && refreshed.runs.find((run) => run.id === currentActiveRunId);
+      if (IS_WEB_MODE && refreshedActiveRun && ["queued", "resolving", "running", "waiting_approval", "resuming"].includes(refreshedActiveRun.status)) {
+        ensureRunWatched(conversationId, refreshed.runs);
+        return;
+      }
       dispatch({ type: "SET_CONVERSATION", value: refreshed });
       const activeId = activeRunId(refreshed.runs);
       if (activeId) {
@@ -853,8 +907,8 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
     archived: Boolean(isArchivedConversation),
   });
 
-  // A scheduled task starts its Run inside the backend, so nothing tells this client
-  // about it: one app-level push stream covers that, instead of polling.
+  // A scheduled task starts its Run inside the backend, so the app-level push stream
+  // covers other processes and the selected scheduled chat has a polling fallback.
   const refreshSelectedConversationRef = useRef(refreshSelectedConversation);
   refreshSelectedConversationRef.current = refreshSelectedConversation;
   useEffect(() => subscribeRuntimeEvents((event) => {
@@ -884,6 +938,16 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
       // A transient workspace refresh failure is retried by the next event or navigation.
     });
   }), []);
+
+  useEffect(() => {
+    const conversationId = state.selectedConversationId;
+    if (!IS_WEB_MODE || !conversationId || !selectedConversationHasSchedule) return;
+    const timer = window.setInterval(() => {
+      if (selectedConversationIdRef.current !== conversationId) return;
+      void refreshSelectedConversationRef.current(conversationId);
+    }, CONVERSATION_RUN_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [state.selectedConversationId, selectedConversationHasSchedule]);
 
   async function decideApproval(approvalId: string, decision: ApprovalDecision) {
     if (!state.conversation) return;
@@ -1106,6 +1170,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
         selectedModelCapability,
         contextCapabilityKey,
         modelSelectionDisabled: state.isLoadingConversation || isSelectedConversationRunning || Boolean(isArchivedConversation) || state.isChangingModel || isCompacting,
+        onRefreshModelDirectory: IS_WEB_MODE ? refreshPickerModelDirectory : undefined,
         conversationRevision: contextRevision,
         projectPolicyVersion: state.projectPolicyVersion,
         onSend: send,

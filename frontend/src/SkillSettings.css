@@ -167,6 +167,8 @@
 .skill-install-form input { min-height: var(--control-height); padding: 9px; font-size: var(--font-size-control); line-height: 1.4; }
 .skill-editor-label textarea:focus,
 .skill-install-form input:focus { border-color: var(--accent-muted); }
+.skill-install-field { display: grid; gap: 6px; color: var(--text-secondary); font-size: var(--font-size-label); line-height: 1.4; }
+.skill-install-field input { cursor: pointer; }
 
 .skill-command-button { display: inline-flex; align-items: center; gap: 7px; }
 

@@ -192,7 +192,7 @@ class PermissionChangeRequest:
 class WebIdentityStore:
     """Web-only SQLite store with independent schema versioning."""
 
-    SCHEMA_VERSION = 11
+    SCHEMA_VERSION = 12
 
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
@@ -517,6 +517,22 @@ class WebIdentityStore:
                 )
                 self._conn.commit()
                 version = 11
+            if version < 12:
+                self._conn.executescript(
+                    """
+                    BEGIN IMMEDIATE;
+                    CREATE TABLE IF NOT EXISTS web_account_model_preferences (
+                        account_id TEXT PRIMARY KEY REFERENCES web_accounts(id) ON DELETE CASCADE,
+                        default_model_profile_id TEXT NOT NULL,
+                        default_model_id TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    );
+                    INSERT OR IGNORE INTO web_schema_migrations(version,applied_at)
+                        VALUES(12,strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+                    COMMIT;
+                    """
+                )
+                version = 12
 
     @staticmethod
     def _account(row: sqlite3.Row) -> WebAccount:
@@ -937,6 +953,35 @@ class WebIdentityStore:
         with self._lock:
             row = self._conn.execute("SELECT * FROM web_accounts WHERE id=?", (account_id,)).fetchone()
         return self._account(row) if row is not None else None
+
+    def default_model(self, account_id: str) -> tuple[str, str] | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT default_model_profile_id,default_model_id FROM web_account_model_preferences WHERE account_id=?",
+                (account_id,),
+            ).fetchone()
+        return (row["default_model_profile_id"], row["default_model_id"]) if row is not None else None
+
+    def set_default_model(self, account_id: str, profile_id: str, model_id: str) -> tuple[str, str]:
+        if not profile_id.strip() or not model_id.strip():
+            raise IdentityError("A model profile and model are required")
+        now = _stamp(_utcnow())
+        with self._lock:
+            try:
+                self._conn.execute("BEGIN IMMEDIATE")
+                if self._conn.execute("SELECT 1 FROM web_accounts WHERE id=? AND status='active'", (account_id,)).fetchone() is None:
+                    raise IdentityError("Account is unavailable")
+                self._conn.execute(
+                    "INSERT INTO web_account_model_preferences(account_id,default_model_profile_id,default_model_id,updated_at) "
+                    "VALUES(?,?,?,?) ON CONFLICT(account_id) DO UPDATE SET "
+                    "default_model_profile_id=excluded.default_model_profile_id,default_model_id=excluded.default_model_id,updated_at=excluded.updated_at",
+                    (account_id, profile_id, model_id, now),
+                )
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+        return profile_id, model_id
 
     def list_accounts(self) -> list[WebAccount]:
         with self._lock:
@@ -1611,6 +1656,11 @@ class WebIdentityStore:
         with self._lock:
             rows = self._conn.execute("SELECT project_id FROM web_project_owners WHERE owner_account_id=? ORDER BY project_id", (account_id,)).fetchall()
         return [str(row[0]) for row in rows]
+
+    def project_owner_account_id(self, project_id: str) -> str | None:
+        with self._lock:
+            row = self._conn.execute("SELECT owner_account_id FROM web_project_owners WHERE project_id=?", (project_id,)).fetchone()
+        return str(row[0]) if row is not None else None
 
     def delete_project_owner(self, project_id: str) -> None:
         with self._lock:

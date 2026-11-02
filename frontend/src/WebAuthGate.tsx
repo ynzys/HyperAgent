@@ -5,7 +5,7 @@ import "./WebAuthGate.css";
 
 type AuthMode = "login" | "register" | "verify" | "mfa";
 type ServiceGrantDraft = WebServiceGrantApproval;
-type ModelAuthorizationOption = { id: string; profileId: string; profileName: string; provider: Profile["provider"] };
+type ModelAuthorizationOption = { id: string; scope: string; profileId: string; profileName: string; provider: Profile["provider"] };
 const ACCESS_KEY_SCOPES = [
   ["catalog:read", "读取模型与服务目录"],
   ["sessions:read", "读取会话"],
@@ -25,6 +25,10 @@ function providerLabel(provider: Profile["provider"]): string {
   if (provider === "anthropic") return "Anthropic";
   if (provider === "google_genai") return "Google Gemini";
   return "OpenAI 兼容";
+}
+
+function modelScopeKey(profileId: string, modelId: string): string {
+  return `profile:v1:${encodeURIComponent(profileId)}:${encodeURIComponent(modelId)}`;
 }
 
 function modelAuthorizationGroups(options: ModelAuthorizationOption[]): Array<{ key: string; title: string; options: ModelAuthorizationOption[] }> {
@@ -78,6 +82,10 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
   const [projectNames, setProjectNames] = useState<Record<string, string>>({});
   const [permissionMessage, setPermissionMessage] = useState<string | null>(null);
   const [permissionBusy, setPermissionBusy] = useState(false);
+  const [defaultModelDraft, setDefaultModelDraft] = useState("");
+  const [defaultModelMessage, setDefaultModelMessage] = useState<string | null>(null);
+  const [defaultModelError, setDefaultModelError] = useState<string | null>(null);
+  const [defaultModelBusy, setDefaultModelBusy] = useState(false);
   const [accessKeys, setAccessKeys] = useState<WebAccessKey[]>([]);
   const [accessKeyName, setAccessKeyName] = useState("");
   const [accessKeyPassword, setAccessKeyPassword] = useState("");
@@ -102,45 +110,46 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
   const [modelAuthorizationOptions, setModelAuthorizationOptions] = useState<ModelAuthorizationOption[]>([]);
   const pendingAdminRequests = adminRequests.filter((item) => item.status === "pending");
   const modelGroups = modelAuthorizationGroups(modelAuthorizationOptions);
-  const allModelIds = [...new Set(modelAuthorizationOptions.map((option) => option.id))];
+  const allModelScopes = [...new Set(modelAuthorizationOptions.map((option) => option.scope))];
+  const isModelSelected = (selected: string[], option: ModelAuthorizationOption) => selected.includes(option.scope);
   const visibleModelOptions = account?.role === "admin"
     ? modelAuthorizationOptions
-    : modelAuthorizationOptions.filter((option) => permissions?.grant.allowed_models.includes(option.id));
+    : modelAuthorizationOptions.filter((option) => permissions && isModelSelected(permissions.grant.allowed_models, option));
   const visibleModelGroups = modelAuthorizationGroups(visibleModelOptions);
   const managedAccount = adminAccounts.find((item) => item.id === managedAccountId);
   const managedAccountIsAdmin = managedAccount?.role === "admin";
-  const selectedModelCount = (models: string[]) => allModelIds.filter((id) => models.includes(id)).length;
-  const modelSelectionComplete = (models: string[]) => allModelIds.length > 0 && selectedModelCount(models) === allModelIds.length;
+  const selectedModelCount = (models: string[]) => allModelScopes.filter((scope) => models.includes(scope) || modelAuthorizationOptions.some((option) => option.scope === scope && isModelSelected(models, option))).length;
+  const modelSelectionComplete = (models: string[]) => allModelScopes.length > 0 && selectedModelCount(models) === allModelScopes.length;
 
   function modelScopeControls(selected: string[], onChange: (models: string[]) => void, disabled = false) {
     if (!modelAuthorizationOptions.length) return null;
     return <div className="web-auth-model-toolbar">
-      <span>已选 {selectedModelCount(selected)} / {allModelIds.length}</span>
-      <button type="button" className="web-auth-link-button" onClick={() => onChange(allModelIds)} disabled={disabled || modelSelectionComplete(selected)}>全选</button>
+      <span>已选 {selectedModelCount(selected)} / {allModelScopes.length}</span>
+      <button type="button" className="web-auth-link-button" onClick={() => onChange(allModelScopes)} disabled={disabled || modelSelectionComplete(selected)}>全选</button>
       <button type="button" className="web-auth-link-button" onClick={() => onChange([])} disabled={disabled || selectedModelCount(selected) === 0}>清空</button>
     </div>;
   }
 
   function modelGroupControls(group: { options: ModelAuthorizationOption[] }, selected: string[], onChange: (models: string[]) => void, disabled = false) {
-    const groupIds = [...new Set(group.options.map((option) => option.id))];
-    const selectedCount = groupIds.filter((id) => selected.includes(id)).length;
-    const allSelected = groupIds.length > 0 && selectedCount === groupIds.length;
+    const groupScopes = [...new Set(group.options.map((option) => option.scope))];
+    const selectedCount = group.options.filter((option) => isModelSelected(selected, option)).length;
+    const allSelected = groupScopes.length > 0 && selectedCount === groupScopes.length;
     return <div className="web-auth-model-toolbar">
-      <span>已选 {selectedCount} / {groupIds.length}</span>
-      <button type="button" className="web-auth-link-button" onClick={() => onChange([...new Set([...selected.filter((id) => !groupIds.includes(id)), ...groupIds])])} disabled={disabled || allSelected}>全选此供应商</button>
-      <button type="button" className="web-auth-link-button" onClick={() => onChange(selected.filter((id) => !groupIds.includes(id)))} disabled={disabled || selectedCount === 0}>清空此供应商</button>
+      <span>已选 {selectedCount} / {groupScopes.length}</span>
+      <button type="button" className="web-auth-link-button" onClick={() => onChange([...new Set([...selected, ...groupScopes])])} disabled={disabled || allSelected}>全选此供应商</button>
+      <button type="button" className="web-auth-link-button" onClick={() => onChange(selected.filter((scope) => !groupScopes.includes(scope)))} disabled={disabled || selectedCount === 0}>清空此供应商</button>
     </div>;
   }
 
   function modelScopeFieldset(selected: string[], onChange: (models: string[]) => void, keyPrefix: string, disabled = false) {
     return <fieldset className="web-auth-grant-scope" disabled={disabled}>
       <details className="web-auth-model-scope">
-        <summary><span>授权模型</span><span className="web-auth-model-count">已选 {selectedModelCount(selected)} / {allModelIds.length}</span></summary>
+        <summary><span>授权模型</span><span className="web-auth-model-count">已选 {selectedModelCount(selected)} / {allModelScopes.length}</span></summary>
         {modelScopeControls(selected, onChange, disabled)}
         {modelGroups.length ? modelGroups.map((group) => <details className="web-auth-model-group" key={`${keyPrefix}-${group.key}`}>
-          <summary>{group.title}<span className="web-auth-model-count">{group.options.filter((option) => selected.includes(option.id)).length} / {group.options.length}</span></summary>
+          <summary>{group.title}<span className="web-auth-model-count">{group.options.filter((option) => isModelSelected(selected, option)).length} / {group.options.length}</span></summary>
           {modelGroupControls(group, selected, onChange, disabled)}
-          {group.options.map((option) => <label className="web-auth-grant-toggle" key={`${keyPrefix}-${option.profileId}-${option.id}`}><span>{option.id}</span><input type="checkbox" checked={selected.includes(option.id)} onChange={(event) => onChange(event.target.checked ? [...new Set([...selected, option.id])] : selected.filter((id) => id !== option.id))} /></label>)}
+          {group.options.map((option) => <label className="web-auth-grant-toggle" key={`${keyPrefix}-${option.scope}`}><span>{option.id}</span><input type="checkbox" checked={isModelSelected(selected, option)} onChange={(event) => onChange(event.target.checked ? [...new Set([...selected, option.scope])] : selected.filter((scope) => scope !== option.scope))} /></label>)}
         </details>) : <p className="web-auth-hint">暂无可授权模型，请先由管理员配置模型。</p>}
       </details>
     </fieldset>;
@@ -199,9 +208,9 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
       }));
       const options = catalogs.flatMap(({ profile, catalog }) => {
         const ids = [...new Set([profile.model, ...(catalog?.models || []), ...(catalog?.capabilities || []).map((item) => item.model_id)].filter(Boolean))];
-        return ids.map((id) => ({ id, profileId: profile.id, profileName: profile.name, provider: profile.provider }));
+        return ids.map((id) => ({ id, scope: modelScopeKey(profile.id, id), profileId: profile.id, profileName: profile.name, provider: profile.provider }));
       });
-      setModelAuthorizationOptions(options.filter((option, index, all) => all.findIndex((candidate) => candidate.id === option.id && candidate.profileId === option.profileId) === index));
+      setModelAuthorizationOptions(options.filter((option, index, all) => all.findIndex((candidate) => candidate.scope === option.scope) === index));
     }).catch(() => setModelAuthorizationOptions([]));
   }, [account, accessKeysOnly]);
 
@@ -209,9 +218,31 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
     if (!account) return;
     void api.webAuth.permissions().then(setPermissions).catch((requestError) => setPermissionMessage(requestError instanceof Error ? requestError.message : "权限目录读取失败"));
     void api.webAuth.accessKeys().then(({ items }) => setAccessKeys(items)).catch((requestError) => setAccessKeyError(requestError instanceof Error ? requestError.message : "API Key 读取失败"));
+    if (!accessKeysOnly) {
+      void api.webAuth.defaultModel()
+        .then(({ default_model }) => setDefaultModelDraft(default_model ? modelScopeKey(default_model.model_profile_id, default_model.model_id) : ""))
+        .catch((requestError) => setDefaultModelError(requestError instanceof Error ? requestError.message : "默认模型读取失败"));
+    }
     if (account.role === "admin") void api.webAuth.adminPermissionRequests().then(({ items }) => setAdminRequests(items)).catch(() => undefined);
     if (account.role === "admin") void api.webAuth.adminAccounts().then(({ items }) => setAdminAccounts(items)).catch(() => undefined);
-  }, [account]);
+  }, [account, accessKeysOnly]);
+
+  async function saveDefaultModel() {
+    const selected = visibleModelOptions.find((option) => option.scope === defaultModelDraft);
+    if (!selected || defaultModelBusy) return;
+    setDefaultModelBusy(true);
+    setDefaultModelMessage(null);
+    setDefaultModelError(null);
+    try {
+      const result = await api.webAuth.saveDefaultModel({ model_profile_id: selected.profileId, model_id: selected.id });
+      setDefaultModelDraft(modelScopeKey(result.default_model.model_profile_id, result.default_model.model_id));
+      setDefaultModelMessage("个人默认模型已保存。新建聊天和后台新建的定时任务会使用它。聊天内切换模型只影响当前聊天。");
+    } catch (requestError) {
+      setDefaultModelError(requestError instanceof Error ? requestError.message : "默认模型保存失败");
+    } finally {
+      setDefaultModelBusy(false);
+    }
+  }
 
   async function createAccessKey(event: FormEvent) {
     event.preventDefault();
@@ -532,6 +563,22 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
         {permissions && <div className="web-auth-summary"><div><span>API 使用</span><strong>{permissions.grant.api_enabled ? "已启用" : "未启用"}</strong></div><div><span>Token额度 / 月</span><strong>{permissions.grant.monthly_quota}</strong></div><div><span>并发上限</span><strong>{permissions.grant.concurrency_limit}</strong></div><div><span>项目数</span><strong>{permissions.projects.length}</strong></div></div>}
         {permissions && <div className="web-auth-columns"><div><h3>可用 Agent</h3><p>{permissions.grant.all_agents ? "全部 Agent" : permissions.grant.allowed_agents.length ? permissions.grant.allowed_agents.join("、") : "暂无已授权 Agent"}</p></div><div><h3>项目</h3><p>{permissions.projects.length ? permissions.projects.map((id) => projectNames[id] || id).join("、") : "暂无归属项目"}</p></div></div>}
         {permissions && <div className="web-auth-authorized-models"><h3>已授权模型</h3>{account.role === "admin" ? <p className="web-auth-hint">管理员默认拥有全部模型。</p> : visibleModelGroups.length ? visibleModelGroups.map((group) => <div className="web-auth-model-group" key={`visible-${group.key}`}><h4>{group.title}</h4><p>{group.options.map((option) => option.id).join("、")}</p></div>) : <p className="web-auth-hint">暂无已授权模型，请联系管理员开通服务权限。</p>}</div>}
+        <div className="web-auth-default-model">
+          <label htmlFor="web-auth-default-model">个人默认模型</label>
+          <p className="web-auth-hint">新建聊天和从任务后台新建的定时任务会使用该模型；聊天内切换只影响当前聊天。</p>
+          <div className="web-auth-default-model-controls">
+            <select id="web-auth-default-model" value={defaultModelDraft} onChange={(event) => { setDefaultModelDraft(event.target.value); setDefaultModelMessage(null); setDefaultModelError(null); }} disabled={defaultModelBusy || !visibleModelOptions.length}>
+              <option value="">请选择已授权模型</option>
+              {visibleModelGroups.map((group) => <optgroup key={group.key} label={group.title}>{group.options.map((option) => <option key={option.scope} value={option.scope}>{option.id}</option>)}</optgroup>)}
+            </select>
+            <button className="web-auth-submit" type="button" onClick={() => void saveDefaultModel()} disabled={defaultModelBusy || !visibleModelOptions.some((option) => option.scope === defaultModelDraft)}>
+              {defaultModelBusy ? "保存中…" : "保存默认模型"}
+            </button>
+          </div>
+          {!visibleModelOptions.length && <p className="web-auth-hint">当前没有可设为默认的已授权模型。</p>}
+          {defaultModelError && <p className="web-auth-error" role="alert">{defaultModelError}</p>}
+          {defaultModelMessage && <p className="web-auth-message" role="status">{defaultModelMessage}</p>}
+        </div>
         {permissionMessage && <p className="web-auth-message" role="status">{permissionMessage}</p>}
         <div className="web-auth-actions">
           {permissionActions.map((action) => <button key={action.kind} className="web-auth-secondary" type="button" onClick={() => void submitPermissionRequest(action.kind)} disabled={permissionBusy || action.disabled} title={action.disabledReason ?? undefined}>{action.label}</button>)}
@@ -616,13 +663,13 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
             <label className="web-auth-grant-toggle"><span>全部 Agent</span><input type="checkbox" checked={managedGrant.all_agents} onChange={(event) => setManagedGrant({ ...managedGrant, all_agents: event.target.checked, allowed_agents: event.target.checked ? [] : managedGrant.allowed_agents })} /></label>
             {managedGrant.all_agents ? <p className="web-auth-hint">已授权当前及未来配置的全部 Agent。</p> : <div className="web-auth-agent-picker"><label htmlFor="web-auth-agent-search">授权 Agent</label><div className="web-auth-agent-tags">{managedGrant.allowed_agents.map((name) => <span className="web-auth-agent-tag" key={name}>{name}<button type="button" aria-label={`移除 ${name}`} onClick={() => setManagedGrant({ ...managedGrant, allowed_agents: managedGrant.allowed_agents.filter((agent) => agent !== name) })}>×</button></span>)}</div><input id="web-auth-agent-search" aria-label="搜索或输入 Agent 名称" placeholder="输入名称搜索，或回车添加自定义名称" value={agentSearch} onFocus={() => setAgentSearchOpen(true)} onBlur={() => setAgentSearchOpen(false)} onChange={(event) => { setAgentSearch(event.target.value); setAgentSearchOpen(true); }} onKeyDown={(event) => { if (event.key === "Escape") setAgentSearchOpen(false); if (event.key === "Enter") { event.preventDefault(); addManagedAgent(agentSearch); } }} />{agentSearchOpen && <div className="web-auth-agent-options" role="listbox" aria-label="Agent 搜索结果">{agentNames.filter((name) => name.toLowerCase().includes(agentSearch.trim().toLowerCase()) && !managedGrant.allowed_agents.includes(name)).map((name) => <button type="button" role="option" aria-selected="false" key={name} onMouseDown={(event) => event.preventDefault()} onClick={() => addManagedAgent(name)}>{name}</button>)}{agentSearch.trim() ? <button type="button" role="option" aria-selected="false" onMouseDown={(event) => event.preventDefault()} onClick={() => addManagedAgent(agentSearch)}>添加“{agentSearch.trim()}”</button> : agentNames.length === 0 ? <span className="web-auth-agent-empty">暂无可选 Agent，可输入名称后回车添加。</span> : null}</div>}</div>}
             <details className="web-auth-model-scope">
-              <summary><span>授权模型</span><span className="web-auth-model-count">已选 {selectedModelCount(managedGrant.allowed_models)} / {allModelIds.length}</span></summary>
+              <summary><span>授权模型</span><span className="web-auth-model-count">已选 {selectedModelCount(managedGrant.allowed_models)} / {allModelScopes.length}</span></summary>
               {managedAccountIsAdmin && <p className="web-auth-hint">管理员账号默认拥有全部模型，下面的模型范围仅对普通用户生效。</p>}
               {!managedAccountIsAdmin && modelScopeControls(managedGrant.allowed_models, (models) => setManagedGrant({ ...managedGrant, allowed_models: models }))}
               {modelGroups.length ? modelGroups.map((group) => <details className="web-auth-model-group" key={group.key}>
-                <summary>{group.title}<span className="web-auth-model-count">{managedAccountIsAdmin ? group.options.length : group.options.filter((option) => managedGrant.allowed_models.includes(option.id)).length} / {group.options.length}</span></summary>
+                <summary>{group.title}<span className="web-auth-model-count">{managedAccountIsAdmin ? group.options.length : group.options.filter((option) => isModelSelected(managedGrant.allowed_models, option)).length} / {group.options.length}</span></summary>
                 {managedAccountIsAdmin ? <p className="web-auth-hint">全部模型已启用</p> : modelGroupControls(group, managedGrant.allowed_models, (models) => setManagedGrant({ ...managedGrant, allowed_models: models }))}
-                {group.options.map((option) => <label className="web-auth-grant-toggle" key={option.id}><span>{option.id}</span><input type="checkbox" checked={managedAccountIsAdmin || managedGrant.allowed_models.includes(option.id)} disabled={managedAccountIsAdmin} onChange={(event) => setManagedGrant({ ...managedGrant, allowed_models: event.target.checked ? [...new Set([...managedGrant.allowed_models, option.id])] : managedGrant.allowed_models.filter((id) => id !== option.id) })} /></label>)}
+                {group.options.map((option) => <label className="web-auth-grant-toggle" key={option.scope}><span>{option.id}</span><input type="checkbox" checked={managedAccountIsAdmin || isModelSelected(managedGrant.allowed_models, option)} disabled={managedAccountIsAdmin} onChange={(event) => setManagedGrant({ ...managedGrant, allowed_models: event.target.checked ? [...new Set([...managedGrant.allowed_models, option.scope])] : managedGrant.allowed_models.filter((scope) => scope !== option.scope) })} /></label>)}
               </details>) : <p className="web-auth-hint">暂无可授权模型，请先由管理员配置模型。</p>}
             </details>
           </fieldset>

@@ -14,15 +14,19 @@ type ModelPickerProps = {
   selectedModelId: string;
   selectedModelCapability?: ModelCapability;
   disabled: boolean;
+  onRefreshDirectory?: () => Promise<ModelDirectorySnapshot>;
   onSelect: (profileId: string, modelId: string) => Promise<void>;
   onVisionStateChange?: (profileId: string, modelId: string, visionState: VisionInputState) => Promise<void>;
 };
 
-export function ModelPicker({ conversationId, profiles, modelIdsByProfile, selectedProfileId, selectedModelId, selectedModelCapability, disabled, onSelect, onVisionStateChange }: ModelPickerProps) {
+export type ModelDirectorySnapshot = { profiles: Profile[]; modelIdsByProfile: Record<string, string[]> };
+
+export function ModelPicker({ conversationId, profiles, modelIdsByProfile, selectedProfileId, selectedModelId, selectedModelCapability, disabled, onRefreshDirectory, onSelect, onVisionStateChange }: ModelPickerProps) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState<"profiles" | "models">("profiles");
   const [pendingProfileId, setPendingProfileId] = useState(selectedProfileId);
+  const [directory, setDirectory] = useState<ModelDirectorySnapshot | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [visionSaving, setVisionSaving] = useState(false);
   const [visionMenuOpen, setVisionMenuOpen] = useState(false);
@@ -32,9 +36,11 @@ export function ModelPicker({ conversationId, profiles, modelIdsByProfile, selec
   const visionMarkerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const visionMenuRef = useRef<HTMLDivElement>(null);
-  const pendingProfile = profiles.find((profile) => profile.id === pendingProfileId);
-  const pendingModels = pendingProfile ? modelIdsByProfile[pendingProfile.id] || [] : [];
-  const isDisabled = disabled || !profiles.length || submitting || visionSaving;
+  const pickerProfiles = directory?.profiles ?? profiles;
+  const pickerModelIdsByProfile = directory?.modelIdsByProfile ?? modelIdsByProfile;
+  const pendingProfile = pickerProfiles.find((profile) => profile.id === pendingProfileId);
+  const pendingModels = pendingProfile ? pickerModelIdsByProfile[pendingProfile.id] || [] : [];
+  const isDisabled = disabled || (!pickerProfiles.length && !onRefreshDirectory) || submitting || visionSaving;
   const visionDisabled = disabled || submitting || visionSaving || !selectedProfileId || !selectedModelId || !onVisionStateChange;
   const label = selectedModelId || t("chat.chooseModel");
   const visionState: VisionInputState = selectedModelCapability?.vision_state ?? "unknown";
@@ -63,8 +69,24 @@ export function ModelPicker({ conversationId, profiles, modelIdsByProfile, selec
     return () => window.cancelAnimationFrame(frame);
   }, [visionMenuOpen]);
 
-  function openPicker() {
-    setPendingProfileId(selectedProfileId || profiles[0]?.id || "");
+  async function openPicker() {
+    let refreshed: ModelDirectorySnapshot | null = null;
+    if (onRefreshDirectory) {
+      setSubmitting(true);
+      try {
+        refreshed = await onRefreshDirectory();
+        setDirectory(refreshed);
+      } catch {
+        return;
+      } finally {
+        setSubmitting(false);
+      }
+    }
+    const availableProfiles = refreshed?.profiles ?? pickerProfiles;
+    const initialProfileId = availableProfiles.some((profile) => profile.id === selectedProfileId)
+      ? selectedProfileId
+      : availableProfiles[0]?.id || "";
+    setPendingProfileId(initialProfileId);
     setStep("profiles");
     setVisionMenuOpen(false);
     setOpen(true);
@@ -152,7 +174,7 @@ export function ModelPicker({ conversationId, profiles, modelIdsByProfile, selec
         <button type="button" className="model-picker-close" onClick={() => { setOpen(false); restoreTriggerFocus(triggerRef); }} aria-label={t("chat.closeModelPicker")}><X size={15} /></button>
       </div>
       {step === "profiles" ? <div className="model-picker-list" role="menu">
-        {profiles.map((profile) => <button key={profile.id} type="button" role="menuitem" className={profile.id === selectedProfileId ? "selected" : ""} onClick={() => { setPendingProfileId(profile.id); setStep("models"); }}>
+        {pickerProfiles.map((profile) => <button key={profile.id} type="button" role="menuitem" className={profile.id === selectedProfileId ? "selected" : ""} onClick={() => { setPendingProfileId(profile.id); setStep("models"); }}>
           <span>{profile.name}</span>
           {profile.id === selectedProfileId && <Check size={16} />}
         </button>)}

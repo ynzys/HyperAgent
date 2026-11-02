@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from io import BytesIO
 from types import SimpleNamespace
 
@@ -19,6 +20,7 @@ from app.web_auth import (
     create_web_auth_router,
 )
 from app.web_identity import WebIdentityStore, digest_token
+from app.web_model_scopes import model_scope_key
 from app.web_mode import WebModeConfig
 from app.env_store import LocalEnvStore
 from app.store import Store
@@ -129,6 +131,9 @@ class _ProjectCatalog:
     def models_for_profile(self, _profile_id):
         return ["model-a"]
 
+    def model_profiles(self):
+        return [SimpleNamespace(id="profile-a", model="model-a", is_default=True)]
+
     def conversation_summary(self, conversation_id):
         if conversation_id != "chat-a":
             raise KeyError(conversation_id)
@@ -172,6 +177,22 @@ class _RunService:
 
     async def compact(self, conversation_id):
         return SimpleNamespace(compacted=True, summarized_message_count=3)
+
+
+class _RuntimeEventService(_RunService):
+    def __init__(self, events):
+        self.events_to_publish = events
+        self.subscriber = None
+
+    def subscribe_runtime_events(self):
+        self.subscriber = asyncio.Queue()
+        for event in self.events_to_publish:
+            self.subscriber.put_nowait(event)
+        return self.subscriber
+
+    def unsubscribe_runtime_events(self, queue):
+        assert queue is self.subscriber
+        self.subscriber = None
 
 
 class _DelayedRunService:
@@ -273,9 +294,17 @@ def test_web_model_profiles_are_admin_managed_and_scoped_to_granted_models(tmp_p
         assert client.get("/api/web/v1/models").json()[0]["id"] == profile["id"]
         assert client.get(f"/api/web/v1/models/{profile['id']}/catalog").json()["models"] == ["model-a", "model-b"]
 
+        duplicate = client.post("/api/web/v1/models", headers=csrf, json={
+            "name": "Secondary provider", "provider": "anthropic", "base_url": "https://secondary.example/v1",
+            "model": "model-b", "api_key": "secondary-secret", "is_default": False,
+            "discovered_models": [{"model_id": "model-b", "context_window": 32000}],
+        })
+        assert duplicate.status_code == 200
+        duplicate_profile = duplicate.json()
+
         user_id = _active_account(identity, client, login="alice")
         identity.set_service_grant(user_id, api_enabled=True, service_enabled=True,
-            allowed_agents=[], allowed_models=["model-b"], monthly_quota=0, concurrency_limit=1,
+            allowed_agents=[], allowed_models=[model_scope_key(profile["id"], "model-b")], monthly_quota=0, concurrency_limit=1,
             actor_account_id=admin_id)
         visible_profiles = client.get("/api/web/v1/models")
         assert visible_profiles.status_code == 200
@@ -283,6 +312,8 @@ def test_web_model_profiles_are_admin_managed_and_scoped_to_granted_models(tmp_p
         assert visible_profiles.json()[0]["model"] == "model-b"
         visible_catalog = client.get(f"/api/web/v1/models/{profile['id']}/catalog")
         assert visible_catalog.json()["models"] == ["model-b"]
+        assert len(client.get("/api/web/v1/models").json()) == 1
+        assert client.get(f"/api/web/v1/models/{duplicate_profile['id']}/catalog").status_code == 404
 
         key_id = "key_model_catalog"
         raw_key = f"ha.{key_id}.test-secret"
@@ -303,6 +334,204 @@ def test_web_model_profiles_are_admin_managed_and_scoped_to_granted_models(tmp_p
         denied_write = client.post("/api/web/v1/models", headers=_csrf(client), json={"name": "No", "model": "model-x"})
         assert denied_write.status_code == 403
         assert client.get(f"/api/web/v1/models/{profile['id']}/api-key").status_code == 404
+    finally:
+        client.close()
+        identity.close()
+        runtime.close()
+
+
+def test_default_model_controls_new_chats_and_new_schedule_chats_but_attached_task_keeps_chat_model(tmp_path):
+    identity = WebIdentityStore(tmp_path / "web-security.sqlite3")
+    runtime = Store(tmp_path / "runtime.sqlite3")
+    profile_a = runtime.save_profile({
+        "id": "profile-a", "name": "Provider A", "provider": "openai_compatible",
+        "base_url": "https://a.example/v1", "model": "model-a", "api_key_env": "KEY_A",
+        "temperature": 0.2, "is_default": True,
+    })
+    runtime.replace_models_for_profile(profile_a.id, ["model-a", "model-a2"])
+    profile_b = runtime.save_profile({
+        "id": "profile-b", "name": "Provider B", "provider": "openai_compatible",
+        "base_url": "https://b.example/v1", "model": "model-b", "api_key_env": "KEY_B",
+        "temperature": 0.2,
+    })
+    runtime.replace_models_for_profile(profile_b.id, ["model-b"])
+    project_path = tmp_path / "project"
+    project_path.mkdir()
+    project = runtime.open_project(str(project_path))
+    app = FastAPI()
+    app.state.web_public_origin = ORIGIN
+    app.include_router(create_web_auth_router(
+        identity, public_origin=ORIGIN, secure_cookies=False, runtime_store=runtime,
+    ))
+    client = TestClient(app)
+    try:
+        account_id = _active_account(identity, client, login="alice")
+        identity.set_project_owner(project.id, account_id)
+        identity.set_service_grant(
+            account_id, api_enabled=False, service_enabled=True, allowed_agents=[],
+            allowed_models=[model_scope_key(profile_a.id, "model-a2"), model_scope_key(profile_b.id, "model-b")],
+            monthly_quota=0, concurrency_limit=1, actor_account_id=account_id,
+        )
+
+        saved_default = client.put(
+            "/api/web/v1/auth/me/default-model", headers=_csrf(client),
+            json={"model_profile_id": profile_a.id, "model_id": "model-a2"},
+        )
+        assert saved_default.status_code == 200
+        assert client.get("/api/web/v1/auth/me/default-model").json()["default_model"] == {
+            "model_profile_id": profile_a.id, "model_id": "model-a2",
+        }
+
+        new_chat = client.post(f"/api/web/v1/projects/{project.id}/conversations", headers=_csrf(client), json={})
+        assert new_chat.status_code == 200, new_chat.text
+        assert (new_chat.json()["conversation"]["model_profile_id"], new_chat.json()["conversation"]["model_id"]) == (profile_a.id, "model-a2")
+
+        chat_with_override = client.post(
+            f"/api/web/v1/projects/{project.id}/conversations", headers=_csrf(client),
+            json={"model_profile_id": profile_b.id, "model_id": "model-b"},
+        )
+        assert chat_with_override.status_code == 200, chat_with_override.text
+        override_chat_id = chat_with_override.json()["conversation"]["id"]
+        attached_task = client.post("/api/web/v1/schedules", headers=_csrf(client), json={
+            "project_id": project.id, "conversation_id": override_chat_id, "name": "Attached",
+            "cron": "0 9 * * *", "prompt": "Use this chat's current model.", "timezone": "UTC",
+        })
+        assert attached_task.status_code == 200, attached_task.text
+        assert attached_task.json()["conversation_id"] == override_chat_id
+        assert runtime.conversation_summary(override_chat_id).model_profile_id == profile_b.id
+
+        profile_default_chat = runtime.create_conversation(project.id, profile_b.id)
+        default_model_task = client.post("/api/web/v1/schedules", headers=_csrf(client), json={
+            "project_id": project.id, "conversation_id": profile_default_chat.id, "name": "Profile default",
+            "cron": "0 11 * * *", "prompt": "Use the chat profile's configured model.", "timezone": "UTC",
+        })
+        assert default_model_task.status_code == 200, default_model_task.text
+        assert default_model_task.json()["conversation_id"] == profile_default_chat.id
+        assert runtime.conversation_summary(profile_default_chat.id).model_id is None
+
+        unauthorized_profile = runtime.save_profile({
+            "id": "profile-ungranted", "name": "Unapproved provider", "provider": "openai_compatible",
+            "base_url": "https://unapproved.example/v1", "model": "model-ungranted",
+            "api_key_env": "KEY_UNGRANTED", "temperature": 0.2,
+        })
+        runtime.replace_models_for_profile(unauthorized_profile.id, ["model-ungranted"])
+        ungranted_chat = runtime.create_conversation(project.id, unauthorized_profile.id)
+        refused_task = client.post("/api/web/v1/schedules", headers=_csrf(client), json={
+            "project_id": project.id, "conversation_id": ungranted_chat.id, "name": "Unapproved profile",
+            "cron": "0 12 * * *", "prompt": "This must remain denied.", "timezone": "UTC",
+        })
+        assert refused_task.status_code == 403
+        assert "Conversation model is outside the authorized scope" in refused_task.text
+
+        standalone_task = client.post("/api/web/v1/schedules", headers=_csrf(client), json={
+            "project_id": project.id, "name": "Standalone", "cron": "0 10 * * *",
+            "prompt": "Use the account default model.", "timezone": "UTC",
+        })
+        assert standalone_task.status_code == 200, standalone_task.text
+        standalone_chat = runtime.conversation_summary(standalone_task.json()["conversation_id"])
+        assert (standalone_chat.model_profile_id, standalone_chat.model_id) == (profile_a.id, "model-a2")
+
+        identity.set_service_grant(
+            account_id, api_enabled=False, service_enabled=True, allowed_agents=[],
+            allowed_models=[model_scope_key(profile_b.id, "model-b")],
+            monthly_quota=0, concurrency_limit=1, actor_account_id=account_id,
+        )
+        effective_default = client.get("/api/web/v1/auth/me/default-model")
+        assert effective_default.status_code == 200
+        assert effective_default.json()["default_model"] == {
+            "model_profile_id": profile_b.id, "model_id": "model-b",
+        }
+        # A temporary authorization change should affect the effective default without
+        # destroying the user's saved preference.
+        assert identity.default_model(account_id) == (profile_a.id, "model-a2")
+    finally:
+        client.close()
+        identity.close()
+        runtime.close()
+
+
+def test_web_context_settings_use_admin_scoped_catalog_routes(tmp_path):
+    identity = WebIdentityStore(tmp_path / "web-security.sqlite3")
+    runtime = Store(tmp_path / "runtime.sqlite3")
+    app = FastAPI()
+    app.state.web_public_origin = ORIGIN
+    app.include_router(create_web_auth_router(identity, public_origin=ORIGIN, secure_cookies=False, runtime_store=runtime))
+    client = TestClient(app)
+    try:
+        _active_account(identity, client, login="admin", role="admin")
+        loaded = client.get("/api/web/v1/context-settings")
+        assert loaded.status_code == 200
+        assert loaded.json()["auto_compact_threshold"] == 0.85
+
+        saved = client.put("/api/web/v1/context-settings", headers=_csrf(client), json={"auto_compact_threshold": 0.8})
+        assert saved.status_code == 200
+        assert saved.json()["auto_compact_threshold"] == 0.8
+        assert runtime.context_settings().auto_compact_threshold == 0.8
+
+        _active_account(identity, client, login="ordinary")
+        assert client.get("/api/web/v1/context-settings").status_code == 403
+    finally:
+        client.close()
+        identity.close()
+        runtime.close()
+
+
+def test_web_admin_settings_use_web_catalog_routes_for_runtime_configuration(tmp_path):
+    identity = WebIdentityStore(tmp_path / "web-security.sqlite3")
+    runtime = Store(tmp_path / "runtime.sqlite3")
+    env_store = LocalEnvStore(tmp_path / ".env")
+    app = FastAPI()
+    app.state.web_public_origin = ORIGIN
+    app.include_router(create_web_auth_router(
+        identity, public_origin=ORIGIN, secure_cookies=False,
+        runtime_store=runtime, env_store=env_store,
+    ))
+    client = TestClient(app)
+    try:
+        _active_account(identity, client, login="admin", role="admin")
+        for path in (
+            "/api/web/v1/admin/settings/application",
+            "/api/web/v1/admin/settings/web",
+            "/api/web/v1/admin/settings/audio-profiles",
+            "/api/web/v1/admin/settings/video-profiles",
+        ):
+            assert client.get(path).status_code == 200
+
+        saved_application = client.put(
+            "/api/web/v1/admin/settings/application",
+            headers=_csrf(client), json={"default_web_url": "https://example.test"},
+        )
+        assert saved_application.status_code == 200
+        assert saved_application.json()["default_web_url"] == "https://example.test"
+
+        saved_web = client.put(
+            "/api/web/v1/admin/settings/web",
+            headers=_csrf(client), json={"provider": "duckduckgo", "max_search_calls_per_run": 9},
+        )
+        assert saved_web.status_code == 200
+        assert saved_web.json()["max_search_calls_per_run"] == 9
+
+        audio = client.post(
+            "/api/web/v1/admin/settings/audio-profiles",
+            headers=_csrf(client),
+            json={"name": "ASR", "base_url": "https://example.test/v1", "model": "whisper-1", "api_key_env": "ASR_KEY", "api_key": "secret"},
+        )
+        assert audio.status_code == 200
+        assert audio.json()["api_key_configured"] is True
+        audio_id = audio.json()["id"]
+        assert client.delete(f"/api/web/v1/admin/settings/audio-profiles/{audio_id}", headers=_csrf(client)).status_code == 200
+
+        video = client.post(
+            "/api/web/v1/admin/settings/video-profiles",
+            headers=_csrf(client),
+            json={"name": "Video", "base_url": "https://example.test/v1", "model": "vision-1", "api_key_env": "VIDEO_KEY", "api_key": "secret"},
+        )
+        assert video.status_code == 200
+        assert video.json()["api_key_configured"] is True
+
+        _active_account(identity, client, login="ordinary")
+        assert client.get("/api/web/v1/admin/settings/application").status_code == 403
+        assert client.get("/api/web/v1/admin/settings/audio-profiles").status_code == 403
     finally:
         client.close()
         identity.close()
@@ -330,6 +559,8 @@ def test_web_project_and_conversation_catalog_is_scoped_to_owner(tmp_path):
         assert changed_policy.json()["filesystem_write"] == "allow"
         assert client.get("/api/web/v1/projects/project-a/conversations").json()["items"][0]["id"] == "chat-a"
         detail = client.get("/api/web/v1/conversations/chat-a").json()
+        assert detail["conversation"]["model_profile_id"] == "profile-a"
+        assert detail["conversation"]["model_id"] == "model-a"
         assert "source" not in detail["messages"][0]
         assert "capability_snapshot" not in detail["runs"][0]
         assert detail["runs"][0]["side_effect_event_count"] == 3
@@ -410,7 +641,7 @@ def test_web_approval_decision_and_compaction_use_owner_scoped_routes(tmp_path):
         alice_id = _active_account(store, client, login="alice")
         store.set_project_owner("project-a", alice_id)
         store.set_service_grant(
-            alice_id, api_enabled=False, service_enabled=True, allowed_agents=[], allowed_models=["model-a"],
+            alice_id, api_enabled=False, service_enabled=True, allowed_agents=[], allowed_models=[model_scope_key("profile-a", "model-a")],
             monthly_quota=0, concurrency_limit=1, actor_account_id=alice_id,
         )
         headers = _csrf(client)
@@ -585,6 +816,45 @@ def test_scoped_project_query_reads_only_owned_projects_and_keeps_runtime_order(
     finally:
         identity.close()
         runtime.close()
+
+
+def test_web_runtime_event_stream_is_authenticated_and_owner_scoped(tmp_path):
+    identity = WebIdentityStore(tmp_path / "web-events.sqlite3")
+    runtime = _ProjectCatalog()
+    runtime_service = _RuntimeEventService([
+        {"kind": "run.finished", "conversation_id": "other-chat", "run_id": "private-run", "status": "succeeded", "secret": "never expose"},
+        {"kind": "run.finished", "conversation_id": "chat-a", "run_id": "run-a", "status": "succeeded", "secret": "never expose"},
+        None,
+    ])
+    app = FastAPI()
+    app.state.web_public_origin = ORIGIN
+    app.include_router(create_web_auth_router(
+        identity,
+        public_origin=ORIGIN,
+        secure_cookies=False,
+        runtime_store=runtime,
+        runtime_service=runtime_service,
+    ))
+    client = TestClient(app)
+    try:
+        assert client.get("/api/web/v1/events").status_code == 401
+        alice_id = _active_account(identity, client, login="alice")
+        identity.set_project_owner("project-a", alice_id)
+
+        response = client.get("/api/web/v1/events")
+        assert response.status_code == 200
+        frames = [json.loads(line.removeprefix("data: ")) for line in response.text.splitlines() if line.startswith("data: ")]
+
+        assert frames == [{
+            "kind": "run.finished",
+            "conversation_id": "chat-a",
+            "run_id": "run-a",
+            "status": "succeeded",
+        }]
+        assert runtime_service.subscriber is None
+    finally:
+        client.close()
+        identity.close()
 
 
 def test_web_project_creation_assigns_owner_and_hides_it_from_other_accounts(tmp_path):
@@ -823,6 +1093,11 @@ def test_web_attachments_are_scoped_to_the_owned_conversation(tmp_path, monkeypa
         assert file_blob.status_code == 200
         assert file_blob.content == b"private note"
         assert file_blob.headers["content-disposition"].startswith("attachment;")
+        file_preview = client.get(f"/api/web/v1/attachments/{file_id}/preview")
+        assert file_preview.status_code == 200
+        assert file_preview.content == b"private note"
+        assert file_preview.headers["content-disposition"].startswith("inline;")
+        assert "sandbox" in file_preview.headers["content-security-policy"]
 
         bob_id = _active_account(identity, client, login="bob")
         assert bob_id != alice_id
@@ -839,7 +1114,9 @@ def test_web_attachments_are_scoped_to_the_owned_conversation(tmp_path, monkeypa
         ).status_code == 404
         assert client.get(f"/api/web/v1/attachments/{image_id}/blob").status_code == 404
         assert client.get(f"/api/web/v1/attachments/{file_id}/blob").status_code == 404
+        assert client.get(f"/api/web/v1/attachments/{file_id}/preview").status_code == 404
         assert client.get(f"/api/web/v1/attachments/{snapshot_id}/blob").status_code == 404
+        assert client.get(f"/api/web/v1/attachments/{snapshot_id}/preview").status_code == 404
         assert client.delete(
             f"/api/web/v1/conversations/{conversation.id}/attachments/{image_id}", headers=_csrf(client),
         ).status_code == 404
@@ -960,7 +1237,7 @@ def test_web_message_run_requires_owner_service_grant_and_authorized_agent(tmp_p
         store.set_project_owner("project-a", account_id)
         store.set_service_grant(
             account_id, api_enabled=False, service_enabled=True, allowed_agents=["writer"],
-            allowed_models=["model-a"], monthly_quota=0, concurrency_limit=1, actor_account_id=account_id,
+            allowed_models=[model_scope_key("profile-a", "model-a")], monthly_quota=0, concurrency_limit=1, actor_account_id=account_id,
         )
         headers = _csrf(client)
         denied = client.post("/api/web/v1/conversations/chat-a/messages", headers=headers,
@@ -984,7 +1261,7 @@ def test_web_message_run_requires_owner_service_grant_and_authorized_agent(tmp_p
 
         store.set_service_grant(
             account_id, api_enabled=False, service_enabled=True, allowed_agents=["writer"],
-                allowed_models=["model-a"], monthly_quota=50, concurrency_limit=1, actor_account_id=account_id,
+                allowed_models=[model_scope_key("profile-a", "model-a")], monthly_quota=50, concurrency_limit=1, actor_account_id=account_id,
         )
         original_detail = catalog.conversation_detail
 

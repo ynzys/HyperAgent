@@ -12,6 +12,10 @@ vi.mock("../WebAuthGate", () => ({
   WebAuthGate: ({ accessKeysOnly = false }: { accessKeysOnly?: boolean }) => <><header className="settings-page-header"><h1>{accessKeysOnly ? "API Key" : "账号"}</h1></header><div data-testid={accessKeysOnly ? "embedded-access-key-content" : "embedded-account-content"}>{accessKeysOnly ? "密钥内容" : "账号内容"}</div></>,
 }));
 
+vi.mock("../ScheduleSettings", () => ({
+  ScheduleSettings: () => <div data-testid="schedule-settings-content" />,
+}));
+
 import { Settings } from "../Settings";
 
 const account: WebAccount = {
@@ -99,6 +103,32 @@ describe("Web Settings", () => {
     expect(screen.getByRole("button", { name: "API Key" })).toHaveAttribute("aria-current", "page");
   });
 
+  it("lets ordinary users open scheduled task management while keeping service configuration hidden", () => {
+    render(<Settings
+      profiles={[]}
+      theme="dark"
+      resolvedTheme="dark"
+      accent="neutral"
+      chatDensity="standard"
+      webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }}
+      webAccount={account}
+      onClose={vi.fn()}
+      onThemeChange={vi.fn()}
+      onAccentChange={vi.fn()}
+      onChatDensityChange={vi.fn()}
+      onWebCapabilityDefaultsChange={vi.fn()}
+      onSaved={vi.fn().mockResolvedValue(undefined)}
+      onPermissionSaved={vi.fn()}
+    />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Scheduled tasks" }));
+
+    expect(screen.getByTestId("schedule-settings-content")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Scheduled tasks" })).toHaveAttribute("aria-current", "page");
+    expect(screen.queryByRole("button", { name: "Agents" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "MCP servers" })).not.toBeInTheDocument();
+  });
+
   it("keeps Web credentials write-only in the administrator settings page", async () => {
     vi.spyOn(api, "webSettings").mockResolvedValue({
       provider: "tavily",
@@ -133,7 +163,7 @@ describe("Web Settings", () => {
     const keyInput = await screen.findByPlaceholderText("Paste Tavily API key");
     await waitFor(() => expect(keyInput).toHaveValue("*".repeat(32)));
     expect(keyInput).toHaveAttribute("type", "password");
-    expect(screen.queryByRole("button", { name: "Show Tavily API key" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Copy Tavily API key" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Show Tavily API key" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Copy Tavily API key" })).toBeDisabled();
   });
 });

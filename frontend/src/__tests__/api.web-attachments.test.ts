@@ -15,6 +15,21 @@ beforeEach(async () => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("Web attachment API", () => {
+  it("routes administrator context settings through the Web catalog", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ auto_compact_threshold: 0.85 }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ csrf_token: "csrf-context" }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ auto_compact_threshold: 0.8 }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(api.contextSettings()).resolves.toEqual({ auto_compact_threshold: 0.85 });
+    await expect(api.saveContextSettings({ auto_compact_threshold: 0.8 })).resolves.toEqual({ auto_compact_threshold: 0.8 });
+
+    expect(fetchMock).toHaveBeenNthCalledWith(1, `${window.location.origin}/api/web/v1/context-settings`, expect.objectContaining({ credentials: "include" }));
+    expect(fetchMock).toHaveBeenNthCalledWith(3, `${window.location.origin}/api/web/v1/context-settings`, expect.objectContaining({ method: "PUT", credentials: "include", body: JSON.stringify({ auto_compact_threshold: 0.8 }) }));
+    expect(new Headers(fetchMock.mock.calls[2][1].headers).get("X-HydroAgent-CSRF")).toBe("csrf-context");
+  });
+
   it("lists, creates, and revokes account access Keys through the CSRF protected Web catalog", async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(new Response(JSON.stringify({ items: [] }), { status: 200 }))
@@ -89,6 +104,58 @@ describe("Web attachment API", () => {
     expect(api.attachmentBlobUrl("attachment/1")).toBe(
       `${window.location.origin}/api/web/v1/attachments/attachment%2F1/blob`,
     );
+  });
+
+  it("uploads Skills and Agents as authenticated ZIP archives", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ csrf_token: "csrf-archive" }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ name: "skill", scope: "global" }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ csrf_token: "csrf-agent-archive" }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ name: "agent", scope: "project" }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const skillFile = new File(["skill"], "skill.zip", { type: "application/zip" });
+    const agentFile = new File(["agent"], "agent.zip", { type: "application/zip" });
+
+    await expect(api.uploadSkillArchive({ scope: "global", file: skillFile })).resolves.toMatchObject({ name: "skill" });
+    await expect(api.uploadAgentArchive({ scope: "project", file: agentFile, project_id: "project/1" })).resolves.toMatchObject({ name: "agent" });
+
+    expect(fetchMock).toHaveBeenNthCalledWith(2, `${window.location.origin}/api/web/v1/admin/catalog/skills/install-upload`, expect.objectContaining({ method: "POST", body: expect.any(FormData), credentials: "include" }));
+    expect(fetchMock).toHaveBeenNthCalledWith(4, `${window.location.origin}/api/web/v1/admin/catalog/agents/install-upload`, expect.objectContaining({ method: "POST", body: expect.any(FormData), credentials: "include" }));
+    for (const [, init] of fetchMock.mock.calls.filter((_, index) => index === 1 || index === 3)) {
+      expect(new Headers(init.headers).has("Content-Type")).toBe(false);
+      expect(new Headers(init.headers).has("X-HydroAgent-CSRF")).toBe(true);
+    }
+  });
+
+  it("uses a separate safe inline URL for Web attachment previews", () => {
+    expect(api.attachmentPreviewUrl("attachment/1")).toBe(
+      `${window.location.origin}/api/web/v1/attachments/attachment%2F1/preview`,
+    );
+  });
+
+  it("does not fall back to desktop-only filesystem and process streams in Web mode", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const streams: Array<{ url: string; options?: EventSourceInit; onmessage: ((event: MessageEvent) => void) | null; close: ReturnType<typeof vi.fn> }> = [];
+    vi.stubGlobal("EventSource", class {
+      onmessage: ((event: MessageEvent) => void) | null = null;
+      close = vi.fn();
+      constructor(public url: string, public options?: EventSourceInit) { streams.push(this); }
+    });
+
+    await expect(api.chooseProjectFolder()).rejects.toThrow("local project folders");
+    expect(api.localPreviewUrl("C:/workspace/report.html")).toBe("");
+    const onRuntimeEvent = vi.fn();
+    const runtimeStream = api.runtimeEvents(onRuntimeEvent);
+    expect(streams[0].url).toBe(`${window.location.origin}/api/web/v1/events`);
+    expect(streams[0].options).toEqual({ withCredentials: true });
+    streams[0].onmessage?.({ data: JSON.stringify({ kind: "run.finished", conversation_id: "chat-1", status: "succeeded" }) } as MessageEvent);
+    expect(onRuntimeEvent).toHaveBeenCalledWith(expect.objectContaining({ kind: "run.finished", conversation_id: "chat-1" }));
+    runtimeStream.close();
+    expect(streams[0].close).toHaveBeenCalledOnce();
+    await expect(api.imBindingsMany(["chat-1"])).resolves.toEqual([]);
+    expect(api.imEvents(() => undefined)).toEqual({ close: expect.any(Function) });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("deletes attachment drafts through the session API", async () => {

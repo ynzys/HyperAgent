@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import { Bot, Check, ChevronDown, FileText, Globe, Grid2X2Plus, Hand, Paperclip, Search, ShieldAlert, Zap } from "lucide-react";
 import { api, type AgentCatalog, type AgentDescriptor, type AgentMode, type McpCatalog, type McpServerDescriptor, type PermissionPolicy, type Project, type ProjectPermissionPreset, type SkillCatalog, type SkillDescriptor } from "./api";
 import { PERMISSION_PRESETS, presetForPolicy } from "./permissionPresets";
+import { IS_WEB_MODE } from "./product";
 import type { ComposerSessionState, ComposerSessionUpdater } from "./composer-types";
 import { useI18n } from "./i18n";
 
@@ -160,7 +161,9 @@ export function ComposerCapabilities({ conversationId, project, archived, projec
   const selectedPermissionPreset = projectPermissionPolicy ? presetForPolicy(projectPermissionPolicy) : null;
   const toolPermissionUnavailable = !project || !projectPermissionPolicy || toolPolicyLoading || toolPolicySaving;
   const permissionTitle = (preset: ProjectPermissionPreset) => preset === "controlled" ? t("settings.permissionControlled") : t("settings.permissionFullAccess");
-  const permissionDetail = (preset: ProjectPermissionPreset) => preset === "controlled" ? t("settings.permissionControlledDetail") : t("settings.permissionFullAccessDetail");
+  const permissionDetail = (preset: ProjectPermissionPreset) => IS_WEB_MODE
+    ? t(preset === "controlled" ? "settings.permissionControlledDetailWeb" : "settings.permissionFullAccessDetailWeb")
+    : t(preset === "controlled" ? "settings.permissionControlledDetail" : "settings.permissionFullAccessDetail");
   const toolPermissionLabel = !project ? t("chat.noProject") : toolPolicyLoading || (!projectPermissionPolicy && !toolPolicyError) ? t("chat.loadingPermission") : projectPermissionPolicy ? (selectedPermissionPreset ? permissionTitle(selectedPermissionPreset) : t("chat.custom")) : t("chat.permissionUnavailable");
   const effectiveSkills = skillCatalog?.effective_skills || [];
   const availableMcpServers = (mcpCatalog?.servers || []).filter((server) => server.status === "ready" && server.enabled && server.trusted);

@@ -1180,6 +1180,27 @@ describe("App scheduled chat markers", () => {
     })));
   });
 
+  it("explains that a chat's model must be changed when it is outside the user's grant", async () => {
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
+    vi.spyOn(api, "schedules").mockResolvedValue([]);
+    vi.spyOn(api, "previewSchedule").mockResolvedValue({ next_runs: ["2026-09-23T01:00:00Z"] });
+    vi.spyOn(api, "createSchedule").mockRejectedValue(new Error("Conversation model is outside the authorized scope"));
+
+    render(<App />);
+    const projectExpander = await screen.findByLabelText(/(Expand|Collapse) chats for Demo/);
+    if (projectExpander.getAttribute("aria-label")?.startsWith("Expand")) fireEvent.click(projectExpander);
+    fireEvent.click(await screen.findByRole("button", { name: "Chat actions for Existing chat" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Add scheduled task" }));
+    const dialog = await screen.findByRole("dialog", { name: "New scheduled task" });
+    fireEvent.change(within(dialog).getByLabelText("Task name"), { target: { value: "Nightly check" } });
+    fireEvent.change(within(dialog).getByLabelText("What should the agent do"), { target: { value: "Check the nightly build." } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create task" }));
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Switch to an authorized provider and model in the chat");
+  });
+
   it("creates a scheduled task from a project's menu without leaving the workspace", async () => {
     vi.spyOn(api, "projects").mockResolvedValue([project]);
     vi.spyOn(api, "profiles").mockResolvedValue([]);

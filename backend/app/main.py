@@ -30,7 +30,6 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from starlette.routing import Match
 
 from .resource_limits import join_thread
 from .env_store import LocalEnvStore
@@ -225,7 +224,7 @@ DATA_ROOT = STATE_ROOT
 LOG_ROOT = resolve_log_root(STATE_ROOT)
 LOG_ROOT.mkdir(parents=True, exist_ok=True)
 store = Store(STATE_ROOT / "foundation.sqlite3")
-local_env = LocalEnvStore(STATE_ROOT / ".env")
+local_env = WEB_ENV_STORE if WEB_ENV_STORE is not None else LocalEnvStore(STATE_ROOT / ".env")
 local_env.migrate_legacy_prefix()
 local_env.load_into_process()
 store.migrate_legacy_api_key_env()
@@ -316,6 +315,14 @@ im_binding_wizard = ImBindingWizard(
 )
 
 
+_WEB_SCHEDULE_RUNNER: Any | None = None
+
+
+def register_web_schedule_runner(callback: Any) -> None:
+    global _WEB_SCHEDULE_RUNNER
+    _WEB_SCHEDULE_RUNNER = callback
+
+
 async def start_scheduled_run(
     conversation_id: str,
     content: str,
@@ -328,6 +335,12 @@ async def start_scheduled_run(
     permission policy: the task introduces no permission of its own.
     """
 
+    if WEB_MODE:
+        if _WEB_SCHEDULE_RUNNER is None:
+            raise RuntimeError("Web scheduled task authorization is unavailable")
+        return await _WEB_SCHEDULE_RUNNER(
+            conversation_id, content, capability_refs=capability_refs,
+        )
     _message, run, _queued = await conversation_ingress.start_desktop(
         conversation_id, content, capability_refs, source="schedule",
     )
@@ -795,9 +808,17 @@ if WEB_MODE and WEB_CONFIG is not None and WEB_IDENTITY_STORE is not None:
         runtime_store=store,
         web_config=WEB_CONFIG,
         runtime_service=service,
+        skill_manager=skill_manager,
         agent_manager=agent_manager,
         mcp_manager=mcp_manager,
+        mcp_adapter=mcp_adapter,
+        im_channels_callback=lambda: list_im_channels(),
+        save_im_channel_callback=lambda channel_id, body: _save_im_feishu_channel(channel_id or secrets.token_hex(12), ImFeishuChannelRequest(**body)),
+        toggle_im_channel_callback=lambda channel_id, enabled: toggle_im_feishu_channel(channel_id, ImFeishuChannelToggleRequest(enabled=enabled)),
+        delete_im_channel_callback=lambda channel_id: delete_im_feishu_channel(channel_id),
         app_integration_manager=app_integration_manager,
+        persist_im_bindings_callback=_persist_current_im_bindings,
+        register_schedule_runner=register_web_schedule_runner,
     ))
 
 # External Agent clients are explicitly registered. Credential hashes and
@@ -1192,9 +1213,8 @@ async def restrict_local_preview_origin(request: Request, call_next):
     return await call_next(request)
 
 
-# These endpoints are the existing desktop settings surface. In Web mode they
-# remain available only to an authenticated administrator so the settings UI
-# can reuse the same implementation without exposing Runtime state to users.
+# Legacy path classification for authentication middleware. The Web gate
+# denies these desktop routes before routing; settings use /api/web/v1.
 _WEB_ADMIN_RUNTIME_PATH_PREFIXES = (
     "/context-settings",
     "/application-settings",
@@ -1210,59 +1230,34 @@ _WEB_ADMIN_RUNTIME_PATH_PREFIXES = (
     "/video-understanding-profiles",
 )
 
-_WEB_DISABLED_RUNTIME_HANDLERS = frozenset({
-    "get_agent_service_project_visibility",
-    "save_agent_service_project_visibility",
-    "runtime_request_token",
-    "tavily_api_key",
-    "get_environment_settings",
-    "get_environment_variable_value",
-    "save_environment_variable",
-    "delete_environment_variable",
-    "open_skill_directory",
-    "choose_skill_directory",
-    "choose_mcp_file",
-    "install_local_skill",
-    "open_agent_directory",
-    "install_local_agent",
-    "open_mcp_server_config",
-    "install_npm_global_mcp_server",
-    "read_mcp_import_file",
-    "open_project",
-    "choose_project_folder",
-    "open_project_directory",
-    "local_preview_metadata",
-    "local_preview_content",
-    "local_preview_blob",
-    "local_preview_resource",
-    "open_resource_externally",
-    "open_local_preview_path",
-    "open_url_externally",
-    "reveal_resource_externally",
-    "register_fake_im_endpoint",
-    "fake_im_inbound",
-    "decide_im_approval",
-    "open_attachment_externally",
-    "audio_transcription_profile_api_key",
-    "video_understanding_profile_api_key",
-    "profile_api_key",
-})
 _WEB_DISABLED_RUNTIME_PATH_PREFIXES = (
-    "/admin/agent-service-apps/visibility",
+    # Legacy desktop configuration and native-runtime surfaces. Web uses the
+    # explicit /api/web/v1 replacements above; keeping these aliases reachable
+    # would allow an administrator to bypass the Web API contract and would
+    # make future additions silently fall back to desktop handlers.
+    "/admin/agent-service-apps",
     "/runtime/request-token",
-    "/web-settings/tavily-api-key",
+    "/context-settings",
+    "/application-settings",
+    "/web-settings",
     "/environment-settings",
-    "/skills/",
-    "/agents/",
-    "/mcp/",
+    "/skills",
+    "/agents",
+    "/mcp",
+    "/schedules",
+    "/web/projects",
     "/projects",
+    "/conversations",
+    "/runs",
+    "/approvals",
     "/local-preview",
     "/external",
-    "/im/",
-    "/attachments/",
-    "/audio-transcription-profiles/",
-    "/video-understanding-profiles/",
-    "/model-profiles/",
+    "/im",
+    "/attachments",
+    "/audio-transcription-profiles",
+    "/video-understanding-profiles",
+    "/model-profiles",
+    "/events",
 )
 
 
@@ -1271,18 +1266,13 @@ def _is_web_admin_runtime_path(path: str) -> bool:
 
 
 def _is_web_disabled_runtime_route(request: Request) -> bool:
-    path = request.url.path
-    if not any(path == prefix.rstrip("/") or path.startswith(prefix) for prefix in _WEB_DISABLED_RUNTIME_PATH_PREFIXES):
+    if not WEB_MODE:
         return False
-    for route in app.routes:
-        matcher = getattr(route, "matches", None)
-        if matcher is None:
-            continue
-        match, _ = matcher(request.scope)
-        endpoint = getattr(route, "endpoint", None)
-        if match is Match.FULL and getattr(endpoint, "__name__", None) in _WEB_DISABLED_RUNTIME_HANDLERS:
-            return True
-    return False
+    path = request.url.path
+    return any(
+        path == prefix.rstrip("/") or path.startswith(f"{prefix.rstrip('/')}/")
+        for prefix in _WEB_DISABLED_RUNTIME_PATH_PREFIXES
+    )
 
 
 async def _web_admin_account(request: Request):
@@ -1376,7 +1366,12 @@ async def gate_web_profile_until_authorized(request: Request, call_next):
             "/api/web/v1/agent-service/runs/",
             "/api/web/v1/me/access-keys",
             "/api/web/v1/admin/projects/",
+            "/api/web/v1/admin/settings/",
+            "/api/web/v1/admin/catalog/",
+            "/api/web/v1/schedules",
+            "/api/web/v1/events",
             "/api/web/v1/models",
+            "/api/web/v1/context-settings",
         )) or path == "/api/web/v1/agents":
             return await call_next(request)
         return JSONResponse(status_code=404, content={"detail": "Not found"})

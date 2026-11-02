@@ -3,6 +3,7 @@ import { Eye, EyeOff, FileInput, FilePenLine, FolderOpen, Grid2X2Plus, Plus, Ref
 import { api, McpCatalog, McpConnection, McpDiscovery, McpScope, McpServerConfigDocument, McpServerConfigValues, McpServerDescriptor, McpServerInput, McpTransport, Project } from "./api";
 import "./McpSettings.css";
 import { type MessageKey, useI18n } from "./i18n";
+import { IS_WEB_MODE } from "./product";
 
 type Selection = { scope: McpScope; serverId: string } | null;
 type AddMode = "manual" | "import";
@@ -156,6 +157,7 @@ export function McpSettings({ project }: { project: Project | null }) {
   const [denylist, setDenylist] = useState("");
   const [importPath, setImportPath] = useState("");
   const [importText, setImportText] = useState("");
+  const uploadedImportInputRef = useRef<HTMLInputElement>(null);
   const [discovery, setDiscovery] = useState<McpDiscovery | null>(null);
   const [connections, setConnections] = useState<McpConnection[]>([]);
   const [loadingConnections, setLoadingConnections] = useState(false);
@@ -546,6 +548,22 @@ export function McpSettings({ project }: { project: Project | null }) {
     }
   }
 
+  async function readUploadedImportFile(file?: File) {
+    if (!file) return;
+    setImportPath(file.name);
+    if (!file.name.toLowerCase().endsWith(".json") || file.size > 2 * 1024 * 1024) {
+      setError(t("mcp.invalidImportJson"));
+      return;
+    }
+    try {
+      setImportText(await file.text());
+      setImportPath(file.name);
+      setError(null);
+    } catch {
+      setError(t("mcp.invalidImportJson"));
+    }
+  }
+
   async function chooseImportFile() {
     setError(null);
     try {
@@ -603,7 +621,7 @@ export function McpSettings({ project }: { project: Project | null }) {
               <div><span className="eyebrow">{t("mcp.editServer")}</span><h2>{selected.server_id}</h2></div>
               <div className="mcp-detail-actions">
                 <button type="button" onClick={() => void testConnection()} disabled={testing || selected.status !== "ready"} title={t("mcp.testConnection")} aria-label={t("mcp.testConnection")}><Wifi size={15} /></button>
-                <button type="button" onClick={() => void openConfigFile()} disabled={openingConfig || formDirty || configDirty} title={formDirty || configDirty ? t("mcp.saveOrDiscardFirst") : t("mcp.openConfigFile")} aria-label={t("mcp.openConfigFile")}><FilePenLine size={15} /></button>
+                {!IS_WEB_MODE && <button type="button" onClick={() => void openConfigFile()} disabled={openingConfig || formDirty || configDirty} title={formDirty || configDirty ? t("mcp.saveOrDiscardFirst") : t("mcp.openConfigFile")} aria-label={t("mcp.openConfigFile")}><FilePenLine size={15} /></button>}
                 <button type="button" onClick={() => void remove()} disabled={saving} className="danger" title={t("mcp.deleteServer")} aria-label={t("mcp.deleteServer")}><Trash2 size={15} /></button>
               </div>
           </div>
@@ -705,7 +723,7 @@ export function McpSettings({ project }: { project: Project | null }) {
             <footer className="settings-save-footer"><button type="submit" className="primary" disabled={saving}>{saving ? t("common.saving") : t("mcp.saveServer")}</button></footer>
           </form> : <form className="mcp-import-form" onSubmit={(event) => { event.preventDefault(); void saveImportDocument(); }}>
             <div className="mcp-import-heading"><span className="eyebrow">{t("mcp.json")}</span><p>{t("mcp.importDescription", { target: addTarget(scope, project, t) })}</p></div>
-            <label>{t("mcp.localJsonFile")}<span className="mcp-import-file-row"><input className="mcp-import-path" value={importPath} onChange={(event) => setImportPath(event.target.value)} onClick={() => { if (!importPath) void chooseImportFile(); }} placeholder={t("mcp.chooseJsonPath")} /><button type="button" className="mcp-inline-icon" onClick={() => void chooseImportFile()} title={t("mcp.chooseJson")} aria-label={t("mcp.chooseJson")}><FolderOpen size={15} /></button><button type="button" className="mcp-inline-icon" onClick={() => void loadImportPath()} disabled={!importPath.trim()} title={t("mcp.loadJson")} aria-label={t("mcp.loadJson")}><FileInput size={15} /></button></span></label>
+            {IS_WEB_MODE ? <div className="mcp-import-upload-field"><label htmlFor="mcp-upload-json-path">{t("mcp.importJson")}</label><input id="mcp-upload-json-path" className="mcp-import-path" type="text" readOnly value={importPath} onClick={() => uploadedImportInputRef.current?.click()} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); uploadedImportInputRef.current?.click(); } }} placeholder={t("mcp.chooseJsonPath")} /><input ref={uploadedImportInputRef} type="file" accept=".json,application/json" style={{ display: "none" }} onChange={(event) => void readUploadedImportFile(event.currentTarget.files?.[0])} /></div> : <label>{t("mcp.localJsonFile")}<span className="mcp-import-file-row"><input className="mcp-import-path" value={importPath} onChange={(event) => setImportPath(event.target.value)} onClick={() => { if (!importPath) void chooseImportFile(); }} placeholder={t("mcp.chooseJsonPath")} /><button type="button" className="mcp-inline-icon" onClick={() => void chooseImportFile()} title={t("mcp.chooseJson")} aria-label={t("mcp.chooseJson")}><FolderOpen size={15} /></button><button type="button" className="mcp-inline-icon" onClick={() => void loadImportPath()} disabled={!importPath.trim()} title={t("mcp.loadJson")} aria-label={t("mcp.loadJson")}><FileInput size={15} /></button></span></label>}
             <div className="mcp-import-templates" aria-label={t("mcp.templates")}><span>{t("mcp.templates")}</span><div>{MCP_IMPORT_TEMPLATES.map((template) => <button key={template.id} type="button" onClick={() => setImportText(formatJsonConfig(template.document))} title={t(template.descriptionKey)}>{template.label}</button>)}</div></div>
             <label>{t("mcp.json")}<textarea className="mcp-import-textarea" value={importText} onChange={(event) => setImportText(event.target.value)} spellCheck={false} placeholder={'{\n  "mcpServers": {}\n}'} /></label>
             <small>{t("mcp.importDefaults")}</small>
@@ -808,7 +826,7 @@ function McpServerFields({
         const next = event.target.value as StdioLaunchMode;
         setLaunchMode(next);
         setCommand(next === "npx" ? "npx" : "");
-      }}><option value="npx">{t("mcp.npxDemand")}</option><option value="npm_global">{t("mcp.npmGlobal")}</option><option value="custom">{t("mcp.customCommand")}</option></select></label>}
+      }}><option value="npx">{t("mcp.npxDemand")}</option>{!IS_WEB_MODE && <option value="npm_global">{t("mcp.npmGlobal")}</option>}<option value="custom">{t("mcp.customCommand")}</option></select></label>}
       {launchMode === "npm_global" && !selected ? <><label>{t("mcp.npmPackage")}<input required value={npmPackage} onChange={(event) => setNpmPackage(event.target.value)} placeholder="@modelcontextprotocol/server-filesystem" /><small>{t("mcp.npmPackageHint")}</small></label><label>{t("mcp.executableCommand")}<input value={command} onChange={(event) => setCommand(event.target.value)} placeholder={t("mcp.detectExecutable")} /><small>{t("mcp.executableHint")}</small></label></> : <label>{t("mcp.command")}<input required value={command} onChange={(event) => setCommand(event.target.value)} placeholder={launchMode === "npx" ? "npx" : "mcp-server-filesystem"} /></label>}
       <label>{t("mcp.arguments")}<textarea value={args} onChange={(event) => setArgs(event.target.value)} placeholder={launchMode === "npx" ? "-y\n@modelcontextprotocol/server-filesystem\nC:\\workspace" : "C:\\workspace"} /></label>
       <label>{t("mcp.reuseScope")}<select value={reuseScope} onChange={(event) => setReuseScope(event.target.value as "conversation" | "project")}><option value="conversation">{t("mcp.reuseScopeConversation")}</option><option value="project">{t("mcp.reuseScopeProject")}</option></select><small>{t("mcp.reuseScopeHint")}</small></label>

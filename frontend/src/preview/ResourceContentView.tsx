@@ -23,6 +23,7 @@ type ResourceContentViewProps = {
   onContentChange: (value: string) => void;
   onImageZoom?: (zoom: number) => void;
   onOpenExternal: () => void;
+  showExternalAction?: boolean;
   onWebOpenRequest?: (url: string) => void;
 };
 
@@ -343,7 +344,7 @@ function ImageContentView({ src, alt, fit, zoom, unavailableTitle, unavailableDe
   }} onError={() => setFailedSource(src)} /></div></div><div className="resource-image-zoom-badge" aria-label={t("preview.imageZoom")}>{Math.round(effectiveZoom * 100)}%</div></div>;
 }
 
-export function ResourceContentView({ projectId, tab, blobUrl: suppliedBlobUrl, content, loading, error, encoding, editing, imageFit = true, imageZoom = 1, onContentChange, onImageZoom, onOpenExternal, onWebOpenRequest }: ResourceContentViewProps) {
+export function ResourceContentView({ projectId, tab, blobUrl: suppliedBlobUrl, content, loading, error, encoding, editing, imageFit = true, imageZoom = 1, onContentChange, onImageZoom, onOpenExternal, showExternalAction = true, onWebOpenRequest }: ResourceContentViewProps) {
   const { t } = useI18n();
   const encodingNote = encoding && encoding !== "utf-8" && encoding !== "utf-8-sig" ? <p className="resource-encoding-note">{t("preview.encodingKeptOnSave", { encoding })}</p> : null;
   const wrapDocument = (body: ReactNode) => encodingNote ? <div className="resource-document">{encodingNote}{body}</div> : body;
@@ -358,7 +359,7 @@ export function ResourceContentView({ projectId, tab, blobUrl: suppliedBlobUrl, 
   if (kind === "audio") return <div className="resource-media"><audio controls src={blobUrl}>{t("preview.audioUnavailable")}</audio></div>;
   if (kind === "video") return <div className="resource-media"><video controls src={blobUrl}>{t("preview.videoUnavailable")}</video></div>;
   if (kind === "pdf") return <iframe className="resource-pdf" title={tab.name} src={blobUrl} />;
-  if (kind === "office" || kind === "unknown") return <div className="resource-empty"><FileWarning size={24} /><strong>{kind === "office" ? t("preview.officeExternal") : t("preview.fileTypeUnavailable")}</strong><span>{kind === "office" ? t("preview.officeHint") : t("preview.fileTypeHint")}</span><button type="button" onClick={onOpenExternal}><ExternalLink size={15} /> {t("preview.openExternally")}</button></div>;
+  if (kind === "office" || kind === "unknown") return <div className="resource-empty"><FileWarning size={24} /><strong>{kind === "office" ? t("preview.officeExternal") : t("preview.fileTypeUnavailable")}</strong><span>{kind === "office" ? t("preview.officeHint") : t("preview.fileTypeHint")}</span>{showExternalAction && <button type="button" onClick={onOpenExternal}><ExternalLink size={15} /> {t("preview.openExternally")}</button>}</div>;
   if (loading) return <div className="resource-empty">{t("preview.loadingFile")}</div>;
   if (error) return <div className="resource-empty"><FileWarning size={24} /><strong>{t("preview.unableLoadFile")}</strong><span>{error}</span></div>;
   if (editing) return <textarea className="resource-editor" aria-label={t("preview.editFile", { name: tab.name })} value={content} onChange={(event) => onContentChange(event.target.value)} spellCheck={false} />;

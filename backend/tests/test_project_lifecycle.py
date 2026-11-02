@@ -123,6 +123,8 @@ def test_project_permission_policy_can_be_read_and_updated(tmp_path: Path, monke
         "filesystem_read": "interrupt",
         "filesystem_write": "interrupt",
         "execute": "interrupt",
+        "task": "interrupt",
+        "run_agent_script": "interrupt",
     }
 
     assert client.put(f"/projects/{project['id']}/permission-policy", json={}).status_code == 422

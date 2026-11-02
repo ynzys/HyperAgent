@@ -63,6 +63,9 @@ def test_web_profile_allowlists_admin_project_owner_transfer_only(main_app, monk
     agent_run = asyncio.run(main_app.gate_web_profile_until_authorized(
         request_for("/api/web/v1/agent-service/runs/run-a"), downstream,
     ))
+    runtime_events = asyncio.run(main_app.gate_web_profile_until_authorized(
+        request_for("/api/web/v1/events"), downstream,
+    ))
     unrelated = asyncio.run(main_app.gate_web_profile_until_authorized(
         request_for("/model-profiles"), downstream,
     ))
@@ -74,6 +77,7 @@ def test_web_profile_allowlists_admin_project_owner_transfer_only(main_app, monk
     assert attachment_blob.status_code == 200
     assert agent_session.status_code == 200
     assert agent_run.status_code == 200
+    assert runtime_events.status_code == 200
     assert unrelated.status_code == 404
 
 
@@ -113,7 +117,7 @@ def test_web_security_headers_are_profile_scoped_and_hsts_is_production_only(mai
     assert "x-content-type-options" not in desktop.headers
 
 
-def test_web_admin_mcp_config_reads_never_reveal_sensitive_values(main_app, monkeypatch):
+def test_web_mode_does_not_expose_legacy_mcp_runtime_paths(main_app, monkeypatch):
     monkeypatch.setattr(main_app, "WEB_MODE", True)
     monkeypatch.setattr(main_app, "WEB_IDENTITY_STORE", SimpleNamespace(owned_project_ids=lambda _account_id: []))
     admin = SimpleNamespace(id="admin-account", role="admin")
@@ -137,14 +141,14 @@ def test_web_admin_mcp_config_reads_never_reveal_sensitive_values(main_app, monk
     config_path = "/mcp/servers/global/web-secret-test/config"
     settings = client.get(settings_path)
     config = client.get(config_path)
-    assert settings.status_code == 200
-    assert config.status_code == 200
+    assert settings.status_code == 404
+    assert config.status_code == 404
     assert "must-not-leak" not in settings.text + config.text
     assert client.get(f"{settings_path}?reveal_sensitive=true").status_code == 404
     assert client.get(f"{config_path}?reveal_sensitive=true").status_code == 404
 
 
-def test_web_admin_runtime_routes_are_limited_to_owned_projects(main_app, tmp_path, monkeypatch):
+def test_web_mode_does_not_expose_legacy_runtime_configuration_paths(main_app, tmp_path, monkeypatch):
     monkeypatch.setattr(main_app, "WEB_MODE", True)
     admin = SimpleNamespace(id="admin-account", role="admin")
 
@@ -181,30 +185,22 @@ def test_web_admin_runtime_routes_are_limited_to_owned_projects(main_app, tmp_pa
     client.cookies.set("hydroagent_dev_csrf", "csrf-token")
     csrf_headers = {"x-hydroagent-csrf": "csrf-token"}
 
-    assert client.get("/skills", params={"project_id": owned_project.id}).status_code == 200
-    assert client.get("/skills", params={"project_id": other_project.id}).status_code == 404
-    assert client.get("/mcp/servers", params={"project_id": other_project.id, "scope": "project"}).status_code == 404
-    assert client.post("/mcp/servers", json={
-        "scope": "project", "project_id": other_project.id,
-    }, headers=csrf_headers).status_code == 404
-    assert client.post("/schedules", json={
-        "project_id": other_project.id,
-        "name": "Unauthorized task",
-        "prompt": "Run this",
-        "cron": "0 9 * * *",
-        "timezone": "UTC",
-    }, headers=csrf_headers).status_code == 404
-    own_schedule = client.post("/schedules", json={
-        "project_id": owned_project.id,
-        "name": "Owned task",
-        "prompt": "Run for the owning account",
-        "cron": "0 9 * * *",
-        "timezone": "UTC",
-    }, headers=csrf_headers)
-    assert own_schedule.status_code == 200
-    assert [item["id"] for item in client.get("/schedules").json()["schedules"]] == [own_schedule.json()["id"]]
-    assert client.get(f"/schedules/{other_schedule.id}/runs").status_code == 404
-    assert client.delete(f"/schedules/{other_schedule.id}", headers=csrf_headers).status_code == 404
+    for method, path in (
+        ("GET", f"/skills?project_id={owned_project.id}"),
+        ("GET", f"/mcp/servers?project_id={owned_project.id}&scope=project"),
+        ("POST", "/mcp/servers"),
+        ("GET", "/schedules"),
+        ("POST", "/schedules"),
+        ("GET", f"/schedules/{other_schedule.id}/runs"),
+        ("GET", "/context-settings"),
+        ("GET", "/application-settings"),
+        ("GET", "/web-settings"),
+        ("GET", "/model-profiles"),
+        ("GET", "/audio-transcription-profiles"),
+        ("GET", "/video-understanding-profiles"),
+    ):
+        response = client.request(method, path, headers=csrf_headers if method != "GET" else None)
+        assert response.status_code == 404, f"legacy {method} {path} was reachable"
 
 
 def test_web_route_inventory_matches_registered_handlers(main_app):
@@ -392,6 +388,8 @@ def assert_public_run_summary(payload):
             {"id": "workspace.read", "decision": "interrupt"},
             {"id": "workspace.write", "decision": "interrupt"},
             {"id": "shell.execute", "decision": "interrupt"},
+            {"id": "agent.task", "decision": "interrupt"},
+            {"id": "agent.script", "decision": "interrupt"},
         ],
     }
 
@@ -471,6 +469,8 @@ def test_legacy_run_policy_summary_matches_the_runtime_effective_policy(main_app
         {"id": "workspace.read", "decision": "interrupt"},
         {"id": "workspace.write", "decision": "interrupt"},
         {"id": "shell.execute", "decision": "interrupt"},
+        {"id": "agent.task", "decision": "interrupt"},
+        {"id": "agent.script", "decision": "interrupt"},
     ]
 
 

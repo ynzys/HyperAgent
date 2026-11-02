@@ -224,6 +224,5 @@ def test_web_environment_and_secret_reveal_routes_are_disabled(client, tmp_path,
         headers={"x-hydroagent-csrf": admin_csrf},
         json={"provider": "tavily", "max_search_calls_per_run": 5, "tavily_api_key": "replacement"},
     )
-    assert settings.status_code == 200
-    assert settings.json()["tavily_api_key_configured"] is True
+    assert settings.status_code == 404
     assert "tavily_api_key" not in settings.json()

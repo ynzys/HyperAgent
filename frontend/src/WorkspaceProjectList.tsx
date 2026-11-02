@@ -9,6 +9,7 @@ import { ConversationRow } from "./ConversationRow";
 import { focusFirstMenuItem, handleMenuKeyDown } from "./menu-focus";
 import { useMenuOpensUp } from "./menu-placement";
 import { useI18n } from "./i18n";
+import { IS_WEB_MODE } from "./product";
 
 type ProjectSortableRowProps = {
   item: Project;
@@ -118,7 +119,7 @@ function ProjectActionMenu({
         <button type="button" role="menuitem" className="danger-text" onClick={() => onDeleteProject(item)}><Trash2 size={14} /> {t("workspace.deleteData")}</button>
       </> : <>
         <button type="button" role="menuitem" disabled={projects[0]?.id === item.id} onClick={() => onPinProjectToTop(item)}><Pin size={14} /> {t("workspace.pinToTop")}</button>
-        <button type="button" role="menuitem" onClick={() => void onOpenProjectDirectory(item)}><FolderOpen size={14} /> {t("workspace.openFolder")}</button>
+        {!IS_WEB_MODE && <button type="button" role="menuitem" onClick={() => void onOpenProjectDirectory(item)}><FolderOpen size={14} /> {t("workspace.openFolder")}</button>}
         <button type="button" role="menuitem" onClick={() => onNewProjectSchedule(item)}><Clock size={14} /> {t("workspace.newSchedule")}</button>
         <button type="button" role="menuitem" onClick={() => onBeginProjectRename(item)}><Pencil size={14} /> {t("workspace.rename")}</button>
         <button type="button" role="menuitem" onClick={() => onArchiveProject(item)}><Archive size={14} /> {t("workspace.archive")}</button>

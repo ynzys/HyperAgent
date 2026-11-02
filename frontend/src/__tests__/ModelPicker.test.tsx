@@ -32,6 +32,32 @@ describe("ModelPicker", () => {
     await waitFor(() => expect(onSelect).toHaveBeenCalledWith("qwen", "qwen-3"));
   });
 
+  it("refreshes Web-authorized profiles before showing the profile menu", async () => {
+    const onRefreshDirectory = vi.fn().mockResolvedValue({
+      profiles: [profiles[0]],
+      modelIdsByProfile: { deepseek: ["deepseek-v4-flash", "deepseek-v4-pro"] },
+    });
+    render(<ModelPicker
+      conversationId="conversation-1"
+      profiles={profiles}
+      modelIdsByProfile={{ deepseek: ["deepseek-v4-flash"], qwen: ["qwen-2.5-coder"] }}
+      selectedProfileId="deepseek"
+      selectedModelId="deepseek-v4-flash"
+      disabled={false}
+      onRefreshDirectory={onRefreshDirectory}
+      onSelect={vi.fn().mockResolvedValue(undefined)}
+    />);
+
+    fireEvent.click(screen.getByRole("button", { name: "deepseek-v4-flash" }));
+
+    expect(await screen.findByRole("menuitem", { name: "DeepSeek V4" })).toBeInTheDocument();
+    expect(onRefreshDirectory).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("menuitem", { name: "Qwen" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("menuitem", { name: "DeepSeek V4" }));
+    expect(screen.getByRole("menuitem", { name: "deepseek-v4-pro" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "qwen-2.5-coder" })).not.toBeInTheDocument();
+  });
+
   it("persists the current model's vision state from the chat control", async () => {
     const onVisionStateChange = vi.fn().mockResolvedValue(undefined);
     render(<ModelPicker

@@ -12,12 +12,13 @@ type ResourceContextMenuProps = {
   onRename: () => void;
   onCopyPath: () => void;
   onDelete: () => void;
+  showExternalAction?: boolean;
   onOpenExternally: () => void;
   onRecognizeImage: () => void;
   imageRecognitionDisabled?: boolean;
 };
 
-export function ResourceContextMenu({ item, position, onClose, onRename, onCopyPath, onDelete, onOpenExternally, onRecognizeImage, imageRecognitionDisabled = false }: ResourceContextMenuProps) {
+export function ResourceContextMenu({ item, position, onClose, onRename, onCopyPath, onDelete, showExternalAction = true, onOpenExternally, onRecognizeImage, imageRecognitionDisabled = false }: ResourceContextMenuProps) {
   const { t } = useI18n();
   const menuRef = useRef<HTMLDivElement>(null);
   const isDirectory = item.kind === "directory";
@@ -33,6 +34,6 @@ export function ResourceContextMenu({ item, position, onClose, onRename, onCopyP
     {isRecognizableImage && <button type="button" role="menuitem" onClick={onRecognizeImage} disabled={imageRecognitionDisabled} title={imageRecognitionDisabled ? t("preview.enableVision") : t("preview.recognizeImage")}><ScanLine size={14} /> {t("preview.recognizeImage")}</button>}
     <button type="button" role="menuitem" className="danger" onClick={onDelete}><Trash2 size={14} /> {t("preview.delete")}</button>
     <div className="resource-context-menu-separator" />
-    <button type="button" role="menuitem" onClick={onOpenExternally}>{isDirectory ? <FolderOpen size={14} /> : <ExternalLink size={14} />}{isDirectory ? t("preview.openExplorer") : t("preview.openExternally")}</button>
+    {showExternalAction && <button type="button" role="menuitem" onClick={onOpenExternally}>{isDirectory ? <FolderOpen size={14} /> : <ExternalLink size={14} />}{isDirectory ? t("preview.openExplorer") : t("preview.openExternally")}</button>}
   </div>;
 }

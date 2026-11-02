@@ -42,6 +42,7 @@
 .mcp-detail small, .mcp-import-form p { margin: 0; color: var(--text-muted); font-size: var(--font-size-help); line-height: 1.55; }
 .mcp-import-heading { display: grid; gap: 5px; }
 .mcp-import-file-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 6px; }
+.mcp-import-upload-field { display: grid; gap: 6px; color: var(--text-secondary); font-size: var(--font-size-label); line-height: 1.4; }
 .mcp-import-templates { display: flex; align-items: center; gap: 10px; color: var(--text-muted); font-size: var(--font-size-help); }
 .mcp-import-templates > div { display: inline-flex; flex-wrap: wrap; gap: 5px; }
 .mcp-import-templates button { min-height: 34px; padding: 0 9px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-control); color: var(--text-secondary); font-size: var(--font-size-control); }

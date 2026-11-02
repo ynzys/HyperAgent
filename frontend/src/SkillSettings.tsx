@@ -4,9 +4,10 @@ import { api, type Project, type SkillCatalog, type SkillDescriptor, type SkillS
 import { ConfirmDialog } from "./DeleteDialog";
 import "./SkillSettings.css";
 import { type MessageKey, useI18n } from "./i18n";
+import { IS_WEB_MODE } from "./product";
 
 type Selection = { scope: SkillScope; name: string } | null;
-type InstallSource = "local" | "git" | "link";
+type InstallSource = "local" | "git" | "link" | "upload";
 type HostedGitSource = { repositoryUrl: string; ref: string; subdirectory: string };
 
 function scopeTitle(scope: SkillScope, translate: (key: MessageKey) => string) {
@@ -67,8 +68,10 @@ export function SkillSettings({ project }: { project: Project | null }) {
   const [selection, setSelection] = useState<Selection>(null);
   const [installMode, setInstallMode] = useState(true);
   const [content, setContent] = useState("");
-  const [source, setSource] = useState<InstallSource>("local");
+  const [source, setSource] = useState<InstallSource>(IS_WEB_MODE ? "upload" : "local");
   const [localPath, setLocalPath] = useState("");
+  const [archiveFile, setArchiveFile] = useState<File | null>(null);
+  const archiveInputRef = useRef<HTMLInputElement>(null);
   const [gitUrl, setGitUrl] = useState("");
   const [gitRef, setGitRef] = useState("");
   const [gitSubdirectory, setGitSubdirectory] = useState("");
@@ -154,7 +157,9 @@ export function SkillSettings({ project }: { project: Project | null }) {
     setInstalling(true);
     setError(null);
     try {
-      const requestInstall = (shouldReplace: boolean) => source === "local"
+      const requestInstall = (shouldReplace: boolean) => source === "upload"
+        ? archiveFile ? api.uploadSkillArchive({ scope, file: archiveFile, ...(scope === "project" ? { project_id: projectId } : {}), ...(shouldReplace ? { replace: true } : {}) }) : Promise.reject(new Error(t("skills.installSkill")))
+        : source === "local"
         ? api.installLocalSkill({ scope, source_path: localPath.trim(), ...(scope === "project" ? { project_id: projectId } : {}), ...(shouldReplace ? { replace: true } : {}) })
         : api.installGitSkill(source === "link"
           ? {
@@ -180,6 +185,7 @@ export function SkillSettings({ project }: { project: Project | null }) {
           setInstallMode(false);
         }
         if (source === "local") setLocalPath("");
+        if (source === "upload") setArchiveFile(null);
         if (source === "link") setSkillLink("");
       } catch (reason) {
         const message = (reason as Error).message;
@@ -311,7 +317,7 @@ export function SkillSettings({ project }: { project: Project | null }) {
             <div><span className="eyebrow">{selected.scope.toUpperCase()}</span><h2>{selected.name}</h2><p>{selected.description}</p></div>
             <div className="skill-detail-actions">
               {selected.source === "git" && <button type="button" onClick={() => void refresh()} title={t("skills.reinstall")} aria-label={t("skills.reinstall")} disabled={saving}><RefreshCw size={15} /></button>}
-              <button type="button" onClick={() => void openDirectory()} title={t("skills.openFolder")} aria-label={t("skills.openFolder")} disabled={openingDirectory}><FolderOpen size={15} /></button>
+              {!IS_WEB_MODE && <button type="button" onClick={() => void openDirectory()} title={t("skills.openFolder")} aria-label={t("skills.openFolder")} disabled={openingDirectory}><FolderOpen size={15} /></button>}
               <button type="button" onClick={() => void remove()} title={t("skills.delete")} aria-label={t("skills.delete")} className="danger" disabled={saving}><Trash2 size={15} /></button>
             </div>
           </div>
@@ -321,9 +327,9 @@ export function SkillSettings({ project }: { project: Project | null }) {
             {selected.git_url && <>
               <span>{t("skills.ref", { value: selected.git_ref || t("skills.defaultBranch") })}</span>
               <span>{t("skills.path", { value: selected.git_subdirectory || t("skills.repositoryRoot") })}</span>
-              <button type="button" className="skill-source-link" onClick={() => void openGitSource()} title={gitSourceUrl || selected.git_url} aria-label={t("skills.openGitSource", { url: gitSourceUrl || selected.git_url })} disabled={openingGitSource}>
+              {!IS_WEB_MODE && <button type="button" className="skill-source-link" onClick={() => void openGitSource()} title={gitSourceUrl || selected.git_url} aria-label={t("skills.openGitSource", { url: gitSourceUrl || selected.git_url })} disabled={openingGitSource}>
                 <ExternalLink size={13} /><span>{gitSourceUrl || selected.git_url}</span>
-              </button>
+              </button>}
             </>}
           </div>
           {selected.status === "invalid" ? <p className="form-error">{selected.error || t("skills.invalidDirectory")}</p> : <>
@@ -333,16 +339,17 @@ export function SkillSettings({ project }: { project: Project | null }) {
         </> : <form className="skill-install-form" onSubmit={install}>
           <div className="skill-detail-heading"><div><span className="eyebrow">{t("skills.install")}</span><h2>{t("skills.addTo", { target: installTarget })}</h2></div></div>
           <div className="skill-source-tabs" role="tablist" aria-label={t("skills.source")}>
-            <button type="button" role="tab" aria-selected={source === "local"} className={source === "local" ? "selected" : ""} onClick={() => setSource("local")}><FolderOpen size={15} />{t("skills.localFolder")}</button>
+            {IS_WEB_MODE && <button type="button" role="tab" aria-selected={source === "upload"} className={source === "upload" ? "selected" : ""} onClick={() => setSource("upload")}><FolderOpen size={15} />{t("skills.localFolder")}</button>}
+            {!IS_WEB_MODE && <button type="button" role="tab" aria-selected={source === "local"} className={source === "local" ? "selected" : ""} onClick={() => setSource("local")}><FolderOpen size={15} />{t("skills.localFolder")}</button>}
             <button type="button" role="tab" aria-selected={source === "git"} className={source === "git" ? "selected" : ""} onClick={() => setSource("git")}><GitBranch size={15} />{t("skills.gitRepository")}</button>
             <button type="button" role="tab" aria-selected={source === "link"} className={source === "link" ? "selected" : ""} onClick={() => setSource("link")}><Link2 size={15} />{t("skills.link")}</button>
           </div>
-          {source === "local" ? <label>{t("skills.directory")}<input aria-label={t("skills.directory")} required value={localPath} onChange={(event) => setLocalPath(event.target.value)} onClick={() => void chooseLocalSkillDirectory()} placeholder="C:\\Skills\\my-skill" /></label> : source === "git" ? <>
+          {source === "upload" && IS_WEB_MODE ? <div className="skill-install-field"><label htmlFor="skill-archive-path">{t("skills.localFolder")}</label><input id="skill-archive-path" type="text" readOnly required value={archiveFile?.name || ""} placeholder={t("skills.chooseArchive")} onClick={() => archiveInputRef.current?.click()} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); archiveInputRef.current?.click(); } }} /><input ref={archiveInputRef} type="file" accept=".zip,application/zip" required style={{ display: "none" }} onChange={(event) => setArchiveFile(event.currentTarget.files?.[0] || null)} /></div> : source === "local" && !IS_WEB_MODE ? <label>{t("skills.directory")}<input aria-label={t("skills.directory")} required value={localPath} onChange={(event) => setLocalPath(event.target.value)} onClick={() => void chooseLocalSkillDirectory()} placeholder="C:\\Skills\\my-skill" /></label> : source === "git" ? <>
             <label>{t("skills.repositoryUrl")}<input aria-label={t("skills.repositoryUrl")} required value={gitUrl} onChange={(event) => setGitUrl(event.target.value)} placeholder="https://github.com/org/skill-repo.git" /></label>
             <label>{t("skills.gitRef")}<input aria-label={t("skills.gitRef")} value={gitRef} onChange={(event) => setGitRef(event.target.value)} placeholder="main" /></label>
             <label>{t("skills.subdirectory")}<input aria-label={t("skills.subdirectory")} value={gitSubdirectory} onChange={(event) => setGitSubdirectory(event.target.value)} placeholder="skills/my-skill" /></label>
           </> : <label>{t("skills.link")}<input aria-label={t("skills.link")} required value={skillLink} onChange={(event) => setSkillLink(event.target.value)} placeholder="https://github.com/org/repo/tree/main/skills/my-skill" /></label>}
-          <button type="submit" className="primary skill-command-button" disabled={installing || (source === "local" ? !localPath.trim() : source === "git" ? !gitUrl.trim() : !skillLink.trim())}><Download size={15} />{installing ? t("skills.installing") : t("skills.installSkill")}</button>
+          <button type="submit" className="primary skill-command-button" disabled={installing || (source === "upload" ? !archiveFile : source === "local" ? !localPath.trim() : source === "git" ? !gitUrl.trim() : !skillLink.trim())}><Download size={15} />{installing ? t("skills.installing") : t("skills.installSkill")}</button>
         </form>}
       </section>
     </div>

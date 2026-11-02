@@ -1,0 +1,123 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { api as Api } from "../api";
+
+vi.mock("../product", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../product")>(), IS_WEB_MODE: true,
+}));
+
+let api: typeof Api;
+beforeEach(async () => {
+  vi.resetModules();
+  ({ api } = await import("../api"));
+});
+afterEach(() => vi.unstubAllGlobals());
+
+type RouteCase = [string, string, (client: typeof Api) => Promise<unknown>];
+const profile = { name: "Provider", model: "model-a" };
+const attachmentProfile = { ...profile, base_url: "https://example.test/v1", api_key_env: "TEST_KEY" };
+const mcp = { scope: "global" as const, server_id: "server", command: "node" };
+const channel = { name: "Feishu", app_id: "app", enabled: false };
+const routes: RouteCase[] = [
+  ["GET", "/context-settings", a => a.contextSettings()],
+  ["PUT", "/context-settings", a => a.saveContextSettings({ auto_compact_threshold: 0.8 })],
+  ["GET", "/admin/settings/application", a => a.applicationSettings()],
+  ["PUT", "/admin/settings/application", a => a.saveApplicationSettings({ default_web_url: "https://example.test" })],
+  ["GET", "/admin/settings/web", a => a.webSettings()],
+  ["PUT", "/admin/settings/web", a => a.saveWebSettings({ provider: "duckduckgo", max_search_calls_per_run: 9 })],
+  ["GET", "/models", a => a.profiles()],
+  ["POST", "/models", a => a.saveProfile(profile)],
+  ["POST", "/models/profile%2F1/default", a => a.setDefaultProfile("profile/1")],
+  ["DELETE", "/models/profile%2F1", a => a.deleteProfile("profile/1")],
+  ["GET", "/models/profile%2F1/catalog", a => a.profileModels("profile/1")],
+  ["POST", "/models/preview", a => a.previewProfileModels(profile)],
+  ["POST", "/models/detect-protocol", a => a.detectProfileProtocol(profile)],
+  ["POST", "/models/profile%2F1/catalog/refresh", a => a.refreshProfileModels("profile/1")],
+  ["PUT", "/models/profile%2F1/capabilities", a => a.saveModelCapability("profile/1", { model_id: "model-a", context_window: 8192 })],
+  ["POST", "/models/profile%2F1/capabilities/auto", a => a.autoModelCapability("profile/1", "model-a")],
+  ["DELETE", "/models/profile%2F1/capabilities?model_id=model%2Fa", a => a.deleteModelCapability("profile/1", "model/a")],
+  ["GET", "/admin/settings/audio-profiles", a => a.audioTranscriptionProfiles()],
+  ["POST", "/admin/settings/audio-profiles", a => a.saveAudioTranscriptionProfile(attachmentProfile)],
+  ["POST", "/admin/settings/audio-profiles/profile%2F1/activate", a => a.activateAudioTranscriptionProfile("profile/1")],
+  ["DELETE", "/admin/settings/audio-profiles/profile%2F1", a => a.deleteAudioTranscriptionProfile("profile/1")],
+  ["GET", "/admin/settings/video-profiles", a => a.videoUnderstandingProfiles()],
+  ["POST", "/admin/settings/video-profiles", a => a.saveVideoUnderstandingProfile(attachmentProfile)],
+  ["POST", "/admin/settings/video-profiles/profile%2F1/activate", a => a.activateVideoUnderstandingProfile("profile/1")],
+  ["DELETE", "/admin/settings/video-profiles/profile%2F1", a => a.deleteVideoUnderstandingProfile("profile/1")],
+  ["GET", "/admin/catalog/skills?project_id=project%2F1", a => a.skills("project/1")],
+  ["GET", "/admin/catalog/skills/project/skill?project_id=project%2F1", a => a.skill("project", "skill", "project/1")],
+  ["PUT", "/admin/catalog/skills/project/skill", a => a.saveSkill("project", "skill", "content", "project/1")],
+  ["DELETE", "/admin/catalog/skills/project/skill?project_id=project%2F1", a => a.deleteSkill("project", "skill", "project/1")],
+  ["POST", "/admin/catalog/skills/install-git", a => a.installGitSkill({ scope: "global", url: "https://example.test/skill.git" })],
+  ["POST", "/admin/catalog/skills/global/skill/refresh", a => a.refreshGitSkill("global", "skill")],
+  ["GET", "/admin/catalog/agents?project_id=project%2F1", a => a.agents("project/1")],
+  ["GET", "/admin/catalog/agents/project/agent?project_id=project%2F1", a => a.agent("project", "agent", "project/1")],
+  ["PUT", "/admin/catalog/agents/project/agent", a => a.saveAgent("project", "agent", "content", "project/1")],
+  ["DELETE", "/admin/catalog/agents/project/agent?project_id=project%2F1", a => a.deleteAgent("project", "agent", "project/1")],
+  ["POST", "/admin/catalog/agents/install-git", a => a.installGitAgent({ scope: "global", url: "https://example.test/agent.git" })],
+  ["POST", "/admin/catalog/agents/global/agent/refresh", a => a.refreshGitAgent("global", "agent")],
+  ["GET", "/admin/catalog/mcp/servers?scope=global", a => a.mcpServers(undefined, "global")],
+  ["GET", "/admin/catalog/mcp/servers/global/server/settings", a => a.mcpServerSettings("global", "server")],
+  ["GET", "/admin/catalog/mcp/servers/global/server/config", a => a.mcpServerConfig("global", "server")],
+  ["PUT", "/admin/catalog/mcp/servers/global/server/config", a => a.saveMcpServerConfig("global", "server", { command: "node" })],
+  ["POST", "/admin/catalog/mcp/servers", a => a.saveMcpServer(mcp)],
+  ["PUT", "/admin/catalog/mcp/servers/global/server", a => a.updateMcpServer("global", "server", mcp)],
+  ["DELETE", "/admin/catalog/mcp/servers/global/server", a => a.deleteMcpServer("global", "server")],
+  ["POST", "/admin/catalog/mcp/servers/import-document", a => a.importMcpDocument({ scope: "global", document: {} })],
+  ["POST", "/admin/catalog/mcp/servers/global/server/test", a => a.testMcpServer("global", "server")],
+  ["POST", "/admin/catalog/mcp/servers/global/server/refresh", a => a.refreshMcpServer("global", "server")],
+  ["GET", "/admin/catalog/mcp/servers/global/server/discovery", a => a.mcpServerDiscovery("global", "server")],
+  ["GET", "/admin/catalog/mcp/servers/global/server/connections", a => a.mcpServerConnections("global", "server")],
+  ["POST", "/admin/catalog/mcp/servers/global/server/connections/c%2F1/close", a => a.closeMcpServerConnection("global", "server", "c/1")],
+  ["POST", "/admin/catalog/mcp/servers/global/server/connections/close-all", a => a.closeAllMcpServerConnections("global", "server")],
+  ["GET", "/schedules", a => a.schedules()],
+  ["POST", "/schedules", a => a.createSchedule({ project_id: "project", name: "Task", cron: "0 9 * * *", prompt: "hello", timezone: "UTC" })],
+  ["PATCH", "/schedules/task%2F1", a => a.updateSchedule("task/1", { enabled: false })],
+  ["DELETE", "/schedules/task%2F1", a => a.deleteSchedule("task/1")],
+  ["POST", "/schedules/task%2F1/run", a => a.runScheduleNow("task/1")],
+  ["GET", "/schedules/task%2F1/runs?limit=10", a => a.scheduleRuns("task/1")],
+  ["GET", "/schedules/preview?cron=0%209%20*%20*%20*&timezone=UTC", a => a.previewSchedule("0 9 * * *", "UTC")],
+  ["GET", "/admin/settings/im/channels", a => a.imChannels()],
+  ["POST", "/admin/settings/im/channels/feishu", a => a.saveImFeishuChannel(null, channel)],
+  ["PATCH", "/admin/settings/im/channels/feishu/c%2F1", a => a.saveImFeishuChannel("c/1", channel)],
+  ["PATCH", "/admin/settings/im/channels/feishu/c%2F1/enabled", a => a.setImFeishuChannelEnabled("c/1", true)],
+  ["DELETE", "/admin/settings/im/channels/feishu/c%2F1", a => a.deleteImFeishuChannel("c/1")],
+];
+
+describe("Web configuration transport boundary", () => {
+  it.each(routes)("%s %s uses Web session APIs exclusively", async (method, path, invoke) => {
+    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => new Response(JSON.stringify(
+      url.endsWith("/auth/csrf") ? { csrf_token: "csrf-settings" } : { schedules: [], runs: [] },
+    ), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await invoke(api);
+
+    const calls = fetchMock.mock.calls;
+    const [url, init] = calls.at(-1)!;
+    expect(url).toBe(`${window.location.origin}/api/web/v1${path}`);
+    expect(init?.method || "GET").toBe(method);
+    expect(init?.credentials).toBe("include");
+    expect(new Headers(init?.headers).has("X-HydroAgent-Runtime-Token")).toBe(false);
+    if (method !== "GET") {
+      expect(new Headers(init?.headers).get("X-HydroAgent-CSRF")).toBe("csrf-settings");
+      expect(calls).toHaveLength(2);
+    } else expect(calls).toHaveLength(1);
+    expect(calls.every(([target]) => target.startsWith(`${window.location.origin}/api/web/v1/`))).toBe(true);
+  });
+
+  it("never fetches desktop secrets or operates the server's local UI", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    for (const operation of [
+      () => api.profileApiKey("profile"), () => api.tavilyApiKey(),
+      () => api.audioTranscriptionProfileApiKey("profile"), () => api.videoUnderstandingProfileApiKey("profile"),
+      () => api.environmentSettings(), () => api.environmentVariableValue("KEY"),
+      () => api.saveEnvironmentVariable("KEY", "value"), () => api.deleteEnvironmentVariable("KEY"),
+      () => api.openSkillDirectory("global", "skill"), () => api.openAgentDirectory("global", "agent"),
+      () => api.openMcpServerConfig("global", "server"),
+      () => api.mcpServerSettings("global", "server", undefined, true),
+      () => api.mcpServerConfig("global", "server", undefined, true),
+      () => api.readMcpImportFile("C:/private.json"),
+    ]) await expect(operation()).rejects.toThrow();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});

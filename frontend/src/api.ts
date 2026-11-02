@@ -1014,21 +1014,14 @@ async function getRuntimeWriteToken() {
 }
 
 async function request<T>(path: string, init?: RequestInit, retried = false, alwaysToken = false, validate?: Validator<T>): Promise<T> {
+  if (IS_WEB_MODE) throw new Error("Desktop Runtime APIs are unavailable in Web mode");
   const method = (init?.method || "GET").toUpperCase();
   const needsWriteToken = alwaysToken || WRITE_METHODS.has(method);
   const headers = new Headers(init?.headers);
   if (needsWriteToken) {
-    // Web settings reuse the Runtime endpoints, but authentication is session
-    // based. Use the Web CSRF token there and keep the desktop Runtime token
-    // path untouched for the native app.
-    if (IS_WEB_MODE) {
-      headers.set("X-HydroAgent-CSRF", await webAuth.csrf());
-    } else {
-      headers.set(RUNTIME_WRITE_TOKEN_HEADER, await getRuntimeWriteToken());
-    }
+    headers.set(RUNTIME_WRITE_TOKEN_HEADER, await getRuntimeWriteToken());
   }
-  // Web mode needs cookies for the session; desktop keeps the original init shape untouched.
-  const response = await fetch(`${API}${path}`, IS_WEB_MODE ? { ...init, headers, credentials: "include" } : (needsWriteToken ? { ...init, headers } : init));
+  const response = await fetch(`${API}${path}`, needsWriteToken ? { ...init, headers } : init);
   if (response.status === 403 && needsWriteToken && !retried) {
     runtimeWriteToken = null;
     return request<T>(path, init, true, alwaysToken, validate);
@@ -1050,7 +1043,16 @@ export type WebAccount = {
   mfa_enabled: boolean;
 };
 export type WebProjectSummary = { id: string; display_name: string; archived: boolean; removed: boolean; created_at: string | null; last_opened_at: string | null };
-export type WebConversationSummary = { id: string; project_id: string; title: string; lifecycle_state: string; updated_at: string | null; active_run_status: string | null };
+export type WebConversationSummary = {
+  id: string;
+  project_id: string;
+  title: string;
+  lifecycle_state: string;
+  model_profile_id?: string | null;
+  model_id?: string | null;
+  updated_at: string | null;
+  active_run_status: string | null;
+};
 
 type WebAuthResponse = { account: WebAccount; csrf_token?: string } | { mfa_required: true; challenge_token: string };
 export type WebMfaEnrollment = { secret: string; recovery_codes: string[]; otpauth_uri: string };
@@ -1059,6 +1061,7 @@ export type WebGrant = { account_id: string; api_enabled: boolean; service_enabl
 export type WebPermissionRequest = { id: string; account_id: string; kind: "api_access" | "service_grant"; payload: Record<string, unknown>; status: string; created_at: string; reviewed_by: string | null; reviewed_at: string | null };
 export type WebServiceGrantApproval = { all_agents: boolean; allowed_agents: string[]; allowed_models?: string[]; monthly_quota: number; concurrency_limit: number };
 export type WebPermissions = { account: WebAccount; grant: WebGrant; projects: string[]; effective: { api_access: boolean; service_grant: boolean }; requests: WebPermissionRequest[] };
+export type WebDefaultModel = { model_profile_id: string; model_id: string };
 export type WebAccessKey = {
   id: string;
   name: string;
@@ -1125,7 +1128,27 @@ function webProjectAsDesktopProject(project: WebProjectSummary): Project {
 }
 
 function webConversationAsDesktopConversation(item: WebConversationSummary): Conversation {
-  return { id: item.id, project_id: item.project_id, title: item.title, lifecycle_state: item.lifecycle_state === "archived" ? "archived" : "active", updated_at: item.updated_at || "", active_run_status: item.active_run_status };
+  return {
+    id: item.id,
+    project_id: item.project_id,
+    title: item.title,
+    lifecycle_state: item.lifecycle_state === "archived" ? "archived" : "active",
+    model_profile_id: item.model_profile_id ?? null,
+    model_id: item.model_id ?? null,
+    updated_at: item.updated_at || "",
+    active_run_status: item.active_run_status,
+  };
+}
+
+async function loadWebProject(id: string): Promise<{ project: Project; conversations: Conversation[] }> {
+  const [project, conversations] = await Promise.all([
+    webCatalogRequest<WebProjectSummary>(`/projects/${encodeURIComponent(id)}`),
+    webCatalogRequest<{ items: WebConversationSummary[] }>(`/projects/${encodeURIComponent(id)}/conversations?state=active`),
+  ]);
+  return {
+    project: webProjectAsDesktopProject(project),
+    conversations: conversations.items.map(webConversationAsDesktopConversation),
+  };
 }
 
 function webDetailAsDesktopDetail(value: unknown): Detail {
@@ -1154,6 +1177,8 @@ const webAuth = {
   },
   me: () => webAuthRequest<{ account: WebAccount }>("/me"),
   permissions: () => webAuthRequest<WebPermissions>("/me/permissions"),
+  defaultModel: () => webAuthRequest<{ default_model: WebDefaultModel | null }>("/me/default-model"),
+  saveDefaultModel: (model: WebDefaultModel) => webAuthRequest<{ default_model: WebDefaultModel }>("/me/default-model", { method: "PUT", body: JSON.stringify(model) }),
   requestPermission: (kind: WebPermissionRequest["kind"], payload: Record<string, unknown>) => webAuthRequest<{ request: WebPermissionRequest }>("/me/permission-requests", { method: "POST", body: JSON.stringify({ kind, payload }) }),
   accessKeys: () => webCatalogRequest<{ items: WebAccessKey[] }>("/me/access-keys"),
   createAccessKey: (input: WebAccessKeyCreate) => webCatalogRequest<{ access_key: string; item: WebAccessKey }>("/me/access-keys", { method: "POST", body: JSON.stringify(input) }),
@@ -1199,6 +1224,7 @@ async function waitForRuntime(timeoutMs = 45_000): Promise<void> {
 }
 
 async function chooseProjectFolder(): Promise<ChooseProjectResult> {
+  if (IS_WEB_MODE) throw new Error("Opening local project folders is unavailable in Web mode");
   if (SMOKE_PROJECT_PATH) {
     const result = await request<{ project: Project; conversations: Conversation[] }>("/projects/open", {
       method: "POST",
@@ -1225,6 +1251,7 @@ async function chooseProjectFolder(): Promise<ChooseProjectResult> {
 }
 
 async function chooseSkillDirectory(): Promise<string | null> {
+  if (IS_WEB_MODE) throw new Error("Local directory selection is unavailable in Web mode");
   if (!("__TAURI_INTERNALS__" in window)) {
     const result = await request<{ path: string | null }>("/skills/choose-directory", { method: "POST" });
     return typeof result.path === "string" ? result.path : null;
@@ -1236,6 +1263,7 @@ async function chooseSkillDirectory(): Promise<string | null> {
 }
 
 async function chooseMcpFile(): Promise<string | null> {
+  if (IS_WEB_MODE) throw new Error("Local file selection is unavailable in Web mode");
   if (!("__TAURI_INTERNALS__" in window)) {
     const result = await request<{ path: string | null }>("/mcp/choose-file", { method: "POST" });
     return typeof result.path === "string" ? result.path : null;
@@ -1344,16 +1372,28 @@ async function snapshotProjectImageAttachment(conversationId: string, projectId:
 
 export const api = {
   webAuth,
-  audioTranscriptionProfiles: () => request<AudioTranscriptionProfile[]>("/audio-transcription-profiles"),
-  saveAudioTranscriptionProfile: (profile: AudioTranscriptionProfileInput) => request<AudioTranscriptionProfile>("/audio-transcription-profiles", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(profile) }),
-  activateAudioTranscriptionProfile: (id: string) => request<AudioTranscriptionProfile>(`/audio-transcription-profiles/${id}/activate`, { method: "POST" }),
-  deleteAudioTranscriptionProfile: (id: string) => request<{ ok: boolean }>(`/audio-transcription-profiles/${id}`, { method: "DELETE" }),
-  audioTranscriptionProfileApiKey: (id: string) => request<{ api_key: string }>(`/audio-transcription-profiles/${id}/api-key`, undefined, false, true),
-  videoUnderstandingProfiles: () => request<VideoUnderstandingProfile[]>("/video-understanding-profiles"),
-  saveVideoUnderstandingProfile: (profile: VideoUnderstandingProfileInput) => request<VideoUnderstandingProfile>("/video-understanding-profiles", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(profile) }),
-  activateVideoUnderstandingProfile: (id: string) => request<VideoUnderstandingProfile>(`/video-understanding-profiles/${id}/activate`, { method: "POST" }),
-  deleteVideoUnderstandingProfile: (id: string) => request<{ ok: boolean }>(`/video-understanding-profiles/${id}`, { method: "DELETE" }),
-  videoUnderstandingProfileApiKey: (id: string) => request<{ api_key: string }>(`/video-understanding-profiles/${id}/api-key`, undefined, false, true),
+  audioTranscriptionProfiles: () => IS_WEB_MODE ? webCatalogRequest<AudioTranscriptionProfile[]>("/admin/settings/audio-profiles") : request<AudioTranscriptionProfile[]>("/audio-transcription-profiles"),
+  saveAudioTranscriptionProfile: (profile: AudioTranscriptionProfileInput) => IS_WEB_MODE
+    ? webCatalogRequest<AudioTranscriptionProfile>("/admin/settings/audio-profiles", { method: "POST", body: JSON.stringify(profile) })
+    : request<AudioTranscriptionProfile>("/audio-transcription-profiles", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(profile) }),
+  activateAudioTranscriptionProfile: (id: string) => IS_WEB_MODE
+    ? webCatalogRequest<AudioTranscriptionProfile>(`/admin/settings/audio-profiles/${encodeURIComponent(id)}/activate`, { method: "POST" })
+    : request<AudioTranscriptionProfile>(`/audio-transcription-profiles/${id}/activate`, { method: "POST" }),
+  deleteAudioTranscriptionProfile: (id: string) => IS_WEB_MODE
+    ? webCatalogRequest<{ ok: boolean }>(`/admin/settings/audio-profiles/${encodeURIComponent(id)}`, { method: "DELETE" })
+    : request<{ ok: boolean }>(`/audio-transcription-profiles/${id}`, { method: "DELETE" }),
+  audioTranscriptionProfileApiKey: (id: string) => IS_WEB_MODE ? Promise.reject(new Error("Saved API keys cannot be revealed in Web mode")) : request<{ api_key: string }>(`/audio-transcription-profiles/${id}/api-key`, undefined, false, true),
+  videoUnderstandingProfiles: () => IS_WEB_MODE ? webCatalogRequest<VideoUnderstandingProfile[]>("/admin/settings/video-profiles") : request<VideoUnderstandingProfile[]>("/video-understanding-profiles"),
+  saveVideoUnderstandingProfile: (profile: VideoUnderstandingProfileInput) => IS_WEB_MODE
+    ? webCatalogRequest<VideoUnderstandingProfile>("/admin/settings/video-profiles", { method: "POST", body: JSON.stringify(profile) })
+    : request<VideoUnderstandingProfile>("/video-understanding-profiles", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(profile) }),
+  activateVideoUnderstandingProfile: (id: string) => IS_WEB_MODE
+    ? webCatalogRequest<VideoUnderstandingProfile>(`/admin/settings/video-profiles/${encodeURIComponent(id)}/activate`, { method: "POST" })
+    : request<VideoUnderstandingProfile>(`/video-understanding-profiles/${id}/activate`, { method: "POST" }),
+  deleteVideoUnderstandingProfile: (id: string) => IS_WEB_MODE
+    ? webCatalogRequest<{ ok: boolean }>(`/admin/settings/video-profiles/${encodeURIComponent(id)}`, { method: "DELETE" })
+    : request<{ ok: boolean }>(`/video-understanding-profiles/${id}`, { method: "DELETE" }),
+  videoUnderstandingProfileApiKey: (id: string) => IS_WEB_MODE ? Promise.reject(new Error("Saved API keys cannot be revealed in Web mode")) : request<{ api_key: string }>(`/video-understanding-profiles/${id}/api-key`, undefined, false, true),
   waitForRuntime,
   projects: async (state: ProjectListState = "active") => IS_WEB_MODE
     ? (await webCatalogRequest<{ items: WebProjectSummary[] }>(`/projects?state=${state}`)).items.map(webProjectAsDesktopProject)
@@ -1371,8 +1411,12 @@ export const api = {
   },
   chooseSkillDirectory,
   chooseMcpFile,
-  openProject: (path: string) => request<{ project: Project; conversations: Conversation[] }>("/projects/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) }, false, false, validateOpenProjectResponse),
-  project: (id: string) => request<{ project: Project; conversations: Conversation[] }>(`/projects/${id}`, undefined, false, false, validateOpenProjectResponse),
+  openProject: (path: string) => IS_WEB_MODE
+    ? Promise.reject(new Error("Opening local project folders is unavailable in Web mode"))
+    : request<{ project: Project; conversations: Conversation[] }>("/projects/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) }, false, false, validateOpenProjectResponse),
+  project: (id: string) => IS_WEB_MODE
+    ? loadWebProject(id)
+    : request<{ project: Project; conversations: Conversation[] }>(`/projects/${id}`, undefined, false, false, validateOpenProjectResponse),
   renameProject: async (id: string, displayName: string) => IS_WEB_MODE
     ? webProjectAsDesktopProject(await webCatalogRequest<WebProjectSummary>(`/projects/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ name: displayName }) }))
     : request<Project>(`/projects/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ display_name: displayName }) }, false, false, validateProject),
@@ -1388,7 +1432,9 @@ export const api = {
   restoreProjectToList: async (id: string) => IS_WEB_MODE
     ? webProjectAsDesktopProject(await webCatalogRequest<WebProjectSummary>(`/projects/${encodeURIComponent(id)}/restore-to-list`, { method: "POST" }))
     : request<Project>(`/projects/${id}/restore-to-list`, { method: "POST" }, false, false, validateProject),
-  openProjectDirectory: (id: string) => request<{ ok: boolean }>(`/projects/${id}/open-directory`, { method: "POST" }),
+  openProjectDirectory: (id: string) => IS_WEB_MODE
+    ? Promise.reject(new Error("Opening local project directories is unavailable in Web mode"))
+    : request<{ ok: boolean }>(`/projects/${id}/open-directory`, { method: "POST" }),
   deleteProject: (id: string) => IS_WEB_MODE
     ? webCatalogRequest<{ ok: boolean }>(`/projects/${encodeURIComponent(id)}`, { method: "DELETE" })
     : request<{ ok: boolean }>(`/projects/${id}`, { method: "DELETE" }),
@@ -1407,36 +1453,57 @@ export const api = {
   runEventLog: (runId: string) => IS_WEB_MODE
     ? webCatalogRequest<{ events: RunEvent[] }>(`/runs/${encodeURIComponent(runId)}/event-log`).then(validateRunEventLog)
     : request<{ events: RunEvent[] }>(`/runs/${runId}/event-log`, undefined, false, false, validateRunEventLog),
-  localPreviewMetadata: (path: string) => request<TreeItem>(`/local-preview/metadata?path=${encodeURIComponent(path)}`, undefined, false, false, validateTreeItem),
+  localPreviewMetadata: (path: string) => IS_WEB_MODE
+    ? Promise.reject(new Error("Local previews are unavailable in Web mode"))
+    : request<TreeItem>(`/local-preview/metadata?path=${encodeURIComponent(path)}`, undefined, false, false, validateTreeItem),
   resourceContent: (projectId: string, path: string) => IS_WEB_MODE
     ? webCatalogRequest<ResourceContent>(`/projects/${encodeURIComponent(projectId)}/resources/content?path=${encodeURIComponent(path)}`)
     : request<ResourceContent>(`/projects/${projectId}/resources/content?path=${encodeURIComponent(path)}`),
-  localPreviewContent: (path: string) => request<ResourceContent>(`/local-preview/content?path=${encodeURIComponent(path)}`),
+  localPreviewContent: (path: string) => IS_WEB_MODE
+    ? Promise.reject(new Error("Local previews are unavailable in Web mode"))
+    : request<ResourceContent>(`/local-preview/content?path=${encodeURIComponent(path)}`),
   saveResourceContent: (projectId: string, path: string, content: string, expectedRevision: string | null) => IS_WEB_MODE
     ? webCatalogRequest<{ path: string; revision: string }>(`/projects/${encodeURIComponent(projectId)}/resources/content`, { method: "PUT", body: JSON.stringify({ path, content, expected_revision: expectedRevision }) })
     : request<{ path: string; revision: string }>(`/projects/${projectId}/resources/content`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path, content, expected_revision: expectedRevision }) }),
   resourceBlobUrl: (projectId: string, path: string) => IS_WEB_MODE
     ? `${API}/api/web/v1/projects/${encodeURIComponent(projectId)}/resources/blob?path=${encodeURIComponent(path)}`
     : `${API}/projects/${projectId}/resources/blob?path=${encodeURIComponent(path)}`,
-  localPreviewBlobUrl: (path: string) => `${API}/local-preview/blob?path=${encodeURIComponent(path)}`,
+  localPreviewBlobUrl: (path: string) => IS_WEB_MODE ? "" : `${API}/local-preview/blob?path=${encodeURIComponent(path)}`,
   attachmentBlobUrl: (attachmentId: string) => IS_WEB_MODE
     ? `${API}/api/web/v1/attachments/${encodeURIComponent(attachmentId)}/blob`
     : `${API}/attachments/${attachmentId}/blob`,
-  openAttachmentExternally: (attachmentId: string) => request<{ ok: boolean }>(`/attachments/${attachmentId}/open`, { method: "POST" }),
+  attachmentPreviewUrl: (attachmentId: string) => IS_WEB_MODE
+    ? `${API}/api/web/v1/attachments/${encodeURIComponent(attachmentId)}/preview`
+    : `${API}/attachments/${attachmentId}/blob`,
+  openAttachmentExternally: (attachmentId: string) => IS_WEB_MODE
+    ? Promise.reject(new Error("Opening attachments with a local application is unavailable in Web mode"))
+    : request<{ ok: boolean }>(`/attachments/${attachmentId}/open`, { method: "POST" }),
   resourcePreviewUrl: (projectId: string, path: string) => IS_WEB_MODE
     ? `${API}/api/web/v1/projects/${encodeURIComponent(projectId)}/resources/preview/${path.split("/").map(encodeURIComponent).join("/")}`
     : `${PREVIEW_API.origin}/projects/${projectId}/resources/preview/${path.split("/").map(encodeURIComponent).join("/")}`,
-  localPreviewUrl: (path: string) => `${PREVIEW_API.origin}/local-preview/preview/${path.replaceAll("\\", "/").split("/").map(encodeURIComponent).join("/")}`,
+  localPreviewUrl: (path: string) => IS_WEB_MODE ? "" : `${PREVIEW_API.origin}/local-preview/preview/${path.replaceAll("\\", "/").split("/").map(encodeURIComponent).join("/")}`,
   renameResource: (projectId: string, path: string, newName: string) => IS_WEB_MODE
     ? webCatalogRequest<TreeItem>(`/projects/${encodeURIComponent(projectId)}/resources/rename`, { method: "POST", body: JSON.stringify({ path, new_name: newName }) })
     : request<TreeItem>(`/projects/${projectId}/resources/rename`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path, new_name: newName }) }),
   deleteResource: (projectId: string, path: string) => IS_WEB_MODE
     ? webCatalogRequest<{ ok: boolean }>(`/projects/${encodeURIComponent(projectId)}/resources?path=${encodeURIComponent(path)}`, { method: "DELETE" })
     : request<{ ok: boolean }>(`/projects/${projectId}/resources?path=${encodeURIComponent(path)}`, { method: "DELETE" }),
-  openResourceExternally: (projectId: string, path: string) => request<{ ok: boolean }>(`/projects/${projectId}/resources/open`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) }),
-  openLocalPathExternally: (path: string) => request<{ ok: boolean }>("/local-preview/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) }),
-  openExternalUrl: (url: string) => request<{ ok: boolean }>("/external/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url }) }),
-  revealResource: (projectId: string, path: string) => request<{ ok: boolean }>(`/projects/${projectId}/resources/reveal`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) }),
+  openResourceExternally: (projectId: string, path: string) => IS_WEB_MODE
+    ? Promise.reject(new Error("Opening project resources with a local application is unavailable in Web mode"))
+    : request<{ ok: boolean }>(`/projects/${projectId}/resources/open`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) }),
+  openLocalPathExternally: (path: string) => IS_WEB_MODE
+    ? Promise.reject(new Error("Opening local paths is unavailable in Web mode"))
+    : request<{ ok: boolean }>("/local-preview/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) }),
+  openExternalUrl: (url: string) => {
+    if (IS_WEB_MODE) {
+      window.open(url, "_blank", "noopener,noreferrer");
+      return Promise.resolve({ ok: true });
+    }
+    return request<{ ok: boolean }>("/external/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url }) });
+  },
+  revealResource: (projectId: string, path: string) => IS_WEB_MODE
+    ? Promise.reject(new Error("Revealing project resources in a local file manager is unavailable in Web mode"))
+    : request<{ ok: boolean }>(`/projects/${projectId}/resources/reveal`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) }),
   createConversation: async (projectId: string, model?: { model_profile_id: string; model_id?: string | null }) => IS_WEB_MODE
     ? webConversationAsDesktopConversation((await webCatalogRequest<{ conversation: WebConversationSummary }>(`/projects/${encodeURIComponent(projectId)}/conversations`, { method: "POST", body: JSON.stringify(model || {}) })).conversation)
     : request<Conversation>(`/projects/${projectId}/conversations`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(model || {}) }, false, false, validateConversation),
@@ -1444,7 +1511,7 @@ export const api = {
     ? webCatalogRequest<unknown>(`/conversations/${encodeURIComponent(id)}`).then(webDetailAsDesktopDetail)
     : request<Detail>(`/conversations/${id}`, undefined, false, false, validateDetail),
   runtimeEvents: (handler: (event: RuntimeRunEvent) => void): RunEventStream => {
-    const stream = new EventSource(`${API}/events`);
+    const stream = new EventSource(IS_WEB_MODE ? `${API}/api/web/v1/events` : `${API}/events`, { withCredentials: IS_WEB_MODE });
     stream.onmessage = (message) => {
       try {
         const parsed = JSON.parse((message as MessageEvent).data) as RuntimeRunEvent;
@@ -1526,84 +1593,174 @@ export const api = {
   deleteModelCapability: (id: string, modelId: string) => IS_WEB_MODE
     ? webCatalogRequest<ModelCatalog>(`/models/${encodeURIComponent(id)}/capabilities?model_id=${encodeURIComponent(modelId)}`, { method: "DELETE" })
     : request<ModelCatalog>(`/model-profiles/${id}/model-capabilities?model_id=${encodeURIComponent(modelId)}`, { method: "DELETE" }),
-  contextSettings: () => request<ContextSettings>("/context-settings"),
-  saveContextSettings: (settings: ContextSettings) => request<ContextSettings>("/context-settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settings) }),
-  applicationSettings: () => request<ApplicationSettings>("/application-settings"),
-  saveApplicationSettings: (settings: Partial<ApplicationSettings>) => request<ApplicationSettings>("/application-settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settings) }),
-  schedules: () => request<Schedule[]>("/schedules", undefined, false, false, (body) => {
+  contextSettings: () => IS_WEB_MODE
+    ? webCatalogRequest<ContextSettings>("/context-settings")
+    : request<ContextSettings>("/context-settings"),
+  saveContextSettings: (settings: ContextSettings) => IS_WEB_MODE
+    ? webCatalogRequest<ContextSettings>("/context-settings", { method: "PUT", body: JSON.stringify(settings) })
+    : request<ContextSettings>("/context-settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settings) }),
+  applicationSettings: () => IS_WEB_MODE ? webCatalogRequest<ApplicationSettings>("/admin/settings/application") : request<ApplicationSettings>("/application-settings"),
+  saveApplicationSettings: (settings: Partial<ApplicationSettings>) => IS_WEB_MODE
+    ? webCatalogRequest<ApplicationSettings>("/admin/settings/application", { method: "PUT", body: JSON.stringify(settings) })
+    : request<ApplicationSettings>("/application-settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settings) }),
+  schedules: () => (IS_WEB_MODE ? webCatalogRequest<{ schedules: Schedule[] }>("/schedules").then((body) => body.schedules.map((item) => validateSchedule(item, "scheduled task"))) : request<Schedule[]>("/schedules", undefined, false, false, (body) => {
     const record = expectRecord(body, "scheduled task list");
     return expectArray(record.schedules, "scheduled task list", validateSchedule);
-  }),
-  createSchedule: (input: ScheduleInput) => request<Schedule>("/schedules", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }, false, false, validateSchedule),
-  updateSchedule: (id: string, input: ScheduleUpdate) => request<Schedule>(`/schedules/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }, false, false, validateSchedule),
-  deleteSchedule: (id: string) => request<{ deleted: string }>(`/schedules/${id}`, { method: "DELETE" }),
-  runScheduleNow: (id: string) => request<SendResult>(`/schedules/${id}/run`, { method: "POST" }),
-  scheduleRuns: (id: string, limit = 10) => request<ScheduleRun[]>(`/schedules/${id}/runs?limit=${limit}`, undefined, false, false, (body) => {
+  })),
+  createSchedule: (input: ScheduleInput) => IS_WEB_MODE ? webCatalogRequest<Schedule>("/schedules", { method: "POST", body: JSON.stringify(input) }) : request<Schedule>("/schedules", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }, false, false, validateSchedule),
+  updateSchedule: (id: string, input: ScheduleUpdate) => IS_WEB_MODE ? webCatalogRequest<Schedule>(`/schedules/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(input) }) : request<Schedule>(`/schedules/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }, false, false, validateSchedule),
+  deleteSchedule: (id: string) => IS_WEB_MODE ? webCatalogRequest<{ deleted: string }>(`/schedules/${encodeURIComponent(id)}`, { method: "DELETE" }) : request<{ deleted: string }>(`/schedules/${id}`, { method: "DELETE" }),
+  runScheduleNow: (id: string) => IS_WEB_MODE ? webCatalogRequest<SendResult>(`/schedules/${encodeURIComponent(id)}/run`, { method: "POST" }) : request<SendResult>(`/schedules/${id}/run`, { method: "POST" }),
+  scheduleRuns: (id: string, limit = 10) => (IS_WEB_MODE ? webCatalogRequest<{ runs: ScheduleRun[] }>(`/schedules/${encodeURIComponent(id)}/runs?limit=${limit}`).then((body) => body.runs.map((item) => validateScheduleRun(item, "scheduled task run"))) : request<ScheduleRun[]>(`/schedules/${id}/runs?limit=${limit}`, undefined, false, false, (body) => {
     const record = expectRecord(body, "scheduled task runs");
     return expectArray(record.runs, "scheduled task runs", validateScheduleRun);
-  }),
-  previewSchedule: (cron: string, timezone: string) => request<{ next_runs: string[] }>(`/schedules/preview?cron=${encodeURIComponent(cron)}&timezone=${encodeURIComponent(timezone)}`),
-  webSettings: () => request<WebSettings>("/web-settings"),
-  tavilyApiKey: () => request<{ api_key: string }>("/web-settings/tavily-api-key", undefined, false, true),
-  saveWebSettings: (settings: { provider: WebSearchProvider; max_search_calls_per_run: number; tavily_api_key?: string; clear_tavily_api_key?: boolean }) => request<WebSettings>("/web-settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settings) }),
-  environmentSettings: () => request<EnvironmentSettings>("/environment-settings"),
-  environmentVariableValue: (name: string) => request<{ value: string }>(`/environment-settings/${encodeURIComponent(name)}/value`, undefined, false, true),
-  saveEnvironmentVariable: (name: string, value: string) => request<EnvironmentSettings>("/environment-settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, value }) }),
-  deleteEnvironmentVariable: (name: string) => request<EnvironmentSettings>(`/environment-settings/${encodeURIComponent(name)}`, { method: "DELETE" }),
-  imChannels: () => request<{ channels: ImFeishuChannel[] }>("/im/channels", undefined, false, false, validateImFeishuChannels),
-  saveImFeishuChannel: (channelId: string | null, input: ImFeishuChannelInput) => request<ImFeishuChannel>(
+  })),
+  previewSchedule: (cron: string, timezone: string) => IS_WEB_MODE ? webCatalogRequest<{ next_runs: string[] }>(`/schedules/preview?cron=${encodeURIComponent(cron)}&timezone=${encodeURIComponent(timezone)}`) : request<{ next_runs: string[] }>(`/schedules/preview?cron=${encodeURIComponent(cron)}&timezone=${encodeURIComponent(timezone)}`),
+  webSettings: () => IS_WEB_MODE ? webCatalogRequest<WebSettings>("/admin/settings/web") : request<WebSettings>("/web-settings"),
+  tavilyApiKey: () => IS_WEB_MODE ? Promise.reject(new Error("Saved API keys cannot be revealed in Web mode")) : request<{ api_key: string }>("/web-settings/tavily-api-key", undefined, false, true),
+  saveWebSettings: (settings: { provider: WebSearchProvider; max_search_calls_per_run: number; tavily_api_key?: string; clear_tavily_api_key?: boolean }) => IS_WEB_MODE
+    ? webCatalogRequest<WebSettings>("/admin/settings/web", { method: "PUT", body: JSON.stringify(settings) })
+    : request<WebSettings>("/web-settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settings) }),
+  environmentSettings: () => IS_WEB_MODE ? Promise.reject(new Error("Environment settings are managed by dedicated Web settings pages")) : request<EnvironmentSettings>("/environment-settings"),
+  environmentVariableValue: (name: string) => IS_WEB_MODE ? Promise.reject(new Error("Environment values cannot be revealed in Web mode")) : request<{ value: string }>(`/environment-settings/${encodeURIComponent(name)}/value`, undefined, false, true),
+  saveEnvironmentVariable: (name: string, value: string) => IS_WEB_MODE ? Promise.reject(new Error("Environment settings are unavailable in Web mode")) : request<EnvironmentSettings>("/environment-settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, value }) }),
+  deleteEnvironmentVariable: (name: string) => IS_WEB_MODE ? Promise.reject(new Error("Environment settings are unavailable in Web mode")) : request<EnvironmentSettings>(`/environment-settings/${encodeURIComponent(name)}`, { method: "DELETE" }),
+  imChannels: () => IS_WEB_MODE ? webCatalogRequest<{ channels: ImFeishuChannel[] }>("/admin/settings/im/channels") : request<{ channels: ImFeishuChannel[] }>("/im/channels", undefined, false, false, validateImFeishuChannels),
+  saveImFeishuChannel: (channelId: string | null, input: ImFeishuChannelInput) => (IS_WEB_MODE ? webCatalogRequest<ImFeishuChannel>(
+    channelId ? `/admin/settings/im/channels/feishu/${encodeURIComponent(channelId)}` : "/admin/settings/im/channels/feishu",
+    { method: channelId ? "PATCH" : "POST", body: JSON.stringify(input) },
+  ) : request<ImFeishuChannel>(
     channelId ? `/im/channels/feishu/${encodeURIComponent(channelId)}` : "/im/channels/feishu",
     { method: channelId ? "PATCH" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) },
-    false, false, (value) => validateImFeishuChannel(value, "IM channel save response"),
-  ),
-  setImFeishuChannelEnabled: (channelId: string, enabled: boolean) => request<ImFeishuChannel>(
-    `/im/channels/feishu/${encodeURIComponent(channelId)}/enabled`,
-    { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled }) },
-    false, false, (value) => validateImFeishuChannel(value, "IM channel toggle response"),
-  ),
-  deleteImFeishuChannel: (channelId: string) => request<{ deleted: string }>(`/im/channels/feishu/${encodeURIComponent(channelId)}`, { method: "DELETE" }),
+  )),
+  setImFeishuChannelEnabled: (channelId: string, enabled: boolean) => IS_WEB_MODE
+    ? webCatalogRequest<ImFeishuChannel>(`/admin/settings/im/channels/feishu/${encodeURIComponent(channelId)}/enabled`, { method: "PATCH", body: JSON.stringify({ enabled }) })
+    : request<ImFeishuChannel>(`/im/channels/feishu/${encodeURIComponent(channelId)}/enabled`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled }) }, false, false, (value) => validateImFeishuChannel(value, "IM channel toggle response")),
+  deleteImFeishuChannel: (channelId: string) => IS_WEB_MODE
+    ? webCatalogRequest<{ deleted: string }>(`/admin/settings/im/channels/feishu/${encodeURIComponent(channelId)}`, { method: "DELETE" })
+    : request<{ deleted: string }>(`/im/channels/feishu/${encodeURIComponent(channelId)}`, { method: "DELETE" }),
   projectPermissionPolicy: (id: string, signal?: AbortSignal) => IS_WEB_MODE
     ? webCatalogRequest<PermissionPolicy>(`/projects/${encodeURIComponent(id)}/permission-policy`, { signal })
     : request<PermissionPolicy>(`/projects/${id}/permission-policy`, { signal }),
   saveProjectPermissionPreset: (id: string, preset: ProjectPermissionPreset) => IS_WEB_MODE
     ? webCatalogRequest<PermissionPolicy>(`/projects/${encodeURIComponent(id)}/permission-policy`, { method: "PUT", body: JSON.stringify({ preset }) })
     : request<PermissionPolicy>(`/projects/${id}/permission-policy`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ preset }) }),
-  skills: (projectId?: string) => request<SkillCatalog>(`/skills${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`),
-  skill: (scope: SkillScope, name: string, projectId?: string) => request<{ content: string }>(`/skills/${scope}/${encodeURIComponent(name)}${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`),
-  saveSkill: (scope: SkillScope, name: string, content: string, projectId?: string) => request<SkillDescriptor>(`/skills/${scope}/${encodeURIComponent(name)}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content, project_id: projectId }) }),
-  deleteSkill: (scope: SkillScope, name: string, projectId?: string) => request<{ ok: boolean }>(`/skills/${scope}/${encodeURIComponent(name)}${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "DELETE" }),
-  openSkillDirectory: (scope: SkillScope, name: string, projectId?: string) => request<{ ok: boolean }>(`/skills/${scope}/${encodeURIComponent(name)}/open-directory${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "POST" }),
-  installLocalSkill: (input: LocalSkillInstall) => request<SkillDescriptor>("/skills/install/local", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
-  installGitSkill: (input: GitSkillInstall) => request<SkillDescriptor>("/skills/install/git", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
-  refreshGitSkill: (scope: SkillScope, name: string, projectId?: string) => request<SkillDescriptor>(`/skills/${scope}/${encodeURIComponent(name)}/refresh`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ project_id: projectId }) }),
+  skills: (projectId?: string) => IS_WEB_MODE
+    ? webCatalogRequest<SkillCatalog>(`/admin/catalog/skills${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`)
+    : request<SkillCatalog>(`/skills${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`),
+  skill: (scope: SkillScope, name: string, projectId?: string) => IS_WEB_MODE
+    ? webCatalogRequest<{ content: string }>(`/admin/catalog/skills/${scope}/${encodeURIComponent(name)}${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`)
+    : request<{ content: string }>(`/skills/${scope}/${encodeURIComponent(name)}${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`),
+  saveSkill: (scope: SkillScope, name: string, content: string, projectId?: string) => IS_WEB_MODE
+    ? webCatalogRequest<SkillDescriptor>(`/admin/catalog/skills/${scope}/${encodeURIComponent(name)}`, { method: "PUT", body: JSON.stringify({ content, project_id: projectId }) })
+    : request<SkillDescriptor>(`/skills/${scope}/${encodeURIComponent(name)}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content, project_id: projectId }) }),
+  deleteSkill: (scope: SkillScope, name: string, projectId?: string) => IS_WEB_MODE
+    ? webCatalogRequest<{ ok: boolean }>(`/admin/catalog/skills/${scope}/${encodeURIComponent(name)}${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "DELETE" })
+    : request<{ ok: boolean }>(`/skills/${scope}/${encodeURIComponent(name)}${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "DELETE" }),
+  openSkillDirectory: (scope: SkillScope, name: string, projectId?: string) => IS_WEB_MODE
+    ? Promise.reject(new Error("Opening local directories is unavailable in Web mode"))
+    : request<{ ok: boolean }>(`/skills/${scope}/${encodeURIComponent(name)}/open-directory${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "POST" }),
+  installLocalSkill: (input: LocalSkillInstall) => IS_WEB_MODE
+    ? Promise.reject(new Error("Local skill installation is unavailable in Web mode"))
+    : request<SkillDescriptor>("/skills/install/local", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
+  installGitSkill: (input: GitSkillInstall) => IS_WEB_MODE
+    ? webCatalogRequest<SkillDescriptor>("/admin/catalog/skills/install-git", { method: "POST", body: JSON.stringify(input) })
+    : request<SkillDescriptor>("/skills/install/git", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
+  uploadSkillArchive: (input: { scope: SkillScope; file: File; project_id?: string; replace?: boolean }) => {
+    if (!IS_WEB_MODE) return Promise.reject(new Error("Archive installation is available in Web mode only"));
+    const body = new FormData(); body.set("scope", input.scope); body.set("file", input.file);
+    if (input.project_id) body.set("project_id", input.project_id);
+    if (input.replace) body.set("replace", "true");
+    return webCatalogRequest<SkillDescriptor>("/admin/catalog/skills/install-upload", { method: "POST", body });
+  },
+  refreshGitSkill: (scope: SkillScope, name: string, projectId?: string) => IS_WEB_MODE
+    ? webCatalogRequest<SkillDescriptor>(`/admin/catalog/skills/${scope}/${encodeURIComponent(name)}/refresh${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "POST" })
+    : request<SkillDescriptor>(`/skills/${scope}/${encodeURIComponent(name)}/refresh`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ project_id: projectId }) }),
   agents: (projectId?: string) => IS_WEB_MODE
-    ? webCatalogRequest<AgentCatalog>(`/agents${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`)
+    ? webCatalogRequest<AgentCatalog>(`/admin/catalog/agents${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`)
     : request<AgentCatalog>(`/agents${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`),
-  agent: (scope: AgentScope, name: string, projectId?: string) => request<{ content: string }>(`/agents/${scope}/${encodeURIComponent(name)}${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`),
-  saveAgent: (scope: MutableAgentScope, name: string, content: string, projectId?: string) => request<AgentDescriptor>(`/agents/${scope}/${encodeURIComponent(name)}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content, project_id: projectId }) }),
-  deleteAgent: (scope: MutableAgentScope, name: string, projectId?: string) => request<{ ok: boolean }>(`/agents/${scope}/${encodeURIComponent(name)}${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "DELETE" }),
-  openAgentDirectory: (scope: AgentScope, name: string, projectId?: string) => request<{ ok: boolean }>(`/agents/${scope}/${encodeURIComponent(name)}/open-directory${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "POST" }),
-  installLocalAgent: (input: LocalAgentInstall) => request<AgentDescriptor>("/agents/install/local", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
-  installGitAgent: (input: GitAgentInstall) => request<AgentDescriptor>("/agents/install/git", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
-  refreshGitAgent: (scope: MutableAgentScope, name: string, projectId?: string) => request<AgentDescriptor>(`/agents/${scope}/${encodeURIComponent(name)}/refresh`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ project_id: projectId }) }),
-  mcpServers: (projectId?: string, scope?: McpScope) => request<McpCatalog>(`/mcp/servers?${new URLSearchParams({ ...(projectId ? { project_id: projectId } : {}), ...(scope ? { scope } : {}) }).toString()}`),
-  mcpServerSettings: (scope: McpScope, serverId: string, projectId?: string, revealSensitive = false) => request<McpServerConfigValues>(`/mcp/servers/${scope}/${encodeURIComponent(serverId)}/settings?${new URLSearchParams({ ...(projectId ? { project_id: projectId } : {}), ...(revealSensitive ? { reveal_sensitive: "true" } : {}) }).toString()}`, undefined, false, revealSensitive),
-  mcpServerConfig: (scope: McpScope, serverId: string, projectId?: string, revealSensitive = false) => request<McpServerConfigDocument>(`/mcp/servers/${scope}/${encodeURIComponent(serverId)}/config?${new URLSearchParams({ ...(projectId ? { project_id: projectId } : {}), ...(revealSensitive ? { reveal_sensitive: "true" } : {}) }).toString()}`, undefined, false, revealSensitive),
-  openMcpServerConfig: (scope: McpScope, serverId: string, projectId?: string) => request<{ ok: boolean }>(`/mcp/servers/${scope}/${encodeURIComponent(serverId)}/open-config${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "POST" }),
-  saveMcpServerConfig: (scope: McpScope, serverId: string, config: Record<string, unknown>, projectId?: string) => request<McpServerDescriptor>(`/mcp/servers/${scope}/${encodeURIComponent(serverId)}/config`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ project_id: projectId, config }) }),
-  saveMcpServer: (input: McpServerInput) => request<McpServerDescriptor>("/mcp/servers", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
-  installMcpNpmGlobal: (input: McpNpmGlobalInstall) => request<McpServerDescriptor>("/mcp/servers/install-npm-global", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
-  updateMcpServer: (scope: McpScope, serverId: string, input: McpServerInput) => request<McpServerDescriptor>(`/mcp/servers/${scope}/${encodeURIComponent(serverId)}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
-  deleteMcpServer: (scope: McpScope, serverId: string, projectId?: string) => request<{ ok: boolean }>(`/mcp/servers/${scope}/${encodeURIComponent(serverId)}${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "DELETE" }),
-  importMcpServers: (input: { scope: McpScope; source_path: string; project_id?: string; replace?: boolean }) => request<McpCatalog>("/mcp/servers/import", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
-  readMcpImportFile: (sourcePath: string) => request<{ content: string }>("/mcp/import-file-content", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source_path: sourcePath }) }),
-  importMcpDocument: (input: { scope: McpScope; document: Record<string, unknown>; project_id?: string; replace?: boolean }) => request<McpCatalog>("/mcp/servers/import-document", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
-  testMcpServer: (scope: McpScope, serverId: string, projectId?: string) => request<McpDiscovery>(`/mcp/servers/${scope}/${encodeURIComponent(serverId)}/test${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "POST" }),
-  refreshMcpServer: (scope: McpScope, serverId: string, projectId?: string) => request<McpDiscovery>(`/mcp/servers/${scope}/${encodeURIComponent(serverId)}/refresh${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "POST" }),
-  mcpServerDiscovery: (scope: McpScope, serverId: string, projectId?: string) => request<McpDiscovery>(`/mcp/servers/${scope}/${encodeURIComponent(serverId)}/discovery${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`),
-  mcpServerConnections: (scope: McpScope, serverId: string, projectId?: string) => request<McpConnection[]>(`/mcp/servers/${scope}/${encodeURIComponent(serverId)}/connections${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`),
-  closeMcpServerConnection: (scope: McpScope, serverId: string, connectionId: string, projectId?: string) => request<{ ok: boolean; connections: McpConnection[] }>(`/mcp/servers/${scope}/${encodeURIComponent(serverId)}/connections/${encodeURIComponent(connectionId)}/close${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "POST" }),
-  closeAllMcpServerConnections: (scope: McpScope, serverId: string, projectId?: string) => request<{ closed: number; connections: McpConnection[] }>(`/mcp/servers/${scope}/${encodeURIComponent(serverId)}/connections/close-all${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "POST" }),
+  agent: (scope: AgentScope, name: string, projectId?: string) => IS_WEB_MODE
+    ? webCatalogRequest<{ content: string }>(`/admin/catalog/agents/${scope}/${encodeURIComponent(name)}${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`)
+    : request<{ content: string }>(`/agents/${scope}/${encodeURIComponent(name)}${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`),
+  saveAgent: (scope: MutableAgentScope, name: string, content: string, projectId?: string) => IS_WEB_MODE
+    ? webCatalogRequest<AgentDescriptor>(`/admin/catalog/agents/${scope}/${encodeURIComponent(name)}`, { method: "PUT", body: JSON.stringify({ content, project_id: projectId }) })
+    : request<AgentDescriptor>(`/agents/${scope}/${encodeURIComponent(name)}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content, project_id: projectId }) }),
+  deleteAgent: (scope: MutableAgentScope, name: string, projectId?: string) => IS_WEB_MODE
+    ? webCatalogRequest<{ ok: boolean }>(`/admin/catalog/agents/${scope}/${encodeURIComponent(name)}${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "DELETE" })
+    : request<{ ok: boolean }>(`/agents/${scope}/${encodeURIComponent(name)}${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "DELETE" }),
+  openAgentDirectory: (scope: AgentScope, name: string, projectId?: string) => IS_WEB_MODE
+    ? Promise.reject(new Error("Opening local directories is unavailable in Web mode"))
+    : request<{ ok: boolean }>(`/agents/${scope}/${encodeURIComponent(name)}/open-directory${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "POST" }),
+  installLocalAgent: (input: LocalAgentInstall) => IS_WEB_MODE
+    ? Promise.reject(new Error("Local agent installation is unavailable in Web mode"))
+    : request<AgentDescriptor>("/agents/install/local", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
+  installGitAgent: (input: GitAgentInstall) => IS_WEB_MODE
+    ? webCatalogRequest<AgentDescriptor>("/admin/catalog/agents/install-git", { method: "POST", body: JSON.stringify(input) })
+    : request<AgentDescriptor>("/agents/install/git", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
+  uploadAgentArchive: (input: { scope: MutableAgentScope; file: File; project_id?: string; replace?: boolean }) => {
+    if (!IS_WEB_MODE) return Promise.reject(new Error("Archive installation is available in Web mode only"));
+    const body = new FormData(); body.set("scope", input.scope); body.set("file", input.file);
+    if (input.project_id) body.set("project_id", input.project_id);
+    if (input.replace) body.set("replace", "true");
+    return webCatalogRequest<AgentDescriptor>("/admin/catalog/agents/install-upload", { method: "POST", body });
+  },
+  refreshGitAgent: (scope: MutableAgentScope, name: string, projectId?: string) => IS_WEB_MODE
+    ? webCatalogRequest<AgentDescriptor>(`/admin/catalog/agents/${scope}/${encodeURIComponent(name)}/refresh${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "POST" })
+    : request<AgentDescriptor>(`/agents/${scope}/${encodeURIComponent(name)}/refresh`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ project_id: projectId }) }),
+  mcpServers: (projectId?: string, scope?: McpScope) => IS_WEB_MODE
+    ? webCatalogRequest<McpCatalog>(`/admin/catalog/mcp/servers?${new URLSearchParams({ ...(projectId ? { project_id: projectId } : {}), ...(scope ? { scope } : {}) }).toString()}`)
+    : request<McpCatalog>(`/mcp/servers?${new URLSearchParams({ ...(projectId ? { project_id: projectId } : {}), ...(scope ? { scope } : {}) }).toString()}`),
+  mcpServerSettings: (scope: McpScope, serverId: string, projectId?: string, revealSensitive = false) => IS_WEB_MODE
+    ? (revealSensitive ? Promise.reject(new Error("MCP secrets cannot be revealed in Web mode")) : webCatalogRequest<McpServerConfigValues>(`/admin/catalog/mcp/servers/${scope}/${encodeURIComponent(serverId)}/settings${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`))
+    : request<McpServerConfigValues>(`/mcp/servers/${scope}/${encodeURIComponent(serverId)}/settings?${new URLSearchParams({ ...(projectId ? { project_id: projectId } : {}), ...(revealSensitive ? { reveal_sensitive: "true" } : {}) }).toString()}`, undefined, false, revealSensitive),
+  mcpServerConfig: (scope: McpScope, serverId: string, projectId?: string, revealSensitive = false) => IS_WEB_MODE
+    ? (revealSensitive ? Promise.reject(new Error("MCP secrets cannot be revealed in Web mode")) : webCatalogRequest<McpServerConfigDocument>(`/admin/catalog/mcp/servers/${scope}/${encodeURIComponent(serverId)}/config${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`))
+    : request<McpServerConfigDocument>(`/mcp/servers/${scope}/${encodeURIComponent(serverId)}/config?${new URLSearchParams({ ...(projectId ? { project_id: projectId } : {}), ...(revealSensitive ? { reveal_sensitive: "true" } : {}) }).toString()}`, undefined, false, revealSensitive),
+  openMcpServerConfig: (scope: McpScope, serverId: string, projectId?: string) => IS_WEB_MODE
+    ? Promise.reject(new Error("Opening local files is unavailable in Web mode"))
+    : request<{ ok: boolean }>(`/mcp/servers/${scope}/${encodeURIComponent(serverId)}/open-config${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "POST" }),
+  saveMcpServerConfig: (scope: McpScope, serverId: string, config: Record<string, unknown>, projectId?: string) => IS_WEB_MODE
+    ? webCatalogRequest<McpServerDescriptor>(`/admin/catalog/mcp/servers/${scope}/${encodeURIComponent(serverId)}/config`, { method: "PUT", body: JSON.stringify({ project_id: projectId, config }) })
+    : request<McpServerDescriptor>(`/mcp/servers/${scope}/${encodeURIComponent(serverId)}/config`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ project_id: projectId, config }) }),
+  saveMcpServer: (input: McpServerInput) => IS_WEB_MODE
+    ? webCatalogRequest<McpServerDescriptor>("/admin/catalog/mcp/servers", { method: "POST", body: JSON.stringify(input) })
+    : request<McpServerDescriptor>("/mcp/servers", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
+  installMcpNpmGlobal: (input: McpNpmGlobalInstall) => IS_WEB_MODE
+    ? Promise.reject(new Error("npm global installation is unavailable in Web mode"))
+    : request<McpServerDescriptor>("/mcp/servers/install-npm-global", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
+  updateMcpServer: (scope: McpScope, serverId: string, input: McpServerInput) => IS_WEB_MODE
+    ? webCatalogRequest<McpServerDescriptor>(`/admin/catalog/mcp/servers/${scope}/${encodeURIComponent(serverId)}`, { method: "PUT", body: JSON.stringify(input) })
+    : request<McpServerDescriptor>(`/mcp/servers/${scope}/${encodeURIComponent(serverId)}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
+  deleteMcpServer: (scope: McpScope, serverId: string, projectId?: string) => IS_WEB_MODE
+    ? webCatalogRequest<{ ok: boolean }>(`/admin/catalog/mcp/servers/${scope}/${encodeURIComponent(serverId)}${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "DELETE" })
+    : request<{ ok: boolean }>(`/mcp/servers/${scope}/${encodeURIComponent(serverId)}${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "DELETE" }),
+  importMcpServers: (input: { scope: McpScope; source_path: string; project_id?: string; replace?: boolean }) => IS_WEB_MODE
+    ? Promise.reject(new Error("Importing local files is unavailable in Web mode; edit the JSON document and import it instead"))
+    : request<McpCatalog>("/mcp/servers/import", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
+  readMcpImportFile: (sourcePath: string) => IS_WEB_MODE
+    ? Promise.reject(new Error("Reading local files is unavailable in Web mode"))
+    : request<{ content: string }>("/mcp/import-file-content", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source_path: sourcePath }) }),
+  importMcpDocument: (input: { scope: McpScope; document: Record<string, unknown>; project_id?: string; replace?: boolean }) => IS_WEB_MODE
+    ? webCatalogRequest<McpCatalog>("/admin/catalog/mcp/servers/import-document", { method: "POST", body: JSON.stringify(input) })
+    : request<McpCatalog>("/mcp/servers/import-document", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
+  testMcpServer: (scope: McpScope, serverId: string, projectId?: string) => IS_WEB_MODE
+    ? webCatalogRequest<McpDiscovery>(`/admin/catalog/mcp/servers/${scope}/${encodeURIComponent(serverId)}/test${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "POST" })
+    : request<McpDiscovery>(`/mcp/servers/${scope}/${encodeURIComponent(serverId)}/test${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "POST" }),
+  refreshMcpServer: (scope: McpScope, serverId: string, projectId?: string) => IS_WEB_MODE
+    ? webCatalogRequest<McpDiscovery>(`/admin/catalog/mcp/servers/${scope}/${encodeURIComponent(serverId)}/refresh${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "POST" })
+    : request<McpDiscovery>(`/mcp/servers/${scope}/${encodeURIComponent(serverId)}/refresh${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "POST" }),
+  mcpServerDiscovery: (scope: McpScope, serverId: string, projectId?: string) => IS_WEB_MODE
+    ? webCatalogRequest<McpDiscovery>(`/admin/catalog/mcp/servers/${scope}/${encodeURIComponent(serverId)}/discovery${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`)
+    : request<McpDiscovery>(`/mcp/servers/${scope}/${encodeURIComponent(serverId)}/discovery${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`),
+  mcpServerConnections: (scope: McpScope, serverId: string, projectId?: string) => IS_WEB_MODE
+    ? webCatalogRequest<McpConnection[]>(`/admin/catalog/mcp/servers/${scope}/${encodeURIComponent(serverId)}/connections${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`)
+    : request<McpConnection[]>(`/mcp/servers/${scope}/${encodeURIComponent(serverId)}/connections${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`),
+  closeMcpServerConnection: (scope: McpScope, serverId: string, connectionId: string, projectId?: string) => IS_WEB_MODE
+    ? webCatalogRequest<{ ok: boolean; connections: McpConnection[] }>(`/admin/catalog/mcp/servers/${scope}/${encodeURIComponent(serverId)}/connections/${encodeURIComponent(connectionId)}/close${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "POST" })
+    : request<{ ok: boolean; connections: McpConnection[] }>(`/mcp/servers/${scope}/${encodeURIComponent(serverId)}/connections/${encodeURIComponent(connectionId)}/close${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "POST" }),
+  closeAllMcpServerConnections: (scope: McpScope, serverId: string, projectId?: string) => IS_WEB_MODE
+    ? webCatalogRequest<{ closed: number; connections: McpConnection[] }>(`/admin/catalog/mcp/servers/${scope}/${encodeURIComponent(serverId)}/connections/close-all${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "POST" })
+    : request<{ closed: number; connections: McpConnection[] }>(`/mcp/servers/${scope}/${encodeURIComponent(serverId)}/connections/close-all${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "POST" }),
   events: (runId: string, handler: (event: RunEvent) => void): RunEventStream => {
     const eventsPath = IS_WEB_MODE ? `/api/web/v1/runs/${encodeURIComponent(runId)}/events` : `/runs/${runId}/events`;
     const stream = new EventSource(`${API}${eventsPath}`, IS_WEB_MODE ? { withCredentials: true } : undefined);
@@ -1651,19 +1808,25 @@ export const api = {
       },
     };
   },
-  imBindings: (conversationId: string) => request<ImBindingSnapshot>(`/im/conversations/${conversationId}/bindings`, undefined, false, false, validateImBindingSnapshot),
+  imBindings: (conversationId: string) => IS_WEB_MODE
+    ? Promise.resolve({ conversation_id: conversationId, revision: 0, bindings: [] })
+    : request<ImBindingSnapshot>(`/im/conversations/${conversationId}/bindings`, undefined, false, false, validateImBindingSnapshot),
   imBindingsMany: (conversationIds: string[]) => {
+    if (IS_WEB_MODE) return Promise.resolve([] as ImBindingSnapshot[]);
     const query = new URLSearchParams();
     for (const conversationId of conversationIds) query.append("conversation_ids", conversationId);
     return request<ImBindingSnapshot[]>(`/im/bindings?${query.toString()}`, undefined, false, false, (value) =>
       expectArray(value, "IM bindings response", validateImBindingSnapshot));
   },
-  imEndpoints: () => request<{ endpoints: ImDiscoveredEndpoint[] }>("/im/endpoints", undefined, false, false, validateImDiscoveredEndpoints),
+  imEndpoints: () => IS_WEB_MODE
+    ? Promise.resolve({ endpoints: [] as ImDiscoveredEndpoint[] })
+    : request<{ endpoints: ImDiscoveredEndpoint[] }>("/im/endpoints", undefined, false, false, validateImDiscoveredEndpoints),
   imFeishuRecipients: (channelId: string, query = "", subjectType: ImProactiveRecipientType = "all") => {
     const params = new URLSearchParams();
     if (query.trim()) params.set("query", query.trim());
     if (subjectType !== "all") params.set("subject_type", subjectType);
     const suffix = params.toString() ? `?${params.toString()}` : "";
+    if (IS_WEB_MODE) return Promise.reject(new Error("IM recipient management is unavailable in Web mode"));
     return request<ImProactiveRecipientsResponse>(
       `/im/channels/feishu/${encodeURIComponent(channelId)}/recipients${suffix}`,
       undefined, false, false, validateImProactiveRecipients,
@@ -1675,18 +1838,23 @@ export const api = {
     subject_id: string;
     display_name?: string | null;
     text: string;
-  }) => request<ImProactiveBindResult>(
+  }) => IS_WEB_MODE
+    ? Promise.reject(new Error("IM conversation binding is unavailable in Web mode"))
+    : request<ImProactiveBindResult>(
     `/im/conversations/${encodeURIComponent(conversationId)}/im/proactive-bind`,
     { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ provider: "feishu", ...input }) },
     false, false, validateImProactiveBindResult,
   ),
-  bindImEndpoint: (conversationId: string, endpointKey: string) => request<ImEndpointActionResult>(
+  bindImEndpoint: (conversationId: string, endpointKey: string) => IS_WEB_MODE
+    ? Promise.reject(new Error("IM conversation binding is unavailable in Web mode"))
+    : request<ImEndpointActionResult>(
     `/im/conversations/${encodeURIComponent(conversationId)}/bindings`,
     { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ endpoint_key: endpointKey }) },
     false, false, validateImEndpointActionResult,
   ),
   unbindImEndpoint: (conversationId: string, endpointKey?: string) => {
     const query = endpointKey ? `?endpoint_key=${encodeURIComponent(endpointKey)}` : "";
+    if (IS_WEB_MODE) return Promise.reject(new Error("IM conversation binding is unavailable in Web mode"));
     return request<{ removed: number; snapshot: ImBindingSnapshot }>(
       `/im/conversations/${encodeURIComponent(conversationId)}/bindings${query}`,
       { method: "DELETE" }, false, false,
@@ -1699,11 +1867,15 @@ export const api = {
       },
     );
   },
-  retryImJoin: (conversationId: string, endpointKey: string) => request<ImJoinRetryResult>(
+  retryImJoin: (conversationId: string, endpointKey: string) => IS_WEB_MODE
+    ? Promise.reject(new Error("IM conversation binding is unavailable in Web mode"))
+    : request<ImJoinRetryResult>(
     `/im/conversations/${encodeURIComponent(conversationId)}/bindings/${encodeURIComponent(endpointKey)}/retry-join`,
     { method: "POST" }, false, false, validateImJoinRetryResult,
   ),
-  imRunDeliveries: (runId: string) => request<{ deliveries: ImDeliveryReceipt[] }>(
+  imRunDeliveries: (runId: string) => IS_WEB_MODE
+    ? Promise.resolve({ deliveries: [] as ImDeliveryReceipt[] })
+    : request<{ deliveries: ImDeliveryReceipt[] }>(
     `/im/runs/${encodeURIComponent(runId)}/deliveries`, undefined, false, false, (value) => {
       const record = expectRecord(value, "IM delivery response");
       return {
@@ -1725,6 +1897,7 @@ export const api = {
     },
   ),
   imEvents: (handler: (event: ImStatusEvent | null) => void): RunEventStream => {
+    if (IS_WEB_MODE) return { close: () => undefined };
     const stream = new EventSource(`${API}/im/events`);
     let lastSequence: number | null = null;
     let instanceId: string | null = null;

@@ -221,7 +221,11 @@ export function ScheduleForm({
         : await api.createSchedule({ project_id: draft.projectId, conversation_id: draft.conversationId, ...payload });
       onSaved(saved);
     } catch (cause) {
-      setError(t("schedules.saveFailed", { message: (cause as Error).message }));
+      const message = (cause as Error).message;
+      const detail = message.includes("Conversation model is outside the authorized scope")
+        ? t("schedules.chatModelUnauthorized")
+        : message;
+      setError(t("schedules.saveFailed", { message: detail }));
     } finally {
       setSaving(false);
     }

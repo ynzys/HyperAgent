@@ -383,7 +383,8 @@ describe("embedded Web account settings", () => {
     expect(await screen.findByRole("heading", { name: "待处理授权申请" })).toBeInTheDocument();
     expect(screen.getByText("pending-account")).toBeInTheDocument();
     expect(screen.getByLabelText("授权 Agent（pending-account）")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "批准" })).toBeDisabled();
+    expect(screen.getByLabelText("并发上限（pending-account）")).toHaveValue(3);
+    expect(screen.getByRole("button", { name: "批准" })).toBeEnabled();
     expect(screen.queryByText("approved-history")).not.toBeInTheDocument();
     expect(screen.queryByText("rejected-history")).not.toBeInTheDocument();
   });

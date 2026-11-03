@@ -282,7 +282,7 @@ class WebIdentityStore:
                         allowed_agents TEXT NOT NULL DEFAULT '[]',
                         allowed_models TEXT NOT NULL DEFAULT '[]',
                         monthly_quota INTEGER NOT NULL DEFAULT 0 CHECK(monthly_quota >= 0),
-                        concurrency_limit INTEGER NOT NULL DEFAULT 1 CHECK(concurrency_limit > 0),
+                        concurrency_limit INTEGER NOT NULL DEFAULT 3 CHECK(concurrency_limit > 0),
                         revision INTEGER NOT NULL DEFAULT 1,
                         updated_at TEXT NOT NULL
                     );
@@ -1329,7 +1329,7 @@ class WebIdentityStore:
         with self._lock:
             row = self._conn.execute("SELECT * FROM account_service_grants WHERE account_id=?", (account_id,)).fetchone()
         if row is None:
-            return AccountServiceGrant(account_id, False, False, (), (), 0, 1, 1, False)
+            return AccountServiceGrant(account_id, False, False, (), (), 0, 3, 1, False)
         return AccountServiceGrant(
             account_id=row["account_id"], api_enabled=bool(row["api_enabled"]),
             service_enabled=bool(row["service_enabled"]),

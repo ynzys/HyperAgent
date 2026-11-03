@@ -1438,6 +1438,48 @@ def test_web_message_run_requires_owner_service_grant_and_authorized_agent(tmp_p
         store.close()
 
 
+def test_web_admin_message_run_obeys_configured_concurrency_limit(tmp_path):
+    store = WebIdentityStore(tmp_path / "web-security.sqlite3")
+    catalog = _ProjectCatalog()
+
+    class _Service(_RunService):
+        async def start(self, *args, **kwargs):
+            raise AssertionError("A run must not start after the account reaches its concurrency limit")
+
+    app = FastAPI()
+    app.state.web_public_origin = ORIGIN
+    app.include_router(create_web_auth_router(
+        store, public_origin=ORIGIN, secure_cookies=False,
+        runtime_store=catalog, runtime_service=_Service(),
+    ))
+    client = TestClient(app)
+    try:
+        admin_id = _active_account(store, client, login="admin", role="admin")
+        store.set_project_owner("project-a", admin_id)
+        assert store.service_grant(admin_id).concurrency_limit == 3
+        store.set_service_grant(
+            admin_id, api_enabled=False, service_enabled=False, allowed_agents=[],
+            allowed_models=[], monthly_quota=0, concurrency_limit=1, actor_account_id=admin_id,
+        )
+        original_detail = catalog.conversation_detail
+
+        def detail_with_active_run(conversation_id):
+            detail = original_detail(conversation_id)
+            detail.runs[0].status = "running"
+            return detail
+
+        catalog.conversation_detail = detail_with_active_run
+        response = client.post(
+            "/api/web/v1/conversations/chat-a/messages", headers=_csrf(client),
+            json={"content": "This must be blocked"},
+        )
+        assert response.status_code == 429
+        assert "concurrency" in response.json()["detail"].lower()
+    finally:
+        client.close()
+        store.close()
+
+
 def test_web_project_resources_are_owner_scoped_with_safe_writes(tmp_path):
     web_root = tmp_path / "web-projects"
     project_root = web_root / "project-a"

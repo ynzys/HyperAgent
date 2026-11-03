@@ -521,7 +521,7 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
       allowed_agents: agents,
       allowed_models: models,
       monthly_quota: typeof payload.monthly_quota === "number" && Number.isFinite(payload.monthly_quota) ? payload.monthly_quota : 0,
-      concurrency_limit: typeof payload.concurrency_limit === "number" && Number.isFinite(payload.concurrency_limit) ? payload.concurrency_limit : 1,
+      concurrency_limit: typeof payload.concurrency_limit === "number" && Number.isFinite(payload.concurrency_limit) ? payload.concurrency_limit : 3,
     };
   }
 

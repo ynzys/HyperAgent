@@ -578,7 +578,7 @@ class AdminServiceGrantRequest(BaseModel):
     allowed_agents: list[str] = Field(default_factory=list, max_length=MAX_SERVICE_GRANT_ITEMS)
     allowed_models: list[str] = Field(default_factory=list, max_length=MAX_SERVICE_GRANT_ITEMS)
     monthly_quota: int = Field(default=0, ge=0, le=MAX_MONTHLY_QUOTA)
-    concurrency_limit: int = Field(default=1, ge=1, le=MAX_CONCURRENCY_LIMIT)
+    concurrency_limit: int = Field(default=3, ge=1, le=MAX_CONCURRENCY_LIMIT)
 
 
 class AdminPermissionReviewRequest(BaseModel):
@@ -3269,9 +3269,8 @@ def create_web_auth_router(
         if runtime_store is None or runtime_service is None:
             raise HTTPException(503, "Conversation compaction is unavailable")
         summary = await require_owned_conversation(account, conversation_id, request)
-        grant = None
+        grant = await asyncio.to_thread(store.service_grant, account.id)
         if account.role != "admin":
-            grant = await asyncio.to_thread(store.service_grant, account.id)
             if not grant.service_enabled or not WebIdentityStore.scope_is_meaningful(grant):
                 raise HTTPException(403, "Service access is not enabled")
             if not await model_scope_is_authorized(grant, summary.model_profile_id, summary.model_id):
@@ -3470,9 +3469,8 @@ def create_web_auth_router(
                     raise HTTPException(403, "Conversation is outside the authorized service scope")
         owned_projects = await asyncio.to_thread(authorization.project_ids, account.id)
 
-        grant = None
+        grant = await asyncio.to_thread(store.service_grant, account.id)
         if account.role != "admin":
-            grant = await asyncio.to_thread(store.service_grant, account.id)
             if not grant.service_enabled or not WebIdentityStore.scope_is_meaningful(grant):
                 raise HTTPException(403, "Service access is not enabled")
             key_identity = getattr(request.state, "web_service_access_key", None) if request is not None else None

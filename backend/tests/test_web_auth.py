@@ -334,7 +334,7 @@ def test_web_model_profiles_are_admin_managed_and_scoped_to_granted_models(tmp_p
 
         denied_write = client.post("/api/web/v1/models", headers=_csrf(client), json={"name": "No", "model": "model-x"})
         assert denied_write.status_code == 403
-        assert client.get(f"/api/web/v1/models/{profile['id']}/api-key").status_code == 404
+        assert client.get(f"/api/web/v1/models/{profile['id']}/api-key").status_code == 403
     finally:
         client.close()
         identity.close()

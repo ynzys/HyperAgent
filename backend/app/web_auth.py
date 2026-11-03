@@ -34,7 +34,7 @@ from urllib.parse import quote, urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .web_identity import (
@@ -1913,6 +1913,7 @@ def create_web_auth_router(
 
     @catalog_router.get("/agents")
     async def list_web_agents(request: Request, project_id: str | None = None):
+        from .web_settings_extensions import agent_use_catalog
         account = await _authenticated_account(request, store, session_cookie)
         if agent_manager is None:
             raise HTTPException(503, "Agent catalog is unavailable")
@@ -1929,7 +1930,7 @@ def create_web_auth_router(
         key_allowed_names = set(key_identity["allowed_agents"]) if key_identity is not None and key_identity["allowed_agents"] is not None else None
         if account.role == "admin" or grant.all_agents:
             if key_allowed_names is None:
-                return catalog.model_dump(mode="json")
+                return agent_use_catalog(catalog, None)
             allowed_names = key_allowed_names
         else:
             allowed_names = set(grant.allowed_agents)
@@ -1937,13 +1938,7 @@ def create_web_auth_router(
                 allowed_names.intersection_update(key_allowed_names)
         effective = [item for item in catalog.effective_agents if item.name in allowed_names]
         visible_names = {item.name for item in effective}
-        return {
-            "distribution_agents": [item.model_dump(mode="json") for item in catalog.distribution_agents if item.name in visible_names],
-            "global_agents": [item.model_dump(mode="json") for item in catalog.global_agents if item.name in visible_names],
-            "project_agents": [item.model_dump(mode="json") for item in catalog.project_agents if item.name in visible_names],
-            "effective_agents": [item.model_dump(mode="json") for item in effective],
-            "catalog_hash": catalog.catalog_hash,
-        }
+        return agent_use_catalog(catalog, visible_names)
 
     @catalog_router.get("/models")
     async def list_web_model_profiles(request: Request):
@@ -2450,24 +2445,26 @@ def create_web_auth_router(
             raise HTTPException(422, str(exc)) from exc
 
     @catalog_router.get("/admin/catalog/mcp/servers/{scope}/{server_id}/settings")
-    async def get_web_mcp_server_settings(scope: Literal["global", "project"], server_id: str, request: Request, project_id: str | None = None):
+    async def get_web_mcp_server_settings(scope: Literal["global", "project"], server_id: str, request: Request, project_id: str | None = None, reveal_sensitive: bool = False):
         account = await _require_admin(request, store, session_cookie, admin_token)
         if mcp_manager is None:
             raise HTTPException(503, "MCP catalog is unavailable")
         project_path = await mcp_project_path(account, scope, project_id, request)
         try:
-            return (await asyncio.to_thread(mcp_manager.settings_values, scope, server_id, project_path)).model_dump(mode="json")
+            values = await asyncio.to_thread(mcp_manager.settings_values, scope, server_id, project_path, reveal_sensitive=reveal_sensitive)
+            return JSONResponse(values.model_dump(mode="json"), headers={"Cache-Control": "private, no-store"})
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
 
     @catalog_router.get("/admin/catalog/mcp/servers/{scope}/{server_id}/config")
-    async def get_web_mcp_server_config(scope: Literal["global", "project"], server_id: str, request: Request, project_id: str | None = None):
+    async def get_web_mcp_server_config(scope: Literal["global", "project"], server_id: str, request: Request, project_id: str | None = None, reveal_sensitive: bool = False):
         account = await _require_admin(request, store, session_cookie, admin_token)
         if mcp_manager is None:
             raise HTTPException(503, "MCP catalog is unavailable")
         project_path = await mcp_project_path(account, scope, project_id, request)
         try:
-            return (await asyncio.to_thread(mcp_manager.config_document, scope, server_id, project_path)).model_dump(mode="json")
+            document = await asyncio.to_thread(mcp_manager.config_document, scope, server_id, project_path, reveal_sensitive=reveal_sensitive)
+            return JSONResponse(document.model_dump(mode="json"), headers={"Cache-Control": "private, no-store"})
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
 
@@ -4008,6 +4005,14 @@ def create_web_auth_router(
 
     # Keep the catalog at /api/web/v1 beside /auth; including it as a child
     # router would accidentally nest it below /auth.
+    from .web_settings_extensions import register_web_settings_extensions
+    register_web_settings_extensions(
+        catalog_router, identity=store, runtime=runtime_store, env=env_store,
+        skills=skill_manager, mcp=mcp_manager,
+        require_account=lambda request: _authenticated_account(request, store, session_cookie),
+        require_admin=lambda request: _require_admin(request, store, session_cookie, admin_token),
+        require_project=require_owned_project,
+    )
     router.routes.extend(catalog_router.routes)
     return router
 
@@ -4144,6 +4149,8 @@ def _service_access_key_scope(path: str, method: str) -> str | None:
     if parts == ["projects"] and method == "GET":
         return "catalog:read"
     if parts == ["agents"] and method == "GET":
+        return "catalog:read"
+    if parts in (["skills"], ["mcp", "servers"]) and method == "GET":
         return "catalog:read"
     if parts == ["models"] and method == "GET":
         return "catalog:read"

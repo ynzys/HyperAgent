@@ -42,7 +42,7 @@ describe("Web attachment API key controls", () => {
   ])("shows safe key actions for $name", async ({ render: renderPage, unavailableApi }) => {
     const clipboardWrite = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: clipboardWrite } });
-    const secretRead = vi.spyOn(api, unavailableApi);
+    const secretRead = vi.spyOn(api, unavailableApi).mockResolvedValue({ api_key: "saved-secret" });
     const { container } = renderPage();
     await screen.findByRole("button", { name: "Show API key" });
     const input = container.querySelector<HTMLInputElement>(".api-key-control input")!;
@@ -50,8 +50,16 @@ describe("Web attachment API key controls", () => {
     const show = screen.getByRole("button", { name: "Show API key" });
     expect(input).toHaveAttribute("type", "password");
     expect(input.value).toMatch(/^\*+$/);
-    expect(copy).toBeDisabled();
-    expect(show).toBeDisabled();
+    expect(copy).toBeEnabled();
+    expect(show).toBeEnabled();
+    fireEvent.click(copy);
+    await waitFor(() => expect(clipboardWrite).toHaveBeenCalledWith("saved-secret"));
+    fireEvent.click(show);
+    await waitFor(() => expect(input).toHaveValue("saved-secret"));
+    expect(input).toHaveAttribute("type", "text");
+    fireEvent.click(screen.getByRole("button", { name: "Hide API key" }));
+    expect(input).toHaveAttribute("type", "password");
+    secretRead.mockClear();
 
     fireEvent.focus(input);
     fireEvent.change(input, { target: { value: "replacement-secret" } });

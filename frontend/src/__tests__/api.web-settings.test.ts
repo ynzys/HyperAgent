@@ -18,6 +18,18 @@ const attachmentProfile = { ...profile, base_url: "https://example.test/v1", api
 const mcp = { scope: "global" as const, server_id: "server", command: "node" };
 const channel = { name: "Feishu", app_id: "app", enabled: false };
 const routes: RouteCase[] = [
+  ["GET", "/skills?project_id=p%2F1", a => a.availableSkills("p/1")],
+  ["GET", "/agents?project_id=p%2F1", a => a.availableAgents("p/1")],
+  ["GET", "/mcp/servers?project_id=p%2F1", a => a.availableMcpServers("p/1")],
+  ["GET", "/models/p%2F1/api-key", a => a.profileApiKey("p/1")],
+  ["GET", "/admin/settings/web/tavily-api-key", a => a.tavilyApiKey()],
+  ["GET", "/admin/settings/audio-profiles/p%2F1/api-key", a => a.audioTranscriptionProfileApiKey("p/1")],
+  ["GET", "/admin/settings/video-profiles/p%2F1/api-key", a => a.videoUnderstandingProfileApiKey("p/1")],
+  ["GET", "/admin/accounts/u%2F1/projects", a => a.webAuth.accountProjects("u/1")],
+  ["PUT", "/admin/projects/p%2F1/owner", a => a.webAuth.transferProjectOwner("p/1", "user")],
+  ["PUT", "/auth/admin/accounts/u%2F1/status", a => a.webAuth.setAccountStatus("u/1", "disabled")],
+  ["POST", "/auth/password-reset/request", a => a.webAuth.requestPasswordReset("user@example.test")],
+  ["POST", "/auth/password-reset/confirm", a => a.webAuth.confirmPasswordReset("token", "long-new-password")],
   ["GET", "/context-settings", a => a.contextSettings()],
   ["PUT", "/context-settings", a => a.saveContextSettings({ auto_compact_threshold: 0.8 })],
   ["GET", "/admin/settings/application", a => a.applicationSettings()],
@@ -58,6 +70,10 @@ const routes: RouteCase[] = [
   ["GET", "/admin/catalog/mcp/servers?scope=global", a => a.mcpServers(undefined, "global")],
   ["GET", "/admin/catalog/mcp/servers/global/server/settings", a => a.mcpServerSettings("global", "server")],
   ["GET", "/admin/catalog/mcp/servers/global/server/config", a => a.mcpServerConfig("global", "server")],
+  ["GET", "/admin/catalog/mcp/servers/global/server/settings?reveal_sensitive=true", a => a.mcpServerSettings("global", "server", undefined, true)],
+  ["GET", "/admin/catalog/mcp/servers/global/server/config?reveal_sensitive=true", a => a.mcpServerConfig("global", "server", undefined, true)],
+  ["GET", "/admin/catalog/mcp/servers/project/server/settings?project_id=project%2F1&reveal_sensitive=true", a => a.mcpServerSettings("project", "server", "project/1", true)],
+  ["GET", "/admin/catalog/mcp/servers/project/server/config?project_id=project%2F1&reveal_sensitive=true", a => a.mcpServerConfig("project", "server", "project/1", true)],
   ["PUT", "/admin/catalog/mcp/servers/global/server/config", a => a.saveMcpServerConfig("global", "server", { command: "node" })],
   ["POST", "/admin/catalog/mcp/servers", a => a.saveMcpServer(mcp)],
   ["PUT", "/admin/catalog/mcp/servers/global/server", a => a.updateMcpServer("global", "server", mcp)],
@@ -97,6 +113,10 @@ describe("Web configuration transport boundary", () => {
     expect(init?.method || "GET").toBe(method);
     expect(init?.credentials).toBe("include");
     expect(new Headers(init?.headers).has("X-HydroAgent-Runtime-Token")).toBe(false);
+    if (path.endsWith("api-key")) expect(init?.cache).toBe("no-store");
+    if (path.includes("/mcp/servers/") && /\/(settings|config)(\?|$)/.test(path) && method === "GET") {
+      expect(init?.cache).toBe("no-store");
+    }
     if (method !== "GET") {
       expect(new Headers(init?.headers).get("X-HydroAgent-CSRF")).toBe("csrf-settings");
       expect(calls).toHaveLength(2);
@@ -108,14 +128,10 @@ describe("Web configuration transport boundary", () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
     for (const operation of [
-      () => api.profileApiKey("profile"), () => api.tavilyApiKey(),
-      () => api.audioTranscriptionProfileApiKey("profile"), () => api.videoUnderstandingProfileApiKey("profile"),
       () => api.environmentSettings(), () => api.environmentVariableValue("KEY"),
       () => api.saveEnvironmentVariable("KEY", "value"), () => api.deleteEnvironmentVariable("KEY"),
       () => api.openSkillDirectory("global", "skill"), () => api.openAgentDirectory("global", "agent"),
       () => api.openMcpServerConfig("global", "server"),
-      () => api.mcpServerSettings("global", "server", undefined, true),
-      () => api.mcpServerConfig("global", "server", undefined, true),
       () => api.readMcpImportFile("C:/private.json"),
     ]) await expect(operation()).rejects.toThrow();
     expect(fetchMock).not.toHaveBeenCalled();

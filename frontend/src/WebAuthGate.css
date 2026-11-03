@@ -25,6 +25,17 @@
 .web-auth-submit:focus-visible, .web-auth-secondary:focus-visible { outline: 2px solid var(--accent-color, #1d6f8a); outline-offset: 2px; }
 
 .web-auth-password-field { position: relative; display: flex; align-items: center; }
+.web-auth-recovery-actions { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-top: 16px; }
+.web-account-management .web-auth-section { display: grid; gap: 16px; }
+.web-account-management .web-auth-section h2 { margin: 0; }
+.web-account-management .web-auth-section label { display: grid; gap: 8px; min-width: 0; }
+.web-account-management .web-auth-hint { margin: 0; }
+.web-account-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.web-account-actions button { min-height: var(--control-height); padding: 0 12px; }
+.web-account-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 16px; }
+.web-account-fields select { width: 100%; min-width: 0; }
+.web-account-confirm { display: grid; gap: 16px; padding: 16px 0; border-block: 1px solid var(--border-subtle); }
+.web-account-confirm p { margin: 0; font-size: var(--font-size-body); }
 .web-auth-password-field input { padding-right: 60px; }
 .web-auth-password-toggle { position: absolute; right: 4px; min-width: 52px; height: 32px; border: 0; border-radius: 4px; background: transparent; color: var(--accent-color, #1d6f8a); font-size: 13px; cursor: pointer; }
 .web-auth-password-toggle:hover { background: var(--control-hover-background, rgba(29, 111, 138, .08)); }

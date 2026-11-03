@@ -1,3 +1,4 @@
+import { WebPasswordRecovery } from "./WebPasswordRecovery";
 import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { api, type ApprovalDecision, type Conversation, type Detail, type ImBinding, type McpServerDescriptor, type MessageAttachment, type ModelCapability, type Profile, type Project, type ProjectListState, type Schedule, type VisionInputState, type WebAccount } from "./api";
@@ -116,6 +117,17 @@ const CONVERSATION_RUN_POLL_MS = 5_000;
 export function App() {
   const [webWorkspace, setWebWorkspace] = useState(false);
   const [webAccount, setWebAccount] = useState<WebAccount | null>(null);
+  const [recoveryRoute, setRecoveryRoute] = useState(() => window.location.hash);
+  useEffect(() => {
+    if (!IS_WEB_MODE) return;
+    const changed = () => setRecoveryRoute(window.location.hash);
+    window.addEventListener("hashchange", changed);
+    return () => window.removeEventListener("hashchange", changed);
+  }, []);
+  if (IS_WEB_MODE && /^#\/(forgot-password|reset-password)(\?|$)/.test(recoveryRoute)) return <WebPasswordRecovery key={recoveryRoute} onBack={() => {
+    window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
+    setRecoveryRoute(""); setWebAccount(null); setWebWorkspace(false);
+  }} />;
   if (IS_WEB_MODE) return webWorkspace
     ? <DesktopApp webAccount={webAccount} onWebAccountChange={(account) => { setWebAccount(account); if (!account) setWebWorkspace(false); }} />
     : <WebAuthGate onAuthenticated={(account) => { setWebAccount(account); setWebWorkspace(Boolean(account)); }} onEnterWorkspace={() => setWebWorkspace(true)} />;
@@ -310,7 +322,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
     setMcpServers([]);
     if (!projectId || state.showSettings) return;
     let cancelled = false;
-    void api.mcpServers(projectId)
+    void api.availableMcpServers(projectId)
       .then((catalog) => { if (!cancelled) setMcpServers(catalog.servers); })
       .catch(() => { if (!cancelled) setMcpServers([]); });
     return () => { cancelled = true; };

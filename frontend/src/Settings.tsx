@@ -14,6 +14,7 @@ import { ImSettings } from "./ImSettings";
 import { AudioTranscriptionSettings } from "./AudioTranscriptionSettings";
 import { VideoUnderstandingSettings } from "./VideoUnderstandingSettings";
 import { WebAuthGate } from "./WebAuthGate";
+import { WebAccountManagement } from "./WebAccountManagement";
 import { IS_WEB_MODE } from "./product";
 import { localeLabels, type LocalePreference, type MessageKey, SUPPORTED_LOCALES, useI18n } from "./i18n";
 import type { UpdateCheckInfo } from "./useStartupUpdateCheck";
@@ -125,7 +126,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
   const permissionDetail = (preset: ProjectPermissionPreset) => IS_WEB_MODE
     ? t(preset === "controlled" ? "settings.permissionControlledDetailWeb" : "settings.permissionFullAccessDetailWeb")
     : t(preset === "controlled" ? "settings.permissionControlledDetail" : "settings.permissionFullAccessDetail");
-  const [section, setSection] = useState<"models" | "context" | "web" | "im" | "audio" | "video" | "environment" | "permissions" | "skills" | "agents" | "mcp" | "schedules" | "appearance" | "updates" | "account" | "accessKeys" | "password">(IS_WEB_MODE ? "account" : "models");
+  const [section, setSection] = useState<"models" | "context" | "web" | "im" | "audio" | "video" | "environment" | "permissions" | "skills" | "agents" | "mcp" | "schedules" | "appearance" | "updates" | "account" | "accessKeys" | "password" | "users">(IS_WEB_MODE ? "account" : "models");
   const [selectedId, setSelectedId] = useState<string | null>(
     profiles.find((profile) => profile.is_default)?.id || profiles[0]?.id || null,
   );
@@ -555,18 +556,14 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
     try {
       let keyToCopy = apiKey;
       if (apiKeyMasked && selected) {
-        try {
-          const result = await api.profileApiKey(selected.id);
-          keyToCopy = result.api_key;
-        } catch {
-          // Silently ignore fetch errors, fall back to current value
-        }
+        const result = await api.profileApiKey(selected.id);
+        keyToCopy = result.api_key;
       }
       await navigator.clipboard.writeText(keyToCopy);
       setApiKeyCopied(true);
       setTimeout(() => setApiKeyCopied(false), 2000);
-    } catch {
-      // Silently ignore clipboard errors
+    } catch (reason) {
+      setError((reason as Error).message);
     }
   }
 
@@ -645,17 +642,13 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
     try {
       let keyToCopy = tavilyApiKey;
       if (tavilyApiKeyMasked) {
-        try {
-          keyToCopy = (await api.tavilyApiKey()).api_key;
-        } catch {
-          return;
-        }
+        keyToCopy = (await api.tavilyApiKey()).api_key;
       }
       await navigator.clipboard.writeText(keyToCopy);
       setTavilyApiKeyCopied(true);
       setTimeout(() => setTavilyApiKeyCopied(false), 2000);
-    } catch {
-      // Silently ignore clipboard errors
+    } catch (reason) {
+      setWebSettingsError((reason as Error).message);
     }
   }
 
@@ -667,7 +660,6 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
     if (tavilyApiKeyMasked) {
       try {
         setTavilyApiKey((await api.tavilyApiKey()).api_key);
-        setTavilyApiKeyMasked(false);
       } catch (reason) {
         setWebSettingsError((reason as Error).message);
         return;
@@ -918,6 +910,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
           {canViewAccountSettings && <button type="button" className={section === "account" ? "selected" : ""} onClick={() => setSection("account")} aria-current={section === "account" ? "page" : undefined}><UserRound size={16} /><span>账号</span></button>}
           {canViewAccountSettings && <button type="button" className={section === "password" ? "selected" : ""} onClick={() => setSection("password")} aria-current={section === "password" ? "page" : undefined}><LockKeyhole size={16} /><span>密码管理</span></button>}
           {canViewAccountSettings && <button type="button" className={section === "accessKeys" ? "selected" : ""} onClick={() => setSection("accessKeys")} aria-current={section === "accessKeys" ? "page" : undefined}><KeyRound size={16} /><span>API Key</span></button>}
+          {isWebAdmin && <button type="button" className={section === "users" ? "selected" : ""} onClick={() => setSection("users")} aria-current={section === "users" ? "page" : undefined}><UserRound size={16} /><span>用户管理</span></button>}
           {canManageServiceSettings && <button type="button" className={section === "models" ? "selected" : ""} onClick={() => setSection("models")} aria-current={section === "models" ? "page" : undefined}><Settings2 size={16} /><span>{t("settings.models")}</span></button>}
           {canManageServiceSettings && <>
             <button type="button" className={section === "context" ? "selected" : ""} onClick={() => setSection("context")} aria-current={section === "context" ? "page" : undefined}><Gauge size={16} /><span>{t("settings.context")}</span></button>
@@ -943,7 +936,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
       </div>
     </aside>
     <section className="settings-content" aria-label={t("settings.title")}>
-      {section === "account" ? <section className="settings-page">
+      {section === "users" && isWebAdmin ? <WebAccountManagement actorId={webAccount.id} onChanged={onSaved} /> : section === "account" ? <section className="settings-page">
         <WebAuthGate embedded embeddedAccount={webAccount} onAuthenticated={(account) => { onWebAccountChange?.(account); if (!account) onClose(); }} />
       </section> : section === "password" ? <section className="settings-page">
         <WebAuthGate embedded passwordOnly embeddedAccount={webAccount} onAuthenticated={(account) => { onWebAccountChange?.(account); if (!account) onClose(); }} />
@@ -965,7 +958,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
             <label>{t("settings.apiUrl")}<input aria-label={t("settings.apiUrl")} required={openAICompatible} type="url" value={baseUrl} onChange={(event) => { markFormEdited(); setBaseUrl(event.target.value); invalidateModelDiscovery(); }} placeholder={providerConfig.endpointPlaceholder} /><small>{providerPresentation.endpointHelp}</small></label>
             {openAICompatible && <div className="model-field"><label>{t("settings.requestProtocol")}<select className="settings-select" aria-label={t("settings.requestProtocol")} value={requestProtocol} onChange={(event) => { markFormEdited(); setRequestProtocol(event.target.value as RequestProtocol); setProtocolProbe(null); }}><option value="chat_completions">{t("settings.chatCompletions")}</option><option value="responses">{t("settings.responses")}</option></select></label><button type="button" onClick={() => void detectProtocol()} disabled={detectingProtocol || !baseUrl.trim()}>{detectingProtocol ? t("settings.detectingProtocol") : t("settings.detectProtocol")}</button></div>}
             {openAICompatible && protocolProbe && <small className="model-field-note">{protocolProbe.outcome === "both" ? t("settings.protocolBoth") : t("settings.protocolSingle", { protocol: protocolProbe.protocol === "responses" ? t("settings.responses") : t("settings.chatCompletions") })}</small>}
-            <label>{t("settings.apiKey")}<div className="api-key-control"><input type={apiKeyVisible ? "text" : "password"} autoComplete="new-password" value={apiKey} onFocus={beginApiKeyEdit} onBlur={restoreApiKeyMask} onChange={(event) => { markFormEdited(); setApiKey(event.target.value); setApiKeyMasked(false); invalidateModelDiscovery(); }} placeholder={selected?.api_key_configured ? t("settings.enterReplacementKey") : providerPresentation.apiKeyPlaceholder} />{!(IS_WEB_MODE && apiKeyMasked) && <><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void copyApiKey()} title={t("settings.copyApiKey")} aria-label={t("settings.copyApiKey")} disabled={!apiKey}>{apiKeyCopied ? <Check size={16} /> : <Copy size={16} />}</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void toggleApiKeyVisible()} title={apiKeyVisible ? t("settings.hideApiKey") : t("settings.showApiKey")} aria-label={apiKeyVisible ? t("settings.hideApiKey") : t("settings.showApiKey")}>{apiKeyVisible ? <EyeOff size={16} /> : <Eye size={16} />}</button></>}</div></label>
+            <label>{t("settings.apiKey")}<div className="api-key-control"><input type={apiKeyVisible ? "text" : "password"} autoComplete="new-password" value={apiKey} onFocus={beginApiKeyEdit} onBlur={restoreApiKeyMask} onChange={(event) => { markFormEdited(); setApiKey(event.target.value); setApiKeyMasked(false); invalidateModelDiscovery(); }} placeholder={selected?.api_key_configured ? t("settings.enterReplacementKey") : providerPresentation.apiKeyPlaceholder} />{<><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void copyApiKey()} title={t("settings.copyApiKey")} aria-label={t("settings.copyApiKey")} disabled={!apiKey}>{apiKeyCopied ? <Check size={16} /> : <Copy size={16} />}</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void toggleApiKeyVisible()} title={apiKeyVisible ? t("settings.hideApiKey") : t("settings.showApiKey")} aria-label={apiKeyVisible ? t("settings.hideApiKey") : t("settings.showApiKey")}>{apiKeyVisible ? <EyeOff size={16} /> : <Eye size={16} />}</button></>}</div></label>
             <label>{t("settings.connectionRoute")}<select className="settings-select" value={transportMode} onChange={(event) => { markFormEdited(); setTransportMode(event.target.value as TransportMode); invalidateModelDiscovery(); }}><option value="system">{t("settings.systemProxy")}</option><option value="direct">{t("settings.directConnection")}</option><option value="proxy">{t("settings.customProxy")}</option></select></label>
             {transportMode === "proxy" && <label>{t("settings.proxyUrl")}<input required type="url" value={proxyUrl} onChange={(event) => { markFormEdited(); setProxyUrl(event.target.value); invalidateModelDiscovery(); }} placeholder="http://127.0.0.1:7890" /></label>}
             <div className="model-field"><label>{t("settings.modelList")}{modelControl}</label>{catalogModelIds.includes(model) && <button type="button" className="model-remove" onClick={() => void removeModelId(model)} title={t("settings.removeModelFromList")} aria-label={t("settings.removeModel")}>{t("settings.removeModel")}</button>}<button type="button" onClick={() => void refreshModels()} disabled={refreshing || !canRefreshModels} title={t("settings.refreshHint")}>{refreshing ? t("settings.loadingModels") : t("settings.refresh")}</button></div>
@@ -1005,7 +998,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
             <p className="web-settings-section-description">{t("settings.webAccessDescription")}</p>
             <form noValidate onSubmit={saveWebAccessSettings}>
              <div className="web-provider-field"><label>{t("settings.webSearchProvider")}<select className="settings-select" aria-label={t("settings.webSearchProvider")} value={webSearchProvider} onChange={(event) => setWebSearchProvider(event.target.value as WebSearchProvider)} disabled={webSettingsLoading}><option value="duckduckgo">DuckDuckGo</option><option value="tavily">Tavily</option></select></label><button type="button" className="web-provider-link" onClick={() => void openSearchProviderSite(webSearchProvider === "tavily" ? "https://app.tavily.com/sign-in" : "https://duckduckgo.com/")}><ExternalLink size={16} aria-hidden="true" />{t(webSearchProvider === "tavily" ? "settings.tavilySignup" : "settings.duckduckgoHomepage")}</button></div>
-             {webSearchProvider === "tavily" && <label>{t("settings.tavilyApiKey")}<div className={`api-key-control${tavilyApiKeyConfigured ? " has-clear-action" : ""}`}><input type={tavilyApiKeyVisible ? "text" : "password"} autoComplete="new-password" aria-label={t("settings.tavilyApiKey")} value={tavilyApiKey} onFocus={beginTavilyApiKeyEdit} onBlur={restoreTavilyApiKeyMask} onChange={(event) => { setTavilyApiKey(event.target.value); setTavilyApiKeyMasked(false); setClearTavilyApiKey(false); }} placeholder={t("settings.tavilyApiKeyPlaceholder")} disabled={webSettingsLoading || webSettingsSaving} /><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void copyTavilyApiKey()} title={t("settings.copyTavilyApiKey")} aria-label={t("settings.copyTavilyApiKey")} disabled={!tavilyApiKey || (IS_WEB_MODE && tavilyApiKeyMasked) || webSettingsLoading || webSettingsSaving}>{tavilyApiKeyCopied ? <Check size={16} /> : <Copy size={16} />}</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void toggleTavilyApiKeyVisible()} title={tavilyApiKeyVisible ? t("settings.hideTavilyApiKey") : t("settings.showTavilyApiKey")} aria-label={tavilyApiKeyVisible ? t("settings.hideTavilyApiKey") : t("settings.showTavilyApiKey")} disabled={(IS_WEB_MODE && tavilyApiKeyMasked) || webSettingsLoading || webSettingsSaving}>{tavilyApiKeyVisible ? <EyeOff size={16} /> : <Eye size={16} />}</button>{tavilyApiKeyConfigured && <button type="button" className="api-key-clear" onMouseDown={(event) => event.preventDefault()} onClick={() => setClearTavilyApiKey((current) => { const next = !current; if (next) { setTavilyApiKey(""); setTavilyApiKeyMasked(false); setTavilyApiKeyVisible(false); } else { setTavilyApiKey(apiKeyMask(tavilyApiKeyLength)); setTavilyApiKeyMasked(true); } return next; })} title={clearTavilyApiKey ? t("settings.undoClearTavilyKey") : t("settings.clearTavilyKey")} aria-label={clearTavilyApiKey ? t("settings.undoClearTavilyKey") : t("settings.clearTavilyKey")} disabled={webSettingsLoading || webSettingsSaving}>{clearTavilyApiKey ? <Undo2 size={16} aria-hidden="true" /> : <Trash2 size={16} aria-hidden="true" />}</button>}</div></label>}
+             {webSearchProvider === "tavily" && <label>{t("settings.tavilyApiKey")}<div className={`api-key-control${tavilyApiKeyConfigured ? " has-clear-action" : ""}`}><input type={tavilyApiKeyVisible ? "text" : "password"} autoComplete="new-password" aria-label={t("settings.tavilyApiKey")} value={tavilyApiKey} onFocus={beginTavilyApiKeyEdit} onBlur={restoreTavilyApiKeyMask} onChange={(event) => { setTavilyApiKey(event.target.value); setTavilyApiKeyMasked(false); setClearTavilyApiKey(false); }} placeholder={t("settings.tavilyApiKeyPlaceholder")} disabled={webSettingsLoading || webSettingsSaving} /><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void copyTavilyApiKey()} title={t("settings.copyTavilyApiKey")} aria-label={t("settings.copyTavilyApiKey")} disabled={!tavilyApiKey || webSettingsLoading || webSettingsSaving}>{tavilyApiKeyCopied ? <Check size={16} /> : <Copy size={16} />}</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void toggleTavilyApiKeyVisible()} title={tavilyApiKeyVisible ? t("settings.hideTavilyApiKey") : t("settings.showTavilyApiKey")} aria-label={tavilyApiKeyVisible ? t("settings.hideTavilyApiKey") : t("settings.showTavilyApiKey")} disabled={webSettingsLoading || webSettingsSaving}>{tavilyApiKeyVisible ? <EyeOff size={16} /> : <Eye size={16} />}</button>{tavilyApiKeyConfigured && <button type="button" className="api-key-clear" onMouseDown={(event) => event.preventDefault()} onClick={() => setClearTavilyApiKey((current) => { const next = !current; if (next) { setTavilyApiKey(""); setTavilyApiKeyMasked(false); setTavilyApiKeyVisible(false); } else { setTavilyApiKey(apiKeyMask(tavilyApiKeyLength)); setTavilyApiKeyMasked(true); } return next; })} title={clearTavilyApiKey ? t("settings.undoClearTavilyKey") : t("settings.clearTavilyKey")} aria-label={clearTavilyApiKey ? t("settings.undoClearTavilyKey") : t("settings.clearTavilyKey")} disabled={webSettingsLoading || webSettingsSaving}>{clearTavilyApiKey ? <Undo2 size={16} aria-hidden="true" /> : <Trash2 size={16} aria-hidden="true" />}</button>}</div></label>}
              <label>{t("settings.webSearchMaxCalls")}<input aria-label={t("settings.webSearchMaxCalls")} required type="number" min="1" max="50" step="1" inputMode="numeric" value={webSearchMaxCalls} onChange={(event) => setWebSearchMaxCalls(event.target.value)} disabled={webSettingsLoading} /><small>{t("settings.webSearchLimitHint")}</small></label>
              <p className="secret-note">{t("settings.webSearchPrivacyNotice", { provider: webSearchProvider === "tavily" ? "Tavily" : "DuckDuckGo" })}</p>
              {webSettingsError && <div className="form-error" role="alert">{webSettingsError}</div>}

@@ -124,11 +124,61 @@ def test_web_mcp_saved_credentials_are_masked_on_all_reads(settings_client):
         "env": {"API_KEY": "private-mcp-secret"},
     })
     assert saved.status_code == 200, saved.text
-    for path in (root, root + "/global/test/settings", root + "/global/test/config?reveal_sensitive=true"):
+    for path in (root, root + "/global/test/settings", root + "/global/test/config"):
         response = client.get(path)
         assert response.status_code == 200, response.text
         assert "private-mcp-secret" not in response.text
     assert client.delete(root + "/global/test", headers=csrf(client)).status_code == 200
+
+
+@pytest.mark.parametrize("document", ["settings", "config"])
+@pytest.mark.parametrize("scope", ["global", "project"])
+def test_web_mcp_credentials_reveal_requires_admin_and_owned_project(settings_client, tmp_path, document, scope):
+    client, identity, runtime = settings_client
+    root = f"{PREFIX}/admin/catalog/mcp/servers"
+    path = f"{root}/{scope}/test/{document}"
+    assert client.get(path, params={"reveal_sensitive": "true"}).status_code == 401
+    admin_id = login(client, identity)
+    project_root = tmp_path / "project"
+    project_root.mkdir()
+    project = runtime.open_project(str(project_root))
+    identity.set_project_owner(project.id, admin_id)
+    params = {"project_id": project.id} if scope == "project" else {}
+    saved = client.post(root, headers=csrf(client), json={
+        "scope": scope, "server_id": "test", **params,
+        "transport": "streamable_http", "url": "https://example.test/mcp",
+        "env": {"API_KEY": "private-env-secret"},
+        "headers": {"Authorization": "Bearer private-header-secret"},
+    })
+    assert saved.status_code == 200, saved.text
+    assert "private-env-secret" not in saved.text
+    assert "private-header-secret" not in saved.text
+    for reveal in (False, True, False):
+        response = client.get(path, params={**params, "reveal_sensitive": str(reveal).lower()})
+        assert response.status_code == 200, response.text
+        assert response.headers["cache-control"] == "private, no-store"
+        assert ("private-env-secret" in response.text) is reveal
+        assert ("private-header-secret" in response.text) is reveal
+        values = response.json()["config"] if document == "config" else response.json()
+        assert values["env"]["API_KEY"] == ("private-env-secret" if reveal else "***")
+        assert values["headers"]["Authorization"] == ("Bearer private-header-secret" if reveal else "***")
+
+    reveal_params = {**params, "reveal_sensitive": "true"}
+    if scope == "project":
+        other, token = identity.create_pending_account(
+            login="other", email="other@example.test", display_name="other", password="long-test-password",
+        )
+        identity.verify_email(token)
+        identity.set_project_owner(project.id, other.id)
+        denied = client.get(path, params=reveal_params)
+        assert denied.status_code == 404
+        assert "private-env-secret" not in denied.text
+        identity.set_project_owner(project.id, admin_id)
+    login(client, identity, "user")
+    denied = client.get(path, params=reveal_params)
+    assert denied.status_code == 403
+    assert "private-env-secret" not in denied.text
+    assert "private-header-secret" not in denied.text
 
 
 def test_web_schedule_configuration_and_run_use_owner_and_service_grant(settings_client, tmp_path):

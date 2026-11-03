@@ -198,14 +198,18 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
   useEffect(() => {
     if (!account) return;
     if (passwordOnly) return;
-    if (typeof api.projects === "function") {
-      void api.projects().then((projects) => setProjectNames(Object.fromEntries(projects.map((project) => [project.id, project.display_name])))).catch(() => setProjectNames({}));
-    }
+    const projectsRequest = typeof api.projects === "function" ? api.projects() : Promise.resolve([]);
+    void projectsRequest.then((projects) => setProjectNames(Object.fromEntries(projects.map((project) => [project.id, project.display_name])))).catch(() => setProjectNames({}));
     if (account.role === "admin" && !accessKeysOnly) {
       void api.webAuth.smtpSettings().then(setSmtp).catch((requestError) => { setSmtpMessageKind("error"); setSmtpMessage(requestError instanceof Error ? requestError.message : "邮件配置读取失败"); });
       void api.webAuth.adminMfaStatus().then(({ enabled }) => setMfaEnabled(enabled)).catch((requestError) => { setMfaError(requestError instanceof Error ? requestError.message : "MFA 状态读取失败"); });
     }
-    void api.agents().then((catalog) => setAgentNames(catalog.effective_agents.filter((agent) => agent.status === "ready").map((agent) => agent.name))).catch(() => setAgentNames([]));
+    void (async () => {
+      const projects = accessKeysOnly ? await projectsRequest.catch(() => []) : [];
+      const catalogs = await Promise.allSettled([api.availableAgents(), ...projects.map((project) => api.availableAgents(project.id))]);
+      const names = catalogs.flatMap((result) => result.status === "fulfilled" ? result.value.effective_agents.filter((agent) => agent.status === "ready").map((agent) => agent.name) : []);
+      setAgentNames([...new Set(names)].sort());
+    })();
     if (accessKeysOnly) return;
     if (typeof api.profiles !== "function") return;
     void api.profiles().then(async (profiles) => {
@@ -742,6 +746,7 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
           {error && <p className="web-auth-error" role="alert">{error}</p>}
           <button className="web-auth-submit" type="submit" disabled={busy}>{busy ? "处理中…" : mode === "mfa" ? "验证并登录" : mode === "login" ? "登录" : "提交注册"}</button>
         </form>
+        {mode === "login" && <div className="web-auth-recovery-actions"><a className="settings-inline-link" href="#/forgot-password">忘记密码？</a></div>}
         {mode === "register" && <p className="web-auth-hint">注册后请通过邮件验证账号，再登录管理空间。</p>}
       </section>
     </main>

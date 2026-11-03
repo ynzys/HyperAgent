@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { api } from "../api";
+import { api, type Profile } from "../api";
 import type { WebAccount } from "../api";
 
 vi.mock("../product", async (importOriginal) => ({
@@ -55,6 +55,7 @@ describe("Web Settings", () => {
     expect(screen.getByTestId("embedded-account-content")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "账号" })).toHaveAttribute("aria-current", "page");
     expect(screen.queryByRole("button", { name: "Environment" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "用户管理" })).not.toBeInTheDocument();
     const logoutButton = screen.getByRole("button", { name: "Log out" });
     expect(logoutButton).toHaveClass("settings-logout-icon");
     fireEvent.click(logoutButton);
@@ -81,6 +82,7 @@ describe("Web Settings", () => {
 
     expect(screen.getByRole("button", { name: "账号" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("button", { name: "Model configurations" })).not.toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("button", { name: "用户管理" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Environment" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "IM" })).not.toBeInTheDocument();
   });
@@ -161,7 +163,7 @@ describe("Web Settings", () => {
     expect(screen.queryByRole("button", { name: "MCP servers" })).not.toBeInTheDocument();
   });
 
-  it("keeps Web credentials write-only in the administrator settings page", async () => {
+  it("enables saved credential actions in the administrator settings page", async () => {
     vi.spyOn(api, "webSettings").mockResolvedValue({
       provider: "tavily",
       max_search_calls_per_run: 8,
@@ -195,7 +197,28 @@ describe("Web Settings", () => {
     const keyInput = await screen.findByPlaceholderText("Paste Tavily API key");
     await waitFor(() => expect(keyInput).toHaveValue("*".repeat(32)));
     expect(keyInput).toHaveAttribute("type", "password");
-    expect(screen.getByRole("button", { name: "Show Tavily API key" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Copy Tavily API key" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Show Tavily API key" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Copy Tavily API key" })).toBeEnabled();
+  });
+
+  it("never copies a model key mask on failure, and revealing a key does not replace it on save", async () => {
+    const profile: Profile = { id: "model-provider", name: "Provider", provider: "openai_compatible", base_url: "https://provider.example/v1", model: "model-a", temperature: 0.2, api_key_env: "MODEL_TEST_KEY", api_key_configured: true, api_key_length: 12, is_default: true };
+    vi.spyOn(api, "profileModels").mockResolvedValue({ base_url: profile.base_url, models: ["model-a"], capabilities: [] });
+    const read = vi.spyOn(api, "profileApiKey").mockRejectedValue(new Error("Credential read denied"));
+    const save = vi.spyOn(api, "saveProfile").mockResolvedValue(profile);
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    render(<Settings profiles={[profile]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} webAccount={{ ...account, role: "admin" }} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onChatDensityChange={vi.fn()} onWebCapabilityDefaultsChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Model configurations" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Copy API key" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Credential read denied");
+    expect(writeText).not.toHaveBeenCalled();
+    read.mockResolvedValue({ api_key: "saved-model-secret" });
+    fireEvent.click(screen.getByRole("button", { name: "Show API key" }));
+    await screen.findByDisplayValue("saved-model-secret");
+    fireEvent.click(screen.getByRole("button", { name: "Hide API key" }));
+    expect(screen.getByDisplayValue("saved-model-secret")).toHaveAttribute("type", "password");
+    fireEvent.click(screen.getByRole("button", { name: "Save configuration" }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ id: profile.id, api_key: undefined })));
   });
 });

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api, type WebAccessKey, type WebAccount, type WebPermissionRequest } from "../api";
 import { WebAuthGate } from "../WebAuthGate";
 
-vi.mock("../api", () => ({ api: { agents: vi.fn(), profiles: vi.fn(), profileModels: vi.fn(), projects: vi.fn(), webAuth: {
+vi.mock("../api", () => ({ api: { availableAgents: vi.fn(), profiles: vi.fn(), profileModels: vi.fn(), projects: vi.fn(), webAuth: {
   me: vi.fn(), login: vi.fn(), loginMfa: vi.fn(), permissions: vi.fn(), defaultModel: vi.fn(), saveDefaultModel: vi.fn(), changePassword: vi.fn(), accessKeys: vi.fn(), createAccessKey: vi.fn(), revokeAccessKey: vi.fn(), smtpSettings: vi.fn(), adminPermissionRequests: vi.fn(), adminAccounts: vi.fn(), adminAuthorization: vi.fn(), saveAuthorization: vi.fn(), reviewPermission: vi.fn(), adminMfaStatus: vi.fn(), beginAdminMfaEnrollment: vi.fn(), confirmAdminMfaEnrollment: vi.fn(), disableAdminMfa: vi.fn(),
   logout: vi.fn(),
 } } }));
@@ -33,7 +33,7 @@ describe("embedded Web account settings", () => {
     vi.mocked(api.webAuth.reviewPermission).mockResolvedValue({ request: request("request-1", "approved", "service_grant") });
     vi.mocked(api.webAuth.adminAuthorization).mockResolvedValue({ account: account("admin"), grant: permissions.grant });
     vi.mocked(api.webAuth.saveAuthorization).mockImplementation(async (_id, grant) => ({ grant: { ...permissions.grant, ...grant, account_id: "account-1", revision: 2 } }));
-    vi.mocked(api.agents).mockResolvedValue({ effective_agents: [] } as never);
+    vi.mocked(api.availableAgents).mockResolvedValue({ effective_agents: [] } as never);
   });
 
   it("shows account permissions in the shared settings surface without exposing admin forms", async () => {
@@ -102,7 +102,7 @@ describe("embedded Web account settings", () => {
     expect(await screen.findByLabelText("登录名")).toBeInTheDocument();
     expect(api.webAuth.permissions).not.toHaveBeenCalled();
     expect(api.webAuth.accessKeys).not.toHaveBeenCalled();
-    expect(api.agents).not.toHaveBeenCalled();
+    expect(api.availableAgents).not.toHaveBeenCalled();
     expect(screen.queryByRole("heading", { name: "待处理授权申请" })).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "管理员 MFA" })).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "邮件服务（SMTP）" })).not.toBeInTheDocument();
@@ -165,6 +165,21 @@ describe("embedded Web account settings", () => {
     await waitFor(() => expect(api.webAuth.revokeAccessKey).toHaveBeenCalledWith("key_123"));
     expect(await screen.findByText("已撤销")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "撤销" })).not.toBeInTheDocument();
+  });
+
+  it("offers authorized global and owned-project Agents when narrowing a user's Key", async () => {
+    vi.mocked(api.projects).mockResolvedValue([{ id: "owned", display_name: "我的工程", canonical_path: "", trust_state: "trusted", archived: false, removed: false }]);
+    vi.mocked(api.availableAgents).mockImplementation(async (id) => ({ effective_agents: [{ name: id ? "project-agent" : "shared-agent", status: "ready" }] } as never));
+    vi.mocked(api.webAuth.permissions).mockResolvedValue({ ...permissions, effective: { api_access: true, service_grant: true } });
+    render(<WebAuthGate embedded accessKeysOnly embeddedAccount={account("user")} />);
+    fireEvent.click(await screen.findByLabelText("限制到指定 Agent"));
+    fireEvent.click(await screen.findByLabelText("project-agent"));
+    expect(screen.getByLabelText("shared-agent")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("名称"), { target: { value: "Scoped client" } });
+    fireEvent.change(screen.getByLabelText("当前密码"), { target: { value: "current-password" } });
+    fireEvent.click(screen.getByRole("button", { name: "创建 API Key" }));
+    await waitFor(() => expect(api.webAuth.createAccessKey).toHaveBeenCalledWith(expect.objectContaining({ allowed_agents: ["project-agent"] })));
+    expect(api.availableAgents).toHaveBeenCalledWith("owned");
   });
 
   it("keeps API Key management out of the account permissions page", async () => {

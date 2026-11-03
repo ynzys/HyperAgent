@@ -68,7 +68,7 @@ export function ComposerCapabilities({ conversationId, project, archived, projec
     if (!projectId) { setSkillCatalog(null); setSkillCatalogLoading(false); setSkillCatalogError(null); return; }
     setSkillCatalogLoading(true);
     setSkillCatalogError(null);
-    void api.skills(projectId).then((catalog) => {
+    void api.availableSkills(projectId).then((catalog) => {
       if (requestVersion === skillCatalogRequestVersionRef.current) setSkillCatalog(catalog);
     }).catch(() => {
       if (requestVersion === skillCatalogRequestVersionRef.current) { setSkillCatalog(null); setSkillCatalogError(t("chat.unableLoadSkills")); }
@@ -81,13 +81,13 @@ export function ComposerCapabilities({ conversationId, project, archived, projec
   useEffect(() => {
     if (!agentMenuOpen) return;
     setAgentCatalogLoading(true); setAgentCatalogError(null);
-    void api.agents(project?.id).then(setAgentCatalog).catch(() => { setAgentCatalog(null); setAgentCatalogError(t("chat.unableLoadAgents")); }).finally(() => setAgentCatalogLoading(false));
+    void api.availableAgents(project?.id).then(setAgentCatalog).catch(() => { setAgentCatalog(null); setAgentCatalogError(t("chat.unableLoadAgents")); }).finally(() => setAgentCatalogLoading(false));
   }, [project?.id, agentMenuOpen]);
   useEffect(() => {
     if (!mcpMenuOpen) return;
     if (!project?.id) { setMcpCatalog(null); setMcpCatalogError(null); return; }
     setMcpCatalogLoading(true); setMcpCatalogError(null);
-    void api.mcpServers(project.id).then((catalog) => { setMcpCatalog(catalog); }).catch(() => { setMcpCatalog(null); setMcpCatalogError(t("chat.unableLoadMcp")); }).finally(() => setMcpCatalogLoading(false));
+    void api.availableMcpServers(project.id).then((catalog) => { setMcpCatalog(catalog); }).catch(() => { setMcpCatalog(null); setMcpCatalogError(t("chat.unableLoadMcp")); }).finally(() => setMcpCatalogLoading(false));
   }, [project?.id, mcpMenuOpen]);
   useEffect(() => {
     const requestVersion = ++policyRequestVersionRef.current;

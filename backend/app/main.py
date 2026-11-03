@@ -1369,7 +1369,14 @@ async def gate_web_profile_until_authorized(request: Request, call_next):
             "/api/web/v1/events",
             "/api/web/v1/models",
             "/api/web/v1/context-settings",
-        )) or path == "/api/web/v1/agents":
+        )) or path in {
+            "/api/web/v1/agents",
+            "/api/web/v1/skills",
+            "/api/web/v1/mcp/servers",
+        } or (
+            request.method in {"GET", "HEAD"}
+            and re.fullmatch(r"/api/web/v1/admin/accounts/[^/]+/projects", path)
+        ):
             return await call_next(request)
         return JSONResponse(status_code=404, content={"detail": "Not found"})
     if _is_web_admin_runtime_path(path):

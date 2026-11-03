@@ -10,6 +10,7 @@ const PREVIEW_API = new URL(API);
 // Project HTML runs on localhost, a separate origin from the Runtime API on 127.0.0.1.
 if (PREVIEW_API.hostname === "127.0.0.1") PREVIEW_API.hostname = "localhost";
 
+export type WebManagedProject = { id: string; display_name: string; archived: boolean; removed: boolean; owner_account_id: string };
 export type Project = { id: string; canonical_path: string; display_name: string; trust_state: string; archived: boolean; removed: boolean };
 export type SkillScope = "global" | "project";
 export type SkillSource = "external" | "local" | "git";
@@ -1187,6 +1188,11 @@ const webAuth = {
   login: (login: string, password: string) => webAuthRequest<WebAuthResponse>("/login", { method: "POST", body: JSON.stringify({ login, password }) }),
   loginMfa: (challenge_token: string, code: string) => webAuthRequest<{ account: WebAccount; csrf_token?: string }>("/login/mfa", { method: "POST", body: JSON.stringify({ challenge_token, code }) }),
   register: (input: { login: string; email: string; display_name: string; password: string; password_confirm: string }) => webAuthRequest<{ message: string }>("/register", { method: "POST", body: JSON.stringify(input) }),
+  requestPasswordReset: (email: string) => webAuthRequest<{ message: string }>("/password-reset/request", { method: "POST", body: JSON.stringify({ email }) }),
+  confirmPasswordReset: (token: string, new_password: string) => webAuthRequest<{ message: string }>("/password-reset/confirm", { method: "POST", body: JSON.stringify({ token, new_password }) }),
+  setAccountStatus: (id: string, status: WebAccount["status"], password?: string) => webAuthRequest<{ account: WebAccount; cleanup?: string }>(`/admin/accounts/${encodeURIComponent(id)}/status`, { method: "PUT", body: JSON.stringify({ status, ...(password ? { password } : {}) }) }),
+  accountProjects: (id: string) => webCatalogRequest<{ items: WebManagedProject[] }>(`/admin/accounts/${encodeURIComponent(id)}/projects`),
+  transferProjectOwner: (id: string, account_id: string) => webCatalogRequest<{ ok: boolean }>(`/admin/projects/${encodeURIComponent(id)}/owner`, { method: "PUT", body: JSON.stringify({ account_id }) }),
   verifyEmail: (token: string) => webAuthRequest<{ account: WebAccount; message: string }>("/verify-email", { method: "POST", body: JSON.stringify({ token }) }),
   smtpSettings: () => webAuthRequest<WebSmtpSettings>("/admin/smtp"),
   adminAccounts: () => webAuthRequest<{ items: WebAccount[] }>("/admin/accounts"),
@@ -1383,7 +1389,7 @@ export const api = {
   deleteAudioTranscriptionProfile: (id: string) => IS_WEB_MODE
     ? webCatalogRequest<{ ok: boolean }>(`/admin/settings/audio-profiles/${encodeURIComponent(id)}`, { method: "DELETE" })
     : request<{ ok: boolean }>(`/audio-transcription-profiles/${id}`, { method: "DELETE" }),
-  audioTranscriptionProfileApiKey: (id: string) => IS_WEB_MODE ? Promise.reject(new Error("Saved API keys cannot be revealed in Web mode")) : request<{ api_key: string }>(`/audio-transcription-profiles/${id}/api-key`, undefined, false, true),
+  audioTranscriptionProfileApiKey: (id: string) => IS_WEB_MODE ? webCatalogRequest<{ api_key: string }>(`/admin/settings/audio-profiles/${encodeURIComponent(id)}/api-key`, { cache: "no-store" }) : request<{ api_key: string }>(`/audio-transcription-profiles/${id}/api-key`, undefined, false, true),
   videoUnderstandingProfiles: () => IS_WEB_MODE ? webCatalogRequest<VideoUnderstandingProfile[]>("/admin/settings/video-profiles") : request<VideoUnderstandingProfile[]>("/video-understanding-profiles"),
   saveVideoUnderstandingProfile: (profile: VideoUnderstandingProfileInput) => IS_WEB_MODE
     ? webCatalogRequest<VideoUnderstandingProfile>("/admin/settings/video-profiles", { method: "POST", body: JSON.stringify(profile) })
@@ -1394,7 +1400,7 @@ export const api = {
   deleteVideoUnderstandingProfile: (id: string) => IS_WEB_MODE
     ? webCatalogRequest<{ ok: boolean }>(`/admin/settings/video-profiles/${encodeURIComponent(id)}`, { method: "DELETE" })
     : request<{ ok: boolean }>(`/video-understanding-profiles/${id}`, { method: "DELETE" }),
-  videoUnderstandingProfileApiKey: (id: string) => IS_WEB_MODE ? Promise.reject(new Error("Saved API keys cannot be revealed in Web mode")) : request<{ api_key: string }>(`/video-understanding-profiles/${id}/api-key`, undefined, false, true),
+  videoUnderstandingProfileApiKey: (id: string) => IS_WEB_MODE ? webCatalogRequest<{ api_key: string }>(`/admin/settings/video-profiles/${encodeURIComponent(id)}/api-key`, { cache: "no-store" }) : request<{ api_key: string }>(`/video-understanding-profiles/${id}/api-key`, undefined, false, true),
   waitForRuntime,
   projects: async (state: ProjectListState = "active") => IS_WEB_MODE
     ? (await webCatalogRequest<{ items: WebProjectSummary[] }>(`/projects?state=${state}`)).items.map(webProjectAsDesktopProject)
@@ -1571,7 +1577,7 @@ export const api = {
     ? webCatalogRequest<{ ok: boolean }>(`/models/${encodeURIComponent(id)}`, { method: "DELETE" })
     : request<{ ok: boolean }>(`/model-profiles/${id}`, { method: "DELETE" }),
   profileApiKey: (id: string) => IS_WEB_MODE
-    ? Promise.reject(new Error("Saved API keys cannot be revealed in Web mode"))
+    ? webCatalogRequest<{ api_key: string }>(`/models/${encodeURIComponent(id)}/api-key`, { cache: "no-store" })
     : request<{ api_key: string }>(`/model-profiles/${id}/api-key`, undefined, false, true),
   profileModels: (id: string) => IS_WEB_MODE
     ? webCatalogRequest<ModelCatalog>(`/models/${encodeURIComponent(id)}/catalog`)
@@ -1618,7 +1624,7 @@ export const api = {
   })),
   previewSchedule: (cron: string, timezone: string) => IS_WEB_MODE ? webCatalogRequest<{ next_runs: string[] }>(`/schedules/preview?cron=${encodeURIComponent(cron)}&timezone=${encodeURIComponent(timezone)}`) : request<{ next_runs: string[] }>(`/schedules/preview?cron=${encodeURIComponent(cron)}&timezone=${encodeURIComponent(timezone)}`),
   webSettings: () => IS_WEB_MODE ? webCatalogRequest<WebSettings>("/admin/settings/web") : request<WebSettings>("/web-settings"),
-  tavilyApiKey: () => IS_WEB_MODE ? Promise.reject(new Error("Saved API keys cannot be revealed in Web mode")) : request<{ api_key: string }>("/web-settings/tavily-api-key", undefined, false, true),
+  tavilyApiKey: () => IS_WEB_MODE ? webCatalogRequest<{ api_key: string }>("/admin/settings/web/tavily-api-key", { cache: "no-store" }) : request<{ api_key: string }>("/web-settings/tavily-api-key", undefined, false, true),
   saveWebSettings: (settings: { provider: WebSearchProvider; max_search_calls_per_run: number; tavily_api_key?: string; clear_tavily_api_key?: boolean }) => IS_WEB_MODE
     ? webCatalogRequest<WebSettings>("/admin/settings/web", { method: "PUT", body: JSON.stringify(settings) })
     : request<WebSettings>("/web-settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settings) }),
@@ -1646,6 +1652,9 @@ export const api = {
   saveProjectPermissionPreset: (id: string, preset: ProjectPermissionPreset) => IS_WEB_MODE
     ? webCatalogRequest<PermissionPolicy>(`/projects/${encodeURIComponent(id)}/permission-policy`, { method: "PUT", body: JSON.stringify({ preset }) })
     : request<PermissionPolicy>(`/projects/${id}/permission-policy`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ preset }) }),
+  availableSkills: (projectId?: string) => IS_WEB_MODE
+    ? webCatalogRequest<SkillCatalog>(`/skills${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`)
+    : request<SkillCatalog>(`/skills${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`),
   skills: (projectId?: string) => IS_WEB_MODE
     ? webCatalogRequest<SkillCatalog>(`/admin/catalog/skills${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`)
     : request<SkillCatalog>(`/skills${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`),
@@ -1677,6 +1686,9 @@ export const api = {
   refreshGitSkill: (scope: SkillScope, name: string, projectId?: string) => IS_WEB_MODE
     ? webCatalogRequest<SkillDescriptor>(`/admin/catalog/skills/${scope}/${encodeURIComponent(name)}/refresh${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "POST" })
     : request<SkillDescriptor>(`/skills/${scope}/${encodeURIComponent(name)}/refresh`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ project_id: projectId }) }),
+  availableAgents: (projectId?: string) => IS_WEB_MODE
+    ? webCatalogRequest<AgentCatalog>(`/agents${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`)
+    : request<AgentCatalog>(`/agents${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`),
   agents: (projectId?: string) => IS_WEB_MODE
     ? webCatalogRequest<AgentCatalog>(`/admin/catalog/agents${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`)
     : request<AgentCatalog>(`/agents${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`),
@@ -1708,14 +1720,17 @@ export const api = {
   refreshGitAgent: (scope: MutableAgentScope, name: string, projectId?: string) => IS_WEB_MODE
     ? webCatalogRequest<AgentDescriptor>(`/admin/catalog/agents/${scope}/${encodeURIComponent(name)}/refresh${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "POST" })
     : request<AgentDescriptor>(`/agents/${scope}/${encodeURIComponent(name)}/refresh`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ project_id: projectId }) }),
+  availableMcpServers: (projectId?: string) => IS_WEB_MODE
+    ? webCatalogRequest<McpCatalog>(`/mcp/servers${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`)
+    : request<McpCatalog>(`/mcp/servers${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`),
   mcpServers: (projectId?: string, scope?: McpScope) => IS_WEB_MODE
     ? webCatalogRequest<McpCatalog>(`/admin/catalog/mcp/servers?${new URLSearchParams({ ...(projectId ? { project_id: projectId } : {}), ...(scope ? { scope } : {}) }).toString()}`)
     : request<McpCatalog>(`/mcp/servers?${new URLSearchParams({ ...(projectId ? { project_id: projectId } : {}), ...(scope ? { scope } : {}) }).toString()}`),
   mcpServerSettings: (scope: McpScope, serverId: string, projectId?: string, revealSensitive = false) => IS_WEB_MODE
-    ? (revealSensitive ? Promise.reject(new Error("MCP secrets cannot be revealed in Web mode")) : webCatalogRequest<McpServerConfigValues>(`/admin/catalog/mcp/servers/${scope}/${encodeURIComponent(serverId)}/settings${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`))
+    ? webCatalogRequest<McpServerConfigValues>(`/admin/catalog/mcp/servers/${scope}/${encodeURIComponent(serverId)}/settings${projectId || revealSensitive ? `?${new URLSearchParams({ ...(projectId ? { project_id: projectId } : {}), ...(revealSensitive ? { reveal_sensitive: "true" } : {}) }).toString()}` : ""}`, { cache: "no-store" })
     : request<McpServerConfigValues>(`/mcp/servers/${scope}/${encodeURIComponent(serverId)}/settings?${new URLSearchParams({ ...(projectId ? { project_id: projectId } : {}), ...(revealSensitive ? { reveal_sensitive: "true" } : {}) }).toString()}`, undefined, false, revealSensitive),
   mcpServerConfig: (scope: McpScope, serverId: string, projectId?: string, revealSensitive = false) => IS_WEB_MODE
-    ? (revealSensitive ? Promise.reject(new Error("MCP secrets cannot be revealed in Web mode")) : webCatalogRequest<McpServerConfigDocument>(`/admin/catalog/mcp/servers/${scope}/${encodeURIComponent(serverId)}/config${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`))
+    ? webCatalogRequest<McpServerConfigDocument>(`/admin/catalog/mcp/servers/${scope}/${encodeURIComponent(serverId)}/config${projectId || revealSensitive ? `?${new URLSearchParams({ ...(projectId ? { project_id: projectId } : {}), ...(revealSensitive ? { reveal_sensitive: "true" } : {}) }).toString()}` : ""}`, { cache: "no-store" })
     : request<McpServerConfigDocument>(`/mcp/servers/${scope}/${encodeURIComponent(serverId)}/config?${new URLSearchParams({ ...(projectId ? { project_id: projectId } : {}), ...(revealSensitive ? { reveal_sensitive: "true" } : {}) }).toString()}`, undefined, false, revealSensitive),
   openMcpServerConfig: (scope: McpScope, serverId: string, projectId?: string) => IS_WEB_MODE
     ? Promise.reject(new Error("Opening local files is unavailable in Web mode"))

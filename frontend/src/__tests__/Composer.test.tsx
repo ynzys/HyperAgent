@@ -662,7 +662,7 @@ describe("Composer Skills", () => {
   it("enumerates effective project Skills and inserts a single explicit activation marker", async () => {
     vi.spyOn(api, "contextUsage").mockResolvedValue({});
     vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue({ execution_backend: "local_shell", filesystem_read: "interrupt", filesystem_write: "interrupt", execute: "interrupt" });
-    const skills = vi.spyOn(api, "skills").mockResolvedValue(installedSkills);
+    const skills = vi.spyOn(api, "availableSkills").mockResolvedValue(installedSkills);
     const onSend = vi.fn().mockResolvedValue(undefined);
 
     render(<Composer
@@ -708,7 +708,7 @@ describe("Composer Skills", () => {
   it("keeps same-named global and project Skills independently selectable", async () => {
     vi.spyOn(api, "contextUsage").mockResolvedValue({});
     vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue({ execution_backend: "local_shell", filesystem_read: "interrupt", filesystem_write: "interrupt", execute: "interrupt" });
-    vi.spyOn(api, "skills").mockResolvedValue({
+    vi.spyOn(api, "availableSkills").mockResolvedValue({
       ...installedSkills,
       project_skills: [{ name: "release-notes", description: "Project release notes", scope: "project", source: "local", status: "ready", content_hash: "project", resource_count: 1 }],
       effective_skills: [
@@ -752,7 +752,7 @@ describe("Composer Skills", () => {
   it("shows a usable empty state when no Skills are installed", async () => {
     vi.spyOn(api, "contextUsage").mockResolvedValue({});
     vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue({ execution_backend: "local_shell", filesystem_read: "interrupt", filesystem_write: "interrupt", execute: "interrupt" });
-    vi.spyOn(api, "skills").mockResolvedValue({ ...installedSkills, global_skills: [], project_skills: [], effective_skills: [] });
+    vi.spyOn(api, "availableSkills").mockResolvedValue({ ...installedSkills, global_skills: [], project_skills: [], effective_skills: [] });
 
     render(<Composer
       conversationId="conversation-1"
@@ -788,7 +788,7 @@ describe("Composer MCP selection", () => {
   it("keeps MCP selection available in Controlled access", async () => {
     vi.spyOn(api, "contextUsage").mockResolvedValue({});
     vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue({ execution_backend: "local_shell", filesystem_read: "interrupt", filesystem_write: "interrupt", execute: "interrupt" });
-    const mcpServers = vi.spyOn(api, "mcpServers").mockResolvedValue({ catalog_hash: "mcp-catalog", servers: [] });
+    const mcpServers = vi.spyOn(api, "availableMcpServers").mockResolvedValue({ catalog_hash: "mcp-catalog", servers: [] });
 
     render(<Composer
       conversationId="conversation-1"
@@ -822,7 +822,7 @@ describe("Composer MCP selection", () => {
   it("keeps explicitly selected MCP servers for later Runs until the user clears them", async () => {
     vi.spyOn(api, "contextUsage").mockResolvedValue({});
     vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue({ execution_backend: "local_shell", filesystem_read: "interrupt", filesystem_write: "interrupt", execute: "interrupt" });
-    vi.spyOn(api, "mcpServers").mockResolvedValue({
+    vi.spyOn(api, "availableMcpServers").mockResolvedValue({
       catalog_hash: "mcp-catalog",
       servers: [{
         server_id: "HydroOntology",
@@ -899,7 +899,7 @@ describe("Composer MCP selection", () => {
   it("restores a conversation's draft and MCP selection after the composer remounts", async () => {
     vi.spyOn(api, "contextUsage").mockResolvedValue({});
     vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue({ execution_backend: "local_shell", filesystem_read: "interrupt", filesystem_write: "interrupt", execute: "interrupt" });
-    vi.spyOn(api, "mcpServers").mockResolvedValue({
+    vi.spyOn(api, "availableMcpServers").mockResolvedValue({
       catalog_hash: "mcp-catalog",
       servers: [{
         server_id: "HydroOntology",
@@ -1027,13 +1027,13 @@ describe("Composer agent selection", () => {
   function mockAgentCatalog(catalog = agentCatalog) {
     vi.spyOn(api, "contextUsage").mockResolvedValue({});
     vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue(controlledPolicy);
-    vi.spyOn(api, "agents").mockResolvedValue(catalog);
+    vi.spyOn(api, "availableAgents").mockResolvedValue(catalog);
   }
   it("lets delegate mode select multiple specialists and keeps direct exclusive", async () => {
     vi.spyOn(api, "contextUsage").mockResolvedValue({});
     vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue(controlledPolicy);
-    vi.spyOn(api, "agents").mockResolvedValue(agentCatalog);
-    vi.spyOn(api, "mcpServers").mockResolvedValue({
+    vi.spyOn(api, "availableAgents").mockResolvedValue(agentCatalog);
+    vi.spyOn(api, "availableMcpServers").mockResolvedValue({
       catalog_hash: "mcp-catalog",
       servers: [{
         server_id: "research", scope: "global", source: "managed", status: "ready", enabled: true, trusted: true,
@@ -1125,7 +1125,7 @@ describe("Composer agent selection", () => {
 
   it.each(["direct", "delegate"] as const)("selects an Agent in %s mode without fetching or selecting its MCP dependencies", async (mode) => {
     mockAgentCatalog();
-    const mcpServers = vi.spyOn(api, "mcpServers").mockRejectedValue(new Error("network offline"));
+    const mcpServers = vi.spyOn(api, "availableMcpServers").mockRejectedValue(new Error("network offline"));
     const onSend = vi.fn().mockResolvedValue(undefined);
     renderAgentComposer(onSend);
 
@@ -1144,7 +1144,7 @@ describe("Composer agent selection", () => {
 
   it("preserves manual MCP selection when selecting, switching and clearing Agents", async () => {
     mockAgentCatalog();
-    const mcpServers = vi.spyOn(api, "mcpServers").mockResolvedValue({
+    const mcpServers = vi.spyOn(api, "availableMcpServers").mockResolvedValue({
       catalog_hash: "mcp-catalog",
       servers: [{
         server_id: "research", scope: "global", source: "managed", status: "ready", enabled: true, trusted: true,

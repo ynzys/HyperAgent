@@ -192,7 +192,10 @@ class AgentServiceSessionRequest(BaseModel):
     external_key: str = Field(min_length=1, max_length=512)
     title: str = Field(default="Embedded Agent", max_length=120)
     context: str = Field(default="", max_length=50_000)
-    agent_name: str = Field(default="specialized-geotech-assistant", min_length=1, max_length=128)
+    # There is no distribution-level default Agent profile. Older clients may
+    # omit the optional identity while creating a session; the service uses a
+    # neutral placeholder until an application-owned profile is synchronized.
+    agent_name: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class AgentServiceMessageRequest(BaseModel):
@@ -1028,16 +1031,17 @@ def create_embedded_agent_session(body: AgentServiceSessionRequest, request: Req
     with _embedded_agent_lock:
         project = _embedded_agent_project(app_id)
         integration = app_integration_manager.status(project)
-        if integration and body.agent_name != integration["agent_name"]:
+        agent_name = body.agent_name or (integration["agent_name"] if integration else "embedded-agent")
+        if integration and agent_name != integration["agent_name"]:
             raise HTTPException(400, "Only the registered app-owned Agent profile is supported")
-        if integration or body.agent_name != "specialized-geotech-assistant":
+        if integration:
             installed = agent_manager.list_scope("project", project)
-            if not any(item.name == body.agent_name and item.status == "ready" for item in installed):
+            if not any(item.name == agent_name and item.status == "ready" for item in installed):
                 raise HTTPException(400, "Unsupported embedded Agent profile")
         existing = store.embedded_agent_session_by_external_key(app_id, body.external_key)
         if existing:
             existing["context"] = body.context.strip()
-            existing["agent_name"] = body.agent_name
+            existing["agent_name"] = agent_name
             store.upsert_embedded_agent_session(existing)
             return {**existing, "resumed": True}
         conversation = store.create_conversation(project.id)
@@ -1050,7 +1054,7 @@ def create_embedded_agent_session(body: AgentServiceSessionRequest, request: Req
             "conversation_id": conversation.id,
             "project_id": project.id,
             "external_key": body.external_key,
-            "agent_name": body.agent_name,
+            "agent_name": agent_name,
             "context": body.context.strip(),
         }
         store.upsert_embedded_agent_session(record)

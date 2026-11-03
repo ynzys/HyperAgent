@@ -9,6 +9,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
 from PIL import Image
+import pytest
 
 from app.agents import AgentCatalogResponse, AgentDescriptor
 from app.attachments.service import AttachmentService
@@ -1129,6 +1130,80 @@ def test_web_attachments_are_scoped_to_the_owned_conversation(tmp_path, monkeypa
         )
         assert deleted.status_code == 200
         assert client.get(f"/api/web/v1/attachments/{image_id}/blob").status_code == 404
+    finally:
+        client.close()
+        identity.close()
+        runtime.close()
+
+
+@pytest.mark.parametrize("queued", [False, True])
+@pytest.mark.parametrize("content", ["", "Review these files"])
+def test_web_send_keeps_uploaded_attachments_visible_before_run_finishes(tmp_path, monkeypatch, queued, content):
+    from datetime import datetime
+
+    identity = WebIdentityStore(tmp_path / "identity.sqlite3")
+    runtime = Store(tmp_path / "runtime.sqlite3")
+    project_root = tmp_path / "projects" / "alice"
+    project_root.mkdir(parents=True)
+    project = runtime.open_project(str(project_root))
+    conversation = runtime.create_conversation(project.id)
+    attachments = AttachmentService(runtime, tmp_path / "attachment-storage")
+
+    class PendingService:
+        async def start(self, conversation_id, submitted_content, capability_refs, attachment_ids, **kwargs):
+            message, run = runtime.begin_run(conversation_id, submitted_content, {}, attachment_ids=attachment_ids)
+            if not queued:
+                runtime.mark_run(run.id, RunStatus.RUNNING)
+            return message, runtime.run(run.id), queued
+
+    service = PendingService()
+    service.attachments = attachments
+    app = FastAPI()
+    app.state.web_public_origin = ORIGIN
+    app.include_router(create_web_auth_router(
+        identity, public_origin=ORIGIN, secure_cookies=False,
+        runtime_store=runtime, runtime_service=service,
+        web_config=SimpleNamespace(project_root=tmp_path / "projects"),
+    ))
+    client = TestClient(app)
+    try:
+        account_id = _active_account(identity, client, role="admin")
+        identity.set_project_owner(project.id, account_id)
+        headers = _csrf(client)
+        monkeypatch.setattr("app.attachments.service.scan_file", lambda _path: None)
+        uploaded_file = client.post(
+            f"/api/web/v1/conversations/{conversation.id}/attachments/files",
+            headers=headers, files={"file": ("notes.txt", b"test notes", "text/plain")},
+        )
+        assert uploaded_file.status_code == 200, uploaded_file.text
+        image = BytesIO()
+        Image.new("RGB", (4, 3)).save(image, format="PNG")
+        uploaded_image = client.post(
+            f"/api/web/v1/conversations/{conversation.id}/attachments/images",
+            headers=headers, files={"file": ("pixel.png", image.getvalue(), "image/png")},
+        )
+        assert uploaded_image.status_code == 200, uploaded_image.text
+        expected = [uploaded_file.json(), uploaded_image.json()]
+        for item in expected:
+            item["created_at"] = datetime.fromisoformat(item["created_at"]).isoformat()
+
+        sent = client.post(
+            f"/api/web/v1/conversations/{conversation.id}/messages",
+            headers=headers, json={"content": content, "attachment_ids": [item["id"] for item in expected]},
+        )
+        assert sent.status_code == 200, sent.text
+        payload = sent.json()
+        assert payload["queued"] is queued
+        assert payload["run"]["status"] == ("queued" if queued else "running")
+        assert payload["message"]["content"] == content
+        public_attachments = payload["message"]["attachments"]
+        assert {item["id"]: item for item in public_attachments} == {item["id"]: item for item in expected}
+        for attachment in public_attachments:
+            assert set(attachment) == {"id", "original_name", "media_type", "byte_size", "kind", "width", "height", "created_at"}
+        detail = client.get(f"/api/web/v1/conversations/{conversation.id}")
+        assert detail.status_code == 200, detail.text
+        assert detail.json()["messages"] == [payload["message"]]
+        assert str(tmp_path) not in sent.text
     finally:
         client.close()
         identity.close()

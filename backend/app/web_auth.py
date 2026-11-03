@@ -796,14 +796,17 @@ def create_web_auth_router(
             "active_run_status": status.value if hasattr(status, "value") else status,
         }
 
-    def conversation_detail_payload(detail) -> dict[str, object]:
-        messages = [{
+    def message_payload(item) -> dict[str, object]:
+        return {
             "id": item.id, "conversation_id": item.conversation_id, "run_id": item.run_id,
             "role": item.role.value if hasattr(item.role, "value") else str(item.role),
             "content": _strip_business_context(item.content), "state": item.state, "created_at": item.created_at,
             "completed_at": item.completed_at,
-            "attachments": [{key: getattr(file, key, None) for key in ("id", "original_name", "media_type", "byte_size", "kind", "width", "height", "created_at")} for file in item.attachments],
-        } for item in detail.messages]
+            "attachments": [{key: getattr(file, key, None) for key in ("id", "original_name", "media_type", "byte_size", "kind", "width", "height", "created_at")} for file in getattr(item, "attachments", [])],
+        }
+
+    def conversation_detail_payload(detail) -> dict[str, object]:
+        messages = [message_payload(item) for item in detail.messages]
         runs = []
         for item in detail.runs:
             capability_summary = getattr(item, "capability_summary", None)
@@ -3535,7 +3538,7 @@ def create_web_auth_router(
         if return_runtime_run:
             return run
         return {
-            "message": {key: getattr(message, key, None) for key in ("id", "conversation_id", "run_id", "role", "content", "state", "created_at", "completed_at")},
+            "message": message_payload(message),
             "run": RunSummary.from_run(
                 run,
                 side_effect_event_count=await asyncio.to_thread(runtime_store.side_effect_event_count_for_run, run.id),

@@ -2,6 +2,10 @@
 
 > 本指南对应当前 Web 多用户实现。它描述普通用户、管理员和外部客户端实际可以使用的 Key 合同；平台管理 API、模型 Provider Key 和 MCP 服务凭据不属于统一访问 Key。
 
+发行版内置 Agent 目前只有 `industry-intelligence`。本指南中的
+`specialized-geotech-assistant` 是 Geotech 外部客户端同步到自己项目的 Profile 示例，不是 HydroAgent
+内置 Agent，也不会因创建账号、Key 或会话而自动出现。外部客户端应先完成项目级集成同步，再使用该 Profile。
+
 ## 1. 先理解三个对象
 
 ```text
@@ -41,6 +45,8 @@ POST /api/web/v1/me/access-keys
   "expires_in_days": 90
 }
 ```
+
+此处的 `allowed_agents` 仅为示例：该名称必须对应账号可见并已获授权的 Agent Profile；Key 限制不能创建或安装 Agent。
 
 `allowed_agents` 和 `project_ids` 省略或设为 `null` 表示不在 Key 层进一步收窄；实际请求仍受账号当前授权和项目归属限制。有效期必须为 1–90 天；省略表示按平台允许的永久 Key 策略处理。每个账号最多保留 10 把有效 Key。
 
@@ -133,6 +139,7 @@ Invoke-RestMethod "$base/runs/$runId/cancel" -Method Post -Headers $headers
 ## 5. Geotech 等外部 Agent Service 客户端
 
 外部客户端可以把自己的 Agent Profile 和 MCP 配置自动同步到一个账号项目。同步调用必须由客户端后端发送，不能把 MCP Bearer 凭据放到浏览器。
+同步的 Profile 属于指定项目，需通过这一步创建后才可在该项目的 Agent Service 会话中使用；它不是发行版内置 Profile。
 
 ### 5.1 同步配置
 

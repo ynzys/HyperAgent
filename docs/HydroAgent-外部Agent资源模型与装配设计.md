@@ -40,6 +40,14 @@ cli            -> bundled / external CLI（CLI 注册表待评估）
 
 ## 2. 当前实现（M5a）与提案边界
 
+### 发行版内置 Profile
+
+当前发行版内置 Agent 目录只包含 `industry-intelligence`。岩土工程助手
+`specialized-geotech-assistant` 不再随 HydroAgent 发行，也不是标准聊天或嵌入服务的默认 Agent。
+Geotech 等外部客户端可以通过项目级 Agent Service 集成同步自己的 Profile；同步后的 Profile
+属于对应客户端项目，不能据此推断 HydroAgent 内置了该 Agent。旧嵌入服务协议在未同步应用
+Profile 且客户端未指定 Agent 名称时使用中性占位身份 `embedded-agent`，不会自动回退到发行版 Profile。
+
 当前 `AGENT.md` 已支持如下 frontmatter：
 
 ```yaml

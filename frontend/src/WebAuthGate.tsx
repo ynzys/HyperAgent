@@ -100,6 +100,13 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
   const [accessKeyAgents, setAccessKeyAgents] = useState<string[]>([]);
   const [accessKeyProjectsLimited, setAccessKeyProjectsLimited] = useState(false);
   const [accessKeyProjects, setAccessKeyProjects] = useState<string[]>([]);
+  const [editingAccessKeyId, setEditingAccessKeyId] = useState<string | null>(null);
+  const [editAccessKeyScopes, setEditAccessKeyScopes] = useState<string[]>([]);
+  const [editAccessKeyAgentsLimited, setEditAccessKeyAgentsLimited] = useState(false);
+  const [editAccessKeyAgents, setEditAccessKeyAgents] = useState<string[]>([]);
+  const [editAccessKeyProjectsLimited, setEditAccessKeyProjectsLimited] = useState(false);
+  const [editAccessKeyProjects, setEditAccessKeyProjects] = useState<string[]>([]);
+  const [editAccessKeyPassword, setEditAccessKeyPassword] = useState("");
   const [accessKeyPlaintext, setAccessKeyPlaintext] = useState<string | null>(null);
   const [accessKeyMessage, setAccessKeyMessage] = useState<string | null>(null);
   const [accessKeyError, setAccessKeyError] = useState<string | null>(null);
@@ -109,8 +116,7 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
   const [managedGrant, setManagedGrant] = useState<WebGrant | null>(null);
   const [adminAccounts, setAdminAccounts] = useState<WebAccount[]>([]);
   const [agentNames, setAgentNames] = useState<string[]>([]);
-  const [agentSearch, setAgentSearch] = useState("");
-  const [agentSearchOpen, setAgentSearchOpen] = useState(false);
+  const [agentCatalogLoaded, setAgentCatalogLoaded] = useState(false);
   const [serviceGrantDrafts, setServiceGrantDrafts] = useState<Record<string, ServiceGrantDraft>>({});
   const [modelAuthorizationOptions, setModelAuthorizationOptions] = useState<ModelAuthorizationOption[]>([]);
   const pendingAdminRequests = adminRequests.filter((item) => item.status === "pending");
@@ -123,7 +129,17 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
   const visibleModelGroups = modelAuthorizationGroups(visibleModelOptions);
   const managedAccount = adminAccounts.find((item) => item.id === managedAccountId);
   const managedAccountIsAdmin = managedAccount?.role === "admin";
-  const selectedModelCount = (models: string[]) => allModelScopes.filter((scope) => models.includes(scope) || modelAuthorizationOptions.some((option) => option.scope === scope && isModelSelected(models, option))).length;
+  const managedGrantHasServiceScope = managedGrant !== null && (
+    managedGrant.all_agents
+    || (agentCatalogLoaded
+      ? managedGrant.allowed_agents.some((name) => agentNames.includes(name))
+      : managedGrant.allowed_agents.length > 0)
+    || managedAccountIsAdmin
+    || managedGrant.allowed_models.length > 0
+    || managedGrant.monthly_quota > 0
+    || managedGrant.concurrency_limit > 1
+  );
+  const selectedModelCount = (models: string[], allByDefault = false) => allByDefault ? allModelScopes.length : allModelScopes.filter((scope) => models.includes(scope) || modelAuthorizationOptions.some((option) => option.scope === scope && isModelSelected(models, option))).length;
   const modelSelectionComplete = (models: string[]) => allModelScopes.length > 0 && selectedModelCount(models) === allModelScopes.length;
 
   function modelScopeControls(selected: string[], onChange: (models: string[]) => void, disabled = false) {
@@ -198,6 +214,7 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
   useEffect(() => {
     if (!account) return;
     if (passwordOnly) return;
+    setAgentCatalogLoaded(false);
     const projectsRequest = typeof api.projects === "function" ? api.projects() : Promise.resolve([]);
     void projectsRequest.then((projects) => setProjectNames(Object.fromEntries(projects.map((project) => [project.id, project.display_name])))).catch(() => setProjectNames({}));
     if (account.role === "admin" && !accessKeysOnly) {
@@ -209,6 +226,7 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
       const catalogs = await Promise.allSettled([api.availableAgents(), ...projects.map((project) => api.availableAgents(project.id))]);
       const names = catalogs.flatMap((result) => result.status === "fulfilled" ? result.value.effective_agents.filter((agent) => agent.status === "ready").map((agent) => agent.name) : []);
       setAgentNames([...new Set(names)].sort());
+      setAgentCatalogLoaded(true);
     })();
     if (accessKeysOnly) return;
     if (typeof api.profiles !== "function") return;
@@ -292,6 +310,41 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
       setAccessKeyMessage("API Key 已撤销。");
     } catch (requestError) {
       setAccessKeyError(requestError instanceof Error ? requestError.message : "API Key 撤销失败");
+    } finally {
+      setAccessKeyBusy(false);
+    }
+  }
+
+  function beginEditAccessKey(item: WebAccessKey) {
+    setEditingAccessKeyId(item.id);
+    setEditAccessKeyScopes(item.scopes);
+    setEditAccessKeyAgentsLimited(item.allowed_agents !== null);
+    setEditAccessKeyAgents(item.allowed_agents || []);
+    setEditAccessKeyProjectsLimited(item.project_ids !== null);
+    setEditAccessKeyProjects(item.project_ids || []);
+    setEditAccessKeyPassword("");
+    setAccessKeyError(null);
+    setAccessKeyMessage(null);
+  }
+
+  async function saveAccessKeyPermissions(event: FormEvent, id: string) {
+    event.preventDefault();
+    setAccessKeyBusy(true);
+    setAccessKeyError(null);
+    setAccessKeyMessage(null);
+    try {
+      const { item } = await api.webAuth.updateAccessKey(id, {
+        password: editAccessKeyPassword,
+        scopes: editAccessKeyScopes,
+        allowed_agents: editAccessKeyAgentsLimited ? editAccessKeyAgents : null,
+        project_ids: editAccessKeyProjectsLimited ? editAccessKeyProjects : null,
+      });
+      setAccessKeys((items) => items.map((current) => current.id === item.id ? item : current));
+      setEditingAccessKeyId(null);
+      setEditAccessKeyPassword("");
+      setAccessKeyMessage("API Key 权限已更新，后续请求立即生效。");
+    } catch (requestError) {
+      setAccessKeyError(requestError instanceof Error ? requestError.message : "API Key 权限更新失败");
     } finally {
       setAccessKeyBusy(false);
     }
@@ -517,10 +570,13 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
     setPermissionBusy(true);
     setPermissionMessage(null);
     try {
+      const allowedAgents = agentCatalogLoaded
+        ? managedGrant.allowed_agents.filter((name) => agentNames.includes(name))
+        : managedGrant.allowed_agents;
       const result = await api.webAuth.saveAuthorization(managedGrant.account_id, {
         api_enabled: managedGrant.api_enabled, service_enabled: managedGrant.service_enabled,
         all_agents: managedGrant.all_agents,
-        allowed_agents: managedGrant.allowed_agents,
+        allowed_agents: allowedAgents,
         allowed_models: managedGrant.allowed_models, monthly_quota: managedGrant.monthly_quota,
         concurrency_limit: managedGrant.concurrency_limit,
       });
@@ -531,14 +587,6 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
     } catch (requestError) {
       setPermissionMessage(requestError instanceof Error ? requestError.message : "账号授权保存失败");
     } finally { setPermissionBusy(false); }
-  }
-
-  function addManagedAgent(name: string) {
-    const cleanName = name.trim();
-    if (!cleanName || !managedGrant) return;
-    setManagedGrant({ ...managedGrant, allowed_agents: [...new Set([...managedGrant.allowed_agents, cleanName])] });
-    setAgentSearch("");
-    setAgentSearchOpen(false);
   }
 
   async function submit(event: FormEvent) {
@@ -591,7 +639,7 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
       {embedded ? <header className="settings-page-header web-auth-account-page-header"><div><span className="eyebrow">{passwordOnly ? "账号 / 安全" : accessKeysOnly ? "账号与权限 / API Key" : "权限与资源"}</span><h1>{passwordOnly ? "密码管理" : accessKeysOnly ? "API Key" : "账号"}</h1><p>{passwordOnly ? "更新当前账号的登录密码。" : accessKeysOnly ? "管理用于客户端和程序调用的 API Key。" : "查看当前账号信息、有效权限与项目归属。"}</p><p className="web-auth-account-identity">已登录：{account.display_name} · {account.role === "admin" ? "管理员" : "用户"}</p></div><button className="web-auth-secondary web-auth-logout-button" type="button" onClick={() => void logout()} disabled={busy} title="退出登录" aria-label="退出登录"><LogOut size={16} aria-hidden="true" /></button></header> : <div className="web-auth-header"><div><h1 id="web-auth-title">HydroAgent Web</h1><p className="web-auth-subtitle">已登录：{account.display_name} · {account.role === "admin" ? "管理员" : "用户"}</p></div><div className="web-auth-header-actions"><button className="web-auth-submit" type="button" onClick={() => onEnterWorkspace?.()}>进入工作区</button><button className="web-auth-secondary" type="button" onClick={() => void logout()} disabled={busy}>退出登录</button></div></div>}
       {!accessKeysOnly && !passwordOnly && <section id="permissions" className="web-auth-section"><h2>我的权限与资源</h2><p className="web-auth-hint">这里只显示当前账号有效的服务授权和项目归属；申请批准前不会改变权限。</p>
         {permissions && <div className="web-auth-summary"><div><span>API 使用</span><strong>{permissions.grant.api_enabled ? "已启用" : "未启用"}</strong></div><div><span>Token额度 / 月</span><strong>{permissions.grant.monthly_quota}</strong></div><div><span>并发上限</span><strong>{permissions.grant.concurrency_limit}</strong></div><div><span>项目数</span><strong>{permissions.projects.length}</strong></div></div>}
-        {permissions && <div className="web-auth-columns"><div><h3>可用 Agent</h3><p>{permissions.grant.all_agents ? "全部 Agent" : permissions.grant.allowed_agents.length ? permissions.grant.allowed_agents.join("、") : "暂无已授权 Agent"}</p></div><div><h3>项目</h3><p>{permissions.projects.length ? permissions.projects.map((id) => projectNames[id] || id).join("、") : "暂无归属项目"}</p></div></div>}
+        {permissions && <div className="web-auth-columns"><div><h3>可用平台 Agent</h3><p>{permissions.grant.all_agents ? "全部内置与全局 Agent" : permissions.grant.allowed_agents.length ? permissions.grant.allowed_agents.join("、") : "暂无已授权平台 Agent"}</p></div><div><h3>项目</h3><p>{permissions.projects.length ? permissions.projects.map((id) => projectNames[id] || id).join("、") : "暂无归属项目"}</p></div></div>}
         {permissions && <div className="web-auth-authorized-models"><h3>已授权模型</h3>{account.role === "admin" ? <p className="web-auth-hint">管理员默认拥有全部模型。</p> : visibleModelGroups.length ? visibleModelGroups.map((group) => <div className="web-auth-model-group" key={`visible-${group.key}`}><h4>{group.title}</h4><p>{group.options.map((option) => option.id).join("、")}</p></div>) : <p className="web-auth-hint">暂无已授权模型，请联系管理员开通服务权限。</p>}</div>}
         <div className="web-auth-default-model">
           <label htmlFor="web-auth-default-model">个人默认模型</label>
@@ -627,7 +675,7 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
       </section>}
       {accessKeysOnly && <section id="keys" className="web-auth-section">
         <h2>API Key</h2>
-        <p className="web-auth-hint">API Key 用于程序调用 Web 服务，权限不能超过当前账号授权。创建时需验证当前密码，密钥明文只展示一次。</p>
+        <p className="web-auth-hint">API Key 用于程序调用 Web 服务，权限不能超过当前账号授权。创建和修改权限时需验证当前密码，密钥明文只展示一次。</p>
         {accessKeyError && <p className="web-auth-error" role="alert">{accessKeyError}</p>}
         {accessKeyMessage && <p className="web-auth-message" role="status">{accessKeyMessage}</p>}
         {accessKeyPlaintext && <div className="web-auth-key-secret"><code>{accessKeyPlaintext}</code><button className="web-auth-submit web-auth-key-copy" type="button" title="复制 API Key" aria-label="复制 API Key" onClick={() => { void navigator.clipboard?.writeText(accessKeyPlaintext).then(() => setAccessKeyMessage("API Key 已复制。"), () => setAccessKeyError("复制失败，请手动复制密钥。")); }}><Copy size={16} aria-hidden="true" /></button></div>}
@@ -656,6 +704,14 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
           <p>范围：{item.scopes.map((scope) => ACCESS_KEY_SCOPES.find(([key]) => key === scope)?.[1] || scope).join("、")}</p>
           <p>Agent：{item.allowed_agents === null ? "继承账号授权" : item.allowed_agents.length ? item.allowed_agents.join("、") : "无"}；项目：{item.project_ids === null ? "继承账号授权" : item.project_ids.length ? item.project_ids.map((id) => projectNames[id] || id).join("、") : "无"}</p>
           <p className="web-auth-key-meta">创建 {new Date(item.created_at).toLocaleString()} · 到期 {item.expires_at ? new Date(item.expires_at).toLocaleString() : "永久"} · 最近使用 {item.last_used_at ? new Date(item.last_used_at).toLocaleString() : "从未"}</p>
+          {item.status === "active" && editingAccessKeyId !== item.id && <button className="web-auth-secondary" type="button" onClick={() => beginEditAccessKey(item)} disabled={accessKeyBusy}>修改权限</button>}
+          {item.status === "active" && editingAccessKeyId === item.id && <form className="web-auth-key-form" onSubmit={(event) => void saveAccessKeyPermissions(event, item.id)}>
+            <fieldset className="web-auth-key-scopes web-auth-key-scope-grid"><legend>操作范围</legend>{ACCESS_KEY_SCOPES.map(([scope, label]) => <label className="web-auth-grant-toggle" key={scope}><span>{label}<small>{scope}</small></span><input type="checkbox" checked={editAccessKeyScopes.includes(scope)} onChange={(event) => setEditAccessKeyScopes((selected) => event.target.checked ? [...new Set([...selected, scope])] : selected.filter((value) => value !== scope))} /></label>)}</fieldset>
+            <fieldset className="web-auth-key-scopes"><legend>Agent 范围</legend><label className="web-auth-grant-toggle"><span>限制到指定 Agent</span><input type="checkbox" checked={editAccessKeyAgentsLimited} onChange={(event) => setEditAccessKeyAgentsLimited(event.target.checked)} /></label>{editAccessKeyAgentsLimited && <div className="web-auth-key-options">{agentNames.map((name) => <label className="web-auth-grant-toggle" key={name}><span>{name}</span><input type="checkbox" checked={editAccessKeyAgents.includes(name)} onChange={(event) => setEditAccessKeyAgents((selected) => event.target.checked ? [...new Set([...selected, name])] : selected.filter((value) => value !== name))} /></label>)}</div>}</fieldset>
+            <fieldset className="web-auth-key-scopes"><legend>项目范围</legend><label className="web-auth-grant-toggle"><span>限制到指定项目</span><input type="checkbox" checked={editAccessKeyProjectsLimited} onChange={(event) => setEditAccessKeyProjectsLimited(event.target.checked)} /></label>{editAccessKeyProjectsLimited && <div className="web-auth-key-options">{permissions?.projects.map((id) => <label className="web-auth-grant-toggle" key={id}><span>{projectNames[id] || id}</span><input type="checkbox" checked={editAccessKeyProjects.includes(id)} onChange={(event) => setEditAccessKeyProjects((selected) => event.target.checked ? [...new Set([...selected, id])] : selected.filter((value) => value !== id))} /></label>)}</div>}</fieldset>
+            <label>当前密码<input type="password" value={editAccessKeyPassword} onChange={(event) => setEditAccessKeyPassword(event.target.value)} required autoComplete="current-password" /></label>
+            <div className="web-auth-actions"><button className="web-auth-submit" type="submit" disabled={accessKeyBusy || editAccessKeyScopes.length === 0}>{accessKeyBusy ? "处理中…" : "保存权限"}</button><button className="web-auth-secondary" type="button" onClick={() => setEditingAccessKeyId(null)} disabled={accessKeyBusy}>取消</button></div>
+          </form>}
           {item.status === "active" && <button className="web-auth-danger" type="button" onClick={() => void revokeAccessKey(item.id)} disabled={accessKeyBusy}>撤销</button>}
         </article>) : <p className="web-auth-hint">暂无 API Key。</p>}</div>
       </section>}
@@ -668,9 +724,9 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
             <span>{accountLabel(item.account_id)}</span>
             {draft && <div className="web-auth-request-grant">
               <p className="web-auth-request-note">请在此申请条目中填写批准后的 Agent、额度和并发范围。</p>
-              <label className="web-auth-request-grant-toggle"><span>全部 Agent</span><input aria-label={`全部 Agent（${accountLabel(item.account_id)}）`} type="checkbox" checked={draft.all_agents} onChange={(event) => updateServiceGrantDraft(item, { all_agents: event.target.checked, allowed_agents: event.target.checked ? [] : draft.allowed_agents })} /></label>
+              <label className="web-auth-request-grant-toggle"><span>全部平台 Agent</span><input aria-label={`全部平台 Agent（${accountLabel(item.account_id)}）`} type="checkbox" checked={draft.all_agents} onChange={(event) => updateServiceGrantDraft(item, { all_agents: event.target.checked, allowed_agents: event.target.checked ? [] : draft.allowed_agents })} /></label>
               {!draft.all_agents && <label>Agent（逗号分隔）<input aria-label={`授权 Agent（${accountLabel(item.account_id)}）`} value={draft.allowed_agents.join(", ")} onChange={(event) => updateServiceGrantDraft(item, { allowed_agents: event.target.value.split(",").map((value) => value.trim()).filter(Boolean) })} placeholder="例如 writer, reviewer" /></label>}
-              {draft.all_agents && <p className="web-auth-request-note">批准后可使用当前及未来配置的全部 Agent。</p>}
+              {draft.all_agents && <p className="web-auth-request-note">批准后可使用当前及未来配置的全部内置与全局 Agent；项目内 Agent 随项目访问权使用。</p>}
               {modelScopeFieldset(draft.allowed_models || [], (models) => updateServiceGrantDraft(item, { allowed_models: models }), item.id)}
               <div className="web-auth-request-grant-fields">
                 <label>月 Token 额度<input aria-label={`月 Token 额度（${accountLabel(item.account_id)}）`} type="number" min={0} value={draft.monthly_quota} onChange={(event) => updateServiceGrantDraft(item, { monthly_quota: Number(event.target.value) })} /></label>
@@ -687,24 +743,25 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
         <h2>账号授权管理</h2>
         <div className="web-auth-account-picker">
           <div className="web-auth-inline"><select aria-label="选择账号" value={managedAccountId} disabled={permissionBusy} onChange={(event) => { const next = event.target.value; setManagedAccountId(next); void loadManagedAuthorization(next); }}><option value="">选择账号</option>{adminAccounts.map((item) => <option key={item.id} value={item.id}>{item.display_name}（{item.login} · {item.email}）</option>)}</select></div>
-          <div className="web-auth-account-save"><button className="web-auth-submit" type="button" onClick={() => void saveManagedAuthorization()} disabled={!managedGrant || permissionBusy}>保存账号授权</button></div>
+          <div className="web-auth-account-save"><button className="web-auth-submit" type="button" onClick={() => void saveManagedAuthorization()} disabled={!managedGrant || permissionBusy || (managedGrant.service_enabled && !managedGrantHasServiceScope)}>保存账号授权</button></div>
         </div>
         <p className="web-auth-hint">选择账号后自动载入其当前授权，无需再次确认。</p>
         {managedGrant && <div className="web-auth-grant-form">
           <label className="web-auth-grant-toggle"><span>API 使用资格</span><input type="checkbox" checked={managedGrant.api_enabled} onChange={(event) => setManagedGrant({ ...managedGrant, api_enabled: event.target.checked })} /></label>
           <label className="web-auth-grant-toggle"><span>服务权限（Agent / 额度 / 并发）</span><input type="checkbox" checked={managedGrant.service_enabled} onChange={(event) => setManagedGrant({ ...managedGrant, service_enabled: event.target.checked })} /></label>
-          <p className="web-auth-hint">服务权限控制该账号可使用的模型、Agent、月 Token 额度与并发上限。</p>
+          <p className="web-auth-hint">服务权限控制该账号可使用的模型、平台 Agent、月 Token 额度与并发上限。项目内 Agent 随账号的项目访问权使用。</p>
           <fieldset className="web-auth-grant-limits" disabled={!managedGrant.service_enabled}>
             <label>月 Token 额度<input type="number" min={0} value={managedGrant.monthly_quota} onChange={(event) => setManagedGrant({ ...managedGrant, monthly_quota: Number(event.target.value) })} /></label>
             <p className="web-auth-hint">按每月输入与输出 Token 总量计；0 表示不设月 Token 上限。</p>
             <label>并发上限<input type="number" min={1} value={managedGrant.concurrency_limit} onChange={(event) => setManagedGrant({ ...managedGrant, concurrency_limit: Number(event.target.value) })} /></label>
           </fieldset>
-          <p id="web-auth-grant-scope-hint" className="web-auth-hint">{managedGrant.service_enabled ? "服务权限已开启，可调整下方范围。" : "未开启服务权限，下方模型、Agent、月 Token 额度与并发上限不生效。"}</p>
+          <p id="web-auth-grant-scope-hint" className="web-auth-hint">{!managedGrant.service_enabled ? "未开启服务权限，下方模型、Agent、月 Token 额度与并发上限不生效。" : managedGrantHasServiceScope ? "服务权限已开启，可调整下方范围。" : "请至少勾选一个平台 Agent、授权一个模型、设置月 Token 额度，或将并发上限设为 2 以上。"}</p>
           <fieldset className="web-auth-grant-scope" disabled={!managedGrant.service_enabled}>
-            <label className="web-auth-grant-toggle"><span>全部 Agent</span><input type="checkbox" checked={managedGrant.all_agents} onChange={(event) => setManagedGrant({ ...managedGrant, all_agents: event.target.checked, allowed_agents: event.target.checked ? [] : managedGrant.allowed_agents })} /></label>
-            {managedGrant.all_agents ? <p className="web-auth-hint">已授权当前及未来配置的全部 Agent。</p> : <div className="web-auth-agent-picker"><label htmlFor="web-auth-agent-search">授权 Agent</label><div className="web-auth-agent-tags">{managedGrant.allowed_agents.map((name) => <span className="web-auth-agent-tag" key={name}>{name}<button type="button" aria-label={`移除 ${name}`} onClick={() => setManagedGrant({ ...managedGrant, allowed_agents: managedGrant.allowed_agents.filter((agent) => agent !== name) })}>×</button></span>)}</div><input id="web-auth-agent-search" aria-label="搜索或输入 Agent 名称" placeholder="输入名称搜索，或回车添加自定义名称" value={agentSearch} onFocus={() => setAgentSearchOpen(true)} onBlur={() => setAgentSearchOpen(false)} onChange={(event) => { setAgentSearch(event.target.value); setAgentSearchOpen(true); }} onKeyDown={(event) => { if (event.key === "Escape") setAgentSearchOpen(false); if (event.key === "Enter") { event.preventDefault(); addManagedAgent(agentSearch); } }} />{agentSearchOpen && <div className="web-auth-agent-options" role="listbox" aria-label="Agent 搜索结果">{agentNames.filter((name) => name.toLowerCase().includes(agentSearch.trim().toLowerCase()) && !managedGrant.allowed_agents.includes(name)).map((name) => <button type="button" role="option" aria-selected="false" key={name} onMouseDown={(event) => event.preventDefault()} onClick={() => addManagedAgent(name)}>{name}</button>)}{agentSearch.trim() ? <button type="button" role="option" aria-selected="false" onMouseDown={(event) => event.preventDefault()} onClick={() => addManagedAgent(agentSearch)}>添加“{agentSearch.trim()}”</button> : agentNames.length === 0 ? <span className="web-auth-agent-empty">暂无可选 Agent，可输入名称后回车添加。</span> : null}</div>}</div>}
+            {managedAccountIsAdmin ? <p className="web-auth-hint">管理员角色始终可使用全部内置与全局 Agent，账号 Agent 范围不限制管理员。</p> : <><p className="web-auth-hint">默认授权全部内置与全局 Agent；限制后，仅能使用勾选的 Agent。</p>
+              <label className="web-auth-grant-toggle"><span>授权Agent选择</span><input type="checkbox" checked={!managedGrant.all_agents} onChange={(event) => setManagedGrant({ ...managedGrant, all_agents: !event.target.checked, allowed_agents: event.target.checked ? managedGrant.allowed_agents : [] })} /></label>
+              {!managedGrant.all_agents && (agentCatalogLoaded ? agentNames.length ? <div className="web-auth-key-options web-auth-platform-agent-options">{agentNames.map((name) => <label className="web-auth-grant-toggle" key={name}><input type="checkbox" checked={managedGrant.allowed_agents.includes(name)} onChange={(event) => setManagedGrant({ ...managedGrant, allowed_agents: event.target.checked ? [...new Set([...managedGrant.allowed_agents, name])] : managedGrant.allowed_agents.filter((agent) => agent !== name) })} /><span>{name}</span></label>)}{managedGrant.allowed_agents.some((name) => !agentNames.includes(name)) && <p className="web-auth-hint">旧授权中包含当前不属于内置或全局范围的 Agent，保存时会清除这些条目。</p>}</div> : <p className="web-auth-hint">暂无可授权的内置或全局 Agent。</p> : <p className="web-auth-hint">正在加载平台 Agent…</p>)}</>}
             <details className="web-auth-model-scope">
-              <summary><span>授权模型</span><span className="web-auth-model-count">已选 {selectedModelCount(managedGrant.allowed_models)} / {allModelScopes.length}</span></summary>
+              <summary><span>授权模型</span><span className="web-auth-model-count">已选 {selectedModelCount(managedGrant.allowed_models, managedAccountIsAdmin)} / {allModelScopes.length}</span></summary>
               {managedAccountIsAdmin && <p className="web-auth-hint">管理员账号默认拥有全部模型，下面的模型范围仅对普通用户生效。</p>}
               {!managedAccountIsAdmin && modelScopeControls(managedGrant.allowed_models, (models) => setManagedGrant({ ...managedGrant, allowed_models: models }))}
               {modelGroups.length ? modelGroups.map((group) => <details className="web-auth-model-group" key={group.key}>

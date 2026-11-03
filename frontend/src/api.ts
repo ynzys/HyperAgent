@@ -1084,6 +1084,7 @@ export type WebAccessKeyCreate = {
   project_ids?: string[] | null;
   expires_in_days: number | null;
 };
+export type WebAccessKeyUpdate = Pick<WebAccessKeyCreate, "password" | "scopes" | "allowed_agents" | "project_ids">;
 
 async function webAuthRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const method = (init?.method || "GET").toUpperCase();
@@ -1184,6 +1185,7 @@ const webAuth = {
   requestPermission: (kind: WebPermissionRequest["kind"], payload: Record<string, unknown>) => webAuthRequest<{ request: WebPermissionRequest }>("/me/permission-requests", { method: "POST", body: JSON.stringify({ kind, payload }) }),
   accessKeys: () => webCatalogRequest<{ items: WebAccessKey[] }>("/me/access-keys"),
   createAccessKey: (input: WebAccessKeyCreate) => webCatalogRequest<{ access_key: string; item: WebAccessKey }>("/me/access-keys", { method: "POST", body: JSON.stringify(input) }),
+  updateAccessKey: (id: string, input: WebAccessKeyUpdate) => webCatalogRequest<{ item: WebAccessKey }>(`/me/access-keys/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(input) }),
   revokeAccessKey: (id: string) => webCatalogRequest<{ item: WebAccessKey }>(`/me/access-keys/${encodeURIComponent(id)}/revoke`, { method: "POST", body: "{}" }),
   login: (login: string, password: string) => webAuthRequest<WebAuthResponse>("/login", { method: "POST", body: JSON.stringify({ login, password }) }),
   loginMfa: (challenge_token: string, code: string) => webAuthRequest<{ account: WebAccount; csrf_token?: string }>("/login/mfa", { method: "POST", body: JSON.stringify({ challenge_token, code }) }),

@@ -17,6 +17,7 @@ from app.web_auth import (
     RegistrationEmailSender,
     SlidingWindowLimiter,
     SmtpDeliveryError,
+    _platform_agents_from_snapshot,
     _service_access_key_scope,
     create_web_auth_router,
 )
@@ -31,6 +32,17 @@ from app.models import Run, RunStatus
 
 
 ORIGIN = "http://testserver"
+
+
+def test_platform_agent_authorization_uses_frozen_profile_scopes():
+    assert _platform_agents_from_snapshot({
+        "profiles": [
+            {"name": "project-writer", "scope": "project"},
+            {"name": "global-reviewer", "scope": "global"},
+            {"name": "built-in", "scope": "distribution"},
+        ],
+    }) == {"global-reviewer", "built-in"}
+    assert _platform_agents_from_snapshot({"refs": ["agent:legacy"]}) == {"legacy"}
 
 
 def test_access_key_scope_maps_conversation_attachment_upload_routes():
@@ -737,6 +749,40 @@ def test_web_access_keys_are_one_time_scoped_hashed_and_owner_managed(tmp_path):
         foreign_project = client.post("/api/web/v1/me/access-keys", headers=_csrf(client), json={**payload, "project_ids": ["project-b"]})
         assert foreign_project.status_code == 404
 
+        bad_update_password = client.put(
+            f"/api/web/v1/me/access-keys/{item['id']}", headers=_csrf(client),
+            json={"password": "wrong-password", "scopes": ["sessions:read"]},
+        )
+        assert bad_update_password.status_code == 403
+        invalid_update_scope = client.put(
+            f"/api/web/v1/me/access-keys/{item['id']}", headers=_csrf(client),
+            json={"password": "a-long-test-password", "scopes": ["admin:all"]},
+        )
+        assert invalid_update_scope.status_code == 422
+        excessive_update_agent = client.put(
+            f"/api/web/v1/me/access-keys/{item['id']}", headers=_csrf(client),
+            json={"password": "a-long-test-password", "scopes": ["sessions:read"], "allowed_agents": ["admin-agent"]},
+        )
+        assert excessive_update_agent.status_code == 409
+        updated = client.put(
+            f"/api/web/v1/me/access-keys/{item['id']}", headers=_csrf(client),
+            json={"password": "a-long-test-password", "scopes": ["sessions:read"], "allowed_agents": ["writer"], "project_ids": ["project-a"]},
+        )
+        assert updated.status_code == 200
+        assert updated.json()["item"]["scopes"] == ["sessions:read"]
+        assert store.authenticate_service_access_key(plaintext)["scopes"] == ["sessions:read"]
+        updated_bearer_client = TestClient(app)
+        try:
+            assert updated_bearer_client.get("/api/web/v1/projects", headers={"Authorization": f"Bearer {plaintext}"}).status_code == 403
+            assert updated_bearer_client.get("/api/web/v1/conversations/chat-a", headers={"Authorization": f"Bearer {plaintext}"}).status_code == 200
+        finally:
+            updated_bearer_client.close()
+        assert "access_key.permissions_updated" in [
+            row["action"] for row in store._conn.execute(
+                "SELECT action FROM web_audit_events WHERE account_id=?", (alice_id,),
+            ).fetchall()
+        ]
+
         permanent_payload = {key: value for key, value in payload.items() if key != "expires_in_days"}
         permanent = client.post("/api/web/v1/me/access-keys", headers=_csrf(client), json=permanent_payload)
         assert permanent.status_code == 200
@@ -1248,7 +1294,13 @@ def test_web_agent_catalog_is_scoped_to_service_grant_and_project_owner(tmp_path
         def catalog(self, project=None):
             writer = AgentDescriptor(name="writer", version="1", description="Writer", scope="distribution", source="builtin", content_hash="a", capability_hash="b", resource_count=0, effective=True)
             analyst = AgentDescriptor(name="analyst", version="1", description="Analyst", scope="distribution", source="builtin", content_hash="c", capability_hash="d", resource_count=0, effective=True)
-            return AgentCatalogResponse(distribution_agents=[writer, analyst], effective_agents=[writer, analyst], catalog_hash="catalog")
+            project_agent = AgentDescriptor(name="project-agent", version="1", description="Project Agent", scope="project", source="local", content_hash="e", capability_hash="f", resource_count=0, effective=True)
+            return AgentCatalogResponse(
+                distribution_agents=[writer, analyst],
+                project_agents=[project_agent] if project else [],
+                effective_agents=[writer, analyst, *([project_agent] if project else [])],
+                catalog_hash="catalog",
+            )
 
     catalog = _ProjectCatalog()
     app = FastAPI()
@@ -1266,6 +1318,10 @@ def test_web_agent_catalog_is_scoped_to_service_grant_and_project_owner(tmp_path
         assert response.status_code == 200
         assert [item["name"] for item in response.json()["effective_agents"]] == ["writer"]
         assert [item["name"] for item in response.json()["distribution_agents"]] == ["writer"]
+        project_response = client.get("/api/web/v1/agents", params={"project_id": "project-a"})
+        assert project_response.status_code == 200
+        assert [item["name"] for item in project_response.json()["effective_agents"]] == ["writer", "project-agent"]
+        assert [item["name"] for item in project_response.json()["project_agents"]] == ["project-agent"]
         assert client.get("/api/web/v1/agents", params={"project_id": "foreign-project"}).status_code == 404
 
         bob_id = _active_account(store, client, login="bob")
@@ -1286,10 +1342,11 @@ def test_web_message_run_requires_owner_service_grant_and_authorized_agent(tmp_p
     class _Service(_RunService):
         async def start(self, conversation_id, content, capability_refs=(), attachment_ids=(), **kwargs):
             calls.append((conversation_id, content, capability_refs, kwargs))
+            run_id = f"run-{len(calls)}"
             return (
-                SimpleNamespace(id="message-new", conversation_id=conversation_id, run_id="run-new", role="user", content=content, state="complete", created_at=None, completed_at=None),
+                SimpleNamespace(id=f"message-{len(calls)}", conversation_id=conversation_id, run_id=run_id, role="user", content=content, state="complete", created_at=None, completed_at=None),
                 Run(
-                    id="run-new", conversation_id=conversation_id, trigger_message_id="message-new", sequence=2,
+                    id=run_id, conversation_id=conversation_id, trigger_message_id=f"message-{len(calls)}", sequence=len(calls) + 1,
                     status=RunStatus.RUNNING,
                     capability_snapshot={
                         "version": "capability_snapshot.v1", "revision": 2,
@@ -1300,39 +1357,58 @@ def test_web_message_run_requires_owner_service_grant_and_authorized_agent(tmp_p
                 False,
             )
 
+    class _AgentManager:
+        def resolve(self, name, _project=None):
+            return SimpleNamespace(scope="project" if name == "writer" and project_override[0] else "distribution")
+
+    project_override = [True]
+
     app = FastAPI()
     app.state.web_public_origin = ORIGIN
     app.include_router(create_web_auth_router(
         store, public_origin=ORIGIN, secure_cookies=False,
-        runtime_store=catalog, runtime_service=_Service(),
+        runtime_store=catalog, runtime_service=_Service(), agent_manager=_AgentManager(),
     ))
     client = TestClient(app)
     try:
         account_id = _active_account(store, client, login="alice")
         store.set_project_owner("project-a", account_id)
         store.set_service_grant(
-            account_id, api_enabled=False, service_enabled=True, allowed_agents=["writer"],
+            account_id, api_enabled=False, service_enabled=True, allowed_agents=[],
             allowed_models=[model_scope_key("profile-a", "model-a")], monthly_quota=0, concurrency_limit=1, actor_account_id=account_id,
         )
         headers = _csrf(client)
+        project_allowed = client.post("/api/web/v1/conversations/chat-a/messages", headers=headers,
+                                      json={"content": "project agent", "capability_refs": ["agent:writer"]})
+        assert project_allowed.status_code == 200
+        assert calls[-1][2] == ("agent:writer",)
+        project_override[0] = False
         denied = client.post("/api/web/v1/conversations/chat-a/messages", headers=headers,
                              json={"content": "hello", "capability_refs": ["agent:analyst"]})
         assert denied.status_code == 403
-        assert calls == []
+        assert len(calls) == 1
+
+        denied_platform_writer = client.post("/api/web/v1/conversations/chat-a/messages", headers=headers,
+                                             json={"content": "platform agent", "capability_refs": ["agent:writer"]})
+        assert denied_platform_writer.status_code == 403
+        store.set_service_grant(
+            account_id, api_enabled=False, service_enabled=True, allowed_agents=["writer"],
+            allowed_models=[model_scope_key("profile-a", "model-a")], monthly_quota=0, concurrency_limit=1, actor_account_id=account_id,
+        )
 
         allowed = client.post("/api/web/v1/conversations/chat-a/messages", headers=headers,
                               json={"content": "hello", "capability_refs": ["agent:writer"]})
         assert allowed.status_code == 200
-        assert allowed.json()["run"]["id"] == "run-new"
-        assert allowed.json()["run"]["sequence"] == 2
+        assert allowed.json()["run"]["id"] == "run-2"
+        assert allowed.json()["run"]["sequence"] == 3
         assert allowed.json()["run"]["capability_summary"]["model_id"] == "model-a"
         assert "capability_snapshot" not in allowed.json()["run"]
-        assert calls[0][2] == ("agent:writer",)
+        assert calls[1][2] == ("agent:writer",)
         reservation = store._conn.execute(
-            "SELECT status,run_id FROM web_run_quota_reservations WHERE account_id=?",
+            "SELECT status,run_id FROM web_run_quota_reservations WHERE account_id=? AND run_id='run-2'",
             (account_id,),
         ).fetchone()
-        assert tuple(reservation) == ("reserved", "run-new")
+        assert tuple(reservation) == ("reserved", "run-2")
 
         store.set_service_grant(
             account_id, api_enabled=False, service_enabled=True, allowed_agents=["writer"],
@@ -1351,7 +1427,7 @@ def test_web_message_run_requires_owner_service_grant_and_authorized_agent(tmp_p
                                  json={"content": "blocked", "capability_refs": ["agent:writer"]})
         assert over_quota.status_code == 429
         assert "quota" in over_quota.json()["detail"].lower()
-        assert len(calls) == 1
+        assert len(calls) == 2
 
         _active_account(store, client, login="bob")
         foreign = client.post("/api/web/v1/conversations/chat-a/messages", headers=_csrf(client),

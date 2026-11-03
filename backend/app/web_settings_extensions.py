@@ -16,12 +16,26 @@ from fastapi.responses import JSONResponse
 from .web_access import TAVILY_API_KEY_ENV
 
 
-def agent_use_catalog(catalog, allowed_names: set[str] | None) -> dict:
+def agent_use_catalog(
+    catalog, allowed_names: set[str] | None, *, include_project_agents: bool = True,
+    key_allowed_names: set[str] | None = None,
+) -> dict:
     fields = {"name", "version", "description", "scope", "source", "status", "content_hash",
               "capability_hash", "resource_count", "mcp_requirements", "overrides", "overridden_by", "effective"}
+    def visible(item, group: str) -> bool:
+        if item.status != "ready":
+            return False
+        if group == "project_agents":
+            return include_project_agents and (key_allowed_names is None or item.name in key_allowed_names)
+        if allowed_names is None:
+            return key_allowed_names is None or item.name in key_allowed_names
+        if group == "effective_agents" and item.scope == "project":
+            return include_project_agents and (key_allowed_names is None or item.name in key_allowed_names)
+        return item.name in allowed_names and (key_allowed_names is None or item.name in key_allowed_names)
+
     return {**{
         group: [item.model_dump(mode="json", include=fields) for item in getattr(catalog, group)
-                if item.status == "ready" and (allowed_names is None or item.name in allowed_names)]
+                if visible(item, group)]
         for group in ("distribution_agents", "global_agents", "project_agents", "effective_agents")
     }, "catalog_hash": catalog.catalog_hash}
 

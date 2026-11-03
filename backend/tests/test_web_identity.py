@@ -700,6 +700,29 @@ def test_service_grant_without_scope_is_never_treated_as_effective(tmp_path):
         store.close()
 
 
+def test_admin_service_grant_accepts_default_all_model_scope(tmp_path):
+    store = WebIdentityStore(tmp_path / "web-security.sqlite3")
+    try:
+        admin = store.bootstrap_admin(
+            login="admin", email="admin@example.com", display_name="Admin", password="admin-password-123"
+        )
+        assert admin is not None
+
+        grant = store.set_service_grant(
+            admin.id, api_enabled=False, service_enabled=True, allowed_agents=[], allowed_models=[],
+            monthly_quota=0, concurrency_limit=1, actor_account_id=admin.id,
+        )
+        assert grant.service_enabled is True
+        assert grant.allowed_models == ()
+
+        request = store.create_permission_request(admin.id, kind="service_grant", payload={})
+        reviewed = store.review_permission_request(request.id, approved=True, reviewer_id=admin.id)
+        assert reviewed.status == "approved"
+        assert store.service_grant(admin.id).service_enabled is True
+    finally:
+        store.close()
+
+
 def test_service_grant_approval_rejects_unbounded_applicant_scope(tmp_path):
     store = WebIdentityStore(tmp_path / "web-security.sqlite3")
     try:

@@ -1416,6 +1416,55 @@ class WebIdentityStore:
             ).fetchall()
         return [self._access_key_payload(row) for row in rows]
 
+    def update_service_access_key(
+        self, account_id: str, key_id: str, *, scopes: list[str], allowed_agents: list[str] | None,
+        project_ids: list[str] | None, actor_account_id: str,
+    ) -> dict[str, object]:
+        normalized_scopes = sorted(set(scopes))
+        agents = sorted(set(allowed_agents)) if allowed_agents is not None else None
+        projects = sorted(set(project_ids)) if project_ids is not None else None
+        now = _stamp(_utcnow())
+        with self._lock:
+            try:
+                self._conn.execute("BEGIN IMMEDIATE")
+                account = self._conn.execute(
+                    "SELECT a.status,a.role,g.api_enabled,g.service_enabled,g.allowed_agents,g.all_agents "
+                    "FROM web_accounts a LEFT JOIN account_service_grants g ON g.account_id=a.id WHERE a.id=?",
+                    (account_id,),
+                ).fetchone()
+                row = self._conn.execute(
+                    "SELECT * FROM service_access_keys WHERE id=? AND owner_account_id=?",
+                    (key_id, account_id),
+                ).fetchone()
+                if row is None:
+                    raise KeyError("Access Key not found")
+                if row["revoked_at"] is not None or (row["expires_at"] is not None and row["expires_at"] <= now):
+                    raise IdentityError("Only active access Keys can be updated")
+                if account is None or account["status"] != "active" or not account["api_enabled"] or not account["service_enabled"]:
+                    raise IdentityError("API and service access must remain enabled to update an access Key")
+                granted_agents = set(json.loads(account["allowed_agents"] or "[]"))
+                if account["role"] != "admin" and agents is not None and not account["all_agents"] and not set(agents).issubset(granted_agents):
+                    raise IdentityError("Access Key Agent scope exceeds the account grant")
+                self._conn.execute(
+                    "UPDATE service_access_keys SET scopes=?,allowed_agents=?,project_ids=? WHERE id=? AND owner_account_id=?",
+                    (json.dumps(normalized_scopes), json.dumps(agents) if agents is not None else None,
+                     json.dumps(projects) if projects is not None else None, key_id, account_id),
+                )
+                self._conn.execute(
+                    "UPDATE web_accounts SET authz_revision=authz_revision+1,updated_at=? WHERE id=?",
+                    (now, account_id),
+                )
+                self._conn.execute(
+                    "INSERT INTO web_audit_events(id,actor_account_id,account_id,action,result,created_at) VALUES(?,?,?,?,?,?)",
+                    (str(uuid.uuid4()), actor_account_id, account_id, "access_key.permissions_updated", "success", now),
+                )
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+            updated = self._conn.execute("SELECT * FROM service_access_keys WHERE id=?", (key_id,)).fetchone()
+        return self._access_key_payload(updated)
+
     def revoke_service_access_key(self, account_id: str, key_id: str, *, actor_account_id: str) -> dict[str, object]:
         now = _stamp(_utcnow())
         with self._lock:
@@ -1649,16 +1698,19 @@ class WebIdentityStore:
         all_agents = bool(all_agents)
         if all_agents:
             agents = []
-        if service_enabled and not (all_agents or agents or models or monthly_quota > 0 or concurrency_limit > 1):
-            raise IdentityError(
-                "Service permission needs at least one Agent, model, quota or a concurrency limit above 1"
-            )
         now = _stamp(_utcnow())
         with self._lock:
             try:
                 self._conn.execute("BEGIN IMMEDIATE")
-                if self._conn.execute("SELECT 1 FROM web_accounts WHERE id=?", (account_id,)).fetchone() is None:
+                account = self._conn.execute("SELECT role FROM web_accounts WHERE id=?", (account_id,)).fetchone()
+                if account is None:
                     raise IdentityError("Account is unavailable")
+                if service_enabled and account["role"] != "admin" and not (
+                    all_agents or agents or models or monthly_quota > 0 or concurrency_limit > 1
+                ):
+                    raise IdentityError(
+                        "Service permission needs at least one Agent, model, quota or a concurrency limit above 1"
+                    )
                 self._conn.execute(
                     "INSERT INTO account_service_grants(account_id,api_enabled,service_enabled,allowed_agents,allowed_models,monthly_quota,concurrency_limit,all_agents,revision,updated_at) "
                     "VALUES(?,?,?,?,?,?,?,?,1,?) ON CONFLICT(account_id) DO UPDATE SET api_enabled=excluded.api_enabled,service_enabled=excluded.service_enabled,allowed_agents=excluded.allowed_agents,allowed_models=excluded.allowed_models,monthly_quota=excluded.monthly_quota,concurrency_limit=excluded.concurrency_limit,all_agents=excluded.all_agents,revision=account_service_grants.revision+1,updated_at=excluded.updated_at",
@@ -1829,6 +1881,8 @@ class WebIdentityStore:
         Runs inside the caller's transaction; it must not open a new one.
         """
         current = self._conn.execute("SELECT * FROM account_service_grants WHERE account_id=?", (account_id,)).fetchone()
+        account = self._conn.execute("SELECT role FROM web_accounts WHERE id=?", (account_id,)).fetchone()
+        account_is_admin = account is not None and account["role"] == "admin"
         api_enabled = bool(current["api_enabled"]) if current is not None else False
         service_enabled = bool(current["service_enabled"]) if current is not None else False
         agents = list(json.loads(current["allowed_agents"])) if current is not None else []
@@ -1870,7 +1924,7 @@ class WebIdentityStore:
         # Approving a service request with nothing to grant would create an enabled-but-empty
         # grant that blocks future requests while giving the user no capability. Refuse instead.
         if kind == "service_grant" and not (
-            all_agents or clean_agents or clean_models or quota > 0 or concurrency > 1
+            account_is_admin or all_agents or clean_agents or clean_models or quota > 0 or concurrency > 1
         ):
             raise IdentityError(
                 "Service permission needs at least one Agent, model, quota or a concurrency limit above 1"

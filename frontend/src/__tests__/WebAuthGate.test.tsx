@@ -4,7 +4,7 @@ import { api, type WebAccessKey, type WebAccount, type WebPermissionRequest } fr
 import { WebAuthGate } from "../WebAuthGate";
 
 vi.mock("../api", () => ({ api: { availableAgents: vi.fn(), profiles: vi.fn(), profileModels: vi.fn(), projects: vi.fn(), webAuth: {
-  me: vi.fn(), login: vi.fn(), loginMfa: vi.fn(), permissions: vi.fn(), defaultModel: vi.fn(), saveDefaultModel: vi.fn(), changePassword: vi.fn(), accessKeys: vi.fn(), createAccessKey: vi.fn(), revokeAccessKey: vi.fn(), smtpSettings: vi.fn(), adminPermissionRequests: vi.fn(), adminAccounts: vi.fn(), adminAuthorization: vi.fn(), saveAuthorization: vi.fn(), reviewPermission: vi.fn(), adminMfaStatus: vi.fn(), beginAdminMfaEnrollment: vi.fn(), confirmAdminMfaEnrollment: vi.fn(), disableAdminMfa: vi.fn(),
+  me: vi.fn(), login: vi.fn(), loginMfa: vi.fn(), permissions: vi.fn(), defaultModel: vi.fn(), saveDefaultModel: vi.fn(), changePassword: vi.fn(), accessKeys: vi.fn(), createAccessKey: vi.fn(), updateAccessKey: vi.fn(), revokeAccessKey: vi.fn(), smtpSettings: vi.fn(), adminPermissionRequests: vi.fn(), adminAccounts: vi.fn(), adminAuthorization: vi.fn(), saveAuthorization: vi.fn(), reviewPermission: vi.fn(), adminMfaStatus: vi.fn(), beginAdminMfaEnrollment: vi.fn(), confirmAdminMfaEnrollment: vi.fn(), disableAdminMfa: vi.fn(),
   logout: vi.fn(),
 } } }));
 
@@ -26,6 +26,7 @@ describe("embedded Web account settings", () => {
     vi.mocked(api.webAuth.accessKeys).mockResolvedValue({ items: [] });
     vi.mocked(api.webAuth.createAccessKey).mockResolvedValue({ access_key: "ha.key_123.secret-once", item: accessKey });
     vi.mocked(api.webAuth.revokeAccessKey).mockResolvedValue({ item: { ...accessKey, status: "revoked", revoked_at: "2026-10-29T01:00:00Z" } });
+    vi.mocked(api.webAuth.updateAccessKey).mockResolvedValue({ item: { ...accessKey, scopes: ["runs:create", "sessions:read"] } });
     vi.mocked(api.webAuth.smtpSettings).mockResolvedValue({ host: "", port: 465, tls: "implicit", from_address: "", username: "", password_configured: false });
     vi.mocked(api.webAuth.adminMfaStatus).mockResolvedValue({ enabled: false });
     vi.mocked(api.webAuth.adminPermissionRequests).mockResolvedValue({ items: [] });
@@ -167,6 +168,21 @@ describe("embedded Web account settings", () => {
     expect(screen.queryByRole("button", { name: "撤销" })).not.toBeInTheDocument();
   });
 
+  it("edits permissions on an active access Key after password confirmation", async () => {
+    vi.mocked(api.webAuth.accessKeys).mockResolvedValue({ items: [accessKey] });
+    render(<WebAuthGate embedded accessKeysOnly embeddedAccount={account("user")} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "修改权限" }));
+    fireEvent.click(screen.getAllByRole("checkbox", { name: /读取会话/ }).at(-1)!);
+    fireEvent.change(screen.getAllByLabelText("当前密码").at(-1)!, { target: { value: "current-password" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存权限" }));
+
+    await waitFor(() => expect(api.webAuth.updateAccessKey).toHaveBeenCalledWith("key_123", expect.objectContaining({
+      password: "current-password",
+      scopes: ["runs:create", "sessions:read"],
+    })));
+  });
+
   it("offers authorized global and owned-project Agents when narrowing a user's Key", async () => {
     vi.mocked(api.projects).mockResolvedValue([{ id: "owned", display_name: "我的工程", canonical_path: "", trust_state: "trusted", archived: false, removed: false }]);
     vi.mocked(api.availableAgents).mockImplementation(async (id) => ({ effective_agents: [{ name: id ? "project-agent" : "shared-agent", status: "ready" }] } as never));
@@ -198,7 +214,7 @@ describe("embedded Web account settings", () => {
     });
     render(<WebAuthGate embedded embeddedAccount={account("user")} />);
 
-    expect(await screen.findByText("全部 Agent")).toBeInTheDocument();
+    expect(await screen.findByText("全部内置与全局 Agent")).toBeInTheDocument();
     expect(screen.queryByText("暂无已授权 Agent")).not.toBeInTheDocument();
   });
 
@@ -270,7 +286,7 @@ describe("embedded Web account settings", () => {
     expect(accountPicker!.compareDocumentPosition(grantForm!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     const modelDetails = screen.getByText("授权模型").closest("details");
-    const agentToggle = screen.getByText("全部 Agent").closest("label");
+    const agentToggle = screen.getByText("授权Agent选择").closest("label");
     expect(modelDetails).toBeInTheDocument();
     expect(agentToggle).toBeInTheDocument();
     expect(agentToggle!.compareDocumentPosition(modelDetails!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -280,6 +296,63 @@ describe("embedded Web account settings", () => {
     const providerDetails = screen.getByText(/OpenAI 兼容 · DeepSeek/).closest("details");
     expect(providerDetails).toBeInTheDocument();
     expect(providerDetails).not.toHaveAttribute("open");
+  });
+
+  it("lists platform Agents as checkboxes and saves only selected platform Agents", async () => {
+    vi.mocked(api.webAuth.adminAccounts).mockResolvedValue({ items: [account("user")] });
+    vi.mocked(api.webAuth.adminAuthorization).mockResolvedValue({
+      account: account("user"),
+      grant: { ...permissions.grant, service_enabled: true, allowed_agents: ["legacy-project-agent"] },
+    });
+    vi.mocked(api.availableAgents).mockResolvedValue({ effective_agents: [
+      { name: "built-in-agent", status: "ready" },
+      { name: "global-agent", status: "ready" },
+    ] } as never);
+    render(<WebAuthGate embedded embeddedAccount={account("admin")} />);
+
+    fireEvent.change(await screen.findByRole("combobox", { name: "选择账号" }), { target: { value: "account-1" } });
+
+    const builtIn = await screen.findByRole("checkbox", { name: "built-in-agent" });
+    const global = screen.getByRole("checkbox", { name: "global-agent" });
+    expect(screen.queryByLabelText("搜索内置或全局 Agent")).not.toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "授权Agent选择" })).toBeChecked();
+    expect(builtIn.compareDocumentPosition(builtIn.parentElement!.querySelector("span")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByText(/旧授权中包含当前不属于内置或全局范围的 Agent/)).toBeInTheDocument();
+    fireEvent.click(builtIn);
+    fireEvent.click(screen.getByRole("button", { name: "保存账号授权" }));
+
+    await waitFor(() => expect(api.webAuth.saveAuthorization).toHaveBeenCalledWith("account-1", expect.objectContaining({
+      allowed_agents: ["built-in-agent"],
+    })));
+    expect(global).not.toBeChecked();
+  });
+
+  it("counts an admin's default model scope as all models and accepts the service grant", async () => {
+    vi.mocked(api.webAuth.adminAccounts).mockResolvedValue({ items: [account("admin")] });
+    vi.mocked(api.webAuth.adminAuthorization).mockResolvedValue({
+      account: account("admin"),
+      grant: { ...permissions.grant, service_enabled: true },
+    });
+    vi.mocked(api.profiles).mockResolvedValue([{
+      id: "profile-1", name: "DeepSeek", provider: "openai_compatible", model: "deepseek-chat",
+      base_url: "https://example.test/v1", api_key_env: "KEY", temperature: 0.2, is_default: true,
+      api_key_configured: true,
+    }]);
+    vi.mocked(api.profileModels).mockResolvedValue({ base_url: "https://example.test/v1", models: ["deepseek-chat"], capabilities: [] });
+    render(<WebAuthGate embedded embeddedAccount={account("admin")} />);
+
+    fireEvent.change(await screen.findByRole("combobox", { name: "选择账号" }), { target: { value: "account-1" } });
+
+    const saveButton = await screen.findByRole("button", { name: "保存账号授权" });
+    expect(await screen.findByText("已选 1 / 1")).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: "授权Agent选择" })).not.toBeInTheDocument();
+    expect(screen.getByText("管理员角色始终可使用全部内置与全局 Agent，账号 Agent 范围不限制管理员。")).toBeInTheDocument();
+    expect(saveButton).toBeEnabled();
+    fireEvent.click(saveButton);
+    await waitFor(() => expect(api.webAuth.saveAuthorization).toHaveBeenCalledWith("account-1", expect.objectContaining({
+      allowed_models: [],
+      service_enabled: true,
+    })));
   });
 
   it("saves authorization by profile and model when model IDs collide across providers", async () => {
@@ -328,12 +401,13 @@ describe("embedded Web account settings", () => {
     const selector = await screen.findByRole("combobox", { name: "选择账号" });
     fireEvent.change(selector, { target: { value: "account-1" } });
     await waitFor(() => expect(api.webAuth.adminAuthorization).toHaveBeenCalledTimes(1));
-    fireEvent.click(screen.getByRole("checkbox", { name: "全部 Agent（Tester（tester））" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "全部平台 Agent（Tester（tester））" }));
     fireEvent.click(screen.getByRole("button", { name: "批准" }));
 
     await waitFor(() => expect(api.webAuth.adminAuthorization).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.getByLabelText("服务权限（Agent / 额度 / 并发）")).toBeChecked());
-    expect(screen.getByRole("checkbox", { name: "全部 Agent" })).toBeChecked();
+    expect(screen.queryByRole("checkbox", { name: "授权Agent选择" })).not.toBeInTheDocument();
+    expect(screen.getByText("管理员角色始终可使用全部内置与全局 Agent，账号 Agent 范围不限制管理员。")).toBeInTheDocument();
   });
 
   it("does not duplicate request statuses in a separate history list", async () => {

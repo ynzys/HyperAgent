@@ -147,6 +147,14 @@ class WebAccessKeyCreateBody(BaseModel):
     expires_in_days: int | None = Field(default=None, ge=1, le=MAX_ACCESS_KEY_TTL_DAYS)
 
 
+class WebAccessKeyUpdateBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    password: str = Field(min_length=1, max_length=128)
+    scopes: list[str] = Field(min_length=1, max_length=16)
+    allowed_agents: list[str] | None = Field(default=None, max_length=MAX_SERVICE_GRANT_ITEMS)
+    project_ids: list[str] | None = Field(default=None, max_length=10_000)
+
+
 class AccountDeletionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     password: str = Field(min_length=1, max_length=128)
@@ -722,6 +730,22 @@ def _account_payload(account: WebAccount, grant: AccountServiceGrant | None = No
     }
 
 
+def _platform_agents_from_snapshot(agent_snapshot: dict[str, object]) -> set[str]:
+    profiles = agent_snapshot.get("profiles")
+    snapshots = profiles if isinstance(profiles, list) else [agent_snapshot]
+    names: set[str] = set()
+    for profile in snapshots:
+        if not isinstance(profile, dict) or profile.get("scope") == "project":
+            continue
+        name = profile.get("name")
+        if isinstance(name, str) and name:
+            names.add(name)
+            continue
+        refs = profile.get("refs") if isinstance(profile.get("refs"), list) else []
+        names.update(ref.removeprefix("agent:") for ref in refs if isinstance(ref, str) and ref.startswith("agent:"))
+    return names
+
+
 def create_web_auth_router(
     store: WebIdentityStore,
     *,
@@ -984,6 +1008,29 @@ def create_web_auth_router(
             raise HTTPException(404, "Conversation not found")
         await _ensure_access_key_project(request, summary.project_id)
         return summary
+
+    async def requested_agent_scopes(project_id: str, names: set[str]) -> dict[str, str]:
+        if not names:
+            return {}
+        if agent_manager is None:
+            return {name: "distribution" for name in names}
+        # Callers have already established project ownership; resolve with project context
+        # so a project override is treated as a project-owned Agent.
+        try:
+            project = await asyncio.to_thread(runtime_store.project, project_id) if runtime_store is not None else None
+        except KeyError:
+            project = None
+        if project is None:
+            raise HTTPException(404, "Project not found")
+        scopes: dict[str, str] = {}
+        for name in names:
+            try:
+                profile = await asyncio.to_thread(agent_manager.resolve, name, project)
+            except ValueError as exc:
+                raise HTTPException(422, f"Unknown Agent '{name}'") from exc
+            scopes[name] = profile.scope
+        return scopes
+
     verify_limit = verify_limiter or SlidingWindowLimiter(limit=30, window_seconds=300)
     verify_token_limit = SlidingWindowLimiter(limit=8, window_seconds=3600)
     reset_limit = SlidingWindowLimiter(limit=5, window_seconds=3600)
@@ -1731,7 +1778,8 @@ def create_web_auth_router(
             grant = await asyncio.to_thread(store.service_grant, account.id)
             if not grant.service_enabled:
                 raise HTTPException(403, "Service access is not enabled")
-            if not grant.all_agents and body.agent_name not in grant.allowed_agents:
+            agent_scope = (await requested_agent_scopes(project_id, {body.agent_name}))[body.agent_name]
+            if agent_scope != "project" and not grant.all_agents and body.agent_name not in grant.allowed_agents:
                 raise HTTPException(403, "Agent is outside the authorized scope")
             account_allowed_models = await granted_model_scopes(grant)
             account_model_ids = {
@@ -1805,8 +1853,10 @@ def create_web_auth_router(
         if key_identity is not None and key_identity["allowed_agents"] is not None and body.agent_name not in key_identity["allowed_agents"]:
             raise HTTPException(403, "Agent is outside the access Key scope")
         account, grant, allowed_models = await model_access(request)
-        if grant is not None and (not grant.service_enabled or (not grant.all_agents and body.agent_name not in grant.allowed_agents)):
-            raise HTTPException(403, "Agent is outside the authorized scope")
+        if grant is not None:
+            agent_scope = (await requested_agent_scopes(project_id, {body.agent_name}))[body.agent_name]
+            if not grant.service_enabled or (agent_scope != "project" and not grant.all_agents and body.agent_name not in grant.allowed_agents):
+                raise HTTPException(403, "Agent is outside the authorized scope")
         all_scopes, models_by_profile = await available_model_scopes()
         permitted_scopes = all_scopes if allowed_models is None else allowed_models
         synchronized_ids = set(integration.get("model_ids") or [])
@@ -1928,17 +1978,14 @@ def create_web_auth_router(
         catalog = await asyncio.to_thread(agent_manager.catalog, project)
         key_identity = getattr(request.state, "web_service_access_key", None)
         key_allowed_names = set(key_identity["allowed_agents"]) if key_identity is not None and key_identity["allowed_agents"] is not None else None
-        if account.role == "admin" or grant.all_agents:
-            if key_allowed_names is None:
-                return agent_use_catalog(catalog, None)
-            allowed_names = key_allowed_names
-        else:
-            allowed_names = set(grant.allowed_agents)
-            if key_allowed_names is not None:
-                allowed_names.intersection_update(key_allowed_names)
-        effective = [item for item in catalog.effective_agents if item.name in allowed_names]
-        visible_names = {item.name for item in effective}
-        return agent_use_catalog(catalog, visible_names)
+        allowed_names = None if account.role == "admin" or grant.all_agents else set(grant.allowed_agents)
+        if key_allowed_names is not None and project is not None:
+            allowed_names = key_allowed_names if allowed_names is None else allowed_names.intersection(key_allowed_names)
+        return agent_use_catalog(
+            catalog, allowed_names,
+            include_project_agents=True,
+            key_allowed_names=key_allowed_names,
+        )
 
     @catalog_router.get("/models")
     async def list_web_model_profiles(request: Request):
@@ -3348,9 +3395,8 @@ def create_web_auth_router(
             if not isinstance(model_id, str) or not await model_scope_is_authorized(grant, profile_id, model_id):
                 raise HTTPException(403, "Run model is outside the current authorized scope")
             agent_snapshot = snapshot.get("agent") if isinstance(snapshot.get("agent"), dict) else {}
-            agent_refs = agent_snapshot.get("refs") if isinstance(agent_snapshot.get("refs"), list) else []
-            agent_names = {ref.removeprefix("agent:") for ref in agent_refs if isinstance(ref, str) and ref.startswith("agent:")}
-            if agent_names and not grant.all_agents and not agent_names.issubset(set(grant.allowed_agents)):
+            platform_agent_names = _platform_agents_from_snapshot(agent_snapshot)
+            if platform_agent_names and not grant.all_agents and not platform_agent_names.issubset(set(grant.allowed_agents)):
                 raise HTTPException(403, "Run Agent is outside the current authorized scope")
         try:
             decided, updated_run = await runtime_service.decide_approval(approval_id, ApprovalDecision(body.decision))
@@ -3407,6 +3453,7 @@ def create_web_auth_router(
         requested_agents = {ref.removeprefix("agent:") for ref in body.capability_refs if ref.startswith("agent:")}
         if body.explicit_agent:
             requested_agents.add(body.explicit_agent)
+        agent_scopes = await requested_agent_scopes(summary.project_id, requested_agents)
         key_identity = getattr(request.state, "web_service_access_key", None) if request is not None else None
         if key_identity is not None:
             key_agents = key_identity["allowed_agents"]
@@ -3416,8 +3463,9 @@ def create_web_auth_router(
                 raise HTTPException(404, "Conversation not found")
             if key_identity["role"] != "admin":
                 key_grant = await asyncio.to_thread(store.service_grant, account.id)
+                platform_agents = {name for name, scope in agent_scopes.items() if scope != "project"}
                 if (not key_grant.service_enabled or not WebIdentityStore.scope_is_meaningful(key_grant)
-                        or (requested_agents and not key_grant.all_agents and not requested_agents.issubset(set(key_grant.allowed_agents)))
+                        or (platform_agents and not key_grant.all_agents and not platform_agents.issubset(set(key_grant.allowed_agents)))
                         or not await model_scope_is_authorized(key_grant, summary.model_profile_id, summary.model_id)):
                     raise HTTPException(403, "Conversation is outside the authorized service scope")
         owned_projects = await asyncio.to_thread(authorization.project_ids, account.id)
@@ -3430,7 +3478,8 @@ def create_web_auth_router(
             key_identity = getattr(request.state, "web_service_access_key", None) if request is not None else None
             if key_identity is not None and key_identity["allowed_agents"] is not None and not requested_agents.issubset(set(key_identity["allowed_agents"])):
                 raise HTTPException(403, "Requested Agent is outside the access Key scope")
-            if requested_agents and not grant.all_agents and not requested_agents.issubset(set(grant.allowed_agents)):
+            platform_agents = {name for name, scope in agent_scopes.items() if scope != "project"}
+            if platform_agents and not grant.all_agents and not platform_agents.issubset(set(grant.allowed_agents)):
                 raise HTTPException(403, "Requested Agent is outside the authorized scope")
             if not await model_scope_is_authorized(grant, summary.model_profile_id, summary.model_id):
                 raise HTTPException(403, "Conversation model is outside the authorized scope")
@@ -3796,6 +3845,38 @@ def create_web_auth_router(
             item = await asyncio.to_thread(store.revoke_service_access_key, account.id, key_id, actor_account_id=account.id)
         except KeyError as exc:
             raise HTTPException(404, "Access Key not found") from exc
+        response.headers["Cache-Control"] = "no-store"
+        return {"item": item}
+
+    @catalog_router.put("/me/access-keys/{key_id}")
+    async def update_my_access_key(key_id: str, body: WebAccessKeyUpdateBody, request: Request, response: Response):
+        account = await _authenticated_account(request, store, session_cookie)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        if not await asyncio.to_thread(store.verify_account_password, account.id, body.password):
+            raise HTTPException(403, "Recent authentication failed")
+        allowed_scope_names = {
+            "catalog:read", "sessions:read", "sessions:create", "sessions:update", "sessions:delete",
+            "runs:create", "runs:read", "runs:cancel", "approvals:decide", "attachments:read", "attachments:write",
+            "agent-service:sync",
+        }
+        scopes = sorted(set(body.scopes))
+        if not scopes or not set(scopes).issubset(allowed_scope_names):
+            raise HTTPException(422, "Access Key contains an unsupported scope")
+        if body.project_ids is not None:
+            owned_project_ids = await asyncio.to_thread(authorization.project_ids, account.id)
+            if not set(body.project_ids).issubset(owned_project_ids):
+                raise HTTPException(404, "One or more projects are unavailable")
+        try:
+            item = await asyncio.to_thread(
+                store.update_service_access_key, account.id, key_id,
+                scopes=scopes, allowed_agents=body.allowed_agents, project_ids=body.project_ids,
+                actor_account_id=account.id,
+            )
+        except KeyError as exc:
+            raise HTTPException(404, "Access Key not found") from exc
+        except IdentityError as exc:
+            raise HTTPException(409, str(exc)) from exc
         response.headers["Cache-Control"] = "no-store"
         return {"item": item}
 

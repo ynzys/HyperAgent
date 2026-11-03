@@ -20,6 +20,8 @@ $vitePort = [int]$Product.ports.webViteDevelopment
 $venvPython = Join-Path $root "backend\.venv\Scripts\python.exe"
 if (-not (Test-Path -LiteralPath $venvPython)) { throw "缺少工程虚拟环境: $venvPython" }
 $python = $venvPython
+$processLauncher = Join-Path $root "scripts\start-web-process.py"
+if (-not (Test-Path -LiteralPath $processLauncher)) { throw "Missing Web process launcher: $processLauncher" }
 $nodeCommand = Get-Command "node.exe" -ErrorAction Stop
 $viteCli = Join-Path $root "frontend\node_modules\vite\bin\vite.js"
 if (-not (Test-Path -LiteralPath $viteCli)) { throw "缺少 Vite，请先安装前端依赖。" }
@@ -53,6 +55,17 @@ $env:HYDROAGENT_WEB_BOOTSTRAP_ADMIN_LOGIN = $BootstrapAdminLogin
 $env:HYDROAGENT_WEB_BOOTSTRAP_ADMIN_EMAIL = $BootstrapAdminEmail
 $env:HYDROAGENT_WEB_BOOTSTRAP_ADMIN_DISPLAY_NAME = $BootstrapAdminDisplayName
 $env:HYDROAGENT_WEB_BOOTSTRAP_ADMIN_PASSWORD = $BootstrapAdminPassword
+
+function Start-WebProcess {
+    param([string]$FilePath, [string[]]$ArgumentList, [string]$WorkingDirectory,
+          [string]$RedirectStandardOutput, [string]$RedirectStandardError)
+    # Invoke the short-lived launcher in this terminal; only the service is
+    # detached, with no console and with log handles independent of PowerShell.
+    $result = & $python $processLauncher --working-directory $WorkingDirectory --stdout $RedirectStandardOutput --stderr $RedirectStandardError -- $FilePath @ArgumentList
+    if ($LASTEXITCODE -ne 0) { throw "Failed to launch Web process: $FilePath" }
+    $launch = $result | ConvertFrom-Json
+    return [pscustomobject]@{ Id = [int]$launch.id; StartTime = [datetime]$launch.started_at }
+}
 
 function Wait-Http([string]$url, [int]$timeoutSeconds, [bool]$requireOk = $true) {
     $deadline = (Get-Date).AddSeconds($timeoutSeconds)
@@ -112,7 +125,7 @@ try {
     foreach ($port in @($backendPort, $vitePort)) {
         if (Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue) { throw "端口 $port 已被占用。" }
     }
-    $backend = Start-Process -FilePath $python -ArgumentList $backendArguments -WorkingDirectory $root -RedirectStandardOutput $backendLog -RedirectStandardError $backendErrorLog -WindowStyle Hidden -PassThru
+    $backend = Start-WebProcess -FilePath $python -ArgumentList $backendArguments -WorkingDirectory $root -RedirectStandardOutput $backendLog -RedirectStandardError $backendErrorLog
     $started += @{ Id = $backend.Id; StartTime = $backend.StartTime }
     $pidFiles += (Join-Path $dataRoot "web-backend.pid")
     Set-Content -LiteralPath $pidFiles[-1] -Value $backend.Id -Encoding ASCII
@@ -120,7 +133,7 @@ try {
         Get-Content -LiteralPath $backendErrorLog -Tail 40 -ErrorAction SilentlyContinue
         throw "Web API 启动失败或健康检查超时。"
     }
-    $vite = Start-Process -FilePath $nodeCommand.Source -ArgumentList @("`"$viteCli`"", "--host", "127.0.0.1", "--port", "$vitePort", "--strictPort") -WorkingDirectory (Join-Path $root "frontend") -RedirectStandardOutput $viteLog -RedirectStandardError $viteErrorLog -WindowStyle Hidden -PassThru
+    $vite = Start-WebProcess -FilePath $nodeCommand.Source -ArgumentList @($viteCli, "--host", "127.0.0.1", "--port", "$vitePort", "--strictPort") -WorkingDirectory (Join-Path $root "frontend") -RedirectStandardOutput $viteLog -RedirectStandardError $viteErrorLog
     $started += @{ Id = $vite.Id; StartTime = $vite.StartTime }
     $pidFiles += (Join-Path $dataRoot "web-vite.pid")
     Set-Content -LiteralPath $pidFiles[-1] -Value $vite.Id -Encoding ASCII

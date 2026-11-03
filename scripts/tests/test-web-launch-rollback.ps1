@@ -25,6 +25,10 @@ $(if ($scenario -ne 'orphan-root') { 'Start-Sleep -Seconds 60' })
         $injection = @'
 function Get-NetTCPConnection { return $null }
 function Write-Host {}
+function Start-WebProcess {
+    param($FilePath, $ArgumentList, $WorkingDirectory, $RedirectStandardOutput, $RedirectStandardError)
+    return Start-Process @PSBoundParameters
+}
 function Wait-Http([string]$url, [int]$timeoutSeconds, [bool]$requireOk = $true) {
     if ($requireOk) {
         $deadline = (Get-Date).AddSeconds(10)

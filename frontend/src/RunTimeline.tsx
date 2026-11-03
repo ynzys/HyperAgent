@@ -756,7 +756,7 @@ export const RunTimeline = memo(function RunTimeline({ run, approvals, onOpenPat
   }, [toolRows, noteEvents, reasoningList]);
   const hasProcessContent = toolRows.length > 0 || noteEvents.length > 0 || reasoningList.length > 0;
   const streamingReasoningKey = active ? reasoningList.at(-1)?.key ?? null : null;
-  const mayHaveProcess = hasProcessContent || processOpen || (!loaded && run.side_effect_event_count > 0);
+  const mayHaveProcess = active || hasProcessContent || processOpen || (!loaded && run.side_effect_event_count > 0);
 
   return <section className={`run-timeline ${tone}`} aria-label={t("chat.runTimeline", { sequence: run.sequence })}>
     <div className="run-timeline-summary">

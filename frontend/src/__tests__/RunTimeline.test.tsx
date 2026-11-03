@@ -1,6 +1,6 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { api, type Run } from "../api";
+import { api, type Run, type RunEvent } from "../api";
 import { enUS } from "../i18n/locales/en-US";
 import { RunTimeline, reasoningGroups, runEventTimelineLabel, toolCallRows } from "../RunTimeline";
 
@@ -128,6 +128,34 @@ describe("RunTimeline", () => {
 
     expect(screen.getByRole("button", { name: "Show process" })).toBeInTheDocument();
     expect(api.events).toHaveBeenCalledWith("run-1", expect.any(Function));
+  });
+
+  it.each(["queued", "resolving", "running", "waiting_approval", "resuming"])("keeps the process toggle available before %s produces events", (status) => {
+    vi.spyOn(api, "events").mockReturnValue({ close: vi.fn() });
+    render(<RunTimeline run={{ ...run, status, side_effect_event_count: 0 }} approvals={[]} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Hide process (0)" }));
+    expect(screen.getByRole("button", { name: "Show process" })).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(screen.getByRole("button", { name: "Show process" }));
+    expect(screen.getByRole("button", { name: "Hide process (0)" })).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("keeps a compact process available with no side effects and retains events received while collapsed", async () => {
+    let receive!: (event: RunEvent) => void;
+    vi.spyOn(api, "events").mockImplementation((_runId, handler) => {
+      receive = handler;
+      return { close: vi.fn() };
+    });
+    const { rerender } = render(<RunTimeline run={{ ...run, status: "running", side_effect_event_count: 0 }} approvals={[]} density="compact" />);
+    expect(screen.getByRole("button", { name: "Show process" })).toBeInTheDocument();
+    act(() => receive({ kind: "tool.started", sequence: 1, payload: { tool_call_id: "c1", tool: { name: "read_file" } } }));
+    fireEvent.click(screen.getByRole("button", { name: "Show process" }));
+    expect(screen.getByText("read_file")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Hide process (1)" }));
+    act(() => receive({ kind: "end", sequence: null, payload: {} }));
+    rerender(<RunTimeline run={{ ...run, status: "completed", side_effect_event_count: 0 }} approvals={[]} density="compact" />);
+    fireEvent.click(screen.getByRole("button", { name: "Show process" }));
+    expect(screen.getByText("read_file")).toBeInTheDocument();
   });
 
   it("keeps a failed process collapsed in compact density", async () => {

@@ -29,6 +29,18 @@ MAX_PUBLISH_BYTES = 50 * 1024 * 1024
 MAX_PUBLISH_FILES = 2000
 
 
+def _preview_origin(value: str) -> str:
+    if not isinstance(value, str) or len(value) > 2_000:
+        raise ValueError("Invalid preview origin")
+    parsed = urlsplit(value)
+    if (parsed.scheme not in {"http", "https"} or not parsed.hostname
+            or not re.fullmatch(r"[a-zA-Z0-9.\-:\[\]]+", parsed.netloc)
+            or parsed.path not in {"", "/"} or parsed.query or parsed.fragment):
+        raise ValueError("Preview origin must be an HTTP(S) origin without credentials or a path")
+    parsed.port  # Reject invalid port numbers before including this value in CSP.
+    return f"{parsed.scheme}://{parsed.netloc.lower()}"
+
+
 def _is_link(path: Path) -> bool:
     # Windows junctions are reparse points; Path.is_junction requires Python 3.12.
     return path.is_symlink() or bool(getattr(path.lstat(), "st_file_attributes", 0) & 0x400)
@@ -44,6 +56,8 @@ class LocalPublisher:
         owner = body["owner"]
         if not isinstance(owner, str) or not owner:
             raise ValueError("Missing publication owner")
+        if operation == "configure-preview":
+            return self.configure_preview(owner, body["origin"])
         if operation == "publish":
             return self.publish(Path(body["project_root"]), owner, body["source_path"],
                                 entry_file=body.get("entry_file", "index.html"), title=body.get("title", ""),
@@ -55,6 +69,33 @@ class LocalPublisher:
         if operation == "migrate":
             return self.migrate(Path(body["legacy_root"]), body["scope"], body["source_environment"])
         raise ValueError("Unknown publisher operation")
+
+    def configure_preview(self, owner: str, origin: str) -> dict[str, Any]:
+        """The authenticated host registers its UI, never a browser-supplied Origin."""
+        if not re.fullmatch(r"[a-f0-9]{64}:", owner):
+            raise ValueError("Invalid preview deployment scope")
+        origin = _preview_origin(origin)
+        with self._lock:
+            path = self.root / ".preview-origins.json"
+            origins = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+            if origins.get(owner[:-1]) != origin:
+                origins[owner[:-1]] = origin
+                temporary = path.with_suffix(".tmp")
+                temporary.write_text(json.dumps(origins), encoding="utf-8")
+                temporary.replace(path)
+        return {"ok": True}
+
+    def frame_ancestors(self, url: str) -> str:
+        record, *_ = self._resource(url)
+        # Desktop publications keep their existing policy. Each Web deployment
+        # may embed only its own publications, including previously created ones.
+        if record.get("source_environment") not in {"web-development", "web-installed"}:
+            return "'self'"
+        with self._lock:
+            path = self.root / ".preview-origins.json"
+            origins = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+            origin = origins.get(record["project_id"].partition(":")[0])
+        return "'self'" + (" " + _preview_origin(origin) if origin else "")
 
     def migrate(self, legacy_root: Path, scope: str, source_environment: str) -> dict[str, Any]:
         """Copy old snapshots, leaving originals intact and retrying incomplete imports."""
@@ -180,6 +221,7 @@ class LocalPublisher:
                             self.end_headers()
                             return
                         content, media_type = publisher.read_url(self.path)
+                        frame_ancestors = publisher.frame_ancestors(self.path)
                     except (ValueError, OSError, KeyError):
                         self.send_error(404)
                         return
@@ -191,7 +233,7 @@ class LocalPublisher:
                     self.send_header("Referrer-Policy", "no-referrer")
                     self.send_header("Cross-Origin-Resource-Policy", "same-origin")
                     self.send_header("Origin-Agent-Cluster", "?1")
-                    self.send_header("Content-Security-Policy", "sandbox allow-scripts allow-same-origin allow-forms allow-popups; base-uri 'self'; object-src 'none'; frame-ancestors 'self'")
+                    self.send_header("Content-Security-Policy", f"sandbox allow-scripts allow-same-origin allow-forms allow-popups; base-uri 'self'; object-src 'none'; frame-ancestors {frame_ancestors}")
                     self.end_headers()
                     if not head:
                         self.wfile.write(content)

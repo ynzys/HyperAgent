@@ -184,6 +184,12 @@ class PublisherClient:
 
     def start(self) -> None:
         self.ensure_running()
+        if self.environment in {"web-development", "web-installed"}:
+            origin = env("WEB_PUBLIC_ORIGIN")
+            if not origin and self.environment == "web-development":
+                origin = env("WEB_ORIGIN")
+            if origin:
+                self._control("configure-preview", origin=origin)
         legacy = self.data_root / "published"
         if legacy.is_dir() and legacy.resolve() != self.root:
             result = self._control("migrate", legacy_root=str(legacy), scope=self.scope)

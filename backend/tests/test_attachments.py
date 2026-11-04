@@ -233,6 +233,7 @@ def test_audio_transcription_is_persisted_and_reused(tmp_path: Path, monkeypatch
     source = tmp_path / "voice.mp3"
     source.write_bytes(b"safe media")
     monkeypatch.setattr("app.attachments.service.validate_audio_video", lambda path, _name: ("audio/mpeg", path.stat().st_size))
+    monkeypatch.setattr("app.attachments.service.scan_file", lambda _path: None)
     stored = attachments.create_media_draft_from_path(conversation.id, source.name, source)
     profile = store.save_audio_transcription_profile({
         "name": "Test ASR", "base_url": "https://asr.example/v1", "model": "whisper-1",
@@ -321,6 +322,7 @@ def test_audio_transcription_serializes_same_attachment_and_profile(tmp_path: Pa
     source = tmp_path / "voice.mp3"
     source.write_bytes(b"safe media")
     monkeypatch.setattr("app.attachments.service.validate_audio_video", lambda path, _name: ("audio/mpeg", path.stat().st_size))
+    monkeypatch.setattr("app.attachments.service.scan_file", lambda _path: None)
     stored = attachments.create_media_draft_from_path(conversation.id, source.name, source)
     profile = store.save_audio_transcription_profile({
         "name": "Test ASR", "base_url": "https://asr.example/v1", "model": "whisper-1",
@@ -371,6 +373,7 @@ def test_video_transcript_cache_requires_matching_time_range(tmp_path: Path, mon
     source = tmp_path / "clip.mp4"
     source.write_bytes(b"safe video")
     monkeypatch.setattr("app.attachments.service.validate_audio_video", lambda path, _name: ("video/mp4", path.stat().st_size))
+    monkeypatch.setattr("app.attachments.service.scan_file", lambda _path: None)
     stored = attachments.create_media_draft_from_path(conversation.id, source.name, source)
     profile = store.save_audio_transcription_profile({
         "name": "Test ASR", "base_url": "https://asr.example/v1", "model": "whisper-1",

@@ -110,7 +110,8 @@ def _safe_script_file(root: Path, script_path: str) -> Path:
             details = target.lstat()
         except OSError:
             raise ValueError("The script is unavailable in this project.") from None
-        if target.is_symlink() or (reparse_flag and details.st_file_attributes & reparse_flag):
+        attributes = getattr(details, "st_file_attributes", 0)
+        if target.is_symlink() or (reparse_flag and attributes & reparse_flag):
             raise ValueError("Script paths cannot contain links or junctions.")
 
     resolved = target.resolve()

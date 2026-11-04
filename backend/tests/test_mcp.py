@@ -30,7 +30,8 @@ def test_server_request_normalizes_command_and_args_for_host():
         command="node",
         args=[r"C:\Users\alice\project\server.js"],
     )
-    assert request.to_server_config()["args"] == [r"C:\Users\alice\project\server.js"]
+    expected_arg = r"C:\Users\alice\project\server.js" if os.name == "nt" else str(Path.home() / "project" / "server.js")
+    assert request.to_server_config()["args"] == [expected_arg]
     assert request.to_server_config()["reuseScope"] == "conversation"
 
 

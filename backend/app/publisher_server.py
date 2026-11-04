@@ -51,7 +51,6 @@ class LocalPublisher:
         """Only the authenticated local hosts can reach management operations."""
         operation = body["operation"]
         if operation == "shutdown":
-            threading.Thread(target=self._server.shutdown, daemon=True).start()
             return {"ok": True}
         owner = body["owner"]
         if not isinstance(owner, str) or not owner:
@@ -176,8 +175,11 @@ class LocalPublisher:
                         if not 0 < length <= 32_000:
                             raise ValueError("Invalid request size")
                         body = json.loads(self.rfile.read(length))
+                        shutdown = body.get("operation") == "shutdown"
                         result = publisher.control(body)
                         self.json_response(200, result)
+                        if shutdown:
+                            threading.Thread(target=publisher._server.shutdown, daemon=True).start()
                     except (ValueError, OSError, KeyError, TypeError) as exc:
                         self.json_response(400, {"error": str(exc)})
 

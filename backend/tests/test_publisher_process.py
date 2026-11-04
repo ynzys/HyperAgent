@@ -117,6 +117,15 @@ def test_control_requires_secret_and_rejects_browser_requests(shared_publisher):
     assert client.status()["service"] == "hydroagent-publisher"
 
 
+def test_shutdown_response_is_delivered_before_publisher_stops(shared_publisher):
+    client = shared_publisher
+    client.ensure_running()
+
+    assert client.stop_service() == {"ok": True}
+    with pytest.raises((OSError, RuntimeError)):
+        client.status()
+
+
 def test_foreign_port_is_not_reused_or_killed(tmp_path):
     with socket.socket() as foreign:
         foreign.bind(("127.0.0.1", 0))

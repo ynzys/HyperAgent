@@ -306,6 +306,32 @@ describe("App transcript scrolling", () => {
     await waitFor(() => expect(conversationSpy).toHaveBeenCalledWith(createdConversation.id));
   });
 
+  it("moves a newly created chat to the top of its project list", async () => {
+    const createdConversation: Conversation = {
+      ...conversation,
+      id: "conversation-new",
+      title: "Newest chat",
+      updated_at: "2026-07-30T00:00:00Z",
+    };
+    const createdDetail: Detail = { ...detail, conversation: createdConversation, messages: [] };
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations")
+      .mockResolvedValueOnce([conversation])
+      .mockResolvedValue([conversation, createdConversation]);
+    vi.spyOn(api, "createConversation").mockResolvedValue(createdConversation);
+    vi.spyOn(api, "conversation").mockResolvedValue(createdDetail);
+    const reorder = vi.spyOn(api, "reorderConversations").mockResolvedValue([createdConversation, conversation]);
+
+    render(<App />);
+    const projectExpander = await screen.findByLabelText(/(Expand|Collapse) chats for Demo/);
+    if (projectExpander.getAttribute("aria-label")?.startsWith("Expand")) fireEvent.click(projectExpander);
+    fireEvent.click(await screen.findByRole("button", { name: /New chat in Demo/ }));
+
+    await waitFor(() => expect(reorder).toHaveBeenCalledWith(project.id, "active", [createdConversation.id, conversation.id]));
+    expect(await screen.findAllByText("Newest chat")).toHaveLength(2);
+  });
+
   it("opens a chat link to the project root in the file manager, not the preview rail", async () => {
     const rootDetail: Detail = {
       ...detail,

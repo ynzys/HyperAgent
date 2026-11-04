@@ -710,7 +710,8 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
       workspace.updateConversationListState("active");
       const project = state.projects.find((item) => item.id === projectId) || state.project;
       if (project) await workspace.expandProject(project, true);
-      await workspace.refreshConversationList(projectId, "active");
+      const conversations = await workspace.refreshConversationList(projectId, "active");
+      workspace.pinConversationToTop(next, conversations);
       await selectConversation(next.id, project || undefined);
     } catch (error) {
       dispatch({ type: "SET", key: "notice", value: (error as Error).message });

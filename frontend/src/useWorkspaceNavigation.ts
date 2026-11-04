@@ -298,15 +298,17 @@ export function useWorkspaceNavigation({
     });
   }
 
-  function pinConversationToTop(item: Conversation) {
+  function pinConversationToTop(item: Conversation, currentOrderOverride?: Conversation[]) {
     const stateFilter = item.lifecycle_state;
-    const currentOrder = stateRef.current.conversationLists[item.project_id]?.[stateFilter] || [];
+    const currentOrder = currentOrderOverride ?? stateRef.current.conversationLists[item.project_id]?.[stateFilter] ?? [];
     const sourceIndex = currentOrder.findIndex((conversation) => conversation.id === item.id);
-    if (sourceIndex <= 0) {
+    if (sourceIndex === 0) {
       dispatch({ type: "SET", key: "openConversationMenuId", value: null });
       return;
     }
-    const nextOrder = arrayMove(currentOrder, sourceIndex, 0);
+    const nextOrder = sourceIndex < 0
+      ? [item, ...currentOrder]
+      : arrayMove(currentOrder, sourceIndex, 0);
     dispatch({ type: "SET", key: "openConversationMenuId", value: null });
     dispatch({ type: "SET_PROJECT_CONVERSATIONS", projectId: item.project_id, stateFilter, items: nextOrder });
     persistConversationOrder(item.project_id, stateFilter, nextOrder);

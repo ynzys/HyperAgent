@@ -39,6 +39,9 @@ jobs:
       - name: Create backend test environment
         run: python -m venv backend/.venv
 
+      - name: Install Runtime SDK package
+        run: backend/.venv/bin/python -m pip install -e ./packages/hydroagent-runtime
+
       - name: Install backend test dependencies
         run: backend/.venv/bin/python -m pip install -e "./backend[deepagents,dev]"
 

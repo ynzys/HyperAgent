@@ -60,6 +60,7 @@ describe("ScheduleDialog", () => {
   it("creates the task in the project whose menu opened it", async () => {
     const { createSchedule } = mockApi();
     const props = noopProps();
+    const systemTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
     render(<ScheduleDialog projects={[project]} lockedProjectId={project.id} eyebrow="demo" {...props} />);
 
@@ -78,7 +79,7 @@ describe("ScheduleDialog", () => {
       project_id: project.id,
       name: "Nightly check",
       prompt: "Check the nightly build.",
-      timezone: "Asia/Shanghai",
+      timezone: systemTimezone,
       catch_up: true,
       capability_refs: [],
     })));

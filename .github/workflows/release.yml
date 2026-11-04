@@ -103,11 +103,16 @@ jobs:
         id: resolve
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            TAG="$(gh release view --repo "${{ github.repository }}" --json tagName --jq .tagName)"
+            if [ "${{ inputs.mode }}" = "validate" ]; then
+              VERSION="$(python -c 'import json; print(json.load(open("frontend/package.json", encoding="utf-8"))["version"])')"
+            else
+              TAG="$(gh release view --repo "${{ github.repository }}" --json tagName --jq .tagName)"
+              VERSION="${TAG#v}"
+            fi
           else
-            TAG="${GITHUB_REF_NAME}"
+            VERSION="${GITHUB_REF_NAME#v}"
           fi
-          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}

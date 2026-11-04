@@ -24,9 +24,9 @@ Node.js 只在构建前端时使用，安装运行 Web 服务不需要 Node.js�
 
 ## GitHub CI 发布
 
-`.github/workflows/web-linux-package.yml` 用于 PR 和手动验证，会分别构建并上传 x86_64、aarch64 两个 Actions artifact；它不会发布 GitHub Release 或修改 OSS。
+`.github/workflows/web-linux-package.yml` 用于 PR 和手动验证。共享的 `.github/workflows/web-ci-tests.yml` 会先运行完整前端测试与 Web 构建、完整后端测试和依赖一致性检查；随后 x86_64、aarch64 原生 runner 分别构建包，从最终 tar.gz 解包后安装包内 Python 依赖，执行 `pip check` 和 Web UI/API/Agent Service 冒烟测试，再上传两个 Actions artifact。它不会发布 GitHub Release 或修改 OSS。
 
-正式发布使用独立的 `.github/workflows/web-release.yml`，避免触发桌面版的 Tauri 发布链。创建并推送 `web-v<版本>` 标签后，CI 会在 Ubuntu 22.04 上构建、检查服务器依赖、安装目标端 Python 依赖并执行 Web UI、API 和 Agent Service 网关冒烟测试，然后：
+正式发布使用独立的 `.github/workflows/web-release.yml`，避免触发桌面版的 Tauri 发布链。创建并推送 `web-v<版本>` 标签后，CI 会先运行共享功能测试，再在 Ubuntu 22.04 x86_64 和 Ubuntu 24.04 aarch64 原生 runner 上构建、检查服务器依赖、解包发行归档、安装目标端 Python 依赖并执行依赖一致性与 Web UI/API/Agent Service 网关冒烟测试，然后：
 
 - 将 x86_64、aarch64 两个归档上传为 GitHub Release 资产；
 - 将归档上传到 `hydroagent/web/releases/<标签>/`；

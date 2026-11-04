@@ -6,6 +6,10 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.61] - 2026-11-04
+
+- 扩展 Web Linux CI：运行完整前后端测试，并在 x86_64、aarch64 原生 runner 上验证发行归档中的依赖安装和服务启动；桌面与 Web 发布前共用功能测试。
+
 ## [0.2.60] - 2026-10-21
 
 - 修复子 Agent 声明的 Skills 访问，并等待 Agent MCP 依赖就绪后再发送运行请求。

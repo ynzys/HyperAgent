@@ -20,7 +20,11 @@ permissions:
   contents: write
 
 jobs:
+  functional-tests:
+    uses: ./.github/workflows/web-ci-tests.yml
+
   build:
+    needs: functional-tests
     strategy:
       fail-fast: false
       matrix:
@@ -32,6 +36,18 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v5
+
+      - name: Verify native runner architecture
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected="${{ matrix.architecture }}"
+          actual="$(uname -m)"
+          if [[ "$expected" == "x86_64" && "$actual" != "x86_64" ]] || \
+             [[ "$expected" == "aarch64" && "$actual" != "aarch64" ]]; then
+            echo "Expected native $expected runner, got $actual" >&2
+            exit 1
+          fi
 
       - uses: actions/setup-python@v6
         with:
@@ -70,19 +86,25 @@ jobs:
       - name: Build Linux Web archive
         run: python scripts/build-web-release.py --version "${{ steps.version.outputs.version }}" --architecture "${{ matrix.architecture }}"
 
-      - name: Verify server prerequisites
-        run: .build/web-release/hydroagent-web-*-linux-${{ matrix.architecture }}/check-server.sh
-
-      - name: Install packaged Python runtime
+      - name: Extract and install archived Python runtime
         shell: bash
         run: |
           set -euo pipefail
-          package="$(find .build/web-release -maxdepth 1 -type d -name 'hydroagent-web-*-linux-${{ matrix.architecture }}' -print -quit)"
+          archive="$(find .build/web-release -maxdepth 1 -type f -name 'hydroagent-web-*-linux-${{ matrix.architecture }}.tar.gz' -print -quit)"
+          test -n "$archive"
+          extract_root="$RUNNER_TEMP/web-package"
+          mkdir -p "$extract_root"
+          tar -xzf "$archive" -C "$extract_root"
+          package="$(find "$extract_root" -mindepth 1 -maxdepth 1 -type d -name 'hydroagent-web-*-linux-${{ matrix.architecture }}' -print -quit)"
+          test -n "$package"
+          "$package/check-server.sh"
           python -m venv "$package/venv"
-          "$package/venv/bin/pip" install "$package/packages/hydroagent-runtime"
-          "$package/venv/bin/pip" install "$package/backend[deepagents]"
+          "$package/venv/bin/python" -m pip install --upgrade pip
+          "$package/venv/bin/python" -m pip install "$package/packages/hydroagent-runtime"
+          "$package/venv/bin/python" -m pip install "$package/backend[deepagents]"
+          "$package/venv/bin/python" -m pip check
           echo "WEB_PACKAGE=$package" >> "$GITHUB_ENV"
-          echo "WEB_ARCHIVE=$(find .build/web-release -maxdepth 1 -type f -name '*.tar.gz' -print -quit)" >> "$GITHUB_ENV"
+          echo "WEB_ARCHIVE=$archive" >> "$GITHUB_ENV"
 
       - name: Smoke test Web UI, API, and Agent Service gateway
         shell: bash

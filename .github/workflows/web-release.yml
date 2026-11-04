@@ -132,7 +132,7 @@ jobs:
           curl -fsS http://127.0.0.1:8766/health >/dev/null
           curl -fsS http://127.0.0.1:8766/ | grep -q '<div id="root">'
           status="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8766/agent/v1/sessions)"
-          test "$status" = 401
+          test "$status" = 404
 
       - name: Upload Web archive artifact
         shell: bash

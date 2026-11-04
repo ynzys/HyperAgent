@@ -5,9 +5,9 @@ import "./WebAuthGate.css";
 const statusLabel = (status: WebAccount["status"]) => status === "active" ? "正常" : status === "disabled" ? "已停用" : "删除处理中";
 const accountLabel = (account: WebAccount) => `${account.display_name || account.login}（${account.login}）`;
 
-export function WebAccountManagement({ actorId, onChanged }: { actorId: string; onChanged: () => Promise<void> }) {
+export function WebAccountManagement({ actorId, selectedAccountId, onSelectedAccountChange, onChanged, embeddedInSettingsPage = false }: { actorId: string; selectedAccountId?: string; onSelectedAccountChange?: (id: string) => void; onChanged: () => Promise<void>; embeddedInSettingsPage?: boolean }) {
   const [accounts, setAccounts] = useState<WebAccount[]>([]);
-  const [selectedId, setSelectedId] = useState("");
+  const [internalSelectedId, setInternalSelectedId] = useState("");
   const [projects, setProjects] = useState<WebManagedProject[]>([]);
   const [projectId, setProjectId] = useState("");
   const [targetId, setTargetId] = useState("");
@@ -19,7 +19,8 @@ export function WebAccountManagement({ actorId, onChanged }: { actorId: string; 
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
-  const selected = accounts.find((item) => item.id === selectedId);
+  const activeSelectedId = selectedAccountId ?? internalSelectedId;
+  const selected = accounts.find((item) => item.id === activeSelectedId);
   const project = projects.find((item) => item.id === projectId);
   const target = accounts.find((item) => item.id === targetId);
 
@@ -28,7 +29,9 @@ export function WebAccountManagement({ actorId, onChanged }: { actorId: string; 
     void api.webAuth.adminAccounts().then(({ items }) => {
       if (!active) return;
       setAccounts(items);
-      setSelectedId((id) => items.some((item) => item.id === id) ? id : items[0]?.id || "");
+      const nextId = items.some((item) => item.id === activeSelectedId) ? activeSelectedId : items[0]?.id || "";
+      if (selectedAccountId !== undefined) onSelectedAccountChange?.(nextId);
+      else setInternalSelectedId(nextId);
     }).catch((reason: Error) => { if (active) setError(reason.message); });
     return () => { active = false; };
   }, [revision]);
@@ -36,16 +39,17 @@ export function WebAccountManagement({ actorId, onChanged }: { actorId: string; 
   useEffect(() => {
     let active = true;
     setProjects([]); setProjectId(""); setTargetId(""); setLoading(true);
-    if (!selectedId) { setLoading(false); return; }
-    void api.webAuth.accountProjects(selectedId).then(({ items }) => {
+    if (!activeSelectedId) { setLoading(false); return; }
+    void api.webAuth.accountProjects(activeSelectedId).then(({ items }) => {
       if (active) { setProjects(items); setProjectId(items[0]?.id || ""); }
     }).catch((reason: Error) => { if (active) setError(reason.message); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [selectedId, revision]);
+  }, [activeSelectedId, revision]);
 
   function selectAccount(id: string) {
-    setSelectedId(id); setPendingStatus(null); setTransferConfirm(false); setPassword(""); setError(""); setMessage("");
+    if (selectedAccountId === undefined) setInternalSelectedId(id);
+    onSelectedAccountChange?.(id); setPendingStatus(null); setTransferConfirm(false); setPassword(""); setError(""); setMessage("");
   }
 
   async function changeStatus(event: FormEvent) {
@@ -63,7 +67,7 @@ export function WebAccountManagement({ actorId, onChanged }: { actorId: string; 
 
   async function transfer(event: FormEvent) {
     event.preventDefault();
-    if (!project || !target || target.status !== "active" || target.id === selectedId) return;
+    if (!project || !target || target.status !== "active" || target.id === activeSelectedId) return;
     setBusy(true); setError(""); setMessage("");
     try {
       await api.webAuth.transferProjectOwner(project.id, target.id);
@@ -75,11 +79,11 @@ export function WebAccountManagement({ actorId, onChanged }: { actorId: string; 
     finally { setBusy(false); }
   }
 
-  return <section className="settings-page web-auth-embedded web-account-management">
-    <header className="settings-page-header"><div><span className="eyebrow">管理员</span><h1>用户管理</h1><p>管理账号状态与项目归属。服务授权仍在账号页管理。</p></div></header>
+  return <section className={`${embeddedInSettingsPage ? "" : "settings-page "}web-auth-embedded web-account-management`}>
+    <header className="settings-page-header"><div><span className="eyebrow">管理员</span><h1>账号管理</h1><p>管理账号状态、项目归属与服务授权。</p></div></header>
     <section className="web-auth-section">
       <h2>账号状态</h2>
-      <label>选择账号<select value={selectedId} disabled={busy} onChange={(event) => selectAccount(event.target.value)}><option value="" disabled>请选择账号</option>{accounts.map((item) => <option key={item.id} value={item.id}>{accountLabel(item)} · {statusLabel(item.status)}</option>)}</select></label>
+      <label>选择账号<select value={activeSelectedId} disabled={busy} onChange={(event) => selectAccount(event.target.value)}><option value="" disabled>请选择账号</option>{accounts.map((item) => <option key={item.id} value={item.id}>{accountLabel(item)} · {statusLabel(item.status)}</option>)}</select></label>
       {selected && <>
         <p className="web-auth-hint">{selected.role === "admin" ? "管理员" : "普通用户"} · {statusLabel(selected.status)} · {selected.email}</p>
         {selected.id === actorId && <p className="web-auth-hint">当前登录账号不能在此停用或删除。</p>}
@@ -99,7 +103,7 @@ export function WebAccountManagement({ actorId, onChanged }: { actorId: string; 
       <p className="web-auth-hint">项目、会话和文件将一并归属目标账号，原账号会立即失去访问权。目标账号仍受自己的服务授权限制。</p>
       {loading ? <p role="status">正在读取项目…</p> : !projects.length ? <p className="web-auth-hint">该账号没有项目。</p> : <>
         <div className="web-account-fields"><label>项目<select value={projectId} disabled={busy} onChange={(event) => { setProjectId(event.target.value); setTransferConfirm(false); }}>{projects.map((item) => <option key={item.id} value={item.id}>{item.display_name}{item.removed ? "（已移除）" : item.archived ? "（已归档）" : ""}</option>)}</select></label>
-          <label>转移到<select value={targetId} disabled={busy} onChange={(event) => { setTargetId(event.target.value); setTransferConfirm(false); }}><option value="">请选择目标账号</option>{accounts.filter((item) => item.status === "active" && item.id !== selectedId).map((item) => <option key={item.id} value={item.id}>{accountLabel(item)}</option>)}</select></label></div>
+          <label>转移到<select value={targetId} disabled={busy} onChange={(event) => { setTargetId(event.target.value); setTransferConfirm(false); }}><option value="">请选择目标账号</option>{accounts.filter((item) => item.status === "active" && item.id !== activeSelectedId).map((item) => <option key={item.id} value={item.id}>{accountLabel(item)}</option>)}</select></label></div>
         <div className="web-account-actions"><button className="web-auth-secondary" type="button" disabled={busy || !project || !targetId} onClick={() => { setTransferConfirm(true); setError(""); }}>转移项目</button></div>
         {transferConfirm && project && target && <form className="web-account-confirm" onSubmit={(event) => void transfer(event)}><p>确认将“{project.display_name}”从 {selected ? accountLabel(selected) : ""} 转移给 {accountLabel(target)}？</p><div className="web-account-actions"><button type="submit" className="web-auth-submit" disabled={busy}>{busy ? "转移中…" : "确认转移"}</button><button type="button" className="web-auth-secondary" disabled={busy} onClick={() => setTransferConfirm(false)}>取消</button></div></form>}
       </>}

@@ -42,9 +42,16 @@ describe("embedded Web account settings", () => {
 
     expect(screen.getByRole("heading", { name: "我的权限与资源" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "邮件服务（SMTP）" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "修改登录密码" })).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "修改登录密码" })).toBeInTheDocument();
     expect(screen.queryByLabelText("Web 后台导航")).not.toBeInTheDocument();
     expect(api.webAuth.me).not.toHaveBeenCalled();
+  });
+
+  it("shows password management and administrator MFA in the account settings", async () => {
+    render(<WebAuthGate embedded embeddedAccount={account("admin")} />);
+
+    expect(await screen.findByRole("heading", { name: "修改登录密码" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "管理员 MFA" })).toBeInTheDocument();
   });
 
   it("keeps one default-model selector and saves only a model authorized for the account", async () => {
@@ -254,12 +261,58 @@ describe("embedded Web account settings", () => {
     expect(screen.queryByText("OpenAI 兼容 · DeepSeek")).not.toBeInTheDocument();
   });
 
-  it("reuses the existing admin authorization and SMTP forms inside the shared settings surface", async () => {
+  it("keeps account information separate from administrator authorization management", async () => {
     render(<WebAuthGate embedded embeddedAccount={account("admin")} />);
 
-    expect(await screen.findByRole("heading", { name: "账号授权管理" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "邮件服务（SMTP）" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "我的权限与资源" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "账号授权管理" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "邮件服务（SMTP）" })).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Web 后台导航")).not.toBeInTheDocument();
+    expect(api.webAuth.smtpSettings).not.toHaveBeenCalled();
+  });
+
+  it("loads authorization for the account selected by the combined account page", async () => {
+    vi.mocked(api.webAuth.adminAccounts).mockResolvedValue({ items: [account("user")] });
+    vi.mocked(api.webAuth.adminAuthorization).mockResolvedValue({ account: account("user"), grant: permissions.grant });
+    render(<WebAuthGate embedded authorizationOnly selectedManagedAccountId="account-1" hideAuthorizationAccountPicker embeddedAccount={account("admin")} />);
+
+    expect(await screen.findByRole("button", { name: "保存账号授权" })).toBeInTheDocument();
+    expect(api.webAuth.adminAuthorization).toHaveBeenCalledWith("account-1");
+    expect(screen.queryByRole("combobox", { name: "选择账号" })).not.toBeInTheDocument();
+  });
+
+  it("ignores an older authorization response after switching the selected account", async () => {
+    const accountA = { ...account("user"), id: "account-a" };
+    const accountB = { ...account("user"), id: "account-b" };
+    vi.mocked(api.webAuth.adminAccounts).mockResolvedValue({ items: [accountA, accountB] });
+    let resolveA!: (value: Awaited<ReturnType<typeof api.webAuth.adminAuthorization>>) => void;
+    let resolveB!: (value: Awaited<ReturnType<typeof api.webAuth.adminAuthorization>>) => void;
+    vi.mocked(api.webAuth.adminAuthorization).mockImplementation((id) => new Promise((resolve) => {
+      if (id === "account-a") resolveA = resolve;
+      else resolveB = resolve;
+    }));
+    const view = render(<WebAuthGate embedded authorizationOnly selectedManagedAccountId="account-a" hideAuthorizationAccountPicker embeddedAccount={account("admin")} />);
+
+    await waitFor(() => expect(api.webAuth.adminAuthorization).toHaveBeenCalledWith("account-a"));
+    view.rerender(<WebAuthGate embedded authorizationOnly selectedManagedAccountId="account-b" hideAuthorizationAccountPicker embeddedAccount={account("admin")} />);
+    await waitFor(() => expect(api.webAuth.adminAuthorization).toHaveBeenCalledWith("account-b"));
+
+    resolveB({ account: accountB, grant: { ...permissions.grant, account_id: "account-b", monthly_quota: 222 } });
+    expect(await screen.findByLabelText("月 Token 额度")).toHaveValue(222);
+    resolveA({ account: accountA, grant: { ...permissions.grant, account_id: "account-a", monthly_quota: 111 } });
+
+    await waitFor(() => expect(screen.getByLabelText("月 Token 额度")).toHaveValue(222));
+    expect(screen.getByRole("button", { name: "保存账号授权" })).toBeEnabled();
+  });
+
+  it("shows SMTP only on the dedicated configuration management page", async () => {
+    render(<WebAuthGate embedded configManagementOnly embeddedAccount={account("admin")} />);
+
+    expect(await screen.findByRole("heading", { name: "SMTP服务管理" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "邮件服务（SMTP）" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "修改登录密码" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "管理员 MFA" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "我的权限与资源" })).not.toBeInTheDocument();
     expect(api.webAuth.smtpSettings).toHaveBeenCalledOnce();
   });
 
@@ -275,7 +328,7 @@ describe("embedded Web account settings", () => {
       api_key_configured: true,
     }]);
     vi.mocked(api.profileModels).mockResolvedValue({ base_url: "https://example.test/v1", models: ["deepseek-chat"], capabilities: [] });
-    render(<WebAuthGate embedded embeddedAccount={account("admin")} />);
+    render(<WebAuthGate embedded authorizationOnly embeddedAccount={account("admin")} />);
 
     const select = await screen.findByRole("combobox", { name: "选择账号" });
     fireEvent.change(select, { target: { value: "account-1" } });
@@ -308,7 +361,7 @@ describe("embedded Web account settings", () => {
       { name: "built-in-agent", status: "ready" },
       { name: "global-agent", status: "ready" },
     ] } as never);
-    render(<WebAuthGate embedded embeddedAccount={account("admin")} />);
+    render(<WebAuthGate embedded authorizationOnly embeddedAccount={account("admin")} />);
 
     fireEvent.change(await screen.findByRole("combobox", { name: "选择账号" }), { target: { value: "account-1" } });
 
@@ -339,7 +392,7 @@ describe("embedded Web account settings", () => {
       api_key_configured: true,
     }]);
     vi.mocked(api.profileModels).mockResolvedValue({ base_url: "https://example.test/v1", models: ["deepseek-chat"], capabilities: [] });
-    render(<WebAuthGate embedded embeddedAccount={account("admin")} />);
+    render(<WebAuthGate embedded authorizationOnly embeddedAccount={account("admin")} />);
 
     fireEvent.change(await screen.findByRole("combobox", { name: "选择账号" }), { target: { value: "account-1" } });
 
@@ -363,7 +416,7 @@ describe("embedded Web account settings", () => {
       { id: "other-profile", name: "Other Provider", provider: "anthropic", model: "deepseek-chat", base_url: "https://other.example/v1", api_key_env: "OTHER_KEY", temperature: 0.2, is_default: false, api_key_configured: true },
     ]);
     vi.mocked(api.profileModels).mockResolvedValue({ base_url: "", models: ["deepseek-chat"], capabilities: [] });
-    render(<WebAuthGate embedded embeddedAccount={account("admin")} />);
+    render(<WebAuthGate embedded authorizationOnly embeddedAccount={account("admin")} />);
 
     fireEvent.change(await screen.findByRole("combobox", { name: "选择账号" }), { target: { value: "account-1" } });
     const provider = await screen.findByText("OpenAI 兼容 · DeepSeek");
@@ -378,7 +431,7 @@ describe("embedded Web account settings", () => {
   it("keeps approved and rejected requests out of the admin review queue", async () => {
     vi.mocked(api.webAuth.adminPermissionRequests).mockResolvedValue({ items: [request("pending-account", "pending", "service_grant"), request("approved-history", "approved"), request("rejected-history", "rejected")] });
     vi.mocked(api.webAuth.adminAccounts).mockResolvedValue({ items: [] });
-    render(<WebAuthGate embedded embeddedAccount={account("admin")} />);
+    render(<WebAuthGate embedded authorizationOnly embeddedAccount={account("admin")} />);
 
     expect(await screen.findByRole("heading", { name: "待处理授权申请" })).toBeInTheDocument();
     expect(screen.getByText("pending-account")).toBeInTheDocument();
@@ -397,7 +450,7 @@ describe("embedded Web account settings", () => {
     vi.mocked(api.webAuth.adminAuthorization)
       .mockResolvedValueOnce({ account: account("admin"), grant: permissions.grant })
       .mockResolvedValueOnce({ account: account("admin"), grant: updatedGrant });
-    render(<WebAuthGate embedded embeddedAccount={account("admin")} />);
+    render(<WebAuthGate embedded authorizationOnly embeddedAccount={account("admin")} />);
 
     const selector = await screen.findByRole("combobox", { name: "选择账号" });
     fireEvent.change(selector, { target: { value: "account-1" } });

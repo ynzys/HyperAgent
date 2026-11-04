@@ -9,7 +9,11 @@ vi.mock("../product", async (importOriginal) => ({
 }));
 
 vi.mock("../WebAuthGate", () => ({
-  WebAuthGate: ({ accessKeysOnly = false, passwordOnly = false }: { accessKeysOnly?: boolean; passwordOnly?: boolean }) => <><header className="settings-page-header"><h1>{passwordOnly ? "密码管理" : accessKeysOnly ? "API Key" : "账号"}</h1></header><div data-testid={passwordOnly ? "embedded-password-content" : accessKeysOnly ? "embedded-access-key-content" : "embedded-account-content"}>{passwordOnly ? "密码表单" : accessKeysOnly ? "密钥内容" : "账号内容"}</div></>,
+  WebAuthGate: ({ accessKeysOnly = false, passwordOnly = false, authorizationOnly = false, configManagementOnly = false, selectedManagedAccountId = "", hideAuthorizationAccountPicker = false, hideEmbeddedHeader = false }: { accessKeysOnly?: boolean; passwordOnly?: boolean; authorizationOnly?: boolean; configManagementOnly?: boolean; selectedManagedAccountId?: string; hideAuthorizationAccountPicker?: boolean; hideEmbeddedHeader?: boolean }) => <>{!hideEmbeddedHeader && <header className="settings-page-header"><h1>{configManagementOnly ? "SMTP服务管理" : authorizationOnly ? "授权管理" : passwordOnly ? "密码管理" : accessKeysOnly ? "API Key" : "账号"}</h1></header>}<div data-testid={configManagementOnly ? "embedded-config-management-content" : authorizationOnly ? "embedded-authorization-content" : accessKeysOnly ? "embedded-access-key-content" : "embedded-account-content"} data-managed-account-id={selectedManagedAccountId} data-picker-hidden={hideAuthorizationAccountPicker}>{configManagementOnly ? "SMTP 表单" : authorizationOnly ? "授权表单" : passwordOnly ? "密码表单" : accessKeysOnly ? "密钥内容" : "账号内容"}</div></>,
+}));
+
+vi.mock("../WebAccountManagement", () => ({
+  WebAccountManagement: ({ selectedAccountId, onSelectedAccountChange }: { selectedAccountId: string; onSelectedAccountChange: (id: string) => void }) => <div data-testid="combined-account-operations"><h1>账号管理</h1><label>选择账号<select aria-label="选择账号" value={selectedAccountId} onChange={(event) => onSelectedAccountChange(event.target.value)}><option value="">未选择</option><option value="user-1">User</option><option value="target-1">Target</option></select></label></div>,
 }));
 
 vi.mock("../ScheduleSettings", () => ({
@@ -82,7 +86,10 @@ describe("Web Settings", () => {
 
     expect(screen.getByRole("button", { name: "账号" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("button", { name: "Model configurations" })).not.toHaveAttribute("aria-current", "page");
-    expect(screen.getByRole("button", { name: "用户管理" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "账号管理" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "用户管理" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "授权管理" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "SMTP服务管理" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Environment" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "IM" })).not.toBeInTheDocument();
   });
@@ -112,7 +119,7 @@ describe("Web Settings", () => {
     expect(screen.getByRole("button", { name: "API Key" })).toHaveAttribute("aria-current", "page");
   });
 
-  it("opens password management from a dedicated settings section", () => {
+  it("keeps password management inside the account settings section", () => {
     render(<Settings
       profiles={[]}
       theme="dark"
@@ -130,11 +137,63 @@ describe("Web Settings", () => {
       onPermissionSaved={vi.fn()}
     />);
 
-    fireEvent.click(screen.getByRole("button", { name: "密码管理" }));
+    expect(screen.queryByRole("button", { name: "密码管理" })).not.toBeInTheDocument();
+    expect(screen.getByTestId("embedded-account-content")).toBeInTheDocument();
+  });
 
-    expect(screen.getByRole("heading", { name: "密码管理", level: 1 })).toBeInTheDocument();
-    expect(screen.getByTestId("embedded-password-content")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "密码管理" })).toHaveAttribute("aria-current", "page");
+  it("combines account operations and authorization behind one account selector", () => {
+    render(<Settings
+      profiles={[]}
+      theme="dark"
+      resolvedTheme="dark"
+      accent="neutral"
+      chatDensity="standard"
+      webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }}
+      webAccount={{ ...account, role: "admin" }}
+      onClose={vi.fn()}
+      onThemeChange={vi.fn()}
+      onAccentChange={vi.fn()}
+      onChatDensityChange={vi.fn()}
+      onWebCapabilityDefaultsChange={vi.fn()}
+      onSaved={vi.fn().mockResolvedValue(undefined)}
+      onPermissionSaved={vi.fn()}
+    />);
+
+    fireEvent.click(screen.getByRole("button", { name: "账号管理" }));
+
+    const accountSelector = screen.getByRole("combobox", { name: "选择账号" });
+    expect(screen.getByTestId("combined-account-operations")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "账号管理", level: 1 })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "授权管理", level: 1 })).not.toBeInTheDocument();
+    expect(screen.getByTestId("embedded-authorization-content")).toHaveAttribute("data-picker-hidden", "true");
+    fireEvent.change(accountSelector, { target: { value: "target-1" } });
+    expect(screen.getByTestId("embedded-authorization-content")).toHaveAttribute("data-managed-account-id", "target-1");
+    expect(screen.getAllByLabelText("选择账号")).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "账号管理" })).toHaveAttribute("aria-current", "page");
+  });
+
+  it("opens system configuration in its own administrator section", () => {
+    render(<Settings
+      profiles={[]}
+      theme="dark"
+      resolvedTheme="dark"
+      accent="neutral"
+      chatDensity="standard"
+      webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }}
+      webAccount={{ ...account, role: "admin" }}
+      onClose={vi.fn()}
+      onThemeChange={vi.fn()}
+      onAccentChange={vi.fn()}
+      onChatDensityChange={vi.fn()}
+      onWebCapabilityDefaultsChange={vi.fn()}
+      onSaved={vi.fn().mockResolvedValue(undefined)}
+      onPermissionSaved={vi.fn()}
+    />);
+
+    fireEvent.click(screen.getByRole("button", { name: "SMTP服务管理" }));
+
+    expect(screen.getByRole("heading", { name: "SMTP服务管理", level: 1 })).toBeInTheDocument();
+    expect(screen.getByTestId("embedded-config-management-content")).toBeInTheDocument();
   });
 
   it("lets ordinary users open scheduled task management while keeping service configuration hidden", () => {

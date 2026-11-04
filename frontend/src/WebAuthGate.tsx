@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { Copy, LogOut } from "lucide-react";
 import { api, type Profile, type WebAccessKey, type WebAccount, type WebGrant, type WebPermissionRequest, type WebPermissions, type WebServiceGrantApproval, type WebSmtpSettings } from "./api";
 import "./WebAuthGate.css";
@@ -51,7 +51,7 @@ function verificationTokenFromLocation(): string | null {
   return token || null;
 }
 
-export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = false, embeddedAccount = null, accessKeysOnly = false, passwordOnly = false }: { onAuthenticated?: (account: WebAccount | null) => void; onEnterWorkspace?: () => void; embedded?: boolean; embeddedAccount?: WebAccount | null; accessKeysOnly?: boolean; passwordOnly?: boolean }) {
+export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = false, embeddedAccount = null, accessKeysOnly = false, passwordOnly = false, authorizationOnly = false, configManagementOnly = false, selectedManagedAccountId, hideAuthorizationAccountPicker = false, hideEmbeddedHeader = false }: { onAuthenticated?: (account: WebAccount | null) => void; onEnterWorkspace?: () => void; embedded?: boolean; embeddedAccount?: WebAccount | null; accessKeysOnly?: boolean; passwordOnly?: boolean; authorizationOnly?: boolean; configManagementOnly?: boolean; selectedManagedAccountId?: string; hideAuthorizationAccountPicker?: boolean; hideEmbeddedHeader?: boolean }) {
   const [verificationToken] = useState(verificationTokenFromLocation);
   const [mode, setMode] = useState<AuthMode>(() => verificationTokenFromLocation() ? "verify" : "login");
   const [login, setLogin] = useState("");
@@ -114,6 +114,7 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
   const [adminRequests, setAdminRequests] = useState<WebPermissionRequest[]>([]);
   const [managedAccountId, setManagedAccountId] = useState("");
   const [managedGrant, setManagedGrant] = useState<WebGrant | null>(null);
+  const managedAuthorizationRequest = useRef(0);
   const [adminAccounts, setAdminAccounts] = useState<WebAccount[]>([]);
   const [agentNames, setAgentNames] = useState<string[]>([]);
   const [agentCatalogLoaded, setAgentCatalogLoaded] = useState(false);
@@ -127,7 +128,8 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
     ? modelAuthorizationOptions
     : modelAuthorizationOptions.filter((option) => permissions && isModelSelected(permissions.grant.allowed_models, option));
   const visibleModelGroups = modelAuthorizationGroups(visibleModelOptions);
-  const managedAccount = adminAccounts.find((item) => item.id === managedAccountId);
+  const activeManagedAccountId = selectedManagedAccountId ?? managedAccountId;
+  const managedAccount = adminAccounts.find((item) => item.id === activeManagedAccountId);
   const managedAccountIsAdmin = managedAccount?.role === "admin";
   const managedGrantHasServiceScope = managedGrant !== null && (
     managedGrant.all_agents
@@ -217,8 +219,10 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
     setAgentCatalogLoaded(false);
     const projectsRequest = typeof api.projects === "function" ? api.projects() : Promise.resolve([]);
     void projectsRequest.then((projects) => setProjectNames(Object.fromEntries(projects.map((project) => [project.id, project.display_name])))).catch(() => setProjectNames({}));
-    if (account.role === "admin" && !accessKeysOnly) {
+    if (account.role === "admin" && configManagementOnly) {
       void api.webAuth.smtpSettings().then(setSmtp).catch((requestError) => { setSmtpMessageKind("error"); setSmtpMessage(requestError instanceof Error ? requestError.message : "邮件配置读取失败"); });
+    }
+    if (account.role === "admin" && !accessKeysOnly && !configManagementOnly) {
       void api.webAuth.adminMfaStatus().then(({ enabled }) => setMfaEnabled(enabled)).catch((requestError) => { setMfaError(requestError instanceof Error ? requestError.message : "MFA 状态读取失败"); });
     }
     void (async () => {
@@ -228,7 +232,7 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
       setAgentNames([...new Set(names)].sort());
       setAgentCatalogLoaded(true);
     })();
-    if (accessKeysOnly) return;
+    if (accessKeysOnly || configManagementOnly) return;
     if (typeof api.profiles !== "function") return;
     void api.profiles().then(async (profiles) => {
       const catalogs = await Promise.all(profiles.map(async (profile) => {
@@ -240,21 +244,21 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
       });
       setModelAuthorizationOptions(options.filter((option, index, all) => all.findIndex((candidate) => candidate.scope === option.scope) === index));
     }).catch(() => setModelAuthorizationOptions([]));
-  }, [account, accessKeysOnly, passwordOnly]);
+  }, [account, accessKeysOnly, passwordOnly, authorizationOnly, configManagementOnly]);
 
   useEffect(() => {
     if (!account) return;
     if (passwordOnly) return;
-    void api.webAuth.permissions().then(setPermissions).catch((requestError) => setPermissionMessage(requestError instanceof Error ? requestError.message : "权限目录读取失败"));
-    void api.webAuth.accessKeys().then(({ items }) => setAccessKeys(items)).catch((requestError) => setAccessKeyError(requestError instanceof Error ? requestError.message : "API Key 读取失败"));
-    if (!accessKeysOnly) {
+    if (!authorizationOnly && !configManagementOnly) void api.webAuth.permissions().then(setPermissions).catch((requestError) => setPermissionMessage(requestError instanceof Error ? requestError.message : "权限目录读取失败"));
+    if (!authorizationOnly && !configManagementOnly) void api.webAuth.accessKeys().then(({ items }) => setAccessKeys(items)).catch((requestError) => setAccessKeyError(requestError instanceof Error ? requestError.message : "API Key 读取失败"));
+    if (!accessKeysOnly && !authorizationOnly && !configManagementOnly) {
       void api.webAuth.defaultModel()
         .then(({ default_model }) => setDefaultModelDraft(default_model ? modelScopeKey(default_model.model_profile_id, default_model.model_id) : ""))
         .catch((requestError) => setDefaultModelError(requestError instanceof Error ? requestError.message : "默认模型读取失败"));
     }
-    if (account.role === "admin") void api.webAuth.adminPermissionRequests().then(({ items }) => setAdminRequests(items)).catch(() => undefined);
-    if (account.role === "admin") void api.webAuth.adminAccounts().then(({ items }) => setAdminAccounts(items)).catch(() => undefined);
-  }, [account, accessKeysOnly, passwordOnly]);
+    if (account.role === "admin" && authorizationOnly) void api.webAuth.adminPermissionRequests().then(({ items }) => setAdminRequests(items)).catch(() => undefined);
+    if (account.role === "admin" && authorizationOnly) void api.webAuth.adminAccounts().then(({ items }) => setAdminAccounts(items)).catch(() => undefined);
+  }, [account, accessKeysOnly, passwordOnly, authorizationOnly, configManagementOnly]);
 
   async function saveDefaultModel() {
     const selected = visibleModelOptions.find((option) => option.scope === defaultModelDraft);
@@ -542,7 +546,7 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
       setServiceGrantDrafts((drafts) => { const next = { ...drafts }; delete next[item.id]; return next; });
       setPermissionMessage(approved ? "已批准，授权已立即生效。" : "已拒绝，账号权限未变更。");
       // Keep the admin grant form truthful: approving mutates the live grant.
-      if (approved && managedAccountId === item.account_id) {
+      if (approved && activeManagedAccountId === item.account_id) {
         setManagedGrant((await api.webAuth.adminAuthorization(item.account_id)).grant);
       }
       setPermissions(await api.webAuth.permissions());
@@ -553,40 +557,61 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
 
   // Selecting an account loads its grant automatically; there is no separate confirm step.
   async function loadManagedAuthorization(accountId: string) {
-    if (!accountId) { setManagedGrant(null); return; }
-    setPermissionBusy(true);
+    const requestId = ++managedAuthorizationRequest.current;
+    setManagedGrant(null);
     setPermissionMessage(null);
+    if (!accountId) { setPermissionBusy(false); return; }
+    setPermissionBusy(true);
     try {
       const result = await api.webAuth.adminAuthorization(accountId);
-      setManagedGrant(result.grant);
+      if (requestId === managedAuthorizationRequest.current && result.grant.account_id === accountId) {
+        setManagedGrant(result.grant);
+      } else if (requestId === managedAuthorizationRequest.current) {
+        setPermissionMessage("授权读取结果与所选账号不一致，请重新选择账号。");
+      }
     } catch (requestError) {
-      setManagedGrant(null);
-      setPermissionMessage(requestError instanceof Error ? requestError.message : "账号授权读取失败");
-    } finally { setPermissionBusy(false); }
+      if (requestId === managedAuthorizationRequest.current) {
+        setPermissionMessage(requestError instanceof Error ? requestError.message : "账号授权读取失败");
+      }
+    } finally {
+      if (requestId === managedAuthorizationRequest.current) setPermissionBusy(false);
+    }
   }
 
+  useEffect(() => {
+    if (selectedManagedAccountId !== undefined) void loadManagedAuthorization(selectedManagedAccountId);
+  }, [selectedManagedAccountId]);
+
   async function saveManagedAuthorization() {
-    if (!managedGrant) return;
+    if (!managedGrant || managedGrant.account_id !== activeManagedAccountId) return;
+    const accountId = managedGrant.account_id;
+    const requestId = managedAuthorizationRequest.current;
     setPermissionBusy(true);
     setPermissionMessage(null);
     try {
       const allowedAgents = agentCatalogLoaded
         ? managedGrant.allowed_agents.filter((name) => agentNames.includes(name))
         : managedGrant.allowed_agents;
-      const result = await api.webAuth.saveAuthorization(managedGrant.account_id, {
+      const result = await api.webAuth.saveAuthorization(accountId, {
         api_enabled: managedGrant.api_enabled, service_enabled: managedGrant.service_enabled,
         all_agents: managedGrant.all_agents,
         allowed_agents: allowedAgents,
         allowed_models: managedGrant.allowed_models, monthly_quota: managedGrant.monthly_quota,
         concurrency_limit: managedGrant.concurrency_limit,
       });
-      setManagedGrant(result.grant);
-      setPermissionMessage("账号授权已更新。");
+      if (requestId === managedAuthorizationRequest.current && activeManagedAccountId === accountId) {
+        setManagedGrant(result.grant);
+        setPermissionMessage("账号授权已更新。");
+      }
       // Revoking a grant must unlock re-application immediately for the affected account view.
       if (result.grant.account_id === account?.id) setPermissions(await api.webAuth.permissions());
     } catch (requestError) {
-      setPermissionMessage(requestError instanceof Error ? requestError.message : "账号授权保存失败");
-    } finally { setPermissionBusy(false); }
+      if (requestId === managedAuthorizationRequest.current && activeManagedAccountId === accountId) {
+        setPermissionMessage(requestError instanceof Error ? requestError.message : "账号授权保存失败");
+      }
+    } finally {
+      if (requestId === managedAuthorizationRequest.current) setPermissionBusy(false);
+    }
   }
 
   async function submit(event: FormEvent) {
@@ -636,8 +661,8 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
 
   if (account) return (
     <main className={`${embedded ? "web-auth-embedded" : "web-auth-page web-auth-shell"}${accessKeysOnly ? " access-keys-only" : ""}${passwordOnly ? " password-only" : ""}`}>{!embedded && <aside className="web-auth-sidebar" aria-label="Web 后台导航"><div className="web-auth-brand">HydroAgent <span>Web</span></div><nav><a className="active" href="#permissions">权限与资源</a><a href="#keys">API Key</a><a href="#activity">运行与审计</a>{account.role === "admin" && <><a href="#authorization">账号授权</a><a href="#mfa">管理员 MFA</a><a href="#smtp">邮件服务</a></>}</nav><div className="web-auth-sidebar-account"><strong>{account.display_name}</strong><span>{account.role === "admin" ? "管理员" : "用户"}</span></div></aside>}<section className={`web-auth-panel web-auth-workspace${embedded ? " web-auth-embedded-content" : ""}`} aria-labelledby="web-auth-title">
-      {embedded ? <header className="settings-page-header web-auth-account-page-header"><div><span className="eyebrow">{passwordOnly ? "账号 / 安全" : accessKeysOnly ? "账号与权限 / API Key" : "权限与资源"}</span><h1>{passwordOnly ? "密码管理" : accessKeysOnly ? "API Key" : "账号"}</h1><p>{passwordOnly ? "更新当前账号的登录密码。" : accessKeysOnly ? "管理用于客户端和程序调用的 API Key。" : "查看当前账号信息、有效权限与项目归属。"}</p><p className="web-auth-account-identity">已登录：{account.display_name} · {account.role === "admin" ? "管理员" : "用户"}</p></div><button className="web-auth-secondary web-auth-logout-button" type="button" onClick={() => void logout()} disabled={busy} title="退出登录" aria-label="退出登录"><LogOut size={16} aria-hidden="true" /></button></header> : <div className="web-auth-header"><div><h1 id="web-auth-title">HydroAgent Web</h1><p className="web-auth-subtitle">已登录：{account.display_name} · {account.role === "admin" ? "管理员" : "用户"}</p></div><div className="web-auth-header-actions"><button className="web-auth-submit" type="button" onClick={() => onEnterWorkspace?.()}>进入工作区</button><button className="web-auth-secondary" type="button" onClick={() => void logout()} disabled={busy}>退出登录</button></div></div>}
-      {!accessKeysOnly && !passwordOnly && <section id="permissions" className="web-auth-section"><h2>我的权限与资源</h2><p className="web-auth-hint">这里只显示当前账号有效的服务授权和项目归属；申请批准前不会改变权限。</p>
+      {embedded ? hideEmbeddedHeader ? null : <header className="settings-page-header web-auth-account-page-header"><div><span className="eyebrow">{configManagementOnly ? "管理 / SMTP" : authorizationOnly ? "管理 / 授权" : passwordOnly ? "账号 / 安全" : accessKeysOnly ? "账号与权限 / API Key" : "账号信息"}</span><h1>{configManagementOnly ? "SMTP服务管理" : authorizationOnly ? "授权管理" : passwordOnly ? "密码管理" : accessKeysOnly ? "API Key" : "账号"}</h1><p>{configManagementOnly ? "管理邮件发送服务配置。" : authorizationOnly ? "管理账号的服务权限，并处理权限申请。" : passwordOnly ? "更新当前账号的登录密码。" : accessKeysOnly ? "管理用于客户端和程序调用的 API Key。" : "查看当前登录账号信息、有效权限与项目归属。"}</p>{!configManagementOnly && <p className="web-auth-account-identity">已登录：{account.display_name} · {account.role === "admin" ? "管理员" : "用户"}</p>}</div><button className="web-auth-secondary web-auth-logout-button" type="button" onClick={() => void logout()} disabled={busy} title="退出登录" aria-label="退出登录"><LogOut size={16} aria-hidden="true" /></button></header> : <div className="web-auth-header"><div><h1 id="web-auth-title">HydroAgent Web</h1><p className="web-auth-subtitle">已登录：{account.display_name} · {account.role === "admin" ? "管理员" : "用户"}</p></div><div className="web-auth-header-actions"><button className="web-auth-submit" type="button" onClick={() => onEnterWorkspace?.()}>进入工作区</button><button className="web-auth-secondary" type="button" onClick={() => void logout()} disabled={busy}>退出登录</button></div></div>}
+      {!accessKeysOnly && !passwordOnly && !authorizationOnly && !configManagementOnly && <section id="permissions" className="web-auth-section"><h2>我的权限与资源</h2><p className="web-auth-hint">这里只显示当前账号有效的服务授权和项目归属；申请批准前不会改变权限。</p>
         {permissions && <div className="web-auth-summary"><div><span>API 使用</span><strong>{permissions.grant.api_enabled ? "已启用" : "未启用"}</strong></div><div><span>Token额度 / 月</span><strong>{permissions.grant.monthly_quota}</strong></div><div><span>并发上限</span><strong>{permissions.grant.concurrency_limit}</strong></div><div><span>项目数</span><strong>{permissions.projects.length}</strong></div></div>}
         {permissions && <div className="web-auth-columns"><div><h3>可用平台 Agent</h3><p>{permissions.grant.all_agents ? "全部内置与全局 Agent" : permissions.grant.allowed_agents.length ? permissions.grant.allowed_agents.join("、") : "暂无已授权平台 Agent"}</p></div><div><h3>项目</h3><p>{permissions.projects.length ? permissions.projects.map((id) => projectNames[id] || id).join("、") : "暂无归属项目"}</p></div></div>}
         {permissions && <div className="web-auth-authorized-models"><h3>已授权模型</h3>{account.role === "admin" ? <p className="web-auth-hint">管理员默认拥有全部模型。</p> : visibleModelGroups.length ? visibleModelGroups.map((group) => <div className="web-auth-model-group" key={`visible-${group.key}`}><h4>{group.title}</h4><p>{group.options.map((option) => option.id).join("、")}</p></div>) : <p className="web-auth-hint">暂无已授权模型，请联系管理员开通服务权限。</p>}</div>}
@@ -662,7 +687,7 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
           {permissionActions.map((action) => <button key={action.kind} className="web-auth-secondary" type="button" onClick={() => void submitPermissionRequest(action.kind)} disabled={permissionBusy || action.disabled} title={action.disabledReason ?? undefined}>{action.label}</button>)}
         </div>
       </section>}
-      {passwordOnly && <section id="password" className="web-auth-section web-auth-password-settings">
+      {embedded && !accessKeysOnly && !authorizationOnly && !configManagementOnly && <section id="password" className="web-auth-section web-auth-password-settings">
         <h2>修改登录密码</h2>
         <p className="web-auth-hint">修改密码后，所有已登录设备都会退出，需要使用新密码重新登录。</p>
         {passwordChangeError && <p className="web-auth-error" role="alert">{passwordChangeError}</p>}
@@ -715,7 +740,7 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
           {item.status === "active" && <button className="web-auth-danger" type="button" onClick={() => void revokeAccessKey(item.id)} disabled={accessKeyBusy}>撤销</button>}
         </article>) : <p className="web-auth-hint">暂无 API Key。</p>}</div>
       </section>}
-      {!accessKeysOnly && account.role === "admin" && <section id="authorization" className="web-auth-section"><h2>待处理授权申请</h2>{pendingAdminRequests.length ? pendingAdminRequests.map((item) => {
+      {authorizationOnly && account.role === "admin" && <section id="authorization" className="web-auth-section"><h2>待处理授权申请</h2>{pendingAdminRequests.length ? pendingAdminRequests.map((item) => {
         const draft = item.kind === "service_grant" ? serviceGrantDraft(item) : null;
         const approveDisabled = permissionBusy || (draft !== null && !serviceGrantDraftIsMeaningful(draft));
         return <div className={`web-auth-request${draft ? " web-auth-request-service" : ""}`} key={item.id}>
@@ -739,11 +764,11 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
           <div className="web-auth-actions"><button className="web-auth-secondary" type="button" onClick={() => void reviewPermission(item, false)} disabled={permissionBusy}>拒绝</button><button className="web-auth-submit" type="button" onClick={() => void reviewPermission(item, true, draft ?? undefined)} disabled={approveDisabled}>批准</button></div>
         </div>;
       }) : <p className="web-auth-hint">暂无待处理申请。</p>}</section>}
-      {!accessKeysOnly && account.role === "admin" && <section id="access" className="web-auth-section">
-        <h2>账号授权管理</h2>
+      {authorizationOnly && account.role === "admin" && <section id="access" className="web-auth-section">
+        <h2>账号授权</h2>
         <div className="web-auth-account-picker">
-          <div className="web-auth-inline"><select aria-label="选择账号" value={managedAccountId} disabled={permissionBusy} onChange={(event) => { const next = event.target.value; setManagedAccountId(next); void loadManagedAuthorization(next); }}><option value="">选择账号</option>{adminAccounts.map((item) => <option key={item.id} value={item.id}>{item.display_name}（{item.login} · {item.email}）</option>)}</select></div>
-          <div className="web-auth-account-save"><button className="web-auth-submit" type="button" onClick={() => void saveManagedAuthorization()} disabled={!managedGrant || permissionBusy || (managedGrant.service_enabled && !managedGrantHasServiceScope)}>保存账号授权</button></div>
+          {!hideAuthorizationAccountPicker && <div className="web-auth-inline"><select aria-label="选择账号" value={managedAccountId} disabled={permissionBusy} onChange={(event) => { const next = event.target.value; setManagedAccountId(next); void loadManagedAuthorization(next); }}><option value="">选择账号</option>{adminAccounts.map((item) => <option key={item.id} value={item.id}>{item.display_name}（{item.login} · {item.email}）</option>)}</select></div>}
+          <div className="web-auth-account-save"><button className="web-auth-submit" type="button" onClick={() => void saveManagedAuthorization()} disabled={!managedGrant || managedGrant.account_id !== activeManagedAccountId || permissionBusy || (managedGrant.service_enabled && !managedGrantHasServiceScope)}>保存账号授权</button></div>
         </div>
         <p className="web-auth-hint">选择账号后自动载入其当前授权，无需再次确认。</p>
         {managedGrant && <div className="web-auth-grant-form">
@@ -773,8 +798,8 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
           </fieldset>
         </div>}
       </section>}
-      {account.role === "admin" && <section id="mfa" className="web-auth-section"><h2>管理员 MFA</h2><p className="web-auth-hint">为管理员登录增加验证器验证码。普通用户不受影响。</p><p className="web-auth-message" role="status">当前状态：{mfaEnabled ? "已启用" : "未启用"}</p>{mfaError && <p className="web-auth-error" role="alert">{mfaError}</p>}{mfaMessage && <p className="web-auth-message" role="status">{mfaMessage}</p>}{!mfaEnabled && !mfaEnrollment && <><label>当前密码<input type="password" value={mfaPassword} onChange={(event) => setMfaPassword(event.target.value)} autoComplete="current-password" /></label><div className="web-auth-actions"><button className="web-auth-submit" type="button" onClick={() => void beginMfaEnrollment()} disabled={mfaBusy || !mfaPassword}>启用 MFA</button></div></>}{mfaEnrollment && <div className="web-auth-mfa-enrollment"><p>验证器密钥</p><code>{mfaEnrollment.secret}</code><p>配置 URI（可复制到支持 URI 的验证器）：</p><code>{mfaEnrollment.otpauth_uri}</code><p>恢复码（仅此处显示一次）</p><div className="web-auth-mfa-recovery">{mfaEnrollment.recovery_codes.map((code) => <code key={code}>{code}</code>)}</div><label>输入验证器验证码<input value={mfaActionCode} onChange={(event) => setMfaActionCode(event.target.value)} inputMode="numeric" autoComplete="one-time-code" /></label><div className="web-auth-actions"><button className="web-auth-submit" type="button" onClick={() => void confirmMfaEnrollment()} disabled={mfaBusy || !mfaActionCode}>确认并启用</button></div></div>}{mfaEnabled && <div className="web-auth-mfa-disable"><label>当前密码<input type="password" value={mfaPassword} onChange={(event) => setMfaPassword(event.target.value)} autoComplete="current-password" /></label><label>验证器验证码<input value={mfaActionCode} onChange={(event) => setMfaActionCode(event.target.value)} inputMode="numeric" autoComplete="one-time-code" /></label><div className="web-auth-actions"><button className="web-auth-danger" type="button" onClick={() => void disableMfa()} disabled={mfaBusy || !mfaPassword || !mfaActionCode}>停用 MFA</button></div></div>}</section>}
-      {account.role === "admin" && <section id="smtp" className="web-auth-section"><h2>邮件服务（SMTP）</h2><p className="web-auth-hint">配置注册验证邮件。密码只写入服务端，不会回显。</p><label>SMTP 主机<input value={smtp.host} onChange={(event) => setSmtp({ ...smtp, host: event.target.value })} placeholder="smtp.163.com" /></label><label>端口<input type="number" min={1} max={65535} value={smtp.port} onChange={(event) => setSmtp({ ...smtp, port: Number(event.target.value) })} /></label><label>TLS 模式<select value={smtp.tls} onChange={(event) => setSmtp({ ...smtp, tls: event.target.value as WebSmtpSettings["tls"] })}><option value="implicit">Implicit TLS</option><option value="starttls">STARTTLS</option><option value="none">无</option></select></label><label>发件人邮箱<input type="email" value={smtp.from_address} onChange={(event) => setSmtp({ ...smtp, from_address: event.target.value })} /></label><label>SMTP 用户名<input value={smtp.username} onChange={(event) => setSmtp({ ...smtp, username: event.target.value })} /></label><label>SMTP 授权码<input type="password" value={smtpPassword} onChange={(event) => setSmtpPassword(event.target.value)} autoComplete="new-password" /></label>{smtpMessage && <p className={smtpMessageKind === "error" ? "web-auth-error" : "web-auth-message"}>{smtpMessage}</p>}<div className="web-auth-actions"><button className="web-auth-submit" type="button" onClick={() => void saveSmtp()} disabled={smtpBusy}>保存 SMTP 配置</button><button className="web-auth-secondary" type="button" onClick={() => void testSmtp()} disabled={smtpBusy}>测试连接</button></div></section>}
+      {embedded && !accessKeysOnly && !authorizationOnly && !configManagementOnly && account.role === "admin" && <section id="mfa" className="web-auth-section"><h2>管理员 MFA</h2><p className="web-auth-hint">为管理员登录增加验证器验证码。普通用户不受影响。</p><p className="web-auth-message" role="status">当前状态：{mfaEnabled ? "已启用" : "未启用"}</p>{mfaError && <p className="web-auth-error" role="alert">{mfaError}</p>}{mfaMessage && <p className="web-auth-message" role="status">{mfaMessage}</p>}{!mfaEnabled && !mfaEnrollment && <><label>当前密码<input type="password" value={mfaPassword} onChange={(event) => setMfaPassword(event.target.value)} autoComplete="current-password" /></label><div className="web-auth-actions"><button className="web-auth-submit" type="button" onClick={() => void beginMfaEnrollment()} disabled={mfaBusy || !mfaPassword}>启用 MFA</button></div></>}{mfaEnrollment && <div className="web-auth-mfa-enrollment"><p>验证器密钥</p><code>{mfaEnrollment.secret}</code><p>配置 URI（可复制到支持 URI 的验证器）：</p><code>{mfaEnrollment.otpauth_uri}</code><p>恢复码（仅此处显示一次）</p><div className="web-auth-mfa-recovery">{mfaEnrollment.recovery_codes.map((code) => <code key={code}>{code}</code>)}</div><label>输入验证器验证码<input value={mfaActionCode} onChange={(event) => setMfaActionCode(event.target.value)} inputMode="numeric" autoComplete="one-time-code" /></label><div className="web-auth-actions"><button className="web-auth-submit" type="button" onClick={() => void confirmMfaEnrollment()} disabled={mfaBusy || !mfaActionCode}>确认并启用</button></div></div>}{mfaEnabled && <div className="web-auth-mfa-disable"><label>当前密码<input type="password" value={mfaPassword} onChange={(event) => setMfaPassword(event.target.value)} autoComplete="current-password" /></label><label>验证器验证码<input value={mfaActionCode} onChange={(event) => setMfaActionCode(event.target.value)} inputMode="numeric" autoComplete="one-time-code" /></label><div className="web-auth-actions"><button className="web-auth-danger" type="button" onClick={() => void disableMfa()} disabled={mfaBusy || !mfaPassword || !mfaActionCode}>停用 MFA</button></div></div>}</section>}
+      {embedded && configManagementOnly && account.role === "admin" && <section id="smtp" className="web-auth-section"><h2>邮件服务（SMTP）</h2><p className="web-auth-hint">配置注册验证邮件。密码只写入服务端，不会回显。</p><label>SMTP 主机<input value={smtp.host} onChange={(event) => setSmtp({ ...smtp, host: event.target.value })} placeholder="smtp.163.com" /></label><label>端口<input type="number" min={1} max={65535} value={smtp.port} onChange={(event) => setSmtp({ ...smtp, port: Number(event.target.value) })} /></label><label>TLS 模式<select value={smtp.tls} onChange={(event) => setSmtp({ ...smtp, tls: event.target.value as WebSmtpSettings["tls"] })}><option value="implicit">Implicit TLS</option><option value="starttls">STARTTLS</option><option value="none">无</option></select></label><label>发件人邮箱<input type="email" value={smtp.from_address} onChange={(event) => setSmtp({ ...smtp, from_address: event.target.value })} /></label><label>SMTP 用户名<input value={smtp.username} onChange={(event) => setSmtp({ ...smtp, username: event.target.value })} /></label><label>SMTP 授权码<input type="password" value={smtpPassword} onChange={(event) => setSmtpPassword(event.target.value)} autoComplete="new-password" /></label>{smtpMessage && <p className={smtpMessageKind === "error" ? "web-auth-error" : "web-auth-message"}>{smtpMessage}</p>}<div className="web-auth-actions"><button className="web-auth-submit" type="button" onClick={() => void saveSmtp()} disabled={smtpBusy}>保存 SMTP 配置</button><button className="web-auth-secondary" type="button" onClick={() => void testSmtp()} disabled={smtpBusy}>测试连接</button></div></section>}
     </section></main>
   );
   return (

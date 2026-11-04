@@ -5,11 +5,12 @@ param(
     [string]$BootstrapAdminEmail = "admin@localhost.test",
     [string]$BootstrapAdminDisplayName = "系统管理员",
     [string]$BootstrapAdminPassword = "",
-    [bool]$Reload = $true
+    [bool]$Reload = $false
 )
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot "product.ps1")
+try { $Host.UI.RawUI.WindowTitle = "$($Product.productName) Web" } catch { }
 
 $webRoot = Join-Path $env:USERPROFILE "$($Product.paths.dataDirName)-web-dev"
 $dataRoot = Join-Path $webRoot "data"
@@ -20,6 +21,8 @@ $vitePort = [int]$Product.ports.webViteDevelopment
 $venvPython = Join-Path $root "backend\.venv\Scripts\python.exe"
 if (-not (Test-Path -LiteralPath $venvPython)) { throw "缺少工程虚拟环境: $venvPython" }
 $python = $venvPython
+$pythonWindowless = Join-Path $root "backend\.venv\Scripts\pythonw.exe"
+if (-not (Test-Path -LiteralPath $pythonWindowless)) { throw "缺少无控制台 Python: $pythonWindowless" }
 $processLauncher = Join-Path $root "scripts\start-web-process.py"
 if (-not (Test-Path -LiteralPath $processLauncher)) { throw "Missing Web process launcher: $processLauncher" }
 $nodeCommand = Get-Command "node.exe" -ErrorAction Stop
@@ -125,7 +128,7 @@ try {
     foreach ($port in @($backendPort, $vitePort)) {
         if (Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue) { throw "端口 $port 已被占用。" }
     }
-    $backend = Start-WebProcess -FilePath $python -ArgumentList $backendArguments -WorkingDirectory $root -RedirectStandardOutput $backendLog -RedirectStandardError $backendErrorLog
+    $backend = Start-WebProcess -FilePath $pythonWindowless -ArgumentList $backendArguments -WorkingDirectory $root -RedirectStandardOutput $backendLog -RedirectStandardError $backendErrorLog
     $started += @{ Id = $backend.Id; StartTime = $backend.StartTime }
     $pidFiles += (Join-Path $dataRoot "web-backend.pid")
     Set-Content -LiteralPath $pidFiles[-1] -Value $backend.Id -Encoding ASCII

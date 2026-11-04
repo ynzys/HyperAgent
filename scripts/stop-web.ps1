@@ -2,6 +2,7 @@
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot "product.ps1")
+try { $Host.UI.RawUI.WindowTitle = "stop hydroweb" } catch { }
 $dataRoot = Join-Path (Join-Path $env:USERPROFILE "$($Product.paths.dataDirName)-web-dev") "data"
 $backendPort = [int]$Product.ports.webDevelopmentRuntime
 $vitePort = [int]$Product.ports.webViteDevelopment
@@ -55,14 +56,31 @@ $processes = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
 $treeIds = Get-DescendantProcessIds -RootIds @($trackedRootIds) -Processes $processes
 $listenerOwners = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
     Where-Object LocalPort -in $configuredPorts |
-    Select-Object -ExpandProperty OwningProcess -Unique)
-foreach ($ownerId in $listenerOwners) {
+    Select-Object LocalPort, OwningProcess -Unique)
+foreach ($listener in $listenerOwners) {
+    $ownerId = [int]$listener.OwningProcess
+    $remainingPort = [int]$listener.LocalPort
     $ownerProcess = $processes | Where-Object { $_.ProcessId -eq $ownerId } | Select-Object -First 1
     $ownerCommand = [string]$ownerProcess.CommandLine
     $isExpectedListener = ($ownerCommand -match "uvicorn\s+app\.main:app.*--port\s+$backendPort\b") -or
         ($ownerCommand -match "vite\.js.*--port\s+$vitePort\b")
+    if (-not $ownerCommand -and $ownerProcess) {
+        $isExpectedListener = ($ownerProcess.Name -in @("python.exe", "pythonw.exe") -and $remainingPort -eq $backendPort) -or
+            ($ownerProcess.Name -eq "node.exe" -and $remainingPort -eq $vitePort)
+    }
     if ($treeIds.Contains([int]$ownerId) -or $isExpectedListener) {
         [void]$trackedRootIds.Add([int]$ownerId)
+        if ($remainingPort -eq $backendPort -and $ownerProcess.Name -in @("python.exe", "pythonw.exe")) {
+            $ancestorId = [int]$ownerProcess.ParentProcessId
+            $depth = 0
+            while ($ancestorId -gt 0 -and $depth -lt 8) {
+                $ancestor = $processes | Where-Object { $_.ProcessId -eq $ancestorId } | Select-Object -First 1
+                if (-not $ancestor -or $ancestor.Name -notin @("python.exe", "pythonw.exe")) { break }
+                [void]$trackedRootIds.Add($ancestorId)
+                $ancestorId = [int]$ancestor.ParentProcessId
+                $depth++
+            }
+        }
     }
     if (-not $ownerProcess) {
         # A killed reload parent can leave a Python spawn worker with the
@@ -78,16 +96,16 @@ foreach ($ownerId in $listenerOwners) {
 }
 $treeIds = Get-DescendantProcessIds -RootIds @($trackedRootIds) -Processes $processes
 $stopIds = @($treeIds | Where-Object { $_ -gt 0 } | Sort-Object { Get-ProcessDepth -ProcessId $_ -Processes $processes -TreeIds $treeIds } -Descending)
+$stopFailures = @()
 foreach ($processId in $stopIds) {
-    Stop-Process -Id $processId -Force -ErrorAction SilentlyContinue
+    try {
+        Stop-Process -Id $processId -Force -ErrorAction Stop
+    } catch {
+        $stopFailures += "PID ${processId}: $($_.Exception.Message)"
+    }
 }
 foreach ($processId in $stopIds) {
     try { Wait-Process -Id $processId -Timeout 5 -ErrorAction Stop } catch { }
-}
-
-foreach ($name in @("web-backend.pid", "web-vite.pid")) {
-    $pidPath = Join-Path $dataRoot $name
-    if (Test-Path -LiteralPath $pidPath) { Remove-Item -LiteralPath $pidPath -Force }
 }
 
 # Wait for Windows to release inherited sockets before the final check.
@@ -103,7 +121,13 @@ if ($remaining.Count -gt 0) {
         $owner = Get-CimInstance Win32_Process -Filter "ProcessId=$ownerId" -ErrorAction SilentlyContinue
         if ($owner) { "PID $ownerId ($($owner.Name)): $($owner.CommandLine)" } else { "PID $ownerId (进程信息不可读)" }
     }
-    throw "实验 Web 服务未能完全停止，以下进程仍占用端口 $($remaining.LocalPort -join ', '): $($owners -join '; ')"
+    $failureDetails = if ($stopFailures.Count -gt 0) { "; 停止错误: $($stopFailures -join '; ')" } else { "" }
+    throw "实验 Web 服务未能完全停止，以下进程仍占用端口 $($remaining.LocalPort -join ', '): $($owners -join '; ')$failureDetails"
+}
+
+foreach ($name in @("web-backend.pid", "web-vite.pid")) {
+    $pidPath = Join-Path $dataRoot $name
+    if (Test-Path -LiteralPath $pidPath) { Remove-Item -LiteralPath $pidPath -Force }
 }
 
 Write-Host "实验 Web 服务已停止。" -ForegroundColor Green

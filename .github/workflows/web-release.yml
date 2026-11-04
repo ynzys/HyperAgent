@@ -111,6 +111,8 @@ jobs:
         run: |
           set -euo pipefail
           export HYDROAGENT_MODE=web
+          export HYDROAGENT_ENVIRONMENT=development
+          export HYDROAGENT_WEB_ORIGIN=http://127.0.0.1:8766
           export HYDROAGENT_WEB_DATA_DIR="$RUNNER_TEMP/hydroagent-web-data"
           export HYDROAGENT_DATA_DIR="$HYDROAGENT_WEB_DATA_DIR"
           export HYDROAGENT_WEB_PROJECT_ROOT="$RUNNER_TEMP/hydroagent-web-projects"

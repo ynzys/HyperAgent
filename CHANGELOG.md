@@ -6,6 +6,12 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.63] - 2026-11-05
+
+- 调整海洋主题配色，使登录界面与登录后的应用外观保持协调。
+- 修复邮箱未验证账号删除后的残留状态，并处理重复验证请求。
+- 聊天消息支持 LaTeX 数学公式渲染。
+
 ## [0.2.62] - 2026-11-05
 
 - 完善 Web 注册后的默认 API/服务、模型与 Agent 授权，默认并发上限为 3。

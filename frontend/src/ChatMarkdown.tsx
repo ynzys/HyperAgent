@@ -1,8 +1,12 @@
 import { Children, createContext, memo, useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import { Check, Copy } from "lucide-react";
 import ReactMarkdown, { type Components } from "react-markdown";
+import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
+import type { PluggableList } from "unified";
 import { ChatReferenceText, classifyChatReference, type ChatReference } from "./ChatLinkedText";
+import "katex/dist/katex.min.css";
 
 type OpenReference = (reference: ChatReference) => void;
 
@@ -38,7 +42,8 @@ function transformChatUrl(value: string) {
   return classifyChatReference(value, true) ? value : "";
 }
 
-const REMARK_PLUGINS = [remarkGfm];
+const REMARK_PLUGINS = [remarkGfm, remarkMath];
+const REHYPE_PLUGINS: PluggableList = [[rehypeKatex, { throwOnError: false }]];
 
 /**
  * A list item, blockquote, table row, or indented continuation: never a cut point.
@@ -299,7 +304,7 @@ const MARKDOWN_COMPONENTS: Components = {
 /** A block of text that can no longer change; memoized so appends never re-parse it. */
 const FrozenPiece = memo(function FrozenPiece({ text }: { text: string }) {
   return (
-    <ReactMarkdown remarkPlugins={REMARK_PLUGINS} skipHtml urlTransform={transformChatUrl} components={MARKDOWN_COMPONENTS}>
+    <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} skipHtml urlTransform={transformChatUrl} components={MARKDOWN_COMPONENTS}>
       {text}
     </ReactMarkdown>
   );
@@ -343,7 +348,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({ content, streaming = fa
     piecesRef.current = [];
     frozenLengthRef.current = 0;
     body = (
-      <ReactMarkdown remarkPlugins={REMARK_PLUGINS} skipHtml urlTransform={transformChatUrl} components={MARKDOWN_COMPONENTS}>
+      <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} skipHtml urlTransform={transformChatUrl} components={MARKDOWN_COMPONENTS}>
         {content}
       </ReactMarkdown>
     );
@@ -362,7 +367,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({ content, streaming = fa
     body = (
       <>
         {piecesRef.current.map((piece, index) => <FrozenPiece key={index} text={piece} />)}
-        <ReactMarkdown remarkPlugins={REMARK_PLUGINS} skipHtml urlTransform={transformChatUrl} components={MARKDOWN_COMPONENTS}>
+        <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} skipHtml urlTransform={transformChatUrl} components={MARKDOWN_COMPONENTS}>
           {tail}
         </ReactMarkdown>
       </>

@@ -149,3 +149,25 @@ describe("ChatMarkdown streaming", () => {
     }
   });
 });
+
+describe("ChatMarkdown math", () => {
+  it("renders inline and display LaTeX while leaving fenced code untouched", () => {
+    const html = renderInto("行内公式 $x^2 + \\frac{1}{2}$。\n\n$$\n\\int_0^1 x^2 \\, dx\n$$\n\n```latex\n$x^2$\n```\n");
+    const { container } = render(<ChatMarkdown content={"行内公式 $x^2 + \\frac{1}{2}$。\n\n$$\n\\int_0^1 x^2 \\, dx\n$$\n\n```latex\n$x^2$\n```\n"} {...props} />);
+
+    expect(html).toContain('class="katex"');
+    expect(html).toContain('class="katex-display"');
+    expect(container.querySelector(".message-code-block code")?.textContent).toBe("$x^2$");
+  });
+
+  it("produces identical math markup when streamed", () => {
+    const content = "公式 $\\frac{a}{b}$。\n\n$$\nx = y^2\n$$\n\n结论。";
+    const { container, rerender } = render(<ChatMarkdown content="" streaming {...props} />);
+    for (let cursor = 2; cursor <= content.length; cursor += 2) {
+      rerender(<ChatMarkdown content={content.slice(0, cursor)} streaming {...props} />);
+    }
+    rerender(<ChatMarkdown content={content} {...props} />);
+
+    expect(canonical(container.querySelector(".message-markdown")?.innerHTML ?? "")).toBe(renderInto(content));
+  });
+});

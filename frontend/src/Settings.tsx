@@ -1128,8 +1128,8 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
               <span className="accent-swatch-label">{t("settings.purple")}<small>{t("settings.violet")}</small></span>
             </button>
             <button type="button" className={`accent-swatch${accent === "coral" ? " selected" : ""}`} onClick={() => onAccentChange("coral")} role="radio" aria-checked={accent === "coral"}>
-              <span className="accent-dot" style={{ background: "#f97316" }} />
-              <span className="accent-swatch-label">{t("settings.coral")}<small>{t("settings.orange")}</small></span>
+              <span className="accent-dot" style={{ background: "#1d6f8a" }} />
+              <span className="accent-swatch-label">{t("settings.coral")}<small>{t("settings.blue")}</small></span>
             </button>
             <button type="button" className={`accent-swatch${accent === "warm" ? " selected" : ""}`} onClick={() => onAccentChange("warm")} role="radio" aria-checked={accent === "warm"}>
               <span className="accent-dot" style={{ background: "#f59e0b" }} />

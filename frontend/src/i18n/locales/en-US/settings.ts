@@ -307,7 +307,7 @@ export const settings = {
   "settings.pink": "Pink",
   "settings.purple": "Purple",
   "settings.violet": "Violet",
-  "settings.coral": "Coral",
+  "settings.coral": "Ocean",
   "settings.orange": "Orange",
   "settings.warm": "Warm",
   "settings.amber": "Amber",

@@ -307,7 +307,7 @@ export const settings = {
   "settings.pink": "粉色",
   "settings.purple": "紫色",
   "settings.violet": "紫罗兰",
-  "settings.coral": "珊瑚",
+  "settings.coral": "海蓝",
   "settings.orange": "橙色",
   "settings.warm": "暖色",
   "settings.amber": "琥珀",

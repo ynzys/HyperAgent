@@ -863,51 +863,51 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   --scroll-thumb: #f9a0a8;
 }
 
-/* ─── Accent: coral (orange-red) ─── */
+/* ─── Accent: ocean (muted blue teal) ─── */
 .shell[data-accent="coral"] {
-  --canvas: #160e0b;
-  --surface-rail: #1c1210;
-  --surface-rail-alt: #211714;
-  --surface: #261c18;
-  --surface-control: #281e1a;
-  --surface-elevated: #2c2220;
-  --surface-hover: #2e241f;
-  --surface-hover-alt: #342a25;
-  --surface-selected: #3e332d;
-  --surface-running: #231a16;
-  --accent: #f97316;
-  --accent-hover: #fb923c;
-  --accent-muted: #c2410c;
-  --accent-text: #0a0200;
+  --canvas: #101719;
+  --surface-rail: #151f22;
+  --surface-rail-alt: #1a2529;
+  --surface: #202b30;
+  --surface-control: #222e33;
+  --surface-elevated: #27343a;
+  --surface-hover: #2a373d;
+  --surface-hover-alt: #303e44;
+  --surface-selected: #3a4d54;
+  --surface-running: #1d292e;
+  --accent: #68a9ba;
+  --accent-hover: #83bdca;
+  --accent-muted: #357f94;
+  --accent-text: #07171d;
   --positive: #86efac;
-  --border-hover: #c2410c;
-  --border-selected: #5c2f10;
-  --text-link: #fb923c;
-  --text-link-hover: #fdba74;
-  --scroll-track: #1c1210;
-  --scroll-thumb: #5c3020;
+  --border-hover: #357f94;
+  --border-selected: #254b57;
+  --text-link: #83bdca;
+  --text-link-hover: #acd6df;
+  --scroll-track: #151f22;
+  --scroll-thumb: #3c5c65;
 }
 
 .shell[data-theme="light"][data-accent="coral"] {
-  --canvas: #fff7ed;
-  --surface-rail: #ffedd5;
-  --surface-rail-alt: #fff3e3;
+  --canvas: #f2f6f7;
+  --surface-rail: #e8eff1;
+  --surface-rail-alt: #edf3f4;
   --surface: #ffffff;
   --surface-control: #ffffff;
-  --surface-elevated: #fffaf0;
-  --surface-hover: #fed7aa;
-  --surface-hover-alt: #fdcb95;
-  --surface-selected: #fbbf7a;
-  --surface-running: #fef0d8;
-  --accent: #ea580c;
-  --accent-hover: #c2410c;
-  --accent-muted: #f97316;
+  --surface-elevated: #f7fafb;
+  --surface-hover: #e4eef1;
+  --surface-hover-alt: #dce9ed;
+  --surface-selected: #d1e1e6;
+  --surface-running: #eaf2f4;
+  --accent: #1d6f8a;
+  --accent-hover: #175d74;
+  --accent-muted: #438ca1;
   --accent-text: #ffffff;
   --positive: #1a8a45;
-  --border-hover: #f97316;
-  --border-selected: #fed7aa;
-  --text-link: #ea580c;
-  --text-link-hover: #c2410c;
-  --scroll-track: #fef0d8;
-  --scroll-thumb: #fca85a;
+  --border-hover: #438ca1;
+  --border-selected: #9cc5d0;
+  --text-link: #1d6f8a;
+  --text-link-hover: #175d74;
+  --scroll-track: #eaf2f4;
+  --scroll-thumb: #9dbbc3;
 }

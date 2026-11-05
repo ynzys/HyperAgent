@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import html
 import inspect
 import io
 import json
@@ -657,10 +658,21 @@ class RegistrationEmailSender:
         message["Subject"] = subject
         message["From"] = sender
         message["To"] = email
+        action_url = f"{origin}/#/{action}?token={token}"
         message.set_content(
             f"{instruction}\n"
-            f"{origin}/#/{action}?token={token}\n"
+            f"{action_url}\n"
             "If you did not request an account, you can ignore this message."
+        )
+        html_link = html.escape(action_url, quote=True)
+        html_instruction = html.escape(instruction)
+        message.add_alternative(
+            "<!doctype html><html><body>"
+            f"<p>{html_instruction}</p>"
+            f'<p><a href="{html_link}">Open HydroAgent</a></p>'
+            "<p>If you did not request this, you can ignore this message.</p>"
+            "</body></html>",
+            subtype="html",
         )
         port = int(self._env.get("HYDROAGENT_WEB_SMTP_PORT", "465"))
         username = self._env.get("HYDROAGENT_WEB_SMTP_USERNAME", "").strip()
@@ -1104,10 +1116,41 @@ def create_web_auth_router(
         if not _csrf_valid(request, csrf_cookie):
             raise HTTPException(403, "CSRF validation failed")
         try:
-            account = await asyncio.to_thread(store.verify_email, body.token)
+            all_model_scopes, models_by_profile = await available_model_scopes()
+            default_model = None
+            if runtime_store is not None:
+                profiles = await asyncio.to_thread(runtime_store.model_profiles)
+                candidates = []
+                for profile in profiles:
+                    models = models_by_profile.get(profile.id, set())
+                    if models:
+                        candidates.append((profile, models))
+                selected = next((item for item in candidates if item[0].is_default), None)
+                selected = selected or (candidates[0] if candidates else None)
+                if selected is not None:
+                    profile, models = selected
+                    default_model = (profile.id, profile.model if profile.model in models else sorted(models)[0])
+            account = await asyncio.to_thread(
+                store.verify_email,
+                body.token,
+                initial_grant={
+                    "api_enabled": True,
+                    "service_enabled": True,
+                    "all_agents": True,
+                    "allowed_agents": [],
+                    "allowed_models": sorted(all_model_scopes),
+                    "monthly_quota": 0,
+                    "concurrency_limit": 3,
+                },
+                default_model=default_model,
+            )
         except IdentityError as exc:
             raise HTTPException(400, "Verification token is invalid or expired") from exc
-        return {"account": _account_payload(account), "message": "Email verified. You can now sign in."}
+        grant = await asyncio.to_thread(store.service_grant, account.id)
+        return {
+            "account": _account_payload(account, grant),
+            "message": "邮箱验证成功，API 与服务权限已开通，现在可以登录使用。",
+        }
 
     @router.post("/password-reset/request")
     async def request_password_reset(body: PasswordResetRequest, request: Request):

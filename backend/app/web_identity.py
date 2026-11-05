@@ -633,8 +633,15 @@ class WebIdentityStore:
             row = self._conn.execute("SELECT * FROM web_accounts WHERE id=?", (account_id,)).fetchone()
         return self._account(row)
 
-    def verify_email(self, token: str) -> WebAccount:
+    def verify_email(
+        self,
+        token: str,
+        *,
+        initial_grant: dict[str, object] | None = None,
+        default_model: tuple[str, str] | None = None,
+    ) -> WebAccount:
         now = _utcnow()
+        now_text = _stamp(now)
         with self._lock:
             try:
                 self._conn.execute("BEGIN IMMEDIATE")
@@ -653,11 +660,48 @@ class WebIdentityStore:
                     raise IdentityError("Verification token is invalid or expired")
                 self._conn.execute(
                     "UPDATE web_accounts SET status='active',email_verified_at=?,updated_at=? WHERE id=? AND status='pending_email'",
-                    (_stamp(now), _stamp(now), row["id"]),
+                    (now_text, now_text, row["id"]),
                 )
+                if initial_grant is not None:
+                    api_enabled = bool(initial_grant.get("api_enabled"))
+                    service_enabled = bool(initial_grant.get("service_enabled"))
+                    all_agents = bool(initial_grant.get("all_agents"))
+                    allowed_agents = sorted({str(value).strip() for value in initial_grant.get("allowed_agents", []) if str(value).strip()})
+                    allowed_models = sorted({str(value).strip() for value in initial_grant.get("allowed_models", []) if str(value).strip()})
+                    monthly_quota = int(initial_grant.get("monthly_quota", 0))
+                    concurrency_limit = int(initial_grant.get("concurrency_limit", 1))
+                    if not 0 <= monthly_quota <= MAX_MONTHLY_QUOTA or not 1 <= concurrency_limit <= MAX_CONCURRENCY_LIMIT:
+                        raise IdentityError("Invalid registration grant limits")
+                    if len(allowed_agents) > MAX_SERVICE_GRANT_ITEMS or len(allowed_models) > MAX_SERVICE_GRANT_ITEMS:
+                        raise IdentityError("Registration grant scope exceeds the supported number of Agents or models")
+                    if all_agents:
+                        allowed_agents = []
+                    if service_enabled and not (all_agents or allowed_agents or allowed_models or monthly_quota > 0 or concurrency_limit > 1):
+                        raise IdentityError("Service registration grant needs at least one Agent, model, quota or a concurrency limit above 1")
+                    self._conn.execute(
+                        "INSERT INTO account_service_grants(account_id,api_enabled,service_enabled,allowed_agents,allowed_models,monthly_quota,concurrency_limit,all_agents,revision,updated_at) "
+                        "VALUES(?,?,?,?,?,?,?,?,1,?)",
+                        (row["id"], int(api_enabled), int(service_enabled), json.dumps(allowed_agents), json.dumps(allowed_models), monthly_quota, concurrency_limit, int(all_agents), now_text),
+                    )
+                    self._conn.execute(
+                        "UPDATE web_accounts SET api_enabled=?,authz_revision=authz_revision+1,updated_at=? WHERE id=?",
+                        (int(api_enabled), now_text, row["id"]),
+                    )
+                    self._conn.execute(
+                        "INSERT INTO web_audit_events(id,account_id,action,result,created_at) VALUES(?,?,?,'success',?)",
+                        (str(uuid.uuid4()), row["id"], "account.registration_default_granted", now_text),
+                    )
+                if default_model is not None:
+                    profile_id, model_id = default_model
+                    if not profile_id.strip() or not model_id.strip():
+                        raise IdentityError("A default model profile and model are required")
+                    self._conn.execute(
+                        "INSERT INTO web_account_model_preferences(account_id,default_model_profile_id,default_model_id,updated_at) VALUES(?,?,?,?)",
+                        (row["id"], profile_id, model_id, now_text),
+                    )
                 self._conn.execute(
                     "INSERT INTO web_audit_events(id,account_id,action,result,created_at) VALUES(?,?,'account.email_verified','success',?)",
-                    (str(uuid.uuid4()), row["id"], _stamp(now)),
+                    (str(uuid.uuid4()), row["id"], now_text),
                 )
                 self._conn.commit()
             except Exception:

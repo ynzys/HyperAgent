@@ -1,6 +1,9 @@
 import type { MessageCatalog } from "../../types";
 
 export const common = {
+  "auth.emailVerified": "邮箱验证成功，API 与服务权限已开通。现在可以登录并开始使用。",
+  "auth.registrationSubmitted": "注册信息已提交。请查收邮箱并点击验证链接激活账号。",
+  "auth.registrationEmailNotice": "提交后请查收验证邮件，点击邮件中的链接激活账号。",
   "common.loading": "正在加载...",
   "common.saving": "正在保存...",
   "common.save": "保存",

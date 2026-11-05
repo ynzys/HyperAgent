@@ -4,7 +4,7 @@ import { api, type WebAccessKey, type WebAccount, type WebPermissionRequest } fr
 import { WebAuthGate } from "../WebAuthGate";
 
 vi.mock("../api", () => ({ api: { availableAgents: vi.fn(), profiles: vi.fn(), profileModels: vi.fn(), projects: vi.fn(), webAuth: {
-  me: vi.fn(), login: vi.fn(), loginMfa: vi.fn(), permissions: vi.fn(), defaultModel: vi.fn(), saveDefaultModel: vi.fn(), changePassword: vi.fn(), accessKeys: vi.fn(), createAccessKey: vi.fn(), updateAccessKey: vi.fn(), revokeAccessKey: vi.fn(), smtpSettings: vi.fn(), adminPermissionRequests: vi.fn(), adminAccounts: vi.fn(), adminAuthorization: vi.fn(), saveAuthorization: vi.fn(), reviewPermission: vi.fn(), adminMfaStatus: vi.fn(), beginAdminMfaEnrollment: vi.fn(), confirmAdminMfaEnrollment: vi.fn(), disableAdminMfa: vi.fn(),
+  me: vi.fn(), register: vi.fn(), login: vi.fn(), loginMfa: vi.fn(), permissions: vi.fn(), defaultModel: vi.fn(), saveDefaultModel: vi.fn(), changePassword: vi.fn(), accessKeys: vi.fn(), createAccessKey: vi.fn(), updateAccessKey: vi.fn(), revokeAccessKey: vi.fn(), smtpSettings: vi.fn(), adminPermissionRequests: vi.fn(), adminAccounts: vi.fn(), adminAuthorization: vi.fn(), saveAuthorization: vi.fn(), reviewPermission: vi.fn(), adminMfaStatus: vi.fn(), beginAdminMfaEnrollment: vi.fn(), confirmAdminMfaEnrollment: vi.fn(), disableAdminMfa: vi.fn(),
   logout: vi.fn(),
 } } }));
 
@@ -474,5 +474,23 @@ describe("embedded Web account settings", () => {
     expect(screen.queryByRole("heading", { name: "待处理申请" })).not.toBeInTheDocument();
     expect(screen.queryByText("已批准")).not.toBeInTheDocument();
     expect(screen.queryByText("已拒绝")).not.toBeInTheDocument();
+  });
+});
+
+describe("Web registration messages", () => {
+  it("shows a prominent localized email verification reminder after registration", async () => {
+    vi.mocked(api.webAuth.me).mockRejectedValue(new Error("not logged in"));
+    vi.mocked(api.webAuth.register).mockResolvedValue({ message: "server response text" });
+    render(<WebAuthGate />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "注册" }));
+    fireEvent.change(screen.getByLabelText("登录名"), { target: { value: "new-user" } });
+    fireEvent.change(screen.getByLabelText("邮箱"), { target: { value: "new-user@example.com" } });
+    fireEvent.change(screen.getByLabelText("显示名称"), { target: { value: "New User" } });
+    fireEvent.change(document.querySelector('input[autocomplete="new-password"]')!, { target: { value: "a-long-registration-password" } });
+    fireEvent.change(screen.getByLabelText("确认密码"), { target: { value: "a-long-registration-password" } });
+    fireEvent.click(screen.getByRole("button", { name: "提交注册" }));
+
+    expect(await screen.findByRole("status")).toHaveTextContent("Registration submitted. Check your email and follow the verification link to activate your account.");
   });
 });

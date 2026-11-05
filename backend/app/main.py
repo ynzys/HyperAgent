@@ -646,6 +646,75 @@ async def _web_account_cleanup_loop() -> None:
         await asyncio.sleep(5)
 
 
+def _bootstrap_web_admin() -> None:
+    if not WEB_MODE or WEB_IDENTITY_STORE is None or WEB_CONFIG is None:
+        return
+
+    keys = (
+        "HYDROAGENT_WEB_BOOTSTRAP_ADMIN_LOGIN",
+        "HYDROAGENT_WEB_BOOTSTRAP_ADMIN_EMAIL",
+        "HYDROAGENT_WEB_BOOTSTRAP_ADMIN_DISPLAY_NAME",
+        "HYDROAGENT_WEB_BOOTSTRAP_ADMIN_PASSWORD",
+    )
+    configured = {key: os.environ.get(key, "").strip() for key in keys}
+    supplied = [bool(value) for value in configured.values()]
+    if any(supplied) and not all(supplied):
+        raise RuntimeError("All HYDROAGENT_WEB_BOOTSTRAP_ADMIN_* values must be configured together")
+
+    credentials_path = WEB_CONFIG.data_dir / "initial-admin-credentials.json"
+    created_credentials_file = False
+    if all(supplied):
+        login, email, display_name, password = (configured[key] for key in keys)
+    else:
+        login, email, display_name = "admin", "admin@localhost.test", "系统管理员"
+        try:
+            existing = json.loads(credentials_path.read_text(encoding="utf-8"))
+            login = str(existing["login"])
+            email = str(existing["email"])
+            display_name = str(existing["display_name"])
+            password = str(existing["password"])
+        except FileNotFoundError:
+            password = "Ha-" + secrets.token_urlsafe(32) + "-Aa9!"
+            payload = json.dumps(
+                {"login": login, "email": email, "display_name": display_name, "password": password},
+                ensure_ascii=False,
+                indent=2,
+            ) + "\n"
+            descriptor = os.open(credentials_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            try:
+                with os.fdopen(descriptor, "w", encoding="utf-8") as credentials_file:
+                    credentials_file.write(payload)
+            except Exception:
+                credentials_path.unlink(missing_ok=True)
+                raise
+            created_credentials_file = True
+
+    try:
+        account = WEB_IDENTITY_STORE.bootstrap_admin(
+            login=login, email=email, display_name=display_name, password=password
+        )
+    except Exception:
+        if created_credentials_file:
+            credentials_path.unlink(missing_ok=True)
+        raise
+    if account is None:
+        if created_credentials_file:
+            credentials_path.unlink(missing_ok=True)
+        return
+
+    if all(supplied):
+        logger.warning(
+            "Created the initial Web administrator '%s'; remove HYDROAGENT_WEB_BOOTSTRAP_ADMIN_* values after first login",
+            account.login_key,
+        )
+    else:
+        logger.warning(
+            "Created the initial Web administrator '%s'; read its one-time password from %s and remove that file after first login",
+            account.login_key,
+            credentials_path,
+        )
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     prewarm_task = clamav_update_task = cleanup_task = maintenance_task = None
@@ -658,29 +727,11 @@ async def lifespan(_app: FastAPI):
 
     try:
         if WEB_MODE and WEB_IDENTITY_STORE is not None:
-            bootstrap_values = {
-                key: os.environ.get(key, "").strip()
-                for key in (
-                    "HYDROAGENT_WEB_BOOTSTRAP_ADMIN_LOGIN",
-                    "HYDROAGENT_WEB_BOOTSTRAP_ADMIN_EMAIL",
-                    "HYDROAGENT_WEB_BOOTSTRAP_ADMIN_DISPLAY_NAME",
-                    "HYDROAGENT_WEB_BOOTSTRAP_ADMIN_PASSWORD",
-                )
-            }
-            if all(bootstrap_values.values()):
-                try:
-                    account = await asyncio.to_thread(
-                        WEB_IDENTITY_STORE.bootstrap_admin,
-                        login=bootstrap_values["HYDROAGENT_WEB_BOOTSTRAP_ADMIN_LOGIN"],
-                        email=bootstrap_values["HYDROAGENT_WEB_BOOTSTRAP_ADMIN_EMAIL"],
-                        display_name=bootstrap_values["HYDROAGENT_WEB_BOOTSTRAP_ADMIN_DISPLAY_NAME"],
-                        password=bootstrap_values["HYDROAGENT_WEB_BOOTSTRAP_ADMIN_PASSWORD"],
-                    )
-                    if account is not None:
-                        logger.warning("Created the initial Web administrator '%s'; remove bootstrap credentials after first login", account.login_key)
-                except Exception:
-                    logger.exception("Web administrator bootstrap failed")
-                    raise
+            try:
+                await asyncio.to_thread(_bootstrap_web_admin)
+            except Exception:
+                logger.exception("Web administrator bootstrap failed")
+                raise
 
         async def prewarm_runtime_dependencies() -> None:
             """Load the optional agent stack while the API is already starting."""

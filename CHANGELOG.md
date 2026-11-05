@@ -6,6 +6,12 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.62] - 2026-11-05
+
+- 完善 Web 注册后的默认 API/服务、模型与 Agent 授权，默认并发上限为 3。
+- 新增首次管理员凭据初始化文件与可配置引导，避免部署后无法获得初始密码。
+- 邮件验证链接改为可点击 HTML 超级链接，并统一注册提示的 i18n 展示。
+
 ## [0.2.61] - 2026-11-04
 
 - 扩展 Web Linux CI：运行完整前后端测试，并在 x86_64、aarch64 原生 runner 上验证发行归档中的依赖安装和服务启动；桌面与 Web 发布前共用功能测试。

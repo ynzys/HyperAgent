@@ -1,14 +1,44 @@
 from __future__ import annotations
 
+import json
+import os
 import sqlite3
 import shutil
 import threading
+from types import SimpleNamespace
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from app.web_identity import IdentityError, WebIdentityStore, digest_token, hash_password, verify_password
+
+
+def test_web_startup_bootstraps_random_admin_once_and_persists_credentials(tmp_path, monkeypatch):
+    from app import main
+
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    store = WebIdentityStore(data_dir / "web-security.sqlite3")
+    monkeypatch.setattr(main, "WEB_MODE", True)
+    monkeypatch.setattr(main, "WEB_CONFIG", SimpleNamespace(data_dir=data_dir))
+    monkeypatch.setattr(main, "WEB_IDENTITY_STORE", store)
+    for key in tuple(os.environ):
+        if key.startswith("HYDROAGENT_WEB_BOOTSTRAP_ADMIN_"):
+            monkeypatch.delenv(key, raising=False)
+    try:
+        main._bootstrap_web_admin()
+        credentials_path = data_dir / "initial-admin-credentials.json"
+        credentials = json.loads(credentials_path.read_text(encoding="utf-8"))
+        assert credentials["login"] == "admin"
+        assert credentials["password"].startswith("Ha-")
+        assert store.authenticate(login="admin", password=credentials["password"]) is not None
+
+        main._bootstrap_web_admin()
+        assert credentials_path.read_text(encoding="utf-8") == json.dumps(credentials, ensure_ascii=False, indent=2) + "\n"
+        assert store.authenticate(login="admin", password=credentials["password"]) is not None
+    finally:
+        store.close()
 
 
 def test_registration_stores_only_password_and_action_token_hashes(tmp_path):

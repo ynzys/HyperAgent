@@ -72,6 +72,20 @@ def _client(tmp_path, *, mailer=None, **kwargs):
     return store, TestClient(app)
 
 
+def _revoke_registration_default(store, account_id):
+    store.set_service_grant(
+        account_id,
+        api_enabled=False,
+        service_enabled=False,
+        all_agents=False,
+        allowed_agents=[],
+        allowed_models=[],
+        monthly_quota=0,
+        concurrency_limit=1,
+        actor_account_id=account_id,
+    )
+
+
 class _CatalogItem(BaseModel):
     id: str
     project_id: str = ""
@@ -1656,11 +1670,16 @@ def test_admin_project_owner_transfer_is_audited_and_takes_effect_immediately(tm
 
 def test_registration_verification_login_and_logout_cookie_lifecycle(tmp_path):
     delivered = {}
+    profile = SimpleNamespace(id="profile-a", model="model-a", is_default=True)
+    runtime_store = SimpleNamespace(
+        model_profiles=lambda: [profile],
+        models_for_profile=lambda profile_id: ["model-a", "model-b"] if profile_id == "profile-a" else [],
+    )
 
     def send(email, token, origin):
         delivered.update(email=email, token=token, origin=origin)
 
-    store, client = _client(tmp_path, mailer=send)
+    store, client = _client(tmp_path, mailer=send, runtime_store=runtime_store)
     try:
         headers = _csrf(client)
         registration = client.post("/api/web/v1/auth/register", headers=headers, json={
@@ -1675,7 +1694,19 @@ def test_registration_verification_login_and_logout_cookie_lifecycle(tmp_path):
         verify = client.post("/api/web/v1/auth/verify-email", headers=headers, json={"token": delivered["token"]})
         assert verify.status_code == 200
         assert verify.json()["account"]["email_verified"] is True
-        assert verify.json()["account"]["api_enabled"] is False
+        assert verify.json()["account"]["api_enabled"] is True
+        assert "权限已开通" in verify.json()["message"]
+        grant = store.service_grant(verify.json()["account"]["id"])
+        assert grant.api_enabled is True
+        assert grant.service_enabled is True
+        assert grant.all_agents is True
+        assert grant.concurrency_limit == 3
+        assert grant.allowed_models == (
+            model_scope_key("profile-a", "model-a"),
+            model_scope_key("profile-a", "model-b"),
+        )
+        assert grant.monthly_quota == 0
+        assert store.default_model(verify.json()["account"]["id"]) == ("profile-a", "model-a")
 
         login_headers = _csrf(client)
         login = client.post("/api/web/v1/auth/login", headers=login_headers, json={
@@ -1687,6 +1718,10 @@ def test_registration_verification_login_and_logout_cookie_lifecycle(tmp_path):
         me = client.get("/api/web/v1/auth/me")
         assert me.status_code == 200
         assert me.json()["account"]["id"] == verify.json()["account"]["id"]
+        assert me.json()["account"]["api_enabled"] is True
+        assert client.get("/api/web/v1/auth/me/default-model").json()["default_model"] == {
+            "model_profile_id": "profile-a", "model_id": "model-a"
+        }
 
         logout_headers = _csrf(client)
         logout = client.post("/api/web/v1/auth/logout", headers=logout_headers)
@@ -1996,9 +2031,13 @@ def test_smtp_sender_uses_distinct_verification_and_password_reset_links(monkeyp
     sender.send_password_reset("alice@example.com", "reset-token", "https://hydroagent.example")
 
     assert "Verify your HydroAgent account" in messages[0]["Subject"]
-    assert "https://hydroagent.example/#/verify-email?token=verify-token" in messages[0].get_content()
+    assert "https://hydroagent.example/#/verify-email?token=verify-token" in messages[0].get_payload()[0].get_content()
+    verification_html = messages[0].get_payload()[1].get_content()
+    assert '<a href="https://hydroagent.example/#/verify-email?token=verify-token">' in verification_html
     assert "Reset your HydroAgent password" in messages[1]["Subject"]
-    assert "https://hydroagent.example/#/reset-password?token=reset-token" in messages[1].get_content()
+    assert "https://hydroagent.example/#/reset-password?token=reset-token" in messages[1].get_payload()[0].get_content()
+    reset_html = messages[1].get_payload()[1].get_content()
+    assert '<a href="https://hydroagent.example/#/reset-password?token=reset-token">' in reset_html
 
 
 def test_admin_smtp_test_checks_connection_and_authentication(tmp_path, monkeypatch):
@@ -2130,7 +2169,8 @@ def test_approving_a_permission_request_enables_the_grant_end_to_end(tmp_path):
         body = {"login": "alice", "email": "alice@example.com", "display_name": "Alice",
                 "password": "a-long-test-password", "password_confirm": "a-long-test-password"}
         client.post("/api/web/v1/auth/register", headers=csrf, json=body)
-        client.post("/api/web/v1/auth/verify-email", headers=_csrf(client), json={"token": delivered[-1]})
+        verified = client.post("/api/web/v1/auth/verify-email", headers=_csrf(client), json={"token": delivered[-1]})
+        _revoke_registration_default(store, verified.json()["account"]["id"])
         client.post("/api/web/v1/auth/login", headers=_csrf(client), json={
             "login": "alice", "password": body["password"],
         })
@@ -2213,7 +2253,8 @@ def test_approving_all_agents_with_default_limits_is_valid(tmp_path):
         registration = {"login": "all-agents", "email": "all-agents@example.com", "display_name": "All Agents",
                        "password": "a-long-test-password", "password_confirm": "a-long-test-password"}
         client.post("/api/web/v1/auth/register", headers=_csrf(client), json=registration)
-        client.post("/api/web/v1/auth/verify-email", headers=_csrf(client), json={"token": delivered[-1]})
+        verified = client.post("/api/web/v1/auth/verify-email", headers=_csrf(client), json={"token": delivered[-1]})
+        _revoke_registration_default(store, verified.json()["account"]["id"])
         client.post("/api/web/v1/auth/login", headers=_csrf(client), json={
             "login": registration["login"], "password": registration["password"],
         })
@@ -2249,7 +2290,8 @@ def test_permission_review_ignores_stale_form_fields(tmp_path):
         registration = {"login": "stale-fields", "email": "stale-fields@example.com", "display_name": "Stale Fields",
                        "password": "a-long-test-password", "password_confirm": "a-long-test-password"}
         client.post("/api/web/v1/auth/register", headers=_csrf(client), json=registration)
-        client.post("/api/web/v1/auth/verify-email", headers=_csrf(client), json={"token": delivered[-1]})
+        verified = client.post("/api/web/v1/auth/verify-email", headers=_csrf(client), json={"token": delivered[-1]})
+        _revoke_registration_default(store, verified.json()["account"]["id"])
         client.post("/api/web/v1/auth/login", headers=_csrf(client), json={
             "login": registration["login"], "password": registration["password"],
         })

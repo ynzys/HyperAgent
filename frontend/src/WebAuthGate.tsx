@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { Copy, LogOut } from "lucide-react";
 import { api, type Profile, type WebAccessKey, type WebAccount, type WebGrant, type WebPermissionRequest, type WebPermissions, type WebServiceGrantApproval, type WebSmtpSettings } from "./api";
+import { useI18n } from "./i18n";
 import "./WebAuthGate.css";
 
 type AuthMode = "login" | "register" | "verify" | "mfa";
@@ -52,6 +53,7 @@ function verificationTokenFromLocation(): string | null {
 }
 
 export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = false, embeddedAccount = null, accessKeysOnly = false, passwordOnly = false, authorizationOnly = false, configManagementOnly = false, selectedManagedAccountId, hideAuthorizationAccountPicker = false, hideEmbeddedHeader = false }: { onAuthenticated?: (account: WebAccount | null) => void; onEnterWorkspace?: () => void; embedded?: boolean; embeddedAccount?: WebAccount | null; accessKeysOnly?: boolean; passwordOnly?: boolean; authorizationOnly?: boolean; configManagementOnly?: boolean; selectedManagedAccountId?: string; hideAuthorizationAccountPicker?: boolean; hideEmbeddedHeader?: boolean }) {
+  const { t } = useI18n();
   const [verificationToken] = useState(verificationTokenFromLocation);
   const [mode, setMode] = useState<AuthMode>(() => verificationTokenFromLocation() ? "verify" : "login");
   const [login, setLogin] = useState("");
@@ -186,9 +188,9 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
       return () => { active = false; };
     }
     if (verificationToken) {
-      void api.webAuth.verifyEmail(verificationToken).then(({ message }) => {
+      void api.webAuth.verifyEmail(verificationToken).then(() => {
         if (!active) return;
-        setMessage(message || "邮箱验证成功，请登录。");
+        setMessage(t("auth.emailVerified"));
         setMode("login");
         window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
       }).catch((requestError) => {
@@ -211,7 +213,7 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
       if (active) setBusy(false);
     });
     return () => { active = false; };
-  }, [verificationToken, embedded, embeddedAccount]);
+  }, [verificationToken, embedded, embeddedAccount, t]);
 
   useEffect(() => {
     if (!account) return;
@@ -625,8 +627,8 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
     setBusy(true);
     try {
       if (mode === "register") {
-        const result = await api.webAuth.register({ login, email, display_name: displayName, password, password_confirm: passwordConfirm });
-        setMessage(result.message || "Registration submitted. Check your email to verify the account.");
+        await api.webAuth.register({ login, email, display_name: displayName, password, password_confirm: passwordConfirm });
+        setMessage(t("auth.registrationSubmitted"));
         setMode("login");
         setPassword("");
         setPasswordConfirm("");
@@ -824,12 +826,12 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
           <label>密码<div className="web-auth-password-field"><input type={passwordVisible ? "text" : "password"} value={password} onChange={(event) => setPassword(event.target.value)} autoComplete={mode === "login" ? "current-password" : "new-password"} required minLength={mode === "login" ? 1 : 12} maxLength={128} /><button type="button" className="web-auth-password-toggle" onClick={() => setPasswordVisible((visible) => !visible)} aria-label={passwordVisible ? "隐藏密码" : "显示密码"} aria-pressed={passwordVisible}>{passwordVisible ? "隐藏" : "显示"}</button></div>{mode === "register" && <span className="web-auth-hint">请使用 12–128 个字符；密码以密文显示，不会只允许一个字符。</span>}</label>
           {mode === "register" && <label>确认密码<div className="web-auth-password-field"><input type={passwordVisible ? "text" : "password"} value={passwordConfirm} onChange={(event) => setPasswordConfirm(event.target.value)} autoComplete="new-password" required minLength={12} maxLength={128} aria-invalid={passwordConfirm.length > 0 && password !== passwordConfirm} /></div>{passwordConfirm.length > 0 && password !== passwordConfirm && <span className="web-auth-error">两次输入的密码不一致。</span>}</label>}
           </>}
-          {message && <p className="web-auth-message" role="status">{message}</p>}
-          {error && <p className="web-auth-error" role="alert">{error}</p>}
+          {message && <p className="web-auth-notice" role="status">{message}</p>}
+          {error && <p className="web-auth-notice web-auth-error-notice" role="alert">{error}</p>}
           <button className="web-auth-submit" type="submit" disabled={busy}>{busy ? "处理中…" : mode === "mfa" ? "验证并登录" : mode === "login" ? "登录" : "提交注册"}</button>
         </form>
         {mode === "login" && <div className="web-auth-recovery-actions"><a className="settings-inline-link" href="#/forgot-password">忘记密码？</a></div>}
-        {mode === "register" && <p className="web-auth-hint">注册后请通过邮件验证账号，再登录管理空间。</p>}
+        {mode === "register" && <p className="web-auth-hint">{t("auth.registrationEmailNotice")}</p>}
       </section>
     </main>
   );

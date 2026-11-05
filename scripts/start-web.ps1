@@ -51,13 +51,14 @@ $env:HYDROAGENT_WEB_ORIGIN = "http://127.0.0.1:$vitePort"
 $env:HYDROAGENT_LOG_DIR = $logRoot
 $env:VITE_HYDROAGENT_API_URL = "http://127.0.0.1:$backendPort"
 $env:VITE_HYDROAGENT_MODE = "web"
-if (-not $BootstrapAdminPassword) {
-    $BootstrapAdminPassword = "Ha-" + [Guid]::NewGuid().ToString("N") + "-Aa9!"
+if ($BootstrapAdminPassword) {
+    $env:HYDROAGENT_WEB_BOOTSTRAP_ADMIN_LOGIN = $BootstrapAdminLogin
+    $env:HYDROAGENT_WEB_BOOTSTRAP_ADMIN_EMAIL = $BootstrapAdminEmail
+    $env:HYDROAGENT_WEB_BOOTSTRAP_ADMIN_DISPLAY_NAME = $BootstrapAdminDisplayName
+    $env:HYDROAGENT_WEB_BOOTSTRAP_ADMIN_PASSWORD = $BootstrapAdminPassword
+} else {
+    Remove-Item Env:HYDROAGENT_WEB_BOOTSTRAP_ADMIN_LOGIN, Env:HYDROAGENT_WEB_BOOTSTRAP_ADMIN_EMAIL, Env:HYDROAGENT_WEB_BOOTSTRAP_ADMIN_DISPLAY_NAME, Env:HYDROAGENT_WEB_BOOTSTRAP_ADMIN_PASSWORD -ErrorAction SilentlyContinue
 }
-$env:HYDROAGENT_WEB_BOOTSTRAP_ADMIN_LOGIN = $BootstrapAdminLogin
-$env:HYDROAGENT_WEB_BOOTSTRAP_ADMIN_EMAIL = $BootstrapAdminEmail
-$env:HYDROAGENT_WEB_BOOTSTRAP_ADMIN_DISPLAY_NAME = $BootstrapAdminDisplayName
-$env:HYDROAGENT_WEB_BOOTSTRAP_ADMIN_PASSWORD = $BootstrapAdminPassword
 
 function Start-WebProcess {
     param([string]$FilePath, [string[]]$ArgumentList, [string]$WorkingDirectory,
@@ -111,8 +112,12 @@ Write-Host "Web UI:  http://127.0.0.1:$vitePort" -ForegroundColor DarkGray
 Write-Host "数据目录: $dataRoot" -ForegroundColor DarkGray
 Write-Host "后端热重载: $(if ($Reload) { "已开启" } else { "已关闭" })" -ForegroundColor DarkGray
 Write-Host "项目根目录: $projectRoot" -ForegroundColor DarkGray
-Write-Host "首次初始化管理员: $BootstrapAdminLogin / $BootstrapAdminPassword" -ForegroundColor Yellow
-Write-Host "若数据目录已有活动管理员，本次启动不会修改其密码。" -ForegroundColor DarkYellow
+if ($BootstrapAdminPassword) {
+    Write-Host "已提供显式管理员引导配置；若数据目录已有活动管理员，本次启动不会修改其密码。" -ForegroundColor DarkYellow
+} else {
+    Write-Host "若尚无活动管理员，首次初始化凭据将写入: $(Join-Path $dataRoot 'initial-admin-credentials.json')" -ForegroundColor Yellow
+    Write-Host "若数据目录已有活动管理员，本次启动不会修改其密码。" -ForegroundColor DarkYellow
+}
 
 $backendArguments = @("-m", "uvicorn", "app.main:app", "--app-dir", "backend", "--host", "127.0.0.1", "--port", "$backendPort", "--timeout-graceful-shutdown", "10")
 if ($Reload) {

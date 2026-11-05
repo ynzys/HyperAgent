@@ -2,7 +2,7 @@ import { FormEvent, useEffect, useState } from "react";
 import { api, type WebAccount, type WebManagedProject } from "./api";
 import "./WebAuthGate.css";
 
-const statusLabel = (status: WebAccount["status"]) => status === "active" ? "正常" : status === "disabled" ? "已停用" : "删除处理中";
+const statusLabel = (account: WebAccount) => account.status === "pending_email" ? "待邮箱验证" : account.status === "active" ? "正常" : account.status === "disabled" ? "已停用" : "删除处理中";
 const accountLabel = (account: WebAccount) => `${account.display_name || account.login}（${account.login}）`;
 
 export function WebAccountManagement({ actorId, selectedAccountId, onSelectedAccountChange, onChanged, embeddedInSettingsPage = false }: { actorId: string; selectedAccountId?: string; onSelectedAccountChange?: (id: string) => void; onChanged: () => Promise<void>; embeddedInSettingsPage?: boolean }) {
@@ -29,7 +29,7 @@ export function WebAccountManagement({ actorId, selectedAccountId, onSelectedAcc
     void api.webAuth.adminAccounts().then(({ items }) => {
       if (!active) return;
       setAccounts(items);
-      const nextId = items.some((item) => item.id === activeSelectedId) ? activeSelectedId : items[0]?.id || "";
+      const nextId = items.some((item) => item.id === activeSelectedId) ? activeSelectedId : items.find((item) => item.status !== "deleting")?.id || items[0]?.id || "";
       if (selectedAccountId !== undefined) onSelectedAccountChange?.(nextId);
       else setInternalSelectedId(nextId);
     }).catch((reason: Error) => { if (active) setError(reason.message); });
@@ -83,12 +83,12 @@ export function WebAccountManagement({ actorId, selectedAccountId, onSelectedAcc
     <header className="settings-page-header"><div><span className="eyebrow">管理员</span><h1>账号管理</h1><p>管理账号状态、项目归属与服务授权。</p></div></header>
     <section className="web-auth-section">
       <h2>账号状态</h2>
-      <label>选择账号<select value={activeSelectedId} disabled={busy} onChange={(event) => selectAccount(event.target.value)}><option value="" disabled>请选择账号</option>{accounts.map((item) => <option key={item.id} value={item.id}>{accountLabel(item)} · {statusLabel(item.status)}</option>)}</select></label>
+      <label>选择账号<select value={activeSelectedId} disabled={busy} onChange={(event) => selectAccount(event.target.value)}><option value="" disabled>请选择账号</option>{accounts.map((item) => <option key={item.id} value={item.id}>{accountLabel(item)} · {statusLabel(item)}</option>)}</select></label>
       {selected && <>
-        <p className="web-auth-hint">{selected.role === "admin" ? "管理员" : "普通用户"} · {statusLabel(selected.status)} · {selected.email}</p>
+        <p className="web-auth-hint">{selected.role === "admin" ? "管理员" : "普通用户"} · {statusLabel(selected)} · {selected.email}</p>
         {selected.id === actorId && <p className="web-auth-hint">当前登录账号不能在此停用或删除。</p>}
         <div className="web-account-actions">
-          <button className="web-auth-secondary" type="button" disabled={busy || selected.id === actorId || selected.status === "deleting"} onClick={() => { setPendingStatus(selected.status === "active" ? "disabled" : "active"); setPassword(""); setError(""); }}>{selected.status === "disabled" ? "恢复账号" : "停用账号"}</button>
+          <button className="web-auth-secondary" type="button" disabled={busy || selected.id === actorId || selected.status === "deleting" || selected.status === "pending_email"} onClick={() => { setPendingStatus(selected.status === "active" ? "disabled" : "active"); setPassword(""); setError(""); }}>{selected.status === "disabled" ? "恢复账号" : "停用账号"}</button>
           <button className="web-auth-danger" type="button" disabled={busy || selected.id === actorId || selected.status === "deleting"} onClick={() => { setPendingStatus("deleting"); setPassword(""); setError(""); }}>删除账号</button>
         </div>
         {pendingStatus && <form className="web-account-confirm" onSubmit={(event) => void changeStatus(event)}>

@@ -1134,7 +1134,7 @@ class WebIdentityStore:
             try:
                 self._conn.execute("BEGIN IMMEDIATE")
                 row = self._conn.execute("SELECT * FROM web_accounts WHERE id=?", (account_id,)).fetchone()
-                if row is None or row["status"] not in {"active", "disabled"}:
+                if row is None or row["status"] not in {"pending_email", "active", "disabled"}:
                     raise IdentityError("Account is unavailable")
                 if row["role"] == "admin":
                     active_admins = self._conn.execute(

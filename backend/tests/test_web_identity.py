@@ -583,6 +583,27 @@ def test_disabling_and_deleting_accounts_revoke_sessions_and_protect_last_admin(
         store.close()
 
 
+def test_pending_email_account_can_be_deleted_without_verification(tmp_path):
+    store = WebIdentityStore(tmp_path / "web-security.sqlite3")
+    try:
+        account, _verify_token = store.create_pending_account(
+            login="unverified", email="unverified@example.com", display_name="Unverified",
+            password="unverified-password-123",
+        )
+
+        deleting = store.begin_account_deletion(account.id, actor_account_id="admin-id")
+
+        assert deleting.status == "deleting"
+        jobs = store.claim_account_cleanup_jobs()
+        assert len(jobs) == 1
+        assert jobs[0].account_id == account.id
+        assert jobs[0].project_ids == ()
+        store.complete_account_cleanup(jobs[0].id)
+        assert store.account(account.id) is None
+    finally:
+        store.close()
+
+
 def test_account_deletion_enqueues_retryable_cleanup_and_leaves_tombstone(tmp_path):
     store = WebIdentityStore(tmp_path / "web-security.sqlite3")
     try:

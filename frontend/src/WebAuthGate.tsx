@@ -55,6 +55,7 @@ function verificationTokenFromLocation(): string | null {
 export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = false, embeddedAccount = null, accessKeysOnly = false, passwordOnly = false, authorizationOnly = false, configManagementOnly = false, selectedManagedAccountId, hideAuthorizationAccountPicker = false, hideEmbeddedHeader = false }: { onAuthenticated?: (account: WebAccount | null) => void; onEnterWorkspace?: () => void; embedded?: boolean; embeddedAccount?: WebAccount | null; accessKeysOnly?: boolean; passwordOnly?: boolean; authorizationOnly?: boolean; configManagementOnly?: boolean; selectedManagedAccountId?: string; hideAuthorizationAccountPicker?: boolean; hideEmbeddedHeader?: boolean }) {
   const { t } = useI18n();
   const [verificationToken] = useState(verificationTokenFromLocation);
+  const verificationRequestRef = useRef<ReturnType<typeof api.webAuth.verifyEmail> | null>(null);
   const [mode, setMode] = useState<AuthMode>(() => verificationTokenFromLocation() ? "verify" : "login");
   const [login, setLogin] = useState("");
   const [email, setEmail] = useState("");
@@ -188,7 +189,8 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
       return () => { active = false; };
     }
     if (verificationToken) {
-      void api.webAuth.verifyEmail(verificationToken).then(() => {
+      verificationRequestRef.current ??= api.webAuth.verifyEmail(verificationToken);
+      void verificationRequestRef.current.then(() => {
         if (!active) return;
         setMessage(t("auth.emailVerified"));
         setMode("login");

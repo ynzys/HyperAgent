@@ -1,11 +1,12 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { StrictMode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api, type WebAccessKey, type WebAccount, type WebPermissionRequest } from "../api";
 import { WebAuthGate } from "../WebAuthGate";
 
 vi.mock("../api", () => ({ api: { availableAgents: vi.fn(), profiles: vi.fn(), profileModels: vi.fn(), projects: vi.fn(), webAuth: {
   me: vi.fn(), register: vi.fn(), login: vi.fn(), loginMfa: vi.fn(), permissions: vi.fn(), defaultModel: vi.fn(), saveDefaultModel: vi.fn(), changePassword: vi.fn(), accessKeys: vi.fn(), createAccessKey: vi.fn(), updateAccessKey: vi.fn(), revokeAccessKey: vi.fn(), smtpSettings: vi.fn(), adminPermissionRequests: vi.fn(), adminAccounts: vi.fn(), adminAuthorization: vi.fn(), saveAuthorization: vi.fn(), reviewPermission: vi.fn(), adminMfaStatus: vi.fn(), beginAdminMfaEnrollment: vi.fn(), confirmAdminMfaEnrollment: vi.fn(), disableAdminMfa: vi.fn(),
-  logout: vi.fn(),
+  logout: vi.fn(), verifyEmail: vi.fn(),
 } } }));
 
 const account = (role: "admin" | "user"): WebAccount => ({ id: "account-1", login: "tester", email: "tester@example.com", display_name: "Tester", role, status: "active", email_verified: true, api_enabled: true, mfa_enabled: false });
@@ -492,5 +493,16 @@ describe("Web registration messages", () => {
     fireEvent.click(screen.getByRole("button", { name: "提交注册" }));
 
     expect(await screen.findByRole("status")).toHaveTextContent("Registration submitted. Check your email and follow the verification link to activate your account.");
+  });
+
+  it("verifies an email only once when StrictMode replays the effect", async () => {
+    window.history.replaceState({}, "", "/#/verify-email?token=one-time-token");
+    vi.mocked(api.webAuth.verifyEmail).mockResolvedValue({ account: account("user"), message: "verified" });
+
+    render(<StrictMode><WebAuthGate /></StrictMode>);
+
+    expect(await screen.findByText("Email verified. API and service access are ready. Sign in to get started.")).toBeInTheDocument();
+    expect(api.webAuth.verifyEmail).toHaveBeenCalledTimes(1);
+    window.history.replaceState({}, "", "/");
   });
 });

@@ -13,6 +13,23 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("Web account management", () => {
+  it("labels unverified accounts clearly and allows an administrator to delete them", async () => {
+    const pending = { ...user, status: "pending_email", email_verified: false };
+    vi.spyOn(api.webAuth, "adminAccounts").mockResolvedValue({ items: [pending, admin] });
+    const status = vi.spyOn(api.webAuth, "setAccountStatus").mockResolvedValue({ account: { ...pending, status: "deleting" }, cleanup: "pending" });
+    render(<WebAccountManagement actorId="admin" onChanged={vi.fn()} />);
+
+    expect(await screen.findByRole("option", { name: /待邮箱验证/ })).toBeInTheDocument();
+    expect(screen.getAllByText(/待邮箱验证/)).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "停用账号" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "删除账号" }));
+    fireEvent.change(screen.getByLabelText("管理员当前密码"), { target: { value: "admin-password" } });
+    fireEvent.click(screen.getByRole("button", { name: "确认操作" }));
+
+    await waitFor(() => expect(status).toHaveBeenCalledWith("user", "deleting", "admin-password"));
+    expect(await screen.findByRole("status")).toHaveTextContent("后台清理");
+  });
+
   it("confirms disable/restore and protects the current administrator", async () => {
     const status = vi.spyOn(api.webAuth, "setAccountStatus").mockResolvedValue({ account: { ...user, status: "disabled" } });
     render(<WebAccountManagement actorId="admin" onChanged={vi.fn()} />);

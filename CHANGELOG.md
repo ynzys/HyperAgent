@@ -6,6 +6,10 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.64] - 2026-11-06
+
+- 完善 Web 网站发布配置与校验，并新增桌面端发布配置管理。
+
 ## [0.2.63] - 2026-11-05
 
 - 调整海洋主题配色，使登录界面与登录后的应用外观保持协调。

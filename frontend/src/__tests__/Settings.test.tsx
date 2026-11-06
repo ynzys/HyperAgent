@@ -757,6 +757,8 @@ describe("Settings model capabilities", () => {
     vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
     vi.spyOn(api, "applicationSettings").mockResolvedValue({ default_web_url: "https://www.baidu.com", web_search_max_calls_per_run: 8 });
     vi.spyOn(api, "webSettings").mockResolvedValue({ provider: "duckduckgo", max_search_calls_per_run: 8, tavily_api_key_configured: false, tavily_api_key_length: 0 });
+    vi.spyOn(api, "webPublicationSettings").mockResolvedValue({ mode: "local", base_url: "" });
+    vi.spyOn(api, "webPublicationAddresses").mockResolvedValue({ addresses: [] });
     const saveWebSettings = vi.spyOn(api, "saveWebSettings").mockResolvedValue({ provider: "duckduckgo", max_search_calls_per_run: 3, tavily_api_key_configured: false, tavily_api_key_length: 0 });
     const saveApplicationSettings = vi.spyOn(api, "saveApplicationSettings").mockResolvedValue({ default_web_url: "https://www.baidu.com", web_search_max_calls_per_run: 3 });
     renderSettings();

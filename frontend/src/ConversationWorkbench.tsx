@@ -61,6 +61,7 @@ type ConversationWorkbenchProps = {
   chatDensity: ChatDensity;
   composerProps: ComponentProps<typeof Composer>;
   onCreateConversation: () => void;
+  onOpenProject: () => void;
   onImBindingsChanged: (conversationId: string) => Promise<void>;
   onPreviewImage: (attachment: MessageAttachment) => void;
   onOpenReference: (reference: ChatReference) => void;
@@ -70,7 +71,7 @@ type ConversationWorkbenchProps = {
   onTogglePreviewMaximized: () => void;
 };
 
-export function ConversationWorkbench({ project, detail, imBindings, loading, hidden, sidebarCollapsed, previewOpen, previewMaximized, isRunning, activeRunId, decidingApprovalId, transcriptFollowRef: shouldFollowTranscriptRef, chatDensity, composerProps, onCreateConversation, onImBindingsChanged, onPreviewImage, onOpenReference, onDecideApproval, onToggleSidebar, onTogglePreview, onTogglePreviewMaximized }: ConversationWorkbenchProps) {
+export function ConversationWorkbench({ project, detail, imBindings, loading, hidden, sidebarCollapsed, previewOpen, previewMaximized, isRunning, activeRunId, decidingApprovalId, transcriptFollowRef: shouldFollowTranscriptRef, chatDensity, composerProps, onCreateConversation, onOpenProject, onImBindingsChanged, onPreviewImage, onOpenReference, onDecideApproval, onToggleSidebar, onTogglePreview, onTogglePreviewMaximized }: ConversationWorkbenchProps) {
   const { t } = useI18n();
   const transcriptRef = useRef<HTMLDivElement>(null);
   const transcriptContentRef = useRef<HTMLDivElement>(null);
@@ -319,7 +320,7 @@ export function ConversationWorkbench({ project, detail, imBindings, loading, hi
         <button type="button" className="preview-toggle" onClick={onTogglePreview} title={previewOpen ? t("chat.closePreview") : t("chat.openPreview")} aria-label={previewOpen ? t("chat.closePreview") : t("chat.openPreview")} aria-pressed={previewOpen}>{previewOpen ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}</button>
       </div>
     </header>
-    {loading ? <section className="empty-stage" role="status"><div className="empty-index">...</div><h2>{t("chat.loadingChat")}</h2></section> : !detail ? <section className="empty-stage"><div className="empty-index">01</div><h2>{t("chat.startInProject")}</h2><p>{project ? t("chat.createChatDescription") : t("chat.welcome")}</p>{project && <button className="primary" onClick={onCreateConversation}>{t("workspace.newChat")}</button>}</section> : <>
+    {loading ? <section className="empty-stage" role="status"><div className="empty-index">...</div><h2>{t("chat.loadingChat")}</h2></section> : !detail ? <section className="empty-stage"><div className="empty-index">01</div><h2>{t("chat.startInProject")}</h2><p>{project ? t("chat.createChatDescription") : t("chat.welcome")}</p>{project ? <button className="primary" onClick={onCreateConversation}>{t("workspace.newChat")}</button> : <button className="primary" onClick={onOpenProject}>{t("chat.createOrOpenProject")}</button>}</section> : <>
       {archived && <div className="archived-conversation-notice" role="status">{t("chat.archivedNotice")}</div>}
       {imBindingsOpen && <ImBindingsPanel
           conversationId={detail.conversation.id}

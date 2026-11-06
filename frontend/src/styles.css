@@ -544,7 +544,6 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .chat-navigation-head { font-size: var(--font-size-meta); font-weight: 600; letter-spacing: .04em; }
 .rail-head button,
 .rail-footer button { font-size: var(--font-size-control); }
-.project-filter button { height: 30px; font-size: var(--font-size-meta); }
 .project-select > span { font-size: var(--font-size-control); font-weight: 600; }
 .project-drag-overlay strong,
 .conversation-drag-overlay strong { font-size: var(--font-size-control); font-weight: 600; }

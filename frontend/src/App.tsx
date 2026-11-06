@@ -37,7 +37,33 @@ const DEFAULT_PREVIEW_WIDTH = 420;
 const PANE_RESIZER_WIDTH = 8;
 const DESKTOP_LAYOUT_FALLBACK_WIDTH = 1440;
 const EMPTY_COMPOSER_SESSION_STATE: ComposerSessionState = { draft: "", selectedMcpRefs: [] };
+const LAST_CONVERSATION_STORAGE_KEY = "hydroagent.lastConversation.v1";
 const INLINE_ATTACHMENT_TYPES = new Set(["application/pdf", "text/plain", "text/markdown", "text/csv", "application/json"]);
+
+function lastConversationStorageKey(accountId?: string) {
+  return `${LAST_CONVERSATION_STORAGE_KEY}:${IS_WEB_MODE ? `web:${accountId || "anonymous"}` : "desktop"}`;
+}
+
+function readLastConversation(accountId?: string): { projectId: string; conversationId: string } | null {
+  try {
+    const saved = window.localStorage.getItem(lastConversationStorageKey(accountId));
+    if (!saved) return null;
+    const parsed = JSON.parse(saved) as { projectId?: unknown; conversationId?: unknown };
+    return typeof parsed.projectId === "string" && typeof parsed.conversationId === "string"
+      ? { projectId: parsed.projectId, conversationId: parsed.conversationId }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeLastConversation(projectId: string, conversationId: string, accountId?: string) {
+  try {
+    window.localStorage.setItem(lastConversationStorageKey(accountId), JSON.stringify({ projectId, conversationId }));
+  } catch {
+    // Remembering the last chat is best-effort when browser storage is unavailable.
+  }
+}
 
 function attachmentOpenUrl(attachment: MessageAttachment) {
   const previewable = attachment.media_type.startsWith(("image/"))
@@ -647,6 +673,21 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
       dispatch({ type: "SET", key: "projects", value: savedProjects });
       dispatch({ type: "SET", key: "profiles", value: savedProfiles });
       void loadCatalogs(savedProfiles);
+      const lastConversation = readLastConversation(webAccount?.id);
+      const owner = lastConversation && savedProjects.find((project) => project.id === lastConversation.projectId && !project.archived && !project.removed);
+      if (lastConversation && owner) {
+        try {
+          const conversations = await api.conversations(owner.id, "active");
+          const availableConversation = conversations.find((item) => item.id === lastConversation.conversationId && item.project_id === owner.id);
+          if (availableConversation) {
+            await workspace.expandProject(owner, true, conversations);
+            await selectConversation(availableConversation.id, owner);
+            return;
+          }
+        } catch {
+          // An unavailable remembered conversation should not block workspace startup.
+        }
+      }
       if (savedProjects[0]) await workspace.expandProject(savedProjects[0], true);
     } catch (error) {
       setRuntimeReady(true);
@@ -769,6 +810,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
       } else if (!detail.conversation.active_run_status) dispatch({ type: "MARK_CONVERSATION_RUN", conversationId: id, active: false });
       dispatch({ type: "SET", key: "isLoadingConversation", value: false });
       dispatch({ type: "SET_CONVERSATIONS", value: (items) => items.map((item) => item.id === id ? { ...item, ...detail.conversation } : item) });
+      writeLastConversation(detail.conversation.project_id, id, webAccount?.id);
     } catch (error) {
       if (selectionRequestIdRef.current === selectionRequestId && selectedConversationIdRef.current === id) {
         selectedConversationIdRef.current = previousConversationId;
@@ -1094,7 +1136,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
     <main className={`shell${previewOpen ? " preview-open" : ""}${previewMaximized ? " preview-maximized" : ""}${shellLayout.sidebarCollapsed ? " sidebar-collapsed" : ""}${state.showSettings ? " shell-hidden" : ""}`} style={shellStyle} data-theme={resolvedTheme} data-accent={state.accent} hidden={state.showSettings} aria-hidden={state.showSettings || undefined} onContextMenu={(event) => { if (shouldSuppressWorkspaceContextMenu(event.target)) event.preventDefault(); }}>
     {isTauri() && !runtimeReady && <div className="runtime-startup" role="status" aria-live="polite" aria-busy="true"><div className="runtime-startup-card"><span className="runtime-startup-spinner" aria-hidden="true" /><strong>{t("chat.startingRuntime")}</strong><div className="runtime-startup-progress" aria-hidden="true"><span /></div></div></div>}
     <div ref={conversationDragOverlayRootRef} className="conversation-drag-overlay-root" />
-    {!shellLayout.sidebarCollapsed && <WorkspaceSidebar projectListState={state.projectListState} isChoosingFolder={state.isChoosingFolder} isLoadingConversations={state.isLoadingConversations} conversationListState={state.conversationListState} theme={state.theme} resolvedTheme={resolvedTheme} onOpenProject={() => IS_WEB_MODE ? setCreateProjectDialogOpen(true) : void workspace.openProject()} onProjectListStateChange={(nextState) => void workspace.changeProjectListState(nextState)} onConversationListStateChange={(nextState) => void workspace.changeConversationListState(nextState)} onOpenSettings={() => dispatch({ type: "SET", key: "showSettings", value: true })} onLogout={IS_WEB_MODE && webAccount ? () => void logoutWebAccount() : undefined} onReload={() => window.location.reload()} onToggleTheme={toggleTheme} onCollapse={toggleSidebarCollapse}>
+    {!shellLayout.sidebarCollapsed && <WorkspaceSidebar projectListState={state.projectListState} isChoosingFolder={state.isChoosingFolder} isLoadingConversations={state.isLoadingConversations} showProjectTree={state.projects.length > 0} conversationListState={state.conversationListState} theme={state.theme} resolvedTheme={resolvedTheme} onOpenProject={() => IS_WEB_MODE ? setCreateProjectDialogOpen(true) : void workspace.openProject()} onProjectListStateChange={(nextState) => void workspace.changeProjectListState(nextState)} onConversationListStateChange={(nextState) => void workspace.changeConversationListState(nextState)} onOpenSettings={() => dispatch({ type: "SET", key: "showSettings", value: true })} onLogout={IS_WEB_MODE && webAccount ? () => void logoutWebAccount() : undefined} onReload={() => window.location.reload()} onToggleTheme={toggleTheme} onCollapse={toggleSidebarCollapse}>
       <WorkspaceProjectList
         projects={state.projects}
         project={state.project}
@@ -1204,6 +1246,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
         onSessionStateChange: updateComposerSessionState,
       }}
       onCreateConversation={() => void createConversation()}
+      onOpenProject={() => IS_WEB_MODE ? setCreateProjectDialogOpen(true) : void workspace.openProject()}
       onPreviewImage={previewMessageImageStable}
       onOpenReference={openMessageReferenceStable}
       onDecideApproval={(approvalId, decision) => void decideApproval(approvalId, decision)}

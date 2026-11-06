@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ConversationRow, type ConversationRowProps } from "../ConversationRow";
 import { I18nProvider } from "../i18n";
+import { LOCALE_STORAGE_KEY } from "../i18n/locale-resolver";
 import type { Conversation, ImBinding, Schedule } from "../api";
 
 const conversation: Conversation = {
@@ -96,6 +97,19 @@ describe("ConversationRow IM binding marker", () => {
   it("hides the marker when no IM endpoint is bound", () => {
     renderRow();
     expect(document.querySelector(".conversation-im-status")).toBeNull();
+  });
+});
+
+describe("ConversationRow default title localization", () => {
+  it("shows the localized label for the backend default chat title", () => {
+    const originalPreference = window.localStorage.getItem(LOCALE_STORAGE_KEY);
+    window.localStorage.setItem(LOCALE_STORAGE_KEY, "zh-CN");
+    renderRow({ item: { ...conversation, title: "New chat" } });
+
+    expect(screen.getByText("新对话")).toBeInTheDocument();
+
+    if (originalPreference === null) window.localStorage.removeItem(LOCALE_STORAGE_KEY);
+    else window.localStorage.setItem(LOCALE_STORAGE_KEY, originalPreference);
   });
 });
 

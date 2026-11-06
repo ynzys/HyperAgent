@@ -130,6 +130,34 @@ describe("App transcript scrolling", () => {
     if (scrollTop) Object.defineProperty(HTMLDivElement.prototype, "scrollTop", scrollTop);
   });
 
+  it("restores the last available conversation and its owning project on startup", async () => {
+    window.localStorage.setItem("hydroagent.lastConversation.v1:desktop", JSON.stringify({ projectId: secondProject.id, conversationId: secondConversation.id }));
+    vi.spyOn(api, "projects").mockResolvedValue([project, secondProject]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockImplementation(async (projectId) => projectId === secondProject.id ? [secondConversation] : [conversation]);
+    vi.spyOn(api, "conversation").mockResolvedValue({ ...detail, conversation: secondConversation, messages: [{ ...detail.messages[0], content: "Restored response" }] });
+
+    render(<App />);
+
+    expect(await screen.findByText("Restored response")).toBeInTheDocument();
+    expect(screen.getByText("Second", { selector: ".conversation-title .eyebrow" })).toBeInTheDocument();
+    expect(api.conversation).toHaveBeenCalledWith(secondConversation.id);
+  });
+
+  it("shows project creation guidance without an empty project tree", async () => {
+    vi.spyOn(api, "projects").mockResolvedValue([]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    const chooseProjectFolder = vi.spyOn(api, "chooseProjectFolder").mockResolvedValue({ cancelled: true });
+
+    render(<App />);
+
+    expect(await screen.findByText("Create or open a project first, then create a chat inside it.")).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Project state" })).toBeInTheDocument();
+    expect(screen.queryByText("Open a local folder to add a project.")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Create or open project" }));
+    await waitFor(() => expect(chooseProjectFolder).toHaveBeenCalledOnce());
+  });
+
   it("reconciles IM snapshots after reconnect and renders the current binding state", async () => {
     let pushImEvent: ((event: ImStatusEvent | null) => void) | null = null;
     const imBindings = vi.spyOn(api, "imBindingsMany").mockResolvedValue([{ conversation_id: conversation.id, revision: 0, bindings: [] }]);
@@ -1057,14 +1085,14 @@ describe("App transcript scrolling", () => {
 
     render(<App />);
     await screen.findByText("Existing chat");
-    fireEvent.click(screen.getByRole("switch", { name: "Chat state" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Conversation state" }));
     await screen.findByText("Archived chat");
 
     fireEvent.click(screen.getByRole("button", { name: "Chat actions for Archived chat" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Restore" }));
 
     await waitFor(() => expect(restoreConversation).toHaveBeenCalledWith(archivedConversation.id));
-    await waitFor(() => expect(screen.getByRole("switch", { name: "Chat state" })).toHaveAttribute("aria-checked", "true"));
+    await waitFor(() => expect(screen.getByRole("switch", { name: "Conversation state" })).toHaveAttribute("aria-checked", "true"));
     await screen.findByText("Archived chat");
     await waitFor(() => expect(conversations.mock.calls.some(([projectId, stateFilter]) => projectId === project.id && stateFilter === "archived")).toBe(true));
     await waitFor(() => expect(conversations.mock.calls.some(([projectId, stateFilter]) => projectId === project.id && stateFilter === "active")).toBe(true));
@@ -1174,7 +1202,7 @@ describe("App scheduled chat markers", () => {
     await waitFor(() => expect(loadConversation).toHaveBeenCalledWith(conversation.id));
     // The chat list is showing the list the row lives in: the switch is off when the
     // sidebar shows archived chats.
-    await waitFor(() => expect(screen.getByRole("switch", { name: "Chat state" })).toHaveAttribute("aria-checked", "false"));
+    await waitFor(() => expect(screen.getByRole("switch", { name: "Conversation state" })).toHaveAttribute("aria-checked", "false"));
   });
 
   it("adds a task to an existing chat from that chat's menu", async () => {

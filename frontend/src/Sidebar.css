@@ -67,7 +67,13 @@
 .rail-head button:hover,
 .rail-footer button:hover { color: var(--text-link-hover); }
 
-.rail-head > button {
+.rail-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.rail-tools > button {
   width: 28px;
   height: 28px;
   padding: 0;
@@ -77,39 +83,19 @@
   border-radius: var(--radius-xs);
 }
 
-.rail-head > button:hover:not(:disabled) {
+.rail-tools > button:hover:not(:disabled) {
   border-color: var(--border-control);
   background: var(--surface-hover);
 }
 
-.project-filter {
-  flex: 0 0 auto;
-  margin: 0 13px 8px;
-  padding: 2px;
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 2px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  background: var(--surface-control);
-}
-
-.project-filter button {
-  min-width: 0;
-  height: 30px;
-  border: 0;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: var(--text-muted);
-  font-size: var(--font-size-meta);
-}
-
-.project-filter button:hover { color: var(--text-control); }
-
-.project-filter button.active {
+.rail-tools > button.active {
   background: var(--surface-selected);
   color: var(--text-strong);
-  font-weight: 650;
+}
+
+.rail-tools > button:disabled {
+  color: var(--text-disabled);
+  cursor: not-allowed;
 }
 
 .project-list {

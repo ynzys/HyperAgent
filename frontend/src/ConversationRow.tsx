@@ -46,6 +46,7 @@ export function ConversationRow({
   onCancelRename, onArchive, onRestore, onDelete, onPinToTop,
 }: ConversationRowProps) {
   const { t, formatDateTime } = useI18n();
+  const displayTitle = item.title === "New chat" ? t("workspace.defaultChatTitle") : item.title;
   const archived = item.lifecycle_state === "archived";
   const runIsActive = runActive;
   const waitingForToolApproval = runStatus === "waiting_approval";
@@ -89,7 +90,7 @@ export function ConversationRow({
       : t("schedules.chatInactiveHint")
     : null;
   const markerLabel = markerTitle && markerAction ? `${markerTitle} · ${markerAction}` : null;
-  const chatLabel = t("workspace.chatUpdatedAt", { name: item.title, time: updatedAt });
+  const chatLabel = t("workspace.chatUpdatedAt", { name: displayTitle, time: updatedAt });
   const imProviderLabel = (provider: ImBinding["endpoint"]["provider"]) => t(
     provider === "feishu" ? "chat.imProviderFeishu" : provider === "dingtalk" ? "chat.imProviderDingtalk" : "chat.imProviderWecom",
   );
@@ -111,14 +112,14 @@ export function ConversationRow({
             </div>
           </form>
         : <button type="button" className="conversation-select" onClick={() => void onSelect(item.id)} title={chatLabel} aria-label={chatLabel}>
-            <span className="conversation-title">{item.title}</span>
+            <span className="conversation-title">{displayTitle}</span>
             {imBindings.length > 0 && <span className="conversation-im-status" title={imBindingLabel} aria-label={imBindingLabel}><MessageCircle size={12} aria-hidden="true" /></span>}
             {runIsActive && <span className={`conversation-status${waitingForToolApproval ? " awaiting-approval" : ""}`}>{waitingForToolApproval ? t("workspace.awaitingToolApproval") : t("workspace.running")}</span>}
           </button>}
       <div className="conversation-actions" data-action-menu="conversation">
         {schedule && onToggleSchedule && markerState && markerLabel && <button type="button" className={`conversation-schedule ${markerState}`} title={markerLabel} aria-label={markerLabel} aria-pressed={schedule.enabled} disabled={scheduleBusy || !schedule.chat_active} onClick={() => onToggleSchedule(item, schedule)}><Clock size={15} aria-hidden="true" /></button>}
-        <button type="button" ref={triggerRef} className="conversation-menu-trigger" aria-label={t("workspace.chatActionsFor", { name: item.title })} aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => onToggleMenu(item.id)} disabled={busy}><MoreHorizontal size={16} /></button>
-        {menuOpen && <div ref={menuRef} className={`conversation-menu${opensUp ? " opens-up" : ""}`} role="menu" aria-label={t("workspace.actionsFor", { name: item.title })} onKeyDown={(event) => handleMenuKeyDown(event, menuRef.current, closeMenu, triggerRef)}>
+        <button type="button" ref={triggerRef} className="conversation-menu-trigger" aria-label={t("workspace.chatActionsFor", { name: displayTitle })} aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => onToggleMenu(item.id)} disabled={busy}><MoreHorizontal size={16} /></button>
+        {menuOpen && <div ref={menuRef} className={`conversation-menu${opensUp ? " opens-up" : ""}`} role="menu" aria-label={t("workspace.actionsFor", { name: displayTitle })} onKeyDown={(event) => handleMenuKeyDown(event, menuRef.current, closeMenu, triggerRef)}>
           <button type="button" role="menuitem" onClick={() => onPinToTop(item)} disabled={busy}><Pin size={14} /> {t("workspace.pinToTop")}</button>
           {!archived && onManageImBindings && <button type="button" role="menuitem" onClick={() => onManageImBindings(item)} disabled={busy}><MessageCircle size={14} /> {t("chat.imManageBindings")}</button>}
           {schedule && onOpenSchedule && <button type="button" role="menuitem" onClick={() => onOpenSchedule(item)} disabled={busy}><Clock size={14} /> {t("workspace.openSchedule")}</button>}

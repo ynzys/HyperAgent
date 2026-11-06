@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import shutil
 from pathlib import Path
+from urllib.parse import urlsplit
 from urllib.request import Request
 from publisher_http import urlopen
 from urllib.error import HTTPError
@@ -95,12 +96,15 @@ def test_tools_require_approval_for_mutations(website, tmp_path):
     client = Mock(wraps=publisher)
     bundle = create_publishing_bundle(client, project, "owner")
     assert bundle.approval_tool_names == {"publish_website", "unpublish_website"}
+    assert "do not create a temporary verification file/script" in bundle.system_prompt_instructions[0]
     tools = {tool.name: tool for tool in bundle.tools}
     publisher.start()
     try:
         result = tools["publish_website"].invoke({"source_path": "site"})
         assert "url" in result
-        assert tools["list_published_websites"].invoke({})["publications"]
+        listing = tools["list_published_websites"].invoke({})["publications"]
+        assert listing[0]["check"]["ok"] is True
+        assert urlsplit(listing[0]["url"]).port == publisher.port
         assert tools["unpublish_website"].invoke({"publication_id": result["publication_id"]})["active"] is False
     finally:
         publisher.stop()

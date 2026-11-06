@@ -51,6 +51,117 @@ def test_origins_are_separate_and_wrong_host_cannot_read_other_site(tmp_path):
         server.stop()
 
 
+def test_publication_ip_mode_uses_path_and_opaque_origin_policy(tmp_path):
+    project = tmp_path / "project"
+    write_site(project)
+    server = LocalPublisher(tmp_path / "published", 0)
+    server.start()
+    try:
+        configured = server.configure_publication_origin("ip", f"http://127.0.0.1:{server.port}")
+        assert configured["mode"] == "ip"
+        first = server.publish(project, "owner", "site")
+        second = server.publish(project, "owner", "site")
+        assert first["url"].startswith(f"http://127.0.0.1:{server.port}/published/")
+        assert server.list_sites("owner")["publications"][0]["check"]["status"] == "available"
+        parsed = urlsplit(first["url"])
+        canonical = server.document_url(parsed.path, parsed.netloc)
+        assert canonical.startswith(f"http://127.0.0.1:{server.port}/published/{first['publication_id']}/v/")
+        assert server.allows_same_origin(parsed.path) is False
+        with urlopen(first["url"]) as response:
+            assert "allow-same-origin" not in response.headers["Content-Security-Policy"]
+        assert first["publication_id"] != second["publication_id"]
+        with pytest.raises(ValueError, match="IP address"):
+            server.configure_publication_origin("ip", "https://pages.example.test")
+    finally:
+        server.stop()
+
+
+def test_ip_mode_binds_selected_address_and_removes_listener_when_switched(tmp_path):
+    project = tmp_path / "project"
+    write_site(project)
+    server = LocalPublisher(tmp_path / "published", 0)
+    server.token = "test-control-token-" * 3
+    server.start()
+    try:
+        configured = server.configure_publication_origin("ip", "http://127.0.0.2")
+        assert configured["base_url"] == "http://127.0.0.2"
+        assert server._public_listener_key == ("127.0.0.2", server.port)
+        record = server.publish(project, "owner", "site")
+        assert record["url"].startswith(f"http://127.0.0.2:{server.port}/published/")
+        assert server.list_sites("owner")["publications"][0]["check"]["status"] == "available"
+        server._public_listener_key = None
+        assert server.list_sites("owner")["publications"][0]["check"]["status"] == "listener_unavailable"
+        server._public_listener_key = ("127.0.0.2", server.port)
+        with urlopen(record["url"]) as response:
+            assert b"old.js" in response.read()
+        remote_control = Request(
+            f"http://127.0.0.2:{server.port}/_publisher/status",
+            headers={"Host": f"127.0.0.1:{server.port}", "Authorization": "Bearer " + server.token},
+        )
+        with pytest.raises(HTTPError) as error:
+            urlopen(remote_control)
+        assert error.value.code == 403
+
+        server.configure_publication_origin("local", "")
+        assert server._public_server is None
+        assert server._public_listener_key is None
+        assert server.publication_url(record["publication_id"], "index.html").startswith("http://127.0.0.1:")
+    finally:
+        server.stop()
+
+
+def test_ip_mode_uses_configured_port_without_port_forwarding(tmp_path):
+    import socket
+
+    project = tmp_path / "project"
+    write_site(project)
+    server = LocalPublisher(tmp_path / "published", 0)
+    server.start()
+    try:
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.2", 0))
+            public_port = probe.getsockname()[1]
+        server.configure_publication_origin("ip", f"http://127.0.0.2:{public_port}")
+        assert server._public_listener_key == ("127.0.0.2", public_port)
+        record = server.publish(project, "owner", "site")
+        assert urlsplit(record["url"]).port == public_port
+        with urlopen(record["url"]) as response:
+            assert response.status == 200
+    finally:
+        server.stop()
+
+
+def test_publication_domain_mode_uses_per_site_subdomains(tmp_path):
+    project = tmp_path / "project"
+    write_site(project)
+    server = LocalPublisher(tmp_path / "published")
+    server.configure_publication_origin("domain", "https://pages.example.test")
+    record = server.publish(project, "owner", "site")
+    parsed = urlsplit(record["url"])
+    assert parsed.port is None
+    assert parsed.hostname == f"{record['publication_id']}.pages.example.test"
+    canonical = server.document_url(parsed.path, parsed.netloc)
+    assert canonical.startswith(f"https://{parsed.hostname}/published/{record['publication_id']}/v/")
+    canonical_parsed = urlsplit(canonical)
+    assert canonical_parsed.port is None
+    assert server.document_url(canonical_parsed.path, canonical_parsed.netloc) is None
+    assert server.document_url(canonical_parsed.path, canonical_parsed.hostname) is None
+    assert server.document_url(canonical_parsed.path, f"{canonical_parsed.hostname}:443") is None
+    assert server.allows_same_origin(parsed.path) is True
+
+
+def test_publication_domain_mode_keeps_non_default_port(tmp_path):
+    project = tmp_path / "project"
+    write_site(project)
+    server = LocalPublisher(tmp_path / "published")
+    server.configure_publication_origin("domain", "https://pages.example.test:8443")
+    record = server.publish(project, "owner", "site")
+    parsed = urlsplit(record["url"])
+    assert parsed.port == 8443
+    canonical = server.document_url(parsed.path, parsed.netloc)
+    assert urlsplit(canonical).port == 8443
+
+
 def test_open_document_keeps_revision_assets_and_unpublish_revokes_all(tmp_path):
     project = tmp_path / "project"
     site = write_site(project)
@@ -76,6 +187,8 @@ def test_open_document_keeps_revision_assets_and_unpublish_revokes_all(tmp_path)
         with urlopen(urljoin(new_document, "same.js")) as response:
             assert response.read() == b"new same-name contents"
         server.unpublish(record["publication_id"], "owner")
+        listing = server.list_sites("owner")["publications"]
+        assert listing[0]["check"]["status"] == "unpublished"
         for url in (record["url"], old_document, new_document, urljoin(old_document, "old.js")):
             with pytest.raises(HTTPError) as error:
                 urlopen(url)
@@ -173,7 +286,10 @@ def test_bad_legacy_data_does_not_disable_client_tools(tmp_path):
     (bad / "metadata.json").write_text("{broken")
     try:
         record = client.publish(project, "owner", "site")
-        assert client.list_sites("owner")["publications"] == [record]
+        listed = client.list_sites("owner")["publications"]
+        assert len(listed) == 1
+        assert listed[0]["publication_id"] == record["publication_id"]
+        assert listed[0]["check"]["status"] == "available"
         assert client.unpublish(record["publication_id"], "owner")["active"] is False
     finally:
         client.stop_service()

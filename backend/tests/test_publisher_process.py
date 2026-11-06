@@ -51,7 +51,10 @@ def test_four_environments_share_one_process_and_isolate_ownership(shared_publis
     records = [client.publish(project, "same-project-id", "site") for client in clients]
     assert len({record["publication_id"] for record in records}) == 4
     for client, record in zip(clients, records):
-        assert client.list_sites("same-project-id")["publications"] == [record]
+        listed = client.list_sites("same-project-id")["publications"]
+        assert len(listed) == 1
+        assert listed[0]["publication_id"] == record["publication_id"]
+        assert listed[0]["check"]["status"] == "available"
         assert record["source_environment"] == client.environment
     with pytest.raises(RuntimeError, match="belong"):
         clients[1].unpublish(records[0]["publication_id"], "same-project-id")

@@ -33,13 +33,17 @@ def publisher_root() -> Path:
 def source_environment() -> str:
     explicit = env("ENVIRONMENT", "") or ""
     valid = {"desktop-development", "desktop-installed", "web-development", "web-installed"}
-    if explicit:
-        if explicit not in valid:
-            raise ValueError("HYDROAGENT_ENVIRONMENT must identify one of the four supported environments")
+    if explicit in valid:
         return explicit
+    if explicit and explicit not in {"development", "installed", "test"}:
+        raise ValueError("HYDROAGENT_ENVIRONMENT must identify a supported development or installed environment")
+    if explicit == "test":
+        explicit = "development"
     if env("MODE", "desktop") == "web":
-        return "web-installed" if env("WEB_STATIC_DIR") else "web-development"
-    return "desktop-installed" if getattr(sys, "frozen", False) else "desktop-development"
+        installed = bool(env("WEB_STATIC_DIR")) if not explicit else explicit == "installed"
+        return "web-installed" if installed else "web-development"
+    installed = getattr(sys, "frozen", False) if not explicit else explicit == "installed"
+    return "desktop-installed" if installed else "desktop-development"
 
 
 @contextmanager
@@ -182,6 +186,14 @@ class PublisherClient:
         return self._request("/_publisher/control", {"operation": operation, "owner": self.scope + ":" + project_id,
                                                      "source_environment": self.environment, **kwargs})
 
+    def publication_settings(self) -> dict[str, str]:
+        self.ensure_running()
+        return self._request("/_publisher/control", {"operation": "get-publication-origin", "owner": self.scope + ":"})
+
+    def save_publication_settings(self, mode: str, base_url: str) -> dict[str, str]:
+        self.ensure_running()
+        return self._request("/_publisher/control", {"operation": "configure-publication-origin", "owner": self.scope + ":", "mode": mode, "base_url": base_url})
+
     def start(self) -> None:
         self.ensure_running()
         if self.environment in {"web-development", "web-installed"}:
@@ -257,11 +269,11 @@ def create_publishing_bundle(publisher: PublisherClient, project_root: Path, pro
 
     publish = StructuredTool.from_function(publish_website, args_schema=PublishWebsiteInput, description="Publish or update a local static website snapshot. Copies HTML and static assets to persistent user data; returns its ID and URL. Only use when the user requests publishing. Local links work on this server computer only.")
     unpublish = StructuredTool.from_function(unpublish_website, args_schema=UnpublishWebsiteInput, description="Revoke access to a published website belonging to the current project. Retains its snapshot for later republishing.")
-    listing = StructuredTool.from_function(list_published_websites, description="List this project's published websites, IDs, stable URLs and active status.")
+    listing = StructuredTool.from_function(list_published_websites, description="List this project's published websites, IDs, explicit-port URLs, active status, and an availability check for each site's entry file and direct IP listener. This checks the local publisher only; it does not verify external firewall, DNS, or reverse-proxy reachability.")
     return ToolBundle(
         bindings=(ToolBinding(publish), ToolBinding(unpublish), ToolBinding(listing, requires_approval=False)),
         base_chat_tool_names=frozenset({publish.name, unpublish.name, listing.name}),
-        system_prompt_instructions=("When asked to publish a generated website locally, use the built-in publish_website tool with its dedicated static output directory (or HTML file), instead of starting python http.server, Vite or another ad hoc server. It uses a shared independent publisher that survives host shutdown. Keep all local asset URLs relative; this tool does not build applications or run backend code. For updates, first list_published_websites and reuse the publication_id and entry_file. Return the exact URL from the tool as a Markdown link. Never invent a successful publication or publish without a user request.",),
+        system_prompt_instructions=("When asked to publish a generated website locally, use the built-in publish_website tool with its dedicated static output directory (or HTML file), instead of starting python http.server, Vite or another ad hoc server. It uses a shared independent publisher that survives host shutdown. Keep all local asset URLs relative; this tool does not build applications or run backend code. For updates, first list_published_websites and reuse the publication_id and entry_file. When asked to list, check, or verify already-published websites, use list_published_websites and its per-site check result; do not create a temporary verification file/script or invoke run_agent_script or execute solely for that check. The built-in check covers publication state, entry-file readability, and the direct IP listener, not external firewall, DNS, or reverse-proxy reachability. Return the exact URL from the tool as a Markdown link. Never invent a successful publication or publish without a user request.",),
     )
 
 

@@ -12,6 +12,7 @@ import json
 import logging
 import mimetypes
 import os
+import ipaddress
 import secrets
 import shutil
 import sqlite3
@@ -22,6 +23,8 @@ import time
 import uuid
 import zipfile
 import stat
+import psutil
+import socket
 from pathlib import PurePosixPath
 from collections import defaultdict, deque
 from functools import lru_cache
@@ -318,6 +321,12 @@ class WebSettingsBody(BaseModel):
         if self.tavily_api_key is not None and self.clear_tavily_api_key:
             raise ValueError("Provide a Tavily API key or clear the existing key, not both")
         return self
+
+
+class WebPublicationSettingsBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    mode: str = Field(pattern="^(local|ip|domain)$")
+    base_url: str = Field(default="", max_length=300)
 
 
 class WebAudioProfileBody(BaseModel):
@@ -773,6 +782,7 @@ def create_web_auth_router(
     runtime_store=None,
     web_config=None,
     runtime_service=None,
+    publisher_client=None,
     skill_manager: SkillManager | None = None,
     agent_manager=None,
     mcp_manager=None,
@@ -2149,6 +2159,60 @@ def create_web_auth_router(
             logger.exception("Unable to persist Web Access credentials")
             raise HTTPException(500, "Unable to save Web Access settings") from exc
         return await asyncio.to_thread(web_settings_payload)
+
+    @catalog_router.get("/admin/settings/publishing")
+    async def get_web_publishing_settings(request: Request):
+        await _require_admin(request, store, session_cookie, admin_token)
+        if publisher_client is None:
+            return {"mode": "local", "base_url": ""}
+        try:
+            return await asyncio.to_thread(publisher_client.publication_settings)
+        except (OSError, ValueError, RuntimeError) as exc:
+            raise HTTPException(503, "Publication settings are unavailable") from exc
+
+    @catalog_router.get("/admin/settings/publishing/addresses")
+    async def get_web_publishing_addresses(request: Request):
+        await _require_admin(request, store, session_cookie, admin_token)
+
+        def detect_addresses():
+            active_interfaces = {
+                name for name, stats in psutil.net_if_stats().items() if stats.isup
+            }
+            addresses = []
+            for interface, entries in psutil.net_if_addrs().items():
+                if interface not in active_interfaces:
+                    continue
+                for entry in entries:
+                    if entry.family != socket.AF_INET:
+                        continue
+                    try:
+                        address = ipaddress.ip_address(entry.address)
+                    except ValueError:
+                        continue
+                    if address.is_loopback or address.is_unspecified or address.is_multicast:
+                        continue
+                    addresses.append({"interface": interface, "address": str(address)})
+            return sorted(addresses, key=lambda item: (item["address"], item["interface"]))
+
+        return {"addresses": await asyncio.to_thread(detect_addresses)}
+
+    @catalog_router.put("/admin/settings/publishing")
+    async def save_web_publishing_settings(body: WebPublicationSettingsBody, request: Request):
+        await _require_admin(request, store, session_cookie, admin_token)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        if publisher_client is None:
+            raise HTTPException(503, "Publication settings are unavailable")
+        try:
+            return await asyncio.to_thread(publisher_client.save_publication_settings, body.mode, body.base_url)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except RuntimeError as exc:
+            if "Publisher rejected request:" in str(exc):
+                raise HTTPException(422, str(exc).partition("Publisher rejected request: ")[2]) from exc
+            raise HTTPException(503, "Publication settings are unavailable") from exc
+        except OSError as exc:
+            raise HTTPException(503, "Publication settings are unavailable") from exc
 
     def attachment_profile_payload(profile: dict[str, object], env_store: LocalEnvStore) -> dict[str, object]:
         env_name = str(profile["api_key_env"])

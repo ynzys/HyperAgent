@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, type Profile } from "../api";
 import type { WebAccount } from "../api";
 
@@ -21,6 +21,8 @@ vi.mock("../ScheduleSettings", () => ({
 }));
 
 import { Settings } from "../Settings";
+
+afterEach(() => vi.restoreAllMocks());
 
 const account: WebAccount = {
   id: "user-1",
@@ -92,6 +94,41 @@ describe("Web Settings", () => {
     expect(screen.getByRole("button", { name: "SMTP服务管理" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Environment" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "IM" })).not.toBeInTheDocument();
+  });
+
+  it("shows publication link configuration to Web administrators", async () => {
+    const publicationSettings = vi.spyOn(api, "webPublicationSettings").mockResolvedValue({ mode: "domain", base_url: "https://pages.example.test" });
+    const publicationAddresses = vi.spyOn(api, "webPublicationAddresses").mockResolvedValue({ addresses: [{ interface: "Ethernet", address: "192.168.1.20" }] });
+    const webSettings = vi.spyOn(api, "webSettings").mockResolvedValue({ provider: "duckduckgo", max_search_calls_per_run: 8, tavily_api_key_configured: false, tavily_api_key_length: 0 });
+    const applicationSettings = vi.spyOn(api, "applicationSettings").mockResolvedValue({ default_web_url: "https://example.test", default_project_permission_preset: "controlled" });
+    render(<Settings
+      profiles={[]}
+      theme="dark"
+      resolvedTheme="dark"
+      accent="neutral"
+      chatDensity="standard"
+      webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }}
+      webAccount={{ ...account, role: "admin" }}
+      onClose={vi.fn()}
+      onThemeChange={vi.fn()}
+      onAccentChange={vi.fn()}
+      onChatDensityChange={vi.fn()}
+      onWebCapabilityDefaultsChange={vi.fn()}
+      onSaved={vi.fn().mockResolvedValue(undefined)}
+      onPermissionSaved={vi.fn()}
+    />);
+    fireEvent.click(screen.getByRole("button", { name: /web access|网页访问/i }));
+    expect(await screen.findByRole("heading", { name: /published website links|网页发布链接/i })).toBeInTheDocument();
+    expect(await screen.findByDisplayValue("https://pages.example.test")).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("combobox", { name: /链接类型|Link type/i }), { target: { value: "ip" } });
+    fireEvent.change(await screen.findByRole("combobox", { name: /探测到的本机 IPv4|Detected local IPv4 addresses/i }), { target: { value: "192.168.1.20" } });
+    expect(screen.getByLabelText(/服务器 IP 与协议|Server IP and scheme/i)).toHaveValue("http://192.168.1.20");
+    expect(publicationSettings).toHaveBeenCalledOnce();
+    expect(publicationAddresses).toHaveBeenCalledOnce();
+    publicationSettings.mockRestore();
+    publicationAddresses.mockRestore();
+    webSettings.mockRestore();
+    applicationSettings.mockRestore();
   });
 
   it("opens API Key management from its own settings section for regular users", () => {

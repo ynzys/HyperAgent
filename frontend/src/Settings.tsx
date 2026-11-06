@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Bot, Check, Clock, Copy, CornerDownLeft, ExternalLink, Eye, EyeOff, Gauge, Globe, Grid2X2Plus, KeyRound, ListCollapse, LockKeyhole, LogOut, MessageSquare, Mic, Monitor, Moon, Palette, Rows3, Settings2, ShieldCheck, Sun, Trash2, Undo2, Zap, Download, Video, UserRound } from "lucide-react";
-import { api, ModelCatalog, ModelProvider, PermissionPolicy, Profile, Project, ProjectPermissionPreset, ProtocolProbeOutcome, RequestProtocol, TransportMode, WebSearchProvider, WebAccount } from "./api";
+import { api, ModelCatalog, ModelProvider, PermissionPolicy, Profile, Project, ProjectPermissionPreset, ProtocolProbeOutcome, RequestProtocol, TransportMode, WebSearchProvider, WebAccount, WebPublicationSettings } from "./api";
 import type { AccentPreference, ChatDensity, ThemePreference } from "./appearance-types";
 import type { WebCapabilityDefaults } from "./web-defaults";
 import { ModelCapabilityEditor } from "./ModelCapabilityEditor";
@@ -185,6 +185,12 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
   const [webSettingsLoading, setWebSettingsLoading] = useState(false);
   const [webSettingsSaving, setWebSettingsSaving] = useState(false);
   const [webSettingsError, setWebSettingsError] = useState<string | null>(null);
+  const [publicationSettings, setPublicationSettings] = useState<WebPublicationSettings>({ mode: "local", base_url: "" });
+  const [publicationSettingsLoading, setPublicationSettingsLoading] = useState(false);
+  const [publicationSettingsSaving, setPublicationSettingsSaving] = useState(false);
+  const [publicationSettingsError, setPublicationSettingsError] = useState<string | null>(null);
+  const [publicationAddresses, setPublicationAddresses] = useState<Array<{ interface: string; address: string }>>([]);
+  const [publicationAddressesError, setPublicationAddressesError] = useState<string | null>(null);
   const [webSearchProvider, setWebSearchProvider] = useState<WebSearchProvider>("duckduckgo");
   const [tavilyApiKey, setTavilyApiKey] = useState("");
   const [tavilyApiKeyConfigured, setTavilyApiKeyConfigured] = useState(false);
@@ -284,6 +290,20 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
       });
     return () => { disposed = true; };
   }, [section]);
+
+  useEffect(() => {
+    if (section !== "web" || !IS_WEB_MODE || !isWebAdmin) return;
+    let disposed = false;
+    setPublicationSettingsLoading(true);
+    void api.webPublicationSettings()
+      .then((settings) => { if (!disposed) { setPublicationSettings(settings); setPublicationSettingsError(null); } })
+      .catch((reason) => { if (!disposed) setPublicationSettingsError((reason as Error).message); })
+      .finally(() => { if (!disposed) setPublicationSettingsLoading(false); });
+    void api.webPublicationAddresses()
+      .then((result) => { if (!disposed) { setPublicationAddresses(result.addresses); setPublicationAddressesError(null); } })
+      .catch((reason) => { if (!disposed) setPublicationAddressesError((reason as Error).message); });
+    return () => { disposed = true; };
+  }, [section, isWebAdmin]);
 
   useEffect(() => {
     if (section !== "environment") return;
@@ -705,6 +725,19 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
     }
   }
 
+  async function savePublicationSettings(event: FormEvent) {
+    event.preventDefault();
+    setPublicationSettingsSaving(true);
+    setPublicationSettingsError(null);
+    try {
+      setPublicationSettings(await api.saveWebPublicationSettings(publicationSettings));
+    } catch (reason) {
+      setPublicationSettingsError((reason as Error).message);
+    } finally {
+      setPublicationSettingsSaving(false);
+    }
+  }
+
   async function saveDefaultPermissionSettings(event: FormEvent) {
     event.preventDefault();
     setApplicationSettingsSaving(true);
@@ -993,6 +1026,17 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
       </section> : section === "web" ? <section className="settings-page web-settings-page">
         <header className="settings-page-header"><div><span className="eyebrow">{t("settings.preferences")}</span><h1>{t("settings.web")}</h1><p>{t("settings.webDescription")}</p></div></header>
         <div className="web-settings-form">
+          {IS_WEB_MODE && isWebAdmin && <section className="appearance-section web-settings-section" aria-labelledby="publication-origin-heading">
+            <h2 id="publication-origin-heading">{t("settings.publishingOrigin")}</h2>
+            <p className="web-settings-section-description">{t("settings.publishingOriginDescription")}</p>
+            <form noValidate onSubmit={savePublicationSettings}>
+              <label>{t("settings.publishingMode")}<select className="settings-select" value={publicationSettings.mode} onChange={(event) => setPublicationSettings((current) => ({ ...current, mode: event.target.value as WebPublicationSettings["mode"], base_url: event.target.value === "local" ? "" : current.base_url }))} disabled={publicationSettingsLoading || publicationSettingsSaving}><option value="local">{t("settings.publishingModeLocal")}</option><option value="ip">{t("settings.publishingModeIp")}</option><option value="domain">{t("settings.publishingModeDomain")}</option></select></label>
+              {publicationSettings.mode === "ip" && <label>{t("settings.publishingDetectedIp")}<select className="settings-select" value="" onChange={(event) => { const address = event.target.value; if (address) setPublicationSettings((current) => ({ ...current, base_url: `http://${address}` })); }} disabled={publicationSettingsLoading || publicationSettingsSaving || publicationAddresses.length === 0}><option value="">{publicationAddresses.length ? t("settings.publishingChooseIp") : t("settings.publishingNoDetectedIp")}</option>{publicationAddresses.map((item) => <option key={`${item.interface}-${item.address}`} value={item.address}>{item.address} ({item.interface})</option>)}</select>{publicationAddressesError && <small role="status">{t("settings.publishingIpDetectionFailed")}</small>}</label>}
+              {publicationSettings.mode !== "local" && <label>{t(publicationSettings.mode === "ip" ? "settings.publishingIpOrigin" : "settings.publishingDomainOrigin")}<input aria-label={t(publicationSettings.mode === "ip" ? "settings.publishingIpOrigin" : "settings.publishingDomainOrigin")} value={publicationSettings.base_url} onChange={(event) => setPublicationSettings((current) => ({ ...current, base_url: event.target.value }))} placeholder={publicationSettings.mode === "ip" ? "http://192.168.1.3" : "https://pages.example.com"} disabled={publicationSettingsLoading || publicationSettingsSaving} /><small>{t(publicationSettings.mode === "ip" ? "settings.publishingIpHint" : "settings.publishingDomainHint")}</small></label>}
+              {publicationSettingsError && <div className="form-error" role="alert">{publicationSettingsError}</div>}
+              <footer className="settings-save-footer"><button className="primary" disabled={publicationSettingsLoading || publicationSettingsSaving}>{publicationSettingsSaving ? t("common.saving") : t("settings.savePublishingOrigin")}</button></footer>
+            </form>
+          </section>}
           <section className="appearance-section web-settings-section" aria-labelledby="web-preview-heading">
             <h2 id="web-preview-heading">{t("settings.webPreview")}</h2>
             <p className="web-settings-section-description">{t("settings.webPreviewDescription")}</p>

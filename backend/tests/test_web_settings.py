@@ -34,6 +34,7 @@ def settings_client(tmp_path):
     env_store = LocalEnvStore(tmp_path / ".env")
     app = FastAPI()
     app.state.web_public_origin = ORIGIN
+    app.state.web_public_origin = ORIGIN
     schedule_runner = {}
     app.include_router(create_web_auth_router(
         identity, public_origin=ORIGIN, secure_cookies=False,
@@ -71,6 +72,7 @@ def login(client, identity, role="admin"):
     ("PUT", "/context-settings", {"auto_compact_threshold": 0.8}),
     ("PUT", "/admin/settings/application", {"default_web_url": "https://example.test"}),
     ("PUT", "/admin/settings/web", {"provider": "duckduckgo", "max_search_calls_per_run": 9}),
+    ("PUT", "/admin/settings/publishing", {"mode": "domain", "base_url": "https://pages.example.test"}),
     ("POST", "/admin/settings/audio-profiles", {"name": "ASR", "base_url": "https://example.test", "model": "asr", "api_key_env": "ASR_TEST"}),
     ("POST", "/admin/settings/video-profiles", {"name": "Video", "base_url": "https://example.test", "model": "vision", "api_key_env": "VIDEO_TEST"}),
     ("PUT", "/admin/catalog/skills/global/test", {"content": "test"}),
@@ -92,6 +94,47 @@ def test_settings_mutations_require_admin_and_csrf(settings_client, method, path
     rejected = client.request(method, PREFIX + path, headers=csrf(client), json=body)
     assert rejected.status_code == 403, rejected.text
     assert "Administrator" in rejected.text
+
+
+def test_web_publication_settings_are_admin_only_and_round_trip(tmp_path):
+    import socket
+    from unittest.mock import Mock, patch
+
+    identity = WebIdentityStore(tmp_path / "identity.sqlite3")
+    runtime = Store(tmp_path / "runtime.sqlite3")
+    publisher = Mock()
+    publisher.publication_settings.return_value = {"mode": "local", "base_url": ""}
+    publisher.save_publication_settings.return_value = {"mode": "domain", "base_url": "https://pages.example.test"}
+    app = FastAPI()
+    app.state.web_public_origin = ORIGIN
+    app.include_router(create_web_auth_router(identity, public_origin=ORIGIN, secure_cookies=False,
+                                              runtime_store=runtime, publisher_client=publisher))
+    client = TestClient(app)
+    try:
+        assert client.get(f"{PREFIX}/admin/settings/publishing").status_code == 401
+        assert client.get(f"{PREFIX}/admin/settings/publishing/addresses").status_code == 401
+        login(client, identity)
+        assert client.get(f"{PREFIX}/admin/settings/publishing").json() == {"mode": "local", "base_url": ""}
+        with patch("app.web_auth.psutil.net_if_stats", return_value={"eth0": SimpleNamespace(isup=True), "lo": SimpleNamespace(isup=True)}), \
+             patch("app.web_auth.psutil.net_if_addrs", return_value={
+                 "eth0": [SimpleNamespace(family=socket.AF_INET, address="192.168.1.20")],
+                 "lo": [SimpleNamespace(family=socket.AF_INET, address="127.0.0.1")],
+             }):
+            addresses = client.get(f"{PREFIX}/admin/settings/publishing/addresses")
+        assert addresses.status_code == 200, addresses.text
+        assert addresses.json() == {"addresses": [{"interface": "eth0", "address": "192.168.1.20"}]}
+        saved = client.put(f"{PREFIX}/admin/settings/publishing", headers=csrf(client),
+                           json={"mode": "domain", "base_url": "https://pages.example.test"})
+        assert saved.status_code == 200, saved.text
+        assert saved.json() == {"mode": "domain", "base_url": "https://pages.example.test"}
+        publisher.save_publication_settings.assert_called_once_with("domain", "https://pages.example.test")
+        invalid = client.put(f"{PREFIX}/admin/settings/publishing", headers=csrf(client),
+                             json={"mode": "bad", "base_url": ""})
+        assert invalid.status_code == 422
+    finally:
+        client.close()
+        identity.close()
+        runtime.close()
 
 
 @pytest.mark.parametrize("catalog,content", [

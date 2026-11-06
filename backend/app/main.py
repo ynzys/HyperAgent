@@ -862,6 +862,7 @@ if WEB_MODE and WEB_CONFIG is not None and WEB_IDENTITY_STORE is not None:
         runtime_store=store,
         web_config=WEB_CONFIG,
         runtime_service=service,
+        publisher_client=get_local_publisher(STATE_ROOT),
         skill_manager=skill_manager,
         agent_manager=agent_manager,
         mcp_manager=mcp_manager,

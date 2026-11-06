@@ -8,6 +8,7 @@ import os
 import re
 import secrets
 import shutil
+import socket
 import threading
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -17,6 +18,8 @@ from urllib.parse import quote, unquote, urlsplit
 
 import argparse
 import hashlib
+import ipaddress
+import logging
 
 _ID = re.compile(r"[a-f0-9]{16}")
 _ASSETS = frozenset({
@@ -27,6 +30,7 @@ _ASSETS = frozenset({
 _EXCLUDED = frozenset({"node_modules", "__pycache__", "venv", "dist-cache"})
 MAX_PUBLISH_BYTES = 50 * 1024 * 1024
 MAX_PUBLISH_FILES = 2000
+logger = logging.getLogger("hydroagent.publisher")
 
 
 def _preview_origin(value: str) -> str:
@@ -39,6 +43,52 @@ def _preview_origin(value: str) -> str:
         raise ValueError("Preview origin must be an HTTP(S) origin without credentials or a path")
     parsed.port  # Reject invalid port numbers before including this value in CSP.
     return f"{parsed.scheme}://{parsed.netloc.lower()}"
+
+
+def _publication_origin(value: dict[str, str] | None) -> dict[str, str]:
+    if not value:
+        return {"mode": "local", "base_url": ""}
+    mode = value.get("mode", "local")
+    base_url = value.get("base_url", "").strip().rstrip("/")
+    if mode == "local":
+        if base_url:
+            raise ValueError("Local publication mode does not accept a base URL")
+        return {"mode": "local", "base_url": ""}
+    if mode not in {"ip", "domain"} or not base_url or len(base_url) > 300:
+        raise ValueError("Choose local, IP address, or domain publication mode")
+    parsed = urlsplit(base_url)
+    if (parsed.scheme not in {"http", "https"} or not parsed.hostname
+            or parsed.username or parsed.password or parsed.path not in {"", "/"}
+            or parsed.query or parsed.fragment):
+        raise ValueError("Publication base URL must be an HTTP(S) origin without credentials or a path")
+    try:
+        address = ipaddress.ip_address(parsed.hostname)
+        is_ip = True
+    except ValueError:
+        is_ip = False
+    if (mode == "ip") != is_ip:
+        raise ValueError("IP mode requires an IP address; domain mode requires a DNS name")
+    if mode == "ip" and (address.is_unspecified or address.is_multicast):
+        raise ValueError("Choose a specific server IP address")
+    if mode == "ip" and parsed.scheme != "http":
+        raise ValueError("Direct IP publication currently requires HTTP; use a reverse proxy for HTTPS")
+    if mode == "domain":
+        hostname = parsed.hostname.rstrip(".")
+        labels = hostname.split(".")
+        if len(hostname) > 253 or any(not re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", label) for label in labels):
+            raise ValueError("Domain mode requires a valid DNS hostname")
+    parsed.port
+    host = parsed.hostname.lower().rstrip(".") if mode == "domain" else parsed.netloc.rsplit("@", 1)[-1].lower()
+    if mode == "domain" and parsed.port and parsed.port != (443 if parsed.scheme == "https" else 80):
+        host += f":{parsed.port}"
+    if mode == "ip":
+        ip_port = parsed.port
+        host = parsed.hostname.lower()
+        if ":" in host:
+            host = f"[{host}]"
+        if ip_port:
+            host += f":{ip_port}"
+    return {"mode": mode, "base_url": f"{parsed.scheme}://{host}"}
 
 
 def _is_link(path: Path) -> bool:
@@ -57,6 +107,10 @@ class LocalPublisher:
             raise ValueError("Missing publication owner")
         if operation == "configure-preview":
             return self.configure_preview(owner, body["origin"])
+        if operation == "get-publication-origin":
+            return self.publication_origin()
+        if operation == "configure-publication-origin":
+            return self.configure_publication_origin(body.get("mode"), body.get("base_url", ""))
         if operation == "publish":
             return self.publish(Path(body["project_root"]), owner, body["source_path"],
                                 entry_file=body.get("entry_file", "index.html"), title=body.get("title", ""),
@@ -83,6 +137,30 @@ class LocalPublisher:
                 temporary.write_text(json.dumps(origins), encoding="utf-8")
                 temporary.replace(path)
         return {"ok": True}
+
+    def publication_origin(self) -> dict[str, str]:
+        path = self.root / ".publication-origin.json"
+        value = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+        return _publication_origin(value)
+
+    def configure_publication_origin(self, mode: str, base_url: str) -> dict[str, str]:
+        value = _publication_origin({"mode": mode, "base_url": base_url})
+        with self._lock:
+            previous = self.publication_origin()
+            self.root.mkdir(parents=True, exist_ok=True)
+            path = self.root / ".publication-origin.json"
+            temporary = path.with_suffix(".tmp")
+            temporary.write_text(json.dumps(value), encoding="utf-8")
+            temporary.replace(path)
+            try:
+                self._reconfigure_public_listener()
+            except OSError:
+                if previous == {"mode": "local", "base_url": ""}:
+                    path.unlink(missing_ok=True)
+                else:
+                    path.write_text(json.dumps(previous), encoding="utf-8")
+                raise
+        return value
 
     def frame_ancestors(self, url: str) -> str:
         record, *_ = self._resource(url)
@@ -153,6 +231,63 @@ class LocalPublisher:
         self.token = ""
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
+        self._public_server: ThreadingHTTPServer | None = None
+        self._public_thread: threading.Thread | None = None
+        self._public_listener_key: tuple[str, int] | None = None
+        self._handler_class = None
+
+    @staticmethod
+    def _make_server(host: str, port: int, handler):
+        try:
+            is_ipv6 = ipaddress.ip_address(host).version == 6
+        except ValueError:
+            is_ipv6 = False
+        if not is_ipv6:
+            return ThreadingHTTPServer((host, port), handler)
+
+        class IPv6ThreadingHTTPServer(ThreadingHTTPServer):
+            address_family = socket.AF_INET6
+
+        return IPv6ThreadingHTTPServer((host, port), handler)
+
+    def _desired_public_listener(self) -> tuple[str, int] | None:
+        settings = self.publication_origin()
+        if settings["mode"] != "ip":
+            return None
+        parsed = urlsplit(settings["base_url"])
+        host = parsed.hostname or ""
+        port = parsed.port or self.port
+        if host == "127.0.0.1" and port == self.port:
+            return None
+        return host, port
+
+    def _reconfigure_public_listener(self) -> None:
+        desired = self._desired_public_listener()
+        if desired == self._public_listener_key:
+            return
+        replacement = None
+        replacement_thread = None
+        if desired is not None:
+            if self._handler_class is None:
+                raise OSError("Publisher server is not ready to bind a public address")
+            replacement = self._make_server(*desired, self._handler_class)
+            replacement_thread = threading.Thread(
+                target=replacement.serve_forever, daemon=True, name="published-websites-ip",
+            )
+            replacement_thread.start()
+        previous, previous_thread = self._public_server, self._public_thread
+        self._public_server, self._public_thread = replacement, replacement_thread
+        self._public_listener_key = desired
+        if previous is not None:
+            previous.shutdown()
+            previous.server_close()
+            if previous_thread is not None:
+                previous_thread.join(timeout=5)
+
+    def _shutdown_servers(self) -> None:
+        servers = [server for server in (self._server, self._public_server) if server is not None]
+        for server in servers:
+            threading.Thread(target=server.shutdown, daemon=True).start()
 
     def _writer(self, publication_id: str):
         self._site(publication_id)  # Validate before allocating a lock.
@@ -179,12 +314,14 @@ class LocalPublisher:
                         result = publisher.control(body)
                         self.json_response(200, result)
                         if shutdown:
-                            threading.Thread(target=publisher._server.shutdown, daemon=True).start()
+                            threading.Thread(target=publisher._shutdown_servers, daemon=True).start()
                     except (ValueError, OSError, KeyError, TypeError) as exc:
                         self.json_response(400, {"error": str(exc)})
 
                 def authorized(self):
                     return (
+                        self.connection.getsockname()[0] == "127.0.0.1"
+                        and
                         self.headers.get("Host") == f"127.0.0.1:{publisher.port}"
                         and not self.headers.get("Origin")
                         and not self.headers.get("Sec-Fetch-Site")
@@ -233,9 +370,13 @@ class LocalPublisher:
                     self.send_header("Cache-Control", "no-store")
                     self.send_header("X-Content-Type-Options", "nosniff")
                     self.send_header("Referrer-Policy", "no-referrer")
-                    self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+                    ip_mode = publisher.publication_origin()["mode"] == "ip"
+                    self.send_header("Cross-Origin-Resource-Policy", "cross-origin" if ip_mode else "same-origin")
+                    if ip_mode:
+                        self.send_header("Access-Control-Allow-Origin", "*")
                     self.send_header("Origin-Agent-Cluster", "?1")
-                    self.send_header("Content-Security-Policy", f"sandbox allow-scripts allow-same-origin allow-forms allow-popups; base-uri 'self'; object-src 'none'; frame-ancestors {frame_ancestors}")
+                    same_origin = " allow-same-origin" if publisher.allows_same_origin(self.path) else ""
+                    self.send_header("Content-Security-Policy", f"sandbox allow-scripts{same_origin} allow-forms allow-popups; base-uri 'self'; object-src 'none'; frame-ancestors {frame_ancestors}")
                     self.end_headers()
                     if not head:
                         self.wfile.write(content)
@@ -243,20 +384,31 @@ class LocalPublisher:
                 def log_message(self, *_args):
                     pass
 
-            server = ThreadingHTTPServer(("127.0.0.1", self.port), Handler)
+            self._handler_class = Handler
+            server = self._make_server("127.0.0.1", self.port, Handler)
             self.port = server.server_port
             self._server = server
             self._thread = threading.Thread(target=server.serve_forever, daemon=True, name="published-websites")
             self._thread.start()
+            try:
+                self._reconfigure_public_listener()
+            except OSError:
+                logger.exception("Unable to bind configured publication IP; loopback management remains available")
 
     def stop(self) -> None:
-        if self._server is not None:
-            self._server.shutdown()
-            self._server.server_close()
-            if self._thread is not None:
-                self._thread.join(timeout=5)
-            self._server = None
-            self._thread = None
+        for server in (self._public_server, self._server):
+            if server is not None:
+                server.shutdown()
+                server.server_close()
+        for thread in (self._public_thread, self._thread):
+            if thread is not None:
+                thread.join(timeout=5)
+        self._public_server = None
+        self._public_thread = None
+        self._public_listener_key = None
+        self._server = None
+        self._thread = None
+        self._handler_class = None
 
     def _site(self, publication_id: str) -> Path:
         if not _ID.fullmatch(publication_id):
@@ -278,7 +430,44 @@ class LocalPublisher:
         temporary.replace(site / "metadata.json")
 
     def _result(self, record: dict[str, Any]) -> dict[str, Any]:
-        return {key: record[key] for key in ("publication_id", "title", "url", "active", "created_at", "updated_at", "file_count", "byte_size", "entry_file", "source_environment")}
+        result = {key: record[key] for key in ("publication_id", "title", "url", "active", "created_at", "updated_at", "file_count", "byte_size", "entry_file", "source_environment")}
+        result["url"] = self.publication_url(record["publication_id"], record["entry_file"])
+        return result
+
+    def publication_url(self, publication_id: str, entry_file: str) -> str:
+        settings = self.publication_origin()
+        path = f"/published/{publication_id}/{quote(entry_file)}"
+        if settings["mode"] == "local":
+            return f"http://127.0.0.1:{self.port}{path}"
+        if settings["mode"] == "ip":
+            parsed = urlsplit(settings["base_url"])
+            host = parsed.hostname or ""
+            if ":" in host:
+                host = f"[{host}]"
+            port = parsed.port or self.port
+            return f"http://{host}:{port}{path}"
+        parsed = urlsplit(settings["base_url"])
+        hostname = f"{publication_id}.{parsed.hostname}"
+        default_port = 443 if parsed.scheme == "https" else 80
+        netloc = hostname + (f":{parsed.port}" if parsed.port and parsed.port != default_port else "")
+        return f"{parsed.scheme}://{netloc}{path}"
+
+    def _check_publication(self, record: dict[str, Any]) -> dict[str, Any]:
+        if not record["active"]:
+            return {"ok": False, "status": "unpublished", "message": "Website is unpublished"}
+        if self.publication_origin()["mode"] == "ip":
+            desired = self._desired_public_listener()
+            if desired is not None and self._public_listener_key != desired:
+                return {"ok": False, "status": "listener_unavailable", "message": "Configured IP listener is not active"}
+        try:
+            _, _, target, _, _ = self._resource(
+                f"/published/{record['publication_id']}/{quote(record['entry_file'])}"
+            )
+            with target.open("rb") as entry:
+                entry.read(1)
+        except (ValueError, OSError, KeyError):
+            return {"ok": False, "status": "entry_unavailable", "message": "Published entry file is missing or unreadable"}
+        return {"ok": True, "status": "available", "message": "Published entry file is readable by the publisher"}
 
     def publish(self, project_root: Path, project_id: str, source_path: str, *, entry_file: str = "index.html", title: str = "", publication_id: str = "", source_environment: str = "") -> dict[str, Any]:
         project_root = project_root.resolve()
@@ -358,7 +547,9 @@ class LocalPublisher:
             for path in self.root.glob("*/metadata.json"):
                 try:
                     record = self._metadata(path.parent.name, project_id)
-                    records.append(self._result(record))
+                    result = self._result(record)
+                    result["check"] = self._check_publication(record)
+                    records.append(result)
                 except (ValueError, OSError, KeyError):
                     continue
             return {"publications": sorted(records, key=lambda record: record["updated_at"], reverse=True)}
@@ -400,15 +591,42 @@ class LocalPublisher:
         """Only a site's own origin serves bytes; legacy origin only redirects."""
         record, revision, target, root, pinned = self._resource(url)
         publication_id = record["publication_id"]
-        canonical_host = f"{publication_id}.localhost:{self.port}"
-        if host not in {canonical_host, f"127.0.0.1:{self.port}", f"localhost:{self.port}"}:
+        settings = self.publication_origin()
+        if settings["mode"] == "domain":
+            base = urlsplit(settings["base_url"])
+            hostname = f"{publication_id}.{base.hostname}"
+            port = base.port or (443 if base.scheme == "https" else 80)
+            default_port = 443 if base.scheme == "https" else 80
+            canonical_host = hostname + (f":{port}" if port != default_port else "")
+            explicit_port_host = f"{hostname}:{port}"
+            canonical_origin = f"{base.scheme}://{canonical_host}"
+        elif settings["mode"] == "ip":
+            base = urlsplit(settings["base_url"])
+            hostname = base.hostname or ""
+            if ":" in hostname:
+                hostname = f"[{hostname}]"
+            canonical_port = base.port or self.port
+            canonical_host = f"{hostname}:{canonical_port}"
+            canonical_origin = f"http://{canonical_host}"
+        else:
+            canonical_host = f"{publication_id}.localhost:{self.port}"
+            canonical_origin = f"http://{canonical_host}"
+        allowed_hosts = {canonical_host, f"127.0.0.1:{self.port}", f"localhost:{self.port}"}
+        if settings["mode"] == "domain":
+            allowed_hosts.add(explicit_port_host)
+        if host not in allowed_hosts:
             raise ValueError("Wrong website origin")
         resource = quote(target.relative_to(root).as_posix())
         canonical_path = f"/published/{publication_id}/v/{revision}/{resource}"
-        if host != canonical_host or not pinned or unquote(urlsplit(url).path) != unquote(canonical_path):
+        accepted_hosts = {canonical_host, explicit_port_host} if settings["mode"] == "domain" else {canonical_host}
+        should_redirect = host not in accepted_hosts or not pinned or unquote(urlsplit(url).path) != unquote(canonical_path)
+        if should_redirect:
             query = urlsplit(url).query
-            return f"http://{canonical_host}{canonical_path}" + ("?" + query if query else "")
+            return f"{canonical_origin}{canonical_path}" + ("?" + query if query else "")
         return None
+
+    def allows_same_origin(self, url: str) -> bool:
+        return self.publication_origin()["mode"] != "ip"
 
     def read_url(self, url: str) -> tuple[bytes, str]:
         _, _, target, _, _ = self._resource(url)
@@ -428,7 +646,7 @@ def run_server(root: Path, port: int) -> None:
     try:
         publisher._thread.join()
     finally:
-        publisher._server.server_close()
+        publisher.stop()
 
 
 def main() -> None:

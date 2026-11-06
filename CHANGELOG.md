@@ -6,6 +6,10 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.65] - 2026-11-06
+
+- 发布链接改用共享基础域名，兼容旧的站点子域名访问并重定向到规范地址；完善 IP 发布端口提示。
+
 ## [0.2.64] - 2026-11-06
 
 - 完善 Web 网站发布配置与校验，并新增桌面端发布配置管理。

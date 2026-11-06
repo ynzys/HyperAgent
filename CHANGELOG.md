@@ -6,6 +6,11 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.66] - 2026-11-06
+
+- 将桌面 Apple Silicon 构建 runner 更新为 macOS 15，修复旧 runner 配置不受支持导致任务被取消、发布被跳过的问题。
+- 统一桌面、Web、全端发布及验证构建口令，明确版本递增、标签触发和发布结果核验流程。
+
 ## [0.2.65] - 2026-11-06
 
 - 发布链接改用共享基础域名，兼容旧的站点子域名访问并重定向到规范地址；完善 IP 发布端口提示。

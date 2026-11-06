@@ -1,12 +1,13 @@
 # HydroAgent 版本号规则
 
-HydroAgent 从 `0.1.0` 开始启用版本号规则。当前版本 `0.2.65` 是 `0.2.0` 运行时基线上的补丁版本，完善 Web 与桌面端的网站发布配置。
+HydroAgent 从 `0.1.0` 开始启用版本号规则。当前版本 `0.2.66` 是 `0.2.0` 运行时基线上的补丁版本，修复桌面 Apple Silicon 发布 runner 配置并统一发布流程。
 
 ## 当前基线
 
-- 当前版本：`0.2.65`
+- 当前版本：`0.2.66`
 - 发布基线提交：`dfd9715`（HydroAgent 产品身份改名）
-- 最新版本 tag：`v0.2.65`（桌面发布）和 `web-v0.2.65`（Web Linux 发布）
+- 桌面目标发布 tag：`v0.2.66`；正式发布结果以对应 CI 与 Release 为准。
+- 最新 Web 发布 tag：`web-v0.2.65`。
 - Changelog：[`CHANGELOG.md`](../CHANGELOG.md)
 
 ## 版本格式
@@ -20,6 +21,8 @@ MAJOR.MINOR.PATCH
 在 `0.x` 阶段，HydroAgent 仍处于产品边界快速收敛期，因此版本语义按下面规则执行。
 
 ## 递增规则
+
+- `0.2.66`：修复桌面 Apple Silicon 发布 runner 配置，并统一发布与验证构建口令。
 
 - `0.2.65`：发布链接使用共享基础域名并兼容旧站点子域名；完善 IP 发布端口提示。
 
@@ -59,9 +62,23 @@ MAJOR.MINOR.PATCH
 - `0.2.0`、`0.3.0`：调整核心流程、改变 API/持久化/权限/运行时边界，或引入多项需要重点回归的用户流程。
 - `1.0.0`：产品边界、核心数据模型、桌面壳和主要用户流程进入可长期兼容维护状态。
 
+## 统一口令
+
+| 口令 | 目标与触发方式 |
+|------|----------------|
+| `发布桌面版 X.Y.Z` | 创建 annotated tag `vX.Y.Z`，通过 tag push 触发 `release.yml`，构建 Windows x86_64、macOS Apple Silicon（aarch64）与 Intel（x86_64），执行正式发布 |
+| `发布 Web 版 X.Y.Z` | 创建 annotated tag `web-vX.Y.Z`，通过 tag push 触发 `web-release.yml`，构建 Linux x86_64 与 aarch64，执行正式发布 |
+| `全端发布 X.Y.Z` | 在同一发布提交上创建上述两个标签，触发两套正式发布流程 |
+| `验证桌面构建` | 手动触发 `release.yml`，指定 `mode=validate`；不升版、不创建标签、不发布 |
+| `验证 Web 构建` | 手动触发 `web-linux-package.yml`；不升版、不创建标签、不发布 |
+
+正式发布省略 `X.Y.Z` 时，将仓库当前统一版本的 PATCH 加一，例如 `0.2.65` → `0.2.66`。指定版本时使用指定版本；若版本字段不一致，先定位差异，不能自行取其中一个。未指定发布目标且会话中没有明确目标时，先询问桌面、Web 或全端，不根据本机系统或最近操作猜测。
+
+发布口令授权执行完整流程，包括版本更新、必要检查、提交、推送、创建标签及正式发布，无需逐步重复确认。讨论方案、修改规范或仅要求修改版本字段，不自动触发发布。
+
 ## 发布流程
 
-1. 确认工作区中待发布改动已提交，且没有误混入无关文件。
+1. 明确发布目标和版本；检查工作区、分支、远端与待发布改动。只提交本次发布范围内的改动，不混入无关文件。先检查本地与远端目标标签是否存在；已有标签不得删除、移动或强制覆盖，发布修复使用新版本。
 2. 同步更新版本字段：
    - `backend/pyproject.toml`
    - `frontend/package.json`
@@ -69,16 +86,34 @@ MAJOR.MINOR.PATCH
    - `frontend/src-tauri/Cargo.toml`
    - `frontend/src-tauri/Cargo.lock`
    - `frontend/src-tauri/tauri.conf.json`
-3. 更新 `CHANGELOG.md`，将待发布内容从 `Unreleased` 移到目标版本。
-4. 运行与改动范围匹配的测试或构建验证。
-5. 提交版本更新，提交信息建议为 `chore: release vX.Y.Z`。
-6. 创建 annotated tag：
+3. 更新 `CHANGELOG.md`，将待发布内容从 `Unreleased` 移到目标版本，使用实际发布日期；同步本文当前版本和版本说明。版本字段与成功发布状态分开核实，不能仅凭标签存在宣称发布成功。
+4. 运行与改动范围匹配的测试或构建验证及 `git diff --check`；按 `AGENTS.md` 要求完成修改前影响分析和提交前 `gitnexus_detect_changes()` 范围检查。后端本地测试使用工程虚拟环境。
+5. 确认待发布实现与 CI 配置都在发布提交中。提交版本更新，提交信息建议为 `chore: release vX.Y.Z`，记录完整提交 SHA。
+6. 先推送发布提交，再按目标在该提交上创建 annotated tag。以下示例中的 `RELEASE_COMMIT` 替换为已核对的发布提交 SHA；全端发布执行两条命令：
 
 ```powershell
-git tag -a vX.Y.Z -m "HydroAgent X.Y.Z"
+# 桌面版
+git tag -a vX.Y.Z RELEASE_COMMIT -m "HydroAgent X.Y.Z"
+# Web 版
+git tag -a web-vX.Y.Z RELEASE_COMMIT -m "HydroAgent Web X.Y.Z"
 ```
 
-7. 推送时先推送提交，再推送 tag；推送前确认 tag 指向预期提交。
+7. 核对标签指向，然后显式推送所选标签，避免 `git push --tags` 带出无关标签。桌面版推送 `vX.Y.Z`，Web 版推送 `web-vX.Y.Z`，全端发布推送两者。
+8. 查询 GitHub Actions，确认对应工作流的事件为 `push`、标签名正确、`headSha` 与发布提交一致。普通分支推送或手动验证不能替代正式 tag 发布。
+9. 跟踪本次 CI 到结束。成功后核对相应 GitHub Release、各目标平台安装包或归档，以及工作流负责的签名、公证、更新清单和 OSS 上传步骤。失败、取消或跳过必要任务时，报告具体任务和原因，不宣称发布成功。
+10. 交付版本号、标签、提交 SHA、CI 链接、发布页链接及最终结果。修复工作流后直接重跑旧标签的 CI 仍使用旧提交配置；要包含修复，必须创建新版本标签。
+
+## 验证构建
+
+先检查、提交并推送待验证改动，记录目标分支与提交 SHA，再手动派发：
+
+```powershell
+# 将 BRANCH 替换为已推送的目标分支
+gh workflow run release.yml --ref BRANCH -f mode=validate
+gh workflow run web-linux-package.yml --ref BRANCH
+```
+
+按口令只执行对应一条命令，并核对运行提交、跟踪结果和构建产物。验证桌面构建必须显式传 `mode=validate`，因为 `release.yml` 的手动默认模式为正式发布。验证不创建发布标签，不更新正式下载通道。
 
 ## 本地发布入口
 
@@ -89,6 +124,6 @@ git tag -a vX.Y.Z -m "HydroAgent X.Y.Z"
 
 ## 命名约定
 
-- Git tag 固定使用 `v` 前缀，例如 `v0.1.0`。
+- 桌面版 Git tag 使用 `v` 前缀，例如 `v0.2.66`；Web 版使用 `web-v` 前缀，例如 `web-v0.2.66`。
 - 文档中描述版本时使用裸版本号，例如 `0.1.0`。
 - 自动化、打包和安装产物优先读取 manifest 中的版本字段，不手写重复版本号。

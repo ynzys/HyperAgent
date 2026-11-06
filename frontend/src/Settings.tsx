@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Bot, Check, Clock, Copy, CornerDownLeft, ExternalLink, Eye, EyeOff, Gauge, Globe, Grid2X2Plus, KeyRound, ListCollapse, LockKeyhole, LogOut, MessageSquare, Mic, Monitor, Moon, Palette, Rows3, Settings2, ShieldCheck, Sun, Trash2, Undo2, Zap, Download, Video, UserRound } from "lucide-react";
+import { Bot, Check, Clock, Copy, CornerDownLeft, ExternalLink, Eye, EyeOff, Gauge, Globe, Grid2X2Plus, Info, KeyRound, ListCollapse, LockKeyhole, LogOut, MessageSquare, Mic, Monitor, Moon, Palette, Rows3, Settings2, ShieldCheck, Sun, Trash2, Undo2, Zap, Download, Video, UserRound } from "lucide-react";
 import { api, ModelCatalog, ModelProvider, PermissionPolicy, Profile, Project, ProjectPermissionPreset, ProtocolProbeOutcome, RequestProtocol, TransportMode, WebSearchProvider, WebAccount, WebPublicationSettings } from "./api";
 import type { AccentPreference, ChatDensity, ThemePreference } from "./appearance-types";
 import type { WebCapabilityDefaults } from "./web-defaults";
@@ -9,6 +9,7 @@ import { SkillSettings } from "./SkillSettings";
 import { McpSettings } from "./McpSettings";
 import { AgentSettings } from "./AgentSettings";
 import { UpdateSettings } from "./UpdateSettings";
+import { WebVersionSettings } from "./WebVersionSettings";
 import { ScheduleSettings } from "./ScheduleSettings";
 import { ImSettings } from "./ImSettings";
 import { AudioTranscriptionSettings } from "./AudioTranscriptionSettings";
@@ -953,13 +954,15 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
           {canManageServiceSettings && <button type="button" className={section === "models" ? "selected" : ""} onClick={() => setSection("models")} aria-current={section === "models" ? "page" : undefined}><Settings2 size={16} /><span>{t("settings.models")}</span></button>}
           {canManageServiceSettings && <>
             <button type="button" className={section === "context" ? "selected" : ""} onClick={() => setSection("context")} aria-current={section === "context" ? "page" : undefined}><Gauge size={16} /><span>{t("settings.context")}</span></button>
+          </>}
+          <button type="button" className={section === "permissions" ? "selected" : ""} onClick={() => setSection("permissions")} aria-current={section === "permissions" ? "page" : undefined}><ShieldCheck size={16} /><span>{t("settings.permissions")}</span></button>
+          {canManageServiceSettings && <>
             <button type="button" className={section === "web" ? "selected" : ""} onClick={() => setSection("web")} aria-current={section === "web" ? "page" : undefined}><Globe size={16} /><span>{t("settings.web")}</span></button>
             {!IS_WEB_MODE && <button type="button" className={section === "im" ? "selected" : ""} onClick={() => setSection("im")} aria-current={section === "im" ? "page" : undefined}><MessageSquare size={16} /><span>{t("settings.im")}</span></button>}
             <button type="button" className={section === "audio" ? "selected" : ""} onClick={() => setSection("audio")} aria-current={section === "audio" ? "page" : undefined}><Mic size={16} /><span>{t("settings.audioTranscription")}</span></button>
             <button type="button" className={section === "video" ? "selected" : ""} onClick={() => setSection("video")} aria-current={section === "video" ? "page" : undefined}><Video size={16} /><span>{t("settings.videoUnderstanding")}</span></button>
             {!IS_WEB_MODE && <button type="button" className={section === "environment" ? "selected" : ""} onClick={() => setSection("environment")} aria-current={section === "environment" ? "page" : undefined}><KeyRound size={16} /><span>{t("settings.environment")}</span></button>}
           </>}
-          <button type="button" className={section === "permissions" ? "selected" : ""} onClick={() => setSection("permissions")} aria-current={section === "permissions" ? "page" : undefined}><ShieldCheck size={16} /><span>{t("settings.permissions")}</span></button>
           {canManageServiceSettings && <>
             <button type="button" className={section === "skills" ? "selected" : ""} onClick={() => setSection("skills")} aria-current={section === "skills" ? "page" : undefined}><Zap size={16} /><span>{t("settings.skills")}</span></button>
             <button type="button" className={section === "agents" ? "selected" : ""} onClick={() => setSection("agents")} aria-current={section === "agents" ? "page" : undefined}><Bot size={16} /><span>{t("settings.agents")}</span></button>
@@ -967,7 +970,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
           </>}
           <button type="button" className={section === "schedules" ? "selected" : ""} onClick={() => setSection("schedules")} aria-current={section === "schedules" ? "page" : undefined}><Clock size={16} /><span>{t("settings.schedules")}</span></button>
           <button type="button" className={section === "appearance" ? "selected" : ""} onClick={() => setSection("appearance")} aria-current={section === "appearance" ? "page" : undefined}><Palette size={16} /><span>{t("settings.appearance")}</span></button>
-          {canManageServiceSettings && <button type="button" className={section === "updates" ? "selected" : ""} onClick={() => setSection("updates")} aria-current={section === "updates" ? "page" : undefined}><Download size={16} /><span>{t("settings.updates")}</span>{startupUpdate?.available && <span className="settings-nav-update-dot" role="status" title={t("settings.updateAvailable")} aria-label={t("settings.updateAvailable")} />}</button>}
+          {canManageServiceSettings && <button type="button" className={section === "updates" ? "selected" : ""} onClick={() => setSection("updates")} aria-current={section === "updates" ? "page" : undefined}>{IS_WEB_MODE ? <Info size={16} /> : <Download size={16} />}<span>{t(IS_WEB_MODE ? "settings.versionInfo" : "settings.updates")}</span>{!IS_WEB_MODE && startupUpdate?.available && <span className="settings-nav-update-dot" role="status" title={t("settings.updateAvailable")} aria-label={t("settings.updateAvailable")} />}</button>}
       </nav>
       <div className={`settings-navigation-foot${IS_WEB_MODE && onLogout ? " settings-navigation-foot-logout" : ""}`}>
         <button type="button" className="settings-back settings-back-footer" onClick={onClose}><CornerDownLeft size={16} /> <span>{t("settings.backToApp")}</span></button>
@@ -1016,7 +1019,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
             {selected && <><label>{t("settings.connectionName")}<input value={selected.name} readOnly /></label><label>{t("settings.modelList")}<select className="settings-select" value={model} disabled={!catalogModelIds.length} onChange={(event) => setModel(event.target.value)}>{catalogModelIds.map((modelId) => <option key={modelId} value={modelId}>{modelId}</option>)}</select></label></>}
           </section>}
         </div>
-      </section> : section === "skills" ? <SkillSettings project={project} /> : section === "agents" ? <AgentSettings project={project} /> : section === "schedules" ? <ScheduleSettings project={project} onOpenConversation={onOpenConversation} /> : section === "mcp" ? <McpSettings project={project} /> : section === "updates" ? <UpdateSettings initialUpdate={startupUpdate} /> : section === "audio" ? <AudioTranscriptionSettings /> : section === "video" ? <VideoUnderstandingSettings /> : section === "context" ? <section className="settings-page context-settings-page">
+      </section> : section === "skills" ? <SkillSettings project={project} /> : section === "agents" ? <AgentSettings project={project} /> : section === "schedules" ? <ScheduleSettings project={project} onOpenConversation={onOpenConversation} /> : section === "mcp" ? <McpSettings project={project} /> : section === "updates" ? (IS_WEB_MODE ? <WebVersionSettings /> : <UpdateSettings initialUpdate={startupUpdate} />) : section === "audio" ? <AudioTranscriptionSettings /> : section === "video" ? <VideoUnderstandingSettings /> : section === "context" ? <section className="settings-page context-settings-page">
         <header className="settings-page-header"><div><span className="eyebrow">{t("settings.runtime")}</span><h1>{t("settings.context")}</h1><p>{t("settings.contextDescription")}</p></div></header>
         <form className="context-settings-form" onSubmit={saveContextSettings}>
           <label>{t("settings.autoCompactThreshold")}<input type="number" min="1" max="99" step="1" inputMode="numeric" value={autoCompactThreshold} onChange={(event) => setAutoCompactThreshold(event.target.value)} disabled={contextSettingsLoading} /><small>{t("settings.compactThresholdHint")}</small></label>

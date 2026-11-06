@@ -307,7 +307,7 @@ describe("Settings model capabilities", () => {
     const onWebCapabilityDefaultsChange = vi.fn();
     render(<Settings profiles={[]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} onChatDensityChange={() => {}} onWebCapabilityDefaultsChange={onWebCapabilityDefaultsChange} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn()} onPermissionSaved={vi.fn()} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Web access" }));
+    fireEvent.click(screen.getByRole("button", { name: "Web features" }));
 
     const searchSwitch = await screen.findByRole("switch", { name: "Enable web search by default" });
     const researchSwitch = screen.getByRole("switch", { name: "Enable deep research by default" });
@@ -740,7 +740,7 @@ describe("Settings model capabilities", () => {
     const saveApplicationSettings = vi.spyOn(api, "saveApplicationSettings").mockResolvedValue({ default_web_url: "https://example.com", web_search_max_calls_per_run: 8 });
     renderSettings();
 
-    fireEvent.click(screen.getByRole("button", { name: "Web access" }));
+    fireEvent.click(screen.getByRole("button", { name: "Web features" }));
     expect(await screen.findByRole("heading", { name: "Preview browser", level: 2 })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Web Access", level: 2 })).toBeInTheDocument();
     const address = await screen.findByLabelText("Default web address");
@@ -763,7 +763,7 @@ describe("Settings model capabilities", () => {
     const saveApplicationSettings = vi.spyOn(api, "saveApplicationSettings").mockResolvedValue({ default_web_url: "https://www.baidu.com", web_search_max_calls_per_run: 3 });
     renderSettings();
 
-    fireEvent.click(screen.getByRole("button", { name: "Web access" }));
+    fireEvent.click(screen.getByRole("button", { name: "Web features" }));
     const limit = await screen.findByRole("spinbutton", { name: "Web searches per Run" });
     expect(limit).toHaveValue(8);
     const openExternalUrl = vi.spyOn(api, "openExternalUrl").mockResolvedValue({ ok: true });
@@ -792,7 +792,7 @@ describe("Settings model capabilities", () => {
     const saveWebSettings = vi.spyOn(api, "saveWebSettings").mockResolvedValue({ provider: "tavily", max_search_calls_per_run: 8, tavily_api_key_configured: true, tavily_api_key_length: "test-tavily-key".length });
     renderSettings();
 
-    fireEvent.click(screen.getByRole("button", { name: "Web access" }));
+    fireEvent.click(screen.getByRole("button", { name: "Web features" }));
     fireEvent.change(await screen.findByLabelText("Search provider"), { target: { value: "tavily" } });
     const openExternalUrl = vi.spyOn(api, "openExternalUrl").mockResolvedValue({ ok: true });
     fireEvent.click(screen.getByRole("button", { name: "Sign up for a Tavily API key" }));
@@ -818,7 +818,7 @@ describe("Settings model capabilities", () => {
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
     renderSettings();
 
-    fireEvent.click(screen.getByRole("button", { name: "Web access" }));
+    fireEvent.click(screen.getByRole("button", { name: "Web features" }));
     const key = await screen.findByLabelText("Tavily API key", { selector: "input" });
     expect(key).toHaveAttribute("type", "password");
     expect(key).not.toHaveValue("saved-tavily-key");

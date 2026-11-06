@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, type Profile } from "../api";
 import type { WebAccount } from "../api";
+import { version } from "../../package.json";
 
 vi.mock("../product", async (importOriginal) => ({
   ...await importOriginal<typeof import("../product")>(),
@@ -37,6 +38,40 @@ const account: WebAccount = {
 };
 
 describe("Web Settings", () => {
+  it("shows administrators version information without desktop update controls", () => {
+    render(<Settings
+      profiles={[]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard"
+      webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }}
+      webAccount={{ ...account, role: "admin" }}
+      startupUpdate={{ available: true, version: "99.0.0", currentVersion: version, body: null }}
+      onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onChatDensityChange={vi.fn()}
+      onWebCapabilityDefaultsChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()}
+    />);
+    fireEvent.click(screen.getByRole("button", { name: "Version information" }));
+    expect(screen.getByRole("heading", { name: "Version information" })).toBeInTheDocument();
+    expect(screen.getByText("Web interface version")).toBeInTheDocument();
+    expect(screen.getByText(version)).toBeInTheDocument();
+    expect(screen.getByText(/An administrator upgrades the Web service on the server/)).toBeInTheDocument();
+    const downloadLink = screen.getByRole("link", { name: "Open Web release downloads" });
+    expect(downloadLink).toHaveAttribute("href", "https://hdupdate.myseek.fun/hydroagent/web/download.html");
+    expect(downloadLink).toHaveAttribute("target", "_blank");
+    expect(downloadLink).toHaveAttribute("rel", "noopener noreferrer");
+    expect(screen.queryByRole("button", { name: /check for updates|install update|restart now|save update/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(screen.queryByText("99.0.0")).not.toBeInTheDocument();
+    expect(document.querySelector(".settings-nav-update-dot")).not.toBeInTheDocument();
+  });
+
+  it("hides version management from ordinary Web users", () => {
+    render(<Settings
+      profiles={[]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard"
+      webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} webAccount={account}
+      onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onChatDensityChange={vi.fn()}
+      onWebCapabilityDefaultsChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()}
+    />);
+    expect(screen.queryByRole("button", { name: /Version information|Updates/ })).not.toBeInTheDocument();
+  });
+
   it("opens ordinary users on the shared account page with the standard page header", () => {
     const onLogout = vi.fn();
     render(<Settings
@@ -92,6 +127,10 @@ describe("Web Settings", () => {
     expect(screen.queryByRole("button", { name: "账号管理" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "授权管理" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "SMTP服务管理" })).toBeInTheDocument();
+    const navigationLabels = Array.from(document.querySelectorAll(".settings-navigation-list button"), (button) => button.textContent);
+    const contextIndex = navigationLabels.indexOf("Context");
+    expect(contextIndex).toBeGreaterThanOrEqual(0);
+    expect(navigationLabels.slice(contextIndex, contextIndex + 3)).toEqual(["Context", "Tool permissions", "Web features"]);
     expect(screen.queryByRole("button", { name: "Environment" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "IM" })).not.toBeInTheDocument();
   });
@@ -117,7 +156,7 @@ describe("Web Settings", () => {
       onSaved={vi.fn().mockResolvedValue(undefined)}
       onPermissionSaved={vi.fn()}
     />);
-    fireEvent.click(screen.getByRole("button", { name: /web access|网页访问/i }));
+    fireEvent.click(screen.getByRole("button", { name: /web features|网页功能/i }));
     expect(await screen.findByRole("heading", { name: /published website links|网页发布链接/i })).toBeInTheDocument();
     expect(await screen.findByDisplayValue("https://pages.example.test")).toBeInTheDocument();
     fireEvent.change(screen.getByRole("combobox", { name: /链接类型|Link type/i }), { target: { value: "ip" } });
@@ -290,7 +329,7 @@ describe("Web Settings", () => {
       onPermissionSaved={vi.fn()}
     />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Web access" }));
+    fireEvent.click(screen.getByRole("button", { name: "Web features" }));
     const keyInput = await screen.findByPlaceholderText("Paste Tavily API key");
     await waitFor(() => expect(keyInput).toHaveValue("*".repeat(32)));
     expect(keyInput).toHaveAttribute("type", "password");

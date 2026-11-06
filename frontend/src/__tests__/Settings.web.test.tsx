@@ -123,6 +123,7 @@ describe("Web Settings", () => {
     fireEvent.change(screen.getByRole("combobox", { name: /链接类型|Link type/i }), { target: { value: "ip" } });
     fireEvent.change(await screen.findByRole("combobox", { name: /探测到的本机 IPv4|Detected local IPv4 addresses/i }), { target: { value: "192.168.1.20" } });
     expect(screen.getByLabelText(/服务器 IP 与协议|Server IP and scheme/i)).toHaveValue("http://192.168.1.20");
+    expect(screen.getByLabelText(/服务器 IP 与协议|Server IP and scheme/i).parentElement?.querySelector(".web-publication-ip-control > span")).toHaveTextContent(/8770/);
     expect(publicationSettings).toHaveBeenCalledOnce();
     expect(publicationAddresses).toHaveBeenCalledOnce();
     publicationSettings.mockRestore();

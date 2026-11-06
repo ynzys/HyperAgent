@@ -131,23 +131,37 @@ def test_ip_mode_uses_configured_port_without_port_forwarding(tmp_path):
         server.stop()
 
 
-def test_publication_domain_mode_uses_per_site_subdomains(tmp_path):
+def test_publication_domain_mode_uses_shared_origin_and_keeps_legacy_subdomains(tmp_path):
     project = tmp_path / "project"
     write_site(project)
-    server = LocalPublisher(tmp_path / "published")
-    server.configure_publication_origin("domain", "https://pages.example.test")
-    record = server.publish(project, "owner", "site")
-    parsed = urlsplit(record["url"])
-    assert parsed.port is None
-    assert parsed.hostname == f"{record['publication_id']}.pages.example.test"
-    canonical = server.document_url(parsed.path, parsed.netloc)
-    assert canonical.startswith(f"https://{parsed.hostname}/published/{record['publication_id']}/v/")
-    canonical_parsed = urlsplit(canonical)
-    assert canonical_parsed.port is None
-    assert server.document_url(canonical_parsed.path, canonical_parsed.netloc) is None
-    assert server.document_url(canonical_parsed.path, canonical_parsed.hostname) is None
-    assert server.document_url(canonical_parsed.path, f"{canonical_parsed.hostname}:443") is None
-    assert server.allows_same_origin(parsed.path) is True
+    server = LocalPublisher(tmp_path / "published", 0)
+    server.start()
+    try:
+        server.configure_publication_origin("domain", "https://pages.example.test")
+        record = server.publish(project, "owner", "site")
+        parsed = urlsplit(record["url"])
+        assert parsed.port is None
+        assert parsed.hostname == "pages.example.test"
+        canonical = server.document_url(parsed.path, parsed.netloc)
+        assert canonical.startswith(f"https://pages.example.test/published/{record['publication_id']}/v/")
+        canonical_parsed = urlsplit(canonical)
+        assert parsed.netloc == canonical_parsed.netloc
+        assert server.document_url(canonical_parsed.path, canonical_parsed.netloc) is None
+        assert server.document_url(canonical_parsed.path, canonical_parsed.hostname) is None
+        assert server.document_url(canonical_parsed.path, "pages.example.test:443").startswith("https://pages.example.test/")
+        assert server.document_url(canonical_parsed.path, f"{record['publication_id']}.pages.example.test").startswith("https://pages.example.test/")
+        assert server.document_url(canonical_parsed.path, f"{record['publication_id']}.pages.example.test:443").startswith("https://pages.example.test/")
+        assert server.allows_same_origin(parsed.path) is True
+
+        request = Request(
+            f"http://127.0.0.1:{server.port}{canonical_parsed.path}",
+            headers={"Host": canonical_parsed.netloc},
+        )
+        with urlopen(request) as response:
+            assert response.status == 200
+            assert b"<script" in response.read()
+    finally:
+        server.stop()
 
 
 def test_publication_domain_mode_keeps_non_default_port(tmp_path):
@@ -157,7 +171,7 @@ def test_publication_domain_mode_keeps_non_default_port(tmp_path):
     server.configure_publication_origin("domain", "https://pages.example.test:8443")
     record = server.publish(project, "owner", "site")
     parsed = urlsplit(record["url"])
-    assert parsed.port == 8443
+    assert parsed.netloc == "pages.example.test:8443"
     canonical = server.document_url(parsed.path, parsed.netloc)
     assert urlsplit(canonical).port == 8443
 

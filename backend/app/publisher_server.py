@@ -447,10 +447,7 @@ class LocalPublisher:
             port = parsed.port or self.port
             return f"http://{host}:{port}{path}"
         parsed = urlsplit(settings["base_url"])
-        hostname = f"{publication_id}.{parsed.hostname}"
-        default_port = 443 if parsed.scheme == "https" else 80
-        netloc = hostname + (f":{parsed.port}" if parsed.port and parsed.port != default_port else "")
-        return f"{parsed.scheme}://{netloc}{path}"
+        return f"{parsed.scheme}://{parsed.netloc}{path}"
 
     def _check_publication(self, record: dict[str, Any]) -> dict[str, Any]:
         if not record["active"]:
@@ -594,11 +591,13 @@ class LocalPublisher:
         settings = self.publication_origin()
         if settings["mode"] == "domain":
             base = urlsplit(settings["base_url"])
-            hostname = f"{publication_id}.{base.hostname}"
-            port = base.port or (443 if base.scheme == "https" else 80)
+            canonical_host = base.netloc
+            legacy_host = f"{publication_id}.{base.hostname}"
+            if base.port:
+                legacy_host += f":{base.port}"
             default_port = 443 if base.scheme == "https" else 80
-            canonical_host = hostname + (f":{port}" if port != default_port else "")
-            explicit_port_host = f"{hostname}:{port}"
+            explicit_base_host = f"{base.hostname}:{base.port or default_port}"
+            explicit_legacy_host = f"{legacy_host}:{base.port or default_port}"
             canonical_origin = f"{base.scheme}://{canonical_host}"
         elif settings["mode"] == "ip":
             base = urlsplit(settings["base_url"])
@@ -613,13 +612,13 @@ class LocalPublisher:
             canonical_origin = f"http://{canonical_host}"
         allowed_hosts = {canonical_host, f"127.0.0.1:{self.port}", f"localhost:{self.port}"}
         if settings["mode"] == "domain":
-            allowed_hosts.add(explicit_port_host)
+            # Accept legacy per-site subdomains and redirect them to the shared origin.
+            allowed_hosts.update({legacy_host, explicit_legacy_host, explicit_base_host})
         if host not in allowed_hosts:
             raise ValueError("Wrong website origin")
         resource = quote(target.relative_to(root).as_posix())
         canonical_path = f"/published/{publication_id}/v/{revision}/{resource}"
-        accepted_hosts = {canonical_host, explicit_port_host} if settings["mode"] == "domain" else {canonical_host}
-        should_redirect = host not in accepted_hosts or not pinned or unquote(urlsplit(url).path) != unquote(canonical_path)
+        should_redirect = host != canonical_host or not pinned or unquote(urlsplit(url).path) != unquote(canonical_path)
         if should_redirect:
             query = urlsplit(url).query
             return f"{canonical_origin}{canonical_path}" + ("?" + query if query else "")

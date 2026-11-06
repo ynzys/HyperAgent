@@ -26,6 +26,15 @@ logger = logging.getLogger("hydroagent.publishing")
 PROTOCOL = 1
 
 
+def _publisher_process_options(platform: str | None = None) -> dict[str, Any]:
+    if (platform or os.name) != "nt":
+        return {"start_new_session": True}
+    # CREATE_NO_WINDOW is ignored when DETACHED_PROCESS is also set.
+    flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+    flags |= getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+    return {"creationflags": flags}
+
+
 def publisher_root() -> Path:
     return Path(env("PUBLISH_DIR") or (Path.home() / (DATA_DIR_NAME + "-publisher") / "published")).expanduser().resolve()
 
@@ -164,12 +173,10 @@ class PublisherClient:
                 command = [sys.executable, str(script)]
             command += ["--root", str(self.root), "--port", str(self.port)]
             child_env = dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1")
-            kwargs: dict[str, Any] = {"start_new_session": True} if os.name != "nt" else {
-                "creationflags": subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW,
-            }
             with (self.root.parent / "publisher.log").open("ab") as output:
                 child = subprocess.Popen(command, cwd=service_dir, env=child_env, stdin=subprocess.DEVNULL,
-                                         stdout=output, stderr=output, close_fds=True, **kwargs)
+                                         stdout=output, stderr=output, close_fds=True,
+                                         **_publisher_process_options())
             deadline = time.monotonic() + 20
             while time.monotonic() < deadline:
                 try:

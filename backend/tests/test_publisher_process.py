@@ -14,7 +14,7 @@ from publisher_http import urlopen
 import pytest
 
 from app.product import PORTS
-from app.publishing import PublisherClient, create_publishing_bundle
+from app.publishing import PublisherClient, _publisher_process_options, create_publishing_bundle
 from app.publisher_server import LocalPublisher
 
 
@@ -142,6 +142,13 @@ def test_foreign_port_is_not_reused_or_killed(tmp_path):
     for port in {value for name, value in PORTS.items() if name != "publisher"}:
         with pytest.raises(ValueError, match="different"):
             PublisherClient(tmp_path / "shared", port, tmp_path / "data", "web-development")
+
+
+def test_windows_publisher_flags_suppress_console_without_detaching():
+    flags = _publisher_process_options("nt")["creationflags"]
+    assert flags & getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+    assert flags & getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+    assert not flags & getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
 
 
 def test_legacy_snapshots_are_copied_once_and_remain_manageable(shared_publisher, tmp_path):

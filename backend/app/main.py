@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import ipaddress
 import json
 import logging
 import mimetypes
@@ -10,6 +11,7 @@ import re
 import secrets
 import sqlite3
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -30,6 +32,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+import psutil
 
 from .resource_limits import join_thread
 from .env_store import LocalEnvStore
@@ -1724,6 +1727,13 @@ class WebSettingsRequest(BaseModel):
         return self
 
 
+class PublicationSettingsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    mode: Literal["local", "ip", "domain"]
+    base_url: str = Field(default="", max_length=300)
+
+
 class EnvironmentVariableRequest(BaseModel):
     """One local Runtime environment variable; list and write responses stay masked."""
 
@@ -2138,6 +2148,48 @@ def _web_settings_response() -> dict[str, Any]:
 @app.get("/web-settings")
 def get_web_settings():
     return _web_settings_response()
+
+
+@app.get("/publication-settings")
+def get_publication_settings():
+    try:
+        return get_local_publisher(STATE_ROOT).publication_settings()
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise HTTPException(503, "Publication settings are unavailable") from exc
+
+
+@app.put("/publication-settings")
+def save_publication_settings(body: PublicationSettingsRequest):
+    try:
+        return get_local_publisher(STATE_ROOT).save_publication_settings(body.mode, body.base_url)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except RuntimeError as exc:
+        if "Publisher rejected request:" in str(exc):
+            raise HTTPException(422, str(exc).partition("Publisher rejected request: ")[2]) from exc
+        raise HTTPException(503, "Publication settings are unavailable") from exc
+    except OSError as exc:
+        raise HTTPException(503, "Publication settings are unavailable") from exc
+
+
+@app.get("/publication-settings/addresses")
+def publication_addresses():
+    active_interfaces = {name for name, stats in psutil.net_if_stats().items() if stats.isup}
+    addresses = []
+    for interface, entries in psutil.net_if_addrs().items():
+        if interface not in active_interfaces:
+            continue
+        for entry in entries:
+            if entry.family != socket.AF_INET:
+                continue
+            try:
+                address = ipaddress.ip_address(entry.address)
+            except ValueError:
+                continue
+            if address.is_loopback or address.is_unspecified or address.is_multicast:
+                continue
+            addresses.append({"interface": interface, "address": str(address)})
+    return {"addresses": sorted(addresses, key=lambda item: (item["address"], item["interface"]))}
 
 
 @app.get("/web-settings/tavily-api-key")

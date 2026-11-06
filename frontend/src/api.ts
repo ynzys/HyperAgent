@@ -1632,9 +1632,11 @@ export const api = {
   saveWebSettings: (settings: { provider: WebSearchProvider; max_search_calls_per_run: number; tavily_api_key?: string; clear_tavily_api_key?: boolean }) => IS_WEB_MODE
     ? webCatalogRequest<WebSettings>("/admin/settings/web", { method: "PUT", body: JSON.stringify(settings) })
     : request<WebSettings>("/web-settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settings) }),
-  webPublicationSettings: () => webCatalogRequest<WebPublicationSettings>("/admin/settings/publishing"),
-  webPublicationAddresses: () => webCatalogRequest<{ addresses: WebPublicationAddress[] }>("/admin/settings/publishing/addresses"),
-  saveWebPublicationSettings: (settings: WebPublicationSettings) => webCatalogRequest<WebPublicationSettings>("/admin/settings/publishing", { method: "PUT", body: JSON.stringify(settings) }),
+  webPublicationSettings: () => IS_WEB_MODE ? webCatalogRequest<WebPublicationSettings>("/admin/settings/publishing") : request<WebPublicationSettings>("/publication-settings"),
+  webPublicationAddresses: () => IS_WEB_MODE ? webCatalogRequest<{ addresses: WebPublicationAddress[] }>("/admin/settings/publishing/addresses") : request<{ addresses: WebPublicationAddress[] }>("/publication-settings/addresses"),
+  saveWebPublicationSettings: (settings: WebPublicationSettings) => IS_WEB_MODE
+    ? webCatalogRequest<WebPublicationSettings>("/admin/settings/publishing", { method: "PUT", body: JSON.stringify(settings) })
+    : request<WebPublicationSettings>("/publication-settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settings) }),
   environmentSettings: () => IS_WEB_MODE ? Promise.reject(new Error("Environment settings are managed by dedicated Web settings pages")) : request<EnvironmentSettings>("/environment-settings"),
   environmentVariableValue: (name: string) => IS_WEB_MODE ? Promise.reject(new Error("Environment values cannot be revealed in Web mode")) : request<{ value: string }>(`/environment-settings/${encodeURIComponent(name)}/value`, undefined, false, true),
   saveEnvironmentVariable: (name: string, value: string) => IS_WEB_MODE ? Promise.reject(new Error("Environment settings are unavailable in Web mode")) : request<EnvironmentSettings>("/environment-settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, value }) }),

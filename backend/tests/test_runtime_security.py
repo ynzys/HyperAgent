@@ -48,6 +48,58 @@ def test_write_with_token_passes_security_gates(client, tmp_path):
     assert response.status_code == 200
 
 
+def test_publication_settings_runtime_routes_use_local_publisher(client, monkeypatch):
+    c, main = client
+
+    class Publisher:
+        def publication_settings(self):
+            return {"mode": "local", "base_url": ""}
+
+        def save_publication_settings(self, mode, base_url):
+            return {"mode": mode, "base_url": base_url}
+
+    monkeypatch.setattr(main, "get_local_publisher", lambda _root: Publisher())
+    token = {RUNTIME_WRITE_TOKEN_HEADER: main.RUNTIME_WRITE_TOKEN}
+
+    assert c.get("/publication-settings").json() == {"mode": "local", "base_url": ""}
+    assert c.put(
+        "/publication-settings",
+        json={"mode": "ip", "base_url": "http://192.168.1.20"},
+        headers={RUNTIME_WRITE_TOKEN_HEADER: "wrong-token"},
+    ).status_code == 403
+    saved = c.put(
+        "/publication-settings",
+        json={"mode": "ip", "base_url": "http://192.168.1.20"},
+        headers=token,
+    )
+    assert saved.status_code == 200
+    assert saved.json() == {"mode": "ip", "base_url": "http://192.168.1.20"}
+
+
+def test_publication_addresses_only_include_active_non_loopback_ipv4(client, monkeypatch):
+    c, main = client
+    import socket
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(main.psutil, "net_if_stats", lambda: {
+        "Ethernet": SimpleNamespace(isup=True),
+        "Wi-Fi": SimpleNamespace(isup=False),
+    })
+    monkeypatch.setattr(main.psutil, "net_if_addrs", lambda: {
+        "Ethernet": [
+            SimpleNamespace(family=socket.AF_INET, address="192.168.1.20"),
+            SimpleNamespace(family=socket.AF_INET, address="127.0.0.1"),
+            SimpleNamespace(family=socket.AF_INET, address="0.0.0.0"),
+            SimpleNamespace(family=socket.AF_INET6, address="2001:db8::1"),
+        ],
+        "Wi-Fi": [SimpleNamespace(family=socket.AF_INET, address="10.0.0.2")],
+    })
+
+    response = c.get("/publication-settings/addresses")
+    assert response.status_code == 200
+    assert response.json() == {"addresses": [{"interface": "Ethernet", "address": "192.168.1.20"}]}
+
+
 def test_web_catalog_mutations_use_session_csrf_instead_of_desktop_token(client, monkeypatch):
     c, main = client
     monkeypatch.setattr(main, "WEB_MODE", True)

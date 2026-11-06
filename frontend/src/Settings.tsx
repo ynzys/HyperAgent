@@ -292,7 +292,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
   }, [section]);
 
   useEffect(() => {
-    if (section !== "web" || !IS_WEB_MODE || !isWebAdmin) return;
+    if (section !== "web" || (IS_WEB_MODE && !isWebAdmin)) return;
     let disposed = false;
     setPublicationSettingsLoading(true);
     void api.webPublicationSettings()
@@ -1026,7 +1026,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
       </section> : section === "web" ? <section className="settings-page web-settings-page">
         <header className="settings-page-header"><div><span className="eyebrow">{t("settings.preferences")}</span><h1>{t("settings.web")}</h1><p>{t("settings.webDescription")}</p></div></header>
         <div className="web-settings-form">
-          {IS_WEB_MODE && isWebAdmin && <section className="appearance-section web-settings-section" aria-labelledby="publication-origin-heading">
+          {(!IS_WEB_MODE || isWebAdmin) && <section className="appearance-section web-settings-section" aria-labelledby="publication-origin-heading">
             <h2 id="publication-origin-heading">{t("settings.publishingOrigin")}</h2>
             <p className="web-settings-section-description">{t("settings.publishingOriginDescription")}</p>
             <form noValidate onSubmit={savePublicationSettings}>

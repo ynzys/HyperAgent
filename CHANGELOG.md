@@ -6,6 +6,11 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.67] - 2026-11-06
+
+- 更新左侧工作区导航、图标和布局，完善项目入口及新聊天标题的本地化显示。
+- 启动时恢复上次打开的可用聊天；包含已推送的工作区导航体验改进（`19a8318`）。
+
 ## [0.2.66] - 2026-11-06
 
 - 将桌面 Apple Silicon 构建 runner 更新为 macOS 15，修复旧 runner 配置不受支持导致任务被取消、发布被跳过的问题。

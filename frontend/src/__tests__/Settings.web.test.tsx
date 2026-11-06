@@ -13,7 +13,7 @@ vi.mock("../WebAuthGate", () => ({
 }));
 
 vi.mock("../WebAccountManagement", () => ({
-  WebAccountManagement: ({ selectedAccountId, onSelectedAccountChange }: { selectedAccountId: string; onSelectedAccountChange: (id: string) => void }) => <div data-testid="combined-account-operations"><h1>账号管理</h1><label>选择账号<select aria-label="选择账号" value={selectedAccountId} onChange={(event) => onSelectedAccountChange(event.target.value)}><option value="">未选择</option><option value="user-1">User</option><option value="target-1">Target</option></select></label></div>,
+  WebAccountManagement: ({ selectedAccountId, onSelectedAccountChange }: { selectedAccountId: string; onSelectedAccountChange: (id: string) => void }) => <div data-testid="combined-account-operations"><h1>用户管理</h1><label>选择账号<select aria-label="选择账号" value={selectedAccountId} onChange={(event) => onSelectedAccountChange(event.target.value)}><option value="">未选择</option><option value="user-1">User</option><option value="target-1">Target</option></select></label></div>,
 }));
 
 vi.mock("../ScheduleSettings", () => ({
@@ -88,8 +88,8 @@ describe("Web Settings", () => {
 
     expect(screen.getByRole("button", { name: "账号" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("button", { name: "Model configurations" })).not.toHaveAttribute("aria-current", "page");
-    expect(screen.getByRole("button", { name: "账号管理" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "用户管理" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "用户管理" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "账号管理" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "授权管理" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "SMTP服务管理" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Environment" })).not.toBeInTheDocument();
@@ -196,17 +196,17 @@ describe("Web Settings", () => {
       onPermissionSaved={vi.fn()}
     />);
 
-    fireEvent.click(screen.getByRole("button", { name: "账号管理" }));
+    fireEvent.click(screen.getByRole("button", { name: "用户管理" }));
 
     const accountSelector = screen.getByRole("combobox", { name: "选择账号" });
     expect(screen.getByTestId("combined-account-operations")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "账号管理", level: 1 })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "用户管理", level: 1 })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "授权管理", level: 1 })).not.toBeInTheDocument();
     expect(screen.getByTestId("embedded-authorization-content")).toHaveAttribute("data-picker-hidden", "true");
     fireEvent.change(accountSelector, { target: { value: "target-1" } });
     expect(screen.getByTestId("embedded-authorization-content")).toHaveAttribute("data-managed-account-id", "target-1");
     expect(screen.getAllByLabelText("选择账号")).toHaveLength(1);
-    expect(screen.getByRole("button", { name: "账号管理" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("button", { name: "用户管理" })).toHaveAttribute("aria-current", "page");
   });
 
   it("opens system configuration in its own administrator section", () => {

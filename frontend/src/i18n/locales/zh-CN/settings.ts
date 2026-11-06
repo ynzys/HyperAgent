@@ -63,7 +63,7 @@ export const settings = {
   "settings.activate": "激活",
   "settings.active": "已激活",
   "settings.environment": "环境变量",
-  "settings.permissions": "权限",
+  "settings.permissions": "工具权限",
   "settings.skills": "Skills",
   "settings.agents": "Agents",
   "settings.mcp": "MCP 服务器",

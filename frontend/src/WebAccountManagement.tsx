@@ -80,7 +80,7 @@ export function WebAccountManagement({ actorId, selectedAccountId, onSelectedAcc
   }
 
   return <section className={`${embeddedInSettingsPage ? "" : "settings-page "}web-auth-embedded web-account-management`}>
-    <header className="settings-page-header"><div><span className="eyebrow">管理员</span><h1>账号管理</h1><p>管理账号状态、项目归属与服务授权。</p></div></header>
+    <header className="settings-page-header"><div><span className="eyebrow">管理员</span><h1>用户管理</h1><p>管理账号状态、项目归属与服务授权。</p></div></header>
     <section className="web-auth-section">
       <h2>账号状态</h2>
       <label>选择账号<select value={activeSelectedId} disabled={busy} onChange={(event) => selectAccount(event.target.value)}><option value="" disabled>请选择账号</option>{accounts.map((item) => <option key={item.id} value={item.id}>{accountLabel(item)} · {statusLabel(item)}</option>)}</select></label>

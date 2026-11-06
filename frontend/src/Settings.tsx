@@ -948,7 +948,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
         <nav className="settings-navigation-list" aria-label={t("settings.sections")}>
           {canViewAccountSettings && <button type="button" className={section === "account" ? "selected" : ""} onClick={() => setSection("account")} aria-current={section === "account" ? "page" : undefined}><UserRound size={16} /><span>账号</span></button>}
           {canViewAccountSettings && <button type="button" className={section === "accessKeys" ? "selected" : ""} onClick={() => setSection("accessKeys")} aria-current={section === "accessKeys" ? "page" : undefined}><KeyRound size={16} /><span>API Key</span></button>}
-          {isWebAdmin && <button type="button" className={section === "users" ? "selected" : ""} onClick={() => setSection("users")} aria-current={section === "users" ? "page" : undefined}><UserRound size={16} /><span>账号管理</span></button>}
+          {isWebAdmin && <button type="button" className={section === "users" ? "selected" : ""} onClick={() => setSection("users")} aria-current={section === "users" ? "page" : undefined}><UserRound size={16} /><span>用户管理</span></button>}
           {isWebAdmin && <button type="button" className={section === "configManagement" ? "selected" : ""} onClick={() => setSection("configManagement")} aria-current={section === "configManagement" ? "page" : undefined}><Settings2 size={16} /><span>SMTP服务管理</span></button>}
           {canManageServiceSettings && <button type="button" className={section === "models" ? "selected" : ""} onClick={() => setSection("models")} aria-current={section === "models" ? "page" : undefined}><Settings2 size={16} /><span>{t("settings.models")}</span></button>}
           {canManageServiceSettings && <>

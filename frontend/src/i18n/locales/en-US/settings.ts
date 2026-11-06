@@ -63,7 +63,7 @@ export const settings = {
   "settings.activate": "Activate",
   "settings.active": "Active",
   "settings.environment": "Environment",
-  "settings.permissions": "Permissions",
+  "settings.permissions": "Tool permissions",
   "settings.skills": "Skills",
   "settings.agents": "Agents",
   "settings.mcp": "MCP servers",

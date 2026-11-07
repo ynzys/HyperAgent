@@ -6,6 +6,11 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.68] - 2026-11-07
+
+- 新增发布服务管理与重启能力，完善 Web 管理端版本信息和设置导航。
+- 发布服务重启按钮使用主题化样式。
+
 ## [0.2.67] - 2026-11-06
 
 - 更新左侧工作区导航、图标和布局，完善项目入口及新聊天标题的本地化显示。

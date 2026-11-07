@@ -1049,7 +1049,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
               <h3>{t("settings.publisherService")}</h3>
               {publisherStatus && <p>{t(publisherStatus.state === "running" ? "settings.publisherStateRunning" : publisherStatus.state === "stopped" ? "settings.publisherStateStopped" : "settings.publisherStateError")}{publisherStatus.pid ? ` · PID ${publisherStatus.pid}` : ""} · {t("settings.publisherPort", { port: publisherStatus.port })}{publisherStatus.public_listener ? ` · ${publisherStatus.public_listener}` : ""}</p>}
               {publisherError && <div className="form-error" role="alert">{publisherError}</div>}
-              <button type="button" disabled={publisherRestarting} onClick={() => { setPublisherRestarting(true); setPublisherError(null); void api.restartPublisherService().then((status) => setPublisherStatus(status)).catch((reason) => setPublisherError((reason as Error).message)).finally(() => setPublisherRestarting(false)); }}>{publisherRestarting ? t("settings.publisherRestarting") : t("settings.publisherRestart")}</button>
+              <button type="button" className="primary" disabled={publisherRestarting} onClick={() => { setPublisherRestarting(true); setPublisherError(null); void api.restartPublisherService().then((status) => setPublisherStatus(status)).catch((reason) => setPublisherError((reason as Error).message)).finally(() => setPublisherRestarting(false)); }}>{publisherRestarting ? t("settings.publisherRestarting") : t("settings.publisherRestart")}</button>
             </div>
           </section>}
           <section className="appearance-section web-settings-section" aria-labelledby="web-preview-heading">

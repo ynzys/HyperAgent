@@ -2170,6 +2170,25 @@ def create_web_auth_router(
         except (OSError, ValueError, RuntimeError) as exc:
             raise HTTPException(503, "Publication settings are unavailable") from exc
 
+    @catalog_router.get("/admin/settings/publishing/service")
+    async def get_web_publishing_service_status(request: Request):
+        await _require_admin(request, store, session_cookie, admin_token)
+        if publisher_client is None:
+            raise HTTPException(503, "Publication service is unavailable")
+        return await asyncio.to_thread(publisher_client.service_status)
+
+    @catalog_router.post("/admin/settings/publishing/service/restart")
+    async def restart_web_publishing_service(request: Request):
+        await _require_admin(request, store, session_cookie, admin_token)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        if publisher_client is None:
+            raise HTTPException(503, "Publication service is unavailable")
+        try:
+            return await asyncio.to_thread(publisher_client.restart_service)
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise HTTPException(503, "Unable to restart publication service") from exc
+
     @catalog_router.get("/admin/settings/publishing/addresses")
     async def get_web_publishing_addresses(request: Request):
         await _require_admin(request, store, session_cookie, admin_token)

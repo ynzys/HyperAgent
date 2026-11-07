@@ -2158,6 +2158,19 @@ def get_publication_settings():
         raise HTTPException(503, "Publication settings are unavailable") from exc
 
 
+@app.get("/publication-settings/service")
+def get_publication_service_status():
+    return get_local_publisher(STATE_ROOT).service_status()
+
+
+@app.post("/publication-settings/service/restart")
+def restart_publication_service():
+    try:
+        return get_local_publisher(STATE_ROOT).restart_service()
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise HTTPException(503, "Unable to restart publication service") from exc
+
+
 @app.put("/publication-settings")
 def save_publication_settings(body: PublicationSettingsRequest):
     try:

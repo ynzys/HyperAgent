@@ -55,7 +55,7 @@ def test_web_preview_is_scoped_persistent_and_applies_to_existing_sites(publishe
             assert "sandbox allow-scripts allow-same-origin" in response.headers["Content-Security-Policy"]
             assert response.headers["Cross-Origin-Resource-Policy"] == "same-origin"
             assert response.headers.get("Access-Control-Allow-Origin") is None
-            assert f"{item['publication_id']}.localhost" in response.url
+            assert "127.0.0.1" in response.url
             assert "/v/" in response.url
         with urlopen(Request(item["url"], method="HEAD")) as response:
             assert response.headers["Content-Security-Policy"].endswith("frame-ancestors " + expected)

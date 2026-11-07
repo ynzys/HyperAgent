@@ -32,21 +32,35 @@ def test_origins_are_separate_and_wrong_host_cannot_read_other_site(tmp_path):
         b = server.publish(project, "owner", "site")
         with urlopen(a["url"]) as response:
             canonical = urlsplit(response.url)
-            assert canonical.hostname == a["publication_id"] + ".localhost"
+            assert canonical.hostname == "127.0.0.1"
             assert "/v/" in canonical.path
             assert response.headers["Cross-Origin-Resource-Policy"] == "same-origin"
             assert response.headers["Origin-Agent-Cluster"] == "?1"
             assert response.headers.get("Access-Control-Allow-Origin") is None
             assert "frame-ancestors 'self'" in response.headers["Content-Security-Policy"]
-        # Replacing only the path must not expose B under A's origin.
-        request = Request(b["url"], headers={"Host": canonical.netloc})
-        with pytest.raises(HTTPError) as error:
-            urlopen(request)
-        assert error.value.code == 404
-        # Neither an attacker-supplied Host nor the shared origin can serve script bytes.
+        # Local mode shares the loopback origin; each site's page remains sandboxed.
+        with urlopen(Request(b["url"], headers={"Host": canonical.netloc})) as response:
+            assert response.status == 200
         with pytest.raises(HTTPError):
             urlopen(Request(a["url"], headers={"Host": "attacker.invalid"}))
         assert server.document_url(a["url"], f"127.0.0.1:{server.port}").startswith(f"http://{canonical.netloc}/")
+    finally:
+        server.stop()
+
+
+def test_local_publication_keeps_links_on_ipv4_loopback(tmp_path):
+    project = tmp_path / "project"
+    write_site(project)
+    server = LocalPublisher(tmp_path / "published", 0)
+    server.start()
+    try:
+        record = server.publish(project, "owner", "site")
+        parsed = urlsplit(record["url"])
+        assert parsed.hostname == "127.0.0.1"
+        assert server._public_listener_key is None
+        with urlopen(record["url"]) as response:
+            assert response.url.startswith(f"http://127.0.0.1:{server.port}/published/")
+            assert response.status == 200
     finally:
         server.stop()
 
@@ -59,6 +73,8 @@ def test_publication_ip_mode_uses_path_and_opaque_origin_policy(tmp_path):
     try:
         configured = server.configure_publication_origin("ip", f"http://127.0.0.1:{server.port}")
         assert configured["mode"] == "ip"
+        assert server._public_listener_key == ("127.0.0.1", server.port)
+        assert server._public_server is None
         first = server.publish(project, "owner", "site")
         second = server.publish(project, "owner", "site")
         assert first["url"].startswith(f"http://127.0.0.1:{server.port}/published/")

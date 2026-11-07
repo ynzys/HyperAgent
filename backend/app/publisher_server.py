@@ -102,6 +102,9 @@ class LocalPublisher:
         operation = body["operation"]
         if operation == "shutdown":
             return {"ok": True}
+        if operation == "restart":
+            self._restart_requested = True
+            return {"ok": True}
         owner = body["owner"]
         if not isinstance(owner, str) or not owner:
             raise ValueError("Missing publication owner")
@@ -235,6 +238,7 @@ class LocalPublisher:
         self._public_thread: threading.Thread | None = None
         self._public_listener_key: tuple[str, int] | None = None
         self._handler_class = None
+        self._restart_requested = False
 
     @staticmethod
     def _make_server(host: str, port: int, handler):
@@ -257,8 +261,6 @@ class LocalPublisher:
         parsed = urlsplit(settings["base_url"])
         host = parsed.hostname or ""
         port = parsed.port or self.port
-        if host == "127.0.0.1" and port == self.port:
-            return None
         return host, port
 
     def _reconfigure_public_listener(self) -> None:
@@ -267,7 +269,7 @@ class LocalPublisher:
             return
         replacement = None
         replacement_thread = None
-        if desired is not None:
+        if desired is not None and desired != ("127.0.0.1", self.port):
             if self._handler_class is None:
                 raise OSError("Publisher server is not ready to bind a public address")
             replacement = self._make_server(*desired, self._handler_class)
@@ -275,8 +277,12 @@ class LocalPublisher:
                 target=replacement.serve_forever, daemon=True, name="published-websites-ip",
             )
             replacement_thread.start()
+        elif desired == ("127.0.0.1", self.port):
+            # The IPv4 management listener already serves public files on this exact socket.
+            replacement = self._server
         previous, previous_thread = self._public_server, self._public_thread
-        self._public_server, self._public_thread = replacement, replacement_thread
+        self._public_server = replacement if replacement is not self._server else None
+        self._public_thread = replacement_thread
         self._public_listener_key = desired
         if previous is not None:
             previous.shutdown()
@@ -310,7 +316,7 @@ class LocalPublisher:
                         if not 0 < length <= 32_000:
                             raise ValueError("Invalid request size")
                         body = json.loads(self.rfile.read(length))
-                        shutdown = body.get("operation") == "shutdown"
+                        shutdown = body.get("operation") in {"shutdown", "restart"}
                         result = publisher.control(body)
                         self.json_response(200, result)
                         if shutdown:
@@ -346,7 +352,20 @@ class LocalPublisher:
                 def serve(self, *, head: bool):
                     if self.path == "/_publisher/status":
                         if self.authorized():
-                            self.json_response(200, {"service": "hydroagent-publisher", "protocol": 1, "pid": os.getpid(), "root": hashlib.sha256(str(publisher.root).encode()).hexdigest()})
+                            listener = publisher._public_listener_key
+                            public_listener = None
+                            if listener is not None:
+                                host = f"[{listener[0]}]" if ":" in listener[0] else listener[0]
+                                public_listener = f"{host}:{listener[1]}"
+                            self.json_response(200, {
+                                "service": "hydroagent-publisher",
+                                "protocol": 1,
+                                "pid": os.getpid(),
+                                "root": hashlib.sha256(str(publisher.root).encode()).hexdigest(),
+                                "port": publisher.port,
+                                "publication_origin": publisher.publication_origin(),
+                                "public_listener": public_listener,
+                            })
                         else:
                             self.send_error(403)
                         return
@@ -393,7 +412,7 @@ class LocalPublisher:
             try:
                 self._reconfigure_public_listener()
             except OSError:
-                logger.exception("Unable to bind configured publication IP; loopback management remains available")
+                logger.exception("Unable to bind configured publication listener; loopback management remains available")
 
     def stop(self) -> None:
         for server in (self._public_server, self._server):
@@ -608,7 +627,7 @@ class LocalPublisher:
             canonical_host = f"{hostname}:{canonical_port}"
             canonical_origin = f"http://{canonical_host}"
         else:
-            canonical_host = f"{publication_id}.localhost:{self.port}"
+            canonical_host = f"127.0.0.1:{self.port}"
             canonical_origin = f"http://{canonical_host}"
         allowed_hosts = {canonical_host, f"127.0.0.1:{self.port}", f"localhost:{self.port}"}
         if settings["mode"] == "domain":
@@ -646,6 +665,8 @@ def run_server(root: Path, port: int) -> None:
         publisher._thread.join()
     finally:
         publisher.stop()
+    if publisher._restart_requested:
+        raise SystemExit(1)
 
 
 def main() -> None:

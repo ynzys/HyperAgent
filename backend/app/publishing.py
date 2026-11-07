@@ -130,6 +130,21 @@ class PublisherClient:
             raise RuntimeError(f"Port {self.port} belongs to a different or incompatible service")
         return result
 
+    def service_status(self) -> dict[str, Any]:
+        try:
+            result = self.status()
+        except (FileNotFoundError, ConnectionRefusedError):
+            return {"state": "stopped", "port": self.port}
+        except (OSError, RuntimeError) as exc:
+            return {"state": "error", "port": self.port, "error": str(exc)}
+        return {
+            "state": "running",
+            "pid": result["pid"],
+            "port": result["port"],
+            "publication_origin": result["publication_origin"],
+            "public_listener": result["public_listener"],
+        }
+
     def ensure_running(self) -> dict[str, Any]:
         try:
             return self.status()
@@ -145,6 +160,7 @@ class PublisherClient:
             # Bind-probe before spawning. Never kill another process or silently change ports.
             import socket
             with socket.socket() as probe:
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                 try:
                     probe.bind(("127.0.0.1", self.port))
                 except OSError as exc:
@@ -240,6 +256,67 @@ class PublisherClient:
                 return result
             time.sleep(0.1)
         raise RuntimeError("Publisher did not stop within five seconds")
+
+    def restart_service(self) -> dict[str, Any]:
+        """Restart through the publisher's authenticated control channel."""
+        if env("PUBLISH_SUPERVISED", "0") == "1":
+            current = self.service_status()
+            if current["state"] != "running":
+                raise RuntimeError("Publisher is stopped and must be restarted by its service manager")
+
+        self.ensure_running()
+        previous_pid = self.status()["pid"]
+        try:
+            self._request("/_publisher/control", {"operation": "restart"})
+        except RuntimeError:
+            # Older publisher processes do not recognize the restart operation.
+            self._request("/_publisher/control", {"operation": "shutdown"})
+        deadline = time.monotonic() + 30
+        stopped = False
+        while time.monotonic() < deadline:
+            try:
+                self.status()
+            except (OSError, ValueError, RuntimeError):
+                stopped = True
+                break
+            time.sleep(0.1)
+        if not stopped:
+            raise RuntimeError("Publisher did not stop for restart")
+
+        deadline = time.monotonic() + 30
+        if env("PUBLISH_SUPERVISED", "0") != "1":
+            result = None
+            while time.monotonic() < deadline:
+                try:
+                    result = self.ensure_running()
+                    break
+                except RuntimeError as exc:
+                    if "is occupied by another service" not in str(exc):
+                        raise
+                    time.sleep(0.2)
+            if result is None:
+                raise RuntimeError("Publisher port remained occupied after restart")
+        else:
+            result = None
+            while time.monotonic() < deadline:
+                try:
+                    candidate = self.status()
+                except (OSError, ValueError, RuntimeError):
+                    time.sleep(0.2)
+                    continue
+                if candidate["pid"] != previous_pid:
+                    result = candidate
+                    break
+                time.sleep(0.2)
+            if result is None:
+                raise RuntimeError("Publisher service manager did not restart the publisher")
+        return {
+            "state": "running",
+            "pid": result["pid"],
+            "port": result["port"],
+            "publication_origin": result["publication_origin"],
+            "public_listener": result["public_listener"],
+        }
 
 
 class PublishWebsiteInput(BaseModel):

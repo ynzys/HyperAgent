@@ -129,6 +129,20 @@ def test_shutdown_response_is_delivered_before_publisher_stops(shared_publisher)
         client.status()
 
 
+def test_restart_replaces_publisher_process_and_keeps_published_site(shared_publisher, tmp_path):
+    client = shared_publisher
+    project = tmp_path / "project"
+    write_site(project)
+    record = client.publish(project, "owner", "site")
+    previous_pid = client.status()["pid"]
+
+    status = client.restart_service()
+
+    assert status["state"] == "running"
+    assert status["pid"] != previous_pid
+    assert client.list_sites("owner")["publications"][0]["publication_id"] == record["publication_id"]
+
+
 def test_foreign_port_is_not_reused_or_killed(tmp_path):
     with socket.socket() as foreign:
         foreign.bind(("127.0.0.1", 0))

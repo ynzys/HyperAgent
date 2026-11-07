@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Bot, Check, Clock, Copy, CornerDownLeft, ExternalLink, Eye, EyeOff, Gauge, Globe, Grid2X2Plus, Info, KeyRound, ListCollapse, LockKeyhole, LogOut, MessageSquare, Mic, Monitor, Moon, Palette, Rows3, Settings2, ShieldCheck, Sun, Trash2, Undo2, Zap, Download, Video, UserRound } from "lucide-react";
-import { api, ModelCatalog, ModelProvider, PermissionPolicy, Profile, Project, ProjectPermissionPreset, ProtocolProbeOutcome, RequestProtocol, TransportMode, WebSearchProvider, WebAccount, WebPublicationSettings } from "./api";
+import { api, ModelCatalog, ModelProvider, PermissionPolicy, Profile, Project, ProjectPermissionPreset, ProtocolProbeOutcome, RequestProtocol, TransportMode, WebSearchProvider, WebAccount, WebPublicationSettings, PublisherServiceStatus } from "./api";
 import type { AccentPreference, ChatDensity, ThemePreference } from "./appearance-types";
 import type { WebCapabilityDefaults } from "./web-defaults";
 import { ModelCapabilityEditor } from "./ModelCapabilityEditor";
@@ -190,6 +190,9 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
   const [publicationSettingsLoading, setPublicationSettingsLoading] = useState(false);
   const [publicationSettingsSaving, setPublicationSettingsSaving] = useState(false);
   const [publicationSettingsError, setPublicationSettingsError] = useState<string | null>(null);
+  const [publisherStatus, setPublisherStatus] = useState<PublisherServiceStatus | null>(null);
+  const [publisherRestarting, setPublisherRestarting] = useState(false);
+  const [publisherError, setPublisherError] = useState<string | null>(null);
   const [publicationAddresses, setPublicationAddresses] = useState<Array<{ interface: string; address: string }>>([]);
   const [publicationAddressesError, setPublicationAddressesError] = useState<string | null>(null);
   const [webSearchProvider, setWebSearchProvider] = useState<WebSearchProvider>("duckduckgo");
@@ -303,6 +306,9 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
     void api.webPublicationAddresses()
       .then((result) => { if (!disposed) { setPublicationAddresses(result.addresses); setPublicationAddressesError(null); } })
       .catch((reason) => { if (!disposed) setPublicationAddressesError((reason as Error).message); });
+    void api.publisherServiceStatus()
+      .then((status) => { if (!disposed) { setPublisherStatus(status); setPublisherError(null); } })
+      .catch((reason) => { if (!disposed) setPublisherError((reason as Error).message); });
     return () => { disposed = true; };
   }, [section, isWebAdmin]);
 
@@ -1039,6 +1045,12 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
               {publicationSettingsError && <div className="form-error" role="alert">{publicationSettingsError}</div>}
               <footer className="settings-save-footer"><button className="primary" disabled={publicationSettingsLoading || publicationSettingsSaving}>{publicationSettingsSaving ? t("common.saving") : t("settings.savePublishingOrigin")}</button></footer>
             </form>
+            <div className="publisher-service-status" aria-live="polite">
+              <h3>{t("settings.publisherService")}</h3>
+              {publisherStatus && <p>{t(publisherStatus.state === "running" ? "settings.publisherStateRunning" : publisherStatus.state === "stopped" ? "settings.publisherStateStopped" : "settings.publisherStateError")}{publisherStatus.pid ? ` · PID ${publisherStatus.pid}` : ""} · {t("settings.publisherPort", { port: publisherStatus.port })}{publisherStatus.public_listener ? ` · ${publisherStatus.public_listener}` : ""}</p>}
+              {publisherError && <div className="form-error" role="alert">{publisherError}</div>}
+              <button type="button" disabled={publisherRestarting} onClick={() => { setPublisherRestarting(true); setPublisherError(null); void api.restartPublisherService().then((status) => setPublisherStatus(status)).catch((reason) => setPublisherError((reason as Error).message)).finally(() => setPublisherRestarting(false)); }}>{publisherRestarting ? t("settings.publisherRestarting") : t("settings.publisherRestart")}</button>
+            </div>
           </section>}
           <section className="appearance-section web-settings-section" aria-labelledby="web-preview-heading">
             <h2 id="web-preview-heading">{t("settings.webPreview")}</h2>

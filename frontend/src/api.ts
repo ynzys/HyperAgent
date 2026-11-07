@@ -356,6 +356,14 @@ export type WebSettings = {
   tavily_api_key_length: number;
 };
 export type WebPublicationSettings = { mode: "local" | "ip" | "domain"; base_url: string };
+export type PublisherServiceStatus = {
+  state: "running" | "stopped" | "error";
+  pid?: number;
+  port: number;
+  publication_origin?: WebPublicationSettings;
+  public_listener?: string | null;
+  error?: string;
+};
 export type WebPublicationAddress = { interface: string; address: string };
 export type EnvironmentVariable = { name: string; configured: boolean; value_length: number };
 export type EnvironmentSettings = { variables: EnvironmentVariable[]; storage: "local_runtime_env" | string };
@@ -1633,6 +1641,10 @@ export const api = {
     ? webCatalogRequest<WebSettings>("/admin/settings/web", { method: "PUT", body: JSON.stringify(settings) })
     : request<WebSettings>("/web-settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settings) }),
   webPublicationSettings: () => IS_WEB_MODE ? webCatalogRequest<WebPublicationSettings>("/admin/settings/publishing") : request<WebPublicationSettings>("/publication-settings"),
+  publisherServiceStatus: () => IS_WEB_MODE ? webCatalogRequest<PublisherServiceStatus>("/admin/settings/publishing/service") : request<PublisherServiceStatus>("/publication-settings/service"),
+  restartPublisherService: () => IS_WEB_MODE
+    ? webCatalogRequest<PublisherServiceStatus>("/admin/settings/publishing/service/restart", { method: "POST" })
+    : request<PublisherServiceStatus>("/publication-settings/service/restart", { method: "POST" }),
   webPublicationAddresses: () => IS_WEB_MODE ? webCatalogRequest<{ addresses: WebPublicationAddress[] }>("/admin/settings/publishing/addresses") : request<{ addresses: WebPublicationAddress[] }>("/publication-settings/addresses"),
   saveWebPublicationSettings: (settings: WebPublicationSettings) => IS_WEB_MODE
     ? webCatalogRequest<WebPublicationSettings>("/admin/settings/publishing", { method: "PUT", body: JSON.stringify(settings) })

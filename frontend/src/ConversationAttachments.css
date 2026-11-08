@@ -1,0 +1,38 @@
+.conversation-attachments-dialog { display: flex; flex-direction: column; width: min(760px, calc(100vw - 32px)); max-height: 85dvh; padding: 20px; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-lg); min-width: 0; }
+.conversation-attachments-dialog:focus { outline: none; }
+.conversation-attachments-dialog header { display: flex; align-items: center; gap: 12px; padding-bottom: 16px; border-bottom: 1px solid var(--border); }
+.conversation-attachments-dialog h2 { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; font-size: var(--font-size-body); }
+.conversation-attachments-dialog button { color: inherit; font: inherit; font-size: var(--font-size-control); cursor: pointer; }
+.conversation-attachments-dialog .attachment-icon-button { display: grid; place-items: center; flex-shrink: 0; width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; }
+.conversation-attachments-dialog button:hover:not(:disabled) { background: var(--surface-hover); }
+.conversation-attachments-dialog button:disabled { opacity: .45; cursor: not-allowed; }
+.conversation-attachments-dialog button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.conversation-attachments-list { overflow: auto; min-height: 0; }
+.conversation-attachment-row { display: flex; align-items: center; gap: 12px; padding-block: 12px; border-bottom: 1px solid var(--border); }
+.conversation-attachment-open { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; padding: 8px; border: 0; border-radius: var(--radius-sm); background: transparent; text-align: start; }
+.conversation-attachment-thumbnail, .conversation-attachment-thumbnail-placeholder { flex: 0 0 64px; width: 64px; height: 64px; border: 0; border-radius: var(--radius-xs); }
+.conversation-attachment-thumbnail { object-fit: cover; }
+.conversation-attachment-thumbnail-placeholder { display: grid; place-items: center; background: var(--surface-hover); color: var(--text-secondary); }
+.conversation-attachment-summary { display: grid; gap: 6px; min-width: 0; }
+.conversation-attachment-open strong { font-size: var(--font-size-body); font-weight: 550; overflow-wrap: anywhere; }
+.conversation-attachment-open small { font-size: var(--font-size-meta); color: var(--text-secondary); overflow-wrap: anywhere; }
+.conversation-attachments-dialog .conversation-attachment-locate, .conversation-attachments-dialog footer button { min-height: var(--control-height); padding: 0 12px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); }
+.conversation-attachment-locate { flex-shrink: 0; }
+.attachment-preview-stage { display: grid; grid-template-columns: 32px minmax(0, 1fr) 32px; align-items: center; gap: 8px; min-height: 0; padding-block: 16px; }
+.conversation-attachment-preview { min-width: 0; min-height: 0; max-height: 60dvh; overflow: auto; }
+.conversation-attachment-preview > img, .conversation-attachment-preview > video { display: block; max-width: 100%; max-height: 60dvh; margin-inline: auto; object-fit: contain; }
+.conversation-attachment-preview audio { width: 100%; }
+.conversation-attachment-preview pre { white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: var(--font-size-code); }
+.conversation-attachments-dialog footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+.attachment-preview-position { white-space: nowrap; font-size: var(--font-size-meta); color: var(--text-secondary); }
+.conversation-attachment-preview .mobile-file-preview-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+.conversation-attachment-preview .mobile-file-preview-toolbar button { min-height: var(--control-height); padding: 0 12px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); }
+.conversation-attachment-preview .mobile-file-preview-toolbar button:disabled { opacity: .45; cursor: default; }
+.conversation-attachment-preview canvas { display: block; max-width: 100%; margin-inline: auto; }
+[data-message-id]:focus { outline: 2px solid var(--accent); outline-offset: 4px; }
+@media (max-width: 600px) {
+  .conversation-attachments-dialog { height: calc(100dvh - 32px); max-height: calc(100dvh - 32px); padding: 16px; }
+  .conversation-attachment-row { flex-wrap: wrap; gap: 4px; }
+  .conversation-attachment-open { flex-basis: 100%; }
+  .conversation-attachment-locate { margin-inline-start: 84px; }
+}

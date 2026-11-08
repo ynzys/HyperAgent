@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useRef } from "react";
 import { Archive, ArchiveRestore, Clock, MessageCircle, MoreHorizontal, Pencil, Pin, Trash2 } from "lucide-react";
 import { Conversation, type ImBinding, type Schedule } from "./api";
 import "./ConversationRow.css";
+import { IS_WEB_MODE } from "./product";
 import { focusFirstMenuItem, handleMenuKeyDown } from "./menu-focus";
 import { useMenuOpensUp } from "./menu-placement";
 import { useI18n } from "./i18n";
@@ -113,7 +114,7 @@ export function ConversationRow({
           </form>
         : <button type="button" className="conversation-select" onClick={() => void onSelect(item.id)} title={chatLabel} aria-label={chatLabel}>
             <span className="conversation-title">{displayTitle}</span>
-            {imBindings.length > 0 && <span className="conversation-im-status" title={imBindingLabel} aria-label={imBindingLabel}><MessageCircle size={12} aria-hidden="true" /></span>}
+            {!IS_WEB_MODE && imBindings.length > 0 && <span className="conversation-im-status" title={imBindingLabel} aria-label={imBindingLabel}><MessageCircle size={12} aria-hidden="true" /></span>}
             {runIsActive && <span className={`conversation-status${waitingForToolApproval ? " awaiting-approval" : ""}`}>{waitingForToolApproval ? t("workspace.awaitingToolApproval") : t("workspace.running")}</span>}
           </button>}
       <div className="conversation-actions" data-action-menu="conversation">
@@ -121,7 +122,7 @@ export function ConversationRow({
         <button type="button" ref={triggerRef} className="conversation-menu-trigger" aria-label={t("workspace.chatActionsFor", { name: displayTitle })} aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => onToggleMenu(item.id)} disabled={busy}><MoreHorizontal size={16} /></button>
         {menuOpen && <div ref={menuRef} className={`conversation-menu${opensUp ? " opens-up" : ""}`} role="menu" aria-label={t("workspace.actionsFor", { name: displayTitle })} onKeyDown={(event) => handleMenuKeyDown(event, menuRef.current, closeMenu, triggerRef)}>
           <button type="button" role="menuitem" onClick={() => onPinToTop(item)} disabled={busy}><Pin size={14} /> {t("workspace.pinToTop")}</button>
-          {!archived && onManageImBindings && <button type="button" role="menuitem" onClick={() => onManageImBindings(item)} disabled={busy}><MessageCircle size={14} /> {t("chat.imManageBindings")}</button>}
+          {!IS_WEB_MODE && !archived && onManageImBindings && <button type="button" role="menuitem" onClick={() => onManageImBindings(item)} disabled={busy}><MessageCircle size={14} /> {t("chat.imManageBindings")}</button>}
           {schedule && onOpenSchedule && <button type="button" role="menuitem" onClick={() => onOpenSchedule(item)} disabled={busy}><Clock size={14} /> {t("workspace.openSchedule")}</button>}
           {!schedule && !archived && onAddSchedule && <button type="button" role="menuitem" onClick={() => onAddSchedule(item)} disabled={busy}><Clock size={14} /> {t("workspace.addSchedule")}</button>}
           <button type="button" role="menuitem" onClick={() => onBeginRename(item)} disabled={busy}><Pencil size={14} /> {t("workspace.rename")}</button>

@@ -1,11 +1,14 @@
-﻿# HydroAgent 实验 Web 启动：Python HTTP 服务 + 同一套 React/Vite 前端
-# 当前仅用于本机开发验证，固定绑定 127.0.0.1。
+# HydroAgent 实验 Web 启动：Python HTTP 服务 + 同一套 React/Vite 前端
+# 默认本机开发；-ListenOnLan 同时允许手机通过局域网访问 API。
 param(
     [string]$BootstrapAdminLogin = "admin",
     [string]$BootstrapAdminEmail = "admin@localhost.test",
     [string]$BootstrapAdminDisplayName = "系统管理员",
     [string]$BootstrapAdminPassword = "",
-    [bool]$Reload = $false
+    [bool]$Reload = $false,
+    [switch]$ListenOnLan,
+    [string]$LanAddress = "",
+    [string]$TunnelHostname = ""
 )
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
@@ -18,6 +21,21 @@ $projectRoot = Join-Path $webRoot "projects"
 $logRoot = Join-Path $webRoot "logs"
 $backendPort = [int]$Product.ports.webDevelopmentRuntime
 $vitePort = [int]$Product.ports.webViteDevelopment
+$backendHost = "127.0.0.1"
+if ($ListenOnLan) {
+    $lanCandidates = @(Get-NetIPConfiguration | Where-Object IPv4DefaultGateway |
+        ForEach-Object { $_.IPv4Address.IPAddress } | Where-Object { $_ -like '192.168.*' })
+    if (-not $LanAddress -and $lanCandidates.Count -eq 1) { $LanAddress = $lanCandidates[0] }
+    if (-not $LanAddress -or $LanAddress -notin $lanCandidates) {
+        throw "请通过 -LanAddress 指定有默认网关的本机 192.168.x.x 地址。候选: $($lanCandidates -join ', ')"
+    }
+    $backendHost = "0.0.0.0"
+} elseif ($LanAddress) { throw "-LanAddress 需要同时指定 -ListenOnLan。" }
+if ($TunnelHostname) {
+    if ($TunnelHostname -ne $TunnelHostname.ToLowerInvariant() -or [Uri]::CheckHostName($TunnelHostname) -ne [UriHostNameType]::Dns) {
+        throw "-TunnelHostname 必须是小写 DNS 主机名，不带协议、端口或路径。"
+    }
+}
 $venvPython = Join-Path $root "backend\.venv\Scripts\python.exe"
 if (-not (Test-Path -LiteralPath $venvPython)) { throw "缺少工程虚拟环境: $venvPython" }
 $python = $venvPython
@@ -44,13 +62,29 @@ $env:HYDROAGENT_ENVIRONMENT = "web-development"
 $env:HYDROAGENT_DATA_DIR = $dataRoot
 $env:HYDROAGENT_WEB_DATA_DIR = $dataRoot
 $env:HYDROAGENT_WEB_PROJECT_ROOT = $projectRoot
-$env:HYDROAGENT_WEB_HOST = "127.0.0.1"
+$env:HYDROAGENT_WEB_HOST = $backendHost
 $env:HYDROAGENT_WEB_PORT = "$backendPort"
 $env:HYDROAGENT_RUNTIME_PORT = "$backendPort"
 $env:HYDROAGENT_WEB_ORIGIN = "http://127.0.0.1:$vitePort"
+$env:HYDROAGENT_WEB_CSRF_ORIGINS = "http://10.0.2.2,http://127.0.0.1"
+if ($ListenOnLan) { $env:HYDROAGENT_WEB_CSRF_ORIGINS += ",http://$LanAddress,http://${LanAddress}:$backendPort" }
+if ($TunnelHostname) {
+    $env:HYDROAGENT_WEB_CSRF_ORIGINS += ",https://$TunnelHostname,https://mobile.$TunnelHostname"
+    Set-Item -Path "Env:HYDROAGENT_WEB_SECURE_COOKIES" -Value "true"
+} else {
+    Remove-Item Env:HYDROAGENT_WEB_SECURE_COOKIES -ErrorAction SilentlyContinue
+}
 $env:HYDROAGENT_LOG_DIR = $logRoot
-$env:VITE_HYDROAGENT_API_URL = "http://127.0.0.1:$backendPort"
-$env:VITE_HYDROAGENT_MODE = "web"
+Set-ProductEnvValue "DATA_DIR" $dataRoot
+Set-ProductEnvValue "LOG_DIR" $logRoot
+Set-ProductEnvValue "RUNTIME_PORT" "$backendPort"
+$allowedHosts = "10.0.2.2:$backendPort"
+if ($ListenOnLan) { $allowedHosts += ",${LanAddress}:$backendPort" }
+if ($TunnelHostname) { $allowedHosts += ",${TunnelHostname},${TunnelHostname}:$backendPort" }
+Set-ProductEnvValue "ALLOWED_HOSTS" $allowedHosts
+$viteEnvPrefix = "VITE_$($Product.technicalPrefix)_"
+Set-Item -Path "Env:${viteEnvPrefix}API_URL" -Value "http://127.0.0.1:$backendPort"
+Set-Item -Path "Env:${viteEnvPrefix}MODE" -Value "web"
 if ($BootstrapAdminPassword) {
     $env:HYDROAGENT_WEB_BOOTSTRAP_ADMIN_LOGIN = $BootstrapAdminLogin
     $env:HYDROAGENT_WEB_BOOTSTRAP_ADMIN_EMAIL = $BootstrapAdminEmail
@@ -108,6 +142,8 @@ function Stop-LaunchedTree($launch) {
 
 Write-Host "=== $($Product.productName) 实验 Web 启动 ===" -ForegroundColor Cyan
 Write-Host "Web API: http://127.0.0.1:$backendPort" -ForegroundColor DarkGray
+if ($ListenOnLan) { Write-Host "手机 API: http://${LanAddress}:$backendPort" -ForegroundColor Cyan }
+if ($TunnelHostname) { Write-Host "隧道 API: https://$TunnelHostname" -ForegroundColor Cyan }
 Write-Host "Web UI:  http://127.0.0.1:$vitePort" -ForegroundColor DarkGray
 Write-Host "数据目录: $dataRoot" -ForegroundColor DarkGray
 Write-Host "后端热重载: $(if ($Reload) { "已开启" } else { "已关闭" })" -ForegroundColor DarkGray
@@ -119,7 +155,7 @@ if ($BootstrapAdminPassword) {
     Write-Host "若数据目录已有活动管理员，本次启动不会修改其密码。" -ForegroundColor DarkYellow
 }
 
-$backendArguments = @("-m", "uvicorn", "app.main:app", "--app-dir", "backend", "--host", "127.0.0.1", "--port", "$backendPort", "--timeout-graceful-shutdown", "10")
+$backendArguments = @("-m", "uvicorn", "app.main:app", "--app-dir", "backend", "--host", $backendHost, "--port", "$backendPort", "--timeout-graceful-shutdown", "10")
 if ($Reload) {
     $backendArguments += @("--reload", "--reload-dir", (Join-Path $root "backend\app"))
 }
@@ -159,4 +195,4 @@ try {
     if ($null -ne $startupLock) { $startupLock.Dispose() }
 }
 Write-Host "Web API 和 Web UI 已在后台启动。" -ForegroundColor Green
-Write-Host "当前仅限本机实验，认证和多用户归属校验完成前不要暴露到公网。" -ForegroundColor Yellow
+Write-Host "当前为开发服务；隧道域名可从公网到达，请仅用于受控测试数据。" -ForegroundColor DarkYellow

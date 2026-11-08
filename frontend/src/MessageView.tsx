@@ -1,8 +1,9 @@
 import { ATTACHMENT_MARKER_PREFIX, LEGACY_ATTACHMENT_MARKER_PREFIX } from "./product";
-import { Bot, Check, Copy, FileText, Pencil, User, X } from "lucide-react";
+import { Bot, Check, Copy, Pencil, User, X } from "lucide-react";
 import { type FormEvent, memo, useCallback, useState } from "react";
-import { api, type Message, type MessageAttachment } from "./api";
+import type { Message, MessageAttachment } from "./api";
 import "./MessageView.css";
+import { MessageAttachments } from "./MessageAttachments";
 import { useI18n } from "./i18n";
 import { ChatLinkedText, type ChatReference } from "./ChatLinkedText";
 import { ChatMarkdown } from "./ChatMarkdown";
@@ -148,7 +149,6 @@ export const MessageView = memo(function MessageView({ message, onPreviewImage, 
   // every message in the conversation to re-parse on each unrelated render.
   const referenceLabel = useCallback((value: string) => t("chat.openReference", { value }), [t]);
   const imageLabel = useCallback((value: string) => t("chat.openImage", { value }), [t]);
-  const [unavailableAttachmentIds, setUnavailableAttachmentIds] = useState<Set<string>>(() => new Set());
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState("");
   const [submittingEdit, setSubmittingEdit] = useState(false);
@@ -197,7 +197,7 @@ export const MessageView = memo(function MessageView({ message, onPreviewImage, 
   }
 
   return (
-    <article className={`message ${message.role}`}>
+    <article className={`message ${message.role}`} data-message-id={message.id} tabIndex={-1}>
       <div className="message-role">
         {assistant ? <Bot size={15} strokeWidth={1.8} aria-hidden="true" /> : <User size={15} strokeWidth={1.8} aria-hidden="true" />}
         <span className="message-role-label">{assistant ? t("chat.assistant") : t("chat.you")}</span>
@@ -217,22 +217,7 @@ export const MessageView = memo(function MessageView({ message, onPreviewImage, 
               ? <ChatMarkdown content={content} streaming={message.state === "streaming"} onOpenReference={onOpenReference} referenceLabel={referenceLabel} imageLabel={imageLabel} copyLabel={t("chat.copyCode")} copiedLabel={t("chat.copiedCode")} />
               : <ChatLinkedText content={content} onOpenReference={onOpenReference} referenceLabel={referenceLabel} />
             : message.state === "streaming" ? <span className="typing">{t("chat.thinking")}</span> : null}
-        {message.attachments && message.attachments.length > 0 && <div className="message-image-attachments">
-          {message.attachments.map((attachment) => {
-            const unavailable = unavailableAttachmentIds.has(attachment.id);
-            const file = attachment.kind === "file";
-            const textReadable = file && TEXT_ATTACHMENT_MEDIA_TYPES.has(attachment.media_type);
-            if (attachment.kind === "audio") return <div className="message-media-attachment" key={attachment.id}><audio className="message-audio-attachment" controls preload="none" src={api.attachmentBlobUrl(attachment.id)} aria-label={attachment.original_name} /><small>{attachment.original_name}</small></div>;
-            if (attachment.kind === "video") return <div className="message-media-attachment" key={attachment.id}><video className="message-video-attachment" controls preload="metadata" src={api.attachmentBlobUrl(attachment.id)} aria-label={attachment.original_name} /><small>{attachment.original_name}</small></div>;
-            return <button type="button" className={file ? "message-file-attachment" : undefined} key={attachment.id} disabled={!file && unavailable} onClick={() => onPreviewImage?.(attachment)} title={file ? t("chat.openAttachment", { name: attachment.original_name }) : unavailable ? t("chat.attachmentUnavailable", { name: attachment.original_name }) : t("chat.previewAttachment", { name: attachment.original_name })} aria-label={file ? t("chat.openAttachment", { name: attachment.original_name }) : unavailable ? t("chat.attachmentUnavailable", { name: attachment.original_name }) : t("chat.previewAttachment", { name: attachment.original_name })}>
-              {file
-                ? <><FileText size={22} aria-hidden="true" /><strong>{attachment.original_name}</strong><span>{t(textReadable ? "chat.aiCanReadFile" : "chat.aiCannotReadFile")}</span><small>{formatAttachmentSize(attachment.byte_size)}</small></>
-                : unavailable
-                  ? <span className="message-image-attachment-unavailable">{t("chat.attachmentDataUnavailable")}</span>
-                  : <img src={api.attachmentBlobUrl(attachment.id)} alt={attachment.original_name} onError={() => setUnavailableAttachmentIds((current) => current.has(attachment.id) ? current : new Set(current).add(attachment.id))} />}
-            </button>;
-          })}
-        </div>}
+        <MessageAttachments attachments={message.attachments || []} onOpen={onPreviewImage} />
       </div>
       {timestamp && <div className="message-meta">
         <time className="message-timestamp" dateTime={timestamp}>{formatDateTime(timestamp, { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}</time>
@@ -246,21 +231,3 @@ export const MessageView = memo(function MessageView({ message, onPreviewImage, 
     </article>
   );
 });
-
-const TEXT_ATTACHMENT_MEDIA_TYPES = new Set([
-  "text/plain",
-  "text/markdown",
-  "text/csv",
-  "application/json",
-  "text/html",
-  "application/pdf",
-  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-]);
-
-function formatAttachmentSize(byteSize: number) {
-  if (byteSize < 1024) return `${byteSize} B`;
-  if (byteSize < 1024 * 1024) return `${(byteSize / 1024).toFixed(1)} KB`;
-  return `${(byteSize / (1024 * 1024)).toFixed(1)} MB`;
-}

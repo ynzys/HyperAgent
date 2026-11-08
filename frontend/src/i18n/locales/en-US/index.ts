@@ -5,5 +5,6 @@ import { settings } from "./settings";
 import { mcp } from "./mcp";
 import { skills } from "./skills";
 import { preview } from "./preview";
+import { mobile } from "./mobile";
 
-export const enUS = { ...common, ...workspace, ...chat, ...settings, ...mcp, ...skills, ...preview } as const;
+export const enUS = { ...common, ...workspace, ...chat, ...settings, ...mcp, ...skills, ...preview, ...mobile } as const;

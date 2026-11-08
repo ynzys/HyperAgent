@@ -1,0 +1,10 @@
+{
+  "appId": "com.hydroagent.mobile",
+  "appName": "HydroAgent",
+  "webDir": "www",
+  "server": {
+    "cleartext": false,
+    "androidScheme": "https",
+    "hostname": "10.0.2.2"
+  }
+}

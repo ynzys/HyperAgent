@@ -63,7 +63,7 @@ def normalize_image(content: bytes) -> NormalizedImage:
             normalized = output.getvalue()
     except Image.DecompressionBombError as exc:
         raise InvalidImage("Image dimensions exceed the 20 megapixel limit") from exc
-    except (OSError, UnidentifiedImageError, ValueError) as exc:
+    except (OSError, UnidentifiedImageError, ValueError, SyntaxError) as exc:
         if isinstance(exc, InvalidImage):
             raise
         raise InvalidImage("The selected file is not a readable image") from exc

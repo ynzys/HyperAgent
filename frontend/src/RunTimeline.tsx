@@ -661,7 +661,7 @@ export function toolCallRows(events: RunEvent[], translate: Translate): ToolCall
   });
 }
 
-export const RunTimeline = memo(function RunTimeline({ run, approvals, onOpenPath, density = "standard" }: { run: Run; approvals: Approval[]; onOpenPath?: (path: string) => void; density?: ChatDensity }) {
+export const RunTimeline = memo(function RunTimeline({ run, approvals, onOpenPath, density = "standard", showCapabilitySummary = true, activity, showReasoning = true }: { run: Run; approvals: Approval[]; onOpenPath?: (path: string) => void; density?: ChatDensity; showCapabilitySummary?: boolean; activity?: "thinking" | "responding"; showReasoning?: boolean }) {
   const { t } = useI18n();
   const active = ACTIVE_RUN_STATUSES.has(run.status);
   /** Compact shows the answer and leaves the process one click away; failures stay
@@ -733,8 +733,8 @@ export const RunTimeline = memo(function RunTimeline({ run, approvals, onOpenPat
   }, [processOpen, loaded, run.id, run.status]);
 
   const visibleEvents = useMemo(() => userVisibleTimelineEvents(events), [events]);
-  const toolRows = useMemo(() => toolCallRows(visibleEvents, t), [visibleEvents, t]);
-  const reasoningList = useMemo(() => reasoningGroups(visibleEvents), [visibleEvents]);
+  const toolRows = useMemo(() => toolCallRows(visibleEvents, t), [visibleEvents, t, run.status]);
+  const reasoningList = useMemo(() => showReasoning ? reasoningGroups(visibleEvents) : [], [visibleEvents, showReasoning]);
   const noteEvents = useMemo(() => visibleEvents.filter((event) => (
     event.kind === "approval_required"
     || event.kind === "approval_resolved"
@@ -757,15 +757,25 @@ export const RunTimeline = memo(function RunTimeline({ run, approvals, onOpenPat
   const hasProcessContent = toolRows.length > 0 || noteEvents.length > 0 || reasoningList.length > 0;
   const streamingReasoningKey = active ? reasoningList.at(-1)?.key ?? null : null;
   const mayHaveProcess = active || hasProcessContent || processOpen || (!loaded && run.side_effect_event_count > 0);
+  const runningTool = toolRows.filter((row) => row.status === "running").at(-1);
+  const completedToolCount = toolRows.filter((row) => row.status === "completed").length;
+  const activityLabel = !active || !activity ? null
+    : pendingApproval || run.status === "waiting_approval" ? t("chat.waitingApproval")
+    : run.status === "queued" ? t("chat.waitingExecution")
+    : run.status === "resolving" ? t("chat.preparingReply")
+    : run.status === "resuming" ? t("chat.resumingApproval")
+    : runningTool ? t("chat.executingTool", { tool: runningTool.name || t("chat.toolCall") })
+    : t(activity === "thinking" ? "chat.thinking" : "chat.modelResponding");
 
   return <section className={`run-timeline ${tone}`} aria-label={t("chat.runTimeline", { sequence: run.sequence })}>
     <div className="run-timeline-summary">
       <div className="run-timeline-title">
         {ACTIVE_RUN_STATUSES.has(run.status) && <span className="pulse" aria-hidden="true" />}
-        <strong>{runStatusHeadline(run, t)}</strong>
+        <strong role={activityLabel ? "status" : undefined} aria-live={activityLabel ? "polite" : undefined}>{activityLabel || runStatusHeadline(run, t)}</strong>
         {pendingApproval && <span className="run-timeline-badge">{t("chat.approvalNeeded")}</span>}
       </div>
-      {(ACTIVE_RUN_STATUSES.has(run.status) || run.error_message) && <span className="run-timeline-detail-line">{capabilitySummary(run, t)}{run.error_message ? ` · ${run.error_message}` : ""}</span>}
+      {activity && completedToolCount > 0 && <span className="run-timeline-detail-line">{t("chat.completedTools", { count: completedToolCount })}</span>}
+      {((showCapabilitySummary && ACTIVE_RUN_STATUSES.has(run.status)) || run.error_message) && <span className="run-timeline-detail-line">{showCapabilitySummary && capabilitySummary(run, t)}{run.error_message ? `${showCapabilitySummary ? " · " : ""}${run.error_message}` : ""}</span>}
     </div>
     {mayHaveProcess && <button type="button" className="run-timeline-toggle" aria-expanded={processOpen} onClick={() => setProcessOpen((value) => !value)}>
       {processOpen ? t("chat.hideProcess", { count: processItems.length }) : t("chat.showProcess")}

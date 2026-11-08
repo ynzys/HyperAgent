@@ -1,8 +1,9 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, type ImBinding, type ImDiscoveredEndpoint, type ImEndpoint } from "../api";
 import { ImBindingsPanel } from "../ImBindingsPanel";
 import { I18nProvider } from "../i18n";
+import { LOCALE_STORAGE_KEY } from "../i18n/locale-resolver";
 
 const conversationId = "conversation-1";
 
@@ -54,7 +55,8 @@ function renderPanel(bindings: ImBinding[] = [], canBind = true, run: Parameters
   return { ...view, onBindingsChanged };
 }
 
-afterEach(() => vi.restoreAllMocks());
+beforeEach(() => window.localStorage.setItem(LOCALE_STORAGE_KEY, "en-US"));
+afterEach(() => { vi.restoreAllMocks(); window.localStorage.clear(); });
 
 describe("ImBindingsPanel", () => {
   it("lists discovered unbound endpoints and binds the selected endpoint", async () => {

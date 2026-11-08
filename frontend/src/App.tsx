@@ -22,15 +22,19 @@ import { WorkspaceSidebar } from "./WorkspaceSidebar";
 import { WorkspaceProjectList } from "./WorkspaceProjectList";
 import { shouldSuppressWorkspaceContextMenu } from "./workspace-context-menu";
 import { appReducer, createInitialState, previewWorkspaceKey, THEME_STORAGE_KEY, ACCENT_STORAGE_KEY, CHAT_DENSITY_STORAGE_KEY } from "./app-state";
-import { IS_WEB_MODE, LAYOUT_STORAGE_KEY, LEGACY_LAYOUT_STORAGE_KEY, readStorageItem } from "./product";
+import { viteEnvName, IS_WEB_MODE, LAYOUT_STORAGE_KEY, LEGACY_LAYOUT_STORAGE_KEY, readStorageItem } from "./product";
 import { writeWebCapabilityDefaults } from "./web-defaults";
 import { useWorkspaceNavigation } from "./useWorkspaceNavigation";
 import { LatestOrderWriteQueue } from "./order-write-queue";
-import { activeRun, activeRunId, useRunLifecycle, type PendingConversationResult } from "./useRunLifecycle";
+import { activeRun, activeRunId, mergePendingConversationResults, useRunLifecycle, type PendingConversationResult } from "./useRunLifecycle";
 import { useManualCompaction } from "./useManualCompaction";
 import { useI18n } from "./i18n";
 import type { ChatReference } from "./ChatLinkedText";
 import { WebAuthGate } from "./WebAuthGate";
+import { MobileApp } from "./MobileApp";
+import { readWorkspaceSnapshot, useWorkspaceSync } from "./useWorkspaceSync";
+
+const IS_MOBILE_APP = import.meta.env[viteEnvName("MOBILE_APP")] === "true";
 
 const DEFAULT_SIDEBAR_WIDTH = 280;
 const DEFAULT_PREVIEW_WIDTH = 420;
@@ -73,24 +77,7 @@ function attachmentOpenUrl(attachment: MessageAttachment) {
   return previewable ? api.attachmentPreviewUrl(attachment.id) : api.attachmentBlobUrl(attachment.id);
 }
 
-export function mergePendingConversationResults(detail: Detail, results: PendingConversationResult[]): Detail {
-  if (results.length === 0) return detail;
-  const messageIds = new Set(detail.messages.map((message) => message.id));
-  const runIds = new Set(detail.runs.map((run) => run.id));
-  const missingMessages = results
-    .filter((item) => !messageIds.has(item.message.id))
-    .sort((left, right) => left.run.sequence - right.run.sequence)
-    .map((item) => item.message);
-  const missingRuns = results
-    .filter((item) => !runIds.has(item.run.id))
-    .map((item) => item.run);
-  if (missingMessages.length === 0 && missingRuns.length === 0) return detail;
-  return {
-    ...detail,
-    messages: [...detail.messages, ...missingMessages],
-    runs: [...detail.runs, ...missingRuns].sort((left, right) => right.sequence - left.sequence),
-  };
-}
+export { mergePendingConversationResults } from "./useRunLifecycle";
 
 type ShellLayoutPrefs = {
   sidebarWidth: number;
@@ -141,6 +128,7 @@ function clampLayoutPrefs(prefs: ShellLayoutPrefs, viewportWidth: number, previe
 const CONVERSATION_RUN_POLL_MS = 5_000;
 
 export function App() {
+  if (IS_MOBILE_APP) return <MobileApp />;
   const [webWorkspace, setWebWorkspace] = useState(false);
   const [webAccount, setWebAccount] = useState<WebAccount | null>(null);
   const [recoveryRoute, setRecoveryRoute] = useState(() => window.location.hash);
@@ -211,7 +199,8 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
   const resolvedTheme = state.theme === "system" ? systemTheme : state.theme;
   const activePreviewWorkspaceKey = previewWorkspaceKey(state.project?.id, state.selectedConversationId);
   const previewOpen = Boolean(activePreviewWorkspaceKey && state.previewOpenByWorkspace[activePreviewWorkspaceKey]);
-  const previewOccluded = Boolean(state.showSettings || state.pendingDeletion || pendingProjectDeletion || pendingProjectArchive || pendingProjectRemoval || scheduleDialog || activeProjectDragId || activeConversationDrag);
+  const [attachmentsOpen, setAttachmentsOpen] = useState(false);
+  const previewOccluded = Boolean(attachmentsOpen || state.showSettings || state.pendingDeletion || pendingProjectDeletion || pendingProjectArchive || pendingProjectRemoval || scheduleDialog || activeProjectDragId || activeConversationDrag);
   const startupUpdate = useStartupUpdateCheck();
 
   const workspace = useWorkspaceNavigation({
@@ -228,6 +217,31 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
     setActiveConversationDrag,
   });
   workspaceRef.current = workspace;
+
+  useWorkspaceSync(runtimeReady ? (IS_WEB_MODE ? webAccount?.id || null : "desktop") : null,
+    JSON.stringify([state.projectListState, state.conversationListState, [...state.expandedProjectIds], state.project?.id, state.selectedConversationId, state.isLoadingConversation]), async (current) => {
+      const snapshot = await readWorkspaceSnapshot(state.projectListState, state.conversationListState, [...state.expandedProjectIds], state.project?.id, state.selectedConversationId || undefined);
+      if (!current()) return;
+      dispatch({ type: "SET", key: "projects", value: snapshot.projects });
+      if (state.project && (!snapshot.project || (!state.project.archived && snapshot.project.archived) || (!state.project.removed && snapshot.project.removed))) {
+        selectedConversationIdRef.current = null; selectionRequestIdRef.current++;
+        dispatch({ type: "CLEAR_WORKSPACE" });
+        dispatch({ type: "SET", key: "notice", value: t("chat.syncedProjectUnavailable") });
+        return;
+      }
+      if (snapshot.project) dispatch({ type: "SET", key: "project", value: snapshot.project });
+      for (const [id, items] of Object.entries(snapshot.lists)) dispatch({ type: "SET_PROJECT_CONVERSATIONS", projectId: id, stateFilter: state.conversationListState, items });
+      if (state.conversation && !state.isLoadingConversation) {
+        const updated = snapshot.conversation;
+        if (!updated || (state.conversation.conversation.lifecycle_state === "active" && updated.lifecycle_state !== "active")) {
+          selectedConversationIdRef.current = null; selectionRequestIdRef.current++;
+          dispatch({ type: "CLEAR_SELECTED_CONVERSATION", conversationId: state.conversation.conversation.id });
+          dispatch({ type: "SET", key: "notice", value: t("chat.syncedConversationUnavailable") });
+        } else {
+          dispatch({ type: "SET_CONVERSATION", value: null, transform: (existing) => existing.conversation.id === updated.id ? { ...existing, conversation: { ...existing.conversation, title: updated.title, lifecycle_state: updated.lifecycle_state } } : existing });
+        }
+      }
+    });
 
   async function createWebProject(name: string) {
     setCreatingProject(true);
@@ -273,6 +287,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
   );
 
   useEffect(() => {
+    if (IS_WEB_MODE) return;
     let active = true;
     void api.imBindingsMany(imBindingConversationIds).then((snapshots) => {
       if (!active) return;
@@ -292,6 +307,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
   }, [imBindingConversationIds.join(",")]);
 
   const refreshImBindings = useCallback(async (conversationIds: string[]) => {
+    if (IS_WEB_MODE) return;
     const snapshots = await api.imBindingsMany(conversationIds);
     setImBindingsByConversation((current) => {
       const next = { ...current };
@@ -304,16 +320,19 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
     });
   }, []);
 
-  useEffect(() => subscribeImEvents((event) => {
-    if (!event) {
-      imBindingRevisionsRef.current = {};
-      void refreshImBindings(imBindingConversationIds).catch(() => undefined);
-      return;
-    }
-    if (event.snapshot.revision < (imBindingRevisionsRef.current[event.conversation_id] ?? -1)) return;
-    imBindingRevisionsRef.current[event.conversation_id] = event.snapshot.revision;
-    setImBindingsByConversation((current) => ({ ...current, [event.conversation_id]: event.snapshot.bindings }));
-  }), [imBindingConversationIds.join(","), refreshImBindings]);
+  useEffect(() => {
+    if (IS_WEB_MODE) return;
+    return subscribeImEvents((event) => {
+      if (!event) {
+        imBindingRevisionsRef.current = {};
+        void refreshImBindings(imBindingConversationIds).catch(() => undefined);
+        return;
+      }
+      if (event.snapshot.revision < (imBindingRevisionsRef.current[event.conversation_id] ?? -1)) return;
+      imBindingRevisionsRef.current[event.conversation_id] = event.snapshot.revision;
+      setImBindingsByConversation((current) => ({ ...current, [event.conversation_id]: event.snapshot.bindings }));
+    });
+  }, [imBindingConversationIds.join(","), refreshImBindings]);
 
   function toggleTheme() {
     dispatch({ type: "SET_THEME", value: resolvedTheme === "dark" ? "light" : "dark" });
@@ -523,6 +542,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
   }
 
   async function openConversationImBindings(item: Conversation, owner: Project) {
+    if (IS_WEB_MODE) return;
     dispatch({ type: "SET", key: "openConversationMenuId", value: null });
     await selectConversation(item.id, owner);
     window.requestAnimationFrame(() => {
@@ -803,6 +823,7 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
       pendingConversationResultsRef.current.delete(id);
       const detail = mergePendingConversationResults(loadedDetail, pendingResults);
       dispatch({ type: "SET_CONVERSATION", value: detail });
+      if (viewportWidth <= 570) setLayoutPrefs((current) => current.sidebarCollapsed ? current : { ...current, sidebarCollapsed: true });
       const detailActiveRunId = activeRunId(detail.runs);
       if (detailActiveRunId) {
         dispatch({ type: "MARK_CONVERSATION_RUN", conversationId: id, active: true, runId: detailActiveRunId });
@@ -1197,12 +1218,13 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
         onOpenConversationSchedule={openConversationSchedule}
         onAddConversationSchedule={addConversationSchedule}
         onToggleConversationSchedule={(item, schedule) => void toggleConversationSchedule(item, schedule)}
-        onManageImBindings={(item, owner) => void openConversationImBindings(item, owner)}
+        onManageImBindings={IS_WEB_MODE ? undefined : (item, owner) => void openConversationImBindings(item, owner)}
       />
     </WorkspaceSidebar>
     }
     {!shellLayout.sidebarCollapsed && <div className="pane-resizer sidebar-resizer" role="separator" aria-orientation="vertical" aria-label={t("chat.resizeSidebar")} tabIndex={0} onPointerDown={beginPaneResize("sidebar")} onKeyDown={handlePaneResizeKey("sidebar")} />}
     <ConversationWorkbench
+      onAttachmentsOpenChange={setAttachmentsOpen}
       project={state.project}
       detail={state.conversation}
       imBindings={state.conversation ? imBindingsByConversation[state.conversation.conversation.id] || [] : []}

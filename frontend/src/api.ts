@@ -2,6 +2,8 @@ import { isRunEventKind, RUN_EVENT_SOURCE_KINDS, parseRunEventFrame, type RunEve
 import { IS_WEB_MODE, PRODUCT, PRODUCT_NAME, RUNTIME_WRITE_TOKEN_HEADER, viteEnvName } from "./product";
 
 const API = (import.meta.env[viteEnvName("API_URL")] as string | undefined) || (IS_WEB_MODE ? window.location.origin : `http://127.0.0.1:${import.meta.env.DEV ? PRODUCT.ports.developmentRuntime : PRODUCT.ports.installedRuntime}`);
+let webCsrfToken: string | null = null;
+let webCsrfRequest: Promise<string> | null = null;
 const SMOKE_PROJECT_PATH = (import.meta.env[viteEnvName("SMOKE_PROJECT_PATH")] as string | undefined)?.trim();
 export const CANCEL_REQUEST_TIMEOUT_MS = 8_000;
 export const EVENT_STREAM_STALL_MS = 8_000;
@@ -1096,19 +1098,37 @@ export type WebAccessKeyCreate = {
 };
 export type WebAccessKeyUpdate = Pick<WebAccessKeyCreate, "password" | "scopes" | "allowed_agents" | "project_ids">;
 
-async function webAuthRequest<T>(path: string, init?: RequestInit): Promise<T> {
+async function webSessionFetch(url: string, init?: RequestInit): Promise<Response> {
   const method = (init?.method || "GET").toUpperCase();
   const headers = new Headers(init?.headers);
+  let csrf: string | null = null;
   if (method !== "GET") {
-    const csrf = await webAuth.csrf();
+    csrf = await webAuth.csrf();
     headers.set("X-HydroAgent-CSRF", csrf);
-    headers.set("Content-Type", "application/json");
+    if (!(init?.body instanceof FormData)) headers.set("Content-Type", "application/json");
   }
+  const send = () => fetch(url, { ...init, headers, credentials: "include" });
+  const response = await send();
+  if (csrf && response.status === 403) {
+    const body = await response.clone().json().catch(() => null);
+    if (body?.detail === "CSRF validation failed") {
+      // The server rejected this request before mutation. Recover once from a rotated cookie.
+      // A concurrent request may already have refreshed the cached token.
+      if (webCsrfToken === csrf) webCsrfToken = null;
+      headers.set("X-HydroAgent-CSRF", await webAuth.csrf());
+      return send();
+    }
+  }
+  return response;
+}
+
+async function webAuthRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  const method = (init?.method || "GET").toUpperCase();
   const controller = new AbortController();
   const timeoutMs = method === "POST" && path === "/register" ? 60_000 : 30_000;
   const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const response = await fetch(`${API}/api/web/v1/auth${path}`, { ...init, headers, credentials: "include", signal: controller.signal });
+    const response = await webSessionFetch(`${API}/api/web/v1/auth${path}`, { ...init, signal: controller.signal });
     if (!response.ok) throw await runtimeError(response);
     return await response.json() as T;
   } catch (requestError) {
@@ -1124,13 +1144,7 @@ async function webAuthRequest<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 async function webCatalogRequest<T>(path: string, init?: RequestInit): Promise<T> {
-  const method = (init?.method || "GET").toUpperCase();
-  const headers = new Headers(init?.headers);
-  if (method !== "GET") {
-    headers.set("X-HydroAgent-CSRF", await webAuth.csrf());
-    if (!(init?.body instanceof FormData)) headers.set("Content-Type", "application/json");
-  }
-  const response = await fetch(`${API}/api/web/v1${path}`, { ...init, headers, credentials: "include" });
+  const response = await webSessionFetch(`${API}/api/web/v1${path}`, init);
   if (!response.ok) throw await runtimeError(response);
   return await response.json() as T;
 }
@@ -1180,12 +1194,18 @@ function webDetailAsDesktopDetail(value: unknown): Detail {
 
 
 const webAuth = {
-  csrf: async (): Promise<string> => {
-    const response = await fetch(`${API}/api/web/v1/auth/csrf`, { credentials: "include", cache: "no-store" });
-    if (!response.ok) throw await runtimeError(response);
-    const body = await response.json() as { csrf_token?: unknown };
-    if (typeof body.csrf_token !== "string" || !body.csrf_token) throw new Error("Web authentication returned an invalid CSRF token");
-    return body.csrf_token;
+  csrf: (): Promise<string> => {
+    if (webCsrfToken) return Promise.resolve(webCsrfToken);
+    if (webCsrfRequest) return webCsrfRequest;
+    webCsrfRequest = (async () => {
+      const response = await fetch(`${API}/api/web/v1/auth/csrf`, { credentials: "include", cache: "no-store" });
+      if (!response.ok) throw await runtimeError(response);
+      const body = await response.json() as { csrf_token?: unknown };
+      if (typeof body.csrf_token !== "string" || !body.csrf_token) throw new Error("Web authentication returned an invalid CSRF token");
+      webCsrfToken = body.csrf_token;
+      return body.csrf_token;
+    })().finally(() => { webCsrfRequest = null; });
+    return webCsrfRequest;
   },
   me: () => webAuthRequest<{ account: WebAccount }>("/me"),
   permissions: () => webAuthRequest<WebPermissions>("/me/permissions"),
@@ -1197,8 +1217,16 @@ const webAuth = {
   createAccessKey: (input: WebAccessKeyCreate) => webCatalogRequest<{ access_key: string; item: WebAccessKey }>("/me/access-keys", { method: "POST", body: JSON.stringify(input) }),
   updateAccessKey: (id: string, input: WebAccessKeyUpdate) => webCatalogRequest<{ item: WebAccessKey }>(`/me/access-keys/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(input) }),
   revokeAccessKey: (id: string) => webCatalogRequest<{ item: WebAccessKey }>(`/me/access-keys/${encodeURIComponent(id)}/revoke`, { method: "POST", body: "{}" }),
-  login: (login: string, password: string) => webAuthRequest<WebAuthResponse>("/login", { method: "POST", body: JSON.stringify({ login, password }) }),
-  loginMfa: (challenge_token: string, code: string) => webAuthRequest<{ account: WebAccount; csrf_token?: string }>("/login/mfa", { method: "POST", body: JSON.stringify({ challenge_token, code }) }),
+  login: async (login: string, password: string) => {
+    const result = await webAuthRequest<WebAuthResponse>("/login", { method: "POST", body: JSON.stringify({ login, password }) });
+    if ("csrf_token" in result && result.csrf_token) webCsrfToken = result.csrf_token;
+    return result;
+  },
+  loginMfa: async (challenge_token: string, code: string) => {
+    const result = await webAuthRequest<{ account: WebAccount; csrf_token?: string }>("/login/mfa", { method: "POST", body: JSON.stringify({ challenge_token, code }) });
+    if (result.csrf_token) webCsrfToken = result.csrf_token;
+    return result;
+  },
   register: (input: { login: string; email: string; display_name: string; password: string; password_confirm: string }) => webAuthRequest<{ message: string }>("/register", { method: "POST", body: JSON.stringify(input) }),
   requestPasswordReset: (email: string) => webAuthRequest<{ message: string }>("/password-reset/request", { method: "POST", body: JSON.stringify({ email }) }),
   confirmPasswordReset: (token: string, new_password: string) => webAuthRequest<{ message: string }>("/password-reset/confirm", { method: "POST", body: JSON.stringify({ token, new_password }) }),
@@ -1218,7 +1246,11 @@ const webAuth = {
   beginAdminMfaEnrollment: (password: string) => webAuthRequest<WebMfaEnrollment>("/admin/mfa/enroll", { method: "POST", body: JSON.stringify({ password }) }),
   confirmAdminMfaEnrollment: (code: string) => webAuthRequest<{ enabled: boolean; message: string }>("/admin/mfa/confirm", { method: "POST", body: JSON.stringify({ code }) }),
   disableAdminMfa: (code: string, password: string) => webAuthRequest<{ enabled: boolean; message: string }>("/admin/mfa/disable", { method: "POST", body: JSON.stringify({ code, password }) }),
-  logout: () => webAuthRequest<{ ok: boolean }>("/logout", { method: "POST", body: "{}" }),
+  logout: async () => {
+    const result = await webAuthRequest<{ ok: boolean }>("/logout", { method: "POST", body: "{}" });
+    webCsrfToken = null;
+    return result;
+  },
 };
 
 
@@ -1526,11 +1558,12 @@ export const api = {
   createConversation: async (projectId: string, model?: { model_profile_id: string; model_id?: string | null }) => IS_WEB_MODE
     ? webConversationAsDesktopConversation((await webCatalogRequest<{ conversation: WebConversationSummary }>(`/projects/${encodeURIComponent(projectId)}/conversations`, { method: "POST", body: JSON.stringify(model || {}) })).conversation)
     : request<Conversation>(`/projects/${projectId}/conversations`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(model || {}) }, false, false, validateConversation),
-  conversation: (id: string) => IS_WEB_MODE
-    ? webCatalogRequest<unknown>(`/conversations/${encodeURIComponent(id)}`).then(webDetailAsDesktopDetail)
-    : request<Detail>(`/conversations/${id}`, undefined, false, false, validateDetail),
+  conversation: (id: string, signal?: AbortSignal) => IS_WEB_MODE
+    ? webCatalogRequest<unknown>(`/conversations/${encodeURIComponent(id)}`, signal ? { signal } : undefined).then(webDetailAsDesktopDetail)
+    : request<Detail>(`/conversations/${id}`, signal ? { signal } : undefined, false, false, validateDetail),
   runtimeEvents: (handler: (event: RuntimeRunEvent) => void): RunEventStream => {
     const stream = new EventSource(IS_WEB_MODE ? `${API}/api/web/v1/events` : `${API}/events`, { withCredentials: IS_WEB_MODE });
+    stream.onopen = () => handler({ kind: "workspace.sync" });
     stream.onmessage = (message) => {
       try {
         const parsed = JSON.parse((message as MessageEvent).data) as RuntimeRunEvent;

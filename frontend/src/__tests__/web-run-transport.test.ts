@@ -83,4 +83,41 @@ describe("web run transport", () => {
     expect(urls.some((url) => url.includes("/api/web/v1/projects/project%2F1/permission-policy"))).toBe(true);
     expect(urls.filter((url) => url.includes("/runs/run%2F1/")).every((url) => url.includes("/api/web/v1/runs/"))).toBe(true);
   });
+
+  it("reuses one CSRF token across concurrent writes", async () => {
+    vi.resetModules();
+    vi.doMock("../product", async (importOriginal) => ({
+      ...(await importOriginal<typeof import("../product")>()),
+      IS_WEB_MODE: true,
+    }));
+
+    const csrfToken = "stable-csrf-token";
+    const writeHeaders: Array<Headers> = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/web/v1/auth/csrf")) {
+        return new Response(JSON.stringify({ csrf_token: csrfToken }));
+      }
+      if (init?.method === "POST") writeHeaders.push(new Headers(init.headers));
+      if (url.endsWith("/messages")) {
+        return new Response(JSON.stringify({
+          message: { id: "message-1" },
+          run: { id: "run-1" },
+          queued: false,
+        }));
+      }
+      return new Response(JSON.stringify({}));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { api } = await import("../api");
+    await Promise.all([
+      api.send("conversation-1", "Mobile PoC SSE check"),
+      api.contextUsage("conversation-1", "Mobile PoC SSE check"),
+    ]);
+
+    expect(fetchMock.mock.calls.filter(([input]) => String(input).endsWith("/api/web/v1/auth/csrf"))).toHaveLength(1);
+    expect(writeHeaders).toHaveLength(2);
+    expect(writeHeaders.map((headers) => headers.get("X-HydroAgent-CSRF"))).toEqual([csrfToken, csrfToken]);
+  });
 });

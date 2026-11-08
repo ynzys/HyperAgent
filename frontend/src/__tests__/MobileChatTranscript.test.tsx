@@ -1,0 +1,126 @@
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { api, type Approval, type Detail, type RunEvent } from "../api";
+import { MobileChatTranscript } from "../MobileChatTranscript";
+import { LOCALE_STORAGE_KEY } from '../i18n/locale-resolver';
+import { I18nProvider } from "../i18n";
+import { ATTACHMENT_MARKER_PREFIX } from "../product";
+
+const detail: Detail = {
+  conversation: { id: "c1", project_id: "p1", title: "Chat" } as Detail["conversation"],
+  messages: [
+    { id: "u1", role: "user", content: "Question", created_at: "now", state: "complete", run_id: "r1" },
+    { id: "a1", role: "assistant", content: "", created_at: "now", state: "streaming", run_id: "r1" },
+  ],
+  runs: [{ id: "r1", trigger_message_id: "u1", sequence: 1, status: "running", capability_summary: null, side_effect_event_count: 0 }],
+  approvals: [], artifacts: [],
+};
+const props = { modelLabel: "Test model", sending: false, formatTime: () => "12:00", decidingApprovalId: null, onDecideApproval: vi.fn() };
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); localStorage.clear(); });
+
+describe("mobile execution feedback", () => {
+  it("shows attachment-only messages, hides internal markers and opens an image preview", () => {
+    const attachment = { id: "11111111-1111-1111-1111-111111111111", original_name: "photo.png", kind: "image" as const, media_type: "image/png", byte_size: 2048, width: 100, height: 100, created_at: "now" };
+    const imageDetail = { ...detail, runs: [], messages: [{ ...detail.messages[0], content: `[[${ATTACHMENT_MARKER_PREFIX}:${attachment.id}]]`, attachments: [attachment] }] };
+    const { container, rerender } = render(<I18nProvider><MobileChatTranscript {...props} detail={imageDetail} /></I18nProvider>);
+    expect(screen.getByRole("img", { name: "photo.png" })).toBeInTheDocument();
+    expect(container.textContent).not.toContain(ATTACHMENT_MARKER_PREFIX);
+    fireEvent.click(screen.getByRole("button", { name: /photo.png/ }));
+    expect(screen.getByRole("dialog", { name: "photo.png" })).toBeInTheDocument();
+    expect(screen.getByText("2.0 KB")).toBeInTheDocument();
+    rerender(<I18nProvider><MobileChatTranscript {...props} detail={{ ...imageDetail, conversation: { ...detail.conversation, id: "other" } }} /></I18nProvider>);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("keeps assistant file attachments without text and previews text as plain content", async () => {
+    const attachment = { id: "notes", original_name: "notes.txt", kind: "file" as const, media_type: "text/plain", byte_size: 12, width: null, height: null, created_at: "now" };
+    const fetch = vi.fn().mockResolvedValue(new Response("<b>Plain text</b>"));
+    vi.stubGlobal("fetch", fetch);
+    render(<I18nProvider><MobileChatTranscript {...props} detail={{ ...detail, runs: [], messages: [{ ...detail.messages[1], content: "", state: "complete", attachments: [attachment] }] }} /></I18nProvider>);
+    fireEvent.click(screen.getByRole("button", { name: /notes.txt/ }));
+    expect(await screen.findByText("<b>Plain text</b>")).toBeInTheDocument();
+    expect(document.querySelector(".mobile-attachment-preview b")).toBeNull();
+    expect(fetch).toHaveBeenCalledWith(api.attachmentBlobUrl("notes"), expect.objectContaining({ credentials: "include", signal: expect.any(AbortSignal) }));
+  });
+
+  it("shows an unavailable image clearly and renders audio/video controls", () => {
+    const base = { id: "media", original_name: "media", byte_size: 100, width: null, height: null, created_at: "now" };
+    render(<I18nProvider><MobileChatTranscript {...props} detail={{ ...detail, runs: [], messages: [{ ...detail.messages[0], content: "", attachments: [
+      { ...base, id: "image", original_name: "missing.png", media_type: "image/png" },
+      { ...base, id: "audio", original_name: "clip.mp3", media_type: "audio/mpeg" },
+      { ...base, id: "video", original_name: "clip.mp4", media_type: "video/mp4" },
+    ] }] }} /></I18nProvider>);
+    fireEvent.error(screen.getByRole("img", { name: "missing.png" }));
+    expect(screen.getByRole("button", { name: /missing.png/ })).toBeDisabled();
+    expect(document.querySelector("audio")).toHaveAttribute("controls");
+    expect(document.querySelector("video")).toHaveAttribute("controls");
+    expect(document.querySelector("video")).not.toHaveAttribute("autoplay");
+  });
+
+  it("reports failed attachment reads and explains unsupported document previews", async () => {
+    const attachment = { id: "notes", original_name: "notes.txt", kind: "file" as const, media_type: "text/plain", byte_size: 12, width: null, height: null, created_at: "now" };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("", { status: 404 })));
+    const { unmount } = render(<I18nProvider><MobileChatTranscript {...props} detail={{ ...detail, runs: [], messages: [{ ...detail.messages[0], attachments: [attachment] }] }} /></I18nProvider>);
+    fireEvent.click(screen.getByRole("button", { name: /notes.txt/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("notes.txt");
+    unmount();
+    render(<I18nProvider><MobileChatTranscript {...props} detail={{ ...detail, runs: [], messages: [{ ...detail.messages[0], attachments: [{ ...attachment, original_name: "report.docx", media_type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" }] }] }} /></I18nProvider>);
+    fireEvent.click(screen.getByRole("button", { name: /report.docx/ }));
+    expect(screen.getByText(/此格式暂不支持应用内预览/)).toBeInTheDocument();
+  });
+
+  it.each([["queued", "等待执行"], ["resolving", "正在准备回复"], ["resuming", "审批后继续"]])("describes the %s phase without an empty answer", (status, label) => {
+    vi.spyOn(api, "events").mockReturnValue({ close: vi.fn() });
+    const { container } = render(<I18nProvider><MobileChatTranscript {...props} detail={{ ...detail, runs: [{ ...detail.runs[0], status }] }} /></I18nProvider>);
+    expect(screen.getByRole("status")).toHaveTextContent(label);
+    expect(container.querySelector(".is-assistant")).toBeNull();
+  });
+
+  it("replaces the blank answer with thinking, live tool activity and a collapsed shared process", () => {
+    let emit!: (event: RunEvent) => void;
+    vi.spyOn(api, "events").mockImplementation((_id, callback) => { emit = callback; return { close: vi.fn() }; });
+    const { container } = render(<I18nProvider><MobileChatTranscript {...props} detail={detail} /></I18nProvider>);
+    expect(screen.getByRole("status")).toHaveTextContent("思考中");
+    expect(container.querySelector(".is-assistant")).toBeNull();
+    expect(screen.queryByText("Test model")).not.toBeInTheDocument();
+    const toggle = screen.getByRole("button", { name: "显示过程" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    act(() => emit({ kind: "tool.started", sequence: 1, payload: { tool_call_id: "t1", tool: { name: "read_file" } } }));
+    expect(screen.getByRole("status")).toHaveTextContent("正在执行 read_file");
+    act(() => emit({ kind: "tool.completed", sequence: 2, payload: { tool_call_id: "t1", tool: { name: "read_file" } } }));
+    expect(screen.getByRole("status")).toHaveTextContent("思考中");
+    expect(screen.getByText("已完成 1 项工具调用")).toBeInTheDocument();
+    act(() => emit({ kind: "assistant_reasoning", sequence: 3, payload: { text: "Private reasoning text" } }));
+    fireEvent.click(toggle);
+    expect(screen.getByText("read_file")).toBeInTheDocument();
+    expect(screen.queryByText("Private reasoning text")).not.toBeInTheDocument();
+  });
+
+  it("keeps the streamed answer visible and removes active feedback on completion", () => {
+    vi.spyOn(api, "events").mockReturnValue({ close: vi.fn() });
+    const answer = { ...detail, messages: [detail.messages[0], { ...detail.messages[1], content: "Visible reply" }] };
+    const { rerender, container } = render(<I18nProvider><MobileChatTranscript {...props} detail={answer} /></I18nProvider>);
+    expect(screen.getByText("Visible reply")).toBeInTheDocument();
+    expect(screen.getByText("Test model")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("模型正在响应");
+    rerender(<I18nProvider><MobileChatTranscript {...props} detail={{ ...answer, runs: [{ ...detail.runs[0], status: "succeeded" }] }} /></I18nProvider>);
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(container.querySelectorAll(".is-assistant")).toHaveLength(1);
+    expect(screen.getByText("Visible reply")).toBeInTheDocument();
+  });
+
+  it("shows actionable approvals and disables repeated decisions", () => {
+    vi.spyOn(api, "events").mockReturnValue({ close: vi.fn() });
+    const approval = { id: "approval1", run_id: "r1", status: "pending", action_payload: { tools: [{ name: "write_file", args: { path: "notes.txt" } }] } } as unknown as Approval;
+    const waiting = { ...detail, runs: [{ ...detail.runs[0], status: "waiting_approval" }], approvals: [approval] };
+    const decide = vi.fn();
+    const { rerender } = render(<I18nProvider><MobileChatTranscript {...props} detail={waiting} onDecideApproval={decide} /></I18nProvider>);
+    expect(screen.getByRole("status")).toHaveTextContent("等待审批");
+    fireEvent.click(screen.getByRole("button", { name: "批准" }));
+    expect(decide).toHaveBeenCalledWith("approval1", "approve");
+    rerender(<I18nProvider><MobileChatTranscript {...props} detail={waiting} decidingApprovalId="approval1" onDecideApproval={decide} /></I18nProvider>);
+    expect(screen.getByRole("button", { name: "批准" })).toBeDisabled();
+  });
+});
+
+beforeEach(() => localStorage.setItem(LOCALE_STORAGE_KEY, 'zh-CN'));

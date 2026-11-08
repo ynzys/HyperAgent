@@ -1,9 +1,11 @@
 import { createContext, type ReactNode, useContext, useMemo, useState } from "react";
-import { browserLocales, LOCALE_STORAGE_KEY, readLocalePreference, resolveLocale } from "./locale-resolver";
+import { browserLocales, LOCALE_STORAGE_KEY, MOBILE_LOCALE_STORAGE_KEY, readLocalePreference, readMobileLocalePreference, resolveLocale } from "./locale-resolver";
 import { enUS } from "./locales/en-US";
 import { zhCN } from "./locales/zh-CN";
 import { type Locale, type LocalePreference, type MessageCatalog, type MessageValues } from "./types";
-import { PRODUCT_NAME } from "../product";
+import { PRODUCT_NAME, viteEnvName } from "../product";
+
+const IS_MOBILE_APP = import.meta.env[viteEnvName("MOBILE_APP")] === "true";
 
 export type MessageKey = keyof typeof enUS;
 
@@ -46,14 +48,17 @@ const defaultI18nContext: I18nContextValue = {
 const I18nContext = createContext<I18nContextValue>(defaultI18nContext);
 
 export function I18nProvider({ children }: { children: ReactNode }) {
-  const [preference, updatePreference] = useState<LocalePreference>(() => readLocalePreference(typeof window === "undefined" ? null : window.localStorage));
+  const [preference, updatePreference] = useState<LocalePreference>(() => {
+    const storage = typeof window === "undefined" ? null : window.localStorage;
+    return IS_MOBILE_APP ? readMobileLocalePreference(storage) : readLocalePreference(storage);
+  });
   const locale = resolveLocale(preference, browserLocales());
   const value = useMemo<I18nContextValue>(() => ({
     locale,
     preference,
     setPreference(nextPreference) {
       updatePreference(nextPreference);
-      if (typeof window !== "undefined") window.localStorage.setItem(LOCALE_STORAGE_KEY, nextPreference);
+      if (typeof window !== "undefined") window.localStorage.setItem(IS_MOBILE_APP ? MOBILE_LOCALE_STORAGE_KEY : LOCALE_STORAGE_KEY, nextPreference);
     },
     t(key, values) {
       return formatMessage(catalogs[locale][key] || enUS[key], values);

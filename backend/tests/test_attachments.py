@@ -52,6 +52,16 @@ def test_decompression_bomb_is_reported_as_invalid_image(monkeypatch):
         normalize_image(b"large image header")
 
 
+def test_png_checksum_failure_is_reported_as_invalid_image():
+    content = bytearray(png_bytes())
+    # Corrupt the IDAT checksum while preserving a recognizable PNG header.
+    chunk_type = content.index(b"IDAT")
+    chunk_size = int.from_bytes(content[chunk_type - 4:chunk_type], "big")
+    content[chunk_type + 4 + chunk_size] ^= 0xFF
+    with pytest.raises(InvalidImage, match="not a readable image"):
+        normalize_image(bytes(content))
+
+
 def attachment_context(tmp_path: Path):
     workspace = tmp_path / "workspace"
     workspace.mkdir()

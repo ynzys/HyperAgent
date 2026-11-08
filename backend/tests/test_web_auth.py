@@ -17,6 +17,7 @@ from app.web_auth import (
     RegistrationEmailSender,
     SlidingWindowLimiter,
     SmtpDeliveryError,
+    _csrf_valid,
     _platform_agents_from_snapshot,
     _service_access_key_scope,
     create_web_auth_router,
@@ -32,6 +33,24 @@ from app.models import Run, RunStatus
 
 
 ORIGIN = "http://testserver"
+
+
+def test_csrf_origin_allows_only_public_and_explicitly_configured_origins():
+    def request(origin, allowed_origins=None):
+        state = SimpleNamespace(web_public_origin=ORIGIN)
+        if allowed_origins is not None:
+            state.web_csrf_origins = allowed_origins
+        return SimpleNamespace(
+            app=SimpleNamespace(state=state),
+            cookies={"csrf": "token"},
+            headers={"origin": origin, "x-hydroagent-csrf": "token"},
+            state=SimpleNamespace(web_service_access_key=None),
+        )
+
+    assert _csrf_valid(request(ORIGIN), "csrf")
+    assert not _csrf_valid(request("http://10.0.2.2"), "csrf")
+    assert _csrf_valid(request("http://10.0.2.2", {ORIGIN, "http://10.0.2.2"}), "csrf")
+    assert not _csrf_valid(request("http://attacker.test", {ORIGIN, "http://10.0.2.2"}), "csrf")
 
 
 def test_platform_agent_authorization_uses_frozen_profile_scopes():
@@ -902,6 +921,11 @@ def test_web_runtime_event_stream_is_authenticated_and_owner_scoped(tmp_path):
         alice_id = _active_account(identity, client, login="alice")
         identity.set_project_owner("project-a", alice_id)
 
+        runtime_service.events_to_publish[-1:-1] = [
+            {"kind": "workspace.catalog.changed", "account_id": "someone-else", "project_id": "deleted-private-project"},
+            {"kind": "workspace.catalog.changed", "account_id": alice_id, "project_id": "deleted-project", "conversation_id": "deleted-chat", "secret": "never expose"},
+        ]
+
         response = client.get("/api/web/v1/events")
         assert response.status_code == 200
         frames = [json.loads(line.removeprefix("data: ")) for line in response.text.splitlines() if line.startswith("data: ")]
@@ -911,7 +935,7 @@ def test_web_runtime_event_stream_is_authenticated_and_owner_scoped(tmp_path):
             "conversation_id": "chat-a",
             "run_id": "run-a",
             "status": "succeeded",
-        }]
+        }, {"kind": "workspace.catalog.changed", "project_id": "deleted-project", "conversation_id": "deleted-chat"}]
         assert runtime_service.subscriber is None
     finally:
         client.close()
@@ -963,7 +987,12 @@ def test_web_project_and_conversation_lifecycle_is_owner_scoped(tmp_path):
     first = runtime.create_conversation(project.id)
     second = runtime.create_conversation(project.id)
 
+    published = []
+
     class _LifecycleService:
+        def publish_workspace_event(self, kind, **payload):
+            published.append({"kind": kind, **payload})
+
         async def rename_conversation(self, conversation_id, title):
             return runtime.rename_conversation(conversation_id, title)
 
@@ -1012,6 +1041,7 @@ def test_web_project_and_conversation_lifecycle_is_owner_scoped(tmp_path):
             f"/api/web/v1/conversations/{first.id}", headers=_csrf(client), json={"title": "intrusion"},
         ).status_code == 404
         assert runtime.project(project.id).archived is False
+        assert published == []
 
         client.cookies.clear()
         client.cookies.set("hydroagent_dev_session", alice_session)
@@ -1071,6 +1101,10 @@ def test_web_project_and_conversation_lifecycle_is_owner_scoped(tmp_path):
         assert deleted_project.status_code == 200
         assert project.id not in identity.owned_project_ids(alice_id)
         assert client.get(f"/api/web/v1/projects/{project.id}").status_code == 404
+        assert len(published) == 9
+        assert all(event["account_id"] == alice_id and event["kind"] == "workspace.catalog.changed" for event in published)
+        assert published[-2]["conversation_id"] == first.id
+        assert published[-1]["project_id"] == project.id
     finally:
         client.close()
         identity.close()
@@ -1714,6 +1748,7 @@ def test_registration_verification_login_and_logout_cookie_lifecycle(tmp_path):
         })
         assert login.status_code == 200
         assert "hydroagent_dev_session" in login.headers["set-cookie"]
+        assert "Max-Age=28800" in login.headers["set-cookie"]
         assert client.cookies.get("hydroagent_dev_session")
         me = client.get("/api/web/v1/auth/me")
         assert me.status_code == 200

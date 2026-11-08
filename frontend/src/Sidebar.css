@@ -359,7 +359,9 @@
 .theme-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 @media (max-width: 570px) {
-  .navigation-rail { grid-row: 1; grid-column: 1; min-height: 0; height: auto; border-right: 0; border-bottom: 1px solid var(--border-subtle); }
-  .tree { display: none; }
+  .shell:not(.sidebar-collapsed) .navigation-rail { position: absolute; inset: 0; z-index: 70; width: 100%; height: 100%; grid-row: 1; grid-column: 1; border: 0; }
+  .shell:not(.sidebar-collapsed) .workbench { display: none; }
+  .shell.sidebar-collapsed .navigation-rail { display: none; }
+  .shell.sidebar-collapsed .workbench { grid-row: 1; grid-column: 1; }
   .project-list { flex: 1 1 auto; min-height: 0; }
 }

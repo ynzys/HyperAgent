@@ -35,9 +35,7 @@ describe("Web attachment API", () => {
       .mockResolvedValueOnce(new Response(JSON.stringify({ items: [] }), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ csrf_token: "csrf-create-key" }), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ access_key: "ha.key.secret", item: { id: "key" } }), { status: 200 }))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ csrf_token: "csrf-update-key" }), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ item: { id: "key", scopes: ["runs:read"] } }), { status: 200 }))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ csrf_token: "csrf-revoke-key" }), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ item: { id: "key", status: "revoked" } }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
 
@@ -50,16 +48,15 @@ describe("Web attachment API", () => {
     expect(fetchMock).toHaveBeenNthCalledWith(3, `${window.location.origin}/api/web/v1/me/access-keys`, expect.objectContaining({ method: "POST", credentials: "include" }));
     expect(fetchMock.mock.calls[2][1]?.headers).toBeInstanceOf(Headers);
     expect((fetchMock.mock.calls[2][1]?.headers as Headers).get("X-HydroAgent-CSRF")).toBe("csrf-create-key");
-    expect(fetchMock).toHaveBeenNthCalledWith(5, `${window.location.origin}/api/web/v1/me/access-keys/key%2F1`, expect.objectContaining({ method: "PUT", credentials: "include", body: JSON.stringify({ password: "password", scopes: ["runs:read"] }) }));
-    expect((fetchMock.mock.calls[4][1]?.headers as Headers).get("X-HydroAgent-CSRF")).toBe("csrf-update-key");
-    expect(fetchMock).toHaveBeenNthCalledWith(7, `${window.location.origin}/api/web/v1/me/access-keys/key%2F1/revoke`, expect.objectContaining({ method: "POST", credentials: "include" }));
+    expect(fetchMock).toHaveBeenNthCalledWith(4, `${window.location.origin}/api/web/v1/me/access-keys/key%2F1`, expect.objectContaining({ method: "PUT", credentials: "include", body: JSON.stringify({ password: "password", scopes: ["runs:read"] }) }));
+    expect((fetchMock.mock.calls[3][1]?.headers as Headers).get("X-HydroAgent-CSRF")).toBe("csrf-create-key");
+    expect(fetchMock).toHaveBeenNthCalledWith(5, `${window.location.origin}/api/web/v1/me/access-keys/key%2F1/revoke`, expect.objectContaining({ method: "POST", credentials: "include" }));
   });
 
   it("routes manual compaction and approval decisions through CSRF protected Web APIs", async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(new Response(JSON.stringify({ csrf_token: "csrf-compact" }), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ compacted: true, summarized_message_count: 4 }), { status: 200 }))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ csrf_token: "csrf-approval" }), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ approval: {}, run: {} }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
 
@@ -70,11 +67,11 @@ describe("Web attachment API", () => {
       `${window.location.origin}/api/web/v1/conversations/chat%2F1/compact`,
       expect.objectContaining({ credentials: "include", method: "POST" }),
     );
-    expect(fetchMock).toHaveBeenNthCalledWith(4,
+    expect(fetchMock).toHaveBeenNthCalledWith(3,
       `${window.location.origin}/api/web/v1/approvals/approval%2F1/decision`,
       expect.objectContaining({ credentials: "include", method: "POST", body: JSON.stringify({ decision: "approve" }) }),
     );
-    expect(new Headers((fetchMock.mock.calls[3][1] as RequestInit).headers).get("X-HydroAgent-CSRF")).toBe("csrf-approval");
+    expect(new Headers((fetchMock.mock.calls[2][1] as RequestInit).headers).get("X-HydroAgent-CSRF")).toBe("csrf-compact");
   });
 
   it("uploads multipart content through the session API with CSRF and cookies", async () => {
@@ -115,7 +112,6 @@ describe("Web attachment API", () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(new Response(JSON.stringify({ csrf_token: "csrf-archive" }), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ name: "skill", scope: "global" }), { status: 200 }))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ csrf_token: "csrf-agent-archive" }), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ name: "agent", scope: "project" }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
     const skillFile = new File(["skill"], "skill.zip", { type: "application/zip" });
@@ -125,8 +121,8 @@ describe("Web attachment API", () => {
     await expect(api.uploadAgentArchive({ scope: "project", file: agentFile, project_id: "project/1" })).resolves.toMatchObject({ name: "agent" });
 
     expect(fetchMock).toHaveBeenNthCalledWith(2, `${window.location.origin}/api/web/v1/admin/catalog/skills/install-upload`, expect.objectContaining({ method: "POST", body: expect.any(FormData), credentials: "include" }));
-    expect(fetchMock).toHaveBeenNthCalledWith(4, `${window.location.origin}/api/web/v1/admin/catalog/agents/install-upload`, expect.objectContaining({ method: "POST", body: expect.any(FormData), credentials: "include" }));
-    for (const [, init] of fetchMock.mock.calls.filter((_, index) => index === 1 || index === 3)) {
+    expect(fetchMock).toHaveBeenNthCalledWith(3, `${window.location.origin}/api/web/v1/admin/catalog/agents/install-upload`, expect.objectContaining({ method: "POST", body: expect.any(FormData), credentials: "include" }));
+    for (const [, init] of fetchMock.mock.calls.filter((_, index) => index === 1 || index === 2)) {
       expect(new Headers(init.headers).has("Content-Type")).toBe(false);
       expect(new Headers(init.headers).has("X-HydroAgent-CSRF")).toBe(true);
     }
@@ -141,7 +137,7 @@ describe("Web attachment API", () => {
   it("does not fall back to desktop-only filesystem and process streams in Web mode", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
-    const streams: Array<{ url: string; options?: EventSourceInit; onmessage: ((event: MessageEvent) => void) | null; close: ReturnType<typeof vi.fn> }> = [];
+    const streams: Array<{ url: string; options?: EventSourceInit; onopen?: (() => void) | null; onmessage: ((event: MessageEvent) => void) | null; close: ReturnType<typeof vi.fn> }> = [];
     vi.stubGlobal("EventSource", class {
       onmessage: ((event: MessageEvent) => void) | null = null;
       close = vi.fn();
@@ -154,6 +150,8 @@ describe("Web attachment API", () => {
     const runtimeStream = api.runtimeEvents(onRuntimeEvent);
     expect(streams[0].url).toBe(`${window.location.origin}/api/web/v1/events`);
     expect(streams[0].options).toEqual({ withCredentials: true });
+    streams[0].onopen?.();
+    expect(onRuntimeEvent).toHaveBeenCalledWith({ kind: "workspace.sync" });
     streams[0].onmessage?.({ data: JSON.stringify({ kind: "run.finished", conversation_id: "chat-1", status: "succeeded" }) } as MessageEvent);
     expect(onRuntimeEvent).toHaveBeenCalledWith(expect.objectContaining({ kind: "run.finished", conversation_id: "chat-1" }));
     runtimeStream.close();
@@ -183,9 +181,7 @@ describe("Web attachment API", () => {
     const conversation = { id: "chat-1", project_id: "project-1", title: "Renamed", lifecycle_state: "active", updated_at: null, active_run_status: null };
     const fetchMock = vi.fn();
     for (const body of [
-      { csrf_token: "csrf-1" }, project,
-      { csrf_token: "csrf-2" }, conversation,
-      { csrf_token: "csrf-3" }, [conversation],
+      { csrf_token: "csrf-1" }, project, conversation, [conversation],
     ]) fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(body), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
 
@@ -197,11 +193,11 @@ describe("Web attachment API", () => {
       `${window.location.origin}/api/web/v1/projects/project%2F1/archive`,
       expect.objectContaining({ credentials: "include", method: "POST" }),
     );
-    expect(fetchMock).toHaveBeenNthCalledWith(4,
+    expect(fetchMock).toHaveBeenNthCalledWith(3,
       `${window.location.origin}/api/web/v1/conversations/chat%2F1`,
       expect.objectContaining({ credentials: "include", method: "PATCH" }),
     );
-    expect(fetchMock).toHaveBeenNthCalledWith(6,
+    expect(fetchMock).toHaveBeenNthCalledWith(4,
       `${window.location.origin}/api/web/v1/projects/project%2F1/conversations/order`,
       expect.objectContaining({ credentials: "include", method: "PUT" }),
     );
@@ -232,9 +228,7 @@ describe("Web attachment API", () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(new Response(JSON.stringify({ csrf_token: "csrf-save" }), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ path: "notes.md", revision: "2:12" }), { status: 200 }))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ csrf_token: "csrf-rename" }), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ path: "renamed.md", name: "renamed.md", kind: "file" }), { status: 200 }))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ csrf_token: "csrf-delete" }), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
 
@@ -248,11 +242,11 @@ describe("Web attachment API", () => {
       `${window.location.origin}/api/web/v1/projects/project%2F1/resources/content`,
       expect.objectContaining({ credentials: "include", method: "PUT" }),
     );
-    expect(fetchMock).toHaveBeenNthCalledWith(4,
+    expect(fetchMock).toHaveBeenNthCalledWith(3,
       `${window.location.origin}/api/web/v1/projects/project%2F1/resources/rename`,
       expect.objectContaining({ credentials: "include", method: "POST" }),
     );
-    expect(fetchMock).toHaveBeenNthCalledWith(6,
+    expect(fetchMock).toHaveBeenNthCalledWith(4,
       `${window.location.origin}/api/web/v1/projects/project%2F1/resources?path=renamed.md`,
       expect.objectContaining({ credentials: "include", method: "DELETE" }),
     );

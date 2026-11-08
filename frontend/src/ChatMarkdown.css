@@ -1,0 +1,20 @@
+.message-markdown {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Keep wide equations inside their message, with the entire formula reachable. */
+.message-markdown .katex-display {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 2px 0;
+  white-space: normal;
+}
+
+.message-markdown .katex-display > .katex {
+  display: block;
+  width: max-content;
+  min-width: 100%;
+  white-space: nowrap;
+}

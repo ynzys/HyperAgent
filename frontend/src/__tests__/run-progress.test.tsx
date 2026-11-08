@@ -96,10 +96,11 @@ describe("live run progress", () => {
   });
 
   it("does not advance after a terminal event while the final refresh is pending", () => {
+    vi.spyOn(api, "conversation").mockReturnValue(new Promise(() => {}));
     const { result, emit } = setup();
     emit({ kind: "completed", sequence: 1, payload: {} });
     emit({ kind: "assistant_reasoning", sequence: 2, payload: { text: "late" } });
-    expect(result.current.state.conversation?.runs[0].status).toBe("resolving");
+    expect(result.current.state.conversation?.runs[0].status).toBe("succeeded");
   });
 
   it("respects a pending approval even before the run status catches up", () => {

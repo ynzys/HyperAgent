@@ -79,6 +79,7 @@ from .attachments.image_validation import InvalidImage, MAX_IMAGE_BYTES
 logger = logging.getLogger("hydroagent.web_auth")
 SESSION_COOKIE = "__Host-hydroagent_session"
 CSRF_COOKIE = "__Host-hydroagent_csrf"
+SESSION_COOKIE_MAX_AGE_SECONDS = 8 * 60 * 60
 _CSRF_HEADER = "x-hydroagent-csrf"
 _GENERIC_REGISTER_MESSAGE = "If registration can proceed, check the supplied address for next steps."
 _BUSINESS_CONTEXT_MARKER = "<business-context>\n"
@@ -814,6 +815,11 @@ def create_web_auth_router(
     register_identity_limit = SlidingWindowLimiter(limit=3, window_seconds=3600)
     account_run_locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
 
+    def notify_catalog_change(account_id: str, project_id: str, conversation_id: str | None = None) -> None:
+        publish = getattr(runtime_service, "publish_workspace_event", None)
+        if publish is not None:
+            publish("workspace.catalog.changed", project_id=project_id, conversation_id=conversation_id, source="web", account_id=account_id)
+
     def project_payload(project) -> dict[str, object]:
         return {
             "id": project.id,
@@ -1223,8 +1229,8 @@ def create_web_auth_router(
             return {"mfa_required": True, "challenge_token": challenge_token}
         assert session_token is not None
         csrf_token = secrets.token_urlsafe(32)
-        response.set_cookie(session_cookie, session_token, httponly=True, secure=secure_cookies, samesite="lax", path="/")
-        response.set_cookie(csrf_cookie, csrf_token, httponly=False, secure=secure_cookies, samesite="lax", path="/")
+        response.set_cookie(session_cookie, session_token, max_age=SESSION_COOKIE_MAX_AGE_SECONDS, httponly=True, secure=secure_cookies, samesite="lax", path="/")
+        response.set_cookie(csrf_cookie, csrf_token, max_age=SESSION_COOKIE_MAX_AGE_SECONDS, httponly=False, secure=secure_cookies, samesite="lax", path="/")
         response.headers["Cache-Control"] = "no-store"
         return {"account": _account_payload(account), "csrf_token": csrf_token}
 
@@ -1239,8 +1245,8 @@ def create_web_auth_router(
             raise HTTPException(401, "MFA authentication failed")
         account, session_token = result
         csrf_token = secrets.token_urlsafe(32)
-        response.set_cookie(session_cookie, session_token, httponly=True, secure=secure_cookies, samesite="lax", path="/")
-        response.set_cookie(csrf_cookie, csrf_token, httponly=False, secure=secure_cookies, samesite="lax", path="/")
+        response.set_cookie(session_cookie, session_token, max_age=SESSION_COOKIE_MAX_AGE_SECONDS, httponly=True, secure=secure_cookies, samesite="lax", path="/")
+        response.set_cookie(csrf_cookie, csrf_token, max_age=SESSION_COOKIE_MAX_AGE_SECONDS, httponly=False, secure=secure_cookies, samesite="lax", path="/")
         response.headers["Cache-Control"] = "no-store"
         return {"account": _account_payload(account), "csrf_token": csrf_token}
 
@@ -1672,6 +1678,7 @@ def create_web_auth_router(
                 project = await asyncio.to_thread(runtime_store.rename_project, project.id, display_name)
             await asyncio.to_thread(store.set_project_owner, project.id, account.id)
             conversations = await asyncio.to_thread(runtime_store.conversations, project.id)
+            notify_catalog_change(account.id, project.id)
             return {"project": project_payload(project), "conversations": [conversation_payload(item) for item in conversations]}
         except (ValueError, OSError) as exc:
             raise HTTPException(400, "Unable to create project") from exc
@@ -1692,6 +1699,7 @@ def create_web_auth_router(
         await require_owned_project(account, project_id, request)
         try:
             project = await asyncio.to_thread(runtime_store.rename_project, project_id, body.name)
+            notify_catalog_change(account.id, project_id)
             return project_payload(project)
         except KeyError as exc:
             raise HTTPException(404, "Project not found") from exc
@@ -1708,6 +1716,7 @@ def create_web_auth_router(
         await require_owned_project(account, project_id, request)
         try:
             project = await asyncio.to_thread(runtime_store.archive_project, project_id)
+            notify_catalog_change(account.id, project_id)
             return project_payload(project)
         except KeyError as exc:
             raise HTTPException(404, "Project not found") from exc
@@ -1724,6 +1733,7 @@ def create_web_auth_router(
         await require_owned_project(account, project_id, request)
         try:
             project = await asyncio.to_thread(runtime_store.restore_project, project_id)
+            notify_catalog_change(account.id, project_id)
             return project_payload(project)
         except KeyError as exc:
             raise HTTPException(404, "Project not found") from exc
@@ -1739,7 +1749,9 @@ def create_web_auth_router(
         if runtime_service is None:
             raise HTTPException(503, "Project lifecycle is unavailable")
         try:
-            return project_payload(await runtime_service.remove_project(project_id))
+            project = await runtime_service.remove_project(project_id)
+            notify_catalog_change(account.id, project_id)
+            return project_payload(project)
         except KeyError as exc:
             raise HTTPException(404, "Project not found") from exc
         except RuntimeError as exc:
@@ -1755,6 +1767,7 @@ def create_web_auth_router(
             raise HTTPException(503, "Project catalog is unavailable")
         try:
             project = await asyncio.to_thread(runtime_store.restore_project_to_list, project_id)
+            notify_catalog_change(account.id, project_id)
             return project_payload(project)
         except KeyError as exc:
             raise HTTPException(404, "Project not found") from exc
@@ -1772,6 +1785,7 @@ def create_web_auth_router(
         try:
             await runtime_service.delete_project(project_id)
             await asyncio.to_thread(store.delete_project_owner, project_id)
+            notify_catalog_change(account.id, project_id)
             return {"ok": True}
         except KeyError as exc:
             raise HTTPException(404, "Project not found") from exc
@@ -3262,6 +3276,7 @@ def create_web_auth_router(
                 model_profile_id,
                 model_id,
             )
+            notify_catalog_change(account.id, project_id, item.id)
             return {"conversation": conversation_payload(item)}
         except KeyError as exc:
             raise HTTPException(404, "Project not found") from exc
@@ -3292,6 +3307,7 @@ def create_web_auth_router(
             raise HTTPException(503, "Conversation lifecycle is unavailable")
         try:
             item = await runtime_service.rename_conversation(conversation_id, body.title)
+            notify_catalog_change(account.id, item.project_id, conversation_id)
             return conversation_payload(item)
         except KeyError as exc:
             raise HTTPException(404, "Conversation not found") from exc
@@ -3307,7 +3323,9 @@ def create_web_auth_router(
         if runtime_service is None:
             raise HTTPException(503, "Conversation lifecycle is unavailable")
         try:
-            return conversation_payload(await runtime_service.archive_conversation(conversation_id))
+            item = await runtime_service.archive_conversation(conversation_id)
+            notify_catalog_change(account.id, item.project_id, conversation_id)
+            return conversation_payload(item)
         except KeyError as exc:
             raise HTTPException(404, "Conversation not found") from exc
         except RuntimeError as exc:
@@ -3322,7 +3340,9 @@ def create_web_auth_router(
         if runtime_service is None:
             raise HTTPException(503, "Conversation lifecycle is unavailable")
         try:
-            return conversation_payload(await runtime_service.restore_conversation(conversation_id))
+            item = await runtime_service.restore_conversation(conversation_id)
+            notify_catalog_change(account.id, item.project_id, conversation_id)
+            return conversation_payload(item)
         except KeyError as exc:
             raise HTTPException(404, "Conversation not found") from exc
         except RuntimeError as exc:
@@ -3333,11 +3353,12 @@ def create_web_auth_router(
         account = await _authenticated_account(request, store, session_cookie)
         if not _csrf_valid(request, csrf_cookie):
             raise HTTPException(403, "CSRF validation failed")
-        await require_owned_conversation(account, conversation_id, request)
+        owned = await require_owned_conversation(account, conversation_id, request)
         if runtime_service is None:
             raise HTTPException(503, "Conversation lifecycle is unavailable")
         try:
             await runtime_service.delete_conversation(conversation_id)
+            notify_catalog_change(account.id, owned.project_id, conversation_id)
             return {"ok": True}
         except KeyError as exc:
             raise HTTPException(404, "Conversation not found") from exc
@@ -3782,7 +3803,7 @@ def create_web_auth_router(
                         break
 
                     kind = event.get("kind")
-                    if kind not in {"run.started", "run.finished", "workspace.project.created", "workspace.conversation.created"}:
+                    if kind not in {"run.started", "run.finished", "workspace.project.created", "workspace.conversation.created", "workspace.catalog.changed"}:
                         continue
                     try:
                         account = await _authenticated_account(request, store, session_cookie)
@@ -3790,7 +3811,12 @@ def create_web_auth_router(
                         break
                     conversation_id = event.get("conversation_id")
                     project_id = event.get("project_id")
-                    if isinstance(conversation_id, str):
+                    if kind == "workspace.catalog.changed":
+                        # The mutation captured ownership before deletion. Never query
+                        # the deleted object or disclose its tombstone to another user.
+                        if event.get("account_id") != account.id:
+                            continue
+                    elif isinstance(conversation_id, str):
                         owned = await asyncio.to_thread(authorization.conversation, account.id, conversation_id)
                         if owned is None:
                             continue
@@ -4333,9 +4359,8 @@ def _csrf_valid(request: Request, csrf_cookie: str) -> bool:
     origin = request.headers.get("origin")
     if not origin:
         return False
-    parsed_origin = urlsplit(origin)
-    parsed_public = urlsplit(request.app.state.web_public_origin)
-    return (parsed_origin.scheme, parsed_origin.netloc) == (parsed_public.scheme, parsed_public.netloc)
+    allowed_origins = getattr(request.app.state, "web_csrf_origins", {request.app.state.web_public_origin})
+    return origin in allowed_origins
 
 
 def _service_access_key_scope(path: str, method: str) -> str | None:

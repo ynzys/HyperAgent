@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Settings } from "../Settings";
 import { I18nProvider, useI18n } from "../i18n";
-import { LOCALE_STORAGE_KEY, readLocalePreference, resolveLocale } from "../i18n/locale-resolver";
+import { LOCALE_STORAGE_KEY, MOBILE_LOCALE_STORAGE_KEY, readLocalePreference, readMobileLocalePreference, resolveLocale } from "../i18n/locale-resolver";
 import { enUS } from "../i18n/locales/en-US";
 import { zhCN } from "../i18n/locales/zh-CN";
 
@@ -18,6 +18,14 @@ function LocaleProbe() {
 }
 
 describe("i18n", () => {
+  it("defaults mobile to Chinese while preserving the desktop system preference", () => {
+    expect(readLocalePreference(localStorage)).toBe("system");
+    expect(readMobileLocalePreference(localStorage)).toBe("zh-CN");
+    localStorage.setItem(MOBILE_LOCALE_STORAGE_KEY, "en-US");
+    expect(readMobileLocalePreference(localStorage)).toBe("en-US");
+    expect(readLocalePreference(localStorage)).toBe("system");
+  });
+
   afterEach(() => {
     localStorage.clear();
     vi.restoreAllMocks();

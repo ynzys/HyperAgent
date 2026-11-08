@@ -9,7 +9,9 @@ const repoRoot = path.resolve(frontendRoot, "..");
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "");
-  const isWebMode = mode === "web" || env.VITE_HYDROAGENT_MODE === "web";
+  const vitePrefix = `VITE_${product.technicalPrefix}_`;
+  const isWebMode = mode === "web" || env[`${vitePrefix}MODE`] === "web";
+  const isMobileApp = env[`${vitePrefix}MOBILE_APP`] === "true";
 
   return {
     plugins: [
@@ -19,8 +21,8 @@ export default defineConfig(({ mode }) => {
         transformIndexHtml(html) {
           return html
             .replaceAll("%PRODUCT_NAME%", product.productName)
-            .replaceAll("%PRODUCT_TITLE%", isWebMode ? "HydroAgent WebUI" : product.productName)
-            .replaceAll("%PRODUCT_FAVICON%", isWebMode ? '<link rel="icon" type="image/svg+xml" href="/hydroagent-web-icon.svg" />' : "")
+            .replaceAll("%PRODUCT_TITLE%", isMobileApp ? product.productName : isWebMode ? "HydroAgent WebUI" : product.productName)
+            .replaceAll("%PRODUCT_FAVICON%", isWebMode && !isMobileApp ? '<link rel="icon" type="image/svg+xml" href="/hydroagent-web-icon.svg" />' : "")
             .replaceAll("%THEME_STORAGE_KEY%", product.storage.theme)
             .replaceAll("%LEGACY_THEME_STORAGE_KEY%", product.migration.legacyTheme);
         },

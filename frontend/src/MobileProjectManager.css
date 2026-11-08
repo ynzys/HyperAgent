@@ -1,0 +1,19 @@
+.mobile-project-manager { display: flex; flex-direction: column; width: min(480px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); padding: 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); overflow: auto; }
+.mobile-project-manager > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.mobile-project-manager h2 { margin: 0; font-size: var(--font-size-body); }
+.mobile-project-manager-toolbar { display: flex; align-items: center; gap: 4px; margin-bottom: 12px; }
+.mobile-project-status { display: flex; flex: 1; gap: 4px; }
+.mobile-project-status button { min-height: var(--segmented-control-height); padding: 0 12px; border: 0; border-radius: 6px; background: transparent; color: var(--text-secondary); font: inherit; font-size: var(--font-size-control); }
+.mobile-project-status button[aria-pressed="true"] { background: var(--surface-muted); color: var(--accent); }
+.mobile-managed-project { border-bottom: 1px solid var(--border); }
+.mobile-managed-project-heading { display: flex; align-items: center; gap: 8px; }
+.mobile-managed-project-name { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: 1; min-width: 0; min-height: var(--control-height); padding: 8px 0; border: 0; background: transparent; color: inherit; text-align: left; font: inherit; font-size: var(--font-size-control); }
+.mobile-managed-project-name span { overflow-wrap: anywhere; }
+.mobile-managed-project-name:disabled { opacity: 1; }
+.mobile-project-actions { display: flex; flex-wrap: wrap; gap: 4px; padding-bottom: 8px; }
+.mobile-project-actions button { display: flex; align-items: center; gap: 6px; min-height: var(--control-height); padding: 0 10px; border: 0; border-radius: 6px; background: var(--surface-elevated); color: inherit; font: inherit; font-size: var(--font-size-control); }
+.mobile-project-manager .danger-text { color: var(--danger); }
+.mobile-project-manager button:hover:not(:disabled) { background: var(--surface-hover); }
+.mobile-project-manager button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.mobile-project-picker { display: flex; align-items: center; gap: 8px; }
+.mobile-project-picker select { min-width: 0; flex: 1; }

@@ -737,6 +737,7 @@ class RuntimeService:
         project_id: str,
         conversation_id: str | None = None,
         source: str = "im",
+        account_id: str | None = None,
     ) -> None:
         """Publish a persisted workspace change to already-open desktop clients."""
 
@@ -747,6 +748,8 @@ class RuntimeService:
         }
         if conversation_id is not None:
             payload["conversation_id"] = conversation_id
+        if account_id is not None:
+            payload["account_id"] = account_id
         self._publish_runtime_event(payload)
 
     def _publish_run_event(self, kind: str, conversation_id: str, run_id: str, status: str | None = None) -> None:

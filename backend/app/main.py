@@ -541,12 +541,18 @@ ALLOWED_ORIGINS = [
 # The browser development profile has its own Vite origin. Keep this opt-in so
 # the desktop profile's CORS surface remains unchanged.
 if os.environ.get("HYDROAGENT_MODE", "desktop").strip().lower() == "web":
+    web_development = os.environ.get("HYDROAGENT_ENVIRONMENT", "").strip().lower() in {"development", "web-development", "test"}
     web_origin = os.environ.get("HYDROAGENT_WEB_ORIGIN", "").strip()
     if web_origin and web_origin not in ALLOWED_ORIGINS:
         ALLOWED_ORIGINS.append(web_origin)
     public_web_origin = os.environ.get("HYDROAGENT_WEB_PUBLIC_ORIGIN", "").strip()
     if public_web_origin and public_web_origin not in ALLOWED_ORIGINS:
         ALLOWED_ORIGINS.append(public_web_origin)
+    if web_development:
+        for origin in os.environ.get("HYDROAGENT_WEB_CSRF_ORIGINS", "").split(","):
+            origin = origin.strip()
+            if origin and origin not in ALLOWED_ORIGINS:
+                ALLOWED_ORIGINS.append(origin)
 
 
 async def _process_web_account_cleanup_jobs() -> None:
@@ -853,9 +859,17 @@ if WEB_MODE and WEB_CONFIG is not None and WEB_IDENTITY_STORE is not None:
         raise WebConfigurationError("Web public origin must be an absolute HTTPS URL (HTTP is allowed only in development)")
     if not _web_development and not all(os.environ.get(key, "").strip() for key in ("HYDROAGENT_WEB_SMTP_HOST", "HYDROAGENT_WEB_SMTP_FROM")):
         raise WebConfigurationError("Production Web mode requires HYDROAGENT_WEB_SMTP_HOST and HYDROAGENT_WEB_SMTP_FROM")
+    _web_csrf_origins = [origin.strip() for origin in os.environ.get("HYDROAGENT_WEB_CSRF_ORIGINS", "").split(",") if origin.strip()]
+    if _web_csrf_origins and not _web_development:
+        raise WebConfigurationError("HYDROAGENT_WEB_CSRF_ORIGINS is only available in Web development mode")
+    for _csrf_origin in _web_csrf_origins:
+        _parsed_csrf_origin = urlsplit(_csrf_origin)
+        if _parsed_csrf_origin.scheme not in {"http", "https"} or not _parsed_csrf_origin.netloc or _parsed_csrf_origin.path or _parsed_csrf_origin.query or _parsed_csrf_origin.fragment:
+            raise WebConfigurationError("HYDROAGENT_WEB_CSRF_ORIGINS must contain exact HTTP(S) origins")
     app.state.web_development = _web_development
     app.state.web_public_origin = _web_public_origin
-    _web_secure_cookies = not _web_development
+    app.state.web_csrf_origins = {_web_public_origin, *_web_csrf_origins}
+    _web_secure_cookies = not _web_development or os.environ.get("HYDROAGENT_WEB_SECURE_COOKIES", "").strip().lower() in {"1", "true", "yes", "on"}
     app.include_router(create_web_auth_router(
         WEB_IDENTITY_STORE,
         public_origin=_web_public_origin,

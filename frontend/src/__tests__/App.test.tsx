@@ -2,8 +2,8 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App, mergePendingConversationResults } from "../App";
-import { PRODUCT_DISPLAY_NAME } from "../product";
-import { api, type Conversation, type Detail, type ImStatusEvent, type Project, type McpServerDescriptor, type RuntimeRunEvent, type Schedule } from "../api";
+import { ACCENT_STORAGE_KEY, LAYOUT_STORAGE_KEY, PRODUCT_DISPLAY_NAME, THEME_STORAGE_KEY } from "../product";
+import { api, ApiError, type Conversation, type Detail, type ImStatusEvent, type Project, type McpServerDescriptor, type RuntimeRunEvent, type Schedule } from "../api";
 import { createInitialState } from "../app-state";
 
 const project: Project = {
@@ -142,6 +142,20 @@ describe("App transcript scrolling", () => {
     expect(await screen.findByText("Restored response")).toBeInTheDocument();
     expect(screen.getByText("Second", { selector: ".conversation-title .eyebrow" })).toBeInTheDocument();
     expect(api.conversation).toHaveBeenCalledWith(secondConversation.id);
+  });
+
+  it("opens shared conversation attachments from the desktop header and locates their source", async () => {
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
+    vi.spyOn(api, "conversation").mockResolvedValue({ ...detail, messages: [{ ...detail.messages[0], attachments: [{ id: "a1", original_name: "photo.png", media_type: "image/png", byte_size: 1024, width: 10, height: 10, created_at: "2026-11-08T01:00:00Z" }] }] });
+    render(<App />);
+    fireEvent.click(await screen.findByText("Existing chat"));
+    fireEvent.click(await screen.findByRole("button", { name: "Conversation attachments" }));
+    expect(screen.getByRole("dialog")).toHaveTextContent("photo.png");
+    fireEvent.click(screen.getByRole("button", { name: /Go to the message for/ }));
+    await waitFor(() => expect(document.activeElement).toHaveAttribute("data-message-id", "message-1"));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("shows project creation guidance without an empty project tree", async () => {
@@ -291,6 +305,33 @@ describe("App transcript scrolling", () => {
 
     expect(conversationSpy.mock.calls.length).toBeGreaterThan(1);
     expect(await screen.findByText("Scheduled reply")).toBeInTheDocument();
+  });
+
+  it("syncs remote catalog changes without navigating or replacing chat content", async () => {
+    let push!: (event: RuntimeRunEvent) => void;
+    vi.spyOn(api, "runtimeEvents").mockImplementation((handler) => { push = handler; return { close: vi.fn() }; });
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
+    const getDetail = vi.spyOn(api, "conversation").mockResolvedValue(detail);
+    render(<App />);
+    const expander = await screen.findByLabelText(/(Expand|Collapse) chats for Demo/);
+    if (expander.getAttribute("aria-label")?.startsWith("Expand")) fireEvent.click(expander);
+    fireEvent.click((await screen.findByText("Existing chat")).closest("button")!);
+    await screen.findByText("Existing response");
+    const reads = getDetail.mock.calls.length;
+    vi.mocked(api.projects).mockResolvedValue([{ ...project, display_name: "Remote project" }]);
+    vi.mocked(api.conversations).mockResolvedValue([{ ...conversation, title: "Remote name" }, { ...conversation, id: "remote-chat", title: "Remote new chat" }]);
+    act(() => push({ kind: "workspace.catalog.changed", project_id: project.id }));
+    await screen.findByText("Remote new chat");
+    expect(screen.getAllByText("Remote name").length).toBeGreaterThan(0);
+    expect(screen.getByText("Existing response")).toBeInTheDocument();
+    expect(getDetail).toHaveBeenCalledTimes(reads);
+    vi.mocked(api.conversations).mockResolvedValue([]);
+    getDetail.mockRejectedValue(new ApiError("Gone", null, 404));
+    act(() => push({ kind: "workspace.catalog.changed", project_id: project.id, conversation_id: conversation.id }));
+    await screen.findByText("This conversation was archived or deleted. The conversation list is up to date.");
+    expect(screen.queryByText("Existing response")).not.toBeInTheDocument();
   });
 
   it("refreshes and selects a project and chat created from IM", async () => {
@@ -804,6 +845,31 @@ describe("App transcript scrolling", () => {
     fireEvent.click(expand);
     expect(await screen.findByRole("button", { name: "Collapse sidebar" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Expand sidebar" })).not.toBeInTheDocument();
+  });
+
+  it("opens a full-screen mobile workspace list and returns to chat after selection", async () => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
+    vi.spyOn(api, "conversation").mockResolvedValue(detail);
+
+    render(<App />);
+    await screen.findByText(PRODUCT_DISPLAY_NAME);
+    expect(document.querySelector(".shell")?.classList.contains("sidebar-collapsed")).toBe(false);
+
+    const projectExpander = await screen.findByLabelText(/(Expand|Collapse) chats for Demo/);
+    if (projectExpander.getAttribute("aria-label")?.startsWith("Expand")) {
+      fireEvent.click(projectExpander);
+    }
+    fireEvent.click(await screen.findByText("Existing chat"));
+
+    await screen.findByText("Existing response");
+    expect(document.querySelector(".shell")?.classList.contains("sidebar-collapsed")).toBe(true);
+    expect(screen.getByRole("button", { name: "Expand sidebar" })).toBeVisible();
+
+    fireEvent.click(screen.getByRole("button", { name: "Expand sidebar" }));
+    expect(await screen.findByRole("button", { name: "Collapse sidebar" })).toBeVisible();
   });
 
   it("persists resized shell pane widths", async () => {

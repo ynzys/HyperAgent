@@ -271,6 +271,8 @@ export function appReducer(state: AppState, action: AppAction): AppState {
 
     case "MARK_CONVERSATION_RUN": {
       const { conversationId, active, runId } = action;
+      // A late completion belongs to its own Run, never a newer send in this chat.
+      if (!active && runId && state.activeRunIdsByConversation[conversationId] && state.activeRunIdsByConversation[conversationId] !== runId) return state;
       let nextRunning = state.runningConversationIds;
       let nextActive = state.activeRunIdsByConversation;
       let nextCancelling = state.cancellingRunIds;

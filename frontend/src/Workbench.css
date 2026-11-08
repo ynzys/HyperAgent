@@ -89,9 +89,13 @@
 }
 
 .header-actions {
+  position: fixed;
+  top: 12px;
+  right: 14px;
+  z-index: 60;
   display: flex;
-  align-items: flex-end;
-  gap: 13px;
+  align-items: center;
+  gap: 4px;
 }
 
 .conversation-im-bindings {
@@ -192,15 +196,9 @@
     gap: 12px;
   }
 
-  .header-actions {
-    margin-left: auto;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-  }
 }
 
 @media (max-width: 860px) {
-  .header-actions { padding-right: 42px; }
   .conversation-header { padding: 0 18px; }
 }
 
@@ -223,9 +221,4 @@
 
   .conversation-header h1 { font-size: 16px; }
 
-  .header-actions {
-    gap: 7px;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-  }
 }

@@ -1,9 +1,12 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConversationRow, type ConversationRowProps } from "../ConversationRow";
 import { I18nProvider } from "../i18n";
 import { LOCALE_STORAGE_KEY } from "../i18n/locale-resolver";
 import type { Conversation, ImBinding, Schedule } from "../api";
+
+beforeEach(() => window.localStorage.setItem(LOCALE_STORAGE_KEY, "en-US"));
+afterEach(() => window.localStorage.clear());
 
 const conversation: Conversation = {
   id: "conversation-1",

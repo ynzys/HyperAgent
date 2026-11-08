@@ -1,0 +1,663 @@
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeft, CalendarClock, Check, ChevronRight, File, Folder, FolderOpen, List, LoaderCircle, LogOut, MessageSquare, MoreHorizontal, Pencil, Plus, RefreshCw, Send, Settings2, Shield, Square, Trash2, Upload, X } from "lucide-react";
+import { api, ApiError, type AgentDescriptor, type Conversation, type McpServerDescriptor, type MessageAttachment, type ModelCatalog, type PermissionPolicy, type Profile, type Project, type Schedule, type SkillDescriptor, type VisionInputState, type WebAccount } from "./api";
+import { ChatMarkdown } from "./ChatMarkdown";
+import { MobileChatTranscript } from "./MobileChatTranscript";
+import { MobileProjectFilePreview, type MobileProjectFile } from "./MobileProjectFilePreview";
+import { ConversationAttachments, locateAttachmentMessage } from "./ConversationAttachments";
+import { DeleteConversationDialog } from "./DeleteDialog";
+import { localeLabels, useI18n } from "./i18n";
+import { ModalShell } from "./Modal";
+import { ScheduleDialog } from "./ScheduleDialog";
+import { useConversationChat } from "./useConversationChat";
+import transformerIcon from "../src-tauri/icons/icon.png";
+import { PRODUCT_NAME, viteEnvName } from "./product";
+import { useMobileGestures } from "./useMobileGestures";
+import { MobileProjectManager } from "./MobileProjectManager";
+import { readWorkspaceSnapshot, useWorkspaceSync } from "./useWorkspaceSync";
+import "./MobileApp.css";
+
+type Screen = "chats" | "chat" | "files" | "settings";
+type SettingsSection = "models" | "tools" | "account";
+type ModelChoice = { profileId: string; modelId: string };
+type MobilePreferences = { agent: string; skill: string; mcpRefs: string[]; webSearch: boolean };
+const EMPTY_PREFERENCES: MobilePreferences = { agent: "", skill: "", mcpRefs: [], webSearch: false };
+const preferencesKey = (id: string) => `hydroagent.mobile.preferences.v1:${id}`;
+
+function providerLabel(profile: Profile) {
+  if (profile.provider === "anthropic") return "Anthropic";
+  if (profile.provider === "google_genai") return "Google Gemini";
+  return "OpenAI compatible";
+}
+
+function formatTime(value: string, locale: string) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "" : new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" }).format(date);
+}
+
+const ACTIVE_RUN_STATUSES = new Set(["queued", "resolving", "running", "waiting_approval", "resuming"]);
+
+export function MobileApp() {
+  const { locale, preference, setPreference, t } = useI18n();
+  const [account, setAccount] = useState<WebAccount | null>(null);
+  const [screen, setScreen] = useState<Screen>("chats");
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>("models");
+  const [login, setLogin] = useState("");
+  const [password, setPassword] = useState("");
+  const [mfaChallenge, setMfaChallenge] = useState("");
+  const [mfaCode, setMfaCode] = useState("");
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [projectId, setProjectId] = useState("");
+  const [projectManagerOpen, setProjectManagerOpen] = useState(false);
+  const chat = useConversationChat(account?.id ?? null, projectId);
+  const { detail, conversations, running, error, setError, setConversations, refreshConversationList } = chat;
+  const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [catalogs, setCatalogs] = useState<Record<string, ModelCatalog>>({});
+  // Account default is independent of a selected conversation's model.
+  const [choice, setChoice] = useState<ModelChoice | null>(null);
+  const [permission, setPermission] = useState<PermissionPolicy | null>(null);
+  // Web full access still forbids host commands. Match the server's preset
+  // classification using file permissions rather than execute.
+  const permissionPreset = permission ? (permission.filesystem_read === "allow" && permission.filesystem_write === "allow" ? "full_access" : "controlled") : null;
+  const [agents, setAgents] = useState<AgentDescriptor[]>([]);
+  const [skills, setSkills] = useState<SkillDescriptor[]>([]);
+  const [mcpServers, setMcpServers] = useState<McpServerDescriptor[]>([]);
+  const [preferences, setPreferences] = useState<MobilePreferences>(EMPTY_PREFERENCES);
+  const [path, setPath] = useState("");
+  const [treeItems, setTreeItems] = useState<Array<{ name: string; path: string; kind: "directory" | "file" }>>([]);
+  const [filePreview, setFilePreview] = useState<MobileProjectFile | null>(null);
+  const fileRequestVersion = useRef(0);
+  const [draft, setDraft] = useState("");
+  const [attachments, setAttachments] = useState<MessageAttachment[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const attachmentInputRef = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [refreshingConversations, setRefreshingConversations] = useState(false);
+  const [conversationMenuOpen, setConversationMenuOpen] = useState(false);
+  const [renameDialogOpen, setRenameDialogOpen] = useState(false);
+  const [renameValue, setRenameValue] = useState("");
+  const [renameBusy, setRenameBusy] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<Conversation | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [scheduleDialogOpen, setScheduleDialogOpen] = useState(false);
+  const [scheduleLoading, setScheduleLoading] = useState(false);
+  const [conversationSchedule, setConversationSchedule] = useState<Schedule | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [notice, setNotice] = useState("");
+  const transcriptRef = useRef<HTMLDivElement>(null);
+  const followTranscriptRef = useRef(true);
+  const composingRef = useRef(false);
+  const locatedConversationRef = useRef<string | null>(null);
+  const [attachmentsConversationId, setAttachmentsConversationId] = useState<string | null>(null);
+  const appRef = useRef<HTMLElement>(null);
+  const projectIdRef = useRef(projectId);
+  projectIdRef.current = projectId;
+  const workspaceVersion = useRef(0);
+  const uploadVersion = useRef(0);
+
+  useEffect(() => {
+    workspaceVersion.current++;
+    return () => { workspaceVersion.current++; fileRequestVersion.current++; };
+  }, [account?.id]);
+
+  useEffect(() => {
+    uploadVersion.current++;
+    setUploading(false);
+    composingRef.current = false;
+  }, [account?.id, detail?.conversation.id]);
+
+  function navigateBack(): boolean {
+    // Shared modal focus handling dismisses the topmost dialog, including nested previews.
+    if (document.querySelector('[aria-modal="true"]')) {
+      if (deleteBusy || renameBusy) return true;
+      const dialogs = document.querySelectorAll<HTMLElement>('[aria-modal="true"]');
+      dialogs[dialogs.length - 1]?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      return true;
+    }
+    if (conversationMenuOpen) { setConversationMenuOpen(false); return true; }
+    if (gestures.swipe.id) { gestures.closeSwipe(); return true; }
+    if (screen === "files" && filePreview) { setFilePreview(null); return true; }
+    if (screen === "files" && path) { void openDirectory(path.split("/").slice(0, -1).join("/")); return true; }
+    if (screen !== "chats") { if (screen === "chat") chat.leaveConversation(); setScreen("chats"); return true; }
+    return false;
+  }
+  const gestures = useMobileGestures(appRef, {
+    enabled: !!account && !loading,
+    canBack: () => screen !== "chats" || !!document.querySelector('[aria-modal="true"]') || conversationMenuOpen || !!gestures.swipe.id,
+    onBack: navigateBack,
+    canRefresh: (list) => !!projectId && !document.querySelector('[aria-modal="true"]') && (list === "chats" ? screen === "chats" && !refreshingConversations && !chat.loading && !busy : screen === "files" && !filePreview && !busy),
+    onRefresh: (list) => list === "chats" ? refreshChats() : openDirectory(path),
+  });
+  useEffect(() => { gestures.closeSwipe(); }, [screen, projectId]);
+
+  const activeProject = projects.find((item) => item.id === projectId) ?? null;
+  function selectProject(id: string) {
+    if (id === projectIdRef.current) return;
+    workspaceVersion.current++;
+    chat.leaveConversation();
+    setConversations([]);
+    setDraft(""); setAttachments([]); setFilePreview(null); setTreeItems([]); setPath(""); setBusy(false);
+    fileRequestVersion.current++;
+    projectIdRef.current = id;
+    setProjectId(id);
+  }
+  async function refreshProjects(preferredId?: string) {
+    const next = await api.projects("active");
+    setProjects(next);
+    const current = preferredId || projectIdRef.current;
+    selectProject(next.some((project) => project.id === current) ? current : next[0]?.id || "");
+    setScreen("chats");
+  }
+  useWorkspaceSync(account && !loading ? account.id : null, `${projectId}:${detail?.conversation.id || ""}:${chat.loading}`, async (current) => {
+    const snapshot = await readWorkspaceSnapshot("active", "active", projectId ? [projectId] : [], projectId, detail?.conversation.id);
+    if (!current()) return;
+    setProjects(snapshot.projects);
+    if (projectId && (!snapshot.project || snapshot.project.archived || snapshot.project.removed)) {
+      selectProject(snapshot.projects[0]?.id || "");
+      setScreen("chats"); setNotice(t("chat.syncedProjectUnavailable"));
+      return;
+    }
+    if (projectId) setConversations(snapshot.lists[projectId] || []);
+    if (detail && !chat.loading) {
+      if (!snapshot.conversation || snapshot.conversation.lifecycle_state !== "active") {
+        chat.leaveConversation(); setScreen("chats");
+        setConversationMenuOpen(false); setRenameDialogOpen(false); setScheduleDialogOpen(false);
+        setAttachmentsConversationId(null); setNotice(t("chat.syncedConversationUnavailable"));
+      } else {
+        const updated = snapshot.conversation;
+        chat.updateDetail(updated.id, (existing) => ({ ...existing, conversation: { ...existing.conversation, title: updated.title, lifecycle_state: updated.lifecycle_state } }));
+      }
+    }
+  });
+  const displayConversationTitle = (title: string) => title === "New chat" ? t("workspace.defaultChatTitle") : title;
+  const activeProfileId = detail?.conversation.model_profile_id || choice?.profileId || "";
+  const activeProfile = profiles.find((item) => item.id === activeProfileId) ?? null;
+  const activeModelId = detail?.conversation.model_id || (choice?.profileId === activeProfileId ? choice.modelId : "") || activeProfile?.model || "";
+  const activeCapability = catalogs[activeProfileId]?.capabilities.find((item) => item.model_id === activeModelId);
+  const modelChoices = useMemo(() => profiles.flatMap((profile) => {
+    const ids = [...new Set([profile.model, ...(catalogs[profile.id]?.models ?? [])].filter(Boolean))];
+    return ids.map((modelId) => ({ profileId: profile.id, modelId }));
+  }), [catalogs, profiles]);
+
+  const showError = (reason: unknown) => setError(reason instanceof ApiError && reason.status === 401
+    ? t("mobile.authenticationRequired")
+    : reason instanceof Error ? reason.message : t("mobile.requestFailed"));
+
+  async function refreshChats() {
+    if (!projectId || refreshingConversations) return;
+    setRefreshingConversations(true); setError("");
+    try { await refreshConversationList(projectId); }
+    catch (reason) { showError(reason); }
+    finally { setRefreshingConversations(false); }
+  }
+
+  async function selectConversation(conversation: Conversation) {
+    try {
+      const next = await chat.selectConversation(conversation);
+      if (!next) return;
+      followTranscriptRef.current = true;
+      locatedConversationRef.current = null;
+      setProjectId(next.conversation.project_id);
+      setDraft("");
+      setAttachments([]);
+      setScreen("chat");
+    } catch (reason) { showError(reason); }
+  }
+
+  const reloadWorkspace = useCallback(async () => {
+    const [nextProjects, nextProfiles, defaultModel] = await Promise.all([
+      api.projects("active"), api.profiles(), api.webAuth.defaultModel().catch(() => ({ default_model: null })),
+    ]);
+    setProjects(nextProjects);
+    const currentProjectId = projectIdRef.current;
+    const nextProjectId = nextProjects.some((item) => item.id === currentProjectId) ? currentProjectId : nextProjects[0]?.id || "";
+    setProjectId(nextProjectId);
+    const nextChoice = defaultModel.default_model
+      ? { profileId: defaultModel.default_model.model_profile_id, modelId: defaultModel.default_model.model_id }
+      : null;
+    setProfiles(nextProfiles);
+    setChoice(nextChoice);
+    const results = await Promise.allSettled(nextProfiles.map(async (profile) => [profile.id, await api.profileModels(profile.id)] as const));
+    setCatalogs(Object.fromEntries(results.flatMap((result) => result.status === "fulfilled" ? [result.value] : [])));
+    if (nextProjectId) await refreshConversationList(nextProjectId);
+  }, [refreshConversationList]);
+
+  useEffect(() => {
+    let active = true;
+    void api.webAuth.me().then(async ({ account: current }) => {
+      if (!active) return;
+      setAccount(current);
+      await reloadWorkspace();
+    }).catch(() => {
+      if (active) setAccount(null);
+    }).finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [reloadWorkspace]);
+
+  useEffect(() => {
+    if (!account || !projectId) return;
+    void refreshConversationList(projectId).catch(showError);
+  }, [account, projectId, refreshConversationList]);
+
+  useEffect(() => {
+    if (!account || !projectId) { setPermission(null); return; }
+    let active = true;
+    setPermission(null);
+    void api.projectPermissionPolicy(projectId).then((value) => {
+      if (!active) return;
+      setPermission(value);
+    }).catch(() => { if (active) setPermission(null); });
+    return () => { active = false; };
+  }, [account, projectId]);
+
+  useEffect(() => {
+    let active = true;
+    setAgents([]); setSkills([]); setMcpServers([]);
+    if (!account || !projectId) { setPreferences(EMPTY_PREFERENCES); return; }
+    try {
+      const saved = localStorage.getItem(preferencesKey(projectId));
+      setPreferences(saved ? { ...EMPTY_PREFERENCES, ...JSON.parse(saved) } : EMPTY_PREFERENCES);
+    } catch { setPreferences(EMPTY_PREFERENCES); }
+    void Promise.all([
+      api.availableAgents(projectId).catch(() => ({ effective_agents: [] } as { effective_agents: AgentDescriptor[] })),
+      api.availableSkills(projectId).catch(() => ({ effective_skills: [] } as { effective_skills: SkillDescriptor[] })),
+      api.availableMcpServers(projectId).catch(() => ({ servers: [] } as { servers: McpServerDescriptor[] })),
+    ]).then(([agentCatalog, skillCatalog, mcpCatalog]) => {
+      if (!active) return;
+      setAgents(agentCatalog.effective_agents.filter((item) => item.status === "ready"));
+      setSkills(skillCatalog.effective_skills.filter((item) => item.status === "ready"));
+      setMcpServers(mcpCatalog.servers.filter((item) => item.status === "ready" && item.enabled && item.trusted));
+    });
+    return () => { active = false; };
+  }, [account, projectId]);
+
+  function updatePreferences(update: Partial<MobilePreferences>) {
+    setPreferences((current) => {
+      const next = { ...current, ...update };
+      if (projectId) localStorage.setItem(preferencesKey(projectId), JSON.stringify(next));
+      return next;
+    });
+  }
+
+  useEffect(() => {
+    const transcript = transcriptRef.current;
+    if (transcript && followTranscriptRef.current && locatedConversationRef.current !== detail?.conversation.id) transcript.scrollTop = transcript.scrollHeight;
+  }, [detail?.messages, screen]);
+
+  async function submitLogin(event: FormEvent) {
+    event.preventDefault(); setBusy(true); setError("");
+    try {
+      const result = await api.webAuth.login(login, password);
+      if ("mfa_required" in result) { setMfaChallenge(result.challenge_token); return; }
+      setAccount(result.account);
+      await reloadWorkspace();
+    } catch (reason) { showError(reason); }
+    finally { setBusy(false); }
+  }
+
+  async function submitMfa(event: FormEvent) {
+    event.preventDefault(); setBusy(true); setError("");
+    try {
+      const result = await api.webAuth.loginMfa(mfaChallenge, mfaCode);
+      setAccount(result.account);
+      setMfaChallenge("");
+      await reloadWorkspace();
+    } catch (reason) { showError(reason); }
+    finally { setBusy(false); }
+  }
+
+  async function startConversation() {
+    if (!projectId) return;
+    const version = workspaceVersion.current;
+    const targetProjectId = projectId;
+    const current = () => version === workspaceVersion.current && targetProjectId === projectIdRef.current;
+    setBusy(true); setError("");
+    try {
+      // Match Web: resolve the current account default and grants on the server.
+      const conversation = await api.createConversation(targetProjectId);
+      if (!current()) return;
+      await refreshConversationList(targetProjectId);
+      if (!current()) return;
+      await selectConversation(conversation);
+    } catch (reason) { if (current()) showError(reason); }
+    finally { if (current()) setBusy(false); }
+  }
+
+  async function chooseModel(next: ModelChoice) {
+    try {
+      if (detail) {
+        const updated = await api.setConversationModel(detail.conversation.id, { model_profile_id: next.profileId, model_id: next.modelId });
+        chat.updateDetail(updated.id, (current) => ({ ...current, conversation: { ...current.conversation, ...updated } }));
+      } else if (account) {
+        const saved = await api.webAuth.saveDefaultModel({ model_profile_id: next.profileId, model_id: next.modelId });
+        setChoice({ profileId: saved.default_model.model_profile_id, modelId: saved.default_model.model_id });
+      }
+      setNotice(t("mobile.modelSaved"));
+    } catch (reason) { showError(reason); }
+  }
+
+  function beginRenameConversation() {
+    if (!detail) return;
+    setConversationMenuOpen(false);
+    setRenameValue(displayConversationTitle(detail.conversation.title));
+    setRenameDialogOpen(true);
+  }
+
+  async function renameConversation(event: FormEvent) {
+    event.preventDefault();
+    const title = renameValue.trim();
+    if (!detail || !title || renameBusy) return;
+    setRenameBusy(true);
+    setError("");
+    try {
+      const updated = await api.renameConversation(detail.conversation.id, title);
+      chat.updateDetail(updated.id, (current) => ({ ...current, conversation: { ...current.conversation, ...updated } }));
+      setConversations((current) => current.map((item) => item.id === updated.id ? { ...item, ...updated } : item));
+      setRenameDialogOpen(false);
+      setNotice(t("mobile.conversationRenamed"));
+    } catch (reason) { showError(reason); }
+    finally { setRenameBusy(false); }
+  }
+
+  async function openConversationSchedule() {
+    if (!detail || scheduleLoading) return;
+    setConversationMenuOpen(false);
+    setScheduleLoading(true);
+    setError("");
+    try {
+      const schedules = await api.schedules();
+      setConversationSchedule(schedules.find((item) => item.conversation_id === detail.conversation.id) ?? null);
+      setScheduleDialogOpen(true);
+    } catch (reason) { showError(reason); }
+    finally { setScheduleLoading(false); }
+  }
+
+  async function deleteCurrentConversation() {
+    if (!deleteTarget || deleteBusy) return;
+    const target = deleteTarget;
+    setDeleteBusy(true);
+    setError("");
+    try {
+      await api.deleteConversation(target.id);
+      setConversations((current) => current.filter((item) => item.id !== target.id));
+      if (chat.isSelectedConversation(target.id)) chat.leaveConversation();
+      setDeleteTarget(null);
+      gestures.closeSwipe();
+      setScreen("chats");
+      setNotice(t("mobile.conversationDeleted"));
+    } catch (reason) { showError(reason); }
+    finally { setDeleteBusy(false); }
+  }
+
+  async function saveVisionState(next: VisionInputState) {
+    if (!activeProfile || !activeModelId) return;
+    setBusy(true); setError("");
+    try {
+      await api.saveModelCapability(activeProfile.id, { model_id: activeModelId, context_window: activeCapability?.context_window ?? null, vision_state: next });
+      setCatalogs((current) => ({ ...current, [activeProfile.id]: { ...current[activeProfile.id], capabilities: [...(current[activeProfile.id]?.capabilities ?? []).filter((item) => item.model_id !== activeModelId), { model_id: activeModelId, context_window: activeCapability?.context_window ?? null, vision_input: next === "supported", source: "manual", vision_state: next }] } }));
+      setNotice(t("mobile.visionSaved"));
+    } catch (reason) { showError(reason); }
+    finally { setBusy(false); }
+  }
+
+  async function sendMessage(event: FormEvent) {
+    event.preventDefault();
+    const content = draft.trim();
+    if ((!content && !attachments.length) || !detail || running || uploading) return;
+    const refs = [...preferences.mcpRefs, ...(preferences.webSearch ? ["builtin:web-access"] : []), ...(preferences.agent ? [`agent:${preferences.agent}`] : [])];
+    const skill = skills.find((item) => `${item.scope}/${item.name}` === preferences.skill);
+    const prompt = `${skill ? `/skill ${preferences.skill}\n` : ""}${content}`;
+    const conversationId = detail.conversation.id;
+    followTranscriptRef.current = true;
+    locatedConversationRef.current = null;
+    setDraft(""); setError("");
+    try {
+      const sent = await chat.send(prompt, refs, attachments, preferences.agent ? "direct" : undefined);
+      if (sent) setAttachments((current) => current.filter((item) => !attachments.some((sentItem) => sentItem.id === item.id)));
+    } catch (reason) {
+      if (chat.isSelectedConversation(conversationId)) {
+        setDraft((current) => current || content);
+        showError(reason);
+      }
+    }
+  }
+
+  async function addAttachments(files: FileList | null) {
+    if (!files || !detail || uploading) return;
+    const conversationId = detail.conversation.id;
+    const version = ++uploadVersion.current;
+    const selectedFiles = Array.from(files);
+    setUploading(true); setError("");
+    try {
+      const results = await Promise.allSettled(selectedFiles.map((file) => file.type.startsWith("image/")
+        ? api.uploadImageAttachment(detail.conversation.id, file)
+        : api.uploadFileAttachment(detail.conversation.id, file)));
+      if (version !== uploadVersion.current || !chat.isSelectedConversation(conversationId)) return;
+      const uploaded = results.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
+      setAttachments((current) => [...current, ...uploaded]);
+      const failures = results.flatMap((result, index) => result.status === "rejected" ? [`${selectedFiles[index].name}: ${result.reason instanceof Error ? result.reason.message : t("mobile.requestFailed")}`] : []);
+      if (failures.length) setError(t("mobile.uploadFailed", { files: failures.join("; ") }));
+    } catch (reason) { if (version === uploadVersion.current && chat.isSelectedConversation(conversationId)) showError(reason); }
+    finally {
+      if (version === uploadVersion.current) {
+        setUploading(false);
+        if (attachmentInputRef.current) attachmentInputRef.current.value = "";
+      }
+    }
+  }
+
+  async function cancelRun() {
+    try { await chat.cancel(); }
+    catch (reason) { showError(reason); }
+  }
+
+  async function openFiles() {
+    if (!projectId) return;
+    const version = ++fileRequestVersion.current;
+    const targetProjectId = projectId;
+    setFilePreview(null); setScreen("files"); setBusy(true); setError("");
+    try { const result = await api.tree(targetProjectId, ""); if (version === fileRequestVersion.current && projectIdRef.current === targetProjectId) { setPath(""); setTreeItems(result.items); } }
+    catch (reason) { if (version === fileRequestVersion.current) showError(reason); }
+    finally { if (version === fileRequestVersion.current) setBusy(false); }
+  }
+
+  async function openDirectory(nextPath: string) {
+    const version = ++fileRequestVersion.current;
+    const targetProjectId = projectId;
+    setBusy(true); setFilePreview(null); setError("");
+    try { const result = await api.tree(targetProjectId, nextPath); if (version === fileRequestVersion.current && projectIdRef.current === targetProjectId) { setPath(nextPath); setTreeItems(result.items); } }
+    catch (reason) { if (version === fileRequestVersion.current) showError(reason); }
+    finally { if (version === fileRequestVersion.current) setBusy(false); }
+  }
+
+  function openFile(item: { name: string; path: string }) {
+    fileRequestVersion.current++;
+    setBusy(false); setError("");
+    setFilePreview({ projectId, path: item.path, name: item.name });
+  }
+
+  async function saveToolPreset(next: "controlled" | "full_access") {
+    const targetProjectId = projectId;
+    setBusy(true); setError("");
+    try {
+      const saved = await api.saveProjectPermissionPreset(targetProjectId, next);
+      if (projectIdRef.current !== targetProjectId) return;
+      setPermission(saved); setNotice(t("mobile.permissionsSaved"));
+    }
+    catch (reason) { showError(reason); }
+    finally { setBusy(false); }
+  }
+
+  async function logout() {
+    setBusy(true);
+    try { await api.webAuth.logout(); chat.reset(); setAccount(null); setProjects([]); setDraft(""); setAttachments([]); setScreen("chats"); }
+    catch (reason) { showError(reason); }
+    finally { setBusy(false); }
+  }
+
+  const apiOrigin = (() => {
+    try { return new URL(import.meta.env[viteEnvName("API_URL")] as string || window.location.origin).origin; }
+    catch { return window.location.origin; }
+  })();
+
+  if (loading) return <main className="mobile-app mobile-loading" aria-busy="true"><LoaderCircle className="spin" size={22} /><span>{t("mobile.connecting")}</span></main>;
+  if (!account) return <main className="mobile-app mobile-auth">
+    <header className="mobile-brand"><span className="mobile-brand-mark">{PRODUCT_NAME.slice(0, 1)}</span><div><strong>{PRODUCT_NAME}</strong><small>{t("mobile.mobileWorkspace")}</small></div></header>
+    <section className="mobile-auth-panel">
+      <h1>{mfaChallenge ? t("mobile.verifyIdentity") : t("mobile.signIn")}</h1>
+      <p>{mfaChallenge ? t("mobile.enterAuthenticatorCode") : t("mobile.useAccount")}</p>
+      {mfaChallenge ? <form onSubmit={(event) => void submitMfa(event)}>
+        <label>{t("mobile.verificationCode")}<input autoComplete="one-time-code" inputMode="numeric" value={mfaCode} onChange={(event) => setMfaCode(event.target.value)} required /></label>
+        {error && <div className="mobile-error" role="alert">{error}</div>}
+        <button className="mobile-primary" disabled={busy || !mfaCode.trim()}>{busy ? t("mobile.checking") : t("mobile.continue")}</button>
+        <button className="mobile-text-button" type="button" onClick={() => { setMfaChallenge(""); setError(""); }}>{t("mobile.backToSignIn")}</button>
+      </form> : <form onSubmit={(event) => void submitLogin(event)}>
+        <label>{t("mobile.login")}<input autoComplete="username" value={login} onChange={(event) => setLogin(event.target.value)} required /></label>
+        <label>{t("mobile.password")}<input type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} required /></label>
+        {error && <div className="mobile-error" role="alert">{error}</div>}
+        <button className="mobile-primary" disabled={busy || !login.trim() || !password}>{busy ? t("mobile.signingIn") : t("mobile.signIn")}</button>
+      </form>}
+    </section>
+  </main>;
+
+  return <main ref={appRef} className="mobile-app" data-screen={screen}>
+    {gestures.backDistance > 0 && <div className="mobile-back-feedback" aria-hidden="true" style={{ transform: `translateX(${Math.min(48, gestures.backDistance / 2)}px)` }}><ArrowLeft size={20} /></div>}
+    {screen === "chats" && <>
+      <header className="mobile-topbar"><img className="mobile-brand-icon" src={transformerIcon} alt="" /><div className="mobile-topbar-title"><strong>{t("mobile.conversations")}</strong><small>{account.display_name || account.login}</small></div></header>
+      <div className="mobile-project-select"><label htmlFor="mobile-project">{t("mobile.project")}</label><div className="mobile-project-picker"><select id="mobile-project" value={projectId} onChange={(event) => selectProject(event.target.value)}><option value="">{t("mobile.chooseProject")}</option>{projects.map((project) => <option key={project.id} value={project.id}>{project.display_name}</option>)}</select><button className="mobile-icon-button" type="button" aria-label={t("mobile.manageProjects")} onClick={() => setProjectManagerOpen(true)}><MoreHorizontal size={21} /></button></div></div>
+      <div className="mobile-list-heading"><span>{t("mobile.recentChats")}</span><div className="mobile-list-actions"><button className="mobile-icon-button" type="button" aria-label={t("mobile.refreshConversations")} title={t("mobile.refreshConversations")} onClick={() => void refreshChats()} disabled={refreshingConversations || !projectId}><RefreshCw className={refreshingConversations ? "spin" : ""} size={18} /></button><button className="mobile-icon-button" type="button" aria-label={t("mobile.newChat")} onClick={() => void startConversation()} disabled={!projectId || busy}><Plus size={21} /></button></div></div>
+      <section className="mobile-chat-list" data-mobile-refresh="chats" aria-label={t("mobile.conversations")} aria-busy={refreshingConversations}>
+        {(gestures.pull.list === "chats" || refreshingConversations) && <div className="mobile-pull-status" role="status"><RefreshCw size={16} className={refreshingConversations ? "spin" : ""} />{t(refreshingConversations ? "mobile.refreshing" : gestures.pull.distance >= 64 ? "mobile.releaseToRefresh" : "mobile.pullToRefresh")}</div>}
+        {(busy || chat.loading) && <div className="mobile-inline-status"><LoaderCircle className="spin" size={16} /> {t("mobile.loading")}</div>}
+        {!busy && conversations.length === 0 && <div className="mobile-empty"><MessageSquare size={23} /><strong>{t("mobile.noConversations")}</strong><span>{t("mobile.startChatInProject")}</span></div>}
+        {conversations.map((item) => <div className="mobile-swipe-row" key={item.id} data-mobile-swipe-id={item.id}>
+          <button type="button" className="mobile-swipe-delete" aria-label={t("mobile.deleteNamedConversation", { name: displayConversationTitle(item.title) })} tabIndex={gestures.swipe.id === item.id && gestures.swipe.offset === -88 ? 0 : -1} aria-hidden={!(gestures.swipe.id === item.id && gestures.swipe.offset === -88)} onClick={() => setDeleteTarget(item)}><Trash2 size={18} />{t("common.delete")}</button>
+          <button type="button" className="mobile-conversation-row" style={{ transform: `translateX(${gestures.swipe.id === item.id ? gestures.swipe.offset : 0}px)` }} onClick={() => { if (gestures.swipe.id) gestures.closeSwipe(); else void selectConversation(item); }}>
+          <span className="mobile-conversation-icon"><MessageSquare size={18} /></span><span className="mobile-conversation-copy"><strong>{item.title ? displayConversationTitle(item.title) : t("mobile.newConversation")}</strong><small>{item.active_run_status && ACTIVE_RUN_STATUSES.has(item.active_run_status) ? t("mobile.replyInProgress") : activeProject?.display_name || t("mobile.project")}</small></span><span className="mobile-conversation-time">{formatTime(item.updated_at, locale)}</span><ChevronRight size={16} />
+        </button></div>)}
+      </section>
+    </>}
+
+    {screen === "chat" && <>
+      <header className="mobile-topbar mobile-chat-topbar"><button className="mobile-icon-button" type="button" aria-label={t("mobile.backToConversations")} onClick={navigateBack}><ArrowLeft size={21} /></button><div className="mobile-topbar-title"><strong>{detail?.conversation.title ? displayConversationTitle(detail.conversation.title) : t("mobile.conversation")}</strong><small>{activeProject?.display_name || t("mobile.project")}</small></div><div className="mobile-chat-menu-anchor" onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setConversationMenuOpen(false); }} onKeyDown={(event) => { if (event.key === "Escape") setConversationMenuOpen(false); }}>
+        <button className="mobile-icon-button" type="button" aria-label={t("mobile.conversationActions")} aria-haspopup="menu" aria-expanded={conversationMenuOpen} onClick={() => setConversationMenuOpen((open) => !open)}><MoreHorizontal size={21} /></button>
+        {conversationMenuOpen && <div className="mobile-chat-menu" role="menu" aria-label={t("mobile.conversationActions")}>
+          <button type="button" role="menuitem" disabled={!detail} onClick={() => { setConversationMenuOpen(false); setAttachmentsConversationId(detail?.conversation.id || null); }}><File size={17} /><span>{t("chat.conversationAttachments")}</span></button>
+          <button type="button" role="menuitem" onClick={beginRenameConversation}><Pencil size={17} /><span>{t("mobile.renameConversation")}</span></button>
+          <button type="button" role="menuitem" onClick={() => void openConversationSchedule()} disabled={scheduleLoading}><CalendarClock size={17} /><span>{t("mobile.scheduledTask")}</span></button>
+          <button type="button" role="menuitem" className="danger" disabled={!detail} onClick={() => { setConversationMenuOpen(false); setDeleteTarget(detail?.conversation ?? null); }}><Trash2 size={17} /><span>{t("common.delete")}</span></button>
+        </div>}
+      </div></header>
+      <section className="mobile-transcript" ref={transcriptRef} aria-label={t("mobile.projectMessages")} onScroll={(event) => { const node = event.currentTarget; followTranscriptRef.current = node.scrollHeight - node.clientHeight - node.scrollTop < 48; if (followTranscriptRef.current) locatedConversationRef.current = null; }}>
+        {detail && <MobileChatTranscript detail={detail} modelLabel={activeProfile?.name || PRODUCT_NAME} sending={chat.sending} formatTime={(value) => formatTime(value, locale)} decidingApprovalId={chat.decidingApprovalId} onDecideApproval={(id, decision) => void chat.decideApproval(id, decision)} />}
+        {!detail?.messages.length && !running && <div className="mobile-chat-empty"><span className="mobile-chat-empty-mark">{PRODUCT_NAME.slice(0, 1)}</span><strong>{t("mobile.whatToWorkOn")}</strong><small>{t("mobile.connectedService")}</small></div>}
+      </section>
+      {detail && attachmentsConversationId === detail.conversation.id && <ConversationAttachments key={detail.conversation.id} detail={detail} onClose={() => setAttachmentsConversationId(null)} onLocate={(messageId) => {
+        setAttachmentsConversationId(null);
+        locatedConversationRef.current = detail.conversation.id;
+        requestAnimationFrame(() => locateAttachmentMessage(transcriptRef.current, messageId));
+      }} />}
+      {chat.connectionStatus && <div className="mobile-inline-status" role="status" aria-live="polite">{t(chat.connectionStatus === "offline" ? "mobile.networkDisconnected" : "mobile.networkSyncing")}</div>}
+      {error && <div className="mobile-inline-error" role="alert">{error}<button type="button" aria-label="Dismiss" onClick={() => setError("")}><X size={16} /></button></div>}
+      <form className="mobile-composer" onSubmit={(event) => void sendMessage(event)}>
+        <input ref={attachmentInputRef} className="mobile-file-input" type="file" multiple accept="image/png,image/jpeg,image/webp,.txt,.md,.csv,.json,.html,.pdf,.docx,.xlsx,.pptx,.mp3,.wav,.mp4" onChange={(event) => void addAttachments(event.target.files)} />
+        <button className="mobile-icon-button mobile-attach-button" type="button" aria-label={t("mobile.uploadFiles")} onClick={() => attachmentInputRef.current?.click()} disabled={running || uploading || !detail}><Upload size={19} /></button>
+        <textarea aria-label={t("mobile.messagePlaceholder")} placeholder={running ? t("mobile.generating") : t("mobile.messagePlaceholder")} value={draft} onChange={(event) => setDraft(event.target.value)} onCompositionStart={() => { composingRef.current = true; }} onCompositionEnd={() => { composingRef.current = false; }} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !composingRef.current && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); void sendMessage(event as unknown as FormEvent); } }} disabled={running || !detail} rows={1} />
+        {running ? <button className="mobile-send-button stop" type="button" aria-label={t("mobile.stopResponse")} onClick={() => void cancelRun()}><Square size={16} fill="currentColor" /></button> : <button className="mobile-send-button" type="submit" aria-label={t("mobile.sendMessage")} disabled={(!draft.trim() && !attachments.length) || uploading || !detail}><Send size={18} /></button>}
+      </form>
+      {(attachments.length > 0 || uploading) && <div className="mobile-attachment-strip">{attachments.map((item) => <span key={item.id}>{item.original_name}<button type="button" aria-label={t("mobile.removeAttachment", { name: item.original_name })} onClick={() => setAttachments((current) => current.filter((attachment) => attachment.id !== item.id))}><X size={14} /></button></span>)}{uploading && <span>{t("mobile.uploading")}</span>}</div>}
+    </>}
+
+    {screen === "files" && <>
+      <header className="mobile-topbar"><button className="mobile-icon-button" type="button" aria-label={t(filePreview ? "mobile.backToFiles" : "mobile.backToConversations")} onClick={navigateBack}><ArrowLeft size={20} /></button><div className="mobile-topbar-title"><strong>{filePreview?.name || t("mobile.projectFiles")}</strong><small>{activeProject?.display_name || t("mobile.noProject")}</small></div>{filePreview && <button className="mobile-icon-button" type="button" aria-label={t("mobile.closePreview")} onClick={() => setFilePreview(null)}><X size={19} /></button>}</header>
+      {!filePreview ? <><div className="mobile-file-breadcrumb"><button type="button" onClick={() => void openDirectory("")}>{activeProject?.display_name || "Project"}</button>{path.split("/").filter(Boolean).map((segment, index, parts) => <span key={`${segment}-${index}`}><ChevronRight size={14} /><button type="button" onClick={() => void openDirectory(parts.slice(0, index + 1).join("/"))}>{segment}</button></span>)}</div><section className="mobile-file-list" data-mobile-refresh="files" aria-busy={busy}>
+        {gestures.pull.list === "files" && <div className="mobile-pull-status" role="status"><RefreshCw size={16} />{t(gestures.pull.distance >= 64 ? "mobile.releaseToRefresh" : "mobile.pullToRefresh")}</div>}
+        {busy && <div className="mobile-inline-status"><LoaderCircle className="spin" size={16} /> {t("mobile.loadingFiles")}</div>}
+        {treeItems.map((item) => <button type="button" className="mobile-file-row" key={item.path} onClick={() => item.kind === "directory" ? void openDirectory(item.path) : void openFile(item)}>{item.kind === "directory" ? <Folder size={19} /> : <File size={18} />}<span>{item.name}</span>{item.kind === "directory" && <ChevronRight size={16} />}</button>)}
+        {!busy && !treeItems.length && <div className="mobile-empty"><FolderOpen size={22} /><strong>{t("mobile.folderEmpty")}</strong></div>}
+      </section></> : <section className="mobile-file-preview">
+        <MobileProjectFilePreview key={`${filePreview.projectId}:${filePreview.path}`} file={filePreview} />
+      </section>}
+    </>}
+
+    {screen === "settings" && <>
+      <header className="mobile-topbar mobile-settings-topbar"><div className="mobile-brand-mark"><Settings2 size={19} /></div><div className="mobile-topbar-title"><strong>{t("mobile.settings")}</strong><small>{t("mobile.mobileWorkspace")}</small></div>
+        <div className="mobile-language-switch" role="group" aria-label={t("mobile.languagePreference")}>
+          <button type="button" aria-pressed={locale === "zh-CN"} onClick={() => setPreference("zh-CN")}>{t("mobile.simplifiedChinese")}</button>
+          <button type="button" aria-pressed={locale === "en-US"} onClick={() => setPreference("en-US")}>{localeLabels["en-US"]}</button>
+        </div>
+      </header>
+      <nav className="mobile-settings-nav" aria-label={t("mobile.settingsSections")}>
+        <button type="button" className={settingsSection === "models" ? "selected" : ""} onClick={() => setSettingsSection("models")}>{t("mobile.models")}</button>
+        <button type="button" className={settingsSection === "tools" ? "selected" : ""} onClick={() => setSettingsSection("tools")}>{t("mobile.toolsCapabilities")}</button>
+        <button type="button" className={settingsSection === "account" ? "selected" : ""} onClick={() => setSettingsSection("account")}>{t("mobile.account")}</button>
+      </nav>
+      <section className="mobile-settings-content">
+        {settingsSection === "models" && <>
+          <div className="mobile-settings-heading"><h1>{t("mobile.providersModels")}</h1><p>{t("mobile.selectModelDescription")}</p></div>
+          {!profiles.length && <div className="mobile-empty"><strong>{t("mobile.noModels")}</strong><span>{t("mobile.askAdminModels")}</span></div>}
+          {profiles.map((profile) => <section className="mobile-provider-section" key={profile.id}><header><div><span>{providerLabel(profile)}</span><h2>{profile.name}</h2></div><small>{profile.api_key_configured ? t("mobile.connected") : t("mobile.serverManagedKey")}</small></header>
+            {(catalogs[profile.id]?.models?.length ? catalogs[profile.id].models : [profile.model]).filter(Boolean).map((modelId) => { const selected = profile.id === activeProfileId && modelId === activeModelId; return <button type="button" className={`mobile-model-row${selected ? " selected" : ""}`} key={`${profile.id}:${modelId}`} onClick={() => void chooseModel({ profileId: profile.id, modelId })}><span><strong>{modelId}</strong><small>{profile.name}</small></span>{selected ? <Check size={19} /> : <ChevronRight size={17} />}</button>; })}
+          </section>)}
+          {activeProfile && activeModelId && <label className="mobile-select-setting">{t("mobile.imageInput", { model: activeModelId })}<select value={activeCapability?.vision_state || "unknown"} disabled={busy} onChange={(event) => void saveVisionState(event.target.value as VisionInputState)}><option value="unknown">{t("mobile.unknown")}</option><option value="supported">{t("mobile.supported")}</option><option value="unsupported">{t("mobile.unsupported")}</option></select></label>}
+          <p className="mobile-settings-note">{t("mobile.credentialsServer")}</p>
+        </>}
+        {settingsSection === "tools" && <>
+          <div className="mobile-settings-heading"><h1>{t("mobile.toolsCapabilities")}</h1><p>{t("mobile.toolsDescription")}</p></div>
+          <label className="mobile-select-setting">{t("mobile.agent")}<select value={preferences.agent} onChange={(event) => updatePreferences({ agent: event.target.value })}><option value="">{t("mobile.defaultAssistant")}</option>{agents.map((agent) => <option key={agent.name} value={agent.name}>{agent.name}</option>)}</select></label>
+          <label className="mobile-select-setting">{t("mobile.skill")}<select value={preferences.skill} onChange={(event) => updatePreferences({ skill: event.target.value })}><option value="">{t("mobile.noSkill")}</option>{skills.map((skill) => <option key={`${skill.scope}/${skill.name}`} value={`${skill.scope}/${skill.name}`}>{skill.name}</option>)}</select></label>
+          <div className="mobile-setting-group"><strong>{t("mobile.mcpServers")}</strong>{mcpServers.length ? mcpServers.map((server) => { const ref = `mcp:${server.scope}:${server.server_id}`; return <label className="mobile-toggle-row" key={ref}><span>{server.server_id}<small>{server.transport || "MCP"}</small></span><input type="checkbox" checked={preferences.mcpRefs.includes(ref)} onChange={(event) => updatePreferences({ mcpRefs: event.target.checked ? [...preferences.mcpRefs, ref] : preferences.mcpRefs.filter((item) => item !== ref) })} /></label>; }) : <small>{t("mobile.noTrustedMcp")}</small>}</div>
+          <label className="mobile-toggle-row"><span>{t("mobile.webAccess")}<small>{t("mobile.allowWebSearch")}</small></span><input type="checkbox" checked={preferences.webSearch} onChange={(event) => updatePreferences({ webSearch: event.target.checked })} /></label>
+          <div className="mobile-settings-heading mobile-permission-heading"><h2>{t("mobile.projectToolPermissions")}</h2><p>{t("mobile.toolPermissionsDescription")}</p></div>
+          {!projectId && <div className="mobile-empty"><span>{t("mobile.selectProjectForPermissions")}</span></div>}
+          {projectId && <><div className="mobile-project-select mobile-permission-project-select"><label htmlFor="permission-project">{t("mobile.project")}</label><select id="permission-project" value={projectId} onChange={(event) => selectProject(event.target.value)}>{projects.map((project) => <option key={project.id} value={project.id}>{project.display_name}</option>)}</select></div>
+            <div className="mobile-permission-options" role="radiogroup" aria-label={t("mobile.projectToolAccess")}>
+              <button type="button" role="radio" aria-checked={permissionPreset === "controlled"} className={permissionPreset === "controlled" ? "selected" : ""} disabled={busy || !permission} onClick={() => void saveToolPreset("controlled")}><span><Shield size={20} /></span><strong>{t("mobile.controlledAccess")}</strong><small>{t("mobile.controlledAccessDescription")}</small>{permissionPreset === "controlled" && <Check size={18} />}</button>
+              <button type="button" role="radio" aria-checked={permissionPreset === "full_access"} className={permissionPreset === "full_access" ? "selected" : ""} disabled={busy || !permission} onClick={() => void saveToolPreset("full_access")}><span><List size={20} /></span><strong>{t("mobile.fullAccess")}</strong><small>{t("mobile.fullAccessDescription")}</small>{permissionPreset === "full_access" && <Check size={18} />}</button>
+            </div>
+            {permission && <dl className="mobile-permission-details"><div><dt>{t("mobile.readFiles")}</dt><dd>{permission.filesystem_read}</dd></div><div><dt>{t("mobile.writeFiles")}</dt><dd>{permission.filesystem_write}</dd></div><div><dt>{t("mobile.runCommands")}</dt><dd>{permission.execute}</dd></div>{permission.task && <div><dt>{t("mobile.backgroundTasks")}</dt><dd>{permission.task}</dd></div>}</dl>}
+          </>}
+        </>}
+        {settingsSection === "account" && <>
+          <div className="mobile-settings-heading"><h1>{t("mobile.account")}</h1><p>{t("mobile.signedInWorkspace")}</p></div>
+          <div className="mobile-account-row"><span className="mobile-account-avatar">{(account.display_name || account.login).slice(0, 1).toUpperCase()}</span><span><strong>{account.display_name || account.login}</strong><small>{account.login}</small></span></div>
+          <div className="mobile-settings-item"><span>{t("mobile.project")}</span><strong>{activeProject?.display_name || t("mobile.noProjectSelected")}</strong></div>
+          <div className="mobile-settings-item"><span>{t("mobile.service")}</span><strong>{apiOrigin}</strong></div>
+          <button type="button" className="mobile-logout-button" onClick={() => void logout()} disabled={busy}><LogOut size={18} /> {t("mobile.signOut")}</button>
+        </>}
+      </section>
+    </>}
+
+    {screen !== "chat" && <nav className="mobile-bottom-nav" aria-label={t("mobile.settingsSections")}>
+      <button type="button" className={screen === "chats" ? "selected" : ""} onClick={() => setScreen("chats")}><MessageSquare size={19} /><span>{t("mobile.chats")}</span></button>
+      <button type="button" className={screen === "files" ? "selected" : ""} onClick={() => void openFiles()} disabled={!projectId}><Folder size={19} /><span>{t("mobile.files")}</span></button>
+      <button type="button" className={screen === "settings" ? "selected" : ""} onClick={() => setScreen("settings")}><Settings2 size={19} /><span>{t("mobile.settings")}</span></button>
+    </nav>}
+    {projectManagerOpen && <MobileProjectManager sessionKey={account.id} selectedId={projectId} onClose={() => setProjectManagerOpen(false)} onChanged={refreshProjects} />}
+    {renameDialogOpen && detail && <ModalShell className="mobile-rename-dialog" labelledBy="mobile-rename-title" onClose={() => setRenameDialogOpen(false)}>
+      <div className="mobile-rename-heading"><h2 id="mobile-rename-title">{t("mobile.renameConversation")}</h2><button className="mobile-icon-button" type="button" aria-label={t("mobile.dismiss")} onClick={() => setRenameDialogOpen(false)}><X size={18} /></button></div>
+      <form onSubmit={(event) => void renameConversation(event)}>
+        <label>{t("mobile.conversationName")}<input autoFocus value={renameValue} onChange={(event) => setRenameValue(event.target.value)} maxLength={200} required /></label>
+        <footer><button type="button" onClick={() => setRenameDialogOpen(false)} disabled={renameBusy}>{t("common.cancel")}</button><button className="primary" type="submit" disabled={renameBusy || !renameValue.trim()}>{renameBusy ? t("common.saving") : t("common.save")}</button></footer>
+      </form>
+    </ModalShell>}
+    {deleteTarget && <DeleteConversationDialog conversation={{ ...deleteTarget, title: displayConversationTitle(deleteTarget.title) }} deleting={deleteBusy} onCancel={() => { if (!deleteBusy) setDeleteTarget(null); }} onConfirm={deleteCurrentConversation} />}
+    {scheduleDialogOpen && detail && <ScheduleDialog
+      projects={projects}
+      lockedProjectId={detail.conversation.project_id}
+      lockedConversation={{ id: detail.conversation.id, title: displayConversationTitle(detail.conversation.title) }}
+      eyebrow={activeProject?.display_name || t("mobile.project")}
+      schedule={conversationSchedule}
+      onClose={() => setScheduleDialogOpen(false)}
+      onSaved={(schedule) => { setConversationSchedule(schedule); setScheduleDialogOpen(false); setNotice(t("mobile.scheduledTaskSaved")); }}
+      onToggled={setConversationSchedule}
+      onDeleted={() => { setConversationSchedule(null); setScheduleDialogOpen(false); setNotice(t("mobile.scheduledTaskDeleted")); }}
+      onOpenConversation={(targetProjectId, targetConversationId) => {
+        const target = conversations.find((item) => item.id === targetConversationId);
+        if (target) { setProjectId(targetProjectId); void selectConversation(target); }
+      }}
+    />}
+    {notice && <div className="mobile-toast" role="status">{notice}<button type="button" aria-label={t("mobile.dismiss")} onClick={() => setNotice("")}><X size={15} /></button></div>}
+    {error && screen !== "chat" && <div className="mobile-toast is-error" role="alert">{error}<button type="button" aria-label={t("mobile.dismiss")} onClick={() => setError("")}><X size={15} /></button></div>}
+  </main>;
+}

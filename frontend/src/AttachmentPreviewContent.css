@@ -1,0 +1,14 @@
+.attachment-zoom-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding-bottom: 8px; }
+.attachment-zoom-toolbar button { display: inline-flex; align-items: center; justify-content: center; min-width: 32px; min-height: var(--control-height-compact); padding: 0 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); font: inherit; font-size: var(--font-size-control); }
+.attachment-zoom-toolbar button:hover:not(:disabled) { background: var(--surface-hover); }
+.attachment-zoom-toolbar button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.attachment-zoom-toolbar button:disabled { opacity: .45; cursor: not-allowed; }
+.attachment-zoom-toolbar button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.attachment-zoom-toolbar > span { min-width: 42px; text-align: center; font-size: var(--font-size-meta); color: var(--text-secondary); }
+.attachment-image-viewport { width: 100%; height: clamp(200px, 45dvh, 480px); overflow: auto; touch-action: none; cursor: grab; overscroll-behavior: contain; }
+.attachment-image-viewport:active { cursor: grabbing; }
+.attachment-image-wheel-hint { display: none; margin: 0 0 8px; font-size: var(--font-size-help); color: var(--text-secondary); }
+@media (hover: hover) and (pointer: fine) { .attachment-image-wheel-hint { display: block; } }
+.attachment-image-stage { display: grid; place-items: center; }
+.attachment-image-stage img { display: block; max-width: none; max-height: none; object-fit: contain; user-select: none; }
+.attachment-text-content { margin: 0; max-height: 48dvh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono); line-height: 1.6; }

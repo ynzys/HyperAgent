@@ -4,6 +4,7 @@ import { LEGACY_LOCALE_STORAGE_KEY, LOCALE_STORAGE_KEY, readStorageItem } from "
 
 export { LOCALE_STORAGE_KEY } from "../product";
 export const DEFAULT_LOCALE: Locale = "en-US";
+export const MOBILE_LOCALE_STORAGE_KEY = `${LOCALE_STORAGE_KEY}:mobile-app`;
 
 function supportedLocale(value: string): Locale | null {
   return (SUPPORTED_LOCALES as readonly string[]).includes(value) ? value as Locale : null;
@@ -32,6 +33,14 @@ export function resolveLocale(preference: LocalePreference, systemLocales: reado
 export function readLocalePreference(storage: Storage | null): LocalePreference {
   const stored = readStorageItem(storage, LOCALE_STORAGE_KEY, LEGACY_LOCALE_STORAGE_KEY);
   return stored === "system" || Boolean(supportedLocale(stored || "")) ? stored as LocalePreference : "system";
+}
+
+export function readMobileLocalePreference(storage: Storage | null): LocalePreference {
+  const mobileStored = storage?.getItem(MOBILE_LOCALE_STORAGE_KEY) ?? null;
+  if (mobileStored === "system" || Boolean(supportedLocale(mobileStored || ""))) return mobileStored as LocalePreference;
+
+  const existing = readLocalePreference(storage);
+  return existing === "en-US" || existing === "zh-CN" ? existing : "zh-CN";
 }
 
 export function browserLocales(): readonly string[] {

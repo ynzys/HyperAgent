@@ -7,6 +7,7 @@ import remarkMath from "remark-math";
 import type { PluggableList } from "unified";
 import { ChatReferenceText, classifyChatReference, type ChatReference } from "./ChatLinkedText";
 import "katex/dist/katex.min.css";
+import "./ChatMarkdown.css";
 
 type OpenReference = (reference: ChatReference) => void;
 

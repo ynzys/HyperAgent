@@ -1,4 +1,4 @@
-# HydroAgent 实验 Web 启动：Python HTTP 服务 + 同一套 React/Vite 前端
+﻿# HydroAgent 实验 Web 启动：Python HTTP 服务 + 同一套 React/Vite 前端
 # 默认本机开发；-ListenOnLan 同时允许手机通过局域网访问 API。
 param(
     [string]$BootstrapAdminLogin = "admin",

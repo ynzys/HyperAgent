@@ -346,7 +346,6 @@ export type PermissionPolicy = {
 };
 export type ApplicationSettings = {
   default_web_url: string;
-  default_project_permission_preset?: ProjectPermissionPreset;
   web_search_max_calls_per_run?: number;
   enable_general_purpose_subagent?: boolean;
   persist_im_bindings?: boolean;
@@ -1706,6 +1705,12 @@ export const api = {
   saveProjectPermissionPreset: (id: string, preset: ProjectPermissionPreset) => IS_WEB_MODE
     ? webCatalogRequest<PermissionPolicy>(`/projects/${encodeURIComponent(id)}/permission-policy`, { method: "PUT", body: JSON.stringify({ preset }) })
     : request<PermissionPolicy>(`/projects/${id}/permission-policy`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ preset }) }),
+  conversationPermissionPolicy: (id: string, signal?: AbortSignal) => IS_WEB_MODE
+    ? webCatalogRequest<PermissionPolicy>(`/conversations/${encodeURIComponent(id)}/permission-policy`, { signal })
+    : request<PermissionPolicy>(`/conversations/${id}/permission-policy`, { signal }),
+  saveConversationPermissionPreset: (id: string, preset: ProjectPermissionPreset) => IS_WEB_MODE
+    ? webCatalogRequest<PermissionPolicy>(`/conversations/${encodeURIComponent(id)}/permission-policy`, { method: "PUT", body: JSON.stringify({ preset }) })
+    : request<PermissionPolicy>(`/conversations/${id}/permission-policy`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ preset }) }),
   availableSkills: (projectId?: string) => IS_WEB_MODE
     ? webCatalogRequest<SkillCatalog>(`/skills${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`)
     : request<SkillCatalog>(`/skills${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`),

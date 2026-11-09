@@ -879,29 +879,24 @@ describe("Settings model capabilities", () => {
     expect(screen.queryByLabelText("Name for MCP_TOKEN")).not.toBeInTheDocument();
   });
 
-  it("saves the default preset and current project's preset without exposing native fields", async () => {
+  it("edits only the current project's new-chat default without exposing native fields", async () => {
     vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
-    vi.spyOn(api, "applicationSettings").mockResolvedValue({ default_web_url: "https://www.baidu.com", default_project_permission_preset: "controlled" });
+    vi.spyOn(api, "applicationSettings").mockResolvedValue({ default_web_url: "https://www.baidu.com" });
     vi.spyOn(api, "projectPermissionPolicy").mockResolvedValue(controlledPolicy);
-    const saveApplicationSettings = vi.spyOn(api, "saveApplicationSettings").mockResolvedValue({ default_web_url: "https://www.baidu.com", default_project_permission_preset: "full_access" });
     const saveProjectPermissionPreset = vi.spyOn(api, "saveProjectPermissionPreset").mockResolvedValue({ execution_backend: "local_shell", filesystem_read: "allow", filesystem_write: "allow", execute: "allow" });
     render(<Settings profiles={[profile]} project={project} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} onChatDensityChange={() => {}} onWebCapabilityDefaultsChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Tool permissions" }));
     expect(await screen.findByText("Commands and subagent tasks run as your Windows user and can reach outside the project. Controlled access asks for approval before every file, command, task, and MCP action; Full access does not.")).toBeInTheDocument();
-    expect(screen.getByText("Used only when a folder is registered for the first time. It does not change existing directories.")).toBeInTheDocument();
-    expect(screen.getByText("Shared by every chat in this directory. The composer menu updates this same policy.")).toBeInTheDocument();
+    expect(screen.getByText("Used as the initial permission for new chats. Existing chats keep their own permission.")).toBeInTheDocument();
+    expect(screen.queryByText("Used only when a folder is registered for the first time. It does not change existing directories.")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Execution environment")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Read files")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Modify files")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Execute")).not.toBeInTheDocument();
 
-    const fullAccessChoices = await screen.findAllByRole("radio", { name: /Full access/ });
-    fireEvent.click(fullAccessChoices[0]);
-    fireEvent.click(screen.getByRole("button", { name: "Save default policy" }));
-    await waitFor(() => expect(saveApplicationSettings).toHaveBeenCalledWith({ default_project_permission_preset: "full_access" }));
-
-    fireEvent.click(fullAccessChoices[1]);
+    const fullAccessChoice = await screen.findByRole("radio", { name: /Full access/ });
+    fireEvent.click(fullAccessChoice);
     await waitFor(() => expect(saveProjectPermissionPreset).toHaveBeenCalledWith("project-1", "full_access"));
   });
 

@@ -212,7 +212,6 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
   const [environmentSettingsLoading, setEnvironmentSettingsLoading] = useState(false);
   const [environmentSettingsSaving, setEnvironmentSettingsSaving] = useState(false);
   const [environmentSettingsError, setEnvironmentSettingsError] = useState<string | null>(null);
-  const [defaultPermissionPreset, setDefaultPermissionPreset] = useState<ProjectPermissionPreset>("controlled");
   const [permissionPolicy, setPermissionPolicy] = useState<PermissionPolicy | null>(null);
   const [permissionPolicyLoading, setPermissionPolicyLoading] = useState(false);
   const [permissionPolicySaving, setPermissionPolicySaving] = useState(false);
@@ -355,7 +354,6 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
         if (disposed) return;
         setDefaultWebUrl(settings.default_web_url);
         setWebSearchMaxCalls(String(settings.web_search_max_calls_per_run || 8));
-        setDefaultPermissionPreset(settings.default_project_permission_preset || "controlled");
         setApplicationSettingsError(null);
       })
       .catch((reason) => { if (!disposed) setApplicationSettingsError((reason as Error).message); })
@@ -745,22 +743,6 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
     }
   }
 
-  async function saveDefaultPermissionSettings(event: FormEvent) {
-    event.preventDefault();
-    setApplicationSettingsSaving(true);
-    setApplicationSettingsError(null);
-    try {
-      const saved = await api.saveApplicationSettings({
-        default_project_permission_preset: defaultPermissionPreset,
-      });
-      setDefaultPermissionPreset(saved.default_project_permission_preset || defaultPermissionPreset);
-    } catch (reason) {
-      setApplicationSettingsError((reason as Error).message);
-    } finally {
-      setApplicationSettingsSaving(false);
-    }
-  }
-
   async function saveProjectPermissionPreset(preset: ProjectPermissionPreset) {
     if (!project) return;
     setPermissionPolicySaving(true);
@@ -1120,16 +1102,6 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
         </div>
       </section> : section === "permissions" ? <section className="settings-page permissions-page">
         <header className="settings-page-header"><div><span className="eyebrow">{t("settings.accessControl")}</span><h1>{t("settings.permissions")}</h1><p>{t("settings.permissionsDescription")}</p></div></header>
-        {canManageServiceSettings && <section className="permission-section" aria-labelledby="permission-default-heading">
-          <div className="permission-section-heading"><div><h2 id="permission-default-heading">{t("settings.defaultFutureDirectories")}</h2><p>{t("settings.defaultFutureDirectoriesHint")}</p></div></div>
-          <div className="permission-presets" role="radiogroup" aria-label={t("settings.defaultProjectPermission")}>
-            {PERMISSION_PRESETS.map((preset) => <button type="button" key={preset.id} className={`permission-preset${defaultPermissionPreset === preset.id ? " selected" : ""}`} onClick={() => setDefaultPermissionPreset(preset.id)} role="radio" aria-checked={defaultPermissionPreset === preset.id}>
-              <span className="permission-preset-title">{permissionTitle(preset.id)}</span><small>{permissionDetail(preset.id)}</small>
-            </button>)}
-          </div>
-          {applicationSettingsError && <div className="form-error" role="alert">{applicationSettingsError}</div>}
-          <footer className="settings-save-footer"><button className="primary" type="button" onClick={(event) => void saveDefaultPermissionSettings(event)} disabled={applicationSettingsLoading || applicationSettingsSaving}>{applicationSettingsSaving ? t("common.saving") : t("settings.savePolicy")}</button></footer>
-        </section>}
         <section className="permission-section" aria-labelledby="permission-project-heading">
           <div className="permission-section-heading"><div><h2 id="permission-project-heading">{t("settings.currentDirectoryPolicy")}</h2><p>{project ? <><strong>{project.display_name}</strong><span className="permission-project-path">{project.canonical_path}</span><small className="permission-project-note">{t("settings.sharedProjectPolicy")}</small></> : t("settings.openProjectPermissions")}</p></div></div>
           {permissionPolicyLoading && <p className="permission-status">{t("settings.loadingProjectPolicy")}</p>}

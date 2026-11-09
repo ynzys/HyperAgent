@@ -306,7 +306,7 @@ export const settings = {
   "settings.defaultFutureDirectoriesHint": "仅在首次注册文件夹时使用，不会更改现有目录。",
   "settings.defaultProjectPermission": "默认项目权限",
   "settings.currentDirectoryPolicy": "当前目录策略",
-  "settings.sharedProjectPolicy": "该目录中的所有聊天共享此策略。编辑器菜单会更新同一策略。",
+  "settings.sharedProjectPolicy": "这是新建会话时使用的初始权限；已有会话不会随项目默认值改变。",
   "settings.openProjectPermissions": "打开项目后即可配置其权限。",
   "settings.loadingProjectPolicy": "正在加载项目策略...",
   "settings.permissionWarning": "命令和子代理任务会以当前 Windows 用户身份运行，并可访问项目外的位置。受控访问会对每次文件、命令、任务和 MCP 操作请求审批；完全访问则不会。",

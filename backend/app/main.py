@@ -1701,7 +1701,6 @@ class ApplicationSettingsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     default_web_url: str | None = None
-    default_project_permission_preset: ProjectPermissionPreset | None = None
     web_search_max_calls_per_run: int | None = Field(default=None, ge=1, le=MAX_WEB_SEARCH_MAX_CALLS_PER_RUN)
     enable_general_purpose_subagent: bool | None = None
     persist_im_bindings: bool | None = None
@@ -2136,7 +2135,6 @@ def get_application_settings():
 async def save_application_settings(body: ApplicationSettingsRequest):
     saved = store.save_application_settings(
         body.default_web_url,
-        body.default_project_permission_preset,
         body.web_search_max_calls_per_run,
         enable_general_purpose_subagent=body.enable_general_purpose_subagent,
         persist_im_bindings=body.persist_im_bindings,
@@ -2888,6 +2886,24 @@ def get_project_permission_policy(project_id: str):
         return store.project_permission_policy(project_id).model_dump(mode="json")
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
+
+
+@app.get("/conversations/{conversation_id}/permission-policy")
+def get_conversation_permission_policy(conversation_id: str):
+    try:
+        return store.conversation_permission_policy(conversation_id).model_dump(mode="json")
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@app.put("/conversations/{conversation_id}/permission-policy")
+def save_conversation_permission_policy(conversation_id: str, body: ProjectPermissionPolicyRequest):
+    try:
+        return store.save_conversation_permission_preset(conversation_id, body.preset).model_dump(mode="json")
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
 
 
 def upcoming_runs(cron: str, timezone: str, count: int = 3) -> list[str]:

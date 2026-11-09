@@ -125,6 +125,7 @@ class _ProjectCatalog:
     def __init__(self):
         self.items = [_CatalogItem(id="project-a", display_name="A")]
         self.permission_preset = "controlled"
+        self.conversation_permission_presets = {"chat-a": "controlled"}
 
     def project_permission_policy(self, project_id):
         self.project(project_id)
@@ -140,6 +141,21 @@ class _ProjectCatalog:
         self.project(project_id)
         self.permission_preset = preset
         return self.project_permission_policy(project_id)
+
+    def conversation_permission_policy(self, conversation_id):
+        self.conversation_summary(conversation_id)
+        preset = self.conversation_permission_presets[conversation_id]
+        return SimpleNamespace(model_dump=lambda mode="json": {
+            "execution_backend": "local_shell",
+            "filesystem_read": "interrupt" if preset == "controlled" else "allow",
+            "filesystem_write": "interrupt" if preset == "controlled" else "allow",
+            "execute": "interrupt" if preset == "controlled" else "allow",
+        })
+
+    def save_conversation_permission_preset(self, conversation_id, preset):
+        self.conversation_summary(conversation_id)
+        self.conversation_permission_presets[conversation_id] = preset
+        return self.conversation_permission_policy(conversation_id)
 
     def projects(self, state="active"):
         return list(self.items)
@@ -603,6 +619,11 @@ def test_web_project_and_conversation_catalog_is_scoped_to_owner(tmp_path):
         changed_policy = client.put("/api/web/v1/projects/project-a/permission-policy", headers=_csrf(client), json={"preset": "full_access"})
         assert changed_policy.status_code == 200
         assert changed_policy.json()["filesystem_write"] == "allow"
+        assert client.get("/api/web/v1/conversations/chat-a/permission-policy").json()["filesystem_write"] == "interrupt"
+        changed_conversation_policy = client.put("/api/web/v1/conversations/chat-a/permission-policy", headers=_csrf(client), json={"preset": "full_access"})
+        assert changed_conversation_policy.status_code == 200
+        assert changed_conversation_policy.json()["filesystem_write"] == "allow"
+        assert client.get("/api/web/v1/projects/project-a/permission-policy").json()["filesystem_write"] == "allow"
         assert client.get("/api/web/v1/projects/project-a/conversations").json()["items"][0]["id"] == "chat-a"
         detail = client.get("/api/web/v1/conversations/chat-a").json()
         assert detail["conversation"]["model_profile_id"] == "profile-a"
@@ -644,6 +665,8 @@ def test_web_project_and_conversation_catalog_is_scoped_to_owner(tmp_path):
         assert client.get("/api/web/v1/projects/project-a").status_code == 404
         assert client.get("/api/web/v1/projects/project-a/conversations").status_code == 404
         assert client.get("/api/web/v1/conversations/chat-a").status_code == 404
+        assert client.get("/api/web/v1/conversations/chat-a/permission-policy").status_code == 404
+        assert client.put("/api/web/v1/conversations/chat-a/permission-policy", headers=_csrf(client), json={"preset": "controlled"}).status_code == 404
         assert client.post("/api/web/v1/conversations/chat-a/context-usage", json={"draft": "private"}).status_code == 404
         assert client.post("/api/web/v1/projects/project-a/conversations", headers=_csrf(client), json={}).status_code == 404
         assert client.patch("/api/web/v1/projects/project-a", headers=_csrf(client), json={"name": "intrusion"}).status_code == 404

@@ -139,7 +139,7 @@ describe("Web Settings", () => {
     const publicationSettings = vi.spyOn(api, "webPublicationSettings").mockResolvedValue({ mode: "domain", base_url: "https://pages.example.test" });
     const publicationAddresses = vi.spyOn(api, "webPublicationAddresses").mockResolvedValue({ addresses: [{ interface: "Ethernet", address: "192.168.1.20" }] });
     const webSettings = vi.spyOn(api, "webSettings").mockResolvedValue({ provider: "duckduckgo", max_search_calls_per_run: 8, tavily_api_key_configured: false, tavily_api_key_length: 0 });
-    const applicationSettings = vi.spyOn(api, "applicationSettings").mockResolvedValue({ default_web_url: "https://example.test", default_project_permission_preset: "controlled" });
+    const applicationSettings = vi.spyOn(api, "applicationSettings").mockResolvedValue({ default_web_url: "https://example.test" });
     render(<Settings
       profiles={[]}
       theme="dark"
@@ -309,7 +309,6 @@ describe("Web Settings", () => {
     vi.spyOn(api, "applicationSettings").mockResolvedValue({
       default_web_url: "https://www.baidu.com",
       web_search_max_calls_per_run: 8,
-      default_project_permission_preset: "controlled",
     });
 
     render(<Settings

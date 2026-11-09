@@ -563,7 +563,7 @@ class RuntimeService:
         self.store.prune_terminal_reasoning()
         conversation = self.store.conversation_summary(conversation_id)
         project = self.store.project(conversation.project_id)
-        permission_policy = self.store.project_permission_policy(project.id)
+        permission_policy = self.store.conversation_permission_policy(conversation_id)
         mcp_refs, builtin_refs, agent_refs = self._partition_capability_refs(capability_refs)
         if agent_mode is not None and agent_mode not in {"direct", "delegate"}:
             raise ValueError("Agent mode must be 'direct' or 'delegate'")

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { Bot, Check, ChevronDown, FileText, Globe, Grid2X2Plus, Hand, Paperclip, Search, ShieldAlert, Zap } from "lucide-react";
+import { Bot, Check, ChevronDown, FileText, Globe, Grid2X2Plus, Hand, Paperclip, Search, Shield, ShieldAlert, Zap } from "lucide-react";
 import { api, type AgentCatalog, type AgentDescriptor, type AgentMode, type McpCatalog, type McpServerDescriptor, type PermissionPolicy, type Project, type ProjectPermissionPreset, type SkillCatalog, type SkillDescriptor } from "./api";
 import { PERMISSION_PRESETS, presetForPolicy } from "./permissionPresets";
 import { IS_WEB_MODE } from "./product";
@@ -25,7 +25,7 @@ export function ComposerCapabilities({ conversationId, project, archived, projec
   const { t } = useI18n();
   const [toolMenuOpen, setToolMenuOpen] = useState(false);
   const [skillMenuOpen, setSkillMenuOpen] = useState(false);
-  const [projectPermissionPolicy, setProjectPermissionPolicy] = useState<PermissionPolicy | null>(null);
+  const [conversationPermissionPolicy, setConversationPermissionPolicy] = useState<PermissionPolicy | null>(null);
   const [toolPolicyLoading, setToolPolicyLoading] = useState(false);
   const [toolPolicySaving, setToolPolicySaving] = useState(false);
   const [toolPolicyError, setToolPolicyError] = useState<string | null>(null);
@@ -91,29 +91,29 @@ export function ComposerCapabilities({ conversationId, project, archived, projec
   }, [project?.id, mcpMenuOpen]);
   useEffect(() => {
     const requestVersion = ++policyRequestVersionRef.current;
-    if (!project) { setProjectPermissionPolicy(null); setToolPolicyLoading(false); setToolPolicyError(null); return; }
+    if (!conversationId) { setConversationPermissionPolicy(null); setToolPolicyLoading(false); setToolPolicyError(null); return; }
     const controller = new AbortController();
-    setProjectPermissionPolicy(null); setToolPolicyLoading(true); setToolPolicyError(null);
-    void api.projectPermissionPolicy(project.id, controller.signal).then((policy) => {
-      if (!controller.signal.aborted && requestVersion === policyRequestVersionRef.current) setProjectPermissionPolicy(policy);
+    setConversationPermissionPolicy(null); setToolPolicyLoading(true); setToolPolicyError(null);
+    void api.conversationPermissionPolicy(conversationId, controller.signal).then((policy) => {
+      if (!controller.signal.aborted && requestVersion === policyRequestVersionRef.current) setConversationPermissionPolicy(policy);
     }).catch(() => {
       if (!controller.signal.aborted && requestVersion === policyRequestVersionRef.current) setToolPolicyError(t("chat.unableLoadPolicy"));
     }).finally(() => { if (requestVersion === policyRequestVersionRef.current) setToolPolicyLoading(false); });
     return () => controller.abort();
-  }, [project?.id, projectPolicyVersion]);
+  }, [conversationId, projectPolicyVersion]);
   useEffect(() => {
-    if (!toolMenuOpen || !project || toolPolicySaving) return;
+    if (!toolMenuOpen || !conversationId || toolPolicySaving) return;
     const controller = new AbortController();
     const requestVersion = ++policyRequestVersionRef.current;
-    const hadPolicy = projectPermissionPolicy !== null;
+    const hadPolicy = conversationPermissionPolicy !== null;
     setToolPolicyLoading(true); setToolPolicyError(null);
-    void api.projectPermissionPolicy(project.id, controller.signal).then((policy) => {
-      if (!controller.signal.aborted && requestVersion === policyRequestVersionRef.current) setProjectPermissionPolicy(policy);
+    void api.conversationPermissionPolicy(conversationId, controller.signal).then((policy) => {
+      if (!controller.signal.aborted && requestVersion === policyRequestVersionRef.current) setConversationPermissionPolicy(policy);
     }).catch(() => {
-      if (!controller.signal.aborted && requestVersion === policyRequestVersionRef.current) { if (!hadPolicy) setProjectPermissionPolicy(null); setToolPolicyError(t("chat.unableLoadPolicy")); }
+      if (!controller.signal.aborted && requestVersion === policyRequestVersionRef.current) { if (!hadPolicy) setConversationPermissionPolicy(null); setToolPolicyError(t("chat.unableLoadPolicy")); }
     }).finally(() => { if (requestVersion === policyRequestVersionRef.current) setToolPolicyLoading(false); });
     return () => controller.abort();
-  }, [project?.id, toolMenuOpen, toolPolicySaving]);
+  }, [conversationId, toolMenuOpen, toolPolicySaving]);
   useEffect(() => {
     setToolMenuOpen(false); setSkillMenuOpen(false); setMcpMenuOpen(false); setWebMenuOpen(false); setAgentMenuOpen(false);
     setToolPolicyError(null);
@@ -149,26 +149,26 @@ export function ComposerCapabilities({ conversationId, project, archived, projec
     });
     if (mode === "direct" || !agent) setAgentMenuOpen(false);
   }
-  async function setProjectPermissionPreset(preset: ProjectPermissionPreset) {
-    if (!project || !projectPermissionPolicy || toolPolicySaving) return;
-    if (presetForPolicy(projectPermissionPolicy) === preset) { setToolMenuOpen(false); return; }
+  async function setConversationPermissionPreset(preset: ProjectPermissionPreset) {
+    if (!conversationId || !conversationPermissionPolicy || toolPolicySaving) return;
+    if (presetForPolicy(conversationPermissionPolicy) === preset) { setToolMenuOpen(false); return; }
     setToolPolicySaving(true); setToolPolicyError(null);
-    try { setProjectPermissionPolicy(await api.saveProjectPermissionPreset(project.id, preset)); setToolMenuOpen(false); }
+    try { setConversationPermissionPolicy(await api.saveConversationPermissionPreset(conversationId, preset)); setToolMenuOpen(false); }
     catch (reason) { setToolPolicyError((reason as Error).message || t("chat.unableSavePermission")); }
     finally { setToolPolicySaving(false); }
   }
 
-  const selectedPermissionPreset = projectPermissionPolicy ? presetForPolicy(projectPermissionPolicy) : null;
-  const toolPermissionUnavailable = !project || !projectPermissionPolicy || toolPolicyLoading || toolPolicySaving;
+  const selectedPermissionPreset = conversationPermissionPolicy ? presetForPolicy(conversationPermissionPolicy) : null;
+  const toolPermissionUnavailable = !conversationId || !conversationPermissionPolicy || toolPolicyLoading || toolPolicySaving;
   const permissionTitle = (preset: ProjectPermissionPreset) => preset === "controlled" ? t("settings.permissionControlled") : t("settings.permissionFullAccess");
   const permissionDetail = (preset: ProjectPermissionPreset) => IS_WEB_MODE
     ? t(preset === "controlled" ? "settings.permissionControlledDetailWeb" : "settings.permissionFullAccessDetailWeb")
     : t(preset === "controlled" ? "settings.permissionControlledDetail" : "settings.permissionFullAccessDetail");
-  const toolPermissionLabel = !project ? t("chat.noProject") : toolPolicyLoading || (!projectPermissionPolicy && !toolPolicyError) ? t("chat.loadingPermission") : projectPermissionPolicy ? (selectedPermissionPreset ? permissionTitle(selectedPermissionPreset) : t("chat.custom")) : t("chat.permissionUnavailable");
+  const toolPermissionLabel = !project ? t("chat.noProject") : toolPolicyLoading || (!conversationPermissionPolicy && !toolPolicyError) ? t("chat.loadingPermission") : conversationPermissionPolicy ? (selectedPermissionPreset ? permissionTitle(selectedPermissionPreset) : t("chat.custom")) : t("chat.permissionUnavailable");
   const effectiveSkills = skillCatalog?.effective_skills || [];
   const availableMcpServers = (mcpCatalog?.servers || []).filter((server) => server.status === "ready" && server.enabled && server.trusted);
   const scopeLabel = (scope: SkillDescriptor["scope"] | McpServerDescriptor["scope"]) => scope === "global" ? t("chat.globalScope") : t("chat.projectScope");
-  const mcpSelectionDisabled = archived || !project || !projectPermissionPolicy || toolPolicyLoading || toolPolicySaving;
+  const mcpSelectionDisabled = archived || !project || !conversationPermissionPolicy || toolPolicyLoading || toolPolicySaving;
   const activeWebModeLabels = [webSearchEnabled ? t("chat.networkModeSearch") : null, webResearchEnabled ? t("chat.networkModeResearch") : null].filter((label): label is string => label !== null);
   const webCapabilitiesSelected = activeWebModeLabels.length > 0;
   const effectiveAgents = agentCatalog?.effective_agents || [];
@@ -176,8 +176,8 @@ export function ComposerCapabilities({ conversationId, project, archived, projec
 
   return <>
     <div className="composer-tool-menu-anchor" ref={toolMenuRef}>
-      <button type="button" className={`composer-tool-selector${selectedPermissionPreset === "full_access" ? " full-access" : ""}`} onClick={() => { closeOtherMenus("tool"); setToolMenuOpen((current) => !current); }} disabled={archived} aria-label={t("chat.projectToolPermission", { label: toolPermissionLabel })} aria-busy={toolPolicyLoading} aria-expanded={toolMenuOpen} aria-haspopup="menu" aria-controls="project-tool-permissions-menu"><span>{toolPermissionLabel}</span><ChevronDown size={15} aria-hidden="true" /></button>
-      {toolMenuOpen && <div id="project-tool-permissions-menu" className="composer-capability-menu" role="menu" aria-label={t("chat.projectToolPermissions")}>{PERMISSION_PRESETS.map((preset) => <button type="button" key={preset.id} className={`composer-capability-option${preset.id === "full_access" ? " full-access" : ""}${selectedPermissionPreset === preset.id ? " selected" : ""}`} role="menuitemradio" aria-checked={selectedPermissionPreset === preset.id} disabled={toolPermissionUnavailable} onClick={() => void setProjectPermissionPreset(preset.id)}>{preset.id === "controlled" ? <Hand size={19} aria-hidden="true" /> : <ShieldAlert size={19} aria-hidden="true" />}<span className="composer-capability-copy"><strong>{permissionTitle(preset.id)}</strong><small>{permissionDetail(preset.id)}</small></span>{selectedPermissionPreset === preset.id && <Check className="composer-capability-check" size={18} aria-hidden="true" />}</button>)}{toolPolicyError && <div className="composer-capability-error" role="alert">{toolPolicyError}</div>}</div>}
+      <button type="button" className={`composer-tool-selector${selectedPermissionPreset === "full_access" ? " full-access" : ""}`} onClick={() => { closeOtherMenus("tool"); setToolMenuOpen((current) => !current); }} disabled={archived} title={t("chat.sessionToolPermission", { label: toolPermissionLabel })} aria-label={t("chat.sessionToolPermission", { label: toolPermissionLabel })} aria-busy={toolPolicyLoading} aria-expanded={toolMenuOpen} aria-haspopup="menu" aria-controls="session-tool-permissions-menu">{selectedPermissionPreset === "controlled" ? <Hand size={18} aria-hidden="true" /> : selectedPermissionPreset === "full_access" ? <ShieldAlert size={18} aria-hidden="true" /> : <Shield size={18} aria-hidden="true" />}</button>
+      {toolMenuOpen && <div id="session-tool-permissions-menu" className="composer-capability-menu" role="menu" aria-label={t("chat.sessionToolPermissions")}>{PERMISSION_PRESETS.map((preset) => <button type="button" key={preset.id} className={`composer-capability-option${preset.id === "full_access" ? " full-access" : ""}${selectedPermissionPreset === preset.id ? " selected" : ""}`} role="menuitemradio" aria-checked={selectedPermissionPreset === preset.id} disabled={toolPermissionUnavailable} onClick={() => void setConversationPermissionPreset(preset.id)}>{preset.id === "controlled" ? <Hand size={19} aria-hidden="true" /> : <ShieldAlert size={19} aria-hidden="true" />}<span className="composer-capability-copy"><strong>{permissionTitle(preset.id)}</strong><small>{permissionDetail(preset.id)}</small></span>{selectedPermissionPreset === preset.id && <Check className="composer-capability-check" size={18} aria-hidden="true" />}</button>)}{toolPolicyError && <div className="composer-capability-error" role="alert">{toolPolicyError}</div>}</div>}
     </div>
     <div className="composer-skill-menu-anchor" ref={agentMenuRef}>
       <button type="button" className={`composer-skill-selector${selectedAgents.length ? " selected" : ""}`} onClick={() => { closeOtherMenus("agent"); setAgentMenuOpen((current) => !current); }} disabled={archived || !project} title={t("chat.selectAgent")} aria-label={t("chat.selectAgent")} aria-expanded={agentMenuOpen} aria-haspopup="true" aria-controls="agent-menu"><Bot size={17} aria-hidden="true" />{selectedAgents.length > 0 && <span className="composer-selection-count">({selectedAgents.join(", ")})</span>}</button>

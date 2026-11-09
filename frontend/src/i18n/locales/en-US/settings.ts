@@ -306,7 +306,7 @@ export const settings = {
   "settings.defaultFutureDirectoriesHint": "Used only when a folder is registered for the first time. It does not change existing directories.",
   "settings.defaultProjectPermission": "Default project permission",
   "settings.currentDirectoryPolicy": "Current directory policy",
-  "settings.sharedProjectPolicy": "Shared by every chat in this directory. The composer menu updates this same policy.",
+  "settings.sharedProjectPolicy": "Used as the initial permission for new chats. Existing chats keep their own permission.",
   "settings.openProjectPermissions": "Open a project to configure its permissions.",
   "settings.loadingProjectPolicy": "Loading project policy...",
   "settings.permissionWarning": "Commands and subagent tasks run as your Windows user and can reach outside the project. Controlled access asks for approval before every file, command, task, and MCP action; Full access does not.",

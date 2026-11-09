@@ -83,7 +83,7 @@
 .mobile-conversation-copy strong { overflow: hidden; font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
 .mobile-conversation-copy small, .mobile-conversation-time { color: var(--text-secondary, #667085); font-size: 12px; }
 .mobile-swipe-row { position: relative; overflow: hidden; }
-.mobile-swipe-row .mobile-conversation-row { position: relative; z-index: 1; background: var(--surface); }
+.mobile-swipe-row .mobile-conversation-row, .mobile-swipe-row .mobile-file-row { position: relative; z-index: 1; background: var(--surface); }
 .mobile-swipe-delete { position: absolute; inset: 0 0 0 auto; width: 88px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; border: 0; background: var(--danger); color: var(--accent-text); font: inherit; font-size: var(--font-size-control); }
 .mobile-swipe-delete[aria-hidden="true"] { visibility: hidden; }
 .mobile-swipe-delete:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
@@ -110,6 +110,19 @@
 .mobile-chat-menu button:hover:not(:disabled), .mobile-chat-menu button:focus-visible { background: var(--surface-hover, #f1f4f6); outline: none; }
 .mobile-chat-menu button.danger { color: var(--danger, #b54745); }
 .mobile-chat-menu button:disabled { opacity: .55; }
+.mobile-chat-access-anchor { position: relative; flex: 0 0 32px; }
+.mobile-chat-access-trigger { display: grid; width: 32px; height: 32px; place-items: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--text-secondary); }
+.mobile-chat-access-trigger:hover:not(:disabled), .mobile-chat-access-trigger:focus-visible, .mobile-chat-access-trigger[aria-expanded="true"] { background: var(--surface-hover); color: var(--primary); outline: none; }
+.mobile-chat-access-trigger.full-access, .mobile-chat-access-trigger.full-access:hover:not(:disabled), .mobile-chat-access-trigger.full-access:focus-visible, .mobile-chat-access-trigger.full-access[aria-expanded="true"] { color: var(--danger-accent); }
+.mobile-chat-access-trigger:disabled { opacity: .55; }
+.mobile-chat-access-menu { position: absolute; z-index: 5; bottom: calc(100% + 2px); left: 12px; display: grid; width: min(300px, calc(100vw - 24px)); padding: 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text-primary); box-shadow: 0 8px 24px var(--shadow); }
+.mobile-chat-access-menu p { margin: 2px 8px 7px; color: var(--text-secondary); font-size: 13px; line-height: 1.4; }
+.mobile-chat-access-menu button { display: flex; align-items: center; gap: 9px; min-height: 40px; padding: 0 8px; border: 0; border-radius: 4px; background: transparent; color: inherit; font: inherit; font-size: 14px; text-align: left; }
+.mobile-chat-access-menu button span { flex: 1; }
+.mobile-chat-access-menu button[aria-checked="true"] { color: var(--primary); }
+.mobile-chat-access-menu button.full-access, .mobile-chat-access-menu button.full-access[aria-checked="true"] { color: var(--danger-accent); }
+.mobile-chat-access-menu button:hover:not(:disabled), .mobile-chat-access-menu button:focus-visible { background: var(--surface-hover); outline: none; }
+.mobile-chat-access-menu button:disabled { opacity: .7; }
 .mobile-rename-dialog { width: min(420px, calc(100vw - 32px)); padding: 20px; border: 1px solid var(--border, #dce1e8); border-radius: 8px; background: var(--surface, #fff); box-shadow: 0 18px 48px var(--shadow); }
 .mobile-model-picker-dialog { display: flex; width: min(460px, calc(100vw - 32px)); max-height: min(680px, 88dvh); flex-direction: column; padding: 20px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text-primary); box-shadow: 0 18px 48px var(--shadow); }
 .mobile-model-picker-current, .mobile-model-picker-hint { flex: 0 0 auto; margin: 8px 0; color: var(--text-secondary); }
@@ -199,7 +212,9 @@
 .mobile-permission-options { display: grid; gap: 8px; margin: 14px 0; }
 .mobile-permission-options button { display: grid; grid-template-columns: 28px 1fr 20px; align-items: center; gap: 8px; min-height: 72px; padding: 10px; border: 1px solid var(--border, #dce1e8); border-radius: 6px; background: var(--surface, #fff); color: inherit; text-align: left; }
 .mobile-permission-options button.selected { border-color: var(--primary, #245f73); }
+.mobile-permission-options button.full-access.selected { border-color: var(--danger-accent); }
 .mobile-permission-options button > span { grid-row: span 2; color: var(--primary, #245f73); }
+.mobile-permission-options button.full-access > span { color: var(--danger-accent); }
 .mobile-permission-options strong { font-size: 14px; }
 .mobile-permission-options small { grid-column: 2; color: var(--text-secondary, #667085); font-size: 13px; line-height: 1.4; }
 .mobile-permission-details { margin: 16px 0; }

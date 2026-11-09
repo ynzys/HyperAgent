@@ -18,7 +18,7 @@ describe("Desktop publication settings", () => {
       addresses: [{ interface: "Ethernet", address: "192.168.1.20" }],
     });
     vi.spyOn(api, "webSettings").mockResolvedValue({ provider: "duckduckgo", max_search_calls_per_run: 8, tavily_api_key_configured: false, tavily_api_key_length: 0 });
-    vi.spyOn(api, "applicationSettings").mockResolvedValue({ default_web_url: "https://example.test", default_project_permission_preset: "controlled" });
+    vi.spyOn(api, "applicationSettings").mockResolvedValue({ default_web_url: "https://example.test" });
 
     render(<Settings
       profiles={[]}

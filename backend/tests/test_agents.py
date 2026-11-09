@@ -451,6 +451,26 @@ def test_industry_intelligence_experiment_resolves_required_skill_mcp_and_script
     assert frozen["optional_missing"] == []
 
 
+def test_run_freezes_conversation_permission_not_project_default(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    store = Store(tmp_path / "state" / "foundation.sqlite3")
+    project = store.open_project(str(workspace))
+    conversation = store.create_conversation(project.id)
+    store.save_project_permission_preset(project.id, "full_access")
+    service = RuntimeService(store)
+
+    _kind, _message, inherited_run = service._prepare_start(conversation.id, "Use inherited permission")
+    assert inherited_run.permission_policy.filesystem_read.value == "interrupt"
+
+    later_conversation = store.create_conversation(project.id)
+    store.save_conversation_permission_preset(later_conversation.id, "full_access")
+    _kind, _message, full_access_run = service._prepare_start(later_conversation.id, "Use full access")
+    assert full_access_run.permission_policy.filesystem_read.value == "allow"
+    store.save_conversation_permission_preset(later_conversation.id, "controlled")
+    assert store.run(full_access_run.id).permission_policy.filesystem_read.value == "allow"
+
+
 def test_industry_intelligence_evidence_script_deduplicates_sources(tmp_path: Path):
     script = (
         Path(__file__).parents[1]

@@ -1,11 +1,11 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, CalendarClock, Check, ChevronDown, ChevronRight, File, Folder, FolderOpen, List, LoaderCircle, LogOut, MessageSquare, MoreHorizontal, Pencil, Plus, RefreshCw, Send, Settings2, Shield, Square, Trash2, Upload, X } from "lucide-react";
-import { api, ApiError, type AgentDescriptor, type Conversation, type McpServerDescriptor, type MessageAttachment, type ModelCatalog, type PermissionPolicy, type Profile, type Project, type Schedule, type SkillDescriptor, type VisionInputState, type WebAccount } from "./api";
+import { ArrowLeft, CalendarClock, Check, ChevronDown, ChevronRight, File, Folder, FolderOpen, Hand, LoaderCircle, LogOut, MessageSquare, MoreHorizontal, Pencil, Plus, RefreshCw, Send, Settings2, ShieldAlert, Square, Trash2, Upload, X } from "lucide-react";
+import { api, ApiError, type AgentDescriptor, type Conversation, type McpServerDescriptor, type MessageAttachment, type ModelCatalog, type PermissionPolicy, type Profile, type Project, type Schedule, type SkillDescriptor, type TreeItem, type VisionInputState, type WebAccount } from "./api";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { MobileChatTranscript } from "./MobileChatTranscript";
 import { MobileProjectFilePreview, type MobileProjectFile } from "./MobileProjectFilePreview";
 import { ConversationAttachments, locateAttachmentMessage } from "./ConversationAttachments";
-import { DeleteConversationDialog } from "./DeleteDialog";
+import { ConfirmDialog, DeleteConversationDialog } from "./DeleteDialog";
 import { localeLabels, useI18n } from "./i18n";
 import { ModalShell } from "./Modal";
 import { ScheduleDialog } from "./ScheduleDialog";
@@ -25,6 +25,7 @@ const MOBILE_THEME_KEY = `${THEME_STORAGE_KEY}:mobile-app`;
 type MobileTheme = "light" | "dark" | "system";
 const EMPTY_PREFERENCES: MobilePreferences = { agent: "", skill: "", mcpRefs: [], webSearch: false };
 const preferencesKey = (id: string) => `hydroagent.mobile.preferences.v1:${id}`;
+const visibleProjectTreeItems = (items: TreeItem[]) => items.filter((item) => item.name !== ".hydroagent");
 
 function providerLabel(profile: Profile) {
   if (profile.provider === "anthropic") return "Anthropic";
@@ -77,9 +78,12 @@ export function MobileApp() {
   const [changingConversationModel, setChangingConversationModel] = useState(false);
   const [modelChangeError, setModelChangeError] = useState("");
   const [permission, setPermission] = useState<PermissionPolicy | null>(null);
+  const [conversationPermission, setConversationPermission] = useState<PermissionPolicy | null>(null);
   // Web full access still forbids host commands. Match the server's preset
   // classification using file permissions rather than execute.
   const permissionPreset = permission ? (permission.filesystem_read === "allow" && permission.filesystem_write === "allow" ? "full_access" : "controlled") : null;
+  const conversationPermissionPreset = conversationPermission ? (conversationPermission.filesystem_read === "allow" && conversationPermission.filesystem_write === "allow" ? "full_access" : "controlled") : null;
+  const conversationPermissionLabel = `${t("mobile.chatSessionAccess")}: ${conversationPermissionPreset ? t(conversationPermissionPreset === "controlled" ? "mobile.controlledAccess" : "mobile.fullAccess") : t("mobile.customAccess")}`;
   const [agents, setAgents] = useState<AgentDescriptor[]>([]);
   const [skills, setSkills] = useState<SkillDescriptor[]>([]);
   const [mcpServers, setMcpServers] = useState<McpServerDescriptor[]>([]);
@@ -87,12 +91,15 @@ export function MobileApp() {
   const [path, setPath] = useState("");
   const [treeItems, setTreeItems] = useState<Array<{ name: string; path: string; kind: "directory" | "file" }>>([]);
   const [filePreview, setFilePreview] = useState<MobileProjectFile | null>(null);
+  const [resourceDeleteTarget, setResourceDeleteTarget] = useState<TreeItem | null>(null);
+  const [resourceDeleteBusy, setResourceDeleteBusy] = useState(false);
   const fileRequestVersion = useRef(0);
   const [draft, setDraft] = useState("");
   const [attachments, setAttachments] = useState<MessageAttachment[]>([]);
   const [uploading, setUploading] = useState(false);
   const attachmentInputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
+  const [permissionMenuOpen, setPermissionMenuOpen] = useState(false);
   const [refreshingConversations, setRefreshingConversations] = useState(false);
   const [conversationMenuOpen, setConversationMenuOpen] = useState(false);
   const [renameDialogOpen, setRenameDialogOpen] = useState(false);
@@ -282,6 +289,17 @@ export function MobileApp() {
     }).catch(() => { if (active) setPermission(null); });
     return () => { active = false; };
   }, [account, projectId]);
+
+  useEffect(() => {
+    const conversationId = detail?.conversation.id;
+    if (!account || !conversationId) { setConversationPermission(null); return; }
+    let active = true;
+    setConversationPermission(null);
+    void api.conversationPermissionPolicy(conversationId).then((value) => {
+      if (active) setConversationPermission(value);
+    }).catch(() => { if (active) setConversationPermission(null); });
+    return () => { active = false; };
+  }, [account, detail?.conversation.id]);
 
   useEffect(() => {
     let active = true;
@@ -511,7 +529,7 @@ export function MobileApp() {
     const version = ++fileRequestVersion.current;
     const targetProjectId = projectId;
     setFilePreview(null); setScreen("files"); setBusy(true); setError("");
-    try { const result = await api.tree(targetProjectId, ""); if (version === fileRequestVersion.current && projectIdRef.current === targetProjectId) { setPath(""); setTreeItems(result.items); } }
+    try { const result = await api.tree(targetProjectId, ""); if (version === fileRequestVersion.current && projectIdRef.current === targetProjectId) { setPath(""); setTreeItems(visibleProjectTreeItems(result.items)); } }
     catch (reason) { if (version === fileRequestVersion.current) showError(reason); }
     finally { if (version === fileRequestVersion.current) setBusy(false); }
   }
@@ -520,9 +538,25 @@ export function MobileApp() {
     const version = ++fileRequestVersion.current;
     const targetProjectId = projectId;
     setBusy(true); setFilePreview(null); setError("");
-    try { const result = await api.tree(targetProjectId, nextPath); if (version === fileRequestVersion.current && projectIdRef.current === targetProjectId) { setPath(nextPath); setTreeItems(result.items); } }
+    try { const result = await api.tree(targetProjectId, nextPath); if (version === fileRequestVersion.current && projectIdRef.current === targetProjectId) { setPath(nextPath); setTreeItems(visibleProjectTreeItems(result.items)); } }
     catch (reason) { if (version === fileRequestVersion.current) showError(reason); }
     finally { if (version === fileRequestVersion.current) setBusy(false); }
+  }
+
+  async function deleteProjectResource() {
+    if (!resourceDeleteTarget || resourceDeleteBusy) return;
+    const target = resourceDeleteTarget;
+    const targetProjectId = projectId;
+    setResourceDeleteBusy(true);
+    try {
+      await api.deleteResource(targetProjectId, target.path);
+      if (projectIdRef.current !== targetProjectId) return;
+      setResourceDeleteTarget(null);
+      gestures.closeSwipe();
+      setNotice(t("mobile.projectResourceDeleted"));
+      await openDirectory(path);
+    } catch (reason) { showError(reason); }
+    finally { setResourceDeleteBusy(false); }
   }
 
   function openFile(item: { name: string; path: string }) {
@@ -532,14 +566,27 @@ export function MobileApp() {
   }
 
   async function saveToolPreset(next: "controlled" | "full_access") {
+    const targetConversationId = detail?.conversation.id;
+    if (!targetConversationId) return;
+    setBusy(true); setError("");
+    try {
+      const saved = await api.saveConversationPermissionPreset(targetConversationId, next);
+      if (!chat.isSelectedConversation(targetConversationId)) return;
+      setConversationPermission(saved); setNotice(t("mobile.permissionsSaved"));
+      setPermissionMenuOpen(false);
+    }
+    catch (reason) { showError(reason); }
+    finally { setBusy(false); }
+  }
+
+  async function saveProjectToolPreset(next: "controlled" | "full_access") {
     const targetProjectId = projectId;
     setBusy(true); setError("");
     try {
       const saved = await api.saveProjectPermissionPreset(targetProjectId, next);
       if (projectIdRef.current !== targetProjectId) return;
       setPermission(saved); setNotice(t("mobile.permissionsSaved"));
-    }
-    catch (reason) { showError(reason); }
+    } catch (reason) { showError(reason); }
     finally { setBusy(false); }
   }
 
@@ -551,7 +598,7 @@ export function MobileApp() {
       projectIdRef.current = "";
       setProjectId(""); setAccount(null); chat.reset();
       setProjects([]); setProfiles([]); setCatalogs({}); setChoice(null);
-      setPermission(null); setAgents([]); setSkills([]); setMcpServers([]); setPreferences(EMPTY_PREFERENCES);
+      setPermission(null); setConversationPermission(null); setAgents([]); setSkills([]); setMcpServers([]); setPreferences(EMPTY_PREFERENCES);
       setDraft(""); setAttachments([]); setUploading(false); setPath(""); setTreeItems([]); setFilePreview(null);
       setProjectManagerOpen(false); setConversationMenuOpen(false); setRenameDialogOpen(false);
       setDeleteTarget(null); setScheduleDialogOpen(false); setConversationSchedule(null); setAttachmentsConversationId(null);
@@ -628,6 +675,16 @@ export function MobileApp() {
       <form className="mobile-composer" onSubmit={(event) => void sendMessage(event)}>
         <input ref={attachmentInputRef} className="mobile-file-input" type="file" multiple accept="image/png,image/jpeg,image/webp,.txt,.md,.csv,.json,.html,.pdf,.docx,.xlsx,.pptx,.mp3,.wav,.mp4" onChange={(event) => void addAttachments(event.target.files)} />
         <button className="mobile-icon-button mobile-attach-button" type="button" aria-label={t("mobile.uploadFiles")} onClick={() => attachmentInputRef.current?.click()} disabled={running || uploading || !detail}><Upload size={19} /></button>
+        <div className="mobile-chat-access-anchor" onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setPermissionMenuOpen(false); }} onKeyDown={(event) => { if (event.key === "Escape") setPermissionMenuOpen(false); }}>
+          <button type="button" className={`mobile-chat-access-trigger${conversationPermissionPreset === "full_access" ? " full-access" : ""}`} aria-label={conversationPermissionLabel} title={conversationPermissionLabel} aria-haspopup="menu" aria-expanded={permissionMenuOpen} disabled={!conversationPermission || busy} onClick={() => setPermissionMenuOpen((open) => !open)}>
+            {conversationPermissionPreset === "full_access" ? <ShieldAlert size={17} /> : <Hand size={17} />}
+          </button>
+          {permissionMenuOpen && <div className="mobile-chat-access-menu" role="menu" aria-label={t("mobile.sessionToolAccess")}>
+            <p>{t("mobile.permissionAppliesToSession")}</p>
+            <button type="button" role="menuitemradio" aria-checked={conversationPermissionPreset === "controlled"} disabled={busy || conversationPermissionPreset === "controlled"} onClick={() => void saveToolPreset("controlled")}><Hand size={17} /><span>{t("mobile.controlledAccess")}</span>{conversationPermissionPreset === "controlled" && <Check size={17} />}</button>
+            <button type="button" role="menuitemradio" className="full-access" aria-checked={conversationPermissionPreset === "full_access"} disabled={busy || conversationPermissionPreset === "full_access"} onClick={() => void saveToolPreset("full_access")}><ShieldAlert size={17} /><span>{t("mobile.fullAccess")}</span>{conversationPermissionPreset === "full_access" && <Check size={17} />}</button>
+          </div>}
+        </div>
         <textarea aria-label={t("mobile.messagePlaceholder")} placeholder={running ? t("mobile.generating") : t("mobile.messagePlaceholder")} value={draft} onChange={(event) => setDraft(event.target.value)} onCompositionStart={() => { composingRef.current = true; }} onCompositionEnd={() => { composingRef.current = false; }} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !composingRef.current && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); void sendMessage(event as unknown as FormEvent); } }} disabled={running || !detail} rows={1} />
         {running ? <button className="mobile-send-button stop" type="button" aria-label={t("mobile.stopResponse")} onClick={() => void cancelRun()}><Square size={16} fill="currentColor" /></button> : <button className="mobile-send-button" type="submit" aria-label={t("mobile.sendMessage")} disabled={(!draft.trim() && !attachments.length) || uploading || !detail}><Send size={18} /></button>}
       </form>
@@ -639,7 +696,14 @@ export function MobileApp() {
       {!filePreview ? <><div className="mobile-file-breadcrumb"><button type="button" onClick={() => void openDirectory("")}>{activeProject?.display_name || "Project"}</button>{path.split("/").filter(Boolean).map((segment, index, parts) => <span key={`${segment}-${index}`}><ChevronRight size={14} /><button type="button" onClick={() => void openDirectory(parts.slice(0, index + 1).join("/"))}>{segment}</button></span>)}</div><section className="mobile-file-list" data-mobile-refresh="files" aria-busy={busy}>
         {gestures.pull.list === "files" && <div className="mobile-pull-status" role="status"><RefreshCw size={16} />{t(gestures.pull.distance >= 64 ? "mobile.releaseToRefresh" : "mobile.pullToRefresh")}</div>}
         {busy && <div className="mobile-inline-status"><LoaderCircle className="spin" size={16} /> {t("mobile.loadingFiles")}</div>}
-        {treeItems.map((item) => <button type="button" className="mobile-file-row" key={item.path} onClick={() => item.kind === "directory" ? void openDirectory(item.path) : void openFile(item)}>{item.kind === "directory" ? <Folder size={19} /> : <File size={18} />}<span>{item.name}</span>{item.kind === "directory" && <ChevronRight size={16} />}</button>)}
+        {treeItems.map((item) => {
+          const swipeId = `file:${item.path}`;
+          const isSwiped = gestures.swipe.id === swipeId && gestures.swipe.offset === -88;
+          return <div className="mobile-swipe-row" key={item.path} data-mobile-swipe-id={swipeId}>
+            <button type="button" className="mobile-swipe-delete" aria-label={t("mobile.deleteProjectResourceNamed", { name: item.name })} tabIndex={isSwiped ? 0 : -1} aria-hidden={!isSwiped} onClick={() => setResourceDeleteTarget(item)}><Trash2 size={18} />{t("common.delete")}</button>
+            <button type="button" className="mobile-file-row" style={{ transform: `translateX(${gestures.swipe.id === swipeId ? gestures.swipe.offset : 0}px)` }} onClick={() => { if (gestures.swipe.id) gestures.closeSwipe(); else if (item.kind === "directory") void openDirectory(item.path); else openFile(item); }}>{item.kind === "directory" ? <Folder size={19} /> : <File size={18} />}<span>{item.name}</span>{item.kind === "directory" && <ChevronRight size={16} />}</button>
+          </div>;
+        })}
         {!busy && !treeItems.length && <div className="mobile-empty"><FolderOpen size={22} /><strong>{t("mobile.folderEmpty")}</strong></div>}
       </section></> : <section className="mobile-file-preview">
         <MobileProjectFilePreview key={`${filePreview.projectId}:${filePreview.path}`} file={filePreview} />
@@ -678,8 +742,8 @@ export function MobileApp() {
           {!projectId && <div className="mobile-empty"><span>{t("mobile.selectProjectForPermissions")}</span></div>}
           {projectId && <><div className="mobile-project-select mobile-permission-project-select"><label htmlFor="permission-project">{t("mobile.project")}</label><select id="permission-project" value={projectId} onChange={(event) => selectProject(event.target.value)}>{projects.map((project) => <option key={project.id} value={project.id}>{project.display_name}</option>)}</select></div>
             <div className="mobile-permission-options" role="radiogroup" aria-label={t("mobile.projectToolAccess")}>
-              <button type="button" role="radio" aria-checked={permissionPreset === "controlled"} className={permissionPreset === "controlled" ? "selected" : ""} disabled={busy || !permission} onClick={() => void saveToolPreset("controlled")}><span><Shield size={20} /></span><strong>{t("mobile.controlledAccess")}</strong><small>{t("mobile.controlledAccessDescription")}</small>{permissionPreset === "controlled" && <Check size={18} />}</button>
-              <button type="button" role="radio" aria-checked={permissionPreset === "full_access"} className={permissionPreset === "full_access" ? "selected" : ""} disabled={busy || !permission} onClick={() => void saveToolPreset("full_access")}><span><List size={20} /></span><strong>{t("mobile.fullAccess")}</strong><small>{t("mobile.fullAccessDescription")}</small>{permissionPreset === "full_access" && <Check size={18} />}</button>
+              <button type="button" role="radio" aria-checked={permissionPreset === "controlled"} className={permissionPreset === "controlled" ? "selected" : ""} disabled={busy || !permission} onClick={() => void saveProjectToolPreset("controlled")}><span><Hand size={20} /></span><strong>{t("mobile.controlledAccess")}</strong><small>{t("mobile.controlledAccessDescription")}</small>{permissionPreset === "controlled" && <Check size={18} />}</button>
+              <button type="button" role="radio" aria-checked={permissionPreset === "full_access"} className={`${permissionPreset === "full_access" ? "selected " : ""}full-access`} disabled={busy || !permission} onClick={() => void saveProjectToolPreset("full_access")}><span><ShieldAlert size={20} /></span><strong>{t("mobile.fullAccess")}</strong><small>{t("mobile.fullAccessDescription")}</small>{permissionPreset === "full_access" && <Check size={18} />}</button>
             </div>
             {permission && <dl className="mobile-permission-details"><div><dt>{t("mobile.readFiles")}</dt><dd>{permission.filesystem_read}</dd></div><div><dt>{t("mobile.writeFiles")}</dt><dd>{permission.filesystem_write}</dd></div><div><dt>{t("mobile.runCommands")}</dt><dd>{permission.execute}</dd></div>{permission.task && <div><dt>{t("mobile.backgroundTasks")}</dt><dd>{permission.task}</dd></div>}</dl>}
           </>}
@@ -718,6 +782,7 @@ export function MobileApp() {
         <footer><button type="button" onClick={() => setRenameDialogOpen(false)} disabled={renameBusy}>{t("common.cancel")}</button><button className="primary" type="submit" disabled={renameBusy || !renameValue.trim()}>{renameBusy ? t("common.saving") : t("common.save")}</button></footer>
       </form>
     </ModalShell>}
+    {resourceDeleteTarget && <ConfirmDialog title={t("mobile.deleteProjectResourceTitle")} description={t("mobile.deleteProjectResourceDescription", { name: resourceDeleteTarget.name })} confirmLabel={t("common.delete")} confirming={resourceDeleteBusy} onCancel={() => { if (!resourceDeleteBusy) setResourceDeleteTarget(null); }} onConfirm={() => void deleteProjectResource()} />}
     {deleteTarget && <DeleteConversationDialog conversation={{ ...deleteTarget, title: displayConversationTitle(deleteTarget.title) }} deleting={deleteBusy} onCancel={() => { if (!deleteBusy) setDeleteTarget(null); }} onConfirm={deleteCurrentConversation} />}
     {scheduleDialogOpen && detail && <ScheduleDialog
       projects={projects}

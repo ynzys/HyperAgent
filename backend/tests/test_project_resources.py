@@ -258,7 +258,6 @@ def test_runtime_origin_writes_require_the_instance_request_token(tmp_path: Path
     assert accepted.status_code == 200
     assert accepted.json() == {
         "default_web_url": "https://example.com/accepted",
-        "default_project_permission_preset": "controlled",
         "web_search_max_calls_per_run": 8,
         "enable_general_purpose_subagent": False,
         "persist_im_bindings": False,
@@ -388,7 +387,6 @@ def test_application_settings_persist_the_default_web_address(tmp_path: Path, mo
 
     assert client.get("/application-settings").json() == {
         "default_web_url": "https://www.baidu.com",
-        "default_project_permission_preset": "controlled",
         "web_search_max_calls_per_run": 8,
         "enable_general_purpose_subagent": False,
         "persist_im_bindings": False,
@@ -401,7 +399,6 @@ def test_application_settings_persist_the_default_web_address(tmp_path: Path, mo
     assert saved.status_code == 200
     assert client.get("/application-settings").json() == {
         "default_web_url": "https://example.com/workspace",
-        "default_project_permission_preset": "controlled",
         "web_search_max_calls_per_run": 3,
         "enable_general_purpose_subagent": False,
         "persist_im_bindings": False,

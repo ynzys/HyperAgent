@@ -72,15 +72,15 @@ def test_project_permission_policies_are_scoped_and_persistent(tmp_path: Path):
     first = store.open_project(str(first_workspace))
     assert store.project_permission_policy(first.id).filesystem_read == PermissionDecision.INTERRUPT
 
-    store.save_application_settings("https://www.baidu.com", ProjectPermissionPreset.FULL_ACCESS)
+    store.save_project_permission_preset(first.id, ProjectPermissionPreset.FULL_ACCESS)
     second = store.open_project(str(second_workspace))
-    assert store.project_permission_policy(second.id).filesystem_read == PermissionDecision.ALLOW
-    assert store.project_permission_policy(second.id).filesystem_write == PermissionDecision.ALLOW
+    assert store.project_permission_policy(second.id).filesystem_read == PermissionDecision.INTERRUPT
+    assert store.project_permission_policy(second.id).filesystem_write == PermissionDecision.INTERRUPT
     assert store.project_permission_policy(second.id).execution_backend == ExecutionBackend.LOCAL_SHELL
-    assert store.project_permission_policy(second.id).execute == PermissionDecision.ALLOW
-    assert store.project_permission_policy(first.id).filesystem_read == PermissionDecision.INTERRUPT
+    assert store.project_permission_policy(second.id).execute == PermissionDecision.INTERRUPT
+    assert store.project_permission_policy(first.id).filesystem_read == PermissionDecision.ALLOW
     assert store.project_permission_policy(first.id).execution_backend == ExecutionBackend.LOCAL_SHELL
-    assert store.project_permission_policy(first.id).execute == PermissionDecision.INTERRUPT
+    assert store.project_permission_policy(first.id).execute == PermissionDecision.ALLOW
 
     store.save_project_permission_preset(first.id, ProjectPermissionPreset.FULL_ACCESS)
     reopened = Store(database)
@@ -91,7 +91,7 @@ def test_project_permission_policies_are_scoped_and_persistent(tmp_path: Path):
     assert restored.execute == PermissionDecision.ALLOW
 
 
-def test_retired_permission_presets_are_canonicalized_to_controlled_access(tmp_path: Path):
+def test_global_permission_setting_is_ignored_and_new_projects_are_controlled(tmp_path: Path):
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     store = Store(tmp_path / "state" / "foundation.sqlite3")
@@ -113,11 +113,45 @@ def test_retired_permission_presets_are_canonicalized_to_controlled_access(tmp_p
         )
 
     settings = store.application_settings()
-    assert settings.default_project_permission_preset is ProjectPermissionPreset.CONTROLLED
-    assert store.conn.execute(
-        "SELECT default_project_permission_preset FROM application_settings WHERE singleton = 1"
-    ).fetchone()["default_project_permission_preset"] == "controlled"
+    assert not hasattr(settings, "default_project_permission_preset")
     assert store.project_permission_policy(project.id) == permission_policy_for_preset(ProjectPermissionPreset.CONTROLLED)
+    second_workspace = tmp_path / "second"
+    second_workspace.mkdir()
+    second = store.open_project(str(second_workspace))
+    assert store.project_permission_policy(second.id) == permission_policy_for_preset(ProjectPermissionPreset.CONTROLLED)
+
+
+def test_conversation_permission_defaults_are_copied_and_isolated(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    store = Store(tmp_path / "state" / "foundation.sqlite3")
+    project = store.open_project(str(workspace))
+    original = store.create_conversation(project.id)
+    store.save_project_permission_preset(project.id, ProjectPermissionPreset.FULL_ACCESS)
+    later = store.create_conversation(project.id)
+    assert store.conversation_permission_policy(original.id) == permission_policy_for_preset(ProjectPermissionPreset.CONTROLLED)
+    assert store.conversation_permission_policy(later.id) == permission_policy_for_preset(ProjectPermissionPreset.FULL_ACCESS)
+
+    store.save_conversation_permission_preset(original.id, ProjectPermissionPreset.CONTROLLED)
+    assert store.conversation_permission_policy(original.id) == permission_policy_for_preset(ProjectPermissionPreset.CONTROLLED)
+    assert store.project_permission_policy(project.id) == permission_policy_for_preset(ProjectPermissionPreset.FULL_ACCESS)
+    assert store.conversation_permission_policy(later.id) == permission_policy_for_preset(ProjectPermissionPreset.FULL_ACCESS)
+
+
+def test_schema_29_conversations_inherit_project_policy_during_migration(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    database = tmp_path / "state" / "foundation.sqlite3"
+    store = Store(database)
+    project = store.open_project(str(workspace))
+    conversation = store.create_conversation(project.id)
+    store.save_project_permission_preset(project.id, ProjectPermissionPreset.FULL_ACCESS)
+    store.conn.execute("ALTER TABLE conversations DROP COLUMN permission_policy_json")
+    store.conn.execute("PRAGMA user_version = 29")
+    store.conn.commit()
+
+    migrated = Store(database)
+    assert migrated.conversation_permission_policy(conversation.id) == permission_policy_for_preset(ProjectPermissionPreset.FULL_ACCESS)
 
 
 def test_permission_policy_baseline_persists_native_policy_shape(tmp_path: Path):

@@ -71,7 +71,7 @@ from .product import LOGGER_NAME, TECHNICAL_PREFIX, rename_legacy_env_name
 
 logger = logging.getLogger(f"{LOGGER_NAME}.store")
 
-SCHEMA_VERSION = 29
+SCHEMA_VERSION = 30
 MIGRATION_BACKUP_DIR_NAME = "migration-backups"
 
 # Run states that mean "this conversation is busy right now".
@@ -276,7 +276,7 @@ class Store:
               id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id), title TEXT NOT NULL,
               lifecycle_state TEXT NOT NULL, model_profile_id TEXT REFERENCES model_profiles(id),
               model_id TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, archived_at TEXT,
-              list_order INTEGER NOT NULL DEFAULT 0
+              list_order INTEGER NOT NULL DEFAULT 0, permission_policy_json TEXT NOT NULL DEFAULT '{}'
             );
             CREATE TABLE IF NOT EXISTS agent_service_apps (
               id TEXT PRIMARY KEY,
@@ -556,6 +556,8 @@ class Store:
             self._migrate_audio_transcription_protocol()
         if version < 26:
             self._ensure_video_understanding_profiles_table()
+        if version < 30:
+            self._migrate_conversation_permission_policies()
         self._assert_baseline_schema()
         self.conn.execute(
             """INSERT OR IGNORE INTO context_settings (singleton, auto_compact_threshold, updated_at)
@@ -1095,6 +1097,16 @@ class Store:
             )"""
         )
 
+    def _migrate_conversation_permission_policies(self) -> None:
+        columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(conversations)")}
+        if "permission_policy_json" not in columns:
+            self.conn.execute("ALTER TABLE conversations ADD COLUMN permission_policy_json TEXT NOT NULL DEFAULT '{}' ")
+        self.conn.execute(
+            """UPDATE conversations SET permission_policy_json = COALESCE(
+                   (SELECT permission_policy_json FROM projects WHERE projects.id = conversations.project_id), '{}'
+               ) WHERE permission_policy_json = '{}' OR permission_policy_json IS NULL"""
+        )
+
     def _assert_baseline_schema(self) -> None:
         """Fail fast when a pre-baseline development database is still in use."""
 
@@ -1118,7 +1130,7 @@ class Store:
             },
             "conversations": {
                 "id", "project_id", "title", "lifecycle_state", "model_profile_id", "model_id",
-                "created_at", "updated_at", "archived_at", "list_order",
+                "created_at", "updated_at", "archived_at", "list_order", "permission_policy_json",
             },
             "runtime_bindings": {"conversation_id", "runtime_kind", "thread_id", "runtime_version", "config_fingerprint", "updated_at"},
             "messages": {"id", "conversation_id", "run_id", "role", "content", "state", "created_at", "completed_at"},
@@ -1250,7 +1262,7 @@ class Store:
         if not resolved.is_dir():
             raise ValueError("Project path must be an existing directory")
         timestamp = now()
-        default_permission_policy = permission_policy_for_preset(self.application_settings().default_project_permission_preset)
+        default_permission_policy = permission_policy_for_preset(DEFAULT_PROJECT_PERMISSION_PRESET)
         row = self.conn.execute("SELECT * FROM projects WHERE canonical_path = ?", (str(resolved),)).fetchone()
         with self.transaction() as conn:
             if row:
@@ -1306,6 +1318,34 @@ class Store:
         if os.environ.get("HYDROAGENT_MODE", "desktop").strip().lower() == "web":
             return self.save_project_permission_policy(project_id, web_permission_policy_for_preset(preset))
         return self.save_project_permission_policy(project_id, permission_policy_for_preset(preset))
+
+    def conversation_permission_policy(self, conversation_id: str) -> PermissionPolicy:
+        row = self.conn.execute("SELECT permission_policy_json FROM conversations WHERE id = ?", (conversation_id,)).fetchone()
+        if not row:
+            raise KeyError("Conversation not found")
+        raw = row["permission_policy_json"]
+        if not raw or raw == "{}":
+            project_id = self.conversation_summary(conversation_id).project_id
+            return self.project_permission_policy(project_id)
+        policy = PermissionPolicy.model_validate_json(raw)
+        if os.environ.get("HYDROAGENT_MODE", "desktop").strip().lower() == "web":
+            preset = ProjectPermissionPreset.FULL_ACCESS if policy.filesystem_read.value == "allow" and policy.filesystem_write.value == "allow" else ProjectPermissionPreset.CONTROLLED
+            return web_permission_policy_for_preset(preset)
+        return normalize_permission_policy(policy)
+
+    def save_conversation_permission_preset(self, conversation_id: str, preset: ProjectPermissionPreset | str) -> PermissionPolicy:
+        if os.environ.get("HYDROAGENT_MODE", "desktop").strip().lower() == "web":
+            policy = web_permission_policy_for_preset(preset)
+        else:
+            policy = permission_policy_for_preset(preset)
+        with self.transaction() as conn:
+            updated = conn.execute(
+                "UPDATE conversations SET permission_policy_json = ?, updated_at = ? WHERE id = ?",
+                (policy.model_dump_json(), now(), conversation_id),
+            ).rowcount
+            if not updated:
+                raise KeyError("Conversation not found")
+        return policy
 
     def projects(self, state: str = "active") -> list[Project]:
         predicates = {
@@ -1480,12 +1520,13 @@ class Store:
         if model_id is not None and model_profile_id is None:
             raise ValueError("A model ID requires a model profile")
         timestamp, conversation_id = now(), uid()
+        permission_policy = self.project_permission_policy(project_id)
         with self.transaction() as conn:
             conn.execute(
                 """INSERT INTO conversations
-                   (id, project_id, title, lifecycle_state, model_profile_id, model_id, created_at, updated_at, archived_at, list_order)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)""",
-                (conversation_id, project_id, "New chat", ConversationState.ACTIVE, model_profile_id, model_id, timestamp, timestamp, self._next_conversation_order(conn, project_id)),
+                   (id, project_id, title, lifecycle_state, model_profile_id, model_id, created_at, updated_at, archived_at, list_order, permission_policy_json)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)""",
+                (conversation_id, project_id, "New chat", ConversationState.ACTIVE, model_profile_id, model_id, timestamp, timestamp, self._next_conversation_order(conn, project_id), permission_policy.model_dump_json()),
             )
             conn.execute(
                 "INSERT INTO runtime_bindings VALUES (?, 'deepagents', ?, '0.1', '', ?)",
@@ -3732,7 +3773,7 @@ class Store:
 
     def application_settings(self) -> ApplicationSettings:
         row = self.conn.execute(
-            "SELECT default_web_url, default_project_permission_preset, web_search_max_calls_per_run, web_search_provider, "
+            "SELECT default_web_url, web_search_max_calls_per_run, web_search_provider, "
             "enable_general_purpose_subagent, persist_im_bindings "
             "FROM application_settings WHERE singleton = 1"
         ).fetchone()
@@ -3740,24 +3781,16 @@ class Store:
             raise RuntimeError("Application settings are unavailable")
         settings = ApplicationSettings(
             default_web_url=row["default_web_url"],
-            default_project_permission_preset=row["default_project_permission_preset"],
             web_search_max_calls_per_run=row["web_search_max_calls_per_run"],
             web_search_provider=row["web_search_provider"],
             enable_general_purpose_subagent=bool(row["enable_general_purpose_subagent"]),
             persist_im_bindings=bool(row["persist_im_bindings"]),
         )
-        if row["default_project_permission_preset"] != settings.default_project_permission_preset.value:
-            with self.transaction() as conn:
-                conn.execute(
-                    "UPDATE application_settings SET default_project_permission_preset = ?, updated_at = ? WHERE singleton = 1",
-                    (settings.default_project_permission_preset.value, now()),
-                )
         return settings
 
     def save_application_settings(
         self,
         default_web_url: str | None = None,
-        default_project_permission_preset: ProjectPermissionPreset | str | None = None,
         web_search_max_calls_per_run: int | None = None,
         web_search_provider: WebSearchProvider | str | None = None,
         enable_general_purpose_subagent: bool | None = None,
@@ -3766,7 +3799,6 @@ class Store:
         current = self.application_settings()
         settings = ApplicationSettings(
             default_web_url=default_web_url if default_web_url is not None else current.default_web_url,
-            default_project_permission_preset=default_project_permission_preset or current.default_project_permission_preset,
             web_search_max_calls_per_run=(
                 web_search_max_calls_per_run
                 if web_search_max_calls_per_run is not None
@@ -3791,7 +3823,6 @@ class Store:
                    VALUES (1, ?, ?, ?, ?, ?, ?, ?)
                    ON CONFLICT(singleton) DO UPDATE SET
                       default_web_url = excluded.default_web_url,
-                      default_project_permission_preset = excluded.default_project_permission_preset,
                       web_search_max_calls_per_run = excluded.web_search_max_calls_per_run,
                       web_search_provider = excluded.web_search_provider,
                       enable_general_purpose_subagent = excluded.enable_general_purpose_subagent,
@@ -3799,7 +3830,7 @@ class Store:
                       updated_at = excluded.updated_at""",
                 (
                     settings.default_web_url,
-                    settings.default_project_permission_preset,
+                    DEFAULT_PROJECT_PERMISSION_PRESET,
                     settings.web_search_max_calls_per_run,
                     settings.web_search_provider,
                     int(settings.enable_general_purpose_subagent),

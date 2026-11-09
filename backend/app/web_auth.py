@@ -304,7 +304,6 @@ class WebContextSettingsBody(BaseModel):
 class WebApplicationSettingsBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     default_web_url: str | None = None
-    default_project_permission_preset: ProjectPermissionPreset | None = None
     web_search_max_calls_per_run: int | None = Field(default=None, ge=1, le=MAX_WEB_SEARCH_MAX_CALLS_PER_RUN)
     enable_general_purpose_subagent: bool | None = None
     persist_im_bindings: bool | None = None
@@ -1387,6 +1386,34 @@ def create_web_auth_router(
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
 
+    @catalog_router.get("/conversations/{conversation_id}/permission-policy")
+    async def get_owned_conversation_permission_policy(conversation_id: str, request: Request):
+        account = await _authenticated_account(request, store, session_cookie)
+        await require_owned_conversation(account, conversation_id, request)
+        if runtime_store is None:
+            raise HTTPException(503, "Conversation catalog is unavailable")
+        try:
+            policy = await asyncio.to_thread(runtime_store.conversation_permission_policy, conversation_id)
+            return policy.model_dump(mode="json")
+        except KeyError as exc:
+            raise HTTPException(404, "Conversation not found") from exc
+
+    @catalog_router.put("/conversations/{conversation_id}/permission-policy")
+    async def save_owned_conversation_permission_policy(conversation_id: str, body: WebProjectPermissionPresetBody, request: Request):
+        account = await _authenticated_account(request, store, session_cookie)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        await require_owned_conversation(account, conversation_id, request)
+        if runtime_store is None:
+            raise HTTPException(503, "Conversation catalog is unavailable")
+        try:
+            policy = await asyncio.to_thread(runtime_store.save_conversation_permission_preset, conversation_id, body.preset)
+            return policy.model_dump(mode="json")
+        except KeyError as exc:
+            raise HTTPException(404, "Conversation not found") from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
     @catalog_router.get("/projects/{project_id}/tree")
     async def get_owned_project_tree(
         project_id: str,
@@ -1672,8 +1699,6 @@ def create_web_auth_router(
             from .web_mode import create_web_project_directory
             project_path, display_name = await asyncio.to_thread(create_web_project_directory, web_config, body.name)
             project = await asyncio.to_thread(runtime_store.open_project, str(project_path))
-            preset = await asyncio.to_thread(runtime_store.application_settings)
-            await asyncio.to_thread(runtime_store.save_project_permission_preset, project.id, preset.default_project_permission_preset)
             if display_name != project.display_name:
                 project = await asyncio.to_thread(runtime_store.rename_project, project.id, display_name)
             await asyncio.to_thread(store.set_project_owner, project.id, account.id)
@@ -2120,7 +2145,6 @@ def create_web_auth_router(
         saved = await asyncio.to_thread(
             runtime_store.save_application_settings,
             values.get("default_web_url"),
-            values.get("default_project_permission_preset"),
             values.get("web_search_max_calls_per_run"),
             enable_general_purpose_subagent=values.get("enable_general_purpose_subagent"),
             persist_im_bindings=values.get("persist_im_bindings"),

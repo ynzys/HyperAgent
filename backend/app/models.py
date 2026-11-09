@@ -405,7 +405,6 @@ class ApplicationSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     default_web_url: str = DEFAULT_WEB_HOME_URL
-    default_project_permission_preset: ProjectPermissionPreset = DEFAULT_PROJECT_PERMISSION_PRESET
     web_search_max_calls_per_run: int = Field(default=DEFAULT_WEB_SEARCH_MAX_CALLS_PER_RUN, ge=1, le=MAX_WEB_SEARCH_MAX_CALLS_PER_RUN)
     enable_general_purpose_subagent: bool = DEFAULT_ENABLE_GENERAL_PURPOSE_SUBAGENT
     persist_im_bindings: bool = Field(default=False, exclude=True)
@@ -418,12 +417,6 @@ class ApplicationSettings(BaseModel):
     @classmethod
     def validate_default_web_url(cls, value: str) -> str:
         return normalize_default_web_url(value)
-
-    @field_validator("default_project_permission_preset", mode="before")
-    @classmethod
-    def validate_project_permission_preset(cls, value: ProjectPermissionPreset | str) -> ProjectPermissionPreset:
-        return normalize_project_permission_preset(value)
-
 
 def normalize_transport_settings(
     transport_mode: TransportMode | str | None,

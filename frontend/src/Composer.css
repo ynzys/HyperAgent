@@ -288,13 +288,13 @@
 .composer-network-option > svg:last-child { margin-top: 1px; color: var(--text-link); }
 
 .composer-tool-selector {
-  min-width: 132px;
+  width: 32px;
+  min-width: 32px;
   height: 32px;
-  display: inline-flex;
+  display: inline-grid;
   align-items: center;
-  justify-content: space-between;
-  gap: 5px;
-  padding: 0 7px;
+  justify-items: center;
+  padding: 0;
   color: var(--text);
   background: transparent;
   border: 0;
@@ -669,7 +669,6 @@
 }
 
 @media (max-width: 360px) {
-  .composer-tool-selector { min-width: 112px; }
   .composer-controls .model-picker { flex-basis: 124px; }
   .composer-controls .model-picker-trigger { max-width: 100%; }
 }

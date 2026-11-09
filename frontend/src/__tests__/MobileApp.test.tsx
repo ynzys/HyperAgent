@@ -406,10 +406,11 @@ describe("MobileApp", () => {
 
   it("refreshes the current folder and goes back through preview, parent folder and chat list", async () => {
     prepareApi();
-    vi.spyOn(api, "tree").mockImplementation(async (_id, path) => ({ items: path ? [{ name: "photo.png", path: "folder/photo.png", kind: "file" }] : [{ name: "folder", path: "folder", kind: "directory" }] }) as never);
+    vi.spyOn(api, "tree").mockImplementation(async (_id, path) => ({ items: path ? [{ name: "photo.png", path: "folder/photo.png", kind: "file" }] : [{ name: "folder", path: "folder", kind: "directory" }, { name: ".hydroagent", path: ".hydroagent", kind: "directory" }] }) as never);
     render(<I18nProvider><MobileApp /></I18nProvider>);
     await screen.findByRole("button", { name: /Ready chat/ });
     fireEvent.click(screen.getByRole("button", { name: /^文件$/ }));
+    expect(screen.queryByRole("button", { name: ".hydroagent" })).not.toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: "folder" }));
     await screen.findByRole("button", { name: "photo.png" });
     const list = document.querySelector(".mobile-file-list")!;
@@ -426,6 +427,33 @@ describe("MobileApp", () => {
     await screen.findByRole("button", { name: "folder" });
     fireEvent(window, new Event("hydroagent:back", { cancelable: true }));
     expect(screen.getByRole("button", { name: /Ready chat/ })).toBeInTheDocument();
+  });
+
+  it("reveals project file deletion on left swipe and deletes only after confirmation", async () => {
+    prepareApi();
+    let deleted = false;
+    vi.spyOn(api, "tree").mockImplementation(async () => ({ items: deleted ? [] : [{ name: "report.txt", path: "report.txt", kind: "file" }] }) as never);
+    const remove = vi.spyOn(api, "deleteResource").mockImplementation(async () => { deleted = true; return { ok: true }; });
+    render(<I18nProvider><MobileApp /></I18nProvider>);
+    await screen.findByRole("button", { name: /Ready chat/ });
+    fireEvent.click(screen.getByRole("button", { name: /^文件$/ }));
+    const row = await screen.findByRole("button", { name: "report.txt" });
+    touch(row, "touchstart", 250, 200);
+    touch(row, "touchmove", 140, 203);
+    touch(row, "touchend", 140, 203);
+    expect(row.style.transform).toBe("translateX(-88px)");
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 1000);
+    const deleteButton = screen.getByRole("button", { name: "删除项目文件：report.txt" });
+    fireEvent.click(deleteButton);
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("report.txt");
+    expect(remove).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    expect(remove).not.toHaveBeenCalled();
+    fireEvent.click(deleteButton);
+    fireEvent.click(screen.getByRole("button", { name: /^删除$/ }));
+    await waitFor(() => expect(remove).toHaveBeenCalledWith(project.id, "report.txt"));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "report.txt" })).not.toBeInTheDocument());
+    clock.mockRestore();
   });
 
   it("keeps vertical scrolling and multitouch out of row actions and edge navigation", async () => {
@@ -870,6 +898,24 @@ describe("MobileApp", () => {
     fireEvent.click(full);
     await waitFor(() => expect(full).toHaveAttribute("aria-checked", "true"));
     expect(save).toHaveBeenLastCalledWith(project.id, "full_access");
+  });
+
+  it("lets a chat switch the current project's tool access preset", async () => {
+    prepareApi();
+    vi.spyOn(api, "conversationPermissionPolicy").mockResolvedValue({ execution_backend: "filesystem", filesystem_read: "interrupt", filesystem_write: "interrupt", execute: "interrupt" });
+    const save = vi.spyOn(api, "saveConversationPermissionPreset").mockResolvedValue({ execution_backend: "filesystem", filesystem_read: "allow", filesystem_write: "allow", execute: "deny" });
+    render(<I18nProvider><MobileApp /></I18nProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: /Ready chat/ }));
+    const accessControl = await screen.findByRole("button", { name: "本会话权限: 受控访问" });
+    expect(accessControl.querySelector("svg")).toHaveClass("lucide-hand");
+    expect(accessControl.textContent).toBe("");
+    fireEvent.click(accessControl);
+    expect(screen.getByText("此设置只影响当前会话后续发起的运行。")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "完全访问" }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith(secondConversation.id, "full_access"));
+    await waitFor(() => expect(accessControl).toHaveAttribute("aria-label", "本会话权限: 完全访问"));
+    expect(accessControl).toHaveClass("full-access");
+    expect(accessControl.querySelector("svg")).toHaveClass("lucide-shield-alert");
   });
 
   it("fetches conversations created on the web when the list refresh button is pressed", async () => {

@@ -772,6 +772,11 @@ class RuntimeService:
             approval = self.store.approval(approval_id)
             run = self.store.run(approval.run_id)
             if approval.status.value != "pending" or run.status is not RunStatus.WAITING_APPROVAL:
+                if (
+                    approval.status.value == ("approved" if decision is ApprovalDecision.APPROVE else "rejected")
+                    and approval.decision == decision.value
+                ):
+                    return approval, run
                 logger.warning(
                     "Approval decision rejected conversation_id=%s run_id=%s approval_id=%s status=%s run_status=%s",
                     run.conversation_id,
@@ -802,7 +807,19 @@ class RuntimeService:
                 )
                 raise RuntimeError("Approval has an invalid Deep Agents interrupt")
 
-            decided = self.store.decide_approval(approval.id, decision is ApprovalDecision.APPROVE, decision.value)
+            try:
+                decided = self.store.decide_approval(approval.id, decision is ApprovalDecision.APPROVE, decision.value)
+            except RuntimeError:
+                # Separate Runtime processes can race despite each process having its
+                # own lifecycle lock. Only the process that wins this compare-and-set resumes.
+                current_approval = self.store.approval(approval.id)
+                current_run = self.store.run(run.id)
+                if (
+                    current_approval.status.value == ("approved" if decision is ApprovalDecision.APPROVE else "rejected")
+                    and current_approval.decision == decision.value
+                ):
+                    return current_approval, current_run
+                raise
             raw_tool_sources = approval.action_payload.get("tool_sources")
             tool_sources = {
                 name: source

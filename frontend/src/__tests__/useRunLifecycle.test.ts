@@ -208,6 +208,56 @@ describe("approval lifecycle recovery", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("You can still approve or reject it.");
   });
 
+  it("reconciles a missed approval resolution from persisted state on native clients", async () => {
+    vi.useFakeTimers();
+    const approval: Approval = {
+      id: "approval-1",
+      run_id: runId,
+      status: "pending",
+      action_kind: "deepagents.tool-interrupt",
+      action_payload: { tools: [{ name: "read_file" }] },
+      requested_at: "2026-07-29T00:00:01Z",
+    };
+    const resolved: Approval = { ...approval, status: "approved", decision: "approve", decided_at: "2026-07-29T00:00:02Z" };
+    const currentRun = { id: runId, trigger_message_id: user.id, status: "running", sequence: 1, capability_summary: null, side_effect_event_count: 0 };
+    const detail = (item: Approval): Detail => ({
+      conversation: { id: "conversation-1", project_id: "project-1", title: "Test", lifecycle_state: "active", updated_at: "2026-07-29T00:00:00Z", active_run_status: "running" },
+      messages: [user],
+      runs: [currentRun],
+      approvals: [item],
+      artifacts: [],
+    });
+    const sendRef: { current: ((content: string) => Promise<void>) | null } = { current: null };
+    let eventHandler: ((event: RunEvent) => void) | null = null;
+    try {
+      vi.spyOn(api, "send").mockResolvedValue({ message: user, run: currentRun, queued: false });
+      vi.spyOn(api, "events").mockImplementation((_runId, handler) => {
+        eventHandler = handler;
+        return { close: vi.fn() };
+      });
+      let conversationReads = 0;
+      const conversationSpy = vi.spyOn(api, "conversation").mockImplementation(async () => {
+        conversationReads++;
+        return conversationReads <= 2 ? detail(approval) : detail(resolved);
+      });
+
+      render(createElement(ApprovalLifecycleHarness, { sendRef }));
+      await act(async () => { await sendRef.current!("Read the file"); });
+      await act(async () => {
+        eventHandler!({ kind: "approval_required", sequence: 1, payload: { approval } });
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(conversationSpy.mock.calls.length).toBeGreaterThanOrEqual(2);
+      expect(screen.getByText("approval-1:pending")).toBeInTheDocument();
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+      expect(screen.getByText("approval-1:approved")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("does not let an older detail refresh overwrite a resolved approval", async () => {
     const approval: Approval = {
       id: "approval-1",

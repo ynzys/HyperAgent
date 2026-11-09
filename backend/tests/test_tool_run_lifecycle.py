@@ -4,6 +4,7 @@ import asyncio
 import importlib
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.models import ApprovalDecision, PermissionDecision, RunStatus, RuntimeEvent
@@ -280,6 +281,32 @@ def tool_runtime(tmp_path: Path, pre_interrupt_text: str | None = None, repeat_i
     adapter = InterruptingAdapter(pre_interrupt_text, repeat_interrupt_after_resume=repeat_interrupt_after_resume)
     service.adapter = adapter
     return service, store, project, conversation, adapter
+
+
+def test_approval_decision_is_idempotent_after_conversation_permission_changes(tmp_path: Path):
+    async def scenario() -> None:
+        service, store, _project, conversation, adapter = tool_runtime(tmp_path)
+        _message, run, _queued = await service.start(conversation.id, "Read the project")
+        await wait_for(lambda: store.run(run.id).status is RunStatus.WAITING_APPROVAL)
+        approval = store.conversation_detail(conversation.id).approvals[0]
+
+        controlled_snapshot = store.run(run.id).permission_policy
+        full_policy = store.save_conversation_permission_preset(conversation.id, "full_access")
+        assert full_policy.filesystem_read is PermissionDecision.ALLOW
+        assert store.run(run.id).permission_policy == controlled_snapshot
+
+        decided, _resumed = await service.decide_approval(approval.id, ApprovalDecision.APPROVE)
+        await wait_for(lambda: store.run(run.id).status is RunStatus.SUCCEEDED)
+        repeated, current_run = await service.decide_approval(approval.id, ApprovalDecision.APPROVE)
+
+        assert decided.id == repeated.id == approval.id
+        assert repeated.status.value == "approved"
+        assert current_run.status is RunStatus.SUCCEEDED
+        assert len(adapter.requests) == 2
+        with pytest.raises(RuntimeError, match="no longer pending"):
+            await service.decide_approval(approval.id, ApprovalDecision.REJECT)
+
+    asyncio.run(scenario())
 
 
 def test_native_tool_interrupt_waits_for_a_real_call_then_resumes_every_action(tmp_path: Path):

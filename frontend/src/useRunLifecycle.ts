@@ -455,6 +455,36 @@ export function useRunLifecycle({
       };
       activeWebPollTimersRef.current.set(runId, window.setTimeout(() => void pollPersistedReply(), 750));
     }
+    let approvalPollStopped = false;
+    const pollApprovalState = async () => {
+      if (finished || !isCurrent() || approvalPollStopped) return;
+      const approvalVersion = approvalEventVersionsRef.current.get(conversationId) || 0;
+      try {
+        const refreshed = await readConversationForRecovery(conversationId);
+        if (
+          finished
+          || !isCurrent()
+          || approvalPollStopped
+          || approvalEventVersionsRef.current.get(conversationId) !== approvalVersion
+        ) return;
+        if (selectedConversationIdRef.current === conversationId) {
+          dispatch({ type: "SET_CONVERSATION", value: refreshed });
+          dispatch({ type: "SET_CONVERSATION_RUN_STATUS", conversationId, status: refreshed.conversation.active_run_status || activeRun(refreshed.runs)?.status || null });
+        }
+        if (!refreshed.approvals.some((approval) => approval.run_id === runId && approval.status === "pending")) {
+          approvalPollStopped = true;
+          return;
+        }
+      } catch {
+        // SSE remains primary; retry the persisted check after transient failures.
+      }
+      if (!finished && isCurrent() && !approvalPollStopped) {
+        activeWebPollTimersRef.current.set(runId, window.setTimeout(() => {
+          activeWebPollTimersRef.current.delete(runId);
+          void pollApprovalState();
+        }, 1000));
+      }
+    };
     const stream = api.events(runId, (event) => {
       if (!isCurrent() || finished) return;
       const sequence = event.sequence;
@@ -485,6 +515,15 @@ export function useRunLifecycle({
       if (event.kind === "approval_required" || event.kind === "approval_resolved") {
         if (event.kind === "approval_required") settleLiveAssistant(conversationId, runId, "waiting_approval");
         applyApprovalEvent(conversationId, runId, event.kind, event.payload);
+        if (!IS_WEB_MODE) {
+          if (event.kind === "approval_required") void pollApprovalState();
+          else {
+            approvalPollStopped = true;
+            const pollTimer = activeWebPollTimersRef.current.get(runId);
+            if (pollTimer !== undefined) window.clearTimeout(pollTimer);
+            activeWebPollTimersRef.current.delete(runId);
+          }
+        }
         return;
       }
       if (event.kind === "tool.completed") {

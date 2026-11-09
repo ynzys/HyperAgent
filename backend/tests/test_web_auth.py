@@ -2369,3 +2369,65 @@ def test_permission_review_ignores_stale_form_fields(tmp_path):
     finally:
         client.close()
         store.close()
+
+
+def test_mobile_voice_input_requires_ownership_csrf_and_cleans_temporary_audio(tmp_path, monkeypatch):
+    from app.attachments import voice_input
+    from app.attachments.transcription import TranscriptionResult
+
+    identity = WebIdentityStore(tmp_path / "identity.sqlite3")
+    runtime = Store(tmp_path / "runtime.sqlite3")
+    project_root = tmp_path / "projects" / "alice"
+    project_root.mkdir(parents=True)
+    project = runtime.open_project(str(project_root))
+    conversation = runtime.create_conversation(project.id)
+    app = FastAPI()
+    app.state.web_public_origin = ORIGIN
+    app.include_router(create_web_auth_router(
+        identity, public_origin=ORIGIN, secure_cookies=False,
+        runtime_store=runtime, web_config=SimpleNamespace(project_root=tmp_path / "projects"),
+    ))
+    files = {"file": ("voice.m4a", b"voice", "audio/mp4")}
+    route = f"/api/web/v1/conversations/{conversation.id}/voice-transcriptions"
+    checked_paths = []
+    def validate(path, filename):
+        assert filename == "voice.m4a"
+        assert path.read_bytes() == b"voice"
+        checked_paths.append(path)
+        return "audio/mp4", 5
+    calls = []
+    def transcribe(**kwargs):
+        calls.append(kwargs)
+        return TranscriptionResult(text="转写文字", segments=[], model="asr")
+    monkeypatch.setattr(voice_input, "validate_audio_video", validate)
+    monkeypatch.setattr(voice_input, "scan_file", lambda path: None)
+    monkeypatch.setattr(voice_input, "transcribe_audio", transcribe)
+    monkeypatch.setenv("TEST_VOICE_INPUT_KEY", "test-key")
+    profile = {"model": "asr", "base_url": "https://asr.example/v1", "api_key_env": "TEST_VOICE_INPUT_KEY"}
+    monkeypatch.setattr(runtime, "active_audio_transcription_profile", lambda: profile)
+    with TestClient(app) as client:
+        assert client.post(route, files=files).status_code == 401
+        alice_id = _active_account(identity, client)
+        headers = _csrf(client)
+        assert client.post(route, headers=headers, files=files).status_code == 404
+        identity.set_project_owner(project.id, alice_id)
+        assert client.post(route, files=files).status_code == 403
+        result = client.post(route, headers=headers, files=files)
+        assert result.status_code == 200, result.text
+        assert result.json() == {"text": "转写文字"}
+        assert len(calls) == 1 and calls[0]["api_key"] == "test-key"
+        assert all(not path.exists() for path in checked_paths)
+        assert runtime.attachment_bytes_for_conversation(conversation.id) == 0
+        assert client.post(route, headers=headers, files={"file": ("video.mp4", b"data", "video/mp4")}).status_code == 400
+        monkeypatch.setattr(voice_input, "MAX_VOICE_BYTES", 3)
+        assert client.post(route, headers=headers, files=files).status_code == 400
+        monkeypatch.setattr(voice_input, "MAX_VOICE_BYTES", 16 * 1024 * 1024)
+        def fail(**kwargs):
+            raise RuntimeError("provider_timeout")
+        monkeypatch.setattr(voice_input, "transcribe_audio", fail)
+        assert client.post(route, headers=headers, files=files).status_code == 502
+        assert all(not path.exists() for path in checked_paths)
+        monkeypatch.setattr(runtime, "active_audio_transcription_profile", lambda: None)
+        assert client.post(route, headers=headers, files=files).status_code == 400
+    identity.close()
+    runtime.close()

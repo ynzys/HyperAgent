@@ -144,3 +144,21 @@ def test_media_probe_rejects_decode_failure(tmp_path: Path, monkeypatch):
 
     with pytest.raises(InvalidFile, match="could not be decoded"):
         audio_video_validation._probe_media(source, "video")
+
+
+@pytest.mark.parametrize("platform, expected_flags", [("nt", 0x08000000), ("posix", 0)])
+def test_media_validation_runs_without_a_windows_console(tmp_path, monkeypatch, platform, expected_flags):
+    from types import SimpleNamespace
+
+    flags = []
+    monkeypatch.setattr(audio_video_validation, "os", SimpleNamespace(name=platform))
+    monkeypatch.setattr(audio_video_validation, "_resolve_ffmpeg", lambda: "ffmpeg")
+    monkeypatch.setattr(audio_video_validation.subprocess, "CREATE_NO_WINDOW", 0x08000000, raising=False)
+
+    def run(command, **kwargs):
+        flags.append(kwargs["creationflags"])
+        return SimpleNamespace(returncode=0, stderr=b"Duration: 00:00:03.00\nStream #0:0: Audio: aac")
+
+    monkeypatch.setattr(audio_video_validation.subprocess, "run", run)
+    audio_video_validation._probe_media(tmp_path / "voice.m4a", "audio")
+    assert flags == [expected_flags, expected_flags]

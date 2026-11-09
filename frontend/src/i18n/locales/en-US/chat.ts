@@ -1,6 +1,11 @@
 import type { MessageCatalog } from "../../types";
 
 export const chat = {
+  "chat.voiceRecordingToText": "Recording; release to transcribe",
+  "chat.voiceTranscribing": "Transcribing…",
+  "chat.textInput": "Text input",
+  "chat.voiceInput": "Voice input",
+  "chat.inputPlaceholder": "Type a message, add images, or hold to speak",
   "chat.syncedProjectUnavailable": "This project was archived, removed or deleted. The project list is up to date.",
   "chat.syncedConversationUnavailable": "This conversation was archived or deleted. The conversation list is up to date.",
   "chat.imageZoom": "Image zoom",
@@ -230,6 +235,13 @@ export const chat = {
   "chat.attachFiles": "Add attachment",
   "chat.unsupportedAttachment": "Unsupported attachment format: {names}. Supported: images, TXT, Markdown, CSV, JSON, HTML, PDF, Office documents, and common audio/video formats.",
   "chat.singleMediaAttachment": "Only one audio or video attachment can be sent per message, without other attachments.",
+  "chat.voiceRecord": "Hold to record",
+  "chat.voiceStarting": "Starting recording",
+  "chat.voiceRecording": "Recording; release to send",
+  "chat.voiceUnsupported": "Recording is not supported in this environment.",
+  "chat.voicePermissionDenied": "Microphone access is unavailable. Check microphone permissions.",
+  "chat.voiceRecordFailed": "Recording failed. Try again.",
+  "chat.voiceUploadFailed": "Voice upload failed. Try again.",
   "chat.attachmentTooLarge": "File exceeds the size limit: {names}. Images are limited to 20 MiB, documents and audio to 100 MiB, and video to 500 MiB.",
   "chat.attachmentLimit": "Add up to 8 attachments per message.",
   "chat.attachmentMessageLimit": "Attachments in one message cannot exceed 500 MiB in total.",

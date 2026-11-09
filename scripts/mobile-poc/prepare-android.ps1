@@ -4,7 +4,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
-if (-not $PocRoot) { $PocRoot = Join-Path $repoRoot ".build\mobile-app-poc" }
+if (-not $PocRoot) { $PocRoot = Join-Path $repoRoot ".build\mobile-master" }
 New-Item -ItemType Directory -Force -Path $PocRoot | Out-Null
 $PocRoot = (Resolve-Path $PocRoot).Path
 $node = (Get-Command node.exe -ErrorAction Stop).Source
@@ -37,8 +37,13 @@ if (-not (Test-Path (Join-Path $PocRoot "android\app"))) {
 }
 
 $javaRoot = Join-Path $PocRoot "android\app\src\main\java\com\hydroagent\mobile"
+$nativeBuildFile = Join-Path $PocRoot "android\app\build.gradle"
+if ((Get-Content -LiteralPath $nativeBuildFile -Raw) -notmatch 'applicationId\s+"com\.hydroagent\.mobile"') {
+  throw "Android applicationId does not match com.hydroagent.mobile. Use .build/mobile-master."
+}
 New-Item -ItemType Directory -Force -Path $javaRoot | Out-Null
 Copy-Item (Join-Path $PSScriptRoot "android\MainActivity.java") (Join-Path $javaRoot "MainActivity.java") -Force
+Copy-Item (Join-Path $PSScriptRoot "android\VoiceRecorderPlugin.java") (Join-Path $javaRoot "VoiceRecorderPlugin.java") -Force
 
 $xmlRoot = Join-Path $PocRoot "android\app\src\main\res\xml"
 New-Item -ItemType Directory -Force -Path $xmlRoot | Out-Null

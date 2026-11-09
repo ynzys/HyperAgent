@@ -1583,6 +1583,19 @@ def create_web_auth_router(
             temporary_path.unlink(missing_ok=True)
             await file.close()
 
+    @catalog_router.post("/conversations/{conversation_id}/voice-transcriptions")
+    async def transcribe_owned_voice_input(conversation_id: str, request: Request, file: UploadFile = File(...)):
+        from .attachments.voice_input import transcribe_voice_upload
+
+        try:
+            account = await _authenticated_account(request, store, session_cookie)
+            if not _csrf_valid(request, csrf_cookie):
+                raise HTTPException(403, "CSRF validation failed")
+            await require_owned_conversation(account, conversation_id, request)
+            return await transcribe_voice_upload(runtime_store, file)
+        finally:
+            await file.close()
+
     @catalog_router.delete("/conversations/{conversation_id}/attachments/{attachment_id}")
     async def delete_owned_image_attachment(conversation_id: str, attachment_id: str, request: Request):
         account = await _authenticated_account(request, store, session_cookie)

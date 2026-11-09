@@ -1,6 +1,11 @@
 import type { MessageCatalog } from "../../types";
 
 export const chat = {
+  "chat.voiceRecordingToText": "正在录音，松开转文字",
+  "chat.voiceTranscribing": "正在识别…",
+  "chat.textInput": "文字输入",
+  "chat.voiceInput": "语音输入",
+  "chat.inputPlaceholder": "输入文字、图片，或直接按住说话",
   "chat.syncedProjectUnavailable": "当前项目已被归档、移除或删除，项目列表已同步。",
   "chat.syncedConversationUnavailable": "当前会话已被归档或删除，会话列表已同步。",
   "chat.imageZoom": "图片缩放",
@@ -230,6 +235,13 @@ export const chat = {
   "chat.attachFiles": "添加附件",
   "chat.unsupportedAttachment": "不支持的附件格式：{names}。支持图片、TXT、Markdown、CSV、JSON、HTML、PDF、Office 文档以及常见音视频格式。",
   "chat.singleMediaAttachment": "音频或视频每条消息只能添加一个，不能与其他附件同时发送。",
+  "chat.voiceRecord": "按住说话",
+  "chat.voiceStarting": "正在启动录音",
+  "chat.voiceRecording": "正在录音，松开发送",
+  "chat.voiceUnsupported": "此环境不支持录音。",
+  "chat.voicePermissionDenied": "无法访问麦克风，请检查麦克风权限。",
+  "chat.voiceRecordFailed": "录音失败，请重试。",
+  "chat.voiceUploadFailed": "语音上传失败，请重试。",
   "chat.attachmentTooLarge": "文件超过大小限制：{names}。图片最大 20 MiB，普通文件和音频最大 100 MiB，视频最大 500 MiB。",
   "chat.attachmentLimit": "每条消息最多添加 8 个附件。",
   "chat.attachmentMessageLimit": "单条消息的附件总大小不能超过 500 MiB。",

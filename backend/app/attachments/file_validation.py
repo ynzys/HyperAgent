@@ -335,7 +335,11 @@ def scan_file(path: Path) -> None:
         # concurrency. The lock remains for direct clamscan and database setup.
         lock = nullcontext() if commands[0][0].endswith("clamdscan") else _clamav_database_lock
         with lock:
-            result = subprocess.run(commands[0], capture_output=True, text=True, timeout=SCAN_TIMEOUT_SECONDS, check=False)
+            result = subprocess.run(
+                commands[0], capture_output=True, text=True,
+                timeout=SCAN_TIMEOUT_SECONDS, check=False,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0,
+            )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise InvalidFile("Malware scan failed or timed out; the file was not added") from exc
     if result.returncode != 0:

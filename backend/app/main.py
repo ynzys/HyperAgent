@@ -4347,6 +4347,20 @@ async def upload_file_attachment(conversation_id: str, file: UploadFile = File(.
         await file.close()
 
 
+@app.post("/conversations/{conversation_id}/voice-transcriptions")
+async def transcribe_voice_input(conversation_id: str, file: UploadFile = File(...)):
+    """Transcribe temporary speech into a draft without creating a chat message."""
+    from .attachments.voice_input import transcribe_voice_upload
+
+    try:
+        await asyncio.to_thread(store.conversation_summary, conversation_id)
+        return await transcribe_voice_upload(store, file)
+    except KeyError as exc:
+        raise HTTPException(404, api_error("conversation_not_found", str(exc))) from exc
+    finally:
+        await file.close()
+
+
 @app.delete("/conversations/{conversation_id}/attachments/{attachment_id}")
 async def delete_image_attachment(conversation_id: str, attachment_id: str):
     try:

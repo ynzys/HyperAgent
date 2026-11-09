@@ -6,6 +6,8 @@ import type { ModelDirectorySnapshot } from "./ModelPicker";
 import { ComposerCapabilities } from "./ComposerCapabilities";
 import { ComposerInput } from "./ComposerInput";
 import { ContextUsageIndicator } from "./ContextUsageIndicator";
+import { VoiceRecordButton } from "./VoiceRecordButton";
+import { useVoiceInput } from "./useVoiceInput";
 import type { ComposerSessionState, ComposerSessionUpdater } from "./composer-types";
 import { useI18n } from "./i18n";
 
@@ -91,6 +93,12 @@ export function Composer({ conversationId, project, queueCount, archived, sendin
   };
   const updateDraft = (next: string | ((current: string) => string)) => updateSessionState((current) => ({ ...current, draft: typeof next === "function" ? next(current.draft) : next }));
   const updatePendingImageAttachments = (next: MessageAttachment[] | ((current: MessageAttachment[]) => MessageAttachment[])) => updateSessionState((current) => ({ ...current, pendingImageAttachments: typeof next === "function" ? next(current.pendingImageAttachments || []) : next }));
+  const voice = useVoiceInput(conversationId, (text) => {
+    historyIndexRef.current = null;
+    draftBeforeHistoryRef.current = "";
+    setAttachmentError(null);
+    updateDraft((current) => current ? `${current.trimEnd()} ${text}` : text);
+  }, setAttachmentError);
 
   useLayoutEffect(() => {
     const textarea = textareaRef.current;
@@ -153,7 +161,7 @@ export function Composer({ conversationId, project, queueCount, archived, sendin
   async function submit(event: FormEvent) {
     event.preventDefault();
     const content = draft.trim();
-    if ((!content && pendingImageAttachments.length === 0) || archived || attachmentUploadCount > 0) return;
+    if ((!content && pendingImageAttachments.length === 0) || archived || attachmentUploadCount > 0 || voice.busy) return;
     historyIndexRef.current = null;
     draftBeforeHistoryRef.current = "";
     updateDraft("");
@@ -244,8 +252,9 @@ export function Composer({ conversationId, project, queueCount, archived, sendin
     <div className="composer-input-wrap">
       <ComposerInput draft={draft} archived={archived} runActive={runActive} textareaRef={textareaRef} onDraftChange={handleDraftChange} onPaste={pasteImages} onHistoryNavigate={navigateMessageHistory} delegateMentionCandidates={delegateMentionCandidates} onCompleteDelegateMention={completeDelegateMention} pendingImageAttachments={pendingImageAttachments} attachmentUploadCount={attachmentUploadCount} attachmentError={attachmentError} onRemoveImage={(attachment) => void removeImageAttachment(attachment)} />
       <div className="composer-controls">
+        <VoiceRecordButton key={conversationId} disabled={archived || sendingDisabled || attachmentUploadCount > 0} className="composer-btn" onFile={voice.transcribe} onError={setAttachmentError} onBusyChange={voice.onBusyChange} />
         <ComposerCapabilities conversationId={conversationId} project={project} archived={archived} projectPolicyVersion={projectPolicyVersion} submissionId={submissionId} sessionState={activeSessionState} onSessionStateChange={updateSessionState} imageInputRef={imageInputRef} attachmentUploadCount={attachmentUploadCount} attachmentLimitReached={pendingImageAttachments.length >= 8} onImageFiles={(files) => void addImageFiles(files)} onFocusDraft={() => textareaRef.current?.focus()} />
-          <ComposerActions conversationId={conversationId} profiles={profiles} modelIdsByProfile={modelIdsByProfile} selectedProfileId={selectedProfileId} selectedModelId={selectedModelId} selectedModelCapability={selectedModelCapability} modelSelectionDisabled={modelSelectionDisabled} onRefreshModelDirectory={onRefreshModelDirectory} onModelSelect={onModelSelect} onVisionStateChange={onVisionStateChange} runActive={runActive} cancelling={cancelling} canStop={canStop && !sendingDisabled} submitDisabled={sendingDisabled || (!draft.trim() && pendingImageAttachments.length === 0) || archived || attachmentUploadCount > 0} onCancel={onCancel} />
+          <ComposerActions conversationId={conversationId} profiles={profiles} modelIdsByProfile={modelIdsByProfile} selectedProfileId={selectedProfileId} selectedModelId={selectedModelId} selectedModelCapability={selectedModelCapability} modelSelectionDisabled={modelSelectionDisabled} onRefreshModelDirectory={onRefreshModelDirectory} onModelSelect={onModelSelect} onVisionStateChange={onVisionStateChange} runActive={runActive} cancelling={cancelling} canStop={canStop && !sendingDisabled} submitDisabled={sendingDisabled || (!draft.trim() && pendingImageAttachments.length === 0) || archived || attachmentUploadCount > 0 || voice.busy} onCancel={onCancel} />
       </div>
     </div>
   </form>;

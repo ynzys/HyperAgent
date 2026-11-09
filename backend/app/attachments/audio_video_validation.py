@@ -108,6 +108,7 @@ def _probe_media(path: Path, expected_kind: str) -> None:
             stderr=subprocess.PIPE,
             timeout=MEDIA_PROBE_TIMEOUT_SECONDS,
             check=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise InvalidFile("Media validation failed or timed out") from exc
@@ -154,6 +155,7 @@ def _probe_media(path: Path, expected_kind: str) -> None:
             stderr=subprocess.PIPE,
             timeout=MEDIA_DECODE_TIMEOUT_SECONDS,
             check=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise InvalidFile("Media decoding failed or timed out") from exc

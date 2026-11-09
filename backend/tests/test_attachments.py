@@ -782,3 +782,29 @@ def test_deleting_conversation_and_project_removes_attachment_bytes(tmp_path: Pa
     assert not second_path.exists()
     with pytest.raises(KeyError):
         store.project(project.id)
+
+
+@pytest.mark.parametrize("returncode", [0, 1])
+def test_windows_attachment_scan_hides_console_and_keeps_rejections(tmp_path, monkeypatch, returncode):
+    from types import SimpleNamespace
+    from app.attachments import file_validation
+
+    defender = tmp_path / "Windows Defender" / "MpCmdRun.exe"
+    defender.parent.mkdir()
+    defender.write_bytes(b"scanner")
+    source = tmp_path / "voice.m4a"
+    source.write_bytes(b"audio")
+    monkeypatch.setattr(file_validation, "os", SimpleNamespace(name="nt", environ={"ProgramFiles": str(tmp_path)}))
+    monkeypatch.setattr(file_validation.subprocess, "CREATE_NO_WINDOW", 0x08000000, raising=False)
+    calls = []
+    def run(command, **kwargs):
+        calls.append((command, kwargs))
+        return SimpleNamespace(returncode=returncode)
+    monkeypatch.setattr(file_validation.subprocess, "run", run)
+    if returncode:
+        with pytest.raises(file_validation.InvalidFile, match="rejected"):
+            file_validation.scan_file(source)
+    else:
+        file_validation.scan_file(source)
+    assert calls[0][0][0] == str(defender)
+    assert calls[0][1]["creationflags"] == 0x08000000

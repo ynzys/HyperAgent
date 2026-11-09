@@ -21,7 +21,7 @@
 
 当前没有 App 自动更新或正式回退机制。内测发布应保留原 APK、签名来源、构建提交号、API 地址、包版本及 SHA256；可用 `Get-FileHash <apk> -Algorithm SHA256` 记录包校验值。回退前先验证 Android 版本限制、签名和后端兼容性，不默认使用强制降级或卸载。客户交付还需明确正式签名保管、单调递增版本号、分发渠道和回退演练。
 
-This directory contains the versioned Capacitor scaffold and Android build entry points. Generated Android project files, dependencies, test certificates, runtime data, and APKs remain under the ignored `.build/mobile-app-poc` directory.
+This directory contains the versioned Capacitor scaffold and Android build entry points. Generated Android project files, dependencies, test certificates, runtime data, and APKs remain under the ignored `.build/mobile-master` directory.
 
 ## Requirements
 
@@ -49,7 +49,7 @@ For a phone on the same LAN, start the backend on the LAN interface and build wi
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\start-web.ps1 -ListenOnLan -LanAddress 192.168.1.3
 powershell -ExecutionPolicy Bypass -File scripts\mobile-poc\build-android.ps1 -LanApiUrl http://192.168.1.3:8768
-adb install -r .build\mobile-app-poc\android\app\build\outputs\apk\debug\app-debug.apk
+adb install -r .build\mobile-master\android\app\build\outputs\apk\debug\app-debug.apk
 ```
 
 Stop the existing Web development service before starting it with a different listener. `-ListenOnLan` selects a `192.168.*` address on an interface with a default gateway; specify `-LanAddress` if multiple interfaces qualify. The API binds to `0.0.0.0:8768` with exact host and origin allowlists. Vite stays on loopback. The phone must share a reachable network with the PC. If Windows Firewall blocks the port, run this in an administrator PowerShell (adjust the subnet to match the actual LAN):
@@ -96,7 +96,7 @@ For a USB-connected phone, enable USB debugging and USB installation, connect an
 ```powershell
 adb reverse tcp:8768 tcp:8768
 powershell -ExecutionPolicy Bypass -File scripts\mobile-poc\build-android.ps1 -UsbReverse
-adb install -r .build\mobile-app-poc\android\app\build\outputs\apk\debug\app-debug.apk
+adb install -r .build\mobile-master\android\app\build\outputs\apk\debug\app-debug.apk
 ```
 
 USB reverse mode uses `http://127.0.0.1:8768` on the phone and forwards it only over the authorized USB debugging connection. It does not expose the backend on the Wi-Fi interface or require a firewall rule. Remove the mapping with `adb reverse --remove tcp:8768` when the device test ends.
@@ -108,7 +108,7 @@ $env:HYDROAGENT_POC_API_URL = "https://hydroagent.example.test"
 powershell -ExecutionPolicy Bypass -File scripts\mobile-poc\build-android.ps1 -Clean
 ```
 
-The output is `.build/mobile-app-poc/android/app/build/outputs/apk/debug/app-debug.apk`. `-Clean` clears Gradle build outputs before compiling. The generated debug APK trusts user-installed CA certificates to support isolated emulator tests; release builds trust system CAs only. Never install test CA keys or use the debug signing key for customer distribution.
+The output is `.build/mobile-master/android/app/build/outputs/apk/debug/app-debug.apk`. `-Clean` clears Gradle build outputs before compiling. The generated debug APK trusts user-installed CA certificates to support isolated emulator tests; release builds trust system CAs only. Never install test CA keys or use the debug signing key for customer distribution.
 
 The mobile build emits a legacy-only bundle targeting Chromium 53. This allows older Android System WebView releases to load the React UI without probing an incompatible modern bundle; it does not establish that every browser API used by the application is available on Android 7 devices. Verify login and Run behavior on the target WebView version.
 
@@ -121,3 +121,5 @@ The scaffold supports Android emulator, USB reverse, and explicit LAN-address de
 Android back handling is versioned in android/MainActivity.java and copied by prepare-android.ps1. It delegates to the mobile page hierarchy before moving the task to the background at the root. Verify the physical back button/edge gesture and keyboard dismissal on the target device.
 
 Main-branch migration verification uses a fresh `-PocRoot .build/mobile-master`. If an older generated workspace uses another application ID, choose a fresh directory; Capacitor does not rewrite an existing native project package when only its JSON config changes.
+
+Android 按住录音通过 VoiceRecorder 原生插件实现，不依赖 HTTP LAN 页面不可用的 getUserMedia。首次使用需允许麦克风权限；切到后台会丢弃录音并释放麦克风。桌面与 Web 继续使用浏览器录音 API。主线生成目录默认是 .build/mobile-master，prepare 会拒绝 applicationId 不为 com.hydroagent.mobile 的旧工程。

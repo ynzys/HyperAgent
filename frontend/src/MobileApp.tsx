@@ -1,5 +1,5 @@
-import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, CalendarClock, Check, ChevronDown, ChevronRight, File, Folder, FolderOpen, Hand, LoaderCircle, LogOut, MessageSquare, MoreHorizontal, Pencil, Plus, RefreshCw, Send, Settings2, ShieldAlert, Square, Trash2, Upload, X } from "lucide-react";
+import { FormEvent, type PointerEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeft, CalendarClock, Check, ChevronDown, ChevronRight, File, Folder, FolderOpen, Hand, Keyboard, Mic, LoaderCircle, LogOut, MessageSquare, MoreHorizontal, Pencil, Plus, RefreshCw, Send, Settings2, ShieldAlert, Square, Trash2, Upload, X } from "lucide-react";
 import { api, ApiError, type AgentDescriptor, type Conversation, type McpServerDescriptor, type MessageAttachment, type ModelCatalog, type PermissionPolicy, type Profile, type Project, type Schedule, type SkillDescriptor, type TreeItem, type VisionInputState, type WebAccount } from "./api";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { MobileChatTranscript } from "./MobileChatTranscript";
@@ -14,6 +14,8 @@ import transformerIcon from "../src-tauri/icons/icon.png";
 import { PRODUCT_NAME, THEME_STORAGE_KEY, viteEnvName } from "./product";
 import { useMobileGestures } from "./useMobileGestures";
 import { MobileProjectManager } from "./MobileProjectManager";
+import { VoiceRecordButton, type VoiceRecordControl } from "./VoiceRecordButton";
+import { useVoiceInput } from "./useVoiceInput";
 import { readWorkspaceSnapshot, useWorkspaceSync } from "./useWorkspaceSync";
 import "./MobileApp.css";
 
@@ -473,10 +475,42 @@ export function MobileApp() {
     finally { setBusy(false); }
   }
 
+  const voice = useVoiceInput(screen === "chat" ? detail?.conversation.id : null, (text) => {
+    setDraft((current) => current ? `${current.trimEnd()} ${text}` : text);
+  }, setError);
+  const voiceRecordControlRef = useRef<VoiceRecordControl | null>(null);
+  const voiceHoldRef = useRef<{ pointerId: number; x: number; y: number; active: boolean; timer?: ReturnType<typeof setTimeout> } | null>(null);
+
+  function finishVoiceHold(cancel = false) {
+    const hold = voiceHoldRef.current;
+    if (!hold) return;
+    clearTimeout(hold.timer);
+    voiceHoldRef.current = null;
+    if (hold.active) void voiceRecordControlRef.current?.stop(cancel);
+  }
+
+  function beginVoiceHold(event: PointerEvent<HTMLDivElement>) {
+    if (voice.voiceMode || voice.busy || running || uploading || !detail || voiceHoldRef.current || event.button !== 0 || event.isPrimary === false || !(event.target instanceof HTMLTextAreaElement)) return;
+    const area = event.currentTarget;
+    const input = event.target;
+    const hold = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, active: false, timer: undefined as ReturnType<typeof setTimeout> | undefined };
+    voiceHoldRef.current = hold;
+    hold.timer = setTimeout(() => {
+      if (voiceHoldRef.current !== hold) return;
+      hold.active = true;
+      area.setPointerCapture?.(hold.pointerId);
+      input.blur();
+      voice.setVoiceMode(true);
+      void voiceRecordControlRef.current?.start();
+    }, 350);
+  }
+
+  useEffect(() => () => finishVoiceHold(true), [screen, detail?.conversation.id]);
+
   async function sendMessage(event: FormEvent) {
     event.preventDefault();
     const content = draft.trim();
-    if ((!content && !attachments.length) || !detail || running || uploading) return;
+    if ((!content && !attachments.length) || !detail || running || uploading || voice.busy) return;
     const refs = [...preferences.mcpRefs, ...(preferences.webSearch ? ["builtin:web-access"] : []), ...(preferences.agent ? [`agent:${preferences.agent}`] : [])];
     const skill = skills.find((item) => `${item.scope}/${item.name}` === preferences.skill);
     const prompt = `${skill ? `/skill ${preferences.skill}\n` : ""}${content}`;
@@ -637,7 +671,7 @@ export function MobileApp() {
     {gestures.backDistance > 0 && <div className="mobile-back-feedback" aria-hidden="true" style={{ transform: `translateX(${Math.min(48, gestures.backDistance / 2)}px)` }}><ArrowLeft size={20} /></div>}
     {screen === "chats" && <>
       <header className="mobile-topbar"><img className="mobile-brand-icon" src={transformerIcon} alt="" /><div className="mobile-topbar-title"><strong>{t("mobile.conversations")}</strong><small>{account.display_name || account.login}</small></div></header>
-      <div className="mobile-project-select"><label htmlFor="mobile-project">{t("mobile.project")}</label><div className="mobile-project-picker"><select id="mobile-project" value={projectId} onChange={(event) => selectProject(event.target.value)}><option value="">{t("mobile.chooseProject")}</option>{projects.map((project) => <option key={project.id} value={project.id}>{project.display_name}</option>)}</select><button className="mobile-icon-button" type="button" aria-label={t("mobile.manageProjects")} onClick={() => setProjectManagerOpen(true)}><MoreHorizontal size={21} /></button></div></div>
+      <div className="mobile-project-select mobile-chat-project-select"><label htmlFor="mobile-project">{t("mobile.project")}</label><div className="mobile-project-picker"><select id="mobile-project" value={projectId} onChange={(event) => selectProject(event.target.value)}><option value="">{t("mobile.chooseProject")}</option>{projects.map((project) => <option key={project.id} value={project.id}>{project.display_name}</option>)}</select><button className="mobile-icon-button" type="button" aria-label={t("mobile.manageProjects")} onClick={() => setProjectManagerOpen(true)}><MoreHorizontal size={21} /></button></div></div>
       <div className="mobile-list-heading"><span>{t("mobile.recentChats")}</span><div className="mobile-list-actions"><button className="mobile-icon-button" type="button" aria-label={t("mobile.refreshConversations")} title={t("mobile.refreshConversations")} onClick={() => void refreshChats()} disabled={refreshingConversations || !projectId}><RefreshCw className={refreshingConversations ? "spin" : ""} size={18} /></button><button className="mobile-icon-button" type="button" aria-label={t("mobile.newChat")} onClick={() => void startConversation()} disabled={!projectId || busy}><Plus size={21} /></button></div></div>
       <section className="mobile-chat-list" data-mobile-refresh="chats" aria-label={t("mobile.conversations")} aria-busy={refreshingConversations}>
         {(gestures.pull.list === "chats" || refreshingConversations) && <div className="mobile-pull-status" role="status"><RefreshCw size={16} className={refreshingConversations ? "spin" : ""} />{t(refreshingConversations ? "mobile.refreshing" : gestures.pull.distance >= 64 ? "mobile.releaseToRefresh" : "mobile.pullToRefresh")}</div>}
@@ -646,7 +680,7 @@ export function MobileApp() {
         {conversations.map((item) => <div className="mobile-swipe-row" key={item.id} data-mobile-swipe-id={item.id}>
           <button type="button" className="mobile-swipe-delete" aria-label={t("mobile.deleteNamedConversation", { name: displayConversationTitle(item.title) })} tabIndex={gestures.swipe.id === item.id && gestures.swipe.offset === -88 ? 0 : -1} aria-hidden={!(gestures.swipe.id === item.id && gestures.swipe.offset === -88)} onClick={() => setDeleteTarget(item)}><Trash2 size={18} />{t("common.delete")}</button>
           <button type="button" className="mobile-conversation-row" style={{ transform: `translateX(${gestures.swipe.id === item.id ? gestures.swipe.offset : 0}px)` }} onClick={() => { if (gestures.swipe.id) gestures.closeSwipe(); else void selectConversation(item); }}>
-          <span className="mobile-conversation-icon"><MessageSquare size={18} /></span><span className="mobile-conversation-copy"><strong>{item.title ? displayConversationTitle(item.title) : t("mobile.newConversation")}</strong><small>{item.active_run_status && ACTIVE_RUN_STATUSES.has(item.active_run_status) ? t("mobile.replyInProgress") : activeProject?.display_name || t("mobile.project")}</small></span><span className="mobile-conversation-time">{formatTime(item.updated_at, locale)}</span><ChevronRight size={16} />
+          <span className="mobile-conversation-copy"><span className="mobile-conversation-title">{item.title ? displayConversationTitle(item.title) : t("mobile.newConversation")}</span>{item.active_run_status && ACTIVE_RUN_STATUSES.has(item.active_run_status) && <small>{t("mobile.replyInProgress")}</small>}</span><span className="mobile-conversation-time">{formatTime(item.updated_at, locale)}</span><ChevronRight size={16} />
         </button></div>)}
       </section>
     </>}
@@ -674,7 +708,19 @@ export function MobileApp() {
       {error && <div className="mobile-inline-error" role="alert">{error}<button type="button" aria-label="Dismiss" onClick={() => setError("")}><X size={16} /></button></div>}
       <form className="mobile-composer" onSubmit={(event) => void sendMessage(event)}>
         <input ref={attachmentInputRef} className="mobile-file-input" type="file" multiple accept="image/png,image/jpeg,image/webp,.txt,.md,.csv,.json,.html,.pdf,.docx,.xlsx,.pptx,.mp3,.wav,.mp4" onChange={(event) => void addAttachments(event.target.files)} />
-        <button className="mobile-icon-button mobile-attach-button" type="button" aria-label={t("mobile.uploadFiles")} onClick={() => attachmentInputRef.current?.click()} disabled={running || uploading || !detail}><Upload size={19} /></button>
+        <div className="mobile-composer-input" data-mobile-no-gesture onPointerDown={beginVoiceHold}
+          onPointerMove={(event) => { const hold = voiceHoldRef.current; if (hold && event.pointerId === hold.pointerId && !hold.active && Math.hypot(event.clientX - hold.x, event.clientY - hold.y) > 10) finishVoiceHold(true); }}
+          onPointerUp={(event) => { if (voiceHoldRef.current?.pointerId === event.pointerId) { if (voiceHoldRef.current.active) event.preventDefault(); finishVoiceHold(); } }}
+          onPointerCancel={(event) => { if (voiceHoldRef.current?.pointerId === event.pointerId) finishVoiceHold(true); }}
+          onLostPointerCapture={(event) => { if (event.target === event.currentTarget && voiceHoldRef.current?.pointerId === event.pointerId) finishVoiceHold(true); }}
+          onContextMenu={(event) => { if (voiceHoldRef.current || voice.voiceMode) event.preventDefault(); }}>
+          <div hidden={!voice.voiceMode}><VoiceRecordButton key={detail?.conversation.id} controlRef={voiceRecordControlRef} showLabel className="composer-voice-area" disabled={running || uploading || !detail} onFile={voice.transcribe} onError={setError} onBusyChange={voice.onBusyChange} /></div>
+          {!voice.voiceMode && (
+            <textarea aria-label={t("mobile.messagePlaceholder")} placeholder={running ? t("mobile.generating") : t("chat.inputPlaceholder")} value={draft} onChange={(event) => setDraft(event.target.value)} onCompositionStart={() => { composingRef.current = true; }} onCompositionEnd={() => { composingRef.current = false; }} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !composingRef.current && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); void sendMessage(event as unknown as FormEvent); } }} disabled={running || !detail} rows={1} />
+          )}
+      {(attachments.length > 0 || uploading) && <div className="mobile-attachment-strip">{attachments.map((item) => <span key={item.id}>{(item.kind === "image" || item.media_type.startsWith("image/")) && <img src={api.attachmentBlobUrl(item.id)} alt={item.original_name} />}<span>{item.original_name}</span><button type="button" aria-label={t("mobile.removeAttachment", { name: item.original_name })} onClick={() => setAttachments((current) => current.filter((attachment) => attachment.id !== item.id))}><X size={14} /></button></span>)}{uploading && <span>{t("mobile.uploading")}</span>}</div>}
+        </div>
+        <div className="mobile-composer-controls">
         <div className="mobile-chat-access-anchor" onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setPermissionMenuOpen(false); }} onKeyDown={(event) => { if (event.key === "Escape") setPermissionMenuOpen(false); }}>
           <button type="button" className={`mobile-chat-access-trigger${conversationPermissionPreset === "full_access" ? " full-access" : ""}`} aria-label={conversationPermissionLabel} title={conversationPermissionLabel} aria-haspopup="menu" aria-expanded={permissionMenuOpen} disabled={!conversationPermission || busy} onClick={() => setPermissionMenuOpen((open) => !open)}>
             {conversationPermissionPreset === "full_access" ? <ShieldAlert size={17} /> : <Hand size={17} />}
@@ -685,10 +731,14 @@ export function MobileApp() {
             <button type="button" role="menuitemradio" className="full-access" aria-checked={conversationPermissionPreset === "full_access"} disabled={busy || conversationPermissionPreset === "full_access"} onClick={() => void saveToolPreset("full_access")}><ShieldAlert size={17} /><span>{t("mobile.fullAccess")}</span>{conversationPermissionPreset === "full_access" && <Check size={17} />}</button>
           </div>}
         </div>
-        <textarea aria-label={t("mobile.messagePlaceholder")} placeholder={running ? t("mobile.generating") : t("mobile.messagePlaceholder")} value={draft} onChange={(event) => setDraft(event.target.value)} onCompositionStart={() => { composingRef.current = true; }} onCompositionEnd={() => { composingRef.current = false; }} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !composingRef.current && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); void sendMessage(event as unknown as FormEvent); } }} disabled={running || !detail} rows={1} />
-        {running ? <button className="mobile-send-button stop" type="button" aria-label={t("mobile.stopResponse")} onClick={() => void cancelRun()}><Square size={16} fill="currentColor" /></button> : <button className="mobile-send-button" type="submit" aria-label={t("mobile.sendMessage")} disabled={(!draft.trim() && !attachments.length) || uploading || !detail}><Send size={18} /></button>}
+
+        <button className="mobile-icon-button mobile-attach-button" type="button" aria-label={t("mobile.uploadFiles")} onClick={() => attachmentInputRef.current?.click()} disabled={running || uploading || voice.busy || !detail}><Plus size={19} /></button>
+        <button className="mobile-icon-button" type="button" aria-label={t(voice.voiceMode ? "chat.textInput" : "chat.voiceInput")} aria-pressed={voice.voiceMode} disabled={running || uploading || voice.busy || !detail} onClick={() => voice.setVoiceMode(!voice.voiceMode)}>{voice.voiceMode ? <Keyboard size={18} /> : <Mic size={18} />}</button>
+        <span className="mobile-composer-spacer" />
+        {running ? <button className="mobile-send-button stop" type="button" aria-label={t("mobile.stopResponse")} onClick={() => void cancelRun()}><Square size={16} fill="currentColor" /></button> : <button className="mobile-send-button" type="submit" aria-label={t("mobile.sendMessage")} disabled={(!draft.trim() && !attachments.length) || uploading || voice.busy || !detail}><Send size={18} /></button>}
+        </div>
       </form>
-      {(attachments.length > 0 || uploading) && <div className="mobile-attachment-strip">{attachments.map((item) => <span key={item.id}>{item.original_name}<button type="button" aria-label={t("mobile.removeAttachment", { name: item.original_name })} onClick={() => setAttachments((current) => current.filter((attachment) => attachment.id !== item.id))}><X size={14} /></button></span>)}{uploading && <span>{t("mobile.uploading")}</span>}</div>}
+
     </>}
 
     {screen === "files" && <>

@@ -1393,6 +1393,16 @@ async function uploadFileAttachment(conversationId: string, file: File): Promise
   })(body);
 }
 
+async function transcribeVoiceInput(conversationId: string, file: File): Promise<string> {
+  const form = new FormData();
+  form.append("file", file, file.name);
+  const path = `/conversations/${encodeURIComponent(conversationId)}/voice-transcriptions`;
+  const body = IS_WEB_MODE
+    ? await webCatalogRequest<unknown>(path, { method: "POST", body: form })
+    : await request<unknown>(path, { method: "POST", body: form });
+  return expectString(expectRecord(body, "voice transcription"), "text", "voice transcription");
+}
+
 async function snapshotProjectImageAttachment(conversationId: string, projectId: string, path: string): Promise<MessageAttachment> {
   const route = IS_WEB_MODE
     ? `/conversations/${encodeURIComponent(conversationId)}/attachments/from-project-image`
@@ -1578,6 +1588,7 @@ export const api = {
   },
   uploadImageAttachment,
   uploadFileAttachment,
+  transcribeVoiceInput,
   deleteImageAttachment: (conversationId: string, attachmentId: string) => IS_WEB_MODE
     ? webCatalogRequest<{ ok: boolean }>(`/conversations/${encodeURIComponent(conversationId)}/attachments/${encodeURIComponent(attachmentId)}`, { method: "DELETE" })
     : request<{ ok: boolean }>(`/conversations/${conversationId}/attachments/${attachmentId}`, { method: "DELETE" }),

@@ -7,7 +7,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
-if (-not $PocRoot) { $PocRoot = Join-Path $repoRoot ".build\mobile-app-poc" }
+if (-not $PocRoot) { $PocRoot = Join-Path $repoRoot ".build\mobile-master" }
 New-Item -ItemType Directory -Force -Path $PocRoot | Out-Null
 $PocRoot = (Resolve-Path $PocRoot).Path
 $frontendRoot = Join-Path $repoRoot "frontend"

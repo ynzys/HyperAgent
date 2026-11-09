@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MobileApp } from "../MobileApp";
+import { THEME_STORAGE_KEY } from "../product";
 import { I18nProvider } from "../i18n";
 import { LOCALE_STORAGE_KEY } from "../i18n/locale-resolver";
 import { api, ApiError, type Conversation, type Detail, type Profile, type Project, type Run, type RunEvent, type RuntimeRunEvent, type SendResult, type WebAccount } from "../api";
@@ -31,6 +32,100 @@ function touch(node: Element, type: string, x: number, y: number, count = 1) {
 }
 
 describe("MobileApp", () => {
+  it("automatically dismisses informational notices after three seconds", async () => {
+    prepareApi();
+    const profile: Profile = { id: "gemini-profile", name: "Gemini", model: "gemini-model", is_default: true, provider: "google_genai", base_url: "", api_key_env: "", temperature: 0, api_key_configured: true };
+    vi.mocked(api.profiles).mockResolvedValue([profile]);
+    vi.spyOn(api.webAuth, "saveDefaultModel").mockResolvedValue({ default_model: { model_profile_id: profile.id, model_id: profile.model } });
+    render(<I18nProvider><MobileApp /></I18nProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: "设置" }));
+    const model = await screen.findByRole("button", { name: /gemini-model Gemini/ });
+    vi.useFakeTimers();
+    try {
+      await act(async () => { fireEvent.click(model); await Promise.resolve(); });
+      expect(screen.getByRole("status")).toHaveTextContent("模型选择已保存");
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(2999); });
+      expect(screen.getByRole("status")).toHaveTextContent("模型选择已保存");
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("persists the mobile theme independently and follows system changes", async () => {
+    prepareApi();
+    let changed: (() => void) | undefined;
+    const media = { matches: false, addEventListener: vi.fn((_event, callback) => { changed = callback; }), removeEventListener: vi.fn() };
+    vi.stubGlobal("matchMedia", vi.fn(() => media));
+    localStorage.setItem(THEME_STORAGE_KEY, "light");
+    const view = render(<I18nProvider><MobileApp /></I18nProvider>);
+    await screen.findByRole("button", { name: /Ready chat/ });
+    fireEvent.click(screen.getByRole("button", { name: "设置" }));
+    fireEvent.click(screen.getByRole("button", { name: "账号" }));
+    fireEvent.change(screen.getByLabelText("主题偏好"), { target: { value: "dark" } });
+    expect(document.querySelector(".mobile-app")).toHaveAttribute("data-theme", "dark");
+    view.unmount();
+    render(<I18nProvider><MobileApp /></I18nProvider>);
+    await screen.findByRole("button", { name: /Ready chat/ });
+    expect(document.querySelector(".mobile-app")).toHaveAttribute("data-theme", "dark");
+    fireEvent.click(screen.getByRole("button", { name: "设置" }));
+    fireEvent.click(screen.getByRole("button", { name: "账号" }));
+    fireEvent.change(screen.getByLabelText("主题偏好"), { target: { value: "system" } });
+    expect(document.querySelector(".mobile-app")).toHaveAttribute("data-theme", "light");
+    act(() => { media.matches = true; changed?.(); });
+    expect(document.querySelector(".mobile-app")).toHaveAttribute("data-theme", "dark");
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("light");
+    vi.unstubAllGlobals();
+  });
+
+  it("reports incorrect credentials instead of workspace expiry on rejected login", async () => {
+    prepareApi();
+    vi.mocked(api.webAuth.me).mockRejectedValue(new ApiError("Unauthorized", null, 401));
+    vi.spyOn(api.webAuth, "login").mockRejectedValue(new ApiError("Invalid credentials", null, 401));
+    render(<I18nProvider><MobileApp /></I18nProvider>);
+    fireEvent.change(await screen.findByLabelText("账号"), { target: { value: "wrong" } });
+    fireEvent.change(screen.getByLabelText("密码"), { target: { value: "wrong" } });
+    fireEvent.click(screen.getByRole("button", { name: "登录" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("账号或密码错误");
+    expect(screen.getByRole("alert")).not.toHaveTextContent("工作区");
+  });
+
+  it("clears the selected project before another account authenticates, without reading the previous account project", async () => {
+    prepareApi();
+    const other = { ...account, id: "account-2", login: "other" };
+    const otherProject = { ...project, id: "project-2", display_name: "Other workspace" };
+    let currentAccount = account.id;
+    vi.spyOn(api.webAuth, "logout").mockResolvedValue({ ok: true });
+    vi.spyOn(api.webAuth, "login").mockImplementation(async () => {
+      currentAccount = other.id;
+      return { account: other };
+    });
+    vi.mocked(api.projects).mockImplementation(async () => currentAccount === account.id ? [project] : [otherProject]);
+    const deniedReads: string[] = [];
+    vi.mocked(api.conversations).mockImplementation(async (id) => {
+      if (currentAccount === other.id && id !== otherProject.id) {
+        deniedReads.push(id);
+        throw new ApiError("Project not found", null, 404);
+      }
+      return currentAccount === account.id ? [secondConversation] : [];
+    });
+    render(<I18nProvider><MobileApp /></I18nProvider>);
+    await screen.findByRole("button", { name: /Ready chat/ });
+    fireEvent.click(screen.getByRole("button", { name: "设置" }));
+    fireEvent.click(screen.getByRole("button", { name: "账号" }));
+    fireEvent.click(screen.getByRole("button", { name: "退出登录" }));
+    fireEvent.change(await screen.findByLabelText("账号"), { target: { value: "other" } });
+    fireEvent.change(screen.getByLabelText("密码"), { target: { value: "password" } });
+    fireEvent.click(screen.getByRole("button", { name: "登录" }));
+    await screen.findByRole("option", { name: "Other workspace" });
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "项目" })).toHaveValue(otherProject.id));
+    expect(deniedReads).toEqual([]);
+    expect(screen.queryByRole("option", { name: "Demo" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Project not found")).not.toBeInTheDocument();
+  });
+
   it("does not send Enter while composing Chinese, including legacy keyCode 229", async () => {
     prepareApi();
     const send = vi.spyOn(api, "send").mockImplementation(() => new Promise(() => {}));
@@ -537,6 +632,32 @@ describe("MobileApp", () => {
     await waitFor(() => expect(geminiRow).toHaveClass("selected"));
     expect(deepseekRow).not.toHaveClass("selected");
     expect(save).toHaveBeenLastCalledWith({ model_profile_id: gemini.id, model_id: gemini.model });
+  });
+
+  it("changes only the selected conversation model from chat and blocks changes during a run", async () => {
+    prepareApi();
+    const deepseek: Profile = { id: "deepseek-profile", name: "DeepSeek", model: "deepseek-flash", is_default: true, provider: "openai_compatible", base_url: "", api_key_env: "", temperature: 0, api_key_configured: true };
+    const gemini: Profile = { ...deepseek, id: "gemini-profile", name: "Gemini", model: "gemini-model", is_default: false, provider: "google_genai" };
+    vi.mocked(api.profiles).mockResolvedValue([deepseek, gemini]);
+    vi.mocked(api.webAuth.defaultModel).mockResolvedValue({ default_model: { model_profile_id: deepseek.id, model_id: deepseek.model } });
+    vi.mocked(api.conversation).mockImplementation(async (id) => id === firstConversation.id
+      ? baseDetail({ ...firstConversation, model_profile_id: deepseek.id, model_id: deepseek.model })
+      : baseDetail({ ...secondConversation, model_profile_id: gemini.id, model_id: gemini.model }));
+    const update = vi.spyOn(api, "setConversationModel").mockResolvedValue({ ...secondConversation, model_profile_id: deepseek.id, model_id: deepseek.model } as Conversation);
+    const saveDefault = vi.spyOn(api.webAuth, "saveDefaultModel");
+    render(<I18nProvider><MobileApp /></I18nProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: /Ready chat/ }));
+    await screen.findByRole("textbox", { name: "发送消息给HydroAgent" });
+    fireEvent.click(screen.getByRole("button", { name: "当前模型：gemini-model" }));
+    fireEvent.click(await screen.findByRole("button", { name: /deepseek-flash DeepSeek/ }));
+    await waitFor(() => expect(update).toHaveBeenCalledWith(secondConversation.id, { model_profile_id: deepseek.id, model_id: deepseek.model }));
+    expect(await screen.findByRole("button", { name: "当前模型：deepseek-flash" })).toBeInTheDocument();
+    expect(saveDefault).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "返回会话列表" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Running chat/ }));
+    await screen.findByRole("textbox", { name: "发送消息给HydroAgent" });
+    expect(screen.getByRole("button", { name: "当前模型：deepseek-flash" })).toBeDisabled();
   });
 
   it("does not check the global default when the account default cannot be read", async () => {

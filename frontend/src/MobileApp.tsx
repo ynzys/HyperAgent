@@ -1,5 +1,5 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, CalendarClock, Check, ChevronRight, File, Folder, FolderOpen, List, LoaderCircle, LogOut, MessageSquare, MoreHorizontal, Pencil, Plus, RefreshCw, Send, Settings2, Shield, Square, Trash2, Upload, X } from "lucide-react";
+import { ArrowLeft, CalendarClock, Check, ChevronDown, ChevronRight, File, Folder, FolderOpen, List, LoaderCircle, LogOut, MessageSquare, MoreHorizontal, Pencil, Plus, RefreshCw, Send, Settings2, Shield, Square, Trash2, Upload, X } from "lucide-react";
 import { api, ApiError, type AgentDescriptor, type Conversation, type McpServerDescriptor, type MessageAttachment, type ModelCatalog, type PermissionPolicy, type Profile, type Project, type Schedule, type SkillDescriptor, type VisionInputState, type WebAccount } from "./api";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { MobileChatTranscript } from "./MobileChatTranscript";
@@ -11,7 +11,7 @@ import { ModalShell } from "./Modal";
 import { ScheduleDialog } from "./ScheduleDialog";
 import { useConversationChat } from "./useConversationChat";
 import transformerIcon from "../src-tauri/icons/icon.png";
-import { PRODUCT_NAME, viteEnvName } from "./product";
+import { PRODUCT_NAME, THEME_STORAGE_KEY, viteEnvName } from "./product";
 import { useMobileGestures } from "./useMobileGestures";
 import { MobileProjectManager } from "./MobileProjectManager";
 import { readWorkspaceSnapshot, useWorkspaceSync } from "./useWorkspaceSync";
@@ -21,6 +21,8 @@ type Screen = "chats" | "chat" | "files" | "settings";
 type SettingsSection = "models" | "tools" | "account";
 type ModelChoice = { profileId: string; modelId: string };
 type MobilePreferences = { agent: string; skill: string; mcpRefs: string[]; webSearch: boolean };
+const MOBILE_THEME_KEY = `${THEME_STORAGE_KEY}:mobile-app`;
+type MobileTheme = "light" | "dark" | "system";
 const EMPTY_PREFERENCES: MobilePreferences = { agent: "", skill: "", mcpRefs: [], webSearch: false };
 const preferencesKey = (id: string) => `hydroagent.mobile.preferences.v1:${id}`;
 
@@ -36,9 +38,25 @@ function formatTime(value: string, locale: string) {
 }
 
 const ACTIVE_RUN_STATUSES = new Set(["queued", "resolving", "running", "waiting_approval", "resuming"]);
+const MOBILE_TOAST_DURATION_MS = 3000;
 
 export function MobileApp() {
   const { locale, preference, setPreference, t } = useI18n();
+  const [theme, setTheme] = useState<MobileTheme>(() => {
+    try { const saved = localStorage.getItem(MOBILE_THEME_KEY); return saved === "dark" || saved === "system" ? saved : "light"; }
+    catch { return "light"; }
+  });
+  const [systemDark, setSystemDark] = useState(() => window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false);
+  const resolvedTheme = theme === "system" ? (systemDark ? "dark" : "light") : theme;
+  useEffect(() => {
+    const media = window.matchMedia?.("(prefers-color-scheme: dark)");
+    if (!media) return;
+    const update = () => setSystemDark(media.matches);
+    update();
+    media.addEventListener?.("change", update);
+    return () => media.removeEventListener?.("change", update);
+  }, []);
+  useEffect(() => { try { localStorage.setItem(MOBILE_THEME_KEY, theme); } catch { /* Device storage unavailable. */ } }, [theme]);
   const [account, setAccount] = useState<WebAccount | null>(null);
   const [screen, setScreen] = useState<Screen>("chats");
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("models");
@@ -55,6 +73,9 @@ export function MobileApp() {
   const [catalogs, setCatalogs] = useState<Record<string, ModelCatalog>>({});
   // Account default is independent of a selected conversation's model.
   const [choice, setChoice] = useState<ModelChoice | null>(null);
+  const [modelPickerOpen, setModelPickerOpen] = useState(false);
+  const [changingConversationModel, setChangingConversationModel] = useState(false);
+  const [modelChangeError, setModelChangeError] = useState("");
   const [permission, setPermission] = useState<PermissionPolicy | null>(null);
   // Web full access still forbids host commands. Match the server's preset
   // classification using file permissions rather than execute.
@@ -84,6 +105,16 @@ export function MobileApp() {
   const [conversationSchedule, setConversationSchedule] = useState<Schedule | null>(null);
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState("");
+  useEffect(() => {
+    if (!notice) return;
+    const timeout = window.setTimeout(() => setNotice(""), MOBILE_TOAST_DURATION_MS);
+    return () => window.clearTimeout(timeout);
+  }, [notice]);
+  useEffect(() => {
+    if (!error || screen === "chat") return;
+    const timeout = window.setTimeout(() => setError(""), MOBILE_TOAST_DURATION_MS);
+    return () => window.clearTimeout(timeout);
+  }, [error, screen, setError]);
   const transcriptRef = useRef<HTMLDivElement>(null);
   const followTranscriptRef = useRef(true);
   const composingRef = useRef(false);
@@ -236,7 +267,9 @@ export function MobileApp() {
 
   useEffect(() => {
     if (!account || !projectId) return;
-    void refreshConversationList(projectId).catch(showError);
+    let active = true;
+    void refreshConversationList(projectId).catch((reason) => { if (active) showError(reason); });
+    return () => { active = false; };
   }, [account, projectId, refreshConversationList]);
 
   useEffect(() => {
@@ -286,23 +319,33 @@ export function MobileApp() {
 
   async function submitLogin(event: FormEvent) {
     event.preventDefault(); setBusy(true); setError("");
+    let authenticated = false;
     try {
       const result = await api.webAuth.login(login, password);
+      authenticated = true;
       if ("mfa_required" in result) { setMfaChallenge(result.challenge_token); return; }
       setAccount(result.account);
       await reloadWorkspace();
-    } catch (reason) { showError(reason); }
+    } catch (reason) {
+      if (!authenticated && reason instanceof ApiError && reason.status === 401) setError(t("mobile.invalidCredentials"));
+      else showError(reason);
+    }
     finally { setBusy(false); }
   }
 
   async function submitMfa(event: FormEvent) {
     event.preventDefault(); setBusy(true); setError("");
+    let authenticated = false;
     try {
       const result = await api.webAuth.loginMfa(mfaChallenge, mfaCode);
+      authenticated = true;
       setAccount(result.account);
       setMfaChallenge("");
       await reloadWorkspace();
-    } catch (reason) { showError(reason); }
+    } catch (reason) {
+      if (!authenticated && reason instanceof ApiError && reason.status === 401) setError(t("mobile.invalidVerificationCode"));
+      else showError(reason);
+    }
     finally { setBusy(false); }
   }
 
@@ -324,16 +367,28 @@ export function MobileApp() {
   }
 
   async function chooseModel(next: ModelChoice) {
+    if (detail && (running || changingConversationModel)) return;
+    const conversationId = detail?.conversation.id;
+    if (conversationId) {
+      setChangingConversationModel(true);
+      setModelChangeError("");
+    }
     try {
-      if (detail) {
-        const updated = await api.setConversationModel(detail.conversation.id, { model_profile_id: next.profileId, model_id: next.modelId });
+      if (conversationId) {
+        const updated = await api.setConversationModel(conversationId, { model_profile_id: next.profileId, model_id: next.modelId });
         chat.updateDetail(updated.id, (current) => ({ ...current, conversation: { ...current.conversation, ...updated } }));
+        setModelPickerOpen(false);
       } else if (account) {
         const saved = await api.webAuth.saveDefaultModel({ model_profile_id: next.profileId, model_id: next.modelId });
         setChoice({ profileId: saved.default_model.model_profile_id, modelId: saved.default_model.model_id });
       }
       setNotice(t("mobile.modelSaved"));
-    } catch (reason) { showError(reason); }
+    } catch (reason) {
+      if (conversationId) setModelChangeError(reason instanceof Error ? reason.message : t("mobile.requestFailed"));
+      else showError(reason);
+    } finally {
+      if (conversationId) setChangingConversationModel(false);
+    }
   }
 
   function beginRenameConversation() {
@@ -490,7 +545,18 @@ export function MobileApp() {
 
   async function logout() {
     setBusy(true);
-    try { await api.webAuth.logout(); chat.reset(); setAccount(null); setProjects([]); setDraft(""); setAttachments([]); setScreen("chats"); }
+    try {
+      await api.webAuth.logout();
+      workspaceVersion.current++; fileRequestVersion.current++; uploadVersion.current++;
+      projectIdRef.current = "";
+      setProjectId(""); setAccount(null); chat.reset();
+      setProjects([]); setProfiles([]); setCatalogs({}); setChoice(null);
+      setPermission(null); setAgents([]); setSkills([]); setMcpServers([]); setPreferences(EMPTY_PREFERENCES);
+      setDraft(""); setAttachments([]); setUploading(false); setPath(""); setTreeItems([]); setFilePreview(null);
+      setProjectManagerOpen(false); setConversationMenuOpen(false); setRenameDialogOpen(false);
+      setDeleteTarget(null); setScheduleDialogOpen(false); setConversationSchedule(null); setAttachmentsConversationId(null);
+      setMfaChallenge(""); setMfaCode(""); setPassword(""); setNotice(""); setError(""); setScreen("chats");
+    }
     catch (reason) { showError(reason); }
     finally { setBusy(false); }
   }
@@ -500,8 +566,8 @@ export function MobileApp() {
     catch { return window.location.origin; }
   })();
 
-  if (loading) return <main className="mobile-app mobile-loading" aria-busy="true"><LoaderCircle className="spin" size={22} /><span>{t("mobile.connecting")}</span></main>;
-  if (!account) return <main className="mobile-app mobile-auth">
+  if (loading) return <main data-theme={resolvedTheme} className="mobile-app mobile-loading" aria-busy="true"><LoaderCircle className="spin" size={22} /><span>{t("mobile.connecting")}</span></main>;
+  if (!account) return <main data-theme={resolvedTheme} className="mobile-app mobile-auth">
     <header className="mobile-brand"><span className="mobile-brand-mark">{PRODUCT_NAME.slice(0, 1)}</span><div><strong>{PRODUCT_NAME}</strong><small>{t("mobile.mobileWorkspace")}</small></div></header>
     <section className="mobile-auth-panel">
       <h1>{mfaChallenge ? t("mobile.verifyIdentity") : t("mobile.signIn")}</h1>
@@ -520,7 +586,7 @@ export function MobileApp() {
     </section>
   </main>;
 
-  return <main ref={appRef} className="mobile-app" data-screen={screen}>
+  return <main ref={appRef} data-theme={resolvedTheme} className="mobile-app" data-screen={screen}>
     {gestures.backDistance > 0 && <div className="mobile-back-feedback" aria-hidden="true" style={{ transform: `translateX(${Math.min(48, gestures.backDistance / 2)}px)` }}><ArrowLeft size={20} /></div>}
     {screen === "chats" && <>
       <header className="mobile-topbar"><img className="mobile-brand-icon" src={transformerIcon} alt="" /><div className="mobile-topbar-title"><strong>{t("mobile.conversations")}</strong><small>{account.display_name || account.login}</small></div></header>
@@ -539,7 +605,7 @@ export function MobileApp() {
     </>}
 
     {screen === "chat" && <>
-      <header className="mobile-topbar mobile-chat-topbar"><button className="mobile-icon-button" type="button" aria-label={t("mobile.backToConversations")} onClick={navigateBack}><ArrowLeft size={21} /></button><div className="mobile-topbar-title"><strong>{detail?.conversation.title ? displayConversationTitle(detail.conversation.title) : t("mobile.conversation")}</strong><small>{activeProject?.display_name || t("mobile.project")}</small></div><div className="mobile-chat-menu-anchor" onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setConversationMenuOpen(false); }} onKeyDown={(event) => { if (event.key === "Escape") setConversationMenuOpen(false); }}>
+      <header className="mobile-topbar mobile-chat-topbar"><button className="mobile-icon-button" type="button" aria-label={t("mobile.backToConversations")} onClick={navigateBack}><ArrowLeft size={21} /></button><div className="mobile-topbar-title"><strong>{detail?.conversation.title ? displayConversationTitle(detail.conversation.title) : t("mobile.conversation")}</strong><small>{activeProject?.display_name || t("mobile.project")}</small></div><button className="mobile-model-trigger" type="button" aria-label={t("mobile.currentModel", { model: activeModelId || activeProfile?.name || t("mobile.chooseModel") })} title={running ? t("mobile.modelChangeWhileRunning") : t("mobile.changeConversationModel")} disabled={!detail || running || changingConversationModel || !profiles.length} onClick={() => { setModelChangeError(""); setModelPickerOpen(true); }}><span>{activeModelId || activeProfile?.name || t("mobile.chooseModel")}</span><ChevronDown size={15} aria-hidden="true" /></button><div className="mobile-chat-menu-anchor" onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setConversationMenuOpen(false); }} onKeyDown={(event) => { if (event.key === "Escape") setConversationMenuOpen(false); }}>
         <button className="mobile-icon-button" type="button" aria-label={t("mobile.conversationActions")} aria-haspopup="menu" aria-expanded={conversationMenuOpen} onClick={() => setConversationMenuOpen((open) => !open)}><MoreHorizontal size={21} /></button>
         {conversationMenuOpen && <div className="mobile-chat-menu" role="menu" aria-label={t("mobile.conversationActions")}>
           <button type="button" role="menuitem" disabled={!detail} onClick={() => { setConversationMenuOpen(false); setAttachmentsConversationId(detail?.conversation.id || null); }}><File size={17} /><span>{t("chat.conversationAttachments")}</span></button>
@@ -606,7 +672,7 @@ export function MobileApp() {
           <div className="mobile-settings-heading"><h1>{t("mobile.toolsCapabilities")}</h1><p>{t("mobile.toolsDescription")}</p></div>
           <label className="mobile-select-setting">{t("mobile.agent")}<select value={preferences.agent} onChange={(event) => updatePreferences({ agent: event.target.value })}><option value="">{t("mobile.defaultAssistant")}</option>{agents.map((agent) => <option key={agent.name} value={agent.name}>{agent.name}</option>)}</select></label>
           <label className="mobile-select-setting">{t("mobile.skill")}<select value={preferences.skill} onChange={(event) => updatePreferences({ skill: event.target.value })}><option value="">{t("mobile.noSkill")}</option>{skills.map((skill) => <option key={`${skill.scope}/${skill.name}`} value={`${skill.scope}/${skill.name}`}>{skill.name}</option>)}</select></label>
-          <div className="mobile-setting-group"><strong>{t("mobile.mcpServers")}</strong>{mcpServers.length ? mcpServers.map((server) => { const ref = `mcp:${server.scope}:${server.server_id}`; return <label className="mobile-toggle-row" key={ref}><span>{server.server_id}<small>{server.transport || "MCP"}</small></span><input type="checkbox" checked={preferences.mcpRefs.includes(ref)} onChange={(event) => updatePreferences({ mcpRefs: event.target.checked ? [...preferences.mcpRefs, ref] : preferences.mcpRefs.filter((item) => item !== ref) })} /></label>; }) : <small>{t("mobile.noTrustedMcp")}</small>}</div>
+          <div className="mobile-setting-group"><strong>{t("mobile.mcpServers")}</strong>{mcpServers.length ? mcpServers.map((server) => { const ref = `mcp:${server.scope}:${server.server_id}`; return <label className="mobile-toggle-row" key={ref}><span>{server.server_id}<small>{t(server.scope === "global" ? "chat.globalScope" : "chat.projectScope")} · {server.transport || "MCP"}</small></span><input type="checkbox" checked={preferences.mcpRefs.includes(ref)} onChange={(event) => updatePreferences({ mcpRefs: event.target.checked ? [...preferences.mcpRefs, ref] : preferences.mcpRefs.filter((item) => item !== ref) })} /></label>; }) : <small>{t("mobile.noTrustedMcp")}</small>}</div>
           <label className="mobile-toggle-row"><span>{t("mobile.webAccess")}<small>{t("mobile.allowWebSearch")}</small></span><input type="checkbox" checked={preferences.webSearch} onChange={(event) => updatePreferences({ webSearch: event.target.checked })} /></label>
           <div className="mobile-settings-heading mobile-permission-heading"><h2>{t("mobile.projectToolPermissions")}</h2><p>{t("mobile.toolPermissionsDescription")}</p></div>
           {!projectId && <div className="mobile-empty"><span>{t("mobile.selectProjectForPermissions")}</span></div>}
@@ -623,6 +689,9 @@ export function MobileApp() {
           <div className="mobile-account-row"><span className="mobile-account-avatar">{(account.display_name || account.login).slice(0, 1).toUpperCase()}</span><span><strong>{account.display_name || account.login}</strong><small>{account.login}</small></span></div>
           <div className="mobile-settings-item"><span>{t("mobile.project")}</span><strong>{activeProject?.display_name || t("mobile.noProjectSelected")}</strong></div>
           <div className="mobile-settings-item"><span>{t("mobile.service")}</span><strong>{apiOrigin}</strong></div>
+          <label className="mobile-select-setting" htmlFor="mobile-theme">{t("settings.themePreference")}<select id="mobile-theme" aria-label={t("settings.themePreference")} value={theme} onChange={(event) => setTheme(event.target.value as MobileTheme)}>
+            <option value="light">{t("settings.light")}</option><option value="dark">{t("settings.dark")}</option><option value="system">{t("settings.followSystem")}</option>
+          </select></label>
           <button type="button" className="mobile-logout-button" onClick={() => void logout()} disabled={busy}><LogOut size={18} /> {t("mobile.signOut")}</button>
         </>}
       </section>
@@ -634,6 +703,14 @@ export function MobileApp() {
       <button type="button" className={screen === "settings" ? "selected" : ""} onClick={() => setScreen("settings")}><Settings2 size={19} /><span>{t("mobile.settings")}</span></button>
     </nav>}
     {projectManagerOpen && <MobileProjectManager sessionKey={account.id} selectedId={projectId} onClose={() => setProjectManagerOpen(false)} onChanged={refreshProjects} />}
+    {modelPickerOpen && detail && <ModalShell className="mobile-model-picker-dialog" labelledBy="mobile-model-picker-title" onClose={() => { if (!changingConversationModel) setModelPickerOpen(false); }}>
+      <div className="mobile-rename-heading"><h2 id="mobile-model-picker-title">{t("mobile.changeConversationModel")}</h2><button className="mobile-icon-button" type="button" aria-label={t("mobile.dismiss")} disabled={changingConversationModel} onClick={() => setModelPickerOpen(false)}><X size={18} /></button></div>
+      <p className="mobile-model-picker-current">{t("mobile.currentModel", { model: activeModelId || activeProfile?.name || t("mobile.chooseModel") })}</p>
+      {changingConversationModel && <p className="mobile-model-picker-hint" role="status">{t("mobile.savingConversationModel")}</p>}
+      {running && <p className="mobile-model-picker-hint" role="status">{t("mobile.modelChangeWhileRunning")}</p>}
+      {modelChangeError && <p className="mobile-error" role="alert">{modelChangeError}</p>}
+      <div className="mobile-model-picker-list">{profiles.map((profile) => <section className="mobile-provider-section" key={profile.id}><header><div><span>{providerLabel(profile)}</span><h3>{profile.name}</h3></div></header>{(catalogs[profile.id]?.models?.length ? catalogs[profile.id].models : [profile.model]).filter(Boolean).map((modelId) => { const selected = profile.id === activeProfileId && modelId === activeModelId; return <button type="button" className={`mobile-model-row${selected ? " selected" : ""}`} key={`${profile.id}:${modelId}`} disabled={running || changingConversationModel} onClick={() => void chooseModel({ profileId: profile.id, modelId })}><span><strong>{modelId}</strong><small>{profile.name}</small></span>{selected ? <Check size={19} /> : <ChevronRight size={17} />}</button>; })}</section>)}</div>
+    </ModalShell>}
     {renameDialogOpen && detail && <ModalShell className="mobile-rename-dialog" labelledBy="mobile-rename-title" onClose={() => setRenameDialogOpen(false)}>
       <div className="mobile-rename-heading"><h2 id="mobile-rename-title">{t("mobile.renameConversation")}</h2><button className="mobile-icon-button" type="button" aria-label={t("mobile.dismiss")} onClick={() => setRenameDialogOpen(false)}><X size={18} /></button></div>
       <form onSubmit={(event) => void renameConversation(event)}>

@@ -1,6 +1,8 @@
 import type { MessageCatalog } from "../../types";
 
 export const mobile = {
+  "mobile.invalidCredentials": "账号或密码错误，请检查后重试。",
+  "mobile.invalidVerificationCode": "验证码无效或已过期，请重新输入。",
   "mobile.manageProjects": "项目管理",
   "mobile.activeProjects": "活跃",
   "mobile.archivedProjects": "已归档",
@@ -120,6 +122,11 @@ export const mobile = {
   "mobile.files": "文件",
   "mobile.chooseModelFirst": "请先在设置中选择模型，再开始会话。",
   "mobile.modelSaved": "模型选择已保存",
+  "mobile.chooseModel": "选择模型",
+  "mobile.changeConversationModel": "切换当前会话模型",
+  "mobile.currentModel": "当前模型：{model}",
+  "mobile.modelChangeWhileRunning": "回复生成期间不能切换模型，请等待本轮完成。",
+  "mobile.savingConversationModel": "正在保存当前会话模型…",
   "mobile.visionSaved": "视觉能力已保存",
   "mobile.permissionsSaved": "工具权限已保存",
   "mobile.requestFailed": "请求失败",

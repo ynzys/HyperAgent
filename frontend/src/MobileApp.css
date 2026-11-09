@@ -57,7 +57,7 @@
 .mobile-loading { flex-direction: row; gap: 12px; color: var(--text-secondary, #64748b); }
 .mobile-auth { justify-content: flex-start; padding-top: max(8vh, 48px); gap: 32px; }
 .mobile-brand, .mobile-topbar { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 16px; background: var(--surface, #fff); border-bottom: 1px solid var(--border, #dce1e8); }
-.mobile-brand-mark { display: grid; place-items: center; flex: 0 0 36px; width: 36px; height: 36px; border-radius: 8px; background: var(--primary, #245f73); color: white; font-weight: 700; }
+.mobile-brand-mark { display: grid; place-items: center; flex: 0 0 36px; width: 36px; height: 36px; border-radius: 8px; background: var(--primary, #245f73); color: var(--accent-text); font-weight: 700; }
 .mobile-brand-icon { display: block; flex: 0 0 36px; width: 36px; height: 36px; object-fit: contain; }
 .mobile-brand > div, .mobile-topbar-title { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 2px; }
 .mobile-brand strong, .mobile-topbar-title strong { font-size: 16px; font-weight: 650; }
@@ -68,7 +68,7 @@
 .mobile-auth-panel form { display: grid; gap: 16px; }
 .mobile-auth-panel label, .mobile-select-setting { display: grid; gap: 8px; font-size: 14px; font-weight: 550; }
 .mobile-auth-panel input, .mobile-select-setting select, .mobile-project-select select { width: 100%; min-height: 40px; padding: 0 12px; border: 1px solid var(--border, #cbd2dc); border-radius: 6px; background: var(--surface, #fff); color: inherit; font: inherit; }
-.mobile-primary { min-height: 44px; border: 0; border-radius: 6px; background: var(--primary, #245f73); color: white; font: inherit; font-weight: 600; }
+.mobile-primary { min-height: 44px; border: 0; border-radius: 6px; background: var(--primary, #245f73); color: var(--accent-text); font: inherit; font-weight: 600; }
 .mobile-text-button { min-height: 36px; border: 0; background: transparent; color: var(--primary, #245f73); font: inherit; }
 .mobile-icon-button, .mobile-send-button { display: inline-grid; flex: 0 0 36px; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: inherit; }
 .mobile-icon-button:disabled, .mobile-send-button:disabled { opacity: .45; }
@@ -101,13 +101,22 @@
 .mobile-language-switch button[aria-pressed="true"] { background: var(--surface, #fff); color: var(--primary, #245f73); font-weight: 600; }
 .mobile-language-switch button:focus-visible { outline: 2px solid var(--primary, #245f73); outline-offset: 1px; }
 .mobile-chat-topbar { gap: 6px; }
+.mobile-model-trigger { display: flex; flex: 0 1 132px; align-items: center; justify-content: center; gap: 4px; min-width: 0; height: 32px; padding: 0 7px; border: 1px solid var(--border-input); border-radius: 6px; background: var(--surface-muted); color: var(--text-primary); font: inherit; font-size: var(--font-size-control); }
+.mobile-model-trigger span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mobile-model-trigger:disabled { opacity: .55; }
 .mobile-chat-menu-anchor { position: relative; flex: 0 0 36px; }
-.mobile-chat-menu { position: absolute; z-index: 4; top: calc(100% + 6px); right: 0; display: grid; width: min(220px, calc(100vw - 32px)); padding: 4px; border: 1px solid var(--border, #dce1e8); border-radius: 6px; background: var(--surface, #fff); box-shadow: 0 8px 24px #10212b1a; }
+.mobile-chat-menu { position: absolute; z-index: 4; top: calc(100% + 6px); right: 0; display: grid; width: min(220px, calc(100vw - 32px)); padding: 4px; border: 1px solid var(--border, #dce1e8); border-radius: 6px; background: var(--surface, #fff); box-shadow: 0 8px 24px var(--shadow); }
 .mobile-chat-menu button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; padding: 0 10px; border: 0; border-radius: 4px; background: transparent; color: inherit; text-align: left; font: inherit; font-size: 14px; }
 .mobile-chat-menu button:hover:not(:disabled), .mobile-chat-menu button:focus-visible { background: var(--surface-hover, #f1f4f6); outline: none; }
 .mobile-chat-menu button.danger { color: var(--danger, #b54745); }
 .mobile-chat-menu button:disabled { opacity: .55; }
-.mobile-rename-dialog { width: min(420px, calc(100vw - 32px)); padding: 20px; border: 1px solid var(--border, #dce1e8); border-radius: 8px; background: var(--surface, #fff); box-shadow: 0 18px 48px #10212b26; }
+.mobile-rename-dialog { width: min(420px, calc(100vw - 32px)); padding: 20px; border: 1px solid var(--border, #dce1e8); border-radius: 8px; background: var(--surface, #fff); box-shadow: 0 18px 48px var(--shadow); }
+.mobile-model-picker-dialog { display: flex; width: min(460px, calc(100vw - 32px)); max-height: min(680px, 88dvh); flex-direction: column; padding: 20px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text-primary); box-shadow: 0 18px 48px var(--shadow); }
+.mobile-model-picker-current, .mobile-model-picker-hint { flex: 0 0 auto; margin: 8px 0; color: var(--text-secondary); }
+.mobile-model-picker-list { min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.mobile-model-picker-dialog .mobile-provider-section { margin-bottom: 8px; }
+.mobile-model-picker-dialog .mobile-provider-section > header { padding-inline: 10px; }
+.mobile-model-picker-dialog .mobile-provider-section h3 { margin: 2px 0 4px; font-size: 14px; }
 .mobile-rename-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
 .mobile-rename-heading h2 { margin: 0; font-size: 18px; }
 .mobile-rename-dialog form { display: grid; gap: 18px; }
@@ -115,7 +124,7 @@
 .mobile-rename-dialog input { width: 100%; min-height: 40px; padding: 0 12px; border: 1px solid var(--border, #cbd2dc); border-radius: 6px; background: var(--surface, #fff); color: inherit; font: inherit; }
 .mobile-rename-dialog footer { display: flex; justify-content: flex-end; gap: 8px; }
 .mobile-rename-dialog footer button { min-height: 36px; padding: 0 12px; border: 1px solid var(--border, #dce1e8); border-radius: 6px; background: var(--surface, #fff); color: inherit; font: inherit; font-size: 14px; }
-.mobile-rename-dialog footer button.primary { border-color: var(--primary, #245f73); background: var(--primary, #245f73); color: #fff; }
+.mobile-rename-dialog footer button.primary { border-color: var(--primary, #245f73); background: var(--primary, #245f73); color: var(--accent-text); }
 .mobile-rename-dialog footer button:disabled { opacity: .55; }
 .mobile-model-shortcut { display: flex; align-items: center; max-width: 40%; gap: 3px; padding: 8px 4px; border: 0; background: transparent; color: var(--primary, #245f73); font: inherit; font-size: 13px; }
 .mobile-model-shortcut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -138,17 +147,17 @@
 .mobile-message.is-user { margin-left: auto; }
 .mobile-assistant-label { display: block; margin: 0 0 5px 2px; color: var(--text-secondary, #667085); font-size: 12px; }
 .mobile-message-body { padding: 11px 13px; border: 1px solid var(--border, #e0e4e9); border-radius: 8px; background: var(--surface, #fff); overflow-wrap: anywhere; }
-.mobile-message.is-user .mobile-message-body { border-color: var(--primary, #245f73); background: var(--primary, #245f73); color: #fff; }
+.mobile-message.is-user .mobile-message-body { border-color: var(--primary, #245f73); background: var(--primary, #245f73); color: var(--accent-text); }
 .mobile-message-body p { margin: 0; line-height: 1.55; }
 .mobile-message.is-user .message-markdown > p { white-space: pre-wrap; }
 .mobile-message time { display: block; margin: 4px 3px 0; color: var(--text-secondary, #667085); font-size: 12px; }
 .mobile-chat-empty { display: grid; justify-items: center; gap: 10px; margin: 20vh auto 0; color: var(--text-secondary, #667085); text-align: center; }
 .mobile-chat-empty strong { color: var(--text-primary, #1e293b); font-size: 18px; }
 .mobile-chat-empty small { max-width: 280px; line-height: 1.5; }
-.mobile-chat-empty-mark { display: grid; width: 48px; height: 48px; place-items: center; border-radius: 12px; background: var(--primary, #245f73); color: white; font-size: 23px; font-weight: 700; }
+.mobile-chat-empty-mark { display: grid; width: 48px; height: 48px; place-items: center; border-radius: 12px; background: var(--primary, #245f73); color: var(--accent-text); font-size: 23px; font-weight: 700; }
 .mobile-composer { display: flex; align-items: flex-end; gap: 6px; padding: 9px 12px max(9px, env(safe-area-inset-bottom)); border-top: 1px solid var(--border, #dce1e8); background: var(--surface, #fff); }
 .mobile-composer textarea { flex: 1; min-width: 0; min-height: 38px; max-height: 128px; resize: none; padding: 9px 10px; border: 1px solid var(--border, #cbd2dc); border-radius: 6px; background: var(--surface, #fff); color: inherit; font: inherit; line-height: 1.35; }
-.mobile-send-button { background: var(--primary, #245f73); color: white; }
+.mobile-send-button { background: var(--primary, #245f73); color: var(--accent-text); }
 .mobile-send-button.stop { background: var(--danger, #b54745); }
 .mobile-file-input { display: none; }
 .mobile-attachment-strip { display: flex; gap: 6px; overflow: auto; padding: 4px 12px 8px; background: var(--surface, #fff); }
@@ -156,7 +165,7 @@
 .mobile-attachment-strip span button { display: grid; place-items: center; padding: 2px; border: 0; background: transparent; color: inherit; }
 .mobile-inline-error, .mobile-toast { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; background: var(--surface, #fff); color: var(--danger, #b54745); font-size: 13px; }
 .mobile-inline-error button, .mobile-toast button { display: grid; place-items: center; border: 0; background: transparent; color: inherit; }
-.mobile-toast { position: fixed; z-index: 3; right: 12px; bottom: calc(var(--mobile-bottom-nav) + 12px); left: 12px; border: 1px solid var(--border, #dce1e8); border-radius: 6px; box-shadow: 0 3px 14px #10212b1a; color: var(--text-primary, #1e293b); }
+.mobile-toast { position: fixed; z-index: 3; right: 12px; bottom: calc(var(--mobile-bottom-nav) + 12px); left: 12px; border: 1px solid var(--border, #dce1e8); border-radius: 6px; box-shadow: 0 3px 14px var(--shadow); color: var(--text-primary, #1e293b); }
 .mobile-toast.is-error { color: var(--danger, #b54745); }
 .mobile-settings-nav { display: grid; flex: 0 0 44px; grid-template-columns: repeat(3, 1fr); border-bottom: 1px solid var(--border, #dce1e8); background: var(--surface, #fff); }
 .mobile-settings-nav button { border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--text-secondary, #667085); font: inherit; font-size: 14px; }
@@ -229,3 +238,13 @@
 .spin { animation: mobile-spin 1s linear infinite; }
 @keyframes mobile-spin { to { transform: rotate(360deg); } }
 @media (min-width: 700px) { .mobile-app { width: min(100%, 520px); left: 50%; transform: translateX(-50%); border-right: 1px solid var(--border, #dce1e8); border-left: 1px solid var(--border, #dce1e8); } }
+
+.mobile-app[data-theme="dark"] {
+  --primary: var(--accent);
+  --text-primary: var(--text-strong);
+  --surface-muted: var(--surface-selected);
+  --surface-raised: var(--surface);
+  --surface-quiet: var(--surface-elevated);
+  --danger: var(--danger-accent);
+  color-scheme: dark;
+}

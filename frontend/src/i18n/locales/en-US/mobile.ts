@@ -1,6 +1,8 @@
 import type { MessageCatalog } from "../../types";
 
 export const mobile = {
+  "mobile.invalidCredentials": "Incorrect account or password. Please try again.",
+  "mobile.invalidVerificationCode": "The verification code is invalid or expired. Please try again.",
   "mobile.manageProjects": "Project management",
   "mobile.activeProjects": "Active",
   "mobile.archivedProjects": "Archived",
@@ -120,6 +122,11 @@ export const mobile = {
   "mobile.files": "Files",
   "mobile.chooseModelFirst": "Choose a model in Settings before starting a chat.",
   "mobile.modelSaved": "Model selection saved",
+  "mobile.chooseModel": "Choose model",
+  "mobile.changeConversationModel": "Change conversation model",
+  "mobile.currentModel": "Current model: {model}",
+  "mobile.modelChangeWhileRunning": "Wait for this reply to finish before changing the model.",
+  "mobile.savingConversationModel": "Saving conversation model…",
   "mobile.visionSaved": "Vision capability saved",
   "mobile.permissionsSaved": "Tool permissions saved",
   "mobile.requestFailed": "Request failed",

@@ -59,7 +59,8 @@ textarea { font: inherit; }
 button { cursor: pointer; }
 button:disabled { cursor: not-allowed; opacity: .45; }
 
-.shell {
+.shell,
+.mobile-app[data-theme="dark"] {
   --canvas: #111311;
   --surface-rail: #151815;
   --surface-rail-alt: #191c19;
@@ -101,6 +102,9 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   --scroll-thumb: #596254;
   --overlay: rgb(0 0 0 / 58%);
   --shadow: rgb(0 0 0 / 53%);
+}
+
+.shell {
   --sidebar-width: 280px;
   --preview-width: 420px;
   color: var(--text-strong);

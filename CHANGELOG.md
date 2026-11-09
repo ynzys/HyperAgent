@@ -6,6 +6,12 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.69] - 2026-11-09
+
+- 将 Android 移动 App 主线迁移至共享 Web Runtime，支持聊天、附件预览、文件浏览、项目与会话管理及跨端同步。
+- 完善移动端设置与会话模型控制；工具权限按会话隔离，并同步跨端审批决策。
+- 补充移动端使用手册、实施方案和真机验收记录。
+
 ## [0.2.68] - 2026-11-07
 
 - 新增发布服务管理与重启能力，完善 Web 管理端版本信息和设置导航。

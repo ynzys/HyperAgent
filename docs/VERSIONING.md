@@ -5,11 +5,11 @@ HydroAgent 从 `0.1.0` 开始启用版本号规则。当前桌面/Web 源码版�
 ## 当前基线
 
 - 当前桌面/Web 源码版本：`0.2.71`
-- 当前 Android App 版本：`0.2.72`
+- 当前 Android App 版本：`0.2.73`
 - 发布基线提交：`dfd9715`（HydroAgent 产品身份改名）
 - 最新桌面发布 tag：`v0.2.68`。
 - 最新 Web 发布 tag：`web-v0.2.71`。
-- 最新 Android App 发布 tag：`android-v0.2.72`。
+- 最新 Android App 发布 tag：`android-v0.2.73`。
 - Changelog：[`CHANGELOG.md`](../CHANGELOG.md)
 
 ## 版本格式
@@ -27,6 +27,8 @@ MAJOR.MINOR.PATCH
 - `0.2.71`：Linux Web 安装器支持通过 `HYDROAGENT_WEB_CSRF_ORIGINS` 配置 App 来源，验证 HTTPS 格式后写入 `web.env`；升级时不传该变量会保留现有配置。
 
 - `0.2.72`：Android App 首次正式签名分发；独立构建 Windows Android release APK，经签名校验后发布到 GitHub Release，并将版本包、稳定下载页和 latest manifest 上传到 OSS `hydroagent/app/android/`。
+
+- `0.2.73`：修复 Android 正式发布工作流中的 Android SDK 安装清单，供首次签名分发重试。
 
 - `0.2.70`：生产 Web 服务支持通过 `HYDROAGENT_WEB_CSRF_ORIGINS` 配置额外 HTTPS App 来源，并同步加入 CORS 与 CSRF 白名单。
 

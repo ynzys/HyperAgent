@@ -26,7 +26,7 @@ The USB-installed package created during setup is debug-signed. It cannot be upg
 
 ## Release
 
-Push an annotated tag from a commit containing the workflow and build script:
+Push an annotated tag from a commit containing the workflow and build script. Never move or reuse an existing release tag; publish fixes under a new patch version:
 
 ```powershell
 git tag -a android-vX.Y.Z RELEASE_COMMIT -m "HydroAgent Android X.Y.Z"

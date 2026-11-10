@@ -6,6 +6,10 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.73] - 2026-11-10
+
+- 修复 Android 正式发布工作流中的 Android SDK 安装清单，继续执行签名 APK 发布。
+
 ## [0.2.72] - 2026-11-10
 
 - Android App 首次正式签名分发，新增独立发布工作流与 OSS 下载页，安装包连接 `https://ha.myseek.fun`。

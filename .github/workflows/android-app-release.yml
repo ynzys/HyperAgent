@@ -26,10 +26,11 @@ jobs:
           java-version: "21"
 
       - uses: android-actions/setup-android@v3
-
-      - name: Install Android SDK packages
-        shell: pwsh
-        run: sdkmanager.bat "platforms;android-36" "build-tools;36.0.0"
+        with:
+          packages: |
+            platform-tools
+            platforms;android-36
+            build-tools;36.0.0
 
       - uses: actions/setup-python@v6
         with:

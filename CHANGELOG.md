@@ -33,6 +33,7 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 ## [0.2.72] - 2026-11-10
 
 - 新增 Android App 独立签名发布工作流与 OSS 下载页，安装包连接 `https://ha.myseek.fun`。
+- Web 版（2026-11-11 发布）与 Android 登录页支持邀请码注册；邀请码由管理员管理、单次使用。
 
 ## [0.2.71] - 2026-11-10
 

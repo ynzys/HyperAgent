@@ -1,14 +1,14 @@
 # HydroAgent 版本号规则
 
-HydroAgent 从 `0.1.0` 开始启用版本号规则。当前桌面/Web 源码版本 `0.2.71` 是 `0.2.0` 运行时基线上的补丁版本；Android App 使用独立标签版本，当前正式分发为 `0.2.78`。
+HydroAgent 从 `0.1.0` 开始启用版本号规则。当前桌面/Web 源码版本 `0.2.72` 是 `0.2.0` 运行时基线上的补丁版本；Android App 使用独立标签版本，当前正式分发为 `0.2.78`。
 
 ## 当前基线
 
-- 当前桌面/Web 源码版本：`0.2.71`
+- 当前桌面/Web 源码版本：`0.2.72`
 - 当前 Android App 版本：`0.2.78`
 - 发布基线提交：`dfd9715`（HydroAgent 产品身份改名）
 - 最新桌面发布 tag：`v0.2.68`。
-- 最新 Web 发布 tag：`web-v0.2.71`。
+- 最新 Web 发布 tag：`web-v0.2.72`。
 - 最新 Android App 发布 tag：`android-v0.2.78`。
 - Changelog：[`CHANGELOG.md`](../CHANGELOG.md)
 
@@ -32,7 +32,7 @@ MAJOR.MINOR.PATCH
 
 - `0.2.71`：Linux Web 安装器支持通过 `HYDROAGENT_WEB_CSRF_ORIGINS` 配置 App 来源，验证 HTTPS 格式后写入 `web.env`；升级时不传该变量会保留现有配置。
 
-- `0.2.72`：新增 Android App 独立签名发布工作流与 OSS 下载页；首次 CI 在 Android SDK 初始化处失败，未发布安装包。
+- `0.2.72`：Android App 新增独立签名发布工作流与 OSS 下载页（首次 CI 在 Android SDK 初始化处失败，后修复并完成发布）；Web 源码与 Android 登录页接入管理员管理的单次邀请码注册。
 
 - `0.2.73`：修复 Android 正式发布工作流中的 Android SDK 安装清单，完成首个正式签名 APK 发布。
 

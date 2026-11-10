@@ -1,15 +1,15 @@
 # HydroAgent 版本号规则
 
-HydroAgent 从 `0.1.0` 开始启用版本号规则。当前桌面/Web 源码版本 `0.2.71` 是 `0.2.0` 运行时基线上的补丁版本；Android App 使用独立标签版本，当前正式分发为 `0.2.76`。
+HydroAgent 从 `0.1.0` 开始启用版本号规则。当前桌面/Web 源码版本 `0.2.71` 是 `0.2.0` 运行时基线上的补丁版本；Android App 使用独立标签版本，当前正式分发为 `0.2.78`。
 
 ## 当前基线
 
 - 当前桌面/Web 源码版本：`0.2.71`
-- 当前 Android App 版本：`0.2.77`
+- 当前 Android App 版本：`0.2.78`
 - 发布基线提交：`dfd9715`（HydroAgent 产品身份改名）
 - 最新桌面发布 tag：`v0.2.68`。
 - 最新 Web 发布 tag：`web-v0.2.71`。
-- 最新 Android App 发布 tag：`android-v0.2.77`。
+- 最新 Android App 发布 tag：`android-v0.2.78`。
 - Changelog：[`CHANGELOG.md`](../CHANGELOG.md)
 
 ## 版本格式
@@ -23,6 +23,8 @@ MAJOR.MINOR.PATCH
 在 `0.x` 阶段，HydroAgent 仍处于产品边界快速收敛期，因此版本语义按下面规则执行。
 
 ## 递增规则
+
+- `0.2.78`：Android App 登录页新增邀请码注册入口；管理员可创建邀请码、查看使用状态并删除未使用的邀请码。
 
 - `0.2.77`：Android App 设置默认进入账号 Tab，便于直接查看版本与检查应用更新。
 

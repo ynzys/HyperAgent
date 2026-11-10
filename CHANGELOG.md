@@ -6,6 +6,10 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.78] - 2026-11-11
+
+- Android App 登录页新增邀请码注册入口；邀请码由管理员创建、单次使用，并支持删除未使用的邀请码。
+
 ## [0.2.77] - 2026-11-10
 
 - Android App 设置默认进入账号 Tab，便于直接查看版本与检查应用更新。

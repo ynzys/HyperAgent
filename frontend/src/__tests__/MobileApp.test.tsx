@@ -7,9 +7,25 @@ import { LOCALE_STORAGE_KEY } from "../i18n/locale-resolver";
 import { api, ApiError, type Conversation, type Detail, type Profile, type Project, type Run, type RunEvent, type RuntimeRunEvent, type SendResult, type WebAccount } from "../api";
 import { startVoiceRecording } from "../voice-recorder";
 
+const mobileUpdaterMocks = vi.hoisted(() => ({
+  isAndroidApp: vi.fn(() => false),
+  getInstalledAndroidAppInfo: vi.fn(async () => ({ version: "0.2.75", versionCode: 20075, updatesEnabled: false })),
+  checkForAndroidUpdate: vi.fn(),
+  downloadAndInstallAndroidUpdate: vi.fn(),
+  listenForAndroidUpdateProgress: vi.fn(async () => ({ remove: vi.fn() })),
+}));
+vi.mock("../mobile-updater", () => mobileUpdaterMocks);
+
 vi.mock("../voice-recorder", () => ({ startVoiceRecording: vi.fn() }));
 
-beforeEach(() => window.localStorage.setItem(LOCALE_STORAGE_KEY, "zh-CN"));
+beforeEach(() => {
+  window.localStorage.setItem(LOCALE_STORAGE_KEY, "zh-CN");
+  mobileUpdaterMocks.isAndroidApp.mockReturnValue(false);
+  mobileUpdaterMocks.getInstalledAndroidAppInfo.mockResolvedValue({ version: "0.2.75", versionCode: 20075, updatesEnabled: false });
+  mobileUpdaterMocks.checkForAndroidUpdate.mockReset();
+  mobileUpdaterMocks.downloadAndInstallAndroidUpdate.mockReset();
+  mobileUpdaterMocks.listenForAndroidUpdateProgress.mockResolvedValue({ remove: vi.fn() });
+});
 
 const account: WebAccount = {
   id: "account-1", login: "operator", email: "operator@example.test", display_name: "Operator", role: "user",
@@ -35,6 +51,26 @@ function touch(node: Element, type: string, x: number, y: number, count = 1) {
 }
 
 describe("MobileApp", () => {
+  it("checks Android releases and opens the system installer for a verified update", async () => {
+    prepareApi();
+    mobileUpdaterMocks.isAndroidApp.mockReturnValue(true);
+    mobileUpdaterMocks.getInstalledAndroidAppInfo.mockResolvedValue({ version: "0.2.75", versionCode: 20075, updatesEnabled: true });
+    mobileUpdaterMocks.checkForAndroidUpdate.mockResolvedValue({
+      version: "0.2.75", versionCode: 20075, updatesEnabled: true, available: true,
+      latestVersion: "0.2.76", latestVersionCode: 20076, downloadUrl: "HydroAgentApp.apk", sha256: "a".repeat(64), size: 1024,
+    });
+    mobileUpdaterMocks.downloadAndInstallAndroidUpdate.mockResolvedValue(undefined);
+    render(<I18nProvider><MobileApp /></I18nProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: "设置" }));
+    fireEvent.click(screen.getByRole("button", { name: "账号" }));
+    expect(await screen.findByText("v0.2.75")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "检查更新" }));
+    expect(await screen.findByText("发现新版本 0.2.76。", { selector: "p" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "下载并升级" }));
+    await waitFor(() => expect(mobileUpdaterMocks.downloadAndInstallAndroidUpdate).toHaveBeenCalledWith(expect.objectContaining({ downloadUrl: "HydroAgentApp.apk" })));
+    expect(await screen.findByText("安装程序已打开，请确认安装。", { selector: "p" })).toBeInTheDocument();
+  });
+
   it("records directly from a long press on the text input without first selecting the microphone", async () => {
     prepareApi();
     const file = new File(["voice"], "voice.m4a", { type: "audio/mp4" });

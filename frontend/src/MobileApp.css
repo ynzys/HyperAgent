@@ -247,6 +247,15 @@
 .mobile-account-avatar { display: grid; width: 40px; height: 40px; place-items: center; border-radius: 50%; background: var(--surface-muted, #e8eff2); color: var(--primary, #245f73); font-weight: 650; }
 .mobile-settings-item { align-items: flex-start; font-size: 14px; }
 .mobile-settings-item strong { max-width: 65%; overflow-wrap: anywhere; text-align: right; font-size: 14px; font-weight: 500; }
+.mobile-update-section { display: grid; gap: 10px; padding: 12px 0; border-bottom: 1px solid var(--border, #e3e7ec); }
+.mobile-update-message, .mobile-update-progress { margin: 0; color: var(--text-secondary, #667085); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.mobile-update-progress { display: grid; gap: 8px; }
+.mobile-update-progress progress { width: 100%; height: 6px; accent-color: var(--accent, #245f73); }
+.mobile-update-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.mobile-update-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: var(--control-height, 40px); padding: 0 12px; border: 1px solid var(--border-input, #cbd2dc); border-radius: 6px; background: var(--surface, #fff); color: var(--text-primary, #1e293b); font: inherit; font-size: var(--font-size-control, 14px); }
+.mobile-update-primary { border-color: var(--primary, #245f73); background: var(--primary, #245f73); color: var(--accent-text, #fff); }
+.mobile-update-button:disabled { opacity: .55; }
+.mobile-update-button:focus-visible { outline: 2px solid var(--accent, #245f73); outline-offset: 2px; }
 .mobile-logout-button { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 44px; margin-top: 20px; padding: 0 4px; border: 0; background: transparent; color: var(--danger, #b54745); font: inherit; }
 .mobile-file-breadcrumb { display: flex; align-items: center; min-height: 44px; gap: 4px; overflow: auto; padding: 0 14px; border-bottom: 1px solid var(--border, #e3e7ec); white-space: nowrap; }
 .mobile-file-breadcrumb button { padding: 5px 3px; border: 0; background: transparent; color: var(--primary, #245f73); font: inherit; font-size: 13px; }

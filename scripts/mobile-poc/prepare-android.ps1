@@ -43,6 +43,7 @@ if ((Get-Content -LiteralPath $nativeBuildFile -Raw) -notmatch 'applicationId\s+
 }
 New-Item -ItemType Directory -Force -Path $javaRoot | Out-Null
 Copy-Item (Join-Path $PSScriptRoot "android\MainActivity.java") (Join-Path $javaRoot "MainActivity.java") -Force
+Copy-Item (Join-Path $PSScriptRoot "android\AppUpdaterPlugin.java") (Join-Path $javaRoot "AppUpdaterPlugin.java") -Force
 Copy-Item (Join-Path $PSScriptRoot "android\VoiceRecorderPlugin.java") (Join-Path $javaRoot "VoiceRecorderPlugin.java") -Force
 
 $xmlRoot = Join-Path $PocRoot "android\app\src\main\res\xml"

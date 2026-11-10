@@ -36,6 +36,12 @@ git push origin android-vX.Y.Z
 
 The workflow builds a release APK, verifies its signature, publishes a GitHub Release, and uploads the versioned APK plus `latest.apk`, `latest.json`, and `download.html` to OSS. Android `versionCode` is derived from the numeric version as `MAJOR * 1000000 + MINOR * 10000 + PATCH`.
 
+## In-App Update
+
+The Android app shows its installed version and a manual update check in Account settings. It reads the Android `latest.json` manifest, compares the numeric `versionCode`, and offers the newer release when one is available. The app downloads the APK over HTTPS, verifies its declared size and SHA-256, then opens Android's package installer. Android may first ask the user to allow HydroAgent to install unknown apps, and the user must confirm installation in the system installer.
+
+In-app installation is disabled in debug builds. Debug and release APKs use different signing keys, so offering an official release from a USB/debug build would fail Android's signature check. Install the first official release manually after uninstalling the debug build; subsequent release-signed updates can be installed in place.
+
 ## First Install From the Browser
 
 Open the stable download page on the phone and tap the download button. Open the completed APK from the browser download notification, or find it under Downloads in the file manager. If Android blocks installation, open Settings from its prompt, allow installs from that browser/file manager, return to the installer and tap Install. Android always requires this system confirmation; a web page cannot silently install an APK.

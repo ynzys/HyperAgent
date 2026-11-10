@@ -6,6 +6,10 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.76] - 2026-11-10
+
+- Android App 设置中增加版本检查与应用内升级，下载后校验 APK 的大小和 SHA-256，并交由 Android 系统安装器确认。
+
 ## [0.2.75] - 2026-11-10
 
 - 下载页将稳定 APK 下载文件名改为 `HydroAgentApp.apk`，继续保留 `latest.apk` 兼容直链。

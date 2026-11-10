@@ -1,5 +1,5 @@
 import { FormEvent, type PointerEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, CalendarClock, Check, ChevronDown, ChevronRight, File, Folder, FolderOpen, Hand, Keyboard, Mic, LoaderCircle, LogOut, MessageSquare, MoreHorizontal, Pencil, Plus, RefreshCw, Send, Settings2, ShieldAlert, Square, Trash2, Upload, X } from "lucide-react";
+import { ArrowLeft, CalendarClock, Check, ChevronDown, ChevronRight, Download, File, Folder, FolderOpen, Hand, Keyboard, Mic, LoaderCircle, LogOut, MessageSquare, MoreHorizontal, Pencil, Plus, RefreshCw, Send, Settings2, ShieldAlert, Square, Trash2, Upload, X } from "lucide-react";
 import { api, ApiError, type AgentDescriptor, type Conversation, type McpServerDescriptor, type MessageAttachment, type ModelCatalog, type PermissionPolicy, type Profile, type Project, type Schedule, type SkillDescriptor, type TreeItem, type VisionInputState, type WebAccount } from "./api";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { MobileChatTranscript } from "./MobileChatTranscript";
@@ -10,6 +10,7 @@ import { localeLabels, useI18n } from "./i18n";
 import { ModalShell } from "./Modal";
 import { ScheduleDialog } from "./ScheduleDialog";
 import { useConversationChat } from "./useConversationChat";
+import { version as APP_VERSION } from "../package.json";
 import transformerIcon from "../src-tauri/icons/icon.png";
 import { PRODUCT_NAME, THEME_STORAGE_KEY, viteEnvName } from "./product";
 import { useMobileGestures } from "./useMobileGestures";
@@ -17,6 +18,7 @@ import { MobileProjectManager } from "./MobileProjectManager";
 import { VoiceRecordButton, type VoiceRecordControl } from "./VoiceRecordButton";
 import { useVoiceInput } from "./useVoiceInput";
 import { readWorkspaceSnapshot, useWorkspaceSync } from "./useWorkspaceSync";
+import { checkForAndroidUpdate, downloadAndInstallAndroidUpdate, getInstalledAndroidAppInfo, isAndroidApp, listenForAndroidUpdateProgress, type AndroidUpdateInfo } from "./mobile-updater";
 import "./MobileApp.css";
 
 type Screen = "chats" | "chat" | "files" | "settings";
@@ -65,6 +67,14 @@ export function MobileApp() {
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("models");
   const [login, setLogin] = useState("");
   const [password, setPassword] = useState("");
+  const [appVersion, setAppVersion] = useState(APP_VERSION);
+  const [androidUpdatesEnabled, setAndroidUpdatesEnabled] = useState(false);
+  const [androidUpdate, setAndroidUpdate] = useState<AndroidUpdateInfo | null>(null);
+  const [updateMessage, setUpdateMessage] = useState("");
+  const [updateError, setUpdateError] = useState("");
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [updateProgress, setUpdateProgress] = useState<number | null>(null);
   const [mfaChallenge, setMfaChallenge] = useState("");
   const [mfaCode, setMfaCode] = useState("");
   const [projects, setProjects] = useState<Project[]>([]);
@@ -114,6 +124,64 @@ export function MobileApp() {
   const [conversationSchedule, setConversationSchedule] = useState<Schedule | null>(null);
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState("");
+  useEffect(() => {
+    if (!isAndroidApp()) return;
+    let active = true;
+    let removeProgressListener: (() => void) | null = null;
+    void getInstalledAndroidAppInfo().then((info) => {
+      if (!active) return;
+      setAppVersion(info.version);
+      setAndroidUpdatesEnabled(info.updatesEnabled);
+    }).catch(() => {});
+    void listenForAndroidUpdateProgress((progress) => {
+      if (active && progress.total > 0) setUpdateProgress(Math.min(100, Math.floor((progress.downloaded / progress.total) * 100)));
+    }).then((listener) => {
+      if (listener && active) removeProgressListener = () => { void listener.remove(); };
+      else if (listener) void listener.remove();
+    }).catch(() => {});
+    return () => {
+      active = false;
+      removeProgressListener?.();
+    };
+  }, []);
+  async function checkAndroidUpdate() {
+    if (!androidUpdatesEnabled) {
+      setUpdateMessage(t("mobile.updateDebugBuild"));
+      return;
+    }
+    setCheckingUpdate(true);
+    setUpdateError("");
+    setUpdateMessage("");
+    try {
+      const result = await checkForAndroidUpdate();
+      setAppVersion(result.version);
+      if (result.available) {
+        setAndroidUpdate(result);
+        setUpdateMessage(t("mobile.updateAvailable", { version: result.latestVersion }));
+      } else {
+        setAndroidUpdate(null);
+        setUpdateMessage(t("mobile.appUpToDate"));
+      }
+    } catch (reason) {
+      setUpdateError(reason instanceof Error ? reason.message : t("mobile.updateCheckFailed"));
+    } finally {
+      setCheckingUpdate(false);
+    }
+  }
+  async function downloadAndroidUpdate() {
+    if (!androidUpdate) return;
+    setInstallingUpdate(true);
+    setUpdateError("");
+    setUpdateProgress(0);
+    try {
+      await downloadAndInstallAndroidUpdate(androidUpdate);
+      setUpdateMessage(t("mobile.updateInstallerOpened"));
+    } catch (reason) {
+      setUpdateError(reason instanceof Error ? reason.message : t("mobile.updateInstallFailed"));
+    } finally {
+      setInstallingUpdate(false);
+    }
+  }
   useEffect(() => {
     if (!notice) return;
     const timeout = window.setTimeout(() => setNotice(""), MOBILE_TOAST_DURATION_MS);
@@ -803,6 +871,21 @@ export function MobileApp() {
           <div className="mobile-account-row"><span className="mobile-account-avatar">{(account.display_name || account.login).slice(0, 1).toUpperCase()}</span><span><strong>{account.display_name || account.login}</strong><small>{account.login}</small></span></div>
           <div className="mobile-settings-item"><span>{t("mobile.project")}</span><strong>{activeProject?.display_name || t("mobile.noProjectSelected")}</strong></div>
           <div className="mobile-settings-item"><span>{t("mobile.service")}</span><strong>{apiOrigin}</strong></div>
+          {isAndroidApp() && <section className="mobile-update-section" aria-label={t("mobile.appUpdates")}>
+            <div className="mobile-settings-item"><span>{t("mobile.appVersion")}</span><strong>v{appVersion}</strong></div>
+            {!androidUpdatesEnabled && <p className="mobile-update-message" role="status">{t("mobile.updateDebugBuild")}</p>}
+            {updateMessage && <p className="mobile-update-message" role="status">{updateMessage}</p>}
+            {updateError && <p className="mobile-error" role="alert">{updateError}</p>}
+            {updateProgress !== null && installingUpdate && <div className="mobile-update-progress"><span>{t("mobile.downloadingUpdate", { percent: updateProgress })}</span><progress max="100" value={updateProgress} /></div>}
+            <div className="mobile-update-actions">
+              <button type="button" className="mobile-update-button" onClick={() => void checkAndroidUpdate()} disabled={!androidUpdatesEnabled || checkingUpdate || installingUpdate}>
+                <RefreshCw size={16} className={checkingUpdate ? "spin" : ""} aria-hidden="true" />{checkingUpdate ? t("mobile.checkingUpdates") : t("mobile.checkForUpdates")}
+              </button>
+              {androidUpdate && <button type="button" className="mobile-update-button mobile-update-primary" onClick={() => void downloadAndroidUpdate()} disabled={checkingUpdate || installingUpdate}>
+                <Download size={16} aria-hidden="true" />{installingUpdate ? t("mobile.preparingUpdate") : t("mobile.installUpdate")}
+              </button>}
+            </div>
+          </section>}
           <label className="mobile-select-setting" htmlFor="mobile-theme">{t("settings.themePreference")}<select id="mobile-theme" aria-label={t("settings.themePreference")} value={theme} onChange={(event) => setTheme(event.target.value as MobileTheme)}>
             <option value="light">{t("settings.light")}</option><option value="dark">{t("settings.dark")}</option><option value="system">{t("settings.followSystem")}</option>
           </select></label>

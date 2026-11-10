@@ -101,6 +101,12 @@ class AuthRequest(BaseModel):
     display_name: str = Field(min_length=1, max_length=120)
     password: str = Field(min_length=12, max_length=128)
     password_confirm: str = Field(min_length=12, max_length=128)
+    invite_code: str = Field(min_length=1, max_length=32)
+
+
+class InvitationCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expires_in_hours: Literal[24, 72, 168, 720] = 72
 
 
 class LoginRequest(BaseModel):
@@ -1098,6 +1104,7 @@ def create_web_auth_router(
                 email=body.email,
                 display_name=body.display_name,
                 password=body.password,
+                invite_code=body.invite_code,
             )
         except sqlite3.IntegrityError:
             return {"message": _GENERIC_REGISTER_MESSAGE}
@@ -1131,7 +1138,7 @@ def create_web_auth_router(
         if not _csrf_valid(request, csrf_cookie):
             raise HTTPException(403, "CSRF validation failed")
         try:
-            all_model_scopes, models_by_profile = await available_model_scopes()
+            _, models_by_profile = await available_model_scopes()
             default_model = None
             if runtime_store is not None:
                 profiles = await asyncio.to_thread(runtime_store.model_profiles)
@@ -1153,7 +1160,7 @@ def create_web_auth_router(
                     "service_enabled": True,
                     "all_agents": True,
                     "allowed_agents": [],
-                    "allowed_models": sorted(all_model_scopes),
+                    "allowed_models": [model_scope_key(*default_model)] if default_model else [],
                     "monthly_quota": 0,
                     "concurrency_limit": 3,
                 },
@@ -4105,6 +4112,36 @@ def create_web_auth_router(
         await _require_admin(request, store, session_cookie, admin_token)
         accounts = await asyncio.to_thread(store.list_accounts)
         return {"items": [_account_payload(account) for account in accounts]}
+
+    @router.get("/admin/invitations")
+    async def admin_list_invitations(request: Request):
+        await _require_admin(request, store, session_cookie, admin_token)
+        return {"items": await asyncio.to_thread(store.list_invitations)}
+
+    @router.post("/admin/invitations")
+    async def admin_create_invitation(body: InvitationCreateRequest, request: Request):
+        actor = await _require_admin(request, store, session_cookie, admin_token)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        try:
+            invitation = await asyncio.to_thread(
+                store.create_invitation, actor_account_id=actor.id, expires_in_hours=body.expires_in_hours,
+            )
+        except IdentityError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return invitation
+
+    @router.delete("/admin/invitations/{invitation_id}")
+    async def admin_delete_invitation(invitation_id: str, request: Request):
+        actor = await _require_admin(request, store, session_cookie, admin_token)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        try:
+            await asyncio.to_thread(store.delete_invitation, invitation_id, actor_account_id=actor.id)
+        except IdentityError as exc:
+            status = 404 if str(exc) == "Invitation not found" else 409
+            raise HTTPException(status, str(exc)) from exc
+        return {"ok": True}
 
     @router.get("/admin/mfa")
     async def admin_mfa_status(request: Request):

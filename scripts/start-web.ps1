@@ -196,3 +196,10 @@ try {
 }
 Write-Host "Web API 和 Web UI 已在后台启动。" -ForegroundColor Green
 Write-Host "当前为开发服务；隧道域名可从公网到达，请仅用于受控测试数据。" -ForegroundColor DarkYellow
+$webUrl = "http://127.0.0.1:$vitePort/"
+try {
+    Start-Process -FilePath $webUrl
+    Write-Host "已在默认浏览器中打开: $webUrl" -ForegroundColor Green
+} catch {
+    Write-Warning "服务已启动，但无法自动打开默认浏览器。请访问: $webUrl"
+}

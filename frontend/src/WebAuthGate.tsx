@@ -60,6 +60,7 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
   const [login, setLogin] = useState("");
   const [email, setEmail] = useState("");
   const [displayName, setDisplayName] = useState("");
+  const [inviteCode, setInviteCode] = useState("");
   const [password, setPassword] = useState("");
   const [passwordConfirm, setPasswordConfirm] = useState("");
   const [mfaChallenge, setMfaChallenge] = useState<string | null>(null);
@@ -629,11 +630,12 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
     setBusy(true);
     try {
       if (mode === "register") {
-        await api.webAuth.register({ login, email, display_name: displayName, password, password_confirm: passwordConfirm });
+        await api.webAuth.register({ login, email, display_name: displayName, password, password_confirm: passwordConfirm, invite_code: inviteCode.trim() });
         setMessage(t("auth.registrationSubmitted"));
         setMode("login");
         setPassword("");
         setPasswordConfirm("");
+        setInviteCode("");
       } else if (mode === "mfa") {
         if (!mfaChallenge) throw new Error("MFA 登录状态已失效，请重新登录。");
         const result = await api.webAuth.loginMfa(mfaChallenge, mfaCode);
@@ -824,6 +826,7 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
           {mode === "register" && <>
             <label>邮箱<input type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="email" required maxLength={254} /></label>
             <label>显示名称<input value={displayName} onChange={(event) => setDisplayName(event.target.value)} autoComplete="name" required maxLength={120} /></label>
+            <label>邀请码<input value={inviteCode} onChange={(event) => setInviteCode(event.target.value)} autoComplete="off" required maxLength={32} /></label>
           </>}
           <label>密码<div className="web-auth-password-field"><input type={passwordVisible ? "text" : "password"} value={password} onChange={(event) => setPassword(event.target.value)} autoComplete={mode === "login" ? "current-password" : "new-password"} required minLength={mode === "login" ? 1 : 12} maxLength={128} /><button type="button" className="web-auth-password-toggle" onClick={() => setPasswordVisible((visible) => !visible)} aria-label={passwordVisible ? "隐藏密码" : "显示密码"} aria-pressed={passwordVisible}>{passwordVisible ? "隐藏" : "显示"}</button></div>{mode === "register" && <span className="web-auth-hint">请使用 12–128 个字符；密码以密文显示，不会只允许一个字符。</span>}</label>
           {mode === "register" && <label>确认密码<div className="web-auth-password-field"><input type={passwordVisible ? "text" : "password"} value={passwordConfirm} onChange={(event) => setPasswordConfirm(event.target.value)} autoComplete="new-password" required minLength={12} maxLength={128} aria-invalid={passwordConfirm.length > 0 && password !== passwordConfirm} /></div>{passwordConfirm.length > 0 && password !== passwordConfirm && <span className="web-auth-error">两次输入的密码不一致。</span>}</label>}

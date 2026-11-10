@@ -192,7 +192,7 @@ class PermissionChangeRequest:
 class WebIdentityStore:
     """Web-only SQLite store with independent schema versioning."""
 
-    SCHEMA_VERSION = 12
+    SCHEMA_VERSION = 13
 
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
@@ -391,7 +391,7 @@ class WebIdentityStore:
                         scopes TEXT NOT NULL,
                         allowed_agents TEXT,
                         project_ids TEXT,
-                        created_by TEXT NOT NULL REFERENCES web_accounts(id),
+                        created_by TEXT REFERENCES web_accounts(id) ON DELETE SET NULL,
                         created_at TEXT NOT NULL,
                         expires_at TEXT NOT NULL,
                         last_used_at TEXT,
@@ -533,6 +533,28 @@ class WebIdentityStore:
                     """
                 )
                 version = 12
+            if version < 13:
+                self._conn.executescript(
+                    """
+                    BEGIN IMMEDIATE;
+                    CREATE TABLE IF NOT EXISTS web_invitations (
+                        id TEXT PRIMARY KEY,
+                        code_hash TEXT NOT NULL UNIQUE,
+                        code_hint TEXT NOT NULL,
+                        created_by TEXT NOT NULL REFERENCES web_accounts(id),
+                        redeemed_by TEXT REFERENCES web_accounts(id) ON DELETE SET NULL,
+                        expires_at TEXT NOT NULL,
+                        redeemed_at TEXT,
+                        created_at TEXT NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS ix_web_invitations_expiry_redemption
+                        ON web_invitations(expires_at,redeemed_at);
+                    INSERT OR IGNORE INTO web_schema_migrations(version,applied_at)
+                        VALUES(13,strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+                    COMMIT;
+                    """
+                )
+                version = 13
 
     @staticmethod
     def _account(row: sqlite3.Row) -> WebAccount:
@@ -556,7 +578,10 @@ class WebIdentityStore:
             created_at=row["created_at"], updated_at=row["updated_at"], completed_at=row["completed_at"],
         )
 
-    def create_pending_account(self, *, login: str, email: str, display_name: str, password: str) -> tuple[WebAccount, str]:
+    def create_pending_account(
+        self, *, login: str, email: str, display_name: str, password: str,
+        invite_code: str | None = None,
+    ) -> tuple[WebAccount, str]:
         login_key = normalize_login(login)
         normalized_email = normalize_email(email)
         label = " ".join(display_name.strip().split())
@@ -569,6 +594,15 @@ class WebIdentityStore:
         with self._lock:
             try:
                 self._conn.execute("BEGIN IMMEDIATE")
+                invitation = None
+                if invite_code is not None:
+                    normalized_code = invite_code.strip().upper()
+                    invitation = self._conn.execute(
+                        "SELECT id FROM web_invitations WHERE code_hash=? AND redeemed_at IS NULL AND expires_at>?",
+                        (_token_digest(normalized_code), _stamp(now)),
+                    ).fetchone()
+                    if invitation is None:
+                        raise IdentityError("Invitation code is invalid or expired")
                 if self._conn.execute(
                     "SELECT 1 FROM web_account_tombstones WHERE login_key=? OR email=? LIMIT 1",
                     (login_key, normalized_email),
@@ -587,12 +621,83 @@ class WebIdentityStore:
                     "INSERT INTO web_audit_events(id,account_id,action,result,created_at) VALUES(?,?,'account.register','pending_email',?)",
                     (str(uuid.uuid4()), account_id, _stamp(now)),
                 )
+                if invitation is not None:
+                    redeemed = self._conn.execute(
+                        "UPDATE web_invitations SET redeemed_at=?,redeemed_by=? "
+                        "WHERE id=? AND redeemed_at IS NULL AND expires_at>?",
+                        (_stamp(now), account_id, invitation["id"], _stamp(now)),
+                    )
+                    if redeemed.rowcount != 1:
+                        raise IdentityError("Invitation code has already been used")
                 self._conn.commit()
             except Exception:
                 self._conn.rollback()
                 raise
             row = self._conn.execute("SELECT * FROM web_accounts WHERE id=?", (account_id,)).fetchone()
         return self._account(row), token
+
+    def create_invitation(self, *, actor_account_id: str, expires_in_hours: int) -> dict[str, str]:
+        if expires_in_hours not in {24, 72, 168, 720}:
+            raise IdentityError("Invitation expiry must be 24, 72, 168, or 720 hours")
+        code = secrets.token_hex(6).upper()
+        now = _utcnow()
+        expires_at = now + timedelta(hours=expires_in_hours)
+        invitation_id = str(uuid.uuid4())
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                self._conn.execute(
+                    "INSERT INTO web_invitations(id,code_hash,code_hint,created_by,expires_at,created_at) "
+                    "VALUES(?,?,?,?,?,?)",
+                    (invitation_id, _token_digest(code), f"{code[:4]}...{code[-4:]}", actor_account_id, _stamp(expires_at), _stamp(now)),
+                )
+                self._conn.execute(
+                    "INSERT INTO web_audit_events(id,actor_account_id,action,result,created_at) "
+                    "VALUES(?,?,'invitation.created',?,?)",
+                    (str(uuid.uuid4()), actor_account_id, invitation_id, _stamp(now)),
+                )
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+        return {"id": invitation_id, "code": code, "code_hint": f"{code[:4]}...{code[-4:]}", "expires_at": _stamp(expires_at), "created_at": _stamp(now)}
+
+    def list_invitations(self) -> list[dict[str, object]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT i.id,i.code_hint,i.created_by,i.expires_at,i.redeemed_at,i.redeemed_by,i.created_at, "
+                "a.display_name AS redeemed_display_name,a.email AS redeemed_email "
+                "FROM web_invitations i LEFT JOIN web_accounts a ON a.id=i.redeemed_by "
+                "ORDER BY i.created_at DESC LIMIT 100"
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def delete_invitation(self, invitation_id: str, *, actor_account_id: str) -> None:
+        now = _stamp(_utcnow())
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                invitation = self._conn.execute(
+                    "SELECT redeemed_at FROM web_invitations WHERE id=?", (invitation_id,)
+                ).fetchone()
+                if invitation is None:
+                    raise IdentityError("Invitation not found")
+                if invitation["redeemed_at"] is not None:
+                    raise IdentityError("A redeemed invitation cannot be deleted")
+                deleted = self._conn.execute(
+                    "DELETE FROM web_invitations WHERE id=? AND redeemed_at IS NULL", (invitation_id,)
+                )
+                if deleted.rowcount != 1:
+                    raise IdentityError("Invitation state changed; refresh and try again")
+                self._conn.execute(
+                    "INSERT INTO web_audit_events(id,actor_account_id,action,result,created_at) "
+                    "VALUES(?,?,'invitation.deleted',?,?)",
+                    (str(uuid.uuid4()), actor_account_id, invitation_id, now),
+                )
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
 
     def bootstrap_admin(self, *, login: str, email: str, display_name: str, password: str) -> WebAccount | None:
         """Create the first active administrator exactly once.

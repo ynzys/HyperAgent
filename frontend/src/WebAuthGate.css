@@ -38,6 +38,26 @@
 .web-account-fields select { width: 100%; min-width: 0; }
 .web-account-confirm { display: grid; gap: 16px; padding: 16px 0; border-block: 1px solid var(--border-subtle); }
 .web-account-confirm p { margin: 0; font-size: var(--font-size-body); }
+.web-invitation-toolbar { display: flex; align-items: end; flex-wrap: wrap; gap: 10px; }
+.web-invitation-toolbar label { flex: 0 1 180px; }
+.web-invitation-toolbar .web-auth-submit, .web-invitation-issued button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 0 12px; }
+.web-invitation-issued { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 14px; padding: 12px 0; border-block: 1px solid var(--border-subtle); }
+.web-invitation-issued > div:first-child { display: grid; gap: 5px; min-width: 0; }
+.web-invitation-issued code { overflow-wrap: anywhere; font-family: var(--font-family-mono, monospace); font-size: var(--font-size-code, 13px); }
+.web-invitation-issued span, .web-invitation-row small { color: var(--text-muted); font-size: var(--font-size-help); line-height: 1.45; }
+.web-invitation-list { display: grid; }
+.web-invitation-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--border-subtle); }
+.web-invitation-main { display: grid; grid-template-columns: max-content max-content minmax(0, 1fr); align-items: center; gap: 5px 10px; min-width: 0; }
+.web-invitation-main code { font-size: var(--font-size-code, 13px); }
+.web-invitation-main > span:not(.web-invitation-status) { min-width: 0; overflow-wrap: anywhere; color: var(--text-secondary); font-size: var(--font-size-help); }
+.web-invitation-main small { grid-column: 1 / -1; }
+.web-invitation-status { padding: 2px 7px; border-radius: 4px; background: var(--surface-rail); color: var(--text-secondary); font-size: var(--font-size-meta); }
+.web-invitation-status.pending { color: var(--positive); }
+.web-invitation-status.redeemed { color: var(--accent); }
+.web-invitation-status.expired { color: var(--text-muted); }
+.web-invitation-delete { width: var(--control-height-compact); height: var(--control-height-compact); display: inline-grid; flex: 0 0 auto; place-items: center; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--danger-accent); cursor: pointer; }
+.web-invitation-delete:hover { background: var(--surface-hover); }
+.web-invitation-delete:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .web-auth-password-field input { padding-right: 60px; }
 .web-auth-password-toggle { position: absolute; right: 4px; min-width: 52px; height: 32px; border: 0; border-radius: 4px; background: transparent; color: var(--accent-color, #1d6f8a); font-size: 13px; cursor: pointer; }
 .web-auth-password-toggle:hover { background: var(--control-hover-background, rgba(29, 111, 138, .08)); }

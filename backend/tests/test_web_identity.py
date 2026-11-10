@@ -66,6 +66,34 @@ def test_registration_stores_only_password_and_action_token_hashes(tmp_path):
         store.close()
 
 
+def test_invitation_redemption_is_atomic_under_concurrent_registration(tmp_path):
+    store = WebIdentityStore(tmp_path / "web-security.sqlite3")
+    try:
+        admin = store.bootstrap_admin(
+            login="invite-admin", email="invite-admin@example.test", display_name="Invite Admin",
+            password="invite-admin-password-123",
+        )
+        code = store.create_invitation(actor_account_id=admin.id, expires_in_hours=72)["code"]
+
+        def register(index):
+            try:
+                store.create_pending_account(
+                    login=f"racer-{index}", email=f"racer-{index}@example.test", display_name=f"Racer {index}",
+                    password="racer-password-123", invite_code=code,
+                )
+                return True
+            except IdentityError:
+                return False
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(register, (1, 2), timeout=10))
+        assert sum(results) == 1
+        assert store._conn.execute("SELECT COUNT(*) FROM web_invitations WHERE redeemed_at IS NOT NULL").fetchone()[0] == 1
+        assert store._conn.execute("SELECT COUNT(*) FROM web_accounts WHERE status='pending_email'").fetchone()[0] == 1
+    finally:
+        store.close()
+
+
 def test_bootstrap_admin_is_created_once_and_is_active(tmp_path):
     store = WebIdentityStore(tmp_path / "web-security.sqlite3")
     try:

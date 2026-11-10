@@ -81,6 +81,25 @@ describe("MobileApp", () => {
     expect(await screen.findByText("安装程序已打开，请确认安装。", { selector: "p" })).toBeInTheDocument();
   });
 
+  it("registers with an invitation code and directs the user to email verification", async () => {
+    vi.spyOn(api.webAuth, "me").mockRejectedValue(new ApiError("Unauthorized", null, 401));
+    const register = vi.spyOn(api.webAuth, "register").mockResolvedValue({ message: "submitted" });
+    render(<I18nProvider><MobileApp /></I18nProvider>);
+
+    fireEvent.click(await screen.findByRole("button", { name: "注册新账号" }));
+    fireEvent.change(screen.getByLabelText("账号"), { target: { value: "new-user" } });
+    fireEvent.change(screen.getByLabelText("邮箱"), { target: { value: "new-user@example.test" } });
+    fireEvent.change(screen.getByLabelText("显示名称"), { target: { value: "New User" } });
+    fireEvent.change(screen.getByLabelText("邀请码"), { target: { value: " ab12cd34ef56 " } });
+    fireEvent.change(screen.getByLabelText("密码"), { target: { value: "long-registration-password" } });
+    fireEvent.change(screen.getByLabelText("确认密码"), { target: { value: "long-registration-password" } });
+    fireEvent.click(screen.getByRole("button", { name: "创建账号" }));
+
+    expect(await screen.findByRole("status")).toHaveTextContent("请查收邮箱");
+    expect(register).toHaveBeenCalledWith({ login: "new-user", email: "new-user@example.test", display_name: "New User", password: "long-registration-password", password_confirm: "long-registration-password", invite_code: "ab12cd34ef56" });
+    expect(screen.queryByLabelText("邀请码")).not.toBeInTheDocument();
+  });
+
   it("records directly from a long press on the text input without first selecting the microphone", async () => {
     prepareApi();
     const file = new File(["voice"], "voice.m4a", { type: "audio/mp4" });
@@ -179,6 +198,35 @@ describe("MobileApp", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "文字输入" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "文字输入" }));
     expect(screen.getByRole("textbox")).toHaveValue("保留草稿");
+  });
+
+  it("opens settings on the account tab and shows the app version", async () => {
+    prepareApi();
+    render(<I18nProvider><MobileApp /></I18nProvider>);
+
+    fireEvent.click(await screen.findByRole("button", { name: "设置" }));
+
+    expect(screen.getByRole("button", { name: "账号" })).toHaveClass("selected");
+    expect(screen.getByRole("heading", { name: "账号" })).toBeInTheDocument();
+  });
+
+  it("checks Android releases and opens the system installer for a verified update", async () => {
+    prepareApi();
+    mobileUpdaterMocks.isAndroidApp.mockReturnValue(true);
+    mobileUpdaterMocks.getInstalledAndroidAppInfo.mockResolvedValue({ version: "0.2.75", versionCode: 20075, updatesEnabled: true });
+    mobileUpdaterMocks.checkForAndroidUpdate.mockResolvedValue({
+      version: "0.2.75", versionCode: 20075, updatesEnabled: true, available: true,
+      latestVersion: "0.2.76", latestVersionCode: 20076, downloadUrl: "HydroAgentApp.apk", sha256: "a".repeat(64), size: 1024,
+    });
+    mobileUpdaterMocks.downloadAndInstallAndroidUpdate.mockResolvedValue(undefined);
+    render(<I18nProvider><MobileApp /></I18nProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: "设置" }));
+    expect(await screen.findByText("v0.2.75")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "检查更新" }));
+    expect(await screen.findByText("发现新版本 0.2.76。", { selector: "p" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "下载并升级" }));
+    await waitFor(() => expect(mobileUpdaterMocks.downloadAndInstallAndroidUpdate).toHaveBeenCalledWith(expect.objectContaining({ downloadUrl: "HydroAgentApp.apk" })));
+    expect(await screen.findByText("安装程序已打开，请确认安装。", { selector: "p" })).toBeInTheDocument();
   });
 
   it("automatically dismisses informational notices after three seconds", async () => {
@@ -939,8 +987,7 @@ describe("MobileApp", () => {
     fireEvent.click(screen.getByRole("button", { name: "返回会话列表" }));
     fireEvent.click(screen.getAllByRole("button", { name: "设置" })[0]);
     fireEvent.click(screen.getByRole("button", { name: "English" }));
-    fireEvent.click(screen.getByRole("button", { name: "Models" }));
-    await waitFor(() => expect(screen.getByRole("heading", { name: "Providers and models" })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Account" })).toBeInTheDocument());
     expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe("en-US");
   });
 

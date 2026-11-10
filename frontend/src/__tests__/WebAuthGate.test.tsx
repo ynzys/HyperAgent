@@ -488,11 +488,13 @@ describe("Web registration messages", () => {
     fireEvent.change(screen.getByLabelText("登录名"), { target: { value: "new-user" } });
     fireEvent.change(screen.getByLabelText("邮箱"), { target: { value: "new-user@example.com" } });
     fireEvent.change(screen.getByLabelText("显示名称"), { target: { value: "New User" } });
+    fireEvent.change(screen.getByLabelText("邀请码"), { target: { value: "AB12CD34EF56" } });
     fireEvent.change(document.querySelector('input[autocomplete="new-password"]')!, { target: { value: "a-long-registration-password" } });
     fireEvent.change(screen.getByLabelText("确认密码"), { target: { value: "a-long-registration-password" } });
     fireEvent.click(screen.getByRole("button", { name: "提交注册" }));
 
     expect(await screen.findByRole("status")).toHaveTextContent("Registration submitted. Check your email and follow the verification link to activate your account.");
+    expect(api.webAuth.register).toHaveBeenCalledWith(expect.objectContaining({ invite_code: "AB12CD34EF56" }));
   });
 
   it("verifies an email only once when StrictMode replays the effect", async () => {

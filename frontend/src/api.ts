@@ -1093,6 +1093,17 @@ export type WebConversationSummary = {
 type WebAuthResponse = { account: WebAccount; csrf_token?: string } | { mfa_required: true; challenge_token: string };
 export type WebMfaEnrollment = { secret: string; recovery_codes: string[]; otpauth_uri: string };
 export type WebSmtpSettings = { host: string; port: number; tls: "implicit" | "starttls" | "none"; from_address: string; username: string; password_configured: boolean };
+export type WebInvitation = {
+  id: string;
+  code_hint: string;
+  created_by: string | null;
+  expires_at: string;
+  redeemed_at: string | null;
+  redeemed_by: string | null;
+  redeemed_display_name: string | null;
+  redeemed_email: string | null;
+  created_at: string;
+};
 export type WebGrant = { account_id: string; api_enabled: boolean; service_enabled: boolean; all_agents: boolean; allowed_agents: string[]; allowed_models: string[]; monthly_quota: number; monthly_quota_unit?: "tokens"; concurrency_limit: number; revision: number };
 export type WebPermissionRequest = { id: string; account_id: string; kind: "api_access" | "service_grant"; payload: Record<string, unknown>; status: string; created_at: string; reviewed_by: string | null; reviewed_at: string | null };
 export type WebServiceGrantApproval = { all_agents: boolean; allowed_agents: string[]; allowed_models?: string[]; monthly_quota: number; concurrency_limit: number };
@@ -1254,7 +1265,7 @@ const webAuth = {
     if (result.csrf_token) webCsrfToken = result.csrf_token;
     return result;
   },
-  register: (input: { login: string; email: string; display_name: string; password: string; password_confirm: string }) => webAuthRequest<{ message: string }>("/register", { method: "POST", body: JSON.stringify(input) }),
+  register: (input: { login: string; email: string; display_name: string; password: string; password_confirm: string; invite_code: string }) => webAuthRequest<{ message: string }>("/register", { method: "POST", body: JSON.stringify(input) }),
   requestPasswordReset: (email: string) => webAuthRequest<{ message: string }>("/password-reset/request", { method: "POST", body: JSON.stringify({ email }) }),
   confirmPasswordReset: (token: string, new_password: string) => webAuthRequest<{ message: string }>("/password-reset/confirm", { method: "POST", body: JSON.stringify({ token, new_password }) }),
   setAccountStatus: (id: string, status: WebAccount["status"], password?: string) => webAuthRequest<{ account: WebAccount; cleanup?: string }>(`/admin/accounts/${encodeURIComponent(id)}/status`, { method: "PUT", body: JSON.stringify({ status, ...(password ? { password } : {}) }) }),
@@ -1263,6 +1274,9 @@ const webAuth = {
   verifyEmail: (token: string) => webAuthRequest<{ account: WebAccount; message: string }>("/verify-email", { method: "POST", body: JSON.stringify({ token }) }),
   smtpSettings: () => webAuthRequest<WebSmtpSettings>("/admin/smtp"),
   adminAccounts: () => webAuthRequest<{ items: WebAccount[] }>("/admin/accounts"),
+  adminInvitations: () => webAuthRequest<{ items: WebInvitation[] }>("/admin/invitations"),
+  createInvitation: (expires_in_hours: 24 | 72 | 168 | 720) => webAuthRequest<{ id: string; code: string; code_hint: string; expires_at: string; created_at: string }>("/admin/invitations", { method: "POST", body: JSON.stringify({ expires_in_hours }) }),
+  deleteInvitation: (id: string) => webAuthRequest<{ ok: boolean }>(`/admin/invitations/${encodeURIComponent(id)}`, { method: "DELETE" }),
   saveSmtpSettings: (settings: { host: string; port: number; tls: WebSmtpSettings["tls"]; from_address: string; username: string; password?: string }) => webAuthRequest<WebSmtpSettings>("/admin/smtp", { method: "PUT", body: JSON.stringify(settings) }),
   testSmtpSettings: () => webAuthRequest<{ ok: boolean }>("/admin/smtp/test", { method: "POST", body: "{}" }),
   adminPermissionRequests: () => webAuthRequest<{ items: WebPermissionRequest[] }>("/admin/permission-requests"),

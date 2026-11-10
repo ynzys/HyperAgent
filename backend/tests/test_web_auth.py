@@ -91,6 +91,34 @@ def _client(tmp_path, *, mailer=None, **kwargs):
     return store, TestClient(app)
 
 
+def _register(client, store, headers, body):
+    payload = dict(body)
+    invitation = None
+    admin_id = None
+    if "invite_code" not in payload:
+        admin = store._conn.execute("SELECT id FROM web_accounts WHERE role='admin' AND status='active' LIMIT 1").fetchone()
+        if admin is None:
+            admin_account = store.bootstrap_admin(
+                login="invite-admin", email="invite-admin@example.test", display_name="Invite Admin",
+                password="invite-admin-password-123",
+            )
+            admin_id = admin_account.id
+        else:
+            admin_id = admin["id"]
+        invitation = store.create_invitation(actor_account_id=admin_id, expires_in_hours=72)
+        payload["invite_code"] = invitation["code"]
+    response = client.post("/api/web/v1/auth/register", headers=headers, json=payload)
+    if invitation is not None and admin_id is not None:
+        account = store._conn.execute("SELECT id FROM web_accounts WHERE login_key=?", (payload["login"].strip().casefold(),)).fetchone()
+        with store._lock:
+            if account is not None:
+                store._conn.execute("UPDATE web_invitations SET created_by=? WHERE id=?", (account["id"], invitation["id"]))
+            else:
+                store._conn.execute("DELETE FROM web_invitations WHERE id=?", (invitation["id"],))
+            store._conn.execute("DELETE FROM web_accounts WHERE id=?", (admin_id,))
+    return response
+
+
 def _revoke_registration_default(store, account_id):
     store.set_service_grant(
         account_id,
@@ -1728,9 +1756,10 @@ def test_admin_project_owner_transfer_is_audited_and_takes_effect_immediately(tm
 def test_registration_verification_login_and_logout_cookie_lifecycle(tmp_path):
     delivered = {}
     profile = SimpleNamespace(id="profile-a", model="model-a", is_default=True)
+    catalog_models = ["model-a", *(f"model-{index}" for index in range(1, 130))]
     runtime_store = SimpleNamespace(
         model_profiles=lambda: [profile],
-        models_for_profile=lambda profile_id: ["model-a", "model-b"] if profile_id == "profile-a" else [],
+        models_for_profile=lambda profile_id: catalog_models if profile_id == "profile-a" else [],
     )
 
     def send(email, token, origin):
@@ -1739,7 +1768,7 @@ def test_registration_verification_login_and_logout_cookie_lifecycle(tmp_path):
     store, client = _client(tmp_path, mailer=send, runtime_store=runtime_store)
     try:
         headers = _csrf(client)
-        registration = client.post("/api/web/v1/auth/register", headers=headers, json={
+        registration = _register(client, store, headers, {
             "login": "alice", "email": "alice@example.com", "display_name": "Alice", "password": "a-long-test-password", "password_confirm": "a-long-test-password"
         })
         assert registration.status_code == 200
@@ -1760,7 +1789,6 @@ def test_registration_verification_login_and_logout_cookie_lifecycle(tmp_path):
         assert grant.concurrency_limit == 3
         assert grant.allowed_models == (
             model_scope_key("profile-a", "model-a"),
-            model_scope_key("profile-a", "model-b"),
         )
         assert grant.monthly_quota == 0
         assert store.default_model(verify.json()["account"]["id"]) == ("profile-a", "model-a")
@@ -1887,14 +1915,14 @@ def test_registration_smtp_failure_is_safe_and_rolls_back_pending_account(tmp_pa
 
     store, client = _client(tmp_path, mailer=FailingMailer())
     try:
-        response = client.post("/api/web/v1/auth/register", headers=_csrf(client), json={
+        response = _register(client, store, _csrf(client), {
             "login": "alice", "email": "alice@example.com", "display_name": "Alice",
             "password": "a-long-test-password", "password_confirm": "a-long-test-password",
         })
         assert response.status_code == 503
         assert "authorization code" in response.json()["detail"]
         assert "alice@example.com" not in response.text
-        assert store._conn.execute("SELECT COUNT(*) FROM web_accounts").fetchone()[0] == 0
+        assert store._conn.execute("SELECT COUNT(*) FROM web_accounts WHERE status='pending_email'").fetchone()[0] == 0
     finally:
         client.close()
         store.close()
@@ -1903,7 +1931,7 @@ def test_registration_requires_matching_password_confirmation(tmp_path):
     delivered = []
     store, client = _client(tmp_path, mailer=lambda email, token, origin: delivered.append(token))
     try:
-        response = client.post("/api/web/v1/auth/register", headers=_csrf(client), json={
+        response = _register(client, store, _csrf(client), {
             "login": "alice", "email": "alice@example.com", "display_name": "Alice",
             "password": "a-long-test-password", "password_confirm": "a-different-password",
         })
@@ -1921,8 +1949,8 @@ def test_registration_duplicate_is_generic_and_verification_token_is_one_use(tmp
     try:
         headers = _csrf(client)
         body = {"login": "alice", "email": "alice@example.com", "display_name": "Alice", "password": "a-long-test-password", "password_confirm": "a-long-test-password"}
-        first = client.post("/api/web/v1/auth/register", headers=headers, json=body)
-        second = client.post("/api/web/v1/auth/register", headers=headers, json=body)
+        first = _register(client, store, headers, body)
+        second = _register(client, store, headers, body)
         assert first.status_code == second.status_code == 200
         assert first.json() == second.json()
         assert len(delivered) == 1
@@ -1930,6 +1958,82 @@ def test_registration_duplicate_is_generic_and_verification_token_is_one_use(tmp
         assert verify.status_code == 200
         replay = client.post("/api/web/v1/auth/verify-email", headers=headers, json={"token": delivered[0]})
         assert replay.status_code == 400
+    finally:
+        client.close()
+        store.close()
+
+
+def test_admin_invitation_lifecycle_and_single_use_registration(tmp_path):
+    delivered = []
+    store, client = _client(tmp_path, mailer=lambda email, token, origin: delivered.append((email, token)))
+    try:
+        admin = store.bootstrap_admin(
+            login="admin", email="admin@example.com", display_name="Admin", password="admin-password-123",
+        )
+        headers = _csrf(client)
+        headers["x-hydroagent-runtime-token"] = "test-admin-token"
+        assert client.post("/api/web/v1/auth/login", headers=headers, json={
+            "login": "admin", "password": "admin-password-123",
+        }).status_code == 200
+
+        created = client.post("/api/web/v1/auth/admin/invitations", headers=_csrf(client) | {
+            "x-hydroagent-runtime-token": "test-admin-token",
+        }, json={"expires_in_hours": 72})
+        assert created.status_code == 200, created.text
+        invitation = created.json()
+        assert len(invitation["code"]) == 12
+        assert invitation["code"] == invitation["code"].upper()
+        stored = store._conn.execute("SELECT code_hash,code_hint FROM web_invitations WHERE id=?", (invitation["id"],)).fetchone()
+        assert stored["code_hash"] != invitation["code"]
+        assert stored["code_hint"] == invitation["code_hint"]
+
+        listed = client.get("/api/web/v1/auth/admin/invitations", headers={"x-hydroagent-runtime-token": "test-admin-token"})
+        assert listed.status_code == 200
+        assert invitation["code"] not in listed.text
+        assert listed.json()["items"][0]["code_hint"] == invitation["code_hint"]
+
+        registration = {
+            "login": "invited-user", "email": "invited@example.com", "display_name": "Invited",
+            "password": "a-long-test-password", "password_confirm": "a-long-test-password", "invite_code": f" {invitation['code'].lower()} ",
+        }
+        registered = client.post("/api/web/v1/auth/register", headers=_csrf(client), json=registration)
+        assert registered.status_code == 200, registered.text
+        replay = client.post("/api/web/v1/auth/register", headers=_csrf(client), json={
+            **registration, "login": "second-user", "email": "second@example.com",
+        })
+        assert replay.status_code == 422
+        assert replay.json()["detail"] == "Invitation code is invalid or expired"
+        assert store._conn.execute("SELECT COUNT(*) FROM web_accounts WHERE login_key='second-user'").fetchone()[0] == 0
+
+        used = store._conn.execute("SELECT redeemed_by,redeemed_at FROM web_invitations WHERE id=?", (invitation["id"],)).fetchone()
+        assert used["redeemed_by"] is not None and used["redeemed_at"] is not None
+        denied_delete = client.delete(f"/api/web/v1/auth/admin/invitations/{invitation['id']}", headers=_csrf(client) | {
+            "x-hydroagent-runtime-token": "test-admin-token",
+        })
+        assert denied_delete.status_code == 409
+
+        unused = client.post("/api/web/v1/auth/admin/invitations", headers=_csrf(client) | {
+            "x-hydroagent-runtime-token": "test-admin-token",
+        }, json={"expires_in_hours": 24}).json()
+        removed = client.delete(f"/api/web/v1/auth/admin/invitations/{unused['id']}", headers=_csrf(client) | {
+            "x-hydroagent-runtime-token": "test-admin-token",
+        })
+        assert removed.status_code == 200
+        deleted_code = client.post("/api/web/v1/auth/register", headers=_csrf(client), json={
+            **registration, "login": "deleted-code", "email": "deleted@example.com", "invite_code": unused["code"],
+        })
+        assert deleted_code.status_code == 422
+
+        non_admin, verify_token = store.create_pending_account(
+            login="non-admin", email="non-admin@example.com", display_name="User", password="non-admin-password-123",
+        )
+        store.verify_email(verify_token)
+        non_admin_login = client.post("/api/web/v1/auth/login", headers=_csrf(client), json={
+            "login": non_admin.login_key, "password": "non-admin-password-123",
+        })
+        assert non_admin_login.status_code == 200
+        forbidden = client.get("/api/web/v1/auth/admin/invitations", headers={"x-hydroagent-runtime-token": "test-admin-token"})
+        assert forbidden.status_code == 403
     finally:
         client.close()
         store.close()
@@ -1944,7 +2048,7 @@ def test_password_reset_is_generic_one_use_and_revokes_existing_sessions(tmp_pat
             "login": "alice", "email": "alice@example.com", "display_name": "Alice",
             "password": "a-long-test-password", "password_confirm": "a-long-test-password",
         }
-        client.post("/api/web/v1/auth/register", headers=headers, json=registration)
+        _register(client, store, headers, registration)
         client.post("/api/web/v1/auth/verify-email", headers=headers, json={"token": delivered[-1][1]})
         login_headers = _csrf(client)
         login = client.post("/api/web/v1/auth/login", headers=login_headers, json={
@@ -2026,11 +2130,11 @@ def test_csrf_requires_double_submit_and_exact_origin(tmp_path):
     store, client = _client(tmp_path, mailer=lambda *_: None)
     try:
         body = {"login": "alice", "email": "alice@example.com", "display_name": "Alice", "password": "a-long-test-password", "password_confirm": "a-long-test-password"}
-        missing = client.post("/api/web/v1/auth/register", json=body)
+        missing = _register(client, store, {}, body)
         assert missing.status_code == 403
         headers = _csrf(client)
         headers["origin"] = "https://attacker.example"
-        rejected = client.post("/api/web/v1/auth/register", headers=headers, json=body)
+        rejected = _register(client, store, headers, body)
         assert rejected.status_code == 403
     finally:
         client.close()
@@ -2155,7 +2259,7 @@ def test_user_deletion_requires_recent_authentication_and_locks_account(tmp_path
         body = {"login": "alice", "email": "alice@example.com", "display_name": "Alice",
                 "password": "a-long-test-password",
                     "password_confirm": "a-long-test-password"}
-        client.post("/api/web/v1/auth/register", headers=csrf, json=body)
+        _register(client, store, csrf, body)
         client.post("/api/web/v1/auth/verify-email", headers=csrf, json={"token": delivered[-1]})
         login = client.post("/api/web/v1/auth/login", headers=_csrf(client), json={
             "login": "alice", "password": body["password"],
@@ -2190,7 +2294,7 @@ def test_admin_account_controls_require_admin_role_and_runtime_token(tmp_path):
         csrf = _csrf(client)
         body = {"login": "admin", "email": "admin@example.com", "display_name": "Admin",
                 "password": "a-long-admin-password", "password_confirm": "a-long-admin-password"}
-        client.post("/api/web/v1/auth/register", headers=csrf, json=body)
+        _register(client, store, csrf, body)
         client.post("/api/web/v1/auth/verify-email", headers=csrf, json={"token": delivered[-1]})
         account_id = store._conn.execute("SELECT id FROM web_accounts WHERE login_key='admin'").fetchone()[0]
         with store._lock:
@@ -2226,7 +2330,7 @@ def test_approving_a_permission_request_enables_the_grant_end_to_end(tmp_path):
         csrf = _csrf(client)
         body = {"login": "alice", "email": "alice@example.com", "display_name": "Alice",
                 "password": "a-long-test-password", "password_confirm": "a-long-test-password"}
-        client.post("/api/web/v1/auth/register", headers=csrf, json=body)
+        _register(client, store, csrf, body)
         verified = client.post("/api/web/v1/auth/verify-email", headers=_csrf(client), json={"token": delivered[-1]})
         _revoke_registration_default(store, verified.json()["account"]["id"])
         client.post("/api/web/v1/auth/login", headers=_csrf(client), json={
@@ -2310,7 +2414,7 @@ def test_approving_all_agents_with_default_limits_is_valid(tmp_path):
     try:
         registration = {"login": "all-agents", "email": "all-agents@example.com", "display_name": "All Agents",
                        "password": "a-long-test-password", "password_confirm": "a-long-test-password"}
-        client.post("/api/web/v1/auth/register", headers=_csrf(client), json=registration)
+        _register(client, store, _csrf(client), registration)
         verified = client.post("/api/web/v1/auth/verify-email", headers=_csrf(client), json={"token": delivered[-1]})
         _revoke_registration_default(store, verified.json()["account"]["id"])
         client.post("/api/web/v1/auth/login", headers=_csrf(client), json={
@@ -2347,7 +2451,7 @@ def test_permission_review_ignores_stale_form_fields(tmp_path):
     try:
         registration = {"login": "stale-fields", "email": "stale-fields@example.com", "display_name": "Stale Fields",
                        "password": "a-long-test-password", "password_confirm": "a-long-test-password"}
-        client.post("/api/web/v1/auth/register", headers=_csrf(client), json=registration)
+        _register(client, store, _csrf(client), registration)
         verified = client.post("/api/web/v1/auth/verify-email", headers=_csrf(client), json={"token": delivered[-1]})
         _revoke_registration_default(store, verified.json()["account"]["id"])
         client.post("/api/web/v1/auth/login", headers=_csrf(client), json={

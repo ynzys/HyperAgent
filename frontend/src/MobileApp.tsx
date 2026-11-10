@@ -65,8 +65,14 @@ export function MobileApp() {
   const [account, setAccount] = useState<WebAccount | null>(null);
   const [screen, setScreen] = useState<Screen>("chats");
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("account");
+  const [authMode, setAuthMode] = useState<"login" | "register">("login");
   const [login, setLogin] = useState("");
+  const [registrationEmail, setRegistrationEmail] = useState("");
+  const [registrationName, setRegistrationName] = useState("");
+  const [inviteCode, setInviteCode] = useState("");
   const [password, setPassword] = useState("");
+  const [passwordConfirm, setPasswordConfirm] = useState("");
+  const [registrationSubmitted, setRegistrationSubmitted] = useState(false);
   const [appVersion, setAppVersion] = useState(APP_VERSION);
   const [androidUpdatesEnabled, setAndroidUpdatesEnabled] = useState(false);
   const [androidUpdate, setAndroidUpdate] = useState<AndroidUpdateInfo | null>(null);
@@ -421,6 +427,25 @@ export function MobileApp() {
     finally { setBusy(false); }
   }
 
+  async function submitRegistration(event: FormEvent) {
+    event.preventDefault(); setBusy(true); setError(""); setRegistrationSubmitted(false);
+    if (password !== passwordConfirm) {
+      setError(t("mobile.passwordsDoNotMatch")); setBusy(false); return;
+    }
+    try {
+      await api.webAuth.register({
+        login: login.trim(), email: registrationEmail.trim(), display_name: registrationName.trim(),
+        password, password_confirm: passwordConfirm, invite_code: inviteCode.trim(),
+      });
+      setRegistrationSubmitted(true);
+      setInviteCode(""); setPassword(""); setPasswordConfirm("");
+      setAuthMode("login");
+    } catch (reason) {
+      if (reason instanceof ApiError && reason.status === 422) setError(t("mobile.invalidInvitationOrRegistration"));
+      else showError(reason);
+    } finally { setBusy(false); }
+  }
+
   async function submitMfa(event: FormEvent) {
     event.preventDefault(); setBusy(true); setError("");
     let authenticated = false;
@@ -719,18 +744,30 @@ export function MobileApp() {
   if (!account) return <main data-theme={resolvedTheme} className="mobile-app mobile-auth">
     <header className="mobile-brand"><span className="mobile-brand-mark">{PRODUCT_NAME.slice(0, 1)}</span><div><strong>{PRODUCT_NAME}</strong><small>{t("mobile.mobileWorkspace")}</small></div></header>
     <section className="mobile-auth-panel">
-      <h1>{mfaChallenge ? t("mobile.verifyIdentity") : t("mobile.signIn")}</h1>
+      <h1>{mfaChallenge ? t("mobile.verifyIdentity") : authMode === "register" ? t("mobile.createAccount") : t("mobile.signIn")}</h1>
       <p>{mfaChallenge ? t("mobile.enterAuthenticatorCode") : t("mobile.useAccount")}</p>
+      {registrationSubmitted && <div className="mobile-success" role="status">{t("mobile.registrationSubmitted")}</div>}
       {mfaChallenge ? <form onSubmit={(event) => void submitMfa(event)}>
         <label>{t("mobile.verificationCode")}<input autoComplete="one-time-code" inputMode="numeric" value={mfaCode} onChange={(event) => setMfaCode(event.target.value)} required /></label>
         {error && <div className="mobile-error" role="alert">{error}</div>}
         <button className="mobile-primary" disabled={busy || !mfaCode.trim()}>{busy ? t("mobile.checking") : t("mobile.continue")}</button>
         <button className="mobile-text-button" type="button" onClick={() => { setMfaChallenge(""); setError(""); }}>{t("mobile.backToSignIn")}</button>
+      </form> : authMode === "register" ? <form onSubmit={(event) => void submitRegistration(event)}>
+        <label>{t("mobile.login")}<input autoComplete="username" value={login} onChange={(event) => setLogin(event.target.value)} required maxLength={64} /></label>
+        <label>{t("mobile.email")}<input type="email" autoComplete="email" value={registrationEmail} onChange={(event) => setRegistrationEmail(event.target.value)} required maxLength={254} /></label>
+        <label>{t("mobile.displayName")}<input autoComplete="name" value={registrationName} onChange={(event) => setRegistrationName(event.target.value)} required maxLength={120} /></label>
+        <label>{t("mobile.invitationCode")}<input autoComplete="off" value={inviteCode} onChange={(event) => setInviteCode(event.target.value)} required maxLength={32} /></label>
+        <label>{t("mobile.password")}<input type="password" autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} required minLength={12} maxLength={128} /></label>
+        <label>{t("mobile.confirmPassword")}<input type="password" autoComplete="new-password" value={passwordConfirm} onChange={(event) => setPasswordConfirm(event.target.value)} required minLength={12} maxLength={128} /></label>
+        {error && <div className="mobile-error" role="alert">{error}</div>}
+        <button className="mobile-primary" disabled={busy || !login.trim() || !registrationEmail.trim() || !registrationName.trim() || !inviteCode.trim() || !password || !passwordConfirm}>{busy ? t("mobile.registering") : t("mobile.createAccount")}</button>
+        <button className="mobile-text-button" type="button" onClick={() => { setAuthMode("login"); setError(""); setRegistrationSubmitted(false); }}>{t("mobile.backToSignIn")}</button>
       </form> : <form onSubmit={(event) => void submitLogin(event)}>
         <label>{t("mobile.login")}<input autoComplete="username" value={login} onChange={(event) => setLogin(event.target.value)} required /></label>
         <label>{t("mobile.password")}<input type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} required /></label>
         {error && <div className="mobile-error" role="alert">{error}</div>}
         <button className="mobile-primary" disabled={busy || !login.trim() || !password}>{busy ? t("mobile.signingIn") : t("mobile.signIn")}</button>
+        <button className="mobile-text-button" type="button" onClick={() => { setAuthMode("register"); setError(""); setRegistrationSubmitted(false); setPassword(""); }}>{t("mobile.register")}</button>
       </form>}
     </section>
   </main>;
@@ -897,7 +934,7 @@ export function MobileApp() {
     {screen !== "chat" && <nav className="mobile-bottom-nav" aria-label={t("mobile.settingsSections")}>
       <button type="button" className={screen === "chats" ? "selected" : ""} onClick={() => setScreen("chats")}><MessageSquare size={19} /><span>{t("mobile.chats")}</span></button>
       <button type="button" className={screen === "files" ? "selected" : ""} onClick={() => void openFiles()} disabled={!projectId}><Folder size={19} /><span>{t("mobile.files")}</span></button>
-      <button type="button" className={screen === "settings" ? "selected" : ""} onClick={() => setScreen("settings")}><Settings2 size={19} /><span>{t("mobile.settings")}</span></button>
+      <button type="button" className={screen === "settings" ? "selected" : ""} onClick={() => { setSettingsSection("account"); setScreen("settings"); }}><Settings2 size={19} /><span>{t("mobile.settings")}</span></button>
     </nav>}
     {projectManagerOpen && <MobileProjectManager sessionKey={account.id} selectedId={projectId} onClose={() => setProjectManagerOpen(false)} onChanged={refreshProjects} />}
     {modelPickerOpen && detail && <ModalShell className="mobile-model-picker-dialog" labelledBy="mobile-model-picker-title" onClose={() => { if (!changingConversationModel) setModelPickerOpen(false); }}>

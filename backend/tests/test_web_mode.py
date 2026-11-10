@@ -127,6 +127,44 @@ def test_web_and_desktop_startup_use_separate_runtime_data_roots(tmp_path):
     assert not (project_root / "foundation.sqlite3").exists()
 
 
+def test_web_production_accepts_explicit_https_csrf_origin_for_cors(tmp_path):
+    backend_root = Path(__file__).resolve().parents[1]
+    app_origin = "https://mobile.ha.myseek.fun"
+    child_env = {
+        key: value for key, value in os.environ.items()
+        if not key.startswith(("HYDROAGENT_", "HYPERAGENT_"))
+    }
+    child_env.update({
+        "HYDROAGENT_MODE": "web",
+        "HYDROAGENT_ENVIRONMENT": "installed",
+        "HYDROAGENT_WEB_DATA_DIR": str(tmp_path / "data"),
+        "HYDROAGENT_WEB_PROJECT_ROOT": str(tmp_path / "projects"),
+        "HYDROAGENT_WEB_PUBLIC_ORIGIN": "https://ha.myseek.fun",
+        "HYDROAGENT_WEB_CSRF_ORIGINS": app_origin,
+        "HYDROAGENT_WEB_SMTP_HOST": "mail.example",
+        "HYDROAGENT_WEB_SMTP_FROM": "noreply@ha.myseek.fun",
+        "PYTHONIOENCODING": "utf-8",
+    })
+    startup = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "from app import main; "
+            "assert main.WEB_MODE; "
+            "assert 'https://mobile.ha.myseek.fun' in main.ALLOWED_ORIGINS; "
+            "assert 'https://mobile.ha.myseek.fun' in main.app.state.web_csrf_origins",
+        ],
+        cwd=backend_root,
+        env=child_env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=60,
+    )
+
+    assert startup.returncode == 0, startup.stderr
+
+
 @pytest.mark.parametrize("name", ["", "   ", ".", "..", "a/b", r"a\\b", "line\nfeed"])
 def test_web_project_name_rejects_path_or_empty_values(name):
     with pytest.raises(WebConfigurationError):

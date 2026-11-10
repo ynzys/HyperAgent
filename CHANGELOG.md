@@ -6,6 +6,10 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.70] - 2026-11-10
+
+- 生产 Web 服务支持通过 `HYDROAGENT_WEB_CSRF_ORIGINS` 配置额外 HTTPS App 来源，并同步加入 CORS 与 CSRF 白名单。
+
 ## [0.2.69] - 2026-11-09
 
 - 将 Android 移动 App 主线迁移至共享 Web Runtime，支持聊天、附件预览、文件浏览、项目与会话管理及跨端同步。

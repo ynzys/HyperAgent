@@ -63,6 +63,8 @@ systemctl status hydroagent-web
 - 服务端项目根目录：`/var/lib/hydroagent-web/projects`；
 - 日志：`/var/log/hydroagent-web`。
 
+生产 Web 服务需要允许额外受信任的 HTTPS 客户端来源时，在 `web.env` 中设置精确来源列表，例如 `HYDROAGENT_WEB_CSRF_ORIGINS=https://mobile.example.com`。多个来源用逗号分隔；这些来源同时用于 CORS 与登录 CSRF 校验，不接受路径、通配符或 HTTP 来源。
+
 默认监听 `127.0.0.1:8766`。对外提供服务时，需要由运维人员增加反向代理、HTTPS 和访问控制。当前 Web 模式仍然是受控部署形态，尚未提供公网多用户登录与资源 owner 隔离。
 
 ## 与桌面发行的关系

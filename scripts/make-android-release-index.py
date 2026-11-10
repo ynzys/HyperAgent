@@ -33,6 +33,8 @@ def main() -> int:
     filename = f"HydroAgent-Android-{args.version}.apk"
     release_path = output / filename
     shutil.copy2(apk, release_path)
+    stable_apk = "HydroAgentApp.apk"
+    shutil.copy2(release_path, output / stable_apk)
 
     digest = hashlib.sha256(release_path.read_bytes()).hexdigest()
     artifact = {
@@ -42,7 +44,7 @@ def main() -> int:
         "versionCode": version_code,
         "artifact": filename,
         "url": f"releases/{args.tag}/{filename}",
-        "downloadUrl": "latest.apk",
+        "downloadUrl": stable_apk,
         "sha256": digest,
         "size": release_path.stat().st_size,
     }
@@ -77,7 +79,7 @@ def main() -> int:
   <main>
     <h1>HydroAgent Android</h1>
     <p class="version">版本 {safe_version}</p>
-    <a class="download" href="latest.apk" download>下载 Android 安装包</a>
+    <a class="download" href="HydroAgentApp.apk" download>下载 Android 安装包</a>
     <h2>安装</h2>
     <ol>
       <li>请在手机浏览器打开本页并点击下载。下载完成后，点浏览器下载通知里的 APK；也可以到“文件管理 → 下载”中打开。</li>

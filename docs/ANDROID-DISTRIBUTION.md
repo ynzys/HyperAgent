@@ -6,7 +6,8 @@ Android releases use a separate workflow and OSS namespace from desktop and Web 
 - Signed APK: GitHub Release asset `HydroAgent-Android-X.Y.Z.apk`
 - OSS release archive: `hydroagent/app/android/releases/android-vX.Y.Z/`
 - Stable download: `https://hdupdate.myseek.fun/hydroagent/app/android/download.html`
-- Direct APK: `https://hdupdate.myseek.fun/hydroagent/app/android/latest.apk`
+- Direct APK: `https://hdupdate.myseek.fun/hydroagent/app/android/HydroAgentApp.apk`
+- Legacy direct APK alias: `https://hdupdate.myseek.fun/hydroagent/app/android/latest.apk`
 - Manifest: `https://hdupdate.myseek.fun/hydroagent/app/android/latest.json`
 
 The Android APK connects to `https://ha.myseek.fun`. The Android WebView asset origin is `https://mobile.ha.myseek.fun`; the Web server must keep that origin in `HYDROAGENT_WEB_CSRF_ORIGINS`.

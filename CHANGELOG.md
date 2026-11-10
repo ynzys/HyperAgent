@@ -6,6 +6,10 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.75] - 2026-11-10
+
+- 下载页将稳定 APK 下载文件名改为 `HydroAgentApp.apk`，继续保留 `latest.apk` 兼容直链。
+
 ## [0.2.74] - 2026-11-10
 
 - 下载页明确 APK 字体与手机下载/安装步骤，说明 USB 调试版切换正式签名版的处理方式。

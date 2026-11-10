@@ -139,6 +139,9 @@ jobs:
           /tmp/ossutil cp -f "$apk" "$release/$(basename "$apk")" \
             -e "$OSS_ENDPOINT" -i "$OSS_ACCESS_KEY_ID" -k "$OSS_ACCESS_KEY_SECRET" \
             --sign-version v4 --region "$OSS_REGION" --bigfile-threshold 8M --part-size 8M --parallel 8
+          /tmp/ossutil cp -f release-artifacts/HydroAgentApp.apk "$base/HydroAgentApp.apk" \
+            -e "$OSS_ENDPOINT" -i "$OSS_ACCESS_KEY_ID" -k "$OSS_ACCESS_KEY_SECRET" \
+            --sign-version v4 --region "$OSS_REGION" --cache-control no-cache
           /tmp/ossutil cp -f release-artifacts/latest.apk "$base/latest.apk" \
             -e "$OSS_ENDPOINT" -i "$OSS_ACCESS_KEY_ID" -k "$OSS_ACCESS_KEY_SECRET" \
             --sign-version v4 --region "$OSS_REGION" --cache-control no-cache

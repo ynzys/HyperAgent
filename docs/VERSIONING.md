@@ -1,13 +1,15 @@
 # HydroAgent 版本号规则
 
-HydroAgent 从 `0.1.0` 开始启用版本号规则。当前版本 `0.2.71` 是 `0.2.0` 运行时基线上的补丁版本，Linux Web 安装器支持设置 App 的额外 HTTPS 来源。
+HydroAgent 从 `0.1.0` 开始启用版本号规则。当前桌面/Web 源码版本 `0.2.71` 是 `0.2.0` 运行时基线上的补丁版本；Android App 使用独立标签版本，首次正式分发为 `0.2.72`。
 
 ## 当前基线
 
-- 当前版本：`0.2.71`
+- 当前桌面/Web 源码版本：`0.2.71`
+- 当前 Android App 版本：`0.2.72`
 - 发布基线提交：`dfd9715`（HydroAgent 产品身份改名）
 - 最新桌面发布 tag：`v0.2.68`。
 - 最新 Web 发布 tag：`web-v0.2.71`。
+- 最新 Android App 发布 tag：`android-v0.2.72`。
 - Changelog：[`CHANGELOG.md`](../CHANGELOG.md)
 
 ## 版本格式
@@ -23,6 +25,8 @@ MAJOR.MINOR.PATCH
 ## 递增规则
 
 - `0.2.71`：Linux Web 安装器支持通过 `HYDROAGENT_WEB_CSRF_ORIGINS` 配置 App 来源，验证 HTTPS 格式后写入 `web.env`；升级时不传该变量会保留现有配置。
+
+- `0.2.72`：Android App 首次正式签名分发；独立构建 Windows Android release APK，经签名校验后发布到 GitHub Release，并将版本包、稳定下载页和 latest manifest 上传到 OSS `hydroagent/app/android/`。
 
 - `0.2.70`：生产 Web 服务支持通过 `HYDROAGENT_WEB_CSRF_ORIGINS` 配置额外 HTTPS App 来源，并同步加入 CORS 与 CSRF 白名单。
 
@@ -78,11 +82,12 @@ MAJOR.MINOR.PATCH
 |------|----------------|
 | `发布桌面版 X.Y.Z` | 创建 annotated tag `vX.Y.Z`，通过 tag push 触发 `release.yml`，构建 Windows x86_64、macOS Apple Silicon（aarch64）与 Intel（x86_64），执行正式发布 |
 | `发布 Web 版 X.Y.Z` | 创建 annotated tag `web-vX.Y.Z`，通过 tag push 触发 `web-release.yml`，构建 Linux x86_64 与 aarch64，执行正式发布 |
+| `发布 Android App X.Y.Z` | 创建 annotated tag `android-vX.Y.Z`，通过 tag push 触发 `android-app-release.yml`，构建正式签名 APK 并发布到 GitHub Release 与 OSS 下载页 |
 | `全端发布 X.Y.Z` | 在同一发布提交上创建上述两个标签，触发两套正式发布流程 |
 | `验证桌面构建` | 手动触发 `release.yml`，指定 `mode=validate`；不升版、不创建标签、不发布 |
 | `验证 Web 构建` | 手动触发 `web-linux-package.yml`；不升版、不创建标签、不发布 |
 
-正式发布省略 `X.Y.Z` 时，将仓库当前统一版本的 PATCH 加一，例如 `0.2.65` → `0.2.66`。指定版本时使用指定版本；若版本字段不一致，先定位差异，不能自行取其中一个。未指定发布目标且会话中没有明确目标时，先询问桌面、Web 或全端，不根据本机系统或最近操作猜测。
+正式发布省略 `X.Y.Z` 时，将仓库当前统一版本的 PATCH 加一，例如 `0.2.65` → `0.2.66`。指定版本时使用指定版本；若版本字段不一致，先定位差异，不能自行取其中一个。未指定发布目标且会话中没有明确目标时，先询问桌面、Web、Android App 或全端，不根据本机系统或最近操作猜测。
 
 发布口令授权执行完整流程，包括版本更新、必要检查、提交、推送、创建标签及正式发布，无需逐步重复确认。讨论方案、修改规范或仅要求修改版本字段，不自动触发发布。
 
@@ -112,6 +117,8 @@ git tag -a web-vX.Y.Z RELEASE_COMMIT -m "HydroAgent Web X.Y.Z"
 8. 查询 GitHub Actions，确认对应工作流的事件为 `push`、标签名正确、`headSha` 与发布提交一致。普通分支推送或手动验证不能替代正式 tag 发布。
 9. 跟踪本次 CI 到结束。成功后核对相应 GitHub Release、各目标平台安装包或归档，以及工作流负责的签名、公证、更新清单和 OSS 上传步骤。失败、取消或跳过必要任务时，报告具体任务和原因，不宣称发布成功。
 10. 交付版本号、标签、提交 SHA、CI 链接、发布页链接及最终结果。修复工作流后直接重跑旧标签的 CI 仍使用旧提交配置；要包含修复，必须创建新版本标签。
+
+Android App 使用独立版本标签 `android-vX.Y.Z`，发布包版本从 tag 读取，不修改桌面/Web manifest 版本字段。Android release 必须由固定的 Actions signing secrets 签名；正式 keystore 丢失后无法原地升级已分发 App。下载页与稳定 APK 位于 `https://hdupdate.myseek.fun/hydroagent/app/android/`。详细签名配置和安装说明见 [`docs/ANDROID-DISTRIBUTION.md`](ANDROID-DISTRIBUTION.md)。
 
 ## 验证构建
 

@@ -116,7 +116,7 @@ For a separate generated workspace, pass `-PocRoot` to both scripts. Keep it und
 
 ## Scope
 
-The scaffold supports Android emulator, USB reverse, and explicit LAN-address debug builds for local/manual testing. It does not configure customer DNS/VPN, customer CA provisioning, production signing, MDM, upgrade/rollback, or CI. Real backend chat and cross-client management have been exercised on a Xiaomi device. See the design document sections 11.1 and 12.32 for the current baseline and review validation; customer acceptance and physical IME/back/network-transition checks remain separate.
+The scaffold supports Android emulator, USB reverse, and explicit LAN-address debug builds for local/manual testing. Formal HTTPS release builds use `-Release -Version X.Y.Z -ApiUrl https://ha.myseek.fun`, a dedicated signing keystore, and the independent `android-app-release.yml` workflow. The release APK is copied to `.build/android-release/HydroAgent-Android-X.Y.Z.apk`; OSS publishing and installation steps are documented in [`docs/ANDROID-DISTRIBUTION.md`](../../docs/ANDROID-DISTRIBUTION.md). Real backend chat and cross-client management have been exercised on a Xiaomi device. See the design document sections 11.1 and 12.32 for the current baseline and review validation; customer acceptance and physical IME/back/network-transition checks remain separate.
 
 Android back handling is versioned in android/MainActivity.java and copied by prepare-android.ps1. It delegates to the mobile page hierarchy before moving the task to the background at the root. Verify the physical back button/edge gesture and keyboard dismissal on the target device.
 

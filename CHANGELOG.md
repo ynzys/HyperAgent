@@ -6,6 +6,10 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.72] - 2026-11-10
+
+- Android App 首次正式签名分发，新增独立发布工作流与 OSS 下载页，安装包连接 `https://ha.myseek.fun`。
+
 ## [0.2.71] - 2026-11-10
 
 - Linux Web 安装器支持通过 `HYDROAGENT_WEB_CSRF_ORIGINS` 配置 App 来源，验证 HTTPS 格式后写入 `web.env`；升级时不传该变量会保留现有配置。

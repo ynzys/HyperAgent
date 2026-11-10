@@ -2,7 +2,11 @@ param(
   [string]$PocRoot = "",
   [switch]$Clean,
   [switch]$UsbReverse,
-  [string]$LanApiUrl = ""
+  [string]$LanApiUrl = "",
+  [switch]$Release,
+  [string]$Version = "",
+  [string]$ApiUrl = "",
+  [string]$ReleaseOutputDir = ""
 )
 $ErrorActionPreference = "Stop"
 
@@ -18,8 +22,10 @@ $vite = Join-Path $frontendRoot "node_modules\vite\bin\vite.js"
 $capacitorCli = Join-Path $PocRoot "node_modules\@capacitor\cli\bin\capacitor"
 $androidHome = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { Join-Path $env:LOCALAPPDATA "Android\Sdk" }
 $javaHome = if ($env:JAVA_HOME) { $env:JAVA_HOME } else { "C:\Program Files\Android\Android Studio\jbr" }
-if ($UsbReverse -and $LanApiUrl) { throw "Choose either USB reverse or LAN mode." }
-$apiUrl = if ($LanApiUrl) { $LanApiUrl } elseif ($env:HYDROAGENT_POC_API_URL) { $env:HYDROAGENT_POC_API_URL } elseif ($UsbReverse) { "http://127.0.0.1:$apiPort" } else { "http://10.0.2.2:$apiPort" }
+if ($UsbReverse -and ($LanApiUrl -or $ApiUrl)) { throw "Choose one API URL mode." }
+if ($Release -and $Version -notmatch '^\d+\.\d+\.\d+$') { throw "Release builds require a numeric MAJOR.MINOR.PATCH version." }
+if (-not $Release -and $Version) { throw "-Version is only valid with -Release." }
+$apiUrl = if ($ApiUrl) { $ApiUrl } elseif ($LanApiUrl) { $LanApiUrl } elseif ($env:HYDROAGENT_POC_API_URL) { $env:HYDROAGENT_POC_API_URL } elseif ($UsbReverse) { "http://127.0.0.1:$apiPort" } else { "http://10.0.2.2:$apiPort" }
 $apiUri = $null
 
 if (-not [Uri]::TryCreate($apiUrl, [UriKind]::Absolute, [ref]$apiUri)) {
@@ -71,6 +77,49 @@ if ($isLanHttpApi) {
   [void]$networkConfig.DocumentElement.AppendChild($domainConfig)
   $networkConfig.Save($networkConfigPath)
 }
+
+if ($Release) {
+  foreach ($name in @("ANDROID_KEYSTORE_PATH", "ANDROID_KEYSTORE_PASSWORD", "ANDROID_KEY_ALIAS", "ANDROID_KEY_PASSWORD")) {
+    if (-not [Environment]::GetEnvironmentVariable($name)) { throw "Missing required release signing environment variable: $name" }
+  }
+  $versionParts = $Version.Split('.') | ForEach-Object { [int]$_ }
+  if ($versionParts[0] -gt 20 -or $versionParts[1] -gt 99 -or $versionParts[2] -gt 9999) {
+    throw "Version exceeds the supported Android versionCode range: $Version"
+  }
+  $versionCode = $versionParts[0] * 1000000 + $versionParts[1] * 10000 + $versionParts[2]
+  $appGradlePath = Join-Path $PocRoot "android\app\build.gradle"
+  $appGradle = Get-Content -LiteralPath $appGradlePath -Raw
+  $versionCodePattern = '(?m)^(\s*)versionCode\s+\d+\s*$'
+  $versionNamePattern = '(?m)^(\s*)versionName\s+.+$'
+  if ($appGradle -notmatch $versionCodePattern -or $appGradle -notmatch $versionNamePattern) {
+    throw "Could not set the generated Android app version."
+  }
+  $appGradle = [regex]::Replace($appGradle, $versionCodePattern, [System.Text.RegularExpressions.MatchEvaluator]{ param($match) $match.Groups[1].Value + "versionCode $versionCode" }, 1)
+  $appGradle = [regex]::Replace($appGradle, $versionNamePattern, [System.Text.RegularExpressions.MatchEvaluator]{ param($match) $match.Groups[1].Value + "versionName `"$Version`"" }, 1)
+  $signingConfig = @'
+    signingConfigs {
+        release {
+            storeFile file(System.getenv("ANDROID_KEYSTORE_PATH"))
+            storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+            keyAlias System.getenv("ANDROID_KEY_ALIAS")
+            keyPassword System.getenv("ANDROID_KEY_PASSWORD")
+        }
+    }
+
+'@
+  if ($appGradle -notmatch '(?s)signingConfigs\s*\{\s*release\s*\{') {
+    $buildTypesPattern = '    buildTypes\s*\{'
+    if ($appGradle -notmatch $buildTypesPattern) { throw "Could not configure the generated Android release signing config." }
+    $appGradle = [regex]::Replace($appGradle, $buildTypesPattern, [System.Text.RegularExpressions.MatchEvaluator]{ param($match) $signingConfig + $match.Value }, 1)
+  }
+  $releaseTypePattern = '(?s)(buildTypes\s*\{\s*release\s*\{)'
+  if ($appGradle -notmatch $releaseTypePattern) { throw "Could not find the generated Android release build type." }
+  if ($appGradle -notmatch '(?s)buildTypes\s*\{\s*release\s*\{\s*signingConfig\s+signingConfigs\.release') {
+    $appGradle = [regex]::Replace($appGradle, $releaseTypePattern, '$1' + "`r`n            signingConfig signingConfigs.release", 1)
+  }
+  [System.IO.File]::WriteAllText($appGradlePath, $appGradle, [System.Text.UTF8Encoding]::new($false))
+}
+
 $env:ANDROID_HOME = $androidHome
 $env:ANDROID_SDK_ROOT = $androidHome
 $env:JAVA_HOME = $javaHome
@@ -94,11 +143,23 @@ try {
   if ($LASTEXITCODE -ne 0) { throw "Capacitor sync failed with exit code $LASTEXITCODE" }
   $gradleTasks = @()
   if ($Clean) { $gradleTasks += "clean" }
-  $gradleTasks += "assembleDebug"
+  $gradleTasks += if ($Release) { "assembleRelease" } else { "assembleDebug" }
   & (Join-Path $PocRoot "android\gradlew.bat") -p (Join-Path $PocRoot "android") --no-daemon @gradleTasks
-  if ($LASTEXITCODE -ne 0) { throw "Android debug build failed with exit code $LASTEXITCODE" }
+  if ($LASTEXITCODE -ne 0) { throw "Android build failed with exit code $LASTEXITCODE" }
 } finally {
   Pop-Location
 }
 
-Get-FileHash (Join-Path $PocRoot "android\app\build\outputs\apk\debug\app-debug.apk") -Algorithm SHA256
+$apkPath = if ($Release) {
+  Join-Path $PocRoot "android\app\build\outputs\apk\release\app-release.apk"
+} else {
+  Join-Path $PocRoot "android\app\build\outputs\apk\debug\app-debug.apk"
+}
+if ($Release) {
+  $releaseOutput = if ($ReleaseOutputDir) { $ReleaseOutputDir } else { Join-Path $repoRoot ".build\android-release" }
+  if (-not [System.IO.Path]::IsPathRooted($releaseOutput)) { $releaseOutput = Join-Path $repoRoot $releaseOutput }
+  New-Item -ItemType Directory -Force -Path $releaseOutput | Out-Null
+  $apkPath = Join-Path $releaseOutput "HydroAgent-Android-$Version.apk"
+  Copy-Item (Join-Path $PocRoot "android\app\build\outputs\apk\release\app-release.apk") $apkPath -Force
+}
+Get-FileHash $apkPath -Algorithm SHA256

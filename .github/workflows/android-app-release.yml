@@ -1,0 +1,149 @@
+name: HydroAgent Android app release
+
+on:
+  push:
+    tags:
+      - "android-v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        shell: pwsh
+        run: sdkmanager.bat "platforms;android-36" "build-tools;36.0.0"
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci --include=optional
+
+      - name: Resolve release version and signing key
+        shell: pwsh
+        env:
+          ANDROID_RELEASE_KEYSTORE_BASE64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          if ($tag -notmatch '^android-v(\d+\.\d+\.\d+)$') { throw "Invalid Android release tag: $tag" }
+          $version = $Matches[1]
+          "ANDROID_VERSION=$version" >> $env:GITHUB_ENV
+          foreach ($name in @("ANDROID_RELEASE_KEYSTORE_BASE64", "ANDROID_KEYSTORE_PASSWORD", "ANDROID_KEY_ALIAS", "ANDROID_KEY_PASSWORD")) {
+            if (-not [Environment]::GetEnvironmentVariable($name)) { throw "Missing GitHub Actions secret: $name" }
+          }
+          "ANDROID_KEYSTORE_PASSWORD=$env:ANDROID_KEYSTORE_PASSWORD" >> $env:GITHUB_ENV
+          "ANDROID_KEY_ALIAS=$env:ANDROID_KEY_ALIAS" >> $env:GITHUB_ENV
+          "ANDROID_KEY_PASSWORD=$env:ANDROID_KEY_PASSWORD" >> $env:GITHUB_ENV
+          $keystorePath = Join-Path $env:RUNNER_TEMP "hydroagent-android-release.jks"
+          [IO.File]::WriteAllBytes($keystorePath, [Convert]::FromBase64String($env:ANDROID_RELEASE_KEYSTORE_BASE64))
+          "ANDROID_KEYSTORE_PATH=$keystorePath" >> $env:GITHUB_ENV
+
+      - name: Build signed Android APK
+        shell: pwsh
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts/mobile-poc/build-android.ps1 -Clean -Release -Version "$env:ANDROID_VERSION" -ApiUrl "https://ha.myseek.fun"
+          if ($LASTEXITCODE -ne 0) { throw "Android release build failed with exit code $LASTEXITCODE" }
+
+      - name: Verify APK signature and prepare release assets
+        shell: pwsh
+        run: |
+          $apk = ".build/android-release/HydroAgent-Android-$env:ANDROID_VERSION.apk"
+          $apksigner = Get-ChildItem "$env:ANDROID_HOME/build-tools/*/apksigner.bat" | Sort-Object FullName | Select-Object -Last 1
+          if (-not $apksigner) { throw "Android apksigner was not found in the SDK." }
+          & $apksigner.FullName verify --verbose --print-certs $apk
+          if ($LASTEXITCODE -ne 0) { throw "APK signature verification failed." }
+          python scripts/make-android-release-index.py --apk $apk --version $env:ANDROID_VERSION --tag "android-v$env:ANDROID_VERSION" --out-dir release-artifacts
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: hydroagent-android-release
+          path: release-artifacts/*
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-22.04
+    env:
+      OSS_ENDPOINT: ${{ vars.OSS_ENDPOINT }}
+      OSS_REGION: ${{ vars.OSS_REGION }}
+      OSS_ACCESS_KEY_ID: ${{ secrets.OSS_ACCESS_KEY_ID }}
+      OSS_ACCESS_KEY_SECRET: ${{ secrets.OSS_ACCESS_KEY_SECRET }}
+      OSS_BUCKET: ${{ vars.OSS_BUCKET }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v5
+        with:
+          name: hydroagent-android-release
+          path: release-artifacts
+
+      - name: Validate OSS configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in OSS_ENDPOINT OSS_REGION OSS_ACCESS_KEY_ID OSS_ACCESS_KEY_SECRET OSS_BUCKET; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "Missing GitHub repository variable/secret: $name" >&2
+              exit 1
+            fi
+          done
+
+      - name: Install ossutil
+        shell: bash
+        run: |
+          set -euo pipefail
+          wget -q https://gosspublic.alicdn.com/ossutil/v2/2.2.1/ossutil-2.2.1-linux-amd64.zip -O /tmp/ossutil.zip
+          unzip -q /tmp/ossutil.zip -d /tmp/ossutil2
+          mv /tmp/ossutil2/ossutil-2.2.1-linux-amd64/ossutil /tmp/ossutil
+          chmod +x /tmp/ossutil
+
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-artifacts/*
+          generate_release_notes: true
+
+      - name: Publish Android downloads to Aliyun OSS
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          base="oss://${OSS_BUCKET}/hydroagent/app/android"
+          release="$base/releases/$tag"
+          apk="$(find release-artifacts -maxdepth 1 -type f -name 'HydroAgent-Android-*.apk' -print -quit)"
+          test -n "$apk"
+          /tmp/ossutil cp -f "$apk" "$release/$(basename "$apk")" \
+            -e "$OSS_ENDPOINT" -i "$OSS_ACCESS_KEY_ID" -k "$OSS_ACCESS_KEY_SECRET" \
+            --sign-version v4 --region "$OSS_REGION" --bigfile-threshold 8M --part-size 8M --parallel 8
+          /tmp/ossutil cp -f release-artifacts/latest.apk "$base/latest.apk" \
+            -e "$OSS_ENDPOINT" -i "$OSS_ACCESS_KEY_ID" -k "$OSS_ACCESS_KEY_SECRET" \
+            --sign-version v4 --region "$OSS_REGION" --cache-control no-cache
+          /tmp/ossutil cp -f release-artifacts/latest.json "$base/latest.json" \
+            -e "$OSS_ENDPOINT" -i "$OSS_ACCESS_KEY_ID" -k "$OSS_ACCESS_KEY_SECRET" \
+            --sign-version v4 --region "$OSS_REGION" --cache-control no-cache
+          /tmp/ossutil cp -f release-artifacts/download.html "$base/download.html" \
+            -e "$OSS_ENDPOINT" -i "$OSS_ACCESS_KEY_ID" -k "$OSS_ACCESS_KEY_SECRET" \
+            --sign-version v4 --region "$OSS_REGION" --cache-control no-cache

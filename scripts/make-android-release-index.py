@@ -62,7 +62,7 @@ def main() -> int:
   <meta name="color-scheme" content="light">
   <title>HydroAgent Android</title>
   <style>
-    :root {{ font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: #202522; background: #f5f7f5; }}
+    :root {{ font-family: Roboto, "Noto Sans SC", "Microsoft YaHei UI", sans-serif; color: #202522; background: #f5f7f5; }}
     body {{ margin: 0; padding: 24px 16px; }}
     main {{ max-width: 560px; margin: 0 auto; }}
     h1 {{ margin: 0; font-size: 26px; }}
@@ -70,7 +70,7 @@ def main() -> int:
     .download {{ display: block; padding: 14px 18px; border-radius: 6px; background: #176b4d; color: white; text-align: center; text-decoration: none; font-weight: 600; }}
     h2 {{ margin: 24px 0 8px; font-size: 17px; }}
     p, li {{ font-size: 15px; line-height: 1.6; }}
-    code {{ overflow-wrap: anywhere; font-size: 13px; }}
+    code {{ font-family: "Roboto Mono", "Cascadia Code", Consolas, monospace; font-variant-ligatures: none; overflow-wrap: anywhere; font-size: 13px; }}
   </style>
 </head>
 <body>
@@ -80,9 +80,10 @@ def main() -> int:
     <a class="download" href="latest.apk" download>下载 Android 安装包</a>
     <h2>安装</h2>
     <ol>
-      <li>下载完成后打开 APK 文件。</li>
-      <li>按 Android 提示允许当前浏览器安装应用，然后返回继续安装。</li>
-      <li>后续版本可直接覆盖安装；请从此页面下载，以保留兼容的签名。</li>
+      <li>请在手机浏览器打开本页并点击下载。下载完成后，点浏览器下载通知里的 APK；也可以到“文件管理 → 下载”中打开。</li>
+      <li>系统提示风险或来源限制时，进入“设置”，允许当前浏览器或文件管理器安装应用，再返回安装界面点击“安装”。这是 Android 的系统确认，网页不能静默安装。</li>
+      <li>如果手机上装的是 USB 调试版，首次安装正式版前需先卸载旧版。卸载会清除本机登录状态和设置，服务器上的项目与消息不受影响。</li>
+      <li>之后从本页下载同一正式签名的新版，确认“更新/安装”即可覆盖升级并保留本机数据。</li>
     </ol>
     <h2>SHA-256</h2>
     <p><code>{safe_digest}</code></p>

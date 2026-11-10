@@ -6,13 +6,17 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.74] - 2026-11-10
+
+- 下载页明确 APK 字体与手机下载/安装步骤，说明 USB 调试版切换正式签名版的处理方式。
+
 ## [0.2.73] - 2026-11-10
 
-- 修复 Android 正式发布工作流中的 Android SDK 安装清单，继续执行签名 APK 发布。
+- 修复 Android 正式发布工作流中的 Android SDK 安装清单，完成首个正式签名 APK 发布。
 
 ## [0.2.72] - 2026-11-10
 
-- Android App 首次正式签名分发，新增独立发布工作流与 OSS 下载页，安装包连接 `https://ha.myseek.fun`。
+- 新增 Android App 独立签名发布工作流与 OSS 下载页，安装包连接 `https://ha.myseek.fun`。
 
 ## [0.2.71] - 2026-11-10
 

@@ -38,7 +38,12 @@ def test_android_release_index_copies_apk_and_records_hash(tmp_path: Path) -> No
     assert artifact["downloadUrl"] == "latest.apk"
     assert artifact["sha256"] == hashlib.sha256((output / artifact["artifact"]).read_bytes()).hexdigest()
     assert (output / "latest.apk").read_bytes() == apk.read_bytes()
-    assert 'href="latest.apk"' in (output / "download.html").read_text(encoding="utf-8")
+    page = (output / "download.html").read_text(encoding="utf-8")
+    assert 'href="latest.apk"' in page
+    assert '"Roboto Mono"' in page
+    assert "Noto Sans SC" in page
+    assert "网页不能静默安装" in page
+    assert "USB 调试版" in page
 
 
 def test_android_release_index_rejects_mismatched_tag(tmp_path: Path) -> None:

@@ -37,4 +37,6 @@ The workflow builds a release APK, verifies its signature, publishes a GitHub Re
 
 ## First Install From the Browser
 
-Open the stable download page on the phone, download the APK, open it from the browser download notification, and allow that browser as an install source if Android asks. Later releases signed by the same keystore can be installed over the existing app and preserve app-local data.
+Open the stable download page on the phone and tap the download button. Open the completed APK from the browser download notification, or find it under Downloads in the file manager. If Android blocks installation, open Settings from its prompt, allow installs from that browser/file manager, return to the installer and tap Install. Android always requires this system confirmation; a web page cannot silently install an APK.
+
+The app previously installed by USB debugging uses a different debug signature. Uninstall that build once before the first formal APK install; this clears local login state and preferences, while server-side projects and messages remain. Later APKs signed with the release keystore can upgrade in place and preserve app-local data.

@@ -51,6 +51,16 @@ function touch(node: Element, type: string, x: number, y: number, count = 1) {
 }
 
 describe("MobileApp", () => {
+  it("opens Settings on the Account tab by default", async () => {
+    prepareApi();
+    render(<I18nProvider><MobileApp /></I18nProvider>);
+
+    fireEvent.click(await screen.findByRole("button", { name: "设置" }));
+
+    expect(screen.getByRole("button", { name: "账号" })).toHaveClass("selected");
+    expect(screen.getByRole("heading", { name: "账号" })).toBeInTheDocument();
+  });
+
   it("checks Android releases and opens the system installer for a verified update", async () => {
     prepareApi();
     mobileUpdaterMocks.isAndroidApp.mockReturnValue(true);
@@ -178,6 +188,7 @@ describe("MobileApp", () => {
     vi.spyOn(api.webAuth, "saveDefaultModel").mockResolvedValue({ default_model: { model_profile_id: profile.id, model_id: profile.model } });
     render(<I18nProvider><MobileApp /></I18nProvider>);
     fireEvent.click(await screen.findByRole("button", { name: "设置" }));
+    fireEvent.click(screen.getByRole("button", { name: "模型" }));
     const model = await screen.findByRole("button", { name: /gemini-model Gemini/ });
     vi.useFakeTimers();
     try {
@@ -787,6 +798,7 @@ describe("MobileApp", () => {
     await screen.findByRole("textbox", { name: "发送消息给HydroAgent" });
     fireEvent.click(screen.getByRole("button", { name: "返回会话列表" }));
     fireEvent.click(screen.getByRole("button", { name: "设置" }));
+    fireEvent.click(screen.getByRole("button", { name: "模型" }));
     const deepseekRow = await screen.findByRole("button", { name: /deepseek-flash DeepSeek/ });
     const geminiRow = screen.getByRole("button", { name: /gemini-model Gemini/ });
     expect(deepseekRow).toHaveClass("selected");
@@ -833,6 +845,7 @@ describe("MobileApp", () => {
     vi.mocked(api.webAuth.defaultModel).mockRejectedValue(new Error("Unavailable"));
     render(<I18nProvider><MobileApp /></I18nProvider>);
     fireEvent.click(await screen.findByRole("button", { name: "设置" }));
+    fireEvent.click(screen.getByRole("button", { name: "模型" }));
     expect(await screen.findByRole("button", { name: /gemini-model Gemini/ })).not.toHaveClass("selected");
   });
 
@@ -926,6 +939,7 @@ describe("MobileApp", () => {
     fireEvent.click(screen.getByRole("button", { name: "返回会话列表" }));
     fireEvent.click(screen.getAllByRole("button", { name: "设置" })[0]);
     fireEvent.click(screen.getByRole("button", { name: "English" }));
+    fireEvent.click(screen.getByRole("button", { name: "Models" }));
     await waitFor(() => expect(screen.getByRole("heading", { name: "Providers and models" })).toBeInTheDocument());
     expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe("en-US");
   });

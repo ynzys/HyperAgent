@@ -6,6 +6,10 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.77] - 2026-11-10
+
+- Android App 设置默认进入账号 Tab，便于直接查看版本与检查应用更新。
+
 ## [0.2.76] - 2026-11-10
 
 - Android App 设置中增加版本检查与应用内升级，下载后校验 APK 的大小和 SHA-256，并交由 Android 系统安装器确认。

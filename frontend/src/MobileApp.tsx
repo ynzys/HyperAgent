@@ -64,7 +64,7 @@ export function MobileApp() {
   useEffect(() => { try { localStorage.setItem(MOBILE_THEME_KEY, theme); } catch { /* Device storage unavailable. */ } }, [theme]);
   const [account, setAccount] = useState<WebAccount | null>(null);
   const [screen, setScreen] = useState<Screen>("chats");
-  const [settingsSection, setSettingsSection] = useState<SettingsSection>("models");
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>("account");
   const [login, setLogin] = useState("");
   const [password, setPassword] = useState("");
   const [appVersion, setAppVersion] = useState(APP_VERSION);

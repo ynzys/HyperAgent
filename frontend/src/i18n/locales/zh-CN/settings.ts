@@ -137,6 +137,8 @@ export const settings = {
   "settings.updateUrlInvalid": "更新源地址无效,请输入完整的 https:// 地址。",
   "settings.saveUpdateUrl": "保存更新源",
   "settings.saved": "已保存",
+  "settings.deleted": "已删除",
+  "settings.actionCompleted": "操作已完成",
   "settings.currentVersion": "当前版本",
   "settings.downloadPage": "查看最新安装包下载页",
   "settings.checkForUpdates": "检查更新",

@@ -2,6 +2,33 @@
   grid-template-columns: 252px minmax(0, 1fr);
 }
 
+.settings-action-feedback {
+  position: fixed;
+  z-index: 100;
+  bottom: max(20px, env(safe-area-inset-bottom));
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  max-width: min(360px, calc(100vw - 32px));
+  padding: 10px 14px;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md);
+  background: var(--surface-elevated);
+  color: var(--text-strong);
+  box-shadow: 0 8px 24px var(--shadow);
+  font-size: var(--font-size-control);
+  line-height: 1.4;
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+
+.settings-action-feedback svg {
+  flex: none;
+  color: var(--positive);
+}
+
 .settings-navigation {
   min-width: 0;
   padding: 16px 12px 0;

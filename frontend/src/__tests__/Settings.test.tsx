@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Settings } from "../Settings";
 import { SkillSettings } from "../SkillSettings";
-import { api, ApiError, type ModelCatalog, type ModelCapability, type PermissionPolicy, type Profile, type Project, type SkillCatalog } from "../api";
+import { ADMIN_ACTION_FEEDBACK_EVENT, api, ApiError, type ModelCatalog, type ModelCapability, type PermissionPolicy, type Profile, type Project, type SkillCatalog } from "../api";
 
 const profile: Profile = {
   id: "profile-1",
@@ -53,6 +53,17 @@ describe("Settings model capabilities", () => {
     vi.spyOn(api, "publisherServiceStatus").mockResolvedValue({ state: "stopped", port: 8770 });
     return render(<Settings profiles={[profile]} project={activeProject} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} onChatDensityChange={() => {}} onWebCapabilityDefaultsChange={() => {}} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onModelCapabilitySaved={onModelCapabilitySaved} onPermissionSaved={vi.fn()} />);
   }
+
+  it("announces successful admin actions in a transient status message", async () => {
+    const view = renderSettings();
+
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent(ADMIN_ACTION_FEEDBACK_EVENT, { detail: "saved" }));
+    });
+
+    expect(screen.getByRole("status")).toHaveTextContent("Saved");
+    view.unmount();
+  });
 
   it("labels visual input with its own source", async () => {
     vi.spyOn(api, "profileModels").mockResolvedValue({

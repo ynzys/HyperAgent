@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ADMIN_ACTION_FEEDBACK_EVENT } from "../api";
 import type { api as Api } from "../api";
 
 vi.mock("../product", async (importOriginal) => ({
@@ -103,6 +104,25 @@ const routes: RouteCase[] = [
 ];
 
 describe("Web configuration transport boundary", () => {
+  it("announces successful admin writes while leaving previews quiet", async () => {
+    const fetchMock = vi.fn(async (url: string) => new Response(JSON.stringify(
+      url.endsWith("/auth/csrf") ? { csrf_token: "csrf-settings" } : { provider: "duckduckgo" },
+    ), { status: 200 }));
+    const feedback = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    window.addEventListener(ADMIN_ACTION_FEEDBACK_EVENT, feedback);
+    try {
+      await api.saveWebSettings({ provider: "duckduckgo", max_search_calls_per_run: 8 });
+      expect(feedback).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ detail: "saved" }));
+      feedback.mockClear();
+
+      await api.previewProfileModels(profile);
+      expect(feedback).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener(ADMIN_ACTION_FEEDBACK_EVENT, feedback);
+    }
+  });
+
   it.each(routes)("%s %s uses Web session APIs exclusively", async (method, path, invoke) => {
     const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => new Response(JSON.stringify(
       url.endsWith("/auth/csrf") ? { csrf_token: "csrf-settings" } : { schedules: [], runs: [] },

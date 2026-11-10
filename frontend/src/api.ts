@@ -1025,6 +1025,28 @@ async function getRuntimeWriteToken() {
   return runtimeWriteTokenRequest;
 }
 
+export const ADMIN_ACTION_FEEDBACK_EVENT = "hydroagent:admin-action-feedback";
+export type AdminActionFeedbackKind = "saved" | "deleted" | "completed";
+
+function adminActionFeedbackKind(path: string, method: string, surface: "desktop" | "web-catalog" | "web-auth"): AdminActionFeedbackKind | null {
+  if (!WRITE_METHODS.has(method)) return null;
+  const route = path.split("?", 1)[0];
+  const adminRoute = surface === "web-auth"
+    ? route.startsWith("/admin/") || route.startsWith("/auth/admin/")
+    : surface === "web-catalog"
+      ? route.startsWith("/admin/") || route === "/models" || (/^\/models\/[^/]+(?:\/default|\/capabilities(?:\/auto)?)?$/.test(route) && !/^\/models\/(?:preview|detect-protocol)$/.test(route)) || route === "/context-settings" || /^\/(?:projects|conversations)\/[^/]+\/permission-policy$/.test(route)
+      : (/^\/(?:model-profiles|context-settings|application-settings|web-settings|publication-settings|environment-settings|audio-transcription-profiles|video-understanding-profiles|im\/channels|skills|agents|mcp)(?:\/|$)/.test(route) && !/^\/(?:model-profiles\/models\/(?:preview|detect-protocol)|skills\/choose-directory|agents\/choose-directory|mcp\/choose-file)$/.test(route)) || /^\/(?:projects|conversations)\/[^/]+\/permission-policy$/.test(route);
+  if (!adminRoute) return null;
+  if (method === "PUT" || method === "PATCH") return "saved";
+  if (method === "DELETE") return "deleted";
+  return "completed";
+}
+
+function publishAdminActionFeedback(path: string, method: string, surface: "desktop" | "web-catalog" | "web-auth") {
+  const kind = adminActionFeedbackKind(path, method, surface);
+  if (kind) window.dispatchEvent(new CustomEvent<AdminActionFeedbackKind>(ADMIN_ACTION_FEEDBACK_EVENT, { detail: kind }));
+}
+
 async function request<T>(path: string, init?: RequestInit, retried = false, alwaysToken = false, validate?: Validator<T>): Promise<T> {
   if (IS_WEB_MODE) throw new Error("Desktop Runtime APIs are unavailable in Web mode");
   const method = (init?.method || "GET").toUpperCase();
@@ -1040,7 +1062,9 @@ async function request<T>(path: string, init?: RequestInit, retried = false, alw
   }
   if (!response.ok) throw await runtimeError(response);
   const body = await response.json();
-  return validate ? validate(body) : body;
+  const result = validate ? validate(body) : body;
+  publishAdminActionFeedback(path, method, "desktop");
+  return result;
 }
 
 export type WebAccount = {
@@ -1129,7 +1153,9 @@ async function webAuthRequest<T>(path: string, init?: RequestInit): Promise<T> {
   try {
     const response = await webSessionFetch(`${API}/api/web/v1/auth${path}`, { ...init, signal: controller.signal });
     if (!response.ok) throw await runtimeError(response);
-    return await response.json() as T;
+    const result = await response.json() as T;
+    publishAdminActionFeedback(path, method, "web-auth");
+    return result;
   } catch (requestError) {
     if (requestError instanceof DOMException && requestError.name === "AbortError") {
       throw new Error(method === "POST" && path === "/register"
@@ -1145,7 +1171,9 @@ async function webAuthRequest<T>(path: string, init?: RequestInit): Promise<T> {
 async function webCatalogRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await webSessionFetch(`${API}/api/web/v1${path}`, init);
   if (!response.ok) throw await runtimeError(response);
-  return await response.json() as T;
+  const result = await response.json() as T;
+  publishAdminActionFeedback(path, (init?.method || "GET").toUpperCase(), "web-catalog");
+  return result;
 }
 
 function webProjectAsDesktopProject(project: WebProjectSummary): Project {

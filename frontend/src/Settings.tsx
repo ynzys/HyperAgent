@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Bot, Check, Clock, Copy, CornerDownLeft, ExternalLink, Eye, EyeOff, Gauge, Globe, Grid2X2Plus, Info, KeyRound, ListCollapse, LockKeyhole, LogOut, MessageSquare, Mic, Monitor, Moon, Palette, Rows3, Settings2, ShieldCheck, Sun, Trash2, Undo2, Zap, Download, Video, UserRound } from "lucide-react";
-import { api, ModelCatalog, ModelProvider, PermissionPolicy, Profile, Project, ProjectPermissionPreset, ProtocolProbeOutcome, RequestProtocol, TransportMode, WebSearchProvider, WebAccount, WebPublicationSettings, PublisherServiceStatus } from "./api";
+import { ADMIN_ACTION_FEEDBACK_EVENT, api, type AdminActionFeedbackKind, ModelCatalog, ModelProvider, PermissionPolicy, Profile, Project, ProjectPermissionPreset, ProtocolProbeOutcome, RequestProtocol, TransportMode, WebSearchProvider, WebAccount, WebPublicationSettings, PublisherServiceStatus } from "./api";
 import type { AccentPreference, ChatDensity, ThemePreference } from "./appearance-types";
 import type { WebCapabilityDefaults } from "./web-defaults";
 import { ModelCapabilityEditor } from "./ModelCapabilityEditor";
@@ -129,6 +129,8 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
     : t(preset === "controlled" ? "settings.permissionControlledDetail" : "settings.permissionFullAccessDetail");
   const [section, setSection] = useState<"models" | "context" | "web" | "im" | "audio" | "video" | "environment" | "permissions" | "skills" | "agents" | "mcp" | "schedules" | "appearance" | "updates" | "account" | "accessKeys" | "password" | "users" | "configManagement">(IS_WEB_MODE ? "account" : "models");
   const [managedAccountId, setManagedAccountId] = useState("");
+  const [actionFeedback, setActionFeedback] = useState<AdminActionFeedbackKind | null>(null);
+  const actionFeedbackTimer = useRef<number | null>(null);
   const settingsContentRef = useRef<HTMLElement | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(
     profiles.find((profile) => profile.is_default)?.id || profiles[0]?.id || null,
@@ -142,6 +144,22 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
   // and projects. Keep the desktop surface unchanged and let administrators
   // retain the full service-level settings surface.
   const userVisibleSections = new Set(["permissions", "appearance", "account", "accessKeys", "password", "schedules"]);
+
+  useEffect(() => {
+    const showFeedback = (event: Event) => {
+      setActionFeedback((event as CustomEvent<AdminActionFeedbackKind>).detail);
+      if (actionFeedbackTimer.current !== null) window.clearTimeout(actionFeedbackTimer.current);
+      actionFeedbackTimer.current = window.setTimeout(() => {
+        setActionFeedback(null);
+        actionFeedbackTimer.current = null;
+      }, 3000);
+    };
+    window.addEventListener(ADMIN_ACTION_FEEDBACK_EVENT, showFeedback);
+    return () => {
+      window.removeEventListener(ADMIN_ACTION_FEEDBACK_EVENT, showFeedback);
+      if (actionFeedbackTimer.current !== null) window.clearTimeout(actionFeedbackTimer.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (!IS_WEB_MODE || canManageServiceSettings || userVisibleSections.has(section)) return;
@@ -932,6 +950,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
   const canSaveConfiguration = Boolean(model.trim()) && (selected || !openAICompatible || catalogModelIds.length > 0);
 
   return <main className="shell settings-shell" data-theme={resolvedTheme} data-accent={accent}>
+    {actionFeedback && <div className="settings-action-feedback" role="status" aria-live="polite"><Check size={16} aria-hidden="true" /><span>{actionFeedback === "saved" ? t("settings.saved") : actionFeedback === "deleted" ? t("settings.deleted") : t("settings.actionCompleted")}</span></div>}
     <aside className="settings-navigation">
         <span className="settings-navigation-label">{t("settings.title")}</span>
         <nav className="settings-navigation-list" aria-label={t("settings.sections")}>

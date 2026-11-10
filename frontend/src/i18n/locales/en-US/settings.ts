@@ -137,6 +137,8 @@ export const settings = {
   "settings.updateUrlInvalid": "Invalid update source URL. Please enter a complete https:// address.",
   "settings.saveUpdateUrl": "Save update source",
   "settings.saved": "Saved",
+  "settings.deleted": "Deleted",
+  "settings.actionCompleted": "Action completed",
   "settings.currentVersion": "Current version",
   "settings.downloadPage": "View latest installer downloads",
   "settings.checkForUpdates": "Check for updates",

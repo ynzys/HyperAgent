@@ -6,6 +6,10 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.71] - 2026-11-10
+
+- Linux Web 安装器支持通过 `HYDROAGENT_WEB_CSRF_ORIGINS` 配置 App 来源，验证 HTTPS 格式后写入 `web.env`；升级时不传该变量会保留现有配置。
+
 ## [0.2.70] - 2026-11-10
 
 - 生产 Web 服务支持通过 `HYDROAGENT_WEB_CSRF_ORIGINS` 配置额外 HTTPS App 来源，并同步加入 CORS 与 CSRF 白名单。

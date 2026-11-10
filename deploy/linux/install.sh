@@ -11,6 +11,7 @@ PREFIX="${HYDROAGENT_WEB_PREFIX:-/opt/hydroagent-web}"
 STATE_ROOT="${HYDROAGENT_WEB_STATE_ROOT:-/var/lib/hydroagent-web}"
 LOG_ROOT="${HYDROAGENT_WEB_LOG_ROOT:-/var/log/hydroagent-web}"
 AUTO_INSTALL_CLAMAV="${HYDROAGENT_INSTALL_CLAMAV:-1}"
+INSTALL_CSRF_ORIGINS="${HYDROAGENT_WEB_CSRF_ORIGINS:-}"
 
 has_clamav_signatures() {
   local root
@@ -114,6 +115,32 @@ try:
 except ImportError as exc:
     raise SystemExit("Python venv module is required (install the matching python3.X-venv package)") from exc
 PY
+if [[ -n "${INSTALL_CSRF_ORIGINS}" ]]; then
+  python3 - "${INSTALL_CSRF_ORIGINS}" <<'PY'
+import sys
+from urllib.parse import urlsplit
+
+for value in sys.argv[1].split(","):
+    origin = value.strip()
+    try:
+        parsed = urlsplit(origin)
+        valid_port = parsed.port is None or 1 <= parsed.port <= 65535
+    except ValueError:
+        valid_port = False
+        parsed = urlsplit("")
+    if (
+        parsed.scheme != "https"
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.path
+        or parsed.query
+        or parsed.fragment
+        or not valid_port
+    ):
+        raise SystemExit(f"Invalid HTTPS origin in HYDROAGENT_WEB_CSRF_ORIGINS: {origin}")
+PY
+fi
 ensure_clamav
 
 if ! id hydroagent-web >/dev/null 2>&1; then
@@ -141,6 +168,25 @@ chown -R hydroagent-web:hydroagent-web "${STATE_ROOT}" "${LOG_ROOT}"
 install -d -m 0755 /etc/hydroagent-web /etc/systemd/system
 if [[ ! -f /etc/hydroagent-web/web.env ]]; then
   install -m 0640 -o root -g hydroagent-web "${PACKAGE_ROOT}/config/web.env.example" /etc/hydroagent-web/web.env
+fi
+if [[ -n "${INSTALL_CSRF_ORIGINS}" ]]; then
+  python3 - /etc/hydroagent-web/web.env "${INSTALL_CSRF_ORIGINS}" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+origins = ",".join(value.strip() for value in sys.argv[2].split(","))
+content = path.read_text(encoding="utf-8")
+lines = [
+    line for line in content.splitlines()
+    if not re.match(r"^\s*HYDROAGENT_WEB_CSRF_ORIGINS\s*=", line)
+]
+lines.append(f"HYDROAGENT_WEB_CSRF_ORIGINS={origins}")
+path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+PY
+  chown root:hydroagent-web /etc/hydroagent-web/web.env
+  chmod 0640 /etc/hydroagent-web/web.env
 fi
 install -m 0644 "${PACKAGE_ROOT}/systemd/hydroagent-publisher.service" /etc/systemd/system/hydroagent-publisher.service
 install -m 0644 "${PACKAGE_ROOT}/systemd/hydroagent-web.service" /etc/systemd/system/hydroagent-web.service

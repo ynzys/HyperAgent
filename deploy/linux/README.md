@@ -21,4 +21,12 @@ systemctl status hydroagent-web
 
 Web 与发布器分别由 `hydroagent-web.service` 和 `hydroagent-publisher.service` 管理。停止或重启 Web 服务会回收其 Run/MCP 子进程；已发布网站继续由独立发布器提供。需要停止发布器时执行 `systemctl stop hydroagent-publisher`。升级安装程序会重启发布器，并保留已发布的网站快照；卸载会停止两个服务，保留数据目录。
 
+安装或升级时，可以用 `HYDROAGENT_WEB_CSRF_ORIGINS` 为 App 指定额外的 HTTPS 来源；安装器会将其写入 `/etc/hydroagent-web/web.env`，并在启动服务前验证格式。多个来源用逗号分隔。示例：
+
+```bash
+sudo env HYDROAGENT_WEB_CSRF_ORIGINS=https://mobile.example.com ./install.sh
+```
+
+不传该变量时，安装器保留现有 `web.env` 配置。
+
 Web 启动入口为 SSE 等连接设置 10 秒退出等待上限；systemd 在 40 秒停止期限后回收剩余子进程。`HYDROAGENT_PUBLISH_SUPERVISED=1` 禁止 Web 服务在自身 cgroup 中派生独立发布器。发布路径/端口可通过 `HYDROAGENT_PUBLISH_DIR` / `HYDROAGENT_PUBLISH_PORT` 同时配置给两个 unit。

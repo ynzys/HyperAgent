@@ -1,13 +1,13 @@
 # HydroAgent 版本号规则
 
-HydroAgent 从 `0.1.0` 开始启用版本号规则。当前版本 `0.2.70` 是 `0.2.0` 运行时基线上的补丁版本，在生产 Web 服务中支持配置额外 HTTPS App 来源。
+HydroAgent 从 `0.1.0` 开始启用版本号规则。当前版本 `0.2.71` 是 `0.2.0` 运行时基线上的补丁版本，Linux Web 安装器支持设置 App 的额外 HTTPS 来源。
 
 ## 当前基线
 
-- 当前版本：`0.2.70`
+- 当前版本：`0.2.71`
 - 发布基线提交：`dfd9715`（HydroAgent 产品身份改名）
 - 最新桌面发布 tag：`v0.2.68`。
-- 最新 Web 发布 tag：`web-v0.2.70`。
+- 最新 Web 发布 tag：`web-v0.2.71`。
 - Changelog：[`CHANGELOG.md`](../CHANGELOG.md)
 
 ## 版本格式
@@ -21,6 +21,8 @@ MAJOR.MINOR.PATCH
 在 `0.x` 阶段，HydroAgent 仍处于产品边界快速收敛期，因此版本语义按下面规则执行。
 
 ## 递增规则
+
+- `0.2.71`：Linux Web 安装器支持通过 `HYDROAGENT_WEB_CSRF_ORIGINS` 配置 App 来源，验证 HTTPS 格式后写入 `web.env`；升级时不传该变量会保留现有配置。
 
 - `0.2.70`：生产 Web 服务支持通过 `HYDROAGENT_WEB_CSRF_ORIGINS` 配置额外 HTTPS App 来源，并同步加入 CORS 与 CSRF 白名单。
 

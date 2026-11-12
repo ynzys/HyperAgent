@@ -47,6 +47,7 @@ class ProjectPermissionPreset(StrEnum):
 class WebSearchProvider(StrEnum):
     DUCKDUCKGO = "duckduckgo"
     TAVILY = "tavily"
+    DEEPSEEK = "deepseek"
 
 
 DEFAULT_PROJECT_PERMISSION_PRESET = ProjectPermissionPreset.CONTROLLED

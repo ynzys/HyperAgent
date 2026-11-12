@@ -335,7 +335,7 @@ export type ContextSettings = { auto_compact_threshold: number };
 export type PermissionDecision = "allow" | "interrupt" | "deny";
 export type ExecutionBackend = "filesystem" | "local_shell";
 export type ProjectPermissionPreset = "controlled" | "full_access";
-export type WebSearchProvider = "duckduckgo" | "tavily";
+export type WebSearchProvider = "duckduckgo" | "tavily" | "deepseek";
 export type PermissionPolicy = {
   execution_backend: ExecutionBackend;
   filesystem_read: PermissionDecision;
@@ -355,6 +355,8 @@ export type WebSettings = {
   max_search_calls_per_run: number;
   tavily_api_key_configured: boolean;
   tavily_api_key_length: number;
+  deepseek_api_key_configured?: boolean;
+  deepseek_api_key_length?: number;
 };
 export type WebPublicationSettings = { mode: "local" | "ip" | "domain"; base_url: string };
 export type PublisherServiceStatus = {
@@ -1722,7 +1724,8 @@ export const api = {
   previewSchedule: (cron: string, timezone: string) => IS_WEB_MODE ? webCatalogRequest<{ next_runs: string[] }>(`/schedules/preview?cron=${encodeURIComponent(cron)}&timezone=${encodeURIComponent(timezone)}`) : request<{ next_runs: string[] }>(`/schedules/preview?cron=${encodeURIComponent(cron)}&timezone=${encodeURIComponent(timezone)}`),
   webSettings: () => IS_WEB_MODE ? webCatalogRequest<WebSettings>("/admin/settings/web") : request<WebSettings>("/web-settings"),
   tavilyApiKey: () => IS_WEB_MODE ? webCatalogRequest<{ api_key: string }>("/admin/settings/web/tavily-api-key", { cache: "no-store" }) : request<{ api_key: string }>("/web-settings/tavily-api-key", undefined, false, true),
-  saveWebSettings: (settings: { provider: WebSearchProvider; max_search_calls_per_run: number; tavily_api_key?: string; clear_tavily_api_key?: boolean }) => IS_WEB_MODE
+  deepseekApiKey: () => IS_WEB_MODE ? webCatalogRequest<{ api_key: string }>("/admin/settings/web/deepseek-api-key", { cache: "no-store" }) : request<{ api_key: string }>("/web-settings/deepseek-api-key", undefined, false, true),
+  saveWebSettings: (settings: { provider: WebSearchProvider; max_search_calls_per_run: number; tavily_api_key?: string; clear_tavily_api_key?: boolean; deepseek_api_key?: string; clear_deepseek_api_key?: boolean }) => IS_WEB_MODE
     ? webCatalogRequest<WebSettings>("/admin/settings/web", { method: "PUT", body: JSON.stringify(settings) })
     : request<WebSettings>("/web-settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settings) }),
   webPublicationSettings: () => IS_WEB_MODE ? webCatalogRequest<WebPublicationSettings>("/admin/settings/publishing") : request<WebPublicationSettings>("/publication-settings"),

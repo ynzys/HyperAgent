@@ -2,6 +2,7 @@ import httpx
 import pytest
 import socket
 import json
+from datetime import datetime, timedelta, timezone
 
 import app.web_access as web_access
 from app.models import PermissionPolicy, WebSearchProvider
@@ -251,6 +252,97 @@ def test_tavily_search_uses_managed_key_and_stable_result_contract(monkeypatch):
 def test_tavily_without_managed_key_returns_recoverable_configuration_error(monkeypatch):
     monkeypatch.delenv("TAVILY_API_KEY", raising=False)
     provider = WebProvider(search_provider=WebSearchProvider.TAVILY)
+    try:
+        result = provider.search("anything")
+    finally:
+        provider.close()
+
+    assert result["ok"] is False
+    assert result["error"]["code"] == "provider_not_configured"
+    assert "API key" in result["error"]["message"]
+
+
+def test_deepseek_search_uses_search_api_with_filters_and_stable_results(monkeypatch):
+    provider = WebProvider(search_provider=WebSearchProvider.DEEPSEEK)
+    captured: dict[str, object] = {}
+    payload = {
+        "results": [{
+            "title": "DeepSeek result",
+            "url": "https://example.com/article",
+            "summary": "A useful research summary.",
+        }],
+    }
+    response = _response(
+        "https://api.deepseek.com/v1/tools/search",
+        json.dumps(payload).encode("utf-8"),
+        headers={"content-type": "application/json"},
+    )
+
+    def fake_stream(method, url, **kwargs):
+        captured.update({"method": method, "url": url, "json": kwargs["json"], "headers": kwargs["headers"]})
+        return _StreamContext(response)
+
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "deepseek-secret")
+    monkeypatch.setattr(provider._client, "stream", fake_stream)
+    monkeypatch.setattr(web_access, "_validated_url", lambda value: value)
+    expected_after = (datetime.now(timezone.utc).date() - timedelta(days=7)).isoformat()
+    try:
+        result = provider.search("latest topic", max_results=3, domains=["example.com"], freshness="week")
+    finally:
+        provider.close()
+
+    assert captured["method"] == "POST"
+    assert captured["url"] == "https://api.deepseek.com/v1/tools/search"
+    assert captured["headers"]["Authorization"] == "Bearer deepseek-secret"
+    assert captured["json"] == {
+        "query": f"latest topic after:{expected_after} site:example.com",
+        "count": 3,
+        "need_content": False,
+    }
+    assert result == {
+        "query": "latest topic",
+        "results": [{"title": "DeepSeek result", "url": "https://example.com/article", "snippet": "A useful research summary."}],
+        "freshness": {"requested": "week", "applied": True, "provider_filter": f"after:{expected_after}"},
+    }
+
+
+def test_deepseek_open_uses_fetch_api_and_preserves_citation(monkeypatch):
+    provider = WebProvider(search_provider=WebSearchProvider.DEEPSEEK)
+    captured: dict[str, object] = {}
+    response = _response(
+        "https://api.deepseek.com/v1/tools/fetch",
+        json.dumps({"title": "Fetched page", "content": "# Fetched page\n\nReadable text."}).encode("utf-8"),
+        headers={"content-type": "application/json"},
+    )
+
+    def fake_stream(method, url, **kwargs):
+        captured.update({"method": method, "url": url, "json": kwargs["json"], "headers": kwargs["headers"]})
+        return _StreamContext(response)
+
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "deepseek-secret")
+    monkeypatch.setattr(provider._client, "stream", fake_stream)
+    monkeypatch.setattr(web_access, "_validated_url", lambda value: value)
+    try:
+        result = provider.open("https://93.184.216.34/article")
+    finally:
+        provider.close()
+
+    assert captured["method"] == "POST"
+    assert captured["url"] == "https://api.deepseek.com/v1/tools/fetch"
+    assert captured["json"] == {"url": "https://93.184.216.34/article"}
+    assert captured["headers"]["Authorization"] == "Bearer deepseek-secret"
+    assert result == {
+        "url": "https://93.184.216.34/article",
+        "title": "Fetched page",
+        "text": "# Fetched page Readable text.",
+        "truncated": False,
+        "citations": [{"url": "https://93.184.216.34/article", "title": "Fetched page"}],
+    }
+
+
+def test_deepseek_without_managed_key_returns_recoverable_configuration_error(monkeypatch):
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    provider = WebProvider(search_provider=WebSearchProvider.DEEPSEEK)
     try:
         result = provider.search("anything")
     finally:

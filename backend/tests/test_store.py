@@ -519,6 +519,36 @@ def test_schema_v10_adds_the_web_search_budget_with_a_safe_default(tmp_path: Pat
     assert migrated.application_settings().enable_general_purpose_subagent is False
 
 
+def test_existing_web_search_provider_constraint_accepts_deepseek_after_migration(tmp_path: Path):
+    database = tmp_path / "foundation.sqlite3"
+    connection = sqlite3.connect(database)
+    connection.executescript(
+        """
+        CREATE TABLE application_settings (
+          singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+          default_web_url TEXT NOT NULL,
+          default_project_permission_preset TEXT NOT NULL DEFAULT 'controlled',
+          web_search_max_calls_per_run INTEGER NOT NULL DEFAULT 8,
+          web_search_provider TEXT NOT NULL DEFAULT 'duckduckgo' CHECK (web_search_provider IN ('duckduckgo', 'tavily')),
+          enable_general_purpose_subagent INTEGER NOT NULL DEFAULT 0 CHECK (enable_general_purpose_subagent IN (0, 1)),
+          persist_im_bindings INTEGER NOT NULL DEFAULT 0 CHECK (persist_im_bindings IN (0, 1)),
+          updated_at TEXT NOT NULL
+        );
+        INSERT INTO application_settings VALUES (1, 'https://www.baidu.com', 'controlled', 8, 'tavily', 0, 0, '2026-01-01T00:00:00Z');
+        PRAGMA user_version = 30;
+        """
+    )
+    connection.close()
+
+    migrated = Store(database)
+    try:
+        assert migrated.application_settings().web_search_provider.value == "tavily"
+        saved = migrated.save_application_settings(web_search_provider="deepseek")
+        assert saved.web_search_provider.value == "deepseek"
+    finally:
+        migrated.close()
+
+
 def test_store_close_releases_the_current_thread_connection(tmp_path: Path):
     store = Store(tmp_path / "foundation.sqlite3")
     connection = store.conn

@@ -102,7 +102,7 @@ from .service import CheckpointCleanupError, RuntimeService
 from .schedules import CronExpression, ScheduleScheduler, parse_cron
 from .skills import SkillManager
 from .store import Store
-from .web_access import TAVILY_API_KEY_ENV
+from .web_access import DEEPSEEK_API_KEY_ENV, TAVILY_API_KEY_ENV
 from .web_mode import WebConfigurationError, WebModeConfig, create_web_project_directory, web_mode_enabled
 from .web_process import WebProcessLock, WebProcessLockError
 from .web_static import mount_web_static
@@ -1717,7 +1717,7 @@ class ApplicationSettingsRequest(BaseModel):
 
 
 class WebSettingsRequest(BaseModel):
-    """Non-secret Web Access settings plus an optional one-way Tavily key update."""
+    """Non-secret Web Access settings plus optional search-provider key updates."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -1725,6 +1725,8 @@ class WebSettingsRequest(BaseModel):
     max_search_calls_per_run: int = Field(ge=1, le=MAX_WEB_SEARCH_MAX_CALLS_PER_RUN)
     tavily_api_key: str | None = Field(default=None, max_length=512)
     clear_tavily_api_key: bool = False
+    deepseek_api_key: str | None = Field(default=None, max_length=512)
+    clear_deepseek_api_key: bool = False
 
     @field_validator("tavily_api_key")
     @classmethod
@@ -1736,10 +1738,22 @@ class WebSettingsRequest(BaseModel):
             raise ValueError("Tavily API key must not be empty")
         return normalized
 
+    @field_validator("deepseek_api_key")
+    @classmethod
+    def validate_deepseek_api_key(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("DeepSeek API key must not be empty")
+        return normalized
+
     @model_validator(mode="after")
     def validate_key_update(self):
         if self.tavily_api_key is not None and self.clear_tavily_api_key:
             raise ValueError("Provide a Tavily API key or clear the existing key, not both")
+        if self.deepseek_api_key is not None and self.clear_deepseek_api_key:
+            raise ValueError("Provide a DeepSeek API key or clear the existing key, not both")
         return self
 
 
@@ -2231,9 +2245,21 @@ def tavily_api_key(request: Request):
     return JSONResponse({"api_key": local_env.value(TAVILY_API_KEY_ENV)}, headers={"Cache-Control": "no-store"})
 
 
+@app.get("/web-settings/deepseek-api-key")
+def deepseek_api_key(request: Request):
+    if not WEB_MODE:
+        provided_token = request.headers.get(RUNTIME_WRITE_TOKEN_HEADER, "")
+        if not secrets.compare_digest(provided_token, RUNTIME_WRITE_TOKEN):
+            raise HTTPException(403, "Runtime request token is required")
+    if not local_env.configured(DEEPSEEK_API_KEY_ENV):
+        raise HTTPException(404, "DeepSeek API key is not configured")
+    return JSONResponse({"api_key": local_env.value(DEEPSEEK_API_KEY_ENV)}, headers={"Cache-Control": "no-store"})
+
+
 @app.put("/web-settings")
 def save_web_settings(body: WebSettingsRequest):
     current_key_configured = local_env.configured(TAVILY_API_KEY_ENV)
+    current_deepseek_key_configured = local_env.configured(DEEPSEEK_API_KEY_ENV)
     next_key_configured = (
         True
         if body.tavily_api_key is not None
@@ -2243,11 +2269,24 @@ def save_web_settings(body: WebSettingsRequest):
     )
     if body.provider is WebSearchProvider.TAVILY and not next_key_configured:
         raise HTTPException(422, "Tavily API key must be configured before selecting Tavily")
+    next_deepseek_key_configured = (
+        True
+        if body.deepseek_api_key is not None
+        else False
+        if body.clear_deepseek_api_key
+        else current_deepseek_key_configured
+    )
+    if body.provider is WebSearchProvider.DEEPSEEK and not next_deepseek_key_configured:
+        raise HTTPException(422, "DeepSeek API key must be configured before selecting DeepSeek")
     try:
         if body.tavily_api_key is not None:
             local_env.set(TAVILY_API_KEY_ENV, body.tavily_api_key)
         elif body.clear_tavily_api_key:
             local_env.remove(TAVILY_API_KEY_ENV)
+        if body.deepseek_api_key is not None:
+            local_env.set(DEEPSEEK_API_KEY_ENV, body.deepseek_api_key)
+        elif body.clear_deepseek_api_key:
+            local_env.remove(DEEPSEEK_API_KEY_ENV)
         store.save_application_settings(
             web_search_max_calls_per_run=body.max_search_calls_per_run,
             web_search_provider=body.provider,
@@ -2288,6 +2327,7 @@ def _dedicated_environment_names() -> set[str]:
     )
     return {
         TAVILY_API_KEY_ENV,
+        DEEPSEEK_API_KEY_ENV,
         *(profile.api_key_env for profile in store.model_profiles() if profile.api_key_env),
         *im_secret_names,
     }

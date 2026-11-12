@@ -821,6 +821,35 @@ describe("Settings model capabilities", () => {
     expect(screen.getByLabelText("Tavily API key", { selector: "input" })).not.toHaveValue("test-tavily-key");
   });
 
+  it("stores a DeepSeek search key and links to the key page", async () => {
+    vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
+    vi.spyOn(api, "applicationSettings").mockResolvedValue({ default_web_url: "https://www.baidu.com", web_search_max_calls_per_run: 8 });
+    vi.spyOn(api, "webSettings").mockResolvedValue({
+      provider: "duckduckgo", max_search_calls_per_run: 8, tavily_api_key_configured: false, tavily_api_key_length: 0,
+      deepseek_api_key_configured: false, deepseek_api_key_length: 0,
+    });
+    const saveWebSettings = vi.spyOn(api, "saveWebSettings").mockResolvedValue({
+      provider: "deepseek", max_search_calls_per_run: 8, tavily_api_key_configured: false, tavily_api_key_length: 0,
+      deepseek_api_key_configured: true, deepseek_api_key_length: "test-deepseek-key".length,
+    });
+    const openExternalUrl = vi.spyOn(api, "openExternalUrl").mockResolvedValue({ ok: true });
+    renderSettings();
+
+    fireEvent.click(screen.getByRole("button", { name: "Web features" }));
+    fireEvent.change(await screen.findByLabelText("Search provider"), { target: { value: "deepseek" } });
+    fireEvent.click(screen.getByRole("button", { name: "Get a DeepSeek API key" }));
+    await waitFor(() => expect(openExternalUrl).toHaveBeenCalledWith("https://platform.deepseek.com/api_keys"));
+    fireEvent.change(screen.getByLabelText("DeepSeek API key", { selector: "input" }), { target: { value: "test-deepseek-key" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save Web Access settings" }));
+
+    await waitFor(() => expect(saveWebSettings).toHaveBeenCalledWith({
+      provider: "deepseek",
+      max_search_calls_per_run: 8,
+      deepseek_api_key: "test-deepseek-key",
+    }));
+    expect(screen.getByLabelText("DeepSeek API key", { selector: "input" })).not.toHaveValue("test-deepseek-key");
+  });
+
   it("keeps a saved Tavily key masked while allowing controlled copy and reveal", async () => {
     vi.spyOn(api, "profileModels").mockResolvedValue(catalog);
     vi.spyOn(api, "applicationSettings").mockResolvedValue({ default_web_url: "https://www.baidu.com", web_search_max_calls_per_run: 8 });

@@ -87,16 +87,18 @@ def test_user_agent_catalog_and_api_key_preserve_agent_scope(settings_client, tm
     assert client.get(f"{PREFIX}/admin/settings/web/tavily-api-key", headers=headers).status_code == 403
 
 
-@pytest.mark.parametrize("kind", ["model", "audio", "video", "tavily"])
+@pytest.mark.parametrize("kind", ["model", "audio", "video", "tavily", "deepseek"])
 def test_saved_provider_secrets_are_admin_only_and_never_cached(settings_client, monkeypatch, kind):
     client, identity, runtime = settings_client
     monkeypatch.setattr(os, "environ", dict(os.environ))
     admin_id = login(client, identity)
-    if kind == "tavily":
+    if kind in {"tavily", "deepseek"}:
+        provider_key = "deepseek" if kind == "deepseek" else "tavily"
+        key_field = f"{provider_key}_api_key"
         response = client.put(f"{PREFIX}/admin/settings/web", headers=csrf(client), json={
-            "provider": "tavily", "max_search_calls_per_run": 8, "tavily_api_key": "saved-private-key",
+            "provider": provider_key, "max_search_calls_per_run": 8, key_field: "saved-private-key",
         })
-        path = "/admin/settings/web/tavily-api-key"
+        path = f"/admin/settings/web/{provider_key}-api-key"
     else:
         root = "/models" if kind == "model" else f"/admin/settings/{kind}-profiles"
         response = client.post(f"{PREFIX}{root}", headers=csrf(client), json={
@@ -111,7 +113,7 @@ def test_saved_provider_secrets_are_admin_only_and_never_cached(settings_client,
     assert secret.status_code == 200, secret.text
     assert secret.json() == {"api_key": "saved-private-key"}
     assert secret.headers["cache-control"] == "private, no-store"
-    if kind != "tavily":
+    if kind not in {"tavily", "deepseek"}:
         assert client.get(f"{PREFIX}{root}/missing/api-key").status_code == 404
     login(client, identity, "user")
     denied = client.get(f"{PREFIX}{path}")

@@ -13,7 +13,7 @@ from collections.abc import Callable
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from .web_access import TAVILY_API_KEY_ENV
+from .web_access import DEEPSEEK_API_KEY_ENV, TAVILY_API_KEY_ENV
 
 
 def agent_use_catalog(
@@ -78,7 +78,7 @@ def register_web_settings_extensions(
 
     async def secret_response(request: Request, kind: str, profile_id: str | None = None):
         await require_admin(request)
-        if env is None or (kind != "tavily" and runtime is None):
+        if env is None or (kind not in {"tavily", "deepseek"} and runtime is None):
             raise HTTPException(503, "Credential settings are unavailable")
         try:
             if kind == "model":
@@ -90,6 +90,11 @@ def register_web_settings_extensions(
             elif kind == "video":
                 profile = await asyncio.to_thread(runtime.video_understanding_profile, profile_id)
                 name = profile["api_key_env"]
+            elif kind == "ocr":
+                profile = await asyncio.to_thread(runtime.ocr_profile, profile_id)
+                name = profile["api_key_env"]
+            elif kind == "deepseek":
+                name = DEEPSEEK_API_KEY_ENV
             else:
                 name = TAVILY_API_KEY_ENV
         except KeyError as exc:
@@ -111,6 +116,10 @@ def register_web_settings_extensions(
     @router.get("/admin/settings/web/tavily-api-key")
     async def tavily_api_key(request: Request):
         return await secret_response(request, "tavily")
+
+    @router.get("/admin/settings/web/deepseek-api-key")
+    async def deepseek_api_key(request: Request):
+        return await secret_response(request, "deepseek")
 
     @router.get("/admin/accounts/{account_id}/projects")
     async def account_projects(account_id: str, request: Request):

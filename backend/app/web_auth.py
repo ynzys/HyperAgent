@@ -60,7 +60,7 @@ from .models import (
     is_openai_compatible_provider, normalize_model_provider, normalize_profile_base_url,
     normalize_request_protocol_for_provider, normalize_transport_settings, official_base_url_for_provider,
 )
-from .web_access import TAVILY_API_KEY_ENV
+from .web_access import DEEPSEEK_API_KEY_ENV, TAVILY_API_KEY_ENV
 from .web_project_resources import WebProjectResourceAccess
 from .web_authorization import WebAuthorizationService
 from .web_model_scopes import effective_model_scope_keys, model_scope_key
@@ -321,11 +321,15 @@ class WebSettingsBody(BaseModel):
     max_search_calls_per_run: int = Field(ge=1, le=MAX_WEB_SEARCH_MAX_CALLS_PER_RUN)
     tavily_api_key: str | None = Field(default=None, min_length=1, max_length=512)
     clear_tavily_api_key: bool = False
+    deepseek_api_key: str | None = Field(default=None, min_length=1, max_length=512)
+    clear_deepseek_api_key: bool = False
 
     @model_validator(mode="after")
     def validate_key_update(self):
         if self.tavily_api_key is not None and self.clear_tavily_api_key:
             raise ValueError("Provide a Tavily API key or clear the existing key, not both")
+        if self.deepseek_api_key is not None and self.clear_deepseek_api_key:
+            raise ValueError("Provide a DeepSeek API key or clear the existing key, not both")
         return self
 
 
@@ -2182,11 +2186,14 @@ def create_web_auth_router(
             raise HTTPException(503, "Web settings are unavailable")
         settings = runtime_store.application_settings()
         tavily_api_key = env_store.value(TAVILY_API_KEY_ENV)
+        deepseek_api_key = env_store.value(DEEPSEEK_API_KEY_ENV)
         return {
             "provider": settings.web_search_provider.value,
             "max_search_calls_per_run": settings.web_search_max_calls_per_run,
             "tavily_api_key_configured": bool(tavily_api_key),
             "tavily_api_key_length": len(tavily_api_key),
+            "deepseek_api_key_configured": bool(deepseek_api_key),
+            "deepseek_api_key_length": len(deepseek_api_key),
         }
 
     @catalog_router.get("/admin/settings/web")
@@ -2205,11 +2212,19 @@ def create_web_auth_router(
         next_key_configured = True if body.tavily_api_key is not None else False if body.clear_tavily_api_key else current_key_configured
         if body.provider is WebSearchProvider.TAVILY and not next_key_configured:
             raise HTTPException(422, "Tavily API key must be configured before selecting Tavily")
+        current_deepseek_key_configured = bool(env_store.value(DEEPSEEK_API_KEY_ENV))
+        next_deepseek_key_configured = True if body.deepseek_api_key is not None else False if body.clear_deepseek_api_key else current_deepseek_key_configured
+        if body.provider is WebSearchProvider.DEEPSEEK and not next_deepseek_key_configured:
+            raise HTTPException(422, "DeepSeek API key must be configured before selecting DeepSeek")
         try:
             if body.tavily_api_key is not None:
                 env_store.set(TAVILY_API_KEY_ENV, body.tavily_api_key)
             elif body.clear_tavily_api_key:
                 env_store.remove(TAVILY_API_KEY_ENV)
+            if body.deepseek_api_key is not None:
+                env_store.set(DEEPSEEK_API_KEY_ENV, body.deepseek_api_key)
+            elif body.clear_deepseek_api_key:
+                env_store.remove(DEEPSEEK_API_KEY_ENV)
             await asyncio.to_thread(runtime_store.save_application_settings,
                 web_search_max_calls_per_run=body.max_search_calls_per_run,
                 web_search_provider=body.provider)

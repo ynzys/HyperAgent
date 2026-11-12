@@ -15,6 +15,7 @@ import re
 import socket
 import threading
 from collections.abc import Iterable
+from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from typing import Any
 from urllib.parse import parse_qs, quote_plus, unquote, urljoin, urlsplit, urlunsplit
@@ -34,6 +35,7 @@ from .models import (
 
 WEB_ACCESS_CAPABILITY = "builtin:web-access"
 TAVILY_API_KEY_ENV = "TAVILY_API_KEY"
+DEEPSEEK_API_KEY_ENV = "DEEPSEEK_API_KEY"
 WEB_SEARCH_TOOL_NAME = "web_search"
 WEB_OPEN_TOOL_NAME = "web_open"
 WEB_ACCESS_SYSTEM_INSTRUCTION = (
@@ -46,6 +48,8 @@ WEB_ACCESS_SYSTEM_INSTRUCTION = (
 
 _DUCKDUCKGO_SEARCH_ENDPOINT = "https://html.duckduckgo.com/html/"
 _TAVILY_SEARCH_ENDPOINT = "https://api.tavily.com/search"
+_DEEPSEEK_SEARCH_ENDPOINT = "https://api.deepseek.com/v1/tools/search"
+_DEEPSEEK_FETCH_ENDPOINT = "https://api.deepseek.com/v1/tools/fetch"
 _MAX_REDIRECTS = 4
 _MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 _DEFAULT_OPEN_CHARS = 12_000
@@ -501,7 +505,10 @@ class WebProvider:
             content, truncated = self._read_limited_response(response)
         if truncated:
             raise WebAccessError("Tavily search response exceeds the 2 MB limit")
-        data = json.loads(self._decode(response, content))
+        try:
+            data = json.loads(self._decode(response, content))
+        except ValueError as exc:
+            raise WebAccessError("Tavily returned an invalid JSON response") from exc
         if not isinstance(data, dict) or not isinstance(data.get("results"), list):
             raise WebAccessError("Tavily returned an invalid search response")
         results: list[dict[str, str]] = []
@@ -510,6 +517,77 @@ class WebProvider:
                 continue
             title = _normalize_text(str(item.get("title") or ""))
             snippet = _normalize_text(str(item.get("content") or ""))
+            raw_url = item.get("url")
+            if not isinstance(raw_url, str):
+                continue
+            try:
+                result_url = _validated_url(raw_url)
+            except (WebAccessError, TimeoutError):
+                continue
+            if domains:
+                host = (urlsplit(result_url).hostname or "").lower().rstrip(".")
+                if not any(host == domain or host.endswith(f".{domain}") for domain in domains):
+                    continue
+            if title and not any(result["url"] == result_url for result in results):
+                results.append({"title": title, "url": result_url, "snippet": snippet})
+            if len(results) >= max_results:
+                break
+        return results
+
+    def _deepseek_api_request(self, endpoint: str, payload: dict[str, Any]) -> dict[str, Any]:
+        api_key = os.environ.get(DEEPSEEK_API_KEY_ENV, "").strip()
+        if not api_key:
+            raise WebProviderConfigurationError(
+                "DeepSeek is selected but its API key is not configured; add it in Settings or select another provider"
+            )
+        with self._client.stream(
+            "POST",
+            _validated_url(endpoint),
+            json=payload,
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json", "Accept": "application/json"},
+        ) as response:
+            if not self._trust_env:
+                _validate_response_peer(response)
+            response.raise_for_status()
+            content, truncated = self._read_limited_response(response)
+        if truncated:
+            raise WebAccessError("DeepSeek returned a response larger than the 2 MB limit")
+        try:
+            data = json.loads(self._decode(response, content))
+        except ValueError as exc:
+            raise WebAccessError("DeepSeek returned an invalid JSON response") from exc
+        if not isinstance(data, dict):
+            raise WebAccessError("DeepSeek returned an invalid response")
+        return data
+
+    def _search_deepseek(
+        self,
+        query: str,
+        *,
+        max_results: int,
+        domains: list[str],
+        freshness_filter: str | None,
+    ) -> list[dict[str, str]]:
+        query_parts = [query]
+        if freshness_filter:
+            query_parts.append(freshness_filter)
+        if domains:
+            query_parts.append(" OR ".join(f"site:{domain}" for domain in domains))
+        search_query = " ".join(query_parts)
+        if len(search_query) > 128:
+            raise WebAccessError("DeepSeek search queries, including filters, cannot exceed 128 characters")
+        data = self._deepseek_api_request(
+            _DEEPSEEK_SEARCH_ENDPOINT,
+            {"query": search_query, "count": max_results, "need_content": False},
+        )
+        if not isinstance(data.get("results"), list):
+            raise WebAccessError("DeepSeek returned an invalid search response")
+        results: list[dict[str, str]] = []
+        for item in data["results"]:
+            if not isinstance(item, dict):
+                continue
+            title = _normalize_text(str(item.get("title") or ""))
+            snippet = _normalize_text(str(item.get("summary") or item.get("snippet") or ""))
             raw_url = item.get("url")
             if not isinstance(raw_url, str):
                 continue
@@ -547,11 +625,14 @@ class WebProvider:
         if isinstance(freshness, str):
             freshness_key = re.sub(r"[\s_-]+", "", freshness.strip().lower())
         freshness_value = _FRESHNESS_FILTERS.get(freshness_key)
-        provider_freshness = (
-            {"d": "day", "w": "week", "m": "month", "y": "year"}.get(freshness_value)
-            if self._search_provider is WebSearchProvider.TAVILY
-            else freshness_value
-        )
+        provider_freshness = freshness_value
+        deepseek_freshness_filter = None
+        if self._search_provider is WebSearchProvider.TAVILY:
+            provider_freshness = {"d": "day", "w": "week", "m": "month", "y": "year"}.get(freshness_value)
+        elif self._search_provider is WebSearchProvider.DEEPSEEK and freshness_value:
+            days = {"d": 1, "w": 7, "m": 30, "y": 365}[freshness_value]
+            deepseek_freshness_filter = f"after:{(datetime.now(timezone.utc).date() - timedelta(days=days)).isoformat()}"
+            provider_freshness = deepseek_freshness_filter
         freshness_status = {
             "requested": freshness.strip() if isinstance(freshness, str) and freshness.strip() else None,
             "applied": provider_freshness is not None,
@@ -561,14 +642,19 @@ class WebProvider:
             normalized_query = _normalize_text(query)
             if not normalized_query:
                 raise WebAccessError("Search query must not be empty")
-            if len(normalized_query) > 500:
-                raise WebAccessError("Search query exceeds the 500 character limit")
+            max_query_length = 128 if self._search_provider is WebSearchProvider.DEEPSEEK else 500
+            if len(normalized_query) > max_query_length:
+                raise WebAccessError(f"Search query exceeds the {max_query_length} character limit")
             if not isinstance(max_results, int) or isinstance(max_results, bool) or not 1 <= max_results <= _MAX_SEARCH_RESULTS:
                 raise WebAccessError(f"max_results must be an integer from 1 to {_MAX_SEARCH_RESULTS}")
             normalized_domains = _validated_domains(domains)
             if self._search_provider is WebSearchProvider.TAVILY and not os.environ.get(TAVILY_API_KEY_ENV, "").strip():
                 raise WebProviderConfigurationError(
                     "Tavily is selected but its API key is not configured; add it in Settings or select DuckDuckGo"
+                )
+            if self._search_provider is WebSearchProvider.DEEPSEEK and not os.environ.get(DEEPSEEK_API_KEY_ENV, "").strip():
+                raise WebProviderConfigurationError(
+                    "DeepSeek is selected but its API key is not configured; add it in Settings or select another provider"
                 )
 
             if not self._reserve_search_call():
@@ -582,6 +668,13 @@ class WebProvider:
                     max_results=max_results,
                     domains=normalized_domains,
                     freshness=provider_freshness,
+                )
+            elif self._search_provider is WebSearchProvider.DEEPSEEK:
+                results = self._search_deepseek(
+                    normalized_query,
+                    max_results=max_results,
+                    domains=normalized_domains,
+                    freshness_filter=deepseek_freshness_filter,
                 )
             else:
                 query_with_domains = " ".join([normalized_query, *(f"site:{domain}" for domain in normalized_domains)])
@@ -625,6 +718,25 @@ class WebProvider:
         try:
             if not isinstance(max_chars, int) or isinstance(max_chars, bool) or not 1 <= max_chars <= _MAX_OPEN_CHARS:
                 raise WebAccessError(f"max_chars must be an integer from 1 to {_MAX_OPEN_CHARS}")
+            if self._search_provider is WebSearchProvider.DEEPSEEK:
+                page_url = _validated_url(url)
+                data = self._deepseek_api_request(_DEEPSEEK_FETCH_ENDPOINT, {"url": page_url})
+                title = _normalize_text(str(data.get("title") or "")) or None
+                text = data.get("content")
+                if not isinstance(text, str) or not text:
+                    raise WebAccessError("DeepSeek could not retrieve readable page content")
+                text = _normalize_text(text)
+                text_truncated = len(text) > max_chars
+                if text_truncated:
+                    text = text[:max_chars].rstrip()
+                self._audit("open", status="completed", url=_audit_url(page_url), truncated=text_truncated)
+                return {
+                    "url": page_url,
+                    "title": title,
+                    "text": text,
+                    "truncated": text_truncated,
+                    "citations": [{"url": page_url, **({"title": title} if title else {})}],
+                }
             response, content, body_truncated = self._fetch(url)
         except (WebAccessError, httpx.HTTPError, TimeoutError) as exc:
             failure = _tool_failure(exc, url=url)

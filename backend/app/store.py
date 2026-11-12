@@ -267,7 +267,7 @@ class Store:
               singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
               default_web_url TEXT NOT NULL, default_project_permission_preset TEXT NOT NULL DEFAULT 'controlled',
               web_search_max_calls_per_run INTEGER NOT NULL DEFAULT 8,
-              web_search_provider TEXT NOT NULL DEFAULT 'duckduckgo' CHECK (web_search_provider IN ('duckduckgo', 'tavily')),
+              web_search_provider TEXT NOT NULL DEFAULT 'duckduckgo' CHECK (web_search_provider IN ('duckduckgo', 'tavily', 'deepseek')),
               enable_general_purpose_subagent INTEGER NOT NULL DEFAULT 0 CHECK (enable_general_purpose_subagent IN (0, 1)),
               persist_im_bindings INTEGER NOT NULL DEFAULT 0 CHECK (persist_im_bindings IN (0, 1)),
               updated_at TEXT NOT NULL
@@ -546,6 +546,7 @@ class Store:
             self._backfill_manual_vision_source()
         if version < 19:
             self._migrate_application_settings_im_bindings()
+        self._migrate_application_settings_deepseek_provider()
         if version < 21:
             self._migrate_im_delivery_outbox()
         if version < 22:
@@ -1037,6 +1038,37 @@ class Store:
             self.conn.execute(
                 "ALTER TABLE application_settings ADD COLUMN web_search_provider TEXT NOT NULL DEFAULT 'duckduckgo'"
             )
+
+    def _migrate_application_settings_deepseek_provider(self) -> None:
+        """Allow DeepSeek in the provider CHECK constraint on existing databases."""
+
+        row = self.conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'application_settings'"
+        ).fetchone()
+        if not row or "deepseek" in (row["sql"] or "").lower():
+            return
+        self.conn.execute("ALTER TABLE application_settings RENAME TO application_settings_legacy")
+        self.conn.execute(
+            """CREATE TABLE application_settings (
+              singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+              default_web_url TEXT NOT NULL,
+              default_project_permission_preset TEXT NOT NULL DEFAULT 'controlled',
+              web_search_max_calls_per_run INTEGER NOT NULL DEFAULT 8,
+              web_search_provider TEXT NOT NULL DEFAULT 'duckduckgo' CHECK (web_search_provider IN ('duckduckgo', 'tavily', 'deepseek')),
+              enable_general_purpose_subagent INTEGER NOT NULL DEFAULT 0 CHECK (enable_general_purpose_subagent IN (0, 1)),
+              persist_im_bindings INTEGER NOT NULL DEFAULT 0 CHECK (persist_im_bindings IN (0, 1)),
+              updated_at TEXT NOT NULL
+            )"""
+        )
+        self.conn.execute(
+            """INSERT INTO application_settings
+               (singleton, default_web_url, default_project_permission_preset, web_search_max_calls_per_run,
+                web_search_provider, enable_general_purpose_subagent, persist_im_bindings, updated_at)
+               SELECT singleton, default_web_url, default_project_permission_preset, web_search_max_calls_per_run,
+                      web_search_provider, enable_general_purpose_subagent, persist_im_bindings, updated_at
+               FROM application_settings_legacy"""
+        )
+        self.conn.execute("DROP TABLE application_settings_legacy")
 
     def _migrate_application_settings_general_purpose_subagent(self) -> None:
         """Add the opt-in Deep Agents default worker, off unless the user enables it."""

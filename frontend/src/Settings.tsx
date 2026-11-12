@@ -221,6 +221,13 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
   const [tavilyApiKeyVisible, setTavilyApiKeyVisible] = useState(false);
   const [tavilyApiKeyCopied, setTavilyApiKeyCopied] = useState(false);
   const [clearTavilyApiKey, setClearTavilyApiKey] = useState(false);
+  const [deepseekApiKey, setDeepseekApiKey] = useState("");
+  const [deepseekApiKeyConfigured, setDeepseekApiKeyConfigured] = useState(false);
+  const [deepseekApiKeyLength, setDeepseekApiKeyLength] = useState(0);
+  const [deepseekApiKeyMasked, setDeepseekApiKeyMasked] = useState(false);
+  const [deepseekApiKeyVisible, setDeepseekApiKeyVisible] = useState(false);
+  const [deepseekApiKeyCopied, setDeepseekApiKeyCopied] = useState(false);
+  const [clearDeepseekApiKey, setClearDeepseekApiKey] = useState(false);
   const [environmentVariables, setEnvironmentVariables] = useState<Array<{ name: string; configured: boolean; value_length: number }>>([]);
   const [revealedEnvironmentValues, setRevealedEnvironmentValues] = useState<Record<string, string>>({});
   const [environmentValueLoading, setEnvironmentValueLoading] = useState<Record<string, boolean>>({});
@@ -356,6 +363,15 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
         setTavilyApiKeyVisible(false);
         setTavilyApiKeyCopied(false);
         setClearTavilyApiKey(false);
+        const deepseekConfigured = settings.deepseek_api_key_configured ?? false;
+        const deepseekLength = settings.deepseek_api_key_length ?? 0;
+        setDeepseekApiKeyConfigured(deepseekConfigured);
+        setDeepseekApiKeyLength(deepseekLength);
+        setDeepseekApiKey(deepseekConfigured ? apiKeyMask(deepseekLength) : "");
+        setDeepseekApiKeyMasked(deepseekConfigured);
+        setDeepseekApiKeyVisible(false);
+        setDeepseekApiKeyCopied(false);
+        setClearDeepseekApiKey(false);
         setWebSettingsError(null);
       })
       .catch((reason) => { if (!disposed) setWebSettingsError((reason as Error).message); })
@@ -717,6 +733,50 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
     setTavilyApiKeyVisible(true);
   }
 
+  function beginDeepseekApiKeyEdit() {
+    if (deepseekApiKeyMasked) {
+      setDeepseekApiKey("");
+      setDeepseekApiKeyMasked(false);
+      setDeepseekApiKeyVisible(false);
+    }
+  }
+
+  function restoreDeepseekApiKeyMask() {
+    if (!deepseekApiKey && deepseekApiKeyConfigured) {
+      setDeepseekApiKey(apiKeyMask(deepseekApiKeyLength));
+      setDeepseekApiKeyMasked(true);
+      setDeepseekApiKeyVisible(false);
+    }
+  }
+
+  async function copyDeepseekApiKey() {
+    if (!deepseekApiKey) return;
+    try {
+      const keyToCopy = deepseekApiKeyMasked ? (await api.deepseekApiKey()).api_key : deepseekApiKey;
+      await navigator.clipboard.writeText(keyToCopy);
+      setDeepseekApiKeyCopied(true);
+      setTimeout(() => setDeepseekApiKeyCopied(false), 2000);
+    } catch (reason) {
+      setWebSettingsError((reason as Error).message);
+    }
+  }
+
+  async function toggleDeepseekApiKeyVisible() {
+    if (deepseekApiKeyVisible) {
+      setDeepseekApiKeyVisible(false);
+      return;
+    }
+    if (deepseekApiKeyMasked) {
+      try {
+        setDeepseekApiKey((await api.deepseekApiKey()).api_key);
+      } catch (reason) {
+        setWebSettingsError((reason as Error).message);
+        return;
+      }
+    }
+    setDeepseekApiKeyVisible(true);
+  }
+
   async function saveWebAccessSettings(event: FormEvent) {
     event.preventDefault();
     const maxSearchCalls = Number(webSearchMaxCalls.trim());
@@ -732,6 +792,8 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
         max_search_calls_per_run: maxSearchCalls,
         ...(!tavilyApiKeyMasked && tavilyApiKey.trim() ? { tavily_api_key: tavilyApiKey.trim() } : {}),
         ...(clearTavilyApiKey ? { clear_tavily_api_key: true } : {}),
+        ...(!deepseekApiKeyMasked && deepseekApiKey.trim() ? { deepseek_api_key: deepseekApiKey.trim() } : {}),
+        ...(clearDeepseekApiKey ? { clear_deepseek_api_key: true } : {}),
       });
       setWebSearchMaxCalls(String(savedWeb.max_search_calls_per_run));
       setTavilyApiKeyConfigured(savedWeb.tavily_api_key_configured);
@@ -741,6 +803,15 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
       setTavilyApiKeyVisible(false);
       setTavilyApiKeyCopied(false);
       setClearTavilyApiKey(false);
+      const deepseekConfigured = savedWeb.deepseek_api_key_configured ?? false;
+      const deepseekLength = savedWeb.deepseek_api_key_length ?? 0;
+      setDeepseekApiKeyConfigured(deepseekConfigured);
+      setDeepseekApiKeyLength(deepseekLength);
+      setDeepseekApiKey(deepseekConfigured ? apiKeyMask(deepseekLength) : "");
+      setDeepseekApiKeyMasked(deepseekConfigured);
+      setDeepseekApiKeyVisible(false);
+      setDeepseekApiKeyCopied(false);
+      setClearDeepseekApiKey(false);
     } catch (reason) {
       setWebSettingsError((reason as Error).message);
     } finally {
@@ -1066,10 +1137,11 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
             <h2 id="web-access-heading">{t("settings.webAccess")}</h2>
             <p className="web-settings-section-description">{t("settings.webAccessDescription")}</p>
             <form noValidate onSubmit={saveWebAccessSettings}>
-             <div className="web-provider-field"><label>{t("settings.webSearchProvider")}<select className="settings-select" aria-label={t("settings.webSearchProvider")} value={webSearchProvider} onChange={(event) => setWebSearchProvider(event.target.value as WebSearchProvider)} disabled={webSettingsLoading}><option value="duckduckgo">DuckDuckGo</option><option value="tavily">Tavily</option></select></label><button type="button" className="web-provider-link" onClick={() => void openSearchProviderSite(webSearchProvider === "tavily" ? "https://app.tavily.com/sign-in" : "https://duckduckgo.com/")}><ExternalLink size={16} aria-hidden="true" />{t(webSearchProvider === "tavily" ? "settings.tavilySignup" : "settings.duckduckgoHomepage")}</button></div>
+             <div className="web-provider-field"><label>{t("settings.webSearchProvider")}<select className="settings-select" aria-label={t("settings.webSearchProvider")} value={webSearchProvider} onChange={(event) => setWebSearchProvider(event.target.value as WebSearchProvider)} disabled={webSettingsLoading}><option value="duckduckgo">DuckDuckGo</option><option value="tavily">Tavily</option><option value="deepseek">DeepSeek</option></select></label><button type="button" className="web-provider-link" onClick={() => void openSearchProviderSite(webSearchProvider === "tavily" ? "https://app.tavily.com/sign-in" : webSearchProvider === "deepseek" ? "https://platform.deepseek.com/api_keys" : "https://duckduckgo.com/")}><ExternalLink size={16} aria-hidden="true" />{t(webSearchProvider === "tavily" ? "settings.tavilySignup" : webSearchProvider === "deepseek" ? "settings.deepseekSignup" : "settings.duckduckgoHomepage")}</button></div>
              {webSearchProvider === "tavily" && <label>{t("settings.tavilyApiKey")}<div className={`api-key-control${tavilyApiKeyConfigured ? " has-clear-action" : ""}`}><input type={tavilyApiKeyVisible ? "text" : "password"} autoComplete="new-password" aria-label={t("settings.tavilyApiKey")} value={tavilyApiKey} onFocus={beginTavilyApiKeyEdit} onBlur={restoreTavilyApiKeyMask} onChange={(event) => { setTavilyApiKey(event.target.value); setTavilyApiKeyMasked(false); setClearTavilyApiKey(false); }} placeholder={t("settings.tavilyApiKeyPlaceholder")} disabled={webSettingsLoading || webSettingsSaving} /><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void copyTavilyApiKey()} title={t("settings.copyTavilyApiKey")} aria-label={t("settings.copyTavilyApiKey")} disabled={!tavilyApiKey || webSettingsLoading || webSettingsSaving}>{tavilyApiKeyCopied ? <Check size={16} /> : <Copy size={16} />}</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void toggleTavilyApiKeyVisible()} title={tavilyApiKeyVisible ? t("settings.hideTavilyApiKey") : t("settings.showTavilyApiKey")} aria-label={tavilyApiKeyVisible ? t("settings.hideTavilyApiKey") : t("settings.showTavilyApiKey")} disabled={webSettingsLoading || webSettingsSaving}>{tavilyApiKeyVisible ? <EyeOff size={16} /> : <Eye size={16} />}</button>{tavilyApiKeyConfigured && <button type="button" className="api-key-clear" onMouseDown={(event) => event.preventDefault()} onClick={() => setClearTavilyApiKey((current) => { const next = !current; if (next) { setTavilyApiKey(""); setTavilyApiKeyMasked(false); setTavilyApiKeyVisible(false); } else { setTavilyApiKey(apiKeyMask(tavilyApiKeyLength)); setTavilyApiKeyMasked(true); } return next; })} title={clearTavilyApiKey ? t("settings.undoClearTavilyKey") : t("settings.clearTavilyKey")} aria-label={clearTavilyApiKey ? t("settings.undoClearTavilyKey") : t("settings.clearTavilyKey")} disabled={webSettingsLoading || webSettingsSaving}>{clearTavilyApiKey ? <Undo2 size={16} aria-hidden="true" /> : <Trash2 size={16} aria-hidden="true" />}</button>}</div></label>}
+             {webSearchProvider === "deepseek" && <label>{t("settings.deepseekApiKey")}<div className={`api-key-control${deepseekApiKeyConfigured ? " has-clear-action" : ""}`}><input type={deepseekApiKeyVisible ? "text" : "password"} autoComplete="new-password" aria-label={t("settings.deepseekApiKey")} value={deepseekApiKey} onFocus={beginDeepseekApiKeyEdit} onBlur={restoreDeepseekApiKeyMask} onChange={(event) => { setDeepseekApiKey(event.target.value); setDeepseekApiKeyMasked(false); setClearDeepseekApiKey(false); }} placeholder={t("settings.deepseekApiKeyPlaceholder")} disabled={webSettingsLoading || webSettingsSaving} /><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void copyDeepseekApiKey()} title={t("settings.copyDeepseekApiKey")} aria-label={t("settings.copyDeepseekApiKey")} disabled={!deepseekApiKey || webSettingsLoading || webSettingsSaving}>{deepseekApiKeyCopied ? <Check size={16} /> : <Copy size={16} />}</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void toggleDeepseekApiKeyVisible()} title={deepseekApiKeyVisible ? t("settings.hideDeepseekApiKey") : t("settings.showDeepseekApiKey")} aria-label={t(deepseekApiKeyVisible ? "settings.hideDeepseekApiKey" : "settings.showDeepseekApiKey")} disabled={webSettingsLoading || webSettingsSaving}>{deepseekApiKeyVisible ? <EyeOff size={16} /> : <Eye size={16} />}</button>{deepseekApiKeyConfigured && <button type="button" className="api-key-clear" onMouseDown={(event) => event.preventDefault()} onClick={() => setClearDeepseekApiKey((current) => { const next = !current; if (next) { setDeepseekApiKey(""); setDeepseekApiKeyMasked(false); setDeepseekApiKeyVisible(false); } else { setDeepseekApiKey(apiKeyMask(deepseekApiKeyLength)); setDeepseekApiKeyMasked(true); } return next; })} title={t(clearDeepseekApiKey ? "settings.undoClearDeepseekKey" : "settings.clearDeepseekKey")} aria-label={t(clearDeepseekApiKey ? "settings.undoClearDeepseekKey" : "settings.clearDeepseekKey")} disabled={webSettingsLoading || webSettingsSaving}>{clearDeepseekApiKey ? <Undo2 size={16} aria-hidden="true" /> : <Trash2 size={16} aria-hidden="true" />}</button>}</div><small>{t("settings.deepseekApiKeyHint")}</small></label>}
              <label>{t("settings.webSearchMaxCalls")}<input aria-label={t("settings.webSearchMaxCalls")} required type="number" min="1" max="50" step="1" inputMode="numeric" value={webSearchMaxCalls} onChange={(event) => setWebSearchMaxCalls(event.target.value)} disabled={webSettingsLoading} /><small>{t("settings.webSearchLimitHint")}</small></label>
-             <p className="secret-note">{t("settings.webSearchPrivacyNotice", { provider: webSearchProvider === "tavily" ? "Tavily" : "DuckDuckGo" })}</p>
+             <p className="secret-note">{t("settings.webSearchPrivacyNotice", { provider: webSearchProvider === "tavily" ? "Tavily" : webSearchProvider === "deepseek" ? "DeepSeek" : "DuckDuckGo" })}</p>
              {webSettingsError && <div className="form-error" role="alert">{webSettingsError}</div>}
              <footer className="settings-save-footer"><button className="primary" disabled={webSettingsLoading || webSettingsSaving}>{webSettingsSaving ? t("common.saving") : t("settings.saveWebAccess")}</button></footer>
             </form>

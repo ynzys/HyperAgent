@@ -113,6 +113,10 @@ def register_web_settings_extensions(
     async def video_api_key(profile_id: str, request: Request):
         return await secret_response(request, "video", profile_id)
 
+    @router.get("/admin/settings/ocr-profiles/{profile_id}/api-key")
+    async def ocr_api_key(profile_id: str, request: Request):
+        return await secret_response(request, "ocr", profile_id)
+
     @router.get("/admin/settings/web/tavily-api-key")
     async def tavily_api_key(request: Request):
         return await secret_response(request, "tavily")

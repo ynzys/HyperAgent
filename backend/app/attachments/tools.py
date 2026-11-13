@@ -133,11 +133,13 @@ def create_attachment_tool_bundle(
         if attachment is None:
             return _not_found()
         text = attachment_service.ensure_text_extraction(attachment)
+        extraction = attachment_service.store.latest_attachment_extraction_attempt(attachment.id, "text", attachment.sha256)
         if text is None:
-            return _not_readable(attachment)
+            return _not_readable(attachment, extraction)
         return {
             "attachment_id": attachment.id,
             "name": attachment.original_name,
+            "extractor_id": extraction["extractor_id"] if extraction else None,
             "preview": _bounded(text[:2000]),
             "preview_characters": min(len(text), 2000),
             "characters": len(text),
@@ -156,8 +158,9 @@ def create_attachment_tool_bundle(
         if attachment is None:
             return _not_found()
         text = attachment_service.ensure_text_extraction(attachment)
+        extraction = attachment_service.store.latest_attachment_extraction_attempt(attachment.id, "text", attachment.sha256)
         if text is None:
-            return _not_readable(attachment)
+            return _not_readable(attachment, extraction)
         try:
             if attachment.original_name.lower().endswith(".pdf"):
                 selected = _select_pdf_pages(text, locator)
@@ -170,6 +173,7 @@ def create_attachment_tool_bundle(
         return {
             "attachment_id": attachment.id,
             "name": attachment.original_name,
+            "extractor_id": extraction["extractor_id"] if extraction else None,
             "locator": locator or "all",
             "text": _bounded(selected[:max_chars]),
             "truncated": len(selected) > max_chars,
@@ -463,12 +467,15 @@ def _not_found() -> dict[str, Any]:
     return {"ok": False, "error": {"code": "attachment_not_available", "message": "Attachment ID is not available in the current conversation."}}
 
 
-def _not_readable(attachment: StoredAttachment) -> dict[str, Any]:
+def _not_readable(attachment: StoredAttachment, extraction=None) -> dict[str, Any]:
+    error_code = extraction["error_code"] if extraction else None
     return {
         "ok": False,
         "error": {
             "code": "unsupported_or_failed_extraction",
             "message": f"{attachment.original_name} does not have a successful supported text extraction.",
+            **({"extractor_id": extraction["extractor_id"]} if extraction else {}),
+            **({"cause": error_code} if error_code else {}),
         },
     }
 

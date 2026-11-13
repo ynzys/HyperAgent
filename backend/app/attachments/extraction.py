@@ -4,7 +4,6 @@ import csv
 import html
 import io
 import json
-import re
 import time
 from dataclasses import dataclass
 from html.parser import HTMLParser
@@ -18,7 +17,7 @@ from pptx import Presentation
 
 
 EXTRACTOR_ID = "builtin-text"
-EXTRACTOR_VERSION = "2"
+EXTRACTOR_VERSION = "3"
 MAX_INPUT_BYTES = 20 * 1024 * 1024
 MAX_OUTPUT_CHARS = 200_000
 MAX_PDF_OUTPUT_CHARS = 2_000_000

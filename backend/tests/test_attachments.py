@@ -95,6 +95,26 @@ def test_file_attachment_is_stored_and_reported_as_unreadable_to_model(tmp_path:
     assert "private note" not in hydrated
 
 
+def test_pdf_only_upload_requests_document_parsing_without_guessing_from_filename():
+    attachment = SimpleNamespace(
+        id="b2bdc592-16bb-48f3-bb82-fb65eaa9817d",
+        original_name="融资BP-扫描版.pdf",
+        media_type="application/pdf",
+        byte_size=1024,
+    )
+
+    hydrated = image_content_for_model(
+        attachment_marker(attachment.id),
+        [attachment],
+        read_bytes=lambda _key: b"",
+        allow_image_input=True,
+    )
+
+    assert isinstance(hydrated, str)
+    assert "请读取并解析附件 PDF 的实际内容" in hydrated
+    assert "不要根据文件名或附件元数据推断文档内容" in hydrated
+
+
 def test_attachment_tool_rejects_invalid_locator_instead_of_reading_all(tmp_path: Path, monkeypatch):
     store, _project, conversation, attachments = attachment_context(tmp_path)
     monkeypatch.setattr("app.attachments.service.scan_file", lambda _path: None)

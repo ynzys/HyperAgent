@@ -210,6 +210,8 @@ export type VideoUnderstandingProfileInput = {
   clear_api_key?: boolean;
   is_active?: boolean;
 };
+export type OcrProfile = VideoUnderstandingProfile;
+export type OcrProfileInput = VideoUnderstandingProfileInput;
 export type ImMessageSource = {
   provider: ImProvider;
   subject_type: "direct" | "group";
@@ -1498,6 +1500,17 @@ export const api = {
     ? webCatalogRequest<{ ok: boolean }>(`/admin/settings/video-profiles/${encodeURIComponent(id)}`, { method: "DELETE" })
     : request<{ ok: boolean }>(`/video-understanding-profiles/${id}`, { method: "DELETE" }),
   videoUnderstandingProfileApiKey: (id: string) => IS_WEB_MODE ? webCatalogRequest<{ api_key: string }>(`/admin/settings/video-profiles/${encodeURIComponent(id)}/api-key`, { cache: "no-store" }) : request<{ api_key: string }>(`/video-understanding-profiles/${id}/api-key`, undefined, false, true),
+  ocrProfiles: () => IS_WEB_MODE ? webCatalogRequest<OcrProfile[]>("/admin/settings/ocr-profiles") : request<OcrProfile[]>("/ocr-profiles"),
+  saveOcrProfile: (profile: OcrProfileInput) => IS_WEB_MODE
+    ? webCatalogRequest<OcrProfile>("/admin/settings/ocr-profiles", { method: "POST", body: JSON.stringify(profile) })
+    : request<OcrProfile>("/ocr-profiles", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(profile) }),
+  activateOcrProfile: (id: string) => IS_WEB_MODE
+    ? webCatalogRequest<OcrProfile>(`/admin/settings/ocr-profiles/${encodeURIComponent(id)}/activate`, { method: "POST" })
+    : request<OcrProfile>(`/ocr-profiles/${encodeURIComponent(id)}/activate`, { method: "POST" }),
+  deleteOcrProfile: (id: string) => IS_WEB_MODE
+    ? webCatalogRequest<{ ok: boolean }>(`/admin/settings/ocr-profiles/${encodeURIComponent(id)}`, { method: "DELETE" })
+    : request<{ ok: boolean }>(`/ocr-profiles/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  ocrProfileApiKey: (id: string) => IS_WEB_MODE ? webCatalogRequest<{ api_key: string }>(`/admin/settings/ocr-profiles/${encodeURIComponent(id)}/api-key`, { cache: "no-store" }) : request<{ api_key: string }>(`/ocr-profiles/${encodeURIComponent(id)}/api-key`, undefined, false, true),
   waitForRuntime,
   projects: async (state: ProjectListState = "active") => IS_WEB_MODE
     ? (await webCatalogRequest<{ items: WebProjectSummary[] }>(`/projects?state=${state}`)).items.map(webProjectAsDesktopProject)

@@ -370,6 +370,16 @@ class Store:
               created_at TEXT NOT NULL,
               updated_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS ocr_profiles (
+              id TEXT PRIMARY KEY,
+              name TEXT NOT NULL,
+              base_url TEXT NOT NULL,
+              model TEXT NOT NULL,
+              api_key_env TEXT NOT NULL,
+              is_active INTEGER NOT NULL DEFAULT 0 CHECK (is_active IN (0, 1)),
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS runs (
               id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id),
               trigger_message_id TEXT NOT NULL REFERENCES messages(id), sequence INTEGER NOT NULL,
@@ -557,6 +567,7 @@ class Store:
             self._migrate_audio_transcription_protocol()
         if version < 26:
             self._ensure_video_understanding_profiles_table()
+        self._ensure_ocr_profiles_table()
         if version < 30:
             self._migrate_conversation_permission_policies()
         self._assert_baseline_schema()
@@ -1129,6 +1140,15 @@ class Store:
             )"""
         )
 
+    def _ensure_ocr_profiles_table(self) -> None:
+        self.conn.execute(
+            """CREATE TABLE IF NOT EXISTS ocr_profiles (
+              id TEXT PRIMARY KEY, name TEXT NOT NULL, base_url TEXT NOT NULL, model TEXT NOT NULL,
+              api_key_env TEXT NOT NULL, is_active INTEGER NOT NULL DEFAULT 0 CHECK (is_active IN (0, 1)),
+              created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+            )"""
+        )
+
     def _migrate_conversation_permission_policies(self) -> None:
         columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(conversations)")}
         if "permission_policy_json" not in columns:
@@ -1180,6 +1200,9 @@ class Store:
                 "id", "name", "base_url", "model", "api_key_env", "language", "protocol", "is_active", "created_at", "updated_at",
             },
             "video_understanding_profiles": {
+                "id", "name", "base_url", "model", "api_key_env", "is_active", "created_at", "updated_at",
+            },
+            "ocr_profiles": {
                 "id", "name", "base_url", "model", "api_key_env", "is_active", "created_at", "updated_at",
             },
             "runs": {
@@ -2018,6 +2041,14 @@ class Store:
             (attachment_id, extract_kind, input_sha256),
         ).fetchone()
 
+    def latest_attachment_extraction_attempt(self, attachment_id: str, extract_kind: str, input_sha256: str) -> sqlite3.Row | None:
+        return self.conn.execute(
+            """SELECT * FROM attachment_extractions
+                 WHERE attachment_id = ? AND extract_kind = ? AND input_sha256 = ?
+                 ORDER BY updated_at DESC LIMIT 1""",
+            (attachment_id, extract_kind, input_sha256),
+        ).fetchone()
+
     def save_attachment_extraction(self, values: dict[str, Any]) -> sqlite3.Row:
         columns = (
             "id", "attachment_id", "conversation_id", "extract_kind", "status", "input_sha256",
@@ -2030,7 +2061,8 @@ class Store:
                 f"""INSERT INTO attachment_extractions ({', '.join(columns)})
                     VALUES ({', '.join('?' for _ in columns)})
                     ON CONFLICT(attachment_id, extract_kind, input_sha256, extractor_version)
-                    DO UPDATE SET status = excluded.status, result_storage_key = excluded.result_storage_key,
+                    DO UPDATE SET status = excluded.status, extractor_id = excluded.extractor_id,
+                      result_storage_key = excluded.result_storage_key,
                       summary = excluded.summary, item_count = excluded.item_count, byte_size = excluded.byte_size,
                       error_code = excluded.error_code, error_message = excluded.error_message,
                       attempt_count = excluded.attempt_count, queued_at = excluded.queued_at,
@@ -2283,6 +2315,93 @@ class Store:
                 replacement = conn.execute("SELECT id FROM video_understanding_profiles ORDER BY updated_at DESC, id LIMIT 1").fetchone()
                 if replacement:
                     conn.execute("UPDATE video_understanding_profiles SET is_active = 1 WHERE id = ?", (replacement["id"],))
+        return profile
+
+    def ocr_profiles(self) -> list[dict[str, Any]]:
+        rows = self.conn.execute("SELECT * FROM ocr_profiles ORDER BY is_active DESC, name, id").fetchall()
+        return [dict(row) for row in rows]
+
+    def ensure_default_ocr_profiles(self) -> None:
+        preset = {
+            "id": "ocr-qwen-35", "name": "Qwen3.5 OCR",
+            "base_url": "https://maas.qianwenaiapi.com/compatible-mode/v1",
+            "model": "qwen3.5-ocr", "api_key_env": "DASHSCOPE_API_KEY", "is_active": False,
+        }
+        try:
+            existing = self.ocr_profile(preset["id"])
+        except KeyError:
+            if not self.conn.execute("SELECT 1 FROM ocr_profiles LIMIT 1").fetchone():
+                self.save_ocr_profile(preset)
+            return
+
+        changes: dict[str, Any] = {}
+        if existing["base_url"] == "https://dashscope.aliyuncs.com/compatible-mode/v1":
+            changes["base_url"] = preset["base_url"]
+        if existing["model"] == "qwen-long":
+            changes["model"] = preset["model"]
+            changes["name"] = preset["name"]
+        if existing["api_key_env"] == "HYDROAGENT_QWEN_OCR_API_KEY":
+            env_in_use = self.conn.execute(
+                "SELECT 1 FROM ocr_profiles WHERE api_key_env = ? AND id != ? LIMIT 1",
+                (preset["api_key_env"], preset["id"]),
+            ).fetchone()
+            if not env_in_use:
+                changes["api_key_env"] = preset["api_key_env"]
+        if changes:
+            self.save_ocr_profile({**existing, **changes})
+
+    def ocr_profile(self, profile_id: str) -> dict[str, Any]:
+        row = self.conn.execute("SELECT * FROM ocr_profiles WHERE id = ?", (profile_id,)).fetchone()
+        if not row:
+            raise KeyError("OCR profile not found")
+        return dict(row)
+
+    def active_ocr_profile(self) -> dict[str, Any] | None:
+        row = self.conn.execute("SELECT * FROM ocr_profiles WHERE is_active = 1 ORDER BY updated_at DESC LIMIT 1").fetchone()
+        return dict(row) if row else None
+
+    def save_ocr_profile(self, data: dict[str, Any]) -> dict[str, Any]:
+        profile_id = data.get("id") or uid()
+        name, base_url, model = (str(data.get(key, "")).strip() for key in ("name", "base_url", "model"))
+        api_key_env = str(data.get("api_key_env", "")).strip()
+        if not name or not base_url or not model or not api_key_env:
+            raise ValueError("OCR profile requires name, base URL, model, and API key environment variable")
+        existing_env = self.conn.execute(
+            "SELECT id FROM ocr_profiles WHERE api_key_env = ? AND id != ? LIMIT 1", (api_key_env, profile_id)
+        ).fetchone()
+        if existing_env:
+            raise ValueError("OCR API key environment variable is already used by another profile")
+        timestamp = now()
+        with self.transaction() as conn:
+            if data.get("is_active"):
+                conn.execute("UPDATE ocr_profiles SET is_active = 0, updated_at = ?", (timestamp,))
+            existing = conn.execute("SELECT created_at FROM ocr_profiles WHERE id = ?", (profile_id,)).fetchone()
+            conn.execute(
+                """INSERT INTO ocr_profiles
+                   (id, name, base_url, model, api_key_env, is_active, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(id) DO UPDATE SET name=excluded.name, base_url=excluded.base_url,
+                   model=excluded.model, api_key_env=excluded.api_key_env, is_active=excluded.is_active, updated_at=excluded.updated_at""",
+                (profile_id, name, base_url.rstrip("/"), model, api_key_env, int(bool(data.get("is_active"))), existing["created_at"] if existing else timestamp, timestamp),
+            )
+        return self.ocr_profile(profile_id)
+
+    def activate_ocr_profile(self, profile_id: str) -> dict[str, Any]:
+        self.ocr_profile(profile_id)
+        timestamp = now()
+        with self.transaction() as conn:
+            conn.execute("UPDATE ocr_profiles SET is_active = 0, updated_at = ?", (timestamp,))
+            conn.execute("UPDATE ocr_profiles SET is_active = 1, updated_at = ? WHERE id = ?", (timestamp, profile_id))
+        return self.ocr_profile(profile_id)
+
+    def delete_ocr_profile(self, profile_id: str) -> dict[str, Any]:
+        profile = self.ocr_profile(profile_id)
+        with self.transaction() as conn:
+            conn.execute("DELETE FROM ocr_profiles WHERE id = ?", (profile_id,))
+            if profile["is_active"]:
+                replacement = conn.execute("SELECT id FROM ocr_profiles ORDER BY updated_at DESC, id LIMIT 1").fetchone()
+                if replacement:
+                    conn.execute("UPDATE ocr_profiles SET is_active = 1 WHERE id = ?", (replacement["id"],))
         return profile
 
     def attachment_extraction_storage_keys_for_conversation(self, conversation_id: str) -> list[str]:

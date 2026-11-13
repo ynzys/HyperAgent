@@ -182,6 +182,18 @@ def test_tavily_api_key_reveal_requires_token_and_is_not_cached(client):
     assert revealed.headers["cache-control"] == "no-store"
 
 
+def test_deepseek_api_key_reveal_requires_token_and_is_not_cached(client):
+    c, main = client
+    token = {RUNTIME_WRITE_TOKEN_HEADER: main.RUNTIME_WRITE_TOKEN}
+    main.local_env.set("DEEPSEEK_API_KEY", "deepseek-secret")
+
+    assert c.get("/web-settings/deepseek-api-key", headers={RUNTIME_WRITE_TOKEN_HEADER: "wrong-token"}).status_code == 403
+    revealed = c.get("/web-settings/deepseek-api-key", headers=token)
+    assert revealed.status_code == 200
+    assert revealed.json() == {"api_key": "deepseek-secret"}
+    assert revealed.headers["cache-control"] == "no-store"
+
+
 def test_mcp_sensitive_values_require_token_and_are_not_cached(client):
     c, main = client
     token = {RUNTIME_WRITE_TOKEN_HEADER: main.RUNTIME_WRITE_TOKEN}

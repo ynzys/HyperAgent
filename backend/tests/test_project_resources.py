@@ -420,6 +420,8 @@ def test_web_settings_write_tavily_key_to_runtime_env_without_exposing_it(tmp_pa
         "max_search_calls_per_run": 8,
         "tavily_api_key_configured": False,
         "tavily_api_key_length": 0,
+        "deepseek_api_key_configured": False,
+        "deepseek_api_key_length": 0,
     }
     saved = client.put(
         "/web-settings",
@@ -431,6 +433,8 @@ def test_web_settings_write_tavily_key_to_runtime_env_without_exposing_it(tmp_pa
         "max_search_calls_per_run": 4,
         "tavily_api_key_configured": True,
         "tavily_api_key_length": len("tavily-secret"),
+        "deepseek_api_key_configured": False,
+        "deepseek_api_key_length": 0,
     }
     assert "tavily-secret" not in saved.text
     env_file = tmp_path / "data" / ".env"
@@ -445,6 +449,62 @@ def test_web_settings_write_tavily_key_to_runtime_env_without_exposing_it(tmp_pa
     assert cleared.json()["tavily_api_key_configured"] is False
     assert cleared.json()["tavily_api_key_length"] == 0
     assert "TAVILY_API_KEY" not in env_file.read_text(encoding="utf-8")
+
+
+def test_web_settings_write_deepseek_key_to_runtime_env_without_exposing_it(tmp_path: Path, monkeypatch):
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    client = resource_client(tmp_path, monkeypatch)
+    saved = client.put(
+        "/web-settings",
+        json={"provider": "deepseek", "max_search_calls_per_run": 4, "deepseek_api_key": "deepseek-secret"},
+    )
+    assert saved.status_code == 200
+    assert saved.json() == {
+        "provider": "deepseek",
+        "max_search_calls_per_run": 4,
+        "tavily_api_key_configured": False,
+        "tavily_api_key_length": 0,
+        "deepseek_api_key_configured": True,
+        "deepseek_api_key_length": len("deepseek-secret"),
+    }
+    assert "deepseek-secret" not in saved.text
+    env_file = tmp_path / "data" / ".env"
+    assert 'DEEPSEEK_API_KEY="deepseek-secret"' in env_file.read_text(encoding="utf-8")
+    assert "deepseek-secret" not in (tmp_path / "data" / "foundation.sqlite3").read_bytes().decode("latin1", errors="ignore")
+
+    import app.main as main
+
+    revealed = client.get("/web-settings/deepseek-api-key", headers={main.RUNTIME_WRITE_TOKEN_HEADER: main.RUNTIME_WRITE_TOKEN})
+    assert revealed.status_code == 200
+    assert revealed.json() == {"api_key": "deepseek-secret"}
+
+
+def test_web_settings_cannot_select_deepseek_without_a_key(tmp_path: Path, monkeypatch):
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    client = resource_client(tmp_path, monkeypatch)
+    response = client.put("/web-settings", json={"provider": "deepseek", "max_search_calls_per_run": 8})
+    assert response.status_code == 422
+    assert "API key" in response.text
+
+
+def test_web_settings_recognize_deepseek_key_from_process_environment(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "process-deepseek-secret")
+    client = resource_client(tmp_path, monkeypatch)
+
+    settings = client.get("/web-settings")
+    assert settings.status_code == 200
+    assert settings.json()["deepseek_api_key_configured"] is True
+    assert settings.json()["deepseek_api_key_length"] == len("process-deepseek-secret")
+
+    selected = client.put(
+        "/web-settings",
+        json={"provider": "deepseek", "max_search_calls_per_run": 8},
+    )
+    assert selected.status_code == 200
+    import app.main as main
+
+    revealed = client.get("/web-settings/deepseek-api-key", headers={main.RUNTIME_WRITE_TOKEN_HEADER: main.RUNTIME_WRITE_TOKEN})
+    assert revealed.json() == {"api_key": "process-deepseek-secret"}
 
 
 def test_web_settings_cannot_select_tavily_without_a_key(tmp_path: Path, monkeypatch):

@@ -239,10 +239,14 @@ store.migrate_legacy_api_key_env()
 def _migrate_attachment_profile_key_envs() -> None:
     """Give legacy attachment profiles distinct Runtime-owned credentials."""
 
+    store.ensure_default_ocr_profiles()
     migrations = [
         *store.normalize_audio_transcription_key_envs(),
         *store.normalize_video_understanding_key_envs(),
     ]
+    ocr_profile = next((profile for profile in store.ocr_profiles() if profile["id"] == "ocr-qwen-35"), None)
+    if ocr_profile and ocr_profile["api_key_env"] == "DASHSCOPE_API_KEY":
+        migrations.append(("HYDROAGENT_QWEN_OCR_API_KEY", "DASHSCOPE_API_KEY"))
     for old_name, new_name in migrations:
         if old_name and old_name != new_name:
             old_value = local_env.value(old_name)
@@ -1983,6 +1987,35 @@ class VideoUnderstandingProfileRequest(BaseModel):
             raise ValueError("Video understanding profile fields cannot be empty")
         return value
 
+
+class OcrProfileRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str | None = None
+    name: str = Field(min_length=1, max_length=120)
+    base_url: str = Field(min_length=1, max_length=2_000)
+    model: str = Field(min_length=1, max_length=512)
+    api_key_env: str = Field(min_length=1, max_length=120)
+    api_key: str | None = Field(default=None, min_length=1, max_length=10_000, exclude=True)
+    clear_api_key: bool = False
+    is_active: bool = False
+
+    @field_validator("api_key_env")
+    @classmethod
+    def validate_ocr_api_key_env(cls, value: str) -> str:
+        value = value.strip()
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", value):
+            raise ValueError("API key environment variable must be an environment-variable name")
+        return value
+
+    @field_validator("base_url", "model", "name")
+    @classmethod
+    def normalize_ocr_profile_text(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("OCR profile fields cannot be empty")
+        return value
+
 class ModelCapabilityAutoRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -2166,11 +2199,14 @@ async def save_application_settings(body: ApplicationSettingsRequest):
 def _web_settings_response() -> dict[str, Any]:
     settings = store.application_settings()
     tavily_api_key = local_env.value(TAVILY_API_KEY_ENV)
+    deepseek_api_key = local_env.value(DEEPSEEK_API_KEY_ENV) or os.environ.get(DEEPSEEK_API_KEY_ENV, "")
     return {
         "provider": settings.web_search_provider.value,
         "max_search_calls_per_run": settings.web_search_max_calls_per_run,
         "tavily_api_key_configured": bool(tavily_api_key),
         "tavily_api_key_length": len(tavily_api_key),
+        "deepseek_api_key_configured": bool(deepseek_api_key),
+        "deepseek_api_key_length": len(deepseek_api_key),
     }
 
 
@@ -2253,7 +2289,8 @@ def deepseek_api_key(request: Request):
             raise HTTPException(403, "Runtime request token is required")
     if not local_env.configured(DEEPSEEK_API_KEY_ENV):
         raise HTTPException(404, "DeepSeek API key is not configured")
-    return JSONResponse({"api_key": local_env.value(DEEPSEEK_API_KEY_ENV)}, headers={"Cache-Control": "no-store"})
+    api_key = local_env.value(DEEPSEEK_API_KEY_ENV) or os.environ.get(DEEPSEEK_API_KEY_ENV, "")
+    return JSONResponse({"api_key": api_key}, headers={"Cache-Control": "no-store"})
 
 
 @app.put("/web-settings")
@@ -4675,6 +4712,75 @@ def video_understanding_profile_api_key(profile_id: str, request: Request):
             raise HTTPException(403, "Runtime request token is required")
     try:
         profile = store.video_understanding_profile(profile_id)
+        return {"api_key": local_env.value(profile["api_key_env"])}
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+def ocr_profile_response(profile: dict[str, Any]) -> dict[str, Any]:
+    stored_api_key = local_env.value(profile["api_key_env"])
+    return {**profile, "api_key_configured": local_env.configured(profile["api_key_env"]), "api_key_length": len(stored_api_key)}
+
+
+@app.get("/ocr-profiles")
+def ocr_profiles():
+    store.ensure_default_ocr_profiles()
+    return [ocr_profile_response(profile) for profile in store.ocr_profiles()]
+
+
+@app.post("/ocr-profiles")
+def save_ocr_profile(body: OcrProfileRequest):
+    try:
+        previous_env = None
+        if body.id:
+            try:
+                previous_env = store.ocr_profile(body.id)["api_key_env"]
+            except KeyError:
+                pass
+        if body.is_active and not body.api_key and not local_env.configured(body.api_key_env):
+            raise HTTPException(400, "Configure an API key before activating this profile")
+        profile = store.save_ocr_profile(body.model_dump(exclude={"api_key", "clear_api_key"}))
+        if body.clear_api_key:
+            local_env.remove(profile["api_key_env"])
+        elif body.api_key:
+            local_env.set(profile["api_key_env"], body.api_key)
+        if previous_env and previous_env != profile["api_key_env"] and not any(item["api_key_env"] == previous_env for item in store.ocr_profiles()):
+            local_env.remove(previous_env)
+        return ocr_profile_response(profile)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/ocr-profiles/{profile_id}/activate")
+def activate_ocr_profile(profile_id: str):
+    try:
+        profile = store.ocr_profile(profile_id)
+        if not local_env.configured(profile["api_key_env"]):
+            raise HTTPException(400, "Configure an API key before activating this profile")
+        return ocr_profile_response(store.activate_ocr_profile(profile_id))
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@app.delete("/ocr-profiles/{profile_id}")
+def delete_ocr_profile(profile_id: str):
+    try:
+        profile = store.delete_ocr_profile(profile_id)
+        if not any(item["api_key_env"] == profile["api_key_env"] for item in store.ocr_profiles()):
+            local_env.remove(profile["api_key_env"])
+        return {"ok": True}
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@app.get("/ocr-profiles/{profile_id}/api-key")
+def ocr_profile_api_key(profile_id: str, request: Request):
+    if not WEB_MODE:
+        provided_token = request.headers.get(RUNTIME_WRITE_TOKEN_HEADER, "")
+        if not secrets.compare_digest(provided_token, RUNTIME_WRITE_TOKEN):
+            raise HTTPException(403, "Runtime request token is required")
+    try:
+        profile = store.ocr_profile(profile_id)
         return {"api_key": local_env.value(profile["api_key_env"])}
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc

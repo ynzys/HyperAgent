@@ -365,6 +365,18 @@ class WebVideoProfileBody(BaseModel):
     is_active: bool = False
 
 
+class WebOcrProfileBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str | None = None
+    name: str = Field(min_length=1, max_length=120)
+    base_url: str = Field(min_length=1, max_length=2_000)
+    model: str = Field(min_length=1, max_length=512)
+    api_key_env: str = Field(min_length=1, max_length=120, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
+    api_key: str | None = Field(default=None, min_length=1, max_length=10_000)
+    clear_api_key: bool = False
+    is_active: bool = False
+
+
 class WebCatalogContentBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     content: str = Field(max_length=2 * 1024 * 1024)
@@ -2186,7 +2198,7 @@ def create_web_auth_router(
             raise HTTPException(503, "Web settings are unavailable")
         settings = runtime_store.application_settings()
         tavily_api_key = env_store.value(TAVILY_API_KEY_ENV)
-        deepseek_api_key = env_store.value(DEEPSEEK_API_KEY_ENV)
+        deepseek_api_key = env_store.value(DEEPSEEK_API_KEY_ENV) or os.environ.get(DEEPSEEK_API_KEY_ENV, "")
         return {
             "provider": settings.web_search_provider.value,
             "max_search_calls_per_run": settings.web_search_max_calls_per_run,
@@ -2212,7 +2224,9 @@ def create_web_auth_router(
         next_key_configured = True if body.tavily_api_key is not None else False if body.clear_tavily_api_key else current_key_configured
         if body.provider is WebSearchProvider.TAVILY and not next_key_configured:
             raise HTTPException(422, "Tavily API key must be configured before selecting Tavily")
-        current_deepseek_key_configured = bool(env_store.value(DEEPSEEK_API_KEY_ENV))
+        current_deepseek_key_configured = bool(
+            env_store.value(DEEPSEEK_API_KEY_ENV) or os.environ.get(DEEPSEEK_API_KEY_ENV, "")
+        )
         next_deepseek_key_configured = True if body.deepseek_api_key is not None else False if body.clear_deepseek_api_key else current_deepseek_key_configured
         if body.provider is WebSearchProvider.DEEPSEEK and not next_deepseek_key_configured:
             raise HTTPException(422, "DeepSeek API key must be configured before selecting DeepSeek")
@@ -2435,6 +2449,72 @@ def create_web_auth_router(
         try:
             profile = await asyncio.to_thread(runtime_store.delete_video_understanding_profile, profile_id)
             profiles = await asyncio.to_thread(runtime_store.video_understanding_profiles)
+            if not any(item["api_key_env"] == profile["api_key_env"] for item in profiles):
+                env_store.remove(profile["api_key_env"])
+            return {"ok": True}
+        except KeyError as exc:
+            raise HTTPException(404, str(exc)) from exc
+
+    @catalog_router.get("/admin/settings/ocr-profiles")
+    async def list_web_ocr_profiles(request: Request):
+        await _require_admin(request, store, session_cookie, admin_token)
+        if runtime_store is None or env_store is None:
+            raise HTTPException(503, "OCR settings are unavailable")
+        await asyncio.to_thread(runtime_store.ensure_default_ocr_profiles)
+        profiles = await asyncio.to_thread(runtime_store.ocr_profiles)
+        return [attachment_profile_payload(profile, env_store) for profile in profiles]
+
+    @catalog_router.post("/admin/settings/ocr-profiles")
+    async def save_web_ocr_profile(body: WebOcrProfileBody, request: Request):
+        await _require_admin(request, store, session_cookie, admin_token)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        if runtime_store is None or env_store is None:
+            raise HTTPException(503, "OCR settings are unavailable")
+        previous_env = None
+        if body.id:
+            try:
+                previous_env = (await asyncio.to_thread(runtime_store.ocr_profile, body.id))["api_key_env"]
+            except KeyError:
+                pass
+        try:
+            profile = await asyncio.to_thread(runtime_store.save_ocr_profile, body.model_dump(exclude={"api_key", "clear_api_key"}))
+            if body.clear_api_key:
+                env_store.remove(profile["api_key_env"])
+            elif body.api_key:
+                env_store.set(profile["api_key_env"], body.api_key)
+            if previous_env and previous_env != profile["api_key_env"] and not any(item["api_key_env"] == previous_env for item in await asyncio.to_thread(runtime_store.ocr_profiles)):
+                env_store.remove(previous_env)
+            return attachment_profile_payload(profile, env_store)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @catalog_router.post("/admin/settings/ocr-profiles/{profile_id}/activate")
+    async def activate_web_ocr_profile(profile_id: str, request: Request):
+        await _require_admin(request, store, session_cookie, admin_token)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        if runtime_store is None or env_store is None:
+            raise HTTPException(503, "OCR settings are unavailable")
+        try:
+            profile = await asyncio.to_thread(runtime_store.ocr_profile, profile_id)
+            if not env_store.configured(profile["api_key_env"]):
+                raise HTTPException(400, "Configure an API key before activating this profile")
+            updated = await asyncio.to_thread(runtime_store.activate_ocr_profile, profile_id)
+            return attachment_profile_payload(updated, env_store)
+        except KeyError as exc:
+            raise HTTPException(404, str(exc)) from exc
+
+    @catalog_router.delete("/admin/settings/ocr-profiles/{profile_id}")
+    async def delete_web_ocr_profile(profile_id: str, request: Request):
+        await _require_admin(request, store, session_cookie, admin_token)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        if runtime_store is None or env_store is None:
+            raise HTTPException(503, "OCR settings are unavailable")
+        try:
+            profile = await asyncio.to_thread(runtime_store.delete_ocr_profile, profile_id)
+            profiles = await asyncio.to_thread(runtime_store.ocr_profiles)
             if not any(item["api_key_env"] == profile["api_key_env"] for item in profiles):
                 env_store.remove(profile["api_key_env"])
             return {"ok": True}

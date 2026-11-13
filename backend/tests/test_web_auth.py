@@ -566,7 +566,7 @@ def test_web_context_settings_use_admin_scoped_catalog_routes(tmp_path):
         runtime.close()
 
 
-def test_web_admin_settings_use_web_catalog_routes_for_runtime_configuration(tmp_path):
+def test_web_admin_settings_use_web_catalog_routes_for_runtime_configuration(tmp_path, monkeypatch):
     identity = WebIdentityStore(tmp_path / "web-security.sqlite3")
     runtime = Store(tmp_path / "runtime.sqlite3")
     env_store = LocalEnvStore(tmp_path / ".env")
@@ -584,6 +584,7 @@ def test_web_admin_settings_use_web_catalog_routes_for_runtime_configuration(tmp
             "/api/web/v1/admin/settings/web",
             "/api/web/v1/admin/settings/audio-profiles",
             "/api/web/v1/admin/settings/video-profiles",
+            "/api/web/v1/admin/settings/ocr-profiles",
         ):
             assert client.get(path).status_code == 200
 
@@ -600,6 +601,19 @@ def test_web_admin_settings_use_web_catalog_routes_for_runtime_configuration(tmp
         )
         assert saved_web.status_code == 200
         assert saved_web.json()["max_search_calls_per_run"] == 9
+
+        monkeypatch.setenv("DEEPSEEK_API_KEY", "process-deepseek-secret")
+        web_settings = client.get("/api/web/v1/admin/settings/web")
+        assert web_settings.status_code == 200
+        assert web_settings.json()["deepseek_api_key_configured"] is True
+        assert web_settings.json()["deepseek_api_key_length"] == len("process-deepseek-secret")
+        selected_deepseek = client.put(
+            "/api/web/v1/admin/settings/web",
+            headers=_csrf(client),
+            json={"provider": "deepseek", "max_search_calls_per_run": 9},
+        )
+        assert selected_deepseek.status_code == 200
+        assert selected_deepseek.json()["provider"] == "deepseek"
 
         audio = client.post(
             "/api/web/v1/admin/settings/audio-profiles",
@@ -619,9 +633,22 @@ def test_web_admin_settings_use_web_catalog_routes_for_runtime_configuration(tmp
         assert video.status_code == 200
         assert video.json()["api_key_configured"] is True
 
+        ocr = client.post(
+            "/api/web/v1/admin/settings/ocr-profiles",
+            headers=_csrf(client),
+            json={"name": "Qwen OCR", "base_url": "https://example.test/v1", "model": "qwen3.5-ocr", "api_key_env": "OCR_KEY", "api_key": "secret"},
+        )
+        assert ocr.status_code == 200
+        assert ocr.json()["api_key_configured"] is True
+        ocr_id = ocr.json()["id"]
+        assert client.post(f"/api/web/v1/admin/settings/ocr-profiles/{ocr_id}/activate", headers=_csrf(client)).status_code == 200
+        assert client.get(f"/api/web/v1/admin/settings/ocr-profiles/{ocr_id}/api-key").json()["api_key"] == "secret"
+        assert client.delete(f"/api/web/v1/admin/settings/ocr-profiles/{ocr_id}", headers=_csrf(client)).status_code == 200
+
         _active_account(identity, client, login="ordinary")
         assert client.get("/api/web/v1/admin/settings/application").status_code == 403
         assert client.get("/api/web/v1/admin/settings/audio-profiles").status_code == 403
+        assert client.get("/api/web/v1/admin/settings/ocr-profiles").status_code == 403
     finally:
         client.close()
         identity.close()

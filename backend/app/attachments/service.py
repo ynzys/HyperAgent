@@ -19,7 +19,8 @@ from .file_validation import (
 )
 from .audio_video_validation import validate_audio_video, media_kind_for_name
 from .models import StoredAttachment
-from .extraction import DEFAULT_EXTRACTOR_REGISTRY, EXTRACTOR_ID, EXTRACTOR_VERSION
+from .extraction import DEFAULT_EXTRACTOR_REGISTRY, EXTRACTOR_ID, EXTRACTOR_VERSION, ExtractionResult
+from .ocr import extract_pdf_with_qwen_ocr
 from .transcription import TRANSCRIBER_ID, TRANSCRIBER_VERSION, TranscriptionResult, transcribe_audio
 from .video import extract_video_audio, understand_video, validate_video_time_range
 from .storage import AttachmentStorage
@@ -176,26 +177,41 @@ class AttachmentService:
     def ensure_text_extraction(self, attachment: StoredAttachment) -> str | None:
         """Return one persisted extraction, deduplicating concurrent first reads."""
 
-        lock_key = f"{attachment.id}:{attachment.sha256}:{EXTRACTOR_VERSION}"
+        profile = self.store.active_ocr_profile() if attachment.original_name.lower().endswith(".pdf") else None
+        profile_key = f":{profile['id']}:{profile['model']}" if profile and os.environ.get(profile["api_key_env"]) else ""
+        lock_key = f"{attachment.id}:{attachment.sha256}:{EXTRACTOR_VERSION}{profile_key}"
         with self._text_extraction_locks.hold(lock_key):
-            return self._ensure_text_extraction(attachment)
+            return self._ensure_text_extraction(attachment, profile)
 
-    def _ensure_text_extraction(self, attachment: StoredAttachment) -> str | None:
+    def _ensure_text_extraction(self, attachment: StoredAttachment, ocr_profile: dict[str, object] | None = None) -> str | None:
         """Return a bounded deterministic extraction, reusing the persisted result."""
 
         if attachment.media_type.startswith(("image/", "audio/", "video/")):
             return None
         if not DEFAULT_EXTRACTOR_REGISTRY.supports(attachment.original_name):
             return None
-        existing = self.store.attachment_extraction(
-            attachment.id, "text", attachment.sha256, EXTRACTOR_VERSION
-        )
+        api_key = os.environ.get(str(ocr_profile.get("api_key_env")), "") if ocr_profile else ""
+        ocr_error_code = "ocr_credentials_missing" if ocr_profile and not api_key else None
+        extractor_version = EXTRACTOR_VERSION
+        if ocr_profile and api_key:
+            config_fingerprint = hashlib.sha256(
+                f"qwen3.5-ocr-responses-file-data-v1\n{ocr_profile['id']}\n{ocr_profile['base_url']}\n{ocr_profile['model']}".encode("utf-8")
+            ).hexdigest()[:16]
+            extractor_version = f"{EXTRACTOR_VERSION}-ocr-{config_fingerprint}"
+        existing = self.store.attachment_extraction(attachment.id, "text", attachment.sha256, extractor_version)
         if existing is not None and existing["status"] == "succeeded" and existing["result_storage_key"]:
-            try:
-                payload = json.loads(self.extraction_storage.read(existing["result_storage_key"]))
-                return payload.get("text") if isinstance(payload, dict) else None
-            except (OSError, ValueError, TypeError):
-                pass
+            should_retry_ocr = bool(
+                ocr_profile
+                and api_key
+                and existing["extractor_id"] != "qwen3.5-ocr"
+                and str(existing["error_code"] or "").startswith("ocr_")
+            )
+            if not should_retry_ocr:
+                try:
+                    payload = json.loads(self.extraction_storage.read(existing["result_storage_key"]))
+                    return payload.get("text") if isinstance(payload, dict) else None
+                except (OSError, ValueError, TypeError):
+                    pass
 
         timestamp = datetime.now(UTC).isoformat()
         base = {
@@ -206,7 +222,7 @@ class AttachmentService:
             "status": "running",
             "input_sha256": attachment.sha256,
             "extractor_id": EXTRACTOR_ID,
-            "extractor_version": EXTRACTOR_VERSION,
+            "extractor_version": extractor_version,
             "result_storage_key": None,
             "summary": None,
             "item_count": 0,
@@ -222,23 +238,41 @@ class AttachmentService:
         }
         self.store.save_attachment_extraction(base)
         try:
-            result = DEFAULT_EXTRACTOR_REGISTRY.extract(attachment.original_name, self.read(attachment.storage_key))
-            storage_key = f"{attachment.id}/text/{EXTRACTOR_VERSION}/result.json"
+            content = self.read(attachment.storage_key)
+            if attachment.original_name.lower().endswith(".pdf") and ocr_profile and api_key:
+                try:
+                    text, item_count = extract_pdf_with_qwen_ocr(
+                        base_url=str(ocr_profile["base_url"]),
+                        model=str(ocr_profile["model"]),
+                        api_key=api_key,
+                        filename=attachment.original_name,
+                        content=content,
+                    )
+                    result = ExtractionResult(text=text, item_count=item_count)
+                    extractor_id = "qwen3.5-ocr"
+                except Exception as exc:
+                    ocr_error_code = str(exc) if str(exc).startswith("ocr_") else "ocr_provider_failed"
+                    result = DEFAULT_EXTRACTOR_REGISTRY.extract(attachment.original_name, content)
+                    extractor_id = EXTRACTOR_ID
+            else:
+                result = DEFAULT_EXTRACTOR_REGISTRY.extract(attachment.original_name, content)
+                extractor_id = EXTRACTOR_ID
+            storage_key = f"{attachment.id}/text/{extractor_version}/result.json"
             payload = json.dumps(
                 {"text": result.text, "item_count": result.item_count, "source_sha256": attachment.sha256},
                 ensure_ascii=False,
             ).encode("utf-8")
             self.extraction_storage.write_key(storage_key, payload)
             base.update(
-                status="succeeded", result_storage_key=storage_key, summary=result.text[:1000],
+                status="succeeded", result_storage_key=storage_key, summary=result.text[:1000], extractor_id=extractor_id,
                 item_count=result.item_count, byte_size=len(payload), finished_at=datetime.now(UTC).isoformat(),
-                updated_at=datetime.now(UTC).isoformat(), error_code=None, error_message=None,
+                updated_at=datetime.now(UTC).isoformat(), error_code=ocr_error_code, error_message=ocr_error_code,
             )
             self.store.save_attachment_extraction(base)
             return result.text
         except ValueError as exc:
             base.update(
-                status="failed", error_code=str(exc), error_message=str(exc),
+                status="failed", error_code=ocr_error_code or str(exc), error_message=ocr_error_code or str(exc),
                 finished_at=datetime.now(UTC).isoformat(), updated_at=datetime.now(UTC).isoformat(),
             )
             self.store.save_attachment_extraction(base)

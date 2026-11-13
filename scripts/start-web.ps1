@@ -5,7 +5,7 @@ param(
     [string]$BootstrapAdminEmail = "admin@localhost.test",
     [string]$BootstrapAdminDisplayName = "系统管理员",
     [string]$BootstrapAdminPassword = "",
-    [bool]$Reload = $false,
+    [bool]$Reload = $true,
     [switch]$ListenOnLan,
     [string]$LanAddress = "",
     [string]$TunnelHostname = ""

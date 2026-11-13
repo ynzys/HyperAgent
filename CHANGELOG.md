@@ -6,6 +6,11 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.73] - 2026-11-13
+
+- 新增 Qwen3.5-OCR PDF 直传解析配置；OCR 服务不可用时回退到内置提取，并在后续读取时重试。
+- 新增 DeepSeek 网页搜索密钥设置，统一支持 Runtime 配置与进程环境变量。
+
 ## [0.2.78] - 2026-11-11
 
 - Android App 登录页新增邀请码注册入口；邀请码由管理员创建、单次使用，并支持删除未使用的邀请码。

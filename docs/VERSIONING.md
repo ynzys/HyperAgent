@@ -7,9 +7,8 @@ HydroAgent 从 `0.1.0` 开始启用版本号规则。当前桌面/Web 源码版�
 - 当前桌面/Web 源码版本：`0.2.73`
 - 当前 Android App 版本：`0.2.78`
 - 发布基线提交：`dfd9715`（HydroAgent 产品身份改名）
-- 本次全端发布目标 tag：`v0.2.73`、`web-v0.2.73`（发布状态以对应 CI 与产物核验为准）。
-- 最新桌面发布 tag：`v0.2.68`。
-- 最新 Web 发布 tag：`web-v0.2.72`。
+- 最新桌面发布 tag：`v0.2.73`。
+- 最新 Web 发布 tag：`web-v0.2.73`。
 - 最新 Android App 发布 tag：`android-v0.2.78`。
 - Changelog：[`CHANGELOG.md`](../CHANGELOG.md)
 

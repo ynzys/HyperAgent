@@ -156,7 +156,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
   // Web users only receive settings that are meaningful for their own account
   // and projects. Keep the desktop surface unchanged and let administrators
   // retain the full service-level settings surface.
-  const userVisibleSections = new Set(["permissions", "appearance", "account", "accessKeys", "password", "schedules", "myBilling"]);
+  const userVisibleSections = new Set(["permissions", "appearance", "account", "accessKeys", "password", "schedules", "myBilling", "updates"]);
 
   function setSection(nextSection: SettingsSection) {
     setSectionState(nextSection);
@@ -1103,7 +1103,8 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
             {canManageServiceSettings && <button type="button" className={section === "mcp" ? "selected" : ""} onClick={() => setSection("mcp")} aria-current={section === "mcp" ? "page" : undefined}><Grid2X2Plus size={16} /><span>{t("settings.mcp")}</span></button>}
             <button type="button" className={section === "schedules" ? "selected" : ""} onClick={() => setSection("schedules")} aria-current={section === "schedules" ? "page" : undefined}><Clock size={16} /><span>{t("settings.schedules")}</span></button>
             <button type="button" className={section === "appearance" ? "selected" : ""} onClick={() => setSection("appearance")} aria-current={section === "appearance" ? "page" : undefined}><Palette size={16} /><span>{t("settings.appearance")}</span></button>
-            {canManageServiceSettings && <button type="button" className={section === "updates" ? "selected" : ""} onClick={() => setSection("updates")} aria-current={section === "updates" ? "page" : undefined}>{IS_WEB_MODE ? <Info size={16} /> : <Download size={16} />}<span>{t(IS_WEB_MODE ? "settings.versionInfo" : "settings.updates")}</span>{!IS_WEB_MODE && startupUpdate?.available && <span className="settings-nav-update-dot" role="status" title={t("settings.updateAvailable")} aria-label={t("settings.updateAvailable")} />}</button>}
+            {IS_WEB_MODE && <button type="button" className={section === "updates" ? "selected" : ""} onClick={() => setSection("updates")} aria-current={section === "updates" ? "page" : undefined}><Info size={16} /><span>{t("settings.versionInfo")}</span></button>}
+            {canManageServiceSettings && (!IS_WEB_MODE || isWebAdmin) && <button type="button" className={section === "updates" ? "selected" : ""} onClick={() => setSection("updates")} aria-current={section === "updates" ? "page" : undefined}>{IS_WEB_MODE ? <Info size={16} /> : <Download size={16} />}<span>{t(IS_WEB_MODE ? "settings.versionInfo" : "settings.updates")}</span>{!IS_WEB_MODE && startupUpdate?.available && <span className="settings-nav-update-dot" role="status" title={t("settings.updateAvailable")} aria-label={t("settings.updateAvailable")} />}</button>}
           </>}
       </nav>
       <div className={`settings-navigation-foot${IS_WEB_MODE && onLogout ? " settings-navigation-foot-logout" : ""}`}>
@@ -1153,7 +1154,7 @@ export function Settings({ profiles, catalogs = {}, project = null, theme, resol
             {selected && <><label>{t("settings.connectionName")}<input value={selected.name} readOnly /></label><label>{t("settings.modelList")}<select className="settings-select" value={model} disabled={!catalogModelIds.length} onChange={(event) => setModel(event.target.value)}>{catalogModelIds.map((modelId) => <option key={modelId} value={modelId}>{modelId}</option>)}</select></label></>}
           </section>}
         </div>
-      </section> : section === "skills" ? <SkillSettings project={project} /> : section === "agents" ? <AgentSettings project={project} /> : section === "schedules" ? <ScheduleSettings project={project} onOpenConversation={onOpenConversation} /> : section === "mcp" ? <McpSettings project={project} /> : section === "updates" ? (IS_WEB_MODE ? <WebVersionSettings /> : <UpdateSettings initialUpdate={startupUpdate} />) : section === "audio" ? <AudioTranscriptionSettings /> : section === "video" ? <VideoUnderstandingSettings /> : section === "ocr" ? <OcrSettings /> : section === "context" ? <section className="settings-page context-settings-page">
+      </section> : section === "skills" ? <SkillSettings project={project} /> : section === "agents" ? <AgentSettings project={project} /> : section === "schedules" ? <ScheduleSettings project={project} onOpenConversation={onOpenConversation} /> : section === "mcp" ? <McpSettings project={project} /> : section === "updates" ? (IS_WEB_MODE ? <WebVersionSettings admin={isWebAdmin} /> : <UpdateSettings initialUpdate={startupUpdate} />) : section === "audio" ? <AudioTranscriptionSettings /> : section === "video" ? <VideoUnderstandingSettings /> : section === "ocr" ? <OcrSettings /> : section === "context" ? <section className="settings-page context-settings-page">
         <header className="settings-page-header"><div><span className="eyebrow">{t("settings.runtime")}</span><h1>{t("settings.context")}</h1><p>{t("settings.contextDescription")}</p></div></header>
         <form className="context-settings-form" onSubmit={saveContextSettings}>
           <label>{t("settings.autoCompactThreshold")}<input type="number" min="1" max="99" step="1" inputMode="numeric" value={autoCompactThreshold} onChange={(event) => setAutoCompactThreshold(event.target.value)} disabled={contextSettingsLoading} /><small>{t("settings.compactThresholdHint")}</small></label>

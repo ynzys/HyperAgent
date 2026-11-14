@@ -151,8 +151,23 @@ export function WebBillingSettings({ admin = false }: { admin?: boolean }) {
         allowed_models: grant.allowed_models,
         monthly_quota_fen: Math.round(yuan * 100), concurrency_limit: grant.concurrency_limit,
       });
+      const savedQuotaFen = result.grant.monthly_quota_fen ?? Math.round(yuan * 100);
       setGrant(result.grant);
-      await loadAccount(accountId);
+      setQuota((savedQuotaFen / 100).toFixed(2));
+      setBilling((current) => {
+        if (!current || current.account_id !== accountId || !current.monthly_subscription) return current;
+        const quotaUnits = savedQuotaFen * 1_000_000;
+        const usedUnits = current.monthly_subscription.used_units;
+        const reservedUnits = current.monthly_subscription.reserved_units;
+        return {
+          ...current,
+          monthly_subscription: {
+            ...current.monthly_subscription,
+            quota_fen: savedQuotaFen,
+            remaining_units: Math.max(quotaUnits - usedUnits - reservedUnits, 0),
+          },
+        };
+      });
       setFeedback({ kind: "success", text: t("settings.billingSubscriptionSaved") });
     } catch (error) {
       setFeedback({ kind: "error", text: error instanceof Error ? error.message : t("settings.billingSubscriptionSaveFailed") });

@@ -6,6 +6,11 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.75] - 2026-11-15
+
+- 普通 Web 用户可在独立版本信息页查看 Web 与 Android 移动版版本，并获取移动版下载入口；Web 安装包下载与服务器升级说明仅管理员可见。
+- 月度订阅额度保存后立即更新当前用量与剩余额度，避免重复请求造成界面延迟。
+
 ## [0.2.79] - 2026-11-14
 
 - 移动版设置增加用量与余额页面；管理员可在移动端管理 Token 单价、月订阅额度和长期余额。

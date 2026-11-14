@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, type Profile } from "../api";
 import type { WebAccount } from "../api";
@@ -43,8 +43,8 @@ describe("Web Settings", () => {
     const getPrice = vi.spyOn(api.webAuth, "adminBillingPrice").mockResolvedValue({ input_price_fen_per_million: 100, output_price_fen_per_million: 200, currency: "CNY", unit: "per_million_tokens" });
     const savePrice = vi.spyOn(api.webAuth, "saveAdminBillingPrice").mockResolvedValue({ input_price_fen_per_million: 125, output_price_fen_per_million: 250, currency: "CNY", unit: "per_million_tokens", message: "saved" });
     vi.spyOn(api.webAuth, "adminAccounts").mockResolvedValue({ items: [account] });
-    vi.spyOn(api.webAuth, "adminAuthorization").mockResolvedValue({ account, grant: { account_id: account.id, api_enabled: true, service_enabled: true, all_agents: false, allowed_agents: ["writer"], allowed_models: [], monthly_quota_fen: 1000, concurrency_limit: 2, revision: 1 } });
-    vi.spyOn(api.webAuth, "adminAccountBilling").mockResolvedValue({ account_id: account.id, balance_units: 250_000_000, monthly_subscription: { month_key: "2026-11", quota_fen: 1000, used_units: 250_000_000, reserved_units: 0, remaining_units: 750_000_000 }, transactions: [{ id: "tx-admin", amount_units: -100_000_000, kind: "usage", tokens: 1000, token_price_fen_per_million: 100, input_tokens: 1000, output_tokens: 0, input_price_fen_per_million: 100, output_price_fen_per_million: 200, input_amount_units: 100_000, output_amount_units: 0, run_id: "run-1", note: "模型 Token 用量", created_at: "2026-11-14T10:00:00Z" }] });
+    const getAuthorization = vi.spyOn(api.webAuth, "adminAuthorization").mockResolvedValue({ account, grant: { account_id: account.id, api_enabled: true, service_enabled: true, all_agents: false, allowed_agents: ["writer"], allowed_models: [], monthly_quota_fen: 1000, concurrency_limit: 2, revision: 1 } });
+    const getBilling = vi.spyOn(api.webAuth, "adminAccountBilling").mockResolvedValue({ account_id: account.id, balance_units: 250_000_000, monthly_subscription: { month_key: "2026-11", quota_fen: 1000, used_units: 250_000_000, reserved_units: 0, remaining_units: 750_000_000 }, transactions: [{ id: "tx-admin", amount_units: -100_000_000, kind: "usage", tokens: 1000, token_price_fen_per_million: 100, input_tokens: 1000, output_tokens: 0, input_price_fen_per_million: 100, output_price_fen_per_million: 200, input_amount_units: 100_000, output_amount_units: 0, run_id: "run-1", note: "模型 Token 用量", created_at: "2026-11-14T10:00:00Z" }] });
     const saveAuthorization = vi.spyOn(api.webAuth, "saveAuthorization").mockResolvedValue({ grant: { account_id: account.id, api_enabled: true, service_enabled: true, all_agents: false, allowed_agents: ["writer"], allowed_models: [], monthly_quota_fen: 1500, concurrency_limit: 2, revision: 2 } });
     render(<Settings
       profiles={[]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard"
@@ -76,6 +76,10 @@ describe("Web Settings", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save subscription" }));
     await waitFor(() => expect(saveAuthorization).toHaveBeenCalledWith(account.id, expect.objectContaining({ monthly_quota_fen: 1500 })));
     expect(await screen.findByText("Monthly subscription allowance was saved.")).toBeInTheDocument();
+    expect(screen.getByText("¥2.50 / ¥15.00")).toBeInTheDocument();
+    expect(screen.getByText("¥12.50")).toBeInTheDocument();
+    expect(getAuthorization).toHaveBeenCalledOnce();
+    expect(getBilling).toHaveBeenCalledOnce();
     expect(getPrice).toHaveBeenCalledOnce();
   });
 
@@ -97,7 +101,11 @@ describe("Web Settings", () => {
     expect(screen.getByRole("button", { name: "用量与余额" })).toHaveAttribute("aria-current", "page");
   });
 
-  it("shows administrators version information without desktop update controls", () => {
+  it("shows administrators version information without desktop update controls", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({ channel: "android", artifact: { version: "0.2.79" } }),
+    } as Response);
     render(<Settings
       profiles={[]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard"
       webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }}
@@ -111,6 +119,8 @@ describe("Web Settings", () => {
     expect(screen.getByRole("heading", { name: "Version information" })).toBeInTheDocument();
     expect(screen.getByText("Web interface version")).toBeInTheDocument();
     expect(screen.getByText(version)).toBeInTheDocument();
+    expect(await screen.findByText("Android app version")).toBeInTheDocument();
+    expect(screen.getByText("0.2.79")).toBeInTheDocument();
     expect(screen.getByText(/An administrator upgrades the Web service on the server/)).toBeInTheDocument();
     const downloadLink = screen.getByRole("link", { name: "Open Web release downloads" });
     expect(downloadLink).toHaveAttribute("href", "https://hdupdate.myseek.fun/hydroagent/web/download.html");
@@ -126,14 +136,28 @@ describe("Web Settings", () => {
     expect(document.querySelector(".settings-nav-update-dot")).not.toBeInTheDocument();
   });
 
-  it("hides version management from ordinary Web users", () => {
+  it("shows ordinary Web users version information and only the mobile download", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({ channel: "android", artifact: { version: "0.2.79" } }),
+    } as Response);
     render(<Settings
       profiles={[]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard"
       webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} webAccount={account}
       onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onChatDensityChange={vi.fn()}
       onWebCapabilityDefaultsChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()}
     />);
-    expect(screen.queryByRole("button", { name: /Version information|Updates/ })).not.toBeInTheDocument();
+    const navigation = within(screen.getByRole("navigation", { name: "Settings sections" }));
+    const navigationLabels = navigation.getAllByRole("button").map((button) => button.textContent?.trim());
+    expect(navigationLabels.indexOf("Version information")).toBe(navigationLabels.indexOf("Appearance") + 1);
+    fireEvent.click(screen.getByRole("button", { name: "Version information" }));
+    expect(screen.getByRole("heading", { name: "Version information" })).toBeInTheDocument();
+    expect(screen.getByText("Web interface version")).toBeInTheDocument();
+    expect(screen.getByText(version)).toBeInTheDocument();
+    expect(await screen.findByText("Android app version")).toBeInTheDocument();
+    expect(screen.getByText("0.2.79")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Open Web release downloads" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open Android app download page" })).toHaveAttribute("href", "https://hdupdate.myseek.fun/hydroagent/app/android/download.html");
   });
 
   it("opens ordinary users on the shared account page with the standard page header", () => {

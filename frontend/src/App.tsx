@@ -6,7 +6,7 @@ import { ArchiveProjectDialog, DeleteConversationDialog, DeleteProjectDialog, Re
 import { CreateProjectDialog } from "./CreateProjectDialog";
 import type { PendingDeletion } from "./DeleteDialog";
 import { ScheduleDialog } from "./ScheduleDialog";
-import { Settings } from "./Settings";
+import { Settings, type SettingsSection } from "./Settings";
 import { subscribeRuntimeEvents } from "./runtime-events";
 import { subscribeImEvents } from "./im-events";
 import { useScheduleIndex } from "./useScheduleIndex";
@@ -151,6 +151,7 @@ export function App() {
 function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccount | null; onWebAccountChange?: (account: WebAccount | null) => void } = {}) {
   const { t } = useI18n();
   const [state, dispatch] = useReducer(appReducer, null, createInitialState);
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>(IS_WEB_MODE ? "account" : "models");
   const [systemTheme, setSystemTheme] = useState<"dark" | "light">(() => typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
   const [viewportWidth, setViewportWidth] = useState(() => typeof window === "undefined" ? DESKTOP_LAYOUT_FALLBACK_WIDTH : window.innerWidth);
   const [layoutPrefs, setLayoutPrefs] = useState<ShellLayoutPrefs>(readLayoutPrefs);
@@ -1333,6 +1334,8 @@ function DesktopApp({ webAccount, onWebAccountChange }: { webAccount?: WebAccoun
     {pendingProjectDeletion && <DeleteProjectDialog project={pendingProjectDeletion} deleting={state.projectActionId === pendingProjectDeletion.id} onCancel={() => setPendingProjectDeletion(null)} onConfirm={deleteProject} />}
     </main>
     {state.showSettings && <Settings
+      initialSection={settingsSection}
+      onSectionChange={setSettingsSection}
       profiles={state.profiles}
       catalogs={state.catalogs}
       project={state.project}

@@ -44,7 +44,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from .web_identity import (
     MAX_CONCURRENCY_LIMIT,
     MAX_ACCESS_KEY_TTL_DAYS,
-    MAX_MONTHLY_QUOTA,
+    MAX_TOKEN_PRICE_FEN_PER_MILLION,
+    MAX_ACCOUNT_CREDIT_FEN,
     MAX_SERVICE_GRANT_ITEMS,
     AccountServiceGrant,
     IdentityError,
@@ -84,6 +85,22 @@ _CSRF_HEADER = "x-hydroagent-csrf"
 _GENERIC_REGISTER_MESSAGE = "If registration can proceed, check the supplied address for next steps."
 _BUSINESS_CONTEXT_MARKER = "<business-context>\n"
 _BUSINESS_CONTEXT_SUFFIX = "\n</business-context>\n\n"
+
+
+def _usage_token_counts(payload: dict[str, object]) -> tuple[int, int]:
+    total_value = payload.get("total_tokens")
+    total = total_value if isinstance(total_value, int) and not isinstance(total_value, bool) and total_value >= 0 else 0
+    input_value = payload.get("input_tokens")
+    output_value = payload.get("output_tokens")
+    input_tokens = input_value if isinstance(input_value, int) and not isinstance(input_value, bool) and input_value >= 0 else None
+    output_tokens = output_value if isinstance(output_value, int) and not isinstance(output_value, bool) and output_value >= 0 else None
+    if input_tokens is None and output_tokens is None:
+        return total, 0
+    if input_tokens is None:
+        input_tokens = max(total - (output_tokens or 0), 0)
+    if output_tokens is None:
+        output_tokens = max(total - input_tokens, 0)
+    return input_tokens, output_tokens
 
 
 def _strip_business_context(content: str) -> str:
@@ -609,8 +626,20 @@ class AdminServiceGrantRequest(BaseModel):
     all_agents: bool = False
     allowed_agents: list[str] = Field(default_factory=list, max_length=MAX_SERVICE_GRANT_ITEMS)
     allowed_models: list[str] = Field(default_factory=list, max_length=MAX_SERVICE_GRANT_ITEMS)
-    monthly_quota: int = Field(default=0, ge=0, le=MAX_MONTHLY_QUOTA)
+    monthly_quota_fen: int = Field(default=0, ge=0, le=MAX_ACCOUNT_CREDIT_FEN)
     concurrency_limit: int = Field(default=3, ge=1, le=MAX_CONCURRENCY_LIMIT)
+
+
+class BillingPriceRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    input_price_fen_per_million: int = Field(ge=1, le=MAX_TOKEN_PRICE_FEN_PER_MILLION)
+    output_price_fen_per_million: int = Field(ge=1, le=MAX_TOKEN_PRICE_FEN_PER_MILLION)
+
+
+class AdminBalanceAdjustmentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    amount_fen: int = Field(ge=-MAX_ACCOUNT_CREDIT_FEN, le=MAX_ACCOUNT_CREDIT_FEN)
+    note: str = Field(min_length=1, max_length=200)
 
 
 class AdminPermissionReviewRequest(BaseModel):
@@ -621,7 +650,7 @@ class AdminPermissionReviewRequest(BaseModel):
     all_agents: bool | None = None
     allowed_agents: list[str] | None = Field(default=None, max_length=MAX_SERVICE_GRANT_ITEMS)
     allowed_models: list[str] | None = Field(default=None, max_length=MAX_SERVICE_GRANT_ITEMS)
-    monthly_quota: int | None = Field(default=None, ge=0, le=MAX_MONTHLY_QUOTA)
+    monthly_quota_fen: int | None = Field(default=None, ge=0, le=MAX_ACCOUNT_CREDIT_FEN)
     concurrency_limit: int | None = Field(default=None, ge=1, le=MAX_CONCURRENCY_LIMIT)
 
 
@@ -1026,19 +1055,14 @@ def create_web_auth_router(
         if status not in {"succeeded", "failed", "cancelled", "interrupted"}:
             return
         events = await asyncio.to_thread(runtime_store.events_after, run_id, 0)
-        actual_tokens = 0
+        input_tokens = output_tokens = 0
         for _, kind, payload in events:
             if kind != "model_usage" or not isinstance(payload, dict):
                 continue
-            total = payload.get("total_tokens")
-            if not isinstance(total, int) or isinstance(total, bool) or total <= 0:
-                input_tokens = payload.get("input_tokens", 0)
-                output_tokens = payload.get("output_tokens", 0)
-                total = (input_tokens if isinstance(input_tokens, int) and not isinstance(input_tokens, bool) else 0) + (
-                    output_tokens if isinstance(output_tokens, int) and not isinstance(output_tokens, bool) else 0
-                )
-            actual_tokens += max(total, 0)
-        await asyncio.to_thread(store.settle_run_quota_reservation, run_id, actual_tokens)
+            event_input, event_output = _usage_token_counts(payload)
+            input_tokens += event_input
+            output_tokens += event_output
+        await asyncio.to_thread(store.settle_run_quota_reservation, run_id, input_tokens, output_tokens)
 
     async def require_owned_project(account: WebAccount, project_id: str, request: Request) -> object:
         await _ensure_access_key_project(request, project_id)
@@ -1177,7 +1201,6 @@ def create_web_auth_router(
                     "all_agents": True,
                     "allowed_agents": [],
                     "allowed_models": [model_scope_key(*default_model)] if default_model else [],
-                    "monthly_quota": 0,
                     "concurrency_limit": 3,
                 },
                 default_model=default_model,
@@ -3556,6 +3579,7 @@ def create_web_auth_router(
             raise HTTPException(503, "Conversation compaction is unavailable")
         summary = await require_owned_conversation(account, conversation_id, request)
         grant = await asyncio.to_thread(store.service_grant, account.id)
+        input_price, output_price = await asyncio.to_thread(store.token_prices_fen_per_million)
         if account.role != "admin":
             if not grant.service_enabled or not WebIdentityStore.scope_is_meaningful(grant):
                 raise HTTPException(403, "Service access is not enabled")
@@ -3568,7 +3592,7 @@ def create_web_auth_router(
                 month_key = datetime.now(UTC).strftime("%Y-%m")
                 active_run_ids: set[str] = set()
                 active_conversation_ids: set[str] = set()
-                run_usage: dict[str, int] = {}
+                run_usage: dict[str, tuple[int, int]] = {}
                 used_tokens = 0
                 for project_id in await asyncio.to_thread(authorization.project_ids, account.id):
                     conversations = {}
@@ -3585,23 +3609,16 @@ def create_web_auth_router(
                             if status in {"queued", "resolving", "running", "waiting_approval", "resuming"}:
                                 active_run_ids.add(run.id)
                                 active_conversation_ids.add(conversation.id)
-                            tokens = 0
-                            if grant.monthly_quota > 0:
-                                for _, kind, payload in await asyncio.to_thread(runtime_store.events_after, run.id, 0):
-                                    if kind != "model_usage" or not isinstance(payload, dict):
-                                        continue
-                                    total = payload.get("total_tokens")
-                                    if not isinstance(total, int) or isinstance(total, bool) or total <= 0:
-                                        input_tokens = payload.get("input_tokens", 0)
-                                        output_tokens = payload.get("output_tokens", 0)
-                                        total = (input_tokens if isinstance(input_tokens, int) and not isinstance(input_tokens, bool) else 0) + (output_tokens if isinstance(output_tokens, int) and not isinstance(output_tokens, bool) else 0)
-                                    tokens += max(total, 0)
-                                run_usage[run.id] = tokens
-                                started_at = getattr(run, "started_at", None)
-                                if started_at and str(started_at).startswith(month_key):
-                                    used_tokens += tokens
-                reserved_tokens = 0
-                if grant.monthly_quota > 0:
+                            input_tokens = output_tokens = 0
+                            for _, kind, payload in await asyncio.to_thread(runtime_store.events_after, run.id, 0):
+                                if kind != "model_usage" or not isinstance(payload, dict):
+                                    continue
+                                event_input, event_output = _usage_token_counts(payload)
+                                input_tokens += event_input
+                                output_tokens += event_output
+                            run_usage[run.id] = (input_tokens, output_tokens)
+                reserved_input_tokens = reserved_output_tokens = 0
+                if grant.monthly_quota_fen > 0 or input_price > 0 or output_price > 0:
                     try:
                         estimate = await asyncio.to_thread(runtime_service.context_usage, conversation_id, "")
                     except Exception as exc:
@@ -3609,7 +3626,9 @@ def create_web_auth_router(
                     prompt_tokens = getattr(estimate, "estimated_prompt_tokens", None)
                     if not isinstance(prompt_tokens, int) or isinstance(prompt_tokens, bool) or prompt_tokens < 0:
                         raise HTTPException(503, "Unable to estimate token usage; manual compaction is unavailable")
-                    reserved_tokens = max(prompt_tokens, 1) + min(512, max(1, grant.monthly_quota // 4))
+                    output_reserve = 512
+                    reserved_input_tokens = max(prompt_tokens, 1)
+                    reserved_output_tokens = output_reserve
                 reservation_id = uuid.uuid4().hex
                 try:
                     await asyncio.to_thread(
@@ -3618,16 +3637,21 @@ def create_web_auth_router(
                         reservation_id=reservation_id,
                         conversation_id=conversation_id,
                         month_key=month_key,
-                        monthly_quota=grant.monthly_quota,
+                        monthly_quota=0,
+                        monthly_quota_fen=grant.monthly_quota_fen,
                         concurrency_limit=grant.concurrency_limit,
                         used_tokens=used_tokens,
                         active_run_ids=active_run_ids,
                         active_conversation_ids=active_conversation_ids,
                         run_usage=run_usage,
-                        estimated_tokens=reserved_tokens,
+                        estimated_input_tokens=reserved_input_tokens,
+                        estimated_output_tokens=reserved_output_tokens,
+                        input_price_fen_per_million=input_price,
+                        output_price_fen_per_million=output_price,
                     )
                 except IdentityError as exc:
-                    raise HTTPException(429, str(exc)) from exc
+                    status_code = 402 if "余额不足" in str(exc) else 429
+                    raise HTTPException(status_code, str(exc)) from exc
             try:
                 result = await runtime_service.compact(conversation_id)
             except KeyError as exc:
@@ -3639,8 +3663,15 @@ def create_web_auth_router(
                     await asyncio.to_thread(store.release_run_quota_reservation, reservation_id)
                 raise HTTPException(409, str(exc)) from exc
             if reservation_id:
-                charged_tokens = reserved_tokens if result.compacted else 0
-                await asyncio.to_thread(store.settle_run_quota_reservation_by_id, reservation_id, charged_tokens)
+                charged_input_tokens = reserved_input_tokens if result.compacted else 0
+                charged_output_tokens = reserved_output_tokens if result.compacted else 0
+                await asyncio.to_thread(
+                    store.settle_run_quota_reservation_by_id,
+                    reservation_id,
+                    charged_input_tokens,
+                    charged_output_tokens,
+                    usage_note="上下文压缩估算用量",
+                )
         return {"compacted": result.compacted, "summarized_message_count": result.summarized_message_count}
 
     @catalog_router.post("/approvals/{approval_id}/decision")
@@ -3756,6 +3787,7 @@ def create_web_auth_router(
         owned_projects = await asyncio.to_thread(authorization.project_ids, account.id)
 
         grant = await asyncio.to_thread(store.service_grant, account.id)
+        input_price, output_price = await asyncio.to_thread(store.token_prices_fen_per_million)
         if account.role != "admin":
             if not grant.service_enabled or not WebIdentityStore.scope_is_meaningful(grant):
                 raise HTTPException(403, "Service access is not enabled")
@@ -3774,7 +3806,7 @@ def create_web_auth_router(
                 active_run_ids: set[str] = set()
                 active_conversation_ids: set[str] = set()
                 used_tokens = 0
-                run_usage: dict[str, int] = {}
+                run_usage: dict[str, tuple[int, int]] = {}
                 now = datetime.now(UTC)
                 month_key = f"{now.year:04d}-{now.month:02d}"
                 for project_id in owned_projects:
@@ -3792,28 +3824,17 @@ def create_web_auth_router(
                             if status in {"queued", "resolving", "running", "waiting_approval", "resuming"}:
                                 active_run_ids.add(item.id)
                                 active_conversation_ids.add(conversation.id)
-                            started_at = getattr(item, "started_at", None)
-                            if grant.monthly_quota <= 0:
-                                continue
                             events = await asyncio.to_thread(runtime_store.events_after, item.id, 0)
-                            tokens_for_run = 0
+                            input_tokens = output_tokens = 0
                             for _, kind, payload in events:
                                 if kind != "model_usage" or not isinstance(payload, dict):
                                     continue
-                                total = payload.get("total_tokens")
-                                if not isinstance(total, int) or isinstance(total, bool) or total <= 0:
-                                    input_tokens = payload.get("input_tokens", 0)
-                                    output_tokens = payload.get("output_tokens", 0)
-                                    total = (input_tokens if isinstance(input_tokens, int) and not isinstance(input_tokens, bool) else 0) + (
-                                        output_tokens if isinstance(output_tokens, int) and not isinstance(output_tokens, bool) else 0
-                                    )
-                                tokens_for_run += max(total, 0)
-                            run_usage[item.id] = tokens_for_run
-                            if started_at and str(started_at).startswith(f"{month_key}-"):
-                                used_tokens += tokens_for_run
-
-                estimated_tokens = 0
-                if grant.monthly_quota > 0:
+                                event_input, event_output = _usage_token_counts(payload)
+                                input_tokens += event_input
+                                output_tokens += event_output
+                            run_usage[item.id] = (input_tokens, output_tokens)
+                estimated_input_tokens = estimated_output_tokens = 0
+                if grant.monthly_quota_fen > 0 or input_price > 0 or output_price > 0:
                     try:
                         estimate = await asyncio.to_thread(runtime_service.context_usage, conversation_id, submitted_content)
                     except Exception:
@@ -3822,8 +3843,9 @@ def create_web_auth_router(
                     if not isinstance(estimated_prompt_tokens, int) or isinstance(estimated_prompt_tokens, bool):
                         estimated_prompt_tokens = max((len(submitted_content) + 3) // 4, 1)
                     estimated_prompt_tokens = max(estimated_prompt_tokens, 1)
-                    output_reserve = min(512, max(1, grant.monthly_quota // 4))
-                    estimated_tokens = estimated_prompt_tokens + output_reserve
+                    output_reserve = 512
+                    estimated_input_tokens = estimated_prompt_tokens
+                    estimated_output_tokens = output_reserve
                 reservation_id = uuid.uuid4().hex
                 try:
                     await asyncio.to_thread(
@@ -3832,16 +3854,21 @@ def create_web_auth_router(
                         reservation_id=reservation_id,
                         conversation_id=conversation_id,
                         month_key=month_key,
-                        monthly_quota=grant.monthly_quota,
+                        monthly_quota=0,
+                        monthly_quota_fen=grant.monthly_quota_fen,
                         concurrency_limit=grant.concurrency_limit,
                         used_tokens=used_tokens,
                         active_run_ids=active_run_ids,
                         active_conversation_ids=active_conversation_ids,
                         run_usage=run_usage,
-                        estimated_tokens=estimated_tokens,
+                        estimated_input_tokens=estimated_input_tokens,
+                        estimated_output_tokens=estimated_output_tokens,
+                        input_price_fen_per_million=input_price,
+                        output_price_fen_per_million=output_price,
                     )
                 except IdentityError as exc:
-                    raise HTTPException(429, str(exc)) from exc
+                    status_code = 402 if "余额不足" in str(exc) else 429
+                    raise HTTPException(status_code, str(exc)) from exc
             try:
                 message, run, queued = await runtime_service.start(
                     conversation_id,
@@ -4055,7 +4082,8 @@ def create_web_auth_router(
             "api_enabled": grant.api_enabled, "service_enabled": grant.service_enabled,
             "all_agents": grant.all_agents,
             "allowed_agents": list(grant.allowed_agents),
-            "allowed_models": list(grant.allowed_models), "monthly_quota": grant.monthly_quota,
+            "allowed_models": list(grant.allowed_models),
+            "monthly_quota_fen": grant.monthly_quota_fen,
             "concurrency_limit": grant.concurrency_limit, "revision": grant.revision,
         }, "projects": sorted(await asyncio.to_thread(authorization.project_ids, account.id)),
         # Effective authorization wins over request history: an approval that was later revoked
@@ -4065,6 +4093,15 @@ def create_web_auth_router(
             "service_grant": WebIdentityStore.grant_satisfies("service_grant", grant),
         },
         "requests": [_permission_request_payload(item) for item in requests]}
+
+    @router.get("/me/billing")
+    async def my_billing(request: Request):
+        account = await _authenticated_account(request, store, session_cookie)
+        result = await asyncio.to_thread(store.billing_account, account.id, limit=50)
+        input_price, output_price = await asyncio.to_thread(store.token_prices_fen_per_million)
+        return {**result, "input_price_fen_per_million": input_price,
+                "output_price_fen_per_million": output_price,
+                "currency": "CNY", "balance_unit": "1e-8 CNY"}
 
     @catalog_router.get("/me/access-keys")
     async def list_my_access_keys(request: Request, response: Response):
@@ -4208,6 +4245,51 @@ def create_web_auth_router(
         accounts = await asyncio.to_thread(store.list_accounts)
         return {"items": [_account_payload(account) for account in accounts]}
 
+    @router.get("/admin/billing/price")
+    async def admin_get_billing_price(request: Request):
+        await _require_admin(request, store, session_cookie, admin_token)
+        input_price, output_price = await asyncio.to_thread(store.token_prices_fen_per_million)
+        return {"input_price_fen_per_million": input_price, "output_price_fen_per_million": output_price,
+                "currency": "CNY", "unit": "per_million_tokens"}
+
+    @router.put("/admin/billing/price")
+    async def admin_set_billing_price(body: BillingPriceRequest, request: Request):
+        actor = await _require_admin(request, store, session_cookie, admin_token)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        try:
+            input_price, output_price = await asyncio.to_thread(
+                store.set_token_prices_fen_per_million,
+                body.input_price_fen_per_million,
+                body.output_price_fen_per_million,
+                actor_account_id=actor.id,
+            )
+        except IdentityError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return {"input_price_fen_per_million": input_price, "output_price_fen_per_million": output_price,
+                "currency": "CNY", "unit": "per_million_tokens", "message": "输入和输出 Token 单价已保存。"}
+
+    @router.get("/admin/accounts/{account_id}/billing")
+    async def admin_get_account_billing(account_id: str, request: Request):
+        await _require_admin(request, store, session_cookie, admin_token)
+        try:
+            return await asyncio.to_thread(store.billing_account, account_id, limit=50)
+        except IdentityError as exc:
+            raise HTTPException(404, str(exc)) from exc
+
+    @router.post("/admin/accounts/{account_id}/billing/adjust")
+    async def admin_adjust_account_balance(account_id: str, body: AdminBalanceAdjustmentRequest, request: Request):
+        actor = await _require_admin(request, store, session_cookie, admin_token)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        try:
+            return await asyncio.to_thread(
+                store.adjust_account_balance, account_id, body.amount_fen,
+                actor_account_id=actor.id, note=body.note,
+            )
+        except IdentityError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
     @router.get("/admin/invitations")
     async def admin_list_invitations(request: Request):
         await _require_admin(request, store, session_cookie, admin_token)
@@ -4297,7 +4379,8 @@ def create_web_auth_router(
             grant = await asyncio.to_thread(store.set_service_grant, account_id, api_enabled=body.api_enabled, service_enabled=body.service_enabled,
                 all_agents=body.all_agents,
                 allowed_agents=body.allowed_agents, allowed_models=body.allowed_models,
-                monthly_quota=body.monthly_quota, concurrency_limit=body.concurrency_limit,
+                monthly_quota=0, concurrency_limit=body.concurrency_limit,
+                monthly_quota_fen=body.monthly_quota_fen,
                 actor_account_id=actor.id)
         except IdentityError as exc:
             raise HTTPException(409, str(exc)) from exc
@@ -4320,7 +4403,7 @@ def create_web_auth_router(
                     "all_agents": body.all_agents,
                     "allowed_agents": body.allowed_agents,
                     "allowed_models": body.allowed_models,
-                    "monthly_quota": body.monthly_quota,
+                    "monthly_quota_fen": body.monthly_quota_fen,
                     "concurrency_limit": body.concurrency_limit,
                 }.items() if value is not None
             }
@@ -4507,7 +4590,7 @@ def _grant_payload(grant: AccountServiceGrant) -> dict[str, object]:
     return {"account_id": grant.account_id, "api_enabled": grant.api_enabled, "service_enabled": grant.service_enabled,
             "all_agents": grant.all_agents,
             "allowed_agents": list(grant.allowed_agents), "allowed_models": list(grant.allowed_models),
-            "monthly_quota": grant.monthly_quota, "monthly_quota_unit": "tokens",
+            "monthly_quota_fen": grant.monthly_quota_fen,
             "concurrency_limit": grant.concurrency_limit,
             "revision": grant.revision}
 

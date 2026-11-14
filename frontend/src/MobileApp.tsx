@@ -15,6 +15,7 @@ import transformerIcon from "../src-tauri/icons/icon.png";
 import { PRODUCT_NAME, THEME_STORAGE_KEY, viteEnvName } from "./product";
 import { useMobileGestures } from "./useMobileGestures";
 import { MobileProjectManager } from "./MobileProjectManager";
+import { WebBillingSettings } from "./WebBillingSettings";
 import { VoiceRecordButton, type VoiceRecordControl } from "./VoiceRecordButton";
 import { useVoiceInput } from "./useVoiceInput";
 import { readWorkspaceSnapshot, useWorkspaceSync } from "./useWorkspaceSync";
@@ -22,7 +23,7 @@ import { checkForAndroidUpdate, downloadAndInstallAndroidUpdate, getInstalledAnd
 import "./MobileApp.css";
 
 type Screen = "chats" | "chat" | "files" | "settings";
-type SettingsSection = "models" | "tools" | "account";
+type SettingsSection = "models" | "tools" | "account" | "myBilling" | "billing";
 type ModelChoice = { profileId: string; modelId: string };
 type MobilePreferences = { agent: string; skill: string; mcpRefs: string[]; webSearch: boolean };
 const MOBILE_THEME_KEY = `${THEME_STORAGE_KEY}:mobile-app`;
@@ -876,6 +877,8 @@ export function MobileApp() {
         <button type="button" className={settingsSection === "models" ? "selected" : ""} onClick={() => setSettingsSection("models")}>{t("mobile.models")}</button>
         <button type="button" className={settingsSection === "tools" ? "selected" : ""} onClick={() => setSettingsSection("tools")}>{t("mobile.toolsCapabilities")}</button>
         <button type="button" className={settingsSection === "account" ? "selected" : ""} onClick={() => setSettingsSection("account")}>{t("mobile.account")}</button>
+        <button type="button" className={settingsSection === "myBilling" ? "selected" : ""} onClick={() => setSettingsSection("myBilling")}>{t("settings.myBillingNav")}</button>
+        {account.role === "admin" && <button type="button" className={settingsSection === "billing" ? "selected" : ""} onClick={() => setSettingsSection("billing")}>{t("settings.billingAdminNav")}</button>}
       </nav>
       <section className="mobile-settings-content">
         {settingsSection === "models" && <>
@@ -928,6 +931,8 @@ export function MobileApp() {
           </select></label>
           <button type="button" className="mobile-logout-button" onClick={() => void logout()} disabled={busy}><LogOut size={18} /> {t("mobile.signOut")}</button>
         </>}
+        {settingsSection === "myBilling" && <div className="mobile-billing-settings"><WebBillingSettings /></div>}
+        {settingsSection === "billing" && account.role === "admin" && <div className="mobile-billing-settings"><WebBillingSettings admin /></div>}
       </section>
     </>}
 

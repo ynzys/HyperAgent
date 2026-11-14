@@ -38,10 +38,12 @@ _ACTION_TOKEN_TTL = timedelta(hours=24)
 _SESSION_TTL = timedelta(hours=8)
 _SESSION_IDLE_TTL = timedelta(minutes=30)
 MAX_SERVICE_GRANT_ITEMS = 100
-MAX_MONTHLY_QUOTA = 10_000_000
 MAX_CONCURRENCY_LIMIT = 100
 MAX_ACCESS_KEYS_PER_ACCOUNT = 10
 MAX_ACCESS_KEY_TTL_DAYS = 90
+MAX_TOKEN_PRICE_FEN_PER_MILLION = 10_000_000
+MAX_ACCOUNT_CREDIT_FEN = 10_000_000_000
+_CURRENCY_UNITS_PER_FEN = 1_000_000
 
 
 class IdentityError(ValueError):
@@ -171,6 +173,7 @@ class AccountServiceGrant:
     allowed_agents: tuple[str, ...]
     allowed_models: tuple[str, ...]
     monthly_quota: int
+    monthly_quota_fen: int
     concurrency_limit: int
     revision: int
     all_agents: bool = False
@@ -192,7 +195,7 @@ class PermissionChangeRequest:
 class WebIdentityStore:
     """Web-only SQLite store with independent schema versioning."""
 
-    SCHEMA_VERSION = 13
+    SCHEMA_VERSION = 18
 
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
@@ -555,6 +558,158 @@ class WebIdentityStore:
                     """
                 )
                 version = 13
+            if version < 14:
+                reservation_columns = {row[1] for row in self._conn.execute("PRAGMA table_info(web_run_quota_reservations)")}
+                reservation_alters = []
+                if "token_price_fen_per_million" not in reservation_columns:
+                    reservation_alters.append("ALTER TABLE web_run_quota_reservations ADD COLUMN token_price_fen_per_million INTEGER NOT NULL DEFAULT 0 CHECK(token_price_fen_per_million >= 0);")
+                if "reserved_amount_units" not in reservation_columns:
+                    reservation_alters.append("ALTER TABLE web_run_quota_reservations ADD COLUMN reserved_amount_units INTEGER NOT NULL DEFAULT 0 CHECK(reserved_amount_units >= 0);")
+                if "settled_amount_units" not in reservation_columns:
+                    reservation_alters.append("ALTER TABLE web_run_quota_reservations ADD COLUMN settled_amount_units INTEGER;")
+                self._conn.executescript(
+                    f"""
+                    BEGIN IMMEDIATE;
+                    CREATE TABLE IF NOT EXISTS web_billing_settings (
+                        id INTEGER PRIMARY KEY CHECK(id=1),
+                        token_price_fen_per_million INTEGER NOT NULL DEFAULT 0 CHECK(token_price_fen_per_million >= 0),
+                        updated_at TEXT NOT NULL
+                    );
+                    INSERT OR IGNORE INTO web_billing_settings(id,token_price_fen_per_million,updated_at)
+                        VALUES(1,0,strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+                    CREATE TABLE IF NOT EXISTS web_account_balances (
+                        account_id TEXT PRIMARY KEY REFERENCES web_accounts(id) ON DELETE CASCADE,
+                        balance_units INTEGER NOT NULL DEFAULT 0,
+                        debt_units INTEGER NOT NULL DEFAULT 0 CHECK(debt_units >= 0),
+                        updated_at TEXT NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS web_billing_transactions (
+                        id TEXT PRIMARY KEY,
+                        account_id TEXT NOT NULL REFERENCES web_accounts(id) ON DELETE CASCADE,
+                        amount_units INTEGER NOT NULL,
+                        kind TEXT NOT NULL CHECK(kind IN ('usage','adjustment')),
+                        tokens INTEGER NOT NULL DEFAULT 0 CHECK(tokens >= 0),
+                        token_price_fen_per_million INTEGER NOT NULL DEFAULT 0 CHECK(token_price_fen_per_million >= 0),
+                        run_id TEXT,
+                        note TEXT NOT NULL DEFAULT '',
+                        created_at TEXT NOT NULL,
+                        UNIQUE(kind,run_id)
+                    );
+                    CREATE INDEX IF NOT EXISTS ix_web_billing_transactions_account_created
+                        ON web_billing_transactions(account_id,created_at DESC);
+                    {''.join(reservation_alters)}
+                    INSERT OR IGNORE INTO web_schema_migrations(version,applied_at)
+                        VALUES(14,strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+                    COMMIT;
+                    """
+                )
+                version = 14
+            if version < 15:
+                settings_columns = {row[1] for row in self._conn.execute("PRAGMA table_info(web_billing_settings)")}
+                reservation_columns = {row[1] for row in self._conn.execute("PRAGMA table_info(web_run_quota_reservations)")}
+                transaction_columns = {row[1] for row in self._conn.execute("PRAGMA table_info(web_billing_transactions)")}
+                alters = []
+                for name in ("input_price_fen_per_million", "output_price_fen_per_million"):
+                    if name not in settings_columns:
+                        alters.append(f"ALTER TABLE web_billing_settings ADD COLUMN {name} INTEGER NOT NULL DEFAULT 0 CHECK({name} >= 0);")
+                for name in ("input_price_fen_per_million", "output_price_fen_per_million"):
+                    if name not in reservation_columns:
+                        alters.append(f"ALTER TABLE web_run_quota_reservations ADD COLUMN {name} INTEGER NOT NULL DEFAULT 0 CHECK({name} >= 0);")
+                for name in ("reserved_input_amount_units", "reserved_output_amount_units", "settled_input_tokens", "settled_output_tokens", "settled_input_amount_units", "settled_output_amount_units"):
+                    if name not in reservation_columns:
+                        alters.append(f"ALTER TABLE web_run_quota_reservations ADD COLUMN {name} INTEGER NOT NULL DEFAULT 0 CHECK({name} >= 0);")
+                for name in ("input_tokens", "output_tokens"):
+                    if name not in transaction_columns:
+                        alters.append(f"ALTER TABLE web_billing_transactions ADD COLUMN {name} INTEGER CHECK({name} >= 0);")
+                for name in ("input_price_fen_per_million", "output_price_fen_per_million"):
+                    if name not in transaction_columns:
+                        alters.append(f"ALTER TABLE web_billing_transactions ADD COLUMN {name} INTEGER NOT NULL DEFAULT 0 CHECK({name} >= 0);")
+                self._conn.executescript(
+                    f"""
+                    BEGIN IMMEDIATE;
+                    {''.join(alters)}
+                    UPDATE web_billing_settings
+                    SET input_price_fen_per_million=token_price_fen_per_million,
+                        output_price_fen_per_million=token_price_fen_per_million;
+                    UPDATE web_run_quota_reservations
+                    SET input_price_fen_per_million=token_price_fen_per_million,
+                        output_price_fen_per_million=token_price_fen_per_million,
+                        reserved_input_amount_units=reserved_amount_units;
+                    UPDATE web_billing_transactions
+                    SET input_price_fen_per_million=token_price_fen_per_million,
+                        output_price_fen_per_million=token_price_fen_per_million;
+                    INSERT OR IGNORE INTO web_schema_migrations(version,applied_at)
+                        VALUES(15,strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+                    COMMIT;
+                    """
+                )
+                version = 15
+            if version < 16:
+                grant_columns = {row[1] for row in self._conn.execute("PRAGMA table_info(account_service_grants)")}
+                reservation_columns = {row[1] for row in self._conn.execute("PRAGMA table_info(web_run_quota_reservations)")}
+                transaction_columns = {row[1] for row in self._conn.execute("PRAGMA table_info(web_billing_transactions)")}
+                alters = []
+                if "monthly_quota_fen" not in grant_columns:
+                    alters.append("ALTER TABLE account_service_grants ADD COLUMN monthly_quota_fen INTEGER NOT NULL DEFAULT 0 CHECK(monthly_quota_fen >= 0);")
+                for name in ("subscription_quota_units", "reserved_subscription_amount_units", "reserved_balance_amount_units", "settled_subscription_amount_units", "settled_balance_amount_units"):
+                    if name not in reservation_columns:
+                        alters.append(f"ALTER TABLE web_run_quota_reservations ADD COLUMN {name} INTEGER NOT NULL DEFAULT 0 CHECK({name} >= 0);")
+                if "subscription_amount_units" not in transaction_columns:
+                    alters.append("ALTER TABLE web_billing_transactions ADD COLUMN subscription_amount_units INTEGER NOT NULL DEFAULT 0 CHECK(subscription_amount_units >= 0);")
+                self._conn.executescript(
+                    f"""
+                    BEGIN IMMEDIATE;
+                    {''.join(alters)}
+                    UPDATE web_billing_settings
+                    SET token_price_fen_per_million=100,
+                        input_price_fen_per_million=100,
+                        output_price_fen_per_million=200
+                    WHERE input_price_fen_per_million=0 AND output_price_fen_per_million=0;
+                    UPDATE web_run_quota_reservations
+                    SET reserved_balance_amount_units=reserved_amount_units
+                    WHERE status='reserved' AND reserved_balance_amount_units=0;
+                    UPDATE web_run_quota_reservations
+                    SET settled_balance_amount_units=COALESCE(settled_amount_units,0)
+                    WHERE status='settled' AND settled_balance_amount_units=0;
+                    INSERT OR IGNORE INTO web_schema_migrations(version,applied_at)
+                        VALUES(16,strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+                    COMMIT;
+                    """
+                )
+                version = 16
+            if version < 17:
+                balance_columns = {row[1] for row in self._conn.execute("PRAGMA table_info(web_account_balances)")}
+                reservation_columns = {row[1] for row in self._conn.execute("PRAGMA table_info(web_run_quota_reservations)")}
+                transaction_columns = {row[1] for row in self._conn.execute("PRAGMA table_info(web_billing_transactions)")}
+                alters = []
+                if "debt_units" not in balance_columns:
+                    alters.append("ALTER TABLE web_account_balances ADD COLUMN debt_units INTEGER NOT NULL DEFAULT 0 CHECK(debt_units >= 0);")
+                if "settled_unpaid_amount_units" not in reservation_columns:
+                    alters.append("ALTER TABLE web_run_quota_reservations ADD COLUMN settled_unpaid_amount_units INTEGER NOT NULL DEFAULT 0 CHECK(settled_unpaid_amount_units >= 0);")
+                if "unpaid_amount_units" not in transaction_columns:
+                    alters.append("ALTER TABLE web_billing_transactions ADD COLUMN unpaid_amount_units INTEGER NOT NULL DEFAULT 0 CHECK(unpaid_amount_units >= 0);")
+                self._conn.executescript(
+                    f"""
+                    BEGIN IMMEDIATE;
+                    {''.join(alters)}
+                    UPDATE web_account_balances SET debt_units=-balance_units,balance_units=0 WHERE balance_units<0;
+                    INSERT OR IGNORE INTO web_schema_migrations(version,applied_at)
+                        VALUES(17,strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+                    COMMIT;
+                    """
+                )
+                version = 17
+            if version < 18:
+                self._conn.executescript(
+                    """
+                    BEGIN IMMEDIATE;
+                    UPDATE account_service_grants SET monthly_quota=0 WHERE monthly_quota<>0;
+                    INSERT OR IGNORE INTO web_schema_migrations(version,applied_at)
+                        VALUES(18,strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+                    COMMIT;
+                    """
+                )
+                version = 18
 
     @staticmethod
     def _account(row: sqlite3.Row) -> WebAccount:
@@ -773,20 +928,19 @@ class WebIdentityStore:
                     all_agents = bool(initial_grant.get("all_agents"))
                     allowed_agents = sorted({str(value).strip() for value in initial_grant.get("allowed_agents", []) if str(value).strip()})
                     allowed_models = sorted({str(value).strip() for value in initial_grant.get("allowed_models", []) if str(value).strip()})
-                    monthly_quota = int(initial_grant.get("monthly_quota", 0))
                     concurrency_limit = int(initial_grant.get("concurrency_limit", 1))
-                    if not 0 <= monthly_quota <= MAX_MONTHLY_QUOTA or not 1 <= concurrency_limit <= MAX_CONCURRENCY_LIMIT:
+                    if not 1 <= concurrency_limit <= MAX_CONCURRENCY_LIMIT:
                         raise IdentityError("Invalid registration grant limits")
                     if len(allowed_agents) > MAX_SERVICE_GRANT_ITEMS or len(allowed_models) > MAX_SERVICE_GRANT_ITEMS:
                         raise IdentityError("Registration grant scope exceeds the supported number of Agents or models")
                     if all_agents:
                         allowed_agents = []
-                    if service_enabled and not (all_agents or allowed_agents or allowed_models or monthly_quota > 0 or concurrency_limit > 1):
+                    if service_enabled and not (all_agents or allowed_agents or allowed_models or concurrency_limit > 1):
                         raise IdentityError("Service registration grant needs at least one Agent, model, quota or a concurrency limit above 1")
                     self._conn.execute(
                         "INSERT INTO account_service_grants(account_id,api_enabled,service_enabled,allowed_agents,allowed_models,monthly_quota,concurrency_limit,all_agents,revision,updated_at) "
-                        "VALUES(?,?,?,?,?,?,?,?,1,?)",
-                        (row["id"], int(api_enabled), int(service_enabled), json.dumps(allowed_agents), json.dumps(allowed_models), monthly_quota, concurrency_limit, int(all_agents), now_text),
+                        "VALUES(?,?,?,?,?,0,?,?,1,?)",
+                        (row["id"], int(api_enabled), int(service_enabled), json.dumps(allowed_agents), json.dumps(allowed_models), concurrency_limit, int(all_agents), now_text),
                     )
                     self._conn.execute(
                         "UPDATE web_accounts SET api_enabled=?,authz_revision=authz_revision+1,updated_at=? WHERE id=?",
@@ -1478,12 +1632,13 @@ class WebIdentityStore:
         with self._lock:
             row = self._conn.execute("SELECT * FROM account_service_grants WHERE account_id=?", (account_id,)).fetchone()
         if row is None:
-            return AccountServiceGrant(account_id, False, False, (), (), 0, 3, 1, False)
+            return AccountServiceGrant(account_id, False, False, (), (), 0, 0, 3, 1, False)
         return AccountServiceGrant(
             account_id=row["account_id"], api_enabled=bool(row["api_enabled"]),
             service_enabled=bool(row["service_enabled"]),
             allowed_agents=tuple(json.loads(row["allowed_agents"])),
-            allowed_models=tuple(json.loads(row["allowed_models"])), monthly_quota=int(row["monthly_quota"]),
+            allowed_models=tuple(json.loads(row["allowed_models"])), monthly_quota=0,
+            monthly_quota_fen=int(row["monthly_quota_fen"]) if "monthly_quota_fen" in row.keys() else 0,
             concurrency_limit=int(row["concurrency_limit"]), revision=int(row["revision"]),
             all_agents=bool(row["all_agents"]),
         )
@@ -1682,6 +1837,141 @@ class WebIdentityStore:
             "expires_at": row["expires_at"],
         }
 
+    def token_prices_fen_per_million(self) -> tuple[int, int]:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT input_price_fen_per_million,output_price_fen_per_million FROM web_billing_settings WHERE id=1"
+            ).fetchone()
+            return (int(row[0]), int(row[1])) if row else (0, 0)
+
+    def token_price_fen_per_million(self) -> int:
+        """Backward-compatible alias for installations that used one global rate."""
+        return self.token_prices_fen_per_million()[0]
+
+    def set_token_prices_fen_per_million(
+        self, input_price: int, output_price: int, *, actor_account_id: str,
+    ) -> tuple[int, int]:
+        if not 1 <= input_price <= MAX_TOKEN_PRICE_FEN_PER_MILLION or not 1 <= output_price <= MAX_TOKEN_PRICE_FEN_PER_MILLION:
+            raise IdentityError("Input and output Token prices must be greater than zero and within the supported range")
+        now = _stamp(_utcnow())
+        with self._lock:
+            self._conn.execute(
+                "UPDATE web_billing_settings SET token_price_fen_per_million=?,input_price_fen_per_million=?,output_price_fen_per_million=?,updated_at=? WHERE id=1",
+                (input_price, input_price, output_price, now),
+            )
+            self._conn.execute(
+                "INSERT INTO web_audit_events(id,actor_account_id,action,result,created_at) VALUES(?,?, 'billing.price.update','success',?)",
+                (uuid.uuid4().hex, actor_account_id, now),
+            )
+            return input_price, output_price
+
+    def set_token_price_fen_per_million(self, price: int, *, actor_account_id: str) -> int:
+        self.set_token_prices_fen_per_million(price, price, actor_account_id=actor_account_id)
+        return price
+
+    def billing_account(self, account_id: str, *, limit: int = 50) -> dict[str, object]:
+        current = _utcnow()
+        month_key = f"{current.year:04d}-{current.month:02d}"
+        with self._lock:
+            account = self._conn.execute("SELECT id FROM web_accounts WHERE id=?", (account_id,)).fetchone()
+            if account is None:
+                raise IdentityError("Account is unavailable")
+            balance = self._conn.execute(
+                "SELECT balance_units,debt_units FROM web_account_balances WHERE account_id=?", (account_id,),
+            ).fetchone()
+            items = self._conn.execute(
+                "SELECT id,amount_units,kind,tokens,token_price_fen_per_million,input_tokens,output_tokens,subscription_amount_units,unpaid_amount_units,"
+                "input_price_fen_per_million,output_price_fen_per_million,run_id,note,created_at "
+                "FROM web_billing_transactions WHERE account_id=? ORDER BY created_at DESC,id DESC LIMIT ?",
+                (account_id, max(1, min(limit, 100))),
+            ).fetchall()
+            transactions = []
+            for row in items:
+                item = dict(row)
+                if item["input_tokens"] is not None and item["output_tokens"] is not None:
+                    item["input_amount_units"] = item["input_tokens"] * item["input_price_fen_per_million"]
+                    item["output_amount_units"] = item["output_tokens"] * item["output_price_fen_per_million"]
+                else:
+                    item["input_amount_units"] = None
+                    item["output_amount_units"] = None
+                transactions.append(item)
+            grant = self._conn.execute(
+                "SELECT monthly_quota_fen FROM account_service_grants WHERE account_id=?", (account_id,),
+            ).fetchone()
+            subscription_quota_fen = int(grant[0]) if grant else 0
+            subscription_used = self._conn.execute(
+                "SELECT COALESCE(SUM(settled_subscription_amount_units),0) FROM web_run_quota_reservations "
+                "WHERE account_id=? AND month_key=? AND status='settled'", (account_id, month_key),
+            ).fetchone()[0]
+            subscription_held = self._conn.execute(
+                "SELECT COALESCE(SUM(reserved_subscription_amount_units),0) FROM web_run_quota_reservations "
+                "WHERE account_id=? AND month_key=? AND status='reserved'", (account_id, month_key),
+            ).fetchone()[0]
+            quota_units = subscription_quota_fen * _CURRENCY_UNITS_PER_FEN
+            used_units = int(subscription_used or 0)
+            held_units = int(subscription_held or 0)
+            return {
+                "account_id": account_id,
+                "balance_units": int(balance[0]) if balance else 0,
+                "debt_units": int(balance["debt_units"]) if balance else 0,
+                "monthly_subscription": {
+                    "month_key": month_key,
+                    "quota_fen": subscription_quota_fen,
+                    "used_units": used_units,
+                    "reserved_units": held_units,
+                    "remaining_units": max(quota_units - used_units - held_units, 0),
+                },
+                "transactions": transactions,
+            }
+
+    def adjust_account_balance(
+        self, account_id: str, amount_fen: int, *, actor_account_id: str, note: str,
+    ) -> dict[str, object]:
+        if not -MAX_ACCOUNT_CREDIT_FEN <= amount_fen <= MAX_ACCOUNT_CREDIT_FEN or amount_fen == 0:
+            raise IdentityError("Balance adjustment is outside the supported range")
+        clean_note = note.strip()
+        if not clean_note or len(clean_note) > 200:
+            raise IdentityError("A balance adjustment reason is required")
+        amount_units = amount_fen * _CURRENCY_UNITS_PER_FEN
+        now = _stamp(_utcnow())
+        with self._lock:
+            try:
+                self._conn.execute("BEGIN IMMEDIATE")
+                if self._conn.execute("SELECT 1 FROM web_accounts WHERE id=?", (account_id,)).fetchone() is None:
+                    raise IdentityError("Account is unavailable")
+                balance = self._conn.execute(
+                    "SELECT balance_units,debt_units FROM web_account_balances WHERE account_id=?", (account_id,),
+                ).fetchone()
+                current_units = int(balance[0]) if balance else 0
+                current_debt_units = int(balance["debt_units"]) if balance else 0
+                held_units = int(self._conn.execute(
+                    "SELECT COALESCE(SUM(reserved_balance_amount_units),0) FROM web_run_quota_reservations "
+                    "WHERE account_id=? AND status='reserved'",
+                    (account_id,),
+                ).fetchone()[0] or 0)
+                if current_units + amount_units < held_units:
+                    raise IdentityError("余额调整不能低于运行中任务的预留费用。")
+                debt_payment = min(max(amount_units, 0), current_debt_units)
+                balance_delta = amount_units - debt_payment
+                self._conn.execute(
+                    "INSERT INTO web_account_balances(account_id,balance_units,debt_units,updated_at) VALUES(?,?,?,?) "
+                    "ON CONFLICT(account_id) DO UPDATE SET balance_units=balance_units+excluded.balance_units,debt_units=debt_units-excluded.debt_units,updated_at=excluded.updated_at",
+                    (account_id, balance_delta, debt_payment, now),
+                )
+                self._conn.execute(
+                    "INSERT INTO web_billing_transactions(id,account_id,amount_units,kind,note,created_at) VALUES(?,?,?,'adjustment',?,?)",
+                    (uuid.uuid4().hex, account_id, amount_units, clean_note, now),
+                )
+                self._conn.execute(
+                    "INSERT INTO web_audit_events(id,actor_account_id,account_id,action,result,created_at) VALUES(?,?,?,'billing.balance.adjust','success',?)",
+                    (uuid.uuid4().hex, actor_account_id, account_id, now),
+                )
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+        return self.billing_account(account_id, limit=50)
+
     def reserve_run_quota(
         self,
         account_id: str,
@@ -1689,15 +1979,28 @@ class WebIdentityStore:
         reservation_id: str,
         conversation_id: str,
         month_key: str,
-        monthly_quota: int,
+        monthly_quota: int = 0,
+        monthly_quota_fen: int = 0,
         concurrency_limit: int,
         used_tokens: int,
         active_run_ids: set[str],
         active_conversation_ids: set[str],
-        run_usage: dict[str, int],
-        estimated_tokens: int,
+        run_usage: dict[str, tuple[int, int] | int],
+        estimated_input_tokens: int | None = None,
+        estimated_output_tokens: int = 0,
+        estimated_tokens: int | None = None,
+        input_price_fen_per_million: int = 0,
+        output_price_fen_per_million: int = 0,
+        token_price_fen_per_million: int = 0,
     ) -> None:
-        """Atomically reserve one Web Run slot and its estimated monthly tokens."""
+        """Atomically reserve one Web Run slot, quota tokens, and estimated spend."""
+        if estimated_input_tokens is None:
+            estimated_input_tokens = max(int(estimated_tokens or 0), 0)
+        estimated_input_tokens = max(int(estimated_input_tokens), 0)
+        estimated_output_tokens = max(int(estimated_output_tokens), 0)
+        estimated_total_tokens = estimated_input_tokens + estimated_output_tokens
+        if input_price_fen_per_million == 0 and output_price_fen_per_million == 0 and token_price_fen_per_million > 0:
+            input_price_fen_per_million = output_price_fen_per_million = token_price_fen_per_million
         current = _utcnow()
         now = _stamp(current)
         stale_pending_before = _stamp(current - timedelta(minutes=2))
@@ -1715,11 +2018,9 @@ class WebIdentityStore:
                 for row in rows:
                     run_id = row["run_id"]
                     if run_id and run_id not in active_ids:
-                        settled_tokens = max(int(run_usage.get(run_id, 0)), 0)
-                        self._conn.execute(
-                            "UPDATE web_run_quota_reservations SET status='settled',settled_tokens=?,settled_at=?,updated_at=? WHERE id=? AND status='reserved'",
-                            (settled_tokens, now, now, row["id"]),
-                        )
+                        usage = run_usage.get(run_id, (0, 0))
+                        input_tokens, output_tokens = usage if isinstance(usage, tuple) else (max(int(usage), 0), 0)
+                        self._settle_reservation_locked(row, input_tokens, output_tokens, now)
                         reserved_run_ids.discard(run_id)
                         terminal_run_ids.add(run_id)
                     elif (run_id is None and row["conversation_id"] not in active_conversation_ids
@@ -1736,23 +2037,47 @@ class WebIdentityStore:
                     self._conn.commit()
                     raise IdentityError("Service concurrency limit reached")
 
-                if monthly_quota > 0:
-                    reserved_tokens = 0
-                    for row in rows:
-                        if (row["month_key"] != month_key or row["status"] != "reserved"
-                                or row["run_id"] in terminal_run_ids
-                                or row["id"] in released_pending_ids):
-                            continue
-                        run_id = row["run_id"]
-                        actual = max(int(run_usage.get(run_id, 0)), 0) if run_id else 0
-                        reserved_tokens += max(int(row["reserved_tokens"]) - actual, 0)
-                    if used_tokens + reserved_tokens + estimated_tokens > monthly_quota:
+                reserved_input_amount_units = estimated_input_tokens * max(input_price_fen_per_million, 0)
+                reserved_output_amount_units = estimated_output_tokens * max(output_price_fen_per_million, 0)
+                reserved_amount_units = reserved_input_amount_units + reserved_output_amount_units
+                if input_price_fen_per_million > 0 or output_price_fen_per_million > 0:
+                    quota_units = max(monthly_quota_fen, 0) * _CURRENCY_UNITS_PER_FEN
+                    subscription_used = self._conn.execute(
+                        "SELECT COALESCE(SUM(settled_subscription_amount_units),0) FROM web_run_quota_reservations "
+                        "WHERE account_id=? AND month_key=? AND status='settled'", (account_id, month_key),
+                    ).fetchone()[0]
+                    subscription_held = self._conn.execute(
+                        "SELECT COALESCE(SUM(reserved_subscription_amount_units),0) FROM web_run_quota_reservations "
+                        "WHERE account_id=? AND month_key=? AND status='reserved'", (account_id, month_key),
+                    ).fetchone()[0]
+                    reserved_subscription_amount_units = min(
+                        reserved_amount_units, max(quota_units - int(subscription_used or 0) - int(subscription_held or 0), 0),
+                    )
+                    reserved_balance_amount_units = reserved_amount_units - reserved_subscription_amount_units
+                    balance = self._conn.execute(
+                        "SELECT balance_units,debt_units FROM web_account_balances WHERE account_id=?", (account_id,),
+                    ).fetchone()
+                    balance_units = int(balance["balance_units"]) if balance else 0
+                    debt_units = int(balance["debt_units"]) if balance else 0
+                    if debt_units > 0:
                         self._conn.commit()
-                        raise IdentityError("Monthly Token quota would be exceeded")
+                        raise IdentityError("账户存在未结费用，请先充值或联系管理员处理。")
+                    held = self._conn.execute(
+                        "SELECT COALESCE(SUM(reserved_balance_amount_units),0) FROM web_run_quota_reservations WHERE account_id=? AND status='reserved'",
+                        (account_id,),
+                    ).fetchone()[0]
+                    if balance_units - int(held or 0) < reserved_balance_amount_units:
+                        self._conn.commit()
+                        raise IdentityError("余额不足，请联系管理员调整余额。")
 
                 self._conn.execute(
-                    "INSERT INTO web_run_quota_reservations(id,account_id,conversation_id,month_key,reserved_tokens,status,created_at,updated_at) VALUES(?,?,?,?,?,'reserved',?,?)",
-                    (reservation_id, account_id, conversation_id, month_key, max(estimated_tokens, 0), now, now),
+                    "INSERT INTO web_run_quota_reservations(id,account_id,conversation_id,month_key,reserved_tokens,status,created_at,updated_at,token_price_fen_per_million,reserved_amount_units,input_price_fen_per_million,output_price_fen_per_million,reserved_input_amount_units,reserved_output_amount_units,subscription_quota_units,reserved_subscription_amount_units,reserved_balance_amount_units) VALUES(?,?,?,?,?,'reserved',?,?,?,?,?,?,?,?,?,?,?)",
+                    (reservation_id, account_id, conversation_id, month_key, estimated_total_tokens, now, now,
+                     max(input_price_fen_per_million, 0), reserved_amount_units, max(input_price_fen_per_million, 0),
+                     max(output_price_fen_per_million, 0), reserved_input_amount_units, reserved_output_amount_units,
+                     max(monthly_quota_fen, 0) * _CURRENCY_UNITS_PER_FEN,
+                     reserved_subscription_amount_units if input_price_fen_per_million > 0 or output_price_fen_per_million > 0 else 0,
+                     reserved_balance_amount_units if input_price_fen_per_million > 0 or output_price_fen_per_million > 0 else 0),
                 )
                 self._conn.commit()
             except Exception:
@@ -1775,23 +2100,106 @@ class WebIdentityStore:
                 (_stamp(_utcnow()), reservation_id),
             )
 
-    def settle_run_quota_reservation(self, run_id: str, actual_tokens: int) -> bool:
+    def settle_run_quota_reservation(self, run_id: str, input_tokens: int, output_tokens: int = 0) -> bool:
         now = _stamp(_utcnow())
         with self._lock:
-            cursor = self._conn.execute(
-                "UPDATE web_run_quota_reservations SET status='settled',settled_tokens=?,settled_at=?,updated_at=? WHERE run_id=? AND status='reserved'",
-                (max(actual_tokens, 0), now, now, run_id),
-            )
-            return cursor.rowcount == 1
+            try:
+                self._conn.execute("BEGIN IMMEDIATE")
+                row = self._conn.execute(
+                    "SELECT * FROM web_run_quota_reservations WHERE run_id=? AND status='reserved'", (run_id,),
+                ).fetchone()
+                if row is None:
+                    self._conn.commit()
+                    return False
+                changed = self._settle_reservation_locked(row, max(input_tokens, 0), max(output_tokens, 0), now)
+                self._conn.commit()
+                return changed
+            except Exception:
+                self._conn.rollback()
+                raise
 
-    def settle_run_quota_reservation_by_id(self, reservation_id: str, actual_tokens: int) -> bool:
+    def settle_run_quota_reservation_by_id(
+        self, reservation_id: str, input_tokens: int, output_tokens: int = 0, *, usage_note: str = "模型 Token 用量",
+    ) -> bool:
         now = _stamp(_utcnow())
         with self._lock:
-            cursor = self._conn.execute(
-                "UPDATE web_run_quota_reservations SET status='settled',settled_tokens=?,settled_at=?,updated_at=? WHERE id=? AND status='reserved' AND run_id IS NULL",
-                (max(actual_tokens, 0), now, now, reservation_id),
+            try:
+                self._conn.execute("BEGIN IMMEDIATE")
+                row = self._conn.execute(
+                    "SELECT * FROM web_run_quota_reservations WHERE id=? AND status='reserved' AND run_id IS NULL",
+                    (reservation_id,),
+                ).fetchone()
+                if row is None:
+                    self._conn.commit()
+                    return False
+                changed = self._settle_reservation_locked(
+                    row, max(input_tokens, 0), max(output_tokens, 0), now, usage_note=usage_note,
+                )
+                self._conn.commit()
+                return changed
+            except Exception:
+                self._conn.rollback()
+                raise
+
+    def _settle_reservation_locked(
+        self, row: sqlite3.Row, input_tokens: int, output_tokens: int, now: str, *, usage_note: str = "模型 Token 用量",
+    ) -> bool:
+        input_tokens = max(input_tokens, 0)
+        output_tokens = max(output_tokens, 0)
+        input_price = int(row["input_price_fen_per_million"])
+        output_price = int(row["output_price_fen_per_million"])
+        total_tokens = input_tokens + output_tokens
+        input_amount = input_tokens * input_price
+        output_amount = output_tokens * output_price
+        amount = input_amount + output_amount
+        subscription_used = self._conn.execute(
+            "SELECT COALESCE(SUM(settled_subscription_amount_units),0) FROM web_run_quota_reservations "
+            "WHERE account_id=? AND month_key=? AND status='settled'",
+            (row["account_id"], row["month_key"]),
+        ).fetchone()[0]
+        subscription_held = self._conn.execute(
+            "SELECT COALESCE(SUM(reserved_subscription_amount_units),0) FROM web_run_quota_reservations "
+            "WHERE account_id=? AND month_key=? AND status='reserved' AND id<>?",
+            (row["account_id"], row["month_key"], row["id"]),
+        ).fetchone()[0]
+        subscription_amount = min(
+            amount,
+            max(int(row["subscription_quota_units"]) - int(subscription_used or 0) - int(subscription_held or 0), 0),
+        )
+        requested_balance_amount = amount - subscription_amount
+        balance = self._conn.execute(
+            "SELECT balance_units,debt_units FROM web_account_balances WHERE account_id=?", (row["account_id"],),
+        ).fetchone()
+        balance_units = int(balance["balance_units"]) if balance else 0
+        debt_units = int(balance["debt_units"]) if balance else 0
+        other_held = self._conn.execute(
+            "SELECT COALESCE(SUM(reserved_balance_amount_units),0) FROM web_run_quota_reservations "
+            "WHERE account_id=? AND status='reserved' AND id<>?",
+            (row["account_id"], row["id"]),
+        ).fetchone()[0]
+        available_balance = max(balance_units - int(other_held or 0), 0)
+        balance_amount = min(requested_balance_amount, available_balance)
+        unpaid_amount = requested_balance_amount - balance_amount
+        cursor = self._conn.execute(
+            "UPDATE web_run_quota_reservations SET status='settled',settled_tokens=?,settled_amount_units=?,settled_at=?,updated_at=?,settled_input_tokens=?,settled_output_tokens=?,settled_input_amount_units=?,settled_output_amount_units=?,settled_subscription_amount_units=?,settled_balance_amount_units=?,settled_unpaid_amount_units=? WHERE id=? AND status='reserved'",
+            (total_tokens, amount, now, now, input_tokens, output_tokens, input_amount, output_amount,
+             subscription_amount, balance_amount, unpaid_amount, row["id"]),
+        )
+        if cursor.rowcount != 1:
+            return False
+        if input_price > 0 or output_price > 0:
+            self._conn.execute(
+                "INSERT INTO web_account_balances(account_id,balance_units,debt_units,updated_at) VALUES(?,?,?,?) "
+                "ON CONFLICT(account_id) DO UPDATE SET balance_units=balance_units-?,debt_units=debt_units+?,updated_at=excluded.updated_at",
+                (row["account_id"], -balance_amount, unpaid_amount, now, balance_amount, unpaid_amount),
             )
-            return cursor.rowcount == 1
+            self._conn.execute(
+                "INSERT OR IGNORE INTO web_billing_transactions(id,account_id,amount_units,kind,tokens,token_price_fen_per_million,run_id,note,created_at,input_tokens,output_tokens,input_price_fen_per_million,output_price_fen_per_million,subscription_amount_units,unpaid_amount_units) "
+                "VALUES(?,?,?,'usage',?,?,?, ?,?,?,?,?,?,?,?)",
+                (uuid.uuid4().hex, row["account_id"], -balance_amount, total_tokens, input_price, row["run_id"], usage_note, now,
+                 input_tokens, output_tokens, input_price, output_price, subscription_amount, unpaid_amount),
+            )
+        return True
 
     def reconcile_run_quota_reservations(
         self,
@@ -1799,7 +2207,7 @@ class WebIdentityStore:
         *,
         active_run_ids: set[str],
         active_conversation_ids: set[str],
-        run_usage: dict[str, int],
+        run_usage: dict[str, tuple[int, int] | int],
     ) -> tuple[int, int]:
         """Close reservations whose Run or pre-Run request is no longer active."""
 
@@ -1809,18 +2217,16 @@ class WebIdentityStore:
             try:
                 self._conn.execute("BEGIN IMMEDIATE")
                 rows = self._conn.execute(
-                    "SELECT id,run_id,conversation_id FROM web_run_quota_reservations "
+                    "SELECT * FROM web_run_quota_reservations "
                     "WHERE account_id=? AND status='reserved'",
                     (account_id,),
                 ).fetchall()
                 for row in rows:
                     run_id = row["run_id"]
                     if run_id and run_id not in active_run_ids:
-                        changed = self._conn.execute(
-                            "UPDATE web_run_quota_reservations SET status='settled',settled_tokens=?,settled_at=?,updated_at=? "
-                            "WHERE id=? AND status='reserved'",
-                            (max(int(run_usage.get(run_id, 0)), 0), now, now, row["id"]),
-                        ).rowcount
+                        usage = run_usage.get(run_id, (0, 0))
+                        input_tokens, output_tokens = usage if isinstance(usage, tuple) else (max(int(usage), 0), 0)
+                        changed = int(self._settle_reservation_locked(row, input_tokens, output_tokens, now))
                         settled += changed
                     elif run_id is None and row["conversation_id"] not in active_conversation_ids:
                         released += self._conn.execute(
@@ -1837,8 +2243,9 @@ class WebIdentityStore:
     def set_service_grant(self, account_id: str, *, api_enabled: bool, service_enabled: bool,
                           allowed_agents: list[str], allowed_models: list[str],
                           monthly_quota: int, concurrency_limit: int, all_agents: bool = False,
-                          actor_account_id: str) -> AccountServiceGrant:
-        if not 0 <= monthly_quota <= MAX_MONTHLY_QUOTA or not 1 <= concurrency_limit <= MAX_CONCURRENCY_LIMIT:
+                          monthly_quota_fen: int = 0, actor_account_id: str) -> AccountServiceGrant:
+        if (not 0 <= monthly_quota_fen <= MAX_ACCOUNT_CREDIT_FEN or
+                not 1 <= concurrency_limit <= MAX_CONCURRENCY_LIMIT):
             raise IdentityError("Invalid service grant limits")
         agents = sorted({str(value).strip() for value in allowed_agents if str(value).strip()})
         models = sorted({str(value).strip() for value in allowed_models if str(value).strip()})
@@ -1855,15 +2262,15 @@ class WebIdentityStore:
                 if account is None:
                     raise IdentityError("Account is unavailable")
                 if service_enabled and account["role"] != "admin" and not (
-                    all_agents or agents or models or monthly_quota > 0 or concurrency_limit > 1
+                    all_agents or agents or models or monthly_quota_fen > 0 or concurrency_limit > 1
                 ):
                     raise IdentityError(
                         "Service permission needs at least one Agent, model, quota or a concurrency limit above 1"
                     )
                 self._conn.execute(
-                    "INSERT INTO account_service_grants(account_id,api_enabled,service_enabled,allowed_agents,allowed_models,monthly_quota,concurrency_limit,all_agents,revision,updated_at) "
-                    "VALUES(?,?,?,?,?,?,?,?,1,?) ON CONFLICT(account_id) DO UPDATE SET api_enabled=excluded.api_enabled,service_enabled=excluded.service_enabled,allowed_agents=excluded.allowed_agents,allowed_models=excluded.allowed_models,monthly_quota=excluded.monthly_quota,concurrency_limit=excluded.concurrency_limit,all_agents=excluded.all_agents,revision=account_service_grants.revision+1,updated_at=excluded.updated_at",
-                    (account_id, int(api_enabled), int(service_enabled), json.dumps(agents), json.dumps(models), monthly_quota, concurrency_limit, int(all_agents), now),
+                    "INSERT INTO account_service_grants(account_id,api_enabled,service_enabled,allowed_agents,allowed_models,monthly_quota,concurrency_limit,all_agents,revision,updated_at,monthly_quota_fen) "
+                    "VALUES(?,?,?,?,?,?,?,?,1,?,?) ON CONFLICT(account_id) DO UPDATE SET api_enabled=excluded.api_enabled,service_enabled=excluded.service_enabled,allowed_agents=excluded.allowed_agents,allowed_models=excluded.allowed_models,monthly_quota=excluded.monthly_quota,monthly_quota_fen=excluded.monthly_quota_fen,concurrency_limit=excluded.concurrency_limit,all_agents=excluded.all_agents,revision=account_service_grants.revision+1,updated_at=excluded.updated_at",
+                    (account_id, int(api_enabled), int(service_enabled), json.dumps(agents), json.dumps(models), 0, concurrency_limit, int(all_agents), now, monthly_quota_fen),
                 )
                 self._conn.execute("UPDATE web_accounts SET api_enabled=?,authz_revision=authz_revision+1,updated_at=? WHERE id=?", (int(api_enabled), now, account_id))
                 self._conn.execute("INSERT INTO web_audit_events(id,actor_account_id,account_id,action,result,created_at) VALUES(?,?,?,?,?,?)", (str(uuid.uuid4()), actor_account_id, account_id, "authorization.grant_updated", "success", now))
@@ -1958,7 +2365,8 @@ class WebIdentityStore:
         quota and the default concurrency would block re-application while granting
         nothing, which is a dead end for the user.
         """
-        return grant.all_agents or bool(grant.allowed_agents or grant.allowed_models) or grant.monthly_quota > 0 or grant.concurrency_limit > 1
+        return (grant.all_agents or bool(grant.allowed_agents or grant.allowed_models) or
+                grant.monthly_quota_fen > 0 or grant.concurrency_limit > 1)
 
     @staticmethod
     def grant_satisfies(kind: str, grant: AccountServiceGrant) -> bool:
@@ -2036,7 +2444,7 @@ class WebIdentityStore:
         service_enabled = bool(current["service_enabled"]) if current is not None else False
         agents = list(json.loads(current["allowed_agents"])) if current is not None else []
         models = list(json.loads(current["allowed_models"])) if current is not None else []
-        quota = int(current["monthly_quota"]) if current is not None else 0
+        quota_fen = int(current["monthly_quota_fen"]) if current is not None else 0
         concurrency = int(current["concurrency_limit"]) if current is not None else 1
         all_agents = bool(current["all_agents"]) if current is not None else False
 
@@ -2054,9 +2462,9 @@ class WebIdentityStore:
                 agents = [str(value) for value in requested_agents]
             if isinstance(requested_models, list):
                 models = [str(value) for value in requested_models]
-            requested_quota = payload.get("monthly_quota")
-            if isinstance(requested_quota, int) and not isinstance(requested_quota, bool) and requested_quota >= 0:
-                quota = requested_quota
+            requested_quota_fen = payload.get("monthly_quota_fen")
+            if isinstance(requested_quota_fen, int) and not isinstance(requested_quota_fen, bool) and requested_quota_fen >= 0:
+                quota_fen = requested_quota_fen
             requested_concurrency = payload.get("concurrency_limit")
             if isinstance(requested_concurrency, int) and not isinstance(requested_concurrency, bool) and requested_concurrency >= 1:
                 concurrency = requested_concurrency
@@ -2065,7 +2473,7 @@ class WebIdentityStore:
         clean_models = sorted({value.strip() for value in models if value.strip()})
         if len(clean_agents) > MAX_SERVICE_GRANT_ITEMS or len(clean_models) > MAX_SERVICE_GRANT_ITEMS:
             raise IdentityError("Service grant scope exceeds the supported number of Agents or models")
-        if not 0 <= quota <= MAX_MONTHLY_QUOTA or not 1 <= concurrency <= MAX_CONCURRENCY_LIMIT:
+        if not 0 <= quota_fen <= MAX_ACCOUNT_CREDIT_FEN or not 1 <= concurrency <= MAX_CONCURRENCY_LIMIT:
             raise IdentityError("Service grant limits exceed the supported maximum")
         if all_agents:
             clean_agents = []
@@ -2073,18 +2481,18 @@ class WebIdentityStore:
         # Approving a service request with nothing to grant would create an enabled-but-empty
         # grant that blocks future requests while giving the user no capability. Refuse instead.
         if kind == "service_grant" and not (
-            account_is_admin or all_agents or clean_agents or clean_models or quota > 0 or concurrency > 1
+            account_is_admin or all_agents or clean_agents or clean_models or quota_fen > 0 or concurrency > 1
         ):
             raise IdentityError(
                 "Service permission needs at least one Agent, model, quota or a concurrency limit above 1"
             )
 
         self._conn.execute(
-            "INSERT INTO account_service_grants(account_id,api_enabled,service_enabled,allowed_agents,allowed_models,monthly_quota,concurrency_limit,all_agents,revision,updated_at) "
-            "VALUES(?,?,?,?,?,?,?,?,1,?) ON CONFLICT(account_id) DO UPDATE SET api_enabled=excluded.api_enabled,service_enabled=excluded.service_enabled,"
-            "allowed_agents=excluded.allowed_agents,allowed_models=excluded.allowed_models,monthly_quota=excluded.monthly_quota,"
+            "INSERT INTO account_service_grants(account_id,api_enabled,service_enabled,allowed_agents,allowed_models,monthly_quota,concurrency_limit,all_agents,revision,updated_at,monthly_quota_fen) "
+            "VALUES(?,?,?,?,?,?,?,?,1,?,?) ON CONFLICT(account_id) DO UPDATE SET api_enabled=excluded.api_enabled,service_enabled=excluded.service_enabled,"
+            "allowed_agents=excluded.allowed_agents,allowed_models=excluded.allowed_models,monthly_quota=excluded.monthly_quota,monthly_quota_fen=excluded.monthly_quota_fen,"
             "concurrency_limit=excluded.concurrency_limit,all_agents=excluded.all_agents,revision=account_service_grants.revision+1,updated_at=excluded.updated_at",
-            (account_id, int(api_enabled), int(service_enabled), json.dumps(clean_agents), json.dumps(clean_models), quota, concurrency, int(all_agents), now),
+            (account_id, int(api_enabled), int(service_enabled), json.dumps(clean_agents), json.dumps(clean_models), 0, concurrency, int(all_agents), now, quota_fen),
         )
         self._conn.execute(
             "UPDATE web_accounts SET api_enabled=?,authz_revision=authz_revision+1,updated_at=? WHERE id=?",

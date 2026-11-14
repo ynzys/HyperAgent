@@ -1038,12 +1038,23 @@ function adminActionFeedbackKind(path: string, method: string, surface: "desktop
   const adminRoute = surface === "web-auth"
     ? route.startsWith("/admin/") || route.startsWith("/auth/admin/")
     : surface === "web-catalog"
-      ? route.startsWith("/admin/") || route === "/models" || (/^\/models\/[^/]+(?:\/default|\/capabilities(?:\/auto)?)?$/.test(route) && !/^\/models\/(?:preview|detect-protocol)$/.test(route)) || route === "/context-settings" || /^\/(?:projects|conversations)\/[^/]+\/permission-policy$/.test(route)
-      : (/^\/(?:model-profiles|context-settings|application-settings|web-settings|publication-settings|environment-settings|audio-transcription-profiles|video-understanding-profiles|im\/channels|skills|agents|mcp)(?:\/|$)/.test(route) && !/^\/(?:model-profiles\/models\/(?:preview|detect-protocol)|skills\/choose-directory|agents\/choose-directory|mcp\/choose-file)$/.test(route)) || /^\/(?:projects|conversations)\/[^/]+\/permission-policy$/.test(route);
+      ? route.startsWith("/admin/") || route === "/models" || (/^\/models\/[^/]+(?:\/default|\/capabilities(?:\/auto)?)?$/.test(route) && !/^\/models\/(?:preview|detect-protocol)$/.test(route)) || route === "/context-settings" || route === "/schedules" || /^\/schedules\/[^/]+$/.test(route) || /^\/(?:projects|conversations)\/[^/]+\/permission-policy$/.test(route)
+      : (/^\/(?:model-profiles|context-settings|application-settings|web-settings|publication-settings|environment-settings|audio-transcription-profiles|video-understanding-profiles|ocr-profiles|schedules|im\/channels|skills|agents|mcp)(?:\/|$)/.test(route) && !/^\/(?:model-profiles\/models\/(?:preview|detect-protocol)|skills\/choose-directory|agents\/choose-directory|mcp\/choose-file)$/.test(route)) || /^\/(?:projects|conversations)\/[^/]+\/permission-policy$/.test(route);
   if (!adminRoute) return null;
   if (method === "PUT" || method === "PATCH") return "saved";
   if (method === "DELETE") return "deleted";
+  if (method === "POST" && isConfigurationCreateRoute(route, surface)) return "saved";
   return "completed";
+}
+
+function isConfigurationCreateRoute(route: string, surface: "desktop" | "web-catalog" | "web-auth") {
+  if (surface === "web-auth") return false;
+  return route === "/models"
+    || route === "/schedules"
+    || /^\/(?:model-profiles|audio-transcription-profiles|video-understanding-profiles|ocr-profiles|im\/channels\/feishu)$/.test(route)
+    || /^\/(?:models|model-profiles)\/[^/]+\/default$/.test(route)
+    || (surface === "web-catalog" && /^\/admin\/(?:settings\/(?:audio|video|ocr)-profiles|settings\/im\/channels\/feishu|catalog\/mcp\/servers)$/.test(route))
+    || (surface === "desktop" && route === "/mcp/servers");
 }
 
 function publishAdminActionFeedback(path: string, method: string, surface: "desktop" | "web-catalog" | "web-auth") {
@@ -1108,9 +1119,11 @@ export type WebInvitation = {
   redeemed_email: string | null;
   created_at: string;
 };
-export type WebGrant = { account_id: string; api_enabled: boolean; service_enabled: boolean; all_agents: boolean; allowed_agents: string[]; allowed_models: string[]; monthly_quota: number; monthly_quota_unit?: "tokens"; concurrency_limit: number; revision: number };
+export type WebGrant = { account_id: string; api_enabled: boolean; service_enabled: boolean; all_agents: boolean; allowed_agents: string[]; allowed_models: string[]; monthly_quota_fen?: number; concurrency_limit: number; revision: number };
+export type WebBillingTransaction = { id: string; amount_units: number; subscription_amount_units?: number; unpaid_amount_units?: number; kind: "usage" | "adjustment"; tokens: number; token_price_fen_per_million: number; input_tokens: number | null; output_tokens: number | null; input_price_fen_per_million: number; output_price_fen_per_million: number; input_amount_units: number | null; output_amount_units: number | null; run_id: string | null; note: string; created_at: string };
+export type WebBillingAccount = { account_id: string; balance_units: number; debt_units?: number; monthly_subscription?: { month_key: string; quota_fen: number; used_units: number; reserved_units: number; remaining_units: number }; transactions: WebBillingTransaction[]; input_price_fen_per_million?: number; output_price_fen_per_million?: number };
 export type WebPermissionRequest = { id: string; account_id: string; kind: "api_access" | "service_grant"; payload: Record<string, unknown>; status: string; created_at: string; reviewed_by: string | null; reviewed_at: string | null };
-export type WebServiceGrantApproval = { all_agents: boolean; allowed_agents: string[]; allowed_models?: string[]; monthly_quota: number; concurrency_limit: number };
+export type WebServiceGrantApproval = { all_agents: boolean; allowed_agents: string[]; allowed_models?: string[]; monthly_quota_fen?: number; concurrency_limit: number };
 export type WebPermissions = { account: WebAccount; grant: WebGrant; projects: string[]; effective: { api_access: boolean; service_grant: boolean }; requests: WebPermissionRequest[] };
 export type WebDefaultModel = { model_profile_id: string; model_id: string };
 export type WebAccessKey = {
@@ -1251,6 +1264,7 @@ const webAuth = {
   },
   me: () => webAuthRequest<{ account: WebAccount }>("/me"),
   permissions: () => webAuthRequest<WebPermissions>("/me/permissions"),
+  billing: () => webAuthRequest<WebBillingAccount & { input_price_fen_per_million: number; output_price_fen_per_million: number; currency: "CNY"; balance_unit: string }>("/me/billing"),
   defaultModel: () => webAuthRequest<{ default_model: WebDefaultModel | null }>("/me/default-model"),
   saveDefaultModel: (model: WebDefaultModel) => webAuthRequest<{ default_model: WebDefaultModel }>("/me/default-model", { method: "PUT", body: JSON.stringify(model) }),
   changePassword: (input: { current_password: string; new_password: string; new_password_confirm: string }) => webAuthRequest<{ message: string }>("/me/password", { method: "PUT", body: JSON.stringify(input) }),
@@ -1278,6 +1292,10 @@ const webAuth = {
   verifyEmail: (token: string) => webAuthRequest<{ account: WebAccount; message: string }>("/verify-email", { method: "POST", body: JSON.stringify({ token }) }),
   smtpSettings: () => webAuthRequest<WebSmtpSettings>("/admin/smtp"),
   adminAccounts: () => webAuthRequest<{ items: WebAccount[] }>("/admin/accounts"),
+  adminBillingPrice: () => webAuthRequest<{ input_price_fen_per_million: number; output_price_fen_per_million: number; currency: "CNY"; unit: "per_million_tokens" }>("/admin/billing/price"),
+  saveAdminBillingPrice: (input_price_fen_per_million: number, output_price_fen_per_million: number) => webAuthRequest<{ input_price_fen_per_million: number; output_price_fen_per_million: number; currency: "CNY"; unit: "per_million_tokens"; message: string }>("/admin/billing/price", { method: "PUT", body: JSON.stringify({ input_price_fen_per_million, output_price_fen_per_million }) }),
+  adminAccountBilling: (id: string) => webAuthRequest<WebBillingAccount>(`/admin/accounts/${encodeURIComponent(id)}/billing`),
+  adjustAdminAccountBalance: (id: string, amount_fen: number, note: string) => webAuthRequest<WebBillingAccount>(`/admin/accounts/${encodeURIComponent(id)}/billing/adjust`, { method: "POST", body: JSON.stringify({ amount_fen, note }) }),
   adminInvitations: () => webAuthRequest<{ items: WebInvitation[] }>("/admin/invitations"),
   createInvitation: (expires_in_hours: 24 | 72 | 168 | 720) => webAuthRequest<{ id: string; code: string; code_hint: string; expires_at: string; created_at: string }>("/admin/invitations", { method: "POST", body: JSON.stringify({ expires_in_hours }) }),
   deleteInvitation: (id: string) => webAuthRequest<{ ok: boolean }>(`/admin/invitations/${encodeURIComponent(id)}`, { method: "DELETE" }),

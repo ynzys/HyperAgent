@@ -243,6 +243,54 @@ def test_upgrade_preserves_old_key_and_requires_explicit_permission(tmp_path):
         upgraded.close()
 
 
+def test_embedded_agent_runs_reserve_usage_against_app_billing_account(monkeypatch, tmp_path):
+    from app import main
+    from app.web_identity import WebIdentityStore
+
+    identity_store = WebIdentityStore(tmp_path / "web-security.sqlite3")
+    admin = identity_store.bootstrap_admin(
+        login="billing-admin", email="billing-admin@example.test", display_name="Billing Admin",
+        password="billing-admin-password",
+    )
+    assert admin is not None
+    identity_store.set_token_prices_fen_per_million(100, 200, actor_account_id=admin.id)
+    identity_store.adjust_account_balance(admin.id, 100, actor_account_id=admin.id, note="Agent Service test funds")
+    monkeypatch.setattr(main, "WEB_MODE", True)
+    monkeypatch.setattr(main, "WEB_CONFIG", SimpleNamespace(project_root=tmp_path / "web-projects"))
+    monkeypatch.setattr(main, "WEB_IDENTITY_STORE", identity_store)
+    client = _legacy_client(main, monkeypatch)
+    admin_headers = {main.RUNTIME_WRITE_TOKEN_HEADER: main.RUNTIME_WRITE_TOKEN}
+    try:
+        created = client.post("/admin/agent-service-apps", headers=admin_headers, json={"name": "Billable app"})
+        assert created.status_code == 200, created.text
+        app = created.json()["app"]
+        assert app["billing_account_id"] == admin.id
+        headers = {"X-HydroAgent-App-Key": created.json()["api_key"]}
+        session_response = client.post("/agent/v1/sessions", headers=headers, json={"external_key": "billable"})
+        assert session_response.status_code == 200, session_response.text
+        session = session_response.json()
+
+        async def fake_start_desktop(*_args, **_kwargs):
+            return SimpleNamespace(id="message-billable"), SimpleNamespace(id="run-billable"), False
+
+        monkeypatch.setattr(main.conversation_ingress, "start_desktop", fake_start_desktop)
+        monkeypatch.setattr(main.service, "context_usage", lambda *_args: SimpleNamespace(estimated_prompt_tokens=100))
+        monkeypatch.setattr(main, "run_summary_response", lambda run: {"id": run.id})
+        response = client.post(
+            f"/agent/v1/sessions/{session['session_id']}/messages",
+            headers=headers,
+            json={"content": "billable request"},
+        )
+        assert response.status_code == 200, response.text
+        reservation = identity_store._conn.execute(
+            "SELECT account_id,run_id,status FROM web_run_quota_reservations WHERE run_id='run-billable'"
+        ).fetchone()
+        assert tuple(reservation) == (admin.id, "run-billable", "reserved")
+        assert identity_store.project_owner_account_id(session["project_id"]) == admin.id
+    finally:
+        identity_store.close()
+
+
 def test_management_permission_endpoint_is_web_only(integration, monkeypatch):
     main, client, admin, record, headers, payload, calls = integration
     monkeypatch.setattr(main, "WEB_MODE", False)

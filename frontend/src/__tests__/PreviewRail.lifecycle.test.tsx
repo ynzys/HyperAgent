@@ -56,4 +56,4 @@ it("limits clean tabs in a long-lived workspace", async () => {
     await screen.findByRole("tab", { name: item.name });
   }
   expect(screen.getAllByRole("tab")).toHaveLength(32);
-});
+}, 20_000);

@@ -594,6 +594,26 @@ describe("App transcript scrolling", () => {
     await waitFor(() => expect(scrollTo).toHaveBeenCalledWith(900));
   });
 
+  it("reopens Settings on the last selected section", async () => {
+    vi.spyOn(api, "projects").mockResolvedValue([project]);
+    vi.spyOn(api, "profiles").mockResolvedValue([]);
+    vi.spyOn(api, "conversations").mockResolvedValue([conversation]);
+    vi.spyOn(api, "conversation").mockResolvedValue(detail);
+
+    render(<App />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    await screen.findByRole("heading", { name: "Model configurations" });
+    fireEvent.click(screen.getByRole("button", { name: "Appearance" }));
+    expect(await screen.findByRole("heading", { name: "Language" })).toBeInTheDocument();
+
+    fireEvent.click(document.querySelector<HTMLButtonElement>(".settings-back")!);
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+
+    expect(await screen.findByRole("heading", { name: "Language" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Appearance" })).toHaveAttribute("aria-current", "page");
+  });
+
   it("brings a newly pending approval into view after the user scrolled away", async () => {
     const scrollTo = vi.fn();
     Object.defineProperties(HTMLDivElement.prototype, {

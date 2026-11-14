@@ -5,12 +5,12 @@ import { api, type WebAccessKey, type WebAccount, type WebPermissionRequest } fr
 import { WebAuthGate } from "../WebAuthGate";
 
 vi.mock("../api", () => ({ api: { availableAgents: vi.fn(), profiles: vi.fn(), profileModels: vi.fn(), projects: vi.fn(), webAuth: {
-  me: vi.fn(), register: vi.fn(), login: vi.fn(), loginMfa: vi.fn(), permissions: vi.fn(), defaultModel: vi.fn(), saveDefaultModel: vi.fn(), changePassword: vi.fn(), accessKeys: vi.fn(), createAccessKey: vi.fn(), updateAccessKey: vi.fn(), revokeAccessKey: vi.fn(), smtpSettings: vi.fn(), adminPermissionRequests: vi.fn(), adminAccounts: vi.fn(), adminAuthorization: vi.fn(), saveAuthorization: vi.fn(), reviewPermission: vi.fn(), adminMfaStatus: vi.fn(), beginAdminMfaEnrollment: vi.fn(), confirmAdminMfaEnrollment: vi.fn(), disableAdminMfa: vi.fn(),
+  me: vi.fn(), register: vi.fn(), login: vi.fn(), loginMfa: vi.fn(), permissions: vi.fn(), billing: vi.fn(), adminBillingPrice: vi.fn(), saveAdminBillingPrice: vi.fn(), adminAccountBilling: vi.fn(), adjustAdminAccountBalance: vi.fn(), defaultModel: vi.fn(), saveDefaultModel: vi.fn(), changePassword: vi.fn(), accessKeys: vi.fn(), createAccessKey: vi.fn(), updateAccessKey: vi.fn(), revokeAccessKey: vi.fn(), smtpSettings: vi.fn(), adminPermissionRequests: vi.fn(), adminAccounts: vi.fn(), adminAuthorization: vi.fn(), saveAuthorization: vi.fn(), reviewPermission: vi.fn(), adminMfaStatus: vi.fn(), beginAdminMfaEnrollment: vi.fn(), confirmAdminMfaEnrollment: vi.fn(), disableAdminMfa: vi.fn(),
   logout: vi.fn(), verifyEmail: vi.fn(),
 } } }));
 
 const account = (role: "admin" | "user"): WebAccount => ({ id: "account-1", login: "tester", email: "tester@example.com", display_name: "Tester", role, status: "active", email_verified: true, api_enabled: true, mfa_enabled: false });
-const permissions = { account: account("user"), grant: { account_id: "account-1", api_enabled: true, service_enabled: false, all_agents: false, allowed_agents: [], allowed_models: [], monthly_quota: 0, concurrency_limit: 1, revision: 1 }, projects: [], effective: { api_access: true, service_grant: false }, requests: [] };
+const permissions = { account: account("user"), grant: { account_id: "account-1", api_enabled: true, service_enabled: false, all_agents: false, allowed_agents: [], allowed_models: [], concurrency_limit: 1, revision: 1 }, projects: [], effective: { api_access: true, service_grant: false }, requests: [] };
 const request = (id: string, status: string, kind: WebPermissionRequest["kind"] = "api_access"): WebPermissionRequest => ({ id, account_id: id, kind, payload: {}, status, created_at: "2026-10-29T00:00:00Z", reviewed_by: status === "pending" ? null : "admin", reviewed_at: status === "pending" ? null : "2026-10-29T00:01:00Z" });
 const accessKey: WebAccessKey = { id: "key_123", name: "CI", display_prefix: "ha.key_123.", scopes: ["runs:create"], allowed_agents: null, project_ids: null, status: "active", created_at: "2026-10-29T00:00:00Z", expires_at: "2027-01-27T00:00:00Z", last_used_at: null, revoked_at: null };
 
@@ -21,6 +21,11 @@ describe("embedded Web account settings", () => {
     vi.mocked(api.profileModels).mockResolvedValue({ base_url: "", models: [], capabilities: [] });
     vi.mocked(api.projects).mockResolvedValue([]);
     vi.mocked(api.webAuth.permissions).mockResolvedValue(permissions);
+    vi.mocked(api.webAuth.billing).mockResolvedValue({ account_id: "account-1", balance_units: 125_000_000, input_price_fen_per_million: 125, output_price_fen_per_million: 375, currency: "CNY", balance_unit: "1e-8 CNY", transactions: [] });
+    vi.mocked(api.webAuth.adminBillingPrice).mockResolvedValue({ input_price_fen_per_million: 125, output_price_fen_per_million: 375, currency: "CNY", unit: "per_million_tokens" });
+    vi.mocked(api.webAuth.saveAdminBillingPrice).mockResolvedValue({ input_price_fen_per_million: 250, output_price_fen_per_million: 500, currency: "CNY", unit: "per_million_tokens", message: "saved" });
+    vi.mocked(api.webAuth.adminAccountBilling).mockResolvedValue({ account_id: "account-1", balance_units: 125_000_000, transactions: [] });
+    vi.mocked(api.webAuth.adjustAdminAccountBalance).mockResolvedValue({ account_id: "account-1", balance_units: 125_000_000, transactions: [] });
     vi.mocked(api.webAuth.defaultModel).mockResolvedValue({ default_model: null });
     vi.mocked(api.webAuth.saveDefaultModel).mockResolvedValue({ default_model: { model_profile_id: "profile-b", model_id: "model-b" } });
     vi.mocked(api.webAuth.changePassword).mockResolvedValue({ message: "Password changed. Please sign in again." });
@@ -44,8 +49,19 @@ describe("embedded Web account settings", () => {
     expect(screen.getByRole("heading", { name: "我的权限与资源" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "邮件服务（SMTP）" })).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "修改登录密码" })).toBeInTheDocument();
+    expect(api.webAuth.billing).not.toHaveBeenCalled();
+    expect(screen.queryByText("¥1.250000")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Web 后台导航")).not.toBeInTheDocument();
     expect(api.webAuth.me).not.toHaveBeenCalled();
+  });
+
+  it("keeps token price configuration out of authorization management", async () => {
+    render(<WebAuthGate embedded authorizationOnly selectedManagedAccountId="account-1" hideAuthorizationAccountPicker embeddedAccount={account("admin")} />);
+
+    expect(screen.queryByLabelText("输入 Token 单价")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("输出 Token 单价")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("月订阅额度（元）")).not.toBeInTheDocument();
+    expect(api.webAuth.adminBillingPrice).not.toHaveBeenCalled();
   });
 
   it("shows password management and administrator MFA in the account settings", async () => {
@@ -298,11 +314,11 @@ describe("embedded Web account settings", () => {
     view.rerender(<WebAuthGate embedded authorizationOnly selectedManagedAccountId="account-b" hideAuthorizationAccountPicker embeddedAccount={account("admin")} />);
     await waitFor(() => expect(api.webAuth.adminAuthorization).toHaveBeenCalledWith("account-b"));
 
-    resolveB({ account: accountB, grant: { ...permissions.grant, account_id: "account-b", monthly_quota: 222 } });
-    expect(await screen.findByLabelText("月 Token 额度")).toHaveValue(222);
-    resolveA({ account: accountA, grant: { ...permissions.grant, account_id: "account-a", monthly_quota: 111 } });
+    resolveB({ account: accountB, grant: { ...permissions.grant, account_id: "account-b", monthly_quota_fen: 222 } });
+    expect(await screen.findByRole("button", { name: "保存账号授权" })).toBeEnabled();
+    resolveA({ account: accountA, grant: { ...permissions.grant, account_id: "account-a", monthly_quota_fen: 111 } });
 
-    await waitFor(() => expect(screen.getByLabelText("月 Token 额度")).toHaveValue(222));
+    await waitFor(() => expect(screen.queryByLabelText("月订阅额度（元）")).not.toBeInTheDocument());
     expect(screen.getByRole("button", { name: "保存账号授权" })).toBeEnabled();
   });
 
@@ -460,7 +476,7 @@ describe("embedded Web account settings", () => {
     fireEvent.click(screen.getByRole("button", { name: "批准" }));
 
     await waitFor(() => expect(api.webAuth.adminAuthorization).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(screen.getByLabelText("服务权限（Agent / 额度 / 并发）")).toBeChecked());
+    await waitFor(() => expect(screen.getByLabelText("服务权限（Agent / 并发）")).toBeChecked());
     expect(screen.queryByRole("checkbox", { name: "授权Agent选择" })).not.toBeInTheDocument();
     expect(screen.getByText("管理员角色始终可使用全部内置与全局 Agent，账号 Agent 范围不限制管理员。")).toBeInTheDocument();
   });

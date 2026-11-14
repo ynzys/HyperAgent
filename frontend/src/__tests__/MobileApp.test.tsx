@@ -61,6 +61,56 @@ describe("MobileApp", () => {
     expect(screen.getByRole("heading", { name: "账号" })).toBeInTheDocument();
   });
 
+  it("shows the account usage and balance page to a mobile user", async () => {
+    prepareApi();
+    const billing = vi.spyOn(api.webAuth, "billing").mockResolvedValue({
+      account_id: account.id, balance_units: 125_000_000, debt_units: 0,
+      monthly_subscription: { month_key: "2026-11", quota_fen: 200, used_units: 75_000_000, reserved_units: 0, remaining_units: 125_000_000 },
+      input_price_fen_per_million: 100, output_price_fen_per_million: 200,
+      transactions: [], currency: "CNY", balance_unit: "1e-8 CNY",
+    });
+    const adminPrice = vi.spyOn(api.webAuth, "adminBillingPrice");
+    render(<I18nProvider><MobileApp /></I18nProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: "设置" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "用量" }));
+    expect(await screen.findByRole("heading", { name: "用量与余额" })).toBeInTheDocument();
+    expect(await screen.findByText("可用余额")).toBeInTheDocument();
+    expect(billing).toHaveBeenCalledExactlyOnceWith();
+    expect(adminPrice).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "计费管理" })).not.toBeInTheDocument();
+  });
+
+  it("shows the separate billing administration page to mobile admins", async () => {
+    prepareApi();
+    const admin = { ...account, role: "admin" as const };
+    vi.mocked(api.webAuth.me).mockResolvedValue({ account: admin });
+    const grant = {
+      account_id: account.id, api_enabled: true, service_enabled: true, all_agents: false,
+      allowed_agents: ["writer"], allowed_models: [], monthly_quota_fen: 1000,
+      concurrency_limit: 2, revision: 1,
+    };
+    const adminPrice = vi.spyOn(api.webAuth, "adminBillingPrice").mockResolvedValue({
+      input_price_fen_per_million: 100, output_price_fen_per_million: 200, currency: "CNY", unit: "per_million_tokens",
+    });
+    const adminAccounts = vi.spyOn(api.webAuth, "adminAccounts").mockResolvedValue({ items: [account] });
+    vi.spyOn(api.webAuth, "adminAuthorization").mockResolvedValue({ account, grant });
+    vi.spyOn(api.webAuth, "adminAccountBilling").mockResolvedValue({
+      account_id: account.id, balance_units: 125_000_000, debt_units: 0, transactions: [],
+      monthly_subscription: { month_key: "2026-11", quota_fen: 1000, used_units: 0, reserved_units: 0, remaining_units: 1_000_000_000 },
+    });
+    render(<I18nProvider><MobileApp /></I18nProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: "设置" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "计费管理" }));
+    expect(await screen.findByRole("heading", { name: "Token 费用管理" })).toBeInTheDocument();
+    expect(await screen.findByLabelText("输入 Token 单价")).toHaveValue(1);
+    expect(await screen.findByLabelText("计费账号")).toHaveValue(account.id);
+    expect(adminPrice).toHaveBeenCalledExactlyOnceWith();
+    expect(adminAccounts).toHaveBeenCalledExactlyOnceWith();
+    expect(screen.getByRole("button", { name: "用量" })).toBeInTheDocument();
+  });
+
   it("checks Android releases and opens the system installer for a verified update", async () => {
     prepareApi();
     mobileUpdaterMocks.isAndroidApp.mockReturnValue(true);

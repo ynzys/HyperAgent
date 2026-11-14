@@ -38,6 +38,65 @@ const account: WebAccount = {
 };
 
 describe("Web Settings", () => {
+  it("provides token pricing on a dedicated administrator page", async () => {
+    const onSectionChange = vi.fn();
+    const getPrice = vi.spyOn(api.webAuth, "adminBillingPrice").mockResolvedValue({ input_price_fen_per_million: 100, output_price_fen_per_million: 200, currency: "CNY", unit: "per_million_tokens" });
+    const savePrice = vi.spyOn(api.webAuth, "saveAdminBillingPrice").mockResolvedValue({ input_price_fen_per_million: 125, output_price_fen_per_million: 250, currency: "CNY", unit: "per_million_tokens", message: "saved" });
+    vi.spyOn(api.webAuth, "adminAccounts").mockResolvedValue({ items: [account] });
+    vi.spyOn(api.webAuth, "adminAuthorization").mockResolvedValue({ account, grant: { account_id: account.id, api_enabled: true, service_enabled: true, all_agents: false, allowed_agents: ["writer"], allowed_models: [], monthly_quota_fen: 1000, concurrency_limit: 2, revision: 1 } });
+    vi.spyOn(api.webAuth, "adminAccountBilling").mockResolvedValue({ account_id: account.id, balance_units: 250_000_000, monthly_subscription: { month_key: "2026-11", quota_fen: 1000, used_units: 250_000_000, reserved_units: 0, remaining_units: 750_000_000 }, transactions: [{ id: "tx-admin", amount_units: -100_000_000, kind: "usage", tokens: 1000, token_price_fen_per_million: 100, input_tokens: 1000, output_tokens: 0, input_price_fen_per_million: 100, output_price_fen_per_million: 200, input_amount_units: 100_000, output_amount_units: 0, run_id: "run-1", note: "模型 Token 用量", created_at: "2026-11-14T10:00:00Z" }] });
+    const saveAuthorization = vi.spyOn(api.webAuth, "saveAuthorization").mockResolvedValue({ grant: { account_id: account.id, api_enabled: true, service_enabled: true, all_agents: false, allowed_agents: ["writer"], allowed_models: [], monthly_quota_fen: 1500, concurrency_limit: 2, revision: 2 } });
+    render(<Settings
+      profiles={[]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard"
+      webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} webAccount={{ ...account, role: "admin" }}
+      onSectionChange={onSectionChange}
+      onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onChatDensityChange={vi.fn()}
+      onWebCapabilityDefaultsChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()}
+    />);
+
+    fireEvent.click(screen.getByRole("button", { name: "用户与计费" }));
+    fireEvent.click(screen.getByRole("button", { name: "Token 费用" }));
+    expect(onSectionChange).toHaveBeenCalledWith("billing");
+    expect(await screen.findByLabelText("Input Token price")).toHaveValue(1);
+    expect(await screen.findByLabelText("Output Token price")).toHaveValue(2);
+    fireEvent.change(screen.getByLabelText("Input Token price"), { target: { value: "1.25" } });
+    fireEvent.change(screen.getByLabelText("Output Token price"), { target: { value: "2.50" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save prices" }));
+    await waitFor(() => expect(savePrice).toHaveBeenCalledWith(125, 250));
+    expect(await screen.findByText("Input and output Token prices were saved.")).toBeInTheDocument();
+    expect(await screen.findByLabelText("Monthly subscription amount (CNY)")).toHaveValue(10);
+    expect(screen.getByText("¥2.50")).toBeInTheDocument();
+    const historyToggle = screen.getByRole("button", { name: "Balance history (1)" });
+    expect(historyToggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("模型 Token 用量")).not.toBeInTheDocument();
+    fireEvent.click(historyToggle);
+    expect(screen.getByRole("button", { name: "Balance history (1)" })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText(/模型 Token 用量/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Monthly subscription amount (CNY)"), { target: { value: "15.00" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save subscription" }));
+    await waitFor(() => expect(saveAuthorization).toHaveBeenCalledWith(account.id, expect.objectContaining({ monthly_quota_fen: 1500 })));
+    expect(await screen.findByText("Monthly subscription allowance was saved.")).toBeInTheDocument();
+    expect(getPrice).toHaveBeenCalledOnce();
+  });
+
+  it("shows usage and balance in a separate settings page for regular users", async () => {
+    vi.spyOn(api.webAuth, "billing").mockResolvedValue({ account_id: account.id, balance_units: 125_000_000, input_price_fen_per_million: 100, output_price_fen_per_million: 200, currency: "CNY", balance_unit: "1e-8 CNY", monthly_subscription: { month_key: "2026-11", quota_fen: 200, used_units: 75_000_000, reserved_units: 0, remaining_units: 125_000_000 }, transactions: [{ id: "tx-user", amount_units: -100_000_000, kind: "usage", tokens: 1000, token_price_fen_per_million: 100, input_tokens: 1000, output_tokens: 0, input_price_fen_per_million: 100, output_price_fen_per_million: 200, input_amount_units: 100_000, output_amount_units: 0, run_id: "run-1", note: "模型 Token 用量", created_at: "2026-11-14T10:00:00Z" }] });
+    render(<Settings
+      profiles={[]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard"
+      webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} webAccount={account}
+      onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onChatDensityChange={vi.fn()}
+      onWebCapabilityDefaultsChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()}
+    />);
+    fireEvent.click(screen.getByRole("button", { name: "用量与余额" }));
+    expect(await screen.findByRole("heading", { name: "Usage and balance", level: 1 })).toBeInTheDocument();
+    expect((await screen.findAllByText("¥1.25")).length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: "Balance history (1)" })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("模型 Token 用量")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Balance history (1)" }));
+    expect(await screen.findByText(/input 1,000 Tokens/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "用量与余额" })).toHaveAttribute("aria-current", "page");
+  });
+
   it("shows administrators version information without desktop update controls", () => {
     render(<Settings
       profiles={[]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard"
@@ -47,6 +106,7 @@ describe("Web Settings", () => {
       onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onChatDensityChange={vi.fn()}
       onWebCapabilityDefaultsChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()}
     />);
+    fireEvent.click(screen.getByRole("button", { name: "扩展与工作区" }));
     fireEvent.click(screen.getByRole("button", { name: "Version information" }));
     expect(screen.getByRole("heading", { name: "Version information" })).toBeInTheDocument();
     expect(screen.getByText("Web interface version")).toBeInTheDocument();
@@ -56,6 +116,10 @@ describe("Web Settings", () => {
     expect(downloadLink).toHaveAttribute("href", "https://hdupdate.myseek.fun/hydroagent/web/download.html");
     expect(downloadLink).toHaveAttribute("target", "_blank");
     expect(downloadLink).toHaveAttribute("rel", "noopener noreferrer");
+    const mobileDownloadLink = screen.getByRole("link", { name: "Open Android app download page" });
+    expect(mobileDownloadLink).toHaveAttribute("href", "https://hdupdate.myseek.fun/hydroagent/app/android/download.html");
+    expect(mobileDownloadLink).toHaveAttribute("target", "_blank");
+    expect(mobileDownloadLink).toHaveAttribute("rel", "noopener noreferrer");
     expect(screen.queryByRole("button", { name: /check for updates|install update|restart now|save update/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
     expect(screen.queryByText("99.0.0")).not.toBeInTheDocument();
@@ -122,17 +186,44 @@ describe("Web Settings", () => {
     />);
 
     expect(screen.getByRole("button", { name: "账号" })).toHaveAttribute("aria-current", "page");
-    expect(screen.getByRole("button", { name: "Model configurations" })).not.toHaveAttribute("aria-current", "page");
+    const administrationToggle = screen.getByRole("button", { name: "用户与计费" });
+    expect(administrationToggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { name: "用户管理" })).not.toBeInTheDocument();
+    fireEvent.click(administrationToggle);
+    expect(administrationToggle).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByRole("button", { name: "用户管理" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "账号管理" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "授权管理" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "SMTP服务管理" })).toBeInTheDocument();
-    const navigationLabels = Array.from(document.querySelectorAll(".settings-navigation-list button"), (button) => button.textContent);
+    fireEvent.click(administrationToggle);
+    expect(administrationToggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { name: "用户管理" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Model configurations" })).not.toBeInTheDocument();
+    const serviceToggle = screen.getByRole("button", { name: "服务设置" });
+    expect(serviceToggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(serviceToggle);
+    expect(serviceToggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("button", { name: "Model configurations" })).not.toHaveAttribute("aria-current", "page");
+    const navigationLabels = Array.from(document.querySelectorAll("#settings-nav-service button"), (button) => button.textContent);
     const contextIndex = navigationLabels.indexOf("Context");
     expect(contextIndex).toBeGreaterThanOrEqual(0);
     expect(navigationLabels.slice(contextIndex, contextIndex + 3)).toEqual(["Context", "Tool permissions", "Web features"]);
     expect(screen.queryByRole("button", { name: "Environment" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "IM" })).not.toBeInTheDocument();
+  });
+
+  it("restores a previously selected administrator section with its group expanded", () => {
+    render(<Settings
+      profiles={[]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard"
+      webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }}
+      webAccount={{ ...account, role: "admin" }} initialSection="users"
+      onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onChatDensityChange={vi.fn()}
+      onWebCapabilityDefaultsChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()}
+    />);
+
+    expect(screen.getByRole("button", { name: "用户管理" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("button", { name: "用户与计费" })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("heading", { name: "用户管理", level: 1 })).toBeInTheDocument();
   });
 
   it("shows publication link configuration to Web administrators", async () => {
@@ -156,6 +247,7 @@ describe("Web Settings", () => {
       onSaved={vi.fn().mockResolvedValue(undefined)}
       onPermissionSaved={vi.fn()}
     />);
+    fireEvent.click(screen.getByRole("button", { name: "服务设置" }));
     fireEvent.click(screen.getByRole("button", { name: /web features|网页功能/i }));
     expect(await screen.findByRole("heading", { name: /published website links|网页发布链接/i })).toBeInTheDocument();
     expect(await screen.findByDisplayValue("https://pages.example.test")).toBeInTheDocument();
@@ -236,6 +328,7 @@ describe("Web Settings", () => {
       onPermissionSaved={vi.fn()}
     />);
 
+    fireEvent.click(screen.getByRole("button", { name: "用户与计费" }));
     fireEvent.click(screen.getByRole("button", { name: "用户管理" }));
 
     const accountSelector = screen.getByRole("combobox", { name: "选择账号" });
@@ -267,6 +360,7 @@ describe("Web Settings", () => {
       onPermissionSaved={vi.fn()}
     />);
 
+    fireEvent.click(screen.getByRole("button", { name: "用户与计费" }));
     fireEvent.click(screen.getByRole("button", { name: "SMTP服务管理" }));
 
     expect(screen.getByRole("heading", { name: "SMTP服务管理", level: 1 })).toBeInTheDocument();
@@ -328,6 +422,7 @@ describe("Web Settings", () => {
       onPermissionSaved={vi.fn()}
     />);
 
+    fireEvent.click(screen.getByRole("button", { name: "服务设置" }));
     fireEvent.click(screen.getByRole("button", { name: "Web features" }));
     const keyInput = await screen.findByPlaceholderText("Paste Tavily API key");
     await waitFor(() => expect(keyInput).toHaveValue("*".repeat(32)));
@@ -344,6 +439,7 @@ describe("Web Settings", () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
     render(<Settings profiles={[profile]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard" webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} webAccount={{ ...account, role: "admin" }} onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onChatDensityChange={vi.fn()} onWebCapabilityDefaultsChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "服务设置" }));
     fireEvent.click(screen.getByRole("button", { name: "Model configurations" }));
     fireEvent.click(await screen.findByRole("button", { name: "Copy API key" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Credential read denied");

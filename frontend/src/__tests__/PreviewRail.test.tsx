@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const nativePreview = vi.hoisted(() => {
@@ -594,13 +594,15 @@ describe("PreviewRail", () => {
     const label = (createCall[1] as { label: string }).label;
     await waitFor(() => expect(nativePreview.listeners.get("preview-webview-open-request")?.size).toBe(1));
 
-    for (const handler of nativePreview.listeners.get("preview-webview-open-request") || []) {
-      handler({ payload: { label, url: "https://example.com/next" } });
-      handler({ payload: { label, url: "https://example.com/next" } });
-    }
+    act(() => {
+      for (const handler of nativePreview.listeners.get("preview-webview-open-request") || []) {
+        handler({ payload: { label, url: "https://example.com/next" } });
+        handler({ payload: { label, url: "https://example.com/next" } });
+      }
+    });
 
     await waitFor(() => expect(screen.getAllByRole("tab", { name: "example.com" })).toHaveLength(2));
-    expect(nativePreview.invoke.mock.calls.filter(([command, args]) => command === "preview_webview_create" && (args as { url?: string }).url === "https://example.com/next")).toHaveLength(1);
+    await waitFor(() => expect(nativePreview.invoke.mock.calls.filter(([command, args]) => command === "preview_webview_create" && (args as { url?: string }).url === "https://example.com/next")).toHaveLength(1));
   });
 
   it("opens Markdown web links in a new web tab instead of navigating the application", async () => {

@@ -156,7 +156,11 @@ if ($BootstrapAdminPassword) {
 }
 
 $backendArguments = @("-m", "uvicorn", "app.main:app", "--app-dir", "backend", "--host", $backendHost, "--port", "$backendPort", "--timeout-graceful-shutdown", "10")
+$backendPython = $pythonWindowless
 if ($Reload) {
+    # Uvicorn's Windows reload worker does not start reliably from pythonw.exe.
+    # The process launcher already uses CREATE_NO_WINDOW, so python.exe stays hidden.
+    $backendPython = $python
     $backendArguments += @("--reload", "--reload-dir", (Join-Path $root "backend\app"))
 }
 
@@ -169,7 +173,7 @@ try {
     foreach ($port in @($backendPort, $vitePort)) {
         if (Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue) { throw "端口 $port 已被占用。" }
     }
-    $backend = Start-WebProcess -FilePath $pythonWindowless -ArgumentList $backendArguments -WorkingDirectory $root -RedirectStandardOutput $backendLog -RedirectStandardError $backendErrorLog
+    $backend = Start-WebProcess -FilePath $backendPython -ArgumentList $backendArguments -WorkingDirectory $root -RedirectStandardOutput $backendLog -RedirectStandardError $backendErrorLog
     $started += @{ Id = $backend.Id; StartTime = $backend.StartTime }
     $pidFiles += (Join-Path $dataRoot "web-backend.pid")
     Set-Content -LiteralPath $pidFiles[-1] -Value $backend.Id -Encoding ASCII

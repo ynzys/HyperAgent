@@ -177,20 +177,19 @@ def test_web_run_quota_reservations_are_atomic_and_settle_idempotently(tmp_path)
 
         assert store.settle_run_quota_reservation("run-a", 42) is True
         assert store.settle_run_quota_reservation("run-a", 42) is False
-        with pytest.raises(IdentityError, match="quota"):
-            store.reserve_run_quota(
-                account.id,
-                reservation_id="reservation-c",
-                conversation_id="chat-c",
-                month_key="2026-10",
-                monthly_quota=100,
-                concurrency_limit=1,
-                used_tokens=80,
-                active_run_ids=set(),
-                active_conversation_ids=set(),
-                run_usage={"run-a": 42},
-                estimated_tokens=30,
-            )
+        store.reserve_run_quota(
+            account.id,
+            reservation_id="reservation-c",
+            conversation_id="chat-c",
+            month_key="2026-10",
+            monthly_quota=100,
+            concurrency_limit=1,
+            used_tokens=80,
+            active_run_ids=set(),
+            active_conversation_ids=set(),
+            run_usage={"run-a": 42},
+            estimated_tokens=30,
+        )
 
         conn = sqlite3.connect(store.path)
         try:
@@ -206,6 +205,135 @@ def test_web_run_quota_reservations_are_atomic_and_settle_idempotently(tmp_path)
         store.close()
 
 
+def test_web_billing_uses_separate_input_and_output_prices_and_settles_snapshotted_usage(tmp_path):
+    store = WebIdentityStore(tmp_path / "web-security.sqlite3")
+    try:
+        _, token = store.create_pending_account(
+            login="billing-user", email="billing@example.com", display_name="Billing User", password="billing-user-password"
+        )
+        account = store.verify_email(token)
+        assert store.token_prices_fen_per_million() == (100, 200)
+        assert store.set_token_prices_fen_per_million(100, 500, actor_account_id=account.id) == (100, 500)
+        credited = store.adjust_account_balance(account.id, 200, actor_account_id=account.id, note="test credit")
+        assert credited["balance_units"] == 200_000_000
+
+        store.reserve_run_quota(
+            account.id, reservation_id="bill-reservation", conversation_id="billing-chat", month_key="2026-11",
+            monthly_quota=0, concurrency_limit=2, used_tokens=0, active_run_ids=set(),
+            active_conversation_ids=set(), run_usage={}, estimated_input_tokens=1_000, estimated_output_tokens=200,
+            input_price_fen_per_million=100, output_price_fen_per_million=500,
+        )
+        store.bind_run_quota_reservation("bill-reservation", "billing-run")
+        with pytest.raises(IdentityError, match="预留费用"):
+            store.adjust_account_balance(account.id, -200, actor_account_id=account.id, note="cannot consume held funds")
+        store.set_token_prices_fen_per_million(500, 1_000, actor_account_id=account.id)
+        assert store.settle_run_quota_reservation("billing-run", 1_000, 500) is True
+        assert store.settle_run_quota_reservation("billing-run", 1_000, 500) is False
+
+        billing = store.billing_account(account.id)
+        assert billing["balance_units"] == 199_650_000
+        assert billing["transactions"][0]["kind"] == "usage"
+        assert billing["transactions"][0]["amount_units"] == -350_000
+        assert billing["transactions"][0]["tokens"] == 1_500
+        assert billing["transactions"][0]["input_tokens"] == 1_000
+        assert billing["transactions"][0]["output_tokens"] == 500
+        assert billing["transactions"][0]["input_price_fen_per_million"] == 100
+        assert billing["transactions"][0]["output_price_fen_per_million"] == 500
+        assert billing["transactions"][0]["input_amount_units"] == 100_000
+        assert billing["transactions"][0]["output_amount_units"] == 250_000
+        assert billing["transactions"][1]["kind"] == "adjustment"
+
+        with pytest.raises(IdentityError, match="余额不足"):
+            store.reserve_run_quota(
+                account.id, reservation_id="too-expensive", conversation_id="billing-chat-2", month_key="2026-11",
+                monthly_quota=0, concurrency_limit=2, used_tokens=0, active_run_ids=set(),
+                active_conversation_ids=set(), run_usage={}, estimated_input_tokens=200_000, estimated_output_tokens=200_000,
+                input_price_fen_per_million=store.token_prices_fen_per_million()[0],
+                output_price_fen_per_million=store.token_prices_fen_per_million()[1],
+            )
+    finally:
+        store.close()
+
+
+def test_usage_over_estimate_never_makes_balance_negative_and_records_debt(tmp_path):
+    store = WebIdentityStore(tmp_path / "web-security.sqlite3")
+    try:
+        _, token = store.create_pending_account(
+            login="debt-user", email="debt@example.com", display_name="Debt User", password="debt-user-password"
+        )
+        account = store.verify_email(token)
+        store.set_token_prices_fen_per_million(100, 200, actor_account_id=account.id)
+        store.adjust_account_balance(account.id, 1, actor_account_id=account.id, note="small balance")
+        store.reserve_run_quota(
+            account.id, reservation_id="debt-reservation", conversation_id="debt-chat", month_key="2026-11",
+            monthly_quota=0, concurrency_limit=2, used_tokens=0, active_run_ids=set(),
+            active_conversation_ids=set(), run_usage={}, estimated_input_tokens=1, estimated_output_tokens=1,
+            input_price_fen_per_million=100, output_price_fen_per_million=200,
+        )
+        store.bind_run_quota_reservation("debt-reservation", "debt-run")
+        assert store.settle_run_quota_reservation("debt-run", 10_000, 5_000)
+        billing = store.billing_account(account.id)
+        assert billing["balance_units"] == 0
+        assert billing["debt_units"] == 1_000_000
+        assert billing["transactions"][0]["unpaid_amount_units"] == 1_000_000
+        with pytest.raises(IdentityError, match="未结费用"):
+            store.reserve_run_quota(
+                account.id, reservation_id="debt-blocked", conversation_id="debt-chat-2", month_key="2026-11",
+                monthly_quota=0, concurrency_limit=2, used_tokens=0, active_run_ids=set(),
+                active_conversation_ids=set(), run_usage={}, estimated_input_tokens=1, estimated_output_tokens=1,
+                input_price_fen_per_million=100, output_price_fen_per_million=200,
+            )
+        paid = store.adjust_account_balance(account.id, 1, actor_account_id=account.id, note="debt payment")
+        assert paid["debt_units"] == 0
+        assert paid["balance_units"] == 0
+    finally:
+        store.close()
+
+
+def test_monthly_subscription_credit_expires_by_month_and_balance_pays_overage(tmp_path):
+    from datetime import datetime, timezone
+
+    store = WebIdentityStore(tmp_path / "web-security.sqlite3")
+    try:
+        _, token = store.create_pending_account(
+            login="subscription-user", email="subscription@example.com", display_name="Subscription User", password="subscription-user-password"
+        )
+        account = store.verify_email(token)
+        current_month = datetime.now(timezone.utc).strftime("%Y-%m")
+        assert store.set_token_prices_fen_per_million(100, 100, actor_account_id=account.id) == (100, 100)
+        store.set_service_grant(
+            account.id, api_enabled=False, service_enabled=True, allowed_agents=["writer"], allowed_models=[],
+            monthly_quota=0, monthly_quota_fen=100, concurrency_limit=2, actor_account_id=account.id,
+        )
+        store.adjust_account_balance(account.id, 200, actor_account_id=account.id, note="long-lived balance")
+
+        store.reserve_run_quota(
+            account.id, reservation_id="subscription-run-reservation", conversation_id="subscription-chat",
+            month_key=current_month, monthly_quota=0, monthly_quota_fen=100, concurrency_limit=2,
+            used_tokens=0, active_run_ids=set(), active_conversation_ids=set(), run_usage={},
+            estimated_input_tokens=2_000_000, estimated_output_tokens=0,
+            input_price_fen_per_million=100, output_price_fen_per_million=100,
+        )
+        store.bind_run_quota_reservation("subscription-run-reservation", "subscription-run")
+        assert store.settle_run_quota_reservation("subscription-run", 2_000_000, 0) is True
+
+        billing = store.billing_account(account.id)
+        assert billing["balance_units"] == 100_000_000
+        assert billing["monthly_subscription"] == {
+            "month_key": current_month,
+            "quota_fen": 100,
+            "used_units": 100_000_000,
+            "reserved_units": 0,
+            "remaining_units": 0,
+        }
+        transaction = billing["transactions"][0]
+        assert transaction["subscription_amount_units"] == 100_000_000
+        assert transaction["amount_units"] == -100_000_000
+        assert transaction["input_amount_units"] == 200_000_000
+    finally:
+        store.close()
+
+
 def test_web_quota_compaction_reservation_settles_by_id_once(tmp_path):
     store = WebIdentityStore(tmp_path / "web-security.sqlite3")
     try:
@@ -213,17 +341,22 @@ def test_web_quota_compaction_reservation_settles_by_id_once(tmp_path):
             login="compact-user", email="compact@example.com", display_name="Compact User", password="compact-user-password"
         )
         account = store.verify_email(token)
+        store.set_token_price_fen_per_million(100, actor_account_id=account.id)
+        store.adjust_account_balance(account.id, 100, actor_account_id=account.id, note="test credit")
         store.reserve_run_quota(
             account.id, reservation_id="compact-reservation", conversation_id="chat-a", month_key="2026-10",
             monthly_quota=100, concurrency_limit=1, used_tokens=0, active_run_ids=set(),
-            active_conversation_ids=set(), run_usage={}, estimated_tokens=25,
+            active_conversation_ids=set(), run_usage={}, estimated_tokens=25, token_price_fen_per_million=100,
         )
-        assert store.settle_run_quota_reservation_by_id("compact-reservation", 25) is True
+        assert store.settle_run_quota_reservation_by_id(
+            "compact-reservation", 25, usage_note="上下文压缩估算用量",
+        ) is True
         assert store.settle_run_quota_reservation_by_id("compact-reservation", 25) is False
         row = store._conn.execute(
             "SELECT status,settled_tokens FROM web_run_quota_reservations WHERE id='compact-reservation'"
         ).fetchone()
         assert tuple(row) == ("settled", 25)
+        assert store.billing_account(account.id)["transactions"][0]["note"] == "上下文压缩估算用量"
     finally:
         store.close()
 
@@ -233,6 +366,14 @@ def test_access_key_schema_v8_migrates_from_v7_without_losing_data(tmp_path):
     store = WebIdentityStore(path)
     account, _ = store.create_pending_account(
         login="migration-user", email="migration@example.com", display_name="Migration User", password="migration-user-password"
+    )
+    store.set_service_grant(
+        account.id, api_enabled=False, service_enabled=True, allowed_agents=["writer"], allowed_models=[],
+        monthly_quota=1234, concurrency_limit=2, actor_account_id=account.id,
+    )
+    store._conn.execute("UPDATE account_service_grants SET monthly_quota=1234 WHERE account_id=?", (account.id,))
+    store._conn.execute(
+        "UPDATE web_billing_settings SET token_price_fen_per_million=0,input_price_fen_per_million=0,output_price_fen_per_million=0 WHERE id=1"
     )
     store._conn.execute("DROP INDEX ix_service_access_keys_owner")
     store._conn.execute("ALTER TABLE service_access_keys RENAME TO service_access_keys_v8")
@@ -262,11 +403,46 @@ def test_access_key_schema_v8_migrates_from_v7_without_losing_data(tmp_path):
         assert versions[-1] == WebIdentityStore.SCHEMA_VERSION
         assert versions == list(range(1, WebIdentityStore.SCHEMA_VERSION + 1))
         assert migrated.account(account.id) is not None
+        assert migrated.token_prices_fen_per_million() == (100, 200)
+        assert migrated.service_grant(account.id).monthly_quota == 0
+        assert migrated._conn.execute(
+            "SELECT monthly_quota FROM account_service_grants WHERE account_id=?", (account.id,),
+        ).fetchone()[0] == 0
+        assert migrated.service_grant(account.id).monthly_quota_fen == 0
         columns = {row["name"] for row in migrated._conn.execute("PRAGMA table_info(service_access_keys)")}
         assert {"secret_hash", "owner_account_id", "scopes", "expires_at", "revoked_at"}.issubset(columns)
         expires_column = next(row for row in migrated._conn.execute("PRAGMA table_info(service_access_keys)") if row["name"] == "expires_at")
         assert expires_column["notnull"] == 0
         assert migrated.list_service_access_keys(account.id)[0]["id"] == "key_existing"
+    finally:
+        migrated.close()
+
+
+def test_schema_v16_migration_handles_legacy_settled_reservation_without_amount(tmp_path):
+    path = tmp_path / "web-security.sqlite3"
+    store = WebIdentityStore(path)
+    account, _ = store.create_pending_account(
+        login="legacy-settlement", email="legacy-settlement@example.com",
+        display_name="Legacy Settlement", password="legacy-settlement-password",
+    )
+    store._conn.execute(
+        "INSERT INTO web_run_quota_reservations "
+        "(id,account_id,conversation_id,month_key,reserved_tokens,settled_tokens,status,created_at,updated_at,settled_amount_units) "
+        "VALUES('legacy-settlement',?,'legacy-chat','2026-11',25,25,'settled','2026-11-01','2026-11-01',NULL)",
+        (account.id,),
+    )
+    store._conn.execute(
+        "ALTER TABLE web_run_quota_reservations DROP COLUMN settled_balance_amount_units"
+    )
+    store._conn.execute("DELETE FROM web_schema_migrations WHERE version>=16")
+    store.close()
+
+    migrated = WebIdentityStore(path)
+    try:
+        row = migrated._conn.execute(
+            "SELECT settled_balance_amount_units FROM web_run_quota_reservations WHERE id='legacy-settlement'"
+        ).fetchone()
+        assert row["settled_balance_amount_units"] == 0
     finally:
         migrated.close()
 
@@ -355,7 +531,7 @@ def test_web_run_quota_reservation_serializes_separate_sqlite_connections(tmp_pa
                     conversation_id=reservation_id,
                     month_key="2026-10",
                     monthly_quota=100,
-                    concurrency_limit=2,
+                    concurrency_limit=1,
                     used_tokens=0,
                     active_run_ids=set(),
                     active_conversation_ids=set(),
@@ -730,7 +906,7 @@ def test_authorization_catalog_ownership_and_approval_are_scoped(tmp_path):
         )
         scoped = store.service_grant(alice.id)
         assert scoped.allowed_agents == ("reviewer", "writer")
-        assert scoped.monthly_quota == 500
+        assert scoped.monthly_quota == 0
         assert scoped.concurrency_limit == 3
         assert scoped.service_enabled is True
         assert scoped.api_enabled is False
@@ -825,12 +1001,12 @@ def test_service_grant_approval_rejects_unbounded_applicant_scope(tmp_path):
         assert grant.monthly_quota == 0
         assert grant.concurrency_limit == 3
 
-        with pytest.raises(IdentityError, match="limits"):
-            store.set_service_grant(
-                alice.id, api_enabled=False, service_enabled=True, allowed_agents=["writer"],
-                allowed_models=[], monthly_quota=10_000_001, concurrency_limit=1,
-                actor_account_id=admin.id,
-            )
+        updated = store.set_service_grant(
+            alice.id, api_enabled=False, service_enabled=True, allowed_agents=["writer"],
+            allowed_models=[], monthly_quota=10_000_001, concurrency_limit=1,
+            actor_account_id=admin.id,
+        )
+        assert updated.monthly_quota == 0
     finally:
         store.close()
 

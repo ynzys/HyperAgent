@@ -3,6 +3,7 @@ import { useI18n } from "./i18n";
 import { DEFAULT_UPDATE_URL } from "./product";
 
 const WEB_DOWNLOAD_URL = new URL("web/download.html", DEFAULT_UPDATE_URL).href;
+const MOBILE_DOWNLOAD_URL = new URL("app/android/download.html", DEFAULT_UPDATE_URL).href;
 
 export function WebVersionSettings() {
   const { t } = useI18n();
@@ -29,6 +30,11 @@ export function WebVersionSettings() {
         <strong>{t("settings.webPackageDownload")}</strong>
         <p><a className="web-provider-link" href={WEB_DOWNLOAD_URL} target="_blank" rel="noopener noreferrer">{t("settings.webPackageDownloadLink")}</a></p>
         <p>{t("settings.webPackageDownloadHint")}</p>
+      </div>
+      <div className="settings-status">
+        <strong>{t("settings.mobilePackageDownload")}</strong>
+        <p><a className="web-provider-link" href={MOBILE_DOWNLOAD_URL} target="_blank" rel="noopener noreferrer">{t("settings.mobilePackageDownloadLink")}</a></p>
+        <p>{t("settings.mobilePackageDownloadHint")}</p>
       </div>
     </div>
   </section>;

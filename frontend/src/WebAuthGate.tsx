@@ -6,6 +6,7 @@ import "./WebAuthGate.css";
 
 type AuthMode = "login" | "register" | "verify" | "mfa";
 type ServiceGrantDraft = WebServiceGrantApproval;
+
 type ModelAuthorizationOption = { id: string; scope: string; profileId: string; profileName: string; provider: Profile["provider"] };
 const ACCESS_KEY_SCOPES = [
   ["catalog:read", "读取模型与服务目录"],
@@ -142,7 +143,6 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
       : managedGrant.allowed_agents.length > 0)
     || managedAccountIsAdmin
     || managedGrant.allowed_models.length > 0
-    || managedGrant.monthly_quota > 0
     || managedGrant.concurrency_limit > 1
   );
   const selectedModelCount = (models: string[], allByDefault = false) => allByDefault ? allModelScopes.length : allModelScopes.filter((scope) => models.includes(scope) || modelAuthorizationOptions.some((option) => option.scope === scope && isModelSelected(models, option))).length;
@@ -529,7 +529,7 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
       all_agents: payload.all_agents === true,
       allowed_agents: agents,
       allowed_models: models,
-      monthly_quota: typeof payload.monthly_quota === "number" && Number.isFinite(payload.monthly_quota) ? payload.monthly_quota : 0,
+      monthly_quota_fen: 0,
       concurrency_limit: typeof payload.concurrency_limit === "number" && Number.isFinite(payload.concurrency_limit) ? payload.concurrency_limit : 3,
     };
   }
@@ -539,14 +539,19 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
   }
 
   function serviceGrantDraftIsMeaningful(draft: ServiceGrantDraft): boolean {
-    return draft.all_agents || draft.allowed_agents.length > 0 || (draft.allowed_models?.length ?? 0) > 0 || draft.monthly_quota > 0 || draft.concurrency_limit > 1;
+    return draft.all_agents || draft.allowed_agents.length > 0 || (draft.allowed_models?.length ?? 0) > 0 || draft.concurrency_limit > 1;
   }
 
   async function reviewPermission(item: WebPermissionRequest, approved: boolean, grant?: ServiceGrantDraft) {
     setPermissionBusy(true);
     setPermissionMessage(null);
     try {
-      await api.webAuth.reviewPermission(item.id, approved, grant);
+      await api.webAuth.reviewPermission(item.id, approved, grant ? {
+        all_agents: grant.all_agents,
+        allowed_agents: grant.allowed_agents,
+        allowed_models: grant.allowed_models,
+        concurrency_limit: grant.concurrency_limit,
+      } : undefined);
       setAdminRequests((items) => items.filter((pending) => pending.id !== item.id));
       setServiceGrantDrafts((drafts) => { const next = { ...drafts }; delete next[item.id]; return next; });
       setPermissionMessage(approved ? "已批准，授权已立即生效。" : "已拒绝，账号权限未变更。");
@@ -601,7 +606,7 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
         api_enabled: managedGrant.api_enabled, service_enabled: managedGrant.service_enabled,
         all_agents: managedGrant.all_agents,
         allowed_agents: allowedAgents,
-        allowed_models: managedGrant.allowed_models, monthly_quota: managedGrant.monthly_quota,
+        allowed_models: managedGrant.allowed_models, monthly_quota_fen: managedGrant.monthly_quota_fen ?? 0,
         concurrency_limit: managedGrant.concurrency_limit,
       });
       if (requestId === managedAuthorizationRequest.current && activeManagedAccountId === accountId) {
@@ -669,7 +674,7 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
     <main className={`${embedded ? "web-auth-embedded" : "web-auth-page web-auth-shell"}${accessKeysOnly ? " access-keys-only" : ""}${passwordOnly ? " password-only" : ""}`}>{!embedded && <aside className="web-auth-sidebar" aria-label="Web 后台导航"><div className="web-auth-brand">HydroAgent <span>Web</span></div><nav><a className="active" href="#permissions">权限与资源</a><a href="#keys">API Key</a><a href="#activity">运行与审计</a>{account.role === "admin" && <><a href="#authorization">账号授权</a><a href="#mfa">管理员 MFA</a><a href="#smtp">邮件服务</a></>}</nav><div className="web-auth-sidebar-account"><strong>{account.display_name}</strong><span>{account.role === "admin" ? "管理员" : "用户"}</span></div></aside>}<section className={`web-auth-panel web-auth-workspace${embedded ? " web-auth-embedded-content" : ""}`} aria-labelledby="web-auth-title">
       {embedded ? hideEmbeddedHeader ? null : <header className="settings-page-header web-auth-account-page-header"><div><span className="eyebrow">{configManagementOnly ? "管理 / SMTP" : authorizationOnly ? "管理 / 授权" : passwordOnly ? "账号 / 安全" : accessKeysOnly ? "账号与权限 / API Key" : "账号信息"}</span><h1>{configManagementOnly ? "SMTP服务管理" : authorizationOnly ? "授权管理" : passwordOnly ? "密码管理" : accessKeysOnly ? "API Key" : "账号"}</h1><p>{configManagementOnly ? "管理邮件发送服务配置。" : authorizationOnly ? "管理账号的服务权限，并处理权限申请。" : passwordOnly ? "更新当前账号的登录密码。" : accessKeysOnly ? "管理用于客户端和程序调用的 API Key。" : "查看当前登录账号信息、有效权限与项目归属。"}</p>{!configManagementOnly && <p className="web-auth-account-identity">已登录：{account.display_name} · {account.role === "admin" ? "管理员" : "用户"}</p>}</div><button className="web-auth-secondary web-auth-logout-button" type="button" onClick={() => void logout()} disabled={busy} title="退出登录" aria-label="退出登录"><LogOut size={16} aria-hidden="true" /></button></header> : <div className="web-auth-header"><div><h1 id="web-auth-title">HydroAgent Web</h1><p className="web-auth-subtitle">已登录：{account.display_name} · {account.role === "admin" ? "管理员" : "用户"}</p></div><div className="web-auth-header-actions"><button className="web-auth-submit" type="button" onClick={() => onEnterWorkspace?.()}>进入工作区</button><button className="web-auth-secondary" type="button" onClick={() => void logout()} disabled={busy}>退出登录</button></div></div>}
       {!accessKeysOnly && !passwordOnly && !authorizationOnly && !configManagementOnly && <section id="permissions" className="web-auth-section"><h2>我的权限与资源</h2><p className="web-auth-hint">这里只显示当前账号有效的服务授权和项目归属；申请批准前不会改变权限。</p>
-        {permissions && <div className="web-auth-summary"><div><span>API 使用</span><strong>{permissions.grant.api_enabled ? "已启用" : "未启用"}</strong></div><div><span>Token额度 / 月</span><strong>{permissions.grant.monthly_quota}</strong></div><div><span>并发上限</span><strong>{permissions.grant.concurrency_limit}</strong></div><div><span>项目数</span><strong>{permissions.projects.length}</strong></div></div>}
+        {permissions && <div className="web-auth-summary"><div><span>API 使用</span><strong>{permissions.grant.api_enabled ? "已启用" : "未启用"}</strong></div><div><span>并发上限</span><strong>{permissions.grant.concurrency_limit}</strong></div><div><span>项目数</span><strong>{permissions.projects.length}</strong></div></div>}
         {permissions && <div className="web-auth-columns"><div><h3>可用平台 Agent</h3><p>{permissions.grant.all_agents ? "全部内置与全局 Agent" : permissions.grant.allowed_agents.length ? permissions.grant.allowed_agents.join("、") : "暂无已授权平台 Agent"}</p></div><div><h3>项目</h3><p>{permissions.projects.length ? permissions.projects.map((id) => projectNames[id] || id).join("、") : "暂无归属项目"}</p></div></div>}
         {permissions && <div className="web-auth-authorized-models"><h3>已授权模型</h3>{account.role === "admin" ? <p className="web-auth-hint">管理员默认拥有全部模型。</p> : visibleModelGroups.length ? visibleModelGroups.map((group) => <div className="web-auth-model-group" key={`visible-${group.key}`}><h4>{group.title}</h4><p>{group.options.map((option) => option.id).join("、")}</p></div>) : <p className="web-auth-hint">暂无已授权模型，请联系管理员开通服务权限。</p>}</div>}
         <div className="web-auth-default-model">
@@ -746,7 +751,8 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
           {item.status === "active" && <button className="web-auth-danger" type="button" onClick={() => void revokeAccessKey(item.id)} disabled={accessKeyBusy}>撤销</button>}
         </article>) : <p className="web-auth-hint">暂无 API Key。</p>}</div>
       </section>}
-      {authorizationOnly && account.role === "admin" && <section id="authorization" className="web-auth-section"><h2>待处理授权申请</h2>{pendingAdminRequests.length ? pendingAdminRequests.map((item) => {
+      {authorizationOnly && account.role === "admin" && <section id="authorization" className="web-auth-section"><h2>待处理授权申请</h2>
+        {pendingAdminRequests.length ? pendingAdminRequests.map((item) => {
         const draft = item.kind === "service_grant" ? serviceGrantDraft(item) : null;
         const approveDisabled = permissionBusy || (draft !== null && !serviceGrantDraftIsMeaningful(draft));
         return <div className={`web-auth-request${draft ? " web-auth-request-service" : ""}`} key={item.id}>
@@ -754,17 +760,15 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
             <strong>{item.kind === "api_access" ? "API 使用资格" : "服务权限"}</strong>
             <span>{accountLabel(item.account_id)}</span>
             {draft && <div className="web-auth-request-grant">
-              <p className="web-auth-request-note">请在此申请条目中填写批准后的 Agent、额度和并发范围。</p>
+              <p className="web-auth-request-note">请在此申请条目中填写批准后的 Agent、模型和并发范围。</p>
               <label className="web-auth-request-grant-toggle"><span>全部平台 Agent</span><input aria-label={`全部平台 Agent（${accountLabel(item.account_id)}）`} type="checkbox" checked={draft.all_agents} onChange={(event) => updateServiceGrantDraft(item, { all_agents: event.target.checked, allowed_agents: event.target.checked ? [] : draft.allowed_agents })} /></label>
               {!draft.all_agents && <label>Agent（逗号分隔）<input aria-label={`授权 Agent（${accountLabel(item.account_id)}）`} value={draft.allowed_agents.join(", ")} onChange={(event) => updateServiceGrantDraft(item, { allowed_agents: event.target.value.split(",").map((value) => value.trim()).filter(Boolean) })} placeholder="例如 writer, reviewer" /></label>}
               {draft.all_agents && <p className="web-auth-request-note">批准后可使用当前及未来配置的全部内置与全局 Agent；项目内 Agent 随项目访问权使用。</p>}
               {modelScopeFieldset(draft.allowed_models || [], (models) => updateServiceGrantDraft(item, { allowed_models: models }), item.id)}
               <div className="web-auth-request-grant-fields">
-                <label>月 Token 额度<input aria-label={`月 Token 额度（${accountLabel(item.account_id)}）`} type="number" min={0} value={draft.monthly_quota} onChange={(event) => updateServiceGrantDraft(item, { monthly_quota: Number(event.target.value) })} /></label>
-                <p className="web-auth-hint">按每月输入与输出 Token 总量计；0 表示不设月 Token 上限。</p>
                 <label>并发上限<input aria-label={`并发上限（${accountLabel(item.account_id)}）`} type="number" min={1} value={draft.concurrency_limit} onChange={(event) => updateServiceGrantDraft(item, { concurrency_limit: Number(event.target.value) })} /></label>
               </div>
-              {!serviceGrantDraftIsMeaningful(draft) && <p className="web-auth-request-note">至少授权一个模型或 Agent、设置月 Token 额度，或将并发上限设为 2 以上后才能批准。</p>}
+              {!serviceGrantDraftIsMeaningful(draft) && <p className="web-auth-request-note">至少授权一个模型或 Agent，或将并发上限设为 2 以上后才能批准。</p>}
             </div>}
           </div>
           <div className="web-auth-actions"><button className="web-auth-secondary" type="button" onClick={() => void reviewPermission(item, false)} disabled={permissionBusy}>拒绝</button><button className="web-auth-submit" type="button" onClick={() => void reviewPermission(item, true, draft ?? undefined)} disabled={approveDisabled}>批准</button></div>
@@ -779,14 +783,12 @@ export function WebAuthGate({ onAuthenticated, onEnterWorkspace, embedded = fals
         <p className="web-auth-hint">选择账号后自动载入其当前授权，无需再次确认。</p>
         {managedGrant && <div className="web-auth-grant-form">
           <label className="web-auth-grant-toggle"><span>API 使用资格</span><input type="checkbox" checked={managedGrant.api_enabled} onChange={(event) => setManagedGrant({ ...managedGrant, api_enabled: event.target.checked })} /></label>
-          <label className="web-auth-grant-toggle"><span>服务权限（Agent / 额度 / 并发）</span><input type="checkbox" checked={managedGrant.service_enabled} onChange={(event) => setManagedGrant({ ...managedGrant, service_enabled: event.target.checked })} /></label>
-          <p className="web-auth-hint">服务权限控制该账号可使用的模型、平台 Agent、月 Token 额度与并发上限。项目内 Agent 随账号的项目访问权使用。</p>
+          <label className="web-auth-grant-toggle"><span>服务权限（Agent / 并发）</span><input type="checkbox" checked={managedGrant.service_enabled} onChange={(event) => setManagedGrant({ ...managedGrant, service_enabled: event.target.checked })} /></label>
+          <p className="web-auth-hint">服务权限控制该账号可使用的模型、平台 Agent 与并发上限。项目内 Agent 随账号的项目访问权使用。</p>
           <fieldset className="web-auth-grant-limits" disabled={!managedGrant.service_enabled}>
-            <label>月 Token 额度<input type="number" min={0} value={managedGrant.monthly_quota} onChange={(event) => setManagedGrant({ ...managedGrant, monthly_quota: Number(event.target.value) })} /></label>
-            <p className="web-auth-hint">按每月输入与输出 Token 总量计；0 表示不设月 Token 上限。</p>
             <label>并发上限<input type="number" min={1} value={managedGrant.concurrency_limit} onChange={(event) => setManagedGrant({ ...managedGrant, concurrency_limit: Number(event.target.value) })} /></label>
           </fieldset>
-          <p id="web-auth-grant-scope-hint" className="web-auth-hint">{!managedGrant.service_enabled ? "未开启服务权限，下方模型、Agent、月 Token 额度与并发上限不生效。" : managedGrantHasServiceScope ? "服务权限已开启，可调整下方范围。" : "请至少勾选一个平台 Agent、授权一个模型、设置月 Token 额度，或将并发上限设为 2 以上。"}</p>
+          <p id="web-auth-grant-scope-hint" className="web-auth-hint">{!managedGrant.service_enabled ? "未开启服务权限，下方模型、Agent 与并发上限不生效。" : managedGrantHasServiceScope ? "服务权限已开启，可调整下方范围。" : "请至少勾选一个平台 Agent、授权一个模型，或将并发上限设为 2 以上。"}</p>
           <fieldset className="web-auth-grant-scope" disabled={!managedGrant.service_enabled}>
             {managedAccountIsAdmin ? <p className="web-auth-hint">管理员角色始终可使用全部内置与全局 Agent，账号 Agent 范围不限制管理员。</p> : <><p className="web-auth-hint">默认授权全部内置与全局 Agent；限制后，仅能使用勾选的 Agent。</p>
               <label className="web-auth-grant-toggle"><span>授权Agent选择</span><input type="checkbox" checked={!managedGrant.all_agents} onChange={(event) => setManagedGrant({ ...managedGrant, all_agents: !event.target.checked, allowed_agents: event.target.checked ? managedGrant.allowed_agents : [] })} /></label>

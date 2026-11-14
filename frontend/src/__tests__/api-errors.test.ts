@@ -10,7 +10,7 @@ describe("web API validation errors", () => {
       .mockResolvedValueOnce(new Response(JSON.stringify({
         detail: [
           { loc: ["body", "allowed_agents"], msg: "Input should be a valid list", type: "list_type" },
-          { loc: ["body", "monthly_quota"], msg: "Input should be greater than or equal to 0", type: "greater_than_equal" },
+          { loc: ["body", "concurrency_limit"], msg: "Input should be greater than or equal to 1", type: "greater_than_equal" },
         ],
       }), { status: 422 }));
     vi.stubGlobal("fetch", fetchMock);
@@ -19,10 +19,9 @@ describe("web API validation errors", () => {
       all_agents: true,
       allowed_agents: [],
       allowed_models: [],
-      monthly_quota: 0,
       concurrency_limit: 1,
     })).rejects.toMatchObject({
-      message: "body.allowed_agents: Input should be a valid list；body.monthly_quota: Input should be greater than or equal to 0",
+      message: "body.allowed_agents: Input should be a valid list；body.concurrency_limit: Input should be greater than or equal to 1",
       status: 422,
     });
 
@@ -32,7 +31,6 @@ describe("web API validation errors", () => {
       all_agents: true,
       allowed_agents: [],
       allowed_models: [],
-      monthly_quota: 0,
       concurrency_limit: 1,
     });
   });

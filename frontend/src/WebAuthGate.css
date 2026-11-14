@@ -251,3 +251,25 @@
 .web-auth-mfa-enrollment p { margin: 0; color: var(--text-secondary); font-size: var(--font-size-help); }
 .web-auth-mfa-enrollment code { display: block; overflow-wrap: anywhere; color: var(--text-strong); font-family: var(--font-mono); font-size: var(--font-size-code); }
 .web-auth-mfa-recovery { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 6px 12px; }
+.web-auth-billing-list { display: grid; border-top: 1px solid var(--border-subtle); }
+.web-auth-billing-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-width: 0; padding: 10px 0; border-bottom: 1px solid var(--border-subtle); }
+.web-auth-billing-row > div { display: grid; gap: 3px; min-width: 0; }
+.web-auth-billing-row > div:last-child { flex: 0 0 auto; text-align: right; }
+.web-auth-billing-row span { color: var(--text-muted); font-size: var(--font-size-meta); overflow-wrap: anywhere; }
+.web-auth-billing-row strong { font-size: var(--font-size-control); overflow-wrap: anywhere; }
+.web-auth-billing-debit { color: var(--danger-color, #a33a2b); }
+.web-auth-billing-credit { color: var(--success-color, #28744a); }
+.web-auth-billing-price-form, .web-auth-billing-adjustment { display: grid; grid-template-columns: minmax(180px, 1fr) auto; align-items: end; gap: 10px 12px; }
+.web-auth-billing-price-form { grid-template-columns: repeat(2, minmax(0, 1fr)) auto; }
+.web-auth-billing-adjustment { grid-template-columns: repeat(2, minmax(0, 1fr)) auto; }
+.web-auth-billing-price-form label, .web-auth-billing-adjustment label { display: grid; gap: 6px; min-width: 0; color: var(--text-secondary); font-size: var(--font-size-label); }
+.web-auth-billing-price-form input, .web-auth-billing-adjustment input { box-sizing: border-box; width: 100%; min-height: var(--control-height); padding: 8px 10px; border: 1px solid var(--input-border-color, var(--border-color)); border-radius: var(--radius-md); background: var(--canvas); color: var(--text-strong); font: inherit; font-size: var(--font-size-control); }
+.web-auth-billing-price-form .web-auth-submit, .web-auth-billing-adjustment .web-auth-submit { min-height: var(--control-height); }
+.web-auth-managed-billing { display: grid; gap: 10px; padding-top: 14px; border-top: 1px solid var(--border-subtle); }
+.web-auth-managed-billing h3, .web-auth-managed-billing p { margin: 0; }
+.web-auth-billing-balance { color: var(--text-secondary); }
+.web-auth-billing-balance strong { color: var(--text-strong); font-size: var(--font-size-control); }
+@media (max-width: 600px) {
+  .web-auth-billing-price-form, .web-auth-billing-adjustment { grid-template-columns: minmax(0, 1fr); }
+  .web-auth-billing-row { align-items: flex-start; }
+}

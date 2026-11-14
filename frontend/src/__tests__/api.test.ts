@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RUNTIME_WRITE_TOKEN_HEADER, viteEnvName } from "../product";
+import { ADMIN_ACTION_FEEDBACK_EVENT } from "../api";
 
 let api: (typeof import("../api"))["api"];
 
@@ -538,6 +539,34 @@ describe("api.environmentSettings", () => {
     expect(fetchMock).toHaveBeenNthCalledWith(1, "http://127.0.0.1:8765/runtime/request-token");
     expect(fetchMock).toHaveBeenNthCalledWith(2, "http://127.0.0.1:8765/environment-settings/MCP_TOKEN/value", expect.anything());
     expectRuntimeToken(fetchMock.mock.calls[1][1]);
+  });
+});
+
+describe("admin action feedback", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("announces OCR and scheduled task saves in desktop mode", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(runtimeTokenResponse())
+      .mockResolvedValueOnce(new Response(JSON.stringify({ id: "ocr-qwen-35" }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        id: "schedule-1", project_id: "project-1", conversation_id: "conversation-1", name: "Task", prompt: "hello",
+        cron: "0 9 * * *", timezone: "Asia/Shanghai", enabled: true, catch_up: false, next_run_at: "2026-11-14T01:00:00Z",
+        consecutive_failures: 0, created_at: "2026-11-13T00:00:00Z", updated_at: "2026-11-13T00:00:00Z", next_runs: [],
+      }), { status: 200 }));
+    const feedback = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    window.addEventListener(ADMIN_ACTION_FEEDBACK_EVENT, feedback);
+    try {
+      await api.saveOcrProfile({ name: "Qwen OCR", base_url: "https://example.test/v1", model: "qwen3.5-ocr", api_key_env: "OCR_KEY" });
+      expect(feedback).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ detail: "saved" }));
+      feedback.mockClear();
+
+      await api.createSchedule({ project_id: "project-1", name: "Task", cron: "0 9 * * *", prompt: "hello", timezone: "Asia/Shanghai" });
+      expect(feedback).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ detail: "saved" }));
+    } finally {
+      window.removeEventListener(ADMIN_ACTION_FEEDBACK_EVENT, feedback);
+    }
   });
 });
 

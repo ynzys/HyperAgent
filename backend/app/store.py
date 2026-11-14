@@ -71,7 +71,7 @@ from .product import LOGGER_NAME, TECHNICAL_PREFIX, rename_legacy_env_name
 
 logger = logging.getLogger(f"{LOGGER_NAME}.store")
 
-SCHEMA_VERSION = 30
+SCHEMA_VERSION = 31
 MIGRATION_BACKUP_DIR_NAME = "migration-backups"
 
 # Run states that mean "this conversation is busy right now".
@@ -288,7 +288,8 @@ class Store:
               updated_at TEXT NOT NULL,
               last_used_at TEXT,
               revoked_at TEXT,
-              deleted_at TEXT
+              deleted_at TEXT,
+              billing_account_id TEXT
             );
             CREATE TABLE IF NOT EXISTS embedded_agent_sessions (
               session_id TEXT PRIMARY KEY,
@@ -530,6 +531,8 @@ class Store:
             self.conn.execute("ALTER TABLE agent_service_apps ADD COLUMN deleted_at TEXT")
         if "manage_integration" not in app_columns:
             self.conn.execute("ALTER TABLE agent_service_apps ADD COLUMN manage_integration INTEGER NOT NULL DEFAULT 0")
+        if "billing_account_id" not in app_columns:
+            self.conn.execute("ALTER TABLE agent_service_apps ADD COLUMN billing_account_id TEXT")
         if version < 2:
             self._migrate_model_profiles_to_provider_registry()
         if version < 3:
@@ -657,7 +660,7 @@ class Store:
 
     def agent_service_app(self, app_id: str) -> dict[str, Any]:
         row = self.conn.execute(
-            "SELECT id, name, status, credential_prefix, created_at, updated_at, last_used_at, revoked_at, manage_integration FROM agent_service_apps WHERE id = ? AND deleted_at IS NULL",
+            "SELECT id, name, status, credential_prefix, created_at, updated_at, last_used_at, revoked_at, manage_integration, billing_account_id FROM agent_service_apps WHERE id = ? AND deleted_at IS NULL",
             (app_id,),
         ).fetchone()
         if not row:
@@ -674,6 +677,16 @@ class Store:
         self.conn.commit()
         return self.agent_service_app(app_id)
 
+    def save_agent_service_app_billing_account(self, app_id: str, billing_account_id: str) -> dict[str, Any]:
+        changed = self.conn.execute(
+            "UPDATE agent_service_apps SET billing_account_id = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL",
+            (billing_account_id, now(), app_id),
+        ).rowcount
+        if not changed:
+            raise KeyError("Agent Service app not found")
+        self.conn.commit()
+        return self.agent_service_app(app_id)
+
     def agent_service_app_credential(self, app_id: str) -> dict[str, Any] | None:
         row = self.conn.execute(
             "SELECT id, status, credential_hash FROM agent_service_apps WHERE id = ? AND deleted_at IS NULL",
@@ -683,7 +696,7 @@ class Store:
 
     def list_agent_service_apps(self) -> list[dict[str, Any]]:
         return [{**dict(row), "manage_integration": bool(row["manage_integration"])} for row in self.conn.execute(
-            "SELECT id, name, status, credential_prefix, created_at, updated_at, last_used_at, revoked_at, manage_integration FROM agent_service_apps WHERE deleted_at IS NULL ORDER BY created_at, id"
+            "SELECT id, name, status, credential_prefix, created_at, updated_at, last_used_at, revoked_at, manage_integration, billing_account_id FROM agent_service_apps WHERE deleted_at IS NULL ORDER BY created_at, id"
         ).fetchall()]
 
     def save_agent_service_app_credential(self, app_id: str, credential_hash: str, prefix: str) -> dict[str, Any]:

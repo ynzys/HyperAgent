@@ -5143,7 +5143,8 @@ def test_deep_agents_adapter_emits_a_summary_only_for_a_new_checkpoint(tmp_path:
     assert [event.kind for event in replay_events] == ["runtime", "assistant_delta", "completed"]
 
 
-def test_deep_agents_adapter_emits_provider_usage_when_available(tmp_path: Path, monkeypatch):
+@pytest.mark.parametrize("interrupts", [False, True])
+def test_deep_agents_adapter_emits_provider_usage_when_available(tmp_path: Path, monkeypatch, interrupts):
     class FakeAgentMiddleware:
         pass
 
@@ -5174,7 +5175,12 @@ def test_deep_agents_adapter_emits_provider_usage_when_available(tmp_path: Path,
             ])
 
     def fake_create_deep_agent(**_kwargs: Any):
-        return _fake_compiled_agent(FakeAgent())
+        agent = _fake_compiled_agent(FakeAgent())
+        if interrupts:
+            agent.get_state = lambda _config: SimpleNamespace(
+                interrupts=[SimpleNamespace(value={"action_requests": []}, id="approval-1")]
+            )
+        return agent
 
     @contextmanager
     def fake_model_http_client(*_args: Any, **_kwargs: Any):
@@ -5230,7 +5236,8 @@ def test_deep_agents_adapter_emits_provider_usage_when_available(tmp_path: Path,
 
     events = asyncio.run(_collect_runtime_events(adapter, request))
 
-    assert [event.kind for event in events] == ["runtime", "model_usage", "assistant_delta", "completed"]
+    assert events[0].kind == "runtime"
+    assert events[1].kind == "model_usage"
     assert events[1].payload == {
         "source": "provider_usage",
         "total_tokens": 1234,
@@ -5239,7 +5246,11 @@ def test_deep_agents_adapter_emits_provider_usage_when_available(tmp_path: Path,
         "model_provider": "openai",
         "model_name": "test-model",
     }
-    assert events[2].payload["text"] == "Measured answer"
+    if interrupts:
+        assert events[2].kind == "tool_interrupt"
+    else:
+        assert [event.kind for event in events[2:]] == ["assistant_delta", "completed"]
+        assert events[2].payload["text"] == "Measured answer"
 
 
 async def _collect_runtime_events(adapter: DeepAgentsAdapter, request: RunRequest):

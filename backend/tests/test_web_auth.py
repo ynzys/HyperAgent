@@ -743,6 +743,12 @@ def test_web_approval_decision_and_compaction_use_owner_scoped_routes(tmp_path):
     compacted = []
 
     class _Service(_RunService):
+        def context_usage(self, conversation_id, draft):
+            return SimpleNamespace(
+                estimated_prompt_tokens=100,
+                model_dump=lambda mode="json": {"conversation_id": conversation_id, "draft": draft},
+            )
+
         async def decide_approval(self, approval_id, decision):
             decisions.append((approval_id, decision.value))
             approval = catalog.approval(approval_id)
@@ -768,6 +774,8 @@ def test_web_approval_decision_and_compaction_use_owner_scoped_routes(tmp_path):
             alice_id, api_enabled=False, service_enabled=True, allowed_agents=[], allowed_models=[model_scope_key("profile-a", "model-a")],
             monthly_quota=0, concurrency_limit=1, actor_account_id=alice_id,
         )
+        store.set_token_price_fen_per_million(100, actor_account_id=alice_id)
+        store.adjust_account_balance(alice_id, 100, actor_account_id=alice_id, note="test credit")
         headers = _csrf(client)
         approved = client.post("/api/web/v1/approvals/approval-a/decision", headers=headers, json={"decision": "approve"})
         assert approved.status_code == 200
@@ -780,6 +788,14 @@ def test_web_approval_decision_and_compaction_use_owner_scoped_routes(tmp_path):
         assert compacted_response.status_code == 200
         assert compacted_response.json() == {"compacted": True, "summarized_message_count": 3}
         assert compacted == ["chat-a"]
+        billing = store.billing_account(alice_id)
+        assert billing["balance_units"] == 100_000_000 - 100 * 100 - 512 * 100
+        assert billing["transactions"][0]["tokens"] == 612
+        assert billing["transactions"][0]["input_tokens"] == 100
+        assert billing["transactions"][0]["output_tokens"] == 512
+        assert billing["transactions"][0]["input_amount_units"] == 10_000
+        assert billing["transactions"][0]["output_amount_units"] == 51_200
+        assert billing["transactions"][0]["note"] == "上下文压缩估算用量"
 
         _active_account(store, client, login="bob")
         foreign_approval = client.post("/api/web/v1/approvals/approval-a/decision", headers=_csrf(client), json={"decision": "reject"})
@@ -1341,6 +1357,7 @@ def test_web_send_keeps_uploaded_attachments_visible_before_run_finishes(tmp_pat
     try:
         account_id = _active_account(identity, client, role="admin")
         identity.set_project_owner(project.id, account_id)
+        identity.adjust_account_balance(account_id, 100, actor_account_id=account_id, note="test balance")
         headers = _csrf(client)
         monkeypatch.setattr("app.attachments.service.scan_file", lambda _path: None)
         uploaded_file = client.post(
@@ -1503,6 +1520,7 @@ def test_web_message_run_requires_owner_service_grant_and_authorized_agent(tmp_p
             account_id, api_enabled=False, service_enabled=True, allowed_agents=[],
             allowed_models=[model_scope_key("profile-a", "model-a")], monthly_quota=0, concurrency_limit=1, actor_account_id=account_id,
         )
+        store.adjust_account_balance(account_id, 100, actor_account_id=account_id, note="test balance")
         headers = _csrf(client)
         project_allowed = client.post("/api/web/v1/conversations/chat-a/messages", headers=headers,
                                       json={"content": "project agent", "capability_refs": ["agent:writer"]})
@@ -1549,11 +1567,11 @@ def test_web_message_run_requires_owner_service_grant_and_authorized_agent(tmp_p
 
         catalog.conversation_detail = detail_with_current_run
         catalog.events_after = lambda _run_id, _sequence: [(1, "model_usage", {"total_tokens": 50})]
-        over_quota = client.post("/api/web/v1/conversations/chat-a/messages", headers=headers,
-                                 json={"content": "blocked", "capability_refs": ["agent:writer"]})
-        assert over_quota.status_code == 429
-        assert "quota" in over_quota.json()["detail"].lower()
-        assert len(calls) == 2
+        over_legacy_quota = client.post("/api/web/v1/conversations/chat-a/messages", headers=headers,
+                                        json={"content": "allowed", "capability_refs": ["agent:writer"]})
+        assert over_legacy_quota.status_code == 200
+        assert over_legacy_quota.json()["run"]["id"] == "run-3"
+        assert len(calls) == 3
 
         _active_account(store, client, login="bob")
         foreign = client.post("/api/web/v1/conversations/chat-a/messages", headers=_csrf(client),
@@ -1899,6 +1917,47 @@ def test_admin_smtp_and_account_status_mutations_require_csrf(tmp_path):
         )
         assert status.status_code == 403
         assert store.account(target_id).status == "active"
+    finally:
+        client.close()
+        store.close()
+
+
+def test_admin_can_configure_unified_token_price_and_adjust_account_balance(tmp_path):
+    store, client = _client(tmp_path)
+    try:
+        admin_id = _active_account(store, client, login="billing-admin", role="admin")
+        admin_headers = {**_csrf(client), "x-hydroagent-runtime-token": "test-admin-token"}
+
+        initial_price = client.get("/api/web/v1/auth/admin/billing/price", headers=admin_headers).json()
+        assert initial_price["input_price_fen_per_million"] == 100
+        assert initial_price["output_price_fen_per_million"] == 200
+        denied = client.put(
+            "/api/web/v1/auth/admin/billing/price",
+            headers={"x-hydroagent-runtime-token": "test-admin-token"},
+            json={"input_price_fen_per_million": 100, "output_price_fen_per_million": 250},
+        )
+        assert denied.status_code == 403
+
+        saved = client.put(
+            "/api/web/v1/auth/admin/billing/price", headers=admin_headers,
+            json={"input_price_fen_per_million": 125, "output_price_fen_per_million": 375},
+        )
+        assert saved.status_code == 200
+        assert saved.json()["input_price_fen_per_million"] == 125
+        assert saved.json()["output_price_fen_per_million"] == 375
+
+        adjusted = client.post(
+            f"/api/web/v1/auth/admin/accounts/{admin_id}/billing/adjust", headers=admin_headers,
+            json={"amount_fen": 325, "note": "test credit"},
+        )
+        assert adjusted.status_code == 200
+        assert adjusted.json()["balance_units"] == 325_000_000
+
+        mine = client.get("/api/web/v1/auth/me/billing")
+        assert mine.status_code == 200
+        assert mine.json()["input_price_fen_per_million"] == 125
+        assert mine.json()["output_price_fen_per_million"] == 375
+        assert mine.json()["transactions"][0]["kind"] == "adjustment"
     finally:
         client.close()
         store.close()
@@ -2392,7 +2451,7 @@ def test_approving_a_permission_request_enables_the_grant_end_to_end(tmp_path):
         service_reviewed = client.post(
             f"/api/web/v1/auth/admin/permission-requests/{service_request_id}/review",
             headers={**admin_headers, **_csrf(client)},
-            json={"approved": True, "allowed_agents": ["writer"], "monthly_quota": 250, "concurrency_limit": 3},
+            json={"approved": True, "allowed_agents": ["writer"], "concurrency_limit": 3},
         )
         assert service_reviewed.status_code == 200
         assert service_reviewed.json()["request"]["status"] == "approved"
@@ -2412,16 +2471,16 @@ def test_approving_a_permission_request_enables_the_grant_end_to_end(tmp_path):
 
         saved = client.put(f"/api/web/v1/auth/admin/accounts/{alice_id}/authorization",
                            headers={**admin_headers, **_csrf(client)},
-                           json={"api_enabled": True, "service_enabled": True, "allowed_agents": ["analyst"], "allowed_models": [], "monthly_quota": 250, "concurrency_limit": 4})
+                           json={"api_enabled": True, "service_enabled": True, "allowed_agents": ["analyst"], "allowed_models": [], "concurrency_limit": 4})
         assert saved.status_code == 200
         assert saved.json()["grant"]["service_enabled"] is True
         permissions = client.get("/api/web/v1/auth/me/permissions").json()
         assert permissions["effective"]["service_grant"] is True
-        assert permissions["grant"]["monthly_quota"] == 250
+        assert "monthly_quota" not in permissions["grant"]
 
         revoked = client.put(f"/api/web/v1/auth/admin/accounts/{alice_id}/authorization",
                              headers={**admin_headers, **_csrf(client)},
-                             json={"api_enabled": False, "service_enabled": False, "allowed_agents": [], "allowed_models": [], "monthly_quota": 0, "concurrency_limit": 1})
+                             json={"api_enabled": False, "service_enabled": False, "allowed_agents": [], "allowed_models": [], "concurrency_limit": 1})
         assert revoked.status_code == 200
         cleared = client.get("/api/web/v1/auth/me/permissions").json()
         assert cleared["effective"] == {"api_access": False, "service_grant": False}
@@ -2460,7 +2519,7 @@ def test_approving_all_agents_with_default_limits_is_valid(tmp_path):
             f"/api/web/v1/auth/admin/permission-requests/{requested.json()['request']['id']}/review",
             headers={**admin_headers, **_csrf(client)},
             json={"approved": True, "all_agents": True, "allowed_agents": [], "allowed_models": [],
-                  "monthly_quota": 0, "concurrency_limit": 1},
+                  "concurrency_limit": 1},
         )
         assert reviewed.status_code == 200, reviewed.text
         grant = client.get(f"/api/web/v1/auth/admin/accounts/{account_id}/authorization", headers=admin_headers)
@@ -2494,7 +2553,7 @@ def test_permission_review_ignores_stale_form_fields(tmp_path):
             f"/api/web/v1/auth/admin/permission-requests/{requested.json()['request']['id']}/review",
             headers={"x-hydroagent-runtime-token": "test-admin-token", **_csrf(client)},
             json={"approved": True, "all_agents": True, "allowed_agents": [], "allowed_models": [],
-                  "monthly_quota": 0, "concurrency_limit": 1, "service_enabled": True},
+                  "concurrency_limit": 1, "service_enabled": True},
         )
         assert reviewed.status_code == 200, reviewed.text
     finally:

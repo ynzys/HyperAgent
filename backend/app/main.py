@@ -106,7 +106,7 @@ from .web_access import DEEPSEEK_API_KEY_ENV, TAVILY_API_KEY_ENV
 from .web_mode import WebConfigurationError, WebModeConfig, create_web_project_directory, web_mode_enabled
 from .web_process import WebProcessLock, WebProcessLockError
 from .web_static import mount_web_static
-from .web_identity import WebIdentityStore
+from .web_identity import IdentityError, WebIdentityStore
 from .web_auth import CSRF_COOKIE, SESSION_COOKIE, create_web_auth_router
 from .publishing import get_local_publisher
 
@@ -217,6 +217,11 @@ class AgentServiceAppCreateRequest(BaseModel):
 class AgentServiceAppPermissionsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     manage_integration: bool
+
+
+class AgentServiceAppBillingRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    billing_account_id: str = Field(min_length=1, max_length=128)
 
 
 class AgentServiceProjectVisibilityRequest(BaseModel):
@@ -598,7 +603,7 @@ async def _reconcile_web_quota_reservations() -> None:
     for account in await join_thread(WEB_IDENTITY_STORE.list_accounts):
         active_run_ids: set[str] = set()
         active_conversation_ids: set[str] = set()
-        run_usage: dict[str, int] = {}
+        run_usage: dict[str, tuple[int, int]] = {}
         project_ids = await join_thread(WEB_IDENTITY_STORE.owned_project_ids, account.id)
         for project_id in project_ids:
             conversations_by_id: dict[str, Any] = {}
@@ -618,7 +623,7 @@ async def _reconcile_web_quota_reservations() -> None:
                     if status in {"queued", "resolving", "running", "waiting_approval", "resuming"}:
                         active_run_ids.add(run.id)
                         active_conversation_ids.add(conversation.id)
-                    tokens = 0
+                    input_tokens = output_tokens = 0
                     try:
                         events = await join_thread(store.events_after, run.id, 0)
                     except KeyError:
@@ -626,17 +631,21 @@ async def _reconcile_web_quota_reservations() -> None:
                     for _, kind, payload in events:
                         if kind != "model_usage" or not isinstance(payload, dict):
                             continue
-                        total = payload.get("total_tokens")
-                        if not isinstance(total, int) or isinstance(total, bool) or total <= 0:
-                            input_tokens = payload.get("input_tokens", 0)
-                            output_tokens = payload.get("output_tokens", 0)
-                            total = (
-                                input_tokens if isinstance(input_tokens, int) and not isinstance(input_tokens, bool) else 0
-                            ) + (
-                                output_tokens if isinstance(output_tokens, int) and not isinstance(output_tokens, bool) else 0
-                            )
-                        tokens += max(total, 0)
-                    run_usage[run.id] = tokens
+                        total_value = payload.get("total_tokens")
+                        total = total_value if isinstance(total_value, int) and not isinstance(total_value, bool) and total_value >= 0 else 0
+                        input_value = payload.get("input_tokens")
+                        output_value = payload.get("output_tokens")
+                        event_input = input_value if isinstance(input_value, int) and not isinstance(input_value, bool) and input_value >= 0 else None
+                        event_output = output_value if isinstance(output_value, int) and not isinstance(output_value, bool) and output_value >= 0 else None
+                        if event_input is None and event_output is None:
+                            event_input, event_output = total, 0
+                        elif event_input is None:
+                            event_input = max(total - (event_output or 0), 0)
+                        elif event_output is None:
+                            event_output = max(total - event_input, 0)
+                        input_tokens += event_input
+                        output_tokens += event_output
+                    run_usage[run.id] = (input_tokens, output_tokens)
         await join_thread(
             WEB_IDENTITY_STORE.reconcile_run_quota_reservations,
             account.id,
@@ -996,7 +1005,7 @@ def save_agent_service_project_visibility(body: AgentServiceProjectVisibilityReq
 
 
 @app.post("/admin/agent-service-apps")
-def create_agent_service_app(body: AgentServiceAppCreateRequest):
+async def create_agent_service_app(body: AgentServiceAppCreateRequest, request: Request):
     if not WEB_MODE:
         raise HTTPException(404, "Agent Service app management is only available in Web mode")
     app_id = f"app_{secrets.token_hex(8)}"
@@ -1004,9 +1013,33 @@ def create_agent_service_app(body: AgentServiceAppCreateRequest):
         store.create_agent_service_app(app_id, body.name.strip())
     except sqlite3.IntegrityError as exc:
         raise HTTPException(409, "Unable to register Agent Service app") from exc
+    if WEB_IDENTITY_STORE is not None:
+        account = await _web_admin_account(request)
+        if account is None:
+            account = next((item for item in WEB_IDENTITY_STORE.list_accounts()
+                            if item.role == "admin" and item.status == "active"), None)
+        if account is not None:
+            record = store.save_agent_service_app_billing_account(app_id, account.id)
     key, record = _issue_agent_service_key(app_id)
     record = store.save_agent_service_app_permissions(app_id, manage_integration=body.manage_integration)
     return {"app": record, "api_key": key}
+
+
+@app.put("/admin/agent-service-apps/{app_id}/billing")
+def save_agent_service_app_billing(app_id: str, body: AgentServiceAppBillingRequest):
+    if not WEB_MODE or WEB_IDENTITY_STORE is None:
+        raise HTTPException(404, "Agent Service billing is only available in Web mode")
+    account = WEB_IDENTITY_STORE.account(body.billing_account_id)
+    if account is None or account.status != "active":
+        raise HTTPException(404, "Billing account not found")
+    try:
+        with _embedded_agent_lock:
+            record = store.save_agent_service_app_billing_account(app_id, account.id)
+            project = _embedded_agent_project(app_id)
+            WEB_IDENTITY_STORE.set_project_owner(project.id, account.id, actor_account_id=account.id)
+            return {"app": record}
+    except KeyError as exc:
+        raise HTTPException(404, "Agent Service app not found") from exc
 
 
 @app.put("/admin/agent-service-apps/{app_id}/permissions")
@@ -1106,6 +1139,10 @@ def create_embedded_agent_session(body: AgentServiceSessionRequest, request: Req
     app_id = str(request.state.agent_service_app_id)
     with _embedded_agent_lock:
         project = _embedded_agent_project(app_id)
+        app_record = store.agent_service_app(app_id)
+        billing_account_id = app_record.get("billing_account_id")
+        if WEB_IDENTITY_STORE is not None and billing_account_id:
+            WEB_IDENTITY_STORE.set_project_owner(project.id, billing_account_id, actor_account_id=billing_account_id)
         integration = app_integration_manager.status(project)
         agent_name = body.agent_name or (integration["agent_name"] if integration else "embedded-agent")
         if integration and agent_name != integration["agent_name"]:
@@ -1196,8 +1233,34 @@ def get_embedded_agent_run(run_id: str, request: Request):
     except KeyError as exc:
         raise HTTPException(404, api_error("agent_run_not_found", "Embedded Agent Run not found")) from exc
     with _embedded_agent_lock:
-        if not store.embedded_agent_session_for_conversation(run.conversation_id, str(request.state.agent_service_app_id)):
+        app_id = str(request.state.agent_service_app_id)
+        session = store.embedded_agent_session_for_conversation(run.conversation_id, app_id)
+        if not session:
             raise HTTPException(404, api_error("agent_run_not_found", "Embedded Agent Run not found"))
+    if WEB_IDENTITY_STORE is not None and str(getattr(run.status, "value", run.status)) in {
+        "succeeded", "failed", "cancelled", "interrupted",
+    }:
+        app_record = store.agent_service_app(app_id)
+        if app_record.get("billing_account_id"):
+            input_tokens = output_tokens = 0
+            for _, kind, payload in store.events_after(run_id, 0):
+                if kind != "model_usage" or not isinstance(payload, dict):
+                    continue
+                total_value = payload.get("total_tokens")
+                total = total_value if isinstance(total_value, int) and not isinstance(total_value, bool) and total_value >= 0 else 0
+                input_value = payload.get("input_tokens")
+                output_value = payload.get("output_tokens")
+                event_input = input_value if isinstance(input_value, int) and not isinstance(input_value, bool) and input_value >= 0 else None
+                event_output = output_value if isinstance(output_value, int) and not isinstance(output_value, bool) and output_value >= 0 else None
+                if event_input is None and event_output is None:
+                    event_input, event_output = total, 0
+                elif event_input is None:
+                    event_input = max(total - (event_output or 0), 0)
+                elif event_output is None:
+                    event_output = max(total - event_input, 0)
+                input_tokens += event_input
+                output_tokens += event_output
+            WEB_IDENTITY_STORE.settle_run_quota_reservation(run_id, input_tokens, output_tokens)
     return {"run": run_summary_response(run)}
 
 
@@ -1208,6 +1271,20 @@ async def send_embedded_agent_message(session_id: str, body: AgentServiceMessage
         record = store.embedded_agent_session(session_id, app_id)
     if record is None:
         raise HTTPException(404, api_error("agent_session_not_found", "Embedded Agent session not found"))
+    app_record = store.agent_service_app(app_id)
+    billing_account_id = app_record.get("billing_account_id")
+    reservation_id = None
+    billing_grant = None
+    input_price = output_price = 0
+    month_key = datetime.now(UTC).strftime("%Y-%m")
+    if WEB_IDENTITY_STORE is not None:
+        if not billing_account_id:
+            raise HTTPException(402, api_error("billing_account_required", "Agent Service app must be assigned a billing account"))
+        billing_account = await asyncio.to_thread(WEB_IDENTITY_STORE.account, billing_account_id)
+        if billing_account is None or billing_account.status != "active":
+            raise HTTPException(402, api_error("billing_account_unavailable", "Agent Service billing account is unavailable"))
+        billing_grant = await asyncio.to_thread(WEB_IDENTITY_STORE.service_grant, billing_account_id)
+        input_price, output_price = await asyncio.to_thread(WEB_IDENTITY_STORE.token_prices_fen_per_million)
     content = body.content.strip()
     context = str(record.get("context") or "").strip()
     if context:
@@ -1230,12 +1307,83 @@ async def send_embedded_agent_message(session_id: str, body: AgentServiceMessage
         # during local integration; callers still receive a normal Run.
         pass
     try:
+        if WEB_IDENTITY_STORE is not None and billing_grant is not None:
+            active_run_ids: set[str] = set()
+            active_conversation_ids: set[str] = set()
+            run_usage: dict[str, tuple[int, int]] = {}
+            used_tokens = 0
+            project_id = record["project_id"]
+            conversations = {}
+            for lifecycle_state in ("active", "archived"):
+                conversations.update({item.id: item for item in await asyncio.to_thread(store.conversations, project_id, lifecycle_state)})
+            for conversation in conversations.values():
+                detail = await asyncio.to_thread(store.conversation_detail, conversation.id)
+                for previous_run in detail.runs:
+                    status = str(getattr(previous_run.status, "value", previous_run.status))
+                    if status in {"queued", "resolving", "running", "waiting_approval", "resuming"}:
+                        active_run_ids.add(previous_run.id)
+                        active_conversation_ids.add(conversation.id)
+                    input_tokens = output_tokens = 0
+                    for _, kind, payload in await asyncio.to_thread(store.events_after, previous_run.id, 0):
+                        if kind != "model_usage" or not isinstance(payload, dict):
+                            continue
+                        total = payload.get("total_tokens")
+                        total = total if isinstance(total, int) and not isinstance(total, bool) and total >= 0 else 0
+                        event_input = payload.get("input_tokens")
+                        event_output = payload.get("output_tokens")
+                        event_input = event_input if isinstance(event_input, int) and not isinstance(event_input, bool) and event_input >= 0 else None
+                        event_output = event_output if isinstance(event_output, int) and not isinstance(event_output, bool) and event_output >= 0 else None
+                        if event_input is None and event_output is None:
+                            event_input, event_output = total, 0
+                        elif event_input is None:
+                            event_input = max(total - (event_output or 0), 0)
+                        elif event_output is None:
+                            event_output = max(total - event_input, 0)
+                        input_tokens += event_input
+                        output_tokens += event_output
+                    run_usage[previous_run.id] = (input_tokens, output_tokens)
+                    started_at = getattr(previous_run, "started_at", None)
+                    if started_at and str(started_at).startswith(month_key):
+                        used_tokens += input_tokens + output_tokens
+            try:
+                estimate = await asyncio.to_thread(service.context_usage, record["conversation_id"], content)
+                estimated_input_tokens = max(int(estimate.estimated_prompt_tokens), 1)
+            except Exception:
+                estimated_input_tokens = max((len(content) + 3) // 4, 1)
+            reservation_id = secrets.token_hex(16)
+            try:
+                await asyncio.to_thread(
+                    WEB_IDENTITY_STORE.reserve_run_quota,
+                    billing_account_id,
+                    reservation_id=reservation_id,
+                    conversation_id=record["conversation_id"],
+                    month_key=month_key,
+                    monthly_quota_fen=billing_grant.monthly_quota_fen,
+                    concurrency_limit=billing_grant.concurrency_limit,
+                    used_tokens=used_tokens,
+                    active_run_ids=active_run_ids,
+                    active_conversation_ids=active_conversation_ids,
+                    run_usage=run_usage,
+                    estimated_input_tokens=estimated_input_tokens,
+                    estimated_output_tokens=512,
+                    input_price_fen_per_million=input_price,
+                    output_price_fen_per_million=output_price,
+                )
+            except IdentityError as exc:
+                status_code = 402 if "余额不足" in str(exc) or "未结费用" in str(exc) else 429
+                raise HTTPException(status_code, str(exc)) from exc
         message, run, queued = await conversation_ingress.start_desktop(
             record["conversation_id"], content, refs, source="embedded-agent",
         )
+        if reservation_id and WEB_IDENTITY_STORE is not None:
+            await asyncio.to_thread(WEB_IDENTITY_STORE.bind_run_quota_reservation, reservation_id, run.id)
     except KeyError as exc:
+        if reservation_id and WEB_IDENTITY_STORE is not None:
+            await asyncio.to_thread(WEB_IDENTITY_STORE.release_run_quota_reservation, reservation_id)
         raise HTTPException(404, api_error("agent_session_not_found", str(exc))) from exc
     except (RuntimeError, ValueError) as exc:
+        if reservation_id and WEB_IDENTITY_STORE is not None:
+            await asyncio.to_thread(WEB_IDENTITY_STORE.release_run_quota_reservation, reservation_id)
         raise HTTPException(409, api_error("agent_run_unavailable", str(exc))) from exc
     return {"session_id": session_id, "message_id": message.id, "run": run_summary_response(run), "queued": queued}
 app.add_middleware(

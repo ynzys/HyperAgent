@@ -8,6 +8,7 @@ const EMPTY_PROFILE: VideoUnderstandingProfileInput = {
   name: "", base_url: "https://maas.qianwenaiapi.com/compatible-mode/v1", model: "qwen3.8-omni-flash",
   api_key_env: "HYDROAGENT_QIANWEN_VIDEO_API_KEY", is_active: false,
 };
+const PROVIDED_PROFILE_IDS = new Set(["video-qianwen-omni"]);
 function apiKeyMask(length?: number) { return "*".repeat(Math.max(length || 8, 1)); }
 
 export function VideoUnderstandingSettings() {
@@ -33,20 +34,20 @@ export function VideoUnderstandingSettings() {
     setApiKeyCopied(false);
     setKeyConfigured(profile.api_key_configured);
   }
-  function createProfile() { setSelectedId(null); setDraft({ ...EMPTY_PROFILE }); setApiKey(""); setApiKeyMasked(false); setApiKeyVisible(false); setApiKeyCopied(false); setKeyConfigured(false); setError(null); }
   function loadProfiles() {
     setLoading(true);
-    void api.videoUnderstandingProfiles().then((items) => { setProfiles(items); const next = items.find((item) => item.id === selectedId) || items[0]; if (next) applyProfile(next); else createProfile(); setError(null); }).catch((reason) => setError((reason as Error).message)).finally(() => setLoading(false));
+    void api.videoUnderstandingProfiles().then((items) => { const providedItems = items.filter((item) => PROVIDED_PROFILE_IDS.has(item.id)); setProfiles(providedItems); const next = providedItems.find((item) => item.id === selectedId) || providedItems[0]; if (next) applyProfile(next); else { setSelectedId(null); setDraft({ ...EMPTY_PROFILE }); } setError(null); }).catch((reason) => setError((reason as Error).message)).finally(() => setLoading(false));
   }
   useEffect(() => { loadProfiles(); }, []);
   function updateDraft<K extends keyof VideoUnderstandingProfileInput>(key: K, value: VideoUnderstandingProfileInput[K]) { setDraft((current) => ({ ...current, [key]: value })); }
   async function save(event: FormEvent) {
-    event.preventDefault(); setSaving(true); setError(null);
-    try { const saved = await api.saveVideoUnderstandingProfile({ ...draft, api_key: apiKeyMasked ? undefined : apiKey || undefined }); setProfiles((items) => items.some((item) => item.id === saved.id) ? items.map((item) => item.id === saved.id || saved.is_active ? { ...item, ...(item.id === saved.id ? saved : {}), is_active: item.id === saved.id ? saved.is_active : false } : item) : [...items, saved]); applyProfile(saved); }
+    event.preventDefault();
+    if (!draft.id || !PROVIDED_PROFILE_IDS.has(draft.id)) return;
+    setSaving(true); setError(null);
+    try { const saved = await api.saveVideoUnderstandingProfile({ ...draft, api_key: apiKeyMasked ? undefined : apiKey || undefined }); setProfiles((items) => items.map((item) => item.id === saved.id || saved.is_active ? { ...item, ...(item.id === saved.id ? saved : {}), is_active: item.id === saved.id ? saved.is_active : false } : item)); applyProfile(saved); }
     catch (reason) { setError((reason as Error).message); } finally { setSaving(false); }
   }
   async function activate() { if (!draft.id) return; setSaving(true); setError(null); try { const active = await api.activateVideoUnderstandingProfile(draft.id); setProfiles((items) => items.map((item) => ({ ...item, is_active: item.id === active.id }))); applyProfile(active); } catch (reason) { setError((reason as Error).message); } finally { setSaving(false); } }
-  async function removeProfile() { if (!draft.id) return; setSaving(true); setError(null); try { await api.deleteVideoUnderstandingProfile(draft.id); createProfile(); loadProfiles(); } catch (reason) { setError((reason as Error).message); } finally { setSaving(false); } }
   function beginApiKeyEdit() { if (apiKeyMasked) { setApiKey(""); setApiKeyMasked(false); setApiKeyVisible(false); } }
   function restoreApiKeyMask() { if (!apiKey && keyConfigured) { setApiKey(apiKeyMask(draft.id ? profiles.find((item) => item.id === draft.id)?.api_key_length : undefined)); setApiKeyMasked(true); } }
   async function copyApiKey() {
@@ -62,21 +63,21 @@ export function VideoUnderstandingSettings() {
   return <section className="settings-page">
     <header className="settings-page-header"><div><span className="eyebrow">{t("settings.runtime")}</span><h1>{t("settings.videoUnderstanding")}</h1><p>{t("settings.videoUnderstandingDescription")}</p></div></header>
     <div className="profile-layout">
-      <aside className="profile-list"><div className="profile-list-head"><span>{t("settings.videoUnderstandingProfiles")}</span><button type="button" onClick={createProfile} title={t("settings.newVideoUnderstanding")} aria-label={t("settings.newVideoUnderstanding")}>+</button></div>
-        {profiles.length ? profiles.map((profile) => <button type="button" key={profile.id} className={`profile-item ${selectedId === profile.id ? "selected" : ""}`} onClick={() => applyProfile(profile)}><span className="profile-item-name">{profile.name}</span><span className="profile-item-meta">{profile.model} / {profile.api_key_configured ? t("settings.keySaved") : t("settings.keyNeeded")}{profile.is_active ? ` / ${t("settings.active")}` : ""}</span></button>) : <div className="profile-empty">{t("settings.newVideoUnderstanding")}</div>}
+      <aside className="profile-list"><div className="profile-list-head"><span>{t("settings.videoUnderstandingProfiles")}</span></div>
+        {profiles.map((profile) => <button type="button" key={profile.id} className={`profile-item ${selectedId === profile.id ? "selected" : ""}`} onClick={() => applyProfile(profile)}><span className="profile-item-name">{profile.name}</span><span className="profile-item-meta">{profile.model} / {profile.api_key_configured ? t("settings.keySaved") : t("settings.keyNeeded")}{profile.is_active ? ` / ${t("settings.active")}` : ""}</span></button>)}
       </aside>
-      <form className="profile-form" onSubmit={save}>
-        <div className="form-heading"><div><span className="eyebrow">REMOTE VIDEO</span><h2>{selectedId ? t("settings.editVideoUnderstanding") : t("settings.newVideoUnderstanding")}</h2></div>{selectedId && <div className="profile-actions"><button type="button" onClick={() => void activate()} disabled={saving || draft.is_active || !keyConfigured}>{t("settings.activate")}</button><button type="button" className="danger-text" onClick={() => void removeProfile()} disabled={saving}>{t("common.remove")}</button></div>}</div>
-        <label>{t("settings.videoUnderstandingName")}<input required value={draft.name} onChange={(event) => updateDraft("name", event.target.value)} placeholder="千问云视频理解" /></label>
-        <label>{t("settings.videoUnderstandingEndpoint")}<input required type="url" value={draft.base_url} onChange={(event) => updateDraft("base_url", event.target.value)} placeholder="https://maas.qianwenaiapi.com/compatible-mode/v1" /></label>
-        <label>{t("settings.videoUnderstandingModel")}<input required value={draft.model} onChange={(event) => updateDraft("model", event.target.value)} placeholder="qwen3.8-omni-flash" /></label>
-        <label>{t("settings.videoUnderstandingKeyEnv")}<input required value={draft.api_key_env} onChange={(event) => updateDraft("api_key_env", event.target.value)} placeholder="HYDROAGENT_QIANWEN_VIDEO_API_KEY" /></label>
+      {selectedId ? <form className="profile-form" onSubmit={save}>
+        <div className="form-heading"><div><span className="eyebrow">REMOTE VIDEO</span><h2>{t("settings.videoUnderstandingProfiles")}</h2></div>{selectedId && <div className="profile-actions"><button type="button" onClick={() => void activate()} disabled={saving || draft.is_active || !keyConfigured}>{t("settings.activate")}</button></div>}</div>
+        <label>{t("settings.videoUnderstandingName")}<input required value={draft.name} readOnly /></label>
+        <label>{t("settings.videoUnderstandingEndpoint")}<input required type="url" value={draft.base_url} readOnly /></label>
+        <label>{t("settings.videoUnderstandingModel")}<input required value={draft.model} readOnly /></label>
+        <label>{t("settings.videoUnderstandingKeyEnv")}<input required value={draft.api_key_env} readOnly /></label>
         <label><span className="profile-field-label"><span>{t("settings.videoUnderstandingApiKey")}</span>{!IS_WEB_MODE && <button type="button" className="settings-inline-link" onClick={() => void api.openExternalUrl("https://platform.qianwenai.com/home/api-keys").catch((reason) => setError((reason as Error).message))}>{t("settings.applyApiKey")}</button>}</span><div className="api-key-control"><input type={apiKeyVisible ? "text" : "password"} autoComplete="new-password" value={apiKey} onFocus={beginApiKeyEdit} onBlur={restoreApiKeyMask} onChange={(event) => { setApiKey(event.target.value); setApiKeyMasked(false); }} placeholder={keyConfigured ? t("settings.enterReplacementKey") : t("settings.pasteApiKey")} /><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void copyApiKey()} title={t("settings.copyApiKey")} aria-label={t("settings.copyApiKey")} disabled={!apiKey}>{apiKeyCopied ? <Check size={16} /> : <Copy size={16} />}</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void toggleApiKeyVisible()} title={apiKeyVisible ? t("settings.hideApiKey") : t("settings.showApiKey")} aria-label={apiKeyVisible ? t("settings.hideApiKey") : t("settings.showApiKey")}>{apiKeyVisible ? <EyeOff size={16} /> : <Eye size={16} />}</button></div></label>
         <p className="secret-note">{t("settings.videoUnderstandingApiKeyHint")}</p>
         {error && <div className="form-error" role="alert">{error}</div>}
         <p className="secret-note">{draft.is_active ? t("settings.videoUnderstandingActiveHint") : t("settings.videoUnderstandingInactiveHint")}</p>
-        <footer className="settings-save-footer"><button className="primary" disabled={saving || loading}>{saving ? t("common.saving") : t("settings.saveConfiguration")}</button></footer>
-      </form>
+        <footer className="settings-save-footer"><button className="primary" disabled={saving || loading || !selectedId}>{saving ? t("common.saving") : t("settings.saveConfiguration")}</button></footer>
+      </form> : <div className="profile-form profile-empty">{t("settings.noSupportedModels")}</div>}
     </div>
   </section>;
 }

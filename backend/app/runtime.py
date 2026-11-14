@@ -5163,6 +5163,9 @@ class DeepAgentsAdapter:
                                                     publish("chunk", (part.text, {}))
                                             raise
                                         state = agent.get_state(config)
+                                        if latest_usage_payload is not None:
+                                            publish("runtime_event", RuntimeEvent(kind="model_usage", payload=latest_usage_payload))
+                                            latest_usage_payload = None
                                         if state.interrupts:
                                             value = state.interrupts[0].value
                                             publish("runtime_event", RuntimeEvent(
@@ -5170,8 +5173,6 @@ class DeepAgentsAdapter:
                                                 payload={"interrupt": value, "interrupt_id": state.interrupts[0].id, "tool_sources": tool_bundle.tool_sources},
                                             ))
                                             return
-                                        if latest_usage_payload is not None:
-                                            publish("runtime_event", RuntimeEvent(kind="model_usage", payload=latest_usage_payload))
                                 finally:
                                     _AUTO_COMPACT_THRESHOLD.reset(threshold_token)
                                 checkpoint_id, current_fingerprint = self._checkpoint_event_fingerprint(request.thread_id)

@@ -201,8 +201,9 @@
 .mobile-inline-error button, .mobile-toast button { display: grid; place-items: center; border: 0; background: transparent; color: inherit; }
 .mobile-toast { position: fixed; z-index: 3; right: 12px; bottom: calc(var(--mobile-bottom-nav) + 12px); left: 12px; border: 1px solid var(--border, #dce1e8); border-radius: 6px; box-shadow: 0 3px 14px var(--shadow); color: var(--text-primary, #1e293b); }
 .mobile-toast.is-error { color: var(--danger, #b54745); }
-.mobile-settings-nav { display: grid; flex: 0 0 44px; grid-template-columns: repeat(3, 1fr); border-bottom: 1px solid var(--border, #dce1e8); background: var(--surface, #fff); }
-.mobile-settings-nav button { border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--text-secondary, #667085); font: inherit; font-size: 14px; }
+.mobile-settings-nav { display: flex; flex: 0 0 44px; overflow-x: auto; overscroll-behavior-x: contain; border-bottom: 1px solid var(--border, #dce1e8); background: var(--surface, #fff); scrollbar-width: none; }
+.mobile-settings-nav::-webkit-scrollbar { display: none; }
+.mobile-settings-nav button { flex: 0 0 auto; min-width: 72px; padding: 0 13px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--text-secondary, #667085); font: inherit; font-size: 14px; white-space: nowrap; }
 .mobile-settings-nav button.selected { border-bottom-color: var(--primary, #245f73); color: var(--primary, #245f73); font-weight: 650; }
 .mobile-settings-content { padding: 18px 16px 28px; }
 .mobile-settings-heading { margin: 0 0 18px; }
@@ -248,6 +249,17 @@
 .mobile-account-avatar { display: grid; width: 40px; height: 40px; place-items: center; border-radius: 50%; background: var(--surface-muted, #e8eff2); color: var(--primary, #245f73); font-weight: 650; }
 .mobile-settings-item { align-items: flex-start; font-size: 14px; }
 .mobile-settings-item strong { max-width: 65%; overflow-wrap: anywhere; text-align: right; font-size: 14px; font-weight: 500; }
+.mobile-billing-settings > .settings-page { width: auto; min-height: 0; margin: 0; padding: 0; }
+.mobile-billing-settings .settings-page-header { margin-bottom: 18px; }
+.mobile-billing-settings .settings-page-header h1 { font-size: 19px; }
+.mobile-billing-settings .settings-page-header p { font-size: 14px; }
+.mobile-billing-settings .web-auth-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.mobile-billing-settings .web-auth-summary > div { min-width: 0; }
+.mobile-billing-settings .web-billing-section { margin-top: 20px; padding-top: 14px; }
+.mobile-billing-settings .web-billing-section h2 { font-size: 16px; }
+.mobile-billing-settings .web-billing-history { min-width: 0; }
+.mobile-billing-settings .web-auth-billing-row { align-items: flex-start; flex-direction: column; gap: 6px; }
+.mobile-billing-settings .web-auth-billing-row > div:last-child { align-items: flex-start; flex-direction: row; justify-content: space-between; }
 .mobile-update-section { display: grid; gap: 10px; padding: 12px 0; border-bottom: 1px solid var(--border, #e3e7ec); }
 .mobile-update-message, .mobile-update-progress { margin: 0; color: var(--text-secondary, #667085); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
 .mobile-update-progress { display: grid; gap: 8px; }

@@ -124,6 +124,14 @@ describe("Web configuration transport boundary", () => {
       expect(feedback).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ detail: "saved" }));
       feedback.mockClear();
 
+      await api.saveOcrProfile({ name: "Qwen OCR", base_url: "https://example.test/v1", model: "qwen3.5-ocr", api_key_env: "OCR_KEY" });
+      expect(feedback).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ detail: "saved" }));
+      feedback.mockClear();
+
+      await api.createSchedule({ project_id: "project", name: "Task", cron: "0 9 * * *", prompt: "hello", timezone: "UTC" });
+      expect(feedback).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ detail: "saved" }));
+      feedback.mockClear();
+
       await api.previewProfileModels(profile);
       expect(feedback).not.toHaveBeenCalled();
     } finally {

@@ -6,6 +6,10 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.81] - 2026-11-15
+
+- 修复移动端历史余额记录将充值显示为 `0 Token` 的问题，改为显示调整说明和实际金额。
+
 ## [0.2.80] - 2026-11-15
 
 - 修复 Android App 用量与余额页面的卡片主题颜色，深色模式下金额和卡片背景保持清晰对比。

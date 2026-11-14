@@ -84,7 +84,10 @@ describe("Web Settings", () => {
   });
 
   it("shows usage and balance in a separate settings page for regular users", async () => {
-    vi.spyOn(api.webAuth, "billing").mockResolvedValue({ account_id: account.id, balance_units: 125_000_000, input_price_fen_per_million: 100, output_price_fen_per_million: 200, currency: "CNY", balance_unit: "1e-8 CNY", monthly_subscription: { month_key: "2026-11", quota_fen: 200, used_units: 75_000_000, reserved_units: 0, remaining_units: 125_000_000 }, transactions: [{ id: "tx-user", amount_units: -100_000_000, kind: "usage", tokens: 1000, token_price_fen_per_million: 100, input_tokens: 1000, output_tokens: 0, input_price_fen_per_million: 100, output_price_fen_per_million: 200, input_amount_units: 100_000, output_amount_units: 0, run_id: "run-1", note: "模型 Token 用量", created_at: "2026-11-14T10:00:00Z" }] });
+    vi.spyOn(api.webAuth, "billing").mockResolvedValue({ account_id: account.id, balance_units: 125_000_000, input_price_fen_per_million: 100, output_price_fen_per_million: 200, currency: "CNY", balance_unit: "1e-8 CNY", monthly_subscription: { month_key: "2026-11", quota_fen: 200, used_units: 75_000_000, reserved_units: 0, remaining_units: 125_000_000 }, transactions: [
+      { id: "tx-user", amount_units: -100_000_000, kind: "usage", tokens: 1000, token_price_fen_per_million: 100, input_tokens: 1000, output_tokens: 0, input_price_fen_per_million: 100, output_price_fen_per_million: 200, input_amount_units: 100_000, output_amount_units: 0, run_id: "run-1", note: "模型 Token 用量", created_at: "2026-11-14T10:00:00Z" },
+      { id: "tx-recharge", amount_units: 500_000_000, kind: "adjustment", tokens: 0, token_price_fen_per_million: 0, input_tokens: null, output_tokens: null, input_price_fen_per_million: 0, output_price_fen_per_million: 0, input_amount_units: null, output_amount_units: null, run_id: null, note: "充值 5 元", created_at: "2026-11-13T10:00:00Z" },
+    ] });
     render(<Settings
       profiles={[]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard"
       webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} webAccount={account}
@@ -94,10 +97,13 @@ describe("Web Settings", () => {
     fireEvent.click(screen.getByRole("button", { name: "用量与余额" }));
     expect(await screen.findByRole("heading", { name: "Usage and balance", level: 1 })).toBeInTheDocument();
     expect((await screen.findAllByText("¥1.25")).length).toBeGreaterThan(0);
-    expect(screen.getByRole("button", { name: "Balance history (1)" })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("button", { name: "Balance history (2)" })).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByText("模型 Token 用量")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Balance history (1)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Balance history (2)" }));
     expect(await screen.findByText(/input 1,000 Tokens/)).toBeInTheDocument();
+    expect(screen.getByText("充值 5 元")).toBeInTheDocument();
+    expect(screen.getByText("¥5.00")).toBeInTheDocument();
+    expect(screen.queryByText(/0 Tokens \(historical total\)/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "用量与余额" })).toHaveAttribute("aria-current", "page");
   });
 

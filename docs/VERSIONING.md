@@ -1,15 +1,15 @@
 # HydroAgent 版本号规则
 
-HydroAgent 从 `0.1.0` 开始启用版本号规则。当前桌面/Web 源码版本 `0.2.75` 是 `0.2.0` 运行时基线上的补丁版本；Android App 使用独立标签版本 `0.2.80`。
+HydroAgent 从 `0.1.0` 开始启用版本号规则。当前桌面/Web 源码版本 `0.2.75` 是 `0.2.0` 运行时基线上的补丁版本；Android App 使用独立标签版本 `0.2.81`。
 
 ## 当前基线
 
 - 当前桌面/Web 源码版本：`0.2.75`
-- 当前 Android App 版本：`0.2.80`
+- 当前 Android App 版本：`0.2.81`
 - 发布基线提交：`dfd9715`（HydroAgent 产品身份改名）
 - 最新桌面发布 tag：`v0.2.73`。
 - 最新 Web 发布 tag：`web-v0.2.75`。
-- 最新 Android App 发布 tag：`android-v0.2.80`。
+- 最新 Android App 发布 tag：`android-v0.2.81`。
 - Changelog：[`CHANGELOG.md`](../CHANGELOG.md)
 
 ## 版本格式
@@ -27,6 +27,8 @@ MAJOR.MINOR.PATCH
 - Android App `0.2.79`：移动版设置增加用量与余额查看；管理员可在移动端管理 Token 价格、月度订阅额度和长期余额。
 
 - Android App `0.2.80`：修复用量与余额卡片在深色模式下金额文字与浅色卡片背景对比不足的问题。
+
+- Android App `0.2.81`：修复历史余额记录将充值金额错误显示为 `0 Token` 的问题，改为显示调整说明和实际金额。
 
 - 桌面/Web `0.2.74`：Token 费用按输入/输出分别计价，加入订阅额度、长期余额和欠费统计；Agent Service 用量可关联到 HydroAgent 账号；Web 端新增计费管理页、移动版下载链接，并改进模型配置限制、保存反馈、管理员导航和设置页状态保留。
 

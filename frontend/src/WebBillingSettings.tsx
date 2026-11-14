@@ -8,6 +8,7 @@ function amount(units: number): string {
 }
 
 function transactionDetails(item: WebBillingTransaction, t: ReturnType<typeof useI18n>["t"], formatNumber: ReturnType<typeof useI18n>["formatNumber"]): string {
+  if (item.kind === "adjustment") return item.note;
   const subscription = item.subscription_amount_units ?? 0;
   const balanceCharge = Math.max(-item.amount_units, 0);
   const unpaid = item.unpaid_amount_units ?? 0;

@@ -143,9 +143,9 @@
 .web-auth-section h2, .web-auth-section h3 { margin: 0; font-size: 18px; }
 .web-auth-section h3 { font-size: 14px; }
 .web-auth-summary { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
-.web-auth-summary div { display: grid; gap: 4px; padding: 12px; background: var(--subtle-background, #f4f7f8); border-radius: 6px; }
+.web-auth-summary div { display: grid; gap: 4px; padding: 12px; background: var(--subtle-background, var(--surface-rail-alt, #f4f7f8)); border-radius: 6px; }
 .web-auth-summary span, .web-auth-request span { color: var(--muted-text, #63727a); font-size: 12px; }
-.web-auth-summary strong { font-size: 15px; }
+.web-auth-summary strong { color: var(--text-color, var(--text-strong, #1f2a30)); font-size: 15px; }
 .web-auth-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .web-auth-columns p { margin: 4px 0 0; font-size: 14px; line-height: 1.5; }
 .web-auth-authorized-models { display: grid; gap: 8px; }

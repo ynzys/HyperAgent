@@ -6,6 +6,10 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.80] - 2026-11-15
+
+- 修复 Android App 用量与余额页面的卡片主题颜色，深色模式下金额和卡片背景保持清晰对比。
+
 ## [0.2.75] - 2026-11-15
 
 - 普通 Web 用户可在独立版本信息页查看 Web 与 Android 移动版版本，并获取移动版下载入口；Web 安装包下载与服务器升级说明仅管理员可见。

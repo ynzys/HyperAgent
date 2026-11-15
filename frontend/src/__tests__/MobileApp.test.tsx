@@ -103,7 +103,7 @@ describe("MobileApp", () => {
     fireEvent.click(await screen.findByRole("button", { name: "设置" }));
 
     fireEvent.click(screen.getByRole("button", { name: "计费管理" }));
-    expect(await screen.findByRole("heading", { name: "Token 费用管理" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "订阅管理" })).toBeInTheDocument();
     expect(await screen.findByLabelText("输入 Token 单价")).toHaveValue(1);
     expect(await screen.findByLabelText("计费账号")).toHaveValue(account.id);
     expect(adminPrice).toHaveBeenCalledExactlyOnceWith();

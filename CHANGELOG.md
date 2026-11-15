@@ -6,6 +6,12 @@ This project follows the versioning policy in [docs/VERSIONING.md](docs/VERSIONI
 
 ## [Unreleased]
 
+## [0.2.76] - 2026-11-15
+
+- 新增 PayHydro 扫码充值，支持最低 1 元充值、管理员管理支付服务配置、服务端核验到账和账单实时刷新。
+- 加固支付订单幂等结算与数据库迁移；SSE 重连后重新同步账单，桌面事件流不转发账户私有账单事件。
+- 管理员可查看、显隐和复制支付 Key，清除操作采用主题危险态；Web 启动脚本移除 Cloudflare Tunnel 参数并改进构建和健康检查诊断。
+
 ## [0.2.81] - 2026-11-15
 
 - 修复移动端历史余额记录将充值显示为 `0 Token` 的问题，改为显示调整说明和实际金额。

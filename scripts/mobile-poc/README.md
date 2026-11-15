@@ -60,36 +60,14 @@ New-NetFirewallRule -DisplayName 'Transformer Mobile API LAN' -Direction Inbound
 
 The rule includes Public profiles because Wi-Fi may be classified as Public. It restricts access to the specified local interface and LAN subnet. LAN mode needs USB only for installing the APK; API traffic uses Wi-Fi and does not need ADB reverse. Changing the PC's LAN address requires rebuilding the APK and updating the listener/firewall settings.
 
-For a stable public HTTPS hostname using the existing named Cloudflare Tunnel, route `app.example.com` to the loopback Web API. Keep the existing tunnel ingress rules and append this rule before the final `http_status:404` entry in `%USERPROFILE%\.cloudflared\config.yml`:
-
-```yaml
-  - hostname: app.example.com
-    service: http://127.0.0.1:8768
-```
-
-Create its proxied DNS route (this fails rather than overwriting an existing record):
-
-```powershell
-cloudflared tunnel route dns hydroagent-tunnel app.example.com
-```
-
-Start the backend with its exact public Host/Origin allowlist and HTTPS-only cookies, then run the tunnel:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\start-web.ps1 -TunnelHostname app.example.com
-cloudflared tunnel run hydroagent-tunnel
-```
-
-Build an APK pointed at the stable URL:
+The experimental `start-web.ps1` launcher supports localhost and LAN access only. For public HTTPS access, deploy the Web service on a server and point the APK at that public API URL:
 
 ```powershell
 $env:HYDROAGENT_POC_API_URL = "https://app.example.com"
 powershell -ExecutionPolicy Bypass -File scripts\mobile-poc\build-android.ps1 -Clean
 ```
 
-For HTTPS URLs on port 443, the APK keeps Capacitor's local asset origin at `https://mobile.<api-host>` while API requests use the configured API host. This avoids Capacitor treating API paths as local assets and preserves same-site session cookies. `start-web.ps1 -TunnelHostname` adds that exact local origin to the development CORS/CSRF allowlist; no DNS record is needed for the local asset origin.
-
-The Cloudflare hostname is publicly reachable; the tunnel avoids inbound router ports but does not make the app private. Use test data and strong account authentication, and do not put Cloudflare Access service tokens in the APK. The tunnel only forwards the API port; Vite remains loopback-only.
+For HTTPS URLs on port 443, the APK keeps Capacitor's local asset origin at `https://mobile.<api-host>` while API requests use the configured API host. This avoids Capacitor treating API paths as local assets and preserves same-site session cookies.
 
 For a USB-connected phone, enable USB debugging and USB installation, connect and authorize the device, then forward the local Web API over ADB:
 

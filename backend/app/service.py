@@ -752,6 +752,11 @@ class RuntimeService:
             payload["account_id"] = account_id
         self._publish_runtime_event(payload)
 
+    def publish_account_event(self, kind: str, *, account_id: str) -> None:
+        """Publish an event that is visible only to the owning Web account."""
+
+        self._publish_runtime_event({"kind": kind, "account_id": account_id})
+
     def _publish_run_event(self, kind: str, conversation_id: str, run_id: str, status: str | None = None) -> None:
         payload = {
             "kind": kind,

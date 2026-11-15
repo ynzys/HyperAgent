@@ -1018,6 +1018,8 @@ def test_web_runtime_event_stream_is_authenticated_and_owner_scoped(tmp_path):
         runtime_service.events_to_publish[-1:-1] = [
             {"kind": "workspace.catalog.changed", "account_id": "someone-else", "project_id": "deleted-private-project"},
             {"kind": "workspace.catalog.changed", "account_id": alice_id, "project_id": "deleted-project", "conversation_id": "deleted-chat", "secret": "never expose"},
+            {"kind": "billing.updated", "account_id": "someone-else", "secret": "never expose"},
+            {"kind": "billing.updated", "account_id": alice_id, "secret": "never expose"},
         ]
 
         response = client.get("/api/web/v1/events")
@@ -1029,7 +1031,9 @@ def test_web_runtime_event_stream_is_authenticated_and_owner_scoped(tmp_path):
             "conversation_id": "chat-a",
             "run_id": "run-a",
             "status": "succeeded",
-        }, {"kind": "workspace.catalog.changed", "project_id": "deleted-project", "conversation_id": "deleted-chat"}]
+        }, {"kind": "workspace.catalog.changed", "project_id": "deleted-project", "conversation_id": "deleted-chat"}, {
+            "kind": "billing.updated",
+        }]
         assert runtime_service.subscriber is None
     finally:
         client.close()
@@ -1958,6 +1962,196 @@ def test_admin_can_configure_unified_token_price_and_adjust_account_balance(tmp_
         assert mine.json()["input_price_fen_per_million"] == 125
         assert mine.json()["output_price_fen_per_million"] == 375
         assert mine.json()["transactions"][0]["kind"] == "adjustment"
+    finally:
+        client.close()
+        store.close()
+
+
+def test_admin_can_manage_payhydro_key_and_https_service_address(tmp_path, monkeypatch):
+    monkeypatch.setenv("HYDROAGENT_PAYHYDRO_API_KEY", "deployment-key")
+    monkeypatch.delenv("HYDROAGENT_PAYHYDRO_BASE_URL", raising=False)
+    env_store = LocalEnvStore(tmp_path / ".env")
+    store, client = _client(tmp_path, env_store=env_store)
+    try:
+        _active_account(store, client, login="pay-admin", role="admin")
+        admin_headers = {**_csrf(client), "x-hydroagent-runtime-token": "test-admin-token"}
+
+        initial = client.get("/api/web/v1/auth/admin/billing/payhydro", headers=admin_headers)
+        assert initial.status_code == 200
+        assert initial.json() == {
+            "api_key_configured": True,
+            "api_key": "deployment-key",
+            "base_url": "https://pay.hydrocoder.com/api/v1",
+            "managed_settings_available": True,
+        }
+        assert "Cache-Control" in initial.headers and "no-store" in initial.headers["Cache-Control"]
+
+        missing_csrf = client.put(
+            "/api/web/v1/auth/admin/billing/payhydro",
+            headers={"x-hydroagent-runtime-token": "test-admin-token"},
+            json={"base_url": "https://pay.example.test/api/v1", "api_key": "new-secret"},
+        )
+        assert missing_csrf.status_code == 403
+
+        invalid_url = client.put(
+            "/api/web/v1/auth/admin/billing/payhydro", headers=admin_headers,
+            json={"base_url": "http://pay.example.test/api/v1", "api_key": "new-secret"},
+        )
+        assert invalid_url.status_code == 422
+        assert env_store.value("HYDROAGENT_PAYHYDRO_API_KEY") == ""
+
+        saved = client.put(
+            "/api/web/v1/auth/admin/billing/payhydro", headers=admin_headers,
+            json={"base_url": "https://pay.example.test/api/v1/", "api_key": "new-secret"},
+        )
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["api_key_configured"] is True
+        assert saved.json()["api_key"] == "new-secret"
+        assert saved.json()["base_url"] == "https://pay.example.test/api/v1"
+        assert env_store.value("HYDROAGENT_PAYHYDRO_API_KEY") == "new-secret"
+        assert env_store.value("HYDROAGENT_PAYHYDRO_BASE_URL") == "https://pay.example.test/api/v1"
+
+        address_only = client.put(
+            "/api/web/v1/auth/admin/billing/payhydro", headers=admin_headers,
+            json={"base_url": "https://pay.example.test/api/v2"},
+        )
+        assert address_only.status_code == 200
+        assert address_only.json()["api_key_configured"] is True
+        assert address_only.json()["api_key"] == "new-secret"
+        assert env_store.value("HYDROAGENT_PAYHYDRO_API_KEY") == "new-secret"
+        assert env_store.value("HYDROAGENT_PAYHYDRO_BASE_URL") == "https://pay.example.test/api/v2"
+
+        cleared = client.put(
+            "/api/web/v1/auth/admin/billing/payhydro", headers=admin_headers,
+            json={"base_url": "https://pay.example.test/api/v2", "clear_api_key": True},
+        )
+        assert cleared.status_code == 200
+        assert cleared.json()["api_key_configured"] is False
+        assert cleared.json()["api_key"] == ""
+        assert env_store.value("HYDROAGENT_PAYHYDRO_API_KEY") == ""
+    finally:
+        client.close()
+        store.close()
+        monkeypatch.delenv("HYDROAGENT_PAYHYDRO_API_KEY", raising=False)
+        monkeypatch.delenv("HYDROAGENT_PAYHYDRO_BASE_URL", raising=False)
+
+
+def test_non_admin_cannot_read_payhydro_settings(tmp_path):
+    env_store = LocalEnvStore(tmp_path / ".env")
+    store, client = _client(tmp_path, env_store=env_store)
+    try:
+        _active_account(store, client, login="pay-user")
+        denied = client.get(
+            "/api/web/v1/auth/admin/billing/payhydro",
+            headers={"x-hydroagent-runtime-token": "test-admin-token"},
+        )
+        assert denied.status_code == 403
+    finally:
+        client.close()
+        store.close()
+
+
+def test_user_top_up_uses_server_fixed_amount_and_verifies_gateway_before_credit(tmp_path, monkeypatch):
+    import app.web_auth as web_auth_module
+
+    monkeypatch.setenv("HYDROAGENT_PAYHYDRO_API_KEY", "server-only-key")
+    monkeypatch.delenv("HYDROAGENT_PAYHYDRO_BASE_URL", raising=False)
+    monkeypatch.delenv("HYDROAGENT_PAYHYDRO_TOPUP_AMOUNTS_FEN", raising=False)
+
+    class BillingEventService:
+        def __init__(self):
+            self.events = []
+
+        def publish_account_event(self, kind, *, account_id):
+            self.events.append({"kind": kind, "account_id": account_id})
+
+    event_service = BillingEventService()
+    store, client = _client(tmp_path, runtime_service=event_service)
+    captured = {}
+
+    class FakeResponse:
+        def __init__(self, payload):
+            self.payload = payload
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return self.payload
+
+    def create_order(url, **kwargs):
+        captured["create_url"] = url
+        captured["headers"] = kwargs["headers"]
+        captured["create_payload"] = kwargs["json"]
+        return FakeResponse({
+            "success": True,
+            "order_no": "PH-TEST-1",
+            "amount": kwargs["json"]["amount"],
+            "code_url": "weixin://wxpay/test",
+            "qrcode": "data:image/png;base64,cXJjb2Rl",
+        })
+
+    def query_order(url, **kwargs):
+        captured["query_url"] = url
+        captured["query_headers"] = kwargs["headers"]
+        captured["query_params"] = kwargs["params"]
+        return FakeResponse({"success": True, "order": {
+            "status": "paid",
+            "amount": captured["create_payload"]["amount"],
+            "attach": captured["create_payload"]["attach"],
+        }})
+
+    monkeypatch.setattr(web_auth_module.httpx, "post", create_order)
+    monkeypatch.setattr(web_auth_module.httpx, "get", query_order)
+    try:
+        account_id = _active_account(store, client, login="topup-user")
+        headers = _csrf(client)
+        invalid = client.post("/api/web/v1/auth/me/billing/top-up", headers=headers, json={"amount_fen": 501})
+        assert invalid.status_code == 422
+
+        created = client.post("/api/web/v1/auth/me/billing/top-up", headers=headers, json={"amount_fen": 100})
+        assert created.status_code == 200
+        order = created.json()["order"]
+        assert order["amount_fen"] == 100
+        assert order["status"] == "pending"
+        assert order["qr_data"].startswith("data:image/png;base64,")
+        resumed = client.get("/api/web/v1/auth/me/billing")
+        assert resumed.status_code == 200
+        assert 100 in resumed.json()["topup_amounts_fen"]
+        assert resumed.json()["pending_topup_order"]["id"] == order["id"]
+        assert resumed.json()["pending_topup_order"]["qr_data"] == order["qr_data"]
+        assert captured["create_url"] == "https://pay.hydrocoder.com/api/v1/pay/create"
+        assert captured["headers"]["X-API-Key"] == "server-only-key"
+        assert "server-only-key" not in created.text
+
+        notified = client.post("/api/web/v1/auth/payhydro/notify", json={"order_no": "PH-TEST-1", "status": "paid"})
+        assert notified.status_code == 200
+        assert notified.json()["success"] is True
+        assert event_service.events == [{"kind": "billing.updated", "account_id": account_id}]
+
+        repeated_notification = client.post(
+            "/api/web/v1/auth/payhydro/notify",
+            json={"order_no": "PH-TEST-1", "status": "paid"},
+        )
+        assert repeated_notification.status_code == 200
+        assert repeated_notification.json()["success"] is True
+        assert event_service.events == [
+            {"kind": "billing.updated", "account_id": account_id},
+            {"kind": "billing.updated", "account_id": account_id},
+        ]
+
+        paid = client.get(f"/api/web/v1/auth/me/billing/top-up/{order['id']}")
+        assert paid.status_code == 200
+        assert paid.json()["order"]["status"] == "paid"
+        assert captured["query_url"] == "https://pay.hydrocoder.com/api/v1/pay/query"
+        assert captured["query_headers"]["X-API-Key"] == "server-only-key"
+        assert captured["query_headers"]["Content-Type"] == "application/json"
+        assert captured["query_params"] == {"order_no": "PH-TEST-1"}
+        billing = client.get("/api/web/v1/auth/me/billing").json()
+        assert billing["balance_units"] == 100_000_000
+        assert len([item for item in billing["transactions"] if item.get("payment_order_id") == order["id"]]) == 1
+        assert billing["transactions"][0]["payment_order_id"] == order["id"]
+        assert billing["pending_topup_order"] is None
     finally:
         client.close()
         store.close()

@@ -292,6 +292,7 @@ export type ApprovalDecision = "approve" | "reject";
 export type Approval = { id: string; run_id: string; status: "pending" | "approved" | "rejected"; action_kind: string; action_payload: Record<string, unknown>; decision?: string | null; requested_at: string; decided_at?: string | null };
 export type Detail = { conversation: Conversation; messages: Message[]; runs: Run[]; approvals: Approval[]; artifacts: unknown[] };
 export type RunEventStream = Pick<EventSource, "close">;
+export type RuntimeEventConnectionStatus = "connected" | "reconnecting" | "disconnected";
 export type { RunEvent };
 export type TreeItem = { name: string; path: string; kind: "directory" | "file" };
 export type TreePage = { path: string; items: TreeItem[]; next_offset?: number | null };
@@ -1120,8 +1121,10 @@ export type WebInvitation = {
   created_at: string;
 };
 export type WebGrant = { account_id: string; api_enabled: boolean; service_enabled: boolean; all_agents: boolean; allowed_agents: string[]; allowed_models: string[]; monthly_quota_fen?: number; concurrency_limit: number; revision: number };
-export type WebBillingTransaction = { id: string; amount_units: number; subscription_amount_units?: number; unpaid_amount_units?: number; kind: "usage" | "adjustment"; tokens: number; token_price_fen_per_million: number; input_tokens: number | null; output_tokens: number | null; input_price_fen_per_million: number; output_price_fen_per_million: number; input_amount_units: number | null; output_amount_units: number | null; run_id: string | null; note: string; created_at: string };
-export type WebBillingAccount = { account_id: string; balance_units: number; debt_units?: number; monthly_subscription?: { month_key: string; quota_fen: number; used_units: number; reserved_units: number; remaining_units: number }; transactions: WebBillingTransaction[]; input_price_fen_per_million?: number; output_price_fen_per_million?: number };
+export type WebBillingTransaction = { id: string; amount_units: number; subscription_amount_units?: number; unpaid_amount_units?: number; payment_order_id?: string | null; kind: "usage" | "adjustment"; tokens: number; token_price_fen_per_million: number; input_tokens: number | null; output_tokens: number | null; input_price_fen_per_million: number; output_price_fen_per_million: number; input_amount_units: number | null; output_amount_units: number | null; run_id: string | null; note: string; created_at: string };
+export type WebBillingPaymentOrder = { id: string; amount_fen: number; status: "creating" | "pending" | "paid" | "closed" | "failed"; qr_data?: string | null; created_at: string; paid_at?: string | null };
+export type WebPayHydroSettings = { api_key: string; api_key_configured: boolean; base_url: string; managed_settings_available: boolean };
+export type WebBillingAccount = { account_id: string; balance_units: number; debt_units?: number; monthly_subscription?: { month_key: string; quota_fen: number; used_units: number; reserved_units: number; remaining_units: number }; transactions: WebBillingTransaction[]; input_price_fen_per_million?: number; output_price_fen_per_million?: number; topup_amounts_fen?: number[]; topup_enabled?: boolean; pending_topup_order?: WebBillingPaymentOrder | null };
 export type WebPermissionRequest = { id: string; account_id: string; kind: "api_access" | "service_grant"; payload: Record<string, unknown>; status: string; created_at: string; reviewed_by: string | null; reviewed_at: string | null };
 export type WebServiceGrantApproval = { all_agents: boolean; allowed_agents: string[]; allowed_models?: string[]; monthly_quota_fen?: number; concurrency_limit: number };
 export type WebPermissions = { account: WebAccount; grant: WebGrant; projects: string[]; effective: { api_access: boolean; service_grant: boolean }; requests: WebPermissionRequest[] };
@@ -1265,6 +1268,8 @@ const webAuth = {
   me: () => webAuthRequest<{ account: WebAccount }>("/me"),
   permissions: () => webAuthRequest<WebPermissions>("/me/permissions"),
   billing: () => webAuthRequest<WebBillingAccount & { input_price_fen_per_million: number; output_price_fen_per_million: number; currency: "CNY"; balance_unit: string }>("/me/billing"),
+  createBillingTopUp: (amount_fen: number) => webAuthRequest<{ order: WebBillingPaymentOrder }>("/me/billing/top-up", { method: "POST", body: JSON.stringify({ amount_fen }) }),
+  billingTopUpOrder: (id: string) => webAuthRequest<{ order: WebBillingPaymentOrder }>(`/me/billing/top-up/${encodeURIComponent(id)}`),
   defaultModel: () => webAuthRequest<{ default_model: WebDefaultModel | null }>("/me/default-model"),
   saveDefaultModel: (model: WebDefaultModel) => webAuthRequest<{ default_model: WebDefaultModel }>("/me/default-model", { method: "PUT", body: JSON.stringify(model) }),
   changePassword: (input: { current_password: string; new_password: string; new_password_confirm: string }) => webAuthRequest<{ message: string }>("/me/password", { method: "PUT", body: JSON.stringify(input) }),
@@ -1294,6 +1299,8 @@ const webAuth = {
   adminAccounts: () => webAuthRequest<{ items: WebAccount[] }>("/admin/accounts"),
   adminBillingPrice: () => webAuthRequest<{ input_price_fen_per_million: number; output_price_fen_per_million: number; currency: "CNY"; unit: "per_million_tokens" }>("/admin/billing/price"),
   saveAdminBillingPrice: (input_price_fen_per_million: number, output_price_fen_per_million: number) => webAuthRequest<{ input_price_fen_per_million: number; output_price_fen_per_million: number; currency: "CNY"; unit: "per_million_tokens"; message: string }>("/admin/billing/price", { method: "PUT", body: JSON.stringify({ input_price_fen_per_million, output_price_fen_per_million }) }),
+  adminPayHydroSettings: () => webAuthRequest<WebPayHydroSettings>("/admin/billing/payhydro"),
+  saveAdminPayHydroSettings: (settings: { api_key?: string; clear_api_key?: boolean; base_url: string }) => webAuthRequest<WebPayHydroSettings & { message: string }>("/admin/billing/payhydro", { method: "PUT", body: JSON.stringify(settings) }),
   adminAccountBilling: (id: string) => webAuthRequest<WebBillingAccount>(`/admin/accounts/${encodeURIComponent(id)}/billing`),
   adjustAdminAccountBalance: (id: string, amount_fen: number, note: string) => webAuthRequest<WebBillingAccount>(`/admin/accounts/${encodeURIComponent(id)}/billing/adjust`, { method: "POST", body: JSON.stringify({ amount_fen, note }) }),
   adminInvitations: () => webAuthRequest<{ items: WebInvitation[] }>("/admin/invitations"),
@@ -1645,21 +1652,38 @@ export const api = {
   conversation: (id: string, signal?: AbortSignal) => IS_WEB_MODE
     ? webCatalogRequest<unknown>(`/conversations/${encodeURIComponent(id)}`, signal ? { signal } : undefined).then(webDetailAsDesktopDetail)
     : request<Detail>(`/conversations/${id}`, signal ? { signal } : undefined, false, false, validateDetail),
-  runtimeEvents: (handler: (event: RuntimeRunEvent) => void): RunEventStream => {
+  runtimeEvents: (handler: (event: RuntimeRunEvent) => void, onStatus?: (status: RuntimeEventConnectionStatus) => void): RunEventStream => {
     const stream = new EventSource(IS_WEB_MODE ? `${API}/api/web/v1/events` : `${API}/events`, { withCredentials: IS_WEB_MODE });
-    stream.onopen = () => handler({ kind: "workspace.sync" });
+    let syncRequestedForDisconnect = false;
+    stream.onopen = () => {
+      syncRequestedForDisconnect = false;
+      onStatus?.("connected");
+      console.info("[HydroAgent] Billing/runtime event stream connected");
+      handler({ kind: "workspace.sync" });
+    };
+    stream.onerror = () => {
+      onStatus?.(stream.readyState === EventSource.CLOSED ? "disconnected" : "reconnecting");
+      console.warn("[HydroAgent] Billing/runtime event stream interrupted", { readyState: stream.readyState });
+      if (syncRequestedForDisconnect) return;
+      syncRequestedForDisconnect = true;
+      handler({ kind: "workspace.sync" });
+    };
     stream.onmessage = (message) => {
       try {
         const parsed = JSON.parse((message as MessageEvent).data) as RuntimeRunEvent;
         if (parsed && typeof parsed.kind === "string" && (
           typeof parsed.conversation_id === "string"
           || (typeof parsed.project_id === "string" && parsed.kind.startsWith("workspace."))
-        )) handler(parsed);
+          || parsed.kind === "billing.updated"
+        )) {
+          if (parsed.kind === "billing.updated") console.info("[HydroAgent] Billing update event received by browser");
+          handler(parsed);
+        }
       } catch {
         // Ignore a frame we cannot read; the stream keeps delivering the rest.
       }
     };
-    return { close: () => stream.close() };
+    return { close: () => { stream.close(); onStatus?.("disconnected"); } };
   },
   uploadImageAttachment,
   uploadFileAttachment,

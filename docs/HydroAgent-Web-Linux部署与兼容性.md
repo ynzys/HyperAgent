@@ -65,6 +65,14 @@ systemctl status hydroagent-web
 
 生产 Web 服务需要允许额外受信任的 HTTPS 客户端来源时，在 `web.env` 中设置精确来源列表，例如 `HYDROAGENT_WEB_CSRF_ORIGINS=https://mobile.example.com`。多个来源用逗号分隔；这些来源同时用于 CORS 与登录 CSRF 校验，不接受路径、通配符或 HTTP 来源。
 
+首次部署可在 `web.env` 配置服务端商户 API Key：
+
+```bash
+HYDROAGENT_PAYHYDRO_API_KEY=<PayHydro 商户 API Key>
+```
+
+默认支付接口为 `https://pay.hydrocoder.com/api/v1`；自托管网关可用 `HYDROAGENT_PAYHYDRO_BASE_URL` 覆盖。默认充值档位为 1、5、10、20、50、100 元；可用逗号分隔的分金额列表通过 `HYDROAGENT_PAYHYDRO_TOPUP_AMOUNTS_FEN` 调整。API Key 只由 HydroAgent 后端读取。服务启动后，管理员也可在“用户与计费 > Token 费用 > 扫码充值服务”中配置、查看、复制或清除 API Key，并修改 HTTPS 服务地址；该页面仅管理员可访问，后台配置立即生效。通过 `web.env` 修改时仍需重启 `hydroagent-web`。
+
 默认监听 `127.0.0.1:8766`。对外提供服务时，需要由运维人员增加反向代理、HTTPS 和访问控制。当前 Web 模式仍然是受控部署形态，尚未提供公网多用户登录与资源 owner 隔离。
 
 ## 与桌面发行的关系

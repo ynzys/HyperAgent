@@ -25,6 +25,7 @@ import zipfile
 import stat
 import psutil
 import socket
+import httpx
 from pathlib import PurePosixPath
 from collections import defaultdict, deque
 from functools import lru_cache
@@ -39,7 +40,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
 from .web_identity import (
     MAX_CONCURRENCY_LIMIT,
@@ -642,6 +643,18 @@ class AdminBalanceAdjustmentRequest(BaseModel):
     note: str = Field(min_length=1, max_length=200)
 
 
+class BillingTopUpRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    amount_fen: int = Field(gt=0, le=MAX_ACCOUNT_CREDIT_FEN)
+
+
+class AdminPayHydroSettingsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    api_key: SecretStr | None = None
+    clear_api_key: bool = False
+    base_url: str = Field(min_length=8, max_length=2048)
+
+
 class AdminPermissionReviewRequest(BaseModel):
     # Review forms evolve independently in already-open Web tabs. Ignore stale
     # presentation-only fields while validating and applying this explicit allowlist.
@@ -864,6 +877,68 @@ def create_web_auth_router(
     register_limit = registration_limiter or SlidingWindowLimiter(limit=5, window_seconds=3600)
     register_identity_limit = SlidingWindowLimiter(limit=3, window_seconds=3600)
     account_run_locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+
+    def payment_setting(name: str, default: str = "") -> str:
+        if env_store is not None and name in env_store.managed_names():
+            return env_store.value(name).strip()
+        return os.environ.get(name, default).strip()
+
+    def payment_amount_options() -> list[int]:
+        raw = payment_setting("HYDROAGENT_PAYHYDRO_TOPUP_AMOUNTS_FEN", "100,500,1000,2000,5000,10000")
+        try:
+            values = sorted({int(item.strip()) for item in raw.split(",") if item.strip()})
+        except ValueError:
+            return [100, 500, 1000, 2000, 5000, 10000]
+        return [value for value in values if 1 <= value <= MAX_ACCOUNT_CREDIT_FEN] or [100, 500, 1000, 2000, 5000, 10000]
+
+    def payhydro_api_key() -> str:
+        return payment_setting("HYDROAGENT_PAYHYDRO_API_KEY")
+
+    def payhydro_base_url() -> str:
+        return payment_setting("HYDROAGENT_PAYHYDRO_BASE_URL", "https://pay.hydrocoder.com/api/v1").rstrip("/")
+
+    def payment_order_payload(order: dict[str, object]) -> dict[str, object]:
+        return {key: order.get(key) for key in ("id", "amount_fen", "status", "qr_data", "created_at", "paid_at")}
+
+    async def refresh_payment_order(order: dict[str, object], account_id: str) -> dict[str, object]:
+        if order["status"] != "pending":
+            return order
+        api_key = payhydro_api_key()
+        if not api_key:
+            raise HTTPException(503, "扫码充值服务尚未配置")
+        response = await asyncio.to_thread(
+            httpx.get,
+            f"{payhydro_base_url()}/pay/query",
+            headers={"X-API-Key": api_key, "Content-Type": "application/json"},
+            params={"order_no": order["gateway_order_no"]},
+            timeout=10.0,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        if not isinstance(payload, dict):
+            raise ValueError("支付服务返回的订单状态无效")
+        gateway_order = payload.get("order", {})
+        if not payload.get("success") or not isinstance(gateway_order, dict):
+            raise ValueError("支付服务返回的订单状态无效")
+        if gateway_order.get("status") == "paid":
+            if str(gateway_order.get("attach", "")) != str(order["id"]):
+                raise ValueError("支付订单关联信息不匹配")
+            paid_amount = int(gateway_order.get("amount", -1))
+            try:
+                await asyncio.to_thread(store.settle_payment_order, account_id, str(order["id"]), paid_amount_fen=paid_amount)
+            except IdentityError as exc:
+                raise HTTPException(502, "支付金额核验失败，余额未入账") from exc
+            notify_billing_change(account_id)
+        elif gateway_order.get("status") in {"closed", "cancelled", "expired"}:
+            await asyncio.to_thread(store.update_payment_order_status, account_id, str(order["id"]), "closed")
+            notify_billing_change(account_id)
+        return await asyncio.to_thread(store.payment_order, account_id, str(order["id"]))
+
+    def notify_billing_change(account_id: str) -> None:
+        publish = getattr(runtime_service, "publish_account_event", None)
+        if publish is not None:
+            publish("billing.updated", account_id=account_id)
+            logger.info("Billing update event published after payment state change")
 
     def notify_catalog_change(account_id: str, project_id: str, conversation_id: str | None = None) -> None:
         publish = getattr(runtime_service, "publish_workspace_event", None)
@@ -3969,7 +4044,7 @@ def create_web_auth_router(
                         break
 
                     kind = event.get("kind")
-                    if kind not in {"run.started", "run.finished", "workspace.project.created", "workspace.conversation.created", "workspace.catalog.changed"}:
+                    if kind not in {"run.started", "run.finished", "workspace.project.created", "workspace.conversation.created", "workspace.catalog.changed", "billing.updated"}:
                         continue
                     try:
                         account = await _authenticated_account(request, store, session_cookie)
@@ -3977,7 +4052,10 @@ def create_web_auth_router(
                         break
                     conversation_id = event.get("conversation_id")
                     project_id = event.get("project_id")
-                    if kind == "workspace.catalog.changed":
+                    if kind == "billing.updated":
+                        if event.get("account_id") != account.id:
+                            continue
+                    elif kind == "workspace.catalog.changed":
                         # The mutation captured ownership before deletion. Never query
                         # the deleted object or disclose its tombstone to another user.
                         if event.get("account_id") != account.id:
@@ -3993,6 +4071,8 @@ def create_web_auth_router(
                     else:
                         continue
                     payload = {key: event[key] for key in event_fields if key in event}
+                    if kind == "billing.updated":
+                        logger.info("Billing update SSE frame queued for authenticated account")
                     yield f"data: {json.dumps(payload)}\n\n"
             finally:
                 runtime_service.unsubscribe_runtime_events(queue)
@@ -4095,13 +4175,108 @@ def create_web_auth_router(
         "requests": [_permission_request_payload(item) for item in requests]}
 
     @router.get("/me/billing")
-    async def my_billing(request: Request):
+    async def my_billing(request: Request, response: Response):
         account = await _authenticated_account(request, store, session_cookie)
         result = await asyncio.to_thread(store.billing_account, account.id, limit=50)
+        pending_order = await asyncio.to_thread(store.latest_pending_payment_order, account.id)
         input_price, output_price = await asyncio.to_thread(store.token_prices_fen_per_million)
+        response.headers["Cache-Control"] = "no-store"
         return {**result, "input_price_fen_per_million": input_price,
                 "output_price_fen_per_million": output_price,
-                "currency": "CNY", "balance_unit": "1e-8 CNY"}
+                "currency": "CNY", "balance_unit": "1e-8 CNY",
+                "topup_amounts_fen": payment_amount_options(),
+                "topup_enabled": bool(payhydro_api_key()),
+                "pending_topup_order": payment_order_payload(pending_order) if pending_order else None}
+
+    @router.post("/me/billing/top-up")
+    async def create_billing_top_up(body: BillingTopUpRequest, request: Request):
+        account = await _authenticated_account(request, store, session_cookie)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        if body.amount_fen not in payment_amount_options():
+            raise HTTPException(422, "请选择有效的充值档位")
+        api_key = payhydro_api_key()
+        if not api_key:
+            raise HTTPException(503, "扫码充值服务尚未配置")
+        base_url = payhydro_base_url()
+        if urlsplit(base_url).scheme != "https":
+            raise HTTPException(503, "扫码充值服务地址必须使用 HTTPS")
+        local_order = await asyncio.to_thread(store.create_payment_order, account.id, body.amount_fen)
+        try:
+            gateway_request = {
+                "amount": body.amount_fen,
+                "description": "HydroAgent 账户充值",
+                "pay_type": "native",
+                "attach": local_order["id"],
+            }
+            if urlsplit(preview_frame_origin).scheme == "https":
+                gateway_request["notify_url"] = f"{preview_frame_origin}/api/web/v1/auth/payhydro/notify"
+            response = await asyncio.to_thread(
+                httpx.post,
+                f"{base_url}/pay/create",
+                headers={"X-API-Key": api_key},
+                json=gateway_request,
+                timeout=15.0,
+            )
+            response.raise_for_status()
+            result = response.json()
+            if not isinstance(result, dict) or not result.get("success") or not result.get("order_no") or not result.get("code_url") or not result.get("qrcode"):
+                raise ValueError("支付服务未返回有效的二维码订单")
+            if int(result.get("amount", -1)) != body.amount_fen:
+                raise ValueError("支付服务返回的订单金额不匹配")
+            order = await asyncio.to_thread(
+                store.attach_gateway_payment,
+                account.id,
+                str(local_order["id"]),
+                str(result["order_no"]),
+                str(result["code_url"]),
+                str(result["qrcode"]),
+            )
+            return {"order": payment_order_payload(order)}
+        except (httpx.HTTPError, ValueError, TypeError, KeyError) as exc:
+            await asyncio.to_thread(store.fail_payment_order, account.id, str(local_order["id"]))
+            logger.warning("PayHydro order creation failed: %s", type(exc).__name__)
+            raise HTTPException(502, "暂时无法创建扫码充值订单，请稍后重试") from exc
+
+    @router.get("/me/billing/top-up/{order_id}")
+    async def get_billing_top_up(order_id: str, request: Request):
+        account = await _authenticated_account(request, store, session_cookie)
+        try:
+            order = await asyncio.to_thread(store.payment_order, account.id, order_id)
+        except IdentityError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        try:
+            order = await refresh_payment_order(order, account.id)
+        except HTTPException:
+            raise
+        except (httpx.HTTPError, ValueError, TypeError, KeyError) as exc:
+            logger.warning("PayHydro order query failed: %s", type(exc).__name__)
+            raise HTTPException(502, "暂时无法查询支付状态，请稍后重试") from exc
+        return {"order": payment_order_payload(order)}
+
+    @router.post("/payhydro/notify")
+    async def payhydro_payment_notify(request: Request):
+        try:
+            payload = await request.json()
+        except ValueError as exc:
+            raise HTTPException(400, "Invalid payment notification") from exc
+        if not isinstance(payload, dict) or not payload.get("order_no"):
+            raise HTTPException(400, "Invalid payment notification")
+        try:
+            order = await asyncio.to_thread(store.payment_order_by_gateway_order_no, str(payload["order_no"]))
+        except IdentityError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        already_paid = order.get("status") == "paid"
+        try:
+            await refresh_payment_order(order, str(order["account_id"]))
+        except HTTPException:
+            raise
+        except (httpx.HTTPError, ValueError, TypeError, KeyError) as exc:
+            logger.warning("PayHydro notification verification failed: %s", type(exc).__name__)
+            raise HTTPException(502, "支付状态核验暂时失败") from exc
+        if already_paid:
+            notify_billing_change(str(order["account_id"]))
+        return {"success": True}
 
     @catalog_router.get("/me/access-keys")
     async def list_my_access_keys(request: Request, response: Response):
@@ -4251,6 +4426,65 @@ def create_web_auth_router(
         input_price, output_price = await asyncio.to_thread(store.token_prices_fen_per_million)
         return {"input_price_fen_per_million": input_price, "output_price_fen_per_million": output_price,
                 "currency": "CNY", "unit": "per_million_tokens"}
+
+    @router.get("/admin/billing/payhydro")
+    async def admin_get_payhydro_settings(request: Request, response: Response):
+        await _require_admin(request, store, session_cookie, admin_token)
+        response.headers["Cache-Control"] = "no-store"
+        return {
+            "api_key_configured": bool(payhydro_api_key()),
+            "api_key": payhydro_api_key(),
+            "base_url": payhydro_base_url(),
+            "managed_settings_available": env_store is not None,
+        }
+
+    @router.put("/admin/billing/payhydro")
+    async def admin_set_payhydro_settings(body: AdminPayHydroSettingsRequest, request: Request):
+        await _require_admin(request, store, session_cookie, admin_token)
+        if not _csrf_valid(request, csrf_cookie):
+            raise HTTPException(403, "CSRF validation failed")
+        if env_store is None:
+            raise HTTPException(503, "PayHydro 设置存储不可用")
+        submitted_key = body.api_key.get_secret_value() if body.api_key is not None else ""
+        if body.clear_api_key and submitted_key.strip():
+            raise HTTPException(422, "不能同时设置和清除 PayHydro API Key")
+        if len(submitted_key) > 512:
+            raise HTTPException(422, "PayHydro API Key 长度不能超过 512 个字符")
+        base_url = body.base_url.strip().rstrip("/")
+        try:
+            parsed_url = urlsplit(base_url)
+            _ = parsed_url.port
+            valid_base_url = (
+                parsed_url.scheme == "https"
+                and bool(parsed_url.hostname)
+                and not any(char.isspace() for char in base_url)
+                and not parsed_url.username
+                and not parsed_url.password
+                and not parsed_url.query
+                and not parsed_url.fragment
+            )
+        except ValueError:
+            valid_base_url = False
+        if not valid_base_url:
+            raise HTTPException(422, "支付服务地址必须是有效的 HTTPS 地址，且不能包含账号、查询参数或片段")
+        api_key = submitted_key.strip()
+        try:
+            env_store.set("HYDROAGENT_PAYHYDRO_BASE_URL", base_url)
+            if body.clear_api_key:
+                # An empty managed value intentionally overrides a process-level key.
+                env_store.set("HYDROAGENT_PAYHYDRO_API_KEY", "")
+            elif api_key:
+                env_store.set("HYDROAGENT_PAYHYDRO_API_KEY", api_key)
+        except (OSError, ValueError) as exc:
+            logger.exception("Could not persist PayHydro settings")
+            raise HTTPException(500, "PayHydro 设置保存失败") from exc
+        return {
+            "api_key_configured": bool(payhydro_api_key()),
+            "api_key": payhydro_api_key(),
+            "base_url": payhydro_base_url(),
+            "managed_settings_available": True,
+            "message": "扫码充值配置已保存。",
+        }
 
     @router.put("/admin/billing/price")
     async def admin_set_billing_price(body: BillingPriceRequest, request: Request):

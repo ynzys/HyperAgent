@@ -195,7 +195,7 @@ class PermissionChangeRequest:
 class WebIdentityStore:
     """Web-only SQLite store with independent schema versioning."""
 
-    SCHEMA_VERSION = 18
+    SCHEMA_VERSION = 19
 
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
@@ -710,6 +710,36 @@ class WebIdentityStore:
                     """
                 )
                 version = 18
+            if version < 19:
+                transaction_columns = {row[1] for row in self._conn.execute("PRAGMA table_info(web_billing_transactions)")}
+                alters = []
+                if "payment_order_id" not in transaction_columns:
+                    alters.append("ALTER TABLE web_billing_transactions ADD COLUMN payment_order_id TEXT;")
+                self._conn.executescript(
+                    f"""
+                    BEGIN IMMEDIATE;
+                    {''.join(alters)}
+                    CREATE UNIQUE INDEX IF NOT EXISTS ux_web_billing_transactions_payment_order
+                        ON web_billing_transactions(payment_order_id) WHERE payment_order_id IS NOT NULL;
+                    CREATE TABLE IF NOT EXISTS web_payment_orders (
+                        id TEXT PRIMARY KEY,
+                        account_id TEXT NOT NULL REFERENCES web_accounts(id) ON DELETE CASCADE,
+                        amount_fen INTEGER NOT NULL CHECK(amount_fen > 0),
+                        status TEXT NOT NULL CHECK(status IN ('creating','pending','paid','closed','failed')),
+                        gateway_order_no TEXT UNIQUE,
+                        code_url TEXT,
+                        qr_data TEXT,
+                        created_at TEXT NOT NULL,
+                        paid_at TEXT
+                    );
+                    CREATE INDEX IF NOT EXISTS ix_web_payment_orders_account_created
+                        ON web_payment_orders(account_id,created_at DESC);
+                    INSERT OR IGNORE INTO web_schema_migrations(version,applied_at)
+                        VALUES(19,strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+                    COMMIT;
+                    """
+                )
+                version = 19
 
     @staticmethod
     def _account(row: sqlite3.Row) -> WebAccount:
@@ -1880,7 +1910,7 @@ class WebIdentityStore:
                 "SELECT balance_units,debt_units FROM web_account_balances WHERE account_id=?", (account_id,),
             ).fetchone()
             items = self._conn.execute(
-                "SELECT id,amount_units,kind,tokens,token_price_fen_per_million,input_tokens,output_tokens,subscription_amount_units,unpaid_amount_units,"
+                "SELECT id,amount_units,kind,tokens,token_price_fen_per_million,input_tokens,output_tokens,subscription_amount_units,unpaid_amount_units,payment_order_id,"
                 "input_price_fen_per_million,output_price_fen_per_million,run_id,note,created_at "
                 "FROM web_billing_transactions WHERE account_id=? ORDER BY created_at DESC,id DESC LIMIT ?",
                 (account_id, max(1, min(limit, 100))),
@@ -1923,6 +1953,118 @@ class WebIdentityStore:
                 },
                 "transactions": transactions,
             }
+
+    def create_payment_order(self, account_id: str, amount_fen: int) -> dict[str, object]:
+        if not 1 <= amount_fen <= MAX_ACCOUNT_CREDIT_FEN:
+            raise IdentityError("充值金额超出支持范围")
+        order_id = uuid.uuid4().hex
+        created_at = _stamp(_utcnow())
+        with self._lock:
+            if self._conn.execute("SELECT 1 FROM web_accounts WHERE id=?", (account_id,)).fetchone() is None:
+                raise IdentityError("Account is unavailable")
+            self._conn.execute(
+                "INSERT INTO web_payment_orders(id,account_id,amount_fen,status,created_at) VALUES(?,?,?,'creating',?)",
+                (order_id, account_id, amount_fen, created_at),
+            )
+            return {"id": order_id, "account_id": account_id, "amount_fen": amount_fen, "status": "creating", "created_at": created_at}
+
+    def attach_gateway_payment(self, account_id: str, order_id: str, gateway_order_no: str, code_url: str, qr_data: str) -> dict[str, object]:
+        with self._lock:
+            self._conn.execute(
+                "UPDATE web_payment_orders SET gateway_order_no=?,code_url=?,qr_data=?,status='pending' WHERE id=? AND account_id=? AND status='creating'",
+                (gateway_order_no, code_url, qr_data, order_id, account_id),
+            )
+            row = self._conn.execute("SELECT * FROM web_payment_orders WHERE id=? AND account_id=?", (order_id, account_id)).fetchone()
+            if row is None or row["status"] != "pending":
+                raise IdentityError("充值订单状态已变化")
+            return dict(row)
+
+    def fail_payment_order(self, account_id: str, order_id: str) -> None:
+        with self._lock:
+            self._conn.execute(
+                "UPDATE web_payment_orders SET status='failed' WHERE id=? AND account_id=? AND status='creating'",
+                (order_id, account_id),
+            )
+
+    def payment_order(self, account_id: str, order_id: str) -> dict[str, object]:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM web_payment_orders WHERE id=? AND account_id=?", (order_id, account_id),
+            ).fetchone()
+            if row is None:
+                raise IdentityError("充值订单不存在")
+            return dict(row)
+
+    def latest_pending_payment_order(self, account_id: str) -> dict[str, object] | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM web_payment_orders WHERE account_id=? AND status='pending' "
+                "ORDER BY created_at DESC,id DESC LIMIT 1",
+                (account_id,),
+            ).fetchone()
+            return dict(row) if row is not None else None
+
+    def payment_order_by_gateway_order_no(self, gateway_order_no: str) -> dict[str, object]:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM web_payment_orders WHERE gateway_order_no=?", (gateway_order_no,),
+            ).fetchone()
+            if row is None:
+                raise IdentityError("充值订单不存在")
+            return dict(row)
+
+    def settle_payment_order(self, account_id: str, order_id: str, *, paid_amount_fen: int) -> dict[str, object]:
+        now = _stamp(_utcnow())
+        with self._lock:
+            try:
+                self._conn.execute("BEGIN IMMEDIATE")
+                order = self._conn.execute(
+                    "SELECT * FROM web_payment_orders WHERE id=? AND account_id=?", (order_id, account_id),
+                ).fetchone()
+                if order is None:
+                    raise IdentityError("充值订单不存在")
+                if int(order["amount_fen"]) != paid_amount_fen:
+                    raise IdentityError("支付状态或金额与充值订单不匹配")
+                if order["status"] == "paid":
+                    self._conn.commit()
+                    return self.billing_account(account_id)
+                if order["status"] != "pending":
+                    raise IdentityError("支付状态或金额与充值订单不匹配")
+                amount_units = paid_amount_fen * _CURRENCY_UNITS_PER_FEN
+                balance = self._conn.execute(
+                    "SELECT balance_units,debt_units FROM web_account_balances WHERE account_id=?", (account_id,),
+                ).fetchone()
+                current_debt = int(balance["debt_units"]) if balance else 0
+                debt_payment = min(amount_units, current_debt)
+                self._conn.execute(
+                    "INSERT INTO web_account_balances(account_id,balance_units,debt_units,updated_at) VALUES(?,?,?,?) "
+                    "ON CONFLICT(account_id) DO UPDATE SET balance_units=balance_units+excluded.balance_units,debt_units=debt_units-excluded.debt_units,updated_at=excluded.updated_at",
+                    (account_id, amount_units - debt_payment, debt_payment, now),
+                )
+                self._conn.execute(
+                    "INSERT INTO web_billing_transactions(id,account_id,amount_units,kind,note,created_at,payment_order_id) "
+                    "VALUES(?,?,?,'adjustment',?,?,?)",
+                    (uuid.uuid4().hex, account_id, amount_units, f"扫码充值 ¥{paid_amount_fen / 100:.2f}", now, order_id),
+                )
+                self._conn.execute(
+                    "UPDATE web_payment_orders SET status='paid',paid_at=? WHERE id=? AND status='pending'",
+                    (now, order_id),
+                )
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+        return self.billing_account(account_id)
+
+    def update_payment_order_status(self, account_id: str, order_id: str, status: str) -> dict[str, object]:
+        if status not in {"closed", "pending"}:
+            raise IdentityError("充值订单状态无效")
+        with self._lock:
+            self._conn.execute(
+                "UPDATE web_payment_orders SET status=? WHERE id=? AND account_id=? AND status='pending'",
+                (status, order_id, account_id),
+            )
+        return self.payment_order(account_id, order_id)
 
     def adjust_account_balance(
         self, account_id: str, amount_fen: int, *, actor_account_id: str, note: str,

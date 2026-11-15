@@ -7,8 +7,7 @@ param(
     [string]$BootstrapAdminPassword = "",
     [bool]$Reload = $true,
     [switch]$ListenOnLan,
-    [string]$LanAddress = "",
-    [string]$TunnelHostname = ""
+    [string]$LanAddress = ""
 )
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
@@ -31,11 +30,6 @@ if ($ListenOnLan) {
     }
     $backendHost = "0.0.0.0"
 } elseif ($LanAddress) { throw "-LanAddress 需要同时指定 -ListenOnLan。" }
-if ($TunnelHostname) {
-    if ($TunnelHostname -ne $TunnelHostname.ToLowerInvariant() -or [Uri]::CheckHostName($TunnelHostname) -ne [UriHostNameType]::Dns) {
-        throw "-TunnelHostname 必须是小写 DNS 主机名，不带协议、端口或路径。"
-    }
-}
 $venvPython = Join-Path $root "backend\.venv\Scripts\python.exe"
 if (-not (Test-Path -LiteralPath $venvPython)) { throw "缺少工程虚拟环境: $venvPython" }
 $python = $venvPython
@@ -44,6 +38,7 @@ if (-not (Test-Path -LiteralPath $pythonWindowless)) { throw "缺少无控制台
 $processLauncher = Join-Path $root "scripts\start-web-process.py"
 if (-not (Test-Path -LiteralPath $processLauncher)) { throw "Missing Web process launcher: $processLauncher" }
 $nodeCommand = Get-Command "node.exe" -ErrorAction Stop
+$npmCommand = Get-Command "npm.cmd" -ErrorAction Stop
 $viteCli = Join-Path $root "frontend\node_modules\vite\bin\vite.js"
 if (-not (Test-Path -LiteralPath $viteCli)) { throw "缺少 Vite，请先安装前端依赖。" }
 foreach ($port in @($backendPort, $vitePort)) {
@@ -68,21 +63,24 @@ $env:HYDROAGENT_RUNTIME_PORT = "$backendPort"
 $env:HYDROAGENT_WEB_ORIGIN = "http://127.0.0.1:$vitePort"
 $env:HYDROAGENT_WEB_CSRF_ORIGINS = "http://10.0.2.2,http://127.0.0.1"
 if ($ListenOnLan) { $env:HYDROAGENT_WEB_CSRF_ORIGINS += ",http://$LanAddress,http://${LanAddress}:$backendPort" }
-if ($TunnelHostname) {
-    $env:HYDROAGENT_WEB_CSRF_ORIGINS += ",https://$TunnelHostname,https://mobile.$TunnelHostname"
-    Set-Item -Path "Env:HYDROAGENT_WEB_SECURE_COOKIES" -Value "true"
-} else {
-    Remove-Item Env:HYDROAGENT_WEB_SECURE_COOKIES -ErrorAction SilentlyContinue
-}
+Remove-Item Env:HYDROAGENT_WEB_SECURE_COOKIES -ErrorAction SilentlyContinue
 $env:HYDROAGENT_LOG_DIR = $logRoot
 Set-ProductEnvValue "DATA_DIR" $dataRoot
 Set-ProductEnvValue "LOG_DIR" $logRoot
 Set-ProductEnvValue "RUNTIME_PORT" "$backendPort"
 $allowedHosts = "10.0.2.2:$backendPort"
 if ($ListenOnLan) { $allowedHosts += ",${LanAddress}:$backendPort" }
-if ($TunnelHostname) { $allowedHosts += ",${TunnelHostname},${TunnelHostname}:$backendPort" }
 Set-ProductEnvValue "ALLOWED_HOSTS" $allowedHosts
 $viteEnvPrefix = "VITE_$($Product.technicalPrefix)_"
+Remove-Item -Path "Env:${viteEnvPrefix}API_URL" -ErrorAction SilentlyContinue
+Push-Location (Join-Path $root "frontend")
+try {
+    & $npmCommand.Source run build:web
+    if ($LASTEXITCODE -ne 0) { throw "Web 前端构建失败，退出码: $LASTEXITCODE" }
+} finally {
+    Pop-Location
+}
+$env:HYDROAGENT_WEB_STATIC_DIR = Join-Path $root "frontend\dist"
 Set-Item -Path "Env:${viteEnvPrefix}API_URL" -Value "http://127.0.0.1:$backendPort"
 Set-Item -Path "Env:${viteEnvPrefix}MODE" -Value "web"
 if ($BootstrapAdminPassword) {
@@ -107,11 +105,12 @@ function Start-WebProcess {
 
 function Wait-Http([string]$url, [int]$timeoutSeconds, [bool]$requireOk = $true) {
     $deadline = (Get-Date).AddSeconds($timeoutSeconds)
+    $script:lastHttpCheckError = $null
     do {
         try {
             $response = Invoke-WebRequest -Uri $url -TimeoutSec 2 -UseBasicParsing
             if ($response.StatusCode -eq 200 -and (-not $requireOk -or ($response.Content | ConvertFrom-Json).ok -eq $true)) { return $true }
-        } catch {}
+        } catch { $script:lastHttpCheckError = $_.Exception.Message }
         Start-Sleep -Milliseconds 500
     } while ((Get-Date) -lt $deadline)
     return $false
@@ -143,7 +142,6 @@ function Stop-LaunchedTree($launch) {
 Write-Host "=== $($Product.productName) 实验 Web 启动 ===" -ForegroundColor Cyan
 Write-Host "Web API: http://127.0.0.1:$backendPort" -ForegroundColor DarkGray
 if ($ListenOnLan) { Write-Host "手机 API: http://${LanAddress}:$backendPort" -ForegroundColor Cyan }
-if ($TunnelHostname) { Write-Host "隧道 API: https://$TunnelHostname" -ForegroundColor Cyan }
 Write-Host "Web UI:  http://127.0.0.1:$vitePort" -ForegroundColor DarkGray
 Write-Host "数据目录: $dataRoot" -ForegroundColor DarkGray
 Write-Host "后端热重载: $(if ($Reload) { "已开启" } else { "已关闭" })" -ForegroundColor DarkGray
@@ -185,7 +183,9 @@ try {
     $started += @{ Id = $vite.Id; StartTime = $vite.StartTime }
     $pidFiles += (Join-Path $dataRoot "web-vite.pid")
     Set-Content -LiteralPath $pidFiles[-1] -Value $vite.Id -Encoding ASCII
-    if (-not (Wait-Http "http://127.0.0.1:$vitePort/" 30 $false)) {
+    if (-not (Wait-Http "http://127.0.0.1:$vitePort/" 120 $false)) {
+        if ($script:lastHttpCheckError) { Write-Host "最后一次 Web UI 健康检查异常: $script:lastHttpCheckError" -ForegroundColor DarkYellow }
+        Get-Content -LiteralPath $viteLog -Tail 40 -ErrorAction SilentlyContinue
         Get-Content -LiteralPath $viteErrorLog -Tail 40 -ErrorAction SilentlyContinue
         throw "Web UI 启动失败或健康检查超时。"
     }
@@ -199,7 +199,7 @@ try {
     if ($null -ne $startupLock) { $startupLock.Dispose() }
 }
 Write-Host "Web API 和 Web UI 已在后台启动。" -ForegroundColor Green
-Write-Host "当前为开发服务；隧道域名可从公网到达，请仅用于受控测试数据。" -ForegroundColor DarkYellow
+Write-Host "当前为本机开发服务；使用 -ListenOnLan 可通过局域网访问。" -ForegroundColor DarkYellow
 $webUrl = "http://127.0.0.1:$vitePort/"
 try {
     Start-Process -FilePath $webUrl

@@ -137,9 +137,11 @@ describe("Web attachment API", () => {
   it("does not fall back to desktop-only filesystem and process streams in Web mode", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
-    const streams: Array<{ url: string; options?: EventSourceInit; onopen?: (() => void) | null; onmessage: ((event: MessageEvent) => void) | null; close: ReturnType<typeof vi.fn> }> = [];
+    const streams: Array<{ url: string; options?: EventSourceInit; onopen?: (() => void) | null; onerror?: (() => void) | null; onmessage: ((event: MessageEvent) => void) | null; close: ReturnType<typeof vi.fn> }> = [];
     vi.stubGlobal("EventSource", class {
+      onerror: (() => void) | null = null;
       onmessage: ((event: MessageEvent) => void) | null = null;
+      onopen: (() => void) | null = null;
       close = vi.fn();
       constructor(public url: string, public options?: EventSourceInit) { streams.push(this); }
     });
@@ -152,8 +154,13 @@ describe("Web attachment API", () => {
     expect(streams[0].options).toEqual({ withCredentials: true });
     streams[0].onopen?.();
     expect(onRuntimeEvent).toHaveBeenCalledWith({ kind: "workspace.sync" });
+    streams[0].onerror?.();
+    expect(onRuntimeEvent).toHaveBeenCalledTimes(2);
+    expect(onRuntimeEvent).toHaveBeenLastCalledWith({ kind: "workspace.sync" });
     streams[0].onmessage?.({ data: JSON.stringify({ kind: "run.finished", conversation_id: "chat-1", status: "succeeded" }) } as MessageEvent);
     expect(onRuntimeEvent).toHaveBeenCalledWith(expect.objectContaining({ kind: "run.finished", conversation_id: "chat-1" }));
+    streams[0].onmessage?.({ data: JSON.stringify({ kind: "billing.updated" }) } as MessageEvent);
+    expect(onRuntimeEvent).toHaveBeenCalledWith({ kind: "billing.updated" });
     runtimeStream.close();
     expect(streams[0].close).toHaveBeenCalledOnce();
     await expect(api.imBindingsMany(["chat-1"])).resolves.toEqual([]);

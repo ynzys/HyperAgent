@@ -468,6 +468,13 @@ def test_runtime_event_bus_hands_run_lifecycle_to_subscribers(tmp_path: Path, mo
             "source": "im",
             "occurred_at": workspace_event["occurred_at"],
         }
+        main.service.publish_account_event("billing.updated", account_id="account-1")
+        account_event = queue.get_nowait()
+        assert account_event == {
+            "kind": "billing.updated",
+            "account_id": "account-1",
+            "occurred_at": account_event["occurred_at"],
+        }
     finally:
         main.service.unsubscribe_runtime_events(queue)
     # A client that has gone away must not be left holding a queue.
@@ -485,6 +492,32 @@ def test_runtime_event_stream_route_is_registered(tmp_path: Path, monkeypatch):
     _client, main = runtime_client(tmp_path, monkeypatch)
     registered = {getattr(route, "path", None) for route in main.app.routes}
     assert "/events" in registered
+
+
+def test_desktop_runtime_event_stream_drops_account_billing_events(tmp_path: Path, monkeypatch):
+    _client, main = runtime_client(tmp_path, monkeypatch)
+
+    class Queue:
+        def __init__(self):
+            self.events = [
+                {"kind": "billing.updated", "account_id": "private-account"},
+                {"kind": "run.finished", "conversation_id": "chat-1", "run_id": "run-1"},
+                None,
+            ]
+
+        async def get(self):
+            return self.events.pop(0)
+
+    queue = Queue()
+    monkeypatch.setattr(main.service, "subscribe_runtime_events", lambda: queue)
+    monkeypatch.setattr(main.service, "unsubscribe_runtime_events", lambda _queue: None)
+    with _client.stream("GET", "/events") as response:
+        body = "".join(response.iter_text())
+
+    assert response.status_code == 200
+    assert "billing.updated" not in body
+    assert "private-account" not in body
+    assert '"kind": "run.finished"' in body
 
 
 def test_scheduler_runs_with_the_app_lifespan(tmp_path: Path, monkeypatch):

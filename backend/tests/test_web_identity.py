@@ -14,6 +14,30 @@ import pytest
 from app.web_identity import IdentityError, WebIdentityStore, digest_token, hash_password, verify_password
 
 
+def test_payment_order_settlement_is_atomic_and_idempotent(tmp_path):
+    store = WebIdentityStore(tmp_path / "payment.sqlite3")
+    try:
+        account, token = store.create_pending_account(
+            login="pay-user", email="pay-user@example.com", display_name="Pay User", password="payment-password-123"
+        )
+        account = store.verify_email(token)
+        order = store.create_payment_order(account.id, 500)
+        store.attach_gateway_payment(account.id, order["id"], "PH-ORDER-1", "weixin://pay", "data:image/png;base64,cXJjb2Rl")
+
+        with pytest.raises(IdentityError, match="金额"):
+            store.settle_payment_order(account.id, order["id"], paid_amount_fen=501)
+        first = store.settle_payment_order(account.id, order["id"], paid_amount_fen=500)
+        second = store.settle_payment_order(account.id, order["id"], paid_amount_fen=500)
+
+        assert first["balance_units"] == second["balance_units"] == 500_000_000
+        assert len([item for item in second["transactions"] if item["payment_order_id"] == order["id"]]) == 1
+        assert store.payment_order(account.id, order["id"])["status"] == "paid"
+        with pytest.raises(IdentityError, match="金额"):
+            store.settle_payment_order(account.id, order["id"], paid_amount_fen=501)
+    finally:
+        store.close()
+
+
 def test_web_startup_bootstraps_random_admin_once_and_persists_credentials(tmp_path, monkeypatch):
     from app import main
 

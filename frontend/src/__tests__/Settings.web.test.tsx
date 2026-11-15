@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, type Profile } from "../api";
 import type { WebAccount } from "../api";
@@ -23,7 +23,7 @@ vi.mock("../ScheduleSettings", () => ({
 
 import { Settings } from "../Settings";
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 const account: WebAccount = {
   id: "user-1",
@@ -42,6 +42,10 @@ describe("Web Settings", () => {
     const onSectionChange = vi.fn();
     const getPrice = vi.spyOn(api.webAuth, "adminBillingPrice").mockResolvedValue({ input_price_fen_per_million: 100, output_price_fen_per_million: 200, currency: "CNY", unit: "per_million_tokens" });
     const savePrice = vi.spyOn(api.webAuth, "saveAdminBillingPrice").mockResolvedValue({ input_price_fen_per_million: 125, output_price_fen_per_million: 250, currency: "CNY", unit: "per_million_tokens", message: "saved" });
+    const getPayHydroSettings = vi.spyOn(api.webAuth, "adminPayHydroSettings").mockResolvedValue({ api_key: "configured-key", api_key_configured: true, base_url: "https://pay.hydrocoder.com/api/v1", managed_settings_available: true });
+    const savePayHydroSettings = vi.spyOn(api.webAuth, "saveAdminPayHydroSettings")
+      .mockResolvedValueOnce({ api_key: "new-secret", api_key_configured: true, base_url: "https://pay.example.test/api/v1", managed_settings_available: true, message: "PayHydro saved" })
+      .mockResolvedValueOnce({ api_key: "", api_key_configured: false, base_url: "https://pay.example.test/api/v1", managed_settings_available: true, message: "PayHydro saved" });
     vi.spyOn(api.webAuth, "adminAccounts").mockResolvedValue({ items: [account] });
     const getAuthorization = vi.spyOn(api.webAuth, "adminAuthorization").mockResolvedValue({ account, grant: { account_id: account.id, api_enabled: true, service_enabled: true, all_agents: false, allowed_agents: ["writer"], allowed_models: [], monthly_quota_fen: 1000, concurrency_limit: 2, revision: 1 } });
     const getBilling = vi.spyOn(api.webAuth, "adminAccountBilling").mockResolvedValue({ account_id: account.id, balance_units: 250_000_000, monthly_subscription: { month_key: "2026-11", quota_fen: 1000, used_units: 250_000_000, reserved_units: 0, remaining_units: 750_000_000 }, transactions: [{ id: "tx-admin", amount_units: -100_000_000, kind: "usage", tokens: 1000, token_price_fen_per_million: 100, input_tokens: 1000, output_tokens: 0, input_price_fen_per_million: 100, output_price_fen_per_million: 200, input_amount_units: 100_000, output_amount_units: 0, run_id: "run-1", note: "模型 Token 用量", created_at: "2026-11-14T10:00:00Z" }] });
@@ -59,6 +63,24 @@ describe("Web Settings", () => {
     expect(onSectionChange).toHaveBeenCalledWith("billing");
     expect(await screen.findByLabelText("Input Token price")).toHaveValue(1);
     expect(await screen.findByLabelText("Output Token price")).toHaveValue(2);
+    expect(await screen.findByLabelText("PayHydro payment service HTTPS address")).toHaveValue("https://pay.hydrocoder.com/api/v1");
+    expect(screen.getByDisplayValue("configured-key")).toHaveAttribute("type", "password");
+    fireEvent.click(screen.getByRole("button", { name: "Show key" }));
+    expect(screen.getByDisplayValue("configured-key")).toHaveAttribute("type", "text");
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    fireEvent.click(screen.getByRole("button", { name: "Copy key" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("configured-key"));
+    expect(screen.getByText("Key configured")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("PayHydro payment service HTTPS address"), { target: { value: "https://pay.example.test/api/v1" } });
+    fireEvent.change(screen.getByDisplayValue("configured-key"), { target: { value: "new-secret" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save top-up settings" }));
+    await waitFor(() => expect(savePayHydroSettings).toHaveBeenNthCalledWith(1, { api_key: "new-secret", base_url: "https://pay.example.test/api/v1" }));
+    expect(await screen.findByText("Key configured")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("new-secret")).toHaveAttribute("type", "password");
+    fireEvent.click(screen.getByRole("button", { name: "Clear key" }));
+    await waitFor(() => expect(savePayHydroSettings).toHaveBeenNthCalledWith(2, { clear_api_key: true, base_url: "https://pay.example.test/api/v1" }));
+    expect(await screen.findByText("Key not configured; users cannot top up")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Input Token price"), { target: { value: "1.25" } });
     fireEvent.change(screen.getByLabelText("Output Token price"), { target: { value: "2.50" } });
     fireEvent.click(screen.getByRole("button", { name: "Save prices" }));
@@ -81,13 +103,15 @@ describe("Web Settings", () => {
     expect(getAuthorization).toHaveBeenCalledOnce();
     expect(getBilling).toHaveBeenCalledOnce();
     expect(getPrice).toHaveBeenCalledOnce();
+    expect(getPayHydroSettings).toHaveBeenCalledOnce();
   });
 
   it("shows usage and balance in a separate settings page for regular users", async () => {
-    vi.spyOn(api.webAuth, "billing").mockResolvedValue({ account_id: account.id, balance_units: 125_000_000, input_price_fen_per_million: 100, output_price_fen_per_million: 200, currency: "CNY", balance_unit: "1e-8 CNY", monthly_subscription: { month_key: "2026-11", quota_fen: 200, used_units: 75_000_000, reserved_units: 0, remaining_units: 125_000_000 }, transactions: [
+    vi.spyOn(api.webAuth, "billing").mockResolvedValue({ account_id: account.id, balance_units: 125_000_000, input_price_fen_per_million: 100, output_price_fen_per_million: 200, currency: "CNY", balance_unit: "1e-8 CNY", topup_enabled: true, topup_amounts_fen: [1000, 2000], monthly_subscription: { month_key: "2026-11", quota_fen: 200, used_units: 75_000_000, reserved_units: 0, remaining_units: 125_000_000 }, transactions: [
       { id: "tx-user", amount_units: -100_000_000, kind: "usage", tokens: 1000, token_price_fen_per_million: 100, input_tokens: 1000, output_tokens: 0, input_price_fen_per_million: 100, output_price_fen_per_million: 200, input_amount_units: 100_000, output_amount_units: 0, run_id: "run-1", note: "模型 Token 用量", created_at: "2026-11-14T10:00:00Z" },
       { id: "tx-recharge", amount_units: 500_000_000, kind: "adjustment", tokens: 0, token_price_fen_per_million: 0, input_tokens: null, output_tokens: null, input_price_fen_per_million: 0, output_price_fen_per_million: 0, input_amount_units: null, output_amount_units: null, run_id: null, note: "充值 5 元", created_at: "2026-11-13T10:00:00Z" },
     ] });
+    const createTopUp = vi.spyOn(api.webAuth, "createBillingTopUp").mockResolvedValue({ order: { id: "topup-1", amount_fen: 1000, status: "pending", qr_data: "data:image/png;base64,cXJjb2Rl", created_at: "2026-11-14T10:00:00Z" } });
     render(<Settings
       profiles={[]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard"
       webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} webAccount={account}
@@ -97,6 +121,9 @@ describe("Web Settings", () => {
     fireEvent.click(screen.getByRole("button", { name: "用量与余额" }));
     expect(await screen.findByRole("heading", { name: "Usage and balance", level: 1 })).toBeInTheDocument();
     expect((await screen.findAllByText("¥1.25")).length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole("button", { name: "Create payment QR code" }));
+    await waitFor(() => expect(createTopUp).toHaveBeenCalledWith(1000));
+    expect(await screen.findByAltText("WeChat Pay QR code")).toHaveAttribute("src", "data:image/png;base64,cXJjb2Rl");
     expect(screen.getByRole("button", { name: "Balance history (2)" })).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByText("模型 Token 用量")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Balance history (2)" }));
@@ -105,6 +132,111 @@ describe("Web Settings", () => {
     expect(screen.getByText("¥5.00")).toBeInTheDocument();
     expect(screen.queryByText(/0 Tokens \(historical total\)/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "用量与余额" })).toHaveAttribute("aria-current", "page");
+  });
+
+  it("resumes a pending top-up order when the user returns to billing", async () => {
+    vi.spyOn(api.webAuth, "billing").mockResolvedValue({
+      account_id: account.id,
+      balance_units: 0,
+      input_price_fen_per_million: 100,
+      output_price_fen_per_million: 200,
+      currency: "CNY",
+      balance_unit: "1e-8 CNY",
+      topup_enabled: true,
+      topup_amounts_fen: [500],
+      pending_topup_order: { id: "pending-topup", amount_fen: 500, status: "pending", qr_data: "data:image/png;base64,cGF5", created_at: "2026-11-15T10:00:00Z" },
+      transactions: [],
+    });
+    render(<Settings
+      profiles={[]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard"
+      webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} webAccount={account}
+      onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onChatDensityChange={vi.fn()}
+      onWebCapabilityDefaultsChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()}
+    />);
+
+    fireEvent.click(screen.getByRole("button", { name: "用量与余额" }));
+    expect(await screen.findByAltText("WeChat Pay QR code")).toHaveAttribute("src", "data:image/png;base64,cGF5");
+    expect(screen.getByText("Waiting for payment")).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Top-up amount" })).toHaveValue("500");
+  });
+
+  it("refreshes the top-up and balance when a billing event is pushed", async () => {
+    const pendingBilling = {
+      account_id: account.id,
+      balance_units: 0,
+      input_price_fen_per_million: 100,
+      output_price_fen_per_million: 200,
+      currency: "CNY" as const,
+      balance_unit: "1e-8 CNY",
+      topup_enabled: true,
+      topup_amounts_fen: [500],
+      pending_topup_order: { id: "pending-topup", amount_fen: 500, status: "pending" as const, qr_data: "data:image/png;base64,cGF5", created_at: "2026-11-15T10:00:00Z" },
+      transactions: [],
+    };
+    const paidBilling = { ...pendingBilling, balance_units: 500_000_000, pending_topup_order: null, transactions: [
+      { id: "top-up-1", amount_units: 500_000_000, kind: "adjustment" as const, tokens: 0, token_price_fen_per_million: 0, input_tokens: null, output_tokens: null, input_price_fen_per_million: 0, output_price_fen_per_million: 0, input_amount_units: null, output_amount_units: null, run_id: null, payment_order_id: "pending-topup", note: "充值 5 元", created_at: "2026-11-15T10:00:00Z" },
+    ] };
+    vi.spyOn(api.webAuth, "billing").mockResolvedValueOnce(pendingBilling).mockResolvedValueOnce(paidBilling);
+    const getOrder = vi.spyOn(api.webAuth, "billingTopUpOrder").mockResolvedValue({ order: { id: "pending-topup", amount_fen: 500, status: "paid", qr_data: "data:image/png;base64,cGF5", created_at: "2026-11-15T10:00:00Z" } });
+    let push!: (event: { kind: string }) => void;
+    let reportStatus!: (status: "connected" | "reconnecting" | "disconnected") => void;
+    vi.spyOn(api, "runtimeEvents").mockImplementation((handler, onStatus) => { push = handler; reportStatus = onStatus!; return { close: vi.fn() }; });
+    render(<Settings
+      profiles={[]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard"
+      webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} webAccount={account}
+      onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onChatDensityChange={vi.fn()}
+      onWebCapabilityDefaultsChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()}
+    />);
+
+    fireEvent.click(screen.getByRole("button", { name: "用量与余额" }));
+    expect(await screen.findByText("Waiting for payment")).toBeInTheDocument();
+    await act(async () => { reportStatus("connected"); });
+    expect(screen.getByText(/Billing notifications connected/)).toBeInTheDocument();
+    await act(async () => { reportStatus("reconnecting"); });
+    expect(screen.getByText(/disconnected; reconnecting/)).toBeInTheDocument();
+    await act(async () => { reportStatus("connected"); });
+    expect(getOrder).not.toHaveBeenCalled();
+    await act(async () => { push({ kind: "billing.updated" }); });
+    expect(await screen.findByText("Paid")).toBeInTheDocument();
+    expect(await screen.findByText("Top-up received.")).toBeInTheDocument();
+    expect(screen.getAllByText("¥5.00").length).toBeGreaterThan(0);
+    expect(getOrder).toHaveBeenCalledOnce();
+  });
+
+  it("recovers a missed top-up event when the SSE connection opens or reconnects", async () => {
+    const pendingBilling = {
+      account_id: account.id,
+      balance_units: 0,
+      input_price_fen_per_million: 100,
+      output_price_fen_per_million: 200,
+      currency: "CNY" as const,
+      balance_unit: "1e-8 CNY",
+      topup_enabled: true,
+      topup_amounts_fen: [500],
+      pending_topup_order: { id: "pending-topup", amount_fen: 500, status: "pending" as const, qr_data: "data:image/png;base64,cGF5", created_at: "2026-11-15T10:00:00Z" },
+      transactions: [],
+    };
+    const paidBilling = { ...pendingBilling, balance_units: 500_000_000, pending_topup_order: null, transactions: [
+      { id: "top-up-1", amount_units: 500_000_000, kind: "adjustment" as const, tokens: 0, token_price_fen_per_million: 0, input_tokens: null, output_tokens: null, input_price_fen_per_million: 0, output_price_fen_per_million: 0, input_amount_units: null, output_amount_units: null, run_id: null, payment_order_id: "pending-topup", note: "充值 5 元", created_at: "2026-11-15T10:00:00Z" },
+    ] };
+    vi.spyOn(api.webAuth, "billing").mockResolvedValueOnce(pendingBilling).mockResolvedValueOnce(paidBilling);
+    const getOrder = vi.spyOn(api.webAuth, "billingTopUpOrder").mockResolvedValue({ order: { id: "pending-topup", amount_fen: 500, status: "paid", qr_data: "data:image/png;base64,cGF5", created_at: "2026-11-15T10:00:00Z" } });
+    let push!: (event: { kind: string }) => void;
+    vi.spyOn(api, "runtimeEvents").mockImplementation((handler) => { push = handler; return { close: vi.fn() }; });
+    render(<Settings
+      profiles={[]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard"
+      webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} webAccount={account}
+      onClose={vi.fn()} onThemeChange={vi.fn()} onAccentChange={vi.fn()} onChatDensityChange={vi.fn()}
+      onWebCapabilityDefaultsChange={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onPermissionSaved={vi.fn()}
+    />);
+
+    fireEvent.click(screen.getByRole("button", { name: "用量与余额" }));
+    expect(await screen.findByText("Waiting for payment")).toBeInTheDocument();
+    await act(async () => { push({ kind: "workspace.sync" }); });
+    expect(await screen.findByText("Paid")).toBeInTheDocument();
+    expect(await screen.findByText("Top-up received.")).toBeInTheDocument();
+    expect(screen.getAllByText("¥5.00").length).toBeGreaterThan(0);
+    expect(getOrder).toHaveBeenCalledOnce();
   });
 
   it("shows administrators version information without desktop update controls", async () => {

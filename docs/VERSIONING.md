@@ -1,14 +1,14 @@
 # HydroAgent 版本号规则
 
-HydroAgent 从 `0.1.0` 开始启用版本号规则。当前桌面/Web 源码版本 `0.2.75` 是 `0.2.0` 运行时基线上的补丁版本；Android App 使用独立标签版本 `0.2.81`。
+HydroAgent 从 `0.1.0` 开始启用版本号规则。当前桌面/Web 源码版本 `0.2.76` 是 `0.2.0` 运行时基线上的补丁版本；Android App 使用独立标签版本 `0.2.81`。
 
 ## 当前基线
 
-- 当前桌面/Web 源码版本：`0.2.75`
+- 当前桌面/Web 源码版本：`0.2.76`
 - 当前 Android App 版本：`0.2.81`
 - 发布基线提交：`dfd9715`（HydroAgent 产品身份改名）
 - 最新桌面发布 tag：`v0.2.73`。
-- 最新 Web 发布 tag：`web-v0.2.75`。
+- 最新 Web 发布 tag：`web-v0.2.76`。
 - 最新 Android App 发布 tag：`android-v0.2.81`。
 - Changelog：[`CHANGELOG.md`](../CHANGELOG.md)
 
@@ -33,6 +33,8 @@ MAJOR.MINOR.PATCH
 - 桌面/Web `0.2.74`：Token 费用按输入/输出分别计价，加入订阅额度、长期余额和欠费统计；Agent Service 用量可关联到 HydroAgent 账号；Web 端新增计费管理页、移动版下载链接，并改进模型配置限制、保存反馈、管理员导航和设置页状态保留。
 
 - 桌面/Web `0.2.75`：普通用户可查看独立版本信息页中的 Web 与 Android 版本和移动版下载入口；Web 安装包下载与服务器升级说明仅管理员可见；月度订阅额度保存后即时刷新用量与剩余额度。
+
+- 桌面/Web `0.2.76`：新增 PayHydro 扫码充值、服务端支付核验、账单 SSE 实时刷新和管理员支付 Key 管理；Web 开发启动脚本移除 Cloudflare Tunnel 参数并加强前端构建与健康检查诊断。
 
 - 桌面/Web `0.2.73`：新增 Qwen3.5-OCR PDF 直传解析与后台配置；OCR 回退结果保留错误原因并支持重试；DeepSeek 搜索设置兼容进程环境变量密钥。
 

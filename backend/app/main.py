@@ -4063,6 +4063,10 @@ async def runtime_events(request: Request):
                         break
                     yield ": keep-alive\n\n"
                     continue
+                if event is None:
+                    break
+                if event.get("kind") == "billing.updated":
+                    continue
                 yield f"data: {json.dumps(event)}\n\n"
         finally:
             service.unsubscribe_runtime_events(queue)

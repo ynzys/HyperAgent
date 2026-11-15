@@ -905,7 +905,17 @@
 .web-billing-plan-form > label { grid-column: 1 / -1; }
 .web-billing-plan-form .web-auth-submit,
 .web-billing-balance-form .web-auth-submit { min-height: var(--control-height); }
-.web-billing-balance-form { display: grid; grid-template-columns: minmax(160px, 240px) minmax(220px, 1fr) auto; align-items: end; gap: 10px 14px; }
+.web-billing-balance-form { display: grid; grid-template-columns: repeat(var(--billing-summary-columns, 3), minmax(0, 1fr)); align-items: end; gap: 10px 8px; }
+.web-billing-balance-form > button { justify-self: start; }
+.web-billing-summary-groups { --billing-summary-columns: 3; display: grid; gap: 20px; }
+.web-billing-summary-group { display: grid; gap: 10px; min-width: 0; }
+.web-billing-summary-group > h2 { margin: 0; color: var(--text-strong); font-size: var(--font-size-body); font-weight: 600; }
+.web-billing-summary-groups .web-billing-summary-group > .web-auth-summary { grid-template-columns: repeat(var(--billing-summary-columns), minmax(0, 1fr)); }
+.web-billing-summary-group > p { margin: 0; }
+@media (max-width: 760px) {
+  .web-billing-summary-groups { --billing-summary-columns: 1; }
+  .web-billing-balance-form > button { justify-self: stretch; }
+}
 .web-billing-history { display: grid; gap: 8px; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border-subtle); }
 .web-billing-topup { display: grid; gap: 12px; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border-subtle); }
 .web-billing-topup h2 { margin: 0; font-size: 18px; font-weight: 600; }

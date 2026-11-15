@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Check, ChevronDown, ChevronUp, Copy, Eye, EyeOff, Trash2 } from "lucide-react";
 import { api, type RuntimeEventConnectionStatus, type WebAccount, type WebBillingAccount, type WebBillingPaymentOrder, type WebBillingTransaction, type WebSubscriptionPlan } from "./api";
 import { useI18n } from "./i18n";
@@ -29,20 +29,34 @@ function transactionDetails(item: WebBillingTransaction, t: ReturnType<typeof us
   });
 }
 
-function BillingSummary({ billing, t }: { billing: WebBillingAccount; t: ReturnType<typeof useI18n>["t"] }) {
-  return <>
-    <div className="web-auth-summary">
-      <div><span>{t("settings.billingBalance")}</span><strong>{amount(billing.balance_units)}</strong></div>
-      {(billing.debt_units ?? 0) > 0 && <div><span>{t("settings.billingUnpaid")}</span><strong>{amount(billing.debt_units ?? 0)}</strong></div>}
-      <div><span>{t("settings.billingMonthUsedQuota")}</span><strong>{amount(billing.monthly_subscription?.used_units ?? 0)} / {amount((billing.monthly_subscription?.quota_fen ?? 0) * 1_000_000)}</strong></div>
-      <div><span>{t("settings.billingSubscriptionRemaining")}</span><strong>{amount(billing.monthly_subscription?.remaining_units ?? 0)}</strong></div>
-      {billing.monthly_subscription?.period_kind !== "none" && billing.monthly_subscription?.period_kind && <div><span>{t(billing.monthly_subscription.period_kind === "day" ? "settings.billingDailyLimit" : "settings.billingWeeklyLimit")}</span><strong>{amount(billing.monthly_subscription.period_used_units ?? 0)} / {amount((billing.monthly_subscription.period_quota_fen ?? 0) * 1_000_000)}</strong></div>}
-      <div><span>{t("settings.billingInputPrice")}</span><strong>{billing.input_price_fen_per_million ? `¥${(billing.input_price_fen_per_million / 100).toFixed(2)}` : t("settings.billingNotEnabled")}</strong></div>
-      <div><span>{t("settings.billingOutputPrice")}</span><strong>{billing.output_price_fen_per_million ? `¥${(billing.output_price_fen_per_million / 100).toFixed(2)}` : t("settings.billingNotEnabled")}</strong></div>
-    </div>
-    <BillingSubscriptions billing={billing} t={t} />
-    {(!billing.input_price_fen_per_million || !billing.output_price_fen_per_million) && <p className="web-auth-hint">{t("settings.billingPricesMissing")}</p>}
-  </>;
+function BillingSummary({ billing, t, showPrices = true, balanceControls }: { billing: WebBillingAccount; t: ReturnType<typeof useI18n>["t"]; showPrices?: boolean; balanceControls?: ReactNode }) {
+  return <div className="web-billing-summary-groups">
+    {showPrices && <section className="web-billing-summary-group" aria-label={t("settings.billingPriceGroup")}>
+      <h2>{t("settings.billingPriceGroup")}</h2>
+      <div className="web-auth-summary web-billing-summary-pair">
+        <div><span>{t("settings.billingInputPrice")}</span><strong>{billing.input_price_fen_per_million ? `¥${(billing.input_price_fen_per_million / 100).toFixed(2)}` : t("settings.billingNotEnabled")}</strong></div>
+        <div><span>{t("settings.billingOutputPrice")}</span><strong>{billing.output_price_fen_per_million ? `¥${(billing.output_price_fen_per_million / 100).toFixed(2)}` : t("settings.billingNotEnabled")}</strong></div>
+      </div>
+      {(!billing.input_price_fen_per_million || !billing.output_price_fen_per_million) && <p className="web-auth-hint">{t("settings.billingPricesMissing")}</p>}
+    </section>}
+    <section className="web-billing-summary-group" aria-label={t("settings.billingBalanceGroup")}>
+      <h2>{t("settings.billingBalanceGroup")}</h2>
+      <div className="web-auth-summary web-billing-summary-pair">
+        <div><span>{t("settings.billingBalance")}</span><strong>{amount(billing.balance_units)}</strong></div>
+        {(billing.debt_units ?? 0) > 0 && <div><span>{t("settings.billingUnpaid")}</span><strong>{amount(billing.debt_units ?? 0)}</strong></div>}
+      </div>
+      {balanceControls}
+    </section>
+    <section className="web-billing-summary-group" aria-label={t("settings.billingSubscriptionGroup")}>
+      <h2>{t("settings.billingSubscriptionGroup")}</h2>
+      <div className="web-auth-summary">
+        <div><span>{t("settings.billingMonthUsedQuota")}</span><strong>{amount(billing.monthly_subscription?.used_units ?? 0)} / {amount((billing.monthly_subscription?.quota_fen ?? 0) * 1_000_000)}</strong></div>
+        <div><span>{t("settings.billingSubscriptionRemaining")}</span><strong>{amount(billing.monthly_subscription?.remaining_units ?? 0)}</strong></div>
+        {billing.monthly_subscription?.period_kind !== "none" && billing.monthly_subscription?.period_kind && <div><span>{t(billing.monthly_subscription.period_kind === "day" ? "settings.billingDailyLimit" : "settings.billingWeeklyLimit")}</span><strong>{amount(billing.monthly_subscription.period_used_units ?? 0)} / {amount((billing.monthly_subscription.period_quota_fen ?? 0) * 1_000_000)}</strong></div>}
+      </div>
+      <BillingSubscriptions billing={billing} t={t} />
+    </section>
+  </div>;
 }
 
 function BillingSubscriptions({ billing, t }: { billing: WebBillingAccount; t: ReturnType<typeof useI18n>["t"] }) {
@@ -449,7 +463,7 @@ export function WebBillingSettings({ admin = false }: { admin?: boolean }) {
   async function adjustBalance(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const yuan = Number(adjustment);
-    if (!billing || billing.account_id !== accountId || !Number.isFinite(yuan) || yuan === 0 || Math.abs(yuan * 100 - Math.round(yuan * 100)) > 0.000001 || !note.trim()) {
+    if (!billing || billing.account_id !== accountId || !Number.isFinite(yuan) || yuan === 0 || Math.abs(yuan * 100 - Math.round(yuan * 100)) > 0.000001) {
       setFeedback({ kind: "error", text: t("settings.billingAdjustmentValidation") });
       return;
     }
@@ -519,8 +533,11 @@ export function WebBillingSettings({ admin = false }: { admin?: boolean }) {
       <h2>{t("settings.billingAccountsSection")}</h2>
       <label className="web-billing-account-picker">{t("settings.billingSelectAccount")}<select aria-label={t("settings.billingAccountAccessible")} value={accountId} disabled={!accounts.length || busy} onChange={(event) => setAccountId(event.target.value)}><option value="">{t("settings.billingSelectAccountPlaceholder")}</option>{accounts.map((item) => <option key={item.id} value={item.id}>{item.display_name}（{item.login} · {item.email}）</option>)}</select></label>
       {loading ? <p className="web-auth-hint">{t("settings.billingAccountLoading")}</p> : billing ? <>
-        <div className="web-auth-summary"><div><span>{t("settings.billingBalance")}</span><strong>{amount(billing.balance_units)}</strong></div>{(billing.debt_units ?? 0) > 0 && <div><span>{t("settings.billingUnpaid")}</span><strong>{amount(billing.debt_units ?? 0)}</strong></div>}<div><span>{t("settings.billingMonthUsedQuota")}</span><strong>{amount(billing.monthly_subscription?.used_units ?? 0)} / {amount((billing.monthly_subscription?.quota_fen ?? 0) * 1_000_000)}</strong></div><div><span>{t("settings.billingSubscriptionRemaining")}</span><strong>{amount(billing.monthly_subscription?.remaining_units ?? 0)}</strong></div>{billing.monthly_subscription?.period_kind && billing.monthly_subscription.period_kind !== "none" && <div><span>{t(billing.monthly_subscription.period_kind === "day" ? "settings.billingDailyLimit" : "settings.billingWeeklyLimit")}</span><strong>{amount(billing.monthly_subscription.period_used_units ?? 0)} / {amount((billing.monthly_subscription.period_quota_fen ?? 0) * 1_000_000)}</strong></div>}</div>
-        <BillingSubscriptions billing={billing} t={t} />
+        <BillingSummary billing={billing} t={t} showPrices={false} balanceControls={<form className="web-billing-balance-form" onSubmit={(event) => void adjustBalance(event)}>
+          <label>{t("settings.billingAdjustmentAmountLabel")}<input aria-label={t("settings.billingAdjustmentAmountAccessible")} type="number" step="0.01" value={adjustment} onChange={(event) => setAdjustment(event.target.value)} placeholder={t("settings.billingAdjustmentAmountPlaceholder")} disabled={busy} /></label>
+          <label>{t("settings.billingAdjustmentNoteLabel")}<input aria-label={t("settings.billingAdjustmentNoteAccessible")} value={note} onChange={(event) => setNote(event.target.value)} maxLength={200} placeholder={t("settings.billingAdjustmentNotePlaceholder")} disabled={busy} /></label>
+          <button className="web-auth-submit" type="submit" disabled={busy}>{busy ? t("settings.billingProcessing") : t("settings.billingAdjustBalance")}</button>
+        </form>} />
         <div className="web-billing-plan-form">
           <label>{t("settings.billingAssignPlanLabel")}<select aria-label={t("settings.billingAssignPlanAccessible")} value={selectedAssignmentPlanId} onChange={(event) => setSelectedAssignmentPlanId(event.target.value)} disabled={busy || !subscriptionPlans.some((plan) => plan.active)}>
             {subscriptionPlans.filter((plan) => plan.active).map((plan) => <option key={plan.id} value={plan.id}>{plan.name} · {amount(plan.price_fen * 1_000_000)} / {t("settings.billingPerMonth")} · {t("settings.billingPlanIncludes", { amount: amount(plan.monthly_quota_fen * 1_000_000) })}{plan.period_kind !== "none" ? ` · ${t(plan.period_kind === "day" ? "settings.billingDailyLimit" : "settings.billingWeeklyLimit")} ${amount(plan.period_quota_fen * 1_000_000)}` : ""}</option>)}
@@ -531,11 +548,7 @@ export function WebBillingSettings({ admin = false }: { admin?: boolean }) {
             if (plan) setPendingAssignment({ accountId, planId: plan.id, planName: plan.name, currentPlanName: billing.current_subscription?.plan_name ?? t("settings.billingNoCurrentPlan") });
           }} disabled={busy || !selectedAssignmentPlanId}>{busy ? t("settings.billingProcessing") : t("settings.billingAssignPlan")}</button>
         </div>
-        <form className="web-billing-balance-form" onSubmit={(event) => void adjustBalance(event)}>
-          <label>{t("settings.billingAdjustmentAmountLabel")}<input aria-label={t("settings.billingAdjustmentAmountAccessible")} type="number" step="0.01" value={adjustment} onChange={(event) => setAdjustment(event.target.value)} placeholder={t("settings.billingAdjustmentAmountPlaceholder")} disabled={busy} /></label>
-          <label>{t("settings.billingAdjustmentNoteLabel")}<input aria-label={t("settings.billingAdjustmentNoteAccessible")} value={note} onChange={(event) => setNote(event.target.value)} maxLength={200} placeholder={t("settings.billingAdjustmentNotePlaceholder")} disabled={busy} /></label>
-          <button className="web-auth-submit" type="submit" disabled={busy}>{busy ? t("settings.billingProcessing") : t("settings.billingAdjustBalance")}</button>
-        </form>
+
         <BillingHistory key={billing.account_id} billing={billing} admin t={t} />
       </> : !accountId ? <p className="web-auth-hint">{t("settings.billingNoAccounts")}</p> : null}
     </section>}

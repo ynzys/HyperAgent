@@ -109,6 +109,7 @@ describe("Web Settings", () => {
       transactions: [{ id: "tx-admin", amount_units: -100_000_000, kind: "usage", tokens: 1000, token_price_fen_per_million: 100, input_tokens: 1000, output_tokens: 0, input_price_fen_per_million: 100, output_price_fen_per_million: 200, input_amount_units: 100_000, output_amount_units: 0, run_id: "run-1", note: "模型 Token 用量", created_at: "2026-11-14T10:00:00Z" }],
     });
     const getBilling = vi.spyOn(api.webAuth, "adminAccountBilling").mockResolvedValue({ account_id: account.id, balance_units: 250_000_000, current_subscription: { id: "sub-1", plan_name: "Standard", price_fen: 9900, starts_at: "2026-11-01T00:00:00Z", expires_at: "2026-12-01T00:00:00Z" }, monthly_subscription: { month_key: "2026-11", quota_fen: 1000, used_units: 250_000_000, reserved_units: 0, remaining_units: 750_000_000 }, transactions: [{ id: "tx-admin", amount_units: -100_000_000, kind: "usage", tokens: 1000, token_price_fen_per_million: 100, input_tokens: 1000, output_tokens: 0, input_price_fen_per_million: 100, output_price_fen_per_million: 200, input_amount_units: 100_000, output_amount_units: 0, run_id: "run-1", note: "模型 Token 用量", created_at: "2026-11-14T10:00:00Z" }] });
+    const adjustBalance = vi.spyOn(api.webAuth, "adjustAdminAccountBalance").mockResolvedValue({ account_id: account.id, balance_units: 350_000_000, transactions: [] });
     render(<Settings
       profiles={[]} theme="dark" resolvedTheme="dark" accent="neutral" chatDensity="standard"
       webCapabilityDefaults={{ webSearchEnabled: true, webResearchEnabled: false }} webAccount={{ ...account, role: "admin" }}
@@ -173,6 +174,15 @@ describe("Web Settings", () => {
     expect(getBilling).toHaveBeenCalledOnce();
     expect(getPrice).toHaveBeenCalledOnce();
     expect(getPayHydroSettings).toHaveBeenCalledOnce();
+    const balanceGroup = screen.getByRole("region", { name: "Pay as you go" });
+    const amountInput = within(balanceGroup).getByLabelText("Balance adjustment amount (CNY)");
+    expect(within(balanceGroup).getByLabelText("Balance adjustment reason (optional)")).not.toBeRequired();
+    fireEvent.change(amountInput, { target: { value: "1" } });
+    expect(amountInput).toHaveValue(1);
+    expect(within(balanceGroup).getByRole("button", { name: "Adjust balance" })).toBeEnabled();
+    fireEvent.submit(amountInput.closest("form")!);
+    await waitFor(() => expect(adjustBalance).toHaveBeenCalledWith(account.id, 100, ""));
+
   });
 
   it("shows usage and balance in a separate settings page for regular users", async () => {

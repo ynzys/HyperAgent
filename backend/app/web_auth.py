@@ -639,7 +639,7 @@ class BillingPriceRequest(BaseModel):
 class AdminBalanceAdjustmentRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     amount_fen: int = Field(ge=-MAX_ACCOUNT_CREDIT_FEN, le=MAX_ACCOUNT_CREDIT_FEN)
-    note: str = Field(min_length=1, max_length=200)
+    note: str = Field(default="", max_length=200)
 
 
 class AdminSubscriptionAssignmentRequest(BaseModel):

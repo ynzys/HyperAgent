@@ -3088,3 +3088,22 @@ def test_billing_history_pagination_is_consistent_and_account_scoped(tmp_path):
     finally:
         client.close()
         store.close()
+
+
+@pytest.mark.parametrize("note_fields", [{}, {"note": ""}, {"note": "   "}])
+def test_admin_balance_adjustment_reason_is_optional(tmp_path, note_fields):
+    store, client = _client(tmp_path)
+    try:
+        account_id = _active_account(store, client, login="optional-reason", role="admin")
+        response = client.post(
+            f"/api/web/v1/auth/admin/accounts/{account_id}/billing/adjust",
+            headers={**_csrf(client), "x-hydroagent-runtime-token": "test-admin-token"},
+            json={"amount_fen": 100, **note_fields},
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["balance_units"] == 100_000_000
+        assert response.json()["transactions"][0]["note"] == "管理员调整余额"
+        assert store._conn.execute("SELECT COUNT(*) FROM web_audit_events WHERE account_id=? AND action='billing.balance.adjust'", (account_id,)).fetchone()[0] == 1
+    finally:
+        client.close()
+        store.close()

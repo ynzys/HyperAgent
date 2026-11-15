@@ -2400,8 +2400,9 @@ class WebIdentityStore:
         if not -MAX_ACCOUNT_CREDIT_FEN <= amount_fen <= MAX_ACCOUNT_CREDIT_FEN or amount_fen == 0:
             raise IdentityError("Balance adjustment is outside the supported range")
         clean_note = note.strip()
-        if not clean_note or len(clean_note) > 200:
-            raise IdentityError("A balance adjustment reason is required")
+        if len(clean_note) > 200:
+            raise IdentityError("A balance adjustment reason cannot exceed 200 characters")
+        clean_note = clean_note or "管理员调整余额"
         amount_units = amount_fen * _CURRENCY_UNITS_PER_FEN
         now = _stamp(_utcnow())
         with self._lock:

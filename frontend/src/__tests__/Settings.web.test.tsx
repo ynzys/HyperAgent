@@ -38,6 +38,35 @@ const account: WebAccount = {
 };
 
 describe("Web Settings", () => {
+  it("assigns the first newly created plan to an account without a subscription", async () => {
+    const { WebBillingSettings } = await import("../WebBillingSettings");
+    const billing = { account_id: account.id, balance_units: 0, current_subscription: null, transactions: [] };
+    const plan = { id: "first-plan", name: "First plan", price_fen: 100, monthly_quota_fen: 500, period_kind: "none" as const, period_quota_fen: 0, active: true };
+    vi.spyOn(api.webAuth, "adminAccounts").mockResolvedValue({ items: [account] });
+    vi.spyOn(api.webAuth, "adminAccountBilling").mockResolvedValue(billing);
+    vi.spyOn(api.webAuth, "adminBillingPrice").mockResolvedValue({ input_price_fen_per_million: 100, output_price_fen_per_million: 200, currency: "CNY", unit: "per_million_tokens" });
+    vi.spyOn(api.webAuth, "adminPayHydroSettings").mockResolvedValue({ api_key: "", api_key_configured: false, base_url: "https://pay.hydrocoder.com/api/v1", managed_settings_available: true });
+    vi.spyOn(api.webAuth, "adminSubscriptionPlans").mockResolvedValue({ items: [] });
+    const createPlan = vi.spyOn(api.webAuth, "createAdminSubscriptionPlan").mockResolvedValue({ plan });
+    const assignPlan = vi.spyOn(api.webAuth, "adminAssignSubscription").mockResolvedValue({ ...billing, current_subscription: { id: "first-sub", plan_name: plan.name, price_fen: 100, starts_at: "2026-11-16T00:00:00Z", expires_at: "2026-12-16T00:00:00Z" } });
+    render(<WebBillingSettings admin />);
+    const assignButton = await screen.findByRole("button", { name: "Assign and replace plan" });
+    expect(assignButton).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Plan name"), { target: { value: plan.name } });
+    fireEvent.change(screen.getByLabelText("Monthly price (CNY)"), { target: { value: "1" } });
+    fireEvent.change(screen.getByLabelText("Monthly usage allowance (CNY)"), { target: { value: "5" } });
+    fireEvent.submit(screen.getByRole("button", { name: "Create plan" }).closest("form")!);
+    await waitFor(() => expect(createPlan).toHaveBeenCalledOnce());
+    await waitFor(() => expect(assignButton).toBeEnabled());
+    expect(screen.getByRole("combobox", { name: "Choose the subscription plan to assign" })).toHaveValue(plan.id);
+    fireEvent.click(assignButton);
+    const confirmation = screen.getByRole("alertdialog");
+    expect(within(confirmation).getByText(/No active plan.*First plan/)).toBeInTheDocument();
+    fireEvent.click(within(confirmation).getByRole("button", { name: "Assign and replace plan" }));
+    await waitFor(() => expect(assignPlan).toHaveBeenCalledWith(account.id, plan.id));
+    expect(await screen.findByText(/Current plan: First plan/)).toBeInTheDocument();
+  });
+
   it.each([false, true])("paginates history without changing the account summary (admin=%s)", async (admin) => {
     const { WebBillingSettings } = await import("../WebBillingSettings");
     const tx = { id: "tx-page-one", amount_units: 100_000_000, kind: "adjustment" as const, tokens: 0, token_price_fen_per_million: 0, run_id: null, note: "First page record", input_tokens: null, output_tokens: null, input_price_fen_per_million: 0, output_price_fen_per_million: 0, input_amount_units: null, output_amount_units: null, created_at: "2026-11-15T10:00:00Z" };

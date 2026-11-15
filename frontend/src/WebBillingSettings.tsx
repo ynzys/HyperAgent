@@ -201,6 +201,11 @@ export function WebBillingSettings({ admin = false }: { admin?: boolean }) {
   const [feedback, setFeedback] = useState<{ kind: "success" | "error"; text: string } | null>(null);
   const accountLoadVersion = useRef(0);
 
+  useEffect(() => {
+    setSelectedAssignmentPlanId((current) => subscriptionPlans.some((plan) => plan.id === current && plan.active)
+      ? current : subscriptionPlans.find((plan) => plan.active)?.id ?? "");
+  }, [subscriptionPlans]);
+
   async function loadAccount(id: string) {
     const requestVersion = ++accountLoadVersion.current;
     if (!id) { setBilling(null); setLoading(false); return; }
@@ -230,7 +235,6 @@ export function WebBillingSettings({ admin = false }: { admin?: boolean }) {
       tasks.push(api.webAuth.adminSubscriptionPlans().then(({ items }) => {
         if (active) {
           setSubscriptionPlans(items);
-          setSelectedAssignmentPlanId((current) => items.some((plan) => plan.id === current && plan.active) ? current : items.find((plan) => plan.active)?.id ?? "");
         }
       }));
       tasks.push(api.webAuth.adminPayHydroSettings().then((settings) => {
